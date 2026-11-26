@@ -1,6 +1,7 @@
 //! Immutable module results shared by the workers of a dependency build: each published module's status row, which
 //! names a built module's artifact in the store `artifacts/`.
-use super::driver::{Cx, ModuleData};
+use super::module_data::ModuleData;
+use super::driver::Cx;
 use super::layout::Layout;
 use crate::artifact::{Artifact, Section};
 use crate::modules::Exported;
@@ -109,7 +110,7 @@ impl Stripe {
         }
         let t0 = crate::instr::count_with_workers();
         super::driver::enter_module(cx, module);
-        crate::elab::lean_meta::restore_module_entries(&mut cx.e, module, &artifact).expect("read module entries");
+        crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact, false).expect("read module entries");
         let meta = &mut cx.e.m;
         let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
         let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());

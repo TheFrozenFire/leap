@@ -37,6 +37,7 @@ pub enum MsgData {
     /// `MessageData.hint'`.
     Hint(String),
     ExprArray(Vec<Expr>),
+    ExprList(Vec<Expr>),
     /// An error message that already owns its local context.
     Captured(super::ErrMsg),
     /// `MessageData.tagged`.
@@ -65,6 +66,17 @@ impl From<Expr> for MsgData {
     fn from(e: Expr) -> MsgData {
         MsgData::Expr(e)
     }
+}
+
+/// The value of an `Option`, else `Ok(None)` from the enclosing function, which returns `R<Option<_>>`.
+#[macro_export]
+macro_rules! or_none {
+    ($e:expr) => {
+        match $e {
+            Some(v) => v,
+            None => return Ok(None),
+        }
+    };
 }
 
 /// `m!"…"`: the parts composed in order, each converted with `MsgData::from`.
@@ -164,7 +176,7 @@ impl MsgData {
             MsgData::Level(l) => out.push(st.sort(*l)),
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
-            MsgData::ExprArray(es) => out.extend(es),
+            MsgData::ExprArray(es) | MsgData::ExprList(es) => out.extend(es),
             MsgData::OptionalExprArray(es) => out.extend(es.iter().flatten()),
             MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.roots(st, out),
             MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().for_each(|m| m.roots(st, out)),
@@ -229,6 +241,7 @@ impl MsgData {
                 out.push('#');
                 render_array(es.iter().map(|&e| Some(e)), show, out);
             }
+            MsgData::ExprList(es) => render_array(es.iter().copied().map(Some), show, out),
             MsgData::OptionalExprArray(es) => render_array(es.iter().copied(), show, out),
             MsgData::Syntax(stx) => out.push_str(&stx.text(names)),
             MsgData::AutoImplicitFailure { name, expected } => {

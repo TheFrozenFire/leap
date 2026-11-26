@@ -123,7 +123,7 @@ impl<C: Core> Elab<C> {
         let mut t = self.m.infer(f)?;
         let mut insts = Vec::new();
         for &a in args {
-            t = self.m.whnf(t);
+            t = self.m.whnf(t)?;
             let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { return Ok(None) };
             let a = match a {
                 Some(a) => {
@@ -164,7 +164,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `numeralToCoe`: `(n : α)` as `((n : ℕ) : α)` for `α` other than `ℕ`.
     fn numeral_to_coe(&mut self, e: Expr) -> R<Option<SRes>> {
         let Some((ty, n)) = self.nc_numeral(e) else { return Ok(None) };
-        let w = self.m.whnf(ty);
+        let w = self.m.whnf(ty)?;
         if self.m.st_ref().is_const_of(w, self.m.k().nat) {
             return Ok(None);
         }
@@ -186,9 +186,10 @@ impl<C: Core> Elab<C> {
             if !self.m.is_def_eq(ra.expr, rb.expr)? {
                 return Ok(None);
             }
-            let rb_symm = match rb.proof {
-                None => SRes::same(b),
-                Some(p) => SRes { expr: b, proof: Some(self.mk_eq_symm(p)?) },
+            let rb_symm = SRes {
+                expr: b,
+                proof: rb.proof.map(|p| self.mk_eq_symm(p)).transpose()?,
+                ..rb
             };
             Ok(Some(self.trans(ra, rb_symm)?))
         })();
@@ -285,9 +286,10 @@ impl<C: Core> Elab<C> {
         if !self.m.is_def_eq(rt.expr, re.expr)? {
             return self.with_ref(&term, |me| me.throw_type_mismatch("mod_cast", re.expr, rt.expr, e));
         }
-        let re_symm = match re.proof {
-            None => SRes::same(expected),
-            Some(p) => SRes { expr: expected, proof: Some(self.mk_eq_symm(p)?) },
+        let re_symm = SRes {
+            expr: expected,
+            proof: re.proof.map(|p| self.mk_eq_symm(p)).transpose()?,
+            ..re
         };
         let r = self.trans(rt, re_symm)?;
         match r.proof {
@@ -296,7 +298,7 @@ impl<C: Core> Elab<C> {
             Some(p) => {
                 let pt = self.m.infer(p)?;
                 let pt = self.m.instantiate_mvars(pt);
-                let Some((_, a, b, _)) = self.eq_parts(pt) else { return err("mod_cast: an equality proof expected") };
+                let Some((_, a, b, _)) = self.eq_parts(pt)? else { return err("mod_cast: an equality proof expected") };
                 let u = self.m.get_level(a)?;
                 Ok(self.mk_const_app("cast", &[u], &[a, b, p, e]))
             }

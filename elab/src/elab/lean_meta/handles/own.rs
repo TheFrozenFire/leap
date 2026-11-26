@@ -64,7 +64,7 @@ impl Published {
                     CLOSURE => (closure_args(o), closure_fixed(o)),
                     PROMISE | REF | THUNK | TASK => return false,
                     EXTERNAL if external_kind(o) == super::super::env::K_EXTS
-                        || (matches!(external_kind(o), K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0) => return false,
+                        || (matches!(super::handle_kind(o), K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0) => return false,
                     _ => continue,
                 }
             };
@@ -298,8 +298,8 @@ impl Objects {
                     let node = unsafe {
                         let mut children = smallvec::SmallVec::new();
                         let shape = match tag(o) {
-                            EXTERNAL if matches!(external_kind(o), K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0 => {
-                                let kind = external_kind(o);
+                            EXTERNAL if matches!(super::handle_kind(o), K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0 => {
+                                let kind = super::handle_kind(o);
                                 let slot = rt.host.hs.local_slots[external_data(o) & !LOCAL];
                                 let st = rt.elab().m.st();
                                 let closed = if kind == K_EXPR {

@@ -33,3 +33,12 @@ Lean.Meta.Context
 Lean.Meta.State
 Lean.Core.Context
 Lean.Core.Context.Cold as CoreColdContext
+Lean.TransformStep
+Lean.Meta.Sym.AlphaShareCommon.Context as AlphaShareContext
+_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.State as AlphaShareState
+_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult as ProofOrDecidableResult
+EStateM.Result as StateResult
+Lean.Meta.Match.MatcherInfo as MatcherInfo
+Lean.LBool
+Lean.NameGenerator
+_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult as QuickResult

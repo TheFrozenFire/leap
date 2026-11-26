@@ -253,7 +253,7 @@ impl<C: Core> Elab<C> {
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }
-        self.m.add_aux(d.constant(), d.exported);
+        self.add_preliminary_aux(d.constant(), d.exported);
         self.lean_code_aux(d.name);
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
@@ -264,6 +264,16 @@ impl<C: Core> Elab<C> {
             self.note_aux_registration(AuxRestore::Red(d.name, prev));
         }
         self.aux_decls.push(d);
+    }
+
+    /// Keep the native declaration overlay closed so it can survive a realization snapshot. The pending
+    /// declaration retains its original terms for `addDecl` and its diagnostic.
+    pub(super) fn add_preliminary_aux(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported) {
+        let st = self.m.st_ref();
+        if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e)) {
+            c = self.provisional_malformed_const(&c).0;
+        }
+        self.m.add_aux(c, exported);
     }
 
     /// `f` with the declaration name generator fresh (index 1, the branch indices `parents`), as a scope that sets it
@@ -334,8 +344,7 @@ impl<C: Core> Elab<C> {
         if let Some(made) = &replayed {
             self.replayed.extend(made.iter().copied());
         }
-        self.module_matchers.truncate(matchers);
-        self.module_aux_lemmas.truncate(aux_lemmas);
+        self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
         self.suppress_tactic_hygiene = suppressed;
         self.set_exporting(exporting);
         if fresh {
@@ -1422,7 +1431,7 @@ impl<C: Core> Elab<C> {
         let mut header = self.m.instantiate_mvars(header);
         let is_prop = {
             let t = self.m.infer(header)?;
-            let t = self.m.whnf(t);
+            let t = self.m.whnf(t)?;
             self.m.st().get(t) == E::Sort(Level(0))
         };
         let thm_like = kind == DeclKind::Theorem || is_prop;
@@ -1455,6 +1464,23 @@ impl<C: Core> Elab<C> {
         let header_now = self.m.instantiate_mvars(header);
         let fork = self.m.opts().elab_async && self.restrict_theorem_section_vars(kind)
             && !self.m.st_ref().ex.has_any_mvar(header_now);
+        let signature = if fork {
+            let included = used_for_thm.as_ref().expect("an async theorem has header section variables");
+            let vars: Vec<u32> = var_ids.iter().copied().filter(|x| included.contains(x)).collect();
+            let ty = self.m.mk_binding(false, &vars, header, false)?;
+            let ty = self.level_mvar_to_param(ty, false);
+            let scope_univs = self.scope_level_names.clone();
+            let lparams = self.sort_level_params(&scope_univs, &user_univs, &[ty])?;
+            // Lean commits the closed, cleaned signature on the command before starting the proof snapshot.
+            let ty = if self.m.opts().cleanup_let_to_have {
+                self.with_ref(decl_id, |me| me.m.let_to_have(ty))?
+            } else {
+                ty
+            };
+            Some((lparams, ty))
+        } else {
+            None
+        };
         // Async theorem attributes are applied on the main branch, independently of the proof.
         let exposed = !fork && self.take_decl_exposure(kind, ty, &mut modifiers)?;
         self.set_exporting(self.exporting() && exposed);
@@ -1466,15 +1492,18 @@ impl<C: Core> Elab<C> {
         // `.auxDecl` (a tactic may apply it to a recursive goal). The parameters come after it, introduced again from the header (Lean's
         // `forallBoundedTelescope` with `cleanupAnnotations`), so that a parameter of the same name shadows it and
         // the value's binders have no `optParam`/`autoParam` annotations.
-        let fun_local = {
+        let (fun_local, body_lctx) = {
             let short = self.decl_short;
             let t = self.m.instantiate_mvars(header);
             let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &ids);
             self.m.set_lctx(c);
             let f = (!modifiers.nonrec).then(|| self.push_fun_local(short, self.decl_name, t));
+            let body_lctx = self.m.lctx();
+            let clean = self.m.cleanup_lctx_types(body_lctx, crate::meta::Ctx(0));
+            self.m.set_lctx(clean);
             let mut xs = Vec::with_capacity(bfvars.len());
-            let mut rest = t;
+            let mut rest = if clean == body_lctx { t } else { self.m.fvars_in_context(clean, t) };
             for _ in 0..bfvars.len() {
                 let E::Pi(x, bi, d, b) = self.m.st_ref().get(rest) else { unreachable!("the header has a binder per parameter") };
                 let d = self.m.st().instantiate_rev(d, &xs);
@@ -1489,7 +1518,7 @@ impl<C: Core> Elab<C> {
                 self.add_local_var_info(id, x);
             }
             bfvars = xs;
-            f
+            (f, (clean != body_lctx).then_some(body_lctx))
         };
         // Under `Elab.async` the theorem's body is elaborated and added in a task (`elabAsync`), whose messages the
         // command reports after its own (attributes are applied on the main branch). The task's exception is among
@@ -1529,13 +1558,15 @@ impl<C: Core> Elab<C> {
             let (body, branch_idx) = body;
             let branch = fork.then_some(branch_idx);
             if fork {
-                this.module_aux_lemmas.truncate(aux_lemmas);
-                this.module_matchers.truncate(matchers);
+                this.truncate_module_lists(this.aux_decls.len(), aux_lemmas, matchers);
             }
             this.m.set_lctx(saved);
             let header = this.m.instantiate_mvars(header);
             let value = match body {
-                Ok(body) => this.m.mk_lambda(&bfvars, body)?,
+                Ok(body) => {
+                    let value = this.m.mk_lambda(&bfvars, body)?;
+                    body_lctx.map_or(value, |ctx| this.m.fvars_in_context(ctx, value))
+                }
                 Err(ex) => {
                     this.log_fun_values_failure(ex)?;
                     this.with_ref(decl_id, |me| me.mk_labeled_sorry(header, true, true))?
@@ -1557,7 +1588,7 @@ impl<C: Core> Elab<C> {
             };
             // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
             if !this.let_recs_to_lift.is_empty() {
-                let main = super::let_rec::MainDef { ref_: this.pre_def_ref(decl), declaration: decl.clone(), name: this.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+                let main = super::let_rec::MainDef { ref_: this.pre_def_ref(decl), declaration: decl.clone(), name: this.decl_name, kind, example: this.in_example, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
                 return this.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
             }
             let used: Vec<u32> = match used_for_thm {
@@ -1591,6 +1622,7 @@ impl<C: Core> Elab<C> {
             let pd = super::predef::PreDef {
                 ref_: this.pre_def_ref(decl),
                 kind,
+                example: this.in_example,
                 lparams,
                 modifiers,
                 name: this.decl_name,
@@ -1602,8 +1634,21 @@ impl<C: Core> Elab<C> {
             };
             this.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
         };
-        if fork {
-            self.in_task_log(|me| rest(me).or_else(|ex| {
+        if let Some((lparams, ty)) = signature {
+            self.in_task_log(|me| rest(me).and_then(|mut proof| {
+                // `commitConst` requires the proof declaration to agree with the main branch's signature.
+                if proof.lparams != lparams {
+                    let names = |ps: &[Name]| ps.iter().map(|&p| me.m.st_ref().names.display(p)).collect::<Vec<_>>().join(", ");
+                    return err(format!("AddConstAsyncResult.commitConst: constant has level params [{}] but expected [{}]",
+                        names(&proof.lparams), names(&lparams)));
+                }
+                if !crate::meta::alpha_eq(me.m.st_ref(), proof.ty, ty, &mut rustc_hash::FxHashSet::default()) {
+                    return me.throw_msg(crate::md!["AddConstAsyncResult.commitConst: constant has type ", proof.ty, " but expected ", ty]);
+                }
+                proof.ty = ty;
+                proof.lparams = lparams;
+                Ok(proof)
+            }).or_else(|ex| {
                 me.log_exception(&ex)?;
                 Err(Ex::Abort)
             }))

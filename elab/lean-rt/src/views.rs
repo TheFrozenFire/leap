@@ -1341,7 +1341,7 @@ impl<'a> Ref<'a, CoreState> {
     pub fn next_macro_scope(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 9, 1) } }
     /// `ngen : Lean.NameGenerator`
     #[inline(always)]
-    pub fn ngen(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 9, 2) } }
+    pub fn ngen(self) -> Ref<'a, NameGenerator> { unsafe { self.obj_field(0, 9, 2) } }
     /// `aux_decl_n_gen : Lean.DeclNameGenerator`
     #[inline(always)]
     pub fn aux_decl_n_gen(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 9, 3) } }
@@ -1364,7 +1364,7 @@ impl<'a> Ref<'a, CoreState> {
 
 impl Obj<CoreState> {
     /// `Lean.Core.State.mk`
-    pub fn new(env: Obj<Any>, next_macro_scope: Obj<Nat>, ngen: Obj<Any>, aux_decl_n_gen: Obj<Any>, trace_state: Obj<Any>, cache: Obj<CoreCache>, messages: Obj<Any>, info_state: Obj<Any>, snapshot_tasks: Obj<Array<Any>>) -> Self {
+    pub fn new(env: Obj<Any>, next_macro_scope: Obj<Nat>, ngen: Obj<NameGenerator>, aux_decl_n_gen: Obj<Any>, trace_state: Obj<Any>, cache: Obj<CoreCache>, messages: Obj<Any>, info_state: Obj<Any>, snapshot_tasks: Obj<Array<Any>>) -> Self {
         let mut o = Obj::ctor::<9>(0, [env.erase(), next_macro_scope.erase(), ngen.erase(), aux_decl_n_gen.erase(), trace_state.erase(), cache.erase(), messages.erase(), info_state.erase(), snapshot_tasks.erase()], 0);
         unsafe { o.cast() }
     }
@@ -1391,9 +1391,9 @@ impl CoreStateMut {
     pub fn set_next_macro_scope(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
     /// `ngen : Lean.NameGenerator`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_ngen(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    pub fn take_ngen(&mut self) -> Obj<NameGenerator> { unsafe { self.0.take_field(2).cast() } }
     #[inline(always)]
-    pub fn set_ngen(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    pub fn set_ngen(&mut self, v: Obj<NameGenerator>) { unsafe { self.0.set_field(2, v.erase()) } }
     /// `aux_decl_n_gen : Lean.DeclNameGenerator`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_aux_decl_n_gen(&mut self) -> Obj<Any> { unsafe { self.0.take_field(3).cast() } }
@@ -3458,6 +3458,755 @@ impl Obj<CoreColdContext> {
     pub fn into_mut(self) -> CoreColdContextMut { CoreColdContextMut(self.unshared_obj()) }
 }
 
+/// `Lean.TransformStep`
+pub enum TransformStep {}
+
+/// A `Lean.TransformStep` by its constructor.
+pub enum TransformStepView<'a> {
+    Done(TransformStepDone<'a>),
+    Visit(TransformStepVisit<'a>),
+    Continue(TransformStepContinue<'a>),
+}
+
+impl<'a> Clone for TransformStepView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TransformStepView<'a> {}
+
+/// A `Lean.TransformStep.done`.
+pub struct TransformStepDone<'a>(Ref<'a, TransformStep>);
+
+impl<'a> Clone for TransformStepDone<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TransformStepDone<'a> {}
+
+impl<'a> TransformStepDone<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, TransformStep> { self.0 }
+    /// `e : Lean.Expr`
+    #[inline(always)]
+    pub fn e(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(0, 1, 0) } }
+}
+
+/// A `Lean.TransformStep.visit`.
+pub struct TransformStepVisit<'a>(Ref<'a, TransformStep>);
+
+impl<'a> Clone for TransformStepVisit<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TransformStepVisit<'a> {}
+
+impl<'a> TransformStepVisit<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, TransformStep> { self.0 }
+    /// `e : Lean.Expr`
+    #[inline(always)]
+    pub fn e(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(1, 1, 0) } }
+}
+
+/// A `Lean.TransformStep.continue`.
+pub struct TransformStepContinue<'a>(Ref<'a, TransformStep>);
+
+impl<'a> Clone for TransformStepContinue<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TransformStepContinue<'a> {}
+
+impl<'a> TransformStepContinue<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, TransformStep> { self.0 }
+    /// `e : optParam (Option Lean.Expr) Option.none`
+    #[inline(always)]
+    pub fn e(self) -> Ref<'a, Opt<Expr>> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+impl<'a> Ref<'a, TransformStep> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> TransformStepView<'a> {
+        match self.obj_tag() {
+            0 => TransformStepView::Done(TransformStepDone(self)),
+            1 => TransformStepView::Visit(TransformStepVisit(self)),
+            2 => TransformStepView::Continue(TransformStepContinue(self)),
+            t => unreachable!("a Lean.TransformStep of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<TransformStep> {
+    /// `Lean.TransformStep.done`
+    pub fn done(e: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<1>(0, [e.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.TransformStep.visit`
+    pub fn visit(e: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<1>(1, [e.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.TransformStep.continue`
+    pub fn continue_(e: Obj<Opt<Expr>>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [e.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.TransformStep`, owned and exclusive, by its constructor.
+pub enum TransformStepMut {
+    Done(TransformStepDoneMut),
+    Visit(TransformStepVisitMut),
+    Continue(TransformStepContinueMut),
+}
+
+/// A `Lean.TransformStep.done`, owned and exclusive: its fields are taken and set in place.
+pub struct TransformStepDoneMut(Obj<TransformStep>);
+
+impl TransformStepDoneMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TransformStep> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TransformStep> { self.0 }
+    /// `e : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_e(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_e(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.TransformStep.visit`, owned and exclusive: its fields are taken and set in place.
+pub struct TransformStepVisitMut(Obj<TransformStep>);
+
+impl TransformStepVisitMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TransformStep> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TransformStep> { self.0 }
+    /// `e : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_e(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_e(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.TransformStep.continue`, owned and exclusive: its fields are taken and set in place.
+pub struct TransformStepContinueMut(Obj<TransformStep>);
+
+impl TransformStepContinueMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TransformStep> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TransformStep> { self.0 }
+    /// `e : optParam (Option Lean.Expr) Option.none`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_e(&mut self) -> Obj<Opt<Expr>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_e(&mut self, v: Obj<Opt<Expr>>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<TransformStep> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TransformStepMut {
+        match self.borrow().obj_tag() {
+            0 => TransformStepMut::Done(TransformStepDoneMut(self.unshared_obj())),
+            1 => TransformStepMut::Visit(TransformStepVisitMut(self.unshared_obj())),
+            2 => TransformStepMut::Continue(TransformStepContinueMut(self.unshared_obj())),
+            t => unreachable!("a Lean.TransformStep of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Meta.Sym.AlphaShareCommon.Context`
+pub enum AlphaShareContext {}
+
+impl<'a> Ref<'a, AlphaShareContext> {
+    /// `env : Lean.Environment`
+    #[inline(always)]
+    pub fn env(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 1, 0) } }
+    /// `check_reducible : Bool`
+    #[inline(always)]
+    pub fn check_reducible(self) -> bool { unsafe { self.scalar_at(0, 1, 1, 0) } }
+    /// `check_proj : Bool`
+    #[inline(always)]
+    pub fn check_proj(self) -> bool { unsafe { self.scalar_at(0, 1, 1, 1) } }
+}
+
+impl Obj<AlphaShareContext> {
+    /// `Lean.Meta.Sym.AlphaShareCommon.Context.mk`
+    pub fn new(env: Obj<Any>, check_reducible: bool, check_proj: bool) -> Self {
+        let mut o = Obj::ctor::<1>(0, [env.erase()], 2);
+        o.set_scalar_field(1, 0, check_reducible);
+        o.set_scalar_field(1, 1, check_proj);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Sym.AlphaShareCommon.Context.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct AlphaShareContextMut(Obj<AlphaShareContext>);
+
+impl AlphaShareContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, AlphaShareContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<AlphaShareContext> { self.0 }
+    /// `env : Lean.Environment`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_env(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_env(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    #[inline(always)]
+    pub fn set_check_reducible(&mut self, v: bool) { unsafe { self.0.set_scalar_at(1, 0, v) } }
+    #[inline(always)]
+    pub fn set_check_proj(&mut self, v: bool) { unsafe { self.0.set_scalar_at(1, 1, v) } }
+}
+
+impl Obj<AlphaShareContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> AlphaShareContextMut { AlphaShareContextMut(self.unshared_obj()) }
+}
+
+/// `_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.State`
+pub enum AlphaShareState {}
+
+impl<'a> Ref<'a, AlphaShareState> {
+    /// `map : Std.HashMap Lean.Meta.Sym.ExprPtr Lean.Expr`
+    #[inline(always)]
+    pub fn map(self) -> Ref<'a, HashMapRaw<Expr, Expr>> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `set : Lean.PHashSet Lean.Meta.Sym.AlphaKey`
+    #[inline(always)]
+    pub fn set(self) -> Ref<'a, PersistentHashMap<Expr, Any>> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<AlphaShareState> {
+    /// `_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.State.mk`
+    pub fn new(map: Obj<HashMapRaw<Expr, Expr>>, set: Obj<PersistentHashMap<Expr, Any>>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [map.erase(), set.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.State.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct AlphaShareStateMut(Obj<AlphaShareState>);
+
+impl AlphaShareStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, AlphaShareState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<AlphaShareState> { self.0 }
+    /// `map : Std.HashMap Lean.Meta.Sym.ExprPtr Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_map(&mut self) -> Obj<HashMapRaw<Expr, Expr>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_map(&mut self, v: Obj<HashMapRaw<Expr, Expr>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `set : Lean.PHashSet Lean.Meta.Sym.AlphaKey`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_set(&mut self) -> Obj<PersistentHashMap<Expr, Any>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_set(&mut self, v: Obj<PersistentHashMap<Expr, Any>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<AlphaShareState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> AlphaShareStateMut { AlphaShareStateMut(self.unshared_obj()) }
+}
+
+/// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult`
+pub enum ProofOrDecidableResult {}
+
+/// A `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult` by its constructor.
+pub enum ProofOrDecidableResultView<'a> {
+    No,
+    Proof(ProofOrDecidableResultProof<'a>),
+    Decidable(ProofOrDecidableResultDecidable<'a>),
+}
+
+impl<'a> Clone for ProofOrDecidableResultView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for ProofOrDecidableResultView<'a> {}
+
+/// A `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult.proof`.
+pub struct ProofOrDecidableResultProof<'a>(Ref<'a, ProofOrDecidableResult>);
+
+impl<'a> Clone for ProofOrDecidableResultProof<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for ProofOrDecidableResultProof<'a> {}
+
+impl<'a> ProofOrDecidableResultProof<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, ProofOrDecidableResult> { self.0 }
+    /// `type_ : Lean.Expr`
+    #[inline(always)]
+    pub fn type_(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(1, 1, 0) } }
+}
+
+/// A `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult.decidable`.
+pub struct ProofOrDecidableResultDecidable<'a>(Ref<'a, ProofOrDecidableResult>);
+
+impl<'a> Clone for ProofOrDecidableResultDecidable<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for ProofOrDecidableResultDecidable<'a> {}
+
+impl<'a> ProofOrDecidableResultDecidable<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, ProofOrDecidableResult> { self.0 }
+    /// `p : Lean.Expr`
+    #[inline(always)]
+    pub fn p(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+impl<'a> Ref<'a, ProofOrDecidableResult> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> ProofOrDecidableResultView<'a> {
+        match self.obj_tag() {
+            0 => ProofOrDecidableResultView::No,
+            1 => ProofOrDecidableResultView::Proof(ProofOrDecidableResultProof(self)),
+            2 => ProofOrDecidableResultView::Decidable(ProofOrDecidableResultDecidable(self)),
+            t => unreachable!("a _private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<ProofOrDecidableResult> {
+    /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult.no`
+    pub fn no() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult.proof`
+    pub fn proof(type_: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<1>(1, [type_.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult.decidable`
+    pub fn decidable(p: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [p.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult`, owned and exclusive, by its constructor.
+pub enum ProofOrDecidableResultMut {
+    No,
+    Proof(ProofOrDecidableResultProofMut),
+    Decidable(ProofOrDecidableResultDecidableMut),
+}
+
+/// A `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult.proof`, owned and exclusive: its fields are taken and set in place.
+pub struct ProofOrDecidableResultProofMut(Obj<ProofOrDecidableResult>);
+
+impl ProofOrDecidableResultProofMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ProofOrDecidableResult> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ProofOrDecidableResult> { self.0 }
+    /// `type_ : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_type(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_type(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult.decidable`, owned and exclusive: its fields are taken and set in place.
+pub struct ProofOrDecidableResultDecidableMut(Obj<ProofOrDecidableResult>);
+
+impl ProofOrDecidableResultDecidableMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ProofOrDecidableResult> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ProofOrDecidableResult> { self.0 }
+    /// `p : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_p(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_p(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<ProofOrDecidableResult> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ProofOrDecidableResultMut {
+        match self.borrow().obj_tag() {
+            0 => { drop(self); ProofOrDecidableResultMut::No }
+            1 => ProofOrDecidableResultMut::Proof(ProofOrDecidableResultProofMut(self.unshared_obj())),
+            2 => ProofOrDecidableResultMut::Decidable(ProofOrDecidableResultDecidableMut(self.unshared_obj())),
+            t => unreachable!("a _private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult of constructor index {t}"),
+        }
+    }
+}
+
+/// `EStateM.Result`
+pub struct StateResult<T0, T1, T2>(PhantomData<fn() -> (T0, T1, T2, )>);
+
+/// A `EStateM.Result` by its constructor.
+pub enum StateResultView<'a, T0, T1, T2> {
+    Ok(StateResultOk<'a, T0, T1, T2>),
+    Error(StateResultError<'a, T0, T1, T2>),
+}
+
+impl<'a, T0, T1, T2> Clone for StateResultView<'a, T0, T1, T2> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a, T0, T1, T2> Copy for StateResultView<'a, T0, T1, T2> {}
+
+/// A `EStateM.Result.ok`.
+pub struct StateResultOk<'a, T0, T1, T2>(Ref<'a, StateResult<T0, T1, T2>>);
+
+impl<'a, T0, T1, T2> Clone for StateResultOk<'a, T0, T1, T2> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a, T0, T1, T2> Copy for StateResultOk<'a, T0, T1, T2> {}
+
+impl<'a, T0, T1, T2> StateResultOk<'a, T0, T1, T2> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, StateResult<T0, T1, T2>> { self.0 }
+    /// `field0 : α`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, T2> { unsafe { self.0.obj_field(0, 2, 0) } }
+    /// `field1 : σ`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, T1> { unsafe { self.0.obj_field(0, 2, 1) } }
+}
+
+/// A `EStateM.Result.error`.
+pub struct StateResultError<'a, T0, T1, T2>(Ref<'a, StateResult<T0, T1, T2>>);
+
+impl<'a, T0, T1, T2> Clone for StateResultError<'a, T0, T1, T2> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a, T0, T1, T2> Copy for StateResultError<'a, T0, T1, T2> {}
+
+impl<'a, T0, T1, T2> StateResultError<'a, T0, T1, T2> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, StateResult<T0, T1, T2>> { self.0 }
+    /// `field0 : ε`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, T0> { unsafe { self.0.obj_field(1, 2, 0) } }
+    /// `field1 : σ`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, T1> { unsafe { self.0.obj_field(1, 2, 1) } }
+}
+
+impl<'a, T0, T1, T2> Ref<'a, StateResult<T0, T1, T2>> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> StateResultView<'a, T0, T1, T2> {
+        match self.obj_tag() {
+            0 => StateResultView::Ok(StateResultOk(self)),
+            1 => StateResultView::Error(StateResultError(self)),
+            t => unreachable!("a EStateM.Result of constructor index {t}"),
+        }
+    }
+}
+
+impl<T0, T1, T2> Obj<StateResult<T0, T1, T2>> {
+    /// `EStateM.Result.ok`
+    pub fn ok(field0: Obj<T2>, field1: Obj<T1>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `EStateM.Result.error`
+    pub fn error(field0: Obj<T0>, field1: Obj<T1>) -> Self {
+        let mut o = Obj::ctor::<2>(1, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `EStateM.Result`, owned and exclusive, by its constructor.
+pub enum StateResultMut<T0, T1, T2> {
+    Ok(StateResultOkMut<T0, T1, T2>),
+    Error(StateResultErrorMut<T0, T1, T2>),
+}
+
+/// A `EStateM.Result.ok`, owned and exclusive: its fields are taken and set in place.
+pub struct StateResultOkMut<T0, T1, T2>(Obj<StateResult<T0, T1, T2>>);
+
+impl<T0, T1, T2> StateResultOkMut<T0, T1, T2> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, StateResult<T0, T1, T2>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<StateResult<T0, T1, T2>> { self.0 }
+    /// `field0 : α`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<T2> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<T2>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : σ`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field1(&mut self) -> Obj<T1> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<T1>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `EStateM.Result.error`, owned and exclusive: its fields are taken and set in place.
+pub struct StateResultErrorMut<T0, T1, T2>(Obj<StateResult<T0, T1, T2>>);
+
+impl<T0, T1, T2> StateResultErrorMut<T0, T1, T2> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, StateResult<T0, T1, T2>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<StateResult<T0, T1, T2>> { self.0 }
+    /// `field0 : ε`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<T0> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<T0>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : σ`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field1(&mut self) -> Obj<T1> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<T1>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl<T0, T1, T2> Obj<StateResult<T0, T1, T2>> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> StateResultMut<T0, T1, T2> {
+        match self.borrow().obj_tag() {
+            0 => StateResultMut::Ok(StateResultOkMut(self.unshared_obj())),
+            1 => StateResultMut::Error(StateResultErrorMut(self.unshared_obj())),
+            t => unreachable!("a EStateM.Result of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Meta.Match.MatcherInfo`
+pub enum MatcherInfo {}
+
+impl<'a> Ref<'a, MatcherInfo> {
+    /// `num_params : Nat`
+    #[inline(always)]
+    pub fn num_params(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 6, 0) } }
+    /// `num_discrs : Nat`
+    #[inline(always)]
+    pub fn num_discrs(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 6, 1) } }
+    /// `alt_infos : Array Lean.Meta.Match.AltParamInfo`
+    #[inline(always)]
+    pub fn alt_infos(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 6, 2) } }
+    /// `u_elim_pos : Option Nat`
+    #[inline(always)]
+    pub fn u_elim_pos(self) -> Ref<'a, Opt<Nat>> { unsafe { self.obj_field(0, 6, 3) } }
+    /// `discr_infos : Array Lean.Meta.Match.DiscrInfo`
+    #[inline(always)]
+    pub fn discr_infos(self) -> Ref<'a, Array<Opt<Name>>> { unsafe { self.obj_field(0, 6, 4) } }
+    /// `overlaps : Lean.Meta.Match.Overlaps`
+    #[inline(always)]
+    pub fn overlaps(self) -> Ref<'a, HashMapRaw<Nat, TreeImpl<Nat, Any>>> { unsafe { self.obj_field(0, 6, 5) } }
+}
+
+impl Obj<MatcherInfo> {
+    /// `Lean.Meta.Match.MatcherInfo.mk`
+    pub fn new(num_params: Obj<Nat>, num_discrs: Obj<Nat>, alt_infos: Obj<Array<Any>>, u_elim_pos: Obj<Opt<Nat>>, discr_infos: Obj<Array<Opt<Name>>>, overlaps: Obj<HashMapRaw<Nat, TreeImpl<Nat, Any>>>) -> Self {
+        let mut o = Obj::ctor::<6>(0, [num_params.erase(), num_discrs.erase(), alt_infos.erase(), u_elim_pos.erase(), discr_infos.erase(), overlaps.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Match.MatcherInfo.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MatcherInfoMut(Obj<MatcherInfo>);
+
+impl MatcherInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatcherInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatcherInfo> { self.0 }
+    /// `num_params : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_params(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_num_params(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `num_discrs : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_discrs(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_num_discrs(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `alt_infos : Array Lean.Meta.Match.AltParamInfo`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_alt_infos(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_alt_infos(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `u_elim_pos : Option Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_u_elim_pos(&mut self) -> Obj<Opt<Nat>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_u_elim_pos(&mut self, v: Obj<Opt<Nat>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `discr_infos : Array Lean.Meta.Match.DiscrInfo`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_discr_infos(&mut self) -> Obj<Array<Opt<Name>>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_discr_infos(&mut self, v: Obj<Array<Opt<Name>>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `overlaps : Lean.Meta.Match.Overlaps`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_overlaps(&mut self) -> Obj<HashMapRaw<Nat, TreeImpl<Nat, Any>>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_overlaps(&mut self, v: Obj<HashMapRaw<Nat, TreeImpl<Nat, Any>>>) { unsafe { self.0.set_field(5, v.erase()) } }
+}
+
+impl Obj<MatcherInfo> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MatcherInfoMut { MatcherInfoMut(self.unshared_obj()) }
+}
+
+/// `Lean.LBool`
+pub enum LBool {}
+
+/// A `Lean.LBool` by its constructor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LBoolView {
+    False,
+    True,
+    Undef,
+}
+
+impl<'a> Ref<'a, LBool> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> LBoolView {
+        match self.obj_tag() {
+            0 => LBoolView::False,
+            1 => LBoolView::True,
+            2 => LBoolView::Undef,
+            t => unreachable!("a Lean.LBool of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<LBool> {
+    /// `Lean.LBool.false`
+    pub fn false_() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `Lean.LBool.true`
+    pub fn true_() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `Lean.LBool.undef`
+    pub fn undef() -> Self {
+        unsafe { Obj::scalar(2).cast() }
+    }
+}
+
+/// `Lean.NameGenerator`
+pub enum NameGenerator {}
+
+impl<'a> Ref<'a, NameGenerator> {
+    /// `name_prefix : Lean.Name`
+    #[inline(always)]
+    pub fn name_prefix(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `idx : Nat`
+    #[inline(always)]
+    pub fn idx(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<NameGenerator> {
+    /// `Lean.NameGenerator.mk`
+    pub fn new(name_prefix: Obj<Name>, idx: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [name_prefix.erase(), idx.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.NameGenerator.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct NameGeneratorMut(Obj<NameGenerator>);
+
+impl NameGeneratorMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, NameGenerator> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<NameGenerator> { self.0 }
+    /// `name_prefix : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_name_prefix(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_name_prefix(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `idx : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_idx(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_idx(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<NameGenerator> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> NameGeneratorMut { NameGeneratorMut(self.unshared_obj()) }
+}
+
+/// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult`
+pub enum QuickResult {}
+
+/// A `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult` by its constructor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum QuickResultView {
+    No,
+    Proof,
+    Decidable,
+    Undef,
+}
+
+impl<'a> Ref<'a, QuickResult> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> QuickResultView {
+        match self.obj_tag() {
+            0 => QuickResultView::No,
+            1 => QuickResultView::Proof,
+            2 => QuickResultView::Decidable,
+            3 => QuickResultView::Undef,
+            t => unreachable!("a _private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<QuickResult> {
+    /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.no`
+    pub fn no() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.proof`
+    pub fn proof() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.decidable`
+    pub fn decidable() -> Self {
+        unsafe { Obj::scalar(2).cast() }
+    }
+    /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.undef`
+    pub fn undef() -> Self {
+        unsafe { Obj::scalar(3).cast() }
+    }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -3533,4 +4282,23 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Meta.State.mk", cidx: 0, size: 5, usize: 0, ssize: 0 },
     Layout { name: "Lean.Core.Context.mk", cidx: 0, size: 3, usize: 0, ssize: 2 },
     Layout { name: "Lean.Core.Context.Cold.mk", cidx: 0, size: 12, usize: 0, ssize: 0 },
+    Layout { name: "Lean.TransformStep.done", cidx: 0, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.TransformStep.visit", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.TransformStep.continue", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Sym.AlphaShareCommon.Context.mk", cidx: 0, size: 1, usize: 0, ssize: 2 },
+    Layout { name: "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.State.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult.no", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult.proof", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult.decidable", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "EStateM.Result.ok", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "EStateM.Result.error", cidx: 1, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.MatcherInfo.mk", cidx: 0, size: 6, usize: 0, ssize: 0 },
+    Layout { name: "Lean.LBool.false", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.LBool.true", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.LBool.undef", cidx: 2, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.NameGenerator.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.no", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.proof", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.decidable", cidx: 2, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.undef", cidx: 3, size: 0, usize: 0, ssize: 0 },
 ];

@@ -78,10 +78,12 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         // Lean's `elabMutualDef`: a private declaration is elaborated outside the exporting context.
         e.set_exporting(e.m.st_ref().names.display(e.m.st_ref().names.root(target)) != "_private");
         e.module_file = v["moduleFile"].as_bool().unwrap_or(false);
-        e.module_matchers = v["matchers"].as_array().map_or(Vec::new(), |ms| ms.iter().map(|m| syntax::name_of_json(&mut e.m.st().names, m).into()).collect());
+        e.module_matchers.clear();
+        e.module_matchers.extend(v["matchers"].as_array().into_iter().flatten()
+            .map(|m| syntax::name_of_json(&mut e.m.st().names, m).into()));
         // The replay this line is checked against imports the module, whose `mkAuxLemma` cache is not in its
         // `.olean`: the declaration starts from an empty cache.
-        e.module_aux_lemmas = Vec::new();
+        e.module_aux_lemmas.clear();
         e.m.qlog_start(i);
         if opts.module_env { e.m.inst_trie.prepare_reads(); }
         // The preamble is elaborated before the count starts, as stock's replay elaborates it before reading its
@@ -138,7 +140,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                 }
                 let gate = e.m.st().names.of("leap.gate");
                 let me = e.m.st().names.str(gate, &format!("d{i}"));
-                let mut aux = std::mem::take(&mut e.aux_decls);
+                let mut aux = e.aux_decls.take();
                 for a in aux.iter_mut() {
                     a.ty = e.m.st().strip_mdata(a.ty);
                     a.value = e.m.st().strip_mdata(a.value);

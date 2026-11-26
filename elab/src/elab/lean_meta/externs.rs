@@ -81,7 +81,7 @@ mod tests {
         let out = std::process::Command::new("lean").arg("--print-prefix").current_dir(&dir).output().expect("running lean");
         let lib = std::path::PathBuf::from(String::from_utf8(out.stdout).expect("utf-8").trim()).join("lib/lean");
         let mut im = Images::new(vec![lib]);
-        im.load(&["Init", "Std", "Lean"].map(mk_name)).expect("Lean's images");
+        im.load(&["Init", "Std", "Lean"].map(mk_name), &mut |_| None).expect("Lean's images");
         // Each extern's symbols, each constant's `ConstantInfo` tag, and the symbols Lean code exports.
         let (mut externs, mut kinds, mut exported) = (FxHashMap::default(), FxHashMap::default(), FxHashSet::default());
         for i in 0..im.modules.len() {

@@ -47,4 +47,13 @@ fn main() {
         bytes(&mut hash, value.as_bytes());
     }
     println!("cargo:rustc-env=LEAP_BUILD_ID={}", hash.finalize());
+    // The sources that define what a module artifact's sections hold and how they are read: a reader of another
+    // fingerprint refuses the artifact's dependency set.
+    let mut format = blake3::Hasher::new();
+    for path in ["src/artifact.rs", "src/build/module_data.rs", "src/build/write.rs", "src/ingest.rs", "src/record.rs",
+        "src/parse/state.rs", "lean-rt/src/region.rs", "../kernel/src/artifact"]
+    {
+        input(&mut format, Path::new(path));
+    }
+    println!("cargo:rustc-env=LEAP_ARTIFACT_FORMAT={}", format.finalize());
 }

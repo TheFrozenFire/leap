@@ -40,6 +40,7 @@ pub(super) struct MainDef {
     pub declaration: Syntax,
     pub name: Name,
     pub kind: DeclKind,
+    pub example: bool,
     pub header: Expr,
     pub value: Expr,
     pub fun_local: Option<u32>,
@@ -397,6 +398,7 @@ impl<C: Core> Elab<C> {
             preds.push(PreDef {
                 ref_: c.to_lift.ref_.clone(),
                 kind,
+                example: false,
                 lparams: Vec::new(),
                 modifiers: Modifiers { attrs: c.to_lift.attrs.clone(), doc: c.to_lift.doc.clone(), ..modifiers.clone() },
                 name: c.to_lift.decl_name,
@@ -414,6 +416,7 @@ impl<C: Core> Elab<C> {
             preds.push(PreDef {
                 ref_: m.ref_.clone(),
                 kind: m.kind,
+                example: m.example,
                 lparams: Vec::new(),
                 modifiers: m.modifiers,
                 name: m.name,

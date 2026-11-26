@@ -80,9 +80,6 @@ enum Request {
     RegisterModule { index: u32, name: String },
     /// Install a module from its kernel section, over its imports already installed.
     ImportSection(NativeModule, SectionAt),
-    /// Install a dependency from stock's declarations, the trusted lean4export fragment of the module
-    /// (`fragment::module_fragment`), and answer its kernel section (BLAKE3, then the bytes).
-    BootstrapModule(NativeModule, #[serde(with = "bytes")] Vec<u8>),
     /// Write the dependencies' kernel image to the path: a fresh kernel's replay of their bootstrap sections, in order.
     WriteBootstrapImage(std::path::PathBuf, Vec<(NativeModule, SectionAt)>),
     /// Take the dependencies' kernel image at the path, of their bootstrap sections `(index, hash)` in replay order, as
@@ -291,7 +288,13 @@ impl BuildKernel {
     /// `replacement` wherever the kernel checks it again.
     pub fn hold(&mut self, env: &Env, n: Name, replacement: Const) {
         match self {
-            Self::Background(w) => { w.kept.held.insert(env.index_of(n).expect("an installed constant"), replacement); }
+            Self::Background(w) => {
+                let i = env.index_of(n).expect("an installed constant");
+                w.kept.held.insert(i, replacement);
+                if w.kept.fallbacks.contains_key(&i) && w.kept.confirmed.contains(&Confirmed::At(i)) {
+                    w.kept.confirm_in_layer(n, Confirmed::Held(i));
+                }
+            }
             #[cfg(test)]
             Self::Local(_) => {}
         }
@@ -333,6 +336,19 @@ impl BuildKernel {
             #[cfg(test)]
             Self::Local(_) => Vec::new(),
         }
+    }
+
+    /// The checked environment's replacement for a declaration, including when it has no replacement.
+    /// The absence of an outer result leaves the ordinary declaration visible.
+    pub fn checked_replacement(&mut self, st: &mut Store, env: &Env, n: Name) -> Result<Option<Option<Const>>, String> {
+        let Self::Background(w) = self else { return Ok(None) };
+        w.finish()?;
+        w.kept.resolve(env);
+        let Some((i, c)) = env.get_indexed(n) else { return Ok(None) };
+        if let Some(fallback) = w.kept.fallbacks.get(&i) {
+            return Ok(Some(fallback.replacement(st, c)));
+        }
+        Ok(w.kept.held.get(&i).filter(|_| w.kept.confirmed.contains(&Confirmed::Held(i))).cloned().map(Some))
     }
 
     /// Lean's `Kernel.whnf` or `Kernel.isDefEq` (`Kernel::query`): the auxiliary declarations `aux` in a transaction
@@ -393,21 +409,6 @@ impl BuildKernel {
                 w.finish()?;
                 w.request(&Request::ImportSection(module, section));
                 w.done().map(|_| ())
-            }
-            #[cfg(test)]
-            Self::Local(_) => unreachable!("file builds use the kernel process"),
-        }
-    }
-
-    /// Install the dependency `module` from stock's declarations, its `fragment`: its kernel section's BLAKE3 and bytes.
-    pub fn bootstrap_module(&mut self, module: NativeModule, fragment: Vec<u8>) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
-        match self {
-            Self::Background(w) => {
-                w.finish()?;
-                w.request(&Request::BootstrapModule(module, fragment));
-                let mut bytes = w.done()?;
-                let section = bytes.split_off(32);
-                Ok((bytes.try_into().expect("a section hash"), section))
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -588,24 +589,19 @@ impl Worker {
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
         self.kept.resolve(env);
-        let forms = self.kernel_forms(env, cs);
-        let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
-        // A declaration the elaborator refused is the refusal it recorded, and the kernel checks its replacement.
-        let mut replacements = Vec::new();
-        let mut kept_cs = Vec::with_capacity(cs.len());
-        for &c in &cs {
-            match self.refused_before.remove(&c.name) {
-                Some((message, fallback, replacement)) => {
-                    self.refused.push(Refusal { name: name(st, c.name), message, report: None, fallback });
-                    match replacement {
-                        Some(r) => replacements.push(r),
-                        None => kept_cs.push(c),
+        let mut forms = self.kernel_forms(env, cs);
+        for (&c, form) in cs.iter().zip(&mut forms) {
+            if let Some((message, fallback, replacement)) = self.refused_before.remove(&c.name) {
+                self.refused.push(Refusal { name: name(st, c.name), message, report: None, fallback });
+                if let Some(replacement) = replacement {
+                    if let Some(i) = env.index_of(c.name) {
+                        self.kept.held.insert(i, replacement.clone());
                     }
+                    *form = Some(replacement);
                 }
-                None => kept_cs.push(c),
             }
         }
-        let cs: Vec<&Const> = kept_cs.into_iter().chain(replacements.iter()).collect();
+        let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
         let cs = self.kept.unchecked(&cs, env);
         if cs.is_empty() { return Ok(()) }
         self.request(&Request::Check(Writer::transport(st, &cs)));
@@ -651,8 +647,16 @@ impl Worker {
         let mut layer = Layer { names: Vec::with_capacity(names.len()), keys: Vec::new() };
         for (n, k, wire) in names {
             layer.names.push(n);
-            if let Some(k) = k && !refused.iter().any(|r| r.fallback == Fallback::None && r.name == wire) && self.kept.confirm(k) {
-                layer.keys.push(k);
+            if let Some(k) = k {
+                let fallback = refused.iter().find(|r| r.name == wire).map(|r| r.fallback);
+                if let Some(fallback) = fallback
+                    && let Confirmed::At(i) | Confirmed::Held(i) = k
+                {
+                    self.kept.fallbacks.insert(i, fallback);
+                }
+                if fallback == Some(Fallback::None) || self.kept.confirm(k) {
+                    layer.keys.push(k);
+                }
             }
         }
         self.kept.tentative.push(layer);
@@ -671,6 +675,8 @@ struct Kept {
     /// The axioms the kernel holds for installations of the module's environment, by their positions
     /// (`BuildKernel::hold`).
     held: rustc_hash::FxHashMap<usize, Const>,
+    /// The fallback actually installed by the worker for a refused declaration, by installation position.
+    fallbacks: FxHashMap<usize, Fallback>,
     /// What was confirmed since the module started, which a module rollback discards.
     module: Option<Vec<Confirmed>>,
     /// The open tentative layers, oldest first.
@@ -732,6 +738,7 @@ impl Kept {
         assert!(self.module.is_none());
         self.module = Some(Vec::new());
         self.held.clear();
+        self.fallbacks.clear();
     }
     fn commit_module(&mut self) {
         self.module.take().expect("active module");
@@ -739,6 +746,7 @@ impl Kept {
     fn rollback_module(&mut self) {
         for k in self.module.take().expect("active module") { self.confirmed.remove(&k); }
         self.unresolved.clear();
+        self.fallbacks.clear();
     }
     /// A batch the worker installed as a tentative layer: what the environment has is confirmed by position, the
     /// rest once it is published.
@@ -761,7 +769,10 @@ impl Kept {
         let layers: Vec<Layer> = self.tentative.drain(depth..).collect();
         let keys: FxHashSet<Confirmed> = layers.iter().flat_map(|l| l.keys.iter().copied()).collect();
         let names: Vec<Name> = layers.into_iter().flat_map(|l| l.names).collect();
-        for k in &keys { self.confirmed.remove(k); }
+        for k in &keys {
+            self.confirmed.remove(k);
+            if let Confirmed::At(i) | Confirmed::Held(i) = k { self.fallbacks.remove(i); }
+        }
         if let Some(module) = &mut self.module { module.retain(|k| !keys.contains(k)); }
         self.unresolved.retain(|(n, _)| !names.contains(n));
         names
@@ -774,7 +785,7 @@ impl Kept {
 
 /// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
-    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::BootstrapModule(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Quit)
+    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Quit)
 }
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
@@ -847,9 +858,6 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             Request::WriteBootstrapImage(path, sections) => write_bootstrap_image(&path, &sections).map(|()| Vec::new()),
             Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
                 .map(|input| { *kernel = Kernel { input, to: super::ToKernel::new() }; Vec::new() }),
-            Request::BootstrapModule(m, fragment) => m.with_kernel(|module| kernel.input.bootstrap_module_artifact(module, fragment.as_slice()))
-                .map(|section| { let mut bytes = section.hash.to_vec(); bytes.extend(section.bytes); bytes })
-                .map_err(|e| e.to_string()),
             // A module the kernel cannot enter (an import clash) leaves no transaction behind.
             Request::BeginModule(m) => module.begin(kernel, m).map(|()| Vec::new()),
             Request::CommitModule(provenance) => module.commit(kernel, provenance).map(|(hash, mut bytes)| {
@@ -978,6 +986,26 @@ pub enum Fallback {
     None,
 }
 
+impl Fallback {
+    /// `addAsAxiom`'s checked replacement, with the refused declaration's name.
+    pub fn replacement(self, st: &mut Store, c: &Const) -> Option<Const> {
+        let (ty, lparams) = match self {
+            Self::AtType => (c.ty, c.lparams.clone()),
+            Self::Sorry => {
+                let sorry = st.names.of("sorryAx");
+                let one = st.lv.succ(crate::level::LevelStore::ZERO);
+                let f = st.cnst(sorry, &[one]);
+                let prop = st.prop();
+                let tt = st.names.of("Bool.true");
+                let tt = st.cnst(tt, &[]);
+                (st.apps(f, &[prop, tt]), Vec::new())
+            }
+            Self::None => return None,
+        };
+        Some(Const { name: c.name, lparams, ty, kind: Kind::Axiom, unsafe_: false })
+    }
+}
+
 /// Lean's `addDeclCore` checking a batch of asynchronously added declarations: the batch at once, and when the kernel
 /// refuses it, one declaration (or inductive block) at a time, a refused single declaration replaced as `addAsAxiom`
 /// does while the rest of the batch is checked against the environment with the replacement. A refused inductive
@@ -994,18 +1022,11 @@ fn check_recovering(kernel: &mut Kernel, st: &mut Store, cs: &[&Const]) -> Resul
             return Err(message);
         }
         let at_type = matches!(c.kind, Kind::Def { .. } | Kind::Thm { .. })
-            .then(|| Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Axiom, unsafe_: false });
+            .then(|| Fallback::AtType.replacement(st, c).unwrap());
         let fallback = if let Some(a) = at_type && attempt(kernel, st, &[&a])?.is_ok() {
             Fallback::AtType
         } else {
-            let sorry = st.names.of("sorryAx");
-            let one = st.lv.succ(crate::level::LevelStore::ZERO);
-            let f = st.cnst(sorry, &[one]);
-            let prop = st.prop();
-            let tt = st.names.of("Bool.true");
-            let tt = st.cnst(tt, &[]);
-            let ty = st.apps(f, &[prop, tt]);
-            let a = Const { name: c.name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false };
+            let a = Fallback::Sorry.replacement(st, c).unwrap();
             if attempt(kernel, st, &[&a])?.is_ok() { Fallback::Sorry } else { Fallback::None }
         };
         refused.push(Refusal { name: name(st, c.name), message, report, fallback });
@@ -1194,8 +1215,7 @@ mod tests {
         NativeModule { index, name: format!("Module{index}"), imports: Vec::new() }
     }
 
-    /// A dependency installed from stock's declarations, a module checked over it, and both installed again by a fresh
-    /// kernel from their sections alone.
+    /// A dependency, a module checked over it, and both installed again by a fresh kernel from their sections alone.
     #[test]
     fn sections_install_what_their_modules_committed() {
         let mut st = Store::empty();
@@ -1203,32 +1223,13 @@ mod tests {
         let a = Const { name: st.names.of("A"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         let a_ref = st.cnst(a.name, &[]);
         let b = Const { name: st.names.of("b"), lparams: vec![], ty: prop, kind: Kind::Def { value: a_ref, hints: Hints::Regular(1), all: Block::Alone, partial: false }, unsafe_: false };
-        let fragment = super::super::fragment::module_fragment(&st, &[&a]);
         let mut first = Vec::new();
-        for request in [register(0), register(1), Request::BootstrapModule(native(0), fragment)] {
+        for request in [register(0), register(1), Request::BeginModule(native(0)), Request::Check(Writer::transport(&st, &[&a])),
+            Request::CommitModule(Provenance::Source)] {
             send(&mut first, &request).unwrap();
         }
         let new_kernel = || Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
         let section = |result: Result<Vec<u8>, String>| { let mut bytes = result.unwrap(); let rest = bytes.split_off(32); (<[u8; 32]>::try_from(bytes).unwrap(), rest) };
-        // The dependency's section first: module 1 names its hash.
-        let mut kernel = new_kernel();
-        let mut output = Vec::new();
-        send(&mut first, &Request::Quit).unwrap();
-        requests(&mut kernel, &mut first.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
-        let mut output = output.as_slice();
-        for _ in 0..2 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
-        let dependency = section(receive::<Response>(&mut output).unwrap().result);
-        let module1 = NativeModule { index: 1, name: "Module1".into(), imports: vec![(0, dependency.0)] };
-        let mut second = Vec::new();
-        for request in [Request::BeginModule(module1.clone()), Request::Check(Writer::transport(&st, &[&b])), Request::CommitModule(Provenance::Source), Request::Quit] {
-            send(&mut second, &request).unwrap();
-        }
-        let mut output = Vec::new();
-        requests(&mut kernel, &mut second.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
-        let mut output = output.as_slice();
-        for _ in 0..2 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
-        let built = section(receive::<Response>(&mut output).unwrap().result);
-        // A fresh kernel installs both from their sections, written where an artifact would hold them.
         let dir = std::env::temp_dir().join(format!("leap-sections-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let at = |name: &str, (hash, bytes): &([u8; 32], Vec<u8>)| {
@@ -1236,14 +1237,31 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             SectionAt { path, offset: 0, len: bytes.len() as u64, hash: *hash }
         };
+        let run = |stream: Vec<u8>| { let mut output = Vec::new(); requests(&mut new_kernel(), &mut stream.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap(); output };
+        // The dependency's section first: module 1 names its hash.
+        send(&mut first, &Request::Quit).unwrap();
+        let output = run(first);
+        let mut output = output.as_slice();
+        for _ in 0..4 { assert!(receive::<Response>(&mut output).unwrap().result.unwrap().is_empty()); }
+        let dependency = section(receive::<Response>(&mut output).unwrap().result);
+        // Module 1 is checked by a kernel that installed its dependency from the section, written where an artifact would hold it.
+        let module1 = NativeModule { index: 1, name: "Module1".into(), imports: vec![(0, dependency.0)] };
+        let mut second = Vec::new();
+        for request in [register(0), register(1), Request::ImportSection(native(0), at("0", &dependency)), Request::BeginModule(module1.clone()),
+            Request::Check(Writer::transport(&st, &[&b])), Request::CommitModule(Provenance::Source), Request::Quit] {
+            send(&mut second, &request).unwrap();
+        }
+        let output = run(second);
+        let mut output = output.as_slice();
+        for _ in 0..5 { assert!(receive::<Response>(&mut output).unwrap().result.unwrap().is_empty()); }
+        let built = section(receive::<Response>(&mut output).unwrap().result);
+        // A fresh kernel installs both from their sections.
         let mut third = Vec::new();
         for request in [register(0), register(1), Request::ImportSection(native(0), at("0", &dependency)), Request::ImportSection(module1, at("1", &built)),
             Request::Declared(name(&st, a.name)), Request::Declared(name(&st, b.name)), Request::Quit] {
             send(&mut third, &request).unwrap();
         }
-        let mut kernel = new_kernel();
-        let mut output = Vec::new();
-        requests(&mut kernel, &mut third.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let output = run(third);
         let mut output = output.as_slice();
         for _ in 0..4 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
         for expected in [vec![1], vec![1]] {

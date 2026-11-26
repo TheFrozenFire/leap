@@ -1,0 +1,77 @@
+# Functions of the dependency lane (deps-lane.sh) and of the dependency sets' rebuild (deps-sets.sh), sourced after
+# lib.sh, with OUT (the run's directory) in $out and the checkout in $tree.
+
+# dedupe SET: SET's artifacts become hard links to the same-named artifacts of the published set and other parts' sets.
+dedupe() {
+  python3 - "$1" "$HOME/code/leap-scratch/deps"/* "$out"/*/set <<'PY'
+import os, sys
+new, *others = sys.argv[1:]
+have = {}
+for o in others:
+    d = os.path.join(o, 'artifacts')
+    if os.path.realpath(o) != os.path.realpath(new) and os.path.isdir(d):
+        for f in os.listdir(d):
+            have.setdefault(f, os.path.join(d, f))
+d = os.path.join(new, 'artifacts')
+for f in os.listdir(d):
+    p, q = os.path.join(d, f), have.get(f)
+    if q and not os.path.samefile(p, q) and os.path.getsize(p) == os.path.getsize(q):
+        os.unlink(p)
+        os.link(q, p)
+PY
+}
+
+# part P DEPS ENV...: part P over the set of part DEPS (none for core), with ENV for its remote-run. DEPS's set is this
+# run's when the run has part DEPS (OUT/parts.txt), once that part has ended: a part whose DEPS part is incomplete is
+# incomplete too. Otherwise it is the published one (deps_sets), which every VM has at the host's path. A part's end is
+# OUT/P.ended, complete or not.
+part() {
+  local p=$1 deps=$2 s try t input args=()
+  shift 2
+  if [ -e "$out/$p.done" ]; then touch "$out/$p.ended"; return 0; fi
+  if [ -n "$deps" ] && grep -qx "$deps" "$out/parts.txt"; then
+    while [ ! -e "$out/$deps.ended" ]; do sleep 60; done
+    if [ ! -e "$out/$deps.done" ]; then
+      echo "$p: not built, $deps incomplete" >> "$out/timing.txt"
+      touch "$out/$p.ended"
+      return 0
+    fi
+    input=$out/$deps/set
+    set -- "$@" "REMOTE_INPUT=$input"
+    args=("$input")
+  elif [ -n "$deps" ]; then
+    input=$HOME/code/leap-scratch/deps/$(deps_sets | awk -v p="$deps" '$2 == p {print $1; exit}')
+    args=("$input")
+  fi
+  t=$(date +%s)
+  for try in 1 2; do
+    s=0
+    (cd "$tree" && env "$@" "$REMOTE_DIR/remote-run" bench/remote/deps-part.sh "$out" "$p" "${args[@]}") >> "$out/$p.remote.log" 2>&1 || s=$?
+    if jq -e '.complete' "$out/$p/summary.json" > /dev/null 2>&1 && [ -s "$out/$p/set/modules.txt" ] &&
+      [ -s "$out/$p/set/format" ] && [ "$s" != 255 ]; then
+      dedupe "$out/$p/set"
+      touch "$out/$p.done"
+      # The dashboard's Aeneas end to end reads parts as they complete.
+      python3 -B "$HOME/code/leap/bench/dashboard/collect.py" > /dev/null || true
+      break
+    fi
+  done
+  echo "$p: exit $s, $(( $(date +%s) - t )) s" >> "$out/timing.txt"
+  touch "$out/$p.ended"
+}
+
+# deps_sets: the published sets, one NAME PART line each: deps/NAME is part PART's set (core's for our builds of Lean
+# and Lake; toolchain's, stock's Lean core, for the builds over Lean core alone, such as the Lean test suite's; mathlib's
+# for CompPoly and Aeneas; compstark-deps's for CompStark).
+deps_sets() { printf '%s\n' 'core core' 'lean toolchain' 'comppoly mathlib' 'aeneas mathlib' 'compstark compstark-deps'; }
+
+# deps_stale: whether the set of any part the run completed differs from the published one in format or modules.
+deps_stale() {
+  local p part
+  while read -r p part; do
+    [ -e "$out/$part.done" ] || continue
+    [ "$(cat "$out/$part/set/format" "$out/$part/set/modules.txt" | sha256sum)" = \
+      "$(cat "$HOME/code/leap-scratch/deps/$p/format" "$HOME/code/leap-scratch/deps/$p/modules.txt" 2> /dev/null | sha256sum)" ] || return 0
+  done < <(deps_sets)
+  return 1
+}
