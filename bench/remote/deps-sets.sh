@@ -2,7 +2,8 @@
 # deps-sets.sh SHA OUT: the projects' dependency sets made with revision SHA's elaborator, for a landing that changes the
 # artifact format (land runs it before its guard): the dependency lane's chain of the parts the sets need (toolchain,
 # core, mathlib, compstark-deps; no boards), in a worktree at SHA, into OUT (a directory under
-# ~/code/leap-scratch/validate-deps), resuming the parts an earlier run into OUT completed. OUT/deps then holds the sets
+# ~/code/leap-scratch/validate-deps), resuming the parts an earlier run into OUT completed with a revision of the same
+# artifact format (artifact-format.py key; OUT/format-key), as any revision of a format reads that format's sets. OUT/deps then holds the sets
 # as the shared data's deps directory does (deps-lib.sh's deps_sets, links to OUT/PART/set), which the guard reads and
 # deps-publish.sh OUT publishes. Exits nonzero unless every part completed.
 set -euo pipefail
@@ -11,14 +12,16 @@ source "$REMOTE_DIR/deps-lib.sh"
 sha=$(git -C "$HOME/code/leap" rev-parse --verify "$1^{commit}")
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
-if [ -e "$out/revision" ] && [ "$(cat "$out/revision")" != "$sha" ]; then
-  echo "deps-sets.sh: $out already belongs to a different revision" >&2
+key=$(cd "$HOME/code/leap" && python3 -B "$REMOTE_DIR/artifact-format.py" key "$sha")
+if [ -e "$out/format-key" ] && [ "$(cat "$out/format-key")" != "$key" ]; then
+  echo "deps-sets.sh: $out holds sets of another artifact format" >&2
   exit 1
 fi
+printf '%s\n' "$key" > "$out/format-key"
 tree=$(mktemp -d /tmp/deps-sets.XXXXXX)
 git -C "$HOME/code/leap" worktree add -q --detach "$tree" "$sha"
 trap 'git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
-printf '%s\n' "$sha" > "$out/revision"
+printf '%s\n' "$sha" >> "$out/revisions"
 parts=(toolchain core mathlib compstark-deps)
 printf '%s\n' "${parts[@]}" > "$out/parts.txt"
 rm -f "$out"/*.ended
