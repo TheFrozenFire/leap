@@ -686,8 +686,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// `show T from e` / `show T by tac`.
-    /// Lean's `elabShow`: `show T from e` is `have this : T := e; this`, whose type is `T`
-    /// structurally (as a `simp` or `rw` argument needs); `show T by tac` is `show T from by tac`.
+    /// Lean's `elabShow`: `show T from e` is `have this : T := e; this` elaborated against the expected type, its
+    /// type `T` structurally (as a `simp` or `rw` argument needs) and a coercion to the expected type applied to its
+    /// body; `show T by tac` is `show T from by tac`.
     pub fn elab_show(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let from = stx.arg(2);
         let val = if from.kind() == self.k.from_term {
@@ -704,10 +705,13 @@ impl<C: Core> Elab<C> {
             }
             Ok(t)
         })?;
-        let v = self.elab_ensuring(&val, Some(ty))?;
-        let this = self.m.n("this");
-        let b = self.m.st().bvar(0);
-        Ok(self.m.st().mk(E::Let(this, ty, v, b, true)))
+        let null = self.k.null;
+        let this = Syntax::with_info(crate::syntax::Node::Ident(self.m.n("this"), Vec::new()), stx.synth_info());
+        let ty = self.expr_syntax(ty);
+        let ty = Syntax::node(null, vec![Syntax::node(null, vec![Syntax::atom(":"), ty])]);
+        let decl = Syntax::node(self.k.let_id_decl, vec![Syntax::node(null, vec![this.clone()]), Syntax::node(null, vec![]), ty, Syntax::atom(":="), val]);
+        let have = Syntax::node(self.k.have_, vec![Syntax::atom("have"), self.empty_let_config(), Syntax::node(null, vec![decl]), Syntax::node(null, vec![]), this]);
+        self.elab_term(&have, expected, true, true)
     }
 
     fn expr_syntax_const(&mut self, c: Name) -> Syntax {
