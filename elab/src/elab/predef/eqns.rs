@@ -4,6 +4,7 @@ use super::super::Elab;
 use crate::core::Core;
 use crate::env::{Const, Block, Kind};
 use crate::expr::{E, Expr};
+use crate::meta::msg_data::MsgData;
 use crate::meta::{R, Transparency, err};
 use crate::name::Name;
 
@@ -217,6 +218,21 @@ impl<C: Core> Elab<C> {
         Ok(Some(name))
     }
 
+    /// Lean's `prependError prefix x`: an error of `f` as `prefix` followed by it, indented, at its own position.
+    pub(in crate::elab) fn prepend_error<T>(&mut self, prefix: MsgData, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        match f(self) {
+            Err(crate::meta::Ex::Error(e)) => {
+                let reference = e.reference().cloned();
+                let mut m = self.msg(MsgData::Compose(vec![prefix, MsgData::indent_d(MsgData::Captured(e))]));
+                if let Some(r) = reference {
+                    m.set_ref(&r);
+                }
+                Err(crate::meta::Ex::Error(m))
+            }
+            r => r,
+        }
+    }
+
     fn structural_unfold_eqn(&mut self, c: Name, name: Name) -> R<Option<Name>> {
         // Structural `mkUnfoldEq` uses the registered pre-definition, including unused lets.
         let Some(info) = self.m.env().structural.get(&c).cloned() else { return Ok(None) };
@@ -224,20 +240,24 @@ impl<C: Core> Elab<C> {
         let v = self.m.st().strip_mdata(info.value);
         let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
         let proof = if self.in_file && !rfl {
-            // `Structural.mkProof`'s `go` tries `simpMatch?` before splitting on the argument: the equations
-            // of the matchers it visits are realized within this realization.
-            let matchers = self.simp_match_visits(v);
-            self.with_aux_name_base(name, |me| -> R<()> {
-                for m in matchers {
-                    me.match_eqns(m)?;
-                }
-                Ok(())
-            })?;
-            self.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))?
+            // `Structural.mkProof`, under its `prependError`.
+            let prefix = crate::md!["failed to generate equational theorem for `", MsgData::ConstName(c), "`"];
+            self.prepend_error(prefix, |me| {
+                // `mkProof`'s `go` tries `simpMatch?` before splitting on the argument: the equations of the
+                // matchers it visits are realized within this realization.
+                let matchers = me.simp_match_visits(v);
+                me.with_aux_name_base(name, |me| -> R<()> {
+                    for m in matchers {
+                        me.match_eqns(m)?;
+                    }
+                    Ok(())
+                })?;
+                me.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))
+            })?
         } else {
             None
         };
-        let ty = self.let_to_have(ty)?;
+        let ty = self.m.let_to_have(ty)?;
         if let Some(value) = proof {
             self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
         } else {
@@ -257,7 +277,7 @@ impl<C: Core> Elab<C> {
             let lhs = self.m.st().apps(head, &xs);
             let eq = self.mk_eq(lhs, rhs)?;
             let ty = self.m.mk_forall(&xs, eq)?;
-            let ty = self.let_to_have(ty)?;
+            let ty = self.m.let_to_have(ty)?;
             let proof = self.mk_eq_refl(lhs)?;
             Ok((ty, self.m.mk_lambda(&xs, proof)?))
         })();
@@ -279,7 +299,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn realize_unfold_eq_statement(&mut self, p: &super::PreDef) -> R<()> {
         let name = self.eq_like_name(p.name, "eq_def");
         let (ty, rfl) = self.unfold_eq_type(p.name, &p.lparams, p.value, false)?;
-        let ty = self.let_to_have(ty)?;
+        let ty = self.m.let_to_have(ty)?;
         self.realize_eqn(name, p.lparams.clone(), ty, rfl);
         Ok(())
     }
