@@ -426,10 +426,7 @@ impl<C: Core> Elab<C> {
         }
         let previous = std::mem::replace(&mut self.decl_attrs, true);
         let publication = out.groups.into_iter().try_for_each(|group| {
-            self.begin_predef_group(&group)?;
-            for (name, attrs) in &group.members {
-                self.apply_decl_attrs_at(*name, attrs, false)?;
-            }
+            self.apply_predef_group_attrs(&group, |me, name, attrs| me.apply_decl_attrs_at(name, attrs, false))?;
             self.finish_predef_realizations(&group.realizations)?;
             for (name, attrs) in &group.members {
                 self.apply_decl_attrs_at(*name, attrs, true)?;

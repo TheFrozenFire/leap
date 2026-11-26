@@ -915,18 +915,15 @@ impl<C: Core> Elab<C> {
             let cliques = el.groups.len();
             let mut compiled = 0;
             for (i, group) in el.groups.into_iter().enumerate() {
-                self.with_unary_reducibility(group.from_unary, |me| {
-                    me.begin_predef_group(&group)?;
-                    for (name, attrs) in &group.members {
-                        if let Some((cmd, example)) = source(*name) {
-                            me.decl_modifiers(cmd, *name, example)?;
-                        }
-                        me.apply_decl_attrs_at(*name, attrs, false)?;
-                        if source(*name).is_some_and(|(cmd, _)| cmd.arg(1).kind() == me.k.abbrev) {
-                            let rec = crate::record::Record::Reducibility { name: *name, status: "reducible".into(), scope: None };
-                            me.m.add_entry(&rec);
-                            me.effects.entries.push(rec);
-                        }
+                self.apply_predef_group_attrs(&group, |me, name, attrs| {
+                    if let Some((cmd, example)) = source(name) {
+                        me.decl_modifiers(cmd, name, example)?;
+                    }
+                    me.apply_decl_attrs_at(name, attrs, false)?;
+                    if source(name).is_some_and(|(cmd, _)| cmd.arg(1).kind() == me.k.abbrev) {
+                        let rec = crate::record::Record::Reducibility { name, status: "reducible".into(), scope: None };
+                        me.m.add_entry(&rec);
+                        me.effects.entries.push(rec);
                     }
                     Ok(())
                 })?;
@@ -1614,8 +1611,20 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Publish a predefinition clique's recursive tags and apply its after-type-checking attributes.
+    pub(super) fn apply_predef_group_attrs(&mut self, group: &super::decl::PreDefGroup,
+        mut apply: impl FnMut(&mut Self, Name, &[Syntax]) -> R<()>) -> R<()> {
+        self.with_unary_reducibility(group.from_unary, |me| {
+            me.begin_predef_group(group)?;
+            for (name, attrs) in &group.members {
+                apply(me, *name, attrs)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Publish `recExt` before a declaration's attributes or realization environment can observe it.
-    pub(super) fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
+    fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
         if !group.recursive { return Ok(()); }
         for name in group.packed.into_iter().chain(group.members.iter().map(|(n, _)| *n)) {
             let record = crate::record::Record::Tag(crate::record::Tag::Recursive, name);
