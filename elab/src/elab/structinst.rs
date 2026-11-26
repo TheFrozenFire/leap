@@ -386,7 +386,7 @@ impl<C: Core> Elab<C> {
         let d = if self.m.st_ref().has_fvar(d) {
             self.map_struct_expr(d, &mut |me, e| {
                 if !me.m.st_ref().has_fvar(e) { return Ok(StructVisit::Done(e)); }
-                if me.m.is_prop(e) {
+                if me.m.is_prop(e)? {
                     let value = me.unfold_struct_lets(e, |me, id| me.m.fdecl(id).is_implementation_detail())?;
                     return Ok(StructVisit::Done(value));
                 }

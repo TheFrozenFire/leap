@@ -164,7 +164,7 @@ impl<C: Core> Elab<C> {
         if args.is_empty() {
             return Ok(None);
         }
-        let info = self.param_deps(f, args.len());
+        let info = self.param_deps(f, args.len())?;
         let kinds = Self::congr_kinds(&info);
         let backs: Vec<_> = info.iter().map(|p| p.back.clone()).collect();
         let saved = self.m.lctx();

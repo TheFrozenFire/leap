@@ -746,7 +746,7 @@ impl<C: Core> Elab<C> {
         let mut n = 0;
         for &x in xs.iter().skip(nparams).take(nfields) {
             let t = self.m.infer(x)?;
-            if self.m.is_prop(t) {
+            if self.m.is_prop(t)? {
                 n += 1;
             }
         }

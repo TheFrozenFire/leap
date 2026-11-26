@@ -192,6 +192,22 @@ pub struct Sync<C: Core> {
     insts_of: FxHashMap<u32, O>,
     /// IR functions building Lean's objects.
     pub f: Fns,
+    /// The frame of the last native simp callback, which the next continues (`callback_context`).
+    callback: Option<CallbackFrame<C::Point>>,
+}
+
+/// A native simp callback's frame after it ended: its base and last version, and what of the metavariables of the
+/// last version's state had been undone then (`Meta::undone_below`).
+struct CallbackFrame<P> {
+    versions: Vec<Version<P>>,
+    depth: usize,
+    undone: crate::meta::UndoneBelow,
+}
+
+impl<P> CallbackFrame<P> {
+    fn release(self) {
+        for v in self.versions { dec(v.obj); }
+    }
 }
 
 /// Lean gives a metavariable the index its context's counter has when it declares it
@@ -315,6 +331,7 @@ impl<C: Core> Sync<C> {
             converted_ctx: FxHashMap::default(),
             insts_of: FxHashMap::default(),
             f,
+            callback: None,
         }
     }
     /// The synchronization of a task that starts now in Lean code of the running one: its versions (objects
@@ -454,6 +471,7 @@ impl<C: Core> Sync<C> {
         crate::shared::clear_map(&mut self.ctx_of);
         crate::shared::clear_map(&mut self.by_last_slot);
         crate::shared::clear_map(&mut self.alternatives);
+        if let Some(frame) = self.callback.take() { frame.release(); }
     }
 }
 
@@ -980,6 +998,78 @@ fn isolate<C: Core, T>(rt: &mut Rt<MetaHost<C>>, swap: fn(&mut super::handles::H
     el.m.set_lctx(lctx);
     el.pending = pending;
     result
+}
+
+/// End a native simp callback's frame, keeping its base and last version for the next callback (`callback_context`),
+/// and go back to the caller's frame (`Sync::resume`). The contexts Lean code still holds are dropped with the frame's
+/// other versions, as a frame of their own would drop them.
+pub(super) fn stash_callback<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVersions<C::Point>) {
+    let sync = &mut rt.host.sync;
+    let mut versions = std::mem::take(&mut sync.versions);
+    let depth = std::mem::take(&mut sync.depth);
+    for (_, v) in sync.held.drain() { dec(v.obj); }
+    let top = if versions.len() > 1 { versions.pop() } else { None };
+    for v in versions.drain(1.min(versions.len())..) { dec(v.obj); }
+    if let Some(old) = sync.callback.take() { old.release(); }
+    match top {
+        Some(top) if top.point.is_some() => {
+            let undone = rt.elab().m.undone_below(C::point_saved(top.point.as_ref().expect("a version's point")));
+            versions.push(top);
+            rt.host.sync.callback = Some(CallbackFrame { versions, depth, undone });
+        }
+        top => {
+            for v in versions.into_iter().chain(top) { dec(v.obj); }
+        }
+    }
+    let sync = &mut rt.host.sync;
+    sync.versions = caller.versions;
+    sync.held = caller.held;
+    sync.depth = caller.depth;
+    sync.scanned_revision = None;
+}
+
+/// The metavariable context of a native simp callback's frame: the last callback's continued, when the engine
+/// extends its last version by new metavariables and new assignments alone (`Meta::grew_since`), else `initial`'s.
+/// Continued, the frame's base is now (a context Lean makes from nothing goes back to this callback's start), with the
+/// last context's counters, and the context is the last one with what the engine added since that the roots reach,
+/// as a version of its own. The last context is no version of the frame: Lean code that kept it gives it as a context
+/// made from nothing, as with a frame of its own.
+pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
+    debug_assert!(rt.host.sync.versions.is_empty(), "a callback's frame starts in a suspended caller's");
+    let Some(frame) = rt.host.sync.callback.take() else { return initial(rt, roots) };
+    let top = frame.versions.last().expect("a callback frame's last version");
+    let point = C::point_saved(top.point.as_ref().expect("a version's point"));
+    let m = &rt.elab().m;
+    if top.depth != m.mctx_depth() as usize || !m.grew_since(point, &frame.undone) {
+        frame.release();
+        return initial(rt, roots);
+    }
+    let CallbackFrame { mut versions, depth, .. } = frame;
+    let last = versions[1].obj;
+    let base = unsafe {
+        let empty = rt.host.sync.f.mctx_empty as O;
+        inc(empty);
+        let b = exclusive(with_counters(empty, unbx(ctor_get(last, mctx::MVAR_COUNTER)), unbx(ctor_get(last, mctx::LMVAR_COUNTER))));
+        ctor_set(b, mctx::DEPTH, bx(depth));
+        b
+    };
+    let point = rt.elab().m.point();
+    let n = rt.elab().m.num_mvars();
+    let pending = pending_of(rt);
+    let seq = versions[0].seq;
+    let old = std::mem::replace(&mut versions[0], Version { obj: base, point: Some(point), seq, mvars: n,
+        open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), llog: 0, depth, declared: IdSet::default(),
+        renamed: rt.host.hs.renamed.clone(), pending });
+    dec(old.obj);
+    let sync = &mut rt.host.sync;
+    sync.versions = versions;
+    sync.depth = depth;
+    sync.scanned_revision = None;
+    inc(last);
+    let r = hand_over(rt, last, roots)?;
+    let old = rt.host.sync.versions.remove(1);
+    dec(old.obj);
+    Ok(r)
 }
 
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
