@@ -168,7 +168,8 @@ struct AppState {
     args: Vec<Arg>,
     named: Vec<NamedArg>,
     expected: Option<Expr>,
-    eta_args: Vec<Expr>,
+    /// The eta arguments' locals and their parameters' names (`ElabAppArgs.State.etaArgs`).
+    eta_args: Vec<(Name, Expr)>,
     inst_mvars: Vec<u32>,
     implicit_errors: Vec<u32>,
     propagate_expected: bool,
@@ -1656,7 +1657,10 @@ impl<C: Core> Elab<C> {
             self.register_implicit_error(id, &reference, e);
         }
         if !s.eta_args.is_empty() {
-            e = self.m.mk_lambda(&s.eta_args.clone(), e)?;
+            // `mkLambdaFVars` over the locals, then `updateBinderNames` to the parameters' names.
+            let xs: Vec<Expr> = s.eta_args.iter().map(|&(_, x)| x).collect();
+            e = self.m.mk_lambda(&xs, e)?;
+            e = self.update_binder_names(e, &s.eta_args.iter().map(|&(n, _)| n).collect::<Vec<_>>());
         }
         let et = self.m.infer(e)?;
         if let Some(om) = s.result_out_param {
@@ -1745,9 +1749,25 @@ impl<C: Core> Elab<C> {
         let at = self.arg_expected_type(s);
         let name = self.inaccessible(x);
         let h = self.m.push_local(name, at, None, BI::Default, false);
-        s.eta_args.push(h);
+        s.eta_args.push((x, h));
         self.add_new_arg(s, h);
         Ok(())
+    }
+
+    /// Lean's `Expr.updateBinderNames`: the leading binders of `e` renamed to `names`, in order.
+    fn update_binder_names(&mut self, e: Expr, names: &[Name]) -> Expr {
+        let Some((&n, rest)) = names.split_first() else { return e };
+        match self.m.st_ref().get(e) {
+            E::Lam(_, bi, t, b) => {
+                let b = self.update_binder_names(b, rest);
+                self.m.st().lam(n, bi, t, b)
+            }
+            E::Pi(_, bi, t, b) => {
+                let b = self.update_binder_names(b, rest);
+                self.m.st().pi(n, bi, t, b)
+            }
+            _ => e,
+        }
     }
 
     /// Lean's `findNamedArgDependsOnCurrent?`, including binders exposed by reduction.
