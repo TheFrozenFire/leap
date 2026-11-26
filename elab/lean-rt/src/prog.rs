@@ -362,11 +362,7 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
             *data.add(i) = value;
             Some(r as u64)
         },
-        Bi::RefGet | Bi::RefTake => {
-            let v = unsafe { *cell_val(a[2] as O) };
-            if bi == Bi::RefTake { unsafe { *cell_val(a[2] as O) = bx(0); } } else { inc(v); }
-            Some(v as u64)
-        }
+        Bi::RefGet | Bi::RefTake => Some(unsafe { read_ref(a[2] as O, bi == Bi::RefTake) } as u64),
         Bi::RefPut => None,
         _ => unreachable!("{bi:?} is a scalar inline form"),
     }

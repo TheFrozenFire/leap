@@ -246,6 +246,7 @@ impl Compactor {
         let mut order: Vec<(O, usize)> = Vec::new();
         let mut at: rustc_hash::FxHashMap<usize, usize> = rustc_hash::FxHashMap::default();
         let mut replaced: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
+        let mut ref_values: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
         let mut end = HEADER + 8;
         let mut immutable = true;
         let mut todo = vec![root];
@@ -283,7 +284,13 @@ impl Compactor {
                     MPZ => 24 + 8 * mpz_limbs(&mpz_value(o)).len(),
                     THUNK | TASK | REF => {
                         immutable = false;
-                        let v = *cell_val(o);
+                        let v = if t == REF && shared_ref(o) {
+                            let value = read_ref(o, false);
+                            ref_values.insert(o as usize, Replacement(value));
+                            value
+                        } else {
+                            *cell_val(o)
+                        };
                         if v.is_null() {
                             return Err(fail("an unforced thunk".into()));
                         }
@@ -389,7 +396,8 @@ impl Compactor {
                     }
                     THUNK | TASK | REF => {
                         header(&mut out, if t == REF { 16 } else { 24 }, 0);
-                        put(&mut out, off + 8, ptr(*cell_val(o)));
+                        let value = ref_values.get(&(o as usize)).map_or_else(|| *cell_val(o), |v| v.0);
+                        put(&mut out, off + 8, ptr(value));
                     }
                     _ => unreachable!("sized above"),
                 }
@@ -402,6 +410,7 @@ impl Compactor {
             self.at.entry(x).or_insert(part_base + off);
         }
         self.replacements.extend(replaced.into_values());
+        self.replacements.extend(ref_values.into_values());
         self.size = start + end;
         Ok(Compacted { bytes: out, immutable })
     }

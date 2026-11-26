@@ -1933,9 +1933,7 @@ impl<H: Host> Rt<H> {
                 Op::RefRead { x, reference, take, a, n, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
-                        let cell = unsafe { cell_val(rd!(reference)) };
-                        let value = unsafe { *cell };
-                        if take { unsafe { *cell = bx(0); } } else { inc(value); }
+                        let value = unsafe { read_ref(rd!(reference), take) };
                         wr!(x, value as u64);
                         continue;
                     }
@@ -2616,7 +2614,7 @@ mod tests {
                 let result = rt.call(f, &[cell as u64]).unwrap() as O;
                 assert_eq!(result, value);
                 unsafe {
-                    assert_eq!(*cell_val(cell), if take { bx(0) } else { value });
+                    assert_eq!(*cell_val(cell), if take { std::ptr::null_mut() } else { value });
                     assert_eq!((*value).ref_count(), if take { 1 } else { 2 });
                 }
                 dec(result); dec(cell);
@@ -2682,7 +2680,13 @@ mod tests {
                     let cell = unsafe { alloc_cell(REF, old, bx(0)) };
                     unsafe {
                         set_cell_context(cell, context);
-                        if persistent { (*cell).rc.store(0, std::sync::atomic::Ordering::Relaxed); }
+                        if persistent {
+                            (*cell).rc.store(0, std::sync::atomic::Ordering::Relaxed);
+                            if !fail {
+                                mark_mt(old);
+                                dec(read_ref(cell, true));
+                            }
+                        }
                     }
                     let result = rt.call(f, &[cell as u64, value as u64]);
                     assert_eq!(result.is_err(), escaped && fail);
@@ -2690,11 +2694,11 @@ mod tests {
                     assert_eq!(rt.host.calls, usize::from(escaped));
                     unsafe {
                         assert_eq!(*cell_val(cell), if escaped && fail { old } else { value });
-                        assert_eq!(cell_context(cell), if escaped { ESCAPED_CONTEXT } else { 7 });
+                        assert_eq!(cell_context(cell), if escaped && !persistent { ESCAPED_CONTEXT } else { context });
                         if persistent { (*cell).rc.store(1, std::sync::atomic::Ordering::Relaxed); }
                     }
                     dec(cell);
-                    assert!(unsafe { is_exclusive(old) && is_exclusive(value) });
+                    assert!(unsafe { sole_reference(old) && sole_reference(value) });
                     dec(old); dec(value);
                     assert!(rt.frames.is_empty());
                     assert_eq!(rt.stack.top, 0);

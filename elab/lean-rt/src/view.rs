@@ -280,12 +280,15 @@ impl<'a> Ref<'a, Str> {
 }
 
 impl<'a, T> Ref<'a, StRef<T>> {
-    /// The value the cell holds, borrowed while the runtime is: nothing replaces it while no Lean code runs.
+    /// The value of a thread-local reference, borrowed while its runtime is.
     #[inline(always)]
     pub fn get<'r, H: Host>(self, _rt: &'r Rt<H>) -> Ref<'r, T> where 'a: 'r {
         #[cfg(feature = "rc-check")]
         assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == REF, "a cell view of another value");
-        unsafe { Ref::from_raw(*cell_val(self.raw())).cast() }
+        unsafe {
+            assert!(!shared_ref(self.raw()), "a shared reference requires an owning read");
+            Ref::from_raw(*cell_val(self.raw())).cast()
+        }
     }
 
     /// Replace the cell's value, taking ownership of the reference the cell held.

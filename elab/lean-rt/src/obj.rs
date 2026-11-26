@@ -7,7 +7,7 @@
 use num_bigint::BigInt;
 use std::alloc::{Layout, alloc, dealloc};
 use std::ptr;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
 use crate::layout;
 
 #[repr(C)]
@@ -764,6 +764,76 @@ pub unsafe fn set_cell_context(o: O, context: usize) {
 pub unsafe fn cell_val(o: O) -> *mut O {
     unsafe { (o as *mut u8).add(layout::CELL_VALUE as usize) as *mut O }
 }
+
+/// Persistent references also communicate between threads, even though their count does not change.
+#[inline(always)]
+pub unsafe fn shared_ref(o: O) -> bool {
+    unsafe { (*o).ref_count() <= 0 }
+}
+
+/// The atomic payload of an already published reference.
+unsafe fn ref_payload<'a>(o: O) -> &'a AtomicPtr<Header> {
+    unsafe { AtomicPtr::from_ptr(cell_val(o)) }
+}
+
+/// Read a reference, taking its ownership token if requested.
+#[inline(always)]
+pub unsafe fn read_ref(o: O, take: bool) -> O {
+    unsafe {
+        if shared_ref(o) { return read_shared_ref(o, take); }
+        let slot = cell_val(o);
+        let value = *slot;
+        assert!(!value.is_null(), "an empty reference");
+        if take { *slot = ptr::null_mut(); } else { inc(value); }
+        value
+    }
+}
+
+#[cold]
+unsafe fn read_shared_ref(o: O, take: bool) -> O {
+    unsafe {
+        let payload = ref_payload(o);
+        loop {
+            // Taking the cell's reference keeps the object alive until we can duplicate it.
+            let value = payload.swap(ptr::null_mut(), Ordering::Acquire);
+            if !value.is_null() {
+                if !take {
+                    inc(value);
+                    payload.store(value, Ordering::Release);
+                }
+                return value;
+            }
+            std::hint::spin_loop();
+        }
+    }
+}
+
+/// Give an empty shared cell its new value. The caller holds the token moved out by `take`.
+pub(crate) unsafe fn put_shared_ref(o: O, value: O) {
+    mark_mt(value);
+    let slot = unsafe { ref_payload(o) };
+    assert!(slot.compare_exchange(ptr::null_mut(), value, Ordering::Release, Ordering::Relaxed).is_ok(),
+        "put on a shared reference requires taking its old value");
+}
+
+/// Replace a full shared cell, transferring its reference to the caller.
+pub(crate) unsafe fn swap_shared_ref(o: O, value: O) -> O {
+    mark_mt(value);
+    let slot = unsafe { ref_payload(o) };
+    let mut previous = slot.load(Ordering::Relaxed);
+    loop {
+        if !previous.is_null() {
+            match slot.compare_exchange_weak(previous, value, Ordering::AcqRel, Ordering::Relaxed) {
+                Ok(value) => return value,
+                Err(current) => previous = current,
+            }
+        } else {
+            std::hint::spin_loop();
+            previous = slot.load(Ordering::Relaxed);
+        }
+    }
+}
+
 #[inline(always)]
 pub unsafe fn cell_fun(o: O) -> *mut O {
     unsafe { (o as *mut u8).add(layout::CELL_FUN as usize) as *mut O }
@@ -1095,16 +1165,13 @@ impl<'a> Ref<'a> {
     pub fn scalar_field<S: Copy>(self, n: usize, off: usize) -> S {
         unsafe { (ctor_scalar(self.0, n, off) as *const S).read_unaligned() }
     }
-    /// The value of a cell (`ST.Ref`, thunk or task), borrowed while the runtime is: nothing replaces it while no
-    /// Lean code runs.
+    /// Borrow the value of a cell that the runtime can keep unchanged.
     #[inline(always)]
     pub fn cell<'r, H: crate::interp::Host>(self, _rt: &'r crate::interp::Rt<H>) -> Ref<'r> where 'a: 'r {
-        Ref(unsafe { *cell_val(self.0) }, std::marker::PhantomData)
-    }
-    /// Store `v` in a cell (`ST.Ref.set`), giving back the value it held.
-    #[inline(always)]
-    pub fn cell_replace<H: crate::interp::Host>(self, _rt: &mut crate::interp::Rt<H>, v: Obj) -> Obj {
-        unsafe { Obj::from_raw(std::mem::replace(&mut *cell_val(self.0), v.into_raw())) }
+        unsafe {
+            assert!(tag(self.0) != REF || !shared_ref(self.0), "a shared reference requires an owning read");
+            Ref(*cell_val(self.0), std::marker::PhantomData)
+        }
     }
 }
 
@@ -1259,9 +1326,9 @@ pub unsafe fn sole_reference(o: O) -> bool {
 
 /// Share `o` and everything it reaches between threads (`lean_mark_mt`): their counts become atomic. The traversal
 /// stops at persistent objects and at objects already shared. The calling thread owns every object it marks, and
-/// publishes `o` to another thread only after marking it, through a release/acquire handoff. A shared graph holds
-/// only values that never change: the mutable cells (references, promises, unfinished tasks and unforced thunks)
-/// change without synchronization, so marking one is a bug and panics. An `EXTERNAL_FIELDS` object's carried tag and
+/// publishes `o` to another thread only after marking it, through a release/acquire handoff. Reference cells
+/// synchronize access to their payloads. Promises, unfinished tasks and unforced thunks belong to one scheduler.
+/// An `EXTERNAL_FIELDS` object's carried tag and
 /// fields are a cache its host fills, borrowed from the host's tables, so a shared one carries none: native code asks
 /// the host of the thread it runs on.
 pub fn mark_mt(o: O) {
@@ -1276,13 +1343,14 @@ pub fn mark_mt(o: O) {
                 continue;
             }
             match (*o).tag {
-                REF | PROMISE => panic!("mark_mt: a mutable cell (tag {}) cannot be shared between threads", (*o).tag),
+                REF => set_cell_context(o, ESCAPED_CONTEXT),
+                PROMISE => panic!("mark_mt: a promise belongs to its scheduler"),
                 TASK | THUNK if (*cell_val(o)).is_null() => panic!("mark_mt: an unfinished task or unforced thunk cannot be shared between threads"),
                 EXTERNAL => retire_external_fields(o),
                 _ => {}
             }
-            (*o).rc.store(-count, Ordering::Relaxed);
             children(o, &mut todo);
+            (*o).rc.store(-count, Ordering::Relaxed);
         }
     }
 }
@@ -1315,13 +1383,14 @@ pub fn mark_persistent(o: O) {
                 mt_inc(o, 1);
                 continue;
             }
-            (*o).rc.store(0, Ordering::Relaxed);
             children(o, &mut todo);
+            (*o).rc.store(0, Ordering::Relaxed);
         }
     }
 }
 
-/// The objects `o` points to.
+/// The objects `o` keeps alive through borrowable edges. A published reference can replace its value
+/// at any time. Take an owning snapshot with `read_ref` to traverse its payload.
 pub unsafe fn children(o: O, out: &mut Vec<O>) {
     unsafe {
         let t = (*o).tag;
@@ -1341,6 +1410,7 @@ pub unsafe fn children(o: O, out: &mut Vec<O>) {
                         out.push(*closure_args(o).add(i));
                     }
                 }
+                REF if shared_ref(o) => {}
                 PROMISE | REF | THUNK | TASK => {
                     out.push(*cell_val(o));
                     out.push(*cell_fun(o));
@@ -1850,13 +1920,48 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "mutable cell")]
-    fn marking_refuses_a_mutable_cell() {
+    #[should_panic(expected = "belongs to its scheduler")]
+    fn marking_refuses_a_pending_promise() {
         unsafe {
             let cell = alloc_ctor(0, 0, 8);
-            (*cell).tag = REF;
+            (*cell).tag = PROMISE;
             *cell_val(cell) = bx(0);
             mark_mt(cell);
+        }
+    }
+
+    #[test]
+    fn reference_payloads_are_retained_through_parallel_updates() {
+        use std::sync::Barrier;
+        for persistent in [false, true] {
+            let reference = unsafe { alloc_cell(REF, mk_string("first"), bx(0)) };
+            if persistent { mark_persistent(reference); } else { mark_mt(reference); }
+            let address = reference as usize;
+            let start = Barrier::new(2);
+            std::thread::scope(|threads| {
+                threads.spawn(|| unsafe {
+                    start.wait();
+                    for _ in 0..200 {
+                        let value = Obj::from_raw(read_ref(address as O, false));
+                        assert!(matches!(str_ref(value.borrow().raw()), "first" | "second" | "third"));
+                    }
+                });
+                start.wait();
+                for _ in 0..200 {
+                    unsafe {
+                        let previous = Obj::from_raw(read_ref(reference, true));
+                        assert!(matches!(str_ref(previous.borrow().raw()), "first" | "third"));
+                        put_shared_ref(reference, mk_string("second"));
+                        let previous = Obj::from_raw(swap_shared_ref(reference, mk_string("third")));
+                        assert_eq!(str_ref(previous.borrow().raw()), "second");
+                    }
+                }
+            });
+            if persistent {
+                // This fixture owns the cell, and its other reader has left.
+                unsafe { (*reference).rc.store(1, Ordering::Relaxed); }
+            }
+            dec(reference);
         }
     }
 

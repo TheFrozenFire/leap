@@ -48,9 +48,15 @@ pub(crate) fn stored<H: Host>(rt: &mut Rt<H>, target: O, value: O) -> R<O> {
     if unsafe { !is_persistent(target) && cell_context(target) == H::cell_context(rt) } { return Ok(value); }
     let previous = unsafe { *cell_val(target) };
     let previous = if previous.is_null() { bx(0) } else { previous };
+    let result = retain_stored(rt, value, previous);
+    unsafe { set_cell_context(target, ESCAPED_CONTEXT); }
+    result
+}
+
+/// Convert an owned value for storage outside its current native context.
+fn retain_stored<H: Host>(rt: &mut Rt<H>, value: O, previous: O) -> R<O> {
     let result = H::retain_cell_value(rt, value, previous);
     dec(value);
-    unsafe { set_cell_context(target, ESCAPED_CONTEXT); }
     result
 }
 
@@ -62,9 +68,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_get(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
-        let v = unsafe { *cell_val(r.raw()) };
-        inc(v);
-        o(v)
+        o(unsafe { read_ref(r.raw(), false) })
     }
 }
 crate::prim! {
@@ -76,6 +80,11 @@ crate::prim! {
 
 /// Store an owned value with the same escaped-cell handling as `ST.Prim.Ref.put`.
 pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: O, value: O) -> R<()> {
+    if unsafe { shared_ref(reference) } {
+        let value = retain_stored(rt, value, bx(0))?;
+        unsafe { put_shared_ref(reference, value); }
+        return Ok(());
+    }
     let value = stored(rt, reference, value)?;
     unsafe {
         let p = cell_val(reference);
@@ -87,9 +96,15 @@ pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: O, value: O) -> R<()> {
 }
 /// Replace a cell's value, transferring its previous reference to the caller.
 pub(crate) fn swap_ref<H: Host>(rt: &mut Rt<H>, reference: O, value: Obj) -> R<Obj> {
+    if unsafe { shared_ref(reference) } {
+        let previous = unsafe { Obj::from_raw(read_ref(reference, false)) };
+        let value = retain_stored(rt, value.into_raw(), previous.borrow().raw())?;
+        return o(unsafe { swap_shared_ref(reference, value) });
+    }
     let value = stored(rt, reference, value.into_raw())?;
     unsafe {
         let previous = std::mem::replace(&mut *cell_val(reference), value);
+        assert!(!previous.is_null(), "an empty reference");
         o(previous)
     }
 }
@@ -101,12 +116,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_take(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
-        unsafe {
-            let p = cell_val(r.raw());
-            let old = *p;
-            *p = bx(0);
-            o(old)
-        }
+        o(unsafe { read_ref(r.raw(), true) })
     }
 }
 crate::prim! {
