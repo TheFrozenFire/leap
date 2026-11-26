@@ -1384,3 +1384,21 @@ fn replace_clears_the_hypothesis_it_shadows() {
 fn eqn_statements_use_caller_options() {
     check_project(&[("CompPoly", include_str!("fixtures/eqn_statement_caller_options.lean"))]);
 }
+
+/// `open _root_.A in` opens the root namespace `A`.
+#[test]
+fn open_root_namespace_in() {
+    check_project(&[("CompPoly", include_str!("fixtures/open_root_namespace.lean"))]);
+}
+
+/// A scoped instance named `A.b` outside any namespace is declared in namespace `A`.
+#[test]
+fn scoped_instance_with_namespaced_name() {
+    check_project(&[("CompPoly", include_str!("fixtures/scoped_instance_namespaced_name.lean"))]);
+}
+
+/// `decreasing_by` proves its goals outside the exported scope, where a private lemma is visible.
+#[test]
+fn decreasing_by_uses_private_lemma() {
+    check_project(&[("CompPoly", include_str!("fixtures/decreasing_by_private_lemma.lean"))]);
+}

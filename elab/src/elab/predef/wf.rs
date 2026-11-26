@@ -584,6 +584,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `solveDecreasingGoals`: the decreasing goals of `value`, grouped by the calling function, closed by
     /// its `decreasing_by` tactic or `clean_wf; decreasing_tactic`.
     fn solve_decreasing_goals(&mut self, fun_names: &[Name], ap: &ArgsPacker, decr: &[Option<Syntax>], value: Expr) -> R<Expr> {
+        // Entering proofs (`withoutExporting`): a private declaration is in scope for them.
+        self.with_exporting(false, |me| me.solve_decreasing_goals_core(fun_names, ap, decr, value))
+    }
+
+    fn solve_decreasing_goals_core(&mut self, fun_names: &[Name], ap: &ArgsPacker, decr: &[Option<Syntax>], value: Expr) -> R<Expr> {
         let goals = self.mvars_no_delayed_pub(value);
         let goals = self.assign_subsumed(goals);
         let mut groups: Vec<Vec<u32>> = vec![Vec::new(); fun_names.len()];
@@ -742,7 +747,8 @@ impl<C: Core> Elab<C> {
             let E::Pi(_, _, arg_type, _) = self.m.st_ref().get(t) else { return err("wfRecursion: expected unary function type") };
             let measures = match measures.into_iter().collect::<Option<Vec<_>>>() {
                 Some(m) => m,
-                None => self.guess_lex(preds, &processed, &perms, &ap)?,
+                // Generating a proof (`withoutExporting`).
+                None => self.with_exporting(false, |me| me.guess_lex(preds, &processed, &perms, &ap))?,
             };
             // `elabWFRel` and its continuation under `withDeclName` of the unary function: `mkFix` in an environment
             // that is discarded (`withoutModifyingEnv'`), the constants its tactics made unfolded (`unfoldDeclsFrom`).
