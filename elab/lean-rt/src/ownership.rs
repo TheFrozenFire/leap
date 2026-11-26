@@ -267,7 +267,11 @@ impl Check<'_> {
                     let Arg::Var(y) = a else { st.free.insert(p.x); continue };
                     if let Some(&k) = st.known.get(y) { st.known.insert(p.x, k); }
                     if let Some(&t) = self.shared.get(y) { self.shared.insert(p.x, t); }
-                    if !counted(&p.ty) { continue; }
+                    // An object passed for a scalar is one: what it owns ends with it.
+                    if !counted(&p.ty) {
+                        if self.counted.contains(y) { let _ = self.take(&mut st, *y, ""); }
+                        continue;
+                    }
                     // A scalar passed for an object: the parameter holds no reference.
                     if !self.counted.contains(y) { st.free.insert(p.x); continue; }
                     if p.borrow {
