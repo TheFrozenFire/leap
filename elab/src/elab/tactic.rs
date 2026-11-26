@@ -522,8 +522,7 @@ impl<C: Core> Elab<C> {
                 rhs.arg(1)
             };
             let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), self.empty_let_config(), decl, Syntax::node(self.k.null, vec![]), body]);
-            let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
-            return self.tac_refine(&t, goals);
+            return self.refine_lift(t, goals);
         }
         if k == kk.tactic_injection {
             return self.tac_injection(stx, goals);
