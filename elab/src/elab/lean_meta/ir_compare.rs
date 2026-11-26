@@ -5,23 +5,45 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// Symbol references occupy specific fields of Lean.Compiler.IR.Basic. Names assembled by the
 /// program as data are compared as data.
 #[derive(Clone, Copy)]
-enum Role { Data, Decl, Body, Expr, Alts, Alt, DeclInfo, SymbolOption, Symbol, InitEntry }
+enum Role {
+    Data, Decl, Body, Expr, Alts, Alt, DeclInfo, SymbolOption, Symbol, InitEntry,
+    CtorInfo, Params, Param, Types, Type,
+}
 
 impl Role {
     fn field(self, tag: u8, index: usize, arity: usize) -> Self {
         match (self, tag, index) {
             (Self::Decl, _, 0) => Self::Symbol,
+            (Self::Decl, _, 1) => Self::Params,
+            (Self::Decl, _, 2) => Self::Type,
             (Self::Decl, 0, 3) => Self::Body,
             (Self::Decl, 0, 4) => Self::DeclInfo,
             (Self::DeclInfo, _, 0) => Self::SymbolOption,
             (Self::SymbolOption, 1, 0) => Self::Symbol,
+            (Self::Body, 0, 1) | (Self::Body, 5, 4) | (Self::Body, 9, 2) => Self::Type,
             (Self::Body, 0, 2) => Self::Expr,
+            (Self::Body, 1, 1) => Self::Params,
             (Self::Body, 1, 2) => Self::Body,
+            (Self::Body, 9, 0) => Self::Symbol,
             (Self::Body, 9, 3) => Self::Alts,
             (Self::Body, 0..=8, i) if i + 1 == arity => Self::Body,
+            (Self::Expr, 0, 0) | (Self::Expr, 2, 1) | (Self::Alt, 0, 0) => Self::CtorInfo,
             (Self::Expr, 6 | 7, 0) => Self::Symbol,
+            (Self::Expr, 9, 0) | (Self::Param, 0, 1) => Self::Type,
+            (Self::Type, 10, 0) => Self::SymbolOption,
+            (Self::Type, 11, 0) | (Self::CtorInfo, 0, 0) => Self::Symbol,
+            (Self::Type, 10 | 11, 1) => Self::Types,
             (Self::Alt, 0, 1) | (Self::Alt, 1, 0) => Self::Body,
             (Self::InitEntry, _, 0 | 1) => Self::Symbol,
+            _ => Self::Data,
+        }
+    }
+
+    fn item(self) -> Self {
+        match self {
+            Self::Alts => Self::Alt,
+            Self::Params => Self::Param,
+            Self::Types => Self::Type,
             _ => Self::Data,
         }
     }
@@ -59,7 +81,7 @@ fn objects(
         } else {
             match t {
                 ARRAY => {
-                    let item = if matches!(role, Role::Alts) { Role::Alt } else { Role::Data };
+                    let item = role.item();
                     array_size(a) == array_size(b) && (0..array_size(a)).all(|i| {
                         objects(array_get(a, i), array_get(b, i), item, equal_data, symbol)
                     })
@@ -150,7 +172,7 @@ fn shape(d: O) -> u64 {
                 n.hash(hash);
                 for i in 0..n { visit(ctor_get(o, i), role.field(t, i, n), hash); }
             } else if t == ARRAY {
-                let item = if matches!(role, Role::Alts) { Role::Alt } else { Role::Data };
+                let item = role.item();
                 let n = array_size(o);
                 n.hash(hash);
                 for i in 0..n { visit(array_get(o, i), item, hash); }
@@ -349,6 +371,29 @@ mod tests {
         let stock = [call("f", old.clone()), constant(old, 4)];
         let ours = [call("f", new.clone()), constant(new, 5)];
         assert!(compare(&ours, &stock).is_none());
+    }
+
+    #[test]
+    fn ir_renamed_inductive_constructor() {
+        let make = |ctor: &str, index: usize| {
+            let info = Obj::ctor(0, [name(ctor), Obj::scalar(index), Obj::scalar(0), Obj::scalar(0), Obj::scalar(0)], 0);
+            decl(name("f"), Obj::ctor(0, [info, Obj::array(std::iter::empty())], 0))
+        };
+        let old_ctor = "Packet._hyg.1.mk";
+        let new_ctor = "Packet._hyg.2.mk";
+        let stock = make(old_ctor, 0);
+        let ours = make(new_ctor, 0);
+        let changed_tag = make(new_ctor, 1);
+        let wrong_ctor = make("Packet._hyg.2.other", 0);
+        let old_packet = name("Packet._hyg.1");
+        let new_packet = name("Packet._hyg.2");
+        let aliases = FxHashMap::from_iter([(NameKey(old_packet.borrow().raw()), NameKey(new_packet.borrow().raw()))]);
+        let equal = |other: &Obj| {
+            objects(other.borrow().raw(), stock.borrow().raw(), Role::Decl, &mut FxHashSet::default(), &mut |a, b| same_import(a, b, &aliases))
+        };
+        assert!(equal(&ours));
+        assert!(!equal(&changed_tag));
+        assert!(!equal(&wrong_ctor));
     }
 
     #[test]
