@@ -168,7 +168,8 @@ vm_up() {
   # A shared VM's other slots may be setting it up too. A worker's own VM (REMOTE_VM) gets the job environment only: its
   # disk and checkouts are the worker's.
   if [ -n "${REMOTE_VM:-}" ]; then
-    vm_ssh "$id" "OWN=1 bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 || { say "$id: vm-setup.sh failed"; return 1; }
+    vm_ssh "$id" "OWN=1 CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+      { say "$id: vm-setup.sh failed"; return 1; }
   else
     (flock 9 && vm_prepare_disk "$id" "$role") 9>> "$R/lock/$id.setup" || return 1
   fi
