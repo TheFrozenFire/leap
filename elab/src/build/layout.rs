@@ -15,6 +15,8 @@ pub struct Layout {
     /// The project's modules that cannot be built, each with why: it imports a module that is neither a project module
     /// before it nor in the dependency set, or one of these. They are not in the layout; a build that selects one fails.
     pub unbuildable: rustc_hash::FxHashMap<String, String>,
+    /// Whether each module, by build-order index, is one of a probe's modules without source ([`Layout::probe`]).
+    pub sourceless: Vec<bool>,
 }
 
 impl Layout {
@@ -23,6 +25,18 @@ impl Layout {
     /// checkout and that the set does not have) in the export's order, which is an import order. A project module imports
     /// project modules and the set's modules; one that imports anything else is unbuildable.
     pub fn new(deps: &super::deps::DependencySet, export: &Path, project: &Path) -> Layout {
+        Layout::place(deps, export, project, false)
+    }
+
+    /// The layout of a probe of one module (a tactic dump), whose checkout holds that module's source alone, over the
+    /// dependency set `deps` without that module: the export's other modules outside the set (the stock command prefix
+    /// the probe imports, the project's modules it imports) are project modules without source, which stock's stand in
+    /// for.
+    pub fn probe(deps: &super::deps::DependencySet, export: &Path, project: &Path) -> Layout {
+        Layout::place(deps, export, project, true)
+    }
+
+    fn place(deps: &super::deps::DependencySet, export: &Path, project: &Path, probe: bool) -> Layout {
         let read = |f: &str| std::fs::read_to_string(export.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
         let stock_names: Vec<String> = read("modules.txt").lines().map(String::from).collect();
         let stock_imports: Vec<Vec<(usize, String)>> = (read("imports.txt").lines())
@@ -40,8 +54,10 @@ impl Layout {
         let mut stock = vec![usize::MAX; names.len()];
         let mut index: rustc_hash::FxHashMap<String, usize> = names.iter().enumerate().map(|(k, n)| (n.clone(), k)).collect();
         let mut unbuildable = rustc_hash::FxHashMap::default();
+        let mut sourceless = vec![false; names.len()];
         for (i, name) in stock_names.iter().enumerate() {
-            if !source(project, name).is_file() || index.contains_key(name) { continue; }
+            let has_source = source(project, name).is_file();
+            if !(has_source || probe) || index.contains_key(name) { continue; }
             let k = names.len();
             let own: Result<Vec<_>, String> = stock_imports[i].iter().map(|(j, f)| {
                 let imported = &stock_names[*j];
@@ -59,8 +75,9 @@ impl Layout {
             names.push(name.clone());
             imports.push(own);
             stock.push(i);
+            sourceless.push(!has_source);
         }
-        Layout { deps: deps.modules.len(), names, imports, stock, unbuildable }
+        Layout { deps: deps.modules.len(), names, imports, stock, unbuildable, sourceless }
     }
 
     /// Stock's visibility rows of the project's modules (the stock export's `visibility.jsonl`), by stock index, to

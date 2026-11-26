@@ -61,6 +61,15 @@ impl DependencySet {
         DependencySet { dir: self.dir, modules }
     }
 
+    /// The set without `module`, which none of its other modules imports: a probe builds it ([`super::layout::Layout::probe`]).
+    pub fn without(self, module: &str) -> DependencySet {
+        let modules: Vec<Module> = self.modules.into_iter().filter(|m| m.header.module != module).collect();
+        if let Some(m) = modules.iter().find(|m| m.header.direct.iter().any(|d| d.module == module)) {
+            panic!("{}: {} imports {module}, which a probe builds", self.dir.display(), m.header.module);
+        }
+        DependencySet { dir: self.dir, modules }
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.modules.iter().map(|m| m.header.module.as_str())
     }
