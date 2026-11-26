@@ -76,7 +76,7 @@ lean_rt::prim! {
         let mut indices = FxHashMap::default();
         for (i, e) in fvars.iter().enumerate() {
             if let ExprView::Fvar(v) = e.view(rt)? {
-                indices.entry(lean_rt::name::NameKey(v.fvar_id(rt)?.raw())).or_insert(i);
+                indices.entry(NameKey(v.fvar_id(rt)?)).or_insert(i);
             }
         }
         let mut deps = FxHashSet::default();
@@ -86,7 +86,7 @@ lean_rt::prim! {
             if !seen.insert(e.addr()) || !has_fvar(rt, e)? { continue; }
             let v = e.view(rt)?;
             if let ExprView::Fvar(f) = v {
-                if let Some(&i) = indices.get(&lean_rt::name::NameKey(f.fvar_id(rt)?.raw())) { deps.insert(i); }
+                if let Some(&i) = indices.get(&NameKey(f.fvar_id(rt)?)) { deps.insert(i); }
             }
             todo.extend(children(rt, v)?);
         }
@@ -274,8 +274,8 @@ lean_rt::prim! {
     /// The constant `name` of the environment, through the environment's own lookup.
     fn grind_const_info[C: Core](rt: H<C>, name: Obj<lean::Name>, mctx: Ref<Any>, ms: Ref<Any>, cctx: Ref<Any>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Obj<IoResult<lean::ConstantInfo>> {
         let env = cs.get(rt).env().to_owned();
-        let Some(info) = super::super::env::lookup_constant(rt, env.borrow().raw(), name.borrow().raw())? else { return rt.fallback_fn((name, mctx, ms, cctx, cs, w)) };
-        Ok(io_ok(info.into_info()))
+        let Some(info) = super::super::env::lookup_constant_info(rt, env.borrow(), name.borrow())? else { return rt.fallback_fn((name, mctx, ms, cctx, cs, w)) };
+        Ok(io_ok(info))
     }
 }
 
@@ -291,7 +291,7 @@ fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, root: E, state: Ref<StRef<lean::Cor
         let v = e.view(rt)?;
         if let ExprView::Const(c) = v {
             let name = c.decl_name(rt)?;
-            let key = lean_rt::name::NameKey(name.raw());
+            let key = NameKey(name);
             let candidate = match constants.get(&key) {
                 Some(&value) => value,
                 None => {
@@ -335,7 +335,7 @@ lean_rt::prim! {
 }
 
 /// Find an erased FVarId key in a Lean hash map using its derived hash and scrambled bucket index.
-fn fvar_hashmap_find<'a>(map: Ref<'a, lean::HashMapRaw<lean::FVarId, Any>>, key: Ref<'_, lean::FVarId>) -> Option<Ref<'a, Any>> {
+fn fvar_hashmap_find<'a, V>(map: Ref<'a, lean::HashMapRaw<lean::FVarId, V>>, key: Ref<'_, lean::FVarId>) -> Option<Ref<'a, V>> {
     let buckets = map.buckets();
     let hash = lean_rt::name::mix_hash(0, key.hash());
     let fold = hash ^ (hash >> 32);
@@ -434,7 +434,7 @@ mod tests {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             let mut layer = load();
             let rt = &mut layer.rt;
-            let f: Fun<(Ref<lean::HashMapRaw<lean::FVarId, Any>>, Ref<lean::FVarId>), Obj<Opt<Any>>> =
+            let f: Fun<(Ref<lean::HashMapRaw<lean::FVarId, Nat>>, Ref<lean::FVarId>), Obj<Opt<Nat>>> =
                 typed(rt, "Std.DHashMap.Internal.Raw₀.Const.get?._at_.Lean.Compiler.LCNF.getType.spec_0._redArg");
             let key = |i: usize| match i {
                 0 => Obj::<lean::Name>::anonymous_impl(),
@@ -444,15 +444,15 @@ mod tests {
             };
             let keys: Vec<_> = (0..192).map(key).collect();
             for n in [1, 2, 16, 64, 256] {
-                let mut buckets: Vec<Obj<lean::AssocList<lean::FVarId, Any>>> = (0..n).map(|_| Obj::<lean::AssocList<lean::FVarId, Any>>::nil()).collect();
+                let mut buckets: Vec<Obj<lean::AssocList<lean::FVarId, Nat>>> = (0..n).map(|_| Obj::<lean::AssocList<lean::FVarId, Nat>>::nil()).collect();
                 for (i, k) in keys[..128].iter().enumerate() {
                     let hash = lean_rt::name::mix_hash(0, k.borrow().hash());
                     let fold = hash ^ (hash >> 32);
                     let index = ((fold ^ (fold >> 16)) as usize) & (n - 1);
-                    let tail = std::mem::replace(&mut buckets[index], Obj::<lean::AssocList<lean::FVarId, Any>>::nil());
-                    buckets[index] = Obj::<lean::AssocList<lean::FVarId, Any>>::cons(k.clone(), Obj::ctor(0, [Obj::scalar(i)], 0), tail);
+                    let tail = std::mem::replace(&mut buckets[index], Obj::<lean::AssocList<lean::FVarId, Nat>>::nil());
+                    buckets[index] = Obj::<lean::AssocList<lean::FVarId, Nat>>::cons(k.clone(), Obj::<Nat>::small(i), tail);
                 }
-                let map = Obj::<lean::HashMapRaw<lean::FVarId, Any>>::new(Obj::small(128), Obj::array_of(buckets.into_iter()));
+                let map = Obj::<lean::HashMapRaw<lean::FVarId, Nat>>::new(Obj::small(128), Obj::array_of(buckets.into_iter()));
                 for i in 0..keys.len() {
                     // A distinct allocation checks structural Name equality.
                     let query = key(i);
@@ -462,7 +462,7 @@ mod tests {
                     assert_eq!(actual.is_some(), i < 128);
                     if let Some(value) = actual {
                         assert!(value.same(expected.borrow().get().unwrap()));
-                        assert_eq!(value.field(0).unbox(), i);
+                        assert_eq!(value.unbox(), i);
                     }
                 }
             }
@@ -475,24 +475,25 @@ mod tests {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             let mut layer = load();
             let rt = &mut layer.rt;
-            let find: Fun<(Erased, Ref<NameTree>, Ref<lean::Name>), Obj<Opt<Any>>> = typed(rt, "Lean.NameMap.find?");
-            let tree_find: Fun<(Ref<NameTree>, Ref<lean::Name>), Obj<Opt<Any>>> = typed(rt, "Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg");
-            let contains: Fun<(Erased, Ref<NameTree>, Ref<lean::Name>), bool> = typed(rt, "Lean.NameMap.contains");
-            let set_contains: Fun<(Ref<NameTree>, Ref<lean::Name>), bool> = typed(rt, "Lean.NameSet.contains");
-            let tree_contains: Fun<(Ref<lean::Name>, Ref<NameTree>), bool> = typed(rt, "Std.DTreeMap.Internal.Impl.contains._at_.Lean.NameMap.contains.spec_0._redArg");
-            let insert: Fun<(Erased, Obj<NameTree>, Obj<lean::Name>, Obj), Obj<NameTree>> = typed(rt, "Lean.NameMap.insert");
-            let set_insert: Fun<(Obj<NameTree>, Obj<lean::Name>), Obj<NameTree>> = typed(rt, "Lean.NameSet.insert");
+            type TestTree = TreeImpl<lean::Name, lean::Name>;
+            let find: Fun<(Erased, Ref<TestTree>, Ref<lean::Name>), Obj<Opt<lean::Name>>> = typed(rt, "Lean.NameMap.find?");
+            let tree_find: Fun<(Ref<TestTree>, Ref<lean::Name>), Obj<Opt<lean::Name>>> = typed(rt, "Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg");
+            let contains: Fun<(Erased, Ref<TestTree>, Ref<lean::Name>), bool> = typed(rt, "Lean.NameMap.contains");
+            let set_contains: Fun<(Ref<TestTree>, Ref<lean::Name>), bool> = typed(rt, "Lean.NameSet.contains");
+            let tree_contains: Fun<(Ref<lean::Name>, Ref<TestTree>), bool> = typed(rt, "Std.DTreeMap.Internal.Impl.contains._at_.Lean.NameMap.contains.spec_0._redArg");
+            let insert: Fun<(Erased, Obj<TestTree>, Obj<lean::Name>, Obj<lean::Name>), Obj<TestTree>> = typed(rt, "Lean.NameMap.insert");
+            let set_insert: Fun<(Obj<TestTree>, Obj<lean::Name>), Obj<TestTree>> = typed(rt, "Lean.NameSet.insert");
             let mut names: Vec<_> = ["", "tree", "tree.child", "tree.λ", "other", "tree.0"].into_iter().map(|s| if s.is_empty() { Obj::<lean::Name>::anonymous_impl() } else { Obj::<lean::Name>::of_str(s) }).collect();
             for i in 0..64 { names.push(Obj::num(Obj::<lean::Name>::of_str("tree"), Obj::small(i))); }
             // Equal keys need not share their objects with the keys stored in a map.
             let queries: Vec<_> = names.iter().cloned().chain([Obj::<lean::Name>::of_str("missing"), Obj::<lean::Name>::of_str("tree.child")]).collect();
-            let empty = || Obj::<NameTree>::leaf();
+            let empty = || Obj::<TestTree>::leaf();
             let mut trees = vec![(empty(), empty())];
             for reverse in [false, true] {
                 let (mut map, mut set) = (empty(), empty());
                 for j in 0..names.len() {
                     let i = if reverse { names.len() - 1 - j } else { j };
-                    let value = Obj::str(names[i].clone(), Obj::<lean_rt::view::Str>::string_of("value")).erase();
+                    let value = Obj::str(names[i].clone(), Obj::<lean_rt::view::Str>::string_of("value"));
                     map = rt.call_fn(insert, (Erased, map, names[i].clone(), value)).unwrap();
                     set = rt.call_fn(set_insert, (set, names[i].clone())).unwrap();
                     if j % 9 == 0 || j + 1 == names.len() { trees.push((map.clone(), set.clone())); }
@@ -504,7 +505,6 @@ mod tests {
                     for (expected, actual) in [lean_and_host(rt, find, &[], (Erased, m, k)).unwrap(), lean_and_host(rt, tree_find, &[], (m, k)).unwrap()] {
                         assert!(same_option(expected.borrow(), actual.borrow()));
                         if let Some(v) = actual.borrow().get() {
-                            let v: Ref<lean::Name> = unsafe { v.cast() };
                             assert_eq!(v.to_string().rsplit('.').next(), Some("value"));
                         }
                     }
@@ -525,7 +525,7 @@ mod tests {
     fn core_state(rt: &mut Rt<H<Native>>, env: Obj, cache: Obj<lean::PhmNode<lean::Name, Prod<List<lean::Level>, lean::Expr>>>) -> Obj<StRef<lean::CoreState>> {
         let caches = Obj::<lean::CoreCache>::new(cache, empty_map());
         let z = || Obj::scalar(0);
-        rt.new_ref(Obj::<lean::CoreState>::new(env, Obj::small(0), z(), z(), z(), caches, z(), z(), Obj::array_of(std::iter::empty())))
+        rt.new_ref(Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, z(), z(), Obj::array_of(std::iter::empty())))
     }
 
     #[test]
@@ -593,10 +593,9 @@ mod tests {
             let mut names: Vec<_> = (0..20).map(|i| Obj::<lean::Name>::of_str(&format!("Search.n{i}"))).collect();
             names.sort_by(|a, b| a.borrow().quick_cmp(b.borrow()));
             let mut entries = Vec::new();
-            for (i, name) in names.iter().enumerate() {
-                for j in 0..2 {
-                    entries.push(Obj::<Entry>::pair(name.clone(), unsafe { Obj::scalar(i * 2 + j).cast() }));
-                }
+            for name in &names {
+                entries.push(Obj::<Entry>::pair(name.clone(), Obj::<lean::ReducibilityStatus>::reducible()));
+                entries.push(Obj::<Entry>::pair(name.clone(), Obj::<lean::ReducibilityStatus>::irreducible()));
             }
             let array = Obj::<Array<Entry>>::array_of(entries.iter().cloned());
             for lo in [0, entries.len() / 3, entries.len() - 1] {
