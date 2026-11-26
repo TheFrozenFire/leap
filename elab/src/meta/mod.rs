@@ -54,6 +54,20 @@ pub enum Transparency {
     All,
 }
 
+impl Transparency {
+    /// Lean's `toString` of the `TransparencyMode`.
+    pub fn lean_name(self) -> &'static str {
+        match self {
+            Transparency::None => "none",
+            Transparency::Reducible => "reducible",
+            Transparency::Instances => "instances",
+            Transparency::Implicit => "implicit",
+            Transparency::Default => "default",
+            Transparency::All => "all",
+        }
+    }
+}
+
 /// An error message: its text, and for a message made of terms, its structure in the local context it was made in,
 /// from which Lean code receives the error as Lean raises it, for Lean's pretty printer to render. An exception Lean
 /// code threw keeps its `MessageData` and its reference as thrown; its text is formatted when native code reads it

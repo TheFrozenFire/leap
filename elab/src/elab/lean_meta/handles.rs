@@ -1268,11 +1268,11 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, 
     let t = o.tag() as usize;
     let e = match t {
         tags::BVAR => {
-            let i = f(0);
-            if !i.is_scalar() {
-                return trap("bound variable index out of range");
-            }
-            h.elab_held().m.st().bvar(i.unbox() as u32)
+            let index: Ref<lean_rt::view::Nat> = unsafe { f(0).cast() };
+            let Some(i) = index.to_machine::<u32>().filter(|&i| i < super::boundary::MAX_BVAR_RANGE) else {
+                return trap("too many bound variables");
+            };
+            h.elab_held().m.st().bvar(i)
         }
         tags::FVAR => match h.hs.fvar_of.get(&NameKey(f(0).raw())) {
             Some(&x) => h.elab_held().m.st().fvar(x),
@@ -1374,7 +1374,7 @@ fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
             2 => KVal::Name(native_name(h, v.field(0).raw())),
             3 => KVal::Nat(lean_rt::prims::num::big(v.field(0).raw()).to_biguint().unwrap()),
             4 => KVal::Int(lean_rt::prims::num::int_big(v.field(0).raw())),
-            5 => KVal::Syntax(super::syntax::metadata_syntax(h, v.field(0).raw()).into()),
+            5 => KVal::Syntax(super::syntax::metadata_syntax(h, v.field(0).raw())?.into()),
             t => return trap(format!("unknown DataValue tag {t}")),
         };
         es.push((native_name(h, k.raw()), val));

@@ -841,14 +841,14 @@ def replay (projectOpts : Options) (corpus out : System.FilePath) (imports : Arr
 /-! ## Elaboration metadata -/
 
 def keyToString : Meta.DiscrTree.Key → String
-  | .const n a => s!"const:{n}:{a}"
+  | .const n a => s!"const:{n.toStringWithSep "." true}:{a}"
   | .fvar .. => "fvar"
   | .lit (.natVal v) => s!"lit:{v}"
   | .lit (.strVal v) => s!"lit:{v.quote}"
   | .star => "*"
   | .other => "other"
   | .arrow => "arrow"
-  | .proj s i n => s!"proj:{s}:{i}:{n}"
+  | .proj s i n => s!"proj:{s.toStringWithSep "." true}:{i}:{n}"
 
 def optName : Option Name → Json
   | some n => nameToJson n
