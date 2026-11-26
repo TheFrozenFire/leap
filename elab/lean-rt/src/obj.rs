@@ -1925,6 +1925,9 @@ mod tests {
                 let o = Shared(root);
                 std::thread::spawn(move || {
                     let o = o;
+                    let copy = copy_ctor(o.0);
+                    assert_eq!(ctor_get(copy, 0), ctor_get(o.0, 0));
+                    dec(copy);
                     for _ in 0..ROUNDS {
                         inc_n(o.0, 2);
                         dec(o.0);
