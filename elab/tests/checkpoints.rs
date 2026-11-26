@@ -1451,3 +1451,10 @@ fn check_app_type_mismatch_in_its_context() {
 fn macro_trace_messages_are_traced() {
     check_project(&[("Aeneas", include_str!("fixtures/macro_trace_messages.lean"))]);
 }
+
+/// An eta argument for a left-out explicit parameter has a fresh name: a named argument's value refers to the outer
+/// local of the parameter's name.
+#[test]
+fn eta_arguments_take_fresh_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/eta_arg_fresh_name.lean"))]);
+}
