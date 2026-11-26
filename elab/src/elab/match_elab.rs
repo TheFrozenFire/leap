@@ -1233,9 +1233,6 @@ impl<C: Core> Elab<C> {
             }
         }
         // `pack`/`unpack`: each pattern variable redeclared, in order, with the earlier ones substituted.
-        let lctx = self.m.lctx();
-        let base = self.m.ctx_erase(lctx, explicit);
-        self.m.set_lctx(base);
         // `pack`/`unpack` abstract the patterns and the match type over the pattern variables, the metavariables of
         // implicit ones among them, and instantiate them with the new variables: substitutions of each, not an
         // assignment of a variable outside a metavariable's context.
@@ -1247,6 +1244,28 @@ impl<C: Core> Elab<C> {
             let p = self.erase_pattern_refs(p);
             self.set_mvar_user_names_at(p, &vars, &mut names, &mut std::collections::HashSet::new())?;
         }
+        // `pack` and `check packed`: the match type and the patterns (`packMatchTypePatterns`) abstracted over the
+        // pattern variables and type-checked, with the explicit ones erased. Checking assigns what its applications
+        // determine, such as the universe of a match type `m (Option ?α)` with `m : Type → Type`.
+        let mut packed = match_type;
+        for &p in &ps2 {
+            packed = self.mk_app_m("PProd.mk", &[packed, p])?;
+        }
+        let bounds: Vec<crate::meta::binding::Bound> = vars.iter().map(|&v| match self.m.st_ref().get(v) {
+            E::FVar(x) => crate::meta::binding::Bound::FVar(x),
+            E::MVar(m) => crate::meta::binding::Bound::MVar(m),
+            _ => unreachable!("a pattern variable is a free variable or a metavariable"),
+        }).collect();
+        let x = self.m.n("x");
+        let fresh = vec![self.inaccessible(x); bounds.len()];
+        let opts = crate::meta::binding::BindingOpts {
+            lambda: true, used_only: false, used_let_only: true, eta_reduce: false, generalize_nondep: true, mvar_bi: BI::Default,
+        };
+        let packed = self.m.mk_binding_vars(&bounds, packed, opts, &fresh)?;
+        let lctx = self.m.lctx();
+        let base = self.m.ctx_erase(lctx, explicit);
+        self.m.set_lctx(base);
+        self.m.check(packed)?;
         for &v in &vars {
             let (name, ty) = match self.m.st_ref().get(v) {
                 E::FVar(x) => {

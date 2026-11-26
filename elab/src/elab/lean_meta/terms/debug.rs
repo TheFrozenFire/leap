@@ -1,6 +1,7 @@
 //! Lean's expression debug printer (library/print.cpp). Free variables and metavariables print
 //! with the names in the input term. Printing needs neither declarations nor assignments.
 use super::*;
+use super::raw::*;
 use lean_rt::name::NameKey;
 use lean_rt::prims::num::big;
 use std::fmt::Write;
@@ -99,7 +100,7 @@ impl<C: Core> Printer<'_, C> {
     fn arrow(&mut self, e: Ref) -> R<bool> {
         if self.tag(e)? != FORALL || binder_byte(self.rt, e, 3)? != 0 { return Ok(false); }
         let body = self.get(e, 2)?;
-        Ok(!has_loose_bvar(self.rt, body, 0)?)
+        Ok(!has_loose_bvar(self.rt, term(body), 0)?)
     }
 
     fn bound_name(&self, idx: usize) -> Option<Ref<'_>> {

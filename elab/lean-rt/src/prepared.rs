@@ -189,7 +189,7 @@ impl<H: Host> Rt<H> {
         }
         let _ = std::fs::create_dir_all(&dir);
         let mut h = blake3::Hasher::new();
-        for src in [include_str!("prog.rs"), include_str!("inline.rs"), include_str!("ir.rs"), include_str!("interp.rs"), include_str!("prepared.rs")] {
+        for src in [include_str!("prog.rs"), include_str!("inline.rs"), include_str!("ir.rs"), include_str!("interp.rs"), include_str!("prepared.rs"), include_str!("view.rs"), include_str!("views.rs")] {
             h.update(src.as_bytes());
         }
         for r in self.registrations() {

@@ -179,6 +179,8 @@ impl State {
         borrowed_argument(rt, f, index, self.0)
     }
     pub(super) fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
+    /// The root, owned.
+    pub(super) fn into_obj(self) -> Obj { unsafe { Obj::from_raw(self.into_object()) } }
 }
 
 pub(super) fn borrowed_argument<C: Core>(rt: &Rt<H<C>>, f: u32, index: usize, o: O) -> u64 {
@@ -735,23 +737,25 @@ impl Exts {
             "entrySources": self.entry_sources.len(),
             "buildIRModules": self.build_ir.len(), "buildData": self.build_data.len()})
     }
-    /// Retain the immutable dependency folds. Live environments own any project states they still need;
+    /// Retain the immutable dependency folds, and the project folds the build plans a later reader for
+    /// (`advance_import_plan` releases them). Live environments own any other project states they still need;
     /// another import view can replay its project entries over the dependency prefix.
     fn forget_project_imports(&mut self) {
         self.dependency_states.retain(|&(layer, _), state| {
-            if !self.imports.is_project(layer) { return true; }
+            if !self.imports.is_project(layer) || self.import_plan.last_reader(layer).is_some() { return true; }
             dec(*state);
             false
         });
         for imports in self.scoped_imports.values_mut() {
+            let lifetime = &imports.lifetime;
             imports.states.retain(|key, (state, scoped)| {
-                if !self.project_entry_keys.contains(key) { return true; }
+                if !self.project_entry_keys.contains(key) || lifetime.planned_key(*key) { return true; }
                 dec(*state);
                 dec(*scoped);
                 false
             });
             imports.finalized.retain(|key, state| {
-                if !self.project_entry_keys.contains(key) { return true; }
+                if !self.project_entry_keys.contains(key) || lifetime.planned_view(*key) { return true; }
                 dec(*state);
                 false
             });
@@ -2547,6 +2551,8 @@ pub(super) struct Constant(pub O);
 impl Constant {
     fn retain(o: O) -> Self { inc(o); Self(o) }
     pub(super) fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
+    /// The constant's `ConstantInfo`, owned.
+    pub(super) fn into_info(self) -> Obj<lean_rt::views::ConstantInfo> { unsafe { Obj::from_raw(self.into_object()).cast() } }
 }
 
 impl Drop for Constant {
@@ -4101,6 +4107,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
         };
         key = rt.host.exts.entry_key(i, key, entries, !matches!(source, ImportSource::Image(..)));
         rt.host.exts.cache_entry_key(i, layer, key);
+        rt.host.exts.plan_project_key(i, layer, key, layer == target);
     }
     // Keep completed views and the planned branch points, including build-module boundaries. Without a build plan, checkpoint every
     // 32nd non-empty source. Intermediate folds can update exclusive accumulators as Lean's addImportedFn does.
@@ -6295,6 +6302,14 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     // first request made, whichever branch asks.
     if let Some(made) = rt.elab().memoized_realization(n) {
         replayed_constants(rt, &made, a[6] as O);
+        // What the realization logged, reported to this request as to the first.
+        if let Some(task) = rt.host.realization_snapshots.get(&n).cloned() {
+            let replay = rt.host.fns.realization_state[3];
+            let state = a[6] as O;
+            let s = State::retain(unsafe { *cell_val(state) });
+            let replayed = rt.call_borrowing(replay, &[s.0 as u64, task.borrow().raw() as u64])? as O;
+            replace_cell(state, replayed);
+        }
         // An enclosing realization's constants include them.
         rt.elab().replayed.extend(made.iter().copied());
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
@@ -6322,7 +6337,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     // The realization logs in a state of its own, reported as a snapshot task of the caller's (`realizeAndReport`).
     let state = a[6] as O;
     let outer = State::retain(unsafe { *cell_val(state) });
-    let [begin, end] = rt.host.fns.realization_state;
+    let [begin, end, snapshot, _] = rt.host.fns.realization_state;
     replace_cell(state, rt.call_borrowing(begin, &[outer.0 as u64])? as O);
     super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
     rt.host.realizing.push(older.then_some(for_const));
@@ -6337,7 +6352,16 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     let inner = unsafe { *cell_val(state) };
     let ended = rt.call_borrowing(end, &[outer.0 as u64, inner as u64, a[5], bx(0) as u64]);
     let r = match ended {
-        Ok(s) => { replace_cell(state, s as O); r }
+        Ok(s) => {
+            replace_cell(state, s as O);
+            let task = rt.call_borrowing(snapshot, &[outer.0 as u64, s])? as O;
+            if !is_scalar(task) {
+                let t = unsafe { Ref::from_raw(ctor_get(task, 0)) }.to_owned();
+                rt.host.realization_snapshots.insert(n, t);
+            }
+            dec(task);
+            r
+        }
         Err(e) => Err(e),
     };
     rt.host.realizing.pop();

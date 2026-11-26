@@ -68,6 +68,7 @@ impl Input {
         }
         self.views.owner.insert(name, module);
         self.views.declaration_rows.insert(name, (module, row));
+        self.forget_fingerprints();
         if name != display {
             let mut copies = match self.views.copies.get(&display) {
                 Some(copies) => copies.clone(),

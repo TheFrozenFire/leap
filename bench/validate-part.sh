@@ -27,6 +27,9 @@
 #                   CoInd and its imports, with native code (the default) and with LEAP_NATIVE=off on the same VM:
 #                   OUT/interp/{native,off}/{verification,files}, and OUT/interp/ITEM.report (ITEM verification or
 #                   files) listing the outputs that differ between the two, measurements aside.
+#   fixtures        the elaborator's fixture suite (elab/tests/checkpoints.rs), or with MODULEs the tests of it so named:
+#                   OUT/fixtures/results.jsonl (a row per test run, and whether it passed), OUT/fixtures/TEST.report
+#                   (a failed test's output), fixtures.log, and OUT/fixtures/build.report when the suite did not build.
 set -euo pipefail
 tree=$(cd "$1" && pwd)
 mkdir -p "$2"
@@ -163,6 +166,49 @@ PY
       done
     else
       for p in aeneas comppoly compstark; do { echo "the $feature build failed:"; tail -40 "$d/build.log"; } > "$d/$p.report"; done
+    fi
+    ;;
+  fixtures)
+    d=$out/fixtures
+    rm -rf "$d"
+    mkdir -p "$d"
+    # A target directory of its own: cargo's release build of leap-elab for the tests would replace the measured one in
+    # target/release.
+    if (cd "$tree/elab" && cargo test --release -q --test checkpoints --no-run --target-dir target/fixtures &&
+        ./native.sh target/fixtures/release/leap-elab) > "$d/build.log" 2>&1; then
+      # The suite's temporary files (its fixture projects, and its run cache of a dependency snapshot per fixture module
+      # set, tens of GB) in a directory of its own, removed when the part ends or is stopped (run_part's limit), and
+      # before it starts after a part that was killed outright.
+      tmp=/tmp/leap-fixtures-part
+      rm -rf "$tmp"
+      mkdir "$tmp"
+      trap 'rm -rf "$tmp"' EXIT
+      trap 'exit 143' TERM INT HUP
+      (cd "$tree/elab" && TMPDIR=$tmp cargo test --release --test checkpoints --target-dir target/fixtures -- ${1:+--exact} "$@") \
+        > "$out/fixtures.log" 2>&1 || true
+      python3 - "$out/fixtures.log" "$d" <<'EOF'
+# libtest's output: each test's line (`test NAME ... ok` or FAILED), then a failed test's captured output under
+# `---- NAME stdout ----`, up to the next such header or the list of failures.
+import json, re, sys
+from pathlib import Path
+log, d = Path(sys.argv[1]).read_text(errors='replace').splitlines(), Path(sys.argv[2])
+results, output, current = {}, {}, None
+for line in log:
+    if m := re.fullmatch(r'test (\S+) \.\.\. (ok|FAILED)', line):
+        results[m.group(1)] = m.group(2) == 'ok'
+    elif m := re.fullmatch(r'---- (\S+) stdout ----', line):
+        current = output.setdefault(m.group(1), [])
+    elif line in ('failures:', 'successes:') or line.startswith('test result: '):
+        current = None
+    elif current is not None:
+        current.append(line)
+(d / 'results.jsonl').write_text(''.join(json.dumps({'test': t, 'pass': ok}) + '\n' for t, ok in sorted(results.items())))
+for t, ok in results.items():
+    if not ok:
+        (d / f'{t}.report').write_text('\n'.join(output.get(t, ['(no output)'])[:80]).strip() + '\n')
+EOF
+    else
+      { echo "the fixture suite did not build:"; tail -40 "$d/build.log"; } > "$d/build.report"
     fi
     ;;
   interp)
