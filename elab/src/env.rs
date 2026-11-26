@@ -5,7 +5,7 @@ use crate::level::{LNode, Level, LevelStore, Levels};
 use crate::name::{Name, Names};
 use num_bigint::BigUint;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicPtr, Ordering};
 mod index;
 
@@ -288,9 +288,71 @@ pub(crate) struct Walk {
     steps: std::rc::Rc<[(Name, u32, u32)]>,
 }
 
+const CONSTANT_CHUNK: usize = 256;
+
+#[derive(Clone, Default)]
+struct ConstantPrefix {
+    chunks: Arc<Vec<Arc<[OnceLock<Const>]>>>,
+    len: usize,
+}
+
+impl ConstantPrefix {
+    #[inline]
+    fn at(&self, index: usize) -> &Const {
+        assert!(index < self.len, "constant outside the published prefix");
+        self.chunks[index / CONSTANT_CHUNK][index % CONSTANT_CHUNK].get().expect("published constant")
+    }
+}
+
+#[derive(Default)]
+struct LocalConstants(ConstantPrefix);
+
+impl LocalConstants {
+    fn push(&mut self, constant: Const) {
+        let index = self.0.len;
+        if index % CONSTANT_CHUNK == 0 {
+            let chunk = (0..CONSTANT_CHUNK).map(|_| OnceLock::new()).collect::<Vec<_>>();
+            Arc::make_mut(&mut self.0.chunks).push(chunk.into());
+        }
+        self.0.chunks[index / CONSTANT_CHUNK][index % CONSTANT_CHUNK]
+            .set(constant).expect("a new constant position");
+        self.0.len += 1;
+    }
+
+    fn len(&self) -> usize { self.0.len }
+
+    fn iter(&self) -> impl Iterator<Item = &Const> {
+        (0..self.len()).map(|i| self.0.at(i))
+    }
+}
+
+impl FromIterator<Const> for LocalConstants {
+    fn from_iter<T: IntoIterator<Item = Const>>(constants: T) -> Self {
+        let mut out = Self::default();
+        for constant in constants { out.push(constant); }
+        out
+    }
+}
+
+/// The declaration data of one environment boundary. Name resolution supplies positions from
+/// that environment's constant index.
+pub(crate) struct PublishedConstants {
+    imported: Arc<ImportedConstants>,
+    local: ConstantPrefix,
+}
+
+impl PublishedConstants {
+    pub(crate) fn at(&self, index: usize) -> Option<&Const> {
+        let imported = self.imported.starts.len();
+        if index < imported { return Some(self.imported.get(index)); }
+        let local = index - imported;
+        (local < self.local.len).then(|| self.local.at(local))
+    }
+}
+
 pub struct Env {
     imported: Arc<ImportedConstants>,
-    consts: Vec<Const>,
+    consts: LocalConstants,
     /// The constant of each name id, `u32::MAX` for names without one: the snapshot's, mapped, then those
     /// [`Env::push`] adds.
     index: crate::name::MapVec<u32>,
@@ -321,7 +383,7 @@ impl Env {
             }
             index.set(c.name.0 as usize, i as u32);
         }
-        Env { imported: Arc::default(), consts, index, wf: Default::default(), structural: Default::default(), revisions: Vec::new(), revision: 0, last_walk: None, repeated }
+        Env { imported: Arc::default(), consts: consts.into_iter().collect(), index, wf: Default::default(), structural: Default::default(), revisions: Vec::new(), revision: 0, last_walk: None, repeated }
     }
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
@@ -381,14 +443,18 @@ impl Env {
     #[inline]
     pub fn at(&self, i: usize) -> &Const {
         let count = self.imported.starts.len();
-        if i < count { self.imported.get(i) } else { &self.consts[i - count] }
+        if i < count { self.imported.get(i) } else { self.consts.0.at(i - count) }
     }
     pub fn name_at(&self, i: usize) -> Name {
         match self.imported.starts.get(i) {
             Some(&start) => Name(R(self.imported.bytes, start).u32()),
-            None => self.consts[i - self.imported.starts.len()].name,
+            None => self.consts.0.at(i - self.imported.starts.len()).name,
         }
     }
+    pub(crate) fn publish(&self) -> PublishedConstants {
+        PublishedConstants { imported: self.imported.clone(), local: self.consts.0.clone() }
+    }
+
     /// The constants from the `i`-th on, in the order they were added.
     pub fn since(&self, i: usize) -> impl ExactSizeIterator<Item = &Const> {
         assert!(i <= self.len());
@@ -832,7 +898,7 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     replace(&dir.join("env.bin"), &w.0)?;
     // Constants and the constant of each name.
     let mut w = W(Vec::new());
-    for c in &env.consts {
+    for c in env.consts.iter() {
         write_const(&mut w, c);
     }
     replace_parts(&dir.join("consts.bin"), &[&crate::info::CONSTS_FORMAT.to_le_bytes(), env.imported.bytes, &w.0])?;
@@ -983,7 +1049,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     // that may be there.
     ex.base_limits = [env_names, lv.len() as u32, lv.list_len() as u32, ex.bignats.len() as u32, ex.strs.len() as u32];
     let stamp = u64::from_le_bytes(std::fs::read(dir.join("stamp.bin")).expect("stamp.bin").try_into().expect("stamp"));
-    let env = Env { imported: Arc::new(ImportedConstants::read(const_records(dir))), consts: Vec::new(), index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0, last_walk: None, repeated: Default::default() };
+    let env = Env { imported: Arc::new(ImportedConstants::read(const_records(dir))), consts: LocalConstants::default(), index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0, last_walk: None, repeated: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
 
@@ -1134,6 +1200,26 @@ pub fn strip_unexported_mdata(st: &mut Store, e: Expr) -> Expr {
 #[cfg(test)]
 mod structural_source_tests {
     use super::*;
+
+    #[test]
+    fn published_constants_hold_their_prefix_across_growth() {
+        let declaration = |id| Const {
+            name: Name(id), lparams: Vec::new(), ty: Expr(0), kind: Kind::Axiom, unsafe_: false,
+        };
+        let mut env = Env::new((1..CONSTANT_CHUNK as u32).map(declaration).collect());
+        let view = env.publish();
+        env.push(declaration(CONSTANT_CHUNK as u32));
+        env.push(declaration(CONSTANT_CHUNK as u32 + 1));
+        let last = CONSTANT_CHUNK - 2;
+        let address = env.at(last) as *const Const as usize;
+        drop(env);
+        std::thread::spawn(move || {
+            let constant = view.at(last).unwrap();
+            assert_eq!(constant as *const Const as usize, address);
+            assert_eq!(constant.name, Name(last as u32 + 1));
+            assert!(view.at(last + 1).is_none());
+        }).join().unwrap();
+    }
 
 
     #[test]
