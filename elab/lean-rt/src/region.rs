@@ -542,4 +542,28 @@ mod tests {
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn compacted_references_publish_and_serialize_new_values() {
+        let dir = std::env::temp_dir().join(format!("leap-region-ref-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ref.olean");
+        let cell = unsafe { alloc_cell(REF, bx(42), bx(0)) };
+        Compactor::new(0x5a5a_1000_0000, Vec::new()).save(&path, cell, &mut |_| unreachable!()).unwrap();
+        dec(cell);
+        let initial = read(&path, &[]).unwrap();
+        let updated = dir.join("updated.olean");
+        unsafe {
+            assert!(shared_ref(initial.root));
+            assert_eq!(read_ref(initial.root, true), bx(42));
+            put_shared_ref(initial.root, mk_string("replacement"));
+            Compactor::new(0x5a5a_2000_0000, Vec::new()).save(&updated, initial.root, &mut |_| unreachable!()).unwrap();
+            dec(read_ref(initial.root, true));
+            libc::munmap(initial.begin as *mut libc::c_void, initial.size);
+            let image = read(&updated, &[]).unwrap();
+            assert_eq!(str_ref(read_ref(image.root, false)), "replacement");
+            libc::munmap(image.begin as *mut libc::c_void, image.size);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
