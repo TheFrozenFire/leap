@@ -554,7 +554,7 @@ impl<C: Core> Elab<C> {
             let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, body]);
             let proof = self.mk_const_app("Eq.trans", &[u], &[alpha, lhs, new_lhs, body, h, refl]);
             let ty = self.m.mk_forall(&xs, eq)?;
-            let ty = self.let_to_have(ty)?;
+            let ty = self.m.let_to_have(ty)?;
             let v = self.m.mk_lambda(&xs, proof)?;
             Ok((ty, v))
         })();

@@ -644,7 +644,7 @@ impl<C: Core> Elab<C> {
             let f_value = self.erase_rec_app_syntax(f_value);
             let f_type = self.m.infer(f_value)?;
             let f_type = self.m.instantiate_mvars(f_type);
-            let f_type = self.let_to_have(f_type)?;
+            let f_type = self.m.let_to_have(f_type)?;
             let f_height = self.max_height(f_value);
             let kind = super::super::decl::AuxKind::Def(crate::env::Hints::Abbrev);
             self.add_aux_decl(
