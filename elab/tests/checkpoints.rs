@@ -1490,6 +1490,39 @@ fn eta_arguments_take_fresh_names() {
     check_project(&[("CompPoly", include_str!("fixtures/eta_arg_fresh_name.lean"))]);
 }
 
+/// `evalTactic`'s `Elab.step` trace node for each tactic step.
+#[test]
+fn tactic_steps_are_traced() {
+    check_project(&[("CompPoly", include_str!("fixtures/tactic_elab_step_trace.lean"))]);
+}
+
+/// A constructor's unassigned metavariables become fields (`extraCtorParams`), the constructor's own parameters
+/// excepted: a field whose type is such a parameter's metavariable keeps it, and the declaration reports what it could
+/// not synthesize.
+#[test]
+fn extra_ctor_params_except_ctor_params() {
+    check_project(&[("CompPoly", include_str!("fixtures/ctor_param_mvar_field.lean"))]);
+}
+
+/// `match`'s `withToClear` keeps a generalized variable the alternative's type may depend on through a metavariable.
+#[test]
+fn match_keeps_variables_the_type_may_depend_on() {
+    check_project(&[("CompPoly", include_str!("fixtures/match_keeps_generalized_var.lean"))]);
+}
+
+/// `deprecated_syntax`'s warning at each elaboration step of a deprecated kind, in terms, tactics and commands: at the
+/// syntax the user wrote, else at the macro that produced it.
+#[test]
+fn deprecated_syntax_warns_at_each_step() {
+    check_project(&[("Aeneas", include_str!("fixtures/deprecated_syntax_steps.lean"))]);
+}
+
+/// GuessLex's tactic runs on a recursive call's goal after `MVarId.cleanup`.
+#[test]
+fn guess_lex_tactic_goal_is_cleaned_up() {
+    check_project(&[("CompPoly", include_str!("fixtures/guess_lex_cleanup.lean"))]);
+}
+
 /// A `partial_fixpoint` monotonicity term is elaborated without the definition's parameters in context.
 #[test]
 fn partial_fixpoint_hint_outside_parameters() {

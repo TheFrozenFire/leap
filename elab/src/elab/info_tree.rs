@@ -313,6 +313,15 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// `withMacroExpansion`'s macro stack entry alone, for a macro the native elaborator takes as the term it expands
+    /// to.
+    pub(crate) fn with_macro_stack_entry<T>(&mut self, stx: &Syntax, output: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.term_reader.expansions.push_back((stx.clone(), output.clone()));
+        let r = f(self);
+        self.term_reader.expansions.pop_back();
+        r
+    }
+
     /// `isTacticOrPostponedHole?`: the metavariable `e` is when a tactic block or a postponed term fills it later.
     fn tactic_or_postponed_hole(&self, e: Expr) -> Option<u32> {
         let E::MVar(m) = self.m.st_ref().get(e) else { return None };
