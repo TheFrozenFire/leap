@@ -701,6 +701,16 @@ mod tests {
         }
     }
 
+    fn compare_success<C: Core, A: Args + Clone, T>(
+        rt: &mut Rt<H<C>>, f: Fun<A, Io<T>>, ir: &[u32], args: A,
+        equal: impl FnOnce(&mut Rt<H<C>>, Ref<T>, Ref<T>) -> bool,
+    ) {
+        let (x, y) = super::super::testing::lean_and_host(rt, f, ir, args).unwrap();
+        let x = x.borrow().ok().unwrap_or_else(|| panic!("Lean threw in {}", rt.name_of(f.id())));
+        let y = y.borrow().ok().unwrap_or_else(|| panic!("the host threw in {}", rt.name_of(f.id())));
+        assert!(equal(rt, x, y), "{}", rt.name_of(f.id()));
+    }
+
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn matcher_queries_follow_environment_versions_and_exact_arity() {
@@ -870,9 +880,9 @@ mod tests {
             for e in proof_terms {
                 let e = layer::handles::term(&mut rt.host, e);
                 for pred in [is_prop, is_proof] {
-                    compare(rt, pred, &[], (e.clone(),).meta(ctx), |_, x, y| x.get() == y.get());
+                    compare_success(rt, pred, &[], (e.clone(),).meta(ctx), |_, x, y| x.get() == y.get());
                 }
-                compare(rt, proof, &[], (e.clone(),).meta(ctx), |rt, x, y| {
+                compare_success(rt, proof, &[], (e.clone(),).meta(ctx), |rt, x, y| {
                     match (x.view(), y.view()) {
                         (ProofOrDecidableResultView::No, ProofOrDecidableResultView::No) => true,
                         (ProofOrDecidableResultView::Proof(x), ProofOrDecidableResultView::Proof(y)) => eq(rt, x.type_(), y.type_(), true).unwrap(),
@@ -920,14 +930,14 @@ mod tests {
                 let lbool_eq = |_: &mut Rt<H<Native>>, x: Ref<lean::LBool>, y: Ref<lean::LBool>| x.same(y);
                 let deps = |id| ids.into_iter().filter(|g| *g != id).collect::<Vec<_>>();
                 for f in [prop_quick, proof_quick] {
-                    compare(rt, f, &deps(f.id()), (e.clone(),).meta(ctx), lbool_eq);
+                    compare_success(rt, f, &deps(f.id()), (e.clone(),).meta(ctx), lbool_eq);
                 }
-                compare(rt, grind_quick, &deps(grind_quick.id()), (e.clone(),).meta(ctx), |_, x, y| x.same(y));
+                compare_success(rt, grind_quick, &deps(grind_quick.id()), (e.clone(),).meta(ctx), |_, x, y| x.same(y));
                 for n in &arities {
                     for f in [prop_app, proof_app, arrow_prop] {
-                        compare(rt, f, &deps(f.id()), (e.clone(), n.clone()).meta(ctx), lbool_eq);
+                        compare_success(rt, f, &deps(f.id()), (e.clone(), n.clone()).meta(ctx), lbool_eq);
                     }
-                    compare(rt, arrow_proof, &deps(arrow_proof.id()), (e.clone(), n.borrow()).meta(ctx), lbool_eq);
+                    compare_success(rt, arrow_proof, &deps(arrow_proof.id()), (e.clone(), n.borrow()).meta(ctx), lbool_eq);
                 }
             }
 
@@ -935,7 +945,7 @@ mod tests {
             for e in &pool {
                 if !matches!(e.borrow().view(rt).unwrap(), ExprView::Const(_)) { continue; }
                 let app = mk_app(rt, e.clone(), ty.clone()).unwrap();
-                compare(rt, whnf, &[], (app,).meta(ctx), equal_expr);
+                compare_success(rt, whnf, &[], (app,).meta(ctx), equal_expr);
             }
             let mut literals = Vec::new();
             let nat_lit = helpers(rt).nat_lit;
@@ -964,7 +974,7 @@ mod tests {
             let app_prime: MetaFn<ExprArg, Opt<CtorApp>> = f(rt, "Lean.Meta.constructorApp'?");
             let ctor_prime: MetaFn<ExprArg, Opt<lean::ConstructorVal>> = f(rt, "Lean.Meta.isConstructorApp'?");
             for e in pool.iter().chain(&literals) {
-                compare(rt, lit, &[], (e.clone(),).meta(ctx), equal_expr);
+                compare_success(rt, lit, &[], (e.clone(),).meta(ctx), equal_expr);
                 compare(rt, offset, &[], (e.clone(),).meta(ctx), |rt, x, y| {
                     match (x.get(), y.get()) {
                         (Some(x), Some(y)) => x.snd().eq(y.snd()) && equal_expr(rt, x.fst(), y.fst()),
