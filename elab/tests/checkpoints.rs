@@ -1271,6 +1271,12 @@ fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
 }
 
+/// `convert` orders holes by creation even when an intervening Lean frame projects the earlier holes.
+#[test]
+fn convert_orders_holes_by_creation() {
+    check_project(&[("CompPoly", include_str!("fixtures/convert_goal_order.lean"))]);
+}
+
 /// A namespaced instance's selection range is its whole `declId`, universe parameters included.
 #[test]
 fn namespaced_instance_selection_covers_universes() {
