@@ -197,6 +197,19 @@ fn restored_states_bring_back_their_pending_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
 }
 
+/// A custom unassigned-metavariable error is Lean's `MessageData`, formatted with the metavariables assigned since.
+#[test]
+fn custom_mvar_errors_show_later_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/custom_mvar_error_context.lean"))]);
+}
+
+/// The info trees of a command Lean code elaborates are read in their contexts' metavariable contexts once the
+/// declaration has ended.
+#[test]
+fn frozen_info_trees_keep_their_contexts_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/frozen_info_context.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]
@@ -345,6 +358,12 @@ fn explicit_terms_expand_macros_without_implicit_lambdas() {
 #[test]
 fn suffices_puts_its_terms_goals_first() {
     check_project(&[("CompPoly", include_str!("fixtures/suffices_goal_order.lean"))]);
+}
+
+/// The tactics `if` and `by_cases` elaborate their conditions with `Classical` open.
+#[test]
+fn if_and_by_cases_open_classical() {
+    check_project(&[("CompPoly", include_str!("fixtures/classical_if_condition.lean"))]);
 }
 
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
@@ -1139,4 +1158,11 @@ fn defeq_fails_with_the_type_inference_error() {
 #[test]
 fn macro_declaration_ranges() {
     check_project(&[("CompPoly", include_str!("fixtures/macro_rules_decl_ranges.lean"))]);
+}
+
+/// A local notation naming a section variable, elaborated by Lean tactic code, captures the declaration's section
+/// variable.
+#[test]
+fn section_variable_notation_in_lean_tactic() {
+    check_project(&[("CompPoly", include_str!("fixtures/section_var_notation_lean_tactic.lean"))]);
 }

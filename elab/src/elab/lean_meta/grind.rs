@@ -288,10 +288,10 @@ fn match_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 struct ExprKeys;
 
-impl super::phm::Keys for ExprKeys {
+impl super::phm::Keys<Any> for ExprKeys {
     type Error = lean_rt::interp::Trap;
-    fn hash(&mut self, key: O) -> R<u64> { Ok((key as usize >> 3) as u64) }
-    fn equal(&mut self, key: O, other: O) -> R<bool> { Ok(key == other) }
+    fn hash(&mut self, key: Ref) -> R<u64> { Ok((key.addr() >> 3) as u64) }
+    fn equal(&mut self, key: Ref, other: Ref) -> R<bool> { Ok(key.same(other)) }
 }
 
 /// Lean's `ParentSet.insert`: retain its list order and its expression equality.
@@ -340,7 +340,7 @@ lean_rt::prim! {
         let state = unique(ctor_get(goal, 0));
         ctor_set(goal, 0, state);
         inc(root);
-        let map = super::phm::phm_insert(&mut ExprKeys, ctor_get(state, 3), hash, 1, root, parents)?;
+        let map = super::phm::phm_insert::<Any, Any, _>(&mut ExprKeys, Obj::from_raw(ctor_get(state, 3)).cast(), hash, 1, Obj::from_raw(root), Obj::from_raw(parents)).map(Obj::into_raw)?;
         ctor_set(state, 3, map);
         *cell_val(goal_ref) = goal;
         dec(found);

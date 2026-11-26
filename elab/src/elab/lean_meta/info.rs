@@ -1179,6 +1179,14 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    /// `Leap.instantiateInContext (mctx : @&) (e : @&)`: `e` read in Lean's metavariable context `mctx`, which need
+    /// not be a context the engine synchronized (a tree's context, once its declaration's frames ended).
+    fn instantiate_in_context[C: Core](rt: H<C>, mctx: Ref, e: Ref) -> Obj {
+        super::terms::instantiate_mvars_in(rt, unsafe { mctx.cast() }, unsafe { e.cast() }).map(Obj::erase)
+    }
+}
+
+lean_rt::prim! {
     /// `Leap.freezeFVarId (x : @&)` and `Leap.freezeMVarId (m : @&)`.
     fn freeze_var[const MVAR: bool, C: Core](rt: H<C>, x: Ref) -> Obj {
         super::owned(freeze_var_in::<MVAR, C>(rt, &[x.raw() as u64]))
@@ -1211,6 +1219,7 @@ lean_rt::prim! {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_typed("Leap.freezeExpr", freeze_expr::<C>());
+    rt.over_typed("Leap.instantiateInContext", instantiate_in_context::<C>());
     rt.over_typed("Leap.freezeFVarId", freeze_var::<false, C>());
     rt.over_typed("Leap.freezeMVarId", freeze_var::<true, C>());
     rt.over_typed("Leap.frozenMCtx", frozen_mctx::<C>());
