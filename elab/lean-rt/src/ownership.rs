@@ -35,21 +35,26 @@ pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<P
     let mut objects = FxHashSet::default();
     let mut st = State::default();
     for p in params {
-        if !p.ty.is_obj() { continue; }
+        if !counted(&p.ty) { continue; }
         objects.insert(p.x);
         if p.borrow { st.from.insert(p.x, u32::MAX); } else { st.owned.insert(p.x, 1); }
     }
     collect_objects(&code.body, &mut objects);
     for jp in &code.jps {
-        for p in &jp.params { if p.ty.is_obj() { objects.insert(p.x); } }
+        for p in &jp.params { if counted(&p.ty) { objects.insert(p.x); } }
         collect_objects(&jp.body, &mut objects);
     }
     Check { code, objects, persistent: FxHashSet::default(), shared: FxHashMap::default(), params: callee, depth: 0 }.block(&code.body, st)
 }
 
+/// Whether a value of type `ty` may be a reference (`isPossibleRef`): `tagged` is always a scalar.
+fn counted(ty: &Ty) -> bool {
+    ty.is_obj() && !matches!(ty, Ty::Tagged)
+}
+
 fn collect_objects(b: &Block, objects: &mut FxHashSet<u32>) {
     for i in &b.instrs {
-        if let Instr::VDecl(x, ty, _) = i && ty.is_obj() { objects.insert(*x); }
+        if let Instr::VDecl(x, ty, _) = i && counted(ty) { objects.insert(*x); }
     }
     if let Term::Case(_, _, _, alts) = &*b.term {
         for (_, _, a) in alts { collect_objects(a, objects); }
@@ -171,7 +176,7 @@ impl Check<'_> {
                 let jp = &self.code.jps[*j as usize];
                 for (p, a) in jp.params.iter().zip(args) {
                     let Arg::Var(y) = a else { continue };
-                    if !p.ty.is_obj() { continue; }
+                    if !counted(&p.ty) { continue; }
                     if p.borrow {
                         self.use_(&st, *y, "a borrowed join point argument")?;
                         st.from.insert(p.x, *y);
