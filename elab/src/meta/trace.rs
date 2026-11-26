@@ -29,16 +29,17 @@ pub(crate) enum Class {
     SplitDebug,
     SplitFailure,
     SplitIf,
+    MkIffOfInductiveProp,
 }
 
 impl Class {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 25] = [
         Self::Synth, Self::Apply, Self::Instances, Self::TryResolve, Self::Answer,
         Self::Resume, Self::UnusedArgs, Self::NewAnswer, Self::Cache, Self::Pending,
         Self::Assign, Self::AssignCheckTypes, Self::AssignBeforeMkLambda, Self::AssignTypeError,
         Self::LevelDefEq, Self::LevelDefEqStuck, Self::ElabStep, Self::ElabStepResult,
         Self::LetToHave, Self::LetToHaveDebug, Self::FixedParams,
-        Self::SplitDebug, Self::SplitFailure, Self::SplitIf,
+        Self::SplitDebug, Self::SplitFailure, Self::SplitIf, Self::MkIffOfInductiveProp,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -67,6 +68,7 @@ impl Class {
             Self::SplitDebug => "split.debug",
             Self::SplitFailure => "split.failure",
             Self::SplitIf => "Meta.Tactic.splitIf",
+            Self::MkIffOfInductiveProp => "Meta.MkIffOfInductiveProp",
         }
     }
 
@@ -84,14 +86,14 @@ impl Class {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Options {
-    specified: u32,
-    enabled: u32,
+    specified: u64,
+    enabled: u64,
 }
 
 impl Options {
     pub(crate) fn set(&mut self, key: &str, enabled: bool) {
         if let Some(class) = Class::ALL.into_iter().find(|c| c.name() == key) {
-            let bit = 1 << class as u8;
+            let bit = 1u64 << class as u8;
             self.specified |= bit;
             self.enabled = (self.enabled & !bit) | if enabled { bit } else { 0 };
         }
@@ -100,7 +102,7 @@ impl Options {
     pub(crate) fn any_enabled(self) -> bool { self.enabled != 0 }
 
     pub(crate) fn enabled(self, class: Class) -> bool {
-        let bit = 1 << class as u8;
+        let bit = 1u64 << class as u8;
         if self.specified & bit != 0 {
             return self.enabled & bit != 0;
         }
