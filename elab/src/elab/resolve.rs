@@ -301,7 +301,7 @@ impl<C: Core> Elab<C> {
                 }
                 _ => me.throw_msg(crate::md![
                     "ambiguous ", kind, ", use fully qualified name, possible interpretations ",
-                    crate::meta::msg_data::MsgData::ExprArray(exact),
+                    crate::meta::msg_data::MsgData::ExprList(exact),
                 ]),
             }
         })
