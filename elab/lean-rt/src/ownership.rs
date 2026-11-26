@@ -64,6 +64,8 @@ struct Check<'a> {
     reads: Vec<FxHashSet<u32>>,
     /// The join points checked, each in the states it was entered in.
     seen: FxHashSet<(u32, u64)>,
+    /// The alternatives (scrutinee, constructor) and join points (`u32::MAX`, index) the current path took.
+    path: Vec<(u32, Option<u32>)>,
 }
 
 /// Blocks the check of one function visits at most.
@@ -132,8 +134,15 @@ pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<P
         }
         if !changed { break; }
     }
-    Check { code, counted: counted_vars, shared: FxHashMap::default(), params: callee, name, depth: 0, budget: BUDGET, reads: jp_reads, seen: FxHashSet::default() }
-        .block(&code.body, st)
+    let mut c = Check { code, counted: counted_vars, shared: FxHashMap::default(), params: callee, name, depth: 0, budget: BUDGET, reads: jp_reads, seen: FxHashSet::default(), path: Vec::new() };
+    c.block(&code.body, st).map_err(|e| {
+        let steps: Vec<String> = c.path.iter().map(|&(x, a)| match (x, a) {
+            (u32::MAX, Some(j)) => format!("jmp({})", code.jps[j as usize].params.iter().map(|p| format!("x_{}", p.x)).collect::<Vec<_>>().join(" ")),
+            (x, Some(k)) => format!("x_{x}={k}"),
+            (x, None) => format!("x_{x}=default"),
+        }).collect();
+        format!("{e}; path: {}", steps.join(" "))
+    })
 }
 
 impl Check<'_> {
@@ -308,12 +317,15 @@ impl Check<'_> {
                         st.exclusive.insert(y);
                         let read: Vec<(u32, u32)> = st.field.iter().filter(|((c, _), _)| *c == y).map(|((_, i), f)| (*i, *f)).collect();
                         for (i, f) in read {
-                            if st.free.contains(&f) { continue; }
+                            // A field already taken (the cell was known exclusive) or a scalar holds nothing to take.
+                            if st.free.contains(&f) || st.holes.get(&y).is_some_and(|h| h.contains(&i)) { continue; }
                             *st.owned.entry(f).or_default() += 1;
                             st.holes.entry(y).or_default().push(i);
                         }
                     }
+                    self.path.push((*x, *c));
                     self.block(a, st)?;
+                    self.path.pop();
                 }
                 Ok(())
             }
@@ -358,9 +370,11 @@ impl Check<'_> {
                 if !self.seen.insert((*j, key(&st))) { return Ok(()); }
                 self.depth += 1;
                 if self.depth > 1024 { return Err("join points nest more than 1024 deep".into()); }
-                let r = self.block(&jp.body, st);
+                self.path.push((u32::MAX, Some(*j)));
+                self.block(&jp.body, st)?;
+                self.path.pop();
                 self.depth -= 1;
-                r
+                Ok(())
             }
             Term::Unreachable => Ok(()),
         }
@@ -418,11 +432,16 @@ impl Check<'_> {
         Ok(out)
     }
 
+    /// Value `v` by a field it is and the variables it is the value of.
     fn describe(&self, st: &State, v: u32) -> String {
-        match st.field.iter().find(|(_, f)| **f == v) {
+        let mut vars: Vec<u32> = st.value.iter().filter(|(_, w)| **w == v).map(|(x, _)| *x).collect();
+        vars.sort();
+        let vars: Vec<String> = vars.iter().map(|x| format!("x_{x}")).collect();
+        let what = match st.field.iter().find(|(_, f)| **f == v) {
             Some(((c, i), _)) => format!("field {i} of x_{c}"),
             None => format!("x_{v}"),
-        }
+        };
+        if vars.is_empty() { what } else { format!("{what} ({})", vars.join(" ")) }
     }
 }
 

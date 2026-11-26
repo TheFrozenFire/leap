@@ -1,5 +1,6 @@
 //! `lean-rt stats LEAN_PATH MODULE...`: load the IR of the modules' import closure and count it.
 //! `lean-rt dump LEAN_PATH MODULE... -- NAME...`: print the IR of the named declarations.
+//! `lean-rt own LEAN_PATH MODULE... -- NAME...`: check the ownership discipline of the named declarations.
 use lean_rt::images::{Images, mk_name};
 use lean_rt::ir::*;
 use lean_rt::name::name_string;
@@ -150,6 +151,30 @@ fn main() {
             }
         }
         eprintln!("decoded {n} bodies, {instrs} instructions, {structs} struct/union values in {:?}", t.elapsed());
+    }
+    if args[1] == "own" {
+        struct Names(Vec<String>, std::collections::HashMap<String, u32>);
+        impl Resolve for Names {
+            fn fun(&mut self, name: O) -> u32 {
+                let n = name_string(name);
+                if let Some(&i) = self.1.get(&n) { return i; }
+                self.0.push(n.clone());
+                self.1.insert(n, self.0.len() as u32 - 1);
+                self.0.len() as u32 - 1
+            }
+        }
+        for n in &rest[split + 1..] {
+            let Some(&d) = by_name.get(n) else { println!("{n}: no IR"); continue };
+            let h = unsafe { decode_head(d) };
+            let mut names = Names(Vec::new(), Default::default());
+            let c = unsafe { decode_code(&h, &mut names) };
+            let params = |g: u32| by_name.get(&names.0[g as usize]).map(|&d| unsafe { decode_head(d) }.params);
+            let name = |g: u32| names.0[g as usize].clone();
+            match lean_rt::ownership::check(&c, &h.params, &params, &name) {
+                Ok(()) => println!("{n}: ok"),
+                Err(e) => println!("{n}: {e}"),
+            }
+        }
     }
     if args[1] == "dump" {
         for n in &rest[split + 1..] {
