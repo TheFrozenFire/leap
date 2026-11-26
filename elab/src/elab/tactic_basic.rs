@@ -996,7 +996,7 @@ impl<C: Core> Elab<C> {
             return self.throw_msg(format!("Tactic `{tactic}` failed: Cannot simultaneously set both `+kernel` and `+native`").into());
         }
         let p = if self.m.st_ref().has_fvar(p) { self.zeta_reduce(p) } else { p };
-        if self.m.st_ref().has_mvar(p) {
+        if self.m.st_ref().ex.has_any_mvar(p) {
             return self.throw_msg(crate::md![
                 "Expected type must not contain metavariables", MsgData::indent_expr(p),
             ]);
