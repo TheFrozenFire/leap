@@ -644,14 +644,13 @@ impl<C: Core> Elab<C> {
                 match &ex {
                     Ex::Error(m) if ex.is_runtime() => {
                         use crate::meta::msg_data::MsgData;
-                        let m = self.error_text(m).to_owned();
-                        let tag = if m.contains(crate::meta::MAX_REC_DEPTH_MESSAGE) {
+                        let tag = if self.error_text(m).contains(crate::meta::MAX_REC_DEPTH_MESSAGE) {
                             "nested.runtime.maxRecDepth"
                         } else {
                             "nested.runtime.maxHeartbeats"
                         };
                         let tag = self.m.n(tag);
-                        let message = crate::md!["Tactic `simp` failed with a nested error:\n", m.as_str()];
+                        let message = crate::md!["Tactic `simp` failed with a nested error:\n", MsgData::Captured(m.clone())];
                         self.throw_msg(MsgData::Tagged(tag, Box::new(message)))
                     }
                     _ => Err(ex),
