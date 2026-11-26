@@ -69,6 +69,14 @@ fn instance_reducibility_is_visible_from_header_onward() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_header_reducibility.lean"))]);
 }
 
+#[test]
+fn scoped_reducibility_is_exported_and_ends_with_its_scope() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/scoped_reducibility_producer.lean")),
+        ("CompPoly", include_str!("fixtures/scoped_reducibility_consumer.lean")),
+    ]);
+}
+
 /// Lean code that restores earlier environments thousands of times sees the declarations it kept and none it dropped.
 #[test]
 fn backtracking_lean_code_sees_what_it_kept() {
@@ -210,6 +218,11 @@ fn forwarded_declarations_have_fresh_metavariable_counters() {
 #[test]
 fn restored_states_bring_back_their_pending_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
+}
+
+#[test]
+fn synthesis_scope_keeps_outer_pending_metavariables_out() {
+    check_project(&[("CompPoly", include_str!("fixtures/synthesis_scope_pending.lean"))]);
 }
 
 /// A custom unassigned-metavariable error is Lean's `MessageData`, formatted with the metavariables assigned since.
@@ -1136,6 +1149,12 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
+#[test]
+fn const2modidx_reads_as_a_map() {
+    check_project(&[("CompPoly", include_str!("fixtures/const2modidx_keys.lean"))]);
+}
+
 /// Compiled code that applies an erased proof gets the erased value back.
 #[test]
 fn erased_proof_application() {
@@ -1306,6 +1325,11 @@ fn namespaced_instance_selection_covers_universes() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_universe_selection.lean"))]);
 }
 
+#[test]
+fn dotted_declarations_use_their_namespace() {
+    check_project(&[("CompPoly", include_str!("fixtures/dotted_declarations.lean"))]);
+}
+
 /// Lean code's `addDecl` exports a private declaration as is under `backward.privateInPublic`: a private definition's
 /// `simps` lemma is visible to public declarations.
 #[test]
@@ -1447,9 +1471,27 @@ fn macro_trace_messages_are_traced() {
     check_project(&[("Aeneas", include_str!("fixtures/macro_trace_messages.lean"))]);
 }
 
+/// `reduceCtorEq` reads literals of a type that reduces to `Int` as `Int` constructors.
+#[test]
+fn ctor_eq_reads_literals_of_a_reduced_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/ctor_eq_literal_reduced_type.lean"))]);
+}
+
+/// A realization Lean code asks for reports its messages at the caller's reference.
+#[test]
+fn realization_messages_at_caller_reference() {
+    check_project(&[("Aeneas", include_str!("fixtures/realization_message_reference.lean"))]);
+}
+
 /// An eta argument for a left-out explicit parameter has a fresh name: a named argument's value refers to the outer
 /// local of the parameter's name.
 #[test]
 fn eta_arguments_take_fresh_names() {
     check_project(&[("CompPoly", include_str!("fixtures/eta_arg_fresh_name.lean"))]);
+}
+
+/// A `partial_fixpoint` monotonicity term is elaborated without the definition's parameters in context.
+#[test]
+fn partial_fixpoint_hint_outside_parameters() {
+    check_project(&[("CompPoly", include_str!("fixtures/partial_fixpoint_hint_context.lean"))]);
 }

@@ -121,7 +121,7 @@ impl Change {
             Undo::UserName(i, _) => Self::UserName(i, m.mdecl(i).user_name),
             Undo::Redeclare(i, _) => Self::Decl(i, Box::new(m.mdecl(i).clone())),
             Undo::LRedeclare(i, _) => Self::LevelDepth(i, m.lmvars[i as usize].depth),
-            Undo::Zeta(_) => return None,
+            Undo::Zeta(..) => return None,
         })
     }
 
@@ -137,7 +137,7 @@ impl Change {
             &Undo::UserName(i, value) => Self::UserName(i, value),
             Undo::Redeclare(i, value) => Self::Decl(*i, value.clone()),
             &Undo::LRedeclare(i, value) => Self::LevelDepth(i, value),
-            Undo::Zeta(_) => return None,
+            Undo::Zeta(..) => return None,
         })
     }
 }
