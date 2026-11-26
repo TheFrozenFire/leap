@@ -1287,3 +1287,11 @@ fn lean_mvar_decl_keeps_scope_args() {
 fn dsimp_visits_assigned_metavariable_lambdas() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_binder_domain_backward_rfl.lean"))]);
 }
+
+/// `by_cases` and the tactic `if` elaborate as `refine if h : c then ?pos else ?neg`, which introduces the target's
+/// instance-implicit binders first; the tactic `if` solves its tactic branches with `case`.
+#[test]
+fn by_cases_refines_with_implicit_lambda() {
+    check_project(&[("CompPoly", include_str!("fixtures/by_cases_implicit_lambda.lean"))]);
+}
+

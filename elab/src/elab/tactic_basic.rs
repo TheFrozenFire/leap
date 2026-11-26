@@ -4,6 +4,7 @@ use crate::meta::kabstract::Occurrences;
 use super::Elab;
 use super::goal::FVarSubst;
 use super::tactic::Goals;
+use super::stx_tmpl::Bind::One;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{Ex, LeanThrow, MKind, Msg, R, Transparency as T, err};
@@ -786,23 +787,23 @@ impl<C: Core> Elab<C> {
         }, |_, _| err("beta_reduce failed"))
     }
 
-    /// `by_cases h : p`: `open Classical in refine (dite p (fun h => ?pos) (fun h => ?neg))` (`classical_cases`).
+    /// `by_cases h : p`: `open Classical in refine if h : p then ?pos else ?neg` (`classical_cases`).
     pub(super) fn tac_by_cases(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
-        self.goal_type(g);
-        let name = match stx.arg(1).nargs() {
+        let h = match stx.arg(1).nargs() {
             0 => {
                 let h = self.m.n("h");
-                self.inaccessible(h)
+                Syntax::ident(self.inaccessible(h))
             }
             _ => {
                 let b = stx.arg(1).arg(0);
-                let i = if b.ident_name().is_some() { b } else { b.arg(0) };
-                i.ident_name().unwrap_or_else(|| self.m.n("h"))
+                if b.ident_name().is_some() { b } else { b.arg(0) }
             }
         };
-        let (gp, gn) = self.classical_cases(g, &stx.arg(2), name)?;
-        goals.splice(0..1, [gp, gn]);
+        let pos = self.stx(r#"(Lean.Parser.Term.syntheticHole "?" `pos)"#, &[]);
+        let neg = self.stx(r#"(Lean.Parser.Term.syntheticHole "?" `neg)"#, &[]);
+        let new = self.classical_cases(g, &stx.arg(2), h, pos, neg)?;
+        goals.splice(0..1, new);
         Ok(())
     }
 
@@ -882,58 +883,61 @@ impl<C: Core> Elab<C> {
     /// then ?pos else ?neg; case pos => pos; case neg => neg`, a hole branch left as a goal.
     pub(super) fn tac_if(&mut self, stx: &Syntax, dep: bool, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
-        self.goal_type(g);
         let a = if dep { 3 } else { 1 };
-        let name = match dep.then(|| stx.arg(1).arg(0).ident_name()).flatten() {
-            Some(n) => n,
+        let h = match dep.then(|| stx.arg(1).arg(0)).filter(|b| b.ident_name().is_some()) {
+            Some(b) => b,
             None => {
                 let h = self.m.n("h");
-                self.inaccessible(h)
+                Syntax::ident(self.inaccessible(h))
             }
         };
-        let (gp, gn) = self.classical_cases(g, &stx.arg(a), name)?;
-        let mut out = Vec::new();
-        for (sg, branch) in [(gp, stx.arg(a + 2)), (gn, stx.arg(a + 4))] {
-            if branch.kind() == self.k.hole || branch.kind() == self.k.synthetic_hole {
-                out.push(sg);
+        // Lean's `expandIfThenElse`: a branch that is a synthetic hole stays one, `_` becomes `?pos` (`?neg`), and a
+        // tactic block becomes a fresh hole that `case` then solves with it.
+        let mut cases = Vec::new();
+        let mut holes = Vec::new();
+        for (branch, tag) in [(stx.arg(a + 2), "pos"), (stx.arg(a + 4), "neg")] {
+            if branch.kind() == self.k.synthetic_hole {
+                holes.push(branch);
                 continue;
             }
-            let mut gs: Goals = vec![sg];
+            let name = if branch.kind() == self.k.hole {
+                self.m.n(tag)
+            } else {
+                let n = self.m.n(tag);
+                let n = self.inaccessible(n);
+                cases.push((n, branch));
+                n
+            };
+            holes.push(self.stx("(Lean.Parser.Term.syntheticHole \"?\" $x)", &[("x", One(Syntax::ident(name)))]));
+        }
+        let neg = holes.pop().unwrap();
+        let pos = holes.pop().unwrap();
+        let mut new = self.classical_cases(g, &stx.arg(a), h, pos, neg)?;
+        for (tag, branch) in cases {
+            let Some(i) = new.iter().position(|&x| self.m.mdecl(x).user_name == tag) else {
+                return err("Case tag not found");
+            };
+            let mut gs: Goals = vec![new.remove(i)];
             self.eval_tactic(&branch, &mut gs)?;
             self.prune(&mut gs);
             if !gs.is_empty() {
                 return self.throw_msg(crate::md!["unsolved goals\n", crate::meta::msg_data::MsgData::goals(&gs)]);
             }
         }
-        goals.splice(0..1, out);
+        goals.splice(0..1, new);
         Ok(())
     }
 
-    /// `open Classical in refine (dite c (fun name => ?pos) (fun name => ?neg))`, as `by_cases` and the tactic `if`
-    /// expand: the condition `c` and its `Decidable` instance elaborated with `Classical`'s scoped instances.
-    fn classical_cases(&mut self, g: u32, c: &Syntax, name: Name) -> R<(u32, u32)> {
+    /// `open Classical in refine if h : c then pos else neg`, as `by_cases` (at `?pos` and `?neg`) and the tactic `if`
+    /// expand: the goals `refine` leaves.
+    fn classical_cases(&mut self, g: u32, c: &Syntax, h: Syntax, pos: Syntax, neg: Syntax) -> R<Goals> {
         let classical = Syntax::node(self.k.open_simple, vec![Syntax::node(self.k.null, vec![Syntax::ident(self.m.n("Classical"))])]);
+        let term = self.ds_dep_if(h, c.clone(), pos, neg);
         self.with_open(&classical, |me| {
-            let p = me.with_synthesize(|el| el.elab_type(c))?;
-            let p = me.m.instantiate_mvars(p);
-            let tags = (me.m.n("pos"), me.m.n("neg"));
-            me.by_cases_core(g, p, name, tags)
+            let mut new = vec![g];
+            me.tac_refine(&term, &mut new)?;
+            Ok(new)
         })
-    }
-
-    /// The goals `name : p ⊢ target` and `name : ¬p ⊢ target` of goal `g`, by `dite p` at `p`'s
-    /// `Decidable` instance, else `Classical.propDecidable`.
-    pub(super) fn by_cases_core(&mut self, g: u32, p: Expr, name: Name, tags: (Name, Name)) -> R<(u32, u32)> {
-        let target = self.goal_type(g);
-        let dec = self.mk_const_app("Decidable", &[], &[p]);
-        let inst = match self.m.synth_instance(dec)? {
-            Some(i) => i,
-            None => self.mk_const_app("Classical.propDecidable", &[], &[p]),
-        };
-        // `refine`'s `dite`: unifying its `Sort ?u` with the target's type assigns `?u` the normalized level.
-        let u = self.m.get_level(target)?;
-        let u = self.m.normalize_level(u);
-        self.by_cases_dec(g, p, inst, u, name, tags)
     }
 
     /// Lean's `MVarId.byCasesDec` at the `dite` universe `u`.
