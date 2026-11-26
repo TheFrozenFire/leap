@@ -33,7 +33,7 @@ impl<C: Core> Elab<C> {
             let ty = head.arg(1).arg(1);
             let id_name = id.ident_name().unwrap_or(Name::ANON);
             let full = self.m.st().names.append(self.scope.ns, id_name);
-            let full = if mods.arg(2).has_atom("private") { self.mk_private_name(full) } else { full };
+            let full = if self.decl_private(&mods) { self.mk_private_name(full) } else { full };
             let block = self.do_block(&seq);
             let body = self.syn("Lean.Parser.Term.withDeclName", vec![Syntax::atom("with_decl_name%"), Syntax::node(Name::ANON, vec![]), Syntax::ident(full), block]);
             let no_expose = self.attr_simple("no_expose", None);
