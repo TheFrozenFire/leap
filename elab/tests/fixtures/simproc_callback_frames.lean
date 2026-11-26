@@ -163,3 +163,11 @@ info: wrap 13 after 1 calls
 example : wrap 12 + wrap 13 = 12 + 13 := by
   run_tac simpWithHundred [``showWrap]
   rfl
+
+def twoPremises (p q : Prop) : Prop := p ∧ q
+
+theorem twoPremises_true (p q : Prop) (hp : p) (hq : q) : twoPremises p q = True := by
+  simp [twoPremises, hp, hq]
+
+example (p q : Prop) (hp : p) (hq : q) : twoPremises p q := by
+  simp (disch := simp only [*]) only [twoPremises_true]

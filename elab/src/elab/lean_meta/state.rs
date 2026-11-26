@@ -270,9 +270,9 @@ pub struct Sync<C: Core> {
 
 /// Lean gives a metavariable the index its context's counter has when it declares it
 /// (`MetavarContext.addExprMVarDecl`), and the counter goes back with the context; Lean code tells the metavariables
-/// a step made by their indices against the counter before it (`filterOldMVars`). A native metavariable takes its index
-/// from the counter of the context the native step that made it runs in, in the order the engine made them: when the
-/// step's context is written back, its counter moves past them. One a restore undid takes the index before the counter
+/// a step made by their indices against the counter before it (`filterOldMVars`). Write-back numbers native
+/// metavariables in the order the engine made them, past indices already reserved in nested projections, and
+/// advances the context's counter. One a restore undid takes the index before the counter
 /// without moving it, as Lean's restored counter forgets it: older than what Lean code makes later. Those that exist when
 /// a frame's base context is made take theirs then, after every index given before (`next`), and the base's counter
 /// follows them. Declarations arriving from Lean keep their index.
@@ -282,6 +282,7 @@ struct DeclarationIndices {
     by_id: Vec<usize>,
     /// Every native ID below has an index.
     reserved: usize,
+    /// One past the largest index seen or reserved in this declaration.
     next: usize,
 }
 
@@ -309,8 +310,9 @@ impl DeclarationIndices {
         self.next
     }
 
-    /// Give the native IDs below `count` that have no index one, in order, from `counter`, which moves past those a
-    /// restore did not undo (those take the index before it): the counter after them.
+    /// Number new native declarations in creation order and return the context's updated counter. Live declarations
+    /// follow indices already reserved by nested projections, whose counters may be ahead of the caller's. An undone
+    /// declaration takes the index before the context's counter and leaves it unchanged.
     fn reserve_step(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
         if self.by_id.len() < count { self.by_id.resize(count, NO_INDEX); }
         for id in self.reserved.min(count)..count {
@@ -318,8 +320,9 @@ impl DeclarationIndices {
             if undone(id as u32) {
                 self.by_id[id] = counter.saturating_sub(1);
             } else {
-                self.by_id[id] = counter;
-                counter += 1;
+                let index = counter.max(self.next);
+                self.by_id[id] = index;
+                counter = index + 1;
             }
         }
         self.reserved = self.reserved.max(count);
@@ -1026,6 +1029,14 @@ fn projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, usize) {
     (sync.expr_indices.reserve_base(exprs), sync.level_indices.reserve_base(levels))
 }
 
+/// Finish numbering the retained declarations, then switch the counters without changing their indices.
+pub(super) fn replace_projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>, counters: (usize, usize)) -> (usize, usize) {
+    let previous = projection_counters(rt);
+    rt.host.sync.expr_indices.next = counters.0;
+    rt.host.sync.level_indices.next = counters.1;
+    previous
+}
+
 /// An empty projection at the native depth, with the next indices available to Lean.
 fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     let (exprs, levels) = projection_counters(rt);
@@ -1117,7 +1128,10 @@ pub(super) fn stash_callback<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVer
 fn at_engine_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> (O, usize) {
     let before = rt.host.sync.depth;
     let depth = rt.elab().m.mctx_depth() as usize;
-    if depth_of(m) >= depth { return (m, before); }
+    if depth_of(m) >= depth {
+        rt.host.sync.depth = depth;
+        return (m, before);
+    }
     let c = unsafe {
         let c = copy_ctor(m);
         dec(m);

@@ -517,8 +517,14 @@ impl Meta {
         Ok(matches!(self.st.get(t), E::Sort(_)))
     }
 
-    /// The class at the head of `ty` (after binders), if any (Lean's `isClass?`).
+    /// The class at the head of `ty` (after binders), if any (Lean's `isClass?`): an error finding it means none, and
+    /// only a runtime error goes through, as `try … catch` lets it.
     pub fn is_class(&mut self, ty: Expr) -> R<Option<Name>> {
+        super::none_on_error(self.is_class_imp(ty))
+    }
+
+    /// Lean's `isClassImp?`.
+    fn is_class_imp(&mut self, ty: Expr) -> R<Option<Name>> {
         if let Some(&(generation, r)) = self.caches.is_class.get(&ty) && generation == self.environment_generation {
             return Ok(r);
         }
