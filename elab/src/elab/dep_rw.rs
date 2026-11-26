@@ -122,8 +122,8 @@ impl<C: Core> Elab<C> {
         let heq_in = self.with_synthesize_light(|el| el.elab_term(rule, None, true, true))?;
         let ht = self.m.infer(heq_in)?;
         let ht = self.m.instantiate_mvars(ht);
-        let n = self.expected_num_args(ht).0;
-        let (ms, bis, ht) = self.meta_telescope(ht, n);
+        let n = self.expected_num_args(ht)?.0;
+        let (ms, bis, ht) = self.meta_telescope(ht, n)?;
         let mut heq = self.m.st().apps(heq_in, &ms);
         let ht = self.m.instantiate_mvars(ht);
         let (hf, hargs) = self.m.st_ref().app_args(ht);
@@ -133,7 +133,7 @@ impl<C: Core> Elab<C> {
             heq = self.mk_const_app("propext", &[], &[a, b, heq]);
             (self.m.st().sort(crate::level::LevelStore::ZERO), a, b)
         } else {
-            let Some(t) = self.match_eq(ht) else { return err("rw!: equality or iff proof expected") };
+            let Some(t) = self.match_eq(ht)? else { return err("rw!: equality or iff proof expected") };
             t
         };
         if symm {
@@ -260,7 +260,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkEqRec motive e h`.
     fn dr_eq_rec(&mut self, motive: Expr, e: Expr, h: Expr) -> R<Expr> {
         let ht = self.m.infer(h)?;
-        let Some((alpha, a, b)) = self.match_eq(ht) else { return err("rw!: equality expected") };
+        let Some((alpha, a, b)) = self.match_eq(ht)? else { return err("rw!: equality expected") };
         let et = self.m.infer(e)?;
         let u = self.m.get_level(et)?;
         let v = self.m.get_level(alpha)?;
@@ -398,14 +398,14 @@ impl<C: Core> Elab<C> {
             E::App(f, a) => {
                 let mut fup = self.dr_visit(cx, f, None)?;
                 let tf = self.m.infer(fup)?;
-                let tf = self.m.with_transparency(T::Default, |m| m.whnf(tf));
+                let tf = self.m.with_transparency(T::Default, |m| m.whnf(tf))?;
                 let tr = match self.m.st_ref().get(tf) {
                     E::Pi(_, _, d, _) => d,
                     _ => {
                         let Some(f2) = self.dr_cast_back(cx, fup, tf)? else { return err("rw!: internal error: unexpected castBack failure") };
                         fup = f2;
                         let t2 = self.m.infer(f2)?;
-                        let t2 = self.m.with_transparency(T::Default, |m| m.whnf(t2));
+                        let t2 = self.m.with_transparency(T::Default, |m| m.whnf(t2))?;
                         let E::Pi(_, _, d, _) = self.m.st_ref().get(t2) else { return err("rw!: internal error: function expected") };
                         d
                     }
@@ -416,7 +416,7 @@ impl<C: Core> Elab<C> {
             E::Proj(n, i, b) => {
                 let bup = self.dr_visit(cx, b, None)?;
                 let tb = self.m.infer(bup)?;
-                let tw = self.m.with_transparency(T::Default, |m| m.whnf(tb));
+                let tw = self.m.with_transparency(T::Default, |m| m.whnf(tb))?;
                 if self.m.st_ref().const_name(self.m.st_ref().app_fn(tw)) == Some(n) {
                     return Ok(self.m.st().mk(E::Proj(n, i, bup)));
                 }

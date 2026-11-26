@@ -189,7 +189,15 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     } else { 0 };
     let mut phase = crate::instr::raw();
     let set = super::deps::DependencySet::load(deps_set).within(export);
-    let layout = Layout::new(&set, export, project);
+    // A probe builds its module from source, over the set below it.
+    let (set, layout) = if crate::tactic_dump::enabled() {
+        let set = set.without(&only[0]);
+        let layout = Layout::probe(&set, export, project);
+        (set, layout)
+    } else {
+        let layout = Layout::new(&set, export, project);
+        (set, layout)
+    };
     let selected = layout.closure(only);
     let mut stripe = Stripe::from_env();
     let (order, mut lane) = stripe.as_ref().map_or_else(
@@ -223,7 +231,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
             path: m.path.clone(), hash: m.hash,
             imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
-            is_module: d.visibility["module"].as_bool().expect("a module's visibility header"),
+            is_module: d.is_module(),
         })
     }).collect();
     crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], images);
@@ -454,6 +462,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
                 reason: row["reason"].as_str().unwrap_or("using checked stock stand-in").into() }
         } else if toolchain {
             Status::Failed { stage: "stand-in", command: None, line: None, kind: None, reason: "a module of the toolchain: stock's".into() }
+        } else if layout.sourceless[k] {
+            Status::Failed { stage: "stand-in", command: None, line: None, kind: None, reason: "a probe's import without source: stock's".into() }
         } else {
             recovery.enter(m, Phase::Build);
             // Messages Lean code logged outside a module's commands are not the module's.
@@ -470,7 +480,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         };
         present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
-        if !crate::tactic_dump::enabled() && matches!(s, Status::Failed { .. } | Status::Incompatible { .. }) {
+        // A probe's own module reports its failure; its imports without source are stock's.
+        if (!crate::tactic_dump::enabled() || layout.sourceless[k]) && matches!(s, Status::Failed { .. } | Status::Incompatible { .. }) {
             let r = if let Some(cause) = failure.and_then(|f| f.stand_in.as_ref()) {
                 Err(format!("{} installing stock stand-in: {}", cause.stage(), cause.reason()))
             } else {
@@ -995,7 +1006,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     // Lean code declared the name again). The kernel has the module's constants already.
     for n in std::mem::take(&mut cx.e.refused_consts) {
         let Some(c) = consts.iter().rev().find(|c| c.name == n) else { continue };
-        if cx.e.m.env.get(n).is_some_and(|e| std::mem::discriminant(&e.kind) != std::mem::discriminant(&c.kind)) {
+        if cx.e.m.env.get(n).is_some_and(|e| e.ty != c.ty || e.lparams != c.lparams || e.value() != c.value()
+            || e.unsafe_ != c.unsafe_ || std::mem::discriminant(&e.kind) != std::mem::discriminant(&c.kind))
+        {
             cx.e.m.install_checked_const(c.clone());
         }
     }
@@ -1549,7 +1562,7 @@ fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts
     let header = cx.artifacts.header(k, origin);
     let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, jsonl.as_bytes()), (Section::Module, &data[..]), (Section::Kernel, &kernel.1[..])];
     if let Some(region) = region { sections.push((Section::Entries, &region.bytes)); }
-    let hash = crate::artifact::store(&cx.artifacts.dir, &header, &sections).map_err(|e| format!("storing the artifact: {e}"))?;
+    let hash = crate::artifact::store(&cx.artifacts.dir, &header, &cx.artifacts.manifest(k), &sections).map_err(|e| format!("storing the artifact: {e}"))?;
     cx.artifacts.set(k, hash, origin);
     cx.artifacts.set_kernel(k, kernel.0);
     crate::artifact::Artifact::open(&cx.artifacts.dir, &hash)

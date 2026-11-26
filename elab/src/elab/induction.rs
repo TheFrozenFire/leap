@@ -57,7 +57,7 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         let r = (|| {
             use crate::meta::msg_data::MsgData;
-            let (xs, body) = self.m.forall_telescope_reducing(elim_ty);
+            let (xs, body) = self.m.forall_telescope_reducing(elim_ty)?;
             let (motive, margs) = self.m.st_ref().app_args(body);
             if !matches!(self.m.st_ref().get(motive), E::FVar(_)) {
                 return self.throw_msg(crate::md!["Expected resulting type of eliminator to be an application of one of its parameters (the motive), but found", MsgData::indent_expr(body)]);
@@ -65,7 +65,7 @@ impl<C: Core> Elab<C> {
             let targets: Vec<Expr> = margs.iter().copied().take_while(|&a| matches!(self.m.st_ref().get(a), E::FVar(_))).collect();
             let motive_ty = self.m.infer(motive)?;
             let inner = self.m.lctx();
-            let (params, result) = self.m.forall_telescope_reducing(motive_ty);
+            let (params, result) = self.m.forall_telescope_reducing(motive_ty)?;
             self.m.set_lctx(inner);
             if params.len() != margs.len() {
                 return self.throw_msg(crate::md![format!("Expected {} parameters at motive type, got {}:", margs.len(), params.len()), MsgData::indent_expr(motive_ty)]);
@@ -122,7 +122,7 @@ impl<C: Core> Elab<C> {
         let mut ti = 0;
         let mut i = 0;
         loop {
-            t = self.m.whnf(t);
+            t = self.m.whnf(t)?;
             let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { break };
             let a = if info.targets_pos.contains(&i) {
                 if bi == BI::Default {
@@ -176,7 +176,7 @@ impl<C: Core> Elab<C> {
         let elim_nargs = self.m.st_ref().app_args(info.elim).1.len();
         loop {
             if !matches!(self.m.st_ref().get(ft), E::Pi(..)) {
-                ft = self.m.whnf(ft);
+                ft = self.m.whnf(ft)?;
             }
             let E::Pi(bn, bi, d, b) = self.m.st_ref().get(ft) else { break };
             let a = if pos == info.motive_pos {
@@ -396,7 +396,7 @@ impl<C: Core> Elab<C> {
         let goal = self.goal_type(g);
         let saved = self.m.lctx();
         let r = (|| {
-            let (ys, _) = self.m.forall_telescope_reducing(motive_ty);
+            let (ys, _) = self.m.forall_telescope_reducing(motive_ty)?;
             if ys.len() < targets.len() {
                 return err(format!("Invalid number of targets: {} targets provided, but motive only takes {}", targets.len(), ys.len()));
             }
@@ -480,7 +480,7 @@ impl<C: Core> Elab<C> {
             return Ok(false);
         }
         if self.constructor_app_of_lit(rhs).is_none() {
-            let reduced = self.m.whnf(rhs);
+            let reduced = self.m.whnf(rhs)?;
             if self.constructor_app_of_lit(reduced).is_none() {
                 return Ok(false);
             }
@@ -520,7 +520,7 @@ impl<C: Core> Elab<C> {
         self.goal_type(g);
         let hname = self.m.local_name(self.m.lctx(), h);
         let hty = self.m.fdecl(h).ty;
-        let hw = self.m.whnf_r(hty);
+        let hw = self.m.whnf_r(hty)?;
         let (f, args) = self.m.st_ref().app_args(hw);
         if self.m.st_ref().const_name(f).is_some_and(|c| self.m.st_ref().names.display(c) == "HEq") && args.len() == 4 {
             let he = self.m.st().fvar(h);
@@ -530,13 +530,13 @@ impl<C: Core> Elab<C> {
             };
             let prf = self.mk_const_app("eq_of_heq", &us, &[args[0], args[1], args[3], he]);
             let t = self.m.infer(prf)?;
-            let t = self.m.whnf(t);
+            let t = self.m.whnf(t)?;
             let g = self.assert_hyp(g, hname, t, prf)?;
             let g = self.clear(g, h)?;
             return Ok(Some((g, fsub, 1)));
         }
         use crate::meta::msg_data::MsgData;
-        let Some((_, a, b)) = self.match_eq(hty) else {
+        let Some((_, a, b)) = self.match_eq(hty)? else {
             return self.throw_msg(crate::md!["Expected an equality, but found", MsgData::indent_expr(hty)]);
         };
         let a = self.m.instantiate_mvars(a);
@@ -586,8 +586,8 @@ impl<C: Core> Elab<C> {
                 if ac.is_some() && bc.is_some() {
                     return Ok(self.injection_core(g, h)?.map(|(g, k)| (g, fsub, k)));
                 }
-                let a2 = self.m.whnf(a);
-                let b2 = self.m.whnf(b);
+                let a2 = self.m.whnf(a)?;
+                let b2 = self.m.whnf(b)?;
                 if a2 != a || b2 != b {
                     let eq = self.mk_eq(a2, b2)?;
                     let he = self.m.st().fvar(h);
@@ -609,14 +609,14 @@ impl<C: Core> Elab<C> {
     fn injection_offset(&mut self, g: u32, h: u32, a: Expr, b: Expr) -> R<Option<u32>> {
         let elim = self.m.n("Nat.Internal.elimOffset");
         if self.m.find(elim).is_none() { return Ok(None); }
-        let mut to_offset = |me: &mut Self, e: Expr| -> Option<(Expr, u64)> {
+        let mut to_offset = |me: &mut Self, e: Expr| -> R<Option<(Expr, u64)>> {
             match me.m.eval_nat(e) {
-                Some(k) => Some((me.mk_nat_lit_expr(0), u64::try_from(k).ok()?)),
+                Some(k) => Ok(u64::try_from(k).ok().map(|k| (me.mk_nat_lit_expr(0), k))),
                 None => me.m.is_nat_offset(e),
             }
         };
-        let Some((xa, ka)) = to_offset(self, a) else { return Ok(None) };
-        let Some((xb, kb)) = to_offset(self, b) else { return Ok(None) };
+        let Some((xa, ka)) = to_offset(self, a)? else { return Ok(None) };
+        let Some((xb, kb)) = to_offset(self, b)? else { return Ok(None) };
         if ka == 0 || kb == 0 { return Ok(None); }
         let (x, y, k) = if ka < kb {
             let d = self.mk_nat_lit_expr(kb - ka);
@@ -678,7 +678,7 @@ impl<C: Core> Elab<C> {
                 let d = self.m.fdecl(x);
                 (d.name, d.ty)
             };
-            let xt = self.m.whnf_r(xt);
+            let xt = self.m.whnf_r(xt)?;
             let (f, a) = self.m.st_ref().app_args(xt);
             if self.m.st_ref().const_name(f) == Some(self.m.n("HEq")) && a.len() == 4 && self.m.is_def_eq(a[0], a[2])? {
                 let xe = self.m.st().fvar(x);
@@ -702,17 +702,17 @@ impl<C: Core> Elab<C> {
         let target = self.goal_type(g);
         let hty = self.m.fdecl(h).ty;
         let mut he = self.m.st().fvar(h);
-        let mut hty = self.m.whnf(hty);
-        if let Some((t, l, t2, r)) = self.match_heq(hty)
+        let mut hty = self.m.whnf(hty)?;
+        if let Some((t, l, t2, r)) = self.match_heq(hty)?
             && self.m.is_def_eq(t, t2)?
         {
             let u = self.m.get_level(t)?;
             he = self.mk_const_app("eq_of_heq", &[u], &[t, l, r, he]);
             hty = self.mk_eq(l, r)?;
         }
-        let Some((_, a, b)) = self.match_eq(hty) else { return err("injection: equality expected") };
+        let Some((_, a, b)) = self.match_eq(hty)? else { return err("injection: equality expected") };
         // `isConstructorApp'?` of each side.
-        let (Some((ac, _)), Some((bc, _))) = (self.ctor_args(a), self.ctor_args(b)) else {
+        let (Some((ac, _)), Some((bc, _))) = (self.ctor_args(a)?, self.ctor_args(b)?) else {
             return err("injection: equality of constructor applications expected");
         };
         let (nparams, nfields) = match self.m.const_kind(ac) {
@@ -725,7 +725,7 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let vt = self.m.infer(val)?;
-        let vt = self.m.whnf(vt);
+        let vt = self.m.whnf(vt)?;
         let E::Pi(_, _, nt, _) = self.m.st_ref().get(vt) else { return err("injection: ill-formed noConfusion") };
         let nt = self.m.st().head_beta(nt);
         let ng = self.new_goal_of(g, nt);
@@ -742,7 +742,7 @@ impl<C: Core> Elab<C> {
     fn ctor_num_prop_fields(&mut self, c: Name, nparams: usize, nfields: usize) -> R<usize> {
         let Some(ty) = self.m.find(c).map(|k| k.ty) else { return err("injection: unknown constructor") };
         let saved = self.m.lctx();
-        let (xs, _) = self.m.forall_telescope_reducing(ty);
+        let (xs, _) = self.m.forall_telescope_reducing(ty)?;
         let mut n = 0;
         for &x in xs.iter().skip(nparams).take(nfields) {
             let t = self.m.infer(x)?;
@@ -1176,7 +1176,7 @@ impl<C: Core> Elab<C> {
     /// The default eliminator: `T.rec` for `induction`, `T.casesOn` for `cases`.
     fn default_elim(&mut self, g: u32, target: Expr, induction: bool) -> R<Expr> {
         let t = self.m.infer(target)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let f = self.m.st_ref().app_fn(t);
         let ind = match self.m.st_ref().get(f) {
             E::Const(ind, _) if matches!(self.m.const_kind(ind), Some(crate::env::Kind::Induct { .. })) => {

@@ -2,7 +2,7 @@
 //! build has in its environment, which the artifacts of its importers name in their manifests, and the kernel section
 //! of every module the kernel has installed, which the kernel's sections of its importers name.
 use super::layout::Layout;
-use crate::artifact::{DirectImport, Hash, Header, Import, Origin};
+use crate::artifact::{DirectImport, Hash, Header, Import, Manifest, Origin};
 use std::path::PathBuf;
 
 pub(super) struct Artifacts {
@@ -71,14 +71,18 @@ impl Artifacts {
         closure
     }
 
-    /// The header of the artifact of module `k` of origin `origin`: its import closure among the build's modules, in
-    /// canonical order. Every module of the closure is in the environment.
+    /// The header of the artifact of module `k` of origin `origin`.
     pub(super) fn header(&self, k: usize, origin: Origin) -> Header {
-        let manifest = self.closure(k).into_iter().filter(|&j| j >= self.deps).map(|j| {
+        Header { module: self.names[k].clone(), origin, base: self.base, direct: self.direct[k].iter().map(|(_, d)| d.clone()).collect() }
+    }
+
+    /// The manifest of module `k`'s artifact: its import closure among the build's modules, in canonical order. Every
+    /// module of the closure is in the environment.
+    pub(super) fn manifest(&self, k: usize) -> Manifest {
+        self.closure(k).into_iter().filter(|&j| j >= self.deps).map(|j| {
             let (hash, stand_in) = self.present[j].unwrap_or_else(|| panic!("{} imports {}, which is not in the environment", self.names[k], self.names[j]));
             Import { module: self.names[j].clone(), hash, stand_in }
-        }).collect();
-        Header { module: self.names[k].clone(), origin, base: self.base, direct: self.direct[k].iter().map(|(_, d)| d.clone()).collect(), manifest }
+        }).collect()
     }
 
     /// Module `k` as the kernel's sections name it: the kernel section of each direct import, in source order, repeats

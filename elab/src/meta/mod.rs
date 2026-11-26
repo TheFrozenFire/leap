@@ -269,7 +269,6 @@ pub enum LeanThrow {
     RewriteNoOccurrence,
     RewriteDependent,
     RewriteNoLocation,
-    LocationFVar,
     RwaTypeMismatch,
     RewriteEquations(Name, bool),
     IntroAnnotation,
@@ -290,11 +289,6 @@ pub enum LeanThrow {
     AssumptionFailed,
     UnassignedLevels(LevelErrorSite),
     InductiveParamMismatch,
-    InductiveParamMissing,
-    ProjectedFieldType { field: Name, parent: Name },
-    InheritedFieldType { field: Name, parent: Name },
-    ParentTypeMismatch,
-    InferredFieldType(Name),
     UnknownConstant(Name),
     /// `addLValArg`'s `throwUnusableParameter`: the parameter's user name, whether named arguments were allowed,
     /// whether the function was coerced (the arguments: the function, the function before coercion, the parameter's
@@ -340,9 +334,8 @@ impl LeanThrow {
             Self::DottedAtomic(n) | Self::DottedNoExpectedType(n) | Self::DottedInvalidType(n) | Self::DottedPrivate(n) => smallvec::smallvec![n],
             Self::DottedUnknown { ident, full } => smallvec::smallvec![ident, full],
             Self::UnknownIdentifier { ident, hint, .. } => smallvec::smallvec![ident, hint],
-            Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
+            Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
             Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
-            Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
             Self::LValUnusableParameter { user_name, .. } => smallvec::smallvec![user_name],
             Self::LValNoParameter { base, .. } => smallvec::smallvec![base],
             _ => smallvec::SmallVec::new(),
@@ -373,10 +366,6 @@ impl LeanThrow {
                 LevelErrorSite::Field(_) => "Leap.throwFieldLevel",
                 LevelErrorSite::FieldDefault(_) => "Leap.throwFieldDefaultLevel",
             },
-            LeanThrow::ProjectedFieldType { .. } => "Leap.throwProjectedFieldType",
-            LeanThrow::InheritedFieldType { .. } => "Leap.throwInheritedFieldType",
-            LeanThrow::ParentTypeMismatch => "Leap.throwParentTypeMismatch",
-            LeanThrow::InferredFieldType(_) => "Leap.throwInferredFieldType",
             LeanThrow::UnknownConstant(_) => "Leap.throwUnknownConstInTerm",
             LeanThrow::LValUnusableParameter { .. } => "Leap.throwLValUnusableParameter",
             LeanThrow::LValNoParameter { .. } => "Leap.throwLValNoParameter",
@@ -386,7 +375,6 @@ impl LeanThrow {
             LeanThrow::TypeMismatch(_) => "Leap.throwTypeMismatch",
             LeanThrow::DecideFailed => "Leap.throwDecideFailed",
             LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
-            LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
             LeanThrow::DeclarationValueLevel(_) => "Leap.throwDeclarationValueLevel",
             LeanThrow::InductiveTypeLevel(_) => "Leap.throwInductiveTypeLevel",
             LeanThrow::InductiveFieldLevel(_) => "Leap.throwInductiveFieldLevel",
@@ -415,7 +403,6 @@ impl LeanThrow {
             LeanThrow::RewriteDependent => "Leap.throwRewriteDependent",
             LeanThrow::RewriteNoLocation => "Leap.throwRewriteNoLocation",
             LeanThrow::RwaTypeMismatch => "Leap.throwRwaTypeMismatch",
-            LeanThrow::LocationFVar => "Leap.throwLocationFVar",
             LeanThrow::RewriteEquations(..) => "Leap.throwRewriteEquations",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
@@ -757,6 +744,8 @@ pub struct Opts {
     pub skip_assigned_instances: bool,
     /// `tactic.hygienic`
     pub tactic_hygienic: bool,
+    /// `debug.terminalTacticsAsSorry`
+    pub terminal_tactics_as_sorry: bool,
     pub legacy_do: bool,
     /// `tactic.simp.trace`
     pub simp_trace: bool,
@@ -856,6 +845,7 @@ impl Default for Opts {
             synth_max_size: 128,
             hygiene: true,
             tactic_hygienic: true,
+            terminal_tactics_as_sorry: false,
             legacy_do: false,
             simp_trace: false,
             simp_rfl_check_transparency: false,
@@ -968,6 +958,7 @@ impl Opts {
             "hygiene" => self.hygiene = on,
             "tactic.skipAssignedInstances" => self.skip_assigned_instances = on,
             "tactic.hygienic" => self.tactic_hygienic = on,
+            "debug.terminalTacticsAsSorry" => self.terminal_tactics_as_sorry = on,
             "backward.do.legacy" => self.legacy_do = on,
             "tactic.simp.trace" => self.simp_trace = on,
             "simp.rfl.checkTransparency" => self.simp_rfl_check_transparency = on,
@@ -2016,15 +2007,20 @@ impl Meta {
         self.push_local_kind(name, ty, val, BI::Default, nondep, LocalKind::ImplDetail)
     }
     fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
-        let inst = kind == LocalKind::Default && self.is_class(ty).is_some();
+        let inst = kind == LocalKind::Default && self.local_instance_class(ty);
         self.push_decl(name, ty, val, bi, nondep, kind, inst)
     }
     /// Add a local Lean code declared to the current context: a local instance when its type is a class, as Lean's
     /// `withLocalDecl`, `withLetDecl` and `intro` make it whatever its kind, except a recursive declaration's own
     /// local, which `withAuxDecl` binds as no local instance.
     pub fn push_lean_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
-        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
         self.push_decl(name, ty, val, bi, nondep, kind, inst)
+    }
+    /// Whether a local of type `ty` is a local instance: its type a class (`withNewFVar`'s `isClass?`). Binding
+    /// a local cannot fail here, so a type whose class `isClass?` cannot decide binds no local instance.
+    fn local_instance_class(&mut self, ty: Expr) -> bool {
+        matches!(self.is_class(ty), Ok(Some(_)))
     }
     /// Whether a local of kind `kind` Lean code declared can be a local instance (`push_lean_local`).
     fn lean_local_instance(kind: LocalKind) -> bool {
@@ -2049,7 +2045,7 @@ impl Meta {
     /// context (a local instance as `push_lean_local` decides).
     pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) {
         debug_assert_eq!(self.fvars[x as usize].home, UNDECLARED);
-        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
         self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind };
         let c = self.push_node(self.lctx, x);
         self.fvars[x as usize].home = c;
@@ -2177,9 +2173,36 @@ impl Meta {
     /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
     /// including its membership in the metavariable's local instances.
     fn instantiate_lctx_mvars(&mut self, ctx: Ctx) -> (Ctx, FxHashMap<u32, u32>) {
-        let mut nodes = Vec::with_capacity(self.ctx_len(ctx) as usize);
+        self.map_lctx_suffix(ctx, Ctx(0), |me, prefix, ty, val| {
+            (me.instantiate_mvars_in(prefix, ty), val.map(|v| me.instantiate_mvars_in(prefix, v)))
+        })
+    }
+
+    /// Strip binder annotations from the context after `base`, retaining the original declarations in other contexts.
+    pub(crate) fn cleanup_lctx_types(&mut self, ctx: Ctx, base: Ctx) -> Ctx {
+        let mut first = ctx;
+        let mut current = ctx;
+        while current != base {
+            let node = self.ctx_nodes[current.0 as usize];
+            let ty = self.fvars[node.fvar as usize].ty;
+            if self.cleanup_annotations(ty) != ty {
+                first = node.prev;
+            }
+            current = node.prev;
+        }
+        if first == ctx {
+            return ctx;
+        }
+        self.map_lctx_suffix(ctx, first, |me, _, ty, val| (me.cleanup_annotations(ty), val)).0
+    }
+
+    fn map_lctx_suffix(
+        &mut self, ctx: Ctx, base: Ctx,
+        mut f: impl FnMut(&mut Self, Ctx, Expr, Option<Expr>) -> (Expr, Option<Expr>),
+    ) -> (Ctx, FxHashMap<u32, u32>) {
+        let mut nodes = Vec::with_capacity((self.ctx_len(ctx) - self.ctx_len(base)) as usize);
         let mut prefix = ctx;
-        while prefix.0 != 0 {
+        while prefix != base {
             nodes.push(prefix);
             prefix = self.ctx_nodes[prefix.0 as usize].prev;
         }
@@ -2187,12 +2210,9 @@ impl Meta {
         for original in nodes.into_iter().rev() {
             let node = self.ctx_nodes[original.0 as usize];
             let decl = self.fvars[node.fvar as usize].clone();
-            let ty = self.instantiate_mvars_in(prefix, decl.ty);
+            let (ty, val) = f(self, prefix, decl.ty, decl.val);
             let ty = self.st.remap_fvars(ty, &changed);
-            let val = decl.val.map(|v| {
-                let v = self.instantiate_mvars_in(prefix, v);
-                self.st.remap_fvars(v, &changed)
-            });
+            let val = val.map(|v| self.st.remap_fvars(v, &changed));
             if prefix == node.prev && ty == decl.ty && val == decl.val {
                 prefix = original;
                 continue;
@@ -2542,6 +2562,18 @@ impl Meta {
                 self.user_names.insert(user_name, m);
             }
         }
+        self.trail.push(Undo::Redeclare(m, Box::new(old)));
+        self.assign_epoch += 1;
+        self.undo_epoch += 1;
+        self.mark_m(m);
+    }
+    /// Set `m`'s `MetavarDecl.numScopeArgs`, as a declaration Lean made carries it.
+    pub fn set_num_scope_args(&mut self, m: u32, n: u32) {
+        if self.mvars[m as usize].num_scope_args == n {
+            return;
+        }
+        let old = self.mvars[m as usize].clone();
+        self.mvars[m as usize].num_scope_args = n;
         self.trail.push(Undo::Redeclare(m, Box::new(old)));
         self.assign_epoch += 1;
         self.undo_epoch += 1;
