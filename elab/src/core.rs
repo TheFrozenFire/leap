@@ -230,6 +230,8 @@ pub trait Core: 'static {
     fn trace_data(&mut self, class: crate::meta::trace::Class, data: crate::meta::msg_data::MsgData);
     /// Periodic checks of Lean's heartbeat budget and the native recursion stack.
     fn tick(&mut self) -> bool;
+    /// The same checks now: Lean's `checkSystem` where Lean calls it on every step.
+    fn check_system(&mut self) -> bool;
     /// The error of a heartbeat or recursion check at `site`.
     fn limit_error(&self, site: &str) -> crate::meta::Ex;
     /// `IO.getNumHeartbeats`, and the start of a command's heartbeat budget.
@@ -994,6 +996,9 @@ impl Core for Meta {
     }
     fn tick(&mut self) -> bool {
         Meta::tick(self)
+    }
+    fn check_system(&mut self) -> bool {
+        Meta::check_system(self)
     }
     fn limit_error(&self, site: &str) -> crate::meta::Ex {
         Meta::limit_error(self, site)
