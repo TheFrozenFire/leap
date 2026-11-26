@@ -335,6 +335,12 @@ fn inaccessible_annotations_are_erased_inside_lets() {
     check_project(&[("CompPoly", include_str!("fixtures/inaccessible_in_let.lean"))]);
 }
 
+/// `@(t)` elaborates `t`, a macro's expansion included, without implicit lambdas.
+#[test]
+fn explicit_terms_expand_macros_without_implicit_lambdas() {
+    check_project(&[("CompPoly", include_str!("fixtures/explicit_macro_expansion.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
