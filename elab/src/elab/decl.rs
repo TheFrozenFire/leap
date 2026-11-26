@@ -334,8 +334,7 @@ impl<C: Core> Elab<C> {
         if let Some(made) = &replayed {
             self.replayed.extend(made.iter().copied());
         }
-        self.module_matchers.truncate(matchers);
-        self.module_aux_lemmas.truncate(aux_lemmas);
+        self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
         self.suppress_tactic_hygiene = suppressed;
         self.set_exporting(exporting);
         if fresh {
@@ -1529,8 +1528,7 @@ impl<C: Core> Elab<C> {
             let (body, branch_idx) = body;
             let branch = fork.then_some(branch_idx);
             if fork {
-                this.module_aux_lemmas.truncate(aux_lemmas);
-                this.module_matchers.truncate(matchers);
+                this.truncate_module_lists(this.aux_decls.len(), aux_lemmas, matchers);
             }
             this.m.set_lctx(saved);
             let header = this.m.instantiate_mvars(header);
@@ -1557,7 +1555,7 @@ impl<C: Core> Elab<C> {
             };
             // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
             if !this.let_recs_to_lift.is_empty() {
-                let main = super::let_rec::MainDef { ref_: this.pre_def_ref(decl), declaration: decl.clone(), name: this.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+                let main = super::let_rec::MainDef { ref_: this.pre_def_ref(decl), declaration: decl.clone(), name: this.decl_name, kind, example: this.in_example, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
                 return this.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
             }
             let used: Vec<u32> = match used_for_thm {
@@ -1591,6 +1589,7 @@ impl<C: Core> Elab<C> {
             let pd = super::predef::PreDef {
                 ref_: this.pre_def_ref(decl),
                 kind,
+                example: this.in_example,
                 lparams,
                 modifiers,
                 name: this.decl_name,

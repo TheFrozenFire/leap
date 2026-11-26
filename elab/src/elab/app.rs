@@ -332,13 +332,11 @@ impl<C: Core> Elab<C> {
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
             self.branch_decls.remove(&d.name);
         }
-        self.aux_decls.truncate(s.aux_decls);
-        self.module_aux_lemmas.truncate(s.aux_lemmas);
+        self.truncate_module_lists(s.aux_decls, s.aux_lemmas, s.matchers);
         while self.aux_restore.len() > s.aux_restore {
             let r = self.aux_restore.pop().expect("an entry past the saved length");
             self.undo_aux(r);
         }
-        self.module_matchers.truncate(s.matchers);
         self.eqn_thm_owner = s.eqn_thm_owner.clone();
         self.new_entries.truncate(s.entries);
         self.compile_queue.truncate(s.compiled_groups);
@@ -1538,10 +1536,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// The type of the application once all remaining explicit arguments are given
-    /// (Lean's `getResultingType?`), if it does not depend on them.
-    fn resulting_type(&mut self, s: &AppState) -> R<Option<Expr>> {
+    /// (Lean's `getResultingType?`), if it does not depend on them. The function type, its arguments and
+    /// metavariables instantiated, becomes the state's (`getFType'`): the later parameters' types see assigned
+    /// metavariables substituted as their values, beta redexes kept.
+    fn resulting_type(&mut self, s: &mut AppState) -> R<Option<Expr>> {
         let t = self.m.instantiate_beta_rev(s.ftype, &s.fargs);
         let t = self.m.instantiate_mvars(t);
+        s.ftype = t;
         let mut named: Vec<Name> = s.named.iter().map(|n| n.name).collect();
         let mut nargs = s.args.len();
         let mut idx = s.fargs.len() as u32;
