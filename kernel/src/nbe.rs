@@ -5729,6 +5729,66 @@ mod tests {
         assert_eq!(field, expected);
     }
 
+    /// The instance positivity test agrees with positivity of the substituted level built in the
+    /// store, on every term level two rounds of `succ`, `max` and `imax` build from zero, one and two
+    /// parameters, at instance arguments
+    /// that include zero, and on argument lists of the wrong length.
+    #[test]
+    fn positive_instance_agrees_with_the_substituted_level() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let (u, v, w) = (env.name("u"), env.name("v"), env.name("w"));
+        let zero = t.level(Univ::Zero);
+        let one = t.level(Univ::Succ(zero));
+        let mut levels = vec![zero, one, t.level(Univ::Param(u)), t.level(Univ::Param(v))];
+        for _ in 0..2 {
+            let previous = levels.clone();
+            for &a in &previous {
+                levels.push(t.level(Univ::Succ(a)));
+                for &b in &previous {
+                    levels.push(t.level(Univ::Max(a, b)));
+                    levels.push(t.level(Univ::IMax(a, b)));
+                }
+            }
+            levels.sort_unstable();
+            levels.dedup();
+        }
+        let mut ck = crate::check::Checker::new(t, &env, Store::default(), vec![]);
+        let store = &mut ck.en.s.u;
+        let zero = store.level(Univ::Zero);
+        let one = store.level(Univ::Succ(zero));
+        let param = store.level(Univ::Param(w));
+        let args = [
+            zero,
+            one,
+            param,
+            store.level(Univ::Succ(param)),
+            store.level(Univ::Max(param, zero)),
+            store.level(Univ::IMax(param, zero)),
+            store.level(Univ::IMax(zero, one)),
+        ];
+        let params = [u, v];
+        let mut compared = 0;
+        for &l in &levels {
+            let imported = ck.en.import_level(l);
+            let single = ck.en.list(&[args[0]]);
+            assert_eq!(ck.en.positive_instance(l, &params, single), ck.en.s.u.positive(imported));
+            for &a in &args {
+                for &b in &args {
+                    let substituted = ck.en.s.u.subst_level(imported, &params, &[a, b]);
+                    let list = ck.en.list(&[a, b]);
+                    assert_eq!(
+                        ck.en.positive_instance(l, &params, list),
+                        ck.en.s.u.positive(substituted),
+                        "level {l} at {a}, {b}"
+                    );
+                    compared += 1;
+                }
+            }
+        }
+        assert!(compared > 100_000);
+    }
+
     /// Whether a checked projection of field 0 of a local of type `n` succeeds.
     fn checked_field_projection(input: &mut crate::parse::Input, n: Name) -> bool {
         let ty = input.t.constant(n, &[]);
