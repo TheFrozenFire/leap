@@ -12,8 +12,9 @@
 //! fixed-width and `Array` primitives; everything else is a call into the runtime. Reference counts follow lean-rt's
 //! object header: a positive count is the owning thread's, zero marks a persistent object, and a negative one an
 //! object shared across threads (its count negated), which inc changes atomically, as stock's `lean_inc_ref` does, and
-//! which dec leaves to the runtime's release, as for a last reference. Every read of a count is an atomic (monotonic) load,
-//! since another thread may change a shared one; writes of a positive count stay plain, the owning thread's alone.
+//! dec leaves to the runtime's release, which frees it on its last reference. Every count read is an atomic monotonic
+//! load, since another thread may change a shared count;
+//! writes of a positive count stay plain, the owning thread's alone.
 use lean_rt::ir::*;
 use lean_rt::name::{NameKey, name_string};
 use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};

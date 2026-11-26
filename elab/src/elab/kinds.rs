@@ -255,6 +255,7 @@ kinds! {
     attribute = "Lean.Parser.Command.attribute",
     attr_instance = "Lean.Parser.Term.attrInstance",
     erase_attr = "Lean.Parser.Command.eraseAttr",
+    deprecated_syntax_cmd = "Lean.Parser.Command.deprecatedSyntax",
     ext_binder = "Batteries.ExtendedBinder.extBinder",
     binder_pred_mem = "Lean.binderPred∈_",
     with_decl_name = "Lean.Parser.Term.withDeclName",
