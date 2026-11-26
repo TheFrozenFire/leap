@@ -60,6 +60,8 @@ struct Check<'a> {
     depth: u32,
     /// Blocks left to check: paths multiply through `case`s and join points.
     budget: u32,
+    /// Whether some path went unchecked, past the budget.
+    exceeded: bool,
     /// The variables each join point's body reads, those of the join points it jumps to included.
     reads: Vec<FxHashSet<u32>>,
     /// The join points checked, each in the states it was entered in.
@@ -116,8 +118,9 @@ pub fn exempt(name: &str) -> bool {
     matches!(name.strip_suffix("._boxed"), Some("Array.getInternalBorrowed" | "Array.get!InternalBorrowed" | "Array.ugetBorrowed"))
 }
 
-/// Check `code`, of parameters `params`; `callee` gives a called function's parameters, `name` its name.
-pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<Param>>, name: &dyn Fn(u32) -> String) -> Result<(), String> {
+/// Check `code`, of parameters `params`; `callee` gives a called function's parameters, `name` its name: whether every
+/// path was checked (none past the budget), or the first violation found and its path.
+pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<Param>>, name: &dyn Fn(u32) -> String) -> Result<bool, String> {
     let mut counted_vars = FxHashSet::default();
     let mut st = State { next: code.nvars, ..State::default() };
     for p in params {
@@ -140,8 +143,8 @@ pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<P
         }
         if !changed { break; }
     }
-    let mut c = Check { code, counted: counted_vars, shared: FxHashMap::default(), params: callee, name, depth: 0, budget: BUDGET, reads: jp_reads, seen: FxHashSet::default(), path: Vec::new() };
-    c.block(&code.body, st).map_err(|e| {
+    let mut c = Check { code, counted: counted_vars, shared: FxHashMap::default(), params: callee, name, depth: 0, budget: BUDGET, exceeded: false, reads: jp_reads, seen: FxHashSet::default(), path: Vec::new() };
+    c.block(&code.body, st).map(|()| !c.exceeded).map_err(|e| {
         let steps: Vec<String> = c.path.iter().map(|&(x, a)| match (x, a) {
             (u32::MAX, Some(j)) => format!("jmp({})", code.jps[j as usize].params.iter().map(|p| format!("x_{}", p.x)).collect::<Vec<_>>().join(" ")),
             (x, Some(k)) => format!("x_{x}={k}"),
@@ -230,7 +233,7 @@ impl Check<'_> {
     }
 
     fn block(&mut self, b: &Block, mut st: State) -> Result<(), String> {
-        if self.budget == 0 { return Err(format!("its paths exceed {BUDGET} blocks: unchecked")); }
+        if self.budget == 0 { self.exceeded = true; return Ok(()); }
         self.budget -= 1;
         for i in &b.instrs {
             match i {
@@ -452,31 +455,27 @@ impl Check<'_> {
 }
 
 impl<H: crate::interp::Host> crate::interp::Rt<H> {
-    /// Check the ownership discipline of the functions, among the first `limit`, this runtime runs from an IR
-    /// declaration it has: the violations, each with its function's name.
-    pub fn check_ownership(&mut self, limit: usize) -> Vec<String> {
+    /// Check function `f`'s ownership discipline when it runs from an IR declaration: a violation ends the process
+    /// with a report.
+    pub(crate) fn check_function(&mut self, f: u32) {
         struct Res<'a, H: crate::interp::Host>(&'a mut crate::interp::Rt<H>);
         impl<H: crate::interp::Host> Resolve for Res<'_, H> {
             fn fun(&mut self, name: crate::obj::O) -> u32 { self.0.fun_id(name) }
         }
-        let mut out = Vec::new();
-        let mut f = 0;
-        while f < self.fns.len().min(limit) {
-            let fun = &self.fns[f];
-            let checked = matches!(fun.kind, crate::interp::Kind::Ir) && !fun.host && !exempt(&crate::name::name_string(fun.name))
-                && fun.head.as_ref().is_some_and(|h| !h.is_extern());
-            if checked {
-                let decl = fun.head.as_ref().unwrap().source();
-                let head = unsafe { decode_head(decl) };
-                let code = unsafe { decode_code(&head, &mut Res(self)) };
-                let params = |g: u32| self.fns[g as usize].head.as_ref().map(|h| h.params.clone());
-                let name = |g: u32| crate::name::name_string(self.fns[g as usize].name);
-                if let Err(e) = check(&code, &head.params, &params, &name) {
-                    out.push(format!("{}: {e}", crate::name::name_string(head.name)));
-                }
-            }
-            f += 1;
+        let fun = &self.fns[f as usize];
+        let name = crate::name::name_string(fun.name);
+        if !matches!(fun.kind, crate::interp::Kind::Ir) || fun.host || exempt(&name) || !fun.head.as_ref().is_some_and(|h| !h.is_extern()) {
+            return;
         }
-        out
+        let head = self.fns[f as usize].head.take().unwrap();
+        let code = unsafe { decode_code(&head, &mut Res(self)) };
+        let params = |g: u32| self.fns[g as usize].head.as_ref().map(|h| h.params.clone());
+        let callee = |g: u32| crate::name::name_string(self.fns[g as usize].name);
+        let r = check(&code, &head.params, &params, &callee);
+        self.fns[f as usize].head = Some(head);
+        if let Err(e) = r {
+            eprintln!("ownership: {name}: {e}");
+            std::process::abort();
+        }
     }
 }

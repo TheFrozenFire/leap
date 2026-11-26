@@ -687,6 +687,8 @@ pub struct Rt<H: Host> {
     /// function id), as a compiled program's code references them.
     pub externs_reached: rustc_hash::FxHashSet<u32>,
     pub trace: bool,
+    /// Check each function's ownership discipline ([`crate::ownership::check`]) before it first runs interpreted.
+    pub check_ownership: bool,
     /// Print every frame of a trap's context to stderr.
     pub trace_frames: bool,
     /// A sampling profile of the IR functions running, when set.
@@ -719,7 +721,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None, directory_key: None }
     }
 
     #[inline]
@@ -1060,6 +1062,9 @@ impl<H: Host> Rt<H> {
     fn code(&mut self, f: u32) -> &'static Prog {
         if let Some(c) = self.fns[f as usize].code {
             return c;
+        }
+        if self.check_ownership {
+            self.check_function(f);
         }
         if self.prepared.is_some()
             && let Some(p) = self.prepared_code(f)

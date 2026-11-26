@@ -1395,11 +1395,6 @@ impl<C: Core> Meta<C> {
             }
         }
         rt.open_prepared(cache.join("prepared"), prepared);
-        if let Some(limit) = std::env::var("LEAP_CHECK_OWNERSHIP").ok().and_then(|n| n.parse().ok()) {
-            let violations = rt.check_ownership(limit);
-            eprintln!("[ownership] {} functions with violations", violations.len());
-            for v in &violations { eprintln!("[ownership] {v}"); }
-        }
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
         rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
         rt.host.commands = keyed_entries(&mut rt, &mut im, "Lean.Elab.Command.commandElabAttribute");
@@ -1536,6 +1531,7 @@ impl<C: Core> Meta<C> {
             }
         }
         rt.trace = std::env::var_os("LEAP_TRACE_META_IR").is_some();
+        rt.check_ownership = std::env::var_os("LEAP_CHECK_OWNERSHIP").is_some();
         rt.trace_frames = std::env::var_os("LEAP_TRACE_META").is_some();
         if std::env::var_os("LEAP_PROFILE_META").is_some() {
             rt.profile = Some(lean_rt::interp::Profile::new(256, crate::instr::raw));

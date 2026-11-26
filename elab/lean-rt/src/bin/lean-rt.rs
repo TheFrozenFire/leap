@@ -169,7 +169,7 @@ fn main() {
             all = by_name.iter().filter(|(_, d)| unsafe { tag(**d) } == 0).map(|(n, _)| n).collect();
             all.sort();
         }
-        let (mut bad, t) = (0, std::time::Instant::now());
+        let (mut bad, mut partly, t) = (0, 0, std::time::Instant::now());
         for n in &all {
             let Some(&d) = by_name.get(*n) else { println!("{n}: no IR"); continue };
             let h = unsafe { decode_head(d) };
@@ -179,11 +179,12 @@ fn main() {
             let params = |g: u32| by_name.get(&names.0[g as usize]).map(|&d| unsafe { decode_head(d) }.params);
             let name = |g: u32| names.0[g as usize].clone();
             match lean_rt::ownership::check(&c, &h.params, &params, &name) {
-                Ok(()) => if all.len() <= 100 { println!("{n}: ok") },
+                Ok(true) => if all.len() <= 100 { println!("{n}: ok") },
+                Ok(false) => { partly += 1; println!("{n}: partly checked: its paths exceed the budget") }
                 Err(e) => { bad += 1; println!("{n}: {e}") }
             }
         }
-        eprintln!("{bad} of {} declarations with violations, checked in {:?}", all.len(), t.elapsed());
+        eprintln!("{bad} of {} declarations with violations, {partly} partly checked, in {:?}", all.len(), t.elapsed());
     }
     if args[1] == "dump" {
         for n in &rest[split + 1..] {
