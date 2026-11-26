@@ -54,21 +54,21 @@ pub(super) fn view_change<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Opti
     if is_scalar(change.0) {
         return Ok(None);
     }
-    Ok(Some(decode_view_change(rt, unsafe { ctor_get(change.0, 0) })))
+    decode_view_change(rt, unsafe { ctor_get(change.0, 0) }).map(Some)
 }
 
 /// Changes to the enclosing scopes a forwarded command returned, outermost first.
 pub(super) fn scope_changes<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(usize, crate::info::InstanceViewChange)>> {
     let function = super::fun(rt, "Leap.instanceScopeChanges");
     let changes = State(rt.call_borrowing(function, &[env0 as u64, env as u64])? as O);
-    Ok((0..unsafe { array_size(changes.0) }).map(|i| {
+    (0..unsafe { array_size(changes.0) }).map(|i| {
         let change = unsafe { array_get(changes.0, i) };
-        let depth = unsafe { unbx(ctor_get(change, 0)) };
-        (depth, decode_view_change(rt, unsafe { ctor_get(change, 1) }))
-    }).collect())
+        let depth = super::nat(unsafe { ctor_get(change, 0) }, "instance scope depth out of range")?;
+        Ok((depth, decode_view_change(rt, unsafe { ctor_get(change, 1) })?))
+    }).collect()
 }
 
-fn decode_view_change<C: Core>(rt: &mut Rt<H<C>>, change: O) -> crate::info::InstanceViewChange {
+fn decode_view_change<C: Core>(rt: &mut Rt<H<C>>, change: O) -> R<crate::info::InstanceViewChange> {
     use crate::info::{InstanceLeafChange, InstanceViewChange};
     unsafe {
         let leaves = ctor_get(change, 0);
@@ -89,14 +89,15 @@ fn decode_view_change<C: Core>(rt: &mut Rt<H<C>>, change: O) -> crate::info::Ins
                 let value = array_get(values, i);
                 let name = super::syntax::native_name(&mut rt.host, ctor_get(value, 0));
                 let data = ctor_get(value, 1);
-                let priority = unbx(ctor_get(data, 0)) as u32;
+                let priority = super::nat(ctor_get(data, 0), "instance priority out of range")?;
                 let order = ctor_get(data, 1);
-                let order = (0..array_size(order)).map(|i| unbx(array_get(order, i)) as u32).collect();
-                (name, priority, order)
-            }).collect();
+                let order = (0..array_size(order)).map(|i| super::nat(array_get(order, i), "instance argument index out of range"))
+                    .collect::<R<_>>()?;
+                Ok((name, priority, order))
+            }).collect::<R<_>>()?;
             decoded.push(InstanceLeafChange { keys, values });
         }
-        InstanceViewChange { leaves: decoded, opened, closed, erased, restored }
+        Ok(InstanceViewChange { leaves: decoded, opened, closed, erased, restored })
     }
 }
 

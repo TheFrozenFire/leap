@@ -346,7 +346,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     let outer = rt.host.core_state.replace(Some(state));
     // The native elaborator names auxiliary declarations with the caller's generator, and gives it back advanced.
     super::boundary::decl_ngen_from_core(&mut rt.host, state)?;
-    super::frame::take_macro_scope(state);
+    super::frame::take_macro_scope(state)?;
     // In the environment of the caller's Core state.
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     let engine = env::engine_environment(env);

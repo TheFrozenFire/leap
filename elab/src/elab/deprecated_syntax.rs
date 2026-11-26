@@ -13,7 +13,7 @@ impl<C: Core> Elab<C> {
         let extra = text.map_or(String::new(), |t| format!(": {t}"));
         // Syntax the user wrote is reported at itself, even inside an expansion that passed it through.
         let original = matches!(stx.head_info(), Some(Info::Orig { .. }));
-        let befores = if original { Vec::new() } else { self.latest_macro_befores(2) };
+        let befores = if original { Vec::new() } else { self.latest_macro_befores(2)? };
         let names = &self.m.st_ref().names;
         let (reference, msg) = match &befores[..] {
             [macro_stx, caller] => {
