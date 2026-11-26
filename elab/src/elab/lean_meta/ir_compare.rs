@@ -382,8 +382,10 @@ mod tests {
             body = Obj::ctor(6, [Obj::scalar(1), Obj::scalar(count), body], 2);
         }
         body = store(2, 12, lit(0, Obj::scalar(suffix)), body);
-        body = store(1, 8, Obj::ctor(6, [name("Lean.Name.mkStr1"), Obj::array([var(0)].into_iter())], 0), body);
-        body = store(0, 7, lit(1, unsafe { Obj::from_raw(mk_string(prefix)) }), body);
+        body = store(1, 8, app("Lean.Name.str._override", [var(4), var(0)]), body);
+        let anonymous = Obj::ctor(0, [name("Lean.Name.anonymous._impl"), Obj::scalar(0), Obj::scalar(0), Obj::scalar(0), Obj::scalar(0)], 0);
+        body = store(4, 12, Obj::ctor(0, [anonymous, Obj::array(std::iter::empty())], 0), body);
+        body = store(0, 7, lit(1, Obj::string(prefix)), body);
         Obj::ctor(0, [name(n), Obj::array(std::iter::empty()), Obj::scalar(8), body, Obj::ctor(0, [Obj::scalar(0)], 0)], 0)
     }
 
@@ -513,7 +515,7 @@ mod tests {
         let new = [new[0].clone(), constant(name("_aux_ours.5"), 1)];
         assert!(compare(&new, &old).is_none());
 
-        let str_constant = |text| decl(name("readString"), Obj::ctor(11, [Obj::ctor(1, [unsafe { Obj::from_raw(mk_string(text)) }], 0)], 0));
+        let str_constant = |text| decl(name("readString"), Obj::ctor(11, [Obj::ctor(1, [Obj::string(text)], 0)], 0));
         assert!(compare(&[str_constant("_aux_ours.5")], &[str_constant("_aux_stock.9")]).is_none());
     }
 }

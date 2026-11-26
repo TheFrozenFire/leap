@@ -14,6 +14,12 @@ fn string_component(n: O) -> Option<(O, O)> {
     unsafe { (!is_scalar(n) && tag(n) == 1).then(|| (ctor_get(n, 0), ctor_get(n, 1))) }
 }
 
+fn name_namespace(n: O) -> bool {
+    let Some((lean, name)) = string_component(n) else { return false; };
+    let Some((root, namespace)) = string_component(lean) else { return false; };
+    unsafe { root == bx(0) && str_bytes(namespace) == b"Lean" && str_bytes(name) == b"Name" }
+}
+
 fn name_constructor(n: O) -> Option<NameConstructor> {
     use NameConstructor::*;
     let (prefix, last) = string_component(n)?;
@@ -25,12 +31,8 @@ fn name_constructor(n: O) -> Option<NameConstructor> {
             (prefix, last, false)
         }
     };
-    let (lean, name) = string_component(prefix)?;
-    let (root, namespace) = string_component(lean)?;
+    if !name_namespace(prefix) { return None; }
     unsafe {
-        if root != bx(0) || str_bytes(namespace) != b"Lean" || str_bytes(name) != b"Name" {
-            return None;
-        }
         match (str_ref(last), overridden) {
             ("str", true) | ("mkStr", false) => Some(Str),
             ("num", true) | ("mkNum", false) => Some(Num),
@@ -45,6 +47,15 @@ fn name_constructor(n: O) -> Option<NameConstructor> {
             _ => None,
         }
     }
+}
+
+fn anonymous_constructor(n: O) -> bool {
+    let Some((prefix, last)) = string_component(n) else { return false; };
+    // The lowered implementation of Name carries its computed hash in non-scalar constructors.
+    let ctor = if unsafe { str_bytes(last) } == b"_impl" { prefix } else { n };
+    string_component(ctor).is_some_and(|(prefix, last)| {
+        name_namespace(prefix) && unsafe { str_bytes(last) == b"anonymous" }
+    })
 }
 
 /// The straight-line fragment that constructs closed values. Indices are IR's unboxed VarIds.
@@ -109,11 +120,7 @@ impl<'a> Constants<'a> {
             let value = match tag(expr) {
                 0 => {
                     let info = ctor_get(expr, 0);
-                    let (p, s) = string_component(ctor_get(info, 0))?;
-                    let (p, n) = string_component(p)?;
-                    let (p, l) = string_component(p)?;
-                    if p != bx(0) || str_bytes(l) != b"Lean" || str_bytes(n) != b"Name"
-                        || str_bytes(s) != b"anonymous" || array_size(ctor_get(expr, 1)) != 0
+                    if !anonymous_constructor(ctor_get(info, 0)) || array_size(ctor_get(expr, 1)) != 0
                         || (1..5).any(|i| ctor_get(info, i) != bx(0))
                     {
                         return None;
