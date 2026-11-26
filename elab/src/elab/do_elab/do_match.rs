@@ -6,7 +6,7 @@ use super::super::matcher::{AltLhs, DiscrInfo, MkMatcherInput};
 use super::{DoCont, DoCtx};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{Ex, LeanThrow, Msg, R, err};
+use crate::meta::{Ex, R, err, msg_data::MsgData};
 use crate::syntax::Syntax;
 use std::rc::Rc;
 
@@ -105,14 +105,10 @@ impl<C: Core> Elab<C> {
             let (rt, bt) = (dec.ty, ctx.block_ty);
             let same = self.with_new_mctx_depth(|me| me.m.is_def_eq(rt, bt).unwrap_or(false));
             if !same {
-                let block = self.m.instantiate_mvars(bt);
-                let result = self.m.instantiate_mvars(rt);
-                let text = format!(
-                    "Dependent match is not supported when the result type of the `do` block \n  {}\n is different to the result type of the `match` \n  {}",
-                    self.show(block), self.show(result)
-                );
-                let msg = Msg::Throw { lean: LeanThrow::DoDependentMatch, args: vec![block, result] };
-                return Err(Ex::Error(self.structured_message(text, msg)));
+                return self.throw_msg(crate::md![
+                    "Dependent match is not supported when the result type of the `do` block ",
+                    MsgData::Indent(bt), "\n is different to the result type of the `match` ", MsgData::Indent(rt),
+                ]);
             }
         }
         let mut info = super::control_info::ControlInfo::empty();
@@ -166,15 +162,10 @@ impl<C: Core> Elab<C> {
             if me.do_def_eq_guarded(ty, mg) {
                 return Ok(me.m.instantiate_mvars(g));
             }
-            // Capture the assignments made inside this depth while they are still visible.
-            let expected = me.m.instantiate_mvars(ty);
-            let monadic = me.m.instantiate_mvars(mg);
-            let text = format!(
-                "Could not determine dependently-refined result type of `do` block.\n\n        Expected type {} was not def eq to {}",
-                me.show(expected), me.show(monadic)
-            );
-            let msg = Msg::Throw { lean: LeanThrow::DoRefinedResult, args: vec![expected, monadic] };
-            Err(Ex::Error(me.structured_message(text, msg)))
+            me.throw_msg(crate::md![
+                "Could not determine dependently-refined result type of `do` block.\n\n        Expected type ",
+                ty, " was not def eq to ", mg,
+            ])
         })?;
         let dec = DoCont { ty: gamma, ..dec };
         let ci = super::ContInfo { ret: super::ReturnCont { ty: gamma, k: ctx.ci.ret.k.clone() }, brk: ctx.ci.brk.clone(), cont: ctx.ci.cont.clone() };

@@ -413,13 +413,17 @@ impl<C: Core> Elab<C> {
                 let v = self.m.get_level(rhs)?;
                 let other = self.m.st().sort(v);
                 if !self.m.is_def_eq(sort, other)? {
-                    let text = format!("invalid mutual definition, result types must be in the same universe level, resulting type for `{}` is\n  {} : {}\nand for `{}` is\n  {} : {}",
-                        self.m.st_ref().names.display(first.name), self.show(lhs), self.show(sort),
-                        self.m.st_ref().names.display(p.name), self.show(rhs), self.show(other));
-                    let f = self.cnst(first.name, &[]);
-                    let g = self.cnst(p.name, &[]);
-                    let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::MutualCodomain, args: vec![f, lhs, g, rhs] };
-                    return Err(crate::meta::Ex::Error(self.structured_message(text, msg)));
+                    use crate::meta::msg_data::MsgData;
+                    let lhs_type = self.m.infer(lhs)?;
+                    let rhs_type = self.m.infer(rhs)?;
+                    self.scope.options.push(("pp.sanitizeNames".into(), "false".into()));
+                    let error = self.throw_msg(crate::md![
+                        "invalid mutual definition, result types must be in the same universe level, resulting type for `",
+                        MsgData::Name(first.name), "` is", MsgData::Indent(lhs), " : ", lhs_type, "\nand for `",
+                        MsgData::Name(p.name), "` is", MsgData::Indent(rhs), " : ", rhs_type,
+                    ]);
+                    self.scope.options.pop();
+                    return error;
                 }
                 self.m.set_lctx(outer);
             }
@@ -571,6 +575,7 @@ impl<C: Core> Elab<C> {
                 self.note_aux_registration(super::decl::AuxRestore::Red(p.name, prev));
             }
         }
+        group.from_unary = true;
         Ok(out)
     }
 

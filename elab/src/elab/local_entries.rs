@@ -87,6 +87,15 @@ impl<C: crate::core::Core> super::Elab<C> {
     pub(crate) fn scope_open(&mut self, ns: crate::name::Name) {
         let layer = self.m.local_entry_layer();
         self.scope.open_namespace(ns, self.m.info(), layer);
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
+    }
+
+    pub(super) fn scope_reducibility(&mut self, name: crate::name::Name, status: crate::info::Red) {
+        let entry = crate::info::RedScopeEvent {
+            after: self.m.info().red.extra_len(), change: crate::info::RedScopeChange::Local(name, status),
+        };
+        self.scope.red_scope.push(entry, self.m.local_entry_layer());
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
     }
 
     /// An operation on the scope's active instances, in the current environment layer.
@@ -103,6 +112,7 @@ impl<C: crate::core::Core> super::Elab<C> {
         for outer in &mut self.scopes {
             outer.saved.drop_layers(dropped);
         }
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
     }
 
     /// Take the syntax the environment layers `dropped` says Lean code dropped declared out: their global and scoped
