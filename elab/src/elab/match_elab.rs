@@ -691,7 +691,7 @@ impl<C: Core> Elab<C> {
                 .collect();
             let mut new_discrs = Vec::new();
             for &ix in &indices {
-                let h = discr.h.map(|h| self.inaccessible(h));
+                let h = discr.h.map(|_| self.macro_scoped("h"));
                 new_discrs.push(Discr { expr: ix, h });
             }
             new_discrs.extend(discrs);
