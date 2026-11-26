@@ -1697,6 +1697,20 @@ def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedTyp
         if (← read).errToSorry && id == abortTermExceptionId then Term.exceptionToSorry ex expectedType? else throw ex
     instantiateMVars e
 
+/-- Compile and run the sequence of a `by_elab` term in the active elaborator. -/
+unsafe def evalTermElabSequence : Term.TermElab := fun stx _ => do
+  let cmds : TSyntax `Lean.Parser.Term.doSeq := ⟨stx[1]⟩
+  (← Term.evalTerm (TermElabM Expr) (mkApp (Lean.mkConst ``TermElabM) (Lean.mkConst ``Expr))
+    (← `(do $cmds)))
+
+/-- Compile a `by_elab` lambda and apply it to the expected type. -/
+unsafe def evalTermElabFunction : Term.TermElab := fun value expectedType? => do
+  let expr := Lean.mkConst ``Expr
+  let type := Lean.mkForall `x .default (mkApp (Lean.mkConst ``Option) expr)
+    (mkApp (Lean.mkConst ``TermElabM) expr)
+  let action ← Term.evalTerm (Option Expr → TermElabM Expr) type value
+  action expectedType?
+
 /-- Control effects returned by a source-defined do element's handler. -/
 structure DoControlResult where
   numRegularExits : Nat

@@ -106,6 +106,7 @@ kinds! {
     show = "Lean.Parser.Term.show",
     from_term = "Lean.Parser.Term.fromTerm",
     by_tactic = "Lean.Parser.Term.byTactic",
+    by_elab = "Lean.byElab",
     subst = "Lean.Parser.Term.subst",
     binrel = "Lean.Parser.Term.binrel",
     binrel_no_prop = "Lean.Parser.Term.binrel_no_prop",
