@@ -163,7 +163,7 @@ impl Meta {
                 E::Pi(_, _, _, b) => ft = b,
                 _ => {
                     let t = self.instantiate_beta_rev(ft, &args[j..i]);
-                    let t = self.whnf(t);
+                    let t = self.whnf(t)?;
                     match self.st.get(t) {
                         E::Pi(_, _, _, b) => {
                             j = i;
@@ -246,7 +246,7 @@ impl Meta {
 
     fn infer_proj(&mut self, s: Name, i: u32, x: Expr) -> R<Expr> {
         let t = self.infer(x)?;
-        let t = self.whnf(t);
+        let t = self.whnf(t)?;
         let (tf, targs) = self.st.app_args(t);
         let invalid = |me: &mut Self| {
             use super::msg_data::MsgData::{Indent, Text};
@@ -271,7 +271,7 @@ impl Meta {
             }
         };
         for k in 0..i {
-            ct = self.whnf(ct);
+            ct = self.whnf(ct)?;
             let E::Pi(_, _, _, b) = self.st.get(ct) else { return Err(invalid(self)) };
             ct = if self.st.ex.closed(b) {
                 b
@@ -280,7 +280,7 @@ impl Meta {
                 self.st.instantiate1(b, p)
             };
         }
-        ct = self.whnf(ct);
+        ct = self.whnf(ct)?;
         let E::Pi(_, _, d, _) = self.st.get(ct) else { return Err(invalid(self)) };
         Ok(self.consume_type_annotations(d))
     }
@@ -318,7 +318,7 @@ impl Meta {
     /// The universe of a type.
     pub fn get_level(&mut self, ty: Expr) -> R<Level> {
         let tt = self.infer(ty)?;
-        let tt = self.whnf_d(tt);
+        let tt = self.whnf_d(tt)?;
         match self.st.get(tt) {
             E::Sort(l) => Ok(l),
             E::MVar(m) if self.is_assignable(m) && self.mvars[m as usize].kind != super::MKind::SyntheticOpaque => {
@@ -352,7 +352,7 @@ impl Meta {
             LB3::Undef => {}
         }
         let t = self.infer(e)?;
-        let t = self.whnf_d(t);
+        let t = self.whnf_d(t)?;
         Ok(match self.st.get(t) {
             E::Sort(l) => self.is_always_zero(l),
             _ => false,
@@ -512,14 +512,14 @@ impl Meta {
     /// Whether `e` is a type (its type is a sort).
     pub fn is_type(&mut self, e: Expr) -> R<bool> {
         let t = self.infer(e)?;
-        let t = self.whnf_d(t);
+        let t = self.whnf_d(t)?;
         Ok(matches!(self.st.get(t), E::Sort(_)))
     }
 
     /// The class at the head of `ty` (after binders), if any (Lean's `isClass?`).
-    pub fn is_class(&mut self, ty: Expr) -> Option<Name> {
+    pub fn is_class(&mut self, ty: Expr) -> R<Option<Name>> {
         if let Some(&(generation, r)) = self.caches.is_class.get(&ty) && generation == self.environment_generation {
-            return r;
+            return Ok(r);
         }
         // `isClassQuick?` can look under binders without introducing locals. Reduction, on the other
         // hand, must see the entire telescope so its body is instantiated before we normalize it.
@@ -527,18 +527,18 @@ impl Meta {
         let r = loop {
             match self.st.get(e) {
                 E::Pi(_, _, _, b) | E::MData(_, b) => e = b,
-                E::MVar(m) => e = self.assignment(m)?,
-                E::Let(..) | E::Proj(..) => break self.is_class_reducing(ty),
+                E::MVar(m) => e = crate::or_none!(self.assignment(m)),
+                E::Let(..) | E::Proj(..) => break self.is_class_reducing(ty)?,
                 E::Const(..) | E::App(..) => {
                     let head = self.st.app_fn(e);
                     let head = match self.st.get(head) {
                         E::MVar(m) => {
-                            let val = self.assignment(m)?;
+                            let val = crate::or_none!(self.assignment(m));
                             let h = self.st.app_fn(val);
-                            if self.st.const_name(h).is_none() { break self.is_class_reducing(ty); }
+                            if self.st.const_name(h).is_none() { break self.is_class_reducing(ty)?; }
                             h
                         }
-                        E::Lam(..) => break self.is_class_reducing(ty),
+                        E::Lam(..) => break self.is_class_reducing(ty)?,
                         _ => head,
                     };
                     let Some(c) = self.st.const_name(head) else { break None };
@@ -546,13 +546,13 @@ impl Meta {
                     if matches!(self.const_kind(c), Some(Kind::Def { .. })) {
                         // The quick test of a definition depends on transparency.
                         if self.info.red(c) == crate::info::Red::Reducible {
-                            break self.is_class_reducing(ty);
+                            break self.is_class_reducing(ty)?;
                         }
                         if self.transparency < super::Transparency::Default {
-                            return None;
+                            return Ok(None);
                         }
-                        let result = self.is_class_reducing(ty);
-                        if result.is_some() { return result; }
+                        let result = self.is_class_reducing(ty)?;
+                        if result.is_some() { return Ok(result); }
                         break None;
                     }
                     break None;
@@ -563,18 +563,17 @@ impl Meta {
         if !self.st.has_mvar(ty) {
             self.caches.is_class.insert(ty, (self.environment_generation, r));
         }
-        r
+        Ok(r)
     }
 
     /// Lean's `isClassExpensive?`: reduce at reducible transparency under the binders of the original type.
-    fn is_class_reducing(&mut self, ty: Expr) -> Option<Name> {
+    fn is_class_reducing(&mut self, ty: Expr) -> R<Option<Name>> {
         self.with_transparency(super::Transparency::Reducible, |m| {
             let saved = m.lctx;
-            let (_, body) = m.forall_telescope_reducing(ty);
-            let body = m.whnf(body);
-            let name = m.st.const_name(m.st.app_fn(body)).filter(|&c| m.info.is_class(c));
+            let r = m.forall_telescope_reducing(ty).and_then(|(_, body)| m.whnf(body));
             m.lctx = saved;
-            name
+            let body = r?;
+            Ok(m.st.const_name(m.st.app_fn(body)).filter(|&c| m.info.is_class(c)))
         })
     }
 
@@ -645,7 +644,7 @@ mod tests {
         let body = m.st.mk(E::Let(Name::ANON, class_ty, cls, body, false));
         let instance_ty = m.st.pi(Name::ANON, BI::Default, ty, body);
         let ctx = m.lctx;
-        assert_eq!(m.is_class(instance_ty), Some(class));
+        assert_eq!(m.is_class(instance_ty).unwrap(), Some(class));
         assert_eq!(m.lctx, ctx);
         let instance = m.push_local(Name::ANON, instance_ty, None, BI::Default, false);
         assert_eq!(m.ctx_insts(m.lctx), vec![m.fvar_id(instance)]);

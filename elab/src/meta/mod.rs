@@ -747,9 +747,13 @@ pub struct Opts {
     pub legacy_do: bool,
     /// `tactic.simp.trace`
     pub simp_trace: bool,
+    /// `simp.rfl.checkTransparency`
+    pub simp_rfl_check_transparency: bool,
     /// `warning.simp.varHead` and `warning.simp.otherHead`.
     pub warn_simp_var_head: bool,
     pub warn_simp_other_head: bool,
+    /// `backward.split`
+    pub(crate) backward_split: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
     /// `warn.sorry`
@@ -841,8 +845,10 @@ impl Default for Opts {
             tactic_hygienic: true,
             legacy_do: false,
             simp_trace: false,
+            simp_rfl_check_transparency: false,
             warn_simp_var_head: true,
             warn_simp_other_head: true,
+            backward_split: true,
             skip_assigned_instances: true,
             cleanup_let_to_have: true,
             warn_sorry: true,
@@ -933,6 +939,7 @@ impl Opts {
             "backward.synthInstance.canonInstances" => self.canon_instances = on,
             "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
             "backward.dsimp.instances" => self.dsimp_instances = on,
+            "backward.split" => self.backward_split = on,
             "exponentiation.threshold" => self.exponentiation_threshold = value.parse().unwrap_or(u64::MAX),
             "autoImplicit" => self.auto_implicit = on,
             "autoLift" => self.auto_lift = on,
@@ -950,6 +957,7 @@ impl Opts {
             "tactic.hygienic" => self.tactic_hygienic = on,
             "backward.do.legacy" => self.legacy_do = on,
             "tactic.simp.trace" => self.simp_trace = on,
+            "simp.rfl.checkTransparency" => self.simp_rfl_check_transparency = on,
             "warning.simp.varHead" => self.warn_simp_var_head = on,
             "warning.simp.otherHead" => self.warn_simp_other_head = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
@@ -1995,15 +2003,20 @@ impl Meta {
         self.push_local_kind(name, ty, val, BI::Default, nondep, LocalKind::ImplDetail)
     }
     fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
-        let inst = kind == LocalKind::Default && self.is_class(ty).is_some();
+        let inst = kind == LocalKind::Default && self.local_instance_class(ty);
         self.push_decl(name, ty, val, bi, nondep, kind, inst)
     }
     /// Add a local Lean code declared to the current context: a local instance when its type is a class, as Lean's
     /// `withLocalDecl`, `withLetDecl` and `intro` make it whatever its kind, except a recursive declaration's own
     /// local, which `withAuxDecl` binds as no local instance.
     pub fn push_lean_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
-        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
         self.push_decl(name, ty, val, bi, nondep, kind, inst)
+    }
+    /// Whether a local of type `ty` is a local instance: its type a class (`withNewFVar`'s `isClass?`). Binding
+    /// a local cannot fail here, so a type whose class `isClass?` cannot decide binds no local instance.
+    fn local_instance_class(&mut self, ty: Expr) -> bool {
+        matches!(self.is_class(ty), Ok(Some(_)))
     }
     /// Whether a local of kind `kind` Lean code declared can be a local instance (`push_lean_local`).
     fn lean_local_instance(kind: LocalKind) -> bool {
@@ -2028,7 +2041,7 @@ impl Meta {
     /// context (a local instance as `push_lean_local` decides).
     pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) {
         debug_assert_eq!(self.fvars[x as usize].home, UNDECLARED);
-        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
         self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind };
         let c = self.push_node(self.lctx, x);
         self.fvars[x as usize].home = c;

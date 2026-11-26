@@ -58,7 +58,7 @@ impl<C: Core> Elab<C> {
             let generic_type = self.m.infer(generic)?;
             let info = self.elim_info(generic_type)?;
             let ft = self.m.infer(f)?;
-            let (xs, _) = self.m.forall_telescope_reducing(ft);
+            let (xs, _) = self.m.forall_telescope_reducing(ft)?;
             let mut args: &[Arg] = args;
             let mut named: Vec<Name> = named.iter().map(|n| n.name).collect();
             for &x in &xs[..info.motive_pos] {
@@ -90,14 +90,14 @@ impl<C: Core> Elab<C> {
     fn elim_info(&mut self, elim_type: Expr) -> R<ElimInfo> {
         let saved = self.m.lctx();
         let r = (|| {
-            let (xs, ty) = self.m.forall_telescope_reducing(elim_type);
+            let (xs, ty) = self.m.forall_telescope_reducing(elim_type)?;
             let (motive, margs) = self.m.st().app_args(ty);
             let mv = match self.m.st().get(motive) {
                 E::FVar(mv) if !margs.is_empty() => mv,
                 _ => return self.throw_msg(crate::md!["unexpected eliminator resulting type", MsgData::Indent(ty)]),
             };
             let mt = self.m.fdecl(mv).ty;
-            let (ps, res) = self.m.forall_telescope_reducing(mt);
+            let (ps, res) = self.m.forall_telescope_reducing(mt)?;
             if ps.len() != margs.len() {
                 return self.throw_msg(crate::md!["unexpected number of arguments at motive type", MsgData::Indent(mt)]);
             }
@@ -142,7 +142,7 @@ impl<C: Core> Elab<C> {
         self.with_new_mctx_depth(|me| {
             let f = me.const_fresh(decl);
             let ty = me.m.infer(f)?;
-            if me.has_opt_auto_params(ty) {
+            if me.has_opt_auto_params(ty)? {
                 return err("`[elab_as_elim]` attribute cannot be used in declarations containing optional and auto parameters");
             }
             me.elim_info(ty).map(drop)
@@ -200,7 +200,7 @@ impl<C: Core> Elab<C> {
         let ftype = self.m.infer(f)?;
         let mut s = ElimState { f, ftype, named, args, inst_mvars: Vec::new(), idx: 0, motive: None };
         loop {
-            let ft = self.m.whnf_forall(s.ftype);
+            let ft = self.m.whnf_forall(s.ftype)?;
             let E::Pi(x, bi, d, b) = self.m.st().get(ft) else { break };
             let v = if s.idx == info.motive_pos {
                 let v = match self.elim_next_arg(&mut s, x, bi) {
@@ -286,7 +286,7 @@ impl<C: Core> Elab<C> {
                 ]);
                 // Under-application: specialize the expected type to the remaining binders.
                 for &x in &xs {
-                    let w = self.m.whnf(expected);
+                    let w = self.m.whnf(expected)?;
                     let E::Pi(_, _, t, b) = self.m.st().get(w) else { return insufficient(self, expected) };
                     let xt = self.m.infer(x)?;
                     if !self.m.full_approx_def_eq(t, xt)? {

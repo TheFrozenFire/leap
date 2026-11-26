@@ -28,20 +28,20 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `typeFormerTypeLevel` first inspects explicit binders, opening a reducing
     /// telescope only when a definition hides the result sort or more indices.
-    fn type_former_level(&mut self, ty: Expr) -> Option<Level> {
+    fn type_former_level(&mut self, ty: Expr) -> R<Option<Level>> {
         let mut t = ty;
         while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) { t = b; }
-        if let E::Sort(u) = self.m.st_ref().get(t) { return Some(u); }
+        if let E::Sort(u) = self.m.st_ref().get(t) { return Ok(Some(u)); }
         let ctx = self.m.lctx();
         let body = self.m.with_transparency(crate::meta::Transparency::Default, |m| {
-            let (_, body) = m.forall_telescope_reducing(ty);
+            let (_, body) = m.forall_telescope_reducing(ty)?;
             m.whnf(body)
         });
         self.m.set_lctx(ctx);
-        match self.m.st_ref().get(body) {
+        Ok(match self.m.st_ref().get(body?) {
             E::Sort(u) => Some(u),
             _ => None,
-        }
+        })
     }
 
     /// The recursor of `ind` with its counts: parameters, motives, minor premises and indices.
@@ -56,18 +56,18 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `isCasesOnViaProjs`: `ind` is a structure-like proposition (one constructor, no indices, not
     /// recursive) that eliminates into every universe, so its fields are proofs its projections give.
-    fn is_cases_on_via_projs(&mut self, ind: Name) -> bool {
-        let Some(c) = self.m.env().get(ind).cloned() else { return false };
-        let Kind::Induct { nindices, ctors, is_rec, .. } = c.kind else { return false };
+    fn is_cases_on_via_projs(&mut self, ind: Name) -> R<bool> {
+        let Some(c) = self.m.env().get(ind).cloned() else { return Ok(false) };
+        let Kind::Induct { nindices, ctors, is_rec, .. } = c.kind else { return Ok(false) };
         if ctors.len() != 1 || nindices != 0 || is_rec {
-            return false;
+            return Ok(false);
         }
-        if self.type_former_level(c.ty) != Some(crate::level::LevelStore::ZERO) {
-            return false;
+        if self.type_former_level(c.ty)? != Some(crate::level::LevelStore::ZERO) {
+            return Ok(false);
         }
         // Large elimination: the recursor has a universe of its own for the motive.
         let rec_name = self.m.st().names.str(ind, "rec");
-        self.m.env().get(rec_name).is_some_and(|r| r.lparams.len() > c.lparams.len())
+        Ok(self.m.env().get(rec_name).is_some_and(|r| r.lparams.len() > c.lparams.len()))
     }
 
     /// Lean's `mkCasesOnViaProjs?`: `I.casesOn` of a structure-like proposition, its minor premise applied to the
@@ -119,7 +119,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkCasesOn`: `I.casesOn`, the recursor of `ind` on one motive with its minor premises' inductive
     /// hypotheses dropped, its indices and major premise before the minor premises.
     pub fn mk_cases_on(&mut self, ind: Name) -> R<Const> {
-        if self.is_cases_on_via_projs(ind) {
+        if self.is_cases_on_via_projs(ind)? {
             return self.mk_cases_on_via_projs(ind);
         }
         let (rec, np, nmotives, nminors, nindices) = self.recursor(ind)?;
@@ -223,7 +223,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkRecOn`: `I.recOn`, the recursor of `ind` with its minor premises after its major premise; for a
     /// structure-like proposition, its `casesOn` (`mkRecOnViaCasesOn?`).
     pub fn mk_rec_on(&mut self, ind: Name) -> R<Const> {
-        if self.is_cases_on_via_projs(ind) {
+        if self.is_cases_on_via_projs(ind)? {
             let c = self.mk_cases_on_via_projs(ind)?;
             let us: Vec<Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
             let value = self.m.st().cnst(c.name, &us);
@@ -257,7 +257,7 @@ impl<C: Core> Elab<C> {
     pub fn mk_ctor_idx(&mut self, ind: Name) -> R<Option<Const>> {
         let Some(c) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
         let Kind::Induct { nparams, nindices, ctors, .. } = c.kind.clone() else { return err("not an inductive type") };
-        if self.type_former_level(c.ty) == Some(crate::level::LevelStore::ZERO) {
+        if self.type_former_level(c.ty)? == Some(crate::level::LevelStore::ZERO) {
             return Ok(None);
         }
         let cases_on = self.m.st().names.str(ind, "casesOn");
@@ -272,7 +272,7 @@ impl<C: Core> Elab<C> {
         let mut xs = Vec::new();
         let mut t = c.ty;
         for _ in 0..np + ni {
-            if !matches!(self.m.st_ref().get(t), E::Pi(..)) { t = self.m.whnf(t); }
+            if !matches!(self.m.st_ref().get(t), E::Pi(..)) { t = self.m.whnf(t)?; }
             let E::Pi(x, _, d, b) = self.m.st_ref().get(t) else { return err("invalid inductive parameter or index count") };
             let h = self.m.push_local(x, d, None, crate::expr::BI::Implicit, false);
             xs.push(h);
@@ -407,7 +407,7 @@ impl<C: Core> Elab<C> {
     /// The type `α` and sides of the equation `h` proves.
     fn eq_sides(&mut self, h: Expr) -> R<(Expr, Expr, Expr)> {
         let t = self.m.infer(h)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let (f, args) = self.m.st().app_args(t);
         match self.m.st_ref().get(f) {
             E::Const(n, _) if self.m.st_ref().names.display(n) == "Eq" && args.len() == 3 => Ok((args[0], args[1], args[2])),
@@ -436,7 +436,7 @@ impl<C: Core> Elab<C> {
 
     /// The argument and levels of `t` reduced to `PULift t'`.
     fn pulift_of(&mut self, t: Expr) -> R<(Expr, crate::level::Levels)> {
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let (f, args) = self.m.st().app_args(t);
         match self.m.st_ref().get(f) {
             E::Const(n, us) if self.m.st_ref().names.display(n) == "PULift" && args.len() == 1 => Ok((args[0], us)),
@@ -631,7 +631,7 @@ impl<C: Core> Elab<C> {
         let mut t = t;
         for _ in 0..n {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                t = self.m.whnf(t);
+                t = self.m.whnf(t)?;
             }
             let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { return err("not enough binders") };
             let x = if primed { self.m.st().names.append_after(x, "'") } else { x };
@@ -643,14 +643,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// Every binder of `t`, reducing to expose them (`forallTelescopeReducing`), primed when `primed`.
-    fn telescope_reducing_primed(&mut self, t: Expr, primed: bool) -> (Vec<Expr>, Expr) {
+    fn telescope_reducing_primed(&mut self, t: Expr, primed: bool) -> R<(Vec<Expr>, Expr)> {
         let mut xs = Vec::new();
         let mut t = t;
         loop {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                let w = self.m.whnf(t);
+                let w = self.m.whnf(t)?;
                 if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
-                    return (xs, t);
+                    return Ok((xs, t));
                 }
                 t = w;
             }
@@ -698,9 +698,9 @@ impl<C: Core> Elab<C> {
         let Kind::Ctor { nparams, .. } = c.kind else { return err("not a constructor") };
         let lctx = self.m.lctx();
         let (xs1, t1) = self.telescope_n(c.ty, nparams as usize, false)?;
-        let (fields1, _) = self.telescope_reducing_primed(t1, false);
+        let (fields1, _) = self.telescope_reducing_primed(t1, false)?;
         let (xs2, t2) = self.telescope_n(c.ty, nparams as usize, true)?;
-        let (fields2, _) = self.telescope_reducing_primed(t2, true);
+        let (fields2, _) = self.telescope_reducing_primed(t2, true)?;
         let mut t = p;
         for (&f1, &f2) in fields1.iter().zip(&fields2).rev() {
             let ft = self.m.fdecl(self.m.fvar_id(f1)).ty;
@@ -774,7 +774,7 @@ impl<C: Core> Elab<C> {
         let (xs2, t2) = self.telescope_n(t, np, true)?;
         let mut e = self.m.st().apps(e0, &xs1);
         let motive_of = |me: &mut Self, t: Expr| -> R<Expr> {
-            let w = me.m.whnf(t);
+            let w = me.m.whnf(t)?;
             let E::Pi(_, _, d, _) = me.m.st_ref().get(w) else { return err("a motive") };
             let inner = me.m.lctx();
             let (ys, _) = me.telescope_locals(d);
@@ -784,14 +784,14 @@ impl<C: Core> Elab<C> {
         };
         let motive1 = motive_of(self, t1)?;
         let t1 = {
-            let w = self.m.whnf(t1);
+            let w = self.m.whnf(t1)?;
             let E::Pi(_, _, _, b) = self.m.st_ref().get(w) else { unreachable!("a motive binder") };
             self.m.st().instantiate1(b, motive1)
         };
         e = self.m.st().app(e, motive1);
         let motive2 = motive_of(self, t2)?;
         let t2 = {
-            let w = self.m.whnf(t2);
+            let w = self.m.whnf(t2)?;
             let E::Pi(_, _, _, b) = self.m.st_ref().get(w) else { unreachable!("a motive binder") };
             self.m.st().instantiate1(b, motive2)
         };
@@ -826,10 +826,10 @@ impl<C: Core> Elab<C> {
                         args.push(h);
                         let f = me.m.st().apps(f, &args);
                         let ft = me.m.infer(f)?;
-                        let ft = me.m.whnf(ft);
+                        let ft = me.m.whnf(ft)?;
                         let E::Pi(_, _, d, _) = me.m.st_ref().get(ft) else { return err("an elim's alternative") };
                         let inner2 = me.m.lctx();
-                        let (zs2, _) = me.telescope_reducing_primed(d, false);
+                        let (zs2, _) = me.telescope_reducing_primed(d, false)?;
                         let k = me.no_confusion_ctor_arg(con, p)?;
                         let mut ka = xs1c.clone();
                         ka.extend(&zs1c);
@@ -1089,7 +1089,7 @@ impl<C: Core> Elab<C> {
             let capp = self.m.st().apps(cf, &params1);
             let ct = self.m.infer(capp)?;
             let inner = self.m.lctx();
-            let (fs1, _) = self.telescope_reducing_primed(ct, false);
+            let (fs1, _) = self.telescope_reducing_primed(ct, false)?;
             let k = self.no_confusion_ctor_arg(ctor, p)?;
             let mut ka = params1.clone();
             ka.extend(&fs1);
@@ -1190,7 +1190,7 @@ impl<C: Core> Elab<C> {
             let ctor2 = self.m.st().apps(cf, &a2);
             let indices_of = |me: &mut Self, e: Expr| -> R<Vec<Expr>> {
                 let t = me.m.infer(e)?;
-                let t = me.m.whnf(t);
+                let t = me.m.whnf(t)?;
                 let (_, args) = me.m.st().app_args(t);
                 Ok(args[args.len() - ni..].to_vec())
             };
@@ -1232,9 +1232,9 @@ impl<C: Core> Elab<C> {
             // `rfl` for each parameter's equation.
             for _ in 0..xs.len() {
                 let t = self.m.infer(e)?;
-                let t = self.m.whnf(t);
+                let t = self.m.whnf(t)?;
                 let E::Pi(_, _, d, _) = self.m.st_ref().get(t) else { return err("noConfusion's next argument") };
-                let d = self.m.whnf(d);
+                let d = self.m.whnf(d)?;
                 let (f, a) = self.m.st().app_args(d);
                 let hn = self.m.st_ref().const_name(f).map(|n| self.m.st_ref().names.display(n));
                 let r = match (hn.as_deref(), a.len()) {
@@ -1247,7 +1247,7 @@ impl<C: Core> Elab<C> {
             // The equations of the indices and values, made heterogeneous where `noConfusion` wants it.
             for &eq in &eqs {
                 let t = self.m.infer(e)?;
-                let t = self.m.whnf(t);
+                let t = self.m.whnf(t)?;
                 let E::Pi(_, _, d, _) = self.m.st_ref().get(t) else { return err("noConfusion's next argument") };
                 let dh = self.m.st().app_args(d).0;
                 let needs_heq = matches!(self.m.st_ref().const_name(dh).map(|n| self.m.st_ref().names.display(n)).as_deref(), Some("HEq"));
