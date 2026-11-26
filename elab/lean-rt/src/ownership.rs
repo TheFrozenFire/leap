@@ -273,7 +273,7 @@ impl Check<'_> {
                             if ps.as_ref().and_then(|ps| ps.get(k)).is_some_and(|p| p.borrow) {
                                 self.use_(&st, *y, "a borrowed argument")?;
                             } else {
-                                self.consume(&mut st, *y, "an owned argument")?;
+                                self.consume(&mut st, *y, &format!("an owned argument of {}", (self.name)(*f)))?;
                             }
                         }
                         match from.and_then(|k| match ys.get(k) { Some(Arg::Var(a)) => Some(*a), _ => None }) {
