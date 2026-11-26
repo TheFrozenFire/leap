@@ -1687,6 +1687,14 @@ def rewriteConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover 
     let config ← run.run { elaborator := ``Tactic.evalRewriteSeq, recover } |>.run' { goals }
     return (config.transparency, config.offsetCnstrs, config.occs)
 
+/-- Evaluate constructor's generated configuration elaborator in the calling tactic context. -/
+def constructorFirst (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out Bool) :=
+  runFrame s do
+    let run := Tactic.elabConstructorConfig cfg
+    let config ← run.run { elaborator := ``Tactic.evalConstructor, recover } |>.run' { goals }
+    return config.first
+
 def omegaConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
     IO (Out (Bool × Bool × Bool × Bool)) :=
   runFrame s do
@@ -1713,6 +1721,20 @@ def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedTyp
       | .internal id _ =>
         if (← read).errToSorry && id == abortTermExceptionId then Term.exceptionToSorry ex expectedType? else throw ex
     instantiateMVars e
+
+/-- Compile and run the sequence of a `by_elab` term in the active elaborator. -/
+unsafe def evalTermElabSequence : Term.TermElab := fun stx _ => do
+  let cmds : TSyntax `Lean.Parser.Term.doSeq := ⟨stx[1]⟩
+  (← Term.evalTerm (TermElabM Expr) (mkApp (Lean.mkConst ``TermElabM) (Lean.mkConst ``Expr))
+    (← `(do $cmds)))
+
+/-- Compile a `by_elab` lambda and apply it to the expected type. -/
+unsafe def evalTermElabFunction : Term.TermElab := fun value expectedType? => do
+  let expr := Lean.mkConst ``Expr
+  let type := Lean.mkForall `x .default (mkApp (Lean.mkConst ``Option) expr)
+    (mkApp (Lean.mkConst ``TermElabM) expr)
+  let action ← Term.evalTerm (Option Expr → TermElabM Expr) type value
+  action expectedType?
 
 /-- Control effects returned by a source-defined do element's handler. -/
 structure DoControlResult where
@@ -3759,7 +3781,8 @@ inductive CompileErrors where
 /-- The inline attributes `inlines` (kinds numbered as `InlineAttributeKind`; an attribute application runs the
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
 implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group with its error policy. -/
-def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × CompileErrors)) : CoreM Unit := do
+def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × CompileErrors × Syntax)) : CoreM Unit := do
   for (n, k, attr) in inlines do
     let kind : Compiler.InlineAttributeKind := match k with
       | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
@@ -3771,22 +3794,24 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
   for (n, i) in impls do
     Lean.setImplementedBy n i
-  for (names, errors) in groups do
+  for (names, errors, ref) in groups do
     let logErrors ← match errors with
       | .report => pure true
       | .ignore => pure false
       | .metaOnly => do
         let env ← getEnv
         pure (names.any (isMarkedMeta env))
-    compileDecls names (logErrors := logErrors)
+    -- At the reference Lean compiles the group at (a definition's `preDef.ref`).
+    withRef ref <| compileDecls names (logErrors := logErrors)
 
-def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × CompileErrors)) : Command.CommandElab := fun _ =>
+def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
   Command.liftCoreM <| compileDeclarations inlines impls groups
 
 /-- Synchronous compilation in a recursive recovery attempt. A compilation error
 returns the discarded command result to the caller so it can restore the attempt. -/
 def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors)) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     try compileDeclarations inlines impls groups
     catch _ => throwUnsupportedSyntax

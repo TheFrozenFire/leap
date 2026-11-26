@@ -96,6 +96,11 @@ fn evaluated_command_actions_elaborate_in_the_restored_environment() {
     check_project(&[("CompPoly", include_str!("fixtures/eval_generated_commands.lean"))]);
 }
 
+#[test]
+fn by_elab_runs_bracketed_and_indented_sequences() {
+    check_project(&[("Aeneas", include_str!("fixtures/by_elab.lean"))]);
+}
+
 /// Lean tactic code that realizes a definition's equations natively, restores the state from before it and uses them
 /// natively again finds the realization.
 #[test]
@@ -193,6 +198,11 @@ fn kernel_rejects_projection_indices_wider_than_u32() {
 #[test]
 fn fresh_contexts_name_metavariables_from_their_counters() {
     check_project(&[("CompPoly", include_str!("fixtures/fresh_context_names.lean"))]);
+}
+
+#[test]
+fn forwarded_declarations_have_fresh_metavariable_counters() {
+    check_project(&[("CompPoly", include_str!("fixtures/forwarded_declaration_indices.lean"))]);
 }
 
 /// Restoring a saved state brings back its pending synthetic metavariables when the metavariable context is unchanged
@@ -1271,6 +1281,12 @@ fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
 }
 
+/// `convert` orders holes by creation even when an intervening Lean frame projects the earlier holes.
+#[test]
+fn convert_orders_holes_by_creation() {
+    check_project(&[("CompPoly", include_str!("fixtures/convert_goal_order.lean"))]);
+}
+
 /// A namespaced instance's selection range is its whole `declId`, universe parameters included.
 #[test]
 fn namespaced_instance_selection_covers_universes() {
@@ -1308,4 +1324,49 @@ fn dsimp_visits_assigned_metavariable_lambdas() {
 #[test]
 fn failed_simp_argument_drops_its_messages() {
     check_project(&[("CompPoly", include_str!("fixtures/simp_arg_failure_restores_messages.lean"))]);
+}
+
+/// `by_cases` and the tactic `if` elaborate as `refine if h : c then ?pos else ?neg`, which introduces the target's
+/// instance-implicit binders first; the tactic `if` solves its tactic branches with `case`.
+#[test]
+fn by_cases_refines_with_implicit_lambda() {
+    check_project(&[("CompPoly", include_str!("fixtures/by_cases_implicit_lambda.lean"))]);
+}
+
+/// `isDefEq`'s offset check looks at the right side only when the left is an offset or a numeral: the instance check
+/// of an `Add.add` whose instance waits on the search's own instance problem would throw `isDefEqStuck` there, and
+/// type class resolution then report the problem stuck.
+#[test]
+fn offset_check_leaves_the_right_side_alone() {
+    check_project(&[("CompPoly", include_str!("fixtures/offset_stuck_instance.lean"))]);
+}
+
+/// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
+/// goals left.
+#[test]
+fn tactics_start_on_the_unsolved_goals() {
+    check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
+
+/// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
+#[test]
+fn compile_errors_at_the_declaration_reference() {
+    check_project(&[("CompPoly", include_str!("fixtures/compile_error_reference.lean"))]);
+}
+
+/// An `Elab.step` trace prints a missing expected type as `<not-available>`.
+#[test]
+fn elab_step_trace_prints_missing_expected_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/elab_step_trace_no_expected_type.lean"))]);
+}
+
+/// The tactic `if` tags its branch goals as its expansion's `refine` does.
+#[test]
+fn tactic_if_tags_its_branches_as_refine() {
+    check_project(&[("CompPoly", include_str!("fixtures/tactic_if_branch_tags.lean"))]);
+}
+
+/// An anonymous `replace` clears the `this` it shadows.
+#[test]
+fn replace_clears_the_hypothesis_it_shadows() {
+    check_project(&[("CompPoly", include_str!("fixtures/replace_clears_this.lean"))]);
 }

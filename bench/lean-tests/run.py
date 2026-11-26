@@ -391,16 +391,16 @@ def build_shard(work, targets, checkpoints, results):
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(sig, stop_builds)
 
-    def run_build(args, log):
+    def run_build(args, log, cwd):
         if not checkpoints:
             try:
-                return subprocess.run(args, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=900).returncode
+                return subprocess.run(args, env=env, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, timeout=900).returncode
             except subprocess.TimeoutExpired:
                 return None
         with lock:
             if stopping:
                 raise RuntimeError("shard stopped")
-            child = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT, process_group=0)
+            child = subprocess.Popen(args, env=env, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, process_group=0)
             active.add(child.pid)
         try:
             return child.wait(timeout=900)
@@ -428,7 +428,9 @@ def build_shard(work, targets, checkpoints, results):
             status = run_build(
                 # The tests import Lean core alone: the published set of Lean core's Init, Std, Lean and Lake.
                 [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'), str(inputs / 'modules'),
-                 str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), q], log)
+                 str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), q], log,
+                # In the test's directory, as Lean's test runner runs it: what a test reads by a relative path is there.
+                TESTS / q.replace('«', '').replace('»', '').split('.', 1)[0])
         exhausted = False
         if checkpoints:
             log = logfile.read_text(errors='replace')
