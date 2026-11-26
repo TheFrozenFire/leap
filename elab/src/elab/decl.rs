@@ -1455,6 +1455,12 @@ impl<C: Core> Elab<C> {
         let header_now = self.m.instantiate_mvars(header);
         let fork = self.m.opts().elab_async && self.restrict_theorem_section_vars(kind)
             && !self.m.st_ref().ex.has_any_mvar(header_now);
+        if fork && self.m.opts().cleanup_let_to_have {
+            let used = used_for_thm.as_ref().expect("async theorem has header section variables");
+            let used_ordered: Vec<u32> = var_ids.iter().copied().filter(|id| used.contains(id)).collect();
+            let signature = self.m.mk_binding(false, &used_ordered, header_now, false)?;
+            self.with_ref(&header_ref, |me| me.m.let_to_have(signature).map(|_| ()))?;
+        }
         // Async theorem attributes are applied on the main branch, independently of the proof.
         let exposed = !fork && self.take_decl_exposure(kind, ty, &mut modifiers)?;
         self.set_exporting(self.exporting() && exposed);
