@@ -2072,7 +2072,7 @@ impl<C: Core> Elab<C> {
         let mut msg = crate::meta::ErrMsg::from(format!("`{shorter}` already closes the goal"));
         if valid {
             let suggestion = crate::meta::HintSuggestion::syntax(self.m.n("tactic"), replacement).without_diff();
-            msg = self.with_message_hint(msg, stx.clone(), format!("Use `{shorter}` instead of `{original}`:"), vec![suggestion]);
+            msg = self.with_message_hint(msg, stx.clone(), format!("Use `{shorter}` instead of `{original}`:").into(), vec![suggestion]);
         }
         let option = self.m.n(option);
         self.log_lint(option, stx, msg)

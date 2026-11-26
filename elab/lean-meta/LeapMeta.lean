@@ -715,10 +715,12 @@ def throwCalcTransInstance (type : Expr) : MetaM Unit :=
 def throwData (m : NativeMsg) : MetaM Unit := do throwError (← m.toMessageData)
 
 /-- Add a hint to the original diagnostic while recording its edits in the caller's info state. -/
-def throwWithHint (base : MetaM Unit) (ref : Syntax) (hint : String)
+def throwWithHint (base : MetaM Unit) (ref : Syntax) (hint : NativeMsg)
     (suggestions : Array Hint.Suggestion) : MetaM Unit := do
   try base catch
-    | .error errRef msg => throw <| .error errRef (msg ++ (← MessageData.hint hint suggestions (ref? := ref)))
+    | .error errRef msg =>
+      let hint ← MessageData.hint (← hint.toMessageData) suggestions (ref? := ref)
+      throw <| .error errRef (msg ++ hint)
     | ex => throw ex
 
 /-- The kernel exception of constructor index `kind` (`Kernel.Exception`'s order) with the name `names[0]`, the terms

@@ -253,7 +253,7 @@ impl<C: Core> Elab<C> {
             return crate::meta::Ex::Error(self.msg(crate::md![first, MsgData::Hint(format!("{text}{list}"))]));
         }
         let msg = self.msg(crate::md![first]);
-        crate::meta::Ex::Error(self.with_message_hint(msg, tag_stx.clone(), text, suggestions))
+        crate::meta::Ex::Error(self.with_message_hint(msg, tag_stx.clone(), text.into(), suggestions))
     }
 
     /// Lean's `case` (`closed`) and `case'`: for each `tag hs*`, the goal it names (`findTag?`, the main goal for

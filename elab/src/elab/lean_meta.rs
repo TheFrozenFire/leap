@@ -3648,7 +3648,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn with_message_hint(
-        &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
+        &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: crate::meta::msg_data::MsgData, suggestions: Vec<crate::meta::HintSuggestion>,
     ) -> crate::meta::ErrMsg {
         let hint = crate::meta::DiagnosticHint { reference, text, suggestions };
         let msg = self.capture_message(msg, |msg| messages::NativeAction::Hint(msg.clone(), hint));
