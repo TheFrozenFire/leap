@@ -23,14 +23,17 @@ pub(crate) enum Class {
     LevelDefEqStuck,
     ElabStep,
     ElabStepResult,
+    LetToHave,
+    LetToHaveDebug,
 }
 
 impl Class {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 20] = [
         Self::Synth, Self::Apply, Self::Instances, Self::TryResolve, Self::Answer,
         Self::Resume, Self::UnusedArgs, Self::NewAnswer, Self::Cache, Self::Pending,
         Self::Assign, Self::AssignCheckTypes, Self::AssignBeforeMkLambda, Self::AssignTypeError,
         Self::LevelDefEq, Self::LevelDefEqStuck, Self::ElabStep, Self::ElabStepResult,
+        Self::LetToHave, Self::LetToHaveDebug,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -53,6 +56,8 @@ impl Class {
             Self::LevelDefEqStuck => "Meta.isLevelDefEq.stuck",
             Self::ElabStep => "Elab.step",
             Self::ElabStepResult => "Elab.step.result",
+            Self::LetToHave => "Meta.letToHave",
+            Self::LetToHaveDebug => "Meta.letToHave.debug",
         }
     }
 

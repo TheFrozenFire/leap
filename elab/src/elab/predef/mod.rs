@@ -579,19 +579,29 @@ impl<C: Core> Elab<C> {
     fn add_non_rec(&mut self, p: PreDef, target: Name, all: Block, cache_proofs: bool, compile: bool, cleanup_value: bool) -> R<Option<Elaborated>> {
         let mut p = p;
         p.value = self.abstract_nested_proofs_pre_def(&p, cache_proofs)?;
+        self.let_to_have_type(&mut p)?;
         if cleanup_value && self.m.opts().cleanup_let_to_have && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty)? {
-            p.value = self.let_to_have(p.value)?;
+            p.value = self.m.let_to_have(p.value)?;
         }
-        self.add_decl_non_rec(p, target, all, compile)
+        self.add_decl_non_rec_core(p, target, all, compile)
     }
 
-    /// `addNonRec` after `abstractNestedProofs`: under `cleanup.letToHave`, the type's non-dependent `let`s as
-    /// `have`s (`letToHaveType`).
+    /// `letToHaveType`: under `cleanup.letToHave`, the type's non-dependent `let`s as `have`s, except for an example.
+    fn let_to_have_type(&mut self, p: &mut PreDef) -> R<()> {
+        if self.m.opts().cleanup_let_to_have && !self.in_example {
+            p.ty = self.m.let_to_have(p.ty)?;
+        }
+        Ok(())
+    }
+
+    /// `addNonRec` after `abstractNestedProofs`: `letToHaveType`, then the declaration added.
     fn add_decl_non_rec(&mut self, p: PreDef, target: Name, all: Block, compile: bool) -> R<Option<Elaborated>> {
         let mut p = p;
-        if self.m.opts().cleanup_let_to_have {
-            p.ty = self.let_to_have(p.ty)?;
-        }
+        self.let_to_have_type(&mut p)?;
+        self.add_decl_non_rec_core(p, target, all, compile)
+    }
+
+    fn add_decl_non_rec_core(&mut self, p: PreDef, target: Name, all: Block, compile: bool) -> R<Option<Elaborated>> {
         let kind = match p.kind {
             DeclKind::Theorem => AuxKind::Thm,
             DeclKind::Opaque => AuxKind::Opaque,

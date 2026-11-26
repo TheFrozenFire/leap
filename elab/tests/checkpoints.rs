@@ -197,6 +197,19 @@ fn restored_states_bring_back_their_pending_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
 }
 
+/// A custom unassigned-metavariable error is Lean's `MessageData`, formatted with the metavariables assigned since.
+#[test]
+fn custom_mvar_errors_show_later_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/custom_mvar_error_context.lean"))]);
+}
+
+/// The info trees of a command Lean code elaborates are read in their contexts' metavariable contexts once the
+/// declaration has ended.
+#[test]
+fn frozen_info_trees_keep_their_contexts_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/frozen_info_context.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]
@@ -347,6 +360,12 @@ fn suffices_puts_its_terms_goals_first() {
     check_project(&[("CompPoly", include_str!("fixtures/suffices_goal_order.lean"))]);
 }
 
+/// The tactics `if` and `by_cases` elaborate their conditions with `Classical` open.
+#[test]
+fn if_and_by_cases_open_classical() {
+    check_project(&[("CompPoly", include_str!("fixtures/classical_if_condition.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
@@ -376,6 +395,13 @@ fn simproc_set_additions_take_up_logged_simprocs() {
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/simproc_set_producer.lean")),
         ("CompPoly", include_str!("fixtures/simproc_set_importer.lean")),
     ]);
+}
+
+/// Lean code in an `example` that matches with a fallback (`let some x := e | alt`) compiles, sparse `casesOn`
+/// auxiliary of the `example`'s private name included.
+#[test]
+fn example_lean_code_with_a_sparse_match_compiles() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_sparse_cases.lean"))]);
 }
 
 #[test]

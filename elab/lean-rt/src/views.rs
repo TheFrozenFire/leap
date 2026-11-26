@@ -833,6 +833,55 @@ impl Obj<Literal> {
     }
 }
 
+/// A `Lean.Literal`, owned and exclusive, by its constructor.
+pub enum LiteralMut {
+    NatVal(LiteralNatValMut),
+    StrVal(LiteralStrValMut),
+}
+
+/// A `Lean.Literal.natVal`, owned and exclusive: its fields are taken and set in place.
+pub struct LiteralNatValMut(Obj<Literal>);
+
+impl LiteralNatValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Literal> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Literal> { self.0 }
+    /// `val : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_val(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Literal.strVal`, owned and exclusive: its fields are taken and set in place.
+pub struct LiteralStrValMut(Obj<Literal>);
+
+impl LiteralStrValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Literal> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Literal> { self.0 }
+    /// `val : String`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_val(&mut self) -> Obj<Str> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<Str>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<Literal> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> LiteralMut {
+        match self.borrow().obj_tag() {
+            0 => LiteralMut::NatVal(LiteralNatValMut(self.unshared_obj())),
+            1 => LiteralMut::StrVal(LiteralStrValMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Literal of constructor index {t}"),
+        }
+    }
+}
+
 /// `Lean.MVarId`, represented as its one relevant field.
 pub type MVarId = Name;
 
@@ -863,6 +912,37 @@ impl Obj<ConstantVal> {
         let mut o = Obj::ctor::<3>(0, [name.erase(), level_params.erase(), type_.erase()], 0);
         unsafe { o.cast() }
     }
+}
+
+/// A `Lean.ConstantVal.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct ConstantValMut(Obj<ConstantVal>);
+
+impl ConstantValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ConstantVal> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ConstantVal> { self.0 }
+    /// `name : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_name(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `level_params : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_level_params(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_level_params(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `type_ : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_type(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_type(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<ConstantVal> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ConstantValMut { ConstantValMut(self.unshared_obj()) }
 }
 
 /// `Lean.ConstantInfo`
@@ -1092,6 +1172,163 @@ impl Obj<ConstantInfo> {
     }
 }
 
+/// A `Lean.ConstantInfo`, owned and exclusive, by its constructor.
+pub enum ConstantInfoMut {
+    AxiomInfo(ConstantInfoAxiomInfoMut),
+    DefnInfo(ConstantInfoDefnInfoMut),
+    ThmInfo(ConstantInfoThmInfoMut),
+    OpaqueInfo(ConstantInfoOpaqueInfoMut),
+    QuotInfo(ConstantInfoQuotInfoMut),
+    InductInfo(ConstantInfoInductInfoMut),
+    CtorInfo(ConstantInfoCtorInfoMut),
+    RecInfo(ConstantInfoRecInfoMut),
+}
+
+/// A `Lean.ConstantInfo.axiomInfo`, owned and exclusive: its fields are taken and set in place.
+pub struct ConstantInfoAxiomInfoMut(Obj<ConstantInfo>);
+
+impl ConstantInfoAxiomInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ConstantInfo> { self.0 }
+    /// `val : Lean.AxiomVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_val(&mut self) -> Obj<AxiomVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<AxiomVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.ConstantInfo.defnInfo`, owned and exclusive: its fields are taken and set in place.
+pub struct ConstantInfoDefnInfoMut(Obj<ConstantInfo>);
+
+impl ConstantInfoDefnInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ConstantInfo> { self.0 }
+    /// `val : Lean.DefinitionVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_val(&mut self) -> Obj<DefinitionVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<DefinitionVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.ConstantInfo.thmInfo`, owned and exclusive: its fields are taken and set in place.
+pub struct ConstantInfoThmInfoMut(Obj<ConstantInfo>);
+
+impl ConstantInfoThmInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ConstantInfo> { self.0 }
+    /// `val : Lean.TheoremVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_val(&mut self) -> Obj<TheoremVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<TheoremVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.ConstantInfo.opaqueInfo`, owned and exclusive: its fields are taken and set in place.
+pub struct ConstantInfoOpaqueInfoMut(Obj<ConstantInfo>);
+
+impl ConstantInfoOpaqueInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ConstantInfo> { self.0 }
+    /// `val : Lean.OpaqueVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_val(&mut self) -> Obj<OpaqueVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<OpaqueVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.ConstantInfo.quotInfo`, owned and exclusive: its fields are taken and set in place.
+pub struct ConstantInfoQuotInfoMut(Obj<ConstantInfo>);
+
+impl ConstantInfoQuotInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ConstantInfo> { self.0 }
+    /// `val : Lean.QuotVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_val(&mut self) -> Obj<QuotVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<QuotVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.ConstantInfo.inductInfo`, owned and exclusive: its fields are taken and set in place.
+pub struct ConstantInfoInductInfoMut(Obj<ConstantInfo>);
+
+impl ConstantInfoInductInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ConstantInfo> { self.0 }
+    /// `val : Lean.InductiveVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_val(&mut self) -> Obj<InductiveVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<InductiveVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.ConstantInfo.ctorInfo`, owned and exclusive: its fields are taken and set in place.
+pub struct ConstantInfoCtorInfoMut(Obj<ConstantInfo>);
+
+impl ConstantInfoCtorInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ConstantInfo> { self.0 }
+    /// `val : Lean.ConstructorVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_val(&mut self) -> Obj<ConstructorVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<ConstructorVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.ConstantInfo.recInfo`, owned and exclusive: its fields are taken and set in place.
+pub struct ConstantInfoRecInfoMut(Obj<ConstantInfo>);
+
+impl ConstantInfoRecInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ConstantInfo> { self.0 }
+    /// `val : Lean.RecursorVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_val(&mut self) -> Obj<RecursorVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<RecursorVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<ConstantInfo> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ConstantInfoMut {
+        match self.borrow().obj_tag() {
+            0 => ConstantInfoMut::AxiomInfo(ConstantInfoAxiomInfoMut(self.unshared_obj())),
+            1 => ConstantInfoMut::DefnInfo(ConstantInfoDefnInfoMut(self.unshared_obj())),
+            2 => ConstantInfoMut::ThmInfo(ConstantInfoThmInfoMut(self.unshared_obj())),
+            3 => ConstantInfoMut::OpaqueInfo(ConstantInfoOpaqueInfoMut(self.unshared_obj())),
+            4 => ConstantInfoMut::QuotInfo(ConstantInfoQuotInfoMut(self.unshared_obj())),
+            5 => ConstantInfoMut::InductInfo(ConstantInfoInductInfoMut(self.unshared_obj())),
+            6 => ConstantInfoMut::CtorInfo(ConstantInfoCtorInfoMut(self.unshared_obj())),
+            7 => ConstantInfoMut::RecInfo(ConstantInfoRecInfoMut(self.unshared_obj())),
+            t => unreachable!("a Lean.ConstantInfo of constructor index {t}"),
+        }
+    }
+}
+
 /// `Lean.Core.State`
 pub enum CoreState {}
 
@@ -1133,6 +1370,67 @@ impl Obj<CoreState> {
     }
 }
 
+/// A `Lean.Core.State.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct CoreStateMut(Obj<CoreState>);
+
+impl CoreStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, CoreState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<CoreState> { self.0 }
+    /// `env : Lean.Environment`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_env(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_env(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `next_macro_scope : Lean.MacroScope`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_next_macro_scope(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_next_macro_scope(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `ngen : Lean.NameGenerator`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ngen(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_ngen(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `aux_decl_n_gen : Lean.DeclNameGenerator`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_aux_decl_n_gen(&mut self) -> Obj<Any> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_aux_decl_n_gen(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `trace_state : Lean.TraceState`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_trace_state(&mut self) -> Obj<Any> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_trace_state(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `cache : Lean.Core.Cache`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_cache(&mut self) -> Obj<CoreCache> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_cache(&mut self, v: Obj<CoreCache>) { unsafe { self.0.set_field(5, v.erase()) } }
+    /// `messages : Lean.MessageLog`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_messages(&mut self) -> Obj<Any> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_messages(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(6, v.erase()) } }
+    /// `info_state : Lean.Elab.InfoState`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_info_state(&mut self) -> Obj<Any> { unsafe { self.0.take_field(7).cast() } }
+    #[inline(always)]
+    pub fn set_info_state(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(7, v.erase()) } }
+    /// `snapshot_tasks : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_snapshot_tasks(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(8).cast() } }
+    #[inline(always)]
+    pub fn set_snapshot_tasks(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(8, v.erase()) } }
+}
+
+impl Obj<CoreState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> CoreStateMut { CoreStateMut(self.unshared_obj()) }
+}
+
 /// `Lean.Core.Cache`
 pub enum CoreCache {}
 
@@ -1151,6 +1449,32 @@ impl Obj<CoreCache> {
         let mut o = Obj::ctor::<2>(0, [inst_level_type.erase(), inst_level_value.erase()], 0);
         unsafe { o.cast() }
     }
+}
+
+/// A `Lean.Core.Cache.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct CoreCacheMut(Obj<CoreCache>);
+
+impl CoreCacheMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, CoreCache> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<CoreCache> { self.0 }
+    /// `inst_level_type : Lean.Core.InstantiateLevelCache`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_inst_level_type(&mut self) -> Obj<PersistentHashMap<Name, Prod<List<Level>, Expr>>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_inst_level_type(&mut self, v: Obj<PersistentHashMap<Name, Prod<List<Level>, Expr>>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `inst_level_value : Lean.Core.InstantiateLevelCache`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_inst_level_value(&mut self) -> Obj<PersistentHashMap<Name, Prod<List<Level>, Expr>>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_inst_level_value(&mut self, v: Obj<PersistentHashMap<Name, Prod<List<Level>, Expr>>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<CoreCache> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> CoreCacheMut { CoreCacheMut(self.unshared_obj()) }
 }
 
 /// `Lean.PersistentHashMap`, represented as its one relevant field.
@@ -1233,6 +1557,60 @@ impl<T0, T1> Obj<PhmNode<T0, T1>> {
     pub fn collision(ks: Obj<Array<T0>>, vs: Obj<Array<T1>>) -> Self {
         let mut o = Obj::ctor::<2>(1, [ks.erase(), vs.erase()], 0);
         unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.PersistentHashMap.Node`, owned and exclusive, by its constructor.
+pub enum PhmNodeMut<T0, T1> {
+    Entries(PhmNodeEntriesMut<T0, T1>),
+    Collision(PhmNodeCollisionMut<T0, T1>),
+}
+
+/// A `Lean.PersistentHashMap.Node.entries`, owned and exclusive: its fields are taken and set in place.
+pub struct PhmNodeEntriesMut<T0, T1>(Obj<PhmNode<T0, T1>>);
+
+impl<T0, T1> PhmNodeEntriesMut<T0, T1> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, PhmNode<T0, T1>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<PhmNode<T0, T1>> { self.0 }
+    /// `es : Array (Lean.PersistentHashMap.Entry α β (Lean.PersistentHashMap.Node α β))`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_es(&mut self) -> Obj<Array<PhmEntry<T0, T1, PhmNode<T0, T1>>>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_es(&mut self, v: Obj<Array<PhmEntry<T0, T1, PhmNode<T0, T1>>>>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.PersistentHashMap.Node.collision`, owned and exclusive: its fields are taken and set in place.
+pub struct PhmNodeCollisionMut<T0, T1>(Obj<PhmNode<T0, T1>>);
+
+impl<T0, T1> PhmNodeCollisionMut<T0, T1> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, PhmNode<T0, T1>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<PhmNode<T0, T1>> { self.0 }
+    /// `ks : Array α`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ks(&mut self) -> Obj<Array<T0>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_ks(&mut self, v: Obj<Array<T0>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `vs : Array β`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_vs(&mut self) -> Obj<Array<T1>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_vs(&mut self, v: Obj<Array<T1>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl<T0, T1> Obj<PhmNode<T0, T1>> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> PhmNodeMut<T0, T1> {
+        match self.borrow().obj_tag() {
+            0 => PhmNodeMut::Entries(PhmNodeEntriesMut(self.unshared_obj())),
+            1 => PhmNodeMut::Collision(PhmNodeCollisionMut(self.unshared_obj())),
+            t => unreachable!("a Lean.PersistentHashMap.Node of constructor index {t}"),
+        }
     }
 }
 
@@ -1319,6 +1697,62 @@ impl<T0, T1, T2> Obj<PhmEntry<T0, T1, T2>> {
     /// `Lean.PersistentHashMap.Entry.null`
     pub fn null() -> Self {
         unsafe { Obj::scalar(2).cast() }
+    }
+}
+
+/// A `Lean.PersistentHashMap.Entry`, owned and exclusive, by its constructor.
+pub enum PhmEntryMut<T0, T1, T2> {
+    Entry(PhmEntryEntryMut<T0, T1, T2>),
+    Ref(PhmEntryRefMut<T0, T1, T2>),
+    Null,
+}
+
+/// A `Lean.PersistentHashMap.Entry.entry`, owned and exclusive: its fields are taken and set in place.
+pub struct PhmEntryEntryMut<T0, T1, T2>(Obj<PhmEntry<T0, T1, T2>>);
+
+impl<T0, T1, T2> PhmEntryEntryMut<T0, T1, T2> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, PhmEntry<T0, T1, T2>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<PhmEntry<T0, T1, T2>> { self.0 }
+    /// `key : α`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_key(&mut self) -> Obj<T0> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_key(&mut self, v: Obj<T0>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `val : β`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_val(&mut self) -> Obj<T1> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<T1>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.PersistentHashMap.Entry.ref`, owned and exclusive: its fields are taken and set in place.
+pub struct PhmEntryRefMut<T0, T1, T2>(Obj<PhmEntry<T0, T1, T2>>);
+
+impl<T0, T1, T2> PhmEntryRefMut<T0, T1, T2> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, PhmEntry<T0, T1, T2>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<PhmEntry<T0, T1, T2>> { self.0 }
+    /// `node : σ`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_node(&mut self) -> Obj<T2> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_node(&mut self, v: Obj<T2>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl<T0, T1, T2> Obj<PhmEntry<T0, T1, T2>> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> PhmEntryMut<T0, T1, T2> {
+        match self.borrow().obj_tag() {
+            0 => PhmEntryMut::Entry(PhmEntryEntryMut(self.unshared_obj())),
+            1 => PhmEntryMut::Ref(PhmEntryRefMut(self.unshared_obj())),
+            2 => { drop(self); PhmEntryMut::Null }
+            t => unreachable!("a Lean.PersistentHashMap.Entry of constructor index {t}"),
+        }
     }
 }
 
@@ -1443,6 +1877,59 @@ impl<T0, T1> Obj<TreeImpl<T0, T1>> {
     }
 }
 
+/// A `Std.DTreeMap.Internal.Impl`, owned and exclusive, by its constructor.
+pub enum TreeImplMut<T0, T1> {
+    Inner(TreeImplInnerMut<T0, T1>),
+    Leaf,
+}
+
+/// A `Std.DTreeMap.Internal.Impl.inner`, owned and exclusive: its fields are taken and set in place.
+pub struct TreeImplInnerMut<T0, T1>(Obj<TreeImpl<T0, T1>>);
+
+impl<T0, T1> TreeImplInnerMut<T0, T1> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TreeImpl<T0, T1>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TreeImpl<T0, T1>> { self.0 }
+    /// `size : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_size(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_size(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `k : α`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_k(&mut self) -> Obj<T0> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_k(&mut self, v: Obj<T0>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `v : β k`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_v(&mut self) -> Obj<T1> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_v(&mut self, v: Obj<T1>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `l : Std.DTreeMap.Internal.Impl α β`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_l(&mut self) -> Obj<TreeImpl<T0, T1>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_l(&mut self, v: Obj<TreeImpl<T0, T1>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `r : Std.DTreeMap.Internal.Impl α β`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_r(&mut self) -> Obj<TreeImpl<T0, T1>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_r(&mut self, v: Obj<TreeImpl<T0, T1>>) { unsafe { self.0.set_field(4, v.erase()) } }
+}
+
+impl<T0, T1> Obj<TreeImpl<T0, T1>> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TreeImplMut<T0, T1> {
+        match self.borrow().obj_tag() {
+            0 => TreeImplMut::Inner(TreeImplInnerMut(self.unshared_obj())),
+            1 => { drop(self); TreeImplMut::Leaf }
+            t => unreachable!("a Std.DTreeMap.Internal.Impl of constructor index {t}"),
+        }
+    }
+}
+
 /// `Std.DHashMap.Internal.AssocList`
 pub struct AssocList<T0, T1>(PhantomData<fn() -> (T0, T1, )>);
 
@@ -1507,6 +1994,49 @@ impl<T0, T1> Obj<AssocList<T0, T1>> {
     }
 }
 
+/// A `Std.DHashMap.Internal.AssocList`, owned and exclusive, by its constructor.
+pub enum AssocListMut<T0, T1> {
+    Nil,
+    Cons(AssocListConsMut<T0, T1>),
+}
+
+/// A `Std.DHashMap.Internal.AssocList.cons`, owned and exclusive: its fields are taken and set in place.
+pub struct AssocListConsMut<T0, T1>(Obj<AssocList<T0, T1>>);
+
+impl<T0, T1> AssocListConsMut<T0, T1> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, AssocList<T0, T1>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<AssocList<T0, T1>> { self.0 }
+    /// `key : α`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_key(&mut self) -> Obj<T0> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_key(&mut self, v: Obj<T0>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `value : β key`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_value(&mut self) -> Obj<T1> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_value(&mut self, v: Obj<T1>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `tail : Std.DHashMap.Internal.AssocList α β`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_tail(&mut self) -> Obj<AssocList<T0, T1>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_tail(&mut self, v: Obj<AssocList<T0, T1>>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl<T0, T1> Obj<AssocList<T0, T1>> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> AssocListMut<T0, T1> {
+        match self.borrow().obj_tag() {
+            0 => { drop(self); AssocListMut::Nil }
+            1 => AssocListMut::Cons(AssocListConsMut(self.unshared_obj())),
+            t => unreachable!("a Std.DHashMap.Internal.AssocList of constructor index {t}"),
+        }
+    }
+}
+
 /// `Std.DHashMap.Raw`
 pub struct HashMapRaw<T0, T1>(PhantomData<fn() -> (T0, T1, )>);
 
@@ -1525,6 +2055,32 @@ impl<T0, T1> Obj<HashMapRaw<T0, T1>> {
         let mut o = Obj::ctor::<2>(0, [size.erase(), buckets.erase()], 0);
         unsafe { o.cast() }
     }
+}
+
+/// A `Std.DHashMap.Raw.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct HashMapRawMut<T0, T1>(Obj<HashMapRaw<T0, T1>>);
+
+impl<T0, T1> HashMapRawMut<T0, T1> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, HashMapRaw<T0, T1>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<HashMapRaw<T0, T1>> { self.0 }
+    /// `size : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_size(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_size(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `buckets : Array (Std.DHashMap.Internal.AssocList α β)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_buckets(&mut self) -> Obj<Array<AssocList<T0, T1>>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_buckets(&mut self, v: Obj<Array<AssocList<T0, T1>>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl<T0, T1> Obj<HashMapRaw<T0, T1>> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> HashMapRawMut<T0, T1> { HashMapRawMut(self.unshared_obj()) }
 }
 
 /// `Lean.KVMap`, represented as its one relevant field.
@@ -1708,6 +2264,124 @@ impl Obj<DataValue> {
     }
 }
 
+/// A `Lean.DataValue`, owned and exclusive, by its constructor.
+pub enum DataValueMut {
+    OfString(DataValueOfStringMut),
+    OfBool(DataValueOfBoolMut),
+    OfName(DataValueOfNameMut),
+    OfNat(DataValueOfNatMut),
+    OfInt(DataValueOfIntMut),
+    OfSyntax(DataValueOfSyntaxMut),
+}
+
+/// A `Lean.DataValue.ofString`, owned and exclusive: its fields are taken and set in place.
+pub struct DataValueOfStringMut(Obj<DataValue>);
+
+impl DataValueOfStringMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DataValue> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DataValue> { self.0 }
+    /// `v : String`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_v(&mut self) -> Obj<Str> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_v(&mut self, v: Obj<Str>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.DataValue.ofBool`, owned and exclusive: its fields are taken and set in place.
+pub struct DataValueOfBoolMut(Obj<DataValue>);
+
+impl DataValueOfBoolMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DataValue> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DataValue> { self.0 }
+    #[inline(always)]
+    pub fn set_v(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 0, v) } }
+}
+
+/// A `Lean.DataValue.ofName`, owned and exclusive: its fields are taken and set in place.
+pub struct DataValueOfNameMut(Obj<DataValue>);
+
+impl DataValueOfNameMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DataValue> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DataValue> { self.0 }
+    /// `v : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_v(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_v(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.DataValue.ofNat`, owned and exclusive: its fields are taken and set in place.
+pub struct DataValueOfNatMut(Obj<DataValue>);
+
+impl DataValueOfNatMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DataValue> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DataValue> { self.0 }
+    /// `v : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_v(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_v(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.DataValue.ofInt`, owned and exclusive: its fields are taken and set in place.
+pub struct DataValueOfIntMut(Obj<DataValue>);
+
+impl DataValueOfIntMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DataValue> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DataValue> { self.0 }
+    /// `v : Int`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_v(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_v(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.DataValue.ofSyntax`, owned and exclusive: its fields are taken and set in place.
+pub struct DataValueOfSyntaxMut(Obj<DataValue>);
+
+impl DataValueOfSyntaxMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DataValue> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DataValue> { self.0 }
+    /// `v : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_v(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_v(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<DataValue> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> DataValueMut {
+        match self.borrow().obj_tag() {
+            0 => DataValueMut::OfString(DataValueOfStringMut(self.unshared_obj())),
+            1 => DataValueMut::OfBool(DataValueOfBoolMut(self.unshared_obj())),
+            2 => DataValueMut::OfName(DataValueOfNameMut(self.unshared_obj())),
+            3 => DataValueMut::OfNat(DataValueOfNatMut(self.unshared_obj())),
+            4 => DataValueMut::OfInt(DataValueOfIntMut(self.unshared_obj())),
+            5 => DataValueMut::OfSyntax(DataValueOfSyntaxMut(self.unshared_obj())),
+            t => unreachable!("a Lean.DataValue of constructor index {t}"),
+        }
+    }
+}
+
 /// `Lean.DelayedMetavarAssignment`
 pub enum DelayedMetavarAssignment {}
 
@@ -1726,6 +2400,32 @@ impl Obj<DelayedMetavarAssignment> {
         let mut o = Obj::ctor::<2>(0, [fvars.erase(), mvar_id_pending.erase()], 0);
         unsafe { o.cast() }
     }
+}
+
+/// A `Lean.DelayedMetavarAssignment.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct DelayedMetavarAssignmentMut(Obj<DelayedMetavarAssignment>);
+
+impl DelayedMetavarAssignmentMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DelayedMetavarAssignment> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DelayedMetavarAssignment> { self.0 }
+    /// `fvars : Array Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_fvars(&mut self) -> Obj<Array<Expr>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_fvars(&mut self, v: Obj<Array<Expr>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `mvar_id_pending : Lean.MVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_mvar_id_pending(&mut self) -> Obj<MVarId> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_mvar_id_pending(&mut self, v: Obj<MVarId>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<DelayedMetavarAssignment> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> DelayedMetavarAssignmentMut { DelayedMetavarAssignmentMut(self.unshared_obj()) }
 }
 
 /// `Lean.MetavarContext`
@@ -1775,6 +2475,77 @@ impl Obj<MetavarContext> {
     }
 }
 
+/// A `Lean.MetavarContext.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetavarContextMut(Obj<MetavarContext>);
+
+impl MetavarContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetavarContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetavarContext> { self.0 }
+    /// `depth : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_depth(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_depth(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `level_assign_depth : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_level_assign_depth(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_level_assign_depth(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `lmvar_counter : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_lmvar_counter(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_lmvar_counter(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `mvar_counter : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_mvar_counter(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_mvar_counter(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `l_decls : Lean.PersistentHashMap Lean.LMVarId Lean.LevelMetavarDecl`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_l_decls(&mut self) -> Obj<PersistentHashMap<LevelMVarId, Any>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_l_decls(&mut self, v: Obj<PersistentHashMap<LevelMVarId, Any>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `decls : Lean.PersistentHashMap Lean.MVarId Lean.MetavarDecl`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_decls(&mut self) -> Obj<PersistentHashMap<MVarId, Any>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_decls(&mut self, v: Obj<PersistentHashMap<MVarId, Any>>) { unsafe { self.0.set_field(5, v.erase()) } }
+    /// `user_names : Lean.PersistentHashMap Lean.Name Lean.MVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_user_names(&mut self) -> Obj<PersistentHashMap<Name, MVarId>> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_user_names(&mut self, v: Obj<PersistentHashMap<Name, MVarId>>) { unsafe { self.0.set_field(6, v.erase()) } }
+    /// `l_assignment : Lean.PersistentHashMap Lean.LMVarId Lean.Level`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_l_assignment(&mut self) -> Obj<PersistentHashMap<LevelMVarId, Level>> { unsafe { self.0.take_field(7).cast() } }
+    #[inline(always)]
+    pub fn set_l_assignment(&mut self, v: Obj<PersistentHashMap<LevelMVarId, Level>>) { unsafe { self.0.set_field(7, v.erase()) } }
+    /// `e_assignment : Lean.PersistentHashMap Lean.MVarId Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_e_assignment(&mut self) -> Obj<PersistentHashMap<MVarId, Expr>> { unsafe { self.0.take_field(8).cast() } }
+    #[inline(always)]
+    pub fn set_e_assignment(&mut self, v: Obj<PersistentHashMap<MVarId, Expr>>) { unsafe { self.0.set_field(8, v.erase()) } }
+    /// `d_assignment : Lean.PersistentHashMap Lean.MVarId Lean.DelayedMetavarAssignment`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_d_assignment(&mut self) -> Obj<PersistentHashMap<MVarId, DelayedMetavarAssignment>> { unsafe { self.0.take_field(9).cast() } }
+    #[inline(always)]
+    pub fn set_d_assignment(&mut self, v: Obj<PersistentHashMap<MVarId, DelayedMetavarAssignment>>) { unsafe { self.0.set_field(9, v.erase()) } }
+    /// `instance_typed_m_vars : Lean.PersistentHashMap Lean.MVarId Unit`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_instance_typed_m_vars(&mut self) -> Obj<PersistentHashMap<MVarId, Any>> { unsafe { self.0.take_field(10).cast() } }
+    #[inline(always)]
+    pub fn set_instance_typed_m_vars(&mut self, v: Obj<PersistentHashMap<MVarId, Any>>) { unsafe { self.0.set_field(10, v.erase()) } }
+}
+
+impl Obj<MetavarContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetavarContextMut { MetavarContextMut(self.unshared_obj()) }
+}
+
 /// `Lean.AxiomVal`
 pub enum AxiomVal {}
 
@@ -1794,6 +2565,29 @@ impl Obj<AxiomVal> {
         o.set_scalar_field(1, 0, is_unsafe);
         unsafe { o.cast() }
     }
+}
+
+/// A `Lean.AxiomVal.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct AxiomValMut(Obj<AxiomVal>);
+
+impl AxiomValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, AxiomVal> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<AxiomVal> { self.0 }
+    /// `to_constant_val : Lean.ConstantVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_constant_val(&mut self) -> Obj<ConstantVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_to_constant_val(&mut self, v: Obj<ConstantVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+    #[inline(always)]
+    pub fn set_is_unsafe(&mut self, v: bool) { unsafe { self.0.set_scalar_at(1, 0, v) } }
+}
+
+impl Obj<AxiomVal> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> AxiomValMut { AxiomValMut(self.unshared_obj()) }
 }
 
 /// `Lean.DefinitionVal`
@@ -1826,6 +2620,44 @@ impl Obj<DefinitionVal> {
     }
 }
 
+/// A `Lean.DefinitionVal.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct DefinitionValMut(Obj<DefinitionVal>);
+
+impl DefinitionValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DefinitionVal> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DefinitionVal> { self.0 }
+    /// `to_constant_val : Lean.ConstantVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_constant_val(&mut self) -> Obj<ConstantVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_to_constant_val(&mut self, v: Obj<ConstantVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `value : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_value(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_value(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `hints : Lean.ReducibilityHints`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_hints(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_hints(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    #[inline(always)]
+    pub fn set_safety(&mut self, v: u8) { unsafe { self.0.set_scalar_at(4, 0, v) } }
+    /// `all : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_all(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_all(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+impl Obj<DefinitionVal> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> DefinitionValMut { DefinitionValMut(self.unshared_obj()) }
+}
+
 /// `Lean.TheoremVal`
 pub enum TheoremVal {}
 
@@ -1847,6 +2679,37 @@ impl Obj<TheoremVal> {
         let mut o = Obj::ctor::<3>(0, [to_constant_val.erase(), value.erase(), all.erase()], 0);
         unsafe { o.cast() }
     }
+}
+
+/// A `Lean.TheoremVal.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct TheoremValMut(Obj<TheoremVal>);
+
+impl TheoremValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TheoremVal> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TheoremVal> { self.0 }
+    /// `to_constant_val : Lean.ConstantVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_constant_val(&mut self) -> Obj<ConstantVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_to_constant_val(&mut self, v: Obj<ConstantVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `value : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_value(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_value(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `all : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_all(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_all(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<TheoremVal> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TheoremValMut { TheoremValMut(self.unshared_obj()) }
 }
 
 /// `Lean.OpaqueVal`
@@ -1876,6 +2739,39 @@ impl Obj<OpaqueVal> {
     }
 }
 
+/// A `Lean.OpaqueVal.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct OpaqueValMut(Obj<OpaqueVal>);
+
+impl OpaqueValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, OpaqueVal> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<OpaqueVal> { self.0 }
+    /// `to_constant_val : Lean.ConstantVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_constant_val(&mut self) -> Obj<ConstantVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_to_constant_val(&mut self, v: Obj<ConstantVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `value : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_value(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_value(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+    #[inline(always)]
+    pub fn set_is_unsafe(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 0, v) } }
+    /// `all : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_all(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_all(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<OpaqueVal> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> OpaqueValMut { OpaqueValMut(self.unshared_obj()) }
+}
+
 /// `Lean.QuotVal`
 pub enum QuotVal {}
 
@@ -1895,6 +2791,29 @@ impl Obj<QuotVal> {
         o.set_scalar_field(1, 0, kind);
         unsafe { o.cast() }
     }
+}
+
+/// A `Lean.QuotVal.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct QuotValMut(Obj<QuotVal>);
+
+impl QuotValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, QuotVal> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<QuotVal> { self.0 }
+    /// `to_constant_val : Lean.ConstantVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_constant_val(&mut self) -> Obj<ConstantVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_to_constant_val(&mut self, v: Obj<ConstantVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+    #[inline(always)]
+    pub fn set_kind(&mut self, v: u8) { unsafe { self.0.set_scalar_at(1, 0, v) } }
+}
+
+impl Obj<QuotVal> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> QuotValMut { QuotValMut(self.unshared_obj()) }
 }
 
 /// `Lean.InductiveVal`
@@ -1941,6 +2860,58 @@ impl Obj<InductiveVal> {
     }
 }
 
+/// A `Lean.InductiveVal.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct InductiveValMut(Obj<InductiveVal>);
+
+impl InductiveValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, InductiveVal> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<InductiveVal> { self.0 }
+    /// `to_constant_val : Lean.ConstantVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_constant_val(&mut self) -> Obj<ConstantVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_to_constant_val(&mut self, v: Obj<ConstantVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `num_params : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_params(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_num_params(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `num_indices : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_indices(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_num_indices(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `all : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_all(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_all(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `ctors : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ctors(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_ctors(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `num_nested : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_nested(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_num_nested(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(5, v.erase()) } }
+    #[inline(always)]
+    pub fn set_is_rec(&mut self, v: bool) { unsafe { self.0.set_scalar_at(6, 0, v) } }
+    #[inline(always)]
+    pub fn set_is_unsafe(&mut self, v: bool) { unsafe { self.0.set_scalar_at(6, 1, v) } }
+    #[inline(always)]
+    pub fn set_is_reflexive(&mut self, v: bool) { unsafe { self.0.set_scalar_at(6, 2, v) } }
+}
+
+impl Obj<InductiveVal> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> InductiveValMut { InductiveValMut(self.unshared_obj()) }
+}
+
 /// `Lean.ConstructorVal`
 pub enum ConstructorVal {}
 
@@ -1972,6 +2943,49 @@ impl Obj<ConstructorVal> {
         o.set_scalar_field(5, 0, is_unsafe);
         unsafe { o.cast() }
     }
+}
+
+/// A `Lean.ConstructorVal.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct ConstructorValMut(Obj<ConstructorVal>);
+
+impl ConstructorValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ConstructorVal> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ConstructorVal> { self.0 }
+    /// `to_constant_val : Lean.ConstantVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_constant_val(&mut self) -> Obj<ConstantVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_to_constant_val(&mut self, v: Obj<ConstantVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `induct : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_induct(&mut self) -> Obj<Name> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_induct(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `cidx : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_cidx(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_cidx(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `num_params : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_params(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_num_params(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `num_fields : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_fields(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_num_fields(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(4, v.erase()) } }
+    #[inline(always)]
+    pub fn set_is_unsafe(&mut self, v: bool) { unsafe { self.0.set_scalar_at(5, 0, v) } }
+}
+
+impl Obj<ConstructorVal> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ConstructorValMut { ConstructorValMut(self.unshared_obj()) }
 }
 
 /// `Lean.RecursorVal`
@@ -2015,6 +3029,61 @@ impl Obj<RecursorVal> {
         o.set_scalar_field(7, 1, is_unsafe);
         unsafe { o.cast() }
     }
+}
+
+/// A `Lean.RecursorVal.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct RecursorValMut(Obj<RecursorVal>);
+
+impl RecursorValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, RecursorVal> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<RecursorVal> { self.0 }
+    /// `to_constant_val : Lean.ConstantVal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_constant_val(&mut self) -> Obj<ConstantVal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_to_constant_val(&mut self, v: Obj<ConstantVal>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `all : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_all(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_all(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `num_params : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_params(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_num_params(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `num_indices : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_indices(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_num_indices(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `num_motives : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_motives(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_num_motives(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `num_minors : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_minors(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_num_minors(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(5, v.erase()) } }
+    /// `rules : List Lean.RecursorRule`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_rules(&mut self) -> Obj<List<Any>> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_rules(&mut self, v: Obj<List<Any>>) { unsafe { self.0.set_field(6, v.erase()) } }
+    #[inline(always)]
+    pub fn set_k(&mut self, v: bool) { unsafe { self.0.set_scalar_at(7, 0, v) } }
+    #[inline(always)]
+    pub fn set_is_unsafe(&mut self, v: bool) { unsafe { self.0.set_scalar_at(7, 1, v) } }
+}
+
+impl Obj<RecursorVal> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> RecursorValMut { RecursorValMut(self.unshared_obj()) }
 }
 
 /// `Lean.Meta.Context`
@@ -2068,6 +3137,65 @@ impl Obj<MetaContext> {
     }
 }
 
+/// A `Lean.Meta.Context.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaContextMut(Obj<MetaContext>);
+
+impl MetaContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaContext> { self.0 }
+    /// `keyed_config : Lean.Meta.ConfigWithKey`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_keyed_config(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_keyed_config(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    #[inline(always)]
+    pub fn set_track_zeta_delta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(7, 0, v) } }
+    /// `zeta_delta_set : Lean.FVarIdSet`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_zeta_delta_set(&mut self) -> Obj<TreeImpl<FVarId, Any>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_zeta_delta_set(&mut self, v: Obj<TreeImpl<FVarId, Any>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `lctx : Lean.LocalContext`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_lctx(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_lctx(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `local_instances : Lean.LocalInstances`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_local_instances(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_local_instances(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `def_eq_ctx : Option Lean.Meta.DefEqContext`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_def_eq_ctx(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_def_eq_ctx(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `synth_pending_depth : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_synth_pending_depth(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_synth_pending_depth(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(5, v.erase()) } }
+    /// `custom_can_unfold_predicate : Option (Lean.Meta.Config → Lean.ConstantInfo → Lean.Core.CoreM Bool)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_custom_can_unfold_predicate(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_custom_can_unfold_predicate(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(6, v.erase()) } }
+    #[inline(always)]
+    pub fn set_univ_approx(&mut self, v: bool) { unsafe { self.0.set_scalar_at(7, 1, v) } }
+    #[inline(always)]
+    pub fn set_in_type_class_resolution(&mut self, v: bool) { unsafe { self.0.set_scalar_at(7, 2, v) } }
+    #[inline(always)]
+    pub fn set_cache_infer_type(&mut self, v: bool) { unsafe { self.0.set_scalar_at(7, 3, v) } }
+}
+
+impl Obj<MetaContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaContextMut { MetaContextMut(self.unshared_obj()) }
+}
+
 /// `Lean.Meta.State`
 pub enum MetaState {}
 
@@ -2097,13 +3225,54 @@ impl Obj<MetaState> {
     }
 }
 
+/// A `Lean.Meta.State.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaStateMut(Obj<MetaState>);
+
+impl MetaStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaState> { self.0 }
+    /// `mctx : Lean.MetavarContext`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_mctx(&mut self) -> Obj<MetavarContext> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_mctx(&mut self, v: Obj<MetavarContext>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `cache : Lean.Meta.Cache`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_cache(&mut self) -> Obj<Any> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_cache(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `zeta_delta_f_var_ids : Lean.FVarIdSet`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_zeta_delta_f_var_ids(&mut self) -> Obj<TreeImpl<FVarId, Any>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_zeta_delta_f_var_ids(&mut self, v: Obj<TreeImpl<FVarId, Any>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `postponed : Lean.PersistentArray Lean.Meta.PostponedEntry`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_postponed(&mut self) -> Obj<Any> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_postponed(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `diag : Lean.Meta.Diagnostics`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_diag(&mut self) -> Obj<Any> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_diag(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(4, v.erase()) } }
+}
+
+impl Obj<MetaState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaStateMut { MetaStateMut(self.unshared_obj()) }
+}
+
 /// `Lean.Core.Context`
 pub enum CoreContext {}
 
 impl<'a> Ref<'a, CoreContext> {
     /// `to_cold : Lean.Core.Context.Cold`
     #[inline(always)]
-    pub fn to_cold(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 3, 0) } }
+    pub fn to_cold(self) -> Ref<'a, CoreColdContext> { unsafe { self.obj_field(0, 3, 0) } }
     /// `curr_rec_depth : Nat`
     #[inline(always)]
     pub fn curr_rec_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 1) } }
@@ -2120,12 +3289,173 @@ impl<'a> Ref<'a, CoreContext> {
 
 impl Obj<CoreContext> {
     /// `Lean.Core.Context.mk`
-    pub fn new(to_cold: Obj<Any>, curr_rec_depth: Obj<Nat>, ref_: Obj<Any>, diag: bool, suppress_elab_errors: bool) -> Self {
+    pub fn new(to_cold: Obj<CoreColdContext>, curr_rec_depth: Obj<Nat>, ref_: Obj<Any>, diag: bool, suppress_elab_errors: bool) -> Self {
         let mut o = Obj::ctor::<3>(0, [to_cold.erase(), curr_rec_depth.erase(), ref_.erase()], 2);
         o.set_scalar_field(3, 0, diag);
         o.set_scalar_field(3, 1, suppress_elab_errors);
         unsafe { o.cast() }
     }
+}
+
+/// A `Lean.Core.Context.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct CoreContextMut(Obj<CoreContext>);
+
+impl CoreContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, CoreContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<CoreContext> { self.0 }
+    /// `to_cold : Lean.Core.Context.Cold`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_cold(&mut self) -> Obj<CoreColdContext> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_to_cold(&mut self, v: Obj<CoreColdContext>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `curr_rec_depth : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_curr_rec_depth(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_curr_rec_depth(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `ref_ : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ref(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_ref(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    #[inline(always)]
+    pub fn set_diag(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 0, v) } }
+    #[inline(always)]
+    pub fn set_suppress_elab_errors(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 1, v) } }
+}
+
+impl Obj<CoreContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> CoreContextMut { CoreContextMut(self.unshared_obj()) }
+}
+
+/// `Lean.Core.Context.Cold`
+pub enum CoreColdContext {}
+
+impl<'a> Ref<'a, CoreColdContext> {
+    /// `file_name : String`
+    #[inline(always)]
+    pub fn file_name(self) -> Ref<'a, Str> { unsafe { self.obj_field(0, 12, 0) } }
+    /// `file_map : Lean.FileMap`
+    #[inline(always)]
+    pub fn file_map(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 12, 1) } }
+    /// `options : Lean.Options`
+    #[inline(always)]
+    pub fn options(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 12, 2) } }
+    /// `max_rec_depth : Nat`
+    #[inline(always)]
+    pub fn max_rec_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 3) } }
+    /// `curr_namespace : Lean.Name`
+    #[inline(always)]
+    pub fn curr_namespace(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 12, 4) } }
+    /// `open_decls : List Lean.OpenDecl`
+    #[inline(always)]
+    pub fn open_decls(self) -> Ref<'a, List<Any>> { unsafe { self.obj_field(0, 12, 5) } }
+    /// `init_heartbeats : Nat`
+    #[inline(always)]
+    pub fn init_heartbeats(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 6) } }
+    /// `max_heartbeats : Nat`
+    #[inline(always)]
+    pub fn max_heartbeats(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 7) } }
+    /// `quot_context : Lean.Name`
+    #[inline(always)]
+    pub fn quot_context(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 12, 8) } }
+    /// `curr_macro_scope : Lean.MacroScope`
+    #[inline(always)]
+    pub fn curr_macro_scope(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 9) } }
+    /// `cancel_tk : Option IO.CancelToken`
+    #[inline(always)]
+    pub fn cancel_tk(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 12, 10) } }
+    /// `inherited_trace_options : Std.HashSet Lean.Name`
+    #[inline(always)]
+    pub fn inherited_trace_options(self) -> Ref<'a, HashMapRaw<Name, Any>> { unsafe { self.obj_field(0, 12, 11) } }
+}
+
+impl Obj<CoreColdContext> {
+    /// `Lean.Core.Context.Cold.mk`
+    pub fn new(file_name: Obj<Str>, file_map: Obj<Any>, options: Obj<Any>, max_rec_depth: Obj<Nat>, curr_namespace: Obj<Name>, open_decls: Obj<List<Any>>, init_heartbeats: Obj<Nat>, max_heartbeats: Obj<Nat>, quot_context: Obj<Name>, curr_macro_scope: Obj<Nat>, cancel_tk: Obj<Opt<Any>>, inherited_trace_options: Obj<HashMapRaw<Name, Any>>) -> Self {
+        let mut o = Obj::ctor::<12>(0, [file_name.erase(), file_map.erase(), options.erase(), max_rec_depth.erase(), curr_namespace.erase(), open_decls.erase(), init_heartbeats.erase(), max_heartbeats.erase(), quot_context.erase(), curr_macro_scope.erase(), cancel_tk.erase(), inherited_trace_options.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Core.Context.Cold.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct CoreColdContextMut(Obj<CoreColdContext>);
+
+impl CoreColdContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, CoreColdContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<CoreColdContext> { self.0 }
+    /// `file_name : String`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_file_name(&mut self) -> Obj<Str> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_file_name(&mut self, v: Obj<Str>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `file_map : Lean.FileMap`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_file_map(&mut self) -> Obj<Any> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_file_map(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `options : Lean.Options`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_options(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_options(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `max_rec_depth : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_max_rec_depth(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_max_rec_depth(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `curr_namespace : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_curr_namespace(&mut self) -> Obj<Name> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_curr_namespace(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `open_decls : List Lean.OpenDecl`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_open_decls(&mut self) -> Obj<List<Any>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_open_decls(&mut self, v: Obj<List<Any>>) { unsafe { self.0.set_field(5, v.erase()) } }
+    /// `init_heartbeats : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_init_heartbeats(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_init_heartbeats(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(6, v.erase()) } }
+    /// `max_heartbeats : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_max_heartbeats(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(7).cast() } }
+    #[inline(always)]
+    pub fn set_max_heartbeats(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(7, v.erase()) } }
+    /// `quot_context : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_quot_context(&mut self) -> Obj<Name> { unsafe { self.0.take_field(8).cast() } }
+    #[inline(always)]
+    pub fn set_quot_context(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(8, v.erase()) } }
+    /// `curr_macro_scope : Lean.MacroScope`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_curr_macro_scope(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(9).cast() } }
+    #[inline(always)]
+    pub fn set_curr_macro_scope(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(9, v.erase()) } }
+    /// `cancel_tk : Option IO.CancelToken`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_cancel_tk(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(10).cast() } }
+    #[inline(always)]
+    pub fn set_cancel_tk(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(10, v.erase()) } }
+    /// `inherited_trace_options : Std.HashSet Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_inherited_trace_options(&mut self) -> Obj<HashMapRaw<Name, Any>> { unsafe { self.0.take_field(11).cast() } }
+    #[inline(always)]
+    pub fn set_inherited_trace_options(&mut self, v: Obj<HashMapRaw<Name, Any>>) { unsafe { self.0.set_field(11, v.erase()) } }
+}
+
+impl Obj<CoreColdContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> CoreColdContextMut { CoreColdContextMut(self.unshared_obj()) }
 }
 
 /// The constructors these views read, as every compiled use must build them.
@@ -2202,4 +3532,5 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Meta.Context.mk", cidx: 0, size: 7, usize: 0, ssize: 4 },
     Layout { name: "Lean.Meta.State.mk", cidx: 0, size: 5, usize: 0, ssize: 0 },
     Layout { name: "Lean.Core.Context.mk", cidx: 0, size: 3, usize: 0, ssize: 2 },
+    Layout { name: "Lean.Core.Context.Cold.mk", cidx: 0, size: 12, usize: 0, ssize: 0 },
 ];
