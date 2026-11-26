@@ -252,7 +252,10 @@ impl<C: Core> Elab<C> {
                     }
                     Ok(())
                 })?;
-                me.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))
+                match me.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))? {
+                    Some(proof) => Ok(Some(proof)),
+                    None => err("no progress at goal"),
+                }
             })?
         } else {
             None
@@ -572,7 +575,8 @@ impl<C: Core> Elab<C> {
             self.simple_equation(c, eq1)?;
             return Ok(Some(vec![eq1]));
         }
-        self.without_tactic_hygiene(|me| {
+        // `getEqnsFor?`'s `mkEqns` under `withEqnOptions`, in the realization context of `c`: its declaration's options.
+        self.with_equation_options(c, |me| me.without_tactic_hygiene(|me| {
             let types = me.eqn_realization_value(|me| me.eqn_statements_core(c))?;
             let mut names = Vec::new();
             for (i, ty) in types.into_iter().enumerate() {
@@ -587,7 +591,7 @@ impl<C: Core> Elab<C> {
                 names.push(n);
             }
             Ok(Some(names))
-        })
+        }))
     }
 
     /// Lean's `mkEqnProof`: introduce the binders and try reflexivity, then unfold the
