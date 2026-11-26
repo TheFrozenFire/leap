@@ -3717,8 +3717,12 @@ open Language in
 def runCompileDeclsSnapshot (decls : Array Name) (logErrors : Bool) : CoreM (Option SnapshotTree) := do
   let (output, ()) ← IO.FS.withIsolatedStreams (isolateStderr := Core.stderrAsMessages.get (← getOptions)) do
     let tid ← IO.getTID
-    modify fun st => { st with messages := st.messages.markAllReported, traceState := { tid },
-                              snapshotTasks := #[], infoState := {} }
+    modify fun st => { st with
+      messages := st.messages.markAllReported
+      traceState := { tid }
+      snapshotTasks := #[]
+      infoState := {}
+    }
     try
       withTraceNode `Elab.async (fun _ => return "Lean.compileDecls") do
         compileDecls.doCompile decls logErrors
