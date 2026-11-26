@@ -98,7 +98,7 @@ fn evaluated_command_actions_elaborate_in_the_restored_environment() {
 
 #[test]
 fn by_elab_runs_bracketed_and_indented_sequences() {
-    check_project(&[("CompPoly", include_str!("fixtures/by_elab.lean"))]);
+    check_project(&[("Aeneas", include_str!("fixtures/by_elab.lean"))]);
 }
 
 /// Lean tactic code that realizes a definition's equations natively, restores the state from before it and uses them
