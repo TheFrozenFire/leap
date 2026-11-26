@@ -1,44 +1,58 @@
 //! Lean's expression debug printer (library/print.cpp). Free variables and metavariables print
 //! with the names in the input term. Printing needs neither declarations nor assignments.
 use super::*;
-use super::raw::*;
 use lean_rt::name::NameKey;
-use lean_rt::prims::num::big;
+use lean_rt::view::Str;
+use lean_rt::views::NameView;
 use std::fmt::Write;
 
-pub(in crate::elab::lean_meta) fn to_string<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_>) -> R<Obj> {
+pub(in crate::elab::lean_meta) fn to_string<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<Str>> {
     let mut p = Printer { rt, out: String::new(), bound: Vec::new() };
     p.expr(e)?;
-    Ok(Obj::string(&p.out))
+    Ok(Obj::<Str>::string_of(&p.out))
 }
 
 struct Printer<'a, C: Core> {
     rt: &'a mut Rt<H<C>>,
     out: String,
     /// Named replacements for bound variables, outermost first. An arrow discards its unused binder.
-    bound: Vec<Option<Obj>>,
+    bound: Vec<Option<Obj<lean::Name>>>,
 }
 
 /// Names print as their unescaped components. Expression metavariables with numerical roots
 /// get the root M (fix_name). Universe metavariables and ordinary names keep their roots.
-fn name(out: &mut String, mut n: Ref, fix_numerical_root: bool) {
+fn name(out: &mut String, mut n: Ref<lean::Name>, fix_numerical_root: bool) {
+    enum Part<'a> { Str(&'a str), Num(Ref<'a, Nat>) }
     let mut parts = Vec::new();
-    while !n.is_scalar() {
-        parts.push((n.tag(), n.field(1)));
-        n = n.field(0);
+    loop {
+        match n.view() {
+            NameView::Anonymous => break,
+            NameView::Str(s) => { parts.push(Part::Str(s.str().as_str())); n = s.pre(); }
+            NameView::Num(m) => { parts.push(Part::Num(m.i())); n = m.pre(); }
+        }
     }
     if parts.is_empty() { out.push_str("[anonymous]"); }
-    for (i, (kind, v)) in parts.into_iter().rev().enumerate() {
+    for (i, part) in parts.into_iter().rev().enumerate() {
         if i != 0 { out.push('.'); }
-        if kind == 1 { let s = v.str(); out.push_str(if s.is_empty() { "«»" } else { s }); }
-        else if i == 0 && fix_numerical_root { out.push('M'); }
-        else { write!(out, "{}", big(v.raw())).unwrap(); }
+        match part {
+            Part::Str(s) => out.push_str(if s.is_empty() { "«»" } else { s }),
+            Part::Num(_) if i == 0 && fix_numerical_root => out.push('M'),
+            Part::Num(k) => write!(out, "{}", k.big()).unwrap(),
+        }
     }
 }
 
-fn root(mut n: Ref) -> Ref {
-    while !n.is_scalar() && !n.field(0).is_scalar() { n = n.field(0); }
-    n
+/// The root component of `n`: the name of one component it extends.
+fn root(mut n: Ref<lean::Name>) -> Ref<lean::Name> {
+    loop {
+        let pre = match n.view() {
+            NameView::Anonymous => return n,
+            NameView::Str(s) => s.pre(),
+            NameView::Num(m) => m.pre(),
+        };
+        if matches!(pre.view(), NameView::Anonymous) { return n; }
+        n = pre;
+    }
 }
 
 fn escaped(out: &mut String, s: &str) {
@@ -48,234 +62,242 @@ fn escaped(out: &mut String, s: &str) {
     }
 }
 
-impl<C: Core> Printer<'_, C> {
-    fn tag(&mut self, e: Ref) -> R<usize> { tag_of(self.rt, e) }
-    fn get<'e>(&mut self, e: Ref<'e>, i: usize) -> R<Ref<'e>> { field(self.rt, e, i) }
+/// A level's constructor index.
+fn level_kind(v: LevelView) -> usize {
+    match v {
+        LevelView::Zero => 0,
+        LevelView::Succ(_) => 1,
+        LevelView::Max(_) => 2,
+        LevelView::Imax(_) => 3,
+        LevelView::Param(_) => 4,
+        LevelView::Mvar(_) => 5,
+    }
+}
 
-    fn level(&mut self, mut l: Ref, child: bool) -> R<()> {
-        let kind = self.tag(l)?;
-        let mut base = l;
+impl<C: Core> Printer<'_, C> {
+    /// The children of `max` or `imax`.
+    fn max_args<'l>(&mut self, v: LevelView<'l>) -> R<(Ref<'l, lean::Level>, Ref<'l, lean::Level>)> {
+        Ok(match v {
+            LevelView::Max(m) => (m.field0(self.rt)?, m.field1(self.rt)?),
+            LevelView::Imax(m) => (m.field0(self.rt)?, m.field1(self.rt)?),
+            _ => unreachable!("max or imax"),
+        })
+    }
+
+    fn level(&mut self, mut l: Ref<lean::Level>, child: bool) -> R<()> {
+        let v = l.view(self.rt)?;
+        let kind = level_kind(v);
+        let mut base = v;
         let mut offsets = 0;
-        while self.tag(base)? == 1 {
+        while let LevelView::Succ(s) = base {
             offsets += 1;
-            base = self.get(base, 0)?;
+            base = s.field0(self.rt)?.view(self.rt)?;
         }
-        if self.tag(base)? == 0 { write!(self.out, "{offsets}").unwrap(); return Ok(()); }
+        if let LevelView::Zero = base { write!(self.out, "{offsets}").unwrap(); return Ok(()); }
         let parens = child && matches!(kind, 1..=3);
         if parens { self.out.push('('); }
-        match kind {
-            1 => { self.out.push_str("succ "); let x = self.get(l, 0)?; self.level(x, true)?; }
-            2 | 3 => {
+        match v {
+            LevelView::Succ(s) => { self.out.push_str("succ "); let x = s.field0(self.rt)?; self.level(x, true)?; }
+            LevelView::Max(_) | LevelView::Imax(_) => {
                 self.out.push_str(if kind == 2 { "max" } else { "imax" });
-                while self.tag(l)? == kind {
+                loop {
+                    let w = l.view(self.rt)?;
+                    if level_kind(w) != kind { break; }
+                    let (a, b) = self.max_args(w)?;
                     self.out.push(' ');
-                    let a = self.get(l, 0)?;
                     self.level(a, true)?;
-                    l = self.get(l, 1)?;
+                    l = b;
                 }
                 self.out.push(' ');
                 self.level(l, true)?;
             }
-            4 | 5 => {
-                if kind == 5 { self.out.push('?'); }
-                let n = self.get(l, 0)?;
-                name(&mut self.out, n, false);
-            }
-            _ => unreachable!("level constructor"),
+            LevelView::Param(p) => { let n = p.field0(self.rt)?; name(&mut self.out, n, false); }
+            LevelView::Mvar(m) => { self.out.push('?'); let n = m.field0(self.rt)?; name(&mut self.out, n, false); }
+            LevelView::Zero => unreachable!("zero prints as its offset"),
         }
         if parens { self.out.push(')'); }
         Ok(())
     }
 
-    fn child(&mut self, e: Ref) -> R<()> {
+    fn child(&mut self, e: E) -> R<()> {
         let mut inner = e;
-        while self.tag(inner)? == PROJ { inner = self.get(inner, 2)?; }
-        let parens = matches!(self.tag(inner)?, APP | LAM | FORALL | LET | MDATA);
+        while let ExprView::Proj(p) = inner.view(self.rt)? { inner = p.struct_(self.rt)?; }
+        let parens = matches!(inner.view(self.rt)?, ExprView::App(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::LetE(_) | ExprView::Mdata(_));
         if parens { self.out.push('('); }
         self.expr(e)?;
         if parens { self.out.push(')'); }
         Ok(())
     }
 
-    fn arrow(&mut self, e: Ref) -> R<bool> {
-        if self.tag(e)? != FORALL || binder_byte(self.rt, e, 3)? != 0 { return Ok(false); }
-        let body = self.get(e, 2)?;
-        Ok(!has_loose_bvar(self.rt, term(body), 0)?)
+    /// Whether `e` is a non-dependent default-binder `forall`, which prints as an arrow.
+    fn arrow(&mut self, e: E) -> R<bool> {
+        let ExprView::ForallE(f) = e.view(self.rt)? else { return Ok(false) };
+        if f.binder_info(self.rt)? != 0 { return Ok(false); }
+        let body = f.body(self.rt)?;
+        Ok(!has_loose_bvar(self.rt, body, 0)?)
     }
 
-    fn bound_name(&self, idx: usize) -> Option<Ref<'_>> {
+    fn bound_name(&self, idx: usize) -> Option<Ref<'_, lean::Name>> {
         self.bound.iter().rev().nth(idx).and_then(|n| n.as_ref()).map(Obj::borrow)
     }
 
     /// pick_unused_name on the body as it would look after opening the surrounding binders.
-    fn fresh(&mut self, base: Ref, body: Ref) -> R<Obj> {
+    fn fresh(&mut self, base: Ref<lean::Name>, body: E) -> R<Obj<lean::Name>> {
         let mut used = FxHashSet::default();
         let mut seen = FxHashSet::default();
         let mut todo = vec![(body, 1usize)];
         while let Some((e, depth)) = todo.pop() {
             if !seen.insert((e.addr(), depth)) { continue; }
-            match self.tag(e)? {
-                CONST => { used.insert(NameKey(root(self.get(e, 0)?).raw())); }
-                FVAR => { used.insert(NameKey(self.get(e, 0)?.raw())); }
-                BVAR => {
-                    let i = self.get(e, 0)?;
-                    if i.is_scalar() && i.unbox() >= depth {
-                        used.extend(self.bound_name(i.unbox() - depth).map(|n| NameKey(n.raw())));
+            let rt = &mut *self.rt;
+            match e.view(rt)? {
+                ExprView::Const(c) => { used.insert(NameKey(root(c.decl_name(rt)?).raw())); }
+                ExprView::Fvar(v) => { used.insert(NameKey(v.fvar_id(rt)?.raw())); }
+                ExprView::Bvar(b) => {
+                    if let Some(i) = b.de_bruijn_index(rt)?.small() && i >= depth {
+                        used.extend(self.bound_name(i - depth).map(|n| NameKey(n.raw())));
                     }
                 }
-                APP => todo.extend([(self.get(e, 0)?, depth), (self.get(e, 1)?, depth)]),
-                LAM | FORALL => todo.extend([(self.get(e, 1)?, depth), (self.get(e, 2)?, depth + 1)]),
-                LET => todo.extend([(self.get(e, 1)?, depth), (self.get(e, 2)?, depth), (self.get(e, 3)?, depth + 1)]),
-                MDATA => todo.push((self.get(e, 1)?, depth)),
-                PROJ => todo.push((self.get(e, 2)?, depth)),
+                ExprView::App(a) => todo.extend([(a.fn_(rt)?, depth), (a.arg(rt)?, depth)]),
+                ExprView::Lam(b) => todo.extend([(b.binder_type(rt)?, depth), (b.body(rt)?, depth + 1)]),
+                ExprView::ForallE(b) => todo.extend([(b.binder_type(rt)?, depth), (b.body(rt)?, depth + 1)]),
+                ExprView::LetE(l) => todo.extend([(l.type_(rt)?, depth), (l.value(rt)?, depth), (l.body(rt)?, depth + 1)]),
+                ExprView::Mdata(m) => todo.push((m.expr(rt)?, depth)),
+                ExprView::Proj(p) => todo.push((p.struct_(rt)?, depth)),
                 _ => {}
             }
         }
-        let root = root(base);
-        let base = if !root.is_scalar() && root.tag() == 2 { unsafe { Obj::from_raw(lean_rt::name::mk_name_str(bx(0), "x")) } } else { base.to_owned() };
+        let base = if matches!(root(base).view(), NameView::Num(_)) { Obj::<lean::Name>::of_str("x") } else { base.to_owned() };
         let mut chosen = base.clone();
+        let append = fns(self.rt).append_index_after;
         for i in 1.. {
             if !used.contains(&NameKey(chosen.borrow().raw())) { break; }
-            let append = super::super::fun(self.rt, "Lean.Name.appendIndexAfter");
-            chosen = owned(self.rt.call_borrowing(append, &[base.borrow().raw() as u64, bx(i) as u64]))?;
+            chosen = self.rt.call_fn(append, (base.clone(), Obj::small(i)))?;
         }
         Ok(chosen)
     }
 
-    fn binding(&mut self, mut e: Ref, kind: usize) -> R<()> {
+    /// A run of `fun` (`lam` true) or `forall` binders, then the body.
+    fn binding(&mut self, mut e: E, lam: bool) -> R<()> {
         let outer = self.bound.len();
-        self.out.push_str(if kind == LAM { "fun" } else { "forall" });
-        while self.tag(e)? == kind && !self.arrow(e)? {
-            let bi = binder_byte(self.rt, e, 3)?;
+        self.out.push_str(if lam { "fun" } else { "forall" });
+        loop {
+            let (n0, ty, b, bi) = match e.view(self.rt)? {
+                ExprView::Lam(v) if lam => (v.binder_name(self.rt)?, v.binder_type(self.rt)?, v.body(self.rt)?, v.binder_info(self.rt)?),
+                ExprView::ForallE(v) if !lam && !self.arrow(e)? => (v.binder_name(self.rt)?, v.binder_type(self.rt)?, v.body(self.rt)?, v.binder_info(self.rt)?),
+                _ => break,
+            };
             let (open, close) = match bi { 0 => (" (", ")"), 1 => (" {", "}"), 2 => (" {{", "}}"), _ => (" [", "]") };
-            let b = self.get(e, 2)?;
-            let binder = self.get(e, 0)?;
-            let n = self.fresh(binder, b)?;
+            let n = self.fresh(n0, b)?;
             self.out.push_str(open);
             name(&mut self.out, n.borrow(), false);
             self.out.push_str(" : ");
-            let t = self.get(e, 1)?;
-            self.expr(t)?;
+            self.expr(ty)?;
             self.out.push_str(close);
             self.bound.push(Some(n));
             e = b;
         }
-        self.out.push_str(if kind == LAM { " => " } else { ", " });
+        self.out.push_str(if lam { " => " } else { ", " });
         self.expr(e)?;
         self.bound.truncate(outer);
         Ok(())
     }
 
-    fn expr(&mut self, e: Ref) -> R<()> {
-        let kind = self.tag(e)?;
-        match kind {
-            BVAR => {
-                let i = self.get(e, 0)?;
-                let bound = if i.is_scalar() { self.bound.iter().rev().nth(i.unbox()).and_then(|n| n.as_ref()) } else { None };
+    fn expr(&mut self, e: E) -> R<()> {
+        match e.view(self.rt)? {
+            ExprView::Bvar(v) => {
+                let i = v.de_bruijn_index(self.rt)?;
+                let bound = i.small().and_then(|i| self.bound.iter().rev().nth(i)).and_then(|n| n.as_ref());
                 if let Some(n) = bound { name(&mut self.out, n.borrow(), false); }
-                else { write!(self.out, "#{}", big(i.raw()) - self.bound.len()).unwrap(); }
+                else { write!(self.out, "#{}", i.big() - self.bound.len()).unwrap(); }
             }
-            FVAR | MVAR => {
-                let n = self.get(e, 0)?;
-                if kind == MVAR { self.out.push('?'); }
-                name(&mut self.out, n, kind == MVAR);
-            }
-            SORT => {
-                let l = self.get(e, 0)?;
-                match self.tag(l)? {
-                    0 => self.out.push_str("Prop"),
-                    1 => {
-                        let t = self.get(l, 0)?;
-                        if self.tag(t)? == 0 { self.out.push_str("Type"); }
+            ExprView::Fvar(v) => { let n = v.fvar_id(self.rt)?; name(&mut self.out, n, false); }
+            ExprView::Mvar(v) => { let n = v.mvar_id(self.rt)?; self.out.push('?'); name(&mut self.out, n, true); }
+            ExprView::Sort(s) => {
+                let l = s.u(self.rt)?;
+                match l.view(self.rt)? {
+                    LevelView::Zero => self.out.push_str("Prop"),
+                    LevelView::Succ(t) => {
+                        let t = t.field0(self.rt)?;
+                        if matches!(t.view(self.rt)?, LevelView::Zero) { self.out.push_str("Type"); }
                         else { self.out.push_str("Type.{"); self.level(t, false)?; self.out.push('}'); }
                     }
                     _ => { self.out.push_str("Sort.{"); self.level(l, false)?; self.out.push('}'); }
                 }
             }
-            CONST => {
-                let n = self.get(e, 0)?;
+            ExprView::Const(c) => {
+                let n = c.decl_name(self.rt)?;
                 name(&mut self.out, n, false);
-                let mut us = self.get(e, 1)?;
-                if !us.is_scalar() {
+                let mut us = c.us(self.rt)?.iter().peekable();
+                if us.peek().is_some() {
                     self.out.push_str(".{");
-                    loop {
-                        self.level(us.field(0), false)?;
-                        us = us.field(1);
-                        if us.is_scalar() { break; }
-                        self.out.push_str(", ");
+                    while let Some(u) = us.next() {
+                        self.level(u, false)?;
+                        if us.peek().is_some() { self.out.push_str(", "); }
                     }
                     self.out.push('}');
                 }
             }
-            APP => {
-                let mut xs = Vec::new();
-                let mut f = e;
-                while self.tag(f)? == APP { xs.push(self.get(f, 1)?); f = self.get(f, 0)?; }
+            ExprView::App(_) => {
+                let (f, xs) = spine(self.rt, e)?;
                 self.child(f)?;
-                for x in xs.into_iter().rev() { self.out.push(' '); self.child(x)?; }
+                for x in xs { self.out.push(' '); self.child(x)?; }
             }
-            FORALL if self.arrow(e)? => {
-                let t = self.get(e, 1)?;
+            ExprView::ForallE(v) if self.arrow(e)? => {
+                let t = v.binder_type(self.rt)?;
                 self.child(t)?;
                 self.out.push_str(" -> ");
                 self.bound.push(None);
-                let b = self.get(e, 2)?;
+                let b = v.body(self.rt)?;
                 if self.arrow(b)? { self.expr(b)?; } else { self.child(b)?; }
                 self.bound.pop();
             }
-            FORALL | LAM => self.binding(e, kind)?,
-            LET => {
-                let b = self.get(e, 3)?;
-                let binder = self.get(e, 0)?;
+            ExprView::ForallE(_) => self.binding(e, false)?,
+            ExprView::Lam(_) => self.binding(e, true)?,
+            ExprView::LetE(l) => {
+                let b = l.body(self.rt)?;
+                let binder = l.decl_name(self.rt)?;
                 let n = self.fresh(binder, b)?;
-                self.out.push_str(if binder_byte(self.rt, e, 4)? != 0 { "have " } else { "let " });
+                self.out.push_str(if l.nondep(self.rt)? { "have " } else { "let " });
                 name(&mut self.out, n.borrow(), false);
                 self.out.push_str(" : ");
-                let t = self.get(e, 1)?;
+                let t = l.type_(self.rt)?;
                 self.expr(t)?;
                 self.out.push_str(" := ");
-                let v = self.get(e, 2)?;
+                let v = l.value(self.rt)?;
                 self.expr(v)?;
                 self.out.push_str("; ");
                 self.bound.push(Some(n));
                 self.expr(b)?;
                 self.bound.pop();
             }
-            PROJ => {
-                let x = self.get(e, 2)?;
+            ExprView::Proj(p) => {
+                let x = p.struct_(self.rt)?;
                 self.child(x)?;
-                let i = self.get(e, 1)?;
-                write!(self.out, ".{}", big(i.raw()) + 1u8).unwrap();
+                let i = p.idx(self.rt)?;
+                write!(self.out, ".{}", i.big() + 1u8).unwrap();
             }
-            MDATA => {
+            ExprView::Mdata(m) => {
                 self.out.push_str("[mdata ");
-                let mut kv = self.get(e, 0)?;
-                while !kv.is_scalar() {
-                    let p = kv.field(0);
-                    name(&mut self.out, p.field(0), false);
+                for entry in m.data(self.rt)?.iter() {
+                    name(&mut self.out, entry.fst(), false);
                     self.out.push(':');
-                    let v = p.field(1);
-                    match v.tag() {
-                        0 => escaped(&mut self.out, v.field(0).str()),
-                        1 => self.out.push(if v.scalar_field::<u8>(0, 0) == 0 { '0' } else { '1' }),
-                        2 => name(&mut self.out, v.field(0), false),
-                        3 => write!(self.out, "{}", big(v.field(0).raw())).unwrap(),
+                    match entry.snd().view() {
+                        DataValueView::OfString(v) => escaped(&mut self.out, v.v().as_str()),
+                        DataValueView::OfBool(v) => self.out.push(if v.v() { '1' } else { '0' }),
+                        DataValueView::OfName(v) => name(&mut self.out, v.v(), false),
+                        DataValueView::OfNat(v) => write!(self.out, "{}", v.v().big()).unwrap(),
                         _ => {}
                     }
                     self.out.push(' ');
-                    kv = kv.field(1);
                 }
-                let x = self.get(e, 1)?;
+                let x = m.expr(self.rt)?;
                 self.expr(x)?;
                 self.out.push(']');
             }
-            super::super::handles::tags::LIT => {
-                let lit = self.get(e, 0)?;
-                let v = lit.field(0);
-                if lit.tag() == 0 { write!(self.out, "{}", big(v.raw())).unwrap(); }
-                else { self.out.push('"'); escaped(&mut self.out, v.str()); self.out.push('"'); }
-            }
-            _ => return Err(lean_rt::interp::Trap(format!("unexpected Expr constructor {kind}"))),
+            ExprView::Lit(l) => match l.field0(self.rt)?.view() {
+                LiteralView::NatVal(n) => write!(self.out, "{}", n.val().big()).unwrap(),
+                LiteralView::StrVal(s) => { self.out.push('"'); escaped(&mut self.out, s.val().as_str()); self.out.push('"'); }
+            },
         }
         Ok(())
     }
