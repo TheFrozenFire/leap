@@ -48,7 +48,7 @@ lean_rt::prim! {
 
 /// Insert an owned key and value into an owned E-graph map.
 pub(super) fn insert_entry(map: O, key: O, value: O) -> R<O> {
-    unsafe { phm::phm_insert(&mut ExprKeys, map, key_hash(key), 1, key, value) }
+    unsafe { phm::phm_insert::<Any, Any, _>(&mut ExprKeys, Obj::from_raw(map).cast(), key_hash(key), 1, Obj::from_raw(key), Obj::from_raw(value)).map(Obj::into_raw) }
 }
 
 pub(super) fn root_hash(map: O, expr: O) -> u64 {

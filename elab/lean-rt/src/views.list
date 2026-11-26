@@ -32,3 +32,4 @@ Lean.RecursorVal
 Lean.Meta.Context
 Lean.Meta.State
 Lean.Core.Context
+Lean.Core.Context.Cold as CoreColdContext
