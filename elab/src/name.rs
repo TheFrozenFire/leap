@@ -7,6 +7,7 @@ use hashbrown::HashTable;
 use rustc_hash::FxHashMap;
 use std::hash::BuildHasher;
 use std::path::Path;
+use std::sync::Arc;
 
 /// A name: an index into [`Names`]; 0 is the anonymous name.
 #[repr(transparent)]
@@ -46,10 +47,10 @@ impl BNode {
 }
 
 /// Symbol bytes are appended from UTF-8 strings and indexed by their cumulative lengths.
-fn symbol<'a>(bytes: &'a MapVec<u8>, ends: &MapVec<u32>, id: u32) -> &'a str {
+fn symbol<'a>(bytes: &'a [u8], ends: &[u32], id: u32) -> &'a str {
     let start = if id == 0 { 0 } else { ends[id as usize - 1] };
     let range = start as usize..ends[id as usize] as usize;
-    unsafe { std::str::from_utf8_unchecked(&bytes.as_slice()[range]) }
+    unsafe { std::str::from_utf8_unchecked(&bytes[range]) }
 }
 
 /// The hash tables of a snapshot's names and symbols, mapped from its files: open addressing over one more than
@@ -65,8 +66,34 @@ struct Base {
 /// A growable array of plain values in one reserved mapping, starting with a snapshot file's values mapped
 /// copy-on-write: the file is not copied, and appending never moves the values.
 pub(crate) struct MapVec<T: bytemuck::Pod> {
+    mapping: Arc<MapAllocation<T>>,
     ptr: *mut T,
     len: usize,
+}
+
+struct MapAllocation<T: bytemuck::Pod>(*mut T);
+
+// SAFETY: owning a reservation confers no access. An array writes its own cells,
+// and a published prefix only borrows initialized cells that the writer never changes.
+unsafe impl<T: bytemuck::Pod + Send> Send for MapAllocation<T> {}
+unsafe impl<T: bytemuck::Pod + Sync> Sync for MapAllocation<T> {}
+
+impl<T: bytemuck::Pod> Drop for MapAllocation<T> {
+    fn drop(&mut self) {
+        unsafe { libc::munmap(self.0.cast(), MAPVEC_CAP * size_of::<T>()); }
+    }
+}
+
+struct MapPrefix<T: bytemuck::Pod> {
+    mapping: Arc<MapAllocation<T>>,
+    len: usize,
+}
+
+impl<T: bytemuck::Pod> MapPrefix<T> {
+    fn as_slice(&self) -> &[T] {
+        // SAFETY: publication requires the writer to leave the prefix initialized and immutable.
+        unsafe { std::slice::from_raw_parts(self.mapping.0, self.len) }
+    }
 }
 
 /// The number of values a [`MapVec`] holds at most.
@@ -95,7 +122,7 @@ impl<T: bytemuck::Pod> MapVec<T> {
             };
             assert!(p == ptr as *mut libc::c_void, "mapping {}", path.display());
         }
-        MapVec { ptr, len: bytes / size_of::<T>() }
+        MapVec { mapping: Arc::new(MapAllocation(ptr)), ptr, len: bytes / size_of::<T>() }
     }
     #[inline]
     pub(crate) fn len(&self) -> usize {
@@ -118,6 +145,11 @@ impl<T: bytemuck::Pod> MapVec<T> {
         // SAFETY: the first `len` values are written or mapped.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
+    /// Publish a prefix only for an array whose initialized cells are never overwritten.
+    unsafe fn publish(&self) -> MapPrefix<T> {
+        MapPrefix { mapping: self.mapping.clone(), len: self.len }
+    }
+
     /// Replace the `i`-th value (a mapped file's page is copied on the first write).
     pub(crate) fn set(&mut self, i: usize, x: T) {
         assert!(i < self.len, "setting past the end");
@@ -128,7 +160,8 @@ impl<T: bytemuck::Pod> MapVec<T> {
 
 impl<T: bytemuck::Pod> Default for MapVec<T> {
     fn default() -> MapVec<T> {
-        MapVec { ptr: Self::reserve(), len: 0 }
+        let ptr = Self::reserve();
+        MapVec { mapping: Arc::new(MapAllocation(ptr)), ptr, len: 0 }
     }
 }
 
@@ -140,10 +173,27 @@ impl<T: bytemuck::Pod> std::ops::Index<usize> for MapVec<T> {
     }
 }
 
-impl<T: bytemuck::Pod> Drop for MapVec<T> {
-    fn drop(&mut self) {
-        // SAFETY: the reservation made in `reserve`, with its size.
-        unsafe { libc::munmap(self.ptr as *mut libc::c_void, MAPVEC_CAP * size_of::<T>()) };
+/// A reader's view of the names and their symbol bytes at one elaboration boundary.
+pub(crate) struct PublishedNames {
+    nodes: MapPrefix<BNode>,
+    bytes: MapPrefix<u8>,
+    ends: MapPrefix<u32>,
+}
+
+pub(crate) enum NameComponent<'a> {
+    Str(&'a str),
+    Num(u64),
+}
+
+impl PublishedNames {
+    pub(crate) fn component(&self, name: Name) -> Option<(Name, NameComponent<'_>)> {
+        if name.is_anon() { return None; }
+        let node = *self.nodes.as_slice().get(name.0 as usize)?;
+        let part = match node.part() {
+            Part::Str(id) => NameComponent::Str(symbol(self.bytes.as_slice(), self.ends.as_slice(), id)),
+            Part::Num(value) => NameComponent::Num(value),
+        };
+        Some((Name(node.pre), part))
     }
 }
 
@@ -211,6 +261,13 @@ impl Names {
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
+    pub(crate) fn publish(&self) -> PublishedNames {
+        // SAFETY: names, symbol bytes and symbol ends are append-only.
+        unsafe {
+            PublishedNames { nodes: self.nodes.publish(), bytes: self.sym_bytes.publish(), ends: self.sym_end.publish() }
+        }
+    }
+
     /// Lean's cached `Name.hash`, including the hashes of the prefix's components.
     pub fn lean_hash(&self, n: Name) -> u64 {
         fn compute(names: &Names, hashes: &mut FxHashMap<Name, u64>, n: Name) -> u64 {
@@ -265,7 +322,7 @@ impl Names {
     }
     pub fn sym(&mut self, s: &str) -> u32 {
         if let Some(id) = self.base_sym(s) { return id; }
-        let key = |id| symbol(&self.sym_bytes, &self.sym_end, id);
+        let key = |id| symbol(self.sym_bytes.as_slice(), self.sym_end.as_slice(), id);
         let entry = self.str_map.entry(rustc_hash::FxBuildHasher.hash_one(s),
             |&id| key(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(key(id)));
         *entry.or_insert_with(|| {
@@ -276,7 +333,7 @@ impl Names {
         }).get()
     }
     pub fn sym_str(&self, i: u32) -> &str {
-        symbol(&self.sym_bytes, &self.sym_end, i)
+        symbol(self.sym_bytes.as_slice(), self.sym_end.as_slice(), i)
     }
     pub fn mk(&mut self, pre: Name, p: Part) -> Name {
         let hash = part_hash(pre, p);
@@ -682,5 +739,25 @@ mod tests {
             assert_eq!(mapped.len(), first);
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod publication_tests {
+    use super::*;
+
+    #[test]
+    fn published_names_keep_their_spelling_and_exclude_later_names() {
+        let mut names = Names::new();
+        let prefix = names.str(Name::ANON, "Compiler");
+        let old = names.num(prefix, 12);
+        let published = names.publish();
+        let new = names.str(old, "later");
+        drop(names);
+        std::thread::spawn(move || {
+            assert!(matches!(published.component(old), Some((p, NameComponent::Num(12))) if p == prefix));
+            assert!(matches!(published.component(prefix), Some((Name::ANON, NameComponent::Str("Compiler")))));
+            assert!(published.component(new).is_none());
+        }).join().unwrap();
     }
 }
