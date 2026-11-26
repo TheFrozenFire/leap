@@ -1563,6 +1563,7 @@ fn partial_fixpoint_hint_outside_parameters() {
 #[test]
 fn guard_msgs_eval_deriving() {
     check_project(&[("CompPoly", include_str!("fixtures/guard_msgs_eval_deriving.lean"))]);
+}
 
 /// The native elaborator's info trees name their universe metavariables `_uniq.n`, as Lean's name generator does.
 #[test]
