@@ -1473,6 +1473,13 @@ pub(super) fn replace_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if let Some(e) = handles::known_expr(&mut rt.host, unsafe { arg(a, 1) })? {
         let mut memo = rustc_hash::FxHashMap::default();
         if let Some(r) = replace_go(rt, f, e, &mut memo)? {
+            // Nothing replaced: the term itself, as Lean's `replace` gives it back (`update*` keeps what did not
+            // change), which `ptrEq` tells apart from a copy.
+            if r == e {
+                let input = a[1] as O;
+                inc(input);
+                return Ok(input as u64);
+            }
             return Ok(expr(&mut rt.host, r).into_raw() as u64);
         }
     }

@@ -290,8 +290,21 @@ impl<C: Core> Elab<C> {
         if incremental && !self.is_incremental_tactic(stx) {
             self.tac_incremental = false;
         }
-        let r = self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs))));
+        let r = self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.eval_tactic_step(stx, goals)));
         self.tac_incremental = incremental;
+        r
+    }
+
+    /// `evalTactic`'s `withTraceNode `Elab.step` with the tactic as its message, for a tactic other than a macro's
+    /// sequence (`nullKind`).
+    fn eval_tactic_step(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let run = |me: &mut Self, goals: &mut Goals| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs));
+        if stx.kind() == self.k.null || stx.is_missing() {
+            return run(self, goals);
+        }
+        let Some(from) = self.m.trace_open(crate::meta::trace::Class::ElabStep) else { return run(self, goals) };
+        let r = run(self, goals);
+        self.m.trace_close(crate::meta::trace::Class::ElabStep, from, MsgData::Syntax(stx.clone()), r.is_ok());
         r
     }
 
@@ -1128,7 +1141,9 @@ impl<C: Core> Elab<C> {
 
     fn tac_exact(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
-        let target = self.enter_goal(g);
+        // `closeMainGoalUsing`: the goal's type as it is (`mvarId.getType`), its metavariables uninstantiated.
+        self.enter_goal(g);
+        let target = self.m.mdecl(g).ty;
         let mark = self.m.num_mvars() as u32;
         let r = self.tac_elab_ensuring(stx, Some(target))?;
         let pending = self.fresh_term_mvars(r, mark);

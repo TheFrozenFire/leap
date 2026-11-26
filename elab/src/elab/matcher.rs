@@ -659,7 +659,7 @@ impl<C: Core> Elab<C> {
         for (k, &(lhs, rhs)) in alt.cnstrs.iter().enumerate() {
             if let E::FVar(x) = self.m.st_ref().get(lhs)
                 && alt.fvar_decls.contains(&x)
-                && !self.depends_on(rhs, x)
+                && !self.expr_depends_on(rhs, x)
             {
                 let (lt, rt) = (self.m.infer(lhs)?, self.m.infer(rhs)?);
                 if self.def_eq_guarded(lt, rt) {
