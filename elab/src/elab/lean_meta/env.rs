@@ -737,23 +737,25 @@ impl Exts {
             "entrySources": self.entry_sources.len(),
             "buildIRModules": self.build_ir.len(), "buildData": self.build_data.len()})
     }
-    /// Retain the immutable dependency folds. Live environments own any project states they still need;
+    /// Retain the immutable dependency folds, and the project folds the build plans a later reader for
+    /// (`advance_import_plan` releases them). Live environments own any other project states they still need;
     /// another import view can replay its project entries over the dependency prefix.
     fn forget_project_imports(&mut self) {
         self.dependency_states.retain(|&(layer, _), state| {
-            if !self.imports.is_project(layer) { return true; }
+            if !self.imports.is_project(layer) || self.import_plan.last_reader(layer).is_some() { return true; }
             dec(*state);
             false
         });
         for imports in self.scoped_imports.values_mut() {
+            let lifetime = &imports.lifetime;
             imports.states.retain(|key, (state, scoped)| {
-                if !self.project_entry_keys.contains(key) { return true; }
+                if !self.project_entry_keys.contains(key) || lifetime.planned_key(*key) { return true; }
                 dec(*state);
                 dec(*scoped);
                 false
             });
             imports.finalized.retain(|key, state| {
-                if !self.project_entry_keys.contains(key) { return true; }
+                if !self.project_entry_keys.contains(key) || lifetime.planned_view(*key) { return true; }
                 dec(*state);
                 false
             });
@@ -4090,6 +4092,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
         };
         key = rt.host.exts.entry_key(i, key, entries, !matches!(source, ImportSource::Image(..)));
         rt.host.exts.cache_entry_key(i, layer, key);
+        rt.host.exts.plan_project_key(i, layer, key, layer == target);
     }
     // Keep completed views and the planned branch points, including build-module boundaries. Without a build plan, checkpoint every
     // 32nd non-empty source. Intermediate folds can update exclusive accumulators as Lean's addImportedFn does.

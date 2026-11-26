@@ -3963,44 +3963,80 @@ def freezeLCtxCore (lctx : LocalContext) : LocalContext :=
     | .cdecl _ x n ty bi k => l.mkLocalDecl (freezeFVarId x) n (freezeExpr ty) bi k
     | .ldecl _ x n ty v nonDep k => l.mkLetDecl (freezeFVarId x) n (freezeExpr ty) (freezeExpr v) nonDep k
 
-def freezeTermInfo (i : Elab.TermInfo) : Elab.TermInfo :=
-  { i with lctx := freezeLCtx i.lctx, expectedType? := i.expectedType?.map freezeExpr, expr := freezeExpr i.expr }
+/-- `e` with what Lean's metavariable context `mctx` assigns instantiated, without synchronizing the engine with it:
+the context of a tree whose declaration's frames have ended. -/
+@[noinline] opaque instantiateInContext (mctx : @& MetavarContext) (e : @& Expr) : Expr := (instantiateMVarsCore mctx e).1
 
-def freezeInfo : Elab.Info → Elab.Info
-  | .ofTermInfo i => .ofTermInfo (freezeTermInfo i)
-  | .ofPartialTermInfo i => .ofPartialTermInfo { i with lctx := freezeLCtx i.lctx, expectedType? := i.expectedType?.map freezeExpr }
+/-- `e` read in the metavariable context `mctx?` of the tree it is in (the innermost `commandCtx` above it, as
+`InfoTree.visitM` merges contexts): what that context assigns instantiated, as a reader of the tree sees it. -/
+def instantiateIn (mctx? : Option MetavarContext) (e : Expr) : Expr :=
+  match mctx? with
+  | some mctx => if e.hasMVar then instantiateInContext mctx e else e
+  | none => e
+
+/-- `freezeExpr` of `e` read in `mctx?`. -/
+def freezeExprIn (mctx? : Option MetavarContext) (e : Expr) : Expr :=
+  freezeExpr (instantiateIn mctx? e)
+
+/-- `freezeLCtx` of `lctx` read in `mctx?`; a context whose declarations name no metavariable is frozen as it is,
+once per context. -/
+def freezeLCtxIn (mctx? : Option MetavarContext) (lctx : LocalContext) : LocalContext :=
+  match mctx? with
+  | some _ =>
+    if lctx.any (fun d => d.type.hasMVar || (d.value?.any (·.hasMVar))) then
+      freezeLCtx (lctx.foldl (init := {}) fun l d => match d with
+        | .cdecl _ x n ty bi k => l.mkLocalDecl x n (instantiateIn mctx? ty) bi k
+        | .ldecl _ x n ty v nonDep k => l.mkLetDecl x n (instantiateIn mctx? ty) (instantiateIn mctx? v) nonDep k)
+    else freezeLCtx lctx
+  | none => freezeLCtx lctx
+
+def freezeTermInfo (m : Option MetavarContext) (i : Elab.TermInfo) : Elab.TermInfo :=
+  { i with lctx := freezeLCtxIn m i.lctx, expectedType? := i.expectedType?.map (freezeExprIn m), expr := freezeExprIn m i.expr }
+
+def freezeInfo (m : Option MetavarContext) : Elab.Info → Elab.Info
+  | .ofTermInfo i => .ofTermInfo (freezeTermInfo m i)
+  | .ofPartialTermInfo i =>
+    .ofPartialTermInfo { i with lctx := freezeLCtxIn m i.lctx, expectedType? := i.expectedType?.map (freezeExprIn m) }
   | .ofTacticInfo i => .ofTacticInfo { i with
       mctxBefore := frozenMCtx i.mctxBefore, goalsBefore := i.goalsBefore.map freezeMVarId,
       mctxAfter := frozenMCtx i.mctxAfter, goalsAfter := i.goalsAfter.map freezeMVarId }
-  | .ofMacroExpansionInfo i => .ofMacroExpansionInfo { i with lctx := freezeLCtx i.lctx }
-  | .ofFieldInfo i => .ofFieldInfo { i with lctx := freezeLCtx i.lctx, val := freezeExpr i.val }
+  | .ofMacroExpansionInfo i => .ofMacroExpansionInfo { i with lctx := freezeLCtxIn m i.lctx }
+  | .ofFieldInfo i => .ofFieldInfo { i with lctx := freezeLCtxIn m i.lctx, val := freezeExprIn m i.val }
   | .ofCompletionInfo c => .ofCompletionInfo <| match c with
-    | .dot ti e? => .dot (freezeTermInfo ti) (e?.map freezeExpr)
-    | .id stx id dot lctx e? => .id stx id dot (freezeLCtx lctx) (e?.map freezeExpr)
-    | .dotId stx id lctx e? => .dotId stx id (freezeLCtx lctx) (e?.map freezeExpr)
-    | .fieldId stx id lctx s => .fieldId stx id (freezeLCtx lctx) s
+    | .dot ti e? => .dot (freezeTermInfo m ti) (e?.map (freezeExprIn m))
+    | .id stx id dot lctx e? => .id stx id dot (freezeLCtxIn m lctx) (e?.map (freezeExprIn m))
+    | .dotId stx id lctx e? => .dotId stx id (freezeLCtxIn m lctx) (e?.map (freezeExprIn m))
+    | .fieldId stx id lctx s => .fieldId stx id (freezeLCtxIn m lctx) s
     | c => c
   | .ofFVarAliasInfo i => .ofFVarAliasInfo { i with id := freezeFVarId i.id, baseId := freezeFVarId i.baseId }
   | .ofCustomInfo i => match i.value.get? Term.BodyInfo with
-    | some b => Term.mkBodyInfo i.stx (b.value?.map freezeExpr)
+    | some b => Term.mkBodyInfo i.stx (b.value?.map (freezeExprIn m))
     | none => match i.value.get? InlayHint with
-      | some h => .ofCustomInfo { i with value := freezeObject (.mk { h with lctx := freezeLCtx h.lctx }) }
+      | some h => .ofCustomInfo { i with value := freezeObject (.mk { h with lctx := freezeLCtxIn m h.lctx }) }
       | none => .ofCustomInfo { i with value := freezeObject i.value }
   | .ofUserWidgetInfo i => .ofUserWidgetInfo { i with props := freezeObject i.props }
   | .ofDelabTermInfo i => .ofDelabTermInfo { i with
-      toTermInfo := freezeTermInfo i.toTermInfo, mkDocString? := freezeObject i.mkDocString? }
+      toTermInfo := freezeTermInfo m i.toTermInfo, mkDocString? := freezeObject i.mkDocString? }
   | i@(.ofCommandInfo _) | i@(.ofOptionInfo _) | i@(.ofErrorNameInfo _) | i@(.ofFieldRedeclInfo _)
   | i@(.ofChoiceInfo _) | i@(.ofDocInfo _) | i@(.ofDocElabInfo _) => i
 
-def freezePartialContext : Elab.PartialContextInfo → Elab.PartialContextInfo
+def freezePartialContext (m : Option MetavarContext) : Elab.PartialContextInfo → Elab.PartialContextInfo
   | .commandCtx c => .commandCtx { c with mctx := frozenMCtx c.mctx }
-  | .autoImplicitCtx xs => .autoImplicitCtx (xs.map freezeExpr)
+  | .autoImplicitCtx xs => .autoImplicitCtx (xs.map (freezeExprIn m))
   | c => c
 
-partial def freezeInfoTree : Elab.InfoTree → Elab.InfoTree
-  | .context c t => .context (freezePartialContext c) (freezeInfoTree t)
-  | .node i cs => .node (freezeInfo i) (cs.map freezeInfoTree)
+/-- `freezeInfoTree` of a tree whose terms are read in `mctx?`: each `commandCtx` gives its subtree its own. -/
+partial def freezeInfoTreeIn (mctx? : Option MetavarContext) : Elab.InfoTree → Elab.InfoTree
+  | .context c t =>
+    let inner := match c with
+      | .commandCtx ci => some ci.mctx
+      | _ => mctx?
+    .context (freezePartialContext mctx? c) (freezeInfoTreeIn inner t)
+  | .node i cs => .node (freezeInfo mctx? i) (cs.map (freezeInfoTreeIn mctx?))
   | .hole m => .hole (freezeMVarId m)
+
+def freezeInfoTree (t : Elab.InfoTree) : Elab.InfoTree :=
+  freezeInfoTreeIn none t
 
 /-- The trees `ts` with their holes filled in: hole `ids[i]` by `vals[i]` (`InfoTree.substitute`). -/
 def substituteInfoTrees (ts : Array Elab.InfoTree) (ids : Array MVarId) (vals : Array Elab.InfoTree) : Array Elab.InfoTree :=

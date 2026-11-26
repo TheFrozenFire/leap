@@ -1087,7 +1087,9 @@ fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: &str) -> Vec<(NameKey, u32)> {
                 c = ctor_get(c, 2);
             }
         }
-        phm::phm_all(ctor_get(table, 1), &mut kvs);
+        let mut entries = Vec::new();
+        phm::phm_all::<Any, Any>(Ref::from_raw(ctor_get(table, 1)).cast(), &mut entries);
+        kvs.extend(entries.into_iter().map(|(k, v)| (k.raw(), v.raw())));
         for (k, mut l) in kvs {
             let key = NameKey(k);
             while !is_scalar(l) {
@@ -4003,12 +4005,13 @@ impl<C: Core> Elab<C> {
 
     /// Run attribute `n`'s handler on `decl` through `LeapMeta.runAttribute`: the records of what it adds, `None` when
     /// it rejects its syntax.
-    /// An auxiliary declaration made for Lean code a Lean command runs (an auxiliary lemma or a matcher, which Lean's
-    /// `addDecl` puts in that code's environment): a constant of the environment the code runs in, dropped with it.
+    /// An auxiliary declaration made for Lean code (an auxiliary lemma, a matcher or a sparse `casesOn`, which Lean's
+    /// `addDecl` puts in that code's environment), whether the code is a command's, a tactic's or a term's: a constant
+    /// of the environment the code runs in, dropped with it, as its records are (`withoutModifyingEnv`).
     pub(crate) fn lean_code_aux(&mut self, n: crate::name::Name) {
         let Some(mut meta) = Meta::enter(self) else { return };
         let rt = &mut meta.rt;
-        if !rt.host.command || !rt.host.realizing.is_empty() {
+        if !rt.host.realizing.is_empty() {
             return;
         }
         if let Some(state) = rt.host.core_state.get() {
