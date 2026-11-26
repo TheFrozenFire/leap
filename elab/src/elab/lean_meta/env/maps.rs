@@ -185,10 +185,10 @@ mod tests {
     use super::super::super::phm::{Keys, phm_insert};
 
     struct Names;
-    impl Keys for Names {
+    impl Keys<Any> for Names {
         type Error = std::convert::Infallible;
-        fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { name_hash(Ref::from_raw(key)) }) }
-        fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
+        fn hash(&mut self, key: Ref) -> Result<u64, Self::Error> { Ok(name_hash(key)) }
+        fn equal(&mut self, a: Ref, b: Ref) -> Result<bool, Self::Error> { Ok(name_eq(a, b)) }
     }
 
     #[test]
@@ -294,7 +294,7 @@ mod tests {
                 let mut local = mk(0, &[lean_rt::prims::array::mk_array(&[bx(2); 32])], 0);
                 for (i, &key) in names.iter().enumerate().take(112).skip(64) {
                     inc(key);
-                    local = phm_insert(&mut Names, local, name_hash(Ref::from_raw(key)), 1, key, bx(i + 200)).unwrap();
+                    local = phm_insert::<Any, Any, _>(&mut Names, Obj::from_raw(local).cast(), name_hash(Ref::from_raw(key)), 1, Obj::from_raw(key), Obj::scalar(i + 200)).map(Obj::into_raw).unwrap();
                 }
                 for stage in [false, true] {
                     inc(imported); inc(local);

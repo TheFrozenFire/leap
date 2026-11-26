@@ -6,9 +6,9 @@ use crate::info::Info;
 fn declaration(m: O) -> O {
     let mut entries = Vec::new();
     let mut removed = false;
-    unsafe { super::super::phm::phm_diff(None, ctor_get(m, mctx::DECLS), &|x, y| lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(y)), &mut entries, &mut removed) };
+    unsafe { super::super::phm::phm_diff::<Any, Any>(None, Ref::from_raw(ctor_get(m, mctx::DECLS)).cast(), &|x, y| lean_rt::name::name_eq(x, y), &mut entries, &mut removed) };
     assert_eq!(entries.len(), 1);
-    entries[0].1
+    entries[0].1.raw()
 }
 
 #[test]
@@ -355,7 +355,7 @@ fn declaration_indices_survive_partial_and_nested_projections() {
             let ctx = initial(rt, &[holes[index]]).unwrap();
             let expr_decl = declaration(ctx);
             let id = rt.host.hs.lmvar_name[&(index as u32)];
-            let level_decl = super::super::phm::id_value(unsafe { ctor_get(ctx, mctx::LDECLS) }, id).unwrap().unwrap();
+            let level_decl = super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(ctx, mctx::LDECLS)).cast() }, unsafe { Ref::from_raw(id).cast() }).unwrap().raw();
             unsafe {
                 assert_eq!(depth_of(ctx), 1);
                 assert_eq!(unbx(ctor_get(expr_decl, 3)), index);
@@ -743,7 +743,7 @@ fn callback_frames_continue_while_the_engine_grew() {
         let rt = &mut layer.rt;
         let has = |rt: &mut Rt<MetaHost<Native>>, m: O, field: usize, i: u32| {
             let name = mvar_name(&mut rt.host, i);
-            super::super::phm::id_value(unsafe { ctor_get(m, field) }, name.borrow().raw()).unwrap().is_some()
+            super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(m, field)).cast() }, unsafe { name.borrow().cast() }).is_some()
         };
         let outer = rt.host.sync.suspend();
         let c1 = callback_context(rt, &[first, other]).unwrap();
