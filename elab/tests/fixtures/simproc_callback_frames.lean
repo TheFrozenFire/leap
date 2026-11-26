@@ -6,7 +6,8 @@ open Lean Meta Simp
 with the metavariables its earlier calls made. A simproc that discharges through the run's methods has the run call
 simprocs again inside its own call, and the discharge succeeds. The discharge simplifies in the run's state: what it
 caches, the run finds (stock's `dischargeDefault?` is `simp` in the run's `SimpM`), so a term the discharge
-simplified is not simplified again. -/
+simplified is not simplified again, and the metavariables the simprocs it calls made are in the context the
+discharging simproc continues with, and the run's later calls. -/
 
 set_option linter.unusedSimpArgs false
 
@@ -65,3 +66,21 @@ info: simproc on wrap 5
 #guard_msgs in
 example : wrap (wrap 5) = 5 := by
   simp only [↓dischargeWrap, logWrap]
+
+simproc_decl dischargeCount (wrap (wrap _)) := fun e => do
+  let_expr wrap inner ← e | return .continue
+  let goal ← mkEq inner (inner.getArg! 0)
+  let r ← (← getMethods).discharge? goal
+  logInfo m!"discharged {goal}: {r.isSome}, then {← earlier} made"
+  return .continue
+
+/--
+info: wrap 6 after 0 calls
+---
+info: discharged wrap 6 = 6: true, then 1 made
+---
+info: wrap 6 after 1 calls
+-/
+#guard_msgs in
+example : wrap (wrap 6) = 6 := by
+  simp only [↓dischargeCount, showWrap]

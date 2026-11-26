@@ -354,6 +354,12 @@ fn explicit_terms_expand_macros_without_implicit_lambdas() {
     check_project(&[("CompPoly", include_str!("fixtures/explicit_macro_expansion.lean"))]);
 }
 
+/// The tactic `suffices` puts the new goals of its `from` term before the supposed statement's, as `refine_lift` does.
+#[test]
+fn suffices_puts_its_terms_goals_first() {
+    check_project(&[("CompPoly", include_str!("fixtures/suffices_goal_order.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]

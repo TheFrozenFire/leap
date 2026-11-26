@@ -10,6 +10,7 @@ mod ingest;
 mod json;
 mod kernel;
 mod known;
+mod lean_map;
 mod level;
 mod meta;
 mod modules;
