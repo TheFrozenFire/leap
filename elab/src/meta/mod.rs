@@ -925,8 +925,8 @@ impl Opts {
     /// Set option `name` to `value` as `set_option` does; options that don't change elaboration are ignored.
     pub fn set(&mut self, name: &str, value: &str) {
         let on = value == "true";
-        if name.starts_with("trace.Meta.") {
-            self.trace_meta.set(&name["trace.".len()..], on);
+        if let Some(class) = name.strip_prefix("trace.") {
+            self.trace_meta.set(class, on);
         }
         match name {
             "backward.isDefEq.respectTransparency" => self.respect_transparency = on,
@@ -1157,6 +1157,10 @@ impl Undone {
             self.0.pop();
         }
     }
+    /// The ranges below `n`.
+    fn below(&self, n: u32) -> Vec<(u32, u32)> {
+        self.0.iter().filter(|&&(s, _)| s < n).map(|&(s, e)| (s, e.min(n))).collect()
+    }
     /// Whether ID `id` was undone.
     pub fn contains(&self, id: u32) -> bool {
         if self.0.last().is_none_or(|&(_, e)| e <= id) { return false; }
@@ -1164,6 +1168,10 @@ impl Undone {
         self.0.get(i).is_some_and(|&(s, _)| s <= id)
     }
 }
+
+/// The undone metavariable and universe metavariable IDs among those a saved state had (`Meta::undone_below`).
+#[derive(Clone, PartialEq, Debug)]
+pub struct UndoneBelow(Vec<(u32, u32)>, Vec<(u32, u32)>);
 
 pub struct DepthScope {
     saved: Saved,
@@ -1456,6 +1464,13 @@ pub struct Meta {
     pub entry_journals: crate::shared::Shared<Vec<layers::EntryJournal>>,
     /// The modules the current declaration sees, all when none.
     pub visible: Option<crate::modules::ModuleSet>,
+    /// The modules whose constants the current declaration finds: `visible`'s, except in an environment after import
+    /// (`importEnv?`), which has the current module's constants its own lineage added (the constant index from
+    /// `import_revision`) and none of the module's entries.
+    pub visible_constants: Option<crate::modules::ModuleSet>,
+    /// The constant index right after the current module's imports (`enter_module`): its revision and length; before
+    /// a module, every constant is an import.
+    import_revision: Option<(usize, usize)>,
     /// The modules the current module's environment has, all when none (`Modules::loaded`).
     pub loaded: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.
@@ -1640,6 +1655,8 @@ impl Meta {
             layer_used: false,
             entry_journals: Default::default(),
             visible: None,
+            visible_constants: None,
+            import_revision: None,
             loaded: None,
             import_all_modules: Vec::new(),
             exporting: true,
@@ -2505,6 +2522,24 @@ impl Meta {
             _ => None,
         }).collect())
     }
+    /// The undone IDs among the metavariables and universe metavariables of `s`, for `grew_since`.
+    pub fn undone_below(&self, s: &Saved) -> UndoneBelow {
+        UndoneBelow(self.undone.0.below(s.mvars), self.undone.1.below(s.lmvars))
+    }
+    /// Whether the state extends `s` by new metavariables and new assignments alone: the trail kept `s`, none of the
+    /// metavariables of `s` was undone since (`undone`, what `undone_below` gave at `s`), and the trail since assigns
+    /// those only anew, without assigning one again, redeclaring, renaming or changing the kind of one.
+    pub fn grew_since(&self, s: &Saved, undone: &UndoneBelow) -> bool {
+        if s.trail > self.trail.len() || self.floor_since(s) != s.trail || self.undone_below(s) != *undone {
+            return false;
+        }
+        self.trail[s.trail..].iter().all(|u| match *u {
+            Undo::Assign(_) | Undo::Zeta(_) | Undo::Delayed(_, None) | Undo::LAssign(_, None) => true,
+            Undo::SetAssignment(m, _) | Undo::Delayed(m, Some(_)) | Undo::Kind(m, _) | Undo::UserName(m, _)
+            | Undo::Reassign(m, _) | Undo::Redeclare(m, _) => m >= s.mvars,
+            Undo::LAssign(m, Some(_)) | Undo::LReassign(m, _) | Undo::LRedeclare(m, _) => m >= s.lmvars,
+        })
+    }
     /// The lowest point the trail went down to since `s` was saved.
     fn floor_since(&self, s: &Saved) -> usize {
         let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
@@ -2849,7 +2884,9 @@ impl Meta {
             self.synth.clear_scope_caches();
         }
     }
+    /// Lean's `postponeIsLevelDefEq`.
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
+        self.trace_leaf(trace::Class::LevelDefEqStuck, |_| crate::md![msg_data::MsgData::Level(lhs), " =?= ", msg_data::MsgData::Level(rhs)]);
         self.postponed.push(Postponed { lhs, rhs, origin: None });
     }
     pub fn take_postponed(&mut self) -> Vec<Postponed> {

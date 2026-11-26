@@ -94,7 +94,8 @@ pub fn check_live(o: O, what: &str) {
     #[cfg(feature = "rc-check")]
     unsafe {
         if is_freed(o) {
-            eprintln!("rc-check: {what} of a freed object {o:?} (tag {})", (*o).tag);
+            eprintln!("rc-check: {what} of a freed object {o:?} (tag {}), in {}:\n{}", (*o).tag, crate::segv::frames(),
+                std::backtrace::Backtrace::force_capture());
             libc::raise(libc::SIGSEGV);
         }
     }

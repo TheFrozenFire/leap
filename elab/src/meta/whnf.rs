@@ -1647,6 +1647,11 @@ mod tests {
     fn reduction_caches_follow_reducibility_changes_and_restores() {
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
         let name = m.n("redTarget");
+        // `Nat`, which typing the literal needs.
+        let one = m.st.lv.one();
+        let sort = m.st.sort(one);
+        m.add_const(crate::env::Const { name: m.k.nat, lparams: Vec::new(), ty: sort, kind: Kind::Axiom, unsafe_: false },
+            crate::modules::Exported::AsIs);
         let ty = m.st.cnst(m.k.nat, &[]);
         let seven = m.st.nat_lit(7);
         m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false },

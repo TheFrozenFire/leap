@@ -429,7 +429,14 @@ impl<C: Core> Elab<C> {
         for &nm in &names {
             self.ensure_eqn_reserved_names_available(nm)?;
         }
-        if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !clique.iter().all(|p| self.m.is_prop(p.ty)) {
+        let mut all_props = true;
+        for p in clique {
+            if !self.m.is_prop(p.ty)? {
+                all_props = false;
+                break;
+            }
+        }
+        if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !all_props {
             let info = std::rc::Rc::new(EqnInfo {
                 decl_names: names.clone(),
                 non_rec: non_rec_name,

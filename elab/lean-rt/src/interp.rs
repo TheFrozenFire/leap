@@ -984,9 +984,11 @@ impl<H: Host> Rt<H> {
         }
     }
 
-    /// The id of the function named `name`, registering the name if it is new.
+    /// The id of the function named `name`, registering the name if it is new: the runtime keeps it for good, so it
+    /// becomes persistent.
     pub fn fun_id(&mut self, name: O) -> u32 {
         if let Some(i) = self.find(name) { return i; }
+        crate::obj::mark_persistent(name);
         let i = self.fns.len() as u32;
         let (kind, host) = self.registered_kind(name);
         self.install_head(name, None, kind, host);

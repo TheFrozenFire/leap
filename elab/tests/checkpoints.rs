@@ -118,6 +118,15 @@ fn retried_declaration_replaces_the_refused_one() {
     check_project(&[("CompPoly", include_str!("fixtures/retried_add_decl.lean"))]);
 }
 
+/// Lean code's declarations in the environment right after import (`Environment.importEnv?`, a value of its own) are
+/// that environment's: replaying the module's constants into it gives them back there, and the module's environment
+/// stays as it was. An inductive type Lean code adds, drops with its environment and adds again is the type of the
+/// name, recursors included.
+#[test]
+fn import_env_takes_declarations_of_its_own() {
+    check_project(&[("CompPoly", include_str!("fixtures/import_env_replay.lean"))]);
+}
+
 /// An attribute's handler that adds a declaration under `Elab.async := false` gets the kernel's refusal as an exception
 /// at once, and the corrected declaration it adds next under the same name is the constant of the name, for importers
 /// too.
@@ -215,6 +224,13 @@ fn aux_decls_reach_lean_code_with_their_full_names() {
     check_project(&[("CompPoly", include_str!("fixtures/aesop_struct_default.lean"))]);
 }
 
+/// A simproc that one native `simp` run calls several times sees the metavariables its earlier calls made, as in
+/// stock's one `MetaM`, also when one discharges through the run's methods and the run calls simprocs inside it.
+#[test]
+fn simproc_callbacks_continue_the_run_metavariable_context() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/simproc_callback_frames.lean"))]);
+}
+
 /// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
 /// to read the simp, grind and instance extensions among them.
 #[test]
@@ -302,6 +318,29 @@ fn lean_code_goes_on_after_native_backtracking_drops_its_declarations() {
     check_project(&[("CompPoly", include_str!("fixtures/epoch_restored_branch.lean"))]);
 }
 
+/// A double-quoted name in an exported declaration resolves outside the exporting scope, as stock's does: it may name
+/// a constant the module only meta-imports.
+#[test]
+fn quoted_names_resolve_outside_the_exporting_scope() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/quoted_name_meta_import_producer.lean")),
+        ("CompPoly", include_str!("fixtures/quoted_name_meta_import.lean")),
+    ]);
+}
+
+/// A pattern variable a match leaves inaccessible, in a later field's type inside a `let`, is erased of its annotation
+/// as Lean's `eraseInaccessibleAnnotations` erases every subterm's: Qq unquotes its occurrences as one term.
+#[test]
+fn inaccessible_annotations_are_erased_inside_lets() {
+    check_project(&[("CompPoly", include_str!("fixtures/inaccessible_in_let.lean"))]);
+}
+
+/// `@(t)` elaborates `t`, a macro's expansion included, without implicit lambdas.
+#[test]
+fn explicit_terms_expand_macros_without_implicit_lambdas() {
+    check_project(&[("CompPoly", include_str!("fixtures/explicit_macro_expansion.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
@@ -321,6 +360,16 @@ fn structure_handlers_take_their_command_records() {
 #[test]
 fn two_simprocs_in_one_command() {
     check_project(&[("CompPoly", include_str!("fixtures/two_simprocs_one_command.lean"))]);
+}
+
+/// One command adding several simprocs to a simproc set Lean code registered in an import: each addition's frame takes
+/// up the records the earlier ones logged, which hold the simprocs themselves (`SimprocEntry`), not their olean entries.
+#[test]
+fn simproc_set_additions_take_up_logged_simprocs() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/simproc_set_producer.lean")),
+        ("CompPoly", include_str!("fixtures/simproc_set_importer.lean")),
+    ]);
 }
 
 #[test]
@@ -1030,17 +1079,51 @@ fn fun_info_of_a_constant_is_made_in_a_fresh_context() {
 }
 
 /// A definition's inline proofs compare free, as a theorem's proof does: the fixture's build adopted as stock's, the
-/// same definition with another inline proof in its structural recursion's functional (`_f`) is compatible with it.
+/// same definition with another inline proof in its structural recursion's functional (`_f`) is compatible with it,
+/// though the proofs mention other definitions and so give the functional and the definition other heights.
 #[test]
 fn inline_proofs_compare_free() {
     let source = include_str!("fixtures/inline_proof_free.lean");
     let project = fixture(&[("CompPoly", source)]);
-    // Another proof by theorems only, so that the definitions' heights are the same.
-    let variant = source.replace("Nat.le_succ_of_le (inlineProofDown n).2", "Nat.le_trans (inlineProofDown n).2 (Nat.le_succ n)");
+    let variant = source.replace("by have := (inlineProofDown n).2; omega", "Nat.le_succ_of_le (inlineProofDown n).2");
     assert_ne!(variant, source);
     std::fs::write(project.0.join("CompPoly.lean"), variant).unwrap();
     let out = project.0.join("out");
     let stderr = run_build(&project, &out, "CompPoly", &[]);
     let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
     assert_eq!(row["compatible"], true, "{row}\n{stderr}");
+}
+
+/// `convert` resumes the term elaborators it postponed, also those unification assigned to a hole meanwhile: each
+/// `(↑)` in a named argument elaborates to `Subtype.val`.
+#[test]
+fn convert_resumes_postponed_coe() {
+    check_project(&[("CompPoly", include_str!("fixtures/convert_postponed_coe.lean"))]);
+}
+
+/// A structure named `A.B` elaborates inside namespace `A` through its last attribute: `mk_iff` names its theorem
+/// there.
+#[test]
+fn structure_attributes_run_in_its_namespace() {
+    check_project(&[("CompPoly", include_str!("fixtures/structure_namespace_attrs.lean"))]);
+}
+
+/// An `ext` theorem's `ext_iff` proves each hypothesis's converse by `rfl`, `@[refl]` relations included, or `simp`.
+#[test]
+fn ext_iff_converse_by_rfl_or_simp() {
+    check_project(&[("CompPoly", include_str!("fixtures/ext_iff_refl_simp.lean"))]);
+}
+
+/// `isDefEq` fails with the error inferring a type raises in its proof irrelevance check, as Lean's `isProof` does:
+/// under an unfolding predicate that hides `DecidableLT`, `inst 1 2` has no type.
+#[test]
+fn defeq_fails_with_the_type_inference_error() {
+    check_project(&[("CompPoly", include_str!("fixtures/defeq_infer_error.lean"))]);
+}
+
+/// The declaration ranges of the macros `macro_rules`, `macro`, `notation` and `infixl` declare: a `macro_rules`'s and
+/// a `macro`'s start at their keyword, past their documentation and modifiers; a notation's cover the whole command.
+#[test]
+fn macro_declaration_ranges() {
+    check_project(&[("CompPoly", include_str!("fixtures/macro_rules_decl_ranges.lean"))]);
 }

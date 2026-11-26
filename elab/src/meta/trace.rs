@@ -19,13 +19,18 @@ pub(crate) enum Class {
     AssignCheckTypes,
     AssignBeforeMkLambda,
     AssignTypeError,
+    LevelDefEq,
+    LevelDefEqStuck,
+    ElabStep,
+    ElabStepResult,
 }
 
 impl Class {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 18] = [
         Self::Synth, Self::Apply, Self::Instances, Self::TryResolve, Self::Answer,
         Self::Resume, Self::UnusedArgs, Self::NewAnswer, Self::Cache, Self::Pending,
         Self::Assign, Self::AssignCheckTypes, Self::AssignBeforeMkLambda, Self::AssignTypeError,
+        Self::LevelDefEq, Self::LevelDefEqStuck, Self::ElabStep, Self::ElabStepResult,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -44,6 +49,10 @@ impl Class {
             Self::AssignCheckTypes => "Meta.isDefEq.assign.checkTypes",
             Self::AssignBeforeMkLambda => "Meta.isDefEq.assign.beforeMkLambda",
             Self::AssignTypeError => "Meta.isDefEq.assign.typeError",
+            Self::LevelDefEq => "Meta.isLevelDefEq",
+            Self::LevelDefEqStuck => "Meta.isLevelDefEq.stuck",
+            Self::ElabStep => "Elab.step",
+            Self::ElabStepResult => "Elab.step.result",
         }
     }
 
@@ -52,6 +61,8 @@ impl Class {
         match self {
             Self::Apply | Self::Instances | Self::TryResolve | Self::Answer | Self::Resume => Some(Self::Synth),
             Self::AssignCheckTypes | Self::AssignBeforeMkLambda | Self::AssignTypeError => Some(Self::Assign),
+            Self::LevelDefEqStuck => Some(Self::LevelDefEq),
+            Self::ElabStepResult => Some(Self::ElabStep),
             _ => None,
         }
     }
@@ -59,8 +70,8 @@ impl Class {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Options {
-    specified: u16,
-    enabled: u16,
+    specified: u32,
+    enabled: u32,
 }
 
 impl Options {
@@ -125,7 +136,7 @@ impl Meta {
     }
 
     #[inline]
-    pub(super) fn trace_leaf(&mut self, class: Class, message: impl FnOnce(&mut Self) -> MsgData) {
+    pub(crate) fn trace_leaf(&mut self, class: Class, message: impl FnOnce(&mut Self) -> MsgData) {
         if self.trace_enabled(class) {
             let data = message(self);
             let message = self.trace_message(data);
@@ -171,6 +182,25 @@ impl Meta {
             });
         }
         result
+    }
+
+    /// The start of a trace node whose action runs outside `Meta` (Lean's `withTraceNode`, its header made after the
+    /// action): the position its children start at, `None` when the class is not traced.
+    pub(crate) fn trace_open(&mut self, class: Class) -> Option<usize> {
+        if !self.trace_enabled(class) {
+            return None;
+        }
+        self.trace_journal.depth += 1;
+        Some(self.trace_journal.entries.len())
+    }
+
+    /// The end of a node `trace_open` started at `from`: its header, and whether the action succeeded.
+    pub(crate) fn trace_close(&mut self, class: Class, from: usize, data: MsgData, ok: bool) {
+        self.trace_journal.depth -= 1;
+        let children = self.trace_journal.entries.split_off(from);
+        let message = self.trace_message(data);
+        let outcome = if ok { Outcome::Success } else { Outcome::Error };
+        self.trace_journal.entries.push(Event { class, message, outcome, children, start: 0, stop: 0, heartbeats: false });
     }
 
     /// Lean's `withTraceNodeBefore` for a `Bool` action: the header is built (with its context) before the action

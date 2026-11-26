@@ -16,7 +16,7 @@ pub const CHECKED: bool = cfg!(feature = "rc-check");
 pub const HEAP_CHECK: bool = cfg!(feature = "heap-check");
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 10;
+pub const VERSION: u64 = 11;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -115,7 +115,9 @@ pub struct Index {
 pub struct Desc {
     /// The module's index in the process, which its code reads (written by the first loader).
     pub index: *mut u64,
-    /// The module's name ([`encode_name`]) and the hash of its IR image ([`super::image_hash`]), whose objects its literals are.
+    /// The module's name ([`encode_name`]) and the hash of its IR image ([`super::image_hash`]), whose objects its
+    /// literals are; zero for a module compiled from its declarations, whose library is chosen by the LLVM IR they
+    /// compile to.
     pub name: *const u8,
     pub image_hash: *const [u8; 32],
     pub nfuns: u64,
@@ -135,11 +137,14 @@ pub struct Desc {
 
 #[repr(C)]
 pub struct FunDesc {
-    /// The function's IR declaration: its offset in the module's IR image.
+    /// The function's IR declaration: its offset in the module's IR image (a module compiled from an image).
     pub decl: u64,
     pub direct: i64,
     pub adapter: i64,
     pub nparams: u64,
+    /// The function's name ([`encode_name`], self-relative) in a module compiled from its declarations, which it is
+    /// installed by; 0 in a module compiled from an image.
+    pub name: i64,
 }
 
 /// The address a self-relative offset at `p` refers to (null for offset 0).

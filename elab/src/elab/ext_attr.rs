@@ -135,7 +135,7 @@ impl<C: Core> Elab<C> {
             let mut hyps = Vec::new();
             for f in fields {
                 let lhs = self.mk_projection(x, f)?;
-                if !self.m.is_proof(lhs) {
+                if !self.m.is_proof(lhs)? {
                     let rhs = self.mk_projection(y, f)?;
                     hyps.push((f, self.mk_eq_heq(lhs, rhs)?));
                 }
@@ -207,7 +207,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `realizeExtIffTheorem`: `x = y ↔ h₁ ∧ … ∧ hₙ` (`mkExtIffType`) under `extName_iff`, unless it exists, proved
-    /// forward by reflexivity along `x = y` and backward by the ext theorem.
+    /// forward along `x = y` by `rfl` or `simp` on each hypothesis and backward by the ext theorem.
     fn realize_ext_iff(&mut self, ext: Name) -> R<()> {
         let name = match self.m.st_ref().names.part(ext) {
             Part::Str(s) => {
@@ -278,7 +278,7 @@ impl<C: Core> Elab<C> {
             }
         }
         for (&h, &id) in hyps.iter().zip(&hyp_ids) {
-            if !self.m.is_proof(h) {
+            if !self.m.is_proof(h)? {
                 return self.throw_msg(crate::md![
                     "Argument `", h, "` is not a proof, but all arguments after `", x, "` and `", y, "` must be proofs",
                 ]);
@@ -310,13 +310,13 @@ impl<C: Core> Elab<C> {
         // The proof: `Iff.intro (fun h => h ▸ ⟨refl…⟩) (fun c => ext … x y c.1 … )`.
         let hn = self.m.n("h");
         let h = self.m.push_local(hn, ty, None, BI::Default, false);
-        // The conjunction with `y` replaced by `x`, proved by reflexivity, transported along `h`.
+        // The conjunction with `y` replaced by `x` (`cases h`), proved part by part, transported along `h`.
         let alpha = eargs[0];
         let lvl = self.m.get_level(alpha)?;
         let motive = self.m.mk_lambda(&[y], conj)?;
         let mx = self.m.st().app(motive, x);
         let conj_x = self.m.st().head_beta(mx);
-        let refl = self.prove_refl_conj(conj_x)?;
+        let refl = self.prove_ext_iff_converse(conj_x)?;
         let ndrec = self.m.n("Eq.ndrec");
         let ndrec = self.m.st().cnst(ndrec, &[crate::level::LevelStore::ZERO, lvl]);
         let fwd_body = self.m.st().apps(ndrec, &[alpha, x, motive, refl, y, h]);
@@ -346,52 +346,34 @@ impl<C: Core> Elab<C> {
         Ok((full, pf))
     }
 
-    /// A proof of a conjunction of reflexive equations (`a = a`, `HEq a a`, `p ↔ p`, each under binders).
-    fn prove_refl_conj(&mut self, t: Expr) -> R<Expr> {
-        let t = self.m.whnf_r(t);
+    /// The converse of an ext theorem for the conjunction `t` (its hypotheses with `y` replaced by `x`), as
+    /// `realizeExtIffTheorem`'s `and_intros <;> (intros; first | rfl | simp | fail "…")` proves it: `t` split by
+    /// `refine And.intro ?_ ?_` wherever it unfolds to a conjunction, each part by `rfl`, else by `simp`.
+    fn prove_ext_iff_converse(&mut self, t: Expr) -> R<Expr> {
         let and = self.m.n("And");
-        let (f, args) = self.m.st_ref().app_args(t);
+        let whnf = self.m.whnf(t);
+        let (f, args) = self.m.st_ref().app_args(whnf);
         if self.m.st_ref().const_name(f) == Some(and) && args.len() == 2 {
-            let (a, b) = (self.prove_refl_conj(args[0])?, self.prove_refl_conj(args[1])?);
+            let (a, b) = (self.prove_ext_iff_converse(args[0])?, self.prove_ext_iff_converse(args[1])?);
             let intro = self.m.n("And.intro");
             let intro = self.m.st().cnst(intro, &[]);
             return Ok(self.m.st().apps(intro, &[args[0], args[1], a, b]));
         }
-        let true_c = self.m.n("True");
-        if self.m.st_ref().const_name(f) == Some(true_c) {
-            let i = self.m.n("True.intro");
-            return Ok(self.m.st().cnst(i, &[]));
+        let proof = self.m.new_mvar(t, MKind::SyntheticOpaque);
+        let g = self.intros(self.mvar_id(proof))?;
+        let mut goals = vec![g];
+        let rfl = self.backtracking(&mut goals, |me, gs| me.tac_rfl(gs));
+        if rfl.is_err() {
+            let none = Syntax::node(self.k.null, Vec::new());
+            let simp = Syntax::node(self.k.tactic_simp, vec![Syntax::atom("simp"), none.clone(), none.clone(), none.clone(), none.clone(), none]);
+            if self.backtracking(&mut goals, |me, gs| me.tac_simp(&simp, gs)).is_err() {
+                return err("Failed to prove converse of ext theorem");
+            }
         }
-        let lctx = self.m.lctx();
-        let (xs, body) = self.m.forall_telescope_reducing(t);
-        let (g, gs) = self.m.st_ref().app_args(body);
-        let head = self.m.st_ref().const_name(g).map(|n| self.m.st_ref().names.display(n));
-        let pf = match (head.as_deref(), gs.as_slice()) {
-            (Some("Eq"), [a, l, _]) => {
-                let u = self.m.get_level(*a)?;
-                let r = self.m.n("Eq.refl");
-                let r = self.m.st().cnst(r, &[u]);
-                self.m.st().apps(r, &[*a, *l])
-            }
-            (Some("HEq"), [a, l, _, _]) => {
-                let u = self.m.get_level(*a)?;
-                let r = self.m.n("HEq.refl");
-                let r = self.m.st().cnst(r, &[u]);
-                self.m.st().apps(r, &[*a, *l])
-            }
-            (Some("Iff"), [p, _]) => {
-                let r = self.m.n("Iff.refl");
-                let r = self.m.st().cnst(r, &[]);
-                self.m.st().app(r, *p)
-            }
-            _ => {
-                self.m.set_lctx(lctx);
-                return err("ext_iff: a hypothesis that is no reflexive equation");
-            }
-        };
-        let pf = self.m.mk_lambda(&xs, pf)?;
-        self.m.set_lctx(lctx);
-        Ok(pf)
+        if !goals.is_empty() {
+            return err("unsolved goals");
+        }
+        Ok(self.m.instantiate_mvars(proof))
     }
 
     /// `e` with its first `n` binders implicit unless they are instance implicit (`withNewBinderInfos`).

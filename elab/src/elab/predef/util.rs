@@ -230,7 +230,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `MVarId.cleanup`: the goal `g` in a context of the locals its target uses, their dependencies, and the
     /// propositions and local definitions mentioning a used local; returns the new goal. A `have`'s value is not
     /// looked at (`LocalDecl.value?`).
-    pub(in crate::elab) fn mvar_cleanup(&mut self, g: u32) -> u32 {
+    pub(in crate::elab) fn mvar_cleanup(&mut self, g: u32) -> R<u32> {
         let saved = self.m.lctx();
         let target = self.goal_type(g);
         let lctx = self.m.lctx();
@@ -253,7 +253,7 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let d = self.m.fdecl(x).clone();
-                let prop_dep = self.m.is_prop(d.ty) && self.fvars_of(d.ty).iter().any(|y| used.contains(y));
+                let prop_dep = self.m.is_prop(d.ty)? && self.fvars_of(d.ty).iter().any(|y| used.contains(y));
                 let val_dep = d.val.filter(|_| !d.nondep).is_some_and(|v| self.fvars_of(v).iter().any(|y| used.contains(y)));
                 if prop_dep || val_dep {
                     todo.push(x);
@@ -271,7 +271,7 @@ impl<C: Core> Elab<C> {
         let ng = self.new_goal_of(g, target);
         self.m.set_lctx(saved);
         self.m.assign(g, ng);
-        self.mvar_id(ng)
+        Ok(self.mvar_id(ng))
     }
 }
 
