@@ -653,7 +653,7 @@ fn incompatible_module_is_stood_in() {
     let root = row("CompPoly");
     assert_eq!((&root["status"], &root["onStandIns"]), (&"built".into(), &true.into()), "{root}");
     let imports = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &leap_elab::artifact::of_hex(root["artifact"].as_str().unwrap()).unwrap()).unwrap();
-    assert_eq!(imports.header.manifest.iter().find(|i| i.module == "CompPoly.Data.Classes.LawfulBEq").map(|i| (i.hash, i.stand_in)), Some((hash, true)));
+    assert_eq!(imports.manifest().unwrap().iter().find(|i| i.module == "CompPoly.Data.Classes.LawfulBEq").map(|i| (i.hash, i.stand_in)), Some((hash, true)));
 }
 
 /// A project module that imports only Lean sees Lean's notations alone, as stock does, though modules of its project
@@ -1269,6 +1269,12 @@ fn split_ifs_does_not_reuse_then_branch_results() {
 #[test]
 fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
+}
+
+/// A namespaced instance's selection range is its whole `declId`, universe parameters included.
+#[test]
+fn namespaced_instance_selection_covers_universes() {
+    check_project(&[("CompPoly", include_str!("fixtures/instance_universe_selection.lean"))]);
 }
 
 /// Lean code's `addDecl` exports a private declaration as is under `backward.privateInPublic`: a private definition's

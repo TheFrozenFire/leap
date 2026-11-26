@@ -21,6 +21,7 @@ mod grind;
 mod discr_tree;
 mod handles;
 mod info;
+mod ir_compare;
 mod instances;
 mod kernel_exception;
 mod layers;
@@ -2437,12 +2438,12 @@ pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, art
 
 /// How the IR a file build exported for `module` differs from stock's `.ir` (`env::ir_difference`); `None` without the
 /// meta layer.
-pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str) -> Option<Result<env::IrDifference, String>> {
+pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str, known: &[(crate::name::Name, crate::name::Name)]) -> Option<Result<env::IrDifference, String>> {
     let mut meta = Meta::enter(e)?;
     if !file_build() {
         return None;
     }
-    Some(env::ir_difference(&mut meta.rt, module))
+    Some(env::ir_difference(&mut meta.rt, module, known))
 }
 
 /// How Lean code runs (`LEAP_NATIVE`): from native code where the environment's library has some (unset), from IR
@@ -2605,7 +2606,7 @@ pub fn set_build_imports(names: &[String], build_modules: &[String], dependencie
 /// (stock's `.ir` on the search path), as Lean's executable links them.
 fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
     let d = DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).cloned())?;
-    let artifact = crate::artifact::Artifact::map(&d.path).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let artifact = crate::artifact::Artifact::map(&d.path, &d.hash).unwrap_or_else(|e| panic!("{module}: {e}"));
     let (region, _) = map_entries(module, &artifact).unwrap_or_else(|e| panic!("{e}"));
     let arr = lean_rt::prims::array::mk_array;
     let imports: Vec<O> = d.imports.iter().map(|(m, public, all, meta)| env::import_obj(lean_rt::images::mk_name(m), *all, *public, *meta)).collect();
