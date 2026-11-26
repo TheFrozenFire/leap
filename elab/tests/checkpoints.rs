@@ -1246,3 +1246,10 @@ fn convert_collects_instance_goals_of_an_overloaded_function() {
 fn private_in_public_lean_add_decl() {
     check_project(&[("CompPoly", include_str!("fixtures/private_in_public_simps.lean"))]);
 }
+
+/// A metavariable Lean's `elimMVarDeps` declared keeps its `numScopeArgs`, so the engine's constant approximation of
+/// an application of it to arguments that differ (`isDefEqMVarSelf`) applies after more abstractions.
+#[test]
+fn lean_mvar_decl_keeps_scope_args() {
+    check_project(&[("CompPoly", include_str!("fixtures/qq_match_scope_args.lean"))]);
+}
