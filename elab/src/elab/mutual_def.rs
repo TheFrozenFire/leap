@@ -289,9 +289,12 @@ impl<C: Core> Elab<C> {
                     me.m.set_lctx(ctx);
                     Some(used)
                 } else { None };
+                let original_lctx = me.m.lctx();
+                let clean = me.m.cleanup_lctx_types(original_lctx, crate::meta::Ctx(0));
+                me.m.set_lctx(clean);
                 let t = me.m.instantiate_mvars(header);
                 let mut xs = Vec::with_capacity(nb);
-                let mut rest = t;
+                let mut rest = if clean == original_lctx { t } else { me.m.fvars_in_context(clean, t) };
                 for _ in 0..nb {
                     let E::Pi(x, bi, d, b) = me.m.st_ref().get(rest) else { unreachable!("the header has a binder per parameter") };
                     let d = me.m.st().instantiate_rev(d, &xs);
@@ -316,6 +319,12 @@ impl<C: Core> Elab<C> {
                 }))))?;
                 let value = me.m.mk_lambda(&xs, body)?;
                 let value = me.m.instantiate_mvars(value);
+                let value = if clean == original_lctx {
+                    value
+                } else {
+                    me.m.set_lctx(original_lctx);
+                    me.m.fvars_in_context(original_lctx, value)
+                };
                 if let Some(used) = &included {
                     me.warn_unused_section_vars(&v.decl, v.name, header, value, &var_ids, used)?;
                 }
