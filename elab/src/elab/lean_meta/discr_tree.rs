@@ -24,7 +24,7 @@ pub(super) struct Functions {
     eta: Fun<(Obj<lean::Expr>,), Obj<Opt<lean::Expr>>>,
     reduce: MetaFn<(Obj<lean::Expr>, u8), lean::Expr>,
     numeral: Fun<(Obj<lean::Expr>,), Obj<Opt<lean::Literal>>>,
-    matcher: Fun<(Ref<'static, Any>, Ref<'static, lean::Expr>), Obj<Opt<lean::MatcherInfo>>>,
+    matcher: Fun<(Obj<Any>, Ref<'static, lean::Expr>), Obj<Opt<lean::MatcherInfo>>>,
     recursor: Fun<(Ref<'static, Any>, Ref<'static, lean::Name>), u8>,
     read_only: MetaFn<(Obj<lean::MVarId>,), lean_rt::view::Bool>,
 }

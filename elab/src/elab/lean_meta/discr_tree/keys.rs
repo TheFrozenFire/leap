@@ -71,7 +71,7 @@ pub(super) fn key_args_in<C: Core>(
                 if rt.call_fn(reducible, (env.borrow(), name))? == 0 {
                     return stuck(rt);
                 }
-                let info = rt.call_fn(matcher, (env.borrow(), e))?;
+                let info = rt.call_fn(matcher, (env.clone(), e))?;
                 if let Some(info) = info.borrow().get() {
                     let start = info
                         .num_params()
