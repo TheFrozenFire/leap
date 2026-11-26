@@ -513,47 +513,46 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.syntax_command(stx) {
             return r;
         }
-        let c = self.command_syntax(stx)?;
-        if self.scope_command(&c)? {
-            return Ok(());
-        }
+        let kind = stx.node_kind().unwrap_or(Name::ANON);
         // Lean's `elabModuleDoc`: a Markdown or Verso module doc in the docstring extension, which the build's records
         // do not carry.
-        if c.kind() == self.k.module_doc {
+        if kind == self.k.module_doc {
             if !super::lean_meta::in_file_build() {
                 return Ok(());
             }
-            return self.with_ref(&c, |me| me.lean_builtin_command("Lean.Elab.Command.elabModuleDoc", "module doc", false, &c.to_stx()));
+            return self.with_ref(&stx.to_syntax(), |me| me.lean_builtin_command("Lean.Elab.Command.elabModuleDoc", "module doc", false, stx));
         }
-        if c.kind() == self.k.declaration {
-            return self.file_declaration(&c);
-        }
-        if c.kind() == self.k.mutual_cmd {
-            return self.file_mutual(&c);
-        }
-        if c.kind() == self.k.deriving_cmd {
-            return self.derive_command(&c, stx);
-        }
-        if c.kind() == self.k.export {
-            return self.elab_export(&c);
-        }
-        if c.kind() == self.k.init_quot {
+        if kind == self.k.init_quot {
             return self.elab_init_quot();
         }
-        if c.kind() == self.k.gen_injective_theorems {
-            return self.elab_gen_injective_theorems(&c);
-        }
-        if c.kind() == self.k.initialize {
-            return self.elab_initialize(&c);
-        }
-        if c.kind() == self.k.grind_pattern {
+        if kind == self.k.grind_pattern {
             return self.lean_builtin_command("Lean.Elab.Tactic.elabGrindPattern", "grind_pattern", true, stx);
         }
-        // Lean's command elaborators run on the command state's declaration name generator.
+        let k = &self.k;
+        if [k.declaration, k.mutual_cmd, k.deriving_cmd, k.export, k.gen_injective_theorems, k.initialize].contains(&kind) {
+            let c = self.command_syntax(stx)?;
+            let k = &self.k;
+            return match kind {
+                kind if kind == k.declaration => self.file_declaration(&c),
+                kind if kind == k.mutual_cmd => self.file_mutual(&c),
+                kind if kind == k.deriving_cmd => self.derive_command(&c, stx),
+                kind if kind == k.export => self.elab_export(&c),
+                kind if kind == k.gen_injective_theorems => self.elab_gen_injective_theorems(&c),
+                _ => self.elab_initialize(&c),
+            };
+        }
+        if [k.namespace, k.section, k.noncomputable_section, k.end, k.open, k.variable, k.universe,
+            k.include, k.omit, k.attribute, k.set_option].contains(&kind)
+        {
+            let c = self.command_syntax(stx)?;
+            return self.scope_command(&c).map(drop);
+        }
+        // Lean's command elaborators run on the command state's name generator, with terms as written
+        // so quotation expansion and recovery take place during term elaboration.
         if let Some(r) = self.with_command_aux_names(|me| me.lean_meta_command(stx)) {
             return r;
         }
-        err(format!("command not supported: {}", self.m.st_ref().names.display(c.kind())))
+        err(format!("command not supported: {}", self.m.st_ref().names.display(kind)))
     }
 
     /// Lean's `Frontend` state for a new file: the module `module` (a `module` file when `module_file`), with no

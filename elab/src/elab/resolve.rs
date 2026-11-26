@@ -5,7 +5,7 @@ use crate::expr::Expr;
 use crate::level::Level;
 use crate::meta::{R, err};
 use crate::name::{Name, Part};
-use crate::syntax::Pre;
+use crate::syntax::{Pre, Syntax};
 
 impl<C: Core> Elab<C> {
     /// Lean's `containsDeclOrReserved`: a constant, or a reserved name its action can realize.
@@ -282,6 +282,29 @@ impl<C: Core> Elab<C> {
         let mut us: Vec<Level> = explicit.to_vec();
         us.extend(self.fresh_levels(n - explicit.len()));
         Ok(self.m.st().cnst(c, &us))
+    }
+
+    /// Lean's `resolveId?`: resolve a bare identifier without field notation.
+    pub(super) fn resolve_id(&mut self, id: &Syntax, kind: &str, with_info: bool) -> R<Option<Expr>> {
+        self.with_ref(id, |me| {
+            let Some(name) = id.ident_name() else { return err("identifier expected") };
+            let candidates = me.resolve_name_cands(name, id.pre(), &[]).unwrap_or_default();
+            let exact: Vec<_> = candidates.into_iter().filter_map(|(e, projs, _)| projs.is_empty().then_some(e)).collect();
+            match exact.as_slice() {
+                [] => Ok(None),
+                [e] => {
+                    if with_info {
+                        me.add_term_info(id, *e, None, None, super::info_tree::Elaborator::Anonymous, false);
+                    }
+                    me.check_term_deprecation(id, *e, None, true)?;
+                    Ok(Some(*e))
+                }
+                _ => me.throw_msg(crate::md![
+                    "ambiguous ", kind, ", use fully qualified name, possible interpretations ",
+                    crate::meta::msg_data::MsgData::ExprList(exact),
+                ]),
+            }
+        })
     }
 
     /// `resolveName`: the candidate heads of an identifier, with trailing fields.

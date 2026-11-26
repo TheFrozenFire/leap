@@ -365,6 +365,7 @@ impl<C: Core> Elab<C> {
         let mk = |value: Expr, partial: bool, num_section_vars: usize| PreDef {
             ref_: Syntax::missing(),
             kind: super::super::decl::DeclKind::Def,
+            example: false,
             lparams: f.lparams.clone(),
             modifiers: Modifiers { partial, ..Modifiers::default() },
             name: target,
