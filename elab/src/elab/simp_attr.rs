@@ -56,13 +56,19 @@ impl<C: Core> Elab<C> {
             }
             let private = me.exporting()
                 && me.with_exporting(false, |me| me.is_defeq_careful(lhs, rhs)).unwrap_or(false);
-            let text = format!("Not a definitional equality: the left-hand side\n  {}\nis not definitionally equal to the right-hand side\n  {}",
-                me.show(lhs), me.show(rhs));
-            let message = crate::meta::Msg::Throw {
-                lean: crate::meta::LeanThrow::DefEqAttr { private },
-                args: vec![lhs, rhs],
+            let diff = MsgData::ExprDiff {
+                before: "Not a definitional equality: the left-hand side",
+                lhs,
+                between: "\nis not definitionally equal to the right-hand side",
+                rhs,
             };
-            Err(Ex::Error(me.structured_message(text, message)))
+            let msg = if private {
+                crate::md![diff, MsgData::note("This theorem is exported from the current module. \
+                    This requires that all definitions that need to be unfolded to prove this theorem must be exposed.")]
+            } else {
+                diff
+            };
+            me.throw_msg(msg)
         });
         *self.m.reduction_diagnostics() = outer;
         result
@@ -379,8 +385,10 @@ impl<C: Core> Elab<C> {
             let public = !self.m.st_ref().names.is_private(decl);
             if let Err(ex) = self.with_exporting(public, |me| me.validate_defeq_attr(decl)) {
                 let Ex::Error(message) = ex else { return Err(ex) };
-                let decl = self.m.st().cnst(decl, &[]);
-                let message = self.with_rewrite_diagnostic(message, "Leap.throwInferredDefEqAttr", &[decl]);
+                let message = self.msg(crate::md![
+                    "Theorem ", MsgData::Name(decl), " has a `rfl`-proof but could not be validated as a definitional equality:",
+                    MsgData::indent_d(MsgData::Captured(message)),
+                ]);
                 self.log_exception(&Ex::Error(message))?;
             }
         }

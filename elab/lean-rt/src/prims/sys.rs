@@ -8,6 +8,9 @@ use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::typed::Erased;
 
+#[path = "sharecommon.rs"]
+mod sharecommon;
+
 /// A new value, owned by the caller.
 fn o(x: O) -> R<Obj> {
     Ok(unsafe { Obj::from_raw(x) })
@@ -111,7 +114,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_ptr_eq(rt, _s: Erased, _t: Erased, r1: Ref, r2: Ref, _w: Erased) -> bool {
-        Ok(unsafe { *cell_val(r1.raw()) == *cell_val(r2.raw()) })
+        Ok(r1.raw() == r2.raw())
     }
 }
 
@@ -266,28 +269,23 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn share_common_quick(rt, _t: Erased, a: Ref) -> Obj {
-        Ok(a.to_owned())
+        sharecommon::quick(a.raw())
     }
 }
 crate::prim! {
-    /// `ShareCommon.State.shareCommon (factory : @&) (s) (a)`: `(a, s)`.
-    pub(crate) fn share_common_state(rt, _t: Erased, _factory: Ref, s: Obj, a: Obj) -> Obj {
-        unsafe {
-            let r = alloc_ctor(0, 2, 0);
-            ctor_set(r, 0, a.into_raw());
-            ctor_set(r, 1, s.into_raw());
-            o(r)
-        }
+    /// `ShareCommon.State.shareCommon (factory : @&) (s) (a)`.
+    pub(crate) fn share_common_state(rt, _t: Erased, factory: Ref, s: Obj, a: Obj) -> Obj {
+        sharecommon::state(rt, factory.raw(), s, a)
     }
 }
 crate::prim! {
     pub(crate) fn share_common_eq(rt, a: Ref, b: Ref) -> bool {
-        Ok(a.same(b))
+        Ok(sharecommon::equal(a.raw(), b.raw()))
     }
 }
 crate::prim! {
     pub(crate) fn share_common_hash(rt, a: Ref) -> u64 {
-        Ok(a.raw() as u64)
+        Ok(sharecommon::hash(a.raw()))
     }
 }
 crate::prim! {
