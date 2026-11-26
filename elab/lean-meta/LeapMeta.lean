@@ -3793,12 +3793,27 @@ def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.Comm
           Term.processDefDeriving view decl
 
 open Language in
+/-- The module whose declarations `closedTermsBefore` holds, and for each of its compiled declarations the closed-term
+cache (`closedTermCacheExt`) before Lean compiled it: the cache of the environment `enableRealizationsForConst` saved
+for it, which Lean saves before it compiles the declaration (`mkMatcherAuxDefinition`). -/
+initialize closedTermsBefore : IO.Ref (Name × NameMap ClosedTermCache) ← IO.mkRef (.anonymous, {})
+
+/-- The closed-term caches the module's declarations `names` see as Lean compiles them, now, in `closedTermsBefore`. -/
+def recordClosedTermsBefore (names : Array Name) : CoreM (NameMap ClosedTermCache) := do
+  let module := (← getEnv).mainModule
+  let (owner, cache) ← closedTermsBefore.get
+  let before := closedTermCacheExt.getState (← getEnv)
+  let cache := names.foldl (init := if owner == module then cache else {}) fun c n => c.insert n before
+  closedTermsBefore.set (module, cache)
+  return cache
+
 /-- Lean's `compileDecls`, the compilation run where it is called. Under `Elab.async` Lean runs it in a task of its
 own (`wrapAsyncAsSnapshot`, on a branch of the environment whose result `promiseChecked` gives the readers that wait
 for it): the name generators fork (`mkChild`), and the task's messages, traces, output and exception make a snapshot
 task of the command's. Here it runs at once in the caller's state with a log, traces and snapshot tasks of its own, and
 the environment takes its result, which is what those readers see. -/
 def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := do
+  let _ ← recordClosedTermsBefore decls
   if !Elab.async.get (← getOptions) then
     let _ ← traceBlock "compiler env" (← getEnv).checked
     return (← compileDecls.doCompile decls logErrors)
@@ -3829,20 +3844,15 @@ inductive CompileErrors where
   | ignore
   | metaOnly
 
-/-- The module whose declarations `closedTermsBefore` holds, and for each of its compiled declarations the closed-term
-cache (`closedTermCacheExt`) before Lean compiled it: the cache of the environment `enableRealizationsForConst` saved
-for it, which Lean saves before it compiles the declaration (`mkMatcherAuxDefinition`). -/
-initialize closedTermsBefore : IO.Ref (Name × NameMap ClosedTermCache) ← IO.mkRef (.anonymous, {})
-
 /-- `compileDecls names` of a realization for `forConst`, as `realizeConst` compiles it: in the closed-term cache of
 `forConst`'s environment (the imports' for an imported constant, which have none of the module's), the closed terms it
 adds then replayed into the current one (`closedTermCacheExt`'s `replay?`). -/
 def compileRealization (forConst : Name) (names : Array Name) (logErrors : Bool) (cache : NameMap ClosedTermCache) :
     CoreM Unit := do
+  -- A constant of the module's that it never compiled has no code its realization's compilation could use (the
+  -- matcher of a splitter without `bootstrap.genMatcherCode`, compiled without logging errors): the current cache.
   let saved ← if ((← getEnv).getModuleIdxFor? forConst).isSome then pure {} else
-    match cache.find? forConst with
-    | some saved => pure saved
-    | none => throwError "a realization's compilation for the module's `{forConst}`, which the module has not compiled"
+    pure ((cache.find? forConst).getD (closedTermCacheExt.getState (← getEnv)))
   let current := closedTermCacheExt.getState (← getEnv)
   modifyEnv (closedTermCacheExt.setState · saved)
   try
@@ -3872,9 +3882,6 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
   for (n, i) in impls do
     Lean.setImplementedBy n i
-  let module := (← getEnv).mainModule
-  let (owner, cache) ← closedTermsBefore.get
-  let mut cache := if owner == module then cache else {}
   for (names, errors, ref, realizedFor?) in groups do
     let logErrors ← match errors with
       | .report => pure true
@@ -3882,9 +3889,7 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       | .metaOnly => do
         let env ← getEnv
         pure (names.any (isMarkedMeta env))
-    let before := closedTermCacheExt.getState (← getEnv)
-    cache := names.foldl (init := cache) fun c n => c.insert n before
-    closedTermsBefore.set (module, cache)
+    let cache ← recordClosedTermsBefore names
     -- At the reference Lean compiles the group at (a definition's `preDef.ref`).
     withRef ref <| match realizedFor? with
       | none => compileDecls names (logErrors := logErrors)
