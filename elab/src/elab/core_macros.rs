@@ -122,7 +122,7 @@ impl<C: Core> Elab<C> {
             let tactic = self.ds_tac_assumption();
             let value = self.ds_by(vec![tactic]);
             let lparen = self.hygienic_lparen_in(sc);
-            let ty = self.null(vec![ty.clone()]);
+            let ty = Syntax::node(self.k.null, vec![ty.clone()]);
             return Some(Ok(Some(Syntax::node(self.k.type_ascription, vec![
                 lparen, value, Syntax::atom(":"), ty, Syntax::atom(")"),
             ]))));
