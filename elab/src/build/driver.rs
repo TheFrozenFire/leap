@@ -254,8 +254,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     #[derive(serde::Deserialize)]
     struct VisibilityHeader { module: bool }
     for k in layout.deps..layout.names.len() {
-        let name = crate::info::name(&mut m.st.names, &serde_json::Value::Array(
-            layout.names[k].split('.').map(|c| serde_json::Value::String(c.into())).collect()));
+        // A module name as `Name.toString` writes it (`elab.«13407»`).
+        let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
         let imports: Vec<(u32, bool, bool, bool)> =
             layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect();
         let header: VisibilityHeader = serde_json::from_str(&visibility[&layout.stock[k]]).expect("module flag in visibility.jsonl");
@@ -792,7 +792,7 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     cx.e.m.project_opts = Default::default();
     cx.e.project_options.clear();
     cx.e.m.opts = cx.e.m.project_opts;
-    let name = cx.e.m.st.names.of(m);
+    let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
     cx.e.m.enter_module(name);
     cx.e.refused_consts.clear();
     // Lean code run for the module sees what a build of it imports, as the engine does.
@@ -1171,7 +1171,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
         meta.env.wf.remove(&n);
         meta.env.structural.remove(&n);
     }
-    let name = meta.st.names.of(m);
+    let name = crate::meta::discr::parse_name(&mut meta.st.names, m);
     let modules = meta.modules.as_ref().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");
     let visible = modules.visible(ours);

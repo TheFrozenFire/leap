@@ -3333,7 +3333,7 @@ pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
 /// borrowed).
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usize> {
     let owners: Vec<String> = rt.host.exts.build_ir_owners.get(&NameKey(n))?.iter().map(|&m| rt.host.exts.module_name(m).to_string()).collect();
-    let owners: Vec<Name> = owners.iter().map(|m| rt.elab().m.st().names.of(m)).collect();
+    let owners: Vec<Name> = owners.iter().map(|m| crate::meta::discr::parse_name(&mut rt.elab().m.st().names, m)).collect();
     let header = &rt.host.exts.headers[&module.0];
     owners.iter().filter_map(|m| header.by_native_module.get(m).copied()).min()
 }
