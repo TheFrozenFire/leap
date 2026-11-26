@@ -3760,7 +3760,8 @@ inductive CompileErrors where
 /-- The inline attributes `inlines` (kinds numbered as `InlineAttributeKind`; an attribute application runs the
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
 implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group with its error policy. -/
-def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × CompileErrors)) : CoreM Unit := do
+def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × CompileErrors × Syntax)) : CoreM Unit := do
   for (n, k, attr) in inlines do
     let kind : Compiler.InlineAttributeKind := match k with
       | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
@@ -3772,22 +3773,24 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
   for (n, i) in impls do
     Lean.setImplementedBy n i
-  for (names, errors) in groups do
+  for (names, errors, ref) in groups do
     let logErrors ← match errors with
       | .report => pure true
       | .ignore => pure false
       | .metaOnly => do
         let env ← getEnv
         pure (names.any (isMarkedMeta env))
-    compileDecls names (logErrors := logErrors)
+    -- At the reference Lean compiles the group at (a definition's `preDef.ref`).
+    withRef ref <| compileDecls names (logErrors := logErrors)
 
-def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × CompileErrors)) : Command.CommandElab := fun _ =>
+def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
   Command.liftCoreM <| compileDeclarations inlines impls groups
 
 /-- Synchronous compilation in a recursive recovery attempt. A compilation error
 returns the discarded command result to the caller so it can restore the attempt. -/
 def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors)) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     try compileDeclarations inlines impls groups
     catch _ => throwUnsupportedSyntax
