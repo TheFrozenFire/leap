@@ -800,8 +800,10 @@ impl<C: Core> Elab<C> {
                 if b.ident_name().is_some() { b } else { b.arg(0) }
             }
         };
-        let pos = self.stx(r#"(Lean.Parser.Term.syntheticHole "?" `pos)"#, &[]);
-        let neg = self.stx(r#"(Lean.Parser.Term.syntheticHole "?" `neg)"#, &[]);
+        // The macro's `?pos` and `?neg`, hygienic: each expansion's holes are its own.
+        let scope = self.fresh_macro_scope();
+        let pos = self.scoped_hole("pos", scope);
+        let neg = self.scoped_hole("neg", scope);
         let new = self.classical_cases(g, &stx.arg(2), h, pos, neg)?;
         goals.splice(0..1, new);
         Ok(())
@@ -895,20 +897,18 @@ impl<C: Core> Elab<C> {
         // tactic block becomes a fresh hole that `case` then solves with it.
         let mut cases = Vec::new();
         let mut holes = Vec::new();
+        let scope = self.fresh_macro_scope();
         for (branch, tag) in [(stx.arg(a + 2), "pos"), (stx.arg(a + 4), "neg")] {
             if branch.kind() == self.k.synthetic_hole {
                 holes.push(branch);
-                continue;
-            }
-            let name = if branch.kind() == self.k.hole {
-                self.m.n(tag)
+            } else if branch.kind() == self.k.hole {
+                holes.push(self.scoped_hole(tag, scope));
             } else {
-                let n = self.m.n(tag);
-                let n = self.inaccessible(n);
-                cases.push((n, branch));
-                n
-            };
-            holes.push(self.stx("(Lean.Parser.Term.syntheticHole \"?\" $x)", &[("x", One(Syntax::ident(name)))]));
+                let fresh = self.fresh_macro_scope();
+                let hole = self.scoped_hole(tag, fresh);
+                cases.push((hole.arg(1).ident_name().expect("a hole's name"), branch));
+                holes.push(hole);
+            }
         }
         let neg = holes.pop().unwrap();
         let pos = holes.pop().unwrap();
@@ -926,6 +926,13 @@ impl<C: Core> Elab<C> {
         }
         goals.splice(0..1, new);
         Ok(())
+    }
+
+    /// `?tag` with the macro scope `scope`, as a quotation in a macro expansion makes it.
+    fn scoped_hole(&mut self, tag: &str, scope: u64) -> Syntax {
+        let base = self.m.n(tag);
+        let name = self.add_scope(base, scope);
+        self.stx("(Lean.Parser.Term.syntheticHole \"?\" $x)", &[("x", One(Syntax::ident(name)))])
     }
 
     /// `open Classical in refine if h : c then pos else neg`, as `by_cases` (at `?pos` and `?neg`) and the tactic `if`
