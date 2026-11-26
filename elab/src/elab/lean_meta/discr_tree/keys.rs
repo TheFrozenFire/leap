@@ -93,7 +93,7 @@ pub(super) fn key_args_in<C: Core>(
                         }
                     }
                 } else {
-                    if rt.call_fn(recursor, (env.borrow(), name))? != 0 {
+                    if rt.call_fn(recursor, (env.clone(), name.to_owned()))? != 0 {
                         return stuck(rt);
                     }
                 }
