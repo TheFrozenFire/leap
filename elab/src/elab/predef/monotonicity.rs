@@ -26,8 +26,9 @@ impl<C: Core> Elab<C> {
             // `withReducible <| forallMetaTelescopeReducing`.
             let old = self.m.transparency();
             self.m.set_transparency(Transparency::Reducible);
-            let (_, _, t) = self.m.meta_telescope_reducing(ty);
+            let t = self.m.meta_telescope_reducing(ty);
             self.m.set_transparency(old);
+            let (_, _, t) = t?;
             let Some([_, _, _, _, f]) = self.monotone_args(t) else {
                 return err("`[partial_fixpoint_monotone]` attribute only applies to lemmas proving `Lean.Order.monotone`");
             };
@@ -220,7 +221,7 @@ impl<C: Core> Elab<C> {
             let ht = self.m.infer(hmono)?;
             let Some([_, _, _, inst, _]) = self.monotone_args(ht) else { return err("Internal error in `solveMonoCall`: unexpected type") };
             let pi = self.m.n("Lean.Order.instOrderPi");
-            let Some(inst) = self.whnf_until_head(inst, pi) else { return err("Internal error in `solveMonoCall`: unexpected instance") };
+            let Some(inst) = self.whnf_until_head(inst, pi)? else { return err("Internal error in `solveMonoCall`: unexpected instance") };
             let (_, iargs) = self.m.st_ref().app_args(inst);
             let [gamma, delta, inst2] = iargs[..] else { return err("Internal error in `solveMonoCall`: whnfUntil failed?") };
             return Ok(Some(self.app_opt_m("Lean.Order.monotone_apply", &[Some(gamma), Some(delta), Some(alpha), Some(inst_alpha), Some(inst2), Some(arg), None, Some(hmono)])?));
@@ -230,7 +231,7 @@ impl<C: Core> Elab<C> {
             let ht = self.m.infer(hmono)?;
             let Some([_, _, _, inst, _]) = self.monotone_args(ht) else { return err("Internal error in `solveMonoCall`: unexpected type") };
             let pp = self.m.n("Lean.Order.instPartialOrderPProd");
-            let Some(inst) = self.whnf_until_head(inst, pp) else { return err("Internal error in `solveMonoCall`: unexpected instance") };
+            let Some(inst) = self.whnf_until_head(inst, pp)? else { return err("Internal error in `solveMonoCall`: unexpected instance") };
             let (_, iargs) = self.m.st_ref().app_args(inst);
             let [beta, gamma, inst_beta, inst_gamma] = iargs[..] else { return err("Internal error in `solveMonoCall`: whnfUntil failed?") };
             let n = if i == 0 { "Lean.Order.PProd.monotone_fst" } else { "Lean.Order.PProd.monotone_snd" };
@@ -243,14 +244,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `whnfUntil`: `e` reduced head first (`whnfCore`, then one unfolding) until its head is `c`.
-    pub(super) fn whnf_until_head(&mut self, e: Expr, c: Name) -> Option<Expr> {
+    pub(super) fn whnf_until_head(&mut self, e: Expr, c: Name) -> R<Option<Expr>> {
         let mut e = e;
         loop {
-            let w = self.m.whnf_core(e);
+            let w = self.m.whnf_core(e)?;
             if self.m.st_ref().const_name(self.m.st_ref().app_fn(w)) == Some(c) {
-                return Some(w);
+                return Ok(Some(w));
             }
-            e = self.m.unfold_definition(w)?;
+            e = crate::or_none!(self.m.unfold_definition(w)?);
         }
     }
 }

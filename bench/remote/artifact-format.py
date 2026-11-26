@@ -1,23 +1,33 @@
 #!/usr/bin/env python3
-"""artifact-format.py changed A B: exits 0 when the commits from A to B change the module artifacts' format, the
-fingerprint leap-elab's build.rs takes of the sources defining what an artifact's sections hold (its list, at B, of
-files and directories under elab/), of build.rs itself and of the toolchain pins; 1 otherwise. A change means every
-published dependency set is unreadable to B's elaborator (land rebuilds them, deps-sets.sh)."""
+"""artifact-format.py changed A B: exits 0 when the module artifacts' format differs between commits A and B, 1
+otherwise. A revision's format is the toolchain identity its elab/src/artifact.rs makes of it: `FORMAT_DIGEST` (the
+digest of the Lean version, the container version and `FORMAT`, the hashes of the bytes each encoding writes for its
+fixtures, which the elaborator's tests check), or `BASELINE`'s identity for its digest; a revision from before the
+format was its fixtures' carries the baseline's. A change means every published dependency set is unreadable to B's
+elaborator (land makes them again, deps-sets.sh).
+artifact-format.py key REV: a key of REV's format, the same for revisions of the same format."""
 import re
 import subprocess
 import sys
-
-_, cmd, a, b = sys.argv
-assert cmd == 'changed'
 
 
 def git(*args):
     return subprocess.run(['git', *args], capture_output=True, text=True, check=True).stdout
 
 
-build = git('show', f'{b}:elab/build.rs')
-listed = build[build.index('let mut format'):build.index('LEAP_ARTIFACT_FORMAT')]
-covered = [re.sub(r'^elab/\.\./', '', 'elab/' + p) for p in re.findall(r'"([^"]+)"', listed)]
-covered += ['elab/build.rs', 'lean-toolchain', 'elab/lean-toolchain', 'elab/rust-toolchain.toml']
-changed = git('diff', '--name-only', a, b).split()
-sys.exit(0 if any(f == c or f.startswith(c.rstrip('/') + '/') for f in changed for c in covered) else 1)
+def identity(rev):
+    source = git('show', f'{rev}:elab/src/artifact.rs')
+    baseline = re.search(r'const BASELINE: \(&str, &str\) = \("([0-9a-f]+)", "([0-9a-f]+)"\);', source)
+    digest = re.search(r'pub const FORMAT_DIGEST: &str = "([0-9a-f]+)";', source)
+    if digest is None:
+        return '7da2f06ea6caae95b71c8ef53738bf3a225c3f651b338a928161e3e822b234d5'
+    return baseline.group(2) if baseline and baseline.group(1) == digest.group(1) else digest.group(1)
+
+
+match sys.argv[1:]:
+    case ['changed', a, b]:
+        sys.exit(0 if identity(a) != identity(b) else 1)
+    case ['key', rev]:
+        print(identity(rev)[:16])
+    case _:
+        sys.exit('usage: artifact-format.py changed A B | key REV')

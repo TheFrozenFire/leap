@@ -161,19 +161,19 @@ impl<C: Core> Elab<C> {
         let mask = self.mk_check_type_mask(pattern, var_types.len());
         let check_type_mask = mask.iter().any(|&b| b).then_some(mask);
         let saved = self.m.lctx();
-        let (xs, _) = self.sym_forall_bounded(ty, var_types.len());
+        let (xs, _) = self.sym_forall_bounded(ty, var_types.len())?;
         let var_infos = self.proof_inst_arg_info(&xs)?;
         self.m.set_lctx(saved);
         Ok(Pattern { level_params, var_types, var_infos, pattern, fn_infos: Rc::new(fn_infos), check_type_mask })
     }
 
     /// Lean's `forallBoundedTelescope` (with `whnf` when the type is not a binder): up to `n` binders opened.
-    pub(in crate::elab) fn sym_forall_bounded(&mut self, ty: Expr, n: usize) -> (Vec<Expr>, Expr) {
+    pub(in crate::elab) fn sym_forall_bounded(&mut self, ty: Expr, n: usize) -> R<(Vec<Expr>, Expr)> {
         let mut xs = Vec::new();
         let mut t = ty;
         while xs.len() < n {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                let w = self.m.whnf(t);
+                let w = self.m.whnf(t)?;
                 if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
                     break;
                 }
@@ -184,7 +184,7 @@ impl<C: Core> Elab<C> {
             xs.push(v);
             t = self.m.st().instantiate1(body, v);
         }
-        (xs, t)
+        Ok((xs, t))
     }
 
     /// Lean's `mkPatternFromDeclWithKey` with the key of `mkTheoremFromDecl` (`selectEqKey`): the pattern of the
