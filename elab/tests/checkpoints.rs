@@ -215,6 +215,13 @@ fn aux_decls_reach_lean_code_with_their_full_names() {
     check_project(&[("CompPoly", include_str!("fixtures/aesop_struct_default.lean"))]);
 }
 
+/// A simproc that one native `simp` run calls several times sees the metavariables its earlier calls made, as in
+/// stock's one `MetaM`, also when one discharges through the run's methods and the run calls simprocs inside it.
+#[test]
+fn simproc_callbacks_continue_the_run_metavariable_context() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/simproc_callback_frames.lean"))]);
+}
+
 /// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
 /// to read the simp, grind and instance extensions among them.
 #[test]
@@ -1043,6 +1050,13 @@ fn inline_proofs_compare_free() {
     let stderr = run_build(&project, &out, "CompPoly", &[]);
     let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
     assert_eq!(row["compatible"], true, "{row}\n{stderr}");
+}
+
+/// `isDefEq` fails with the error inferring a type raises in its proof irrelevance check, as Lean's `isProof` does:
+/// under an unfolding predicate that hides `DecidableLT`, `inst 1 2` has no type.
+#[test]
+fn defeq_fails_with_the_type_inference_error() {
+    check_project(&[("CompPoly", include_str!("fixtures/defeq_infer_error.lean"))]);
 }
 
 /// A double-quoted name in an exported declaration resolves outside the exporting scope, as stock's does: it may name

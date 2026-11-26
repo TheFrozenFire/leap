@@ -199,7 +199,7 @@ impl<C: Core> Elab<C> {
             let mut base = self.m.local_name(self.m.lctx(), x);
             if self.m.st_ref().names.has_macro_scopes(base) {
                 base = self.m.st().names.erase_macro_scopes(base);
-                if (base == x_name || base == a_name) && self.m.is_prop(d.ty) {
+                if (base == x_name || base == a_name) && self.m.is_prop(d.ty)? {
                     base = h_name;
                 }
             }
@@ -984,7 +984,7 @@ impl<C: Core> Elab<C> {
         }
         if revert {
             let g = self.main_goal_pub(goals)?;
-            let mut g = self.mvar_cleanup(g);
+            let mut g = self.mvar_cleanup(g)?;
             let mut locals = Vec::new();
             for x in self.m.ctx_fvars(self.m.mdecl(g).lctx) {
                 if self.aux_rec_name(x).is_some() {
@@ -1216,7 +1216,7 @@ impl<C: Core> Elab<C> {
                 return Ok(true);
             }
             // `(h : p)` with `decide p` evaluating to `false`.
-            if !self.m.st_ref().has_fvar(t) && !self.m.st_ref().has_mvar(t) && self.m.is_prop(t) {
+            if !self.m.st_ref().has_fvar(t) && !self.m.st_ref().has_mvar(t) && self.m.is_prop(t)? {
                 let dec = self.mk_const_app("Decidable", &[], &[t]);
                 if let Ok(Some(inst)) = self.m.synth_instance(dec) {
                     let d = self.mk_const_app("Decidable.decide", &[], &[t, inst]);

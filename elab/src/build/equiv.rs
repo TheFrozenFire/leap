@@ -672,9 +672,14 @@ pub fn proof_prefix(m: &mut crate::meta::Meta, value: Expr, path: &[Step]) -> Op
             }
         }
         let open = m.st.instantiate_rev(e, &xs);
-        if m.is_proof(open) {
-            found = Some(k);
-            break;
+        // A subterm whose type does not infer is no proof.
+        match m.is_proof(open) {
+            Ok(true) => {
+                found = Some(k);
+                break;
+            }
+            Ok(false) => {}
+            Err(_) => break,
         }
         let Some(&step) = path.get(k) else { break };
         e = match (step, m.st.get(e)) {
