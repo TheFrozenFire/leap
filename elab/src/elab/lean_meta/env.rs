@@ -175,6 +175,7 @@ impl std::borrow::Borrow<O> for State {
 
 impl State {
     pub(super) fn retain(o: O) -> Self { inc(o); Self(o) }
+    pub(super) fn reference_value(reference: O) -> Self { Self(unsafe { read_ref(reference, false) }) }
     /// Pass a retained object with the ownership declared by the interpreted function.
     pub(super) fn argument<C: Core>(&self, rt: &Rt<H<C>>, f: u32, index: usize) -> u64 {
         borrowed_argument(rt, f, index, self.0)
@@ -3616,14 +3617,14 @@ fn exts_version(exts: O) -> R<usize> {
     }
 }
 
-/// The persistent extensions (their names, as strings and Lean names) whose states environment `env` has
+/// The persistent extensions (their names, as strings and owned Lean names) whose states environment `env` has
 /// changed from those of `env0` (both borrowed).
-pub fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, O, usize)>> {
+pub(in crate::elab) fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, State, usize)>> {
     changed_extensions_with(rt, env0, env, realize::version_state)
 }
 
 /// The overlay compares the states a native callback reads, including the module's live roots.
-pub(super) fn changed_overlay_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, O, usize)>> {
+pub(super) fn changed_overlay_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, State, usize)>> {
     changed_extensions_with(rt, env0, env, |rt, version, index| {
         if version == 0 {
             rt.host.exts.base.get(&index).map(|state| state.0)
@@ -3635,7 +3636,7 @@ pub(super) fn changed_overlay_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, en
 
 fn changed_extensions_with<C: Core>(
     rt: &mut Rt<H<C>>, env0: O, env: O, at: impl Fn(&Rt<H<C>>, usize, usize) -> Option<O>,
-) -> R<Vec<(String, O, usize)>> {
+) -> R<Vec<(String, State, usize)>> {
     let (v0, v) = (exts_version(env_exts(env0)?)?, exts_version(env_exts(env)?)?);
     if v == v0 || v == 0 || v & (1 << 63) != 0 {
         return Ok(Vec::new());
@@ -3643,14 +3644,14 @@ fn changed_extensions_with<C: Core>(
     let idxs: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| at(rt, v, i) != at(rt, v0, i)).collect();
     if idxs.is_empty() { return Ok(Vec::new()); }
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    let pexts = unsafe { *cell_val(r) };
+    let pexts = State::reference_value(r);
     let mut out = Vec::new();
-    for k in 0..unsafe { array_size(pexts) } {
-        let p = unsafe { array_get(pexts, k) };
+    for k in 0..unsafe { array_size(pexts.0) } {
+        let p = unsafe { array_get(pexts.0, k) };
         let i = ext_idx(unsafe { ctor_get(p, 0) });
         if idxs.contains(&i) {
             let n = unsafe { ctor_get(p, 1) };
-            out.push((lean_rt::name::name_string(n), n, i));
+            out.push((lean_rt::name::name_string(n), State::retain(n), i));
         }
     }
     Ok(out)
@@ -4101,10 +4102,10 @@ fn scoped_descr<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
     if rt.host.exts.scoped_descrs.is_none() {
         let f = rt.find_str("Lean.scopedEnvExtensionsRef").expect("scoped extension registry");
         let r = rt.call(f, &[])? as O;
-        let registered = unsafe { *cell_val(r) };
+        let registered = State::reference_value(r);
         let mut descrs = FxHashMap::default();
-        for k in 0..unsafe { array_size(registered) } {
-            let scoped = unsafe { array_get(registered, k) };
+        for k in 0..unsafe { array_size(registered.0) } {
+            let scoped = unsafe { array_get(registered.0, k) };
             let descr = unsafe { ctor_get(scoped, 0) };
             let ext = unsafe { ctor_get(scoped, 1) };
             inc(descr);
@@ -4519,8 +4520,8 @@ fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     }
     rt.host.exts.scope_seen.insert(i, n);
     let r = rt.call(rt.host.fns.scoped_exts_ref, &[])? as O;
-    let exts = unsafe { *cell_val(r) };
-    let Some(ext) = (0..unsafe { array_size(exts) }).map(|k| unsafe { array_get(exts, k) })
+    let exts = State::reference_value(r);
+    let Some(ext) = (0..unsafe { array_size(exts.0) }).map(|k| unsafe { array_get(exts.0, k) })
         .find(|&e| ext_idx(unsafe { ctor_get(ctor_get(e, 1), 0) }) == i) else { return Ok(s) };
     let ops: Vec<O> = rt.host.exts.scope_log[seen..].to_vec().into_iter().map(|op| {
         let (code, ns, depth) = match op {
@@ -4562,7 +4563,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     let env_root = environment(rt, module)?;
     let env = env_root.0;
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    let pexts = unsafe { *cell_val(r) };
+    let pexts = State::reference_value(r);
     let mut levels = [Vec::new(), Vec::new(), Vec::new()];
     let current = rt.elab().m.st_ref().names.display(module).to_string();
     // Decode each native record once. Records for a given extension keep their insertion order.
@@ -4575,8 +4576,8 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
             by_extension.entry(name).or_default().push(State::retain(unsafe { ctor_get(pair, 1) }));
         }
     }
-    for k in 0..unsafe { array_size(pexts) } {
-        let p = unsafe { array_get(pexts, k) };
+    for k in 0..unsafe { array_size(pexts.0) } {
+        let p = unsafe { array_get(pexts.0, k) };
         let ext_name = unsafe { ctor_get(p, 1) };
         let name = lean_rt::name::name_string(ext_name);
         // ScopedEnvExtension.exportEntriesFn visits only StateStack.newEntries. Importing
@@ -5032,8 +5033,8 @@ pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> 
 /// The persistent extension (`PersistentEnvExtension`, borrowed) whose environment extension has index `i`.
 fn persistent_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    let pexts = unsafe { *cell_val(r) };
-    Ok(rt.host.exts.persistent_descriptor(pexts, i))
+    let pexts = State::reference_value(r);
+    Ok(rt.host.exts.persistent_descriptor(pexts.0, i))
 }
 
 /// The state of extension `ext` among the IR extension states (`irBaseExts`): its initial state with each imported
@@ -5778,9 +5779,9 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
 /// The names of the registered persistent extensions by extension index.
 pub(super) fn extension_names<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<usize, String>> {
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    let exts = unsafe { *cell_val(r) };
-    Ok((0..unsafe { array_size(exts) }).map(|k| unsafe {
-        let p = array_get(exts, k);
+    let exts = State::reference_value(r);
+    Ok((0..unsafe { array_size(exts.0) }).map(|k| unsafe {
+        let p = array_get(exts.0, k);
         (ext_idx(ctor_get(p, 0)), lean_rt::name::name_string(ctor_get(p, 1)))
     }).collect())
 }
@@ -5788,7 +5789,8 @@ pub(super) fn extension_names<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<usize, 
 /// How many persistent extensions are registered (`persistentEnvExtensionsRef`).
 fn registered_extensions<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    Ok(unsafe { array_size(*cell_val(r)) })
+    let exts = State::reference_value(r);
+    Ok(unsafe { array_size(exts.0) })
 }
 
 lean_rt::prim! {
@@ -6485,30 +6487,23 @@ fn registry_array<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], source_name: &str) -> R
         source
     };
     let reference = rt.call(source, &[])? as O;
-    let input = unsafe { *cell_val(reference) };
-    inc(input);
+    let input = State::reference_value(reference);
     dec(reference);
     if let Some(cached) = rt.host.exts.registries.get(&f)
-        && cached.input == input
+        && cached.input == input.0
     {
         let output = cached.output;
         inc(output);
-        dec(input);
         return Ok(lean_rt::prims::sys::io_ok(output) as u64);
     }
-    let result = match rt.call_ir(f, a) {
-        Ok(result) => result as O,
-        Err(error) => { dec(input); return Err(error); }
-    };
+    let result = rt.call_ir(f, a)? as O;
     if unsafe { tag(result) } == 0 {
         let output = unsafe { ctor_get(result, 0) };
         inc(output);
-        if let Some(old) = rt.host.exts.registries.insert(f, RegistryArray { source, input, output }) {
+        if let Some(old) = rt.host.exts.registries.insert(f, RegistryArray { source, input: input.into_object(), output }) {
             dec(old.input);
             dec(old.output);
         }
-    } else {
-        dec(input);
     }
     Ok(result as u64)
 }

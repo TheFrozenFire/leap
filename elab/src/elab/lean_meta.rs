@@ -972,10 +972,10 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
 
 /// The records (`Leap.newRecords`'s array, owned) of what Lean code changed from `env0_root` to `env1` (borrowed)
 /// in the extensions `taken`, besides those of the records logged since the command began.
-pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O, taken: &[(String, O, usize)]) -> lean_rt::interp::R<env::State> {
-    let names = env::State(lean_rt::prims::array::mk_array(&taken.iter().map(|&(_, o, _)| {
-        inc(o);
-        o
+pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O, taken: &[(String, env::State, usize)]) -> lean_rt::interp::R<env::State> {
+    let names = env::State(lean_rt::prims::array::mk_array(&taken.iter().map(|(_, o, _)| {
+        inc(o.0);
+        o.0
     }).collect::<Vec<_>>()));
     let since = rt.elab().command_records;
     let (recent, held) = env::recent_entries(rt, since, env1)?;
@@ -1074,10 +1074,10 @@ fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: &str) -> Vec<(NameKey, u32)> {
     let Ok(a) = rt.call(f, &[]) else { return Vec::new() };
     let mut out = Vec::new();
     unsafe {
-        let table = *cell_val(ctor_get(a as O, 1));
+        let table = env::State::reference_value(ctor_get(a as O, 1));
         let mut kvs = Vec::new();
         // `Std.HashMap` (its `Raw`: size, buckets of `AssocList`s, `cons k v tail` with tag 1).
-        let bs = ctor_get(ctor_get(table, 0), 1);
+        let bs = ctor_get(ctor_get(table.0, 0), 1);
         for i in 0..array_size(bs) {
             let mut c = array_get(bs, i);
             while !is_scalar(c) {
@@ -1086,7 +1086,7 @@ fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: &str) -> Vec<(NameKey, u32)> {
             }
         }
         let mut entries = Vec::new();
-        phm::phm_all::<Any, Any>(Ref::from_raw(ctor_get(table, 1)).cast(), &mut entries);
+        phm::phm_all::<Any, Any>(Ref::from_raw(ctor_get(table.0, 1)).cast(), &mut entries);
         kvs.extend(entries.into_iter().map(|(k, v)| (k.raw(), v.raw())));
         for (k, mut l) in kvs {
             let key = NameKey(k);
@@ -1347,6 +1347,11 @@ fn load_rt<C: Core>(images: Images) -> (Rt<MetaHost<C>>, Images) {
     .unwrap_or_else(|e| panic!("loading the meta layer: {e}"))
 }
 
+enum RuntimeInitialization {
+    Run,
+    Reuse(lean_rt::interp::InitializedConstants),
+}
+
 impl<C: Core> Meta<C> {
     fn load() -> Option<Box<Meta<C>>> {
         let path = std::env::var("LEAP_LEAN_PATH").ok()?;
@@ -1362,7 +1367,21 @@ impl<C: Core> Meta<C> {
     }
 
     fn from_images(path: &str, images: Images) -> Box<Self> {
+        Self::from_images_with_initialization(path, images, RuntimeInitialization::Run)
+    }
+
+    fn from_initialized_images(path: &str, images: Images, initialized: lean_rt::interp::InitializedConstants) -> Box<Self> {
+        Self::from_images_with_initialization(path, images, RuntimeInitialization::Reuse(initialized))
+    }
+
+    fn from_images_with_initialization(
+        path: &str, images: Images, initialization: RuntimeInitialization,
+    ) -> Box<Self> {
         let (mut rt, mut im) = load_rt::<C>(images);
+        let run_initializers = matches!(&initialization, RuntimeInitialization::Run);
+        if let RuntimeInitialization::Reuse(initialized) = initialization {
+            rt.install_initialized_constants(initialized);
+        }
         // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
         // closure's modules (`lean-native`), and the interpreter's prepared code for the rest.
         let cache = cache_dir();
@@ -1489,24 +1508,26 @@ impl<C: Core> Meta<C> {
             .find(|p| p.exists())
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let t = std::time::Instant::now();
-        let n = rt.init_order.len();
-        let failed = rt.run_inits();
-        eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
-        if std::env::var_os("LEAP_TRACE_META").is_some() {
-            for f in &failed {
-                eprintln!("[init] failed: {f}");
+        if run_initializers {
+            let t = std::time::Instant::now();
+            let n = rt.init_order.len();
+            let failed = rt.run_inits();
+            eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
+            if std::env::var_os("LEAP_TRACE_META").is_some() {
+                for f in &failed {
+                    eprintln!("[init] failed: {f}");
+                }
             }
+            let initialized_modules: Vec<_> = rt.host.im.modules().iter().map(|m| {
+                inc(m.name);
+                m.name
+            }).collect();
+            let initialized_modules = env::State(lean_rt::prims::array::mk_array(&initialized_modules));
+            let f = fun(&mut rt, "Leap.initRuntime");
+            let out = rt.call_borrowing(f, &[initialized_modules.0 as u64, bx(0) as u64])
+                .unwrap_or_else(|t| panic!("meta layer: Leap.initRuntime: {}", t.0)) as O;
+            dec(env::est_value(&mut rt, out, "the import runtime").unwrap_or_else(|t| panic!("meta layer: {}", t.0)));
         }
-        let initialized_modules: Vec<_> = rt.host.im.modules().iter().map(|m| {
-            inc(m.name);
-            m.name
-        }).collect();
-        let initialized_modules = env::State(lean_rt::prims::array::mk_array(&initialized_modules));
-        let f = fun(&mut rt, "Leap.initRuntime");
-        let out = rt.call_borrowing(f, &[initialized_modules.0 as u64, bx(0) as u64])
-            .unwrap_or_else(|t| panic!("meta layer: Leap.initRuntime: {}", t.0)) as O;
-        dec(env::est_value(&mut rt, out, "the import runtime").unwrap_or_else(|t| panic!("meta layer: {}", t.0)));
         if file_build() {
             let f = fun(&mut rt, "Lean.Elab.macroAttribute");
             let attr = env::State(rt.call(f, &[]).expect("the macro attribute") as O);

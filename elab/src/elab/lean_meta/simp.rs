@@ -340,17 +340,17 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, sext: O, env: O) -> R<Option<env::St
 }
 
 /// The value of the `IO.Ref` constant `n`.
-fn ref_const<C: Core>(rt: &mut Rt<H<C>>, n: &str) -> R<O> {
+fn ref_const<C: Core>(rt: &mut Rt<H<C>>, n: &str) -> R<env::State> {
     let Some(f) = rt.find_str(n) else { return trap(format!("no constant {n}")) };
     let r = rt.call(f, &[])? as O;
-    Ok(unsafe { *cell_val(r) })
+    Ok(env::State::reference_value(r))
 }
 
 /// The built states of the extensions in the `IO.Ref (Std.HashMap Name ScopedEnvExtension)` constant `map`.
 fn bases<C: Core>(rt: &mut Rt<H<C>>, map: &str, env: O) -> R<Vec<(O, env::State)>> {
     let m = ref_const(rt, map)?;
     let mut v = Vec::new();
-    for (n, ext) in unsafe { hashmap_entries(m) } {
+    for (n, ext) in unsafe { hashmap_entries(m.0) } {
         if let Some(s) = scoped_state(rt, ext, env)? {
             v.push((n, s));
         }
@@ -1508,7 +1508,7 @@ impl<C: Core> Elab<C> {
         let r = (|| -> R<crate::meta::R<bool>> {
             for map in ["Lean.Meta.simpExtensionMapRef", "Lean.Meta.Simp.simprocExtensionMapRef"] {
                 let m = ref_const(rt, map)?;
-                for (k, _) in unsafe { hashmap_entries(m) } {
+                for (k, _) in unsafe { hashmap_entries(m.0) } {
                     if native_name(&mut rt.host, k) == n {
                         return Ok(Ok(true));
                     }

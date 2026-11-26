@@ -73,6 +73,23 @@ enum Entry<H: Host> {
     Native(crate::native::Adapter),
 }
 
+/// Imported constant values after their initializers have run in the owner runtime.
+/// Object values are persistent or shared with a permanent reference in the owner runtime.
+pub struct InitializedConstants {
+    imported: usize,
+    directory_key: Option<blake3::Hash>,
+    values: Vec<(u32, usize, InitializedValue)>,
+}
+
+enum InitializedValue {
+    Persistent(u64),
+    Shared(u64),
+}
+
+// SAFETY: `initialized_constants` accepts only persistent or shared object values. Persistent
+// reference cells synchronize reads and writes when another runtime accesses them.
+unsafe impl Send for InitializedConstants {}
+
 impl<H: Host> Clone for Entry<H> {
     fn clone(&self) -> Self {
         *self
@@ -724,6 +741,43 @@ pub struct Rt<H: Host> {
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
         Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), background_tasks: Vec::new(), native: None, prepared: None, directory_key: None }
+    }
+
+    /// Take the imported constants' process-wide initialized values for another runtime.
+    pub fn initialized_constants(&self) -> InitializedConstants {
+        let imported = self.fns.imported_len();
+        let values = self.entry[..imported].iter().enumerate().filter_map(|(id, entry)| {
+            let value = match *entry {
+                Entry::Const(value) => {
+                    let head = self.fns[id].head.as_ref().expect("an initialized constant's declaration");
+                    if head.ret.is_obj() && !is_scalar(value as O) {
+                        assert!(unsafe { is_persistent(value as O) }, "an initialized constant must be persistent");
+                    }
+                    InitializedValue::Persistent(value)
+                }
+                Entry::ConstShared(value) => {
+                    assert!(unsafe { is_mt(value as O) }, "a shared initialized constant must be thread-safe");
+                    InitializedValue::Shared(value)
+                }
+                _ => return None,
+            };
+            Some((id as u32, self.fns[id].name as usize, value))
+        }).collect();
+        InitializedConstants { imported, directory_key: self.directory_key.clone(), values }
+    }
+
+    /// Reuse initialized import values after verifying that the imported functions have the same IDs.
+    pub fn install_initialized_constants(&mut self, initialized: InitializedConstants) {
+        assert_eq!(self.fns.imported_len(), initialized.imported, "compiler imports differ");
+        assert_eq!(self.directory_key, initialized.directory_key, "compiler function directory differs");
+        for (id, name, value) in initialized.values {
+            assert_eq!(self.fns[id as usize].name as usize, name, "compiler function numbering differs");
+            self.entry[id as usize] = match value {
+                InitializedValue::Persistent(value) => Entry::Const(value),
+                InitializedValue::Shared(value) => Entry::ConstShared(value),
+            };
+        }
+        self.init_order.clear();
     }
 
     #[inline]

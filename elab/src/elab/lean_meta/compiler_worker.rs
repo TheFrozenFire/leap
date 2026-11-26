@@ -19,11 +19,12 @@ impl<C: Core> CompilerWorker<C> {
         let path = std::env::var("LEAP_LEAN_PATH").map_err(|error| Trap(error.to_string()))?;
         let images = rt.host.im.clone();
         let expected = env::extension_names(rt)?;
+        let initialized = rt.initialized_constants();
         let imports = super::IMPORTS.with(|imports| imports.borrow().clone());
         let (jobs, requests) = channel::<Job<C>>();
         let thread = Builder::new().name("Lean compiler".into()).stack_size(crate::stack::STACK_BYTES).spawn(move || {
             super::IMPORTS.with(|value| value.replace(imports));
-            let mut meta = Meta::<C>::from_images(&path, images);
+            let mut meta = Meta::<C>::from_initialized_images(&path, images, initialized);
             let initialization = env::extension_names(&mut meta.rt).and_then(|actual| {
                 if actual == expected { Ok(()) } else { Err(Trap("compiler runtime's extension indices differ".into())) }
             });

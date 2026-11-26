@@ -99,9 +99,13 @@ mod tests {
             type Layer = super::super::super::Meta<Native>;
 
             let path = std::env::var("LEAP_LEAN_PATH").unwrap();
-            let imports = super::super::super::load_images(&path, vec!["Lean".into()]);
+            let imports = super::super::super::load_images(&path, vec!["Batteries".into()]);
             let mut main = Layer::from_images(&path, imports.clone());
             let expected = extension_names(&mut main.rt).unwrap();
+            let registry = main.rt.call(main.rt.host.fns.pexts_ref, &[]).unwrap() as usize;
+            let ignore = "Batteries.Linter.ignoreTacticKindsRef";
+            let ignore_fn = main.rt.find_str(ignore).unwrap();
+            let ignore_ref = main.rt.call(ignore_fn, &[]).unwrap() as usize;
             assert!(!expected.is_empty());
             let modules = imports.modules().as_ptr() as usize;
             let worker = super::super::super::compiler_worker::CompilerWorker::start(&mut main.rt).unwrap();
@@ -109,6 +113,9 @@ mod tests {
             let (finish, release) = std::sync::mpsc::channel();
             let task = worker.submit(&mut main.rt, move |rt| {
                 assert_eq!(rt.host.im.modules().as_ptr() as usize, modules);
+                assert_eq!(rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as usize, registry);
+                let ignore_fn = rt.find_str(ignore).unwrap();
+                assert_eq!(rt.call(ignore_fn, &[]).unwrap() as usize, ignore_ref);
                 started.send(()).unwrap();
                 release.recv().unwrap();
                 extension_names(rt)
