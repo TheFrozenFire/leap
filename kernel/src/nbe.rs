@@ -3612,7 +3612,10 @@ impl<'a> Engine<'a> {
         else {
             return Err(self.projection_error(s, n, i, "projection from non-inductive"));
         };
-        if ctors.len() != 1 || self.view().spine_len(sp) as usize != params + indices {
+        if indices != 0 {
+            return Err(self.projection_error(s, n, i, "projection from an indexed family"));
+        }
+        if ctors.len() != 1 || self.view().spine_len(sp) as usize != params {
             return Err(self.projection_error(s, n, i, "invalid structure projection"));
         }
         // An owner declared in `Prop` projects as a proposition at every
