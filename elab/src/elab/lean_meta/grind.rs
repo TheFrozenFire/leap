@@ -501,7 +501,7 @@ mod tests {
                     assert_eq!(ctor_get(ctor_get(expected, 0), 0), choice);
                 }
                 dec(actual); dec(expected);
-                unsafe { assert_eq!((*choice).rc, 1); }
+                unsafe { assert_eq!((*choice).ref_count(), 1); }
                 inc(dontcare);
                 pattern = rt.call(rt.host.hs.expr_ctor[5], &[pattern as u64, dontcare as u64]).unwrap() as O;
                 inc(dontcare);

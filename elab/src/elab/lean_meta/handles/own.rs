@@ -53,7 +53,7 @@ impl Published {
             }
             // A retained, certified predecessor already owns every immutable edge below it.
             if DELTA && o == prior { continue; }
-            let rc = unsafe { (*o).rc };
+            let rc = unsafe { (*o).ref_count() };
             if rc == 0 && (images.contains(o as usize) || persistent.contains(o as usize)) { continue; }
             if rc > 1 && self.nodes.contains(&o) { continue; }
             // Only the certification walk reads these slices. The root owns every visited edge.
@@ -102,7 +102,7 @@ impl Published {
                 persistent.insert(s.0 as usize);
                 return false;
             }
-            if (*s.0).rc == 1 { dead.push(s.0); }
+            if (*s.0).ref_count() == 1 { dead.push(s.0); }
             true
         });
         let mut fields = Vec::new();
@@ -113,7 +113,7 @@ impl Published {
                 // Only indexed children remain alive after the parent is dropped.
                 fields.retain(|p| self.nodes.contains(p));
                 drop(root);
-                dead.extend(fields.iter().copied().filter(|&p| unsafe { (*p).rc == 1 }));
+                dead.extend(fields.iter().copied().filter(|&p| unsafe { (*p).ref_count() == 1 }));
             }
         }
         self.live_after_sweep = self.nodes.len();
@@ -171,7 +171,7 @@ fn previous_field(o: O, index: usize) -> O {
 impl Objects {
     fn clear_memo(&mut self) {
         for (input, output) in self.stable.drain() {
-            if !is_scalar(output) && !output.is_null() && unsafe { (*output).rc } == 0 {
+            if !is_scalar(output) && !output.is_null() && unsafe { (*output).ref_count() } == 0 {
                 self.persistent.insert(output as usize);
             }
             dec(input as O);
@@ -434,7 +434,7 @@ impl Objects {
                 };
                 let previous = std::mem::replace(values.get_mut(&o).unwrap(), (output, stable));
                 if !previous.0.is_null() { dec(previous.0); }
-                if stable && o == output && unsafe { (*o).rc } == 0 {
+                if stable && o == output && unsafe { (*o).ref_count() } == 0 {
                     self.persistent.insert(key);
                 } else if stable && PUBLISH && compound {
                     self.published.retain(output);
@@ -478,7 +478,7 @@ mod tests {
             assert!(published.nodes.contains(&root));
             assert!(published.nodes.contains(&shared));
             assert!(!published.nodes.contains(&unique));
-            assert_eq!((*unique).rc, 1);
+            assert_eq!((*unique).ref_count(), 1);
 
             let mutable = alloc_ctor(0, 1, 0);
             ctor_set(mutable, 0, alloc_cell(REF, bx(0), bx(0)));
@@ -517,8 +517,8 @@ mod tests {
         objects.stable.insert(input as usize, output);
         objects.versions.insert(7);
         objects.clear_memo();
-        assert_eq!(unsafe { (*input).rc }, 1);
-        assert_eq!(unsafe { (*output).rc }, 1);
+        assert_eq!(unsafe { (*input).ref_count() }, 1);
+        assert_eq!(unsafe { (*output).ref_count() }, 1);
         assert_eq!(unsafe { str_ref(output) }, "output");
         assert!(objects.versions.contains(&7));
         dec(input); dec(output);

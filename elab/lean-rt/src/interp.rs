@@ -2612,7 +2612,7 @@ mod tests {
                 assert_eq!(result, value);
                 unsafe {
                     assert_eq!(*cell_val(cell), if take { bx(0) } else { value });
-                    assert_eq!((*value).rc, if take { 1 } else { 2 });
+                    assert_eq!((*value).ref_count(), if take { 1 } else { 2 });
                 }
                 dec(result); dec(cell);
             }
@@ -2665,7 +2665,7 @@ mod tests {
                     let cell = unsafe { alloc_cell(REF, old, bx(0)) };
                     unsafe {
                         set_cell_context(cell, context);
-                        if persistent { (*cell).rc = 0; }
+                        if persistent { (*cell).rc.store(0, std::sync::atomic::Ordering::Relaxed); }
                     }
                     let result = rt.call(f, &[cell as u64, value as u64]);
                     assert_eq!(result.is_err(), escaped && fail);
@@ -2674,7 +2674,7 @@ mod tests {
                     unsafe {
                         assert_eq!(*cell_val(cell), if escaped && fail { old } else { value });
                         assert_eq!(cell_context(cell), if escaped { ESCAPED_CONTEXT } else { 7 });
-                        if persistent { (*cell).rc = 1; }
+                        if persistent { (*cell).rc.store(1, std::sync::atomic::Ordering::Relaxed); }
                     }
                     dec(cell);
                     assert!(unsafe { is_exclusive(old) && is_exclusive(value) });
@@ -2758,12 +2758,12 @@ mod tests {
                         unsafe {
                             assert_eq!(tag(result), 7);
                             for i in 0..fields as usize { assert_eq!(ctor_get(result, i), input); }
-                            assert_eq!((*input).rc, fields as i32 + 1);
+                            assert_eq!((*input).ref_count(), fields as i32 + 1);
                         }
                         assert!(rt.frames.is_empty());
                         assert_eq!(rt.stack.top, 0);
                         dec(result);
-                        unsafe { assert_eq!((*input).rc, 1); }
+                        unsafe { assert_eq!((*input).ref_count(), 1); }
                         dec(input);
                     }
                 }
@@ -2795,7 +2795,7 @@ mod tests {
                     let input = mk_string("tail result");
                     let result = rt.call_borrowing(if nested { caller } else { tail }, &[input as u64]).unwrap() as O;
                     assert_eq!(result, input);
-                    unsafe { assert_eq!((*input).rc, 2); }
+                    unsafe { assert_eq!((*input).ref_count(), 2); }
                     dec(result); dec(input);
                     assert!(rt.frames.is_empty());
                     assert_eq!(rt.stack.top, 0);
@@ -2910,7 +2910,7 @@ mod tests {
             let args = if f == full { vec![bx(0) as u64, value as u64] } else { vec![value as u64] };
             let out = rt.call_borrowing(f, &args).unwrap() as O;
             assert_eq!(out, value);
-            unsafe { assert_eq!((*value).rc, 2); }
+            unsafe { assert_eq!((*value).ref_count(), 2); }
             dec(out);
         }
         dec(value);
@@ -2939,7 +2939,7 @@ mod tests {
         let value = mk_string("borrowed by the extern");
         let result = rt.call_borrowing(f, &[value as u64]).unwrap() as O;
         assert_eq!(result, value);
-        unsafe { assert_eq!((*value).rc, 2); }
+        unsafe { assert_eq!((*value).ref_count(), 2); }
         dec(result);
         dec(value);
     }
@@ -2968,7 +2968,7 @@ mod tests {
             for _ in 0..3 {
                 let out = rt.call_borrowing(f, &[parent as u64]).unwrap() as O;
                 assert_eq!(out, child);
-                unsafe { assert_eq!((*parent).rc, 1); assert_eq!((*child).rc, 2); }
+                unsafe { assert_eq!((*parent).ref_count(), 1); assert_eq!((*child).ref_count(), 2); }
                 dec(out);
                 assert!(rt.frames.is_empty());
             }
@@ -2977,7 +2977,7 @@ mod tests {
             for _ in 0..3 {
                 inc(parent);
                 assert_eq!(rt.call(f, &[parent as u64]).unwrap_err().0, "borrowed failure");
-                unsafe { assert_eq!((*parent).rc, 1); }
+                unsafe { assert_eq!((*parent).ref_count(), 1); }
             }
             dec(parent);
             assert!(rt.frames.is_empty());
@@ -3017,7 +3017,7 @@ mod tests {
                     let value = mk_string("owned argument");
                     inc(value);
                     assert_eq!(rt.call(f, &[value as u64]).unwrap_err().0, "native failure");
-                    unsafe { assert_eq!((*value).rc, 1); }
+                    unsafe { assert_eq!((*value).ref_count(), 1); }
                     dec(value);
                     assert!(rt.frames.is_empty());
                     assert!(rt.trap_frames().starts_with("failed_native"));
@@ -3060,13 +3060,13 @@ mod tests {
                         if shared { inc(parent); }
                         let result = rt.call(f, &[parent as u64]).unwrap() as O;
                         assert_eq!(result, value);
-                        unsafe { assert_eq!((*value).rc, 1 + count as i32 + if shared { 2 } else { 0 }); }
+                        unsafe { assert_eq!((*value).ref_count(), 1 + count as i32 + if shared { 2 } else { 0 }); }
                         if shared {
                             unsafe { assert_eq!(ctor_get(parent, 0), value); assert_eq!(ctor_get(parent, 1), value); }
                             dec(parent);
                         }
                         for _ in 0..count { dec(result); }
-                        unsafe { assert_eq!((*value).rc, 1); }
+                        unsafe { assert_eq!((*value).ref_count(), 1); }
                         dec(value);
                     }
                 }
@@ -3115,7 +3115,7 @@ mod tests {
                         unsafe { for (i, &value) in values.iter().enumerate() { assert_eq!(ctor_get(result, i), value); } }
                         dec(result);
                         if shared { dec(closure); }
-                        for value in values { unsafe { assert_eq!((*value).rc, 1); } dec(value); }
+                        for value in values { unsafe { assert_eq!((*value).ref_count(), 1); } dec(value); }
                         assert!(rt.frames.is_empty());
                     }
                     let fail = named(&mut rt, "closure_failure");
@@ -3135,7 +3135,7 @@ mod tests {
                         for &value in &values[fixed..] { inc(value); }
                         assert_eq!(rt.apply(closure, &values[fixed..]).unwrap_err().0, "closure failure");
                         if shared { dec(closure); }
-                        for value in values { unsafe { assert_eq!((*value).rc, 1); } dec(value); }
+                        for value in values { unsafe { assert_eq!((*value).ref_count(), 1); } dec(value); }
                         assert!(rt.frames.is_empty());
                         assert_eq!(rt.trap_frames(), "closure_failure");
                     }
@@ -3282,7 +3282,7 @@ mod tests {
                         assert_eq!(rt.call_borrowing(f, &[input as u64]).unwrap(), if dependent { 7 } else { 9 });
                         if input == external { assert_eq!(rt.host.0, if dependent { vec![0] } else { vec![0, 1] }); }
                         else { assert!(rt.host.0.is_empty()); }
-                        unsafe { assert_eq!((*root).rc, 1); assert_eq!((*child).rc, 1); }
+                        unsafe { assert_eq!((*root).ref_count(), 1); assert_eq!((*child).ref_count(), 1); }
                     }
                 }
                 dec(external); dec(root);
@@ -3314,7 +3314,7 @@ mod tests {
                     if shared { inc(value); }
                     let result = rt.call(f, &[value as u64]).unwrap();
                     assert_eq!(result, if !default_first && u32::from(shared) == explicit { u64::from(shared) } else { 17 });
-                    unsafe { assert_eq!((*value).rc, if shared { 2 } else { 1 }); }
+                    unsafe { assert_eq!((*value).ref_count(), if shared { 2 } else { 1 }); }
                     if shared { dec(value); }
                 }
                 dec(value);
@@ -3479,7 +3479,7 @@ mod tests {
                 if shared { inc(closure); }
                 let result = rt.call(parent, &[closure as u64, bx(0) as u64]).unwrap() as O;
                 assert_eq!(result, capture);
-                assert_eq!(unsafe { (*capture).rc }, if shared { 2 } else { 1 });
+                assert_eq!(unsafe { (*capture).ref_count() }, if shared { 2 } else { 1 });
                 if shared { assert_eq!(unsafe { *closure_args(closure) }, capture); dec(closure); }
                 dec(result);
                 assert_eq!(rt.stack.top, 0);
@@ -3531,7 +3531,7 @@ mod tests {
             let capture = mk_string("tail capture");
             let result = rt.call(if nested { parent } else { f }, &[capture as u64, bx(count) as u64]).unwrap() as O;
             assert_eq!(result, capture);
-            assert_eq!(unsafe { (*capture).rc }, 1);
+            assert_eq!(unsafe { (*capture).ref_count() }, 1);
             dec(result);
             assert_eq!(rt.stack.top, 0);
             assert!(rt.frames.is_empty());
@@ -3817,9 +3817,9 @@ mod tests {
             inc(root);
             let result = rt.cleanup_annotations(root).unwrap();
             assert_eq!(result, ty);
-            assert_eq!((*root).rc, 1);
+            assert_eq!((*root).ref_count(), 1);
             dec(root);
-            assert_eq!((*ty).rc, 2);
+            assert_eq!((*ty).ref_count(), 2);
             dec(result);
             dec(ty);
 
@@ -3984,8 +3984,8 @@ mod tests {
             assert!(!rt.expr_is_app_of(app, name).unwrap());
             assert!(!rt.expr_is_app_of(view, name).unwrap());
             dec(name);
-            assert_eq!((*metadata).rc, 1);
-            assert_eq!((*head).rc, 1);
+            assert_eq!((*metadata).ref_count(), 1);
+            assert_eq!((*head).ref_count(), 1);
             dec(outer); dec(view); dec(app);
         }
     }
@@ -4039,7 +4039,7 @@ mod tests {
                         let index = if usize { i as u64 } else { bx(i) as u64 };
                         let value = rt.call_borrowing(f, &[array as u64, index]).unwrap() as O;
                         assert_eq!(value, [first, second][i]);
-                        unsafe { assert_eq!((*value).rc, if owned { 2 } else { 1 }); }
+                        unsafe { assert_eq!((*value).ref_count(), if owned { 2 } else { 1 }); }
                         if owned { dec(value); }
                     }
                     dec(array);

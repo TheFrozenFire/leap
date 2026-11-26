@@ -35,18 +35,18 @@ fn context_maps_release_each_owned_reference_at_declaration_end() {
     assert_eq!(sync.converted_prefix(&[slot]), Some((1, Ctx(1))));
     assert_eq!(sync.converted_prefix(&[slot, slot]), Some((1, Ctx(1))));
     assert_eq!(sync.converted_prefix(&[bx(0), slot]), None);
-    assert_eq!(unsafe { (*lctx).rc }, 2);
+    assert_eq!(unsafe { (*lctx).ref_count() }, 2);
     sync.cache_context(lctx, Ctx(2));
-    assert_eq!(unsafe { (*lctx).rc }, 2);
+    assert_eq!(unsafe { (*lctx).ref_count() }, 2);
     assert_eq!(sync.ctx_of[&(lctx as usize)], Ctx(2));
     inc(lctx);
     sync.lctx_of.insert(2, lctx);
     sync.end_declaration();
-    assert_eq!(unsafe { (*lctx).rc }, 1);
+    assert_eq!(unsafe { (*lctx).ref_count() }, 1);
     assert!(sync.ctx_of.is_empty());
     assert_eq!(sync.converted_prefix(&[slot]), None);
     sync.end_declaration();
-    assert_eq!(unsafe { (*lctx).rc }, 1);
+    assert_eq!(unsafe { (*lctx).ref_count() }, 1);
     dec(lctx);
 }
 

@@ -75,7 +75,7 @@ pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
     if is_scalar(o) {
         return Name::ANON;
     }
-    let persistent = unsafe { (*o).rc == 0 };
+    let persistent = unsafe { (*o).ref_count() == 0 };
     let address = o as usize;
     let persistent_slot = address.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - NAME_MEMO_BITS);
     if persistent {

@@ -453,7 +453,7 @@ mod tests {
             });
             assert_eq!(result.is_err(), failure != 0);
             assert_eq!(calls, 2, "each external is converted once");
-            assert_eq!(unsafe { (*value).rc }, 1, "the caller owns the only remaining reference");
+            assert_eq!(unsafe { (*value).ref_count() }, 1, "the caller owns the only remaining reference");
             dec(root);
             dec(value);
         }
@@ -527,7 +527,7 @@ mod tests {
             assert_eq!(mpz_value(array_get(a, 1)), num_bigint::BigInt::from(-1) << 100);
             assert_eq!(str_ref(array_get(a, 2)), "handle");
             assert_eq!(array_get(a, 3), bx(5));
-            assert_eq!((*a).rc, 0);
+            assert_eq!((*a).ref_count(), 0);
             libc::munmap(r.begin as *mut libc::c_void, r.size);
         }
         std::fs::remove_dir_all(dir).unwrap();

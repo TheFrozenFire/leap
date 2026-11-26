@@ -969,14 +969,14 @@ mod tests {
         let env = State(mk(0, &[base, retained(), task, async_consts, bx(6), bx(7), bx(8)], 0));
         let template = environment_template(env.0);
         drop(env);
-        assert_eq!(unsafe { (*state.0).rc }, 1, "the template must not retain overwritten native state");
+        assert_eq!(unsafe { (*state.0).ref_count() }, 1, "the template must not retain overwritten native state");
         unsafe {
             let kernel = ctor_get(ctor_get(template.0, 0), 0);
             assert_eq!([ctor_get(kernel, 1), ctor_get(kernel, 4), ctor_get(kernel, 5)], [bx(2), bx(3), bx(4)]);
             assert_eq!(*ctor_scalar(kernel, 6, 0), 1);
             let map = ctor_get(template.0, 3);
             assert_eq!([ctor_get(map, 0), ctor_get(map, 1)], [collection, bx(0)]);
-            assert_eq!((*collection).rc, 1, "the template keeps the collection as the base of later views");
+            assert_eq!((*collection).ref_count(), 1, "the template keeps the collection as the base of later views");
             for i in 4..7 { assert_eq!(ctor_get(template.0, i), bx(i + 2)); }
         }
     }
@@ -1006,7 +1006,7 @@ mod tests {
         assert!(exts.found.contains(found));
         dec(found);
         assert_eq!(exts.checked_env.as_ref().map(|s| s.object.0), Some(checked.0));
-        assert_eq!(unsafe { (*checked.0).rc }, 2);
+        assert_eq!(unsafe { (*checked.0).ref_count() }, 2);
         assert_eq!(captured.order.as_ptr(), exts.order.as_ptr());
         assert!(captured.is_current(&exts));
         let project = exts.intern_module("Project");
@@ -1023,7 +1023,7 @@ mod tests {
         assert!(!captured.added_at.contains_key(&20));
         exts.forget_terms();
         assert!(exts.checked_env.is_none());
-        assert_eq!(unsafe { (*checked.0).rc }, 1);
+        assert_eq!(unsafe { (*checked.0).ref_count() }, 1);
     }
 
     #[test]
@@ -1068,12 +1068,12 @@ mod tests {
             dec(root);
             rt.host.exts.realizations.end_declaration();
             rt.host.exts.collect_versions();
-            assert_eq!(unsafe { (*state).rc }, 2);
+            assert_eq!(unsafe { (*state).ref_count() }, 2);
             assert_eq!(rt.host.exts.versions[index - 1][&0].0, state);
             dec(retained);
             rt.host.exts.collect_versions();
             assert!(rt.host.exts.versions[index - 1].is_empty());
-            assert_eq!(unsafe { (*state).rc }, 1);
+            assert_eq!(unsafe { (*state).ref_count() }, 1);
             dec(state);
             let tasks = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.tasks")).unwrap();
             let out = rt.call_borrowing(tasks, &[bx(0) as u64]).unwrap();
@@ -1140,14 +1140,14 @@ mod tests {
             let constant = lookup_constant(rt, frozen, auxiliary).unwrap().unwrap();
             assert_eq!(unsafe { tag(constant.0) }, 0);
             // Ours and the frozen context's kept answer, which a second lookup returns.
-            assert_eq!(unsafe { (*constant.0).rc }, 2);
+            assert_eq!(unsafe { (*constant.0).ref_count() }, 2);
             let again = lookup_constant(rt, frozen, auxiliary).unwrap().unwrap();
             assert_eq!(again.0, constant.0);
             drop(again);
             let map = unsafe { ctor_get(ctor_get(ctor_get(frozen, 0), 0), 0) };
             let from_map = constants_find(rt, map, auxiliary).unwrap().unwrap();
             assert_eq!(unsafe { tag(from_map.0) }, 0);
-            assert_eq!(unsafe { (*from_map.0).rc }, 1);
+            assert_eq!(unsafe { (*from_map.0).ref_count() }, 1);
             drop(constant);
             drop(from_map);
             let temporary = mk_string("isolated constant cache");
@@ -1156,7 +1156,7 @@ mod tests {
                 assert!(rt.host.exts.consts.insert(u32::MAX, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, temporary)).is_none());
                 Ok(())
             }).unwrap();
-            assert_eq!(unsafe { (*temporary).rc }, 1);
+            assert_eq!(unsafe { (*temporary).ref_count() }, 1);
             dec(temporary);
             let state = mk_string("isolated extension state");
             let descriptor = mk_string("isolated extension descriptor");
@@ -1167,10 +1167,10 @@ mod tests {
                 assert!(rt.host.exts.applied.insert(usize::MAX, (descriptor, 0)).is_none());
                 Ok(State::retain(state))
             }).unwrap();
-            assert_eq!(unsafe { (*state).rc }, 2);
-            assert_eq!(unsafe { (*descriptor).rc }, 1);
+            assert_eq!(unsafe { (*state).ref_count() }, 2);
+            assert_eq!(unsafe { (*descriptor).ref_count() }, 1);
             drop(retained);
-            assert_eq!(unsafe { (*state).rc }, 1);
+            assert_eq!(unsafe { (*state).ref_count() }, 1);
             dec(state);
             dec(descriptor);
             let borrowed = mk_string("isolated built-state lookup");
@@ -1181,9 +1181,9 @@ mod tests {
                 assert!(rt.host.exts.base.insert(index, State(borrowed)).is_none());
                 Ok(built_state(rt, ext, frozen)?.unwrap())
             }).unwrap();
-            assert_eq!(unsafe { (*borrowed).rc }, 2);
+            assert_eq!(unsafe { (*borrowed).ref_count() }, 2);
             drop(retained);
-            assert_eq!(unsafe { (*borrowed).rc }, 1);
+            assert_eq!(unsafe { (*borrowed).ref_count() }, 1);
             dec(borrowed);
             dec(ext);
             let discarded = mk_string("failed realization extension state");
@@ -1193,7 +1193,7 @@ mod tests {
                 trap("realization fixture failure")
             });
             assert!(result.is_err());
-            assert_eq!(unsafe { (*discarded).rc }, 1);
+            assert_eq!(unsafe { (*discarded).ref_count() }, 1);
             dec(discarded);
             let id = scope(frozen);
             let branch = rt.host.exts.push_version(Default::default(), id);

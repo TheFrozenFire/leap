@@ -485,7 +485,7 @@ impl<C: Core> Sync<C> {
 
 /// Whether Lean code holds the context `obj` besides the version's reference.
 fn held(obj: O) -> bool {
-    !is_scalar(obj) && unsafe { (*obj).rc != 1 }
+    !is_scalar(obj) && unsafe { (*obj).ref_count() != 1 }
 }
 
 fn kind_byte(k: MKind) -> u64 {

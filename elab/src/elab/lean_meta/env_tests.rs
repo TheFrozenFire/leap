@@ -14,7 +14,7 @@ fn persistent_registry_retains_its_source_and_tracks_replacements() {
     let mut exts = Exts::default();
     assert_eq!(exts.persistent_descriptor(input, 4), Some(first));
     assert_eq!(exts.persistent_descriptor(input, 5), None);
-    assert_eq!(unsafe { (*input).rc }, 2);
+    assert_eq!(unsafe { (*input).ref_count() }, 2);
     // Copy-on-write replacement at the same length must invalidate even a cached absence.
     let replacement = descriptor(5, "replacement");
     let next = unsafe { lean_rt::prims::array::exclusive(input, 0) };
@@ -61,7 +61,7 @@ fn extension_versions_live_with_their_environments_and_release_nested_branches()
     assert!(exts.versions[outer_index - 1].is_empty());
     assert!(exts.versions[second_index - 1].is_empty());
     assert!(exts.versions.iter().all(|v| v.ptr_eq(&exts.empty_version)));
-    assert_eq!(unsafe { (*state).rc }, 1);
+    assert_eq!(unsafe { (*state).ref_count() }, 1);
     dec(state);
 }
 
@@ -87,14 +87,14 @@ fn owned_extension_updates_reuse_unique_versions_and_preserve_shared_branches() 
         let next = mk_string("next"); inc(next);
         let unique = rt.call(set, &[bx(0) as u64, ext as u64, original as u64, next as u64]).unwrap() as O;
         assert_eq!(unique, original);
-        assert_eq!(unsafe { (*first).rc }, 1);
+        assert_eq!(unsafe { (*first).ref_count() }, 1);
         inc(unique);
         let branch = rt.call(set, &[bx(0) as u64, ext as u64, unique as u64, bx(19) as u64]).unwrap() as O;
         assert_ne!(branch, unique);
         assert_eq!(state(rt, ext, exts_version(unique).unwrap()).unwrap().0, next);
         assert_eq!(state(rt, ext, exts_version(branch).unwrap()).unwrap().0, bx(19));
         fn identity(_: &mut Rt<H<Native>>, args: &[u64]) -> R<u64> {
-            assert_eq!(unsafe { (*(args[0] as O)).rc }, 2);
+            assert_eq!(unsafe { (*(args[0] as O)).ref_count() }, 2);
             Ok(args[0])
         }
         let identity_id = rt.fun_id(lean_rt::images::mk_name("extensionTestIdentity"));
@@ -105,7 +105,7 @@ fn owned_extension_updates_reuse_unique_versions_and_preserve_shared_branches() 
         assert_eq!(state(rt, ext, exts_version(modified).unwrap()).unwrap().0, next);
         dec(modified); dec(branch);
         rt.host.exts.collect_versions();
-        assert_eq!(unsafe { (*next).rc }, 1);
+        assert_eq!(unsafe { (*next).ref_count() }, 1);
         dec(next); dec(first); dec(ext);
     }).unwrap().join().unwrap();
 }
@@ -257,7 +257,7 @@ fn declaration_reset_releases_only_dead_extension_versions() {
     exts.end_declaration();
     assert!(exts.versions[0].is_empty());
     assert_eq!(exts.versions[1][&3].0, root);
-    unsafe { assert!(!is_persistent(root)); assert_eq!((*root).rc, 2); }
+    unsafe { assert!(!is_persistent(root)); assert_eq!((*root).ref_count(), 2); }
     let next = mk(0, &[bx(8)], 0);
     inc(next);
     let mut branch = exts.versions[1].clone();
@@ -267,10 +267,10 @@ fn declaration_reset_releases_only_dead_extension_versions() {
     dec(dead);
     exts.end_declaration();
     assert!(exts.versions[dead_index - 1].is_empty());
-    unsafe { assert_eq!((*next).rc, 1); assert_eq!((*root).rc, 2); }
+    unsafe { assert_eq!((*next).ref_count(), 1); assert_eq!((*root).ref_count(), 2); }
     dec(live);
     exts.end_declaration();
-    unsafe { assert_eq!((*root).rc, 1); }
+    unsafe { assert_eq!((*root).ref_count(), 1); }
     dec(root); dec(next);
 }
 
@@ -308,7 +308,7 @@ fn reset_releases_auxiliary_constant_objects_and_keeps_imported_constant_version
     exts.imported_consts.insert((2, false), imported);
     exts.forget_terms();
     assert!(exts.consts.is_empty());
-    assert_eq!(unsafe { (*local).rc }, 1);
+    assert_eq!(unsafe { (*local).ref_count() }, 1);
     assert_eq!(exts.imported_consts[&(2, false)], imported);
     dec(local);
     dec(imported);
@@ -386,17 +386,17 @@ fn ordered_entries_release_each_project_field_when_the_last_reader_leaves() {
         let fields = [empty_array_literal(), project.0, project.0];
         let cached = OrderedEntries::new(&fields, vec![project.0, project.0], false);
         let reader = keep_reader.then(|| cached.array.clone());
-        assert_eq!(unsafe { (*project.0).rc }, 3);
+        assert_eq!(unsafe { (*project.0).ref_count() }, 3);
         drop(cached);
         if let Some(reader) = reader {
             assert_eq!(unsafe { array_size(reader.0) }, fields.len());
             for (i, field) in fields.into_iter().enumerate() {
                 assert_eq!(unsafe { array_get(reader.0, i) }, field);
             }
-            assert_eq!(unsafe { (*project.0).rc }, 3);
+            assert_eq!(unsafe { (*project.0).ref_count() }, 3);
             drop(reader);
         }
-        assert_eq!(unsafe { (*project.0).rc }, 1);
+        assert_eq!(unsafe { (*project.0).ref_count() }, 1);
     }
 }
 
@@ -420,7 +420,7 @@ fn ordered_entries_share_only_closed_empty_fields_and_preserve_reader_updates() 
     assert_ne!(short.array.0, mixed.array.0);
     assert_eq!(unsafe { array_get(mixed.array.0, 1) }, local.0);
     drop(mixed);
-    assert_eq!(unsafe { (*local.0).rc }, 1);
+    assert_eq!(unsafe { (*local.0).ref_count() }, 1);
 }
 
 #[test]

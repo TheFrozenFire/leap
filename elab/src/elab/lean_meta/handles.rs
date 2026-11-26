@@ -1501,17 +1501,17 @@ mod tests {
         outer.retain_variable_name(unsafe { Ref::from_raw(name) });
         outer.mvar_name.insert(1, name);
         outer.mvar_of.insert(NameKey(name), 1);
-        assert_eq!(unsafe { (*name).rc }, 2);
+        assert_eq!(unsafe { (*name).ref_count() }, 2);
         let mut isolated = Handles::default();
         outer.swap_context(&mut isolated);
         outer.end_declaration();
-        assert_eq!(unsafe { (*name).rc }, 2);
+        assert_eq!(unsafe { (*name).ref_count() }, 2);
         assert_eq!(isolated.mvar_name[&1], name);
         isolated.end_declaration();
-        assert_eq!(unsafe { (*name).rc }, 1);
+        assert_eq!(unsafe { (*name).ref_count() }, 1);
         outer.retain_variable_name(unsafe { Ref::from_raw(name) });
         drop(outer);
-        assert_eq!(unsafe { (*name).rc }, 1);
+        assert_eq!(unsafe { (*name).ref_count() }, 1);
         assert_eq!(lean_rt::name::name_string(name), "a_local_name");
         dec(name);
     }
@@ -1607,7 +1607,7 @@ mod tests {
             inc(value);
             h.lits.insert(1, unsafe { Obj::from_raw(value) });
         }
-        assert_eq!(unsafe { (*value).rc }, 1);
+        assert_eq!(unsafe { (*value).ref_count() }, 1);
         assert_eq!(unsafe { ctor_get(value, 0) }, bx(42));
         dec(value);
     }
@@ -1631,7 +1631,7 @@ mod tests {
             let first = literal(h, term, E::Nat(42));
             let second = literal(h, term, E::Nat(42));
             assert!(first.borrow().same(second.borrow()));
-            assert_eq!(unsafe { (*first.borrow().raw()).rc }, 3);
+            assert_eq!(unsafe { (*first.borrow().raw()).ref_count() }, 3);
             h.hs.collect_lasting();
             assert_eq!(first.borrow().field(0).raw(), bx(42));
             drop((first, second));
@@ -1641,7 +1641,7 @@ mod tests {
             let first = levels(h, us);
             let second = levels(h, us);
             assert!(first.borrow().same(second.borrow()));
-            assert_eq!(unsafe { (*first.borrow().raw()).rc }, 3);
+            assert_eq!(unsafe { (*first.borrow().raw()).ref_count() }, 3);
             h.hs.collect_lasting();
             assert!(h.hs.lists[&us.0].borrow().same(first.borrow()));
             drop((first, second));
@@ -1663,9 +1663,9 @@ mod tests {
             h.hs.retain_variable_name(unsafe { Ref::from_raw(name) });
             h.hs.mvar_name.insert(42, name);
             let goals = super::super::lean_goals(h, &[42]);
-            assert_eq!(unsafe { (*name).rc }, 3);
+            assert_eq!(unsafe { (*name).ref_count() }, 3);
             h.hs.end_declaration();
-            assert_eq!(unsafe { (*name).rc }, 2);
+            assert_eq!(unsafe { (*name).ref_count() }, 2);
             dec(name);
             assert_eq!(lean_rt::name::name_string(unsafe { ctor_get(goals, 0) }), "imported_goal");
             dec(goals);
@@ -1684,7 +1684,7 @@ mod tests {
         h.collect_lasting();
         assert!(!h.lasting.contains_key(&1));
         assert_eq!(h.lasting[&2], child);
-        assert_eq!(unsafe { (*child).rc }, 2);
+        assert_eq!(unsafe { (*child).ref_count() }, 2);
         let next = lasting(&mut h, K_EXPR, 3);
         assert_eq!(unsafe { external_data(next) }, slot);
         dec(next); dec(child);
@@ -1721,7 +1721,7 @@ mod tests {
         dec(first);
         h.collect_lasting();
         assert_eq!(h.lasting[&1], second);
-        assert_eq!(unsafe { (*second).rc }, 2);
+        assert_eq!(unsafe { (*second).ref_count() }, 2);
         dec(second);
         h.collect_lasting();
         assert!(h.lasting.is_empty());
@@ -1767,8 +1767,8 @@ mod tests {
             h.collect_conversions();
             assert_eq!(h.conv_held.iter().map(|o| o.borrow().raw()).collect::<Vec<_>>(), vec![leaf, live]);
             assert!(!h.conv.contains_key(&(dead as usize)));
-            assert_eq!((*leaf).rc, 2);
-            assert_eq!((*live).rc, 2);
+            assert_eq!((*leaf).ref_count(), 2);
+            assert_eq!((*live).ref_count(), 2);
             dec(live);
             h.collect_conversions();
             assert!(h.conv.is_empty());
@@ -1805,9 +1805,9 @@ mod tests {
                 assert_eq!(to_expr(h, Ref::from_raw(root)).unwrap(), expected);
                 assert_eq!(h.hs.conv.len(), 1);
                 assert_eq!(h.hs.conv[&(leaf as usize)], expected_leaf);
-                assert_eq!((*root).rc, 1);
-                assert_eq!((*branch).rc, 1);
-                assert_eq!((*leaf).rc, 3);
+                assert_eq!((*root).ref_count(), 1);
+                assert_eq!((*branch).ref_count(), 1);
+                assert_eq!((*leaf).ref_count(), 3);
                 inc(root);
                 assert_eq!(to_expr(h, Ref::from_raw(root)).unwrap(), expected);
                 assert_eq!(h.hs.conv.len(), 2);
@@ -1890,7 +1890,7 @@ mod tests {
         h.collect_unused();
         assert!(!h.local.contains_key(&1));
         assert_eq!(h.local[&2], child);
-        assert_eq!(unsafe { (*child).rc }, 2);
+        assert_eq!(unsafe { (*child).ref_count() }, 2);
         let next = local(&mut h, K_EXPR, 3);
         assert_eq!(unsafe { external_data(next) }, i);
         dec(next); dec(child);
@@ -1925,7 +1925,7 @@ mod tests {
         let handle = local(&mut h, K_EXPR, 1);
         h.end_declaration();
         assert!(live(unsafe { Ref::from_raw(handle) }).is_err());
-        assert_eq!(unsafe { (*handle).rc }, 1);
+        assert_eq!(unsafe { (*handle).ref_count() }, 1);
         dec(handle);
     }
 

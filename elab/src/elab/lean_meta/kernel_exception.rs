@@ -369,10 +369,10 @@ mod tests {
             let f = super::super::fun(rt, "Leap.FrameSpec.coreState");
             let state = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
             let core_ref = env::State(unsafe { alloc_cell(REF, state, bx(0)) });
-            let references = unsafe { (*core_ctx.0).rc };
+            let references = unsafe { (*core_ctx.0).ref_count() };
             for _ in 0..3 {
                 super::super::options::with_core(rt, core_ctx.0, core_ref.0, |_| Ok(())).unwrap().unwrap();
-                assert_eq!(unsafe { (*core_ctx.0).rc }, references, "an option query must borrow its context");
+                assert_eq!(unsafe { (*core_ctx.0).ref_count() }, references, "an option query must borrow its context");
             }
             let f = super::super::fun(rt, "Leap.FrameSpec.command");
             let out = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
@@ -380,7 +380,7 @@ mod tests {
             let (ctx, state) = unsafe { (ctor_get(pair.0, 0), ctor_get(pair.0, 1)) };
             let reference = env::State(unsafe { inc(state); alloc_cell(REF, state, bx(0)) });
             let args = [bx(0) as u64, ctx as u64, reference.0 as u64, bx(0) as u64];
-            let references = unsafe { (*ctx).rc };
+            let references = unsafe { (*ctx).ref_count() };
             for _ in 0..3 {
                 let f = super::super::fun(rt, "Leap.parserEntriesCommand._boxed");
                 let closure = super::super::closure(rt, f).unwrap();
@@ -388,8 +388,8 @@ mod tests {
                 let empty = lean_rt::prims::array::mk_array(&[]);
                 let out = env::State(rt.apply(closure, &[empty, bx(0), ctx, reference.0, bx(0)]).unwrap());
                 assert_eq!(unsafe { tag(out.0) }, 0);
-                assert_eq!(unsafe { (*reference.0).rc }, 1, "a command closure must consume its arguments");
-                assert_eq!(unsafe { (*ctx).rc }, references);
+                assert_eq!(unsafe { (*reference.0).ref_count() }, 1, "a command closure must consume its arguments");
+                assert_eq!(unsafe { (*ctx).ref_count() }, references);
             }
             let environment = env::environment(rt, crate::name::Name::ANON).unwrap();
             for name in ["Leap.commandOptions", "Lean.Name.isAnonymous"] {
@@ -399,10 +399,10 @@ mod tests {
                 let closure = unsafe { ctor_get(result.0, 0) };
                 inc(closure);
                 let input = if lean_rt::name::name_string(name.0) == "Leap.commandOptions" { state } else { name.0 };
-                let references = unsafe { (*input).rc };
+                let references = unsafe { (*input).ref_count() };
                 inc(input);
                 let value = env::State(rt.apply(closure, &[input]).unwrap());
-                assert_eq!(unsafe { (*input).rc }, references, "evalConst closures consume their arguments");
+                assert_eq!(unsafe { (*input).ref_count() }, references, "evalConst closures consume their arguments");
                 if input == name.0 { assert_eq!(value.0, bx(0)); }
             }
             drop(environment);
@@ -411,7 +411,7 @@ mod tests {
             for _ in 0..3 {
                 let out = env::State(log(rt, &args, &report).unwrap() as O);
                 assert_eq!(unsafe { tag(out.0) }, 0);
-                assert_eq!(unsafe { (*reference.0).rc }, 1, "logging must borrow the command reference");
+                assert_eq!(unsafe { (*reference.0).ref_count() }, 1, "logging must borrow the command reference");
             }
             drop(reference);
             drop(pair);

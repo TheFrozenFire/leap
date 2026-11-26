@@ -157,7 +157,7 @@ impl FrozenContexts {
         // A context only this set holds is in no tree any more (a persistent one, rc 0, lives on): release those once
         // the set doubles.
         if self.owned.len() >= self.live_after_sweep.saturating_mul(2).max(64) {
-            self.owned.retain(|&o| unsafe { (*(o as O)).rc != 1 } || { dec(o as O); false });
+            self.owned.retain(|&o| unsafe { (*(o as O)).ref_count() != 1 } || { dec(o as O); false });
             self.live_after_sweep = self.owned.len();
         }
         if self.owned.insert(m as usize) {

@@ -445,7 +445,7 @@ fn schedule<H: Host>(rt: &mut Rt<H>, task: Obj) -> R<()> {
     let t = task.borrow().raw();
     let action = unsafe { Ref::from_raw(*cell_fun(t)) };
     let kind = action.tag();
-    if kind & IO == 0 && unsafe { (*t).rc == 1 } {
+    if kind & IO == 0 && unsafe { (*t).ref_count() == 1 } {
         rt.tasks.contexts.remove(&(t as usize));
         return Ok(());
     }
@@ -498,7 +498,7 @@ fn run_dropped_promises<H: Host>(rt: &mut Rt<H>) -> R<()> {
 fn start_task<H: Host>(rt: &mut Rt<H>, task: Obj) -> bool {
     let t = task.borrow().raw();
     let host = rt.tasks.contexts.remove(&(t as usize)).expect("a scheduled task's host state");
-    if unsafe { (*t).rc == 1 && tag(*cell_fun(t)) & IO == 0 } {
+    if unsafe { (*t).ref_count() == 1 && tag(*cell_fun(t)) & IO == 0 } {
         return false;
     }
     spawn(rt, task, host, move |rt| advance(rt, t));
