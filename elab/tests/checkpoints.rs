@@ -1127,6 +1127,11 @@ fn suppress_compilation_elaborates_declarations() {
     check_project(&[("CompPoly", include_str!("fixtures/suppress_compilation.lean"))]);
 }
 
+#[test]
+fn direct_declaration_uses_the_callers_command_state() {
+    check_project(&[("CompPoly", include_str!("fixtures/forwarded_declaration.lean"))]);
+}
+
 /// A synchronous `addDecl` of a decidability instance applied to its arguments in the wrong order is refused, as
 /// stock refuses it, for a concrete instance and for an instance hypothesis over a relation; in order, it is accepted.
 /// Lean code's synchronous `addDecl` of `Nat.decLt` with its arguments swapped, at a `Π` type and at `DecidableRel`,
@@ -1297,4 +1302,10 @@ fn lean_mvar_decl_keeps_scope_args() {
 #[test]
 fn dsimp_visits_assigned_metavariable_lambdas() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_binder_domain_backward_rfl.lean"))]);
+}
+
+/// A `simp` argument that fails to elaborate is dropped with the messages its elaboration logged.
+#[test]
+fn failed_simp_argument_drops_its_messages() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_arg_failure_restores_messages.lean"))]);
 }

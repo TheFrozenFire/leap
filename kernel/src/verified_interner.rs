@@ -90,6 +90,21 @@ verified_impl! {
             else if let Some(base)=Arc::get_mut(&mut self.base) {base.remove(key);true}
             else {false}
         }
+        // Remove both bindings when the base is mutable. Otherwise only a
+        // tail-only key can be removed while preserving the inherited base.
+        pub fn remove_exact(&mut self,key:&K) -> (result:bool)
+        []
+        {
+            if !self.private {
+                if let Some(base)=Arc::get_mut(&mut self.base) {
+                    self.tail.remove(key);
+                    base.remove(key);
+                    return true;
+                }
+            }
+            if self.base.get(key).is_some() {false}
+            else {self.tail.remove(key).is_some()}
+        }
         pub fn fork(&self) -> (result:Self)
         [requires self.frozen(),ensures result.frozen(),]
         {
