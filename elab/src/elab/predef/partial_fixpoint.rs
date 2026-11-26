@@ -331,7 +331,10 @@ impl<C: Core> Elab<C> {
                         let h = self.m.new_mvar(goal, MKind::SyntheticOpaque);
                         let hid = self.mvar_id(h);
                         self.solve_mono(hid).map_err(|ex| match ex {
-                            crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Could not prove '{}' to be monotone in its recursive calls:\n{m}", self.m.st_ref().names.display(p.name)).into()),
+                            crate::meta::Ex::Error(m) => {
+                                let m = self.error_text(&m).to_owned();
+                                crate::meta::Ex::Error(format!("Could not prove '{}' to be monotone in its recursive calls:\n{m}", self.m.st_ref().names.display(p.name)).into())
+                            }
                             ex => ex,
                         })?;
                         self.m.instantiate_mvars(h)
@@ -426,7 +429,14 @@ impl<C: Core> Elab<C> {
         for &nm in &names {
             self.ensure_eqn_reserved_names_available(nm)?;
         }
-        if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !clique.iter().all(|p| self.m.is_prop(p.ty)) {
+        let mut all_props = true;
+        for p in clique {
+            if !self.m.is_prop(p.ty)? {
+                all_props = false;
+                break;
+            }
+        }
+        if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !all_props {
             let info = std::rc::Rc::new(EqnInfo {
                 decl_names: names.clone(),
                 non_rec: non_rec_name,

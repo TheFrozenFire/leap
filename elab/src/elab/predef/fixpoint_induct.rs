@@ -93,7 +93,7 @@ impl<C: Core> Elab<C> {
             let result = me.partial_correctness_decl(name, theorem, induct);
             me.m.set_lctx(ctx);
             let decl = result.map_err(|e| match e {
-                crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive partial correctness theorem (please report this issue)\n{m}").into()),
+                crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive partial correctness theorem (please report this issue)\n{}", me.error_text(&m)).into()),
                 e => e,
             })?;
             me.add_realized_const(name, decl)
@@ -232,7 +232,7 @@ impl<C: Core> Elab<C> {
         };
         self.m.set_lctx(saved);
         let value = r.map_err(|e| match e {
-            crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive fixpoint induction principle (please report this issue)\n{m}").into()),
+            crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive fixpoint induction principle (please report this issue)\n{}", self.error_text(&m)).into()),
             e => e,
         })?;
         let ty = self.m.infer(value)?;

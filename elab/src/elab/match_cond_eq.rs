@@ -173,7 +173,7 @@ impl<C: Core> Elab<C> {
         let h_eq = self.m.st().app(h_eq, h);
         let mut gs = vec![g];
         let (next, proof, holes) = self.rewrite_core(g, target, h_eq, false, &Default::default())?;
-        let holes = self.finish_rewrite_goals(holes);
+        let holes = self.finish_rewrite_goals(holes)?;
         self.replace_target_eq(g, target, next, proof, holes, &mut gs)?;
         Ok(gs)
     }

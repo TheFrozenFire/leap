@@ -12,3 +12,6 @@ marks its start in that directory and waits for the other's, so that one lane ca
     repeat
       if (← (System.FilePath.mk dir / "b").pathExists) then break
       IO.sleep 50
+    -- With `LEAP_TEST_LANE_EXIT` set, lane 0 ends here for good.
+    if (← IO.getEnv "LEAP_TEST_LANE_EXIT").isSome && ((← IO.getEnv "LEAP_BUILD_STRIPE").getD "").startsWith "0/" then
+      IO.Process.exit 3

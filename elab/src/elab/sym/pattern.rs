@@ -162,7 +162,7 @@ impl<C: Core> Elab<C> {
         let check_type_mask = mask.iter().any(|&b| b).then_some(mask);
         let saved = self.m.lctx();
         let (xs, _) = self.sym_forall_bounded(ty, var_types.len());
-        let var_infos = self.proof_inst_arg_info(&xs);
+        let var_infos = self.proof_inst_arg_info(&xs)?;
         self.m.set_lctx(saved);
         Ok(Pattern { level_params, var_types, var_infos, pattern, fn_infos: Rc::new(fn_infos), check_type_mask })
     }

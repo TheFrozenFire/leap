@@ -67,7 +67,7 @@ impl<C: Core> Host for ElabHost<'_, C> {
             }
         }
         self.e.apply_out(std::mem::take(out)).and_then(|()| self.e.finish_command()).map_err(|e| match e {
-            crate::meta::Ex::Error(m) => m.to_string().into(),
+            crate::meta::Ex::Error(m) => super::Error { at: None, message: m },
             _ => "syntax command elaboration postponed or out of fuel".into(),
         })
     }
@@ -162,7 +162,7 @@ impl<C: Core> Elab<C> {
         })();
         let mut x = match r {
             Ok(x) => self.m.instantiate_mvars(x),
-            Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {m}").into()),
+            Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {}", self.error_text(&m)).into()),
             Err(_) => return Err("elaboration: postponed or out of fuel".into()),
         };
         let (mut lparams, mut ty, mut aux_before, mut custom_hints) = (Vec::new(), ty, None, None);
@@ -185,10 +185,11 @@ impl<C: Core> Elab<C> {
                 },
                 termination: crate::elab::predef::TerminationHints::none(),
             };
-            let elab = self.let_rec_closure(vec![main]).map_err(|e| match e {
-                crate::meta::Ex::Error(m) => format!("elaboration: {m}"),
-                _ => "elaboration: postponed or out of fuel".into(),
-            })?;
+            let elab = match self.let_rec_closure(vec![main]) {
+                Ok(elab) => elab,
+                Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {}", self.error_text(&m)).into()),
+                Err(_) => return Err("elaboration: postponed or out of fuel".into()),
+            };
             lparams = elab.lparams;
             ty = elab.ty;
             x = elab.value;
@@ -205,7 +206,11 @@ impl<C: Core> Elab<C> {
                 return Err("elaboration: an auxiliary declaration has metavariables left".into());
             }
             let kind = a.const_kind(value);
-            out.push((Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported));
+            let c = Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
+            // `addDecl`'s `warnIfUsesSorry`, at the command.
+            let reference = me.get_ref().clone();
+            me.warn_if_uses_sorry(&reference, &[&c])?;
+            out.push((c, a.exported));
             Ok(())
         };
         let mut aux_iter = aux_all.into_iter();
@@ -218,6 +223,8 @@ impl<C: Core> Elab<C> {
         }
         let hints = custom_hints.unwrap_or_else(|| self.regular_hints(x));
         let c = Const { name: decl, lparams, ty, kind: crate::env::Kind::Def { value: x, hints, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
+        let reference = self.get_ref().clone();
+        self.warn_if_uses_sorry(&reference, &[&c])?;
         let exported = self.syntax_export(&c, attrs);
         out.push((c, exported));
         for a in aux_iter {
@@ -347,8 +354,8 @@ impl<C: Core> Elab<C> {
     /// A syntax command's error, at its syntax.
     pub(crate) fn syntax_error<T>(&mut self, e: super::Error) -> crate::meta::R<T> {
         match &e.at {
-            Some(at) => self.with_ref(at, |_| crate::meta::err(e.message)),
-            None => crate::meta::err(e.message),
+            Some(at) => self.with_ref(at, |_| Err(crate::meta::Ex::Error(e.message))),
+            None => Err(crate::meta::Ex::Error(e.message)),
         }
     }
 
@@ -368,6 +375,10 @@ impl<C: Core> Elab<C> {
     }
 
     fn apply_out(&mut self, out: Out) -> crate::meta::R<()> {
+        // `elabDeclareSyntaxCat` registers the category (`registerParserCategory`) before it elaborates anything.
+        let (categories, entries): (Vec<_>, Vec<_>) =
+            out.parser.iter().cloned().partition(|(e, _)| matches!(e, crate::parse::state::Entry::Category { .. }));
+        self.lean_meta_parser_entries(&categories)?;
         // Parser declaration attributes may inspect whether the declaration already exists.
         let mut after_attrs = Vec::new();
         for (decl, attrs) in out.attrs {
@@ -426,10 +437,19 @@ impl<C: Core> Elab<C> {
         });
         self.decl_attrs = previous;
         publication?;
+        // `declareSyntaxCatQuotParser` elaborates the category's quotation parser, compiled and registered, before the
+        // category's definition, which `addPreDefDocs` documents once it is compiled.
+        let registered = !categories.is_empty();
+        if registered {
+            self.compile_queued(self.compile_queue.len())?;
+            self.lean_meta_parser_entries(&entries)?;
+        }
         // The doc comments, as the elaboration of the definitions the command expands to adds them.
         for (decl, doc) in out.docs {
             let doc = self.command_syntax(&doc)?;
-            self.add_markdown_doc_comment(decl, doc)?;
+            // A syntax declaration's comment documents no parameters.
+            let binders = Syntax::node(self.k.null, Vec::new());
+            self.add_doc_comment(decl, doc, binders)?;
         }
         // The declarations' other attributes after type checking, before the parser attributes (applied after
         // compilation) register the parsers and their kinds.
@@ -443,11 +463,11 @@ impl<C: Core> Elab<C> {
                 }
             })?;
         }
-        // Lean's parser extension takes them up for the rest of the command's Lean code: a parser once its
-        // declaration is compiled (the parser attributes apply after compilation), the others at once.
-        let (parsers, now): (Vec<_>, Vec<_>) = out.parser.iter().cloned().partition(|(e, _)| matches!(e, crate::parse::state::Entry::Parser { .. }));
-        self.lean_meta_parser_entries(&now)?;
-        self.after_compile_parsers.extend(parsers);
+        // Otherwise Lean's parser extension takes up a parser and the node kinds it adds once the parser's
+        // declaration is compiled: the parser attribute applies after compilation, and adds them.
+        if !registered {
+            self.after_compile_parsers.extend(entries);
+        }
         for (e, k) in out.parser {
             let layer = self.m.local_entry_layer();
             self.effects.parser.push(ParserEffect::Register(e, k, layer));
@@ -477,7 +497,7 @@ impl<C: Core> Elab<C> {
         // What the command made stays, after the errors Lean logs, each at its syntax.
         for e in out.errors {
             let at = e.at.unwrap_or_else(|| self.get_ref().clone());
-            self.log_at(&at, crate::elab::log::Severity::Error, e.message.into())?;
+            self.log_at(&at, crate::elab::log::Severity::Error, e.message)?;
         }
         Ok(())
     }

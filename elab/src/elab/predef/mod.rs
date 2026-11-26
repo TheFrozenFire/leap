@@ -56,6 +56,8 @@ pub struct Modifiers {
     pub nonrec: bool,
     /// The attribute instances, as written.
     pub attrs: Vec<Syntax>,
+    /// The doc comment (`docString?`), which `addPreDefDocs` adds once the definition is compiled.
+    pub doc: Option<Syntax>,
 }
 
 /// A `termination_by` clause (Lean's `TerminationBy`).
@@ -151,6 +153,22 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `checkAllDeclNamesDistinct`: two declarations of the block with one user name (a private one counting
+    /// as its user name) are an error, logged at the first and thrown at the second.
+    fn check_all_decl_names_distinct(&mut self, preds: &[PreDef]) -> R<()> {
+        let mut names: rustc_hash::FxHashMap<Name, Syntax> = Default::default();
+        for p in preds {
+            let user = self.private_to_user(p.name);
+            if let Some(dup) = names.get(&user).cloned() {
+                let msg = format!("`mutual` block contains two declarations of the same name `{}`", self.m.st_ref().names.display(user));
+                self.log_at(&dup, super::log::Severity::Error, msg.clone().into())?;
+                return self.with_ref(&p.ref_, |_| err(msg));
+            }
+            names.insert(user, p.ref_.clone());
+        }
+        Ok(())
+    }
+
     /// Lean's `ensureReservedNameAvailable`: the reserved name `decl.suffix` is not declared already.
     pub(super) fn ensure_reserved_name_available(&mut self, decl: Name, suffix: &str) -> R<()> {
         let reserved = self.m.st().names.str(decl, suffix);
@@ -173,6 +191,9 @@ impl<C: Core> Elab<C> {
     /// constant made goes through `add_aux_decl` except the declaration being elaborated (`decl_name`), which is
     /// returned.
     pub fn add_pre_definitions(&mut self, preds: Vec<PreDef>) -> R<Elaborated> {
+        // `elabMutualDef`'s `checkAllDeclNamesDistinct` on `MutualClosure.main`'s pre-definitions, `let rec`s and `where`
+        // declarations included.
+        self.check_all_decl_names_distinct(&preds)?;
         let target = self.decl_name;
         if self.m.opts().trace_definition_body {
             let lctx = self.m.lctx();
@@ -205,7 +226,8 @@ impl<C: Core> Elab<C> {
         for clique in self.partition_pre_defs(&preds) {
             let clique: Vec<PreDef> = clique.into_iter().map(|i| preds[i].clone()).collect();
             let members = clique.iter().map(|p| (p.name, p.modifiers.attrs.clone())).collect();
-            let mut group = PreDefGroup { members, ..Default::default() };
+            let docs = clique.iter().filter_map(|p| p.modifiers.doc.clone().map(|d| (p.name, d, p.binders.clone()))).collect();
+            let mut group = PreDefGroup { members, docs, ..Default::default() };
             if clique.len() == 1 && !self.mentions_any(clique[0].value, &[clique[0].name]) {
                 let mut p = clique.into_iter().next().unwrap();
                 // The declaration may refer to a different member of the original mutual block.
@@ -426,7 +448,7 @@ impl<C: Core> Elab<C> {
         }
         self.add_and_compile_partial_rec(clique)?;
         for (p, &pos) in clique.iter().zip(&nr.rec_arg_pos) {
-            if p.kind == DeclKind::Theorem || self.m.is_prop(p.ty) {
+            if p.kind == DeclKind::Theorem || self.m.is_prop(p.ty)? {
                 continue;
             }
             let mut p = p.clone();
@@ -461,7 +483,14 @@ impl<C: Core> Elab<C> {
         for &n in &names {
             self.ensure_eqn_reserved_names_available(n)?;
         }
-        if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !clique.iter().all(|p| self.m.is_prop(p.ty)) {
+        let mut all_props = true;
+        for p in clique {
+            if !self.m.is_prop(p.ty)? {
+                all_props = false;
+                break;
+            }
+        }
+        if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !all_props {
             for &n in &names {
                 self.rec_eqn_infos.insert(n, info.clone());
             }
@@ -501,7 +530,7 @@ impl<C: Core> Elab<C> {
             self.clean_pre_def(&mut q, false)?;
             clean.push(q);
         }
-        if !self.m.is_prop(unary_pre.ty) {
+        if !self.m.is_prop(unary_pre.ty)? {
             // `WF.mkUnfoldEq` and `mkBinaryUnfoldEq`, at the reference recursion runs at.
             (|me: &mut Self| -> R<()> {
                 let proved = me.wf_mk_unfold_eq(&unary_pre, unary_name, unary_value, unary_value, &preprocessed)?;
@@ -510,7 +539,7 @@ impl<C: Core> Elab<C> {
                 }
                 let pending: Vec<(Name, Expr)> = clean.iter().map(|p| p.name).zip(values.iter().copied()).collect();
                 for (p, &v) in clean.iter().zip(&values) {
-                    if p.name != unary_name && p.kind != DeclKind::Theorem && !me.m.is_prop(p.ty) {
+                    if p.name != unary_name && p.kind != DeclKind::Theorem && !me.m.is_prop(p.ty)? {
                         if proved {
                             me.wf_mk_binary_unfold_eq(p, v, unary_name, &pending)?;
                         } else {
@@ -549,7 +578,7 @@ impl<C: Core> Elab<C> {
     fn add_non_rec(&mut self, p: PreDef, target: Name, all: Block, cache_proofs: bool, compile: bool, cleanup_value: bool) -> R<Option<Elaborated>> {
         let mut p = p;
         p.value = self.abstract_nested_proofs_pre_def(&p, cache_proofs)?;
-        if cleanup_value && self.m.opts().cleanup_let_to_have && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty) {
+        if cleanup_value && self.m.opts().cleanup_let_to_have && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty)? {
             p.value = self.m.let_to_have(p.value)?;
         }
         self.add_decl_non_rec(p, target, all, compile)
@@ -566,7 +595,7 @@ impl<C: Core> Elab<C> {
             DeclKind::Theorem => AuxKind::Thm,
             DeclKind::Opaque => AuxKind::Opaque,
             DeclKind::Abbrev => AuxKind::Def(Hints::Abbrev),
-            DeclKind::Instance if self.m.is_prop(p.ty) => AuxKind::Thm,
+            DeclKind::Instance if self.m.is_prop(p.ty)? => AuxKind::Thm,
             DeclKind::Def | DeclKind::Instance => AuxKind::Def(Hints::Regular(self.max_height(p.value) + 1)),
         };
         let compiled = compile && p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable;

@@ -456,7 +456,7 @@ impl Meta {
         }
         let sty = self.lth_type(r, st)?;
         let sty = self.whnf(sty);
-        let prop = self.is_prop(sty);
+        let prop = self.is_prop(sty)?;
         let failed = |me: &mut Self| -> R<Res> {
             let p = me.st().mk(E::Proj(s, i, r.expr));
             let (p, sty) = (me.instantiate_mvars(p), me.instantiate_mvars(sty));
@@ -484,7 +484,7 @@ impl Meta {
             }
             let E::Pi(_, _, dom, body) = self.st_ref().get(ct) else { return failed(self) };
             let dom = self.st().instantiate_rev(dom, &args[j..k]);
-            if prop && !self.is_prop(dom) {
+            if prop && !self.is_prop(dom)? {
                 return failed(self);
             }
             args.push(self.st().mk(E::Proj(s, k as u32, r.expr)));

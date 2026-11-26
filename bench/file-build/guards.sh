@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# guards.sh [BASE]: measure the named guard modules and their import closures against BASE on one VM. BASE is by default
-# the main this checkout last merged (its merge base with origin/main), so that the comparison is of the checkout's own
-# changes, as land's is (land passes the main it merged): main's landings since would show as the checkout's.
+# REMOTE_VM=VM guards.sh [BASE]: the landing guard (guard-run.sh, guard-results.py), on VM, your own Boat VM: build the
+# named guard modules and their import closures, and Lean core's, on this checkout, and run the Lean-test sample here
+# and on BASE. BASE is by default the main this checkout last merged (its merge base with origin/main), as land's is
+# (land passes the main it merged).
 set -euo pipefail
+: "${REMOTE_VM:?guards.sh runs on your own VM: REMOTE_VM=ID}"
 here=$(cd "$(dirname "$0")" && pwd)
 top=$(git -C "$here" rev-parse --show-toplevel)
 cd "$top"
@@ -22,14 +24,11 @@ clean=false
 key="$head $base $SHARED_PINNED"
 cached() {
   [ "$(cat "$out/key" 2>/dev/null)" = "$key" ] || return 1
-  local project artifact
+  local project
   for project in comppoly compstark aeneas; do
-    for artifact in status.jsonl memory.json memory-samples.jsonl trace.jsonl; do
-      [ -s "$out/files/$project/$artifact" ] && [ -s "$out/reference/files/$project/$artifact" ] || return 1
-    done
+    [ -s "$out/files/$project/status.jsonl" ] || return 1
   done
-  [ -s "$out/lean-tests/ours-0.jsonl" ] && [ -s "$out/reference/lean-tests/ours-0.jsonl" ] &&
-    [ -s "$out/dependencies/status.jsonl" ] && [ -s "$out/reference/dependencies/status.jsonl" ]
+  [ -s "$out/lean-tests/ours-0.jsonl" ] && [ -s "$out/reference/lean-tests/ours-0.jsonl" ] && [ -s "$out/dependencies/status.jsonl" ]
 }
 if [ "$clean" = true ] && cached; then
   echo "guard results: $out (same revisions and inputs)"
@@ -42,15 +41,20 @@ else
   tests=()
   [ -z "$latest" ] || mapfile -t tests < <(awk '{print $2}' "$(dirname "$latest")/passes.txt" |
     grep -iE 'trace|try|task|delab|eval|grind|simp|match|deriv|lint' | awk '{a[NR] = $0} END {s = NR > 100 ? NR / 100 : 1; for (i = 1; i <= NR; i += s) print a[int(i)]}')
+  # The sample's results on BASE, kept per BASE, shared data and sample for two days.
+  refs=$HOME/code/leap-scratch/guard-reference
+  mkdir -p "$refs"
+  find "$refs" -mindepth 1 -maxdepth 1 -mtime +2 -exec rm -rf {} +
+  refkey=${base:0:12}-g$SHARED_PINNED-$(printf '%s\n' "${tests[@]}" | sha256sum | cut -c1-16)
   stage=$(mktemp -d "$(dirname "$out")/.guard.XXXXXXXX")
   trap 'rm -rf "$stage"; shared_unpin' EXIT
   status=0
-  env -u REMOTE_SHARED_WRITER -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
-    RUSTFLAGS=-Ctarget-cpu=x86-64-v3 REMOTE_BUILD=release REMOTE_EXCLUSIVE=1 "$top/bench/remote/remote-run" "$here/guard-run.sh" "$stage" "$base" "${tests[@]}" 8>&- || status=$?
+  env -u REMOTE_SHARED_WRITER -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS REMOTE_INPUT="$refs" \
+    "$top/bench/remote/remote-run" "$here/guard-run.sh" "$stage" "$base" "$refkey" "${tests[@]}" 8>&- || status=$?
   if [ "$status" = 0 ] && [ "$clean" = true ]; then printf '%s\n' "$key" > "$stage/key"; fi
   rm -rf "$out"
   mv "$stage" "$out"
   echo "guard results: $out"
   [ "$status" = 0 ] || exit "$status"
 fi
-python3 -B "$here/guard-results.py" "$out" "$base" "$head"
+python3 -B "$here/guard-results.py" "$out"

@@ -135,7 +135,7 @@ impl<C: Core> Elab<C> {
             let mut hyps = Vec::new();
             for f in fields {
                 let lhs = self.mk_projection(x, f)?;
-                if !self.m.is_proof(lhs) {
+                if !self.m.is_proof(lhs)? {
                     let rhs = self.mk_projection(y, f)?;
                     hyps.push((f, self.mk_eq_heq(lhs, rhs)?));
                 }
@@ -154,7 +154,10 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         self.set_exporting(exporting);
         let (ty, value) = match result {
-            Err(Ex::Error(e)) => return err(format!("Failed to generate an `ext` theorem for `{}`: {e}", self.m.st_ref().names.display(structure))),
+            Err(Ex::Error(e)) => {
+                let e = self.error_text(&e).to_owned();
+                return err(format!("Failed to generate an `ext` theorem for `{}`: {e}", self.m.st_ref().names.display(structure)));
+            }
             r => r?,
         };
         let exported = if self.m.st_ref().names.is_private(name) {
@@ -275,7 +278,7 @@ impl<C: Core> Elab<C> {
             }
         }
         for (&h, &id) in hyps.iter().zip(&hyp_ids) {
-            if !self.m.is_proof(h) {
+            if !self.m.is_proof(h)? {
                 return self.throw_msg(crate::md![
                     "Argument `", h, "` is not a proof, but all arguments after `", x, "` and `", y, "` must be proofs",
                 ]);

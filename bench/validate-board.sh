@@ -4,7 +4,7 @@
 # own imports and compatible with stock; each part's numbers are against stock's baseline for the processor it ran on
 # (cpus.txt). Compares passes.txt with the previous run's (beside OUT, at the closest ancestor of OUT's revision, named
 # in OUT/previous), writes the items it lost to OUT/newly-failing.txt (an rc-check or interp item followed by its
-# report, indented; an rc-check or rc-check-interp report is new unless the previous run reported on that project
+# report, indented; an rc-check, rc-check-interp or heap-check report is new unless the previous run reported on that project
 # too) and, when the previous run read another generation of the shared data, OUT/generation-changed.txt, and
 # prints the changes and the headline numbers. Removes the bulky outputs; the term and verification gates'
 # gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions) and each project's file-build
@@ -56,7 +56,7 @@ def of_missing(item):
     project = rest.split(' ', 1)[0]
     return (kind == 'term' and 'term' in missing) or (kind == 'verification' and f'verification-{project}' in missing) or \
         (kind in ('built', 'compatible') and f'files-{project}' in missing) or \
-        (kind in ('rc-check', 'rc-check-interp', 'interp') and kind in missing)
+        (kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp') and kind in missing)
 sys.dont_write_bytecode = True
 sys.path.insert(0, f'{repo}/bench')
 from passes import passes
@@ -79,14 +79,14 @@ if runs:
     prev = max(runs, key=lambda x: x[0])[1]
     before = {x for x in (prev / 'passes.txt').read_text().splitlines() if not of_missing(x)}
     # An rc-check report is new unless the previous run reported on that project too.
-    for kind in ('rc-check', 'rc-check-interp'):
+    for kind in ('rc-check', 'rc-check-interp', 'heap-check'):
         if kind not in missing:
             reported = {r.stem for r in (prev / kind).glob('*.report')}
             before |= {f'{kind} {p.stem}' for p in (out / kind).glob('*.log') if p.stem not in ('build', *reported)}
     def report(item):
         kind, rest = item.split(' ', 1)
         r = out / kind / f'{rest}.report'
-        return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if kind in ('rc-check', 'rc-check-interp', 'interp') and r.exists() else ''
+        return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp') and r.exists() else ''
     if missing:
         print(f'INCOMPLETE: parts {" ".join(missing)} did not complete; the comparison leaves their items out')
     (out / 'previous').write_text(f'{prev.name}\n')
@@ -139,6 +139,6 @@ EOF
 find "$out/term" "$out/verification" -type f ! -name gate.jsonl ! -name elab.jsonl -delete 2>/dev/null || true
 find "$out/term" "$out/verification" -depth -type d -empty -delete 2>/dev/null || true
 find "$out/files" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl ! -name trace.jsonl ! -name wall.json -exec rm -rf {} +
-find "$out/rc-check" "$out/rc-check-interp" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl -exec rm -rf {} + 2>/dev/null || true
+find "$out/rc-check" "$out/rc-check-interp" "$out/heap-check" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl -exec rm -rf {} + 2>/dev/null || true
 rm -rf "$out"/interp/*/verification "$out"/interp/*/files
 rm -rf "$b"

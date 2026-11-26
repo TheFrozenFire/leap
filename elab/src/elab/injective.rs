@@ -109,7 +109,7 @@ impl<C: Core> Elab<C> {
         let heq_name = self.m.n("HEq");
         for (j, (&a1, &a2)) in args1.iter().zip(&args2).enumerate() {
             let at = self.m.infer(a1)?;
-            if self.m.is_prop(at) || a1 == a2 {
+            if self.m.is_prop(at)? || a1 == a2 {
                 continue;
             }
             let e = self.mk_eq_heq(a1, a2)?;
@@ -381,7 +381,7 @@ impl<C: Core> Elab<C> {
         let mut eqs = Vec::new();
         for j in i..s.args1.len() {
             let at = self.m.infer(s.args1[j])?;
-            if self.m.is_prop(at) || s.args1[j] == s.args2[j] {
+            if self.m.is_prop(at)? || s.args1[j] == s.args2[j] {
                 continue;
             }
             let u = self.m.get_level(at)?;
@@ -434,7 +434,11 @@ impl<C: Core> Elab<C> {
             let hc = self.m.push_local(hn, conj, None, BI::Default, false);
             // The first equated field from `i` on; the fields before it from `i` on are shared or proofs, for which
             // the first fields stand.
-            let j = (i..n).find(|&j| s.args1[j] != s.args2[j] && !self.m.is_proof(s.args1[j])).expect("an equated field");
+            let mut j = i;
+            while j < n && (s.args1[j] == s.args2[j] || self.m.is_proof(s.args1[j])?) {
+                j += 1;
+            }
+            assert!(j < n, "an equated field");
             let mut pre2: Vec<Expr> = cur[..i].to_vec();
             pre2.extend(&s.args1[i..=j]);
             let rest = self.inj_r(s, j + 1, &pre2)?;
