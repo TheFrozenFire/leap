@@ -176,7 +176,7 @@ impl<C: Core> Elab<C> {
             let bt = self.m.infer(body)?;
             let motive = self.m.mk_lambda(&[x, h], bt)?;
             let (e_new, prf) = if is_dep {
-                if cx.cast_mode == CastMode::Proofs && !self.m.is_prop(bt) {
+                if cx.cast_mode == CastMode::Proofs && !self.m.is_prop(bt)? {
                     return err("rw!: will not cast a term that is not a proof (castMode := .proofs)");
                 }
                 let Some(cb) = self.dr_cast_back(&mut cx, body, bt)? else { return err("rw!: internal error: the body should mention the pattern") };
@@ -357,7 +357,7 @@ impl<C: Core> Elab<C> {
         if self.dr_defeq_default(te2, et)? {
             return Ok(e2);
         }
-        if cx.cast_mode == CastMode::Proofs && !self.m.is_prop(te2) {
+        if cx.cast_mode == CastMode::Proofs && !self.m.is_prop(te2)? {
             return err("rw!: will not cast a term that is not a proof (castMode := .proofs)");
         }
         match self.dr_cast_back(cx, e2, te2)? {

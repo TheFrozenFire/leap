@@ -318,7 +318,7 @@ impl Meta {
 
     // Function information.
 
-    pub fn fun_info(&mut self, f: Expr, nargs: usize) -> FunInfo {
+    pub fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo> {
         // The information depends on a constant's levels only through which binder types are propositions, and
         // an unassigned universe metavariable is never known to be zero, like a parameter: such heads share the
         // information of the head with a canonical parameter in their place.
@@ -335,7 +335,7 @@ impl Meta {
         let key = (f, nargs as u32);
         let cacheable = !self.st.ex.has_any_mvar(f);
         if cacheable && let Some(fi) = self.dq.fun_info.get(&key) {
-            return fi.clone();
+            return Ok(fi.clone());
         }
         let ckey = match self.st.get(f) {
             E::Const(c, us) if cacheable && !self.is_hidden(c) => {
@@ -353,22 +353,29 @@ impl Meta {
         {
             let fi = fi.clone();
             self.dq.fun_info.insert(key, fi.clone());
-            return fi;
+            return Ok(fi);
         }
-        let fi = Rc::new(self.compute_fun_info(f, nargs));
+        let fi = Rc::new(self.compute_fun_info(f, nargs)?);
         if cacheable {
             self.dq.fun_info.insert(key, fi.clone());
         }
         if let Some(k) = ckey {
             self.dq.const_fun_info.insert(k, (fi.clone(), self.found.clone()));
         }
-        fi
+        Ok(fi)
     }
-    fn compute_fun_info(&mut self, f: Expr, nargs: usize) -> Vec<ParamInfo> {
-        let Ok(mut ft) = self.infer(f) else { return Vec::new() };
+    /// `getFunInfoAux`: errors inferring the types it inspects are its own.
+    fn compute_fun_info(&mut self, f: Expr, nargs: usize) -> R<Vec<ParamInfo>> {
+        let ft = self.infer(f)?;
         let saved = self.lctx;
         let old = self.transparency;
         self.transparency = self.transparency.max(T::Default);
+        let r = self.fun_info_params(ft, nargs);
+        self.transparency = old;
+        self.lctx = saved;
+        r
+    }
+    fn fun_info_params(&mut self, mut ft: Expr, nargs: usize) -> R<Vec<ParamInfo>> {
         let mut out: Vec<ParamInfo> = Vec::with_capacity(nargs);
         let mut fvars: Vec<u32> = Vec::new();
         let mut ho: Vec<u32> = Vec::new();
@@ -390,7 +397,7 @@ impl Meta {
             let dep_ho = !ho.is_empty() && ho.iter().any(|&h| self.mentions_fvar(d, h));
             let class = self.is_class(d);
             let is_inst = class.is_some() && !bi.is_explicit();
-            let is_prop = self.is_prop(d);
+            let is_prop = self.is_prop(d)?;
             let h = self.push_local_raw(x, d, None, bi);
             let hid = self.fvar_id(h);
             out.push(ParamInfo { bi, is_prop, is_inst, ho_out: false, dep_ho_out: dep_ho });
@@ -405,8 +412,8 @@ impl Meta {
                     if outs.contains(&(i as u32))
                         && let E::FVar(y) = self.st.get(a)
                         && let Some(idx) = fvars.iter().position(|&z| z == y)
-                        && let Ok(at) = self.infer(a)
                     {
+                        let at = self.infer(a)?;
                         let at = self.whnf(at);
                         if matches!(self.st.get(at), E::Pi(..)) {
                             out[idx].ho_out = true;
@@ -419,9 +426,7 @@ impl Meta {
             hs.push(h);
             ft = b;
         }
-        self.transparency = old;
-        self.lctx = saved;
-        out
+        Ok(out)
     }
     pub fn mentions_fvar_pub(&self, e: Expr, x: u32) -> bool {
         self.mentions_fvar(e, x)
@@ -519,7 +524,7 @@ impl Meta {
         if a1.len() != a2.len() {
             return Ok(false);
         }
-        let fi = self.fun_info(f, a1.len());
+        let fi = self.fun_info(f, a1.len())?;
         let mut post_impl = Vec::new();
         let mut post_ho = Vec::new();
         for (i, info) in fi.iter().enumerate() {
@@ -1277,7 +1282,7 @@ impl Meta {
                 let xt = self.infer(x)?;
                 let xt = self.whnf(xt);
                 let pt = self.infer(e)?;
-                if self.is_prop(xt) && !self.is_prop(pt) {
+                if self.is_prop(xt)? && !self.is_prop(pt)? {
                     return Err(Ex::Error("invalid projection".into()));
                 }
                 Ok(())
@@ -1678,7 +1683,7 @@ impl Meta {
     }
 
     fn proof_irrel(&mut self, t: Expr, s: Expr) -> R<LB> {
-        if self.cfg.no_proof_irrel || !self.is_proof(t) {
+        if self.cfg.no_proof_irrel || !self.is_proof(t)? {
             return Ok(LB::Undef);
         }
         let tt = self.infer(t)?;
@@ -2442,7 +2447,7 @@ impl Meta {
             for i in nparams as usize..bargs.len() {
                 let j = (i - nparams as usize) as u32;
                 let proj = me.mk_proj_fn(induct, us, &bargs[..nparams as usize], j, a);
-                if me.is_proof(proj) && !me.is_abstracted_unassigned_mvar(bargs[i]) {
+                if me.is_proof(proj)? && !me.is_abstracted_unassigned_mvar(bargs[i]) {
                     continue;
                 }
                 if !me.is_def_eq(proj, bargs[i])? {

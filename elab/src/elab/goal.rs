@@ -905,7 +905,7 @@ mod dependency_tests {
         let target = el.m.st.app(family, from_target);
         let goal = el.m.new_mvar(target, MKind::SyntheticOpaque);
         let id = el.mvar_id(goal);
-        assert_eq!(el.nondep_prop_hyps(id), [independent, dependent, have].map(|e| el.m.fvar_id(e)));
+        assert_eq!(el.nondep_prop_hyps(id).unwrap(), [independent, dependent, have].map(|e| el.m.fvar_id(e)));
     }
 
     #[test]

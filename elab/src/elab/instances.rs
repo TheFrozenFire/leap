@@ -420,7 +420,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn winnow_core(&mut self, e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
-        if self.m.is_proof(e) {
+        if self.m.is_proof(e)? {
             return Ok(self.m.st().bvar(0));
         }
         Ok(match self.m.st_ref().get(e) {
@@ -443,7 +443,7 @@ impl<C: Core> Elab<C> {
                     fty = body;
                     let arg = args[i];
                     let is_sort = matches!(self.m.st_ref().get(arg), E::Sort(_));
-                    if (bi == BI::Default || (!is_sort && self.is_type_former(arg)?)) && !self.m.is_proof(arg) {
+                    if (bi == BI::Default || (!is_sort && self.is_type_former(arg)?)) && !self.m.is_proof(arg)? {
                         let a = self.winnow(arg, cache)?;
                         w = self.m.st().app(w, a);
                     }
@@ -497,13 +497,14 @@ impl<C: Core> Elab<C> {
 
     /// `elabMutualDef` establishes the default transparency of data instances after checking
     /// the headers, before any member's body or declaration attributes run.
-    pub(super) fn instance_header_reducibility(&mut self, kind: super::decl::DeclKind, name: Name, header: Expr, attrs: &[Syntax]) {
-        if kind == super::decl::DeclKind::Instance && !self.m.is_prop(header)
+    pub(super) fn instance_header_reducibility(&mut self, kind: super::decl::DeclKind, name: Name, header: Expr, attrs: &[Syntax]) -> R<()> {
+        if kind == super::decl::DeclKind::Instance && !self.m.is_prop(header)?
             && !attrs.iter().any(|a| matches!(self.attr_inst_name(a).as_str(),
                 "reducible" | "instance_reducible" | "implicit_reducible" | "irreducible"))
         {
             self.set_instance_reducible(name);
         }
+        Ok(())
     }
 
     pub(super) fn set_instance_reducible(&mut self, name: Name) {

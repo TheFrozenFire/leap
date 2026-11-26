@@ -139,7 +139,7 @@ impl<C: Core> Elab<C> {
             // `applyStarArg`: `getPropHyps`, those erased skipped.
             for x in self.local_hyps() {
                 let ty = self.m.fdecl(x).ty;
-                if !ctx.erased.contains(&OriginId::Fvar(x)) && self.m.is_prop(ty) {
+                if !ctx.erased.contains(&OriginId::Fvar(x)) && self.m.is_prop(ty)? {
                     let h = self.m.st().fvar(x);
                     self.add_hyp_thm_as(ctx, h, false, false, Origin::Fvar(x), super::simp::DEFAULT_PRIO)?;
                 }
@@ -265,7 +265,7 @@ impl<C: Core> Elab<C> {
         match self.m.st_ref().get(e) {
             E::Const(c, _) => {
                 let ty = self.m.find(c).expect("a resolved constant").ty;
-                if self.m.is_prop(ty) {
+                if self.m.is_prop(ty)? {
                     let thms = self.mk_simp_theorems_from_const(c, post, inv, super::simp::DEFAULT_PRIO)?;
                     return Ok(SimpArgResult::AddEntries(thms.into_iter().map(SimpEntry::Thm).collect()));
                 }
@@ -283,7 +283,7 @@ impl<C: Core> Elab<C> {
                     let d = self.m.fdecl(x);
                     (d.ty, d.val.is_some())
                 };
-                if self.m.is_prop(ty) {
+                if self.m.is_prop(ty)? {
                     let ps = self.m.st().lv.list(&[]);
                     let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, post, inv, super::simp::DEFAULT_PRIO)?;
                     return Ok(SimpArgResult::AddEntries(thms.into_iter().map(SimpEntry::Thm).collect()));
