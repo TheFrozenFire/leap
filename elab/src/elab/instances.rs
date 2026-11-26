@@ -400,7 +400,7 @@ impl<C: Core> Elab<C> {
             }
             ty = self.m.st().instantiate_rev(ty, &locals);
             locals.clear();
-            ty = self.whnf_d(ty);
+            ty = self.whnf_d(ty)?;
             if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
                 break matches!(self.m.st_ref().get(ty), E::Sort(_));
             }
@@ -436,7 +436,7 @@ impl<C: Core> Elab<C> {
                 for i in 0..args.len() {
                     if !matches!(self.m.st_ref().get(fty), E::Pi(..)) {
                         let t = self.m.st().instantiate_rev(fty, &args[j..i]);
-                        fty = self.m.with_transparency(crate::meta::Transparency::All, |m| m.whnf(t));
+                        fty = self.m.with_transparency(crate::meta::Transparency::All, |m| m.whnf(t))?;
                         j = i;
                     }
                     let E::Pi(_, bi, _, body) = self.m.st_ref().get(fty) else { return err("instance name: a function type expected") };
@@ -537,7 +537,7 @@ impl<C: Core> Elab<C> {
         let name = self.m.st_ref().names.display(decl);
         let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return Err(crate::meta::Ex::Error(self.unknown_constant(decl))); };
         let saved = self.m.lctx();
-        let (_, target) = self.m.forall_telescope_reducing(ty);
+        let (_, target) = self.m.forall_telescope_reducing(ty)?;
         let class = self.m.st_ref().head_const(target);
         self.m.set_lctx(saved);
         let Some(class) = class else {
@@ -583,8 +583,8 @@ impl<C: Core> Elab<C> {
     /// `checkNonClassInstance` followed by `checkImpossibleInstance`, both in the declaration's telescope.
     fn check_instance_type(&mut self, decl: Name, ty: Expr) -> R<()> {
         let outer = self.m.lctx();
-        let (_, result) = self.m.forall_telescope_reducing(ty);
-        let check = if self.m.is_class(result).is_none() {
+        let (_, result) = self.m.forall_telescope_reducing(ty)?;
+        let check = if self.m.is_class(result)?.is_none() {
             self.instance_diagnostic(InstanceDiagnostic::NonClass(decl, result)).and_then(err)
         } else { Ok(()) };
         self.m.set_lctx(outer);
@@ -655,7 +655,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return Ok(()); };
-        if self.m.is_class(ty).is_none() { return Ok(()); }
+        if self.m.is_class(ty)?.is_none() { return Ok(()); }
         let mut body = ty;
         while let E::Pi(_, _, _, b) = self.m.st_ref().get(body) { body = b; }
         if let Some(head) = self.m.st_ref().head_const(body) {
@@ -670,7 +670,7 @@ impl<C: Core> Elab<C> {
         let s = self.m.save();
         self.m.enter_depth();
         let r = (|| {
-            let (_, _, t) = self.m.meta_telescope_reducing(ty);
+            let (_, _, t) = self.m.meta_telescope_reducing(ty)?;
             let keys = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.dt_path(t))?;
             let class = match keys.first() { Some(crate::meta::discr::Key::Const(n, _)) => Some(*n), _ => None };
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;

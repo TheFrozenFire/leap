@@ -10,7 +10,18 @@ use crate::syntax::{Pre, Syntax};
 impl<C: Core> Elab<C> {
     /// Lean's `containsDeclOrReserved`: a constant, or a reserved name its action can realize.
     pub fn exists(&mut self, n: Name) -> bool {
-        self.m.find(n).is_some() || self.reserved_name(n).is_some()
+        self.has_constant(n) || self.reserved_name(n).is_some()
+    }
+
+    /// `env.contains`: in an exporting scope of a `module` file, the public environment, without privately imported
+    /// modules (`Environment.setExporting`). Private names are `isInaccessiblePrivateName`'s
+    /// (`backward.privateInPublic`).
+    pub(super) fn has_constant(&self, n: Name) -> bool {
+        if self.module_file && self.exporting() && !self.m.st_ref().names.is_private(n) {
+            self.m.contains_public(n)
+        } else {
+            self.m.find(n).is_some()
+        }
     }
     /// Lean's `checkPrivateInPublic` after resolving a private name in an exporting scope.
     fn warn_private_in_public(&mut self, name: Name) -> R<()> {
@@ -344,6 +355,7 @@ impl<C: Core> Elab<C> {
             .collect();
         // A section variable a quotation captured (its unique name preresolved), ahead of global declarations.
         if let Some((x, fs)) = pres.iter().find_map(|(d, fs)| self.section_fvars.iter().find(|(u, _)| u == d).map(|&(_, x)| (x, fs.clone()))) {
+            let x = self.m.fvars_in_context(self.m.lctx(), x);
             return process_local(self, x, fs);
         }
         let cands = if pres.is_empty() {
@@ -481,7 +493,7 @@ impl<C: Core> GlobalNames for Elab<C> {
         self.exists(n)
     }
     fn has_decl(&self, n: Name) -> bool {
-        self.m.find(n).is_some()
+        self.has_constant(n)
     }
     fn is_protected(&self, n: Name) -> bool {
         self.m.info().protected.contains(&n)

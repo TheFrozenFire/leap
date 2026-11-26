@@ -306,7 +306,7 @@ impl<C: Core> Elab<C> {
         self.auto_bound_forbidden.truncate(forbidden);
         let checked = result?;
         let user_univs = self.level_names.clone();
-        let (params, _) = self.forall_bounded(checked[0].ty, checked[0].params.len());
+        let (params, _) = self.forall_bounded(checked[0].ty, checked[0].params.len())?;
         let mut inds = Vec::with_capacity(views.len());
         let mut headers = Vec::with_capacity(views.len());
         let mut tys = Vec::with_capacity(views.len());
@@ -384,7 +384,7 @@ impl<C: Core> Elab<C> {
                     if cty_stx.is_some() {
                         t = me.check_ctor_param_occs(t, &inds, &params)?;
                         let ctx = me.m.lctx();
-                        let (_, result) = me.m.forall_telescope_reducing(t);
+                        let (_, result) = me.m.forall_telescope_reducing(t)?;
                         // `throwNamedErrorAt ctorType`.
                         let result_check = me.with_ref(cty_stx.as_ref().expect("a constructor type"), |me| me.check_ctor_result(cname, ind, result));
                         me.m.set_lctx(ctx);
@@ -822,12 +822,11 @@ impl<C: Core> Elab<C> {
         };
         let mut t = self.wrap_auto_params(t, 0, &auto_params);
         self.structure_trace(&[TracePart::Text("constructor type before reductions:"), TracePart::Indent(t)])?;
-        if !members.ancestors.is_empty() {
-            // `mkCtor` puts the entire constructor type in field normal form once every parent is known.
-            let ancestors: Vec<_> = members.ancestors.iter().map(|p| p.s).collect();
-            t = self.reduce_field_projs(t, &ancestors);
-            t = self.eta_struct_reduce(t, &ancestors)?;
-        }
+        // `mkCtor` puts the entire constructor type in field normal form once every parent is known, which also
+        // head-beta-reduces its binder types when the structure has no parents.
+        let ancestors: Vec<_> = members.ancestors.iter().map(|p| p.s).collect();
+        t = self.reduce_field_projs(t, &ancestors);
+        t = self.eta_struct_reduce(t, &ancestors)?;
         self.structure_trace(&[TracePart::Text("constructor type after reductions:"), TracePart::Indent(t)])?;
         if self.m.opts().trace_structure {
             let full = self.m.mk_forall(struct_params, t)?;
@@ -878,7 +877,7 @@ impl<C: Core> Elab<C> {
             let outer = self.m.lctx();
             self.m.set_lctx(ctx);
             let result = (|| -> R<()> {
-                let reduced = self.m.whnf(ty);
+                let reduced = self.m.whnf(ty)?;
                 if let Some(head) = self.m.st_ref().head_const(reduced)
                     && let Some(parent) = ancestors.iter().find(|a| a.s == head).and_then(|a| a.local) {
                     let parent_ty = self.m.infer(parent)?;
@@ -945,7 +944,7 @@ impl<C: Core> Elab<C> {
         let x = self.m.fvar_id(site.local);
         let ty = self.m.fdecl(x).ty;
         if let Some(nbinders) = site.constructor_binders {
-            let (ys, ty) = self.forall_bounded(ty, nbinders);
+            let (ys, ty) = self.forall_bounded(ty, nbinders)?;
             let value = self.elab_ensuring(stx, Some(ty))?;
             self.m.mk_lambda(&ys, value)
         } else {
@@ -1080,7 +1079,7 @@ impl<C: Core> Elab<C> {
         let t = ty?;
         self.synthesize(Postpone::No)?;
         let t = self.m.instantiate_mvars(t);
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let head = self.m.st_ref().app_fn(t);
         if head == self.m.st_ref().app_fn(result) {
             self.log_at(&p.reference, super::log::Severity::Warning, "Structure extends itself; skipping".into())?;
@@ -1122,7 +1121,7 @@ impl<C: Core> Elab<C> {
     /// overlap existing ones by sharing those fields and copying only the remaining ones.
     fn add_structure_parent(&mut self, raw_proj: Name, t: Expr, bi: BI, within: Option<Expr>, members: &mut StructureFields, proj_ref: &Syntax, source: Option<Name>) -> R<Expr> {
         let proj = self.m.st_ref().names.erase_macro_scopes(raw_proj);
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let t = self.reduce_parent_projs(t, ProjectionParents::FieldTelescope(&members.ancestors));
         let (head, args) = self.m.st_ref().app_args(t);
         let s = self.structure_name(t).map_err(|parts| Ex::Error(self.message_from_parts(parts)))?;
@@ -1171,9 +1170,10 @@ impl<C: Core> Elab<C> {
                 }
                 let prior = self.m.fdecl(self.m.fvar_id(x)).ty;
                 if !self.m.is_def_eq(ty, prior)? {
-                    let names = &self.m.st_ref().names;
-                    let prefix = format!("Field type mismatch: Field `{}` from parent `{}`", names.display(name), names.display(s));
-                    return Err(self.struct_field_type_error(prefix, crate::meta::LeanThrow::InheritedFieldType { field: name, parent: s }, ty, prior));
+                    return self.throw_msg(crate::md![
+                        "Field type mismatch: Field `", MsgData::Name(name), "` from parent `", MsgData::ConstName(s), "` ",
+                        MsgData::HasTypeButIsExpected(ty, prior),
+                    ]);
                 }
                 x
             } else {
@@ -1278,7 +1278,7 @@ impl<C: Core> Elab<C> {
             }
             let prior = self.m.fdecl(id).ty;
             if !self.m.is_def_eq(t, prior)? {
-                return Err(self.struct_field_type_error("Parent type mismatch:".to_owned(), crate::meta::LeanThrow::ParentTypeMismatch, t, prior));
+                return self.throw_msg(crate::md!["Parent type mismatch: ", MsgData::HasTypeButIsExpected(t, prior)]);
             }
             return Ok(Some(x));
         }
@@ -1352,7 +1352,7 @@ impl<C: Core> Elab<C> {
     /// inaccessible, independent binders move to the front, named after the type former's binders.
     fn reorder_ctor_args(&mut self, cty: Expr, ind: Expr) -> R<Expr> {
         let lctx = self.m.lctx();
-        let (mut as_, ty) = self.m.forall_telescope_reducing(cty);
+        let (mut as_, ty) = self.m.forall_telescope_reducing(cty)?;
         let (_, bs) = self.m.st().app_args(ty);
         let mut prefix: Vec<Expr> = Vec::new();
         for &b in bs.iter() {
@@ -1411,7 +1411,7 @@ impl<C: Core> Elab<C> {
         }
         let saved = self.m.lctx();
         for ctor in ctors.iter().flatten() {
-            let (fields, result) = self.m.forall_telescope_reducing(ctor.ty);
+            let (fields, result) = self.m.forall_telescope_reducing(ctor.ty)?;
             let (_, args) = self.m.st_ref().app_args(result);
             let indices = &args[nparams..];
             prefix = fields.iter().zip(indices).take(prefix).take_while(|(x, i)| x == i).count();
@@ -1443,7 +1443,7 @@ impl<C: Core> Elab<C> {
         let mut others: Vec<_> = headers[1..].iter().copied()
             .chain(ctors.iter().flatten().map(|c| c.ty))
             .map(|t| self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t)))
-            .collect();
+            .collect::<R<_>>()?;
         let mut first = headers[0];
         let result = (|| {
             for i in 0..prefix {
@@ -1458,7 +1458,7 @@ impl<C: Core> Elab<C> {
                 for other in &mut others {
                     let E::Pi(_, _, _, body) = self.m.st_ref().get(*other) else { unreachable!() };
                     let body = self.m.st().instantiate1(body, param);
-                    *other = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(body));
+                    *other = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(body))?;
                 }
             }
             Ok(prefix)
@@ -1513,11 +1513,11 @@ impl<C: Core> Elab<C> {
         let &[ctor_name] = ctors.as_slice() else {
             return err(format!("cannot generate projections for `{}`, does not have exactly one constructor", self.m.st_ref().names.display(s)));
         };
-        let predicate = self.is_inductive_predicate_name(s);
+        let predicate = self.is_inductive_predicate_name(s)?;
         let ctor = self.m.env().get(ctor_name).expect("registered structure constructor").ty;
         let np = *nparams as usize;
         let lvls: Vec<Level> = info.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-        let (params, mut t) = self.forall_bounded(ctor, np);
+        let (params, mut t) = self.forall_bounded(ctor, np)?;
         if params.len() != np {
             return err(format!("projection generation failed, `{}` is an ill-formed inductive datatype", self.m.st_ref().names.display(s)));
         }
@@ -1609,7 +1609,7 @@ impl<C: Core> Elab<C> {
         let universes: Vec<_> = info.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let saved = self.m.lctx();
         let r = (|| {
-            let (params, _) = self.m.forall_telescope_reducing(info.ty);
+            let (params, _) = self.m.forall_telescope_reducing(info.ty)?;
             let h = self.m.st().cnst(s, &universes);
             let source_ty = self.m.st().apps(h, &params);
             let name = self.m.n("self");
@@ -1735,7 +1735,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `reduceFieldProjs`: applications of projection functions of the structures `ancestors` to their
-    /// constructors reduced to the field, bottom-up, each result visited again.
+    /// constructors reduced to the field, bottom-up, each result visited again. As `Meta.transform` rebuilds binders
+    /// with `mkLambdaFVars`/`mkForallFVars`, whose `mkBinding` head-beta-reduces each binder type, lambda and forall
+    /// binder types come out head-beta-reduced (a `let`'s type does not: `mkLetFVars` keeps it).
     pub(super) fn reduce_field_projs(&mut self, e: Expr, ancestors: &[Name]) -> Expr {
         self.reduce_parent_projs(e, ProjectionParents::Constructors(ancestors))
     }
@@ -1763,11 +1765,13 @@ impl<C: Core> Elab<C> {
             }
             E::Lam(x, bi, t, b) => {
                 let t = self.reduce_field_projs_go(t, ancestors, cache);
+                let t = self.m.st().head_beta(t);
                 let b = self.reduce_field_projs_go(b, ancestors, cache);
                 self.m.st().lam(x, bi, t, b)
             }
             E::Pi(x, bi, t, b) => {
                 let t = self.reduce_field_projs_go(t, ancestors, cache);
+                let t = self.m.st().head_beta(t);
                 let b = self.reduce_field_projs_go(b, ancestors, cache);
                 self.m.st().pi(x, bi, t, b)
             }
