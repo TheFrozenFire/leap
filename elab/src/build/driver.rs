@@ -791,8 +791,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     // supplies the base directory for `include_str` and other source-relative reads.
     let file = super::layout::source(project, m);
     let file = file.canonicalize().unwrap_or(file);
-    // `lean` reads its file as bytes and decodes them lossily (`decodeLossyUTF8`).
-    let text = std::fs::read(&file).map(|b| decode_lossy_utf8(&b));
+    // `lean` reads its file as bytes and decodes them lossily (`decodeLossyUTF8`); `mkInputContext` normalizes its line
+    // endings (`String.crlfToLf`, which keeps every character's line and column).
+    let text = std::fs::read(&file).map(|b| crlf_to_lf(decode_lossy_utf8(&b)));
     let name = enter_module(cx, m);
     stages.load += crate::instr::raw() - i0;
     let text = match text {
@@ -1357,6 +1358,11 @@ fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate:
         }
     }
     Ok(())
+}
+
+/// Lean's `String.crlfToLf`: each `\r\n` becomes `\n`.
+fn crlf_to_lf(text: String) -> String {
+    if text.contains("\r\n") { text.replace("\r\n", "\n") } else { text }
 }
 
 /// Lean's `decodeLossyUTF8` (`lean_mk_string_from_bytes`): the bytes as UTF-8, each byte that does not start a valid

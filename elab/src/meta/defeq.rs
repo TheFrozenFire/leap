@@ -1252,7 +1252,7 @@ impl Meta {
                 let (f, args) = self.st.app_args(e);
                 self.check_go(f, seen)?;
                 let mut ft = None;
-                for &a in &args {
+                for (i, &a) in args.iter().enumerate() {
                     self.check_go(a, seen)?;
                     let fty = match ft {
                         Some(ty) => ty,
@@ -1262,7 +1262,14 @@ impl Meta {
                     let E::Pi(_, _, d, b) = self.st.get(fty) else { return Err(Ex::Error("function expected".into())) };
                     let at = self.infer(a)?;
                     if !self.is_def_eq(d, at)? {
-                        return Err(Ex::Error("application type mismatch".into()));
+                        // `throwAppTypeMismatch` of the partial application and the argument.
+                        let fa = self.st.apps(f, &args[..i]);
+                        let args = vec![self.instantiate_mvars(fa), self.instantiate_mvars(a)];
+                        let msg = super::Msg::Throw { lean: super::LeanThrow::AppTypeMismatch, args };
+                        // In the local context it was thrown in, as `throwError`'s `addMessageContext` captures it.
+                        let ctx = super::projection::DiagnosticReader::capture(self);
+                        let data = crate::elab::lean_meta::StructuredMessage::native(ctx, msg);
+                        return Err(Ex::Error(super::ErrMsg::from("Application type mismatch".to_string()).with_structure(data)));
                     }
                     // `checkApp` infers each partial application's type, which `instantiateBetaRevRange` beta-reduces
                     // where an argument lands at an application's head.
