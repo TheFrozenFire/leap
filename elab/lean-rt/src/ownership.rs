@@ -89,7 +89,7 @@ impl Check<'_> {
         let mut v = Self::val(st, x);
         if st.free.contains(&x) || st.free.contains(&v) { return true; }
         for _ in 0..1024 {
-            if st.owned.get(&v).is_some_and(|&n| n > 0) { return true; }
+            if st.owned.get(&v).is_some_and(|&n| n > 0) || st.free.contains(&v) { return true; }
             match st.from.get(&v) {
                 Some(&u32::MAX) => return true,
                 Some(&p) => v = Self::val(st, p),
@@ -164,7 +164,11 @@ impl Check<'_> {
         for i in &b.instrs {
             match i {
                 Instr::VDecl(x, _, e) => match e {
-                    Expr::Ctor(_, ys) => { self.consume_args(&mut st, ys, "a constructor")?; self.own(&mut st, *x); }
+                    Expr::Ctor(info, ys) => {
+                        self.consume_args(&mut st, ys, "a constructor")?;
+                        self.own(&mut st, *x);
+                        st.known.insert(*x, info.cidx);
+                    }
                     Expr::Reuse(y, _, _, ys) => {
                         self.consume(&mut st, *y, "reuse")?;
                         self.consume_args(&mut st, ys, "reuse")?;
