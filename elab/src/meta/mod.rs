@@ -187,7 +187,6 @@ impl InstanceFailure {
 pub enum Msg {
     Text,
     Instance { kind: InstanceFailure, args: Vec<Expr>, note: Option<InstanceNote> },
-    ForwardHint { head: crate::syntax::Syntax, prefix: &'static str, ty: Option<crate::expr::Expr>, suffix: &'static str },
     PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
     ResolveLVal { args: [Expr; 5], field_ref: crate::syntax::Syntax, full_ref: crate::syntax::Syntax },
     /// `findDeprecatedBinderName?`'s warning (`rename`), or `ElabAppArgs`'s error for a removed parameter, about the
@@ -212,7 +211,6 @@ impl Msg {
         use std::borrow::Cow;
         match self {
             Msg::Text | Msg::PatternCount { .. } | Msg::DeprecatedArg { .. } | Msg::InvalidNamedArg { .. } | Msg::PatternNamedArgs { .. } => Cow::Borrowed(&[]),
-            Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
             Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
             Msg::Data { data, context } => {
@@ -237,8 +235,6 @@ pub enum ApplySubject {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
-    DoDependentMatch,
-    DoRefinedResult,
     /// `throwTypeMismatchError header? expectedType eType e`: the header as a one-component name, anonymous for none.
     TypeMismatch(Name),
     /// `decide`'s error on the goal given, whose proposition did not reduce to `true`.
@@ -351,8 +347,6 @@ impl LeanThrow {
 
     pub fn name(self) -> &'static str {
         match self {
-            LeanThrow::DoDependentMatch => "Leap.throwDoDependentMatch",
-            LeanThrow::DoRefinedResult => "Leap.throwDoRefinedResult",
             LeanThrow::ApplyUnification { .. } => "Leap.throwApplyUnification",
             LeanThrow::ApplyArity(_) => "Leap.throwApplyArity",
             LeanThrow::ApplyNMismatch(_) => "Leap.throwApplyNMismatch",

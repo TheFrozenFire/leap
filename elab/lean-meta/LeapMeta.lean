@@ -1256,24 +1256,9 @@ def throwStuckInstance (type : Expr) (extra? : Option MessageData) : MetaM Unit 
     | throwError "typeclass instance problem is stuck, it is often due to metavariables{indentExpr type}{extra}"
   throwError m!"typeclass instance problem is stuck{indentExpr type}{note}{extra}"
 
-def throwForwardHint (head : Syntax) (before : String) (ty : Option Expr) (after : String) : MetaM Unit := do
-  let arg : MessageData := ty.map (fun e => m!"`{e}`") |>.getD .nil
-  let reason := toMessageData before ++ arg ++ toMessageData after
-  throwError "`{head}` is not a valid `do←` wrapper: {reason}. The wrapper must have type `(… → m α) → m α` for some `α` that is universally quantified in the wrapper's signature and does not appear elsewhere."
-
 def throwMatchPatternCount (expected : Nat) (patterns : Array Syntax) : MetaM Unit := do
   Meta.Match.throwIncorrectNumberOfPatternsAt (← getRef)
     (if patterns.size < expected then "Not enough" else "Too many") expected patterns.size patterns.toList
-
-def throwDoDependentMatch (block result : Expr) : MetaM Unit := do
-  throwError "Dependent match is not supported when the result type of the `do` block \
-    {indentExpr block}\n is different to the result type of the `match` \
-    {indentExpr result}"
-
-def throwDoRefinedResult (expected monadic : Expr) : MetaM Unit := do
-  throwError "Could not determine dependently-refined result type of `do` block.\n
-        Expected type {expected} was not def eq to {monadic}"
-
 
 def throwSimpaOccurs (term goal : Expr) : MetaM Unit :=
   throwError "Occurs check failed: Expression{indentExpr term}\ncontains the goal {goal}"
