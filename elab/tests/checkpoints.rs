@@ -1337,3 +1337,10 @@ fn offset_check_leaves_the_right_side_alone() {
 fn tactics_start_on_the_unsolved_goals() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
 }
+
+/// An eta argument for a left-out explicit parameter has a fresh name: a named argument's value refers to the outer
+/// local of the parameter's name.
+#[test]
+fn eta_arguments_take_fresh_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/eta_arg_fresh_name.lean"))]);
+}

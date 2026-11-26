@@ -1739,9 +1739,12 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `addEtaArg`: the local is named by `mkFreshUserName`, so that the remaining arguments cannot capture the
+    /// parameter's name.
     fn add_eta_arg(&mut self, s: &mut AppState, x: Name) -> R<()> {
         let at = self.arg_expected_type(s);
-        let h = self.m.push_local(x, at, None, BI::Default, false);
+        let name = self.inaccessible(x);
+        let h = self.m.push_local(name, at, None, BI::Default, false);
         s.eta_args.push(h);
         self.add_new_arg(s, h);
         Ok(())
