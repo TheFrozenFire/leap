@@ -416,6 +416,12 @@ fn example_lean_code_with_a_sparse_match_compiles() {
     check_project(&[("CompPoly", include_str!("fixtures/example_sparse_cases.lean"))]);
 }
 
+/// An `example`'s Lean attributes see `_example`: `to_additive` translates it.
+#[test]
+fn example_lean_attribute_sees_the_example() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_lean_attribute.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
