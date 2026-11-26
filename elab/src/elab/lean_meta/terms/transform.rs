@@ -82,64 +82,55 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
     use super::super::super as layer;
-    use layer::frame::Owned;
-    use lean_rt::interp::Kind;
+    use super::super::testing::lean;
+    use lean_rt::interp::{Kind, Own};
+    use lean_rt::view::Opt;
 
     thread_local! {
-        static STEPS: std::cell::RefCell<Vec<(O, usize)>> = Default::default();
+        /// The terms the cache-miss body ran on, with the recursion depth it saw.
+        static STEPS: std::cell::RefCell<Vec<(usize, usize)>> = Default::default();
     }
 
-    fn body<C: Core>(_: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
-        unsafe {
-            let e = args[2] as O;
-            let depth = unbx(ctor_get(args[10] as O, 1));
-            STEPS.with_borrow_mut(|log| log.push((e, depth)));
-            let result = alloc_ctor(u8::from(args[4] == 1), 1, 0);
-            inc(e);
-            ctor_set(result, 0, e);
-            Ok(result as u64)
+    lean_rt::prim! {
+        /// The visitor's body, reduced to recording its term and depth: the term itself, or as an exception with the
+        /// first flag.
+        fn body[C: Core](_rt: H<C>, _component: Obj<Str>, _pre: Obj, e: Obj<lean::Expr>, _post: Obj, f1: u8, _f2: u8, _f3: u8, _cache: Ref<Cache>, _mctx: Ref<lean::MetaContext>, _ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, _cs: Ref<StRef<lean::CoreState>>, _w: Erased) -> Obj<IoResult<lean::Expr>> {
+            STEPS.with_borrow_mut(|log| log.push((e.borrow().addr(), cctx.curr_rec_depth().unbox())));
+            Ok(if f1 == 1 { Obj::error(e.erase()) } else { Obj::ok(e) })
         }
     }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn meta_transform_cache_matches_ir_on_shared_terms_and_exceptions() {
-        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| unsafe {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
             layer::set_imports(&["Lean".into()]);
             let mut m = layer::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             m.rt.host.set_test_elab(&mut elab);
             let rt = &mut m.rt;
-            let visitor = fun(rt, VISIT);
-            let miss = rt.host.fns.transform_visit[1] as usize;
-            rt.fns[miss].kind = Kind::Prim(body::<Native>, Own::Borrow);
+            let visitor: Fun<VisitArgs<'static>, Obj<IoResult<lean::Expr>>> = { let f = fun(rt, VISIT); rt.typed_fn(f) };
+            let miss = fns(rt).transform_visit.body.id() as usize;
+            rt.fns[miss].kind = Kind::Prim(body::<Native>().imp, Own::Typed(body::<Native>().sig));
             rt.fns[miss].host = true;
-            let initial = Owned(alloc_ctor(0, 2, 0));
-            ctor_set(initial.0, 0, bx(0));
-            ctor_set(initial.0, 1, lean_rt::prims::array::mk_array(&[bx(0); 16]));
-            let cold = alloc_ctor(0, 4, 0);
-            for i in 0..4 { ctor_set(cold, i, bx(0)); }
-            ctor_set(cold, 3, bx(64));
-            let ctx = Owned(alloc_ctor(0, 3, 2));
-            ctor_set(ctx.0, 0, cold);
-            ctor_set(ctx.0, 1, bx(7));
-            ctor_set(ctx.0, 2, bx(0));
-            let terms: Vec<_> = (0..256).map(|i| Owned(mk_bvar(rt, (i * 23) % 79).unwrap().into_raw())).collect();
-
+            let initial = Obj::<lean::HashMapRaw<lean::Expr, lean::Expr>>::new(Obj::small(0), Obj::array_of((0..16).map(|_| Obj::<lean::AssocList<lean::Expr, lean::Expr>>::nil())));
+            let anonymous = Obj::<lean::Name>::anonymous_impl;
+            let traces = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(0), Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil())));
+            let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), Obj::scalar(0), Obj::scalar(0), Obj::small(64), anonymous(), Obj::list_of(std::iter::empty()),
+                Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::<Opt<Any>>::none(), traces);
+            let ctx = Obj::<lean::CoreContext>::new(cold, Obj::small(7), Obj::scalar(0), false, false);
+            let (mctx, ms, cs) = (Ref::scalar(0), Ref::scalar(0), Ref::scalar(0));
+            let terms: Vec<_> = (0..256).map(|i| mk_bvar(rt, (i * 23) % 79).unwrap()).collect();
             let mut results = Vec::new();
             for native in [false, true] {
-                rt.fns[visitor as usize].kind = if native { Kind::Prim(visit, Own::Borrow) } else { Kind::Ir };
-                rt.fns[visitor as usize].host = native;
-                inc(initial.0);
-                let cache = Owned(alloc_cell(REF, initial.0, bx(0)));
-                set_cell_context(cache.0, <H<Native> as Host>::cell_context(rt));
+                let cache = rt.new_ref(initial.clone());
                 let mut answers = Vec::new();
                 for (i, term) in terms.iter().enumerate() {
-                    let args = [bx(0) as u64, bx(0) as u64, u64::from(i % 5 == 0), 0, 0,
-                        term.0 as u64, cache.0 as u64, bx(0) as u64, bx(0) as u64, ctx.0 as u64, bx(0) as u64, 0];
-                    let out = Owned(rt.call_borrowing(visitor, &args).unwrap() as O);
-                    answers.push((tag(out.0), ctor_get(out.0, 0)));
+                    let args: VisitArgs = (Obj::scalar(0), Obj::scalar(0), u8::from(i % 5 == 0), 0, 0, term.clone(), cache.borrow(),
+                        unsafe { mctx.cast() }, unsafe { ms.cast() }, ctx.borrow(), unsafe { cs.cast() }, Erased);
+                    let out = if native { rt.call_fn(visitor, args) } else { lean(rt, visitor, &[], args) }.unwrap();
+                    answers.push((out.borrow().tag(), out.borrow().erase().field(0).addr()));
                 }
                 let steps = STEPS.with_borrow_mut(std::mem::take);
                 assert!(steps.iter().all(|&(_, depth)| depth == 8));

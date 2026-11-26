@@ -198,7 +198,7 @@ mod tests {
                 Obj::<lean::PhmNode<lean::Name, V>>::entries(Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<lean::Name, V, lean::PhmNode<lean::Name, V>>>::null())))
             }
             let caches = Obj::<lean::CoreCache>::new(empty(), empty());
-            let state = Obj::<StRef<lean::CoreState>>::new(Obj::<lean::CoreState>::new(z(), Obj::small(0), z(), z(), z(), caches, z(), z(), Obj::<Array<Any>>::array_of(std::iter::empty())));
+            let state = rt.new_ref(Obj::<lean::CoreState>::new(z(), Obj::small(0), z(), z(), z(), caches, z(), z(), Obj::<Array<Any>>::array_of(std::iter::empty())));
             let name = Obj::<lean::Name>::of_str("u");
             let param = constructors::mk_level_param(name.clone());
             let succ = constructors::mk_level_succ(rt, param.clone()).unwrap();
