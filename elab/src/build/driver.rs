@@ -1106,7 +1106,7 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
     let mut last_decl_range = rustc_hash::FxHashMap::default();
     for (i, rec) in records.iter().enumerate() {
         match rec {
-            Record::Reducibility { name, scope: None, .. } => { last_reducibility.insert(*name, i); }
+            Record::Reducibility { name, scope: None, .. } if own.contains(name) => { last_reducibility.insert(*name, i); }
             Record::DeclRanges { name, .. } => { last_decl_range.insert(*name, i); }
             _ => {}
         }
@@ -1115,7 +1115,8 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
     let mut entries = Vec::with_capacity(records.len());
     for (i, mut rec) in records.into_iter().enumerate() {
         match &mut rec {
-            Record::Reducibility { name, status, scope: None } if last_reducibility[name] != i || status == "semireducible" => continue,
+            Record::Reducibility { name, status, scope: None }
+                if own.contains(name) && (last_reducibility[name] != i || status == "semireducible") => continue,
             Record::DeclRanges { name, .. } if last_decl_range[name] != i => continue,
             Record::CongrKinds { name, .. } if !own.contains(name) => continue,
             Record::Structure { fields, .. } => {

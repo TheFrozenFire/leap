@@ -198,13 +198,12 @@ impl<C: Core> Elab<C> {
         let mut group = super::decl::PreDefGroup { recursive: true, members: clique.iter().map(|p| (p.name, p.modifiers.attrs.clone())).collect(), ..Default::default() };
         self.partial_fixpoint(&clique, Name::ANON, &mut group)?;
         self.commit_aux_since(before)?;
-        self.begin_predef_group(&group)?;
-        for p in &clique {
-            self.decl_attrs = true;
-            let applied = self.apply_decl_attrs_at(p.name, &p.modifiers.attrs, false);
-            self.decl_attrs = false;
-            applied?;
-        }
+        self.apply_predef_group_attrs(&group, |me, name, attrs| {
+            me.decl_attrs = true;
+            let applied = me.apply_decl_attrs_at(name, attrs, false);
+            me.decl_attrs = false;
+            applied
+        })?;
         self.coinductive_unfold_lemmas(users, &infos, orig, &us, exported)?;
         for (i, info) in infos.iter().enumerate() {
             let Kind::Induct { ctors, .. } = info.kind.clone() else { unreachable!() };
