@@ -2884,7 +2884,9 @@ impl Meta {
             self.synth.clear_scope_caches();
         }
     }
+    /// Lean's `postponeIsLevelDefEq`.
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
+        self.trace_leaf(trace::Class::LevelDefEqStuck, |_| crate::md![msg_data::MsgData::Level(lhs), " =?= ", msg_data::MsgData::Level(rhs)]);
         self.postponed.push(Postponed { lhs, rhs, origin: None });
     }
     pub fn take_postponed(&mut self) -> Vec<Postponed> {
