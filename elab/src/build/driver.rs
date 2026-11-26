@@ -199,6 +199,11 @@ fn build_with(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pa
     let deps = out.join("deps");
     let (dexport, dmeta, visibility) = layout.deps_dirs(export, meta, &deps);
     let mut settings = super::options::resolve(project, lake_workspace, &deps, &targets);
+    #[derive(serde::Deserialize)]
+    struct Precompile { precompile: bool }
+    crate::elab::lean_meta::precompiled::set_precompiled(settings.iter()
+        .filter(|(_, row)| serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
+        .map(|(m, _)| m.clone()));
     let roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
@@ -1398,15 +1403,16 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let (st, stock_consts) = crate::ingest::read_module(crate::env::Store::empty(), &read(cx.stock_export.join(format!("{stock}.bin"))));
     let (st, our_consts) = crate::ingest::read_module(st, &bin);
-    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts);
     let stock_jsonl = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
-    super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
     let stock_visibility: serde_json::Value = serde_json::from_str(&cx.visibility[&stock]).expect("visibility.jsonl");
     let our_visibility = super::equiv::visibility(&cx.e.m, consts);
     let names = &cx.e.m.st.names;
     let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
     let our_parser = super::equiv::parser_entries(names, parser);
-    let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser]);
+    let mut env = super::equiv::BuiltModule::new(&mut cx.e.m, consts, &st.names);
+    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts, Some(&mut env));
+    super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
+    let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser], Some(&mut env));
     stages.compare += crate::instr::raw() - i0;
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     let diff = |ir: serde_json::Value| json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir,

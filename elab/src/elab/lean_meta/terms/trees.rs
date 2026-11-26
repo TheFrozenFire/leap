@@ -1,5 +1,6 @@
 //! Lean's size-balanced name trees (`Std.Data.DTreeMap.Internal.Operations.insert`).
 use super::*;
+use super::raw::*;
 use lean_rt::interp::Own;
 use lean_rt::typed::take;
 use std::cmp::Ordering;
@@ -148,7 +149,7 @@ mod tests {
         unsafe {
             if a == b { return true; }
             if is_scalar(a) || is_scalar(b) { return false; }
-            size(Ref::from_raw(a)) == size(Ref::from_raw(b)) && name_eq(Ref::from_raw(ctor_get(a, 1)), Ref::from_raw(ctor_get(b, 1)))
+            size(Ref::from_raw(a)) == size(Ref::from_raw(b)) && lean_rt::name::name_eq(Ref::from_raw(ctor_get(a, 1)), Ref::from_raw(ctor_get(b, 1)))
                 && ctor_get(a, 2) == ctor_get(b, 2)
                 && equal(ctor_get(a, 3), ctor_get(b, 3)) && equal(ctor_get(a, 4), ctor_get(b, 4))
         }

@@ -96,6 +96,11 @@ enum Form {
     StrAtEnd,
     RefGet,
     RefTake,
+    /// `ByteArray.size` and, with `string`, `String.utf8ByteSize`.
+    BytesSize { string: bool },
+    /// `ByteArray.get` (`usize`: `ByteArray.uget`) and, with `string`, `String.getUTF8Byte`: the byte at an index
+    /// the caller's proof keeps within the bytes.
+    ByteGet { string: bool, usize: bool },
     Push,
     Set { usize: bool },
     GetD { owned: bool },
@@ -116,7 +121,9 @@ impl Form {
         }
         Some(match self {
             Form::Bi(Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) | Form::PtrAddr | Form::NameEq | Form::StrEq
-            | Form::StrNext | Form::StrGet | Form::StrAtEnd | Form::RefGet | Form::RefTake | Form::GetD { .. } => "B",
+            | Form::StrNext | Form::StrGet | Form::StrAtEnd | Form::RefGet | Form::RefTake | Form::GetD { .. }
+            | Form::BytesSize { .. } | Form::ByteGet { string: false, .. } => "B",
+            Form::ByteGet { string: true, .. } => "bo-",
             Form::Push => "-oo",
             Form::Set { .. } => "-o-o",
             _ => return None,
@@ -135,6 +142,11 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
         "String.Pos.Raw.get" | "String.Internal.get" if nargs == 2 => return Some(Form::StrGet),
         "String.Pos.Raw.get'" if nargs == 3 => return Some(Form::StrGet),
         "String.Pos.Raw.atEnd" | "String.Internal.atEnd" if nargs == 2 => return Some(Form::StrAtEnd),
+        "ByteArray.size" if nargs == 1 => return Some(Form::BytesSize { string: false }),
+        "String.utf8ByteSize" if nargs == 1 => return Some(Form::BytesSize { string: true }),
+        "ByteArray.get" if nargs == 3 => return Some(Form::ByteGet { string: false, usize: false }),
+        "ByteArray.uget" if nargs == 3 => return Some(Form::ByteGet { string: false, usize: true }),
+        "String.getUTF8Byte" if nargs == 3 => return Some(Form::ByteGet { string: true, usize: false }),
         "UInt8.ofNat" | "UInt16.ofNat" | "UInt32.ofNat" | "UInt64.ofNat" | "USize.ofNat" if nargs == 1 => {
             let bits = match name { "UInt8.ofNat" => 8, "UInt16.ofNat" => 16, "UInt32.ofNat" => 32, _ => 64 };
             return Some(Form::OfNat(bits));
@@ -761,6 +773,55 @@ impl Fun<'_> {
     fn inline_obj(&mut self, form: Form, k: u32, vs: &[String]) -> String {
         match form {
             Form::PtrAddr => return vs[1].clone(),
+            Form::BytesSize { string } => {
+                // `lean_byte_array_size`, `lean_string_utf8_byte_size`: the size field, a string's without its
+                // terminator.
+                let n = self.load("i64", &vs[0], if string { layout::STRING_SIZE } else { layout::ARRAY_SIZE });
+                let size = if string {
+                    let m = self.t();
+                    self.line(&format!("{m} = sub i64 {n}, 1"));
+                    m
+                } else {
+                    n
+                };
+                return self.bx(&size);
+            }
+            Form::ByteGet { string, usize } => {
+                // `lean_byte_array_fget`, `lean_byte_array_uget`, `lean_string_get_byte_fast`: the byte at the index,
+                // which the caller's proof keeps within the bytes; a boxed index that is not a small number goes to
+                // the runtime.
+                let (b, p) = (&vs[0], &vs[1]);
+                let data = if string { layout::STRING_DATA } else { layout::ARRAY_DATA };
+                if usize {
+                    let base = self.at(b, data);
+                    let q = self.t();
+                    self.line(&format!("{q} = getelementptr i8, ptr {base}, i64 {p}"));
+                    let c8 = self.t();
+                    self.line(&format!("{c8} = load i8, ptr {q}"));
+                    let c = self.t();
+                    self.line(&format!("{c} = zext i8 {c8} to i64"));
+                    return c;
+                }
+                let (fast, slow, done) = (self.l(), self.l(), self.l());
+                let small = self.is_scalar(p);
+                self.line(&format!("br i1 {small}, label %{fast}, label %{slow}"));
+                self.begin(&fast);
+                let i = self.unbx(p);
+                let base = self.at(b, data);
+                let q = self.t();
+                self.line(&format!("{q} = getelementptr i8, ptr {base}, i64 {i}"));
+                let c8 = self.t();
+                self.line(&format!("{c8} = load i8, ptr {q}"));
+                let c = self.t();
+                self.line(&format!("{c} = zext i8 {c8} to i64"));
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let r = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((&c, &fast), (&r, &slow_end));
+            }
             Form::StrAtEnd => {
                 // `lean_string_utf8_at_end`: a position past the bytes; one that is not a small number is.
                 let (s, p) = (&vs[0], &vs[1]);
@@ -1540,8 +1601,16 @@ done:
 }
 "#;
 
-/// The LLVM IR of a module, `decls` its IR declarations, `name` and `image_hash` its identity, `image` where its IR
-/// image is mapped and its size, `symbol` its descriptor's symbol.
+/// What a module's code is compiled from: its IR image (where it is mapped and its size), whose declarations and
+/// literal objects the code refers to by offset, or the declarations of a module the host built, which the code names.
+#[derive(Clone, Copy)]
+pub enum Source {
+    Image(usize, usize),
+    Declarations,
+}
+
+/// The LLVM IR of a module, `decls` its IR declarations, `name` and `image_hash` its identity, `source` what they are
+/// read from, `symbol` its descriptor's symbol.
 /// Where a module's functions go in the library: whether each function marks that it ran (a profiling build, for the
 /// runtime's report of the functions that ran), and the functions that ran in profiled workloads, placed together
 /// (`lean_hot`) so that a run's code fills few pages.
@@ -1574,7 +1643,10 @@ pub fn exported(modules: &[(Vec<O>, (usize, usize))], indirect: &FxHashSet<Strin
     declared.into_iter().filter(|(n, (count, _))| *count == 1 && !indirect.contains(n)).map(|(n, (_, arity))| (n, arity)).collect()
 }
 
-pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls: &[O], symbol: &str, layout: &Layout) -> String {
+pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], symbol: &str, layout: &Layout) -> String {
+    // A module compiled from its declarations has no image: every declaration given is the module's, and literals are
+    // made from their bytes.
+    let image = match source { Source::Image(begin, size) => (begin, size), Source::Declarations => (0, 0) };
     let mut slots = Slots::default();
     let mut codes = Vec::new();
     for (i, &d) in decls.iter().enumerate() {
@@ -1613,7 +1685,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     // Calls of the module's own functions that the runtime runs from their IR are direct, so that LLVM can inline
     // them: a function gets native code only from its module's image, so a caller's code is installed only with its
     // callee's. A name the module declares twice stays a call through the table.
-    let in_image = |d: O| (d as usize).checked_sub(image.0).is_some_and(|o| o < image.1);
+    let in_image = |d: O| matches!(source, Source::Declarations) || (d as usize).checked_sub(image.0).is_some_and(|o| o < image.1);
     let mut declared: FxHashMap<String, usize> = FxHashMap::default();
     for (head, _, _, decl) in &codes {
         if in_image(decls[*decl]) {
@@ -1651,8 +1723,12 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     let mut funs = Vec::new();
     let mut seen = FxHashSet::default();
     for (head, code, me, decl) in &codes {
-        // Native code is installed for functions of the module's image only.
-        let Some(off) = (decls[*decl] as usize).checked_sub(image.0).filter(|&o| o < image.1) else { continue };
+        // Native code is installed for functions of the module's image only, or by name for a module compiled from its
+        // declarations.
+        let off = match source {
+            Source::Image(..) => match (decls[*decl] as usize).checked_sub(image.0).filter(|&o| o < image.1) { Some(o) => o, None => continue },
+            Source::Declarations => 0,
+        };
         let fi = funs.len();
         let fname = name_string(head.name);
         let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else { "" };
@@ -1704,7 +1780,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         let loads: Vec<String> = (0..nparams).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
         let _ = writeln!(out, "define internal i64 {}(ptr %ctx, ptr %args){section} {{\n{}\n  %r = call tailcc i64 {sym}(ptr %ctx{}{})\n  ret i64 %r\n}}\n", symbol_of(&sym_name, "#entry"),
             loads.join("\n"), if params.is_empty() { "" } else { ", " }, params.join(", "));
-        funs.push((sym_name, sym, off, head.params.len()));
+        funs.push((sym_name, sym, off, head.params.len(), head.name));
     }
     // Stubs: a slot's callee through the runtime.
     for (k, s) in slots.slots.iter().enumerate() {
@@ -1739,10 +1815,16 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     // Arrays of self-relative offsets (`lean_rt::native::rel`): the offset of a field is its target's address minus its own.
     let rel = |target: &str, at: String| format!("i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64))");
     let nf = funs.len();
-    let fty = "{ i64, i64, i64, i64 }";
-    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, sym, decl, nparams))| {
+    if matches!(source, Source::Declarations) {
+        for (i, f) in funs.iter().enumerate() {
+            cstr(&mut out, &format!("fun.name.{i}"), &encode_name(f.4), "lean_load");
+        }
+    }
+    let fty = "{ i64, i64, i64, i64, i64 }";
+    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, sym, decl, nparams, _))| {
         let at = |f: u32| format!("getelementptr ([{nf} x {fty}], ptr @funs, i64 0, i64 {i}, i32 {f})");
-        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams} }}", rel(sym, at(1)), rel(&symbol_of(n, "#entry"), at(2)))
+        let fname = match source { Source::Image(..) => "i64 0".to_string(), Source::Declarations => rel(&format!("@fun.name.{i}"), at(4)) };
+        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams}, {fname} }}", rel(sym, at(1)), rel(&symbol_of(n, "#entry"), at(2)))
     }).collect();
     let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_load\"", fun_entries.join(", "));
     let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {

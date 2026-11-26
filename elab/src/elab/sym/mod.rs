@@ -478,23 +478,23 @@ impl<C: Core> Elab<C> {
         let ty = self.sym_preprocess_type(s, k.ty, false)?;
         let saved = self.m.lctx();
         let (xs, _) = self.m.forall_telescope_reducing(ty);
-        let r = self.proof_inst_arg_info(&xs);
+        let r = self.proof_inst_arg_info(&xs)?;
         self.m.set_lctx(saved);
         Ok(r)
     }
 
     /// Lean's `mkProofInstArgInfo?` of the free variables `xs`.
-    pub(in crate::elab) fn proof_inst_arg_info(&mut self, xs: &[Expr]) -> Option<ProofInstInfo> {
+    pub(in crate::elab) fn proof_inst_arg_info(&mut self, xs: &[Expr]) -> R<Option<ProofInstInfo>> {
         let mut found = false;
         let mut v = Vec::with_capacity(xs.len());
         for &x in xs {
             let ty = self.m.fdecl(self.m.fvar_id(x)).ty;
             let is_instance = self.is_class_quick(ty);
-            let is_proof = self.m.is_prop(ty);
+            let is_proof = self.m.is_prop(ty)?;
             found |= is_instance || is_proof;
             v.push(ArgInfo { is_proof, is_instance });
         }
-        found.then(|| Rc::new(v))
+        Ok(found.then(|| Rc::new(v)))
     }
 
     /// Lean's `isClass?` on a type's syntax, without unfolding (`Sym.isClass?`'s environment check): the head of

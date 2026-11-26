@@ -82,7 +82,7 @@ impl<C: Core> Elab<C> {
             let msg = crate::md!["Unexpected resulting type for constructor `", crate::meta::msg_data::MsgData::Name(name), "`: Expected", application, crate::meta::msg_data::MsgData::Indent(ind), "\nbut found", crate::meta::msg_data::MsgData::Indent(result)];
             return self.throw_named("lean.ctorResultingTypeMismatch", msg);
         }
-        if !self.m.is_type(result) {
+        if !self.m.is_type(result)? {
             let ty = self.m.infer(result)?;
             let msg = crate::md!["Unexpected resulting type for constructor `", crate::meta::msg_data::MsgData::Name(name), "`: Expected a type, but found", crate::meta::msg_data::MsgData::Indent(result), "\nof type", crate::meta::msg_data::MsgData::Indent(ty)];
             return self.throw_named("lean.ctorResultingTypeMismatch", msg);

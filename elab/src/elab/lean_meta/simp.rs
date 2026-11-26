@@ -6,7 +6,23 @@
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{expr, to_expr};
 use super::syntax::native_name;
-use super::phm::{phm_all, phm_diff, phm_empty, phm_extension};
+/// The persistent hash maps' entries, as the untyped words this module reads them by.
+unsafe fn phm_all(n: O, out: &mut Vec<(O, O)>) {
+    let mut entries = Vec::new();
+    super::phm::phm_all::<Any, Any>(unsafe { Ref::from_raw(n).cast() }, &mut entries);
+    out.extend(entries.into_iter().map(|(k, v)| (k.raw(), v.raw())));
+}
+unsafe fn phm_empty(n: O) -> bool {
+    super::phm::phm_empty::<Any, Any>(unsafe { Ref::from_raw(n).cast() })
+}
+unsafe fn phm_diff(old: Option<O>, new: O, eq: &impl Fn(O, O) -> bool, out: &mut Vec<(O, O, Option<O>)>, removed: &mut bool) {
+    let mut changes = Vec::new();
+    super::phm::phm_diff::<Any, Any>(old.map(|o| unsafe { Ref::from_raw(o).cast() }), unsafe { Ref::from_raw(new).cast() }, &|a, b| eq(a.raw(), b.raw()), &mut changes, removed);
+    out.extend(changes.into_iter().map(|(k, v, o)| (k.raw(), v.raw(), o.map(Ref::raw))));
+}
+unsafe fn phm_extension(old: O, new: O, eq: &impl Fn(O, O) -> bool, limit: usize, changes: &mut usize) -> bool {
+    super::phm::phm_extension::<Any, Any>(unsafe { Ref::from_raw(old).cast() }, unsafe { Ref::from_raw(new).cast() }, &|a, b| eq(a.raw(), b.raw()), limit, changes)
+}
 use super::{MetaHost, boundary, env, owned, state};
 use crate::core::Core;
 use crate::elab::Elab;
@@ -1125,7 +1141,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             }
         };
         let c = rt.elab().m.lctx();
-        let spec = env::State(super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?);
+        let spec = env::State(super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?);
         let config = env::State(lean_config(&ctx.cfg));
         let user = match &ctx.user_config {
             Some(options) => options.0.clone(),
@@ -1173,7 +1189,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         super::messages::finish_core(rt, initial_messages, objs[6])?;
         result
     })();
-    rt.host.sync.resume(outer);
+    state::stash_callback(rt, outer);
     r
 }
 
@@ -1565,13 +1581,19 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
     // The entry checkpoint, pinned while the run adds versions after it.
     let v0 = rt.host.sync.versions[n - 1].obj;
     inc(v0);
+    let base = state::continue_caller_in_callbacks(rt);
     let r = match to_expr(&mut rt.host, unsafe { Ref::from_raw(a[0] as O) }) {
         Ok(e) => f(rt.elab(), unsafe { &mut *ctx }, e),
         Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0).into())),
     };
     state::truncate(rt, n);
+    // The caller continues what the step's callbacks left of its context, else its context at the call.
+    let m = match state::callback_context_after(rt, base, v0) {
+        Some(m) => { dec(v0); m }
+        None => v0,
+    };
     let rs = r.as_ref().map(&roots).unwrap_or_default();
-    boundary::leave_from(rt, a[5] as O, old, &rs, v0)?;
+    boundary::leave_from(rt, a[5] as O, old, &rs, m)?;
     Ok(r)
 }
 

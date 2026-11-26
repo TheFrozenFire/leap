@@ -1,19 +1,20 @@
 //! Grind's nested-subsingleton traversal, with Lean's pointer map and binder/preprocessing helpers.
 use super::*;
+use super::raw::*;
 use lean_rt::interp::Own;
 use lean_rt::typed::arg;
 
 /// Insert `e ↦ value` into the pointer map the `ST.Ref` `cell` holds.
-fn cache(cell: Ref, e: Ref, value: Obj) {
-    let map = cell.cell_replace(Obj::scalar(0));
-    cell.cell_replace(sharing::pointer_insert(map, e.to_owned(), value));
+fn cache<C: Core>(rt: &mut Rt<H<C>>, cell: Ref, e: Ref, value: Obj) {
+    let map = cell.cell_replace(rt, Obj::scalar(0));
+    cell.cell_replace(rt, sharing::pointer_insert(map, e.to_owned(), value));
 }
 
 pub(super) fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (e, map) = unsafe { (arg(a, 0), arg(a, 1)) };
     let fs = rt.host.fns.grind_mark;
     if rt.call_borrowing(fs[0], &[e.raw() as u64])? != 0 { return done(io_ok(e.to_owned())); }
-    if let Some(value) = sharing::pointer_find(map.cell(), e) {
+    if let Some(value) = sharing::pointer_find(map.cell(rt), e) {
         return done(io_ok(value.to_owned()));
     }
     let mut args = [0; 12];
@@ -33,8 +34,8 @@ pub(super) fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         if preprocessed.borrow().tag() != 0 { return done(preprocessed); }
         let constant = owned(rt.call_borrowing(fs[if kind == 1 { 5 } else { 6 }], &[]))?;
         let argument = preprocessed.borrow().field(0);
-        let f = apply(rt, constant, &[argument, e])?;
-        cache(map, e, f.clone());
+        let f = apply(rt, term_obj(constant), &[term(argument), term(e)])?.erase();
+        cache(rt, map, e, f.clone());
         return done(io_ok(f));
     }
     drop(classified);
@@ -59,8 +60,8 @@ pub(super) fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 values.push(value);
             }
             let result = if changed {
-                let values: Vec<Ref> = values.iter().map(Obj::borrow).collect();
-                apply(rt, head.to_owned(), &values)
+                let values: Vec<E> = values.iter().map(|v| term(v.borrow())).collect();
+                apply(rt, term_obj(head.to_owned()), &values).map(Obj::erase)
             } else { Ok(e.to_owned()) };
             drop(values);
             result?
@@ -88,7 +89,7 @@ pub(super) fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
         _ => return done(io_ok(e.to_owned())),
     };
-    cache(map, e, value.clone());
+    cache(rt, map, e, value.clone());
     done(io_ok(value))
 }
 

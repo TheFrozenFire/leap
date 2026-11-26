@@ -559,7 +559,7 @@ impl<C: Core> Elab<C> {
         let decreasing = self.mk_rec_app_with_syntax(decreasing, &reference);
         let h = self.m.new_mvar(decreasing, MKind::SyntheticOpaque);
         let hid = self.mvar_id(h);
-        self.mvar_cleanup(hid);
+        self.mvar_cleanup(hid)?;
         let mut r = self.m.st().app(r, h);
         for &a in &args[fixed + 1..] {
             let a = self.wf_loop(fn_name, fixed, f, a, memo)?;
@@ -882,6 +882,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
+        let ty = self.let_to_have(ty)?;
         self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None)?;
         self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
@@ -942,6 +943,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
+        let ty = self.let_to_have(ty)?;
         self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None)?;
         self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
