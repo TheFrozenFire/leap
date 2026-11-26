@@ -30,7 +30,7 @@ for p in [source / 'CompPoly.lean', *(source / 'CompPoly').rglob('*.lean')]:
 PY
 export LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean"
 "$s/heavy-run" timeout 180 systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH \
-  "$bin" build "$out/project" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
+  "$bin" build "$out/project" "$corpus/../deps/comppoly" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
   "$s/parse/stock/comppoly/export.jsonl" "$out/build" \
   CompPoly.Data.Array.Lemmas > "$out/run.log" 2>&1
 python3 - "$out" <<'PY'

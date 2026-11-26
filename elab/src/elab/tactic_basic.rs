@@ -27,13 +27,9 @@ impl<C: Core> Elab<C> {
         }).collect()
     }
 
+    /// Lean's `getFVarIds`: elaborate each reference in the main goal's context.
     fn local_ids(&mut self, stx: &Syntax) -> R<Vec<u32>> {
-        let mut out = Vec::new();
-        for n in self.ident_list(stx) {
-            let Some((x, _)) = self.resolve_local(n) else { return err(format!("unknown hypothesis {}", self.m.st_ref().names.display(n))) };
-            out.push(self.m.fvar_id(x));
-        }
-        Ok(out)
+        stx.args().iter().map(|id| self.location_fvar(id)).collect()
     }
 
     /// `intros xs*` (all binders, inaccessible, when no names are given).

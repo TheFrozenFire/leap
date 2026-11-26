@@ -181,6 +181,7 @@ impl<C: Core> Elab<C> {
                 declaration: crate::syntax::Syntax::missing(),
                 name: decl,
                 kind: crate::elab::decl::DeclKind::Def,
+                example: false,
                 header: ty,
                 value: x,
                 fun_local: None,
@@ -206,7 +207,7 @@ impl<C: Core> Elab<C> {
             groups = elab.groups;
         }
         let mut out = Vec::new();
-        let aux_all = std::mem::take(&mut self.aux_decls);
+        let aux_all = self.aux_decls.take();
         let split = aux_before.unwrap_or(aux_all.len()).min(aux_all.len());
         let push_aux = |me: &mut Self, a: crate::elab::decl::AuxDecl, out: &mut Vec<(Const, crate::modules::Exported)>| -> R<()> {
             let (ty, value) = (crate::env::strip_unexported_mdata(me.m.st(), a.ty), crate::env::strip_unexported_mdata(me.m.st(), a.value));

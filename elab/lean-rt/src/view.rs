@@ -287,6 +287,14 @@ impl<'a, T> Ref<'a, StRef<T>> {
         assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == REF, "a cell view of another value");
         unsafe { Ref::from_raw(*cell_val(self.raw())).cast() }
     }
+
+    /// Replace the cell's value, taking ownership of the reference the cell held.
+    #[inline(always)]
+    pub fn swap<H: Host>(self, rt: &mut Rt<H>, value: Obj<T>) -> R<Obj<T>> {
+        let cell = self.raw();
+        assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
+        crate::prims::sys::swap_ref(rt, cell, value.erase()).map(|v| unsafe { v.cast() })
+    }
 }
 
 impl<H: Host> Rt<H> {
@@ -301,6 +309,12 @@ impl<'a, T> Ref<'a, IoResult<T>> {
     #[inline(always)]
     pub fn ok(self) -> Option<Ref<'a, T>> {
         if self.tag() == 0 { Some(unsafe { self.obj_field(0, 1, 0) }) } else { None }
+    }
+
+    /// The exception of an `error` result.
+    #[inline(always)]
+    pub fn error(self) -> Option<Ref<'a>> {
+        if self.tag() == 1 { Some(unsafe { self.obj_field(1, 1, 0) }) } else { None }
     }
 }
 

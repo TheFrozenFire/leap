@@ -56,6 +56,7 @@ pub mod lean_meta;
 pub(crate) mod log;
 pub mod let_rec;
 pub mod local_entries;
+mod module_list;
 mod level_errors;
 pub mod mutual_def;
 mod mvar_errors;
@@ -94,6 +95,7 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 use kinds::Kinds;
 use local_entries::LocalEntries;
+use module_list::{ListKind, ModuleList, ModuleMarks, TaskEntryMark};
 use crate::record::RecordLayer;
 use rustc_hash::FxHashSet;
 
@@ -477,13 +479,16 @@ pub struct Elab<C: Core> {
     /// Identifiers excluded by enclosing auto-implicit contexts.
     pub auto_bound_forbidden: Vec<Name>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
-    pub aux_decls: Vec<decl::AuxDecl>,
+    pub aux_decls: ModuleList<decl::AuxDecl>,
     /// Declaration groups and their compiler diagnostic policies, in elaboration order.
     compile_queue: Vec<(Vec<Name>, CompileErrors)>,
     /// The declaration's `afterCompilation` attributes, in source order.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
     /// Declarations whose class reducibility is checked after compilation-time attributes.
     class_def_checks: Vec<(Name, Syntax)>,
+    /// The options each of the module's declarations was made under, native and Lean's: its realizations run under
+    /// them, as Lean's realization context keeps the options `enableRealizationsForConst` saw.
+    declaration_options: rustc_hash::FxHashMap<Name, (crate::meta::Opts, lean_meta::ScopeOptions)>,
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
@@ -510,7 +515,8 @@ pub struct Elab<C: Core> {
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
-    pub module_matchers: Vec<matcher::ModuleMatcher>,
+    pub module_matchers: ModuleList<matcher::ModuleMatcher>,
+    module_marks: ModuleMarks,
     /// The equation theorems registered for their definitions by `getEqnsFor?` in the module's environment, each
     /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
     pub(in crate::elab) eqn_thm_owner: im::HashMap<Name, Name>,
@@ -520,7 +526,7 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) macro_seq: u64,
     /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
     /// from the corpus line, then the current declaration's.
-    pub module_aux_lemmas: Vec<AuxLemma>,
+    pub module_aux_lemmas: ModuleList<AuxLemma>,
     /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
     /// `WF.eqnInfoExt`), under each function of their clique.
     pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
@@ -638,6 +644,19 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
+    /// Roll the auxiliary declarations, auxiliary lemmas and module matchers back to these lengths.
+    pub(crate) fn truncate_module_lists(&mut self, aux_decls: usize, aux_lemmas: usize, matchers: usize) {
+        self.aux_decls.truncate(aux_decls);
+        self.module_aux_lemmas.truncate(aux_lemmas);
+        self.module_matchers.truncate(matchers);
+    }
+
+    fn mark_task_entries(&self) -> TaskEntryMark {
+        self.module_marks.mark([
+            self.aux_decls.len(), self.module_aux_lemmas.len(), self.module_matchers.len(),
+        ])
+    }
+
     /// `withNewMCtxDepth`: nested assignments and postponed universe constraints are local
     /// to the computation. Returned terms must have their local metavariables instantiated.
     fn with_new_mctx_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -714,6 +733,7 @@ impl<C: Core> Elab<C> {
 
     /// An elaborator on `m` with the syntax kinds `k`, interned in `m`'s name table.
     pub fn with_kinds(m: C, k: Kinds) -> Self {
+        let module_marks = ModuleMarks::default();
         Elab {
             reset_generation: 0,
             m,
@@ -790,10 +810,11 @@ impl<C: Core> Elab<C> {
             term_reader: Default::default(),
             auto_bound: None,
             auto_bound_forbidden: Vec::new(),
-            aux_decls: Vec::new(),
+            aux_decls: ModuleList::new(&module_marks, ListKind::Declarations),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
             class_def_checks: Vec::new(),
+            declaration_options: Default::default(),
             inline_marks: Vec::new(),
             extern_decls: Default::default(),
             implemented_by: Vec::new(),
@@ -804,11 +825,12 @@ impl<C: Core> Elab<C> {
             native_tactic_unhandled: false,
             macro_candidates_of: Default::default(),
             aux_restore: Vec::new(),
-            module_matchers: Vec::new(),
+            module_matchers: ModuleList::new(&module_marks, ListKind::Matchers),
             eqn_thm_owner: Default::default(),
             module_macros: LocalEntries::default(),
             macro_seq: 0,
-            module_aux_lemmas: Vec::new(),
+            module_aux_lemmas: ModuleList::new(&module_marks, ListKind::Lemmas),
+            module_marks,
             rec_eqn_infos: Default::default(),
             pf_eqn_infos: Default::default(),
             app_builder_fresh: 0,
@@ -2744,9 +2766,9 @@ impl<C: Core> Elab<C> {
     fn hold_realization(&mut self, n: Name) {
         let held = HeldRealization {
             consts: take_named(&mut self.effects.consts, n, |c| c.name),
-            aux_decls: take_named(&mut self.aux_decls, n, |d| d.name),
-            aux_lemmas: take_named(&mut self.module_aux_lemmas, n, |l| l.name),
-            matchers: take_named(&mut self.module_matchers, n, |m| m.name),
+            aux_decls: self.aux_decls.extract_from(0, |d| d.name == n).collect(),
+            aux_lemmas: self.module_aux_lemmas.extract_from(0, |l| l.name == n).collect(),
+            matchers: self.module_matchers.extract_from(0, |m| m.name == n).collect(),
         };
         self.unregister_name_prefixes(n);
         if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty()) {

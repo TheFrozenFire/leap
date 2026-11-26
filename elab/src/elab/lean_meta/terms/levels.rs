@@ -146,7 +146,7 @@ fn substitute<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, e: E, params: Param
         let mut us = smallvec::SmallVec::<[crate::level::Level; 4]>::new();
         for &(p, u) in &params {
             let Some(u) = super::super::handles::known_level(&mut rt.host, u.erase())? else { return Subst::<CACHE>::new(params).expr(rt, e) };
-            ps.push(super::super::syntax::native_name(&mut rt.host, p.raw()));
+            ps.push(super::super::syntax::native_name_ref(&mut rt.host, p));
             us.push(u);
         }
         let r = rt.elab().m.st().instantiate_lparams(native, &ps, &us);
