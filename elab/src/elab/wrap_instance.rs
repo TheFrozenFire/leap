@@ -24,7 +24,7 @@ impl<C: Core> Elab<C> {
     /// `wrapInstance.go`: with `is_eta`, `None` when no sub-instance was found (eta-expansion had no effect).
     fn wrap_go(&mut self, inst: Expr, expected: Expr, is_eta: bool, expose_aux: bool) -> R<Option<Expr>> {
         let Some(class) = self.m.is_class(expected) else { return Ok(Some(inst)) };
-        if self.m.is_prop(expected) {
+        if self.m.is_prop(expected)? {
             if !self.m.opts().wrap_instance_definitions {
                 return Ok(Some(inst));
             }
@@ -83,7 +83,7 @@ impl<C: Core> Elab<C> {
             let arg_ty = self.m.mdecl(m).ty;
             let arg_ty = self.m.instantiate_mvars(arg_ty);
             let arg = args[i];
-            if self.m.is_prop(arg_ty) {
+            if self.m.is_prop(arg_ty)? {
                 let at = self.m.infer(arg)?;
                 let v = if self.m.is_def_eq(arg_ty, at)? {
                     arg
@@ -301,7 +301,7 @@ impl<C: Core> Elab<C> {
         let E::Const(ind, us) = self.m.st().get(h) else { return Ok(None) };
         let Some(si) = self.m.info().structures.get(&ind).cloned() else { return Ok(None) };
         let Some(Kind::Induct { ctors, is_rec: false, .. }) = self.m.const_kind(ind).cloned() else { return Ok(None) };
-        if self.m.is_prop(t) {
+        if self.m.is_prop(t)? {
             return Ok(None);
         }
         let Some(&ctor) = ctors.first() else { return Ok(None) };
