@@ -189,7 +189,7 @@ impl<C: Core> Elab<C> {
     /// `Prod.fst p` (Lean's `mkAppM ``Prod.fst #[p]`).
     fn prod_fst(&mut self, p: Expr) -> R<Expr> {
         let t = self.m.infer(p)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let (fst, _, _, _) = self.prod_fields(p, t)?;
         Ok(fst)
     }

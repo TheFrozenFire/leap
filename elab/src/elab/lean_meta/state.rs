@@ -594,7 +594,8 @@ pub fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         rt.elab().m.set_lctx(c);
         let cls = rt.elab().m.is_class(d.ty);
         rt.elab().m.set_lctx(saved);
-        let Some(cls) = cls else { continue };
+        // A local instance's class: `isClass?` answered when the local was declared one.
+        let Ok(Some(cls)) = cls else { continue };
         let fv = rt.elab().m.st().fvar(x);
         unsafe {
             let li = alloc_ctor(0, 2, 0);

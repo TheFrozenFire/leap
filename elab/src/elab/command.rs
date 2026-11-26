@@ -1953,7 +1953,7 @@ impl<C: Core> Elab<C> {
         }
         let Some(c) = self.m.find(decl).cloned() else { return err("unknown declaration") };
         let saved = self.m.lctx();
-        let (xs, _) = self.m.forall_telescope_reducing(c.ty);
+        let (xs, _) = self.m.forall_telescope_reducing(c.ty)?;
         let coercee = xs.iter().position(|&x| self.m.fdecl(self.m.fvar_id(x)).bi == crate::expr::BI::Default);
         self.m.set_lctx(saved);
         let Some(coercee) = coercee else {

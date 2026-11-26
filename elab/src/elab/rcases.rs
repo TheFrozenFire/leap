@@ -256,7 +256,7 @@ impl<C: Core> Elab<C> {
                 let E::FVar(x) = self.m.st_ref().get(e) else { return err("rcases: not a free variable") };
                 self.synthesize(super::Postpone::No)?;
                 let t = self.m.infer(e)?;
-                let t = self.whnf_d(t);
+                let t = self.whnf_d(t)?;
                 let f = self.m.st_ref().app_fn(t);
                 let Some(ind) = self.m.st_ref().const_name(f) else { return err("rcases: not an inductive datatype") };
                 let (mut r, subs) = match self.m.const_kind(ind).cloned() {

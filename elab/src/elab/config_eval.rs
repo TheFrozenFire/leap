@@ -739,7 +739,7 @@ impl<C: Core> Elab<C> {
                         trie.insert(Handler { key: key.clone(), exact: true, body, proj_fn: Some(proj_fn) }, &key);
                     }
                 }
-                let w = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(field_ty));
+                let w = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(field_ty))?;
                 if let E::Const(s2, _) = self.m.st_ref().get(w)
                     && self.m.info().structures.contains_key(&s2)
                 {
@@ -932,7 +932,7 @@ impl<C: Core> Elab<C> {
     /// `tryInst`.
     fn plan_try_inst(&mut self, cls: Name, plan: Vec<Expr>, processing: Vec<Expr>, goal: Expr, val: Expr, order: &[u32]) -> R<Vec<Expr>> {
         let t = self.m.infer(val)?;
-        let (xs, _, body) = self.m.meta_telescope_reducing(t);
+        let (xs, _, body) = self.m.meta_telescope_reducing(t)?;
         if !self.m.is_def_eq(goal, body)? {
             return err("instance does not apply");
         }
@@ -940,7 +940,7 @@ impl<C: Core> Elab<C> {
         for &i in order {
             let x = xs[i as usize];
             let xt = self.m.infer(x)?;
-            let xt = self.m.whnf(xt);
+            let xt = self.m.whnf(xt)?;
             let xt = self.m.instantiate_mvars(xt);
             let (h, args) = self.m.st().app_args(xt);
             if self.m.st_ref().const_name(h) == Some(cls) && args.len() == 1 {
@@ -984,7 +984,7 @@ impl<C: Core> Elab<C> {
     /// `getIndType`: the inductive type `ty` names, without universes, parameters or indices, and not nested or
     /// reflexive; with its constructors.
     fn eval_ind_type(&mut self, ty: Expr) -> R<(Name, Vec<Name>)> {
-        let w = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(ty));
+        let w = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(ty))?;
         let E::Const(n, _) = self.m.st_ref().get(w) else { return err("not a constant") };
         let Some(c) = self.m.find(n) else { return err("unknown constant") };
         let crate::env::Kind::Induct { nparams, nindices, ctors, reflexive, nnested, .. } = &c.kind else {
@@ -1014,7 +1014,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let ct = self.m.find(ctor).map(|c| c.ty).ok_or_else(|| Ex::Error("unknown constructor".into()))?;
-            let (xs, bis, _) = self.m.meta_telescope_reducing(ct);
+            let (xs, bis, _) = self.m.meta_telescope_reducing(ct)?;
             if bis.iter().any(|&bi| bi != BI::Default) {
                 return err("Every field of the constructor must be explicit");
             }
@@ -1052,7 +1052,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let ct = self.m.find(ctor).map(|c| c.ty).ok_or_else(|| Ex::Error("unknown constructor".into()))?;
-            let (xs, _, _) = self.m.meta_telescope_reducing(ct);
+            let (xs, _, _) = self.m.meta_telescope_reducing(ct)?;
             let short = self.m.st_ref().names.last_str(ctor).unwrap_or_default().to_string();
             let vs: Vec<Syntax> = xs.iter().map(|_| self.ds_fresh("v")).collect();
             let es: Vec<Syntax> = if term { xs.iter().map(|_| self.ds_fresh("e")).collect() } else { Vec::new() };

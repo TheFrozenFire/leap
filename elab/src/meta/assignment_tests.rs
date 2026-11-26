@@ -15,17 +15,17 @@ fn overwrite_restores_prior_assignment_and_invalidates_cached_instantiation() {
     let empty = m.save();
     m.set_assignment(id, p);
     assert_eq!(m.instantiate_mvars(mv), p);
-    assert_eq!(m.whnf(mv), p);
+    assert_eq!(m.whnf(mv).unwrap(), p);
     let assigned = m.save();
     let (epoch, undo) = (m.assign_epoch, m.undo_epoch);
     m.set_assignment(id, q);
     assert!(m.assign_epoch > epoch && m.undo_epoch > undo);
     assert_eq!(m.instantiate_mvars(mv), q);
-    assert_eq!(m.whnf(mv), q);
+    assert_eq!(m.whnf(mv).unwrap(), q);
     m.restore(assigned);
     assert_eq!(m.assignment(id), Some(p));
     assert_eq!(m.instantiate_mvars(mv), p);
-    assert_eq!(m.whnf(mv), p);
+    assert_eq!(m.whnf(mv).unwrap(), p);
     m.restore(empty);
     assert_eq!(m.assignment(id), None);
 }
@@ -42,13 +42,13 @@ fn overwrite_snapshot_replay_invalidates_parent_caches() {
     let child = m.snapshot(&base);
     m.goto(&base, &parent);
     assert_eq!(m.instantiate_mvars(mv), q);
-    assert_eq!(m.whnf(mv), q);
+    assert_eq!(m.whnf(mv).unwrap(), q);
     let (epoch, undo) = (m.assign_epoch, m.undo_epoch);
     // The parent is already active: replaying the child does not restore any trail entries first.
     m.goto(&base, &child);
     assert!(m.assign_epoch > epoch && m.undo_epoch > undo);
     assert_eq!(m.instantiate_mvars(mv), r);
-    assert_eq!(m.whnf(mv), r);
+    assert_eq!(m.whnf(mv).unwrap(), r);
     m.restore(base);
     assert_eq!(m.assignment(id), Some(p));
     assert_eq!(m.instantiate_mvars(mv), p);

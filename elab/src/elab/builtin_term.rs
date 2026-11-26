@@ -271,7 +271,7 @@ impl<C: Core> Elab<C> {
         let Some(expected) = expected else {
             return err("invalid 'for_in%' notation, expected type is not available");
         };
-        let expected_whnf = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(expected));
+        let expected_whnf = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(expected))?;
         let E::App(monad, _) = self.m.st_ref().get(expected_whnf) else {
             return self.throw_msg(crate::md![
                 "invalid 'for_in%' notation, expected type is not of the form `M α`",

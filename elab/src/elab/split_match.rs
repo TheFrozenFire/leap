@@ -33,7 +33,7 @@ impl<C: Core> Elab<C> {
         let splitter_pre = self.m.st().cnst(eqns.splitter, us);
         let splitter_pre = self.m.st().apps(splitter_pre, params);
         let t = self.m.infer(splitter_pre)?;
-        let t = self.m.whnf_forall(t);
+        let t = self.m.whnf_forall(t)?;
         let E::Pi(_, _, motive_type, _) = self.m.st_ref().get(t) else { return err("split: the splitter takes no motive") };
         let (discrs, g) = self.generalize_match_prop_discrs(g, discrs)?;
         let (discr_ids, discr_eqs, g) = self.generalize_match_discrs(g, matcher, motive_type, &discrs)?;

@@ -246,7 +246,7 @@ impl<C: Core> Elab<C> {
         let cls = self.m.n(class);
         let mut lets = Vec::new();
         for (ind_j, &aux_j) in ctx.types.iter().zip(&ctx.aux) {
-            let curr = self.induct_arg_names(ind_j);
+            let curr = self.induct_arg_names(ind_j)?;
             let idx: Vec<Syntax> = curr[ind_j.nparams..].to_vec();
             let binders: Vec<Syntax> = idx.iter().map(|a| self.ds_implicit_binder(a.clone())).collect();
             let mut targs: Vec<Syntax> = args[..ind_j.nparams].to_vec();
@@ -281,7 +281,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn derived_inst_name(&mut self, class: &str, t: &Induct) -> R<Name> {
         let lctx = self.m.lctx();
         let r = (|| {
-            let (xs, _) = self.m.forall_telescope_reducing(t.ty);
+            let (xs, _) = self.m.forall_telescope_reducing(t.ty)?;
             let us: Vec<_> = t.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
             let head = self.m.st().cnst(t.name, &us);
             let ty = self.m.st().apps(head, &xs);
@@ -395,7 +395,7 @@ impl<C: Core> Elab<C> {
         let mut xs = Vec::new();
         loop {
             if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
-                ty = self.m.whnf(ty);
+                ty = self.m.whnf(ty)?;
             }
             let E::Pi(n, _, dom, body) = self.m.st_ref().get(ty) else { break };
             let x = self.m.push_local(n, dom, None, BI::Implicit, false);
@@ -451,7 +451,7 @@ impl<C: Core> Elab<C> {
             let mut vt = self.m.infer(val)?;
             let mut args = Vec::new();
             loop {
-                vt = self.m.whnf(vt);
+                vt = self.m.whnf(vt)?;
                 let E::Pi(_, _, d, b) = self.m.st_ref().get(vt) else { break };
                 let x = self.m.new_mvar(d, crate::meta::MKind::Natural);
                 args.push(x);
@@ -504,7 +504,7 @@ impl<C: Core> Elab<C> {
         let us: Vec<_> = (0..n).map(|_| self.m.new_lmvar()).collect();
         let c = self.m.st().cnst(class, &us);
         let ct = self.m.infer(c)?;
-        let ct = self.m.whnf(ct);
+        let ct = self.m.whnf(ct)?;
         let E::Pi(_, _, d, _) = self.m.st_ref().get(ct) else { return err("a class of no argument") };
         let at = self.m.infer(arg)?;
         if !self.m.is_def_eq(at, d)? {
@@ -562,7 +562,7 @@ pub(super) struct Header {
 
 impl<C: Core> Elab<C> {
     pub(super) fn header(&mut self, class: &str, arity: usize, ind: &Induct) -> R<Header> {
-        let args = self.induct_arg_names(ind);
+        let args = self.induct_arg_names(ind)?;
         let mut binders: Vec<Syntax> = args.iter().map(|a| self.ds_implicit_binder(a.clone())).collect();
         let t = self.ds_cident(ind.name);
         let target_type = self.ds_explicit_app(t, args.clone());
@@ -575,20 +575,20 @@ impl<C: Core> Elab<C> {
     }
 
     /// `mkInductArgNames`: a fresh user name for each parameter and index, its binder's name without macro scopes.
-    pub(super) fn induct_arg_names(&mut self, ind: &Induct) -> Vec<Syntax> {
+    pub(super) fn induct_arg_names(&mut self, ind: &Induct) -> R<Vec<Syntax>> {
         let lctx = self.m.lctx();
-        let (xs, _) = self.m.forall_telescope_reducing(ind.ty);
+        let (xs, _) = self.m.forall_telescope_reducing(ind.ty)?;
         let ctx = self.m.lctx();
         let names: Vec<Name> = xs.iter().map(|&x| {
             let id = self.m.fvar_id(x);
             self.m.local_name(ctx, id)
         }).collect();
         self.m.set_lctx(lctx);
-        names.into_iter().map(|n| {
+        Ok(names.into_iter().map(|n| {
             let base = self.m.st().names.erase_macro_scopes(n);
             let k = self.fresh_macro_scope();
             Syntax::ident(self.add_scope(base, k))
-        }).collect()
+        }).collect())
     }
 
     /// `mkInstImplicitBinders`: `[class a]` for each parameter `a` where it is type-correct.
@@ -608,7 +608,7 @@ impl<C: Core> Elab<C> {
         let cls = self.m.n(class);
         let lctx = self.m.lctx();
         let s = self.m.save();
-        let (xs, _) = self.m.forall_telescope_reducing(ind.ty);
+        let (xs, _) = self.m.forall_telescope_reducing(ind.ty)?;
         let mut out = Vec::new();
         for (i, &x) in xs[..ind.nparams].iter().enumerate() {
             if let Ok(t) = self.mk_app_class(cls, x)
@@ -626,7 +626,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn field_views(&mut self, ind: &Induct, ctor: Name) -> R<Vec<FieldView>> {
         let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
         let lctx = self.m.lctx();
-        let (xs, ty) = self.m.forall_telescope_reducing(c.ty);
+        let (xs, ty) = self.m.forall_telescope_reducing(c.ty)?;
         let ty = self.m.st().head_beta(ty);
         let fields = &xs[ind.nparams..];
         let mut out = Vec::new();
@@ -693,7 +693,7 @@ impl<C: Core> Elab<C> {
 
     /// The `instance` command of `mkInstanceCmds`: `instance inst {a…} [class aᵢ]… : class (@T a…) := ⟨fn⟩`.
     pub(super) fn instance_cmd(&mut self, class: &str, ind: &Induct, inst: Name, aux: Name, anon_ctor: bool) -> R<Syntax> {
-        let args = self.induct_arg_names(ind);
+        let args = self.induct_arg_names(ind)?;
         let mut binders: Vec<Syntax> = args.iter().map(|a| self.ds_implicit_binder(a.clone())).collect();
         binders.extend(self.inst_implicit_binders(class, ind, &args)?);
         let t = self.ds_cident(ind.name);
@@ -712,7 +712,7 @@ impl<C: Core> Elab<C> {
     fn derive_lawful_class(&mut self, t: Name, class: &str) -> R<()> {
         let ind = self.induct(t)?;
         self.plain_inductive(&ind, class)?;
-        let args = self.induct_arg_names(&ind);
+        let args = self.induct_arg_names(&ind)?;
         let mut binders: Vec<Syntax> = args.iter().map(|a| self.ds_implicit_binder(a.clone())).collect();
         binders.extend(self.inst_implicit_binders("BEq", &ind, &args)?);
         binders.extend(self.inst_implicit_binders(class, &ind, &args)?);
@@ -835,7 +835,7 @@ impl<C: Core> Elab<C> {
         for &ctor in &ind.ctors.clone() {
             let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
             let lctx = self.m.lctx();
-            let (xs, ty) = self.m.forall_telescope_reducing(c.ty);
+            let (xs, ty) = self.m.forall_telescope_reducing(c.ty)?;
             let ty = self.m.st().head_beta(ty);
             let mut pats: Vec<Syntax> = (0..ind.nindices).map(|_| self.ds_hole()).collect();
             let (mut args1, mut args2) = (Vec::new(), Vec::new());
@@ -1093,7 +1093,7 @@ impl<C: Core> Elab<C> {
         for &ctor in &ind.ctors {
             let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
             let lctx = self.m.lctx();
-            let (xs, ty) = self.m.forall_telescope_reducing(c.ty);
+            let (xs, ty) = self.m.forall_telescope_reducing(c.ty)?;
             let ty = self.m.st().head_beta(ty);
             let mut args1 = Vec::new();
             let mut args2 = Vec::new();
@@ -1168,7 +1168,7 @@ impl<C: Core> Elab<C> {
         for &ctor in &ind.ctors {
             let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
             let lctx = self.m.lctx();
-            let (xs, ty) = self.m.forall_telescope_reducing(c.ty);
+            let (xs, ty) = self.m.forall_telescope_reducing(c.ty)?;
             let ty = self.m.st().head_beta(ty);
             let mut args1 = Vec::new();
             let mut args2 = Vec::new();
@@ -1381,7 +1381,7 @@ impl<C: Core> Elab<C> {
         let body = if let Some(field_names) = self.structure_fields(t) {
             let ctor = self.m.find(ind.ctors[0]).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
             let lctx = self.m.lctx();
-            let (xs, _) = self.m.forall_telescope_reducing(ctor.ty);
+            let (xs, _) = self.m.forall_telescope_reducing(ctor.ty)?;
             if xs.len() != ind.nparams + field_names.len() {
                 self.m.set_lctx(lctx);
                 return err("'deriving Repr' failed, unexpected number of fields in structure");
@@ -1425,7 +1425,7 @@ impl<C: Core> Elab<C> {
             for &ctor in &ind.ctors.clone() {
                 let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
                 let lctx = self.m.lctx();
-                let (xs, _) = self.m.forall_telescope_reducing(c.ty);
+                let (xs, _) = self.m.forall_telescope_reducing(c.ty)?;
                 let mut pats: Vec<Syntax> = (0..ind.nindices).map(|_| self.ds_hole()).collect();
                 let cname = crate::pretty::names::to_string(&self.m.st_ref().names, ctor);
                 let lit = self.ds_str(&cname);
@@ -1499,7 +1499,7 @@ impl<C: Core> Elab<C> {
             for (idx, &ctor) in ind.ctors.iter().enumerate() {
                 let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
                 let lctx = self.m.lctx();
-                let (xs, _) = self.m.forall_telescope_reducing(c.ty);
+                let (xs, _) = self.m.forall_telescope_reducing(c.ty)?;
                 let mut pats: Vec<Syntax> = (0..ind.nindices).map(|_| self.ds_hole()).collect();
                 let mut rhs = self.ds_num(idx as u64);
                 let mut args: Vec<Syntax> = (0..ind.nparams).map(|_| self.ds_hole()).collect();
@@ -1507,7 +1507,7 @@ impl<C: Core> Elab<C> {
                     let a = self.ds_fresh("a");
                     args.push(a.clone());
                     let xt = self.m.infer(x)?;
-                    let xt = self.m.whnf(xt);
+                    let xt = self.m.whnf(xt)?;
                     // `mixHash rhs (aux a)` for a field of a type of the block, `mixHash rhs (hash a)` otherwise.
                     let h = match ctx.aux_of(self.m.st_ref().head_const(xt)) {
                         Some(f) => self.ds_app(Syntax::ident(f), vec![a]),

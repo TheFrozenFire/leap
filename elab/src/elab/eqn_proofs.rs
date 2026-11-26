@@ -236,7 +236,7 @@ impl<C: Core> Elab<C> {
         let (np, nd, na) = (matcher.num_params, matcher.num_discrs, matcher.alts.len());
         let saved = self.m.lctx();
         let r = (|| {
-            let (xs, _) = self.forall_bounded(c.ty, np + 1);
+            let (xs, _) = self.forall_bounded(c.ty, np + 1)?;
             let params = xs[..np].to_vec();
             let motive_p = xs[np];
             let (u, v) = (self.fresh_size_of_name("u"), self.fresh_size_of_name("v"));
@@ -305,21 +305,21 @@ impl<C: Core> Elab<C> {
             let rhs = self.m.st().apps(rhs_c, &params);
             let rhs = self.m.st().app(rhs, motive_p);
             let lt = self.m.infer(lhs)?;
-            let (discrs, _) = self.forall_bounded(lt, nd);
+            let (discrs, _) = self.forall_bounded(lt, nd)?;
             let lhs = self.m.st().apps(lhs, &discrs);
             let mut rhs = self.m.st().apps(rhs, &discrs);
             let lt = self.m.infer(lhs)?;
-            let (alts, _) = self.forall_bounded(lt, na);
+            let (alts, _) = self.forall_bounded(lt, na)?;
             let lhs = self.m.st().apps(lhs, &alts);
             for (&alt, &anp) in alts.iter().zip(&matcher.alt_num_params) {
                 let s = self.m.lctx();
                 let alt2 = (|| {
                     let at = self.m.infer(alt)?;
-                    let (ys, body_ty) = self.forall_bounded(at, anp);
-                    let body_ty = self.m.whnf(body_ty);
+                    let (ys, body_ty) = self.forall_bounded(at, anp)?;
+                    let body_ty = self.m.whnf(body_ty)?;
                     let E::Pi(_, _, dom, _) = self.m.st_ref().get(body_ty) else { return err("arg pusher: an alternative without the extra argument") };
                     let s2 = self.m.lctx();
-                    let (zs, _) = self.forall_bounded(dom, 2);
+                    let (zs, _) = self.forall_bounded(dom, 2)?;
                     let fz = self.m.st().app(f, zs[0]);
                     let arg = self.m.mk_lambda(&zs, fz);
                     self.m.set_lctx(s2);
@@ -384,7 +384,7 @@ impl<C: Core> Elab<C> {
         }
         let f_expr = self.m.st().lower_loose(fx, 2, 2);
         let ft = self.m.infer(f_expr)?;
-        let ft = self.m.with_transparency(crate::meta::Transparency::All, |m| m.whnf(ft));
+        let ft = self.m.with_transparency(crate::meta::Transparency::All, |m| m.whnf(ft))?;
         let E::Pi(bn, _, alpha, bb) = self.m.st_ref().get(ft) else { return Ok(None) };
         let beta = self.m.st().lam(bn, BI::Default, alpha, bb);
         // `isForallMotive`: the motive's body an arrow from the extra argument's type.
@@ -431,7 +431,7 @@ impl<C: Core> Elab<C> {
         proof = self.m.st().apps(proof, &ma.alts);
         let pt = self.m.infer(proof)?;
         let pt = self.m.instantiate_mvars(pt);
-        let Some((_, lhs, mut rhs)) = self.match_eq(pt) else { return err("matcherPushArg: an equation expected") };
+        let Some((_, lhs, mut rhs)) = self.match_eq(pt)? else { return err("matcherPushArg: an equation expected") };
         let mut lhs = lhs;
         for &a in &ma.remaining[1..] {
             proof = self.congr_fun(lhs, rhs, proof, a)?;
@@ -444,7 +444,7 @@ impl<C: Core> Elab<C> {
     /// `congrFun h a : f a = g a` for `h : f = g`.
     fn congr_fun(&mut self, f: Expr, g: Expr, h: Expr, a: Expr) -> R<Expr> {
         let ft = self.m.infer(f)?;
-        let ft = self.m.whnf(ft);
+        let ft = self.m.whnf(ft)?;
         let E::Pi(x, _, d, b) = self.m.st_ref().get(ft) else { return err("congrFun: a function expected") };
         let beta = self.m.st().lam(x, BI::Default, d, b);
         let u = self.m.get_level(d)?;
@@ -480,7 +480,7 @@ impl<C: Core> Elab<C> {
 
     fn structural_unfold_proof_core(&mut self, c: Name, ty: Expr) -> R<Option<Expr>> {
         let (xs, goal) = self.m.forall_telescope(ty);
-        let Some((alpha, lhs, rhs)) = self.match_eq(goal) else { return Ok(None) };
+        let Some((alpha, lhs, rhs)) = self.match_eq(goal)? else { return Ok(None) };
         // `tryURefl`.
         let refl = self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(lhs, rhs))).unwrap_or(false);
         if refl {
@@ -510,7 +510,7 @@ impl<C: Core> Elab<C> {
         let thm_type = self.m.infer(thm)?;
         let tt = self.instantiate_forall(thm_type, &bargs)?;
         let thm = self.m.st().apps(thm, &bargs);
-        let Some((bt, _, rw_rhs)) = self.match_eq(tt) else { return Ok(None) };
+        let Some((bt, _, rw_rhs)) = self.match_eq(tt)? else { return Ok(None) };
         // The goal with the application rewritten, proved by cases; the original from it through `congrArg`.
         let new_lhs = self.rewrap(&wrap, rw_rhs);
         let new_goal = self.mk_eq(new_lhs, rhs)?;

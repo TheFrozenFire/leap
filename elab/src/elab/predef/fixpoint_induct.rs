@@ -119,8 +119,8 @@ impl<C: Core> Elab<C> {
             let ty = self.fixed_instantiate_forall(&info.perms.perms[i], defn.ty, &xs)?;
             types.push(ty);
             let ctx = self.m.lctx();
-            let (mut ys, result_ty) = self.m.forall_telescope_reducing(ty);
-            let result_ty = self.m.whnf(result_ty);
+            let (mut ys, result_ty) = self.m.forall_telescope_reducing(ty)?;
+            let result_ty = self.m.whnf(result_ty)?;
             let (head, args) = self.m.st_ref().app_args(result_ty);
             let [result] = args[..] else { return self.throw_msg(crate::md!["Expected `Option`, got:", crate::meta::msg_data::MsgData::Indent(result_ty)]) };
             if self.m.st_ref().const_name(head) != Some(option) {
@@ -253,7 +253,7 @@ impl<C: Core> Elab<C> {
         let body = self.eta_expr(body);
         let body = self.strip_pprod_projs(body);
         let lfp = self.m.n("Lean.Order.lfp_monotone");
-        let Some(fix) = self.whnf_until_head(body, lfp) else {
+        let Some(fix) = self.whnf_until_head(body, lfp)? else {
             return self.throw_msg(crate::md!["Unexpected function body ", body, ", could not whnfUntil lfp_monotone"]);
         };
         let (_, fargs) = self.m.st_ref().app_args(fix);
@@ -339,7 +339,7 @@ impl<C: Core> Elab<C> {
         let mut w_comps = Vec::with_capacity(n);
         for i in 0..n {
             let saved = self.m.lctx();
-            let (ts, _) = self.m.forall_telescope_reducing(pred_types[i]);
+            let (ts, _) = self.m.forall_telescope_reducing(pred_types[i])?;
             let conn = if info.types[i] == FixpointType::Coinductive { "Or" } else { "And" };
             let a = self.m.st().apps(preds[i], &ts);
             let b = self.m.st().beta(finsts[i], &ts);
@@ -410,7 +410,7 @@ impl<C: Core> Elab<C> {
         for i in 0..n {
             let saved = self.m.lctx();
             let r = (|| {
-                let (ts, _) = self.m.forall_telescope_reducing(pred_types[i]);
+                let (ts, _) = self.m.forall_telescope_reducing(pred_types[i])?;
                 let leaf = if info.types[i] == FixpointType::Coinductive {
                     "Lean.Order.ReverseImplicationOrder.is_meet_or"
                 } else {
@@ -473,7 +473,7 @@ impl<C: Core> Elab<C> {
         let body = self.eta_expr(body);
         let body = self.strip_pprod_projs(body);
         let fix_name = self.m.n("Lean.Order.fix");
-        let Some(fix) = self.whnf_until_head(body, fix_name) else {
+        let Some(fix) = self.whnf_until_head(body, fix_name)? else {
             return self.throw_msg(crate::md!["Unexpected function body ", body, ", could not whnfUntil fix"]);
         };
         let (_, fargs) = self.m.st_ref().app_args(fix);
@@ -612,7 +612,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkAdmProj`: admissibility of component `i`'s motive as one of the packed fixpoint.
     fn mk_adm_proj(&mut self, packed_inst: Expr, i: usize, e: Expr) -> R<Expr> {
         let pp = self.m.n("Lean.Order.instCCPOPProd");
-        let Some(inst) = self.whnf_until_head(packed_inst, pp) else {
+        let Some(inst) = self.whnf_until_head(packed_inst, pp)? else {
             return Ok(e);
         };
         let (_, args) = self.m.st_ref().app_args(inst);
@@ -651,11 +651,11 @@ impl<C: Core> Elab<C> {
     fn unfold_pred_rel(&mut self, pred_type: Expr, lhs: Expr, rhs: Expr, ty: FixpointType, reduce: bool) -> R<Expr> {
         let saved = self.m.lctx();
         let r = (|| {
-            let (ts, _) = self.m.forall_telescope_reducing(pred_type);
+            let (ts, _) = self.m.forall_telescope_reducing(pred_type)?;
             let mut l = self.m.st().apps(lhs, &ts);
             let r = self.m.st().apps(rhs, &ts);
             if reduce {
-                l = self.m.whnf(l);
+                l = self.m.whnf(l)?;
             }
             let imp = match ty {
                 FixpointType::Inductive => self.mk_arrow(l, r)?,

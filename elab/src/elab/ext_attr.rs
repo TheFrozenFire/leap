@@ -34,7 +34,7 @@ impl<C: Core> Elab<C> {
             let mut t = ty;
             loop {
                 if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                    t = self.m.with_transparency(Transparency::Default, |m| m.whnf(t));
+                    t = self.m.with_transparency(Transparency::Default, |m| m.whnf(t))?;
                 }
                 let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { break };
                 let x = self.m.new_mvar(d, crate::meta::MKind::Natural);
@@ -246,7 +246,7 @@ impl<C: Core> Elab<C> {
     /// `mkExtIffType` and the proof of its statement.
     fn ext_iff_decl(&mut self, c: &crate::env::Const) -> R<(Expr, Expr)> {
         use crate::meta::msg_data::MsgData;
-        let (args, ty) = self.m.forall_telescope_reducing(c.ty);
+        let (args, ty) = self.m.forall_telescope_reducing(c.ty)?;
         let eq = self.m.k().eq;
         let (f, eargs) = self.m.st_ref().app_args(ty);
         let not_eq = |me: &mut Self| me.throw_msg(crate::md![
@@ -351,7 +351,7 @@ impl<C: Core> Elab<C> {
     /// `refine And.intro ?_ ?_` wherever it unfolds to a conjunction, each part by `rfl`, else by `simp`.
     fn prove_ext_iff_converse(&mut self, t: Expr) -> R<Expr> {
         let and = self.m.n("And");
-        let whnf = self.m.whnf(t);
+        let whnf = self.m.whnf(t)?;
         let (f, args) = self.m.st_ref().app_args(whnf);
         if self.m.st_ref().const_name(f) == Some(and) && args.len() == 2 {
             let (a, b) = (self.prove_ext_iff_converse(args[0])?, self.prove_ext_iff_converse(args[1])?);

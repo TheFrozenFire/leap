@@ -71,7 +71,7 @@ impl<C: Core> Elab<C> {
     fn conv_sides(&mut self, g: u32) -> R<(Expr, Expr)> {
         let t = self.goal_type(g);
         let t = self.cleanup_annotations(t);
-        let Some((_, lhs, rhs)) = self.match_eq(t) else { return err("conv: invalid conv goal") };
+        let Some((_, lhs, rhs)) = self.match_eq(t)? else { return err("conv: invalid conv goal") };
         Ok((self.m.instantiate_mvars(lhs), rhs))
     }
 
@@ -298,7 +298,7 @@ impl<C: Core> Elab<C> {
         if k == kk.conv_whnf {
             let g = self.main_goal(goals)?;
             let (lhs, _) = self.conv_sides(g)?;
-            let lhs2 = self.m.whnf(lhs);
+            let lhs2 = self.m.whnf(lhs)?;
             return self.conv_change_lhs(lhs2, goals);
         }
         if k == kk.conv_nested_tactic {
@@ -403,7 +403,7 @@ impl<C: Core> Elab<C> {
             return r;
         }
         let ty = self.m.infer(lhs)?;
-        let ty = self.whnf_d(ty);
+        let ty = self.whnf_d(ty)?;
         if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
             return self.throw_msg(md!["invalid 'ext' conv tactic, function or arrow expected", MsgData::indent_d(md![MsgData::Expr(lhs), " : ", MsgData::Expr(ty)])]);
         }
@@ -529,7 +529,7 @@ impl<C: Core> Elab<C> {
             let mut out = Vec::new();
             for (k, &x) in xs.iter().enumerate() {
                 if !matches!(self.m.st_ref().get(ft), E::Pi(..)) {
-                    ft = self.with_transparency(T::All, |me| Ok(me.m.whnf(ft)))?;
+                    ft = self.with_transparency(T::All, |me| Ok(me.m.whnf(ft)?))?;
                 }
                 let E::Pi(_, bi, _, b) = self.m.st_ref().get(ft) else { return err("conv arg: function expected") };
                 if bi == crate::expr::BI::Default {
@@ -596,16 +596,16 @@ impl<C: Core> Elab<C> {
         if self.annotation(kind, t).is_some() {
             return Ok(g);
         }
-        let t = self.mk_lhs_goal(t);
+        let t = self.mk_lhs_goal(t)?;
         self.replace_target_def_eq(g, t)
     }
 
     /// Lean's `mkLHSGoal`: the equality `t` (in weak head normal form unless it is one) annotated as a
     /// conversion goal.
-    fn mk_lhs_goal(&mut self, t: Expr) -> Expr {
-        let t = if self.eq_args(t).is_some() { t } else { self.m.whnf(t) };
+    fn mk_lhs_goal(&mut self, t: Expr) -> R<Expr> {
+        let t = if self.eq_args(t).is_some() { t } else { self.m.whnf(t)? };
         let kind = self.m.n("_lhsGoal");
-        self.mk_annotation(kind, t)
+        Ok(self.mk_annotation(kind, t))
     }
 
     /// Lean's `remarkAsConvGoal`: each unsolved goal `⊢ a = ?m …` marked as a conversion goal.
@@ -614,10 +614,10 @@ impl<C: Core> Elab<C> {
         for i in 0..goals.len() {
             let g = goals[i];
             let t = self.goal_type(g);
-            let Some((_, _, rhs)) = self.match_eq(t) else { continue };
+            let Some((_, _, rhs)) = self.match_eq(t)? else { continue };
             let head = self.m.st_ref().app_fn(rhs);
             if matches!(self.m.st_ref().get(head), E::MVar(_)) {
-                let t = self.mk_lhs_goal(t);
+                let t = self.mk_lhs_goal(t)?;
                 goals[i] = self.replace_target_def_eq(g, t)?;
             }
         }
@@ -640,7 +640,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `resolveRhsFromProof`: `resolveRhs` with the right-hand side of `proof`'s equality.
     pub(super) fn conv_resolve_from_proof(&mut self, tactic: &str, rhs: Expr, proof: Expr) -> R<()> {
         let ty = self.m.infer(proof)?;
-        let ty = self.m.whnf(ty);
+        let ty = self.m.whnf(ty)?;
         let Some((_, _, rhs2)) = self.eq_args(ty) else {
             return self.throw_msg(md![format!("`{tactic}` conv tactic failed, equality expected")]);
         };

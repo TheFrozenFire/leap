@@ -102,7 +102,7 @@ impl<C: Core> Elab<C> {
         let (nindices, _) = self.with_ref(reference, |me| match view.ctors {
             Ctors::Inductive(_) => me.inductive_header_sort(ty),
             Ctors::Structure { .. } => {
-                let body = me.whnf_d(ty);
+                let body = me.whnf_d(ty)?;
                 let E::Sort(u) = me.m.st_ref().get(body) else {
                     return err("Invalid resulting type: Expected a sort\n\nHint: Examples of valid sorts include `Type _`, `Sort _`, and `Prop`");
                 };
@@ -125,9 +125,10 @@ impl<C: Core> Elab<C> {
             return Ok((count, u));
         }
         let ctx = self.m.lctx();
-        let (indices, body) = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.forall_telescope_reducing(t));
-        let body = self.whnf_d(body);
+        let r = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.forall_telescope_reducing(t))
+            .and_then(|(indices, body)| Ok((indices, self.whnf_d(body)?)));
         self.m.set_lctx(ctx);
+        let (indices, body) = r?;
         let E::Sort(u) = self.m.st_ref().get(body) else {
             return err("Invalid resulting type: Expected a sort or an indexed family of sorts\n\nHint: Examples of valid sorts include `Type _`, `Sort _`, and `Prop`");
         };
@@ -138,8 +139,8 @@ impl<C: Core> Elab<C> {
     /// These locals live only during checking. Constructors open the first member's header.
     fn check_inductive_header(&mut self, mut ty: Expr, mut first: Expr, nparams: usize) -> R<()> {
         for _ in 0..nparams {
-            let t = self.m.whnf(ty);
-            let f = self.m.whnf(first);
+            let t = self.m.whnf(ty)?;
+            let f = self.m.whnf(first)?;
             let (E::Pi(n, bi, d, b), E::Pi(n0, bi0, d0, b0)) = (self.m.st_ref().get(t), self.m.st_ref().get(f)) else {
                 return err("Invalid mutually inductive types: Internal error: Mismatched number of parameters when checking type compatibility");
             };
@@ -162,7 +163,7 @@ impl<C: Core> Elab<C> {
             first = self.m.st().instantiate1(b0, x);
         }
         let (_, u) = self.inductive_header_sort(ty)?;
-        let (_, first_body) = self.m.forall_telescope_reducing(first);
+        let (_, first_body) = self.m.forall_telescope_reducing(first)?;
         let body = self.m.st().sort(u);
         if !self.m.is_def_eq(first_body, body)? {
             return self.throw_msg(crate::md![

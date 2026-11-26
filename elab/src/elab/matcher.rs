@@ -345,56 +345,56 @@ impl<C: Core> Elab<C> {
     // Values.
 
     /// Lean's `isMatchValue`: a literal of a type with decidable equality the compiler splits on by value.
-    pub(super) fn is_match_value(&mut self, e: Expr) -> bool {
+    pub(super) fn is_match_value(&mut self, e: Expr) -> R<bool> {
         let e = self.m.instantiate_mvars(e);
-        self.nat_value(e).is_some() || self.int_value(e).is_some() || self.fin_value(e).is_some() || self.bitvec_value(e).is_some()
-            || matches!(self.m.st_ref().get(e), E::Str(_)) || self.char_value(e).is_some() || self.uint_value(e).is_some()
+        Ok(self.nat_value(e)?.is_some() || self.int_value(e)?.is_some() || self.fin_value(e)?.is_some() || self.bitvec_value(e)?.is_some()
+            || matches!(self.m.st_ref().get(e), E::Str(_)) || self.char_value(e)?.is_some() || self.uint_value(e)?.is_some())
     }
 
     /// Lean's `getOfNatValue?`: `OfNat.ofNat T n _` with `n` a literal and `T` reducing (`whnfD`) to an application
     /// of `decl`, as `(n, T reduced)`.
-    fn of_nat_lit_value(&mut self, e: Expr, decl: &str) -> Option<(u64, Expr)> {
+    fn of_nat_lit_value(&mut self, e: Expr, decl: &str) -> R<Option<(u64, Expr)>> {
         let e = self.m.st().strip_mdata(e);
         let (f, args) = self.m.st_ref().app_args(e);
         let ofnat = self.m.n("OfNat.ofNat");
         if self.m.st_ref().const_name(f) != Some(ofnat) || args.len() != 3 {
-            return None;
+            return Ok(None);
         }
-        let ty = self.whnf_default(args[0]);
+        let ty = self.whnf_default(args[0])?;
         let head = self.m.st_ref().app_fn(ty);
         if self.m.st_ref().const_name(head) != Some(self.m.n(decl)) {
-            return None;
+            return Ok(None);
         }
         let n = self.m.st().strip_mdata(args[1]);
-        match self.m.st_ref().get(n) {
+        Ok(match self.m.st_ref().get(n) {
             E::Nat(n) => Some((n, ty)),
             _ => None,
-        }
+        })
     }
 
     /// Lean's `getNatValue?`: a raw literal or `OfNat.ofNat Nat n _`.
-    pub(super) fn nat_value(&mut self, e: Expr) -> Option<u64> {
+    pub(super) fn nat_value(&mut self, e: Expr) -> R<Option<u64>> {
         let e = self.m.st().strip_mdata(e);
         if let E::Nat(n) = self.m.st_ref().get(e) {
-            return Some(n);
+            return Ok(Some(n));
         }
-        self.of_nat_lit_value(e, "Nat").map(|(n, _)| n)
+        Ok(self.of_nat_lit_value(e, "Nat")?.map(|(n, _)| n))
     }
 
     /// Lean's `getIntValue?`: `OfNat.ofNat Int n _`, or its negation.
-    fn int_value(&mut self, e: Expr) -> Option<i128> {
-        if let Some((n, _)) = self.of_nat_lit_value(e, "Int") {
-            return Some(n as i128);
+    fn int_value(&mut self, e: Expr) -> R<Option<i128>> {
+        if let Some((n, _)) = self.of_nat_lit_value(e, "Int")? {
+            return Ok(Some(n as i128));
         }
         let e = self.m.st().strip_mdata(e);
         let (f, args) = self.m.st_ref().app_args(e);
         if self.m.st_ref().const_name(f) != Some(self.m.n("Neg.neg")) || args.len() != 3 {
-            return None;
+            return Ok(None);
         }
-        self.of_nat_lit_value(args[2], "Int").map(|(n, _)| -(n as i128))
+        Ok(self.of_nat_lit_value(args[2], "Int")?.map(|(n, _)| -(n as i128)))
     }
 
-    fn whnf_default(&mut self, e: Expr) -> Expr {
+    fn whnf_default(&mut self, e: Expr) -> R<Expr> {
         self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(e))
     }
 
@@ -407,97 +407,102 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getFinValue?`: `OfNat.ofNat (Fin n) k _` with `n` reducing to a positive literal, as `(n, k mod n)`.
-    fn fin_value(&mut self, e: Expr) -> Option<(u64, u64)> {
-        let (k, ty) = self.of_nat_lit_value(e, "Fin")?;
-        let n = self.type_arg(ty)?;
-        let n = self.whnf_default(n);
-        let n = self.nat_value(n)?;
+    fn fin_value(&mut self, e: Expr) -> R<Option<(u64, u64)>> {
+        let (k, ty) = crate::or_none!(self.of_nat_lit_value(e, "Fin")?);
+        let n = crate::or_none!(self.type_arg(ty));
+        let n = self.whnf_default(n)?;
+        let n = crate::or_none!(self.nat_value(n)?);
         if n == 0 {
-            return None;
+            return Ok(None);
         }
-        Some((n, k % n))
+        Ok(Some((n, k % n)))
     }
 
     /// Lean's `getBitVecValue?`: `BitVec.ofNat w k`, `BitVec.ofNatLT w k _` or `OfNat.ofNat (BitVec w) k _` with `w`
     /// reducing to a literal, as `(w, k mod 2^w)`.
-    fn bitvec_value(&mut self, e: Expr) -> Option<(u64, u64)> {
+    fn bitvec_value(&mut self, e: Expr) -> R<Option<(u64, u64)>> {
         let e = self.m.st().strip_mdata(e);
         let (f, args) = self.m.st_ref().app_args(e);
         let head = self.m.st_ref().const_name(f);
         let (w, k) = if head == Some(self.m.n("BitVec.ofNat")) && args.len() == 2
             || head == Some(self.m.n("BitVec.ofNatLT")) && args.len() == 3
         {
-            (self.nat_value(args[0])?, self.nat_value(args[1])?)
+            (crate::or_none!(self.nat_value(args[0])?), crate::or_none!(self.nat_value(args[1])?))
         } else {
-            let (k, ty) = self.of_nat_lit_value(e, "BitVec")?;
-            let w = self.type_arg(ty)?;
-            let w = self.whnf_default(w);
-            (self.nat_value(w)?, k)
+            let (k, ty) = crate::or_none!(self.of_nat_lit_value(e, "BitVec")?);
+            let w = crate::or_none!(self.type_arg(ty));
+            let w = self.whnf_default(w)?;
+            (crate::or_none!(self.nat_value(w)?), k)
         };
-        Some((w, if w >= 64 { k } else { k % (1u64 << w) }))
+        Ok(Some((w, if w >= 64 { k } else { k % (1u64 << w) })))
     }
 
     /// Lean's `getCharValue?`: `Char.ofNat n`.
-    fn char_value(&mut self, e: Expr) -> Option<u64> {
+    fn char_value(&mut self, e: Expr) -> R<Option<u64>> {
         let e = self.m.st().strip_mdata(e);
         let (f, args) = self.m.st_ref().app_args(e);
         let c = self.m.n("Char.ofNat");
         if self.m.st_ref().const_name(f) != Some(c) || args.len() != 1 {
-            return None;
+            return Ok(None);
         }
         self.nat_value(args[0])
     }
 
     /// Lean's `getUIntNValue?`: `OfNat.ofNat UIntN k _`, with the type's name.
-    fn uint_value(&mut self, e: Expr) -> Option<(&'static str, u64)> {
-        ["UInt8", "UInt16", "UInt32", "UInt64"].into_iter().find_map(|t| self.of_nat_lit_value(e, t).map(|(n, _)| (t, n)))
+    fn uint_value(&mut self, e: Expr) -> R<Option<(&'static str, u64)>> {
+        for t in ["UInt8", "UInt16", "UInt32", "UInt64"] {
+            if let Some((n, _)) = self.of_nat_lit_value(e, t)? {
+                return Ok(Some((t, n)));
+            }
+        }
+        Ok(None)
     }
 
     /// Lean's `normLitValue`: a literal value as its type's `toExpr` gives it.
-    pub(super) fn norm_lit_value(&mut self, e: Expr) -> Expr {
+    pub(super) fn norm_lit_value(&mut self, e: Expr) -> R<Expr> {
         let z = crate::level::LevelStore::ZERO;
         let e = self.m.instantiate_mvars(e);
-        if let Some(n) = self.nat_value(e) {
-            return self.mk_nat_lit(n);
+        if let Some(n) = self.nat_value(e)? {
+            return Ok(self.mk_nat_lit(n));
         }
-        if let Some(i) = self.int_value(e) {
+        if let Some(i) = self.int_value(e)? {
             let int = self.mk_const_app("Int", &[], &[]);
             let r = self.m.st().nat_lit(i.unsigned_abs() as u64);
             let inst = self.mk_const_app("instOfNat", &[], &[r]);
             let n = self.mk_const_app("OfNat.ofNat", &[z], &[int, r, inst]);
             if i >= 0 {
-                return n;
+                return Ok(n);
             }
             let neg = self.mk_const_app("Int.instNegInt", &[], &[]);
-            return self.mk_const_app("Neg.neg", &[z], &[int, neg, n]);
+            return Ok(self.mk_const_app("Neg.neg", &[z], &[int, neg, n]));
         }
-        if let Some((n, k)) = self.fin_value(e) {
+        if let Some((n, k)) = self.fin_value(e)? {
             let ne = self.mk_nat_lit(n);
             let fin = self.mk_const_app("Fin", &[], &[ne]);
             let r = self.m.st().nat_lit(k);
             let pred = self.mk_nat_lit(n - 1);
             let nz = self.mk_const_app("Nat.instNeZeroSucc", &[], &[pred]);
             let inst = self.mk_const_app("Fin.instOfNat", &[], &[ne, nz, r]);
-            return self.mk_const_app("OfNat.ofNat", &[z], &[fin, r, inst]);
+            return Ok(self.mk_const_app("OfNat.ofNat", &[z], &[fin, r, inst]));
         }
-        if let Some((w, k)) = self.bitvec_value(e) {
+        if let Some((w, k)) = self.bitvec_value(e)? {
             let (we, ke) = (self.mk_nat_lit(w), self.mk_nat_lit(k));
-            return self.mk_const_app("BitVec.ofNat", &[], &[we, ke]);
+            return Ok(self.mk_const_app("BitVec.ofNat", &[], &[we, ke]));
         }
         if let E::Str(_) = self.m.st_ref().get(e) {
-            return e;
+            return Ok(e);
         }
-        if let Some(c) = self.char_value(e) {
+        if let Some(c) = self.char_value(e)? {
             let r = self.m.st().nat_lit(c);
-            return self.mk_const_app("Char.ofNat", &[], &[r]);
+            return Ok(self.mk_const_app("Char.ofNat", &[], &[r]));
         }
-        if let Some((t, n)) = self.uint_value(e) {
+        if let Some((t, n)) = self.uint_value(e)? {
             let ty = self.mk_const_app(t, &[], &[]);
             let r = self.m.st().nat_lit(n);
             let inst = self.mk_const_app(&format!("{t}.instOfNat"), &[], &[r]);
-            return self.mk_const_app("OfNat.ofNat", &[z], &[ty, r, inst]);
+            return Ok(self.mk_const_app("OfNat.ofNat", &[z], &[ty, r, inst]));
         }
-        e
+        Ok(e)
     }
 
     // Moves.
@@ -521,23 +526,33 @@ impl<C: Core> Elab<C> {
     fn has_array_lit_pattern(&self, p: &Problem) -> bool {
         p.alts.iter().any(|a| matches!(self.first_pat(a), Some(Pattern::ArrayLit(..))))
     }
-    fn has_nat_val_pattern(&mut self, p: &Problem) -> bool {
-        p.alts.iter().any(|a| matches!(a.patterns.first(), Some(Pattern::Val(v)) if self.nat_value(*v).is_some()))
+    fn has_nat_val_pattern(&mut self, p: &Problem) -> R<bool> {
+        for a in &p.alts {
+            if let Some(Pattern::Val(v)) = a.patterns.first() && self.nat_value(*v)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
-    fn has_int_val_pattern(&mut self, p: &Problem) -> bool {
-        p.alts.iter().any(|a| matches!(a.patterns.first(), Some(Pattern::Val(v)) if self.int_value(*v).is_some()))
+    fn has_int_val_pattern(&mut self, p: &Problem) -> R<bool> {
+        for a in &p.alts {
+            if let Some(Pattern::Val(v)) = a.patterns.first() && self.int_value(*v)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
     fn is_next_var(&self, p: &Problem) -> bool {
         p.vars.first().is_some_and(|&v| matches!(self.m.st_ref().get(v), E::FVar(_)))
     }
 
     /// Lean's `getInductiveVal?` of the type of `x`, at default transparency.
-    fn inductive_of(&mut self, x: Expr) -> Option<Name> {
-        let t = self.m.infer(x).ok()?;
-        let t = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t));
+    fn inductive_of(&mut self, x: Expr) -> R<Option<Name>> {
+        let t = self.m.infer(x)?;
+        let t = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t))?;
         let (h, _) = self.m.st_ref().app_args(t);
-        let c = self.m.st_ref().const_name(h)?;
-        matches!(self.m.const_kind(c), Some(Kind::Induct { .. })).then_some(c)
+        let c = crate::or_none!(self.m.st_ref().const_name(h));
+        Ok(matches!(self.m.const_kind(c), Some(Kind::Induct { .. })).then_some(c))
     }
 
     /// The `match.maxCounterExamples` option: how many missing cases the match compiler explores and reports.
@@ -545,16 +560,16 @@ impl<C: Core> Elab<C> {
         self.scope_option("match.maxCounterExamples").and_then(|v| v.parse().ok()).unwrap_or(5)
     }
 
-    fn is_constructor_transition(&mut self, p: &Problem, st: &MState) -> bool {
-        let Some(&x) = p.vars.first() else { return false };
+    fn is_constructor_transition(&mut self, p: &Problem, st: &MState) -> R<bool> {
+        let Some(&x) = p.vars.first() else { return Ok(false) };
         self.goal_type(p.g);
-        if self.inductive_of(x).is_none() {
-            return false;
+        if self.inductive_of(x)?.is_none() {
+            return Ok(false);
         }
         if p.alts.is_empty() {
-            return st.counter_examples.len() < self.max_counter_examples();
+            return Ok(st.counter_examples.len() < self.max_counter_examples());
         }
-        self.has_ctor_pattern(p) && p.alts.iter().all(|a| matches!(a.patterns.first(), Some(Pattern::Ctor(..) | Pattern::Inaccessible(_))))
+        Ok(self.has_ctor_pattern(p) && p.alts.iter().all(|a| matches!(a.patterns.first(), Some(Pattern::Ctor(..) | Pattern::Inaccessible(_)))))
     }
 
     fn is_value_transition(&self, p: &Problem) -> bool {
@@ -563,15 +578,21 @@ impl<C: Core> Elab<C> {
             && p.alts.iter().all(|a| matches!(a.patterns.first(), Some(Pattern::Val(_) | Pattern::Inaccessible(_))))
     }
 
-    fn is_value_only_transition(&mut self, p: &Problem, is_value: fn(&mut Self, Expr) -> bool) -> bool {
+    fn is_value_only_transition(&mut self, p: &Problem, is_value: fn(&mut Self, Expr) -> R<bool>) -> R<bool> {
         if self.has_var_pattern(p) || !self.has_val_pattern(p) {
-            return false;
+            return Ok(false);
         }
-        p.alts.iter().all(|a| match a.patterns.first() {
-            Some(Pattern::Val(v)) => is_value(self, *v),
-            Some(Pattern::Ctor(..)) => true,
-            _ => false,
-        })
+        for a in &p.alts {
+            let ok = match a.patterns.first() {
+                Some(Pattern::Val(v)) => is_value(self, *v)?,
+                Some(Pattern::Ctor(..)) => true,
+                _ => false,
+            };
+            if !ok {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn is_array_lit_transition(&self, p: &Problem) -> bool {
@@ -584,12 +605,12 @@ impl<C: Core> Elab<C> {
         !self.is_next_var(p) || p.alts.iter().any(|a| matches!(a.patterns.first(), Some(Pattern::Ctor(..))))
     }
 
-    fn is_nat_value_transition(&mut self, p: &Problem) -> bool {
-        self.has_nat_val_pattern(p) && self.has_ctor(p)
+    fn is_nat_value_transition(&mut self, p: &Problem) -> R<bool> {
+        Ok(self.has_nat_val_pattern(p)? && self.has_ctor(p))
     }
 
-    fn is_int_value_transition(&mut self, p: &Problem) -> bool {
-        self.has_int_val_pattern(p) && (self.has_ctor(p) || !self.has_inaccessible_pattern(p))
+    fn is_int_value_transition(&mut self, p: &Problem) -> R<bool> {
+        Ok(self.has_int_val_pattern(p)? && (self.has_ctor(p) || !self.has_inaccessible_pattern(p)))
     }
 
     // Constraints and leaves.
@@ -677,7 +698,7 @@ impl<C: Core> Elab<C> {
         let mut not_alts = Vec::new();
         let mut ety = ety;
         for _ in &alt.not_alt_idxs {
-            let t = self.whnf_forall_pub(ety);
+            let t = self.whnf_forall_pub(ety)?;
             let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else {
                 return err(format!("Incorrect number of overlap hypotheses in the right-hand-side, expected {}", alt.not_alt_idxs.len()));
             };
@@ -827,7 +848,7 @@ impl<C: Core> Elab<C> {
                     Some(sg)
                 } else {
                     self.goal_type(p.g);
-                    let rec = self.inductive_of(x).is_some_and(|i| matches!(self.m.const_kind(i), Some(Kind::Induct { is_rec: true, .. })));
+                    let rec = self.inductive_of(x)?.is_some_and(|i| matches!(self.m.const_kind(i), Some(Kind::Induct { is_rec: true, .. })));
                     if rec {
                         self.restore_elab(&s);
                         None
@@ -915,7 +936,7 @@ impl<C: Core> Elab<C> {
         self.goal_type(p.g);
         let x = p.vars[0];
         let xs = p.vars[1..].to_vec();
-        if let Some((ctor, nparams, x_args)) = self.constructor_app_default(x)
+        if let Some((ctor, nparams, x_args)) = self.constructor_app_default(x)?
             && self.has_ctor_pattern(p)
         {
             let x_fields = x_args[nparams..].to_vec();
@@ -960,14 +981,14 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `constructorApp'?` at default transparency: the constructor, its number of parameters and the
     /// arguments of `e`.
-    fn constructor_app_default(&mut self, e: Expr) -> Option<(Name, usize, Vec<Expr>)> {
+    fn constructor_app_default(&mut self, e: Expr) -> R<Option<(Name, usize, Vec<Expr>)>> {
         let saved = self.m.transparency();
         self.m.set_transparency(crate::meta::Transparency::Default);
         let r = self.ctor_args(e);
         self.m.set_transparency(saved);
-        let (c, args) = r?;
-        let Some(Kind::Ctor { nparams, .. }) = self.m.const_kind(c).cloned() else { return None };
-        Some((c, nparams as usize, args))
+        let (c, args) = crate::or_none!(r?);
+        let Some(Kind::Ctor { nparams, .. }) = self.m.const_kind(c).cloned() else { return Ok(None) };
+        Ok(Some((c, nparams as usize, args)))
     }
 
     fn collect_values(&self, p: &Problem) -> Vec<Expr> {
@@ -1032,7 +1053,7 @@ impl<C: Core> Elab<C> {
     fn intro_array_lit(&mut self, g: u32, a: Expr, n: usize, size_eq: Expr) -> R<u32> {
         let target = self.goal_type(g);
         let at = self.m.infer(a)?;
-        let at = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(at));
+        let at = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(at))?;
         let array = self.m.n("Array");
         let (f, args) = self.m.st_ref().app_args(at);
         if self.m.st_ref().const_name(f) != Some(array) || args.len() != 1 {
@@ -1176,7 +1197,7 @@ impl<C: Core> Elab<C> {
         let (target, lctx) = (decl.ty, decl.lctx);
         self.m.set_lctx(lctx);
         let result = (|| {
-            let target = self.m.whnf(target);
+            let target = self.m.whnf(target)?;
             let target = self.m.instantiate_mvars(target);
             if let E::Pi(name, bi, domain, body) = self.m.st_ref().get(target)
                 && self.m.st_ref().ex.lbr(body) == 0
@@ -1197,7 +1218,7 @@ impl<C: Core> Elab<C> {
     fn case_value(&mut self, g: u32, x: u32, v: Expr, hname: Name) -> R<(u32, u32)> {
         let target = self.goal_type(g);
         let xe = self.m.st().fvar(x);
-        let v = self.norm_lit_value(v);
+        let v = self.norm_lit_value(v)?;
         let eq = self.mk_eq(xe, v)?;
         let neq = self.mk_const_app("Not", &[], &[eq]);
         let tt = self.m.st().pi(hname, BI::Default, eq, target);
@@ -1226,7 +1247,7 @@ impl<C: Core> Elab<C> {
     }
     fn intro_subst_eq_core(&mut self, g: u32, subst_lhs: bool) -> R<(FVarSubst, u32)> {
         let gt = self.goal_type(g);
-        let gt = self.m.whnf(gt);
+        let gt = self.m.whnf(gt)?;
         let E::Pi(_, _, heq, body) = self.m.st_ref().get(gt) else { return err("not an arrow type") };
         if self.m.st_ref().has_loose_bvar(body, 0) {
             return err("not an arrow type");
@@ -1264,12 +1285,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `expandNatValuePattern`.
-    fn expand_nat_value_pattern(&mut self, p: &Problem) -> Problem {
+    fn expand_nat_value_pattern(&mut self, p: &Problem) -> R<Problem> {
         let mut q = p.clone();
         for a in q.alts.iter_mut() {
             if let Some(Pattern::Val(v)) = a.patterns.first() {
                 let v = *v;
-                if let Some(n) = self.nat_value(v) {
+                if let Some(n) = self.nat_value(v)? {
                     a.patterns[0] = if n == 0 {
                         Pattern::Ctor(self.m.n("Nat.zero"), Vec::new(), Vec::new(), Vec::new())
                     } else {
@@ -1279,16 +1300,16 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        q
+        Ok(q)
     }
 
     /// Lean's `expandIntValuePattern`.
-    fn expand_int_value_pattern(&mut self, p: &Problem) -> Problem {
+    fn expand_int_value_pattern(&mut self, p: &Problem) -> R<Problem> {
         let mut q = p.clone();
         for a in q.alts.iter_mut() {
             if let Some(Pattern::Val(v)) = a.patterns.first() {
                 let v = *v;
-                if let Some(i) = self.int_value(v) {
+                if let Some(i) = self.int_value(v)? {
                     a.patterns[0] = if i >= 0 {
                         let lit = self.mk_nat_lit(i as u64);
                         Pattern::Ctor(self.m.n("Int.ofNat"), Vec::new(), Vec::new(), vec![Pattern::Val(lit)])
@@ -1299,7 +1320,7 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        q
+        Ok(q)
     }
 
     /// Lean's `expandFinValuePattern`: `Fin.mk v h` with `h` decided.
@@ -1308,7 +1329,7 @@ impl<C: Core> Elab<C> {
         for a in q.alts.iter_mut() {
             if let Some(Pattern::Val(v)) = a.patterns.first() {
                 let v = *v;
-                if let Some((n, k)) = self.fin_value(v) {
+                if let Some((n, k)) = self.fin_value(v)? {
                     let (ne, ke) = (self.mk_nat_lit(n), self.mk_nat_lit(k));
                     let nat = self.mk_const_app("Nat", &[], &[]);
                     let inst = self.mk_const_app("instLTNat", &[], &[]);
@@ -1322,13 +1343,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `expandBitVecValuePattern`: `BitVec.ofFin v`.
-    fn expand_bitvec_value_pattern(&mut self, p: &Problem) -> Problem {
+    fn expand_bitvec_value_pattern(&mut self, p: &Problem) -> R<Problem> {
         let mut q = p.clone();
         for a in q.alts.iter_mut() {
             if let Some(Pattern::Val(v)) = a.patterns.first() {
                 let v = *v;
-                if let Some((w, k)) = self.bitvec_value(v) {
-                    let n = if w >= 64 { return q } else { 1u64 << w };
+                if let Some((w, k)) = self.bitvec_value(v)? {
+                    let n = if w >= 64 { return Ok(q) } else { 1u64 << w };
                     let fin_n = self.mk_nat_lit(n);
                     let fin = self.mk_const_app("Fin", &[], &[fin_n]);
                     let lit = self.m.st().nat_lit(k);
@@ -1338,7 +1359,7 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        q
+        Ok(q)
     }
 
     /// `toExpr (n : Nat)`: `OfNat.ofNat Nat n (instOfNatNat n)`.
@@ -1541,27 +1562,27 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        if self.is_nat_value_transition(&p) {
-            let q = self.expand_nat_value_pattern(&p);
+        if self.is_nat_value_transition(&p)? {
+            let q = self.expand_nat_value_pattern(&p)?;
             return self.process(q, st);
         }
-        if self.is_int_value_transition(&p) {
-            let q = self.expand_int_value_pattern(&p);
+        if self.is_int_value_transition(&p)? {
+            let q = self.expand_int_value_pattern(&p)?;
             return self.process(q, st);
         }
-        if self.is_value_only_transition(&p, |me, e| me.fin_value(e).is_some()) {
+        if self.is_value_only_transition(&p, |me, e| Ok(me.fin_value(e)?.is_some()))? {
             let q = self.expand_fin_value_pattern(&p)?;
             return self.process(q, st);
         }
-        if self.is_value_only_transition(&p, |me, e| me.bitvec_value(e).is_some()) {
-            let q = self.expand_bitvec_value_pattern(&p);
+        if self.is_value_only_transition(&p, |me, e| Ok(me.bitvec_value(e)?.is_some()))? {
+            let q = self.expand_bitvec_value_pattern(&p)?;
             return self.process(q, st);
         }
         if !self.is_next_var(&p) {
             let q = self.process_non_variable(&p)?;
             return self.process(q, st);
         }
-        if self.is_constructor_transition(&p, st) {
+        if self.is_constructor_transition(&p, st)? {
             for q in self.match_process_constructor(&p)? {
                 self.process(q, st)?;
             }
@@ -1584,8 +1605,8 @@ impl<C: Core> Elab<C> {
             }
             return Ok(());
         }
-        if self.has_nat_val_pattern(&p) {
-            let q = self.expand_nat_value_pattern(&p);
+        if self.has_nat_val_pattern(&p)? {
+            let q = self.expand_nat_value_pattern(&p)?;
             return self.process(q, st);
         }
         self.throw_non_supported(&p)
@@ -1749,7 +1770,7 @@ impl<C: Core> Elab<C> {
             let mut t = c.ty;
             let mut xs = Vec::new();
             for _ in 0..arity {
-                t = self.whnf_forall_pub(t);
+                t = self.whnf_forall_pub(t)?;
                 let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("mk_splitter: unexpected matcher type") };
                 let x = self.m.push_local(n, d, None, bi, false);
                 xs.push(x);
@@ -1790,7 +1811,7 @@ impl<C: Core> Elab<C> {
             let mut t = mt;
             let mut ds = Vec::new();
             for _ in 0..mi.num_discrs {
-                t = self.whnf_forall_pub(t);
+                t = self.whnf_forall_pub(t)?;
                 let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("matcher: unexpected type") };
                 let x = self.m.push_local(n, d, None, bi, false);
                 ds.push(x);
@@ -1802,7 +1823,7 @@ impl<C: Core> Elab<C> {
             let mut t = self.instantiate_forall(mt, &app.discrs)?;
             let mut lhss = Vec::new();
             for _ in 0..app.alts.len() {
-                t = self.whnf_forall_pub(t);
+                t = self.whnf_forall_pub(t)?;
                 let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("matcher: unexpected type") };
                 let a = self.m.push_local(n, d, None, bi, false);
                 let ty = if unfold_named { self.unfold_named_pattern(d) } else { d };
@@ -1859,13 +1880,13 @@ impl<C: Core> Elab<C> {
                 _ => err("Unexpected occurrence of auxiliary declaration 'namedPattern'"),
             };
         }
-        if self.is_match_value(e) {
-            return Ok(Pattern::Val(self.norm_lit_value(e)));
+        if self.is_match_value(e)? {
+            return Ok(Pattern::Val(self.norm_lit_value(e)?));
         }
         if let E::FVar(x) = self.m.st_ref().get(e) {
             return Ok(Pattern::Var(x));
         }
-        let e2 = self.m.whnf(e);
+        let e2 = self.m.whnf(e)?;
         if e2 != e {
             return self.to_pattern(e2);
         }
@@ -1899,7 +1920,7 @@ impl<C: Core> Elab<C> {
         let mut t = input.match_type;
         let mut discrs = Vec::new();
         for _ in 0..num_discrs {
-            t = self.whnf_forall_pub(t);
+            t = self.whnf_forall_pub(t)?;
             let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("match: unexpected match type") };
             let x = self.m.push_local(n, d, None, bi, false);
             discrs.push(x);
@@ -1919,7 +1940,7 @@ impl<C: Core> Elab<C> {
             let mut t2 = input.match_type;
             let mut ds2 = Vec::new();
             for _ in 0..num_discrs {
-                t2 = self.whnf_forall_pub(t2);
+                t2 = self.whnf_forall_pub(t2)?;
                 let E::Pi(n, bi, d, b) = self.m.st_ref().get(t2) else { return err("match: unexpected match type") };
                 let x = self.m.push_local(n, d, None, bi, false);
                 ds2.push(x);
@@ -2335,7 +2356,7 @@ impl<C: Core> Elab<C> {
                     Some(k) if k > 0 => {
                         let saved = self.m.lctx();
                         let ty = self.m.mdecl(m).ty;
-                        let xs = self.forall_bounded_locals(ty, k);
+                        let xs = self.forall_bounded_locals(ty, k)?;
                         let app = self.m.st().apps(e, &xs);
                         let r = self.m.mk_lambda(&xs, app);
                         self.m.set_lctx(saved);
@@ -2519,12 +2540,12 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    pub(super) fn whnf_forall_pub(&mut self, t: Expr) -> Expr {
+    pub(super) fn whnf_forall_pub(&mut self, t: Expr) -> R<Expr> {
         if matches!(self.m.st_ref().get(t), E::Pi(..)) {
-            return t;
+            return Ok(t);
         }
-        let w = self.m.whnf(t);
-        if matches!(self.m.st_ref().get(w), E::Pi(..)) { w } else { t }
+        let w = self.m.whnf(t)?;
+        Ok(if matches!(self.m.st_ref().get(w), E::Pi(..)) { w } else { t })
     }
 }
 

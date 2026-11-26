@@ -16,7 +16,7 @@ impl<C: Core> Elab<C> {
         while let Some(g) = pending.pop() {
             if !self.m.tick() { return Err(self.m.limit_error("mkEqnTypes")); }
             let target = self.goal_type(g);
-            if let Some((_, lhs, rhs)) = self.match_eq(target) {
+            if let Some((_, lhs, rhs)) = self.match_eq(target)? {
                 let mut r = rhs;
                 loop {
                     match self.m.st_ref().get(r) {
@@ -77,31 +77,31 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `reduceMatcher?`: the matcher applied to locals for its alternatives is reduced; when the result
     /// is one of them applied to arguments, the alternative applied to those, beta-reduced.
-    pub(super) fn reduce_matcher_app(&mut self, e: Expr) -> Option<Expr> {
+    pub(super) fn reduce_matcher_app(&mut self, e: Expr) -> R<Option<Expr>> {
         let e = self.m.st().strip_mdata(e);
-        let ma = self.match_matcher_app(e, false)?;
+        let ma = crate::or_none!(self.match_matcher_app(e, false));
         let saved = self.m.lctx();
-        let r = (|| {
+        let r = (|| -> R<Option<(usize, Vec<Expr>)>> {
             let f = self.m.st_ref().app_fn(e);
             let mut pre = ma.params.to_vec();
             pre.push(ma.motive);
             pre.extend(ma.discrs.iter().copied());
             let aux = self.m.st().apps(f, &pre);
-            let ty = self.m.infer(aux).ok()?;
-            let (hs, _) = self.forall_bounded(ty, ma.alts.len());
+            let ty = self.m.infer(aux)?;
+            let (hs, _) = self.forall_bounded(ty, ma.alts.len())?;
             let app = self.m.st().apps(aux, &hs);
             // `simpMatch` and `MatchEqs` run with `etaStruct := .none`.
-            let r = self.m.with_eta_struct(false, |me| me.with_transparency(Transparency::Default, |me| me.whnf_core(app)));
+            let r = self.m.with_eta_struct(false, |me| me.with_transparency(Transparency::Default, |me| me.whnf_core(app)))?;
             let (h, rargs) = self.m.st_ref().app_args(r);
-            let j = hs.iter().position(|&x| x == h)?;
+            let j = crate::or_none!(hs.iter().position(|&x| x == h));
             let rargs = rargs.to_vec();
-            Some((j, rargs))
+            Ok(Some((j, rargs)))
         })();
         self.m.set_lctx(saved);
-        let (j, rargs) = r?;
+        let (j, rargs) = crate::or_none!(r?);
         let res = self.m.st().apps(ma.alts[j], &rargs);
         let res = self.m.st().apps(res, &ma.remaining);
-        Some(self.m.st().head_beta(res))
+        Ok(Some(self.m.st().head_beta(res)))
     }
 
     /// Lean's `findMatchToSplit?`: a matcher application with a local discriminant, not under a binder it
@@ -211,7 +211,7 @@ impl<C: Core> Elab<C> {
                 if !self.m.is_prop(ty)? || !self.fvars_of(ty).iter().any(|x| used.contains(x)) {
                     continue;
                 }
-                if let Some((_, lhs, rhs)) = self.match_eq(ty)
+                if let Some((_, lhs, rhs)) = self.match_eq(ty)?
                     && [lhs, rhs].iter().any(|&e| matches!(self.m.st_ref().get(e), E::FVar(x) if !used.contains(&x)))
                 {
                     continue;
@@ -241,14 +241,14 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         let r = (|| {
             let ty = self.m.instantiate_mvars(ty);
-            let (ys, body) = self.m.forall_telescope_reducing(ty);
+            let (ys, body) = self.m.forall_telescope_reducing(ty)?;
             let proof_vars = self.named_pattern_proofs(body);
             let mut t = self.unfold_named_pattern(body);
             let mut eliminated: Vec<Expr> = Vec::new();
             for &y in ys.iter().rev() {
                 let yt = self.m.fdecl(self.m.fvar_id(y)).ty;
                 if proof_vars.contains(&y) {
-                    let Some((_, x, rhs)) = self.match_eq(yt) else { return err("unexpected hypothesis in alternative") };
+                    let Some((_, x, rhs)) = self.match_eq(yt)? else { return err("unexpected hypothesis in alternative") };
                     if !matches!(self.m.st_ref().get(x), E::FVar(_)) {
                         return err("unexpected hypothesis in alternative");
                     }
@@ -260,13 +260,13 @@ impl<C: Core> Elab<C> {
                         t = self.m.mk_forall(&[y], t)?;
                     }
                 } else {
-                    if let Some((_, l, r)) = self.match_eq(yt)
+                    if let Some((_, l, r)) = self.match_eq(yt)?
                         && self.m.with_transparency(Transparency::Reducible, |m| m.is_def_eq(l, r)).unwrap_or(false)
                     {
                         if !self.has_local(t, y) {
                             continue;
                         }
-                        if !self.lhs_depends_on(t, y) {
+                        if !self.lhs_depends_on(t, y)? {
                             let refl = self.mk_eq_refl(l)?;
                             let yi = self.m.fvar_id(y);
                             t = self.replace_fvar(t, yi, refl);
@@ -311,14 +311,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// `lhsDependsOn`: whether the left side of the equation under `t`'s binders mentions `y`.
-    fn lhs_depends_on(&mut self, t: Expr, y: Expr) -> bool {
+    fn lhs_depends_on(&mut self, t: Expr, y: Expr) -> R<bool> {
         let saved = self.m.lctx();
         let (_, body) = self.m.forall_telescope(t);
-        let r = match self.match_eq(body) {
+        let r = match self.match_eq(body)? {
             Some((_, l, _)) => self.has_local(l, y),
             None => self.has_local(body, y),
         };
         self.m.set_lctx(saved);
-        r
+        Ok(r)
     }
 }

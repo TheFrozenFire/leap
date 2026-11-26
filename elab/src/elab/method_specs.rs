@@ -45,12 +45,12 @@ impl<C: Core> Elab<C> {
         let display = |me: &Self, n: Name| me.m.st_ref().names.display(n).to_string();
         let Some(c) = self.m.find(inst).cloned() else { return err(format!("unknown constant {}", display(self, inst))) };
         let Kind::Def { value, .. } = c.kind else { return err(format!("`{}` is not a definition", display(self, inst))) };
-        let Some(class) = self.m.is_class(c.ty) else {
+        let Some(class) = self.m.is_class(c.ty)? else {
             return err(format!("expected `{}` to be a type class instance, but its type does not look like a class.", display(self, inst)));
         };
         let saved = self.m.lctx();
         let r = (|| {
-            let arity = self.m.forall_telescope_reducing(c.ty).0.len();
+            let arity = self.m.forall_telescope_reducing(c.ty)?.0.len();
             self.m.set_lctx(saved.clone());
             let Some(fields) = self.m.info().structures.get(&class).map(|s| s.fields.clone()) else {
                 return err(format!("`{}` is not a structure", display(self, class)));

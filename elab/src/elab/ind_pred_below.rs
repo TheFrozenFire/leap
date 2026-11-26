@@ -67,7 +67,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `IndPredBelow.mkBelow` for the type `ind` of a block just declared: `I.below` (with its `casesOn`) and
     /// `I.brecOn` for each type of the block, when `ind` is a safe, recursive inductive predicate.
     pub(super) fn add_ind_pred_below(&mut self, ind: Name, exported: Exported) -> R<()> {
-        if !self.is_inductive_predicate_name(ind) {
+        if !self.is_inductive_predicate_name(ind)? {
             return Ok(());
         }
         let Some(k) = self.m.find(ind).cloned() else { return Ok(()) };
@@ -417,7 +417,7 @@ impl<C: Core> Elab<C> {
         let mut i = discrs.len();
         while i > 0 {
             i -= 1;
-            let discr = self.m.whnf_core(discrs[i]);
+            let discr = self.m.whnf_core(discrs[i])?;
             let (h, dargs) = self.m.st_ref().app_args(discr);
             let dargs = dargs.to_vec();
             let E::FVar(var) = self.m.st_ref().get(h) else { continue };
@@ -530,8 +530,8 @@ impl<C: Core> Elab<C> {
         let ty = self.m.infer(h)?;
         let saved = self.m.lctx();
         let r = (|| {
-            let (more, body) = self.m.forall_telescope_reducing(ty);
-            let body = self.m.whnf(body);
+            let (more, body) = self.m.forall_telescope_reducing(ty)?;
+            let body = self.m.whnf(body)?;
             let (f, args) = self.m.st_ref().app_args(body);
             let args = args.to_vec();
             let E::Const(nm, us) = self.m.st_ref().get(f) else { return err("expected constant application") };

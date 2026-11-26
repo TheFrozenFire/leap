@@ -182,7 +182,7 @@ impl<C: Core> Elab<C> {
                 // `elabBinderViews`' `checkBinderAnnotations`: an instance-implicit binder's type is a class, a valid
                 // local instance.
                 if v.bi == BI::Inst && self.scope_option("checkBinderAnnotations").as_deref() != Some("false") {
-                    if self.m.is_class(t).is_none() {
+                    if self.m.is_class(t)?.is_none() {
                         return self.with_ref(&ty, |me| me.throw_msg(crate::md![
                             "invalid binder annotation, type is not a class instance",
                             crate::meta::msg_data::MsgData::indent_expr(t),
@@ -206,7 +206,7 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let mut ty = ty;
             loop {
-                let w = self.m.whnf(ty);
+                let w = self.m.whnf(ty)?;
                 let E::Pi(n, bi, d, b) = self.m.st_ref().get(w) else { return Ok(()) };
                 if bi != BI::Inst && !self.m.st_ref().has_loose_bvar(b, 0) {
                     return self.throw_msg(crate::md![
@@ -336,7 +336,7 @@ impl<C: Core> Elab<C> {
                 if let Some(et) = exp {
                     // Unfold the expected type before substituting its assigned metavariables.
                     // An assignment may become a beta-redex at an application exposed by unfolding.
-                    let et = self.m.whnf_forall(et);
+                    let et = self.m.whnf_forall(et)?;
                     if let E::Pi(_, _, d, b2) = self.m.st().get(et) {
                         let d = self.cleanup_annotations(d);
                         let _ = self.m.is_def_eq(t, d)?;
@@ -552,7 +552,7 @@ impl<C: Core> Elab<C> {
                 let mut t = ty;
                 let mut xs = Vec::new();
                 for _ in 0..binders.len() {
-                    let tw = self.m.whnf(t);
+                    let tw = self.m.whnf(t)?;
                     let E::Pi(n, bi, d, b) = self.m.st().get(tw) else { return err("let_delayed: binder expected") };
                     let d = self.cleanup_annotations(d);
                     let x = self.m.push_local(n, d, None, bi, false);

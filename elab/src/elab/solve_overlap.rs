@@ -46,7 +46,7 @@ impl<C: Core> Elab<C> {
         for x in self.m.ctx_fvars(self.m.lctx()) {
             let t = self.m.fdecl(x).ty;
             let t = self.m.instantiate_mvars(t);
-            if let Some(p) = self.match_not(t) {
+            if let Some(p) = self.match_not(t)? {
                 if let Some(&y) = pos.get(&p) {
                     self.close_absurd(g, target, y, x)?;
                     return Ok(true);
@@ -87,7 +87,7 @@ impl<C: Core> Elab<C> {
             if self.m.is_def_eq(lhs, rhs)? {
                 continue;
             }
-            let (l, r) = (self.m.whnf(lhs), self.m.whnf(rhs));
+            let (l, r) = (self.m.whnf(lhs)?, self.m.whnf(rhs)?);
             let raw_nat = |e: E| matches!(e, E::Nat(_) | E::BigNat(_));
             if raw_nat(self.m.st_ref().get(l)) && raw_nat(self.m.st_ref().get(r)) {
                 continue;
@@ -109,10 +109,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `injectionAnyCandidate?`.
     fn injection_any_candidate(&mut self, t: Expr) -> R<Option<(Expr, Expr)>> {
-        if let Some((_, l, r)) = self.match_eq(t) {
+        if let Some((_, l, r)) = self.match_eq(t)? {
             return Ok(Some((l, r)));
         }
-        if let Some((a, l, b, r)) = self.match_heq(t)
+        if let Some((a, l, b, r)) = self.match_heq(t)?
             && self.m.is_def_eq(a, b)?
         {
             return Ok(Some((l, r)));
@@ -121,10 +121,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// `(α, a, β, b)` of `HEq a b`.
-    pub(super) fn match_heq(&mut self, t: Expr) -> Option<(Expr, Expr, Expr, Expr)> {
-        let t = self.m.whnf_r(t);
+    pub(super) fn match_heq(&mut self, t: Expr) -> R<Option<(Expr, Expr, Expr, Expr)>> {
+        let t = self.m.whnf_r(t)?;
         let (f, args) = self.m.st_ref().app_args(t);
-        (self.m.st_ref().const_name(f) == Some(self.m.n("HEq")) && args.len() == 4).then(|| (args[0], args[1], args[2], args[3]))
+        Ok((self.m.st_ref().const_name(f) == Some(self.m.n("HEq")) && args.len() == 4).then(|| (args[0], args[1], args[2], args[3])))
     }
 
     /// Lean's `MVarId.injection`: `injectionCore` on `h`, the field equations introduced (an `HEq` within one type as
@@ -139,7 +139,7 @@ impl<C: Core> Elab<C> {
                 let d = self.m.fdecl(x);
                 (d.name, d.ty)
             };
-            if let Some((a, l, b, r)) = self.match_heq(xt)
+            if let Some((a, l, b, r)) = self.match_heq(xt)?
                 && self.m.is_def_eq(a, b)?
             {
                 let xe = self.m.st().fvar(x);

@@ -45,7 +45,7 @@ impl<C: Core> Elab<C> {
         let (all, nnested) = (all.clone(), *nnested);
         // The command's constants so far: Lean enables realizations for them after `mkSizeOfInstances`.
         let block: std::rc::Rc<Vec<Name>> = std::rc::Rc::new(self.effects.consts.iter().map(|c| c.name).collect());
-        if k.unsafe_ || self.is_inductive_predicate_name(ty) || !self.is_large_eliminating(ty) {
+        if k.unsafe_ || self.is_inductive_predicate_name(ty)? || !self.is_large_eliminating(ty) {
             return Ok(());
         }
         // `mkSizeOfFns`.
@@ -95,14 +95,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// `isInductivePredicate`: a type family into `Prop`.
-    pub(super) fn is_inductive_predicate_name(&mut self, t: Name) -> bool {
-        let Some(ty) = self.m.find(t).map(|c| c.ty) else { return false };
+    pub(super) fn is_inductive_predicate_name(&mut self, t: Name) -> R<bool> {
+        let Some(ty) = self.m.find(t).map(|c| c.ty) else { return Ok(false) };
         let saved = self.m.lctx();
-        let (_, body) = self.m.forall_telescope_reducing(ty);
-        let body = self.m.whnf(body);
+        let (_, body) = self.m.forall_telescope_reducing(ty)?;
+        let body = self.m.whnf(body)?;
         let r = matches!(self.m.st_ref().get(body), E::Sort(l) if l == crate::level::LevelStore::ZERO);
         self.m.set_lctx(saved);
-        r
+        Ok(r)
     }
 
     /// `isLargeEliminating`: the recursor has a universe parameter more than the type.
@@ -121,14 +121,14 @@ impl<C: Core> Elab<C> {
         for &p in params {
             let pt = self.m.infer(p)?;
             let saved = self.m.lctx();
-            let ty = (|| {
-                let (xs, _) = self.m.forall_telescope_reducing(pt);
+            // Lean's `mkLocalInstances`: a parameter without a `SizeOf` instance type (`mkAppM` failing) has none.
+            let ty = (|| -> R<Option<Expr>> {
+                let (xs, _) = self.m.forall_telescope_reducing(pt)?;
                 let t = self.m.st().apps(p, &xs);
-                let s = self.mk_app_m("SizeOf", &[t]).ok()?;
-                self.m.mk_forall(&xs, s).ok()
+                Ok(self.mk_app_m("SizeOf", &[t]).and_then(|s| self.m.mk_forall(&xs, s)).ok())
             })();
             self.m.set_lctx(saved);
-            if let Some(ty) = ty {
+            if let Some(ty) = ty? {
                 let n = self.fresh_size_of_name("inst");
                 insts.push(self.m.push_local(n, ty, None, BI::Inst, false));
             }
@@ -178,18 +178,18 @@ impl<C: Core> Elab<C> {
     }
 
     /// `ignoreFieldType`: a function field (other than `Unit → …` chains) has no size.
-    fn ignore_field_type(&mut self, t: Expr) -> bool {
-        let t = self.m.whnf(t);
+    fn ignore_field_type(&mut self, t: Expr) -> R<bool> {
+        let t = self.m.whnf(t)?;
         match self.m.st_ref().get(t) {
             E::Pi(_, _, d, b) => {
                 let unit = self.m.n("Unit");
                 if !self.m.st_ref().has_loose_bvar(b, 0) && self.m.st_ref().const_name(d) == Some(unit) && matches!(self.m.st_ref().get(d), E::Const(..)) {
                     self.ignore_field_type(b)
                 } else {
-                    true
+                    Ok(true)
                 }
             }
-            _ => false,
+            _ => Ok(false),
         }
     }
 
@@ -197,7 +197,7 @@ impl<C: Core> Elab<C> {
     fn ih_target(&mut self, motives: &[Expr], x: Expr) -> R<Option<Expr>> {
         let t = self.m.infer(x)?;
         let saved = self.m.lctx();
-        let (_, body) = self.m.forall_telescope_reducing(t);
+        let (_, body) = self.m.forall_telescope_reducing(t)?;
         self.m.set_lctx(saved);
         let st = self.m.st_ref();
         let r = matches!(st.get(body), E::App(..)) && motives.contains(&st.app_fn(body));
@@ -214,7 +214,7 @@ impl<C: Core> Elab<C> {
         let (np, ni, nmo, nmi) = (nparams as usize, nindices as usize, nmotives as usize, nminors as usize);
         let saved = self.m.lctx();
         let res = (|| {
-            let (xs, _) = self.m.forall_telescope_reducing(r.ty);
+            let (xs, _) = self.m.forall_telescope_reducing(r.ty)?;
             let params = xs[..np].to_vec();
             let motive_fvars = xs[np..np + nmo].to_vec();
             let minor_fvars = xs[np + nmo..np + nmo + nmi].to_vec();
@@ -227,7 +227,7 @@ impl<C: Core> Elab<C> {
             for &m in &motive_fvars {
                 let mt = self.m.infer(m)?;
                 let s = self.m.lctx();
-                let (ys, _) = self.m.forall_telescope_reducing(mt);
+                let (ys, _) = self.m.forall_telescope_reducing(mt)?;
                 let v = self.m.mk_lambda(&ys, nat);
                 self.m.set_lctx(s);
                 motives.push(v?);
@@ -242,7 +242,7 @@ impl<C: Core> Elab<C> {
             let mut minors_inst = Vec::new();
             let mut t = vt;
             for _ in 0..nmi {
-                let tw = self.m.whnf(t);
+                let tw = self.m.whnf(t)?;
                 let E::Pi(x, bi, d, b) = self.m.st_ref().get(tw) else { return err("sizeOf: recursor type") };
                 let v = self.m.push_local(x, d, None, bi, false);
                 minors_inst.push(v);
@@ -252,12 +252,12 @@ impl<C: Core> Elab<C> {
             for i in 0..nmi {
                 let s = self.m.lctx();
                 let mt = self.m.infer(minor_fvars[i])?;
-                let (fs, _) = self.m.forall_telescope_reducing(mt);
+                let (fs, _) = self.m.forall_telescope_reducing(mt)?;
                 let mt2 = self.m.infer(minors_inst[i])?;
                 let mut fs2 = Vec::new();
                 let mut t2 = mt2;
                 for _ in 0..fs.len() {
-                    let tw = self.m.whnf(t2);
+                    let tw = self.m.whnf(t2)?;
                     let E::Pi(x, bi, d, b) = self.m.st_ref().get(tw) else { break };
                     let v = self.m.push_local(x, d, None, bi, false);
                     fs2.push(v);
@@ -270,7 +270,7 @@ impl<C: Core> Elab<C> {
                         continue;
                     }
                     let xt = self.m.infer(x)?;
-                    if self.ignore_field_type(xt) {
+                    if self.ignore_field_type(xt)? {
                         continue;
                     }
                     // `isRecField?`: the induction hypothesis about this field.
@@ -289,7 +289,7 @@ impl<C: Core> Elab<C> {
                             let mut ih = fs2[k];
                             loop {
                                 let ty = self.m.infer(ih)?;
-                                let ty = self.m.whnf(ty);
+                                let ty = self.m.whnf(ty)?;
                                 if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
                                     break;
                                 }
@@ -331,7 +331,7 @@ impl<C: Core> Elab<C> {
         let name = self.m.st().names.str(t, "_sizeOf_inst");
         let saved = self.m.lctx();
         let res = (|| {
-            let (xs, _) = self.m.forall_telescope_reducing(k.ty);
+            let (xs, _) = self.m.forall_telescope_reducing(k.ty)?;
             let params = xs[..np].to_vec();
             let indices = xs[np..].to_vec();
             let insts = self.size_of_local_instances(&params)?;
@@ -381,7 +381,7 @@ impl<C: Core> Elab<C> {
         let name = self.m.st().names.str(c, "sizeOf_spec");
         let saved = self.m.lctx();
         let res = (|| {
-            let (xs, _) = self.m.forall_telescope_reducing(ci.ty);
+            let (xs, _) = self.m.forall_telescope_reducing(ci.ty)?;
             let params = xs[..np].to_vec();
             let fields = xs[np..].to_vec();
             let us: Vec<Level> = ci.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
@@ -401,7 +401,7 @@ impl<C: Core> Elab<C> {
             let mut rhs = self.nat_lit_one();
             for &f in &fields {
                 let ft = self.m.infer(f)?;
-                if self.ignore_field_type(ft) {
+                if self.ignore_field_type(ft)? {
                     continue;
                 }
                 let s = self.mk_app_m("SizeOf.sizeOf", &[f])?;
@@ -449,8 +449,8 @@ impl<C: Core> Elab<C> {
         if self.m.is_def_eq(lhs, rhs)? {
             return self.mk_eq_refl(rhs);
         }
-        let lhs = self.whnf_inst(lhs);
-        let Some(lhs) = self.m.unfold_definition(lhs) else { return self.size_of_failed(cx) };
+        let lhs = self.whnf_inst(lhs)?;
+        let Some(lhs) = self.m.unfold_definition(lhs)? else { return self.size_of_failed(cx) };
         self.size_of_add_proof(cx, &[], lhs, rhs)
     }
 
@@ -460,8 +460,8 @@ impl<C: Core> Elab<C> {
         if self.m.is_def_eq(lhs, rhs)? {
             return self.mk_eq_refl(rhs);
         }
-        let l = self.whnf_inst(lhs);
-        let r = self.whnf_inst(rhs);
+        let l = self.whnf_inst(lhs)?;
+        let r = self.whnf_inst(rhs)?;
         let (Some((a1, b1)), Some((a2, b2))) = (self.nat_add_parts(l), self.nat_add_parts(r)) else {
             return err(format!("failed to generate sizeOf theorem for {} (use `set_option genSizeOfSpec false` to disable theorem generation), expected 'Nat.add' application", self.m.st_ref().names.display(cx.ctor)));
         };
@@ -472,21 +472,21 @@ impl<C: Core> Elab<C> {
         self.mk_congr(h, p2)
     }
 
-    fn whnf_inst(&mut self, e: Expr) -> Expr {
+    fn whnf_inst(&mut self, e: Expr) -> R<Expr> {
         self.m.with_transparency(crate::meta::Transparency::Instances, |m| m.whnf(e))
     }
 
     /// `forallBoundedTelescope`'s locals: up to `n` binders of `t`, whnf-ing as needed.
-    pub(super) fn forall_bounded_locals(&mut self, mut t: Expr, n: usize) -> Vec<Expr> {
+    pub(super) fn forall_bounded_locals(&mut self, mut t: Expr, n: usize) -> R<Vec<Expr>> {
         let mut xs = Vec::new();
         while xs.len() < n {
-            let tw = self.m.whnf(t);
+            let tw = self.m.whnf(t)?;
             let E::Pi(x, bi, d, b) = self.m.st_ref().get(tw) else { break };
             let h = self.m.push_local(x, d, None, bi, false);
             xs.push(h);
             t = self.m.st().instantiate1(b, h);
         }
-        xs
+        Ok(xs)
     }
 
     /// `Expr.natAdd?`.
@@ -566,14 +566,14 @@ impl<C: Core> Elab<C> {
         let (f, lhs_args) = self.m.st_ref().app_args(lhs);
         let x = *lhs_args.last().expect("a _sizeOf application");
         let xt = self.m.infer(x)?;
-        let xt = self.m.whnf(xt);
+        let xt = self.m.whnf(xt)?;
         let (h, targs) = self.m.st_ref().app_args(xt);
         let E::Const(ind, _) = self.m.st_ref().get(h) else { return self.size_of_failed(cx) };
         let Some(Kind::Induct { nparams, .. }) = self.m.find(ind).map(|k| k.kind.clone()) else { return self.size_of_failed(cx) };
         let np = nparams as usize;
         let head = self.m.st().apps(h, &targs[..np]);
         let ht = self.m.infer(head)?;
-        let (indices, _) = self.m.forall_telescope_reducing(ht);
+        let (indices, _) = self.m.forall_telescope_reducing(ht)?;
         let major_ty = self.m.st().apps(head, &indices);
         let xn = self.m.n("x");
         let major = self.m.push_local(xn, major_ty, None, BI::Default, false);
@@ -603,7 +603,7 @@ impl<C: Core> Elab<C> {
         let size_of_us = self.m.st_ref().lv.list_get(size_of_us).to_vec();
         let major = *lhs_args.last().expect("a _sizeOf application");
         let mt = self.m.infer(major)?;
-        let mt = self.m.whnf(mt);
+        let mt = self.m.whnf(mt)?;
         let (mh, margs) = self.m.st_ref().app_args(mt);
         let E::Const(_, us) = self.m.st_ref().get(mh) else { return self.size_of_failed(cx) };
         let rec = self.m.st().names.str(ind, "rec");
@@ -614,11 +614,11 @@ impl<C: Core> Elab<C> {
         let mut r = self.m.st().apps(rc, &margs[..nparams as usize]);
         let saved = self.m.lctx();
         let rt = self.m.infer(r)?;
-        let motive_fvars = self.forall_bounded_locals(rt, nmotives as usize);
+        let motive_fvars = self.forall_bounded_locals(rt, nmotives as usize)?;
         for &mv in &motive_fvars {
             let mvt = self.m.infer(mv)?;
             let s = self.m.lctx();
-            let (ys, _) = self.m.forall_telescope_reducing(mvt);
+            let (ys, _) = self.m.forall_telescope_reducing(mvt)?;
             let motive = (|| {
                 let l = self.size_of_candidate(cx, &size_of_us, &base, &ys)?;
                 let rr = self.mk_app_m("SizeOf.sizeOf", &[*ys.last().expect("a major premise")])?;
@@ -629,26 +629,26 @@ impl<C: Core> Elab<C> {
             r = self.m.st().app(r, motive?);
         }
         let rt = self.m.infer(r)?;
-        let minor_fvars = self.forall_bounded_locals(rt, nminors as usize);
+        let minor_fvars = self.forall_bounded_locals(rt, nminors as usize)?;
         for &mv in &minor_fvars {
             let mvt = self.m.infer(mv)?;
             let s = self.m.lctx();
             let minor = (|| {
-                let (ys, target) = self.m.forall_telescope_reducing(mvt);
-                let target = self.m.whnf(target);
+                let (ys, target) = self.m.forall_telescope_reducing(mvt)?;
+                let target = self.m.whnf(target)?;
                 let Some((l, rr)) = self.eq_type_sides(target) else { return self.size_of_failed(cx) };
                 if self.m.is_def_eq(l, rr)? {
                     let p = self.mk_eq_refl(rr)?;
                     return self.m.mk_lambda(&ys, p);
                 }
-                let Some(l) = self.m.unfold_definition(l) else { return self.size_of_failed(cx) };
+                let Some(l) = self.m.unfold_definition(l)? else { return self.size_of_failed(cx) };
                 let ctor_app = match self.m.st_ref().get(rr) {
                     E::App(_, a) => a,
                     _ => return self.size_of_failed(cx),
                 };
                 let spec = self.size_of_spec_instance(ctor_app)?;
                 let st = self.m.infer(spec)?;
-                let st = self.m.whnf(st);
+                let st = self.m.whnf(st)?;
                 let Some((_, expanded)) = self.eq_type_sides(st) else { return self.size_of_failed(cx) };
                 let p = self.size_of_add_proof(cx, &ys, l, expanded)?;
                 let q = self.mk_eq_symm(spec)?;
@@ -691,7 +691,7 @@ impl<C: Core> Elab<C> {
         let lemma = self.m.st().names.str(c, "sizeOf_spec");
         let Some(lt) = self.m.find(lemma).map(|k| k.ty) else { return err("unknown sizeOf spec theorem") };
         let s = self.m.lctx();
-        let (xs, _) = self.m.forall_telescope_reducing(lt);
+        let (xs, _) = self.m.forall_telescope_reducing(lt)?;
         self.m.set_lctx(s);
         let (np, nf) = (nparams as usize, nfields as usize);
         let mut mask: Vec<Option<Expr>> = args[..np].iter().map(|&a| Some(a)).collect();

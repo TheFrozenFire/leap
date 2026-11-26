@@ -120,10 +120,10 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let r = (|| {
             let expose = |m: &mut C| m.with_transparency(Transparency::All, |m| {
-                let (_, body) = m.forall_telescope_reducing(ty);
+                let (_, body) = m.forall_telescope_reducing(ty)?;
                 m.whnf(body)
             });
-            let body = if self.exporting() { self.m.with_exported_lookup(expose) } else { expose(&mut self.m) };
+            let body = if self.exporting() { self.m.with_exported_lookup(expose) } else { expose(&mut self.m) }?;
             let eq = self.m.k().eq;
             let (f, args) = self.m.st_ref().app_args(body);
             if self.m.st_ref().const_name(f) != Some(eq) || args.len() != 3 {

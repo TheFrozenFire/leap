@@ -117,7 +117,7 @@ impl<C: Core> Elab<C> {
         }
         let saved = self.m.lctx();
         let r = (|| {
-            let (xs, _) = self.forall_bounded(ty, var_names.len());
+            let (xs, _) = self.forall_bounded(ty, var_names.len())?;
             if xs.len() != var_names.len() {
                 return err("ArgsPacker.uncurryType: too few binders");
             }
@@ -176,7 +176,7 @@ impl<C: Core> Elab<C> {
         let rt = self.unary_uncurry_type(var_names, ty)?;
         let saved = self.m.lctx();
         let r = (|| {
-            let (xs, codomain) = self.forall_bounded(rt, 1);
+            let (xs, codomain) = self.forall_bounded(rt, 1)?;
             let u = self.m.get_level(codomain)?;
             let v = self.unary_cases_on(var_names, xs[0], u, codomain, e)?;
             self.m.mk_lambda(&xs, v)
@@ -217,7 +217,7 @@ impl<C: Core> Elab<C> {
         if i + 1 >= num_funcs {
             return Ok(arg);
         }
-        let t = self.whnf_d(ty);
+        let t = self.whnf_d(ty)?;
         let (f, args) = self.m.st_ref().app_args(t);
         let E::Const(_, us) = self.m.st_ref().get(f) else { return err("Mutual.pack: expected PSum") };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
@@ -251,7 +251,7 @@ impl<C: Core> Elab<C> {
     fn mutual_mk_codomain(&mut self, types: &[Expr], x: Expr) -> R<Expr> {
         let saved = self.m.lctx();
         let u = (|| {
-            let (_, body) = self.forall_bounded(types[0], 1);
+            let (_, body) = self.forall_bounded(types[0], 1)?;
             self.m.get_level(body)
         })();
         self.m.set_lctx(saved);
@@ -270,7 +270,7 @@ impl<C: Core> Elab<C> {
             return body_of(self, types[i], x);
         }
         let xt = self.m.infer(x)?;
-        let xt = self.whnf_d(xt);
+        let xt = self.whnf_d(xt)?;
         let Some((us, ab)) = self.app_of(xt, "PSum", 2) else { return err("Mutual.mkCodomain: expected PSum") };
         let su = self.m.st().lv.succ(u);
         let mut lv = vec![su];
@@ -301,7 +301,7 @@ impl<C: Core> Elab<C> {
         }
         let mut ts = Vec::new();
         for &t in types {
-            let w = self.m.whnf_forall(t);
+            let w = self.m.whnf_forall(t)?;
             if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
                 return err("Mutual.uncurryType: expected a function type");
             }
@@ -356,7 +356,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn mutual_uncurry_with_type(&mut self, result_type: Expr, es: &[Expr]) -> R<Expr> {
         let saved = self.m.lctx();
         let r = (|| {
-            let (xs, codomain) = self.forall_bounded(result_type, 1);
+            let (xs, codomain) = self.forall_bounded(result_type, 1)?;
             let v = self.mutual_cases_on(xs[0], codomain, es)?;
             self.m.mk_lambda(&xs, v)
         })();
@@ -369,7 +369,7 @@ impl<C: Core> Elab<C> {
         let mut ds = Vec::new();
         let mut cods = Vec::new();
         for &t in types {
-            let w = self.m.whnf_forall(t);
+            let w = self.m.whnf_forall(t)?;
             match self.m.st_ref().get(w) {
                 E::Pi(_, _, d, b) if self.m.st_ref().ex.lbr(b) == 0 => {
                     ds.push(d);
@@ -438,7 +438,7 @@ impl<C: Core> Elab<C> {
         let rt = self.mutual_uncurry_type_nd(&types)?;
         let saved = self.m.lctx();
         let r = (|| {
-            let (xs, codomain) = self.forall_bounded(rt, 1);
+            let (xs, codomain) = self.forall_bounded(rt, 1)?;
             let v = self.mutual_cases_on(xs[0], codomain, &unary)?;
             self.m.mk_lambda(&xs, v)
         })();
@@ -453,7 +453,7 @@ impl<C: Core> Elab<C> {
             return Ok(self.m.st().beta(e, &[unit]));
         }
         let t = self.m.infer(e)?;
-        let t = self.m.whnf_forall(t);
+        let t = self.m.whnf_forall(t)?;
         let E::Pi(_, _, packed_domain, _) = self.m.st_ref().get(t) else { return err("curryPSigma: expected forall type") };
         let saved = self.m.lctx();
         let r = self.unary_curry_go(e, packed_domain, packed_domain, Vec::new(), var_names);
@@ -491,7 +491,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn args_curry_proj(&mut self, ap: &ArgsPacker, e: Expr, i: usize) -> R<Expr> {
         let n = ap.num_funcs();
         let t = self.m.infer(e)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let E::Pi(bn, _, packed_domain, _) = self.m.st_ref().get(t) else { return err("curryProj: expected forall type") };
         let unary_types = self.mutual_unpack_type(n, packed_domain)?;
         if i >= unary_types.len() {

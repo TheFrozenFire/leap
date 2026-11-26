@@ -23,7 +23,7 @@ impl<C: Core> Elab<C> {
 
     /// `wrapInstance.go`: with `is_eta`, `None` when no sub-instance was found (eta-expansion had no effect).
     fn wrap_go(&mut self, inst: Expr, expected: Expr, is_eta: bool, expose_aux: bool) -> R<Option<Expr>> {
-        let Some(class) = self.m.is_class(expected) else { return Ok(Some(inst)) };
+        let Some(class) = self.m.is_class(expected)? else { return Ok(Some(inst)) };
         if self.m.is_prop(expected)? {
             if !self.m.opts().wrap_instance_definitions {
                 return Ok(Some(inst));
@@ -32,7 +32,7 @@ impl<C: Core> Elab<C> {
             return Ok(Some(self.mk_aux_theorem(expected, inst, base, true)?));
         }
         let reuse = self.m.opts().wrap_reuse_sub_instances;
-        let w = self.m.whnf(inst);
+        let w = self.m.whnf(inst)?;
         let (f, args) = self.m.st().app_args(w);
         let ctor = self.m.st().const_name(f).filter(|&c| matches!(self.m.const_kind(c), Some(Kind::Ctor { .. })));
         let Some(ctor) = ctor else {
@@ -63,7 +63,7 @@ impl<C: Core> Elab<C> {
         let mut mvars = Vec::new();
         let mut names = Vec::new();
         loop {
-            let tw = self.m.whnf(t);
+            let tw = self.m.whnf(t)?;
             let E::Pi(n, _, d, b) = self.m.st().get(tw) else { break };
             let mv = self.m.new_mvar(d, MKind::Natural);
             mvars.push(mv);
@@ -94,7 +94,7 @@ impl<C: Core> Elab<C> {
                 self.m.assign(m, v);
                 continue;
             }
-            if self.m.is_class(arg_ty).is_some() {
+            if self.m.is_class(arg_ty)?.is_some() {
                 if reuse {
                     // An existing instance of the target type, unless it is from a non-defeq diamond.
                     let saved = self.m.save();
@@ -295,7 +295,7 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let t = self.m.infer(e)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let t = self.m.instantiate_mvars(t);
         let (h, targs) = self.m.st().app_args(t);
         let E::Const(ind, us) = self.m.st().get(h) else { return Ok(None) };
@@ -351,7 +351,7 @@ impl<C: Core> Elab<C> {
             let mut e = x;
             for &proj in &path {
                 let t = self.m.infer(e)?;
-                let t = self.m.whnf(t);
+                let t = self.m.whnf(t)?;
                 let (h, params) = self.m.st().app_args(t);
                 let E::Const(_, us) = self.m.st().get(h) else { return Ok(None) };
                 let f = self.m.st().cnst_l(proj, us);
@@ -359,7 +359,7 @@ impl<C: Core> Elab<C> {
                 e = self.m.st().app(f, e);
             }
             let pt = self.m.infer(e)?;
-            let pt = self.m.whnf(pt);
+            let pt = self.m.whnf(pt)?;
             let pt = normalize(self, x, pt)?;
             Ok((!self.m.st().contains_fvar(pt, xid)).then(|| (pt, path.last().copied())))
         })();
@@ -370,7 +370,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkProjection`: field `field` of `s`, through subobject parents when it is not `s`'s own.
     pub(super) fn mk_projection(&mut self, s: Expr, field: Name) -> R<Expr> {
         let t = self.m.infer(s)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let (head, params) = self.m.st_ref().app_args(t);
         let structure = match self.m.st_ref().get(head) {
             E::Const(sn, us) => self.m.info().structures.get(&sn).map(|info| (info, us)),

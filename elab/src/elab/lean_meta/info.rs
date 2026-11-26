@@ -691,7 +691,8 @@ impl Conv {
             rt.elab().m.set_lctx(c);
             let cls = rt.elab().m.is_class(d.ty);
             rt.elab().m.set_lctx(saved);
-            let Some(cls) = cls else { continue };
+            // A local instance's class: `isClass?` answered when the local was declared one.
+            let Ok(Some(cls)) = cls else { continue };
             let fv = rt.elab().m.st().fvar(x);
             let fv = self.expr(rt, fv)?;
             unsafe {

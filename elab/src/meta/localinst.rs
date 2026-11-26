@@ -1,6 +1,6 @@
 //! The imported instance index and the current module's activations and local attribute operations.
 use super::discr::{Key, Trie};
-use super::{MKind, Meta, Transparency as T};
+use super::{MKind, Meta, Transparency as T, R};
 use crate::expr::E;
 use crate::info::{Info, InstanceScope, InstanceScopeAction, InstanceScopeEvent, InstanceViewChange};
 use crate::name::Name;
@@ -286,19 +286,21 @@ impl Meta {
         let (nm, nl, lctx) = (self.mvars.len(), self.lmvars.len(), self.lctx);
         let user_names = self.user_names.clone();
         self.qdepth += 1;
-        let r = self.with_transparency(T::Reducible, |m| {
+        let r = self.with_transparency(T::Reducible, |m| -> R<Option<(Vec<Key>, Name)>> {
             let mut t = ty;
             loop {
                 if !matches!(m.st.get(t), E::Pi(..)) {
-                    t = m.whnf(t);
+                    t = m.whnf(t)?;
                 }
                 let E::Pi(_, _, d, b) = m.st.get(t) else { break };
                 let x = m.new_mvar_in(d, lctx, MKind::Natural, Name::ANON);
                 t = m.st.instantiate1(b, x);
             }
-            let class = m.is_class(t)?;
-            Some((m.dt_path(t).ok()?, class))
+            let class = crate::or_none!(m.is_class(t)?);
+            Ok(Some((m.dt_path(t)?, class)))
         });
+        // An instance whose keys fail is one Lean's `addInstance` refused when the attribute ran: it is in no scope.
+        let r = r.ok().flatten();
         self.qdepth -= 1;
         self.mvars.truncate(nm);
         self.user_names = user_names;

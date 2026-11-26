@@ -44,10 +44,10 @@ impl<C: Core> Elab<C> {
 
     fn conditional_equation_step(&mut self, g: u32, matcher: Name) -> R<Goals> {
         let target = self.goal_type(g);
-        let Some((_, original_lhs, rhs)) = self.match_eq(target) else {
+        let Some((_, original_lhs, rhs)) = self.match_eq(target)? else {
             return self.throw_tactic_ex("modifyTargetEqLHS", g, crate::md!["equality expected", crate::meta::msg_data::MsgData::Indent(target)]);
         };
-        let lhs = self.m.whnf_core(original_lhs);
+        let lhs = self.m.whnf_core(original_lhs)?;
         let g = if lhs == original_lhs { g } else {
             let normalized = self.mk_eq(lhs, rhs)?;
             let ng = self.new_goal_of(g, normalized);
@@ -90,7 +90,7 @@ impl<C: Core> Elab<C> {
         self.goal_type(g);
         for h in self.m.ctx_fvars(self.m.lctx()) {
             let ty = self.m.fdecl(h).ty;
-            if let Some((_, x, rhs)) = self.match_eq(ty)
+            if let Some((_, x, rhs)) = self.match_eq(ty)?
                 && let E::FVar(x) = self.m.st_ref().get(x)
                 && !self.depends_on(rhs, x)
                 && self.backtracking(&mut gs, |me, gs| { gs[0] = me.subst(g, x)?; Ok(()) }).is_ok()
@@ -152,8 +152,8 @@ impl<C: Core> Elab<C> {
 
     fn unfold_sparse_lhs(&mut self, g: u32) -> R<Goals> {
         let target = self.goal_type(g);
-        let Some((_, lhs, rhs)) = self.match_eq(target) else { return err("equality expected") };
-        let Some(lhs) = self.m.unfold_definition(lhs) else { return err("could not unfold sparse casesOn") };
+        let Some((_, lhs, rhs)) = self.match_eq(target)? else { return err("equality expected") };
+        let Some(lhs) = self.m.unfold_definition(lhs)? else { return err("could not unfold sparse casesOn") };
         let target = self.mk_eq(lhs, rhs)?;
         let ng = self.new_goal_of(g, target);
         self.m.assign(g, ng);
@@ -162,7 +162,7 @@ impl<C: Core> Elab<C> {
 
     fn rewrite_sparse_else(&mut self, g: u32, info: &crate::info::SparseCasesOnInfo, h: Expr) -> R<Goals> {
         let target = self.goal_type(g);
-        let Some((_, lhs, _)) = self.match_eq(target) else { return err("equality expected") };
+        let Some((_, lhs, _)) = self.match_eq(target)? else { return err("equality expected") };
         let (f, args) = self.m.st_ref().app_args(lhs);
         if args.len() < info.arity as usize { return err("not enough arguments for sparse casesOn"); }
         let E::Const(n, us) = self.m.st_ref().get(f) else { return err("expected a sparse casesOn") };

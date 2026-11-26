@@ -82,7 +82,7 @@ impl<C: Core> Elab<C> {
             }
             Some((p, rest)) => {
                 let t = self.goal_type(g);
-                let t = self.m.whnf(t);
+                let t = self.m.whnf(t)?;
                 if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
                     return self.ext_n(g, pats, depth, false);
                 }
@@ -102,8 +102,8 @@ impl<C: Core> Elab<C> {
     /// first, whose conclusion unifies with the target, applied with every new goal.
     fn apply_ext_theorem_at(&mut self, g: u32) -> R<Goals> {
         let tgt = self.goal_type(g);
-        let tgt = self.m.whnf(tgt);
-        let Some((alpha, _, _)) = self.match_eq(tgt) else { return err("ext: the target is not an equation") };
+        let tgt = self.m.whnf(tgt)?;
+        let Some((alpha, _, _)) = self.match_eq(tgt)? else { return err("ext: the target is not an equation") };
         // `getExtTheorems`: the matches of the type among the theorems in force (global ones, scoped ones of the
         // active namespaces, then the scope's local ones, as `extExtension`'s state adds them), stably sorted by
         // priority, reversed, without the erased ones.
@@ -133,9 +133,9 @@ impl<C: Core> Elab<C> {
                     let ty = self.m.infer(c)?;
                     let old = self.m.transparency();
                     self.m.set_transparency(T::Default);
-                    let (n, _) = self.expected_num_args(ty);
-                    let (_, _, concl) = self.meta_telescope(ty, n);
+                    let concl = self.expected_num_args(ty).and_then(|(n, _)| self.meta_telescope(ty, n));
                     self.m.set_transparency(old);
+                    let (_, _, concl) = concl?;
                     self.m.is_def_eq(tgt, concl)
                 })();
                 self.m.exit_depth();

@@ -283,7 +283,7 @@ impl<C: Core> Elab<C> {
         let mut t = mt;
         let mut xs = Vec::new();
         for _ in 0..discrs.len() {
-            t = self.whnf_forall_pub(t);
+            t = self.whnf_forall_pub(t)?;
             let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else {
                 self.m.set_lctx(saved);
                 return err("match: unexpected match type");
@@ -350,7 +350,7 @@ impl<C: Core> Elab<C> {
         let stxs = self.check_num_patterns(stxs, num_discrs)?;
         let mut result = Vec::with_capacity(stxs.len());
         for stx in stxs {
-            mt = self.m.whnf(mt);
+            mt = self.m.whnf(mt)?;
             let E::Pi(_, _, dom, body) = self.m.st_ref().get(mt) else {
                 return self.throw_msg(crate::md!["unexpected match type ", mt]);
             };

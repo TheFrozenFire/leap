@@ -64,7 +64,7 @@ impl<C: Core> Elab<C> {
         if matches!(head.as_deref(), Some("PSum.casesOn" | "PSigma.casesOn")) {
             let mut e = e;
             loop {
-                if let Some(r) = self.reduce_rec_matcher(e) {
+                if let Some(r) = self.reduce_rec_matcher(e)? {
                     e = self.m.st().head_beta(r);
                     continue;
                 }
@@ -91,63 +91,63 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `reduceRecMatcher?`: a matcher application reduced to its alternative, a recursor application by its
     /// rule, an auxiliary recursor (`casesOn`, `recOn`, `brecOn`) or `noConfusion` application unfolded.
-    pub(super) fn reduce_rec_matcher(&mut self, e: Expr) -> Option<Expr> {
+    pub(super) fn reduce_rec_matcher(&mut self, e: Expr) -> R<Option<Expr>> {
         if !matches!(self.m.st_ref().get(e), E::App(..)) {
-            return None;
+            return Ok(None);
         }
-        if let Some(r) = self.reduce_matcher_app(e) {
-            return Some(r);
+        if let Some(r) = self.reduce_matcher_app(e)? {
+            return Ok(Some(r));
         }
-        let c = self.m.st_ref().const_name(self.m.st_ref().app_fn(e))?;
+        let c = crate::or_none!(self.m.st_ref().const_name(self.m.st_ref().app_fn(e)));
         if matches!(self.m.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
             return self.reduce_rec_once(e);
         }
         if self.m.info().aux_recursors.contains(&c) || self.m.info().no_confusion.contains(&c) {
             return self.m.with_transparency(Transparency::All, |m| m.unfold_definition(e));
         }
-        None
+        Ok(None)
     }
 
     /// Lean's `reduceRec`: one iota step of a recursor application whose major premise is (after `whnf`, and eta for a
     /// structure) a constructor application.
-    pub(in crate::elab) fn reduce_rec_once(&mut self, e: Expr) -> Option<Expr> {
+    pub(in crate::elab) fn reduce_rec_once(&mut self, e: Expr) -> R<Option<Expr>> {
         let (f, args) = self.m.st_ref().app_args(e);
-        let E::Const(rec, us) = self.m.st_ref().get(f) else { return None };
-        let ci = self.m.find(rec)?.clone();
-        let crate::env::Kind::Rec { nparams, nindices, nmotives, nminors, rules, all, .. } = &ci.kind else { return None };
+        let E::Const(rec, us) = self.m.st_ref().get(f) else { return Ok(None) };
+        let ci = crate::or_none!(self.m.find(rec)).clone();
+        let crate::env::Kind::Rec { nparams, nindices, nmotives, nminors, rules, all, .. } = &ci.kind else { return Ok(None) };
         let pre = (*nparams + *nmotives + *nminors) as usize;
         let major_idx = pre + *nindices as usize;
         if major_idx >= args.len() {
-            return None;
+            return Ok(None);
         }
-        let mut major = self.m.whnf(args[major_idx]);
+        let mut major = self.m.whnf(args[major_idx])?;
         if self.m.st_ref().const_name(self.m.st_ref().app_fn(major)).is_none_or(|c| !rules.iter().any(|r| r.ctor == c)) {
-            major = self.struct_eta_ctor(all.first().copied()?, major)?;
+            major = crate::or_none!(self.struct_eta_ctor(crate::or_none!(all.first().copied()), major)?);
         }
         let (mf, margs) = self.m.st_ref().app_args(major);
-        let ctor = self.m.st_ref().const_name(mf)?;
-        let rule = rules.iter().find(|r| r.ctor == ctor)?;
+        let ctor = crate::or_none!(self.m.st_ref().const_name(mf));
+        let rule = crate::or_none!(rules.iter().find(|r| r.ctor == ctor));
         let usv = self.m.st_ref().lv.list_get(us).to_vec();
         let rhs = self.m.st().instantiate_lparams(rule.rhs, &ci.lparams, &usv);
         let nfields = rule.nfields as usize;
         if margs.len() < nfields {
-            return None;
+            return Ok(None);
         }
         let mut r = self.m.st().apps(rhs, &args[..pre]);
         r = self.m.st().apps(r, &margs[margs.len() - nfields..]);
-        Some(self.m.st().apps(r, &args[major_idx + 1..]))
+        Ok(Some(self.m.st().apps(r, &args[major_idx + 1..])))
     }
 
     /// Lean's `toCtorWhenStructure` for the structure `ind`: `major` as its constructor applied to the projection
     /// functions of `major`; `None` unless `major`'s type is `ind` and not a proposition.
-    fn struct_eta_ctor(&mut self, ind: Name, major: Expr) -> Option<Expr> {
-        let (ctor, nparams, nfields) = self.m.is_structure_like(ind)?;
-        let t = self.m.infer(major).ok()?;
-        let t = self.m.whnf(t);
+    fn struct_eta_ctor(&mut self, ind: Name, major: Expr) -> R<Option<Expr>> {
+        let (ctor, nparams, nfields) = crate::or_none!(self.m.is_structure_like(ind));
+        let t = self.m.infer(major)?;
+        let t = self.m.whnf(t)?;
         let (tf, targs) = self.m.st_ref().app_args(t);
-        let E::Const(d, us) = self.m.st_ref().get(tf) else { return None };
-        if d != ind || self.m.is_prop(t).ok()? {
-            return None;
+        let E::Const(d, us) = self.m.st_ref().get(tf) else { return Ok(None) };
+        if d != ind || self.m.is_prop(t)? {
+            return Ok(None);
         }
         let params = targs[..nparams as usize].to_vec();
         let si = self.m.info().structures.get(&ind).cloned();
@@ -165,7 +165,7 @@ impl<C: Core> Elab<C> {
             };
             r = self.m.st().app(r, p);
         }
-        Some(r)
+        Ok(Some(r))
     }
 
     fn rw_matcher_core(&mut self, thm: crate::name::Name, ma: &super::matcher_app::MatcherApp, e: Expr) -> R<Option<Rewrite>> {
@@ -176,7 +176,7 @@ impl<C: Core> Elab<C> {
         let mut ty = self.m.infer(eq_proof)?;
         let mut hyps = Vec::new();
         loop {
-            let t = self.m.whnf_forall(ty);
+            let t = self.m.whnf_forall(ty)?;
             let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { break };
             let mv = self.m.new_mvar(d, MKind::Natural);
             hyps.push(mv);
@@ -187,7 +187,7 @@ impl<C: Core> Elab<C> {
         let (f, targs) = self.m.st_ref().app_args(ty);
         let (is_heq, lhs, rhs) = match self.m.st_ref().const_name(f) {
             Some(n) if n == heq && targs.len() == 4 => (true, targs[1], targs[3]),
-            _ => match self.match_eq(ty) {
+            _ => match self.match_eq(ty)? {
                 Some((_, l, r)) => (false, l, r),
                 None => return Ok(None),
             },
@@ -201,9 +201,9 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let ht = self.m.instantiate_mvars(self.m.mdecl(id).ty);
-            let ok = if self.is_eqn_thm_hypothesis(ht) {
+            let ok = if self.is_eqn_thm_hypothesis(ht)? {
                 self.assumption_for(id, ht)?
-            } else if self.match_eq(ht).is_some() || self.m.st_ref().const_name(self.m.st_ref().app_fn(ht)) == Some(heq) {
+            } else if self.match_eq(ht)?.is_some() || self.m.st_ref().const_name(self.m.st_ref().app_fn(ht)) == Some(heq) {
                 self.assumption_for(id, ht)? || self.refl_for(id, ht)?
             } else {
                 true
@@ -230,9 +230,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `Simp.isEqnThmHypothesis`: `∀ xs, eqs → False`, every binder an equation or depended on.
-    pub(in crate::elab) fn is_eqn_thm_hypothesis(&mut self, t: Expr) -> bool {
+    pub(in crate::elab) fn is_eqn_thm_hypothesis(&mut self, t: Expr) -> R<bool> {
         if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-            return false;
+            return Ok(false);
         }
         let heq = self.m.n("HEq");
         let fls = self.m.n("False");
@@ -240,13 +240,13 @@ impl<C: Core> Elab<C> {
         loop {
             match self.m.st_ref().get(x) {
                 E::Pi(_, _, d, b) => {
-                    let is_eq = self.match_eq(d).is_some() || self.m.st_ref().const_name(self.m.st_ref().app_fn(d)) == Some(heq);
+                    let is_eq = self.match_eq(d)?.is_some() || self.m.st_ref().const_name(self.m.st_ref().app_fn(d)) == Some(heq);
                     if !(is_eq || self.m.st_ref().has_loose_bvar(b, 0)) {
-                        return false;
+                        return Ok(false);
                     }
                     x = b;
                 }
-                _ => return self.m.st_ref().const_name(x) == Some(fls),
+                _ => return Ok(self.m.st_ref().const_name(x) == Some(fls)),
             }
         }
     }
@@ -277,7 +277,7 @@ impl<C: Core> Elab<C> {
                 }
                 (args[0], args[1], args[3], true)
             }
-            _ => match self.match_eq(t) {
+            _ => match self.match_eq(t)? {
                 Some((alpha, a, b)) => (alpha, a, b, false),
                 None => return Ok(false),
             },

@@ -120,7 +120,7 @@ impl<C: Core> Elab<C> {
             let Some(local) = self.local_source(source) else { return Err(Ex::AbortTerm) };
             self.add_term_info(source, local, None, None, super::info_tree::Elaborator::Anonymous, false);
             let ty = self.m.infer(local)?;
-            let ty = self.m.whnf(ty);
+            let ty = self.m.whnf(ty)?;
             self.try_postpone_if_mvar(ty)?;
             let structure = self.structure_name(ty).map_err(|parts| Ex::Error(self.message_from_parts(parts)))?;
             sources.push(ExplicitSource { stx: source.clone(), local, structure });
@@ -216,14 +216,14 @@ impl<C: Core> Elab<C> {
         match expected {
             None => self.try_postpone()?,
             Some(t) => {
-                let w = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.whnf(t));
+                let w = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.whnf(t))?;
                 if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(w)), E::MVar(_)) {
                     self.try_postpone()?;
                 }
             }
         }
         if let Some(t) = expected {
-            let w = self.m.whnf(t);
+            let w = self.m.whnf(t)?;
             if let E::Const(c, _) = self.m.st_ref().get(self.m.st_ref().app_fn(w)) {
                 if !self.m.info().structures.contains_key(&c) {
                     return Err(type_error(self, "invalid {...} notation, structure type expected", w));
@@ -607,7 +607,7 @@ impl<C: Core> Elab<C> {
             None => {
                 let c = self.const_fresh(parent);
                 let ty = self.m.infer(c)?;
-                let (params, _, _) = self.m.meta_telescope_reducing(ty);
+                let (params, _, _) = self.m.meta_telescope_reducing(ty)?;
                 (self.m.st().apps(c, &params), None)
             }
         };
@@ -651,7 +651,7 @@ impl<C: Core> Elab<C> {
         for (source, local) in sources.into_iter().zip(locals) {
             if let Some(local) = local {
                 let ty = self.m.infer(local)?;
-                let ty = self.m.whnf(ty);
+                let ty = self.m.whnf(ty)?;
                 if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
                     new_sources.push(source.clone());
                     continue;
@@ -725,7 +725,7 @@ impl<C: Core> Elab<C> {
                 return Ok(StructVisit::Done(e));
             };
             let t = me.m.infer(e)?;
-            let t = me.m.whnf(t);
+            let t = me.m.whnf(t)?;
             let (h, params) = me.m.st_ref().app_args(t);
             let E::Const(_, us) = me.m.st_ref().get(h) else { return Ok(StructVisit::Done(e)) };
             let Some((ctor, np, _)) = me.m.one_ctor_induct(parent) else { return Ok(StructVisit::Done(e)) };
@@ -1336,7 +1336,7 @@ impl<C: Core> Elab<C> {
         if let E::Proj(s, i, y) = self.m.st_ref().get(e) {
             if i as usize == idx && s == induct && x.is_none_or(|x| self.alpha_eq(x, y)) {
                 let t = self.m.infer(e)?;
-                let t = self.m.whnf(t);
+                let t = self.m.whnf(t)?;
                 let ps = self.m.st_ref().app_args(t).1;
                 if self.same_params(params, &ps) {
                     return Ok(Some(y));

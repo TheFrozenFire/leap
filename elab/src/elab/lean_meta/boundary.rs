@@ -638,6 +638,13 @@ pub(super) fn whnf_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     let e = entered_try!(rt, a[2] as O, old, to_expr_here(rt, a[0] as O));
     let r = rt.elab().m.whnf(e);
+    let r = match engine_err(rt, r) {
+        Ok(r) => r,
+        Err(e) => {
+            leave(rt, a[2] as O, old, &[])?;
+            return e;
+        }
+    };
     if rt.elab().m.take_rec_depth_exceeded() {
         leave(rt, a[2] as O, old, &[])?;
         return ex_error(rt, crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
@@ -733,6 +740,13 @@ fn whnf_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     let e = entered_try!(rt, a[2] as O, old, to_expr(&mut rt.host, unsafe { arg(a, 0) }));
     let r = rt.elab().m.whnf_core(e);
+    let r = match engine_err(rt, r) {
+        Ok(r) => r,
+        Err(e) => {
+            leave(rt, a[2] as O, old, &[])?;
+            return e;
+        }
+    };
     leave(rt, a[2] as O, old, &[r])?;
     ok(expr(&mut rt.host, r).into_raw())
 }

@@ -667,11 +667,11 @@ impl Trie {
 
 impl Meta {
     /// Lean's `DiscrTree.reduceDT`.
-    pub(crate) fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr {
+    pub(crate) fn dt_reduce(&mut self, e: Expr, root: bool) -> R<Expr> {
         let mut e = e;
         loop {
-            let e1 = self.whnf_core(e);
-            match self.unfold_definition(e1) {
+            let e1 = self.whnf_core(e)?;
+            match self.unfold_definition(e1)? {
                 Some(e2) => {
                     if root {
                         let f = self.st.app_fn(e2);
@@ -686,7 +686,7 @@ impl Meta {
             }
         }
     }
-    fn eta_strict_reduce(&mut self, e: Expr, root: bool) -> Expr {
+    fn eta_strict_reduce(&mut self, e: Expr, root: bool) -> R<Expr> {
         // `fun xs => f xs` with `f` not mentioning `xs` (Lean's `etaExpandedStrict?`).
         let mut n = 0u32;
         let mut b = e;
@@ -695,21 +695,21 @@ impl Meta {
             n += 1;
         }
         if n == 0 {
-            return e;
+            return Ok(e);
         }
         let (f, args) = self.st.app_args(b);
         if args.len() < n as usize {
-            return e;
+            return Ok(e);
         }
         let k = args.len() - n as usize;
         for (i, &a) in args[k..].iter().enumerate() {
             if self.st.get(a) != E::BVar(n - 1 - i as u32) {
-                return e;
+                return Ok(e);
             }
         }
         let g = self.st.apps(f, &args[..k]);
         if self.st.ex.lbr(g) > 0 {
-            return e;
+            return Ok(e);
         }
         self.dt_reduce(g, root)
     }
@@ -773,7 +773,7 @@ impl Meta {
         Ok(r)
     }
     fn dt_key_args_mode_go(&mut self, e: Expr, root: bool, is_match: bool) -> R<(Key, Vec<Expr>)> {
-        let e = self.dt_reduce(e, root);
+        let e = self.dt_reduce(e, root)?;
         if !root && let Some(k) = self.numeral_key(e) {
             return Ok((k, Vec::new()));
         }
@@ -962,7 +962,7 @@ impl Meta {
     /// Lean's `getMatchLiberal` visits the star root and then every leaf beneath the matching root.
     pub fn dt_get_match_liberal<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
         self.with_transparency(T::Reducible, |m| {
-            let reduced = m.dt_reduce(e, true);
+            let reduced = m.dt_reduce(e, true)?;
             let (_, args) = m.st.app_args(reduced);
             let num_args = args.len() as u32;
             let (key, _) = m.dt_key_args_mode(reduced, true, true)?;
@@ -1062,8 +1062,8 @@ impl Meta {
                 // `shouldAddAsStar`: a nested offset term is a wildcard, so that `Nat.succ x` and
                 // `x + 1` match each other and numerals.
                 if !was_root {
-                    let r = m.dt_reduce(e, false);
-                    if m.numeral_key(r).is_none() && m.dt_is_offset(r) {
+                    let r = m.dt_reduce(e, false)?;
+                    if m.numeral_key(r).is_none() && m.dt_is_offset(r)? {
                         keys.push(Key::Star);
                         continue;
                     }
@@ -1087,7 +1087,7 @@ impl Meta {
                 if nargs == 0 {
                     continue;
                 }
-                let r = m.dt_reduce(e, was_root);
+                let r = m.dt_reduce(e, was_root)?;
                 let infos = m.fun_info(m.st.app_fn(r), nargs as usize)?;
                 for (i, a) in (0..nargs as usize).rev().zip(args) {
                     let ign = m.dt_ignore_arg(a, infos.get(i).map(|p| p.bi))?;
@@ -1100,24 +1100,24 @@ impl Meta {
 
     /// Lean's `DiscrTree.isOffset`: `Nat.succ _`, or `_ + k` for a numeral `k` by `Nat.add`, or by
     /// `Add.add`/`HAdd.hAdd` at `Nat`.
-    fn dt_is_offset(&mut self, e: Expr) -> bool {
+    fn dt_is_offset(&mut self, e: Expr) -> R<bool> {
         let (f, args) = self.st.app_args(e);
-        let Some(c) = self.st.const_name(f) else { return false };
-        let is_nat = |m: &mut Self, t: Expr| {
-            let t = m.whnf(t);
-            m.st.is_const_of(t, m.k.nat)
+        let Some(c) = self.st.const_name(f) else { return Ok(false) };
+        let is_nat = |m: &mut Self, t: Expr| -> R<bool> {
+            let t = m.whnf(t)?;
+            Ok(m.st.is_const_of(t, m.k.nat))
         };
-        if c == self.k.nat_succ {
+        Ok(if c == self.k.nat_succ {
             args.len() == 1
         } else if c == self.k.nat_add && args.len() == 2 {
             self.numeral_key(args[1]).is_some()
         } else if c == self.k.add_add && args.len() == 4 {
-            is_nat(self, args[0]) && self.numeral_key(args[3]).is_some()
+            is_nat(self, args[0])? && self.numeral_key(args[3]).is_some()
         } else if c == self.k.hadd && args.len() == 6 {
-            is_nat(self, args[1]) && self.numeral_key(args[5]).is_some()
+            is_nat(self, args[1])? && self.numeral_key(args[5]).is_some()
         } else {
             false
-        }
+        })
     }
 
     /// Lean's `DiscrTree.ignoreArg`: instance arguments, implicit arguments that are not types,

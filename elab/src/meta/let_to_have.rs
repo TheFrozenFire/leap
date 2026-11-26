@@ -191,7 +191,7 @@ impl Meta {
         if matches!(self.st_ref().get(ty), E::Sort(_)) {
             return Ok(Res { expr: r.expr, ty: Some(ty) });
         }
-        let w = self.whnf(ty);
+        let w = self.whnf(ty)?;
         if !matches!(self.st_ref().get(w), E::Sort(_)) {
             let e = self.instantiate_mvars(r.expr);
             return err(format!("type expected\n  {}", crate::pp::pp(self, e, 8)));
@@ -261,7 +261,7 @@ impl Meta {
         }
         let mut ft = self.lth_type(f, st)?;
         if !matches!(self.st_ref().get(ft), E::Pi(..)) {
-            ft = self.whnf(ft);
+            ft = self.whnf(ft)?;
         }
         let E::Pi(_, _, d, b) = self.st_ref().get(ft) else {
             return err("function expected");
@@ -455,7 +455,7 @@ impl Meta {
             return Ok(Res { expr, ty: None });
         }
         let sty = self.lth_type(r, st)?;
-        let sty = self.whnf(sty);
+        let sty = self.whnf(sty)?;
         let prop = self.is_prop(sty)?;
         let failed = |me: &mut Self| -> R<Res> {
             let p = me.st().mk(E::Proj(s, i, r.expr));
@@ -481,7 +481,7 @@ impl Meta {
         for k in 0..=i as usize {
             if !matches!(self.st_ref().get(ct), E::Pi(..)) {
                 let inst = self.st().instantiate_rev(ct, &args[j..k]);
-                ct = self.whnf(inst);
+                ct = self.whnf(inst)?;
                 j = k;
             }
             let E::Pi(_, _, dom, body) = self.st_ref().get(ct) else { return failed(self) };

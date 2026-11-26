@@ -862,12 +862,12 @@ impl<C: Core> Elab<C> {
             let mut target = expected;
             let mut errors = Vec::new();
             loop {
-                let target_whnf = self.m.whnf_core(target);
+                let target_whnf = self.m.whnf_core(target)?;
                 target = self.m.consume_type_annotations(target_whnf);
                 while let E::Pi(name, bi, domain, body) = self.m.st_ref().get(target) {
                     let local = self.m.push_local_raw(name, domain, None, bi);
                     let body = self.m.st().instantiate1(body, local);
-                    let body = self.m.whnf_core(body);
+                    let body = self.m.whnf_core(body)?;
                     target = self.m.consume_type_annotations(body);
                 }
                 target = self.m.instantiate_mvars(target);
@@ -904,7 +904,7 @@ impl<C: Core> Elab<C> {
                         }
                     }
                 };
-                if let Some(value) = self.m.unfold_definition(target) {
+                if let Some(value) = self.m.unfold_definition(target)? {
                     errors.push(error);
                     target = value;
                 } else {
@@ -1092,7 +1092,7 @@ impl<C: Core> Elab<C> {
         let mut t = ety;
         let reference = self.get_ref().clone();
         loop {
-            t = self.m.whnf_core(t);
+            t = self.m.whnf_core(t)?;
             let E::Pi(_, bi, d, b) = self.m.st().get(t) else { return Ok((e, t)) };
             if bi == BI::Implicit || (has_args && bi == BI::StrictImplicit) {
                 let mv = self.m.new_mvar(d, MKind::Natural);
@@ -1142,7 +1142,7 @@ impl<C: Core> Elab<C> {
             let et2 = self.m.instantiate_mvars(et2);
             match self.resolve_lval_aux(e, et2, lval) {
                 Ok(r) => return Ok((e, r)),
-                Err(Ex::Error(msg)) => match self.m.unfold_definition(et2) {
+                Err(Ex::Error(msg)) => match self.m.unfold_definition(et2)? {
                     Some(u) => et = u,
                     None => {
                         let text = self.error_text(&msg).to_owned();
@@ -1325,7 +1325,7 @@ impl<C: Core> Elab<C> {
         let Some(path) = self.path_to_base(base, s) else { return err("no path to parent structure") };
         for pf in path {
             let t = self.m.infer(e)?;
-            let t = self.m.whnf(t);
+            let t = self.m.whnf(t)?;
             let (h, params) = self.m.st().app_args(t);
             let E::Const(_, us) = self.m.st().get(h) else { return err("structure expected") };
             let c = self.m.st().cnst_l(pf, us);
@@ -1335,28 +1335,28 @@ impl<C: Core> Elab<C> {
         Ok(e)
     }
 
-    fn type_matches_base(&mut self, t: Expr, base: Name) -> bool {
+    fn type_matches_base(&mut self, t: Expr, base: Name) -> R<bool> {
         self.m.with_transparency(T::Instances, |m| {
             let fun = m.k().function;
             if base == fun {
-                let w = m.whnf(t);
-                return matches!(m.st().get(w), E::Pi(..));
+                let w = m.whnf(t)?;
+                return Ok(matches!(m.st().get(w), E::Pi(..)));
             }
             let mut t = m.consume_type_annotations(t);
             for _ in 0..64 {
                 if m.st().head_const(t) == Some(base) {
-                    return true;
+                    return Ok(true);
                 }
-                t = m.whnf_core(t);
+                t = m.whnf_core(t)?;
                 if m.st().head_const(t) == Some(base) {
-                    return true;
+                    return Ok(true);
                 }
-                match m.unfold_definition(t) {
+                match m.unfold_definition(t)? {
                     Some(u) => t = u,
-                    None => return false,
+                    None => return Ok(false),
                 }
             }
-            false
+            Ok(false)
         })
     }
 
@@ -1394,7 +1394,7 @@ impl<C: Core> Elab<C> {
                 if let Some(i) = remaining.iter().position(|&n| n == x) {
                     remaining.remove(i);
                 } else {
-                    if self.type_matches_base(d, base) {
+                    if self.type_matches_base(d, base)? {
                         if arg_idx <= args.len() && (explicit || bi.is_explicit()) {
                             return Ok((arg_idx, None));
                         }
@@ -1414,7 +1414,7 @@ impl<C: Core> Elab<C> {
                 ft = self.m.st().instantiate1(b, mv);
             }
             if allow_named || arg_idx <= args.len() {
-                let w = self.m.whnf(ft);
+                let w = self.m.whnf(ft)?;
                 if matches!(self.m.st().get(w), E::Pi(..)) {
                     return self.add_lval_arg_go(base, e, args, pre, fcur, w, arg_idx, remaining, unusable, allow_named, explicit);
                 }
@@ -1487,7 +1487,7 @@ impl<C: Core> Elab<C> {
             return Ok(true);
         }
         let t = self.m.instantiate_beta_rev(s.ftype, &s.fargs);
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         s.ftype = t;
         Ok(matches!(self.m.st().get(s.ftype), E::Pi(..)))
     }
@@ -1553,7 +1553,7 @@ impl<C: Core> Elab<C> {
             let ft2 = if matches!(self.m.st().get(ft), E::Pi(..)) || self.m.st().ex.lbr(ft) > 0 {
                 ft
             } else {
-                let w = self.m.whnf(ft);
+                let w = self.m.whnf(ft)?;
                 if matches!(self.m.st().get(w), E::Pi(..)) { w } else { ft }
             };
             let E::Pi(x, bi, d, b) = self.m.st().get(ft2) else {
@@ -1593,7 +1593,7 @@ impl<C: Core> Elab<C> {
             if !named.is_empty() {
                 return Ok(None);
             }
-            if !s.explicit && self.has_opt_auto_params(ft2) {
+            if !s.explicit && self.has_opt_auto_params(ft2)? {
                 return Ok(None);
             }
             return Ok(finalize(self, ft));
@@ -1748,14 +1748,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `findNamedArgDependsOnCurrent?`, including binders exposed by reduction.
-    fn named_depends_on_current(&mut self, s: &AppState) -> bool {
-        let E::Pi(_, _, _, body) = self.m.st_ref().get(s.ftype) else { return false };
+    fn named_depends_on_current(&mut self, s: &AppState) -> R<bool> {
+        let E::Pi(_, _, _, body) = self.m.st_ref().get(s.ftype) else { return Ok(false) };
         if s.named.is_empty() || !self.m.st_ref().has_loose_bvar(body, 0) {
-            return false;
+            return Ok(false);
         }
         let saved = self.m.lctx();
         let ty = self.m.instantiate_beta_rev(s.ftype, &s.fargs);
-        let (params, _) = self.m.forall_telescope_reducing(ty);
+        let (params, _) = self.m.forall_telescope_reducing(ty)?;
         let current = self.m.fvar_id(params[0]);
         let mut names: Vec<_> = s.named.iter().map(|arg| arg.name).collect();
         let mut depends = false;
@@ -1771,18 +1771,18 @@ impl<C: Core> Elab<C> {
             }
         }
         self.m.set_lctx(saved);
-        depends
+        Ok(depends)
     }
 
-    fn has_opt_auto_params(&mut self, t: Expr) -> bool {
+    fn has_opt_auto_params(&mut self, t: Expr) -> R<bool> {
         let saved = self.m.lctx();
-        let (xs, _) = self.m.forall_telescope_reducing(t);
+        let (xs, _) = self.m.forall_telescope_reducing(t)?;
         let r = xs.iter().any(|&x| {
             let d = self.m.fdecl(self.m.fvar_id(x)).ty;
             self.opt_param_default(d).is_some() || self.auto_param(d)
         });
         self.m.set_lctx(saved);
-        r
+        Ok(r)
     }
 
     fn process_explicit(&mut self, s: &mut AppState, x: Name) -> R<bool> {
@@ -1827,7 +1827,7 @@ impl<C: Core> Elab<C> {
             return Ok(true);
         }
         if !s.named.is_empty() {
-            if self.named_depends_on_current(s) {
+            if self.named_depends_on_current(s)? {
                 self.add_implicit_arg(s)?;
             } else {
                 self.add_eta_arg(s, x)?;
@@ -1836,7 +1836,7 @@ impl<C: Core> Elab<C> {
         }
         if !s.explicit {
             let ft = self.m.instantiate_beta_rev(s.ftype, &s.fargs);
-            if self.has_opt_auto_params(ft) {
+            if self.has_opt_auto_params(ft)? {
                 self.add_eta_arg(s, x)?;
                 return Ok(true);
             }

@@ -55,7 +55,7 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let ft = self.m.infer(f)?;
             let info = self.elim_info(ft)?;
-            let (xs, _) = self.m.forall_telescope_reducing(ft);
+            let (xs, _) = self.m.forall_telescope_reducing(ft)?;
             let mut args: &[Arg] = args;
             let mut named: Vec<Name> = named.iter().map(|n| n.name).collect();
             for &x in &xs[..info.motive_pos] {
@@ -87,14 +87,14 @@ impl<C: Core> Elab<C> {
     fn elim_info(&mut self, elim_type: Expr) -> R<ElimInfo> {
         let saved = self.m.lctx();
         let r = (|| {
-            let (xs, ty) = self.m.forall_telescope_reducing(elim_type);
+            let (xs, ty) = self.m.forall_telescope_reducing(elim_type)?;
             let (motive, margs) = self.m.st().app_args(ty);
             let E::FVar(mv) = self.m.st().get(motive) else { return err("unexpected eliminator resulting type") };
             if margs.is_empty() {
                 return err("unexpected eliminator resulting type");
             }
             let mt = self.m.fdecl(mv).ty;
-            let (ps, res) = self.m.forall_telescope_reducing(mt);
+            let (ps, res) = self.m.forall_telescope_reducing(mt)?;
             if ps.len() != margs.len() || !matches!(self.m.st().get(res), E::Sort(_)) {
                 return err("unexpected motive type");
             }
@@ -180,7 +180,7 @@ impl<C: Core> Elab<C> {
         let ftype = self.m.infer(f)?;
         let mut s = ElimState { f, ftype, named, args, inst_mvars: Vec::new(), idx: 0, motive: None };
         loop {
-            let ft = self.m.whnf_forall(s.ftype);
+            let ft = self.m.whnf_forall(s.ftype)?;
             let E::Pi(x, bi, d, b) = self.m.st().get(ft) else { break };
             let v = if s.idx == info.motive_pos {
                 let v = match self.elim_next_arg(&mut s, x, bi) {
@@ -254,7 +254,7 @@ impl<C: Core> Elab<C> {
             if !xs.is_empty() {
                 // Under-application: specialize the expected type to the remaining binders.
                 for &x in &xs {
-                    let w = self.m.whnf(expected);
+                    let w = self.m.whnf(expected)?;
                     let E::Pi(_, _, t, b) = self.m.st().get(w) else { return err("failed to elaborate eliminator, insufficient number of arguments") };
                     let xt = self.m.infer(x)?;
                     if !self.m.full_approx_def_eq(t, xt)? {

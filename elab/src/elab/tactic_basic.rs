@@ -728,7 +728,7 @@ impl<C: Core> Elab<C> {
             let mut ms = Vec::new();
             let mut bis = Vec::new();
             loop {
-                let (m1, b1, rest) = me.meta_telescope(t, 1);
+                let (m1, b1, rest) = me.meta_telescope(t, 1)?;
                 if m1.len() != 1 {
                     return err("apply at: the hypothesis is no argument of the term");
                 }
@@ -1017,7 +1017,7 @@ impl<C: Core> Elab<C> {
         let tru = self.mk_const_app("Bool.true", &[], &[]);
         if !kernel {
             let t = if self.m.transparency() == T::All { T::All } else { T::Default };
-            let r = self.m.with_transparency(t, |m| m.whnf(d));
+            let r = self.m.with_transparency(t, |m| m.whnf(d))?;
             if r != tru {
                 // `doElab`'s lazily diagnosed failure.
                 let goal = self.m.st().mvar(g);
@@ -1181,7 +1181,7 @@ impl<C: Core> Elab<C> {
             let t = self.m.instantiate_mvars(t);
             let h = self.m.st().fvar(x);
             // `(h : ¬p) (h' : p)`.
-            if let Some(p) = self.match_not(t)
+            if let Some(p) = self.match_not(t)?
                 && let Some(hy) = self.local_of_type(p)?
             {
                 let f = self.m.st().app(h, hy);
@@ -1196,11 +1196,11 @@ impl<C: Core> Elab<C> {
                 self.m.assign(g, v);
                 return Ok(true);
             }
-            let tw = self.m.whnf_r(t);
+            let tw = self.m.whnf_r(t)?;
             let (f, args) = self.m.st_ref().app_args(tw);
             let head = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c));
             // `(h : x ≠ x)`.
-            if let Some((_, lhs, rhs)) = self.match_ne(t) {
+            if let Some((_, lhs, rhs)) = self.match_ne(t)? {
                 let s = self.m.save();
                 if self.m.is_def_eq(lhs, rhs)? {
                     let refl = self.mk_eq_refl(lhs)?;
@@ -1213,7 +1213,7 @@ impl<C: Core> Elab<C> {
             }
             let is_eq = head.as_deref() == Some("Eq") && args.len() == 3;
             // `(h : ctor₁ … = ctor₂ …)`.
-            if is_eq && self.different_ctors(args[1], args[2]) {
+            if is_eq && self.different_ctors(args[1], args[2])? {
                 let v = self.mk_no_confusion(target, h)?;
                 self.m.assign(g, v);
                 return Ok(true);
@@ -1224,7 +1224,7 @@ impl<C: Core> Elab<C> {
                 if let Ok(Some(inst)) = self.m.synth_instance(dec) {
                     let d = self.mk_const_app("Decidable.decide", &[], &[t, inst]);
                     let fls = self.mk_const_app("Bool.false", &[], &[]);
-                    let r = self.m.with_transparency(T::Default, |m| m.whnf(d));
+                    let r = self.m.with_transparency(T::Default, |m| m.whnf(d))?;
                     if r == fls {
                         let one = self.m.st().lv.one();
                         let boolc = self.mk_const_app("Bool", &[], &[]);
@@ -1238,7 +1238,7 @@ impl<C: Core> Elab<C> {
             }
             // `(h : HEq (ctor₁ …) (ctor₂ …))` over one type.
             let is_heq = head.as_deref() == Some("HEq") && args.len() == 4;
-            if is_heq && self.different_ctors(args[1], args[3]) {
+            if is_heq && self.different_ctors(args[1], args[3])? {
                 let s = self.m.save();
                 if self.m.is_def_eq(args[0], args[2])? {
                     let u = self.m.get_level(args[0])?;
@@ -1249,7 +1249,7 @@ impl<C: Core> Elab<C> {
                 }
                 self.m.restore(s);
             }
-            if gen_diseq && self.is_eqn_thm_hypothesis(t)
+            if gen_diseq && self.is_eqn_thm_hypothesis(t)?
                 && let Some(proof) = self.with_new_mctx_depth(|me| me.process_gen_diseq(h, t))?
             {
                 let v = self.mk_const_app("False.elim", &[u], &[target, proof]);
@@ -1257,7 +1257,7 @@ impl<C: Core> Elab<C> {
                 return Ok(true);
             }
             // `(h : T)` for an inductive `T` without constructors or with indices.
-            if !is_eq && !is_heq && self.elim_empty_candidate(t) {
+            if !is_eq && !is_heq && self.elim_empty_candidate(t)? {
                 let s = self.save_elab();
                 let g2 = self.exfalso_goal(g)?;
                 let mut fuel = 16;
@@ -1279,9 +1279,9 @@ impl<C: Core> Elab<C> {
             let E::Pi(_, _, _, body) = self.m.st_ref().get(ty) else { unreachable!() };
             if !self.m.st_ref().has_loose_bvar(body, 0) {
                 let domain = self.m.infer(arg)?;
-                let refl = if let Some((_, lhs, _)) = self.match_eq(domain) {
+                let refl = if let Some((_, lhs, _)) = self.match_eq(domain)? {
                     self.mk_eq_refl(lhs)?
-                } else if let Some((_, lhs, _, _)) = self.match_heq(domain) {
+                } else if let Some((_, lhs, _, _)) = self.match_heq(domain)? {
                     self.mk_heq_refl(lhs)?
                 } else {
                     ty = body;
@@ -1314,7 +1314,7 @@ impl<C: Core> Elab<C> {
                 let f = self.fsub_apply(&sg.subst, f);
                 if let E::FVar(y) = self.m.st_ref().get(f) {
                     let yt = self.m.fdecl(y).ty;
-                    if self.elim_empty_candidate(yt) && self.elim_empty_inductive(sg.g, y, fuel)? {
+                    if self.elim_empty_candidate(yt)? && self.elim_empty_inductive(sg.g, y, fuel)? {
                         found = true;
                         break;
                     }
@@ -1336,12 +1336,12 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let (mask, bit) = (args[0], args[1]);
-        let bit = self.m.whnf(bit);
+        let bit = self.m.whnf(bit)?;
         if self.m.st_ref().has_fvar(bit) {
             return Ok(None);
         }
         let t2 = self.mk_const_app("Nat.hasNotBit", &[], &[mask, bit]);
-        let Some(ne) = self.m.unfold_definition(t2) else { return Ok(None) };
+        let Some(ne) = self.m.unfold_definition(t2)? else { return Ok(None) };
         let ne = self.m.st().head_beta(ne);
         let (_, nargs) = self.m.st_ref().app_args(ne);
         if nargs.len() != 3 {
@@ -1380,66 +1380,66 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `matchNot?`: `p` of `¬p` or `p → False`.
-    pub(super) fn match_not(&mut self, t: Expr) -> Option<Expr> {
+    pub(super) fn match_not(&mut self, t: Expr) -> R<Option<Expr>> {
         // `matchHelper?`: the term itself, else its weak head normal form.
-        if let Some(p) = self.not_or_arrow_false(t) {
-            return Some(p);
+        if let Some(p) = self.not_or_arrow_false(t)? {
+            return Ok(Some(p));
         }
-        let w = self.m.whnf(t);
+        let w = self.m.whnf(t)?;
         self.not_or_arrow_false(w)
     }
 
     /// `matchNot?`'s test: `Not p`, or `p → b` with `b` `False` (`matchFalse`, itself or in weak head normal form).
-    fn not_or_arrow_false(&mut self, t: Expr) -> Option<Expr> {
+    fn not_or_arrow_false(&mut self, t: Expr) -> R<Option<Expr>> {
         let (f, args) = self.m.st_ref().app_args(t);
         if self.m.st_ref().const_name(f) == Some(self.m.n("Not")) && args.len() == 1 {
-            return Some(args[0]);
+            return Ok(Some(args[0]));
         }
         if let E::Pi(_, _, d, b) = self.m.st_ref().get(t)
             && self.m.st_ref().ex.lbr(b) == 0
         {
             let false_ = self.m.n("False");
             if self.m.st_ref().const_name(b) == Some(false_) {
-                return Some(d);
+                return Ok(Some(d));
             }
-            let bw = self.m.whnf(b);
+            let bw = self.m.whnf(b)?;
             if self.m.st_ref().const_name(bw) == Some(false_) {
-                return Some(d);
+                return Ok(Some(d));
             }
         }
-        None
+        Ok(None)
     }
 
     /// Lean's `matchNe?`: `a ≠ b` or `¬ a = b`, as `(α, a, b)`, of `t` or its weak head normal form.
-    fn match_ne(&mut self, t: Expr) -> Option<(Expr, Expr, Expr)> {
-        let w = self.m.whnf(t);
+    fn match_ne(&mut self, t: Expr) -> R<Option<(Expr, Expr, Expr)>> {
+        let w = self.m.whnf(t)?;
         for e in [t, w] {
             let (f, args) = self.m.st_ref().app_args(e);
             if self.m.st_ref().const_name(f) == Some(self.m.n("Ne")) && args.len() == 3 {
-                return Some((args[0], args[1], args[2]));
+                return Ok(Some((args[0], args[1], args[2])));
             }
-            if let Some(p) = self.match_not(e)
-                && let Some(r) = self.match_eq(p)
+            if let Some(p) = self.match_not(e)?
+                && let Some(r) = self.match_eq(p)?
             {
-                return Some(r);
+                return Ok(Some(r));
             }
         }
-        None
+        Ok(None)
     }
 
     /// Whether `a` and `b` are applications of different constructors.
-    fn different_ctors(&mut self, a: Expr, b: Expr) -> bool {
-        let (Some(ca), Some(cb)) = (self.ctor_app_pub(a), self.ctor_app_pub(b)) else { return false };
-        ca != cb
+    fn different_ctors(&mut self, a: Expr, b: Expr) -> R<bool> {
+        let (Some(ca), Some(cb)) = (self.ctor_app_pub(a)?, self.ctor_app_pub(b)?) else { return Ok(false) };
+        Ok(ca != cb)
     }
 
     /// Lean's `isElimEmptyInductiveCandidate`: an inductive type without constructors, or with
     /// indices.
-    fn elim_empty_candidate(&mut self, t: Expr) -> bool {
-        let t = self.m.with_transparency(T::Default, |m| m.whnf(t));
+    fn elim_empty_candidate(&mut self, t: Expr) -> R<bool> {
+        let t = self.m.with_transparency(T::Default, |m| m.whnf(t))?;
         let f = self.m.st_ref().app_fn(t);
-        let Some(c) = self.m.st_ref().const_name(f) else { return false };
-        matches!(self.m.const_kind(c), Some(crate::env::Kind::Induct { ctors, nindices, .. }) if ctors.is_empty() || *nindices > 0)
+        let Some(c) = self.m.st_ref().const_name(f) else { return Ok(false) };
+        Ok(matches!(self.m.const_kind(c), Some(crate::env::Kind::Induct { ctors, nindices, .. }) if ctors.is_empty() || *nindices > 0))
     }
 
     /// `funext x y …`: `apply funext; intro x` per term; without terms, `repeat (apply funext; intro)`.
@@ -1472,7 +1472,7 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal_pub(goals)?;
         let t = self.goal_type(g);
         let t = self.m.instantiate_mvars(t);
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let f = self.m.st_ref().app_fn(t);
         let E::Const(c, us) = self.m.st_ref().get(f) else { return err("left/right: target is not an inductive datatype") };
         let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(c).cloned() else { return err("left/right: target is not an inductive datatype") };

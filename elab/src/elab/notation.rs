@@ -727,7 +727,7 @@ impl<C: Core> Elab<C> {
         })?;
         let heq_type = self.m.infer(heq)?;
         let heq_type = self.m.instantiate_mvars(heq_type);
-        let reduced = if self.m.st_ref().head_const(heq_type) == Some(self.m.k().eq) { heq_type } else { self.m.whnf(heq_type) };
+        let reduced = if self.m.st_ref().head_const(heq_type) == Some(self.m.k().eq) { heq_type } else { self.m.whnf(heq_type)? };
         let (f, args) = self.m.st().app_args(reduced);
         if self.m.st().const_name(f) != Some(self.m.k().eq) || args.len() != 3 {
             use crate::meta::msg_data::MsgData;
@@ -876,7 +876,7 @@ impl<C: Core> Elab<C> {
             return Ok(h);
         }
         let ty = self.m.infer(h)?;
-        let ty = self.whnf_d(ty);
+        let ty = self.whnf_d(ty)?;
         let Some((alpha, lhs, rhs)) = self.eq_args(ty) else {
             return self.throw_msg(crate::md![
                 "AppBuilder for `Eq.symm`, equality proof expected",
@@ -1124,7 +1124,7 @@ impl<C: Core> Elab<C> {
         const UNKNOWN: &str = "Invalid `⟨...⟩` notation: The expected type of this term could not be determined";
         let note = || MsgData::note("This notation can only be used when the expected type is an inductive type with a single constructor");
         let Some(et) = expected else { return err(UNKNOWN) };
-        let et = self.m.whnf(et);
+        let et = self.m.whnf(et)?;
         let h = self.m.st().app_fn(et);
         if matches!(self.m.st().get(h), E::MVar(_)) {
             return err(UNKNOWN);
@@ -1151,7 +1151,7 @@ impl<C: Core> Elab<C> {
         let Some(crate::env::Kind::Ctor { nparams, .. }) = self.m.const_kind(ctor).cloned() else { return err("constructor expected") };
         let ct = self.m.find(ctor).expect("a constructor").ty;
         let saved = self.m.lctx();
-        let (xs, _) = self.m.forall_telescope_reducing(ct);
+        let (xs, _) = self.m.forall_telescope_reducing(ct)?;
         let num_explicit = xs.iter().skip(nparams as usize).filter(|&&x| self.m.fdecl(self.m.fvar_id(x)).bi.is_explicit()).count();
         self.m.set_lctx(saved);
         let mut args: Vec<Syntax> = stx.arg(1).args().iter().step_by(2).cloned().collect();

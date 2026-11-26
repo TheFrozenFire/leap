@@ -1332,19 +1332,20 @@ impl<C: Core> Elab<C> {
 
     /// The number of arguments `ty` expects (binders after `whnf`), and whether its result has a
     /// metavariable head (`getExpectedNumArgsAux`).
-    pub(super) fn expected_num_args(&mut self, ty: Expr) -> (usize, bool) {
+    pub(super) fn expected_num_args(&mut self, ty: Expr) -> R<(usize, bool)> {
         if let Some(n) = self.binders_over_inductive(ty) {
-            return (n, false);
+            return Ok((n, false));
         }
         let saved = self.m.lctx();
         let old = self.m.transparency();
         self.m.set_transparency(T::Default);
-        let (xs, body) = self.m.forall_telescope_reducing(ty);
+        let r = self.m.forall_telescope_reducing(ty);
         self.m.set_transparency(old);
         self.m.set_lctx(saved);
+        let (xs, body) = r?;
         let h = self.m.st_ref().app_fn(body);
         let mvar_head = matches!(self.m.st_ref().get(h), E::MVar(_));
-        (xs.len(), mvar_head)
+        Ok((xs.len(), mvar_head))
     }
 
     /// The number of binders of `ty` when they end in an application of an inductive type: the telescope
@@ -1382,7 +1383,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `forallMetaTelescopeReducing ty n`: natural metavariables for the first `n` binders.
-    pub(super) fn meta_telescope(&mut self, ty: Expr, n: usize) -> (Vec<Expr>, Vec<BI>, Expr) {
+    pub(super) fn meta_telescope(&mut self, ty: Expr, n: usize) -> R<(Vec<Expr>, Vec<BI>, Expr)> {
         let mut t = ty;
         let mut ms = Vec::new();
         let mut bis = Vec::new();
@@ -1392,7 +1393,7 @@ impl<C: Core> Elab<C> {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
                 t = self.m.st().instantiate_rev(t, &ms[start..]);
                 start = ms.len();
-                let reduced = self.m.whnf(t);
+                let reduced = self.m.whnf(t)?;
                 if !matches!(self.m.st_ref().get(reduced), E::Pi(..)) { break; }
                 t = reduced;
             }
@@ -1405,7 +1406,7 @@ impl<C: Core> Elab<C> {
             t = b;
         }
         let t = self.m.st().instantiate_rev(t, &ms[start..]);
-        (ms, bis, t)
+        Ok((ms, bis, t))
     }
 
     /// Lean's `MVarId.apply`: the goal is `e` applied to new metavariables, as many as make its
@@ -1429,7 +1430,7 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn apply_n(&mut self, g: u32, e: Expr, n: usize, approx: bool) -> R<Goals> {
         self.with_apply_goal(g, |me, target| {
             let ety = me.m.infer(e)?;
-            let (ms, _, t) = me.meta_telescope(ety, n);
+            let (ms, _, t) = me.meta_telescope(ety, n)?;
             if ms.len() != n {
                 let text = format!("Applied type takes fewer than {n} arguments");
                 return Err(me.tactic_error(crate::meta::LeanThrow::ApplyArity(n), vec![t], text));
@@ -1469,17 +1470,17 @@ impl<C: Core> Elab<C> {
 
     fn apply_in_context(&mut self, g: u32, e: Expr, target: Expr, cfg: ApplyConfig, subject: crate::meta::ApplySubject) -> R<Goals> {
         let ety = self.m.infer(e)?;
-        let (num, mvar_head) = self.expected_num_args(ety);
+        let (num, mvar_head) = self.expected_num_args(ety)?;
         let start = if mvar_head {
             num
         } else {
-            let (tnum, _) = self.expected_num_args(target);
+            let (tnum, _) = self.expected_num_args(target)?;
             num.saturating_sub(tnum)
         };
         let mut found = None;
         for i in start..=num {
             let s = self.m.save();
-            let (ms, bis, t) = self.meta_telescope(ety, i);
+            let (ms, bis, t) = self.meta_telescope(ety, i)?;
             if self.is_def_eq_apply(t, target, cfg.approx) {
                 found = Some((ms, bis));
                 break;
@@ -1487,7 +1488,7 @@ impl<C: Core> Elab<C> {
             self.m.restore(s);
         }
         let Some((ms, bis)) = found else {
-            let conclusion = if start == 0 { ety } else { self.meta_telescope(ety, start).2 };
+            let conclusion = if start == 0 { ety } else { self.meta_telescope(ety, start)?.2 };
             let goal = self.m.st().mvar(g);
             let diagnostic = crate::meta::LeanThrow::ApplyUnification { subject, conclusion: start != 0 };
             let text = "apply: could not unify the conclusion with the target".into();
@@ -1844,7 +1845,7 @@ impl<C: Core> Elab<C> {
             if self.m.is_assigned(g) {
                 return Err(self.tactic_error(LeanThrow::ReflAssigned, vec![goal], "rfl: goal already assigned".into()));
             }
-            let target = self.m.whnf(target);
+            let target = self.m.whnf(target)?;
             let target = self.m.instantiate_mvars(target);
             let (head, args) = self.m.st_ref().app_args(target);
             if let E::Const(name, levels) = self.m.st_ref().get(head)
@@ -1896,7 +1897,7 @@ impl<C: Core> Elab<C> {
         let outer = self.m.lctx();
         let target = self.enter_goal(g);
         let result = (|| {
-            let t = self.m.whnf_r(target);
+            let t = self.m.whnf_r(target)?;
             let goal = self.m.st().mvar(g);
             let binary = match self.m.st_ref().get(t) {
                 E::App(f, rhs) => match self.m.st_ref().get(f) {
@@ -1958,7 +1959,7 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal(goals)?;
         let t = self.enter_goal(g);
         let t = self.m.instantiate_mvars(t);
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let f = self.m.st_ref().app_fn(t);
         let E::Const(ind, us) = self.m.st_ref().get(f) else { return err("constructor: target is not an inductive type") };
         let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(ind).cloned() else {
@@ -2358,7 +2359,7 @@ impl<C: Core> Elab<C> {
         }
         let ht = self.m.infer(heq_in)?;
         let ht = self.m.instantiate_mvars(ht);
-        let (ms, bis, ht) = self.meta_telescope(ht, usize::MAX);
+        let (ms, bis, ht) = self.meta_telescope(ht, usize::MAX)?;
         let mut heq = self.m.st().apps(heq_in, &ms);
         let mut ht = ht;
         // `Iff` rewrites through `propext`.
@@ -2371,7 +2372,7 @@ impl<C: Core> Elab<C> {
             heq = self.m.st().apps(pe, &[a, b, heq]);
             ht = self.mk_eq(a, b)?;
         }
-        let Some((alpha, mut lhs, mut rhs)) = self.match_eq(ht) else {
+        let Some((alpha, mut lhs, mut rhs)) = self.match_eq(ht)? else {
             return Err(self.rewrite_error(LeanThrow::RewriteInvalid, vec![heq, ht], "Invalid rewrite argument: equality or iff proof expected".into()));
         };
         if symm {

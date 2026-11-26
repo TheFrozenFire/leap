@@ -289,7 +289,7 @@ pub trait Core: 'static {
     // Metavariables.
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
     /// `forallMetaTelescopeReducing`: `t`'s binders as fresh metavariables, with their binder kinds, and the rest.
-    fn meta_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Vec<BI>, Expr) {
+    fn meta_telescope_reducing(&mut self, t: Expr) -> R<(Vec<Expr>, Vec<BI>, Expr)> {
         let mut xs = Vec::new();
         let mut bis = Vec::new();
         let mut start = 0;
@@ -303,8 +303,8 @@ pub trait Core: 'static {
                 body = b;
             }
             let target = self.st().instantiate_rev(body, &xs[start..]);
-            body = self.whnf(target);
-            if !matches!(self.st_ref().get(body), crate::expr::E::Pi(..)) { return (xs, bis, target); }
+            body = self.whnf(target)?;
+            if !matches!(self.st_ref().get(body), crate::expr::E::Pi(..)) { return Ok((xs, bis, target)); }
             start = xs.len();
         }
     }
@@ -450,24 +450,24 @@ pub trait Core: 'static {
     fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
-    fn whnf(&mut self, e: Expr) -> Expr;
-    fn whnf_r(&mut self, e: Expr) -> Expr;
+    fn whnf(&mut self, e: Expr) -> R<Expr>;
+    fn whnf_r(&mut self, e: Expr) -> R<Expr>;
     /// Lean's `DiscrTree.reduceDT e root`.
-    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr;
-    fn whnf_core(&mut self, e: Expr) -> Expr;
-    fn whnf_forall(&mut self, e: Expr) -> Expr;
-    fn unfold_definition(&mut self, e: Expr) -> Option<Expr>;
+    fn dt_reduce(&mut self, e: Expr, root: bool) -> R<Expr>;
+    fn whnf_core(&mut self, e: Expr) -> R<Expr>;
+    fn whnf_forall(&mut self, e: Expr) -> R<Expr>;
+    fn unfold_definition(&mut self, e: Expr) -> R<Option<Expr>>;
     /// Lean's `unfoldDefinition? (ignoreTransparency := true)`.
-    fn unfold_definition_any(&mut self, e: Expr) -> Option<Expr>;
+    fn unfold_definition_any(&mut self, e: Expr) -> R<Option<Expr>>;
     /// Lean's `reduceMatcher?`.
-    fn reduce_matcher(&mut self, e: Expr) -> crate::meta::whnf::Matcher;
+    fn reduce_matcher(&mut self, e: Expr) -> R<crate::meta::whnf::Matcher>;
     fn infer(&mut self, e: Expr) -> R<Expr>;
     fn get_level(&mut self, ty: Expr) -> R<Level>;
     fn is_type(&mut self, e: Expr) -> R<bool>;
     fn is_type_correct(&mut self, e: Expr) -> bool;
     /// Lean's `Meta.letToHave`.
     fn let_to_have(&mut self, e: Expr) -> R<Expr>;
-    fn is_class(&mut self, ty: Expr) -> Option<Name>;
+    fn is_class(&mut self, ty: Expr) -> R<Option<Name>>;
     fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo>;
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
     fn instantiate_level(&mut self, l: Level) -> Level;
@@ -504,7 +504,7 @@ pub trait Core: 'static {
     fn mk_let_fvars(&mut self, xs: &[u32], e: Expr, used_let_only: bool) -> R<Expr>;
     fn elim_mvar_deps(&mut self, xs: &[u32], e: Expr) -> R<Expr>;
     fn forall_telescope(&mut self, t: Expr) -> (Vec<Expr>, Expr);
-    fn forall_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Expr);
+    fn forall_telescope_reducing(&mut self, t: Expr) -> R<(Vec<Expr>, Expr)>;
     fn instantiate_beta_rev(&mut self, e: Expr, args: &[Expr]) -> Expr;
     fn consume_type_annotations(&mut self, e: Expr) -> Expr;
     fn kabstract(&mut self, e: Expr, p: Expr, occs: &crate::meta::kabstract::Occurrences) -> R<Expr>;
@@ -529,13 +529,13 @@ pub trait Core: 'static {
     /// Lean's `evalNat`.
     fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint>;
     /// Lean's `isOffset?`: `e` as `a + k`.
-    fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)>;
+    fn is_nat_offset(&mut self, e: Expr) -> R<Option<(Expr, u64)>>;
     /// Lean's `withCanUnfoldAtMatcherPred` on (`true`) or off: `canUnfoldAtMatcher` in place of the transparency's and
     /// any custom predicate. Returns the previous setting.
     fn set_at_matcher(&mut self, on: bool) -> bool;
     fn is_proof(&mut self, e: Expr) -> R<bool>;
     /// Field `i` of a constructor application.
-    fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr>;
+    fn project_core(&mut self, e: Expr, i: u32) -> R<Option<Expr>>;
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name>;
     /// The values of the patterns in `trie` that `e` is an instance of (`getMatchWithExtra`), with the
     /// number of trailing arguments of `e` left out.
@@ -1411,28 +1411,28 @@ impl Core for Meta {
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::full_approx_def_eq(self, t, s)
     }
-    fn whnf(&mut self, e: Expr) -> Expr {
+    fn whnf(&mut self, e: Expr) -> R<Expr> {
         Meta::whnf(self, e)
     }
-    fn whnf_r(&mut self, e: Expr) -> Expr {
+    fn whnf_r(&mut self, e: Expr) -> R<Expr> {
         Meta::whnf_r(self, e)
     }
-    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr {
+    fn dt_reduce(&mut self, e: Expr, root: bool) -> R<Expr> {
         Meta::dt_reduce(self, e, root)
     }
-    fn whnf_core(&mut self, e: Expr) -> Expr {
+    fn whnf_core(&mut self, e: Expr) -> R<Expr> {
         Meta::whnf_core(self, e)
     }
-    fn whnf_forall(&mut self, e: Expr) -> Expr {
+    fn whnf_forall(&mut self, e: Expr) -> R<Expr> {
         Meta::whnf_forall(self, e)
     }
-    fn unfold_definition(&mut self, e: Expr) -> Option<Expr> {
+    fn unfold_definition(&mut self, e: Expr) -> R<Option<Expr>> {
         Meta::unfold_definition(self, e)
     }
-    fn unfold_definition_any(&mut self, e: Expr) -> Option<Expr> {
+    fn unfold_definition_any(&mut self, e: Expr) -> R<Option<Expr>> {
         Meta::unfold_definition_any(self, e)
     }
-    fn reduce_matcher(&mut self, e: Expr) -> crate::meta::whnf::Matcher {
+    fn reduce_matcher(&mut self, e: Expr) -> R<crate::meta::whnf::Matcher> {
         Meta::reduce_matcher(self, e)
     }
     fn infer(&mut self, e: Expr) -> R<Expr> {
@@ -1450,7 +1450,7 @@ impl Core for Meta {
     fn let_to_have(&mut self, e: Expr) -> R<Expr> {
         Meta::let_to_have(self, e)
     }
-    fn is_class(&mut self, ty: Expr) -> Option<Name> {
+    fn is_class(&mut self, ty: Expr) -> R<Option<Name>> {
         Meta::is_class(self, ty)
     }
     fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo> {
@@ -1539,7 +1539,7 @@ impl Core for Meta {
     fn forall_telescope(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
         Meta::forall_telescope(self, t)
     }
-    fn forall_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
+    fn forall_telescope_reducing(&mut self, t: Expr) -> R<(Vec<Expr>, Expr)> {
         Meta::forall_telescope_reducing(self, t)
     }
     fn instantiate_beta_rev(&mut self, e: Expr, args: &[Expr]) -> Expr {
@@ -1558,7 +1558,7 @@ impl Core for Meta {
     fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint> {
         Meta::eval_nat(self, e)
     }
-    fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)> {
+    fn is_nat_offset(&mut self, e: Expr) -> R<Option<(Expr, u64)>> {
         Meta::is_nat_offset(self, e)
     }
     fn set_at_matcher(&mut self, on: bool) -> bool {
@@ -1570,7 +1570,7 @@ impl Core for Meta {
     fn is_proof(&mut self, e: Expr) -> R<bool> {
         Meta::is_proof(self, e)
     }
-    fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr> {
+    fn project_core(&mut self, e: Expr, i: u32) -> R<Option<Expr>> {
         Meta::project_core(self, e, i)
     }
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name> {

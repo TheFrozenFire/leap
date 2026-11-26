@@ -64,7 +64,7 @@ impl<C: Core> Elab<C> {
         let mut f = self.m.st().cnst(n, &us);
         let mut insts = Vec::new();
         for a in args {
-            let tw = self.m.whnf(t);
+            let tw = self.m.whnf(t)?;
             let E::Pi(_, bi, d, b) = self.m.st_ref().get(tw) else { return err(format!("mkAppOptM: too many arguments for {c}")) };
             let a = match a {
                 Some(a) => {
@@ -215,7 +215,7 @@ impl<C: Core> Elab<C> {
             let t = self.instantiate_forall(p.ty, &xs)?;
             let inst = match ty {
                 FixpointType::Coinductive | FixpointType::Inductive => {
-                    let (ys, e) = self.m.forall_telescope_reducing(t);
+                    let (ys, e) = self.m.forall_telescope_reducing(t)?;
                     if !matches!(self.m.st_ref().get(e), E::Sort(l) if l == LevelStore::ZERO) {
                         let kw = if ty == FixpointType::Coinductive { "coinductive_fixpoint" } else { "inductive_fixpoint" };
                         return err(format!("`{kw}` can only be used to define predicates"));
@@ -380,7 +380,7 @@ impl<C: Core> Elab<C> {
         for (fidx, p) in clique.iter().enumerate() {
             let saved = self.m.lctx();
             let r = (|| {
-                let (params, _) = self.forall_bounded(p.ty, perms.perms[fidx].len());
+                let (params, _) = self.forall_bounded(p.ty, perms.perms[fidx].len())?;
                 let xs = pick_fixed(&perms.perms[fidx], &params);
                 let ys = pick_varying(&perms.perms[fidx], &params);
                 let c = self.cnst(non_rec_name, &us);
@@ -549,7 +549,7 @@ impl<C: Core> Elab<C> {
             }
             let h = self.rw_fix_under(lhs2)?;
             let ht = self.m.infer(h)?;
-            let Some((alpha, _, new_lhs)) = self.match_eq(ht) else { return err("rwFixUnder: an equation expected") };
+            let Some((alpha, _, new_lhs)) = self.match_eq(ht)? else { return err("rwFixUnder: an equation expected") };
             let u = self.m.get_level(alpha)?;
             let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, body]);
             let proof = self.mk_const_app("Eq.trans", &[u], &[alpha, lhs, new_lhs, body, h, refl]);

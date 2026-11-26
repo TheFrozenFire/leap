@@ -279,7 +279,7 @@ impl<C: Core> Elab<C> {
             let dec = self.mk_const_app("Decidable", &[], &[prop]);
             let Some(inst) = self.m.synth_instance(dec)? else { return err("failed to synthesize Decidable instance") };
             let d = self.mk_const_app("Decidable.decide", &[], &[prop, inst]);
-            let value = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(d));
+            let value = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(d))?;
             let tr = self.mk_const_app("Bool.true", &[], &[]);
             if value == tr {
                 let rfl = self.mk_eq_refl(tr)?;

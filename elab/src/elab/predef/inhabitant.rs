@@ -76,7 +76,7 @@ impl<C: Core> Elab<C> {
             let body = self.m.mk_lambda(&used, v)?;
             return Ok(Some(self.m.mk_lambda(&xs, body)?));
         }
-        let t = self.m.whnf_core(ty);
+        let t = self.m.whnf_core(ty)?;
         if matches!(self.m.st_ref().get(t), E::Pi(..)) {
             let saved = self.m.lctx();
             let r = (|| {
@@ -91,7 +91,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             return r;
         }
-        match self.m.unfold_definition(t) {
+        match self.m.unfold_definition(t)? {
             Some(t2) => self.mk_inhabitant_for_aux(xs, insts, t2, use_of_nonempty),
             None => Ok(None),
         }

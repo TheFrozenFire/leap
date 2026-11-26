@@ -262,7 +262,7 @@ impl<C: Core> Elab<C> {
         let mut t = fty;
         loop {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                let w = self.m.whnf(t);
+                let w = self.m.whnf(t)?;
                 if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
                     break;
                 }

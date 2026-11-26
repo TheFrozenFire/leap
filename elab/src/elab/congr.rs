@@ -68,16 +68,16 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `MVarId.getType'`.
-    fn congr_target(&mut self, goal: u32) -> Expr {
+    fn congr_target(&mut self, goal: u32) -> R<Expr> {
         let target = self.goal_type(goal);
-        let target = self.m.whnf(target);
-        self.m.instantiate_mvars(target)
+        let target = self.m.whnf(target)?;
+        Ok(self.m.instantiate_mvars(target))
     }
 
     /// `congrPre`: convert homogeneous `HEq`, then try `refl`, `hrefl`, and assumption.
     fn congr_pre(&mut self, goal: u32) -> R<Option<u32>> {
         let goal = self.heq_of_eq(goal);
-        let target = self.congr_target(goal);
+        let target = self.congr_target(goal)?;
         let (head, args) = self.m.st_ref().app_args(target);
         if self.m.st_ref().is_const_of(head, self.m.k().eq)
             && let [ty, lhs, rhs] = args.as_slice()
@@ -153,7 +153,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `MVarId.congr?`: apply the simplifier's congruence theorem at the arity of the left-hand side.
     fn congr_simp_goals(&mut self, g: u32) -> R<Option<Goals>> {
-        let target = self.congr_target(g);
+        let target = self.congr_target(g)?;
         let (head, args) = self.m.st_ref().app_args(target);
         let [_, lhs, _] = args.as_slice() else { return Ok(None) };
         if !self.m.st_ref().is_const_of(head, self.m.k().eq) {
@@ -190,7 +190,7 @@ impl<C: Core> Elab<C> {
     /// applied, its equations of the arguments the new goals. `None` when it does not apply.
     fn hcongr_goals(&mut self, g: u32) -> R<Option<Goals>> {
         let g = self.eq_of_heq(g);
-        let t = self.congr_target(g);
+        let t = self.congr_target(g)?;
         let (h, args) = self.m.st_ref().app_args(t);
         if !self.m.st_ref().is_const_of(h, self.m.k().heq) || args.len() != 4 {
             return Ok(None);
@@ -225,7 +225,7 @@ impl<C: Core> Elab<C> {
             for _ in 0..n {
                 for t in [&mut tx, &mut ty] {
                     if !matches!(self.m.st_ref().get(*t), E::Pi(..)) {
-                        *t = self.m.whnf(*t);
+                        *t = self.m.whnf(*t)?;
                     }
                 }
                 let (E::Pi(xn, _, xd, xb), E::Pi(_, _, yd, yb)) = (self.m.st_ref().get(tx), self.m.st_ref().get(ty)) else {
@@ -289,7 +289,7 @@ impl<C: Core> Elab<C> {
             let minor = self.hcongr_proof(raa)?;
             let rab = self.m.st().instantiate1(rb, e);
             let mut major = e;
-            let edt = self.m.whnf(ed);
+            let edt = self.m.whnf(ed)?;
             if self.m.st_ref().is_const_of(self.m.st_ref().app_fn(edt), heq) {
                 let alpha = self.m.infer(a)?;
                 let u = self.m.get_level(alpha)?;

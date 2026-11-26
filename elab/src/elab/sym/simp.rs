@@ -287,7 +287,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkCongrFun`: `f a = f' a` by `congrFun` from `hf : f = f'` (dependent).
     pub(in crate::elab) fn sym_mk_congr_fun(&mut self, s: &mut SymState, e: Expr, f: Expr, a: Expr, f2: Expr, hf: Expr, done: bool, cd: bool) -> R<SymRes> {
         let ft = self.sym_infer(s, f)?;
-        let ft = self.whnf_d(ft);
+        let ft = self.whnf_d(ft)?;
         let E::Pi(x, _, _, bx) = self.m.st_ref().get(ft) else { return err("failed to build congruence proof, function expected") };
         let alpha = self.sym_infer(s, a)?;
         let u = self.sym_level(s, alpha)?;
@@ -310,7 +310,7 @@ impl<C: Core> Elab<C> {
             E::App(f, a) => {
                 let fr = self.sym_simp_over_applied(cx, f, n - 1, simp_fn)?;
                 let ft = self.sym_infer(cx.sym, f)?;
-                let ft = self.whnf_d(ft);
+                let ft = self.whnf_d(ft)?;
                 let E::Pi(_, _, alpha, beta) = self.m.st_ref().get(ft) else { return err("simpOverApplied: function expected") };
                 if !self.m.st_ref().has_loose_bvar(beta, 0) {
                     let ar = if self.m.is_prop(alpha)? { SymRes::RFL } else { self.sym_simp(cx, a)? };
@@ -345,7 +345,7 @@ impl<C: Core> Elab<C> {
         if matches!(self.m.st_ref().get(t), E::Pi(..)) {
             return Ok(t);
         }
-        let t = self.whnf_d(t);
+        let t = self.whnf_d(t)?;
         if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
             return err("function type expected");
         }
@@ -609,7 +609,7 @@ impl<C: Core> Elab<C> {
         let fr = self.arg_range_go(cx, f, i, stop)?;
         if i < stop {
             let ft = self.sym_infer(cx.sym, f)?;
-            let ft = self.whnf_d(ft);
+            let ft = self.whnf_d(ft)?;
             let E::Pi(_, _, alpha, beta) = self.m.st_ref().get(ft) else { return err("simpAppArgRange: function expected") };
             if !self.m.st_ref().has_loose_bvar(beta, 0) {
                 let ar = if self.m.is_prop(alpha)? { SymRes::RFL } else { self.sym_simp(cx, a)? };

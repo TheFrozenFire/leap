@@ -130,7 +130,7 @@ impl<C: Core> Elab<C> {
 
     fn with_ctor_fields<T>(&mut self, ty: Expr, promoted: usize, f: impl FnOnce(&mut Self, &[Expr]) -> R<T>) -> R<T> {
         let ctx = self.m.lctx();
-        let (args, _) = self.m.forall_telescope_reducing(ty);
+        let (args, _) = self.m.forall_telescope_reducing(ty)?;
         let result = f(self, &args[promoted..]);
         self.m.set_lctx(ctx);
         result

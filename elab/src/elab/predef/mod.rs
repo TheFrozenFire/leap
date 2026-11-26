@@ -404,12 +404,12 @@ impl<C: Core> Elab<C> {
                 count
             };
             let first = &clique[0];
-            let (_, lhs) = self.forall_bounded(first.ty, arity(self, first.value));
+            let (_, lhs) = self.forall_bounded(first.ty, arity(self, first.value))?;
             let u = self.m.get_level(lhs)?;
             let sort = self.m.st().sort(u);
             let outer = self.m.lctx();
             for p in &clique[1..] {
-                let (_, rhs) = self.forall_bounded(p.ty, arity(self, p.value));
+                let (_, rhs) = self.forall_bounded(p.ty, arity(self, p.value))?;
                 let v = self.m.get_level(rhs)?;
                 let other = self.m.st().sort(v);
                 if !self.m.is_def_eq(sort, other)? {
@@ -687,7 +687,7 @@ impl<C: Core> Elab<C> {
     /// inhabitant of its type.
     pub(super) fn add_partial(&mut self, clique: &[PreDef], target: Name) -> R<Option<Elaborated>> {
         for p in clique {
-            let t = self.whnf_d(p.ty);
+            let t = self.whnf_d(p.ty)?;
             if p.modifiers.partial && !matches!(self.m.st_ref().get(t), crate::expr::E::Pi(..)) {
                 let msg = crate::md![format!("invalid use of `partial`, `{}` is not a function", self.m.st_ref().names.display(p.name)), crate::meta::msg_data::MsgData::indent_expr(p.ty)];
                 return self.with_ref(&p.ref_, |me| me.throw_msg(msg));

@@ -267,7 +267,7 @@ impl<C: Core> Elab<C> {
                         ty = self.m.instantiate_mvars(ty);
                         ty = self.cleanup_annotations(ty);
                         if !matches!(self.m.st_ref().get(ty), E::Pi(..) | E::Let(..)) {
-                            ty = self.m.whnf(ty);
+                            ty = self.m.whnf(ty)?;
                             if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
                                 return self.intro_error(g, "There are no additional binders or `let` bindings in the goal to introduce");
                             }
@@ -420,11 +420,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `matchEq?`: recognize an equation directly, or reduce using the caller's transparency.
-    pub(super) fn match_eq(&mut self, t: Expr) -> Option<(Expr, Expr, Expr)> {
-        self.eq_args(t).or_else(|| {
-            let t = self.m.whnf(t);
-            self.eq_args(t)
-        })
+    pub(super) fn match_eq(&mut self, t: Expr) -> R<Option<(Expr, Expr, Expr)>> {
+        if let Some(r) = self.eq_args(t) {
+            return Ok(Some(r));
+        }
+        let t = self.m.whnf(t)?;
+        Ok(self.eq_args(t))
     }
 
     /// Lean's `substCore`: with `h : a = b` (`b = a` when `symm`) and `a` a free variable, replace
@@ -432,7 +433,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn subst_core(&mut self, g: u32, h: u32, symm: bool, mut fsub: FVarSubst, try_to_skip: bool) -> R<(FVarSubst, u32)> {
         self.goal_type(g);
         let hty = self.m.fdecl(h).ty;
-        let Some((_, lhs, rhs)) = self.match_eq(hty) else { return err("subst: argument must be an equality proof") };
+        let Some((_, lhs, rhs)) = self.match_eq(hty)? else { return err("subst: argument must be an equality proof") };
         let a = self.m.instantiate_mvars(if symm { rhs } else { lhs });
         let b = self.m.instantiate_mvars(if symm { lhs } else { rhs });
         let E::FVar(a_id) = self.m.st_ref().get(a) else { return err("subst: invalid equality proof, variable expected") };
@@ -458,7 +459,7 @@ impl<C: Core> Elab<C> {
             return Ok((fsub, g));
         }
         let hty = self.m.fdecl(h2).ty;
-        let Some((alpha, lhs, rhs)) = self.match_eq(hty) else { unreachable!() };
+        let Some((alpha, lhs, rhs)) = self.match_eq(hty)? else { unreachable!() };
         let b = self.m.instantiate_mvars(if symm { lhs } else { rhs });
         let dep = self.depends_on(ty, h2);
         let (motive, new_ty) = if dep {
@@ -511,7 +512,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn heq_to_eq(&mut self, g: u32, x: u32) -> R<(u32, u32)> {
         self.goal_type(g);
         let d = self.m.fdecl(x).clone();
-        let t = self.m.whnf(d.ty);
+        let t = self.m.whnf(d.ty)?;
         let (hf, args) = self.m.st_ref().app_args(t);
         if !(args.len() == 4 && self.m.st_ref().const_name(hf) == Some(self.m.n("HEq"))) {
             return Ok((x, g));
@@ -544,12 +545,12 @@ impl<C: Core> Elab<C> {
         self.goal_type(g);
         let hname = self.m.local_name(self.m.lctx(), h);
         let hty = self.m.fdecl(h).ty;
-        let Some((_, lhs, rhs)) = self.match_eq(hty) else { return Err(self.invalid_subst_eq(g, hty)) };
-        let rhs2 = self.m.whnf(rhs);
+        let Some((_, lhs, rhs)) = self.match_eq(hty)? else { return Err(self.invalid_subst_eq(g, hty)) };
+        let rhs2 = self.m.whnf(rhs)?;
         let (symm, new_ty) = if matches!(self.m.st_ref().get(rhs2), E::FVar(_)) {
             (true, if rhs2 != rhs { Some(self.mk_eq(lhs, rhs2)?) } else { None })
         } else {
-            let lhs2 = self.m.whnf(lhs);
+            let lhs2 = self.m.whnf(lhs)?;
             if !matches!(self.m.st_ref().get(lhs2), E::FVar(_)) {
                 return Err(self.invalid_subst_eq(g, hty));
             }
@@ -576,7 +577,7 @@ impl<C: Core> Elab<C> {
         }
         for y in self.local_hyps() {
             let t = self.m.fdecl(y).ty;
-            let Some((_, lhs, rhs)) = self.match_eq(t) else { continue };
+            let Some((_, lhs, rhs)) = self.match_eq(t)? else { continue };
             let lhs = self.m.instantiate_mvars(lhs);
             let rhs = self.m.instantiate_mvars(rhs);
             if matches!(self.m.st_ref().get(rhs), E::FVar(z) if z == x) && !self.depends_on(lhs, x) {
@@ -633,7 +634,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn subst(&mut self, g: u32, h: u32) -> R<u32> {
         self.goal_type(g);
         let t = self.m.fdecl(h).ty;
-        if self.match_eq(t).is_some() {
+        if self.match_eq(t)?.is_some() {
             return Ok(self.subst_eq(g, h, FVarSubst::default())?.1);
         }
         // `matchHEq?`: a heterogeneous equation between terms of the same type is made homogeneous first.
@@ -654,7 +655,7 @@ impl<C: Core> Elab<C> {
         let mut t = mt;
         let saved = self.m.lctx();
         let r = loop {
-            t = self.m.whnf(t);
+            t = self.m.whnf(t)?;
             match self.m.st_ref().get(t) {
                 E::Pi(n, bi, d, b) => {
                     let x = self.m.push_local(n, d, None, bi, false);
@@ -753,15 +754,15 @@ impl<C: Core> Elab<C> {
     /// constructor's `noConfusion`, a proof of `(field equations → target) → target`.
     pub(super) fn mk_no_confusion(&mut self, target: Expr, h: Expr) -> R<Expr> {
         let ht = self.m.infer(h)?;
-        let ht = self.m.whnf(ht);
-        let Some((alpha, a, b)) = self.match_eq(ht) else { return err("noConfusion: equality expected") };
-        let alpha = self.m.whnf(alpha);
+        let ht = self.m.whnf(ht)?;
+        let Some((alpha, a, b)) = self.match_eq(ht)? else { return err("noConfusion: equality expected") };
+        let alpha = self.m.whnf(alpha)?;
         let (ind, iargs) = self.m.st_ref().app_args(alpha);
         let E::Const(iname, us) = self.m.st_ref().get(ind) else { return err("noConfusion: inductive type expected") };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
         let u = self.m.get_level(target)?;
         // `constructorApp'?` of each side: a `Nat` offset is `Nat.succ` of its predecessor.
-        let (Some((ca, fa)), Some((cb, fb))) = (self.ctor_args(a), self.ctor_args(b)) else {
+        let (Some((ca, fa)), Some((cb, fb))) = (self.ctor_args(a)?, self.ctor_args(b)?) else {
             return err("noConfusion: no manifest constructors");
         };
         let (Some(crate::env::Kind::Ctor { cidx: ia, nparams, .. }), Some(crate::env::Kind::Ctor { cidx: ib, .. })) =
@@ -808,9 +809,9 @@ impl<C: Core> Elab<C> {
         let ind_eqs = arity_n - (nparams as usize + f1.len() + f2.len() + 3);
         let next_domain = |me: &mut Self, e: Expr| -> R<Expr> {
             let t = me.m.infer(e)?;
-            let t = me.m.whnf(t);
+            let t = me.m.whnf(t)?;
             let E::Pi(_, _, d, _) = me.m.st_ref().get(t) else { return err("noConfusion: unexpected type") };
-            Ok(me.m.whnf(d))
+            me.m.whnf(d)
         };
         for _ in 0..ind_eqs {
             let eq = next_domain(self, e)?;
@@ -835,8 +836,8 @@ impl<C: Core> Elab<C> {
         Ok(self.m.st().app(e, h))
     }
 
-    pub(super) fn ctor_app_pub(&mut self, e: Expr) -> Option<Name> {
-        self.ctor_app(e).map(|(c, _)| c)
+    pub(super) fn ctor_app_pub(&mut self, e: Expr) -> R<Option<Name>> {
+        Ok(self.ctor_app(e)?.map(|(c, _)| c))
     }
 
     /// Lean's `constructorApp'?` after `whnf`: the constructor and the arguments of `e`, a numeral
@@ -857,13 +858,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn ctor_app(&mut self, e: Expr) -> Option<(Name, Vec<Expr>)> {
+    fn ctor_app(&mut self, e: Expr) -> R<Option<(Name, Vec<Expr>)>> {
         // `litToCtor` first, then the weak head normal form.
         let e = match self.nat_lit_of(e) {
             Some(k) => self.m.st().nat_lit(k),
-            None => self.m.whnf(e),
+            None => self.m.whnf(e)?,
         };
-        match self.m.st_ref().get(e) {
+        Ok(match self.m.st_ref().get(e) {
             E::Nat(0) => Some((self.m.k().nat_zero, Vec::new())),
             E::Nat(k) => {
                 let p = self.m.st().nat_lit(k - 1);
@@ -871,10 +872,10 @@ impl<C: Core> Elab<C> {
             }
             E::BigNat(_) => None,
             _ => {
-                let c = self.m.is_constructor_app(e)?;
+                let c = crate::or_none!(self.m.is_constructor_app(e));
                 Some((c, self.m.st_ref().app_args(e).1.to_vec()))
             }
-        }
+        })
     }
 }
 

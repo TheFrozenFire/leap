@@ -134,8 +134,8 @@ impl<C: Core> Elab<C> {
     fn rel_univ(&mut self, r: Expr) -> R<Level> {
         let rt = self.m.infer(r)?;
         let saved = self.m.lctx();
-        let (_, s) = self.m.forall_telescope_reducing(rt);
-        let s = self.m.whnf(s);
+        let (_, s) = self.m.forall_telescope_reducing(rt)?;
+        let s = self.m.whnf(s)?;
         self.m.set_lctx(saved);
         match self.m.st().get(s) {
             E::Sort(u) => Ok(u),

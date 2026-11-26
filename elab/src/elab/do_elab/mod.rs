@@ -225,7 +225,7 @@ impl<C: Core> Elab<C> {
             if let Some(r) = self.split_monad_app(t)? {
                 return Ok(r);
             }
-            let t2 = self.m.whnf_core(t);
+            let t2 = self.m.whnf_core(t)?;
             if t2 != t {
                 t = t2;
                 continue;
@@ -233,7 +233,7 @@ impl<C: Core> Elab<C> {
             if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(t)), E::MVar(_)) {
                 return self.unknown_monad();
             }
-            match self.m.unfold_definition(t) {
+            match self.m.unfold_definition(t)? {
                 Some(t3) => t = t3,
                 None => {
                     return self.throw_msg(crate::md![

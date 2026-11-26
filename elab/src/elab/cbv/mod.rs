@@ -371,7 +371,7 @@ impl<C: Core> Elab<C> {
         if matches!(self.m.st_ref().get(t), E::Pi(..)) {
             return Ok(true);
         }
-        let t = self.whnf_d(t);
+        let t = self.whnf_d(t)?;
         Ok(matches!(self.m.st_ref().get(t), E::Pi(..)))
     }
 
@@ -389,7 +389,7 @@ impl<C: Core> Elab<C> {
             return Ok(SymRes::RFL);
         }
         let Some(body) = self.m.instantiate_value(c, us) else { return Ok(SymRes::RFL) };
-        let body = self.sym_unfold_reducible(body);
+        let body = self.sym_unfold_reducible(body)?;
         let new = self.sym_share(cx.sym, body)?;
         let h = self.sym_eq_refl(cx.sym, new)?;
         Ok(SymRes::step(new, h))
@@ -475,7 +475,7 @@ impl<C: Core> Elab<C> {
     /// guard).
     pub(super) fn cbv_reduce_rec_matcher(&mut self, cbv: &Cbv, cx: &mut SimpCx<'_, C>, e: Expr) -> R<SymRes> {
         let t = self.m.transparency();
-        let r = self.with_cbv_guard(cbv, t, |me| me.cbv_reduce_rec_matcher_core(e));
+        let r = self.with_cbv_guard(cbv, t, |me| me.cbv_reduce_rec_matcher_core(e))?;
         match r {
             Some(e2) => {
                 let h = self.sym_eq_refl(cx.sym, e2)?;
@@ -486,40 +486,40 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `reduceRecMatcher?`.
-    fn cbv_reduce_rec_matcher_core(&mut self, e: Expr) -> Option<Expr> {
+    fn cbv_reduce_rec_matcher_core(&mut self, e: Expr) -> R<Option<Expr>> {
         let e = self.sym_consume_mdata(e);
         if !matches!(self.m.st_ref().get(e), E::App(..)) {
-            return None;
+            return Ok(None);
         }
-        if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e) {
-            return Some(r);
+        if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e)? {
+            return Ok(Some(r));
         }
-        let c = self.m.st_ref().head_const(e)?;
+        let c = crate::or_none!(self.m.st_ref().head_const(e));
         match self.m.const_kind(c).cloned() {
             Some(crate::env::Kind::Rec { .. }) => self.reduce_rec_once(e),
             Some(crate::env::Kind::Quot(k)) => {
                 let (major_pos, arg_pos) = match k {
                     2 => (5, 3),
                     3 => (4, 3),
-                    _ => return None,
+                    _ => return Ok(None),
                 };
                 let (_, args) = self.m.st_ref().app_args(e);
                 if major_pos >= args.len() {
-                    return None;
+                    return Ok(None);
                 }
-                let major = self.m.whnf(args[major_pos]);
+                let major = self.m.whnf(args[major_pos])?;
                 let (mf, margs) = self.m.st_ref().app_args(major);
-                let mc = self.m.st_ref().const_name(mf)?;
+                let mc = crate::or_none!(self.m.st_ref().const_name(mf));
                 if !matches!(self.m.const_kind(mc), Some(crate::env::Kind::Quot(1))) || margs.len() != 3 {
-                    return None;
+                    return Ok(None);
                 }
                 let r = self.m.st().app(args[arg_pos], margs[2]);
-                Some(self.m.st().apps(r, &args[major_pos + 1..]))
+                Ok(Some(self.m.st().apps(r, &args[major_pos + 1..])))
             }
             Some(crate::env::Kind::Def { .. }) if self.m.info().aux_recursors.contains(&c) || self.m.info().no_confusion.contains(&c) => {
                 self.m.with_transparency(T::All, |m| m.unfold_definition(e))
             }
-            _ => None,
+            _ => Ok(None),
         }
     }
 
@@ -553,9 +553,9 @@ impl<C: Core> Elab<C> {
         match res {
             SymRes::Rfl { cd, .. } => {
                 let reduced = self.with_cbv_guard(cbv, T::Default, |me| {
-                    let w = me.m.whnf(s);
+                    let w = me.m.whnf(s)?;
                     me.m.project_core(w, idx)
-                });
+                })?;
                 match reduced {
                     None => self.cbv_try_spine_congr_arg(cx, e, cd),
                     Some(r) => {
@@ -585,9 +585,9 @@ impl<C: Core> Elab<C> {
                     return Ok(SymRes::Step { e: ne, proof: h, done: cd, cd: false });
                 }
                 let reduced = self.with_cbv_guard(cbv, T::Default, |me| {
-                    let w = me.m.whnf(s);
+                    let w = me.m.whnf(s)?;
                     me.m.project_core(w, idx)
-                });
+                })?;
                 if let Some(r) = reduced {
                     let r = self.sym_share_inc(cx.sym, r)?;
                     let h = self.sym_eq_refl(cx.sym, r)?;
@@ -609,7 +609,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkEqOfHEq (check := false)`.
     fn mk_eq_of_heq_unchecked(&mut self, h: Expr) -> R<Expr> {
         let t = self.m.infer(h)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let (f, args) = self.m.st_ref().app_args(t);
         let heq = self.m.n("HEq");
         if !self.m.st_ref().is_const_of(f, heq) || args.len() != 4 {
@@ -770,7 +770,7 @@ impl<C: Core> Elab<C> {
         self.goal_type(g);
         let ty = self.m.fdecl(x).ty;
         let ty = self.m.instantiate_mvars(ty);
-        let ty = self.sym_unfold_reducible(ty);
+        let ty = self.sym_unfold_reducible(ty)?;
         let mut s = self.sym_new(SymConfig::default());
         s.cfg.enforce_unfold_reducible = false;
         s.cfg.enforce_fold_projs = false;

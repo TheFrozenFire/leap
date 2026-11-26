@@ -58,8 +58,8 @@ impl<C: Core> Elab<C> {
         }
         let ty = self.m.infer(f)?;
         let saved = self.m.lctx();
-        let (vars, body) = self.m.forall_telescope_reducing(ty);
-        let body = self.m.whnf(body);
+        let (vars, body) = self.m.forall_telescope_reducing(ty)?;
+        let body = self.m.whnf(body)?;
         let dec = cx.sym.ns.decidable;
         let p = match self.match_app(body, dec, 1) {
             Some(a) if vars.len() == args.len() => Some(self.m.mk_lambda(&vars, a[0])),
@@ -152,9 +152,9 @@ impl<C: Core> Elab<C> {
     /// constructor.
     fn decide_by_field(&mut self, cbv: &Cbv, cx: &mut SimpCx<'_, C>, c: Expr, inst: Expr) -> R<Option<(Expr, Expr, bool)>> {
         let reduced = self.with_cbv_guard(cbv, T::Implicit, |me| {
-            let w = me.m.whnf(inst);
+            let w = me.m.whnf(inst)?;
             me.m.project_core(w, 0)
-        });
+        })?;
         let Some(reduced) = reduced else { return Ok(None) };
         let ns = cx.sym.ns.clone();
         let decide = self.m.st().cnst(ns.decide, &[]);
@@ -449,9 +449,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `simpAndMatchDecideDecidable`.
     fn simp_and_match_decide(&mut self, cbv: &Cbv, cx: &mut SimpCx<'_, C>, p: Expr, inst: Expr, fallback: SymRes) -> R<SymRes> {
         let reduced = self.with_cbv_guard(cbv, T::Implicit, |me| {
-            let w = me.m.whnf(inst);
+            let w = me.m.whnf(inst)?;
             me.m.project_core(w, 0)
-        });
+        })?;
         if let Some(r) = reduced {
             let r = self.sym_share_inc(cx.sym, r)?;
             let one = self.m.st().lv.one();
@@ -473,9 +473,9 @@ impl<C: Core> Elab<C> {
     #[allow(clippy::too_many_arguments)]
     fn simp_and_match_decide_congr(&mut self, cbv: &Cbv, cx: &mut SimpCx<'_, C>, p: Expr, p2: Expr, h: Expr, inst: Expr, inst2: Expr, cd0: bool) -> R<SymRes> {
         let reduced = self.with_cbv_guard(cbv, T::Implicit, |me| {
-            let w = me.m.whnf(inst2);
+            let w = me.m.whnf(inst2)?;
             me.m.project_core(w, 0)
-        });
+        })?;
         if let Some(r) = reduced {
             let r = self.sym_share_inc(cx.sym, r)?;
             let one = self.m.st().lv.one();
