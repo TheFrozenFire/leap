@@ -523,21 +523,20 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
             crate::expr::BI::Inst => 3,
         };
         // A recursive declaration's own local (`withAuxDecl`): `LocalDeclKind.auxDecl`, with its full name.
-        let aux = rt.elab().aux_rec_name(x);
-        l = match (d.val, aux) {
-            (None, Some(full)) => {
+        l = match (d.val, d.kind) {
+            (None, crate::meta::LocalKind::AuxDecl(Some(full))) => {
                 let full = lean_name(&mut rt.host, full);
                 let id = super::env::borrowed_argument(rt, f.mk_aux_decl, 1, id.borrow().raw());
                 call(rt, f.mk_aux_decl, &[l as u64, id, un as u64, ty as u64, full as u64])?
             }
-            (None, None) => {
+            (None, kind) => {
                 let id = super::env::borrowed_argument(rt, f.mk_local_decl, 1, id.borrow().raw());
-                call(rt, f.mk_local_decl, &[l as u64, id, un as u64, ty as u64, bi, d.kind as u64])?
+                call(rt, f.mk_local_decl, &[l as u64, id, un as u64, ty as u64, bi, kind.lean_index()])?
             },
-            (Some(v), _) => {
+            (Some(v), kind) => {
                 let v = expr(&mut rt.host, v).into_raw();
                 let id = super::env::borrowed_argument(rt, f.mk_let_decl, 1, id.borrow().raw());
-                call(rt, f.mk_let_decl, &[l as u64, id, un as u64, ty as u64, v as u64, d.nondep as u64, d.kind as u64])?
+                call(rt, f.mk_let_decl, &[l as u64, id, un as u64, ty as u64, v as u64, d.nondep as u64, kind.lean_index()])?
             }
         };
         inc(l);
@@ -660,16 +659,28 @@ fn decl_bi(d: O) -> crate::expr::BI {
     }
 }
 
-/// Whether Lean's local declaration `d` (borrowed) is an implementation detail (`LocalDeclKind.implDetail`, after
-/// the binder info or `nondep` scalar).
-/// The `LocalDeclKind` of Lean's local declaration `d` (borrowed).
-fn local_kind(d: O) -> crate::meta::LocalKind {
+/// The `LocalDeclKind` of Lean's local declaration `d` of local context `l` (both borrowed; the kind is after the
+/// binder info or `nondep` scalar), an auxiliary declaration's with the full name `l` maps it to
+/// (`auxDeclToFullName`).
+fn local_kind<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O, d: O) -> R<crate::meta::LocalKind> {
     use crate::meta::LocalKind;
     let objs = if unsafe { tag(d) } == 0 { 4 } else { 5 };
     match unsafe { *ctor_scalar(d, objs, 1) } {
-        0 => LocalKind::Default,
-        1 => LocalKind::ImplDetail,
-        _ => LocalKind::AuxDecl,
+        0 => Ok(LocalKind::Default),
+        1 => Ok(LocalKind::ImplDetail),
+        _ => {
+            let id = unsafe { ctor_get(d, 1) };
+            inc(l);
+            let f = rt.find_str("Leap.auxDecls").expect("Leap.auxDecls");
+            let ds = rt.call(f, &[l as u64])? as O;
+            // An `FVarId`, a structure of one field, is its `Name`.
+            let full = super::boundary::objs(ds).iter()
+                .find(|&&p| unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(p, 0)), Ref::from_raw(id)) })
+                .map(|&p| unsafe { ctor_get(p, 1) });
+            let full = full.map(|n| native_name(&mut rt.host, n));
+            dec(ds);
+            Ok(LocalKind::AuxDecl(full))
+        }
     }
 }
 
@@ -687,9 +698,9 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
         // Lean's contexts are persistent: one that extends a converted context shares its declarations.
         Some((k, base)) => {
             name_alternatives(rt, base);
-            extend_ctx(rt, base, &slot_decls(&slots[k..]))?
+            extend_ctx(rt, l, base, &slot_decls(&slots[k..]))?
         }
-        None => convert_ctx(rt, &slot_decls(&slots))?,
+        None => convert_ctx(rt, l, &slot_decls(&slots))?,
     };
     rt.host.sync.cache_context(l, c);
     Ok(c)
@@ -732,12 +743,12 @@ fn slot_decls(slots: &[O]) -> Vec<O> {
     slots.iter().filter(|d| !is_scalar(**d)).map(|&d| unsafe { ctor_get(d, 0) }).collect()
 }
 
-/// The engine context of Lean's local declarations `decls` (borrowed), converted from none.
-fn convert_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, decls: &[O]) -> R<Ctx> {
+/// The engine context of Lean's local declarations `decls` of local context `l` (all borrowed), converted from none.
+fn convert_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O, decls: &[O]) -> R<Ctx> {
     let mut known = Vec::new();
     let mut i = 0;
     while i < decls.len() {
-        match known_decl(rt, decls[i])? {
+        match known_decl(rt, l, decls[i])? {
             Some(x) => known.push(x),
             None => break,
         }
@@ -781,20 +792,20 @@ fn convert_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, decls: &[O]) -> R<Ctx> {
             c = rt.elab().m.ctx_push_bi(c, x, n, bi);
         }
     }
-    extend_ctx(rt, c, &decls[i..])
+    extend_ctx(rt, l, c, &decls[i..])
 }
 
-/// Engine context `c` extended by Lean's local declarations `decls` (borrowed): a known variable is the next of
-/// its home context when that extends `c` under the same user name and binder info, and those Lean added become the
-/// engine's.
-fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, mut c: Ctx, decls: &[O]) -> R<Ctx> {
+/// Engine context `c` extended by Lean's local declarations `decls` of local context `l` (all borrowed): a known
+/// variable is the next of its home context when that extends `c` under the same user name and binder info, and
+/// those Lean added become the engine's.
+fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O, mut c: Ctx, decls: &[O]) -> R<Ctx> {
     if decls.is_empty() {
         return Ok(c);
     }
     let saved = rt.elab().m.lctx();
     for &d in decls {
         let id = unsafe { ctor_get(d, 1) };
-        if let Some(x) = known_decl(rt, d)? {
+        if let Some(x) = known_decl(rt, l, d)? {
             let n = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(d, 2) });
             let bi = decl_bi(d);
             let m = &mut rt.elab().m;
@@ -824,16 +835,15 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, mut c: Ctx, decls: &[O]) -> R<C
         if let Some(&x) = rt.host.hs.fvar_of.get(&NameKey(id))
             && rt.elab().m.fdecl(x).home == crate::meta::UNDECLARED
         {
-            rt.elab().m.declare_fvar(x, un, ty, val, bi, nondep);
-            rt.elab().m.set_local_kind(x, local_kind(d));
+            let kind = local_kind(rt, l, d)?;
+            rt.elab().m.declare_fvar(x, un, ty, val, bi, nondep, kind);
             rt.host.hs.set_fvar_decl(x, unsafe { Ref::from_raw(d) });
             c = rt.elab().m.lctx();
             continue;
         }
-        // A local of a class type is a local instance, as Lean's `withLocalDecl` and `intro` make it.
-        let fv = rt.elab().m.push_local(un, ty, val, bi, nondep);
+        let kind = local_kind(rt, l, d)?;
+        let fv = rt.elab().m.push_lean_local(un, ty, val, bi, nondep, kind);
         let x = rt.elab().m.fvar_id(fv);
-        rt.elab().m.set_local_kind(x, local_kind(d));
         rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(id) });
         rt.host.hs.fvar_name.insert(x, id);
         // Lean replaced the declaration of a known ID (`replaceLocalDeclDefEq`): both stay, each in its contexts.
@@ -850,16 +860,16 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, mut c: Ctx, decls: &[O]) -> R<C
     Ok(c)
 }
 
-/// The engine's free variable for Lean's local declaration `d` (borrowed): one of its ID with the same type and
-/// value, which the ID names from now on.
-fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, d: O) -> R<Option<u32>> {
+/// The engine's free variable for Lean's local declaration `d` of local context `l` (both borrowed): one of its ID
+/// with the same kind, type and value, which the ID names from now on.
+fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O, d: O) -> R<Option<u32>> {
     let id = unsafe { ctor_get(d, 1) };
     let Some(&x) = rt.host.hs.fvar_of.get(&NameKey(id)) else { return Ok(None) };
     // The ID's variable, then its others newest first. Conversions only append to them.
     let n = rt.host.hs.fvar_alts().get(&NameKey(id)).map_or(0, |xs| xs.len());
     for i in 0..=n {
         let y = if i == 0 { x } else { rt.host.hs.fvar_alts()[&NameKey(id)][n - i] };
-        if (i == 0 || y != x) && same_decl(rt, y, d)? {
+        if (i == 0 || y != x) && same_decl(rt, l, y, d)? {
             rt.host.hs.map_fvar(NameKey(id), y);
             return Ok(Some(y));
         }
@@ -867,16 +877,18 @@ fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, d: O) -> R<Option<u32>> {
     Ok(None)
 }
 
-/// Whether the engine's free variable `x` has the type and value of Lean's local declaration `d` (borrowed).
-fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
+/// Whether the engine's free variable `x` has the kind, type and value of Lean's local declaration `d` of local
+/// context `l` (both borrowed).
+fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O, x: u32, d: O) -> R<bool> {
     if rt.host.hs.fvar_decl.get(&x).is_some_and(|o| o.borrow().raw() == d) {
         return Ok(true);
     }
     let ty = to_expr(&mut rt.host, unsafe { Ref::from_raw(d) }.field(3))?;
     let val = if unsafe { tag(d) } == 0 { None } else { Some(to_expr(&mut rt.host, unsafe { Ref::from_raw(d) }.field(4))?) };
+    let kind = local_kind(rt, l, d)?;
     let m = &mut rt.elab().m;
     let native = m.fdecl(x).clone();
-    let same = native.kind == local_kind(d) && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
+    let same = native.kind == kind && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
         && native.val.map(|v| m.instantiate_mvars(v)) == val.map(|v| m.instantiate_mvars(v));
     if same { rt.host.hs.set_fvar_decl(x, unsafe { Ref::from_raw(d) }); }
     Ok(same)
