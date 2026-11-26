@@ -758,8 +758,7 @@ impl<C: Core> Elab<C> {
             for h in stx.arg(1).args() {
                 let g = self.main_goal(goals)?;
                 self.enter_goal(g);
-                let e = self.elab_term_for_apply(h, Postpone::No)?;
-                let E::FVar(x) = self.m.st_ref().get(e) else { return err("subst: expected a reference to a local variable") };
+                let x = self.location_fvar(h)?;
                 let d = self.m.fdecl(x);
                 goals[0] = if d.val.is_some() && !d.nondep { self.subst_let(g, x)? } else { self.subst(g, x)? };
             }
