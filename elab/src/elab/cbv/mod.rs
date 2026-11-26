@@ -743,7 +743,7 @@ impl<C: Core> Elab<C> {
                 return Ok(None);
             }
             let mut gs = vec![g];
-            self.replace_target_eq(g, target, t2, proof, Vec::new(), &mut gs)?;
+            self.replace_target_eq(g, t2, proof, Vec::new(), &mut gs)?;
             g = gs[0];
         }
         let saved = self.save_elab();

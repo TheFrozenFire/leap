@@ -47,9 +47,12 @@ enum MutualMeasure {
 }
 
 impl<C: Core> Elab<C> {
+    /// Lean's `mkAppM ``sizeOf #[x]`: unifying `Sort ?u` with the sort of `x`'s type assigns `?u` that level normalized
+    /// (`isLevelDefEqAux`).
     fn mk_size_of(&mut self, x: Expr) -> R<Expr> {
         let t = self.m.infer(x)?;
         let u = self.m.get_level(t)?;
+        let u = self.m.normalize_level(u);
         let so = self.m.n("SizeOf");
         let c = self.cnst(so, &[u]);
         let goal = self.m.st().app(c, t);

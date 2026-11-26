@@ -4183,11 +4183,13 @@ impl<C: Core> Elab<C> {
             return Ok(Some(g));
         }
         let ng = self.new_goal_of(g, r.expr);
-        let u = self.m.get_level(t)?;
+        // `replaceTargetEq` and `replaceTargetDefEq` build on the goal's type as stored (`getType`).
+        let target = self.m.mdecl(g).ty;
+        let u = self.m.get_level(target)?;
         let v = match r.proof {
             // `replaceTargetDefEq`: the new goal under `mkExpectedTypeHint` for the old target.
-            None => self.mk_const_app("id", &[u], &[t, ng]),
-            Some(h) => self.eq_mpr_hinted(t, r.expr, h, ng)?,
+            None => self.mk_const_app("id", &[u], &[target, ng]),
+            Some(h) => self.eq_mpr_hinted(target, r.expr, h, ng)?,
         };
         self.m.assign(g, v);
         Ok(Some(self.mvar_id(ng)))
