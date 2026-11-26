@@ -108,7 +108,7 @@ def filter_inputs(export, meta, destination, targets, include_core_bootstrap=Tru
 
 def parallel_build(cmd, env, build, names, owners, first):
     """Run the native build's import-ordered workers against one module checkpoint store. The build's modules have
-    checkpoint indices from `first`, the number of modules in its dependency set."""
+    checkpoint indices from `first`, the number of its dependency set's modules it loads."""
     checkpoints = Path(env['LEAP_BUILD_CHECKPOINTS'])
     checkpoints.mkdir(parents=True, exist_ok=True)
     for entry in checkpoints.iterdir():
@@ -332,7 +332,10 @@ def main():
     build_cmd.extend(targets)
     try:
         if 'LEAP_BUILD_CHECKPOINTS' in env:
-            parallel_build(build_cmd, env, build, names, owners, len((deps / 'modules.txt').read_text().splitlines()))
+            # The build loads the set's modules its export lists (`DependencySet::within`), its first indices.
+            listed = set((inputs / 'modules' / 'modules.txt').read_text().splitlines())
+            loaded = [line.split(' ')[0] for line in (deps / 'modules.txt').read_text().splitlines()]
+            parallel_build(build_cmd, env, build, names, owners, sum(m in listed for m in loaded))
         else:
             run(build_cmd, env)
     finally:
