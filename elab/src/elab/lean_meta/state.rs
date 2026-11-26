@@ -594,7 +594,8 @@ pub fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         rt.elab().m.set_lctx(c);
         let cls = rt.elab().m.is_class(d.ty);
         rt.elab().m.set_lctx(saved);
-        let Some(cls) = cls else { continue };
+        // A local instance's class: `isClass?` answered when the local was declared one.
+        let Ok(Some(cls)) = cls else { continue };
         let fv = rt.elab().m.st().fvar(x);
         unsafe {
             let li = alloc_ctor(0, 2, 0);
@@ -1221,6 +1222,12 @@ fn add_level_decl(m: O, id: O, depth: u32, index: usize) -> O {
 
 /// Insert the expression declaration at its original depth and index. Consumes the context and
 /// declaration fields, borrowing only the metavariable ID.
+/// `MetavarDecl.numScopeArgs` of Lean declaration `d`: how many arguments of the metavariable's applications come
+/// from `elimMVarDeps`, which `isDefEqMVarSelf`'s constant approximation needs.
+fn num_scope_args(d: O) -> u32 {
+    unbx(unsafe { ctor_get(d, 5) }) as u32
+}
+
 fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize, depth: u32, index: usize) -> O {
     unsafe {
         let m = exclusive(m);
@@ -1666,6 +1673,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             if (ctx, ty, user_name, kind, depth) != (md.lctx, md.ty, md.user_name, md.kind, md.depth) {
                 rt.elab().m.redeclare_mvar(j, ty, ctx, kind, depth, user_name);
             }
+            rt.elab().m.set_num_scope_args(j, num_scope_args(d));
             continue;
         }
         // Declared in place: a metavariable Lean's terms mentioned before its declaration reached the engine, one
@@ -1683,6 +1691,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
             let mdepth = unbx(unsafe { ctor_get(d, 3) }) as u32;
             rt.elab().m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
+            rt.elab().m.set_num_scope_args(j, num_scope_args(d));
             rt.host.sync.expr_indices.set(j, lean_index);
             open.insert(j);
             declared.insert(j);
@@ -1710,6 +1719,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             if (old.lctx, old.kind, old.depth, old.user_name) != (c, kind, mdepth, user_name) || m.instantiate_mvars(old.ty) != m.instantiate_mvars(ty) {
                 m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
             }
+            m.set_num_scope_args(j, num_scope_args(d));
             // A redeclaration can carry a fresh, equal name; the mapping outlives its context.
             rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(k) });
             rt.host.hs.mvar_of.insert(NameKey(k), j);
@@ -1735,6 +1745,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             crate::expr::E::MVar(j) => j,
             _ => unreachable!(),
         };
+        rt.elab().m.set_num_scope_args(idx, num_scope_args(d));
         rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(k) });
         rt.host.hs.mvar_name.insert(idx, k);
         rt.host.sync.expr_indices.set(idx, lean_index);

@@ -262,7 +262,7 @@ impl<C: Core> Elab<C> {
             let pr = self.m.st().cnst(c, &us);
             let ty = self.m.infer(pr)?;
             let saved = self.m.lctx();
-            let (xs, _) = self.sym_forall_bounded(ty, pattern.var_types.len());
+            let (xs, _) = self.sym_forall_bounded(ty, pattern.var_types.len())?;
             let h = self.m.st().apps(pr, &xs);
             let wrapper = match adapt {
                 1 => "eq_false",

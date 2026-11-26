@@ -41,6 +41,40 @@ type H<C> = MetaHost<C>;
 
 pub(super) mod trie;
 
+pub(crate) type CongrView = Rc<FxHashMap<Name, Rc<[crate::info::CongrThm]>>>;
+
+fn congr_view<C: Core>(rt: &mut Rt<H<C>>, state: env::State) -> R<CongrView> {
+    use lean_rt::{view::{Array, List, Nat, Prod}, views::Name as LeanName};
+    type CongrEntries = Array<Prod<LeanName, List<Any>>>;
+
+    // Persistent values belong to their image, so this cache can retain only reference-counted states.
+    let cacheable = !is_scalar(state.0) && unsafe { (*state.0).rc != 0 };
+    if cacheable && let Some((source, view)) = &rt.host.simp_congr_cache && source.0 == state.0 {
+        return Ok(view.clone());
+    }
+    let f = super::fun(rt, "Leap.simpCongrEntries");
+    let entries = env::State(rt.call_borrowing(f, &[state.0 as u64])? as O);
+    let entries: Ref<'_, CongrEntries> = unsafe { Ref::from_raw(entries.0).cast() };
+    let to_u32 = |n: Ref<'_, Nat>| nat_value(n.raw()).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
+    let mut view = FxHashMap::default();
+    for pair in entries.iter() {
+        let head = super::syntax::native_name_ref(&mut rt.host, pair.fst());
+        let theorems: Vec<_> = pair.snd().iter().map(|thm| {
+            // `SimpCongrTheorem`: theorem name, function name, hypothesis positions and priority.
+            let name = super::syntax::native_name_ref(&mut rt.host, unsafe { thm.field(0).cast() });
+            let hyps: Ref<'_, Array<Nat>> = unsafe { thm.field(2).cast() };
+            let prio = to_u32(unsafe { thm.field(3).cast() });
+            crate::info::CongrThm { name, hyps: hyps.iter().map(to_u32).collect(), prio }
+        }).collect();
+        view.insert(head, Rc::from(theorems));
+    }
+    let view = Rc::new(view);
+    if cacheable {
+        rt.host.simp_congr_cache = Some((state, view.clone()));
+    }
+    Ok(view)
+}
+
 /// A Lean function a native simp run calls (a closure, one reference held). It runs in the run's `LeanEnv`, or, for
 /// a native simp tactic's run, in a context made for each call with the run's configuration.
 pub struct LeanFn {
@@ -440,6 +474,14 @@ fn lean_config(cfg: &SimpCfg) -> O {
 }
 
 impl<C: Core> Elab<C> {
+    pub(crate) fn lean_simp_fvar_name(&mut self, x: u32) -> Name {
+        let local_name = self.m.local_name(self.m.lctx(), x);
+        let Some(mut meta) = super::Meta::enter(self) else { return local_name };
+        let host = &mut meta.rt.host;
+        let name = super::handles::fvar_name(host, x);
+        super::syntax::native_name(host, name.borrow().raw())
+    }
+
     pub(in crate::elab) fn elab_simp_config(
         &mut self, stx: &crate::syntax::Syntax, goals: &[u32], kind: crate::elab::simp_args::SimpKind,
     ) -> crate::meta::R<(SimpCfg, Option<LeanSimpOptions>)> {
@@ -651,12 +693,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             None => return unmapped("an unknown zetaDelta variable"),
         }
     }
-    // The congruence theorems are the extension's.
-    let congr_ext = rt.find_str("Lean.Meta.congrExtension").ok_or("no congrExtension")?;
-    let congr_ext = rt.call(congr_ext, &[]).map_err(tr)? as O;
-    if scoped_state(rt, congr_ext, env).map_err(tr)?.as_ref().map(|s| s.0) != Some(unsafe { ctor_get(lctx_ctx, 7) }) {
-        return unmapped("congruence theorems other than the extension's");
-    }
+    ctx.congr_view = Some(congr_view(rt, env::State::retain(unsafe { ctor_get(lctx_ctx, 7) })).map_err(tr)?);
     // Simprocs: the default set turns the native ones on; the Lean ones the native simp does not run are called
     // back.
     take_simprocs(rt, &mut ctx, simprocs, env)?;
@@ -933,10 +970,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             ctor_set(pair, 1, state);
             Ok(io_ok(pair) as u64)
         },
-        Err(e) => {
-            let text = super::messages::ex_text(rt, &e);
-            boundary::meta_error(rt, &text)
-        }
+        Err(e) => boundary::ex_error(rt, e),
     }
 }
 
@@ -1048,8 +1082,8 @@ fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 6] {
     [mk_array(&used), used_counts, tried_counts, mk_array(&congr), bad_key_entries(rt, &st.diag, |rt, o| lean_origin(rt, &m.term_origins.0, o)), bx(m.ctx.steps as usize)]
 }
 
-/// The native simp of `e` (borrowed) with the theorems `m` adds.
-fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
+/// Reindex the theorems of the caller's already constructed simp context.
+fn install_mapped_theorems<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped) -> crate::meta::R<()> {
     let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0).into());
     let mut decls = Vec::new();
     let mut aux = Vec::new();
@@ -1076,17 +1110,28 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta:
         rt.elab().apply_simp_entry(&mut m.ctx, crate::elab::simp_args::SimpEntry::Thm(thm));
     }
     m.ctx.erased.extend(m.erased.iter().copied());
-    let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) }).map_err(tr)?;
+    Ok(())
+}
+
+/// The native simp of `e` (borrowed) with the theorems `m` adds.
+fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
+    // The linter checks theorem construction, which the caller has already done.
+    let check_rfl = std::mem::replace(&mut rt.elab().m.opts_mut().simp_rfl_check_transparency, false);
+    let installed = install_mapped_theorems(rt, m);
+    rt.elab().m.opts_mut().simp_rfl_check_transparency = check_rfl;
+    installed?;
+    let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) })
+        .map_err(|e| crate::meta::Ex::error(format!("meta layer: {}", e.0)))?;
     rt.elab().simp_catching_runtime(&mut m.ctx, e)
 }
 
-/// A `Simp.Result` (cached).
+/// A `Simp.Result`.
 fn lean_result<C: Core>(rt: &mut Rt<H<C>>, res: SRes) -> O {
     unsafe {
         let ro = alloc_ctor(0, 2, 1);
         ctor_set(ro, 0, expr(&mut rt.host, res.expr).into_raw());
         ctor_set(ro, 1, opt(res.proof.map(|p| expr(&mut rt.host, p).into_raw())));
-        *ctor_scalar(ro, 2, 0) = 1;
+        *ctor_scalar(ro, 2, 0) = res.cache as u8;
         ro
     }
 }
@@ -1405,6 +1450,11 @@ impl<C: Core> Elab<C> {
             let module = rt.elab().module;
             let env_root = env::environment(rt, module)?;
             let env = env_root.0;
+            if ctx.user_congr {
+                let f = super::fun(rt, "Leap.simpCongrTheoremsIn");
+                let state = env::State(rt.call_borrowing(f, &[env as u64])? as O);
+                ctx.congr_view = Some(congr_view(rt, state)?);
+            }
             let opts = super::options::caller(rt)?;
             let names = |rt: &mut Rt<H<C>>, ns: &[Name]| -> O {
                 let ns: Vec<O> = ns.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
@@ -1508,7 +1558,8 @@ impl<C: Core> Elab<C> {
                         let ex = to_expr(&mut rt.host, Ref::from_raw(o).field(0))?;
                         let p = ctor_get(o, 1);
                         let proof = if is_scalar(p) { None } else { Some(to_expr(&mut rt.host, Ref::from_raw(p).field(0))?) };
-                        Ok(SRes { expr: ex, proof })
+                        // `SimprocEntry.try` applies `Result.addExtraArgs`, which makes a cacheable result.
+                        Ok(SRes::new(ex, proof))
                     };
                     Ok(match tag(r) {
                         0 => Step::Done(res(ctor_get(r, 0), rt)?),
@@ -1602,10 +1653,7 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
 fn step_out<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>, v: impl FnOnce(&mut Rt<H<C>>, T) -> O) -> R<u64> {
     match r {
         Ok(x) => Ok(io_ok(v(rt, x)) as u64),
-        Err(e) => {
-            let text = super::messages::ex_text(rt, &e);
-            boundary::meta_error(rt, &text)
-        }
+        Err(e) => boundary::ex_error(rt, e),
     }
 }
 

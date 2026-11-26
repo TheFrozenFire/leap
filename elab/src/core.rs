@@ -92,6 +92,8 @@ pub trait Core: 'static {
     /// The kernel's verdicts on the declarations `names` now: the pending declarations submitted, the checks waited
     /// for (`BuildKernel::finish`), and the refusals of `names` taken (the others stay for the module's kernel mark).
     fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>>;
+    /// The checked view of a rejected declaration, including when the kernel has no replacement.
+    fn checked_kernel_replacement(&mut self, n: Name) -> R<Option<Option<Const>>>;
     /// See `BuildKernel::refuse`: a declaration the elaborator refuses before the kernel sees it.
     fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>);
     /// See `Meta::loaded_copy`.
@@ -270,6 +272,8 @@ pub trait Core: 'static {
     fn ctx_tail(&self, c: Ctx) -> Option<(Ctx, u32)>;
     fn ctx_insts(&self, c: Ctx) -> Vec<u32>;
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx;
+    /// The context with the types after `base` stripped of binder annotations.
+    fn cleanup_lctx_types(&mut self, c: Ctx, base: Ctx) -> Ctx;
     /// A free variable without a declaration (`meta::UNDECLARED`), `name` in Lean's errors.
     fn undeclared_fvar(&mut self, name: Name) -> Expr;
     /// Give the undeclared free variable `x` its declaration, added to the current context.
@@ -292,7 +296,7 @@ pub trait Core: 'static {
     // Metavariables.
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
     /// `forallMetaTelescopeReducing`: `t`'s binders as fresh metavariables, with their binder kinds, and the rest.
-    fn meta_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Vec<BI>, Expr) {
+    fn meta_telescope_reducing(&mut self, t: Expr) -> R<(Vec<Expr>, Vec<BI>, Expr)> {
         let mut xs = Vec::new();
         let mut bis = Vec::new();
         let mut start = 0;
@@ -306,8 +310,8 @@ pub trait Core: 'static {
                 body = b;
             }
             let target = self.st().instantiate_rev(body, &xs[start..]);
-            body = self.whnf(target);
-            if !matches!(self.st_ref().get(body), crate::expr::E::Pi(..)) { return (xs, bis, target); }
+            body = self.whnf(target)?;
+            if !matches!(self.st_ref().get(body), crate::expr::E::Pi(..)) { return Ok((xs, bis, target)); }
             start = xs.len();
         }
     }
@@ -321,10 +325,14 @@ pub trait Core: 'static {
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
     fn new_lean_lmvar(&mut self, order: crate::meta::LMVarOrder) -> Level;
+    /// Lean's `hasAssignableMVar`.
+    fn has_assignable_mvar(&self, e: Expr) -> bool;
     fn mdecl(&self, m: u32) -> &MVarDecl;
     fn instantiate_mvar_decl_mvars(&mut self, m: u32);
     /// Declare metavariable `m` anew (`Meta::redeclare_mvar`).
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name);
+    /// Set `m`'s `MetavarDecl.numScopeArgs` (`Meta::set_num_scope_args`).
+    fn set_num_scope_args(&mut self, m: u32, n: u32);
     /// Declare universe metavariable `m` anew at `depth` (`Meta::redeclare_lmvar`).
     fn redeclare_lmvar(&mut self, m: u32, depth: u32);
     /// The depth universe metavariable `m` is declared at.
@@ -453,24 +461,24 @@ pub trait Core: 'static {
     fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
-    fn whnf(&mut self, e: Expr) -> Expr;
-    fn whnf_r(&mut self, e: Expr) -> Expr;
+    fn whnf(&mut self, e: Expr) -> R<Expr>;
+    fn whnf_r(&mut self, e: Expr) -> R<Expr>;
     /// Lean's `DiscrTree.reduceDT e root`.
-    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr;
-    fn whnf_core(&mut self, e: Expr) -> Expr;
-    fn whnf_forall(&mut self, e: Expr) -> Expr;
-    fn unfold_definition(&mut self, e: Expr) -> Option<Expr>;
+    fn dt_reduce(&mut self, e: Expr, root: bool) -> R<Expr>;
+    fn whnf_core(&mut self, e: Expr) -> R<Expr>;
+    fn whnf_forall(&mut self, e: Expr) -> R<Expr>;
+    fn unfold_definition(&mut self, e: Expr) -> R<Option<Expr>>;
     /// Lean's `unfoldDefinition? (ignoreTransparency := true)`.
-    fn unfold_definition_any(&mut self, e: Expr) -> Option<Expr>;
+    fn unfold_definition_any(&mut self, e: Expr) -> R<Option<Expr>>;
     /// Lean's `reduceMatcher?`.
-    fn reduce_matcher(&mut self, e: Expr) -> crate::meta::whnf::Matcher;
+    fn reduce_matcher(&mut self, e: Expr) -> R<crate::meta::whnf::Matcher>;
     fn infer(&mut self, e: Expr) -> R<Expr>;
     fn get_level(&mut self, ty: Expr) -> R<Level>;
     fn is_type(&mut self, e: Expr) -> R<bool>;
     fn is_type_correct(&mut self, e: Expr) -> bool;
     /// Lean's `Meta.letToHave`.
     fn let_to_have(&mut self, e: Expr) -> R<Expr>;
-    fn is_class(&mut self, ty: Expr) -> Option<Name>;
+    fn is_class(&mut self, ty: Expr) -> R<Option<Name>>;
     fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo>;
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
     fn instantiate_level(&mut self, l: Level) -> Level;
@@ -507,7 +515,7 @@ pub trait Core: 'static {
     fn mk_let_fvars(&mut self, xs: &[u32], e: Expr, used_let_only: bool) -> R<Expr>;
     fn elim_mvar_deps(&mut self, xs: &[u32], e: Expr) -> R<Expr>;
     fn forall_telescope(&mut self, t: Expr) -> (Vec<Expr>, Expr);
-    fn forall_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Expr);
+    fn forall_telescope_reducing(&mut self, t: Expr) -> R<(Vec<Expr>, Expr)>;
     fn instantiate_beta_rev(&mut self, e: Expr, args: &[Expr]) -> Expr;
     fn consume_type_annotations(&mut self, e: Expr) -> Expr;
     fn kabstract(&mut self, e: Expr, p: Expr, occs: &crate::meta::kabstract::Occurrences) -> R<Expr>;
@@ -532,13 +540,13 @@ pub trait Core: 'static {
     /// Lean's `evalNat`.
     fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint>;
     /// Lean's `isOffset?`: `e` as `a + k`.
-    fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)>;
+    fn is_nat_offset(&mut self, e: Expr) -> R<Option<(Expr, u64)>>;
     /// Lean's `withCanUnfoldAtMatcherPred` on (`true`) or off: `canUnfoldAtMatcher` in place of the transparency's and
     /// any custom predicate. Returns the previous setting.
     fn set_at_matcher(&mut self, on: bool) -> bool;
     fn is_proof(&mut self, e: Expr) -> R<bool>;
     /// Field `i` of a constructor application.
-    fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr>;
+    fn project_core(&mut self, e: Expr, i: u32) -> R<Option<Expr>>;
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name>;
     /// The values of the patterns in `trie` that `e` is an instance of (`getMatchWithExtra`), with the
     /// number of trailing arguments of `e` left out.
@@ -653,8 +661,23 @@ impl Core for Meta {
         kernel.finish().map_err(crate::meta::Ex::error)?;
         Ok(kernel.take_refusals_of(&self.st, names))
     }
+    fn checked_kernel_replacement(&mut self, n: Name) -> R<Option<Option<Const>>> {
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(None) };
+        if self.kernel_pending.contains(&n) {
+            let pending = self.kernel_pending.iter().map(|&n| {
+                self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+            }).collect::<R<Vec<_>>>()?;
+            kernel.submit(&self.st, &self.env, &pending).map_err(crate::meta::Ex::error)?;
+            self.kernel_pending.clear();
+        }
+        kernel.checked_replacement(&mut self.st, &self.env, n).map_err(crate::meta::Ex::error)
+    }
     fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>) {
         if let Some(kernel) = &mut self.kernel {
+            let replacement = replacement.map(|mut c| {
+                c.ty = self.st.persist(c.ty).expect("the persistent segment is full");
+                c
+            });
             kernel.refuse(n, message, fallback, replacement);
         }
     }
@@ -1040,6 +1063,9 @@ impl Core for Meta {
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
         Meta::ctx_erase(self, c, xs)
     }
+    fn cleanup_lctx_types(&mut self, c: Ctx, base: Ctx) -> Ctx {
+        Meta::cleanup_lctx_types(self, c, base)
+    }
     fn undeclared_fvar(&mut self, name: Name) -> Expr {
         Meta::undeclared_fvar(self, name)
     }
@@ -1094,6 +1120,9 @@ impl Core for Meta {
     fn new_lean_lmvar(&mut self, order: crate::meta::LMVarOrder) -> Level {
         Meta::new_lean_lmvar(self, order)
     }
+    fn has_assignable_mvar(&self, e: Expr) -> bool {
+        Meta::has_assignable_mvar(self, e)
+    }
     fn mdecl(&self, m: u32) -> &MVarDecl {
         Meta::mdecl(self, m)
     }
@@ -1102,6 +1131,9 @@ impl Core for Meta {
     }
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         Meta::redeclare_mvar(self, m, ty, lctx, kind, depth, user_name)
+    }
+    fn set_num_scope_args(&mut self, m: u32, n: u32) {
+        Meta::set_num_scope_args(self, m, n)
     }
     fn redeclare_lmvar(&mut self, m: u32, depth: u32) {
         Meta::redeclare_lmvar(self, m, depth)
@@ -1426,28 +1458,28 @@ impl Core for Meta {
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::full_approx_def_eq(self, t, s)
     }
-    fn whnf(&mut self, e: Expr) -> Expr {
+    fn whnf(&mut self, e: Expr) -> R<Expr> {
         Meta::whnf(self, e)
     }
-    fn whnf_r(&mut self, e: Expr) -> Expr {
+    fn whnf_r(&mut self, e: Expr) -> R<Expr> {
         Meta::whnf_r(self, e)
     }
-    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr {
+    fn dt_reduce(&mut self, e: Expr, root: bool) -> R<Expr> {
         Meta::dt_reduce(self, e, root)
     }
-    fn whnf_core(&mut self, e: Expr) -> Expr {
+    fn whnf_core(&mut self, e: Expr) -> R<Expr> {
         Meta::whnf_core(self, e)
     }
-    fn whnf_forall(&mut self, e: Expr) -> Expr {
+    fn whnf_forall(&mut self, e: Expr) -> R<Expr> {
         Meta::whnf_forall(self, e)
     }
-    fn unfold_definition(&mut self, e: Expr) -> Option<Expr> {
+    fn unfold_definition(&mut self, e: Expr) -> R<Option<Expr>> {
         Meta::unfold_definition(self, e)
     }
-    fn unfold_definition_any(&mut self, e: Expr) -> Option<Expr> {
+    fn unfold_definition_any(&mut self, e: Expr) -> R<Option<Expr>> {
         Meta::unfold_definition_any(self, e)
     }
-    fn reduce_matcher(&mut self, e: Expr) -> crate::meta::whnf::Matcher {
+    fn reduce_matcher(&mut self, e: Expr) -> R<crate::meta::whnf::Matcher> {
         Meta::reduce_matcher(self, e)
     }
     fn infer(&mut self, e: Expr) -> R<Expr> {
@@ -1465,7 +1497,7 @@ impl Core for Meta {
     fn let_to_have(&mut self, e: Expr) -> R<Expr> {
         Meta::let_to_have(self, e)
     }
-    fn is_class(&mut self, ty: Expr) -> Option<Name> {
+    fn is_class(&mut self, ty: Expr) -> R<Option<Name>> {
         Meta::is_class(self, ty)
     }
     fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo> {
@@ -1554,7 +1586,7 @@ impl Core for Meta {
     fn forall_telescope(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
         Meta::forall_telescope(self, t)
     }
-    fn forall_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
+    fn forall_telescope_reducing(&mut self, t: Expr) -> R<(Vec<Expr>, Expr)> {
         Meta::forall_telescope_reducing(self, t)
     }
     fn instantiate_beta_rev(&mut self, e: Expr, args: &[Expr]) -> Expr {
@@ -1573,7 +1605,7 @@ impl Core for Meta {
     fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint> {
         Meta::eval_nat(self, e)
     }
-    fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)> {
+    fn is_nat_offset(&mut self, e: Expr) -> R<Option<(Expr, u64)>> {
         Meta::is_nat_offset(self, e)
     }
     fn set_at_matcher(&mut self, on: bool) -> bool {
@@ -1585,7 +1617,7 @@ impl Core for Meta {
     fn is_proof(&mut self, e: Expr) -> R<bool> {
         Meta::is_proof(self, e)
     }
-    fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr> {
+    fn project_core(&mut self, e: Expr, i: u32) -> R<Option<Expr>> {
         Meta::project_core(self, e, i)
     }
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name> {

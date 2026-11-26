@@ -21,9 +21,9 @@ impl Meta {
     }
 
     fn synth_order_core(&mut self, ty: Expr, proj: Option<usize>, strict: bool, trace: bool) -> R<SynthOrder> {
-        let (mvars, bis, t) = self.meta_telescope_reducing(ty);
-        let t = self.whnf(t);
-        let (vars, _) = self.forall_telescope_reducing(ty);
+        let (mvars, bis, t) = self.meta_telescope_reducing(ty)?;
+        let t = self.whnf(t)?;
+        let (vars, _) = self.forall_telescope_reducing(ty)?;
         let ids: Vec<u32> = mvars.iter().map(|&x| match self.st.get(x) {
             E::MVar(m) => m,
             _ => unreachable!("a fresh metavariable"),
@@ -50,8 +50,8 @@ impl Meta {
                     break;
                 }
                 let lctx = self.lctx;
-                let (_, b) = self.forall_telescope_reducing(at);
-                let b = self.whnf(b);
+                let (_, b) = self.forall_telescope_reducing(at)?;
+                let b = self.whnf(b)?;
                 let outs = self.semi_out_params(b)?;
                 let bargs = self.st.app_args(b).1;
                 let ready = bargs.iter().enumerate().all(|(j, &a)| outs.contains(&j) || !self.st.has_mvar(a));
@@ -100,7 +100,7 @@ impl Meta {
         let mut pos: Vec<usize> = self.info.classes.get(&c).map(|ci| ci.out_params.iter().map(|&i| i as usize).collect()).unwrap_or_default();
         let fty = self.infer(f)?;
         let lctx = self.lctx;
-        let (args, _) = self.forall_telescope_reducing(fty);
+        let (args, _) = self.forall_telescope_reducing(fty)?;
         let semi = self.k.semi_out_param;
         for (i, &a) in args.iter().enumerate() {
             let at = self.infer(a)?;

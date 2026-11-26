@@ -922,14 +922,14 @@ fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
     let f = rt.host.fns.realization_helpers[5];
     let values = rt.call_borrowing(f, &[opts as u64])? as O;
     let mut value = crate::meta::Opts::default();
-    for (i, key) in ["backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",
+    for (i, key) in ["debug.terminalTacticsAsSorry", "backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",
         "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
         "maxHeartbeats", "synthInstance.maxHeartbeats", "backward.inferInstanceAs.wrap.reuseSubInstances",
         "tactic.hygienic", "tactic.simp.trace", "tactic.skipAssignedInstances", "backward.inferInstanceAs.wrap",
         "backward.inferInstanceAs.wrap.instances", "backward.inferInstanceAs.wrap.data", "autoLift",
         "backward.isDefEq.lazyWhnfCore", "backward.isDefEq.lazyProjDelta", "backward.isDefEq.implicitBump",
         "backward.isDefEq.throwOnStuckAfterApp", "backward.isDefEq.respectTransparency.instanceSearchTypes",
-        "backward.whnf.reducibleClassField", "backward.synthInstance.canonInstances"].iter().enumerate() {
+        "backward.whnf.reducibleClassField", "backward.synthInstance.canonInstances", "simp.rfl.checkTransparency"].iter().enumerate() {
         value.set(key, unsafe { str_ref(array_get(values, i)) });
     }
     dec(values);
