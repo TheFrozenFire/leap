@@ -328,6 +328,13 @@ fn quoted_names_resolve_outside_the_exporting_scope() {
     ]);
 }
 
+/// A pattern variable a match leaves inaccessible, in a later field's type inside a `let`, is erased of its annotation
+/// as Lean's `eraseInaccessibleAnnotations` erases every subterm's: Qq unquotes its occurrences as one term.
+#[test]
+fn inaccessible_annotations_are_erased_inside_lets() {
+    check_project(&[("CompPoly", include_str!("fixtures/inaccessible_in_let.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
