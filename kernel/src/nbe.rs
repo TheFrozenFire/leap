@@ -3076,6 +3076,38 @@ impl<'a> Engine<'a> {
         })
     }
 
+    /// Whether the term-storage level `l` over the universe parameters `params` is positive at
+    /// every valuation once each parameter is replaced by the corresponding level of `levels`:
+    /// `positive` of the substituted level, decided without building it. A list of another
+    /// length substitutes nothing, so it decides `l` itself.
+    fn positive_instance(&self, l: Level, params: &[Name], levels: List) -> bool {
+        let args = self.view().levels(levels).to_vec();
+        if params.len() != args.len() {
+            return self.t.positive(l);
+        }
+        self.positive_under(l, params, &args)
+    }
+
+    /// `positive_instance` below a node of the term-storage level.
+    fn positive_under(&self, l: Level, params: &[Name], args: &[Level]) -> bool {
+        match self.t.u.levels[l as usize] {
+            Univ::Zero => false,
+            Univ::Succ(_) => true,
+            Univ::Max(a, b) => self.positive_under(a, params, args) || self.positive_under(b, params, args),
+            Univ::IMax(_, b) => self.positive_under(b, params, args),
+            Univ::Param(p) => {
+                let mut i = 0;
+                while i < params.len() {
+                    if params[i] == p {
+                        return self.s.u.positive(args[i]);
+                    }
+                    i += 1;
+                }
+                false
+            }
+        }
+    }
+
     /// A structure's major premise as its constructor applied to projections.
     /// For propositions, this expansion requires the two proof slots of `And`.
     fn structure_eta(&mut self, induct: Name, major: V, single_rule: bool) -> Result<V> {
@@ -3116,13 +3148,8 @@ impl<'a> Engine<'a> {
         if !is_prop && self.t.level_eq(result, 0) {
             return Ok(major);
         }
-        if !is_prop && !self.t.positive(result) {
-            let root = self.subst_root(induct, ls)?;
-            let result = self.import_level(result);
-            let level = self.subst_level(root, result);
-            if !self.s.u.positive(level) {
-                return Ok(major);
-            }
+        if !is_prop && !self.t.positive(result) && !self.positive_instance(result, &declaration.params, ls) {
+            return Ok(major);
         }
         let ctor = ctors[0];
         let constructor = self.view().decl(ctor)?;
