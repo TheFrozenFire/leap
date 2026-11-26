@@ -43,7 +43,11 @@ verified_impl! {
                     if a.len()!=b.len() {return false;}
                     let mut i=0usize;
                     verified_while! {(i<a.len()) [invariant i<=a.len(),a.len()==b.len(),forall |j:int| 0<=j<i ==> #[trigger] a@[j]==b@[j],decreases a.len()-i,] {
-                        if a[i]!=b[i] {return false;}i+=1;
+                        if a[i]!=b[i] {
+                            proof! {assert(a@[i as int]!=b@[i as int]);assert(self@[i as int]!=other@[i as int]);}
+                            return false;
+                        }
+                        i+=1;
                     }}
                     proof! {assert(a@ =~= b@);}
                     true
