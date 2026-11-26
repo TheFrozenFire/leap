@@ -3957,17 +3957,23 @@ pub(super) fn hold_logged<C: Core>(rt: &mut Rt<H<C>>, versions: &[usize]) {
     for &v in versions { rt.host.exts.version_records[v - 1] = Marks::through(now); }
 }
 
-/// The `RecordEntry`s of the current module's records logged after revision `since`, in order.
-/// The `RecordEntry`s of the current module's records logged after revision `since`, in order, and those of them
-/// whose records environment `env` (borrowed) holds (`holds_records`).
+/// The `RecordEntry`s of the current module's records logged after revision `since` that the module's environment
+/// holds, in order, and those of them whose records environment `env` (borrowed) holds (`holds_records`).
 pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env: O) -> R<(State, State)> {
     let module = rt.elab().module;
     let name = rt.elab().m.st_ref().names.display(module).to_string();
-    let recs = super::records_after(&name, since);
+    let env_root = environment(rt, module)?;
+    // The records logged since that the module's environment holds: the log's, and the retired ones its epoch still
+    // sees, which its states hold after the log's (`retired_view`).
+    let seen = env_epoch(env_root.0);
+    let exts = &rt.host.exts;
+    let retired = exts.retired.iter()
+        .filter(|r| r.record.id as usize > since && r.epochs.iter().any(|&e| exts.sees_epoch(seen, e)))
+        .map(|r| r.record.clone());
+    let recs: Vec<std::rc::Rc<super::Logged>> = super::records_after(&name, since).into_iter().chain(retired).collect();
     let (mut all, mut held) = (Vec::new(), Vec::new());
     if !recs.is_empty() {
         let holds = holds_records(rt, env, &name, since)?;
-        let env_root = environment(rt, module)?;
         for rec in &recs {
             let es = State(record_entries(rt, env_root.0, rec)?);
             for k in 0..unsafe { array_size(es.0) } {
