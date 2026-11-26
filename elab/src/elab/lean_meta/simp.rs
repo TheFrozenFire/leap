@@ -962,10 +962,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             ctor_set(pair, 1, state);
             Ok(io_ok(pair) as u64)
         },
-        Err(e) => {
-            let text = super::messages::ex_text(rt, &e);
-            boundary::meta_error(rt, &text)
-        }
+        Err(e) => boundary::ex_error(rt, e),
     }
 }
 
@@ -1636,10 +1633,7 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
 fn step_out<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>, v: impl FnOnce(&mut Rt<H<C>>, T) -> O) -> R<u64> {
     match r {
         Ok(x) => Ok(io_ok(v(rt, x)) as u64),
-        Err(e) => {
-            let text = super::messages::ex_text(rt, &e);
-            boundary::meta_error(rt, &text)
-        }
+        Err(e) => boundary::ex_error(rt, e),
     }
 }
 
