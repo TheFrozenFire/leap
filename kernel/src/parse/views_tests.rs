@@ -121,11 +121,16 @@ fn lookups_resolve_per_view() {
 #[test]
 fn two_visible_copies_are_an_import_clash() {
     let mut b = base();
-    two_simp_lemmas(&mut b);
-    let error = module(&mut b.input, 2, &[0, 1], |_| Ok(())).unwrap_err().to_string();
+    let (n, copy) = two_simp_lemmas(&mut b);
+    let checkpoint = b.input.checkpoint().unwrap();
+    let error = b.input.enter_module(2, "Combined", &[0, 1]).unwrap_err().to_string();
     assert!(error.contains("environment already contains 'forall_const._simp_2'"), "{error}");
+    assert!(!b.input.in_module());
+    assert_eq!(b.input.visible_constant(n), n);
+    b.input.enter_module(2, "Combined", &[1]).unwrap();
+    assert_eq!(b.input.visible_constant(n), copy);
+    b.input.commit_checkpoint(&checkpoint).unwrap();
     // A module that sees a copy cannot declare another.
-    let n = b.input.env.name("forall_const._simp_2");
     let (q, hq) = (b.q, b.hq);
     let error = module(&mut b.input, 3, &[0], |input| {
         let name = input.declaration_name(n);
@@ -212,6 +217,20 @@ fn rollback_forgets_base_module_classification() {
     module(&mut b.input, 0, &[], |_| Ok(())).unwrap();
     let error = b.input.base_owner(p, 0).unwrap_err();
     assert!(error.to_string().contains("is not a base module"));
+}
+
+#[test]
+fn failed_base_modules_leaves_the_registry_empty() {
+    let mut b = base();
+    let checkpoint = b.input.checkpoint().unwrap();
+    let error = b.input
+        .base_modules(&[("Base0".into(), vec![]), ("Base1".into(), vec![2])])
+        .unwrap_err();
+    assert!(error.to_string().contains("module 1 imports module 2"));
+
+    b.input.base_modules(&[("Base0".into(), vec![]), ("Base1".into(), vec![0])]).unwrap();
+    b.input.rollback(checkpoint).unwrap();
+    b.input.base_modules(&[("Base0".into(), vec![])]).unwrap();
 }
 
 /// `T : Prop` with constructors `T.mk` and `T.mk'`, the second only when `two`.
