@@ -50,7 +50,7 @@ d="$out/file"
 mkdir -p "$d"
 LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean" \
   "$s/heavy-run" systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH \
-  "$here/target/rc/release/leap-elab" build "$here/meta-regress" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
+  "$here/target/rc/release/leap-elab" build "$here/meta-regress" "$corpus/../deps/comppoly" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
   "$s/parse/stock/comppoly/export.jsonl" "$d" CompPoly > "$d/run.log" 2>&1 || true
 if python3 - "$d/status.jsonl" <<'EOF'
 import json, sys
