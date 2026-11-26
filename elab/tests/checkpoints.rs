@@ -366,6 +366,18 @@ fn if_and_by_cases_open_classical() {
     check_project(&[("CompPoly", include_str!("fixtures/classical_if_condition.lean"))]);
 }
 
+/// Simprocs run in the caller's `zetaDelta`: Mathlib's `field` simproc sees through a let variable.
+#[test]
+fn simprocs_run_in_the_callers_zeta_delta() {
+    check_project(&[("CompPoly", include_str!("fixtures/simproc_caller_zeta_delta.lean"))]);
+}
+
+/// `show T from e` coerces its body to the expected type, inside its `have`.
+#[test]
+fn show_coerces_its_body() {
+    check_project(&[("CompPoly", include_str!("fixtures/show_coerced_body.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
