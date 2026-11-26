@@ -28,7 +28,8 @@ pub(super) fn supported(t: &Terms, env: &Environment, known: Known) -> bool {
     if !matches_schema(t, decls) {
         return false;
     }
-    match decls[1] {
+    let of_list = decls[1];
+    match of_list {
         Some(of_list) => of_list_shape(t, env, of_list),
         None => false,
     }
@@ -69,7 +70,7 @@ fn ground(t: &Terms, e: Expr, budget: &mut u32) -> bool {
     }
     *budget -= 1;
     match &t.nodes[e as usize] {
-        Node::Bound(0) => true,
+        Node::Bound(i) => *i == 0,
         Node::Const(_, ls) => {
             let ls: &[Level] = ls.as_ref();
             let mut i = 0;
