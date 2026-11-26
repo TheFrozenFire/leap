@@ -253,21 +253,26 @@ impl<C: Core> Elab<C> {
     /// given, with the reducibility `red`): later elaboration sees it in place of the hidden stock constant of the
     /// same name, and the gate checks it.
     pub fn push_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
-        // Lean's `addDecl` of it happens here, at the current reference.
+        let name = d.name;
+        self.queue_aux_decl(d);
+        self.lean_code_aux(name);
+        if let Some(mi) = matcher {
+            let prev = self.m.info_mut().matchers.insert(name, mi);
+            self.note_aux_registration(AuxRestore::Matcher(name, prev));
+        }
+        if let Some(r) = red {
+            let prev = self.m.info_mut().red.insert(name, r);
+            self.note_aux_registration(AuxRestore::Red(name, prev));
+        }
+    }
+
+    /// Stage an auxiliary for publication. The code adding it binds it in its environment.
+    pub(super) fn queue_aux_decl(&mut self, d: AuxDecl) {
         self.note_added(d.name);
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }
         self.add_preliminary_aux(d.constant(), d.exported);
-        self.lean_code_aux(d.name);
-        if let Some(mi) = matcher {
-            let prev = self.m.info_mut().matchers.insert(d.name, mi);
-            self.note_aux_registration(AuxRestore::Matcher(d.name, prev));
-        }
-        if let Some(r) = red {
-            let prev = self.m.info_mut().red.insert(d.name, r);
-            self.note_aux_registration(AuxRestore::Red(d.name, prev));
-        }
         self.aux_decls.push(d);
     }
 
@@ -1869,11 +1874,24 @@ impl<C: Core> Elab<C> {
         self.rebind(order, terms, infer_names)
     }
 
+    /// The metavariables `add_auto_bound` makes binders of for the auto-bound implicits `autos`.
+    pub(super) fn auto_bound_mvars(&mut self, autos: &[Expr]) -> rustc_hash::FxHashSet<u32> {
+        let mut seen = rustc_hash::FxHashSet::default();
+        for &a in autos {
+            let t = self.m.fdecl(self.m.fvar_id(a)).ty;
+            self.unassigned_binders(t, &mut seen, &mut Vec::new());
+        }
+        seen
+    }
+
     /// `extraCtorParams`: the unassigned metavariables of `t` (those of their types first) as binders before `xs`,
-    /// with `terms` substituted (`rebind`).
-    pub(super) fn bind_unassigned_before(&mut self, t: Expr, xs: Vec<Expr>, terms: &mut [Expr]) -> Vec<Expr> {
+    /// with `terms` substituted (`rebind`). Those of `except`, the constructor's own parameters, are left out, their
+    /// types unexplored (`collectUnassignedMVars`'s `except`): binders after these, they stay metavariables in the
+    /// types of the binders before them.
+    pub(super) fn bind_unassigned_before(&mut self, t: Expr, xs: Vec<Expr>, except: rustc_hash::FxHashSet<u32>, terms: &mut [Expr]) -> Vec<Expr> {
         let mut order = Vec::new();
-        self.unassigned_binders(t, &mut rustc_hash::FxHashSet::default(), &mut order);
+        let mut seen = except;
+        self.unassigned_binders(t, &mut seen, &mut order);
         order.extend(xs.into_iter().map(Binder::FVar));
         self.rebind(order, terms, false).expect("binders without inferred names")
     }

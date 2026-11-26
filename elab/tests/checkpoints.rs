@@ -52,6 +52,11 @@ impl Drop for Project {
 }
 
 #[test]
+fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
+    check_project(&[("CompPoly", include_str!("fixtures/wide_meta_nat.lean"))]);
+}
+
+#[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
     check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
 }
@@ -1313,6 +1318,24 @@ fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
 }
 
+/// `omega` splits disjunctions as deep as they nest.
+#[test]
+fn omega_splits_without_a_depth_bound() {
+    check_project(&[("CompPoly", include_str!("fixtures/omega_deep_case_splits.lean"))]);
+}
+
+/// `norm_cast` changes a hypothesis in place when its new type is definitionally equal.
+#[test]
+fn norm_cast_replaces_defeq_hypotheses_in_place() {
+    check_project(&[("CompPoly", include_str!("fixtures/norm_cast_defeq_hyp_in_place.lean"))]);
+}
+
+/// `exact` elaborates against the goal's type with its metavariables uninstantiated.
+#[test]
+fn exact_elaborates_against_the_raw_goal_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/exact_raw_goal_type.lean"))]);
+}
+
 /// `convert` orders holes by creation even when an intervening Lean frame projects the earlier holes.
 #[test]
 fn convert_orders_holes_by_creation() {
@@ -1490,6 +1513,26 @@ fn eta_arguments_take_fresh_names() {
     check_project(&[("CompPoly", include_str!("fixtures/eta_arg_fresh_name.lean"))]);
 }
 
+/// `evalTactic`'s `Elab.step` trace node for each tactic step.
+#[test]
+fn tactic_steps_are_traced() {
+    check_project(&[("CompPoly", include_str!("fixtures/tactic_elab_step_trace.lean"))]);
+}
+
+/// A constructor's unassigned metavariables become fields (`extraCtorParams`), the constructor's own parameters
+/// excepted: a field whose type is such a parameter's metavariable keeps it, and the declaration reports what it could
+/// not synthesize.
+#[test]
+fn extra_ctor_params_except_ctor_params() {
+    check_project(&[("CompPoly", include_str!("fixtures/ctor_param_mvar_field.lean"))]);
+}
+
+/// `match`'s `withToClear` keeps a generalized variable the alternative's type may depend on through a metavariable.
+#[test]
+fn match_keeps_variables_the_type_may_depend_on() {
+    check_project(&[("CompPoly", include_str!("fixtures/match_keeps_generalized_var.lean"))]);
+}
+
 /// `deprecated_syntax`'s warning at each elaboration step of a deprecated kind, in terms, tactics and commands: at the
 /// syntax the user wrote, else at the macro that produced it.
 #[test]
@@ -1514,4 +1557,16 @@ fn partial_fixpoint_hint_outside_parameters() {
 #[test]
 fn exposed_body_hides_definitions() {
     check_project(&[("CompPoly", include_str!("fixtures/exposed_body_hides_definitions.lean"))]);
+
+/// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
+#[test]
+fn mk_iff_of_inductive_prop_traces() {
+    check_project(&[("CompPoly", include_str!("fixtures/mk_iff_traces.lean"))]);
+}
+
+/// `isExprDefEqAuxImpl`'s `Meta.isDefEq` trace node for each unification, with a metavariable application's
+/// assignability.
+#[test]
+fn is_def_eq_traces() {
+    check_project(&[("Aeneas", include_str!("fixtures/is_def_eq_traces.lean"))]);
 }

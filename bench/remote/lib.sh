@@ -324,12 +324,13 @@ lease_up() {
     exec {LEASE_FD}>&-
     lease_key_release
     [ -z "${REMOTE_VM:-}" ] || { say "$LEASED (REMOTE_VM) did not come up"; return 1; }
+    lease_log release "$LEASED" "$LEASE_SLOT"
     if ! boat_answers; then
       say "the Boat API does not answer; waiting two minutes"
       sleep 120
     else
       vm_failed "$LEASED" "did not come up for a lease"
-      LEASE_AVOID+=" $LEASED"
+      LEASE_AVOID+=" $LEASED@$(date +%s)"
       sleep 60
     fi
   done
@@ -451,9 +452,9 @@ IDLE_STOP=$R/idle-stop.txt
 
 # stop_idle: stop each pool VM and each VM of $IDLE_STOP that is idle, and record it in $R/stopped/ID; a lease takes a
 # stopped VM only when no running one is free, and vm_up resumes it. Idle means no lease held for 30 minutes (no slot
-# locked, its last lease or release that long ago) and no work outside the leases on the VM: no lake, lean, cargo,
-# rustc or leap-elab process and a 5-minute load of at most 1, checked over ssh (at most every 10 minutes per VM,
-# $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
+# locked, its last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
+# session, job, systemd-run unit or build process running, a 5-minute load of at most 1), checked over ssh (at most
+# every 10 minutes per VM, $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
 # file with two hard links, /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
 stop_idle() {
   local id lock last fd fds status
@@ -473,16 +474,43 @@ stop_idle() {
       touch "$R/idle-check/$id"
       status=0
       { [ -e "$R/ssh/$id" ] || vm_ssh_config "$id" > /dev/null 2>&1; } &&
-        vm_ssh_for 30 "$id" 'ps -eo comm= | grep -qxE "lake|lean|cargo|rustc|leap-elab" && exit 2
-          awk "{exit !(\$2 > 1)}" /proc/loadavg && exit 2
-          p=/home/agent/.link-probe; rm -f $p $p.2; date > $p; ln $p $p.2; exit 3' 2> /dev/null || status=$?
-      if [ "$status" = 3 ] && bo stop "$id" > /dev/null 2>&1; then
+        vm_ssh_for 30 "$id" bash -s < "$REMOTE_DIR/vm-busy.sh" > /dev/null 2>&1 || status=$?
+      if [ "$status" = 1 ] && vm_ssh_for 30 "$id" 'p=/home/agent/.link-probe; rm -f $p $p.2; date > $p; ln $p $p.2' &&
+        bo stop "$id" > /dev/null 2>&1; then
         touch "$R/stopped/$id"
         say "stopped $id: idle for 30 minutes"
       fi
     fi
     for fd in "${fds[@]}"; do [ "$fd" = busy ] || exec {fd}>&-; done
   done
+}
+
+# worker_vms: the workers' own VMs (WORKER-RULES.md's 'VMs:' line), one per line.
+worker_vms() {
+  grep -m1 '^VMs:' "$HOME/code/leap-scratch/handoff/WORKER-RULES.md" | grep -o 'bx_[0-9a-z]*'
+}
+
+# busy_sample: whether each worker VM and each VM of $IDLE_STOP is busy now (vm-busy.sh), one line of $R/busy.log
+# each: epoch seconds, busy (and what keeps it busy), idle or down (stopped, or not answering), and the VM. spend.py
+# counts a VM's idle hours from them.
+busy_sample() {
+  local id
+  for id in $( { worker_vms; cat "$IDLE_STOP"; } | sort -u); do
+    (
+      status=0
+      if [ -e "$R/stopped/$id" ] || { [ ! -e "$R/ssh/$id" ] && ! vm_ssh_config "$id" > /dev/null 2>&1; }; then
+        status=2
+      else
+        why=$(vm_ssh_for 40 "$id" bash -s < "$REMOTE_DIR/vm-busy.sh" 2> /dev/null) || status=$?
+      fi
+      case $status in
+        0) echo "$(date +%s) busy $id $why" ;;
+        1) echo "$(date +%s) idle $id" ;;
+        *) echo "$(date +%s) down $id" ;;
+      esac >> "$R/busy.log"
+    ) &
+  done
+  wait
 }
 
 # vm_resume ID: resume VM ID, stopped while idle, and wait (20 minutes at most) until it runs with its disk local. When
@@ -636,10 +664,11 @@ lease() {
     local hosts
     hosts=$(pool "$role" | grep '^host-' || true)
     ids="$hosts $home $(homes "$role" | grep -vx "$home" | grep -v '^host-' || true)"
-    # A job run again after its VM lost it (remote-run's REMOTE_LOST), and a lease whose VMs did not come up (lease_up's
-    # LEASE_AVOID), avoid those VMs while the role has others.
-    local avoid others
-    avoid=$(printf '%s\n' ${REMOTE_LOST:-} ${LEASE_AVOID:-})
+    # A job run again after its VM lost it (remote-run's REMOTE_LOST) avoids that VM while the role has others, and a
+    # lease whose VM did not come up (lease_up's LEASE_AVOID, ID@TIME) for the next ten minutes: a setup that failed
+    # once (a dropped connection) mostly succeeds the next time, and the role's other VMs may all be busy for an hour.
+    local avoid others a
+    avoid=$(printf '%s\n' ${REMOTE_LOST:-}; for a in ${LEASE_AVOID:-}; do [ $(( $(date +%s) - ${a#*@} )) -ge 600 ] || echo "${a%@*}"; done)
     others=$(tr ' ' '\n' <<< "$ids" | grep -v '^$' | grep -vxF "$avoid" | tr '\n' ' ' || true)
     [ -z "$avoid" ] || [ -z "${others// }" ] || ids=$others
     # A VM stopped while idle comes after the running ones: it is resumed only when they are all leased.

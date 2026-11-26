@@ -302,6 +302,15 @@ impl Meta {
         self.transparency = old;
         r
     }
+    /// Lean's `withImplicitConfig`: at least `implicit` transparency, the raise traced.
+    pub(crate) fn with_implicit_config<X>(&mut self, f: impl FnOnce(&mut Self) -> X) -> X {
+        let old = self.transparency;
+        if old < T::Implicit {
+            self.trace_leaf(super::trace::Class::IsDefEqTransparency, |_| format!("raising transparency {} → implicit", old.lean_name()).into());
+        }
+        self.with_at_least(T::Implicit, f)
+    }
+
     pub(crate) fn with_at_least<X>(&mut self, t: T, f: impl FnOnce(&mut Self) -> X) -> X {
         let t = self.transparency.max(t);
         self.with_trans(t, f)
@@ -540,7 +549,7 @@ impl Meta {
                 }
             } else if self.is_eta_unassigned_mvar(x) || self.is_eta_unassigned_mvar(y) {
                 let ok = if self.opts.respect_transparency && (info.bi == BI::Inst || self.opts.implicit_bump) {
-                    self.with_at_least(T::Implicit, |m| m.defeq(x, y))?
+                    self.with_implicit_config(|m| m.defeq(x, y))?
                 } else {
                     self.defeq(x, y)?
                 };
@@ -568,7 +577,7 @@ impl Meta {
             let ok = if !self.opts.respect_transparency {
                 self.with_infer_type_config(|m| m.defeq(x, y))?
             } else if fi[i].bi == BI::Inst || self.opts.implicit_bump {
-                self.with_at_least(T::Implicit, |m| m.defeq(x, y))?
+                self.with_implicit_config(|m| m.defeq(x, y))?
             } else {
                 self.defeq(x, y)?
             };
@@ -579,7 +588,7 @@ impl Meta {
         for i in post_ho {
             let (x, y) = (a1[i], a2[i]);
             let ok = if self.opts.respect_transparency && (fi[i].is_inst || self.opts.implicit_bump) {
-                self.with_at_least(T::Implicit, |m| m.defeq(x, y))?
+                self.with_implicit_config(|m| m.defeq(x, y))?
             } else if !self.opts.respect_transparency && fi[i].is_inst {
                 self.with_infer_type_config(|m| m.defeq(x, y))?
             } else {
@@ -693,7 +702,7 @@ impl Meta {
         }
         let vt = self.infer(v)?;
         let ok = if self.respect_transparency_at_types() {
-            self.with_at_least(T::Implicit, |me| me.defeq(mt, vt))?
+            self.with_implicit_config(|me| me.defeq(mt, vt))?
         } else {
             self.with_infer_type_config(|me| me.defeq(mt, vt))?
         };
@@ -1148,6 +1157,15 @@ impl Meta {
         }
         let mut v = v;
         loop {
+            self.trace_leaf(super::trace::Class::IsDefEqFoApprox, |_| {
+                let mut parts = vec![crate::meta::msg_data::MsgData::Expr(mvar), " [".into()];
+                for (i, &a) in args.iter().enumerate() {
+                    if i > 0 { parts.push(", ".into()); }
+                    parts.push(crate::meta::msg_data::MsgData::Expr(a));
+                }
+                parts.extend(["] := ".into(), crate::meta::msg_data::MsgData::Expr(v)]);
+                crate::meta::msg_data::MsgData::Compose(parts)
+            });
             v = self.st.head_beta(v);
             if self.checkpoint_defeq(true, |me| me.fo_approx_aux(mvar, args, v))? {
                 return Ok(true);
@@ -1639,6 +1657,8 @@ impl Meta {
         }
         let ta = self.mvar_assignable(tf);
         let sa = self.mvar_assignable(sf);
+        let assignable = |b: bool| if b { " [assignable]" } else { " [nonassignable]" };
+        self.trace_leaf(super::trace::Class::IsDefEq, |_| crate::md![t, assignable(ta), " =?= ", s, assignable(sa)]);
         if ta && !sa {
             return Ok(lb(self.process_assignment2(t, s)?));
         }
@@ -1709,6 +1729,11 @@ impl Meta {
     // The main loop.
 
     pub fn defeq(&mut self, t: Expr, s: Expr) -> R<bool> {
+        // `isExprDefEqAuxImpl`'s `withTraceNodeBefore `Meta.isDefEq` "t =?= s"`, around its quick checks too.
+        if self.trace_enabled(super::trace::Class::IsDefEq) {
+            return self.trace_node_before(super::trace::Class::IsDefEq, |_| Ok(crate::md![t, " =?= ", s]),
+                |me| if t == s { Ok(true) } else { me.with_inc_rec_depth(|me| me.defeq_go(t, s)) });
+        }
         if t == s {
             return Ok(true);
         }
@@ -2399,7 +2424,7 @@ impl Meta {
                         Ok(false)
                     }
                 };
-                if from_class { self.with_at_least(T::Implicit, go) } else { go(self) }
+                if from_class { self.with_implicit_config(go) } else { go(self) }
             }
             (E::Proj(sn, 0, x), _) => self.defeq_singleton(sn, x, s),
             (_, E::Proj(sn, 0, x)) => self.defeq_singleton(sn, x, t),
@@ -2542,6 +2567,10 @@ impl Meta {
     }
 
     fn on_failure(&mut self, t: Expr, s: Expr) -> R<bool> {
+        self.trace_node_before(super::trace::Class::IsDefEqOnFailure, |_| Ok(crate::md![t, " =?= ", s]), |me| me.on_failure_go(t, s))
+    }
+
+    fn on_failure_go(&mut self, t: Expr, s: Expr) -> R<bool> {
         if let Some(t2) = self.unstuck(t)? {
             return self.defeq(t2, s);
         }

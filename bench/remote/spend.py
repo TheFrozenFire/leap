@@ -3,8 +3,9 @@
 pool VMs' idle hours, led by the day before's total and split per group, into ~/code/leap-scratch/spend/DAY.{md,json},
 and today's also into the dashboard's site (current/spend.{md,json}). Each VM's dollars and hours are Boat's (`boat
 usage` over the day). Its role is the pool's (pool.tsv), the worker it belongs to (WORKER-RULES.md's 'VMs:' line), kernel (named leap-kernel-* or seeded for
-the kernel, remote/kernel-seed-ID.log) or other. Idle hours, of pool and kernel VMs, are billed hours without a slot
-leased (leases.log). The VMs counted are those Boat lists, those an earlier run saw (spend/vms.tsv) and those
+the kernel, remote/kernel-seed-ID.log) or other. A pool VM's idle hours are its billed hours without a slot leased
+(leases.log); another VM's, those its busy samples (busy.log, every five minutes) found it idle, each sample standing
+for the time to the next one, ten minutes at most. The VMs counted are those Boat lists, those an earlier run saw (spend/vms.tsv) and those
 leased that day. A deleted VM's usage often can't be read: a finished day's 'unread' group is Boat's wallet total
 for the day minus the VMs counted."""
 import datetime, json, re, subprocess, sys, time
@@ -65,6 +66,28 @@ def leased_hours(vm):
     return leased / 3600
 
 
+def sampled_idle_hours():
+    """Per VM outside the pool, the hours of the day its busy samples found it idle."""
+    s, e = start.timestamp(), end.timestamp()
+    samples = {}
+    path = R / 'busy.log'
+    for line in path.read_text().splitlines() if path.exists() else []:
+        f = line.split()
+        if len(f) >= 3 and s - 600 <= int(f[0]) < e:
+            samples.setdefault(f[2], []).append((int(f[0]), f[1]))
+    idle = {}
+    for vm, xs in samples.items():
+        xs.sort()
+        total = 0.0
+        for k, (t, state) in enumerate(xs):
+            if state == 'idle':
+                stop = min(xs[k + 1][0] if k + 1 < len(xs) else e, t + 600, e)
+                total += max(0, stop - max(t, s))
+        idle[vm] = total / 3600
+    return idle
+
+
+sampled = sampled_idle_hours()
 OUT.mkdir(parents=True, exist_ok=True)
 seen = {}
 if (OUT / 'vms.tsv').exists():
@@ -90,7 +113,8 @@ for vm, (typ, name) in seen.items():
     hours = u['seconds'] / u['billingMultiplier'] / 3600
     r = role(vm, name)
     rows.append({'vm': vm, 'type': u['sandboxType'], 'role': r, 'hours': round(hours, 2), 'dollars': round(u['dollars'], 2),
-                 'idleHours': round(max(0.0, hours - leased_hours(vm)), 2) if vm in pool or r == 'kernel' else None})
+                 'idleHours': round(max(0.0, hours - leased_hours(vm)), 2) if vm in pool else
+                 round(min(sampled[vm], hours), 2) if vm in sampled else None})
 rows.sort(key=lambda r: -r['dollars'])
 groups = {}
 for r in rows:
