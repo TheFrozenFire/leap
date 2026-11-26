@@ -145,9 +145,10 @@ ready_paths() {
 }
 
 # vm_up ID ROLE: check that VM ID runs, write its ssh_config, check its seed, and run vm-setup.sh on it (perf counters,
-# job environment, disk room). Fails, saying why, for a VM that does not run (its role's VMs keep running; the infra
-# agent restarts or replaces one that stopped), and one whose disk is not seeded. Health `degraded` is not broken:
-# Boat's tunnel to the VM is down, and the ssh below, which goes to the VM's direct address, decides.
+# job environment, disk room), resuming it when stop_idle stopped it. Fails, saying why, for a VM that does not run
+# (its role's VMs keep running; the infra agent restarts or replaces one that stopped), and one whose disk is not
+# seeded. Health `degraded` is not broken: Boat's tunnel to the VM is down, and the ssh below, which goes to the VM's
+# direct address, decides.
 vm_up() {
   local id=$1 role=$2 state
   [ ! -e "$R/stopped/$id" ] || vm_resume "$id" || return 1
@@ -426,9 +427,9 @@ vm_release() {
   (flock 9 && { vm_disk_has_room "$1" 2> /dev/null || vm_setup "$1" || say "could not trim the disk of $1"; }) 9>> "$R/lock/$1.setup"
 }
 
-# lease_log EVENT ID SLOT [ROLE KEY]: a line of leases.log (epoch seconds, lease or release, the VM, the slot, its role
-# and key, and the process: pid=PID), from which lease-hours.py compares the hours VMs ran with the hours they were
-# leased.
+# lease_log EVENT ID [SLOT ROLE KEY]: a line of leases.log (epoch seconds, lease, release or resume, the VM, the slot,
+# its role and key, and the process: pid=PID), from which lease-hours.py compares the hours VMs ran with the hours
+# they were leased.
 lease_log() {
   echo "$(date +%s) $* pid=$BASHPID" >> "$R/leases.log"
 }
@@ -444,38 +445,69 @@ pool_keepalive() {
   done
 }
 
-# pool_stop_idle: stop each pool VM that no lease has held for 30 minutes (no slot locked, its last lease or release
-# that long ago), its slots' locks held meanwhile so that no lease takes it, and record it in $R/stopped/ID; a lease
-# takes a stopped VM only when no running one is free, and vm_up resumes it.
-pool_stop_idle() {
-  local id lock last fd fds
-  mkdir -p "$R/stopped"
-  for id in $(awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"); do
+# The VMs outside the pool that stop_idle stops too: the kernel team's own VMs, one ID per line. Their workers wake one
+# with vm-wake before working on it over ssh; remote-run's REMOTE_VM jobs resume it themselves (vm_up).
+IDLE_STOP=$R/idle-stop.txt
+
+# stop_idle: stop each pool VM and each VM of $IDLE_STOP that is idle, and record it in $R/stopped/ID; a lease takes a
+# stopped VM only when no running one is free, and vm_up resumes it. Idle means no lease held for 30 minutes (no slot
+# locked, its last lease or release that long ago) and no work outside the leases on the VM: no lake, lean, cargo,
+# rustc or leap-elab process and a 5-minute load of at most 1, checked over ssh (at most every 10 minutes per VM,
+# $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
+# file with two hard links, /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
+stop_idle() {
+  local id lock last fd fds status
+  mkdir -p "$R/stopped" "$R/idle-check"
+  for id in $(awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv") $(cat "$IDLE_STOP"); do
     [ ! -e "$R/stopped/$id" ] || continue
     last=$(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1} END {print t + 0}')
     [ $(( $(date +%s) - last )) -ge 1800 ] || continue
+    [ -z "$(find "$R/idle-check/$id" -mmin -10 2>/dev/null)" ] || continue
     fds=()
-    for lock in "$R/lock/$id" $(for s in $(vm_slots "$id"); do [ "$s" = 0 ] || echo "$R/lock/$id.$s"; done); do
+    for lock in "$R/lock/$id" "$R/lock/$id".[0-9]*; do
+      [ -e "$lock" ] || continue
       exec {fd}>> "$lock"
       if flock -n "$fd"; then fds+=("$fd"); else exec {fd}>&-; fds+=(busy); fi
     done
-    if [[ " ${fds[*]} " != *" busy "* ]] && bo stop "$id" > /dev/null 2>&1; then
-      touch "$R/stopped/$id"
-      say "stopped $id: no lease for 30 minutes"
+    if [[ " ${fds[*]} " != *" busy "* ]]; then
+      touch "$R/idle-check/$id"
+      status=0
+      { [ -e "$R/ssh/$id" ] || vm_ssh_config "$id" > /dev/null 2>&1; } &&
+        vm_ssh_for 30 "$id" 'ps -eo comm= | grep -qxE "lake|lean|cargo|rustc|leap-elab" && exit 2
+          awk "{exit !(\$2 > 1)}" /proc/loadavg && exit 2
+          p=/home/agent/.link-probe; rm -f $p $p.2; date > $p; ln $p $p.2; exit 3' 2> /dev/null || status=$?
+      if [ "$status" = 3 ] && bo stop "$id" > /dev/null 2>&1; then
+        touch "$R/stopped/$id"
+        say "stopped $id: idle for 30 minutes"
+      fi
     fi
     for fd in "${fds[@]}"; do [ "$fd" = busy ] || exec {fd}>&-; done
   done
 }
 
-# vm_resume ID: resume stopped pool VM ID and wait (20 minutes at most) until it runs with its disk local.
+# vm_resume ID: resume VM ID, stopped while idle, and wait (20 minutes at most) until it runs with its disk local. When
+# the restored disk lost hard links (/home/agent/.link-probe has one link), it drops the VM's Lake artifact cache
+# (rk-lake), whose hard links into the builds a restore without them would turn into stale copies. Its resume line in
+# leases.log gives the VM 30 minutes before stop_idle may stop it again.
 vm_resume() {
-  local id=$1 i
+  local id=$1 i status
   say "resuming $id, stopped while idle"
   bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true
   for i in $(seq 60); do
     case $(vm_state "$id") in ready|idle|running)
-      vm_ssh_config "$id" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$id" 'stat -f -c %T /home/agent' 2>/dev/null)" = ext2/ext3 ] &&
-        { rm -f "$R/stopped/$id"; return 0; } ;;
+      if vm_ssh_config "$id" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$id" 'stat -f -c %T /home/agent' 2>/dev/null)" = ext2/ext3 ]; then
+        status=0
+        vm_ssh_for 600 "$id" 'p=/home/agent/.link-probe; [ ! -e $p ] || [ "$(stat -c %h $p)" = 2 ] && exit 0
+          rm -rf /home/agent/rk-lake/artifacts /home/agent/rk-lake/outputs; exit 3' || status=$?
+        case $status in
+          0) ;;
+          3) say "$id: its restored disk lost hard links; dropped its Lake artifact cache (rk-lake)" ;;
+          *) say "$id: checking its restored disk's hard links failed"; return 1 ;;
+        esac
+        rm -f "$R/stopped/$id"
+        lease_log resume "$id"
+        return 0
+      fi ;;
     esac
     sleep 20
   done
