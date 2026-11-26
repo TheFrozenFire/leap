@@ -12,7 +12,7 @@ use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use crate::core::Core;
 use crate::record::RecordLayer;
-use lean_rt::interp::{Rt, Trap};
+use lean_rt::interp::Rt;
 use lean_rt::obj::O;
 
 type H<C> = MetaHost<C>;
@@ -63,7 +63,7 @@ pub(super) fn drop_unseen<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> 
     e.drop_syntax_layers(&dropped)?;
     let module = e.m.st_ref().names.display(e.module).to_string();
     let removed = super::drop_logged(&module, &dropped);
-    env::restore_layered_states(rt, &removed).map_err(|Trap(t)| t)?;
+    env::restore_layered_states(rt, &removed);
     env::retire_dropped(rt, removed, &layers, env);
     Ok(())
 }

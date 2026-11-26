@@ -2465,38 +2465,31 @@ pub(super) fn unseen_record_layers<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, en
 
 /// The extensions that took up records `removed` of the module (which Lean code dropped with their layers) go back to
 /// their states before the first record of a layer they took up; they take up the module's records since again.
-pub(super) fn restore_layered_states<C: Core>(rt: &mut Rt<H<C>>, removed: &[std::rc::Rc<super::Logged>]) -> R<()> {
-    // A pinned state's records may be among those removed.
-    if !removed.is_empty() {
-        for c in rt.host.exts.pinned_catch_ups.values_mut() { c.with_records = None; }
-    }
-    if removed.is_empty() || rt.host.exts.layered_bases.is_empty() {
-        return Ok(());
-    }
-    let module = rt.elab().module;
-    let env_root = environment(rt, module)?;
-    let mut names = rustc_hash::FxHashSet::default();
+pub(super) fn restore_layered_states<C: Core>(rt: &mut Rt<H<C>>, removed: &[std::rc::Rc<super::Logged>]) {
+    if removed.is_empty() { return; }
+    for c in rt.host.exts.pinned_catch_ups.values_mut() { c.with_records = None; }
+    let exts = &mut rt.host.exts;
+    if exts.layered_bases.is_empty() { return; }
+    // An extension could only take up entries that were encoded while the record's declarations were visible.
+    let mut names = FxHashSet::default();
     for rec in removed {
-        let es = State(record_entries(rt, env_root.0, rec)?);
-        for k in 0..unsafe { array_size(es.0) } {
-            names.insert(lean_rt::name::name_string(unsafe { ctor_get(array_get(es.0, k), 0) }));
+        let Some(es) = cached_record_entries(exts, rec) else { continue; };
+        for k in 0..unsafe { array_size(es) } {
+            names.insert(NameKey(unsafe { ctor_get(array_get(es, k), 0) }));
         }
     }
-    let restored: Vec<(usize, State, usize, usize)> = rt.host.exts.layered_bases.iter()
-        .filter(|(i, _)| rt.host.exts.applied.get(i).is_some_and(|&(p, _)| names.contains(&lean_rt::name::name_string(unsafe { ctor_get(p, 1) }))))
+    let restored: Vec<_> = exts.layered_bases.iter()
+        .filter(|(i, _)| exts.applied.get(i).is_some_and(|&(p, _)| names.contains(&NameKey(unsafe { ctor_get(p, 1) }))))
         .map(|(&i, (s, n, seen))| (i, s.clone(), *n, *seen)).collect();
-    if restored.is_empty() {
-        return Ok(());
-    }
+    if restored.is_empty() { return; }
     for (i, s, n, seen) in restored {
-        let &(p, _) = rt.host.exts.applied.get(&i).expect("an extension taking the module's records");
+        let &(p, _) = exts.applied.get(&i).expect("an extension taking the module's records");
         inc(p);
-        if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, n)) { dec(old); }
-        rt.host.exts.base.insert(i, s);
-        rt.host.exts.scope_seen.insert(i, seen);
+        if let Some((old, _)) = exts.applied.insert(i, (p, n)) { dec(old); }
+        exts.base.insert(i, s);
+        exts.scope_seen.insert(i, seen);
     }
-    rt.host.exts.envs.clear();
-    Ok(())
+    exts.envs.clear();
 }
 
 /// The records of the layers made so far are the module's: no Lean code drops them any more.
@@ -4032,13 +4025,14 @@ fn entries_of(es: O, name: O) -> Vec<O> {
         .collect()
 }
 
-/// The `RecordEntry`s of the logged record `rec` (owned): the cached ones, or those the native record holds, made in
-/// `env` (borrowed).
+/// The logged record's encoded entries, borrowed from the journal or the module's cache.
+fn cached_record_entries(exts: &Exts, rec: &super::Logged) -> Option<O> {
+    rec.lean_entries.get().map(|entries| entries.0).or_else(|| exts.record_entries.get(&rec.id).copied())
+}
+
+/// The logged record's entries (owned), encoding them in `env` when the cache has none.
 fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<O> {
-    if let Some(entries) = rec.lean_entries.get() {
-        return Ok(entries.clone().into_object());
-    }
-    if let Some(&es) = rt.host.exts.record_entries.get(&rec.id) {
+    if let Some(es) = cached_record_entries(&rt.host.exts, rec) {
         inc(es);
         return Ok(es);
     }
