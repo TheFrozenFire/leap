@@ -1450,9 +1450,15 @@ impl<H: Host> Rt<H> {
         let mut failed = Vec::new();
         for f in std::mem::take(&mut self.init_order) {
             if self.inits.contains_key(&f) {
-                if let Err(Trap(t)) = self.constant(f) {
-                    self.trapped_frames.clear();
-                    failed.push(format!("{}: {t}", self.name_of(f)));
+                match self.constant(f) {
+                    Ok(v) => {
+                        // The constant table keeps its own lifetime; initialization returns an owned token.
+                        if self.fns[f as usize].head.as_ref().unwrap().ret.is_obj() { dec(v as O); }
+                    }
+                    Err(Trap(t)) => {
+                        self.trapped_frames.clear();
+                        failed.push(format!("{}: {t}", self.name_of(f)));
+                    }
                 }
                 continue;
             }
@@ -3775,6 +3781,29 @@ mod tests {
                 assert_eq!(unsafe { ref_count(value) }, -1);
             }
         }
+    }
+
+    #[test]
+    fn shared_initialized_constant_keeps_one_permanent_reference() {
+        let mut rt = Rt::new(TestHost);
+        let value = unsafe { alloc_ctor(0, 0, 0) };
+        mark_mt(value);
+        let output = unsafe { alloc_ctor(0, 1, 0) };
+        unsafe { ctor_set(output, 0, value); }
+        let initializer = ir(&mut rt, "shared_initializer", 1, vec![Op::ValRet { v: output as u64 }], vec![]);
+        rt.fns[initializer as usize].head.as_mut().unwrap().ret = Ty::Object;
+        let constant = ir(&mut rt, "initialized_shared_constant", 0, vec![Op::Unreachable], vec![]);
+        rt.fns[constant as usize].head.as_mut().unwrap().ret = Ty::Object;
+        rt.inits.insert(constant, initializer);
+        rt.init_order.push(constant);
+
+        assert!(rt.run_inits().is_empty());
+        assert!(matches!(rt.entry[constant as usize], Entry::ConstShared(_)));
+        assert_eq!(unsafe { ref_count(value) }, -1);
+        let result = rt.call(constant, &[]).unwrap() as O;
+        assert_eq!(result, value);
+        dec(result);
+        assert_eq!(unsafe { ref_count(value) }, -1);
     }
 
     #[test]
