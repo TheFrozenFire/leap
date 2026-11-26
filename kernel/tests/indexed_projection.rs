@@ -53,14 +53,14 @@ fn projection_out_of_an_indexed_family_is_rejected() {
     let value = input.node(Node::Lam(subject_type, projection));
     let ty = input.node(Node::Pi(subject_type, type0));
     let name = input.str_name(0, "first");
-    let accepted = input
+    let error = input
         .declare(Declaration::Definition {
             signature: Signature { name, params: vec![], ty },
             value,
             hints: Hints::Abbrev,
             safety: Safety::Safe,
         })
-        .is_ok()
-        && input.flush().is_ok();
-    assert!(!accepted, "a projection out of an indexed family is accepted");
+        .and_then(|_| input.flush())
+        .expect_err("a projection out of an indexed family is accepted");
+    assert!(error.to_string().contains("projection from an indexed family"), "{error}");
 }

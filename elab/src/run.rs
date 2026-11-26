@@ -103,7 +103,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
             } else {
                 // Outside the header and body, on the command's name generator, as a file build elaborates it.
                 e.command_aux_name_idx = 1;
-                e.with_command_aux_names(|e| e.elab_declaration(&decl, &vars))
+                e.with_command_aux_names(|e| e.elab_declaration(&decl, &vars, crate::elab::command::DeclarationInput::Command))
             }
         });
         // Errors Lean code logged while the declaration elaborated fail it, as a command whose log has errors fails;
