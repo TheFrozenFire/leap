@@ -385,6 +385,9 @@ pub trait Core: 'static {
     fn recursion_depth(&self) -> RecursionDepth;
     /// Install the caller's recursion context and return the enclosing context.
     fn replace_recursion_depth(&mut self, depth: RecursionDepth) -> RecursionDepth;
+    /// The core heartbeat budget (`Core.Context.initHeartbeats` and `maxHeartbeats`, in heartbeats) replaced, the
+    /// earlier one returned: a Lean caller's, which `withCurrHeartbeats` may have restarted.
+    fn replace_core_budget(&mut self, budget: (u64, u64)) -> (u64, u64);
     fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
     fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
     /// Change the current depth without saving or restoring metavariable state.
@@ -1266,6 +1269,12 @@ impl Core for Meta {
     }
     fn replace_recursion_depth(&mut self, depth: RecursionDepth) -> RecursionDepth {
         std::mem::replace(&mut self.recursion_depth, depth)
+    }
+    fn replace_core_budget(&mut self, budget: (u64, u64)) -> (u64, u64) {
+        let outer = (self.hb.core_init, self.opts.max_heartbeats * 1000);
+        self.hb.core_init = budget.0;
+        self.opts.max_heartbeats = budget.1 / 1000;
+        outer
     }
     fn exit_depth(&mut self) {
         self.depth -= 1;

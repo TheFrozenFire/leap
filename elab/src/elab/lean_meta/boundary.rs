@@ -369,6 +369,13 @@ pub(super) fn core_recursion_depth(ctx: O) -> crate::core::RecursionDepth {
     }
 }
 
+/// The heartbeat budget of a Lean call (`Core.Context.Cold.initHeartbeats` and `maxHeartbeats`), which
+/// `withCurrHeartbeats` restarts, as [`crate::core::Core::replace_core_budget`] takes it.
+pub(super) fn core_heartbeat_budget(ctx: O) -> (u64, u64) {
+    let nat = |o| unsafe { Ref::from_raw(o).cast::<Nat>() }.to_machine().unwrap_or(u64::MAX);
+    unsafe { (nat(ctor_get(ctor_get(ctx, 0), 6)), nat(ctor_get(ctor_get(ctx, 0), 7))) }
+}
+
 /// Continue in an existing Core reader at the native caller's current recursion depth.
 pub(super) fn core_at_depth(ctx: O, depth: u32) -> O {
     let depth = bx(depth as usize);

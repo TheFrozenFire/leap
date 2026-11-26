@@ -287,7 +287,8 @@ impl<C: Core> Elab<C> {
     pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         // `checkSystem "tactic execution"`: the heartbeats a tactic's Lean code allocated count against the next one.
         if !self.m.check_system() {
-            return Err(self.m.limit_error("tactic execution").into());
+            // Lean's `throwMaxHeartbeat` names the site `.mkSimple "tactic execution"`, shown escaped.
+            return Err(self.m.limit_error("«tactic execution»").into());
         }
         // `withoutTacticIncrementality` for a tactic not marked `incremental`.
         let incremental = self.tac_incremental;
