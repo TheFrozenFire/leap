@@ -1155,6 +1155,13 @@ fn const2modidx_reads_as_a_map() {
     check_project(&[("CompPoly", include_str!("fixtures/const2modidx_keys.lean"))]);
 }
 
+/// The splitter of a matcher Lean code made and compiled (a linear `BEq`'s `match_on_same_ctor`) compiles in that
+/// matcher's realization environment.
+#[test]
+fn linear_beq_splitter_compiles() {
+    check_project(&[("CompPoly", include_str!("fixtures/linear_beq_splitter.lean"))]);
+}
+
 /// Compiled code that applies an erased proof gets the erased value back.
 #[test]
 fn erased_proof_application() {
