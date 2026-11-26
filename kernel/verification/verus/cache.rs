@@ -4,6 +4,8 @@ use vstd::prelude::*;
 #[cfg(not(cache_shared_source))]
 include!("../../src/verified_macros.rs");
 #[cfg(not(cache_shared_source))]
+include!("../../src/verified_engine_macros.rs");
+#[cfg(not(cache_shared_source))]
 #[path="../../src/verified_cache.rs"] mod verified_cache;
 #[cfg(not(cache_shared_source))]
 use verified_cache::encoded;
