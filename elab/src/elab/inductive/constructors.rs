@@ -77,7 +77,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn check_ctor_result(&mut self, name: Name, ind: Expr, result: Expr) -> R<()> {
         if self.m.st_ref().app_fn(result) != ind {
             let ty = self.m.infer(ind)?;
-            let ty = self.whnf_d(ty);
+            let ty = self.whnf_d(ty)?;
             let application = if matches!(self.m.st_ref().get(ty), E::Pi(..)) { " an application of" } else { "" };
             let msg = crate::md!["Unexpected resulting type for constructor `", crate::meta::msg_data::MsgData::Name(name), "`: Expected", application, crate::meta::msg_data::MsgData::Indent(ind), "\nbut found", crate::meta::msg_data::MsgData::Indent(result)];
             return self.throw_named("lean.ctorResultingTypeMismatch", msg);

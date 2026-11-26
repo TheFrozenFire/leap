@@ -2016,15 +2016,20 @@ impl Meta {
         self.push_local_kind(name, ty, val, BI::Default, nondep, LocalKind::ImplDetail)
     }
     fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
-        let inst = kind == LocalKind::Default && self.is_class(ty).is_some();
+        let inst = kind == LocalKind::Default && self.local_instance_class(ty);
         self.push_decl(name, ty, val, bi, nondep, kind, inst)
     }
     /// Add a local Lean code declared to the current context: a local instance when its type is a class, as Lean's
     /// `withLocalDecl`, `withLetDecl` and `intro` make it whatever its kind, except a recursive declaration's own
     /// local, which `withAuxDecl` binds as no local instance.
     pub fn push_lean_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
-        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
         self.push_decl(name, ty, val, bi, nondep, kind, inst)
+    }
+    /// Whether a local of type `ty` is a local instance: its type a class (`withNewFVar`'s `isClass?`). Binding
+    /// a local cannot fail here, so a type whose class `isClass?` cannot decide binds no local instance.
+    fn local_instance_class(&mut self, ty: Expr) -> bool {
+        matches!(self.is_class(ty), Ok(Some(_)))
     }
     /// Whether a local of kind `kind` Lean code declared can be a local instance (`push_lean_local`).
     fn lean_local_instance(kind: LocalKind) -> bool {
@@ -2049,7 +2054,7 @@ impl Meta {
     /// context (a local instance as `push_lean_local` decides).
     pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) {
         debug_assert_eq!(self.fvars[x as usize].home, UNDECLARED);
-        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
         self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind };
         let c = self.push_node(self.lctx, x);
         self.fvars[x as usize].home = c;
@@ -2177,9 +2182,36 @@ impl Meta {
     /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
     /// including its membership in the metavariable's local instances.
     fn instantiate_lctx_mvars(&mut self, ctx: Ctx) -> (Ctx, FxHashMap<u32, u32>) {
-        let mut nodes = Vec::with_capacity(self.ctx_len(ctx) as usize);
+        self.map_lctx_suffix(ctx, Ctx(0), |me, prefix, ty, val| {
+            (me.instantiate_mvars_in(prefix, ty), val.map(|v| me.instantiate_mvars_in(prefix, v)))
+        })
+    }
+
+    /// Strip binder annotations from the context after `base`, retaining the original declarations in other contexts.
+    pub(crate) fn cleanup_lctx_types(&mut self, ctx: Ctx, base: Ctx) -> Ctx {
+        let mut first = ctx;
+        let mut current = ctx;
+        while current != base {
+            let node = self.ctx_nodes[current.0 as usize];
+            let ty = self.fvars[node.fvar as usize].ty;
+            if self.cleanup_annotations(ty) != ty {
+                first = node.prev;
+            }
+            current = node.prev;
+        }
+        if first == ctx {
+            return ctx;
+        }
+        self.map_lctx_suffix(ctx, first, |me, _, ty, val| (me.cleanup_annotations(ty), val)).0
+    }
+
+    fn map_lctx_suffix(
+        &mut self, ctx: Ctx, base: Ctx,
+        mut f: impl FnMut(&mut Self, Ctx, Expr, Option<Expr>) -> (Expr, Option<Expr>),
+    ) -> (Ctx, FxHashMap<u32, u32>) {
+        let mut nodes = Vec::with_capacity((self.ctx_len(ctx) - self.ctx_len(base)) as usize);
         let mut prefix = ctx;
-        while prefix.0 != 0 {
+        while prefix != base {
             nodes.push(prefix);
             prefix = self.ctx_nodes[prefix.0 as usize].prev;
         }
@@ -2187,12 +2219,9 @@ impl Meta {
         for original in nodes.into_iter().rev() {
             let node = self.ctx_nodes[original.0 as usize];
             let decl = self.fvars[node.fvar as usize].clone();
-            let ty = self.instantiate_mvars_in(prefix, decl.ty);
+            let (ty, val) = f(self, prefix, decl.ty, decl.val);
             let ty = self.st.remap_fvars(ty, &changed);
-            let val = decl.val.map(|v| {
-                let v = self.instantiate_mvars_in(prefix, v);
-                self.st.remap_fvars(v, &changed)
-            });
+            let val = val.map(|v| self.st.remap_fvars(v, &changed));
             if prefix == node.prev && ty == decl.ty && val == decl.val {
                 prefix = original;
                 continue;
@@ -2542,6 +2571,18 @@ impl Meta {
                 self.user_names.insert(user_name, m);
             }
         }
+        self.trail.push(Undo::Redeclare(m, Box::new(old)));
+        self.assign_epoch += 1;
+        self.undo_epoch += 1;
+        self.mark_m(m);
+    }
+    /// Set `m`'s `MetavarDecl.numScopeArgs`, as a declaration Lean made carries it.
+    pub fn set_num_scope_args(&mut self, m: u32, n: u32) {
+        if self.mvars[m as usize].num_scope_args == n {
+            return;
+        }
+        let old = self.mvars[m as usize].clone();
+        self.mvars[m as usize].num_scope_args = n;
         self.trail.push(Undo::Redeclare(m, Box::new(old)));
         self.assign_epoch += 1;
         self.undo_epoch += 1;

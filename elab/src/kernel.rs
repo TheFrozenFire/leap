@@ -1081,8 +1081,8 @@ impl crate::meta::Meta {
         let saved = self.lctx;
         let exporting = std::mem::replace(&mut self.exporting, false);
         let result = self.with_transparency(crate::meta::Transparency::All, |m| {
-            let (xs, body) = m.forall_telescope_reducing(ty);
-            let body = m.whnf(body);
+            let (xs, body) = m.forall_telescope_reducing(ty)?;
+            let body = m.whnf(body)?;
             m.mk_forall(&xs, body)
         });
         self.exporting = exporting;
@@ -1098,7 +1098,10 @@ impl crate::meta::Meta {
         let Some(&last) = recursive.last() else { return Ok(minor) };
         let saved = self.lctx;
         // A specialized nested constructor still refers to the enclosing block's parameters.
-        let mut locals = outer.map_or_else(Vec::new, |(header, count)| self.forall_bounded(header, count));
+        let mut locals = match outer {
+            Some((header, count)) => self.forall_bounded(header, count).map_err(|e| format!("{e:?}"))?,
+            None => Vec::new(),
+        };
         let mut ids: Vec<_> = locals.iter().map(|&x| self.fvar_id(x)).collect();
         let mut body = ty;
         let mut fields = recursive.into_iter().peekable();

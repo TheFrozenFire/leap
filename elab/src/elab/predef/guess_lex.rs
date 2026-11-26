@@ -143,7 +143,7 @@ impl<C: Core> Elab<C> {
                 let mut ret = Vec::new();
                 for &x in &xs {
                     let so = self.mk_size_of(x)?;
-                    let w = self.whnf_d(so);
+                    let w = self.whnf_d(so)?;
                     if matches!(self.m.st_ref().get(w), E::Nat(_) | E::BigNat(_)) {
                         continue;
                     }
@@ -266,7 +266,7 @@ impl<C: Core> Elab<C> {
             let t = self.m.infer(e)?;
             let saved = self.m.lctx();
             let r = (|| {
-                let (xs, _) = self.m.forall_telescope_reducing(t);
+                let (xs, _) = self.m.forall_telescope_reducing(t)?;
                 let b = self.m.st().apps(e, &xs);
                 let eta = self.m.mk_lambda(&xs, b)?;
                 Ok::<_, crate::meta::Ex>(eta)

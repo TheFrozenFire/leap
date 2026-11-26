@@ -599,7 +599,7 @@ impl<C: Core> Elab<C> {
                 let saved2 = self.m.lctx();
                 let value = (|| {
                     let (xs, body) = self.m.forall_telescope(eq.ty);
-                    let Some((_, _, rhs)) = self.match_eq(body) else { return err("eq_def is not an equation") };
+                    let Some((_, _, rhs)) = self.match_eq(body)? else { return err("eq_def is not an equation") };
                     self.m.mk_lambda(&xs, rhs)
                 })();
                 self.m.set_lctx(saved2);
@@ -621,7 +621,7 @@ impl<C: Core> Elab<C> {
             for (i, p) in preds.iter().enumerate() {
                 let saved2 = self.m.lctx();
                 let m = (|| {
-                    let (params, _) = self.forall_bounded(p.ty, perms.perms[i].len());
+                    let (params, _) = self.forall_bounded(p.ty, perms.perms[i].len())?;
                     let fx = super::fixed_params::pick_fixed(&perms.perms[i], &params);
                     let ys = super::fixed_params::pick_varying(&perms.perms[i], &params);
                     if fx.len() != fixed.len() {
@@ -636,7 +636,7 @@ impl<C: Core> Elab<C> {
                     let tuple = self.dev_pack(summand, &ys)?;
                     let arg = self.dev_inject(dom, i, n, tuple)?;
                     let body = self.m.st().beta(packed_i, &[arg]);
-                    let body = self.m.whnf_core(body);
+                    let body = self.m.whnf_core(body)?;
                     self.m.mk_lambda(&params, body)
                 })();
                 self.m.set_lctx(saved2);
@@ -1129,7 +1129,7 @@ pub fn matcher_transform_check<C: Core>(e: &mut Elab<C>) {
         let Some(c) = e.m.find(m).cloned() else { continue };
         let saved = e.m.lctx();
         let r = (|| {
-            let (xs, _) = e.m.forall_telescope_reducing(c.ty);
+            let (xs, _) = e.m.forall_telescope_reducing(c.ty)?;
             let us: Vec<crate::level::Level> = c.lparams.iter().map(|&p| e.m.st().lv.param(p)).collect();
             let f = e.m.st().cnst(m, &us);
             let app = e.m.st().apps(f, &xs);
@@ -1359,7 +1359,7 @@ pub fn rec_census<C: Core>(e: &mut Elab<C>) {
         }
         let Some(&ind) = inds.first() else { continue };
         let Some(ity) = e.m.env().get(ind).map(|k| k.ty) else { continue };
-        let pred = e.is_inductive_predicate(ity);
+        let Ok(pred) = e.is_inductive_predicate(ity) else { continue };
         let name = e.m.st_ref().names.display(c);
         let root = name.split('.').next().unwrap_or("").to_string();
         *by_root.entry((root, pred)).or_default() += 1;

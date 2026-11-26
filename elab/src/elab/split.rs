@@ -216,7 +216,9 @@ impl<C: Core> Elab<C> {
         if self.m.opts().trace_meta.enabled(TraceClass::SplitIf) {
             self.capture_trace("Meta.Tactic.splitIf", &[TracePart::Text("splitting on "), TracePart::Expr(inst)])?;
         }
-        let (gp, gn) = self.by_cases_dec(g, cond, inst, h, tags)?;
+        let target = self.goal_type(g);
+        let u = self.m.get_level(target)?;
+        let (gp, gn) = self.by_cases_dec(g, cond, inst, u, h, tags)?;
         let new_gp = self.simp_if_goal(gp, hyp, false, use_new_semantics)?;
         let new_gn = self.simp_if_goal(gn, hyp, false, use_new_semantics)?;
         if new_gp == gp && new_gn == gn {
@@ -391,7 +393,7 @@ impl<C: Core> Elab<C> {
             if let Some(h) = self.discharge_split_cond(ctx, prop, use_decide)? {
                 let expr = if dependent { self.m.st().beta(branch, &[h]) } else { branch };
                 let proof = self.mk_const_app(lemma, &[u], &[cond, inst, h, alpha, yes, no]);
-                return Ok(Step::Done(SRes { expr, proof: Some(proof) }));
+                return Ok(Step::Done(SRes::new(expr, Some(proof))));
             }
         }
         let r = self.simp(ctx, cond)?;
@@ -418,7 +420,7 @@ impl<C: Core> Elab<C> {
         };
         let expr = self.m.st().apps(f, &[alpha, new_cond, new_inst, new_yes, new_no]);
         let proof = self.mk_const_app(lemma, &[u], &[alpha, cond, new_cond, inst, new_inst, yes, no, h]);
-        Ok(Step::Done(SRes { expr, proof: Some(proof) }))
+        Ok(Step::Done(SRes::new(expr, Some(proof))))
     }
 
     fn discharge_split_cond(&mut self, ctx: &mut SimpCtx, prop: Expr, use_decide: bool) -> R<Option<Expr>> {
@@ -427,7 +429,7 @@ impl<C: Core> Elab<C> {
             let dec = self.mk_const_app("Decidable", &[], &[prop]);
             let Some(inst) = self.m.synth_instance(dec)? else { return err("failed to synthesize Decidable instance") };
             let d = self.mk_const_app("Decidable.decide", &[], &[prop, inst]);
-            let value = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(d));
+            let value = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(d))?;
             let tr = self.mk_const_app("Bool.true", &[], &[]);
             if value == tr {
                 let rfl = self.mk_eq_refl(tr)?;

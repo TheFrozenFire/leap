@@ -3305,6 +3305,14 @@ impl<C: Core> Elab<C> {
         Some(done.and_then(|()| self.commit_aux_since(before)))
     }
 
+    /// Whether a dependency or the module declares a command elaborator for the kind of `stx`.
+    pub(super) fn has_lean_meta_user_command(&mut self, stx: &crate::parse::stx::Stx) -> bool {
+        let Some(k) = stx.node_kind() else { return false };
+        let Some(mut meta) = Meta::enter(self) else { return false };
+        let key = NameKey(syntax::lean_name(&mut meta.rt.host, k));
+        !meta.imported(Table::Commands, key).is_empty()
+    }
+
     /// Lean's `elabCommandUsing` with the command elaborators a dependency or the module declares for the kind of
     /// `stx`, which come before Lean's own (the native elaborator's) in `commandElabAttribute`'s entries: `None`
     /// when there are none or all of them decline (`unsupportedSyntax`).
@@ -4092,28 +4100,29 @@ impl<C: Core> Elab<C> {
         None
     }
 
-    fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool) -> R<(crate::env::Const, crate::modules::Exported)> {
+    fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, export: LeanExport) -> R<(crate::env::Const, crate::modules::Exported)> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
         let st = self.m.st_ref();
         if [ty, value].iter().any(|&e| st.has_fvar(e) || st.has_mvar(e)) {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));
         }
         let kind = d.const_kind(value);
-        let export = self.lean_const_export(&d, exporting, force);
+        let export = self.lean_const_export(&d, export);
         let c = crate::env::Const { name: d.name, lparams: d.lparams, ty, kind, unsafe_: d.unsafe_ };
         Ok((c, export))
     }
 
-    /// How `addDeclCore` exports a constant Lean code adds: `exporting` is the environment's `isExporting`, `force` the
-    /// call's `forceExpose`.
-    fn lean_const_export(&self, d: &super::decl::AuxDecl, exporting: bool, force: bool) -> crate::modules::Exported {
+    /// How `addDeclCore` exports a constant Lean code adds: a private one as is under `backward.privateInPublic`, else
+    /// not at all.
+    fn lean_const_export(&self, d: &super::decl::AuxDecl, export: LeanExport) -> crate::modules::Exported {
         let thm = matches!(d.kind, super::decl::AuxKind::Thm);
         let private = self.m.st_ref().names.display(self.m.st_ref().names.root(d.name)) == "_private";
         match () {
             _ if !self.module_file => crate::modules::Exported::AsIs,
+            _ if private && export.private_in_public => crate::modules::Exported::AsIs,
             _ if private => crate::modules::Exported::Absent,
             _ if matches!(d.kind, super::decl::AuxKind::Axiom) => crate::modules::Exported::AsIs,
-            _ if !force && (thm || !exporting) => crate::modules::Exported::Axiom,
+            _ if !export.force && (thm || !export.exporting) => crate::modules::Exported::Axiom,
             _ => crate::modules::Exported::AsIs,
         }
     }
@@ -4122,24 +4131,51 @@ impl<C: Core> Elab<C> {
     /// an axiom at its type, which the elaborator goes on with, and `addAsAxiom`'s replacement for the kernel (the
     /// same axiom for a definition or a theorem whose type the kernel takes, else `axiom n : sorryAx.{1} Prop true`,
     /// which is also the preliminary constant when the type itself is refused).
-    pub(super) fn provisional_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool)
+    pub(super) fn provisional_lean_const(&mut self, d: super::decl::AuxDecl, export: LeanExport)
         -> (crate::env::Const, crate::modules::Exported, crate::kernel::worker::Fallback, Option<crate::env::Const>)
     {
+        let export = self.lean_const_export(&d, export);
+        let mut decl = d.constant();
+        decl.ty = self.m.instantiate_mvars(decl.ty);
+        let (c, fallback, replacement) = self.provisional_malformed_const(&decl);
+        (c, export, fallback, replacement)
+    }
+
+    pub(super) fn provisional_malformed_const(&mut self, d: &crate::env::Const)
+        -> (crate::env::Const, crate::kernel::worker::Fallback, Option<crate::env::Const>)
+    {
+        use crate::env::Kind;
         use crate::kernel::worker::Fallback;
-        let export = self.lean_const_export(&d, exporting, force);
-        let ty = self.m.instantiate_mvars(d.ty);
-        let clean_type = { let st = self.m.st_ref(); !st.has_mvar(ty) && !st.has_fvar(ty) };
+        let ty = d.ty;
+        let clean_type = { let st = self.m.st_ref(); !st.ex.has_any_mvar(ty) && !st.has_fvar(ty) };
         if !clean_type {
             let c = self.sorry_axiom(d.name);
-            return (c.clone(), export, Fallback::Sorry, Some(c));
+            return (c.clone(), Fallback::Sorry, Some(c));
         }
         let c = crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
-        if matches!(d.kind, super::decl::AuxKind::Def(_) | super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm) {
-            (c, export, Fallback::AtType, None)
+        if matches!(d.kind, Kind::Def { .. } | Kind::Thm { .. }) {
+            (c, Fallback::AtType, None)
         } else {
             let sorry = self.sorry_axiom(d.name);
-            (c, export, Fallback::Sorry, Some(sorry))
+            (c, Fallback::Sorry, Some(sorry))
         }
+    }
+
+    pub(super) fn native_decl_term_refusal(&mut self, c: &crate::env::Const) -> R<Option<(String, env::State)>> {
+        let st = self.m.st_ref();
+        let Some(term) = std::iter::once(c.ty).chain(c.value()).find(|&e| st.ex.has_any_mvar(e)) else { return Ok(None) };
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
+        let rt = &mut meta.rt;
+        let opts = env::State(options::caller(rt).map_err(crate::meta::Ex::trap)? as O);
+        let text = kernel_exception::decl_term_text(rt, 3, c.name, term, opts.0).map_err(crate::meta::Ex::trap)?;
+        let info = env::preliminary_constant(rt, c).map_err(crate::meta::Ex::trap)?;
+        Ok(Some((text, info)))
+    }
+
+    pub(super) fn retain_preliminary_decl(&mut self, n: Name, info: env::State, exported: crate::modules::Exported) -> R<()> {
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
+        env::retain_preliminary(&mut meta.rt, n, info, exported);
+        Ok(())
     }
 
     /// `axiom name : sorryAx.{1} Prop true`, `addAsAxiom`'s last replacement.
@@ -4806,4 +4842,13 @@ fn native_origin<C: Core>(rt: &mut Rt<MetaHost<C>>, o: &super::simp_stats::Origi
             }
         }
     }
+}
+
+/// What decides how `addDeclCore` exports the constants Lean code adds: the environment's `isExporting`, the call's
+/// `forceExpose`, and the Core context's `backward.privateInPublic`.
+#[derive(Clone, Copy)]
+pub(super) struct LeanExport {
+    pub exporting: bool,
+    pub force: bool,
+    pub private_in_public: bool,
 }
