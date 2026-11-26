@@ -310,6 +310,34 @@ impl<C: Core> Elab<C> {
         Ok(messages)
     }
 
+    /// The kernel's refusals of the declarations a command Lean code runs added (those of `effects.consts` from `from`
+    /// on), now: Lean code that reads the command's snapshot tasks (`#guard_msgs`' `.get`) waits for `addDeclCore`'s
+    /// checking task, whose kernel error is the command's message. Each is logged at its declaration (not after a
+    /// parse error, whose log discards it) and replaced in the command's constants as at the module's kernel mark.
+    pub(crate) fn report_command_kernel_refusals(&mut self, from: usize) -> R<()> {
+        let names: Vec<crate::name::Name> = self.effects.consts.get(from..).unwrap_or_default().iter().map(|c| c.name).collect();
+        if names.is_empty() {
+            return Ok(());
+        }
+        let refusals = self.m.kernel_refusals_of(&names)?;
+        for r in refusals {
+            let name = r.name(self.m.st());
+            if !self.suppressed_decls.contains(&name) {
+                let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+                match &r.report {
+                    Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep)?,
+                    None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?,
+                }
+            }
+            let mut consts = std::mem::take(&mut self.effects.consts);
+            if let Some(i) = consts.iter().position(|c| c.name == name) {
+                self.refusal_fallback(&r, name, &mut consts, i);
+            }
+            self.effects.consts = consts;
+        }
+        Ok(())
+    }
+
     /// The refused declaration `consts[i]` replaced as the kernel's refusal `r` says (`addAsAxiom`, `sorry`, dropped).
     fn refusal_fallback(&mut self, r: &crate::kernel::worker::Refusal, name: crate::name::Name, consts: &mut Vec<crate::env::Const>, i: usize) {
         use crate::kernel::worker::Fallback;
