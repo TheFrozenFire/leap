@@ -57,6 +57,19 @@ fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
 }
 
 #[test]
+fn runtime_pointer_sharing_references_floats_and_eval_errors() {
+    for (module, source) in [
+        ("CompPoly", include_str!("fixtures/runtime_sharecommon_state.lean")),
+        ("Aeneas", include_str!("fixtures/runtime_sharecommon_mpz.lean")),
+        ("CompPoly", include_str!("fixtures/runtime_st_ref_identity.lean")),
+        ("CompPoly", include_str!("fixtures/runtime_float_nan_bits.lean")),
+        ("Aeneas", include_str!("fixtures/runtime_eval_const_sorry.lean")),
+    ] {
+        check_project(&[(module, source)]);
+    }
+}
+
+#[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
     check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
 }
@@ -1559,6 +1572,12 @@ fn partial_fixpoint_hint_outside_parameters() {
     check_project(&[("CompPoly", include_str!("fixtures/partial_fixpoint_hint_context.lean"))]);
 }
 
+/// `#guard_msgs` around an `#eval` that derives the instance it needs restores the scope state the deriving added.
+#[test]
+fn guard_msgs_eval_deriving() {
+    check_project(&[("CompPoly", include_str!("fixtures/guard_msgs_eval_deriving.lean"))]);
+}
+
 /// The native elaborator's info trees name their universe metavariables `_uniq.n`, as Lean's name generator does.
 #[test]
 fn info_tree_variables_take_uniq_names() {
@@ -1576,4 +1595,11 @@ fn mk_iff_of_inductive_prop_traces() {
 #[test]
 fn is_def_eq_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/is_def_eq_traces.lean"))]);
+}
+
+/// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only
+/// component included: its instances are found.
+#[test]
+fn key_names_read_back() {
+    check_project(&[("Aeneas", include_str!("fixtures/key_name_escapes.lean"))]);
 }
