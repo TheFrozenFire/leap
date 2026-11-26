@@ -481,6 +481,7 @@ impl Input {
             i += 1;
         }
         self.views.base = modules.len();
+        self.forget_fingerprints();
         Ok(())
     }
     /// The base declaration `n` belongs to base module `module`: only modules importing it see `n`. Give it before

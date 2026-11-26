@@ -213,6 +213,8 @@ pub struct Input {
     clique: Option<Clique>,
     /// The module views of a file build.
     views: views::ModuleViews,
+    /// Value fingerprints computed so far (`declaration::fingerprint_of`).
+    pub(crate) fingerprints: crate::declaration::Fingerprints,
 }
 /// Definition records sharing an `all` list of several names, which Lean
 /// adds as one unsafe or partial mutual block. Members follow each other
@@ -270,6 +272,7 @@ impl Input {
             string_package: false,
             clique: None,
             views: views::ModuleViews::default(),
+            fingerprints: Default::default(),
         }
     }
     #[inline]
