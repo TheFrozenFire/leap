@@ -1139,3 +1139,10 @@ fn defeq_fails_with_the_type_inference_error() {
 fn macro_declaration_ranges() {
     check_project(&[("CompPoly", include_str!("fixtures/macro_rules_decl_ranges.lean"))]);
 }
+
+/// A local notation naming a section variable, elaborated by Lean tactic code, captures the declaration's section
+/// variable.
+#[test]
+fn section_variable_notation_in_lean_tactic() {
+    check_project(&[("CompPoly", include_str!("fixtures/section_var_notation_lean_tactic.lean"))]);
+}
