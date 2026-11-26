@@ -1,6 +1,7 @@
 //! `lean-rt stats LEAN_PATH MODULE...`: load the IR of the modules' import closure and count it.
 //! `lean-rt dump LEAN_PATH MODULE... -- NAME...`: print the IR of the named declarations.
-//! `lean-rt own LEAN_PATH MODULE... -- NAME...`: check the ownership discipline of the named declarations.
+//! `lean-rt own LEAN_PATH MODULE... -- NAME...`: check the ownership discipline of the named declarations (all
+//! without names), print the violations.
 use lean_rt::images::{Images, mk_name};
 use lean_rt::ir::*;
 use lean_rt::name::name_string;
@@ -163,18 +164,26 @@ fn main() {
                 self.0.len() as u32 - 1
             }
         }
-        for n in &rest[split + 1..] {
-            let Some(&d) = by_name.get(n) else { println!("{n}: no IR"); continue };
+        let mut all: Vec<&String> = rest[split + 1..].iter().collect();
+        if all.is_empty() {
+            all = by_name.iter().filter(|(_, d)| unsafe { tag(**d) } == 0).map(|(n, _)| n).collect();
+            all.sort();
+        }
+        let (mut bad, t) = (0, std::time::Instant::now());
+        for n in &all {
+            let Some(&d) = by_name.get(*n) else { println!("{n}: no IR"); continue };
             let h = unsafe { decode_head(d) };
+            if h.ext.is_some() { continue; }
             let mut names = Names(Vec::new(), Default::default());
             let c = unsafe { decode_code(&h, &mut names) };
             let params = |g: u32| by_name.get(&names.0[g as usize]).map(|&d| unsafe { decode_head(d) }.params);
             let name = |g: u32| names.0[g as usize].clone();
             match lean_rt::ownership::check(&c, &h.params, &params, &name) {
-                Ok(()) => println!("{n}: ok"),
-                Err(e) => println!("{n}: {e}"),
+                Ok(()) => if all.len() <= 100 { println!("{n}: ok") },
+                Err(e) => { bad += 1; println!("{n}: {e}") }
             }
         }
+        eprintln!("{bad} of {} declarations with violations, checked in {:?}", all.len(), t.elapsed());
     }
     if args[1] == "dump" {
         for n in &rest[split + 1..] {
