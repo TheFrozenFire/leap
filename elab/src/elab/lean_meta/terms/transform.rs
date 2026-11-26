@@ -82,21 +82,25 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
     use super::super::super as layer;
+    use super::super::super::metam::testing::{core_context, core_state};
     use super::super::testing::lean;
     use lean_rt::interp::{Kind, Own};
-    use lean_rt::view::Opt;
 
     thread_local! {
-        /// The terms the cache-miss body ran on, with the recursion depth it saw.
+        /// Pre-step calls, with the recursion depth Lean supplied.
         static STEPS: std::cell::RefCell<Vec<(usize, usize)>> = Default::default();
     }
 
     lean_rt::prim! {
-        /// The visitor's body, reduced to recording its term and depth: the term itself, or as an exception with the
-        /// first flag.
-        fn body[C: Core](_rt: H<C>, _component: Obj<Str>, _pre: Obj, e: Obj<lean::Expr>, _post: Obj, f1: u8, _f2: u8, _f3: u8, _cache: Ref<Cache>, _mctx: Ref<lean::MetaContext>, _ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, _cs: Ref<StRef<lean::CoreState>>, _w: Erased) -> Obj<IoResult<lean::Expr>> {
-            STEPS.with_borrow_mut(|log| log.push((e.borrow().addr(), cctx.curr_rec_depth().unbox())));
-            Ok(if f1 == 1 { Obj::error(e.erase()) } else { Obj::ok(e) })
+        fn pre[C: Core](rt: H<C>, e: Obj<lean::Expr>, _mctx: Obj<lean::MetaContext>, _ms: Obj<StRef<lean::MetaState>>, cctx: Obj<lean::CoreContext>, _cs: Obj<StRef<lean::CoreState>>, _w: Erased) -> Obj<IoResult<lean::TransformStep>> {
+            let ExprView::Bvar(bvar) = e.borrow().view(rt)? else { unreachable!("the fixture visits bound variables") };
+            let index = bvar.de_bruijn_index(rt)?.unbox();
+            STEPS.with_borrow_mut(|log| log.push((index, cctx.borrow().curr_rec_depth().unbox())));
+            if index % 5 == 0 {
+                let error: Fun<(Erased,), Obj> = rt.typed_fn(rt.host.fns.mk_abort_tactic_exception);
+                return Ok(Obj::error(rt.call_fn(error, (Erased,))?));
+            }
+            Ok(Obj::ok(Obj::<lean::TransformStep>::done(e)))
         }
     }
 
@@ -111,30 +115,42 @@ mod tests {
             m.rt.host.set_test_elab(&mut elab);
             let rt = &mut m.rt;
             let visitor: Fun<VisitArgs<'static>, Obj<IoResult<lean::Expr>>> = { let f = fun(rt, VISIT); rt.typed_fn(f) };
-            let miss = fns(rt).transform_visit.body.id() as usize;
-            rt.fns[miss].kind = Kind::Prim(body::<Native>().imp, Own::Typed(body::<Native>().sig));
-            rt.fns[miss].host = true;
+            let callback = rt.fun_id(lean_rt::name::mk_name_str(bx(0), "transformFixturePre"));
+            let primitive = pre::<Native>();
+            rt.fns[callback as usize].kind = Kind::Prim(primitive.imp, Own::Typed(primitive.sig));
+            rt.fns[callback as usize].host = true;
+            let pre = Obj::closure(callback, 6);
             let initial = Obj::<lean::HashMapRaw<lean::Expr, lean::Expr>>::new(Obj::small(0), Obj::array_of((0..16).map(|_| Obj::<lean::AssocList<lean::Expr, lean::Expr>>::nil())));
-            let anonymous = Obj::<lean::Name>::anonymous_impl;
-            let traces = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(0), Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil())));
-            let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), Obj::scalar(0), Obj::scalar(0), Obj::small(64), anonymous(), Obj::list_of(std::iter::empty()),
-                Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::<Opt<Any>>::none(), traces);
-            let ctx = Obj::<lean::CoreContext>::new(cold, Obj::small(7), Obj::scalar(0), false, false);
-            let (mctx, ms, cs) = (Ref::scalar(0), Ref::scalar(0), Ref::scalar(0));
+            let ctx = core_context(rt, 64);
+            let env = layer::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+            let cs = core_state(rt, env);
+            let mctx = {
+                let f = fun(rt, "Lean.Meta.instInhabitedContext");
+                let f: Fun<(), Obj<lean::MetaContext>> = rt.typed_fn(f);
+                rt.call_fn(f, ()).unwrap()
+            };
+            let ms = {
+                let f = fun(rt, "Lean.Meta.instInhabitedState");
+                let f: Fun<(), Obj<lean::MetaState>> = rt.typed_fn(f);
+                let state = rt.call_fn(f, ()).unwrap();
+                rt.new_ref(state)
+            };
             let terms: Vec<_> = (0..256).map(|i| mk_bvar(rt, (i * 23) % 79).unwrap()).collect();
             let mut results = Vec::new();
             for native in [false, true] {
                 let cache = rt.new_ref(initial.clone());
                 let mut answers = Vec::new();
-                for (i, term) in terms.iter().enumerate() {
-                    let args: VisitArgs = (Obj::scalar(0), Obj::scalar(0), u8::from(i % 5 == 0), 0, 0, term.clone(), cache.borrow(),
-                        unsafe { mctx.cast() }, unsafe { ms.cast() }, ctx.borrow(), unsafe { cs.cast() }, Erased);
+                for term in &terms {
+                    let args: VisitArgs = (pre.clone(), pre.clone(), 0, 0, 0, term.clone(), cache.borrow(),
+                        mctx.borrow(), ms.borrow(), ctx.borrow(), cs.borrow(), Erased);
                     let out = if native { rt.call_fn(visitor, args) } else { lean(rt, visitor, &[], args) }.unwrap();
-                    answers.push((out.borrow().tag(), out.borrow().erase().field(0).addr()));
+                    answers.push(out.borrow().ok().map(Ref::addr));
                 }
                 let steps = STEPS.with_borrow_mut(std::mem::take);
-                assert!(steps.iter().all(|&(_, depth)| depth == 8));
+                assert!(steps.iter().all(|&(_, depth)| depth == 1));
                 assert!(steps.len() < terms.len());
+                assert!(answers.iter().any(Option::is_none));
+                assert!(answers.iter().any(Option::is_some));
                 results.push((answers, steps));
             }
             assert_eq!(results[0], results[1]);
