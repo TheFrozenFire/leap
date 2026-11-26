@@ -84,7 +84,7 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: O, core: O
         let rest = ctor_get(pair, 1);
         let fixed_and_flags = ctor_get(rest, 1);
         (decl_name(&mut rt.host, ctor_get(fields.0, 0)), open_decls(&mut rt.host, ctor_get(pair, 0)),
-            TermReader::from_lean(ctor_get(rest, 0), ctor_get(fixed_and_flags, 0)), unbx(ctor_get(fixed_and_flags, 1)))
+            TermReader::from_lean(ctor_get(rest, 0), ctor_get(fixed_and_flags, 0)), super::nat::<u8>(ctor_get(fixed_and_flags, 1), "term reader flags out of range")?)
     };
     let check = super::fun(rt, "Leap.termChecksDeprecation");
     let check = rt.call_borrowing(check, &[term as u64])? != 0;
@@ -143,18 +143,19 @@ impl Drop for MacroStacks {
 impl<C: Core> crate::elab::Elab<C> {
     /// The syntax before each of the `n` latest expansions of the macro stack (`MacroStackElem.before`), the latest
     /// first: the native expansions, then those of the interpreted caller's stack.
-    pub(in crate::elab) fn latest_macro_befores(&mut self, n: usize) -> Vec<Syntax> {
+    pub(in crate::elab) fn latest_macro_befores(&mut self, n: usize) -> crate::meta::R<Vec<Syntax>> {
         let mut out: Vec<Syntax> = self.term_reader.expansions.iter().rev().take(n).map(|(before, _)| before.clone()).collect();
         if out.len() < n && let Some(base) = self.term_reader.macros.clone() && let Some(mut meta) = super::Meta::enter(self) {
             let mut list = base.0;
             while out.len() < n && !is_scalar(list) {
                 unsafe {
-                    out.push(syntax::of_lean(&mut meta.rt.host, ctor_get(ctor_get(list, 0), 0)));
+                    out.push(syntax::of_lean(&mut meta.rt.host, ctor_get(ctor_get(list, 0), 0))
+                        .map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?);
                     list = ctor_get(list, 1);
                 }
             }
         }
-        out
+        Ok(out)
     }
 }
 

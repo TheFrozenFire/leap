@@ -6,8 +6,9 @@ OUT/previous), OUT/newly-failing.txt: its passes this run lacks, among the files
 
 The board: per directory the files run, those stock passes (the baseline: only they count), ours among them, and ours
 when end positions are ignored; our failures grouped by the command kind they stopped at (or `output differs`, with
-the first line that differs) and by first error message, names and numbers left out; the skipped files by reason and
-the directories not run; and our instructions against stock's for the files both pass."""
+the first line that differs) and by first error message, names and numbers left out, outside the expected deviations
+(deviations.tsv: file and reason); the skipped files by reason and the directories not run; and our instructions
+against stock's for the files both pass."""
 import json, re, subprocess, sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -86,7 +87,8 @@ for d in sorted({i['dir'] for i in items}):
     o = [r for r in ours if r['dir'] == d]
     lines.append(f'| {d} | {n} | {sk} | {len(st)} | {sum(r["pass"] for r in st)} | {sum(r["pass"] for r in o)} / {len(o)} | '
                  f'{sum(r["passIgnoringEndPos"] for r in o)} / {len(o)} |')
-fails = [r for r in ours if not r['pass']]
+deviations = dict(l.split('\t', 1) for l in (Path(__file__).parent / 'deviations.tsv').read_text().splitlines())
+fails = [r for r in ours if not r['pass'] and f'{r["dir"]}/{r["name"]}.lean' not in deviations]
 by_kind, by_msg, example = Counter(), Counter(), {}
 for r in fails:
     want = (src / r['dir'] / f'{r["name"]}.lean.out.expected')
@@ -105,6 +107,9 @@ lines += ['', f'## Our failures ({len(fails)}), by where they stopped', '', '| s
 lines += [f'| {k} | {n} |' for k, n in by_kind.most_common(25)]
 lines += ['', '## By first error message', '', '| stage: command kind | message | files | e.g. |', '| --- | --- | ---: | --- |']
 lines += [f'| {k} | {m.replace("|", "∣")} | {n} | {example[(k, m)]} |' for (k, m), n in by_msg.most_common(40)]
+passing = {f'{r["dir"]}/{r["name"]}.lean' for r in ours if r['pass']}
+lines += ['', '## Expected deviations', '', '| file | reason | ours pass |', '| --- | --- | --- |']
+lines += [f'| {f} | {why} | {"yes" if f in passing else "no"} |' for f, why in sorted(deviations.items())]
 skips = Counter(i['skipped'] for i in items if i['skipped'])
 lines += ['', '## Skipped', '', '| reason | files |', '| --- | ---: |'] + [f'| {w} | {n} |' for w, n in skips.most_common()]
 dirs = json.loads((prep / 'skipped-dirs.json').read_text())

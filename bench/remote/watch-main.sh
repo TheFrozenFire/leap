@@ -10,7 +10,8 @@
 # (dashboard/collect.py, which also follows the kernel-proof branch) and measures stock's baselines again when stale
 # (stock_baselines) and writes the day's Boat spend per VM and role (spend); every minute it keeps the pool's VMs'
 # lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled for 30 minutes (stop_idle;
-# a lease or vm-wake resumes one). Runs as the user service validate-watch.
+# a lease or vm-wake resumes one); every five minutes it records whether each worker and kernel VM is busy
+# (busy_sample, for the spend table's idle hours). Runs as the user service validate-watch.
 # stock_baselines: stock's baselines whose stored measurement is stale (its key differs: the guards, the project's pins,
 # the measuring scripts changed) measured again, each kind in a user unit of its own: stock's peak memory on each
 # project's guard closure (stock-guard-memory.py, on a worker VM, into ~/code/leap-scratch/baseline-run/guard-memory),
@@ -55,6 +56,7 @@ main() {
     [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; }
     pool_keepalive
     stop_idle
+    [ $((n % 5)) != 3 ] || busy_sample &
     git -C "$repo" fetch -q origin || true
     # Workers run remote-run and land from this checkout: every five minutes it is fast-forwarded to origin/main when it
     # is on main without changes to tracked files; when it cannot be, the journal says why (once per head and reason).
