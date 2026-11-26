@@ -739,10 +739,11 @@ mod tests {
                     objects_same(a, b);
                     for field in [2, 4] {
                         let (mut av, mut bv) = (Vec::new(), Vec::new());
-                        super::super::super::super::phm::phm_all(ctor_get(a, field), &mut av);
-                        super::super::super::super::phm::phm_all(ctor_get(b, field), &mut bv);
+                        super::super::super::super::phm::phm_all::<Any, Any>(Ref::from_raw(ctor_get(a, field)).cast(), &mut av);
+                        super::super::super::super::phm::phm_all::<Any, Any>(Ref::from_raw(ctor_get(b, field)).cast(), &mut bv);
                         assert_eq!(av.len(), bv.len());
                         for ((a, _), (b, _)) in av.into_iter().zip(bv) {
+                            let (a, b) = (a.raw(), b.raw());
                             assert_eq!(tag(a), tag(b));
                             if tag(a) == 0 {
                                 assert_eq!(*ctor_scalar(a, 1, 0), *ctor_scalar(b, 1, 0));
