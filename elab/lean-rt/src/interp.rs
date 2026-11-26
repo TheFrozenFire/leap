@@ -812,20 +812,38 @@ impl<H: Host> Rt<H> {
         None
     }
 
+    /// The arguments `args`, as function `f` takes them, that are not erased: what a function of `f`'s relevant
+    /// parameters takes (an extern's `@[export]` implementation, as stock's `emitSimpleExternalCall` passes them; a
+    /// `_redArg` variant).
+    fn relevant_args(&self, f: u32, args: &[u64]) -> Vec<u64> {
+        let h = self.fns[f as usize].head.as_ref().expect("a declared signature");
+        h.params.iter().zip(args).filter_map(|(p, &a)| (p.ty != Ty::Erased).then_some(a)).collect()
+    }
+
     /// Run the original Lean implementation on the borrowed arguments received by an override.
     pub fn fallback(&mut self, args: &[u64]) -> R<u64> {
+        self.fallback_passing(args, false)
+    }
+
+    /// [`Rt::fallback`] with the arguments as the running function's declaration takes them: those it takes owned
+    /// are given.
+    pub fn fallback_given(&mut self, args: &[u64]) -> R<u64> {
+        self.fallback_passing(args, true)
+    }
+
+    fn fallback_passing(&mut self, args: &[u64], given: bool) -> R<u64> {
         let mut f = self.current();
         if let Some(&imp) = self.exported_original.get(&f) {
-            return self.call_borrowing(imp, args);
+            let args = self.relevant_args(f, args);
+            return if given { self.call(imp, &args) } else { self.call_borrowing(imp, &args) };
         }
         let reduced;
         let args = if let Some(&r) = self.reduced_original.get(&f) {
-            reduced = self.fns[f as usize].head.as_ref().expect("full-arity signature").params.iter().zip(args)
-                .filter_map(|(p, &a)| (p.ty != Ty::Erased).then_some(a)).collect::<Vec<_>>();
+            reduced = self.relevant_args(f, args);
             f = r;
             reduced.as_slice()
         } else { args };
-        if let Some(h) = &self.fns[f as usize].head {
+        if !given && let Some(h) = &self.fns[f as usize].head {
             for (p, &a) in h.params.iter().zip(args) {
                 if p.ty.is_obj() && !p.borrow {
                     inc(a as O);
@@ -966,9 +984,11 @@ impl<H: Host> Rt<H> {
         }
     }
 
-    /// The id of the function named `name`, registering the name if it is new.
+    /// The id of the function named `name`, registering the name if it is new: the runtime keeps it for good, so it
+    /// becomes persistent.
     pub fn fun_id(&mut self, name: O) -> u32 {
         if let Some(i) = self.find(name) { return i; }
+        crate::obj::mark_persistent(name);
         let i = self.fns.len() as u32;
         let (kind, host) = self.registered_kind(name);
         self.install_head(name, None, kind, host);
@@ -1302,21 +1322,28 @@ impl<H: Host> Rt<H> {
                 Ok(r)
             }
             Kind::Alias(imp) => {
-                // The caller passed arguments as the extern declares them; adapt to the implementation's.
+                // The caller passed arguments as the extern declares them. The implementation takes the relevant ones
+                // (stock's `emitSimpleExternalCall` drops the erased ones), each owned or borrowed as it declares.
                 let (ext, own) = (&self.fns[f as usize].head, &self.fns[imp as usize].head);
+                let mut passed = Vec::with_capacity(args.len());
                 let mut after = Vec::new();
-                if let (Some(e), Some(i)) = (ext, own) {
-                    for ((pe, pi), &a) in e.params.iter().zip(&i.params).zip(args) {
-                        if pe.ty.is_obj() {
-                            if pe.borrow && !pi.borrow {
-                                inc(a as O);
-                            } else if !pe.borrow && pi.borrow {
-                                after.push(a);
+                match (ext, own) {
+                    (Some(e), Some(i)) => {
+                        let relevant = e.params.iter().zip(args).filter(|(pe, _)| pe.ty != Ty::Erased);
+                        for ((pe, &a), pi) in relevant.zip(&i.params) {
+                            if pe.ty.is_obj() {
+                                if pe.borrow && !pi.borrow {
+                                    inc(a as O);
+                                } else if !pe.borrow && pi.borrow {
+                                    after.push(a);
+                                }
                             }
+                            passed.push(a);
                         }
                     }
+                    _ => passed.extend_from_slice(args),
                 }
-                let r = self.call(imp, args);
+                let r = self.call(imp, &passed);
                 for a in after {
                     dec(a as O);
                 }
@@ -2242,9 +2269,9 @@ pub fn unbox_scalar(ty: &Ty, o: O) -> u64 {
 }
 
 impl<H: Host> Rt<H> {
-    /// Report a stack overflow on this thread with its running IR functions, and let any other segmentation fault
-    /// take its default action ([`crate::segv`]); `self` must stay in place.
-    pub fn install_segv_backtrace(&self) {
+    /// Report a segmentation fault on this thread with its running IR functions, a stack overflow as stock Lean does,
+    /// and let any other take its default action ([`crate::segv`]); `self` must stay in place.
+    pub fn install_segv_handler(&self) {
         fn names<H: Host>(p: *const ()) -> String {
             let rt = unsafe { &*(p as *const Rt<H>) };
             rt.frames.iter().rev().take(12).map(|&f| rt.name_of(f)).collect::<Vec<_>>().join(" < ")
@@ -2281,7 +2308,7 @@ mod tests {
         }
         let run = |scenario: String| {
             let rt = Rt::new(TestHost);
-            rt.install_segv_backtrace();
+            rt.install_segv_handler();
             match scenario.as_str() {
                 "null" => unsafe { std::ptr::write_volatile(std::ptr::null_mut::<u64>(), 1) },
                 "kill" => unsafe { libc::kill(libc::getpid(), libc::SIGSEGV); },
@@ -2304,18 +2331,19 @@ mod tests {
     fn segmentation_faults_other_than_stack_overflows_take_their_default_action() {
         use std::os::unix::process::ExitStatusExt;
         if let Ok(s) = std::env::var("LEAN_RT_SEGV") { segv_scenario(&s); }
-        for (scenario, overflow) in [("null", false), ("kill", false), ("overflow", true), ("fiber guard", true)] {
+        // Each scenario: whether it is an overflow, and whether the kernel raised it (and the handler reports it).
+        for (scenario, overflow, reported) in [("null", false, true), ("kill", false, false), ("overflow", true, true), ("fiber guard", true, true)] {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "interp::tests::segmentation_faults_other_than_stack_overflows_take_their_default_action", "--nocapture"])
                 .env("LEAN_RT_SEGV", scenario).output().unwrap();
             let stderr = String::from_utf8_lossy(&out.stderr);
-            if overflow {
-                assert_eq!(out.status.code(), Some(128 + libc::SIGSEGV), "{scenario}: {stderr}");
-                assert!(stderr.contains("stack overflow in the meta layer"), "{scenario}: {stderr}");
-            } else {
-                assert_eq!(out.status.signal(), Some(libc::SIGSEGV), "{scenario}: {}", out.status);
-                assert!(!stderr.contains("stack overflow"), "{scenario}: {stderr}");
+            let signal = if overflow { libc::SIGABRT } else { libc::SIGSEGV };
+            assert_eq!(out.status.signal(), Some(signal), "{scenario}: {} {stderr}", out.status);
+            assert_eq!(stderr.contains("Stack overflow detected. Aborting."), overflow, "{scenario}: {stderr}");
+            for line in ["[segv] fault at ", "[segv] ip 0x", "[segv] Lean frames: ", "[segv] backtrace:"] {
+                assert_eq!(stderr.contains(line), reported, "{scenario}: {line}: {stderr}");
             }
+            if scenario == "null" { assert!(stderr.contains("[segv] fault at 0x0 (si_code 1)"), "{stderr}"); }
         }
     }
 

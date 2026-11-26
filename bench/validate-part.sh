@@ -15,14 +15,21 @@
 #   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
 #                   project the modules of rc_modules below and the project modules they import, with native code
 #                   (compiled checked, as rc-check's runtime is): OUT/rc-check/P, rc-check/P.log, and
-#                   rc-check/P.report when the run reported a reference-counting violation or a segmentation fault in
-#                   the meta layer (either ends the build), with its stack; a failed build of that elaborator is every
-#                   project's report.
+#                   rc-check/P.report when the run reported a reference-counting violation, a segmentation fault in
+#                   the meta layer or a stack overflow (each ends the build), with its stack; a failed build of that
+#                   elaborator is every project's report.
 #   rc-check-interp the same with LEAP_NATIVE=off (the interpreter): OUT/rc-check-interp/...
+#   heap-check      the same modules by the elaborator built with lean-rt's `heap-check` feature (elab/target/heap: the
+#                   free lists' integrity checked where cells are freed and taken, native code's inline allocation
+#                   included): OUT/heap-check/P, heap-check/P.log, and heap-check/P.report when the run reported a double
+#                   free or a write to a freed cell (it aborts the build) or a segmentation fault in the meta layer
 #   interp          the interpreter as the reference tier: Aeneas's verification lines and the file build of Aeneas's
 #                   CoInd and its imports, with native code (the default) and with LEAP_NATIVE=off on the same VM:
 #                   OUT/interp/{native,off}/{verification,files}, and OUT/interp/ITEM.report (ITEM verification or
 #                   files) listing the outputs that differ between the two, measurements aside.
+#   fixtures        the elaborator's fixture suite (elab/tests/checkpoints.rs), or with MODULEs the tests of it so named:
+#                   OUT/fixtures/results.jsonl (a row per test run, and whether it passed), OUT/fixtures/TEST.report
+#                   (a failed test's output), fixtures.log, and OUT/fixtures/build.report when the suite did not build.
 set -euo pipefail
 tree=$(cd "$1" && pwd)
 mkdir -p "$2"
@@ -44,10 +51,9 @@ declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/Com
 # file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log, on CPUs 0-7 (the 8-core
 # build the span models, whatever the VM's size). The build runs in a
 # cgroup of its own (a scope of the user's systemd), and DIR/memory.json gets the peak of the anonymous memory charged to
-# it, the build's processes together, as peakCgroup, and when the build reached it as peakCgroupMillis, and the own peaks
-# of its elaborator and kernel worker processes as peakElaborator and peakKernelWorker (bench/cgroup-anon-peak.py):
-# unlike the build's own samples of its process tree's PSS, they miss no short peak of a child and do not depend on what
-# earlier builds left in the page cache.
+# it, the build's processes together, as peakCgroup, and when the build reached it as peakCgroupMillis
+# (bench/cgroup-anon-peak.py): unlike the build's own samples of its process tree's PSS, it misses no short peak of a
+# child and does not depend on what earlier builds left in the page cache.
 file_build() {
   local bin=$1 p=$2 d=$3
   shift 3
@@ -59,7 +65,7 @@ file_build() {
     "$bin" build "${checkout[$p]}" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
   if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
-    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"], m["peakElaborator"], m["peakKernelWorker"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
+    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
       "$d/memory.json" "$d.peak"
   fi
   rm -f "$d.peak"
@@ -146,19 +152,63 @@ PY
     grep -q '^file build: ' "$dest.log"
     ! grep -q '^build failed: ' "$dest.log"
     ;;
-  rc-check|rc-check-interp)
+  rc-check|rc-check-interp|heap-check)
     d=$out/$part
     mkdir -p "$d"
     if [ "$part" = rc-check-interp ]; then export LEAP_NATIVE=off; fi
-    if (cd "$tree/elab" && cargo build --release -q --features lean-rt/rc-check --target-dir target/rc) > "$d/build.log" 2>&1; then
+    if [ "$part" = heap-check ]; then feature=heap-check target=heap; else feature=rc-check target=rc; fi
+    if (cd "$tree/elab" && cargo build --release -q --features "lean-rt/$feature" --target-dir "target/$target") > "$d/build.log" 2>&1; then
       for p in aeneas comppoly compstark; do
         # shellcheck disable=SC2086
-        file_build "$tree/elab/target/rc/release/leap-elab" "$p" "$d/$p" ${rc_modules[$p]}
-        sed -nE '/^(rc-check: |segmentation fault in the meta layer)/,$p' "$d/$p.log" | head -80 > "$d/$p.report"
+        file_build "$tree/elab/target/$target/release/leap-elab" "$p" "$d/$p" ${rc_modules[$p]}
+        sed -nE '/^(rc-check: |heap-check: |Stack overflow detected|\[segv\] )/,$p' "$d/$p.log" | head -80 > "$d/$p.report"
         [ -s "$d/$p.report" ] || rm "$d/$p.report"
       done
     else
-      for p in aeneas comppoly compstark; do { echo "the rc-check build failed:"; tail -40 "$d/build.log"; } > "$d/$p.report"; done
+      for p in aeneas comppoly compstark; do { echo "the $feature build failed:"; tail -40 "$d/build.log"; } > "$d/$p.report"; done
+    fi
+    ;;
+  fixtures)
+    d=$out/fixtures
+    rm -rf "$d"
+    mkdir -p "$d"
+    # A target directory of its own: cargo's release build of leap-elab for the tests would replace the measured one in
+    # target/release.
+    if (cd "$tree/elab" && cargo test --release -q --test checkpoints --no-run --target-dir target/fixtures &&
+        ./native.sh target/fixtures/release/leap-elab) > "$d/build.log" 2>&1; then
+      # The suite's temporary files (its fixture projects, and its run cache of a dependency snapshot per fixture module
+      # set, tens of GB) in a directory of its own, removed when the part ends or is stopped (run_part's limit), and
+      # before it starts after a part that was killed outright.
+      tmp=/tmp/leap-fixtures-part
+      rm -rf "$tmp"
+      mkdir "$tmp"
+      trap 'rm -rf "$tmp"' EXIT
+      trap 'exit 143' TERM INT HUP
+      (cd "$tree/elab" && TMPDIR=$tmp cargo test --release --test checkpoints --target-dir target/fixtures -- ${1:+--exact} "$@") \
+        > "$out/fixtures.log" 2>&1 || true
+      python3 - "$out/fixtures.log" "$d" <<'EOF'
+# libtest's output: each test's line (`test NAME ... ok` or FAILED), then a failed test's captured output under
+# `---- NAME stdout ----`, up to the next such header or the list of failures.
+import json, re, sys
+from pathlib import Path
+log, d = Path(sys.argv[1]).read_text(errors='replace').splitlines(), Path(sys.argv[2])
+results, output, current = {}, {}, None
+for line in log:
+    if m := re.fullmatch(r'test (\S+) \.\.\. (ok|FAILED)', line):
+        results[m.group(1)] = m.group(2) == 'ok'
+    elif m := re.fullmatch(r'---- (\S+) stdout ----', line):
+        current = output.setdefault(m.group(1), [])
+    elif line in ('failures:', 'successes:') or line.startswith('test result: '):
+        current = None
+    elif current is not None:
+        current.append(line)
+(d / 'results.jsonl').write_text(''.join(json.dumps({'test': t, 'pass': ok}) + '\n' for t, ok in sorted(results.items())))
+for t, ok in results.items():
+    if not ok:
+        (d / f'{t}.report').write_text('\n'.join(output.get(t, ['(no output)'])[:80]).strip() + '\n')
+EOF
+    else
+      { echo "the fixture suite did not build:"; tail -40 "$d/build.log"; } > "$d/build.report"
     fi
     ;;
   interp)

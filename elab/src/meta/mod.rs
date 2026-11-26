@@ -12,6 +12,7 @@ pub mod fvbound;
 pub mod infer;
 pub mod inst;
 pub mod kabstract;
+mod let_to_have;
 pub mod levels;
 pub mod mpool;
 pub(crate) mod projection;
@@ -54,14 +55,20 @@ pub enum Transparency {
 }
 
 /// An error message: its text, and for a message made of terms, its structure in the local context it was made in,
-/// from which Lean code receives the error as Lean raises it, for Lean's pretty printer to render.
+/// from which Lean code receives the error as Lean raises it, for Lean's pretty printer to render. An exception Lean
+/// code threw keeps its `MessageData` and its reference as thrown; its text is formatted when native code reads it
+/// (`Elab::error_text`).
 #[derive(Clone)]
 pub struct ErrMsg(Box<ErrBody>);
 
 #[derive(Clone)]
 struct ErrBody {
+    /// The reference the error was raised at: none until the native scope it leaves gives it one (`set_ref`); a Lean
+    /// exception's as thrown, which a reference without a position (`.missing`) leaves to the enclosing one when it is
+    /// logged, as Lean's `logAt` does.
     reference: Option<crate::syntax::Syntax>,
-    text: String,
+    /// A Lean exception's text is formatted from its structure when first read.
+    text: std::cell::OnceCell<String>,
     structure: Option<crate::elab::lean_meta::StructuredMessage>,
     /// A Lean throw that reads no local or metavariable context, made into the structure only when the message is
     /// observed (logged, or raised into Lean code), so errors the elaborator catches and discards cost no Lean call.
@@ -195,8 +202,9 @@ pub enum Msg {
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
-    /// `throwError data`, with the terms `data` mentions.
-    Data { data: std::rc::Rc<msg_data::MsgData> },
+    /// `throwError data`, with the terms `data` mentions and the metavariables `context` (whose declarations Lean's
+    /// metavariable context must have, as `withContext` of a metavariable gives a message about it).
+    Data { data: std::rc::Rc<msg_data::MsgData>, context: Vec<u32> },
 }
 
 impl Msg {
@@ -207,9 +215,10 @@ impl Msg {
             Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
             Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
-            Msg::Data { data } => {
+            Msg::Data { data, context } => {
                 let mut roots = Vec::new();
                 data.roots(st, &mut roots);
+                roots.extend(context.iter().map(|&g| st.mvar(g)));
                 Cow::Owned(roots)
             }
         }
@@ -427,6 +436,12 @@ impl LeanThrow {
 
 impl ErrMsg {
     pub(crate) fn reference(&self) -> Option<&crate::syntax::Syntax> { self.0.reference.as_ref() }
+    /// The exception Lean code threw at `reference` with message `data`, whose text is `text` when the boundary
+    /// formatted it (a runtime error's, which native code tells by its text), else formatted when first read.
+    pub(crate) fn thrown(reference: crate::syntax::Syntax, data: crate::elab::lean_meta::StructuredMessage, text: Option<String>) -> Self {
+        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false };
+        ErrMsg(Box::new(body))
+    }
     pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
         if self.0.reference.is_none() && reference.head_pos().is_some() {
             self.0.reference = Some(reference.clone());
@@ -441,7 +456,7 @@ impl ErrMsg {
     }
     /// The message `text` whose structure is the context-free throw `msg`, made when observed.
     pub(crate) fn deferred_throw(text: String, msg: Msg) -> Self {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: Some(msg), kept_on_partial_syntax: false }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false }))
     }
     pub(crate) fn deferred(&self) -> Option<&Msg> {
         self.0.deferred.as_ref()
@@ -453,17 +468,23 @@ impl ErrMsg {
         self.0.kept_on_partial_syntax = kept;
         self
     }
-    pub fn into_text(self) -> String {
-        self.0.text
+    /// The text, unless it is a Lean exception's not formatted yet (`Elab::error_text` formats it).
+    pub fn formatted(&self) -> Option<&str> {
+        self.0.text.get().map(String::as_str)
     }
-    pub fn text(&self) -> &str {
-        &self.0.text
+    /// The text of an error the engine raised, which is native.
+    pub fn native_text(&self) -> &str {
+        self.formatted().expect("an engine error's text is native")
+    }
+    /// A Lean exception's text, formatted from its structure (`format`) on first use.
+    pub(crate) fn text_or_format(&self, format: impl FnOnce(&crate::elab::lean_meta::StructuredMessage) -> String) -> &str {
+        self.0.text.get_or_init(|| format(self.0.structure.as_ref().expect("an unformatted message is a Lean exception's")))
     }
 }
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: None, kept_on_partial_syntax: false }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false }))
     }
 }
 
@@ -473,22 +494,12 @@ impl From<&str> for ErrMsg {
     }
 }
 
-impl std::ops::Deref for ErrMsg {
-    type Target = String;
-    fn deref(&self) -> &String {
-        &self.0.text
-    }
-}
-
-impl std::fmt::Display for ErrMsg {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0.text)
-    }
-}
-
 impl std::fmt::Debug for ErrMsg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&self.0.text, f)
+        match self.formatted() {
+            Some(text) => std::fmt::Debug::fmt(text, f),
+            None => f.write_str("<a Lean exception's message>"),
+        }
     }
 }
 
@@ -496,6 +507,11 @@ impl Ex {
     /// `Ex::Error` of a message's text, for `map_err`.
     pub fn error(text: impl Into<ErrMsg>) -> Ex {
         Ex::Error(text.into())
+    }
+
+    /// A failure of the Lean runtime as an error, for `map_err`.
+    pub fn trap(lean_rt::interp::Trap(text): lean_rt::interp::Trap) -> Ex {
+        Ex::error(text)
     }
 }
 
@@ -527,7 +543,8 @@ impl Ex {
     /// `try … catch` lets through.
     pub fn is_runtime(&self) -> bool {
         match self {
-            Ex::Error(m) => m.starts_with("(deterministic) timeout") || m.contains("maximum recursion depth") || crate::stack::exceeded(),
+            // A Lean exception's text is formatted at the boundary when it is a runtime error.
+            Ex::Error(m) => m.formatted().is_some_and(|m| m.starts_with("(deterministic) timeout") || m.contains("maximum recursion depth")) || crate::stack::exceeded(),
             _ => false,
         }
     }
@@ -568,14 +585,25 @@ pub struct FVarDecl {
 
 /// Lean's `LocalDeclKind`, in its constructor order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
 pub enum LocalKind {
     #[default]
     Default,
     /// A temporary variable of a macro or tactic: a let variable `whnf` unfolds whatever `zetaDelta` says.
     ImplDetail,
-    /// A recursive declaration's own local (`withAuxDecl`).
-    AuxDecl,
+    /// A recursive declaration's own local (`withAuxDecl`), with the declaration's full name when its context maps
+    /// it to one (`LocalContext.auxDeclToFullName`; a context Lean code assembles from declarations may not).
+    AuxDecl(Option<Name>),
+}
+
+impl LocalKind {
+    /// The constructor index of Lean's `LocalDeclKind`.
+    pub fn lean_index(self) -> u64 {
+        match self {
+            LocalKind::Default => 0,
+            LocalKind::ImplDetail => 1,
+            LocalKind::AuxDecl(_) => 2,
+        }
+    }
 }
 
 impl FVarDecl {
@@ -749,6 +777,8 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `showInferredTerminationBy`
     pub show_inferred_termination_by: bool,
+    /// `trace.Elab.definition.fixedParams`
+    pub trace_fixed_params: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
     /// `maxUniverseOffset`
@@ -835,6 +865,7 @@ impl Default for Opts {
             deep_recursive_split: true,
             defeq_use_backward: false,
             show_inferred_termination_by: false,
+            trace_fixed_params: false,
             max_rec_depth: 512,
             max_universe_offset: 32,
             inductive_auto_promote_indices: true,
@@ -898,8 +929,8 @@ impl Opts {
     /// Set option `name` to `value` as `set_option` does; options that don't change elaboration are ignored.
     pub fn set(&mut self, name: &str, value: &str) {
         let on = value == "true";
-        if name.starts_with("trace.Meta.") {
-            self.trace_meta.set(&name["trace.".len()..], on);
+        if let Some(class) = name.strip_prefix("trace.") {
+            self.trace_meta.set(class, on);
         }
         match name {
             "backward.isDefEq.respectTransparency" => self.respect_transparency = on,
@@ -955,6 +986,7 @@ impl Opts {
             "trace.Elab.structInst" => self.trace_struct_inst = on,
             "trace.Elab.structInst.modifyOp" => self.trace_modify_op = on,
             "trace.Elab.definition.body" => self.trace_definition_body = on,
+            "trace.Elab.definition.fixedParams" => self.trace_fixed_params = on,
             "trace.Elab.structure" => self.trace_structure = on,
             "trace.Elab.command" => self.trace_elab_command = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
@@ -1130,6 +1162,10 @@ impl Undone {
             self.0.pop();
         }
     }
+    /// The ranges below `n`.
+    fn below(&self, n: u32) -> Vec<(u32, u32)> {
+        self.0.iter().filter(|&&(s, _)| s < n).map(|&(s, e)| (s, e.min(n))).collect()
+    }
     /// Whether ID `id` was undone.
     pub fn contains(&self, id: u32) -> bool {
         if self.0.last().is_none_or(|&(_, e)| e <= id) { return false; }
@@ -1137,6 +1173,10 @@ impl Undone {
         self.0.get(i).is_some_and(|&(s, _)| s <= id)
     }
 }
+
+/// The undone metavariable and universe metavariable IDs among those a saved state had (`Meta::undone_below`).
+#[derive(Clone, PartialEq, Debug)]
+pub struct UndoneBelow(Vec<(u32, u32)>, Vec<(u32, u32)>);
 
 pub struct DepthScope {
     saved: Saved,
@@ -1429,6 +1469,13 @@ pub struct Meta {
     pub entry_journals: crate::shared::Shared<Vec<layers::EntryJournal>>,
     /// The modules the current declaration sees, all when none.
     pub visible: Option<crate::modules::ModuleSet>,
+    /// The modules whose constants the current declaration finds: `visible`'s, except in an environment after import
+    /// (`importEnv?`), which has the current module's constants its own lineage added (the constant index from
+    /// `import_revision`) and none of the module's entries.
+    pub visible_constants: Option<crate::modules::ModuleSet>,
+    /// The constant index right after the current module's imports (`enter_module`): its revision and length; before
+    /// a module, every constant is an import.
+    import_revision: Option<(usize, usize)>,
     /// The modules the current module's environment has, all when none (`Modules::loaded`).
     pub loaded: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.
@@ -1613,6 +1660,8 @@ impl Meta {
             layer_used: false,
             entry_journals: Default::default(),
             visible: None,
+            visible_constants: None,
+            import_revision: None,
             loaded: None,
             import_all_modules: Vec::new(),
             exporting: true,
@@ -1897,6 +1946,20 @@ impl Meta {
     }
     fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
         let inst = kind == LocalKind::Default && self.is_class(ty).is_some();
+        self.push_decl(name, ty, val, bi, nondep, kind, inst)
+    }
+    /// Add a local Lean code declared to the current context: a local instance when its type is a class, as Lean's
+    /// `withLocalDecl`, `withLetDecl` and `intro` make it whatever its kind, except a recursive declaration's own
+    /// local, which `withAuxDecl` binds as no local instance.
+    pub fn push_lean_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
+        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        self.push_decl(name, ty, val, bi, nondep, kind, inst)
+    }
+    /// Whether a local of kind `kind` Lean code declared can be a local instance (`push_lean_local`).
+    fn lean_local_instance(kind: LocalKind) -> bool {
+        !matches!(kind, LocalKind::AuxDecl(_))
+    }
+    fn push_decl(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind, inst: bool) -> Expr {
         let id = self.fvars.len() as u32;
         self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, kind });
         let c = self.push_node(self.lctx, id);
@@ -1911,11 +1974,12 @@ impl Meta {
         self.fvars.push(FVarDecl { name, ty: e, val: None, bi: BI::Default, nondep: false, home: UNDECLARED, inst: false, kind: LocalKind::Default });
         e
     }
-    /// Give the undeclared free variable `x` its declaration, added to the current context.
-    pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) {
+    /// Give the undeclared free variable `x` the declaration of kind `kind` Lean code made, added to the current
+    /// context (a local instance as `push_lean_local` decides).
+    pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) {
         debug_assert_eq!(self.fvars[x as usize].home, UNDECLARED);
-        let inst = self.is_class(ty).is_some();
-        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind: LocalKind::Default };
+        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind };
         let c = self.push_node(self.lctx, x);
         self.fvars[x as usize].home = c;
         self.lctx = c;
@@ -1990,6 +2054,18 @@ impl Meta {
             n = first.prev;
         }
         false
+    }
+    /// The position of `x`'s declaration in `ctx` (Lean's `LocalDecl.index`, declaration order), a declaration for
+    /// the same Lean free variable included.
+    pub fn local_index(&self, ctx: Ctx, x: u32) -> Option<u32> {
+        let root = self.st.fvar_root(x);
+        let mut c = ctx;
+        while c.0 != 0 && c != UNDECLARED {
+            let node = self.ctx_nodes[c.0 as usize];
+            if node.fvar == x || self.st.fvar_root(node.fvar) == root { return Some(node.len); }
+            c = node.prev;
+        }
+        None
     }
     /// The immutable declaration representing this Lean FVarId in `ctx`.
     pub fn local_fvar(&self, ctx: Ctx, x: u32) -> Option<u32> {
@@ -2451,6 +2527,24 @@ impl Meta {
             _ => None,
         }).collect())
     }
+    /// The undone IDs among the metavariables and universe metavariables of `s`, for `grew_since`.
+    pub fn undone_below(&self, s: &Saved) -> UndoneBelow {
+        UndoneBelow(self.undone.0.below(s.mvars), self.undone.1.below(s.lmvars))
+    }
+    /// Whether the state extends `s` by new metavariables and new assignments alone: the trail kept `s`, none of the
+    /// metavariables of `s` was undone since (`undone`, what `undone_below` gave at `s`), and the trail since assigns
+    /// those only anew, without assigning one again, redeclaring, renaming or changing the kind of one.
+    pub fn grew_since(&self, s: &Saved, undone: &UndoneBelow) -> bool {
+        if s.trail > self.trail.len() || self.floor_since(s) != s.trail || self.undone_below(s) != *undone {
+            return false;
+        }
+        self.trail[s.trail..].iter().all(|u| match *u {
+            Undo::Assign(_) | Undo::Zeta(_) | Undo::Delayed(_, None) | Undo::LAssign(_, None) => true,
+            Undo::SetAssignment(m, _) | Undo::Delayed(m, Some(_)) | Undo::Kind(m, _) | Undo::UserName(m, _)
+            | Undo::Reassign(m, _) | Undo::Redeclare(m, _) => m >= s.mvars,
+            Undo::LAssign(m, Some(_)) | Undo::LReassign(m, _) | Undo::LRedeclare(m, _) => m >= s.lmvars,
+        })
+    }
     /// The lowest point the trail went down to since `s` was saved.
     fn floor_since(&self, s: &Saved) -> usize {
         let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
@@ -2795,7 +2889,9 @@ impl Meta {
             self.synth.clear_scope_caches();
         }
     }
+    /// Lean's `postponeIsLevelDefEq`.
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
+        self.trace_leaf(trace::Class::LevelDefEqStuck, |_| crate::md![msg_data::MsgData::Level(lhs), " =?= ", msg_data::MsgData::Level(rhs)]);
         self.postponed.push(Postponed { lhs, rhs, origin: None });
     }
     pub fn take_postponed(&mut self) -> Vec<Postponed> {
@@ -2896,6 +2992,17 @@ impl Meta {
         let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
         let infer_memo = std::mem::replace(&mut self.infer_memo, empty_infer_memo());
         CanUnfoldSaved { p: self.can_unfold_custom.replace(p), caches, memo, infer_memo }
+    }
+    /// Unfold definitions by the transparency alone until `exit_can_unfold` restores the custom predicate, if any, on
+    /// fresh caches (Lean's fresh `Meta.Context` of a `realizeValue`).
+    pub fn suspend_can_unfold(&mut self) -> Option<CanUnfoldSaved> {
+        self.can_unfold_custom.as_ref()?;
+        let ticks = self.caches.ticks;
+        let caches = std::mem::take(&mut self.caches);
+        self.caches.ticks = ticks;
+        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
+        let infer_memo = std::mem::replace(&mut self.infer_memo, empty_infer_memo());
+        Some(CanUnfoldSaved { p: self.can_unfold_custom.take(), caches, memo, infer_memo })
     }
     pub fn exit_can_unfold(&mut self, saved: CanUnfoldSaved) {
         let ticks = self.caches.ticks;

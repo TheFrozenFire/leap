@@ -715,7 +715,7 @@ impl Meta {
         let err = |q: &mut QLog, x: &Ex| match x {
             Ex::Error(s) => {
                 q.rec.b(1);
-                q.rec.bytes(s.as_bytes());
+                q.rec.bytes(s.native_text().as_bytes());
             }
             Ex::Stuck => q.rec.b(2),
             Ex::Postpone => q.rec.b(3),

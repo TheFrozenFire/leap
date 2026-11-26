@@ -6,7 +6,7 @@
 ~/sites/leap/current (index.html beside this script, and data.json). Every lane runs it at its end; a first run
 backfills every finished run on disk. Reads nothing but those directories' boards and outputs."""
 import fcntl, json, re, statistics, subprocess, sys, time, urllib.error, urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -23,7 +23,7 @@ WEBROOT = SITE / 'current'
 PROJECTS = ('aeneas', 'comppoly', 'compstark')
 STAGES = ('load', 'parse', 'elaborate', 'compile', 'check', 'write')
 RUN = re.compile(r'^\d{4}-\d{4}-[0-9a-f]{7,}$')
-# A daily run whose board has not changed for longer than its service may run is over.
+# A dependency run whose board has not changed for longer than its service may run is over.
 DAILY_DONE = 26 * 3600
 
 
@@ -355,25 +355,53 @@ def leaderboard(records):
             'time': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'input': test['sha256'], 'checkers': checkers}
 
 
+AGENT_TIME = HOME / 'code/agents/tools/agent-time/agent_time.py'
+TEAMS = {'mcp:c642a784-edbe-43e6-80d7-5aeeb869d4c9': 'leap', 'mcp:0e086405-7fd0-47ae-b6f9-0ea87f294c3d': 'kernel'}
+AGENTS_SINCE = datetime(2026, 11, 18, tzinfo=timezone.utc)
+AGENT_HOURS_PER_COLLECTION = 3
+
+
+def agent_hours(seen):
+    """Hourly records of the teams' agents (their sessions in TEAMS' T3 projects): each session's seconds per category
+    in the hour, from agent_time.py. The complete hours since AGENTS_SINCE not in SEEN, newest first, at most
+    AGENT_HOURS_PER_COLLECTION per collection (each takes agent_time.py some 20 seconds)."""
+    end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    done = 0
+    while end > AGENTS_SINCE and done < AGENT_HOURS_PER_COLLECTION:
+        hour = end - timedelta(hours=1)
+        if ('agents', hour.isoformat()) not in seen:
+            rows = json.loads(subprocess.run([sys.executable, '-B', str(AGENT_TIME), 'all', '--json', '--since', hour.isoformat(),
+                                              '--until', end.isoformat()], capture_output=True, text=True, check=True).stdout)
+            yield {'source': 'agents', 'run': hour.isoformat(), 'time': end.isoformat(),
+                   'sessions': [{'id': r['id'], 'session': r['session'], 'team': TEAMS[r['project']], 'seconds': r['seconds']}
+                                for r in rows if r['project'] in TEAMS]}
+            done += 1
+        end = hour
+
+
 def finished_runs():
     """(source, directory, reader) of every finished run on disk."""
     now = time.time()
     for d in sorted((SCRATCH / 'validate').iterdir()):
         if RUN.match(d.name) and (d / 'passes.txt').is_file() and (d / 'revision').is_file():
             yield 'validate', d, validation
-    pending = text(SCRATCH / 'remote/deps-pending').strip()
+    pending = {text(f).strip() for f in (SCRATCH / 'remote/deps-pending').glob('*')}
     for d in sorted((SCRATCH / 'validate-deps').iterdir()):
         board = d / 'board.txt'
         if RUN.match(d.name) and board.is_file() and \
-                ((d / 'finished').exists() or (str(d) != pending and now - board.stat().st_mtime > DAILY_DONE)):
+                ((d / 'finished').exists() or (str(d) not in pending and now - board.stat().st_mtime > DAILY_DONE)):
             yield 'deps', d, deps
     for d in sorted((SCRATCH / 'kernel-arena/runs').glob('*')):
         if RUN.match(d.name) and (d / 'finished').exists():
             yield 'arena', d, arena
     for d in sorted((SCRATCH / 'lean-tests/runs').iterdir()):
         board = d / 'board.md'
-        if RUN.match(d.name) and board.is_file() and \
-                ((d / 'finished').exists() or now - board.stat().st_mtime > DAILY_DONE):
+        if not RUN.match(d.name) or not board.is_file():
+            continue
+        # Checkpointed runs write progress boards and mark completion explicitly. Legacy boards require both shard outputs.
+        shards = (d / f'ours-{k}.jsonl' for k in range(2))
+        if (d / 'finished').is_file() or (not (d / 'generation').is_file() and
+                                         all(f.is_file() and f.stat().st_size for f in shards)):
             yield 'tests', d, lean_tests
 
 
@@ -400,6 +428,10 @@ def main():
                 print(f'collected {source} {d.name}')
             for record in kernel_proof_records(seen):
                 history.write(json.dumps(record, sort_keys=True) + '\n')
+                records.append(record)
+            for record in agent_hours(seen):
+                history.write(json.dumps(record, sort_keys=True) + '\n')
+                history.flush()
                 records.append(record)
             if (record := leaderboard(records)):
                 history.write(json.dumps(record, sort_keys=True) + '\n')
@@ -436,7 +468,7 @@ def main():
             atomic_write(WEBROOT / 'aeneas-e2e.json', json.dumps(
                 {k: c[k] for k in ('validation', 'revision', 'sources', 'roots')}, indent=1) + '\n')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
-        data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e', 'kernel', 'arena', 'leaderboard')}
+        data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e', 'kernel', 'arena', 'leaderboard', 'agents')}
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
 

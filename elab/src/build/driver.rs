@@ -199,6 +199,11 @@ fn build_with(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pa
     let deps = out.join("deps");
     let (dexport, dmeta, visibility) = layout.deps_dirs(export, meta, &deps);
     let mut settings = super::options::resolve(project, lake_workspace, &deps, &targets);
+    #[derive(serde::Deserialize)]
+    struct Precompile { precompile: bool }
+    crate::elab::lean_meta::precompiled::set_precompiled(settings.iter()
+        .filter(|(_, row)| serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
+        .map(|(m, _)| m.clone()));
     let roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
@@ -739,6 +744,7 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     cx.e.m.opts = cx.e.m.project_opts;
     let name = cx.e.m.st.names.of(m);
     cx.e.m.enter_module(name);
+    cx.e.refused_consts.clear();
     // Lean code run for the module sees what a build of it imports, as the engine does.
     let (view, order) = (cx.e.m.module_view(), cx.e.m.module_import_order());
     crate::elab::lean_meta::enter_module(&cx.e, &view, &order);
@@ -803,6 +809,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     for k in 0.. {
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
+        // The parser reads the scope's `doc.verso` options.
+        fe.file.verso = e.scope_option("doc.verso").as_deref() == Some("true");
+        fe.file.verso_module = e.scope_option("doc.verso.module").map(|v| v == "true");
         let stx = {
             let mut src = Src::new(&mut *e, boot);
             fe.next_command(&mut cx.ps, &mut src)
@@ -875,8 +884,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
             } else { r };
             stages.elaborated(i0, meta0, kernel0);
             if profiling { profile_command(m, cmd_line, false); }
-            // `withLogging`: the command's exception is logged, and the next command elaborates.
-            if let Err(x) = r {
+            // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
+            // elaborates.
+            if let Err(x) = r.or_else(|x| if matches!(&x, crate::meta::Ex::Internal(i) if i.is_interrupt()) { Ok(()) } else { Err(x) }) {
                 if crate::stack::take_exceeded() {
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: "declined: recursion depth".into() });
                 }
@@ -971,6 +981,15 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         stages.check += crate::instr::count_with_workers() - i0;
         if let Err(reason) = r {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
+    }
+    // The module's checked constants are what its exported entries are made from and what importers load: one Lean's
+    // environment kept as the preliminary constant of a declaration the kernel refused is `addAsAxiom`'s axiom (unless
+    // Lean code declared the name again). The kernel has the module's constants already.
+    for n in std::mem::take(&mut cx.e.refused_consts) {
+        let Some(c) = consts.iter().rev().find(|c| c.name == n) else { continue };
+        if cx.e.m.env.get(n).is_some_and(|e| std::mem::discriminant(&e.kind) != std::mem::discriminant(&c.kind)) {
+            cx.e.m.install_checked_const(c.clone());
         }
     }
     let i0 = crate::instr::raw();
@@ -1346,7 +1365,7 @@ fn decode_lossy_utf8(b: &[u8]) -> String {
 /// (`whnf`) met first, is Lean's `checkSystem "whnf"`.
 fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> crate::meta::Ex {
     match x {
-        crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.starts_with("(deterministic) timeout") => e.m.limit_error("whnf"),
+        crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.formatted().is_some_and(|s| s.starts_with("(deterministic) timeout")) => e.m.limit_error("whnf"),
         x => x,
     }
 }
@@ -1358,7 +1377,7 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
         return "declined: recursion depth".to_string();
     }
     match lean_exception(e, x) {
-        Ex::Error(s) => s.into_text(),
+        Ex::Error(s) => e.error_text(&s).to_owned(),
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
         Ex::Internal(ex) => ex.name,
@@ -1384,15 +1403,16 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let (st, stock_consts) = crate::ingest::read_module(crate::env::Store::empty(), &read(cx.stock_export.join(format!("{stock}.bin"))));
     let (st, our_consts) = crate::ingest::read_module(st, &bin);
-    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts);
     let stock_jsonl = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
-    super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
     let stock_visibility: serde_json::Value = serde_json::from_str(&cx.visibility[&stock]).expect("visibility.jsonl");
     let our_visibility = super::equiv::visibility(&cx.e.m, consts);
     let names = &cx.e.m.st.names;
     let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
     let our_parser = super::equiv::parser_entries(names, parser);
-    let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser]);
+    let mut env = super::equiv::BuiltModule::new(&mut cx.e.m, consts, &st.names);
+    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts, Some(&mut env));
+    super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
+    let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser], Some(&mut env));
     stages.compare += crate::instr::raw() - i0;
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     let diff = |ir: serde_json::Value| json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir,

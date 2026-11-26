@@ -39,7 +39,7 @@ stock_baselines() {
 }
 
 main() {
-  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err mismatch why inputs_said=
+  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err mismatch why inputs_said= yield yield_said=
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
@@ -84,7 +84,18 @@ main() {
     runs=$(grep -lxF "$head" "$v"/*/revision 2>/dev/null | wc -l)
     boards=$(for r in $(grep -lxF "$head" "$v"/*/revision 2>/dev/null); do [ -e "$(dirname "$r")/passes.txt" ] && echo x; done | wc -l)
     # Keep the generation alive until the lane pins it. Checks must precede creation of a run.
-    if [ "$boards" = 0 ] && [ "$runs" -lt 3 ] && [ "$running" -lt 1 ] && shared_pin; then
+    # The validation VMs also serve the other lanes' shared, worker and worker-xl jobs (the daily Lean tests, the
+    # dependency run's parts), only between validations: a validation does not start while one of theirs waits as a
+    # priority lease (an ordinary one becomes one after an hour).
+    yield=
+    for role in shared worker worker-xl; do ! priority_waiting "$role" || yield=$role; done
+    if [ -n "$yield" ]; then
+      [ "$yield_said" = "$yield" ] || echo "not starting a validation while a $yield job waits for a VM"
+      yield_said=$yield
+    else
+      yield_said=
+    fi
+    if [ "$boards" = 0 ] && [ "$runs" -lt 3 ] && [ "$running" -lt 1 ] && [ -z "$yield" ] && shared_pin; then
       if ! mismatch=$(shared_validation_check "$head" 2>&1); then
         why="waits for a matching shared generation"
         if shared_regenerating; then why="$why while a regeneration runs"; fi

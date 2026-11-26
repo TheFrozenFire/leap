@@ -1,17 +1,18 @@
 //! Lean's alpha-sharing traversal, retaining its persistent set, pointer cache and admission checks.
 use super::*;
+use super::raw::*;
 use lean_rt::interp::Own;
 use lean_rt::typed::{arg, take};
 
 struct AlphaKeys<'a, C: Core>(&'a mut Rt<H<C>>);
 
-impl<C: Core> super::super::phm::Keys for AlphaKeys<'_, C> {
+impl<C: Core> super::super::phm::Keys<Any> for AlphaKeys<'_, C> {
     type Error = lean_rt::interp::Trap;
-    fn hash(&mut self, key: O) -> R<u64> {
-        alpha_hash_of(self.0, unsafe { Ref::from_raw(key) })
+    fn hash(&mut self, key: Ref) -> R<u64> {
+        alpha_hash_of(self.0, key)
     }
-    fn equal(&mut self, key: O, other: O) -> R<bool> {
-        super::queries::alpha_eq_of(self.0, unsafe { Ref::from_raw(key) }, unsafe { Ref::from_raw(other) })
+    fn equal(&mut self, key: Ref, other: Ref) -> R<bool> {
+        super::queries::alpha_eq_of(self.0, term(key), term(other))
     }
 }
 
@@ -19,9 +20,8 @@ impl<C: Core> super::super::phm::Keys for AlphaKeys<'_, C> {
 fn alpha_insert<C: Core>(rt: &mut Rt<H<C>>, set: Obj, key: Obj, value: Obj) -> R<Obj> {
     use super::super::phm::Keys;
     let mut keys = AlphaKeys(rt);
-    let hash = keys.hash(key.borrow().raw())?;
-    let inserted = unsafe { super::super::phm::phm_insert(&mut keys, set.into_raw(), hash, 1, key.into_raw(), value.into_raw()) };
-    inserted.map(|o| unsafe { Obj::from_raw(o) })
+    let hash = keys.hash(key.borrow())?;
+    super::super::phm::phm_insert::<Any, Any, _>(&mut keys, unsafe { set.cast() }, hash, 1, key, value).map(Obj::erase)
 }
 
 fn set_insert<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -109,7 +109,8 @@ fn map_get<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// The key of `set` alpha-equivalent to `e`, unless it is the dummy constant (borrowed from the set).
 fn shared_key<'s, C: Core>(rt: &mut Rt<H<C>>, set: Ref<'s>, hash: u64, e: Ref) -> R<Option<Ref<'s>>> {
-    let Some((key, _)) = super::queries::alpha_find(rt, set, hash, e)? else { return Ok(None); };
+    let Some((key, _)) = super::queries::alpha_find(rt, unsafe { set.cast() }, hash, term(e))? else { return Ok(None); };
+    let key = key.erase();
     if tag_of(rt, key)? != CONST { return Ok(Some(key)); }
     let dummy = owned(rt.call_borrowing(rt.host.fns.alpha_dummy, &[]))?;
     Ok((!key.same(dummy.borrow())).then_some(key))
@@ -165,7 +166,7 @@ fn save_incremental_full<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 fn child_hash<C: Core>(rt: &mut Rt<H<C>>, e: Ref) -> R<u64> {
     Ok(if matches!(tag_of(rt, e)?, BVAR | FVAR | MVAR | SORT | CONST | 9) {
-        expr_data(rt, e)? as u32 as u64
+        expr_data(rt, term(e))? as u32 as u64
     } else { (e.addr() >> 3) as u64 })
 }
 
@@ -179,7 +180,7 @@ fn alpha_hash_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref) -> R<u64> {
         LET => mix_hash(if binder_byte(rt, e, 4)? != 0 { 17 } else { 19 }, mix_hash(child(rt, 2)?, child(rt, 3)?)),
         MDATA => mix_hash(13, child(rt, 1)?),
         PROJ => return rt.call_ir(rt.host.fns.alpha_hash, &[e.raw() as u64]),
-        _ => expr_data(rt, e)? as u32 as u64,
+        _ => expr_data(rt, term(e))? as u32 as u64,
     })
 }
 
@@ -209,7 +210,7 @@ impl Functions {
         let hash = alpha_hash_of(rt, e.borrow())?;
         let known = if !CACHED || matches!(t, APP | LAM | FORALL | LET | MDATA | PROJ) {
             shared_key(rt, set, hash, e.borrow())?
-        } else { super::queries::alpha_find(rt, set, hash, e.borrow())?.map(|(key, _)| key) };
+        } else { super::queries::alpha_find(rt, unsafe { set.cast() }, hash, term(e.borrow()))?.map(|(key, _)| key.erase()) };
         if let Some(r) = known.map(Ref::to_owned) {
             drop(e);
             return Ok(result(r, state));
@@ -444,18 +445,18 @@ mod tests {
                     unsafe {
                         assert_eq!(tag(actual), tag(expected));
                         if tag(actual) == 0 {
-                            assert!(eq(rt, Ref::from_raw(actual).field(0), Ref::from_raw(expected).field(0), true).unwrap());
+                            assert!(eq(rt, term(Ref::from_raw(actual).field(0)), term(Ref::from_raw(expected).field(0)), true).unwrap());
                         }
                         for (i, out) in [expected, actual].into_iter().enumerate() {
                             let state = ctor_get(out, 1);
                             inc(state); dec(states[i]); states[i] = state;
                         }
                         let (mut a, mut b) = (Vec::new(), Vec::new());
-                        super::super::super::phm::phm_all(ctor_get(states[0], 1), &mut a);
-                        super::super::super::phm::phm_all(ctor_get(states[1], 1), &mut b);
+                        super::super::super::phm::phm_all::<Any, Any>(Ref::from_raw(ctor_get(states[0], 1)).cast(), &mut a);
+                        super::super::super::phm::phm_all::<Any, Any>(Ref::from_raw(ctor_get(states[1], 1)).cast(), &mut b);
                         assert_eq!(a.len(), b.len());
                         for &(e, _) in &a {
-                            assert!(b.iter().any(|&(r, _)| eq(rt, Ref::from_raw(e), Ref::from_raw(r), true).unwrap()));
+                            assert!(b.iter().any(|&(r, _)| eq(rt, term(e), term(r), true).unwrap()));
                         }
                     }
                     dec(actual); dec(expected);
@@ -474,16 +475,16 @@ mod tests {
                     let actual = rt.call_borrowing(incremental, &[e as u64, ctx as u64, states[1] as u64]).unwrap() as O;
                     unsafe {
                         assert_eq!(tag(actual), tag(expected));
-                        if tag(actual) == 0 { assert!(eq(rt, Ref::from_raw(actual).field(0), Ref::from_raw(expected).field(0), true).unwrap()); }
+                        if tag(actual) == 0 { assert!(eq(rt, term(Ref::from_raw(actual).field(0)), term(Ref::from_raw(expected).field(0)), true).unwrap()); }
                         for (i, out) in [expected, actual].into_iter().enumerate() {
                             let state = ctor_get(out, 1);
                             inc(state); dec(states[i]); states[i] = state;
                         }
                         let (mut a, mut b) = (Vec::new(), Vec::new());
-                        super::super::super::phm::phm_all(states[0], &mut a);
-                        super::super::super::phm::phm_all(states[1], &mut b);
+                        super::super::super::phm::phm_all::<Any, Any>(Ref::from_raw(states[0]).cast(), &mut a);
+                        super::super::super::phm::phm_all::<Any, Any>(Ref::from_raw(states[1]).cast(), &mut b);
                         assert_eq!(a.len(), b.len());
-                        for &(e, _) in &a { assert!(b.iter().any(|&(r, _)| eq(rt, Ref::from_raw(e), Ref::from_raw(r), true).unwrap())); }
+                        for &(e, _) in &a { assert!(b.iter().any(|&(r, _)| eq(rt, term(e), term(r), true).unwrap())); }
                     }
                     dec(actual); dec(expected);
                 }

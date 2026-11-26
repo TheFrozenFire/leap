@@ -8,7 +8,7 @@ use crate::name::Name;
 impl<C: Core> Elab<C> {
     /// Lean's `Meta.abstractNestedProofs` with auxiliary theorems named after `base` (`withDeclNameForAuxNaming`).
     pub(super) fn abstract_nested_proofs(&mut self, e: Expr, base: Name, cache: bool) -> R<Expr> {
-        if self.m.is_proof(e) {
+        if self.m.is_proof(e)? {
             return Ok(e);
         }
         let mut memo = rustc_hash::FxHashMap::default();
@@ -21,14 +21,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `isNonTrivialProof`.
-    fn is_non_trivial_proof(&mut self, e: Expr) -> bool {
-        if !self.m.is_proof(e) {
-            return false;
+    fn is_non_trivial_proof(&mut self, e: Expr) -> R<bool> {
+        if !self.m.is_proof(e)? {
+            return Ok(false);
         }
         let (f, args) = self.m.st_ref().app_args(e);
         let nested = self.m.n("Grind.nestedProof");
         if self.m.st_ref().const_name(f) == Some(nested) {
-            return false;
+            return Ok(false);
         }
         let mut b = e;
         while let E::Lam(_, _, _, x) = self.m.st_ref().get(b) {
@@ -36,7 +36,7 @@ impl<C: Core> Elab<C> {
         }
         let (f, args2) = self.m.st_ref().app_args(b);
         let _ = args;
-        !self.is_atomic_expr(f) || args2.iter().any(|&a| !self.is_atomic_expr(a))
+        Ok(!self.is_atomic_expr(f) || args2.iter().any(|&a| !self.is_atomic_expr(a)))
     }
 
     fn anp_visit(&mut self, e: Expr, base: Name, cache: bool, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
@@ -46,7 +46,7 @@ impl<C: Core> Elab<C> {
         if let Some(&r) = memo.get(&e) {
             return Ok(r);
         }
-        let r = if self.is_non_trivial_proof(e) && !self.has_sorry(e) {
+        let r = if self.is_non_trivial_proof(e)? && !self.has_sorry(e) {
             self.abstract_proof(e, base, cache, memo)?
         } else {
             match self.m.st_ref().get(e) {

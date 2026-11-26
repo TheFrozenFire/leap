@@ -7,6 +7,7 @@
 use num_bigint::BigInt;
 use std::alloc::{Layout, alloc, dealloc};
 use std::ptr;
+use crate::layout;
 
 #[repr(C)]
 pub struct Header {
@@ -93,7 +94,8 @@ pub fn check_live(o: O, what: &str) {
     #[cfg(feature = "rc-check")]
     unsafe {
         if is_freed(o) {
-            eprintln!("rc-check: {what} of a freed object {o:?} (tag {})", (*o).tag);
+            eprintln!("rc-check: {what} of a freed object {o:?} (tag {}), in {}:\n{}", (*o).tag, crate::segv::frames(),
+                std::backtrace::Backtrace::force_capture());
             libc::raise(libc::SIGSEGV);
         }
     }
@@ -267,19 +269,24 @@ fn release_empty_chunks(f: &mut Free) -> usize {
             }
         }
         let empty = f.chunks.iter().filter(|&&chunk| {
+            #[cfg(feature = "heap-check")]
+            if (*chunk).free > (*chunk).used { heap_check::overfull(chunk as *mut u8, (*chunk).free, (*chunk).used); }
             debug_assert!((*chunk).free <= (*chunk).used);
             (*chunk).free == (*chunk).used
         }).count();
         if empty == 0 { return 0; }
         // Unlink every cell of an empty chunk before returning any chunk to the allocator.
-        for head in &mut f.heads {
+        for (_class, head) in f.heads.iter_mut().enumerate() {
             let mut link = head as *mut *mut u8;
-            let mut cell = *head;
+            let _list = link;
+            let mut cell = *link;
             while !cell.is_null() {
                 let next = *(cell as *const *mut u8);
                 let chunk = (cell as usize & !(chunk_size - 1)) as *mut Chunk;
                 if (*chunk).owner == f.owner && (*chunk).free == (*chunk).used {
                     *link = next;
+                    #[cfg(feature = "heap-check")]
+                    if link != _list { heap_check::relinked(link as *mut u8, _class); }
                 } else {
                     link = cell as *mut *mut u8;
                 }
@@ -329,6 +336,72 @@ pub fn set_heartbeats(n: u64) {
     FREE.with(|f| unsafe { (*f.get()).beats = n })
 }
 
+/// Under `heap-check`: the integrity of the small-object free lists. A free cell of `8 * class` bytes, `class` at least 2,
+/// holds after its link a check word of its address and link, and [`heap_check::FILL`] in its other words.
+#[cfg(feature = "heap-check")]
+pub mod heap_check {
+    const KEY: usize = 0x9e37_79b9_7f4a_7c15;
+    pub const FILL: usize = 0xf7ee_f7ee_f7ee_f7ee;
+
+    fn check_word(cell: usize, next: usize) -> usize {
+        next ^ cell.rotate_left(17) ^ KEY
+    }
+
+    unsafe fn holds_free_marks(cell: *mut u8, class: usize) -> bool {
+        let w = cell as *const usize;
+        unsafe { *w.add(1) == check_word(cell as usize, *w) && (2..class).all(|i| *w.add(i) == FILL) }
+    }
+
+    #[cold]
+    fn report(what: &str, cell: *mut u8, class: usize) -> ! {
+        let w = cell as *const usize;
+        let words: Vec<String> = (0..class.min(16)).map(|i| format!("{:#018x}", unsafe { *w.add(i) })).collect();
+        eprintln!("heap-check: a free cell of {} bytes at {cell:?} {what}; its words: {}\nin {}:\n{}", 8 * class,
+            words.join(" "), crate::segv::frames(), std::backtrace::Backtrace::force_capture());
+        std::process::abort()
+    }
+
+    /// Before `cell` of `8 * class` bytes joins a free list: it is not free already.
+    pub unsafe fn freeing(cell: *mut u8, class: usize) {
+        if class >= 2 && unsafe { holds_free_marks(cell, class) } {
+            report("is freed again", cell, class);
+        }
+    }
+
+    /// `cell`, of `8 * class` bytes, is free with the link it now holds.
+    pub unsafe fn mark(cell: *mut u8, class: usize) {
+        if class < 2 { return; }
+        let w = cell as *mut usize;
+        unsafe {
+            *w.add(1) = check_word(cell as usize, *w);
+            for i in 2..class { *w.add(i) = FILL; }
+        }
+    }
+
+    /// `cell`, of `8 * class` bytes, leaves its free list: it holds what freeing it left.
+    pub unsafe fn taking(cell: *mut u8, class: usize) {
+        if class >= 2 && !unsafe { holds_free_marks(cell, class) } {
+            report("was written after it was freed", cell, class);
+        }
+    }
+
+    /// Chunk reclamation found more free bytes on this thread's lists in the chunk at `chunk` than it ever handed out:
+    /// a cell of it is on the lists twice.
+    #[cold]
+    pub fn overfull(chunk: *mut u8, free: usize, used: usize) -> ! {
+        eprintln!("heap-check: the chunk at {chunk:?} has {free} bytes on the free lists of the {used} it handed out (a cell \
+            listed twice)\nin {}:\n{}", crate::segv::frames(), std::backtrace::Backtrace::force_capture());
+        std::process::abort()
+    }
+
+    /// `cell`, of `8 * class` bytes, links to another cell now: its check word follows.
+    pub unsafe fn relinked(cell: *mut u8, class: usize) {
+        if class < 2 { return; }
+        let w = cell as *mut usize;
+        unsafe { *w.add(1) = check_word(cell as usize, *w) }
+    }
+}
+
 #[inline(always)]
 unsafe fn raw_alloc(sz: usize) -> O {
     if sz > SMALL {
@@ -340,6 +413,8 @@ unsafe fn raw_alloc(sz: usize) -> O {
         f.beats += 1;
         let h = f.heads[c];
         if !h.is_null() {
+            #[cfg(feature = "heap-check")]
+            heap_check::taking(h, c);
             f.heads[c] = *(h as *mut *mut u8);
             return h as O;
         }
@@ -423,9 +498,13 @@ unsafe fn raw_free(o: O, sz: usize) {
             return;
         }
         let c = (sz + 7) / 8;
+        #[cfg(feature = "heap-check")]
+        heap_check::freeing(o as *mut u8, c);
         FREE.with(|f| {
             let f = &mut *f.get();
             *(o as *mut *mut u8) = f.heads[c];
+            #[cfg(feature = "heap-check")]
+            heap_check::mark(o as *mut u8, c);
             f.heads[c] = o as *mut u8;
         });
     }
@@ -480,7 +559,7 @@ pub unsafe fn ctor_num_objs(o: O) -> usize {
 }
 #[inline(always)]
 pub unsafe fn ctor_objs(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(8) as *mut O }
+    unsafe { (o as *mut u8).add(layout::HEADER as usize) as *mut O }
 }
 #[inline(always)]
 pub unsafe fn ctor_get(o: O, i: usize) -> O {
@@ -515,26 +594,26 @@ pub unsafe fn alloc_array(size: usize, cap: usize) -> O {
     unsafe {
         let o = raw_alloc(24 + 8 * cap);
         init(o, ARRAY, 0, 0);
-        *((o as *mut u8).add(8) as *mut usize) = size;
-        *((o as *mut u8).add(16) as *mut usize) = cap;
+        *((o as *mut u8).add(layout::ARRAY_SIZE as usize) as *mut usize) = size;
+        *((o as *mut u8).add(layout::ARRAY_CAPACITY as usize) as *mut usize) = cap;
         o
     }
 }
 #[inline(always)]
 pub unsafe fn array_size(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(8) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::ARRAY_SIZE as usize) as *const usize) }
 }
 #[inline(always)]
 pub unsafe fn set_array_size(o: O, n: usize) {
-    unsafe { *((o as *mut u8).add(8) as *mut usize) = n }
+    unsafe { *((o as *mut u8).add(layout::ARRAY_SIZE as usize) as *mut usize) = n }
 }
 #[inline(always)]
 pub unsafe fn array_cap(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(16) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::ARRAY_CAPACITY as usize) as *const usize) }
 }
 #[inline(always)]
 pub unsafe fn array_data(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(24) as *mut O }
+    unsafe { (o as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O }
 }
 #[inline(always)]
 pub unsafe fn array_get(o: O, i: usize) -> O {
@@ -546,14 +625,14 @@ pub unsafe fn alloc_sarray(elem: usize, size: usize, cap: usize) -> O {
     unsafe {
         let o = raw_alloc(24 + elem * cap);
         init(o, SCALAR_ARRAY, elem as u8, 0);
-        *((o as *mut u8).add(8) as *mut usize) = size;
-        *((o as *mut u8).add(16) as *mut usize) = cap;
+        *((o as *mut u8).add(layout::ARRAY_SIZE as usize) as *mut usize) = size;
+        *((o as *mut u8).add(layout::ARRAY_CAPACITY as usize) as *mut usize) = cap;
         o
     }
 }
 #[inline(always)]
 pub unsafe fn sarray_data(o: O) -> *mut u8 {
-    unsafe { (o as *mut u8).add(24) }
+    unsafe { (o as *mut u8).add(layout::ARRAY_DATA as usize) }
 }
 
 /// A string object for `s`, with capacity `cap` bytes (at least `s.len() + 1`).
@@ -566,10 +645,10 @@ unsafe fn init_string(o: O, s: &[u8], cap: usize, len_chars: usize) {
     unsafe {
         init(o, STRING, 0, 0);
         let p = o as *mut u8;
-        *(p.add(8) as *mut usize) = s.len() + 1;
-        *(p.add(16) as *mut usize) = cap;
-        *(p.add(24) as *mut usize) = len_chars;
-        ptr::copy_nonoverlapping(s.as_ptr(), p.add(32), s.len());
+        *(p.add(layout::STRING_SIZE as usize) as *mut usize) = s.len() + 1;
+        *(p.add(layout::STRING_CAPACITY as usize) as *mut usize) = cap;
+        *(p.add(layout::STRING_LENGTH as usize) as *mut usize) = len_chars;
+        ptr::copy_nonoverlapping(s.as_ptr(), p.add(layout::STRING_DATA as usize), s.len());
         *p.add(32 + s.len()) = 0;
     }
 }
@@ -594,7 +673,7 @@ pub fn mk_cached_string(s: &str) -> O {
 pub unsafe fn str_bytes<'a>(o: O) -> &'a [u8] {
     unsafe {
         let p = o as *mut u8;
-        std::slice::from_raw_parts(p.add(32), *(p.add(8) as *const usize) - 1)
+        std::slice::from_raw_parts(p.add(layout::STRING_DATA as usize), *(p.add(layout::STRING_SIZE as usize) as *const usize) - 1)
     }
 }
 #[inline(always)]
@@ -603,15 +682,15 @@ pub unsafe fn str_ref<'a>(o: O) -> &'a str {
 }
 #[inline(always)]
 pub unsafe fn str_size(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(8) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::STRING_SIZE as usize) as *const usize) }
 }
 #[inline(always)]
 pub unsafe fn str_cap(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(16) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::STRING_CAPACITY as usize) as *const usize) }
 }
 #[inline(always)]
 pub unsafe fn str_len(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(24) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::STRING_LENGTH as usize) as *const usize) }
 }
 
 /// A closure of `arity` arguments of which `fixed` are given; `fun` is the interpreter's function id.
@@ -620,27 +699,27 @@ pub unsafe fn alloc_closure(fun: usize, arity: u16, fixed: u16) -> O {
         let o = raw_alloc(24 + 8 * fixed as usize);
         init(o, CLOSURE, 0, 0);
         let p = o as *mut u8;
-        *(p.add(8) as *mut usize) = fun;
-        *(p.add(16) as *mut u16) = arity;
-        *(p.add(18) as *mut u16) = fixed;
+        *(p.add(layout::CLOSURE_FUN as usize) as *mut usize) = fun;
+        *(p.add(layout::CLOSURE_ARITY as usize) as *mut u16) = arity;
+        *(p.add(layout::CLOSURE_FIXED as usize) as *mut u16) = fixed;
         o
     }
 }
 #[inline(always)]
 pub unsafe fn closure_fun(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(8) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::CLOSURE_FUN as usize) as *const usize) }
 }
 #[inline(always)]
 pub unsafe fn closure_arity(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(16) as *const u16) as usize }
+    unsafe { *((o as *mut u8).add(layout::CLOSURE_ARITY as usize) as *const u16) as usize }
 }
 #[inline(always)]
 pub unsafe fn closure_fixed(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(18) as *const u16) as usize }
+    unsafe { *((o as *mut u8).add(layout::CLOSURE_FIXED as usize) as *const u16) as usize }
 }
 #[inline(always)]
 pub unsafe fn closure_args(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(24) as *mut O }
+    unsafe { (o as *mut u8).add(layout::CLOSURE_ARGS as usize) as *mut O }
 }
 
 const CELL_CONTEXT: u8 = 0xc7;
@@ -653,32 +732,32 @@ pub unsafe fn alloc_cell(tag: u8, v: O, f: O) -> O {
     unsafe {
         let o = raw_alloc(32);
         init(o, tag, CELL_CONTEXT, 32);
-        *((o as *mut u8).add(8) as *mut O) = v;
-        *((o as *mut u8).add(16) as *mut O) = f;
-        *((o as *mut u8).add(24) as *mut usize) = 0;
+        *((o as *mut u8).add(layout::CELL_VALUE as usize) as *mut O) = v;
+        *((o as *mut u8).add(layout::CELL_FUN as usize) as *mut O) = f;
+        *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) = 0;
         o
     }
 }
 #[inline(always)]
 pub unsafe fn cell_context(o: O) -> usize {
     unsafe {
-        if (*o).other == CELL_CONTEXT { *((o as *mut u8).add(24) as *const usize) }
+        if (*o).other == CELL_CONTEXT { *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *const usize) }
         else { ESCAPED_CONTEXT }
     }
 }
 #[inline(always)]
 pub unsafe fn set_cell_context(o: O, context: usize) {
     unsafe {
-        if (*o).other == CELL_CONTEXT { *((o as *mut u8).add(24) as *mut usize) = context; }
+        if (*o).other == CELL_CONTEXT { *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) = context; }
     }
 }
 #[inline(always)]
 pub unsafe fn cell_val(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(8) as *mut O }
+    unsafe { (o as *mut u8).add(layout::CELL_VALUE as usize) as *mut O }
 }
 #[inline(always)]
 pub unsafe fn cell_fun(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(16) as *mut O }
+    unsafe { (o as *mut u8).add(layout::CELL_FUN as usize) as *mut O }
 }
 
 /// An external object: a kind and a payload, both chosen by the host (store handles).
@@ -686,8 +765,8 @@ pub unsafe fn alloc_external(kind: usize, data: usize) -> O {
     unsafe {
         let o = raw_alloc(24);
         init(o, EXTERNAL, 0, 24);
-        *((o as *mut u8).add(8) as *mut usize) = kind;
-        *((o as *mut u8).add(16) as *mut usize) = data;
+        *((o as *mut u8).add(layout::EXTERNAL_KIND as usize) as *mut usize) = kind;
+        *((o as *mut u8).add(layout::EXTERNAL_DATA as usize) as *mut usize) = data;
         o
     }
 }
@@ -695,18 +774,18 @@ pub unsafe fn alloc_external(kind: usize, data: usize) -> O {
 const EXTERNAL_OWNED: u8 = 1;
 static EXTERNAL_FINALIZERS: [std::sync::atomic::AtomicUsize; 256] =
     [const { std::sync::atomic::AtomicUsize::new(0) }; 256];
-use crate::native::{EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT, EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
+use crate::native::{EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 
 /// An `EXTERNAL_FIELDS` external (`native::EXTERNAL_FIELDS`) of constructor tag `tag`, with no fields known yet.
 pub unsafe fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
-    let size = EXTERNAL_FIELDS_OFFSET + 8 * EXTERNAL_FIELD_COUNT;
+    let size = layout::EXTERNAL_FIELDS as usize + 8 * EXTERNAL_FIELD_COUNT;
     unsafe {
         let o = raw_alloc(size);
         init(o, EXTERNAL, EXTERNAL_FIELDS, size as u16);
         *((o as *mut u8).add(8) as *mut usize) = kind;
         *((o as *mut u8).add(16) as *mut usize) = data;
-        *((o as *mut u8).add(EXTERNAL_TAG_OFFSET) as *mut usize) = tag + 1;
-        for i in 0..EXTERNAL_FIELD_COUNT { *((o as *mut u8).add(EXTERNAL_FIELDS_OFFSET + 8 * i) as *mut usize) = 0; }
+        *((o as *mut u8).add(layout::EXTERNAL_TAG as usize) as *mut usize) = tag + 1;
+        for i in 0..EXTERNAL_FIELD_COUNT { *((o as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = 0; }
         o
     }
 }
@@ -716,7 +795,7 @@ pub unsafe fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
 pub unsafe fn set_external_field(o: O, i: usize, v: O) {
     unsafe {
         if (*o).other == EXTERNAL_FIELDS && i < EXTERNAL_FIELD_COUNT {
-            *((o as *mut u8).add(EXTERNAL_FIELDS_OFFSET + 8 * i) as *mut usize) = v as usize;
+            *((o as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = v as usize;
         }
     }
 }
@@ -726,7 +805,7 @@ pub unsafe fn set_external_field(o: O, i: usize, v: O) {
 pub unsafe fn clear_external_fields(o: O) {
     unsafe {
         if (*o).other == EXTERNAL_FIELDS {
-            for i in 0..EXTERNAL_FIELD_COUNT { *((o as *mut u8).add(EXTERNAL_FIELDS_OFFSET + 8 * i) as *mut usize) = 0; }
+            for i in 0..EXTERNAL_FIELD_COUNT { *((o as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = 0; }
         }
     }
 }
@@ -737,7 +816,7 @@ pub unsafe fn clear_external_fields(o: O) {
 pub unsafe fn retire_external_fields(o: O) {
     unsafe {
         if (*o).other == EXTERNAL_FIELDS {
-            *((o as *mut u8).add(EXTERNAL_TAG_OFFSET) as *mut usize) = 0;
+            *((o as *mut u8).add(layout::EXTERNAL_TAG as usize) as *mut usize) = 0;
             clear_external_fields(o);
         }
     }
@@ -755,11 +834,11 @@ pub unsafe fn alloc_external_owned(kind: usize, data: usize, finalize: unsafe fn
 }
 #[inline(always)]
 pub unsafe fn external_kind(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(8) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::EXTERNAL_KIND as usize) as *const usize) }
 }
 #[inline(always)]
 pub unsafe fn external_data(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(16) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::EXTERNAL_DATA as usize) as *const usize) }
 }
 
 /// A big number (`Nat` beyond `2^63 - 1`, `Int` beyond 32 bits).
@@ -795,31 +874,25 @@ pub unsafe fn mpz_value(o: O) -> BigInt {
 
 // Owned and borrowed values.
 
-/// An owned reference to a Lean value: released when dropped, another one taken only by [`Obj::clone`].
+/// The type of a handle whose Lean type is not known to the host: a type parameter's value, or code that has not
+/// moved to typed handles yet. Typed handles name the Lean type with a marker from [`crate::view`] and
+/// [`crate::views`].
+pub enum Any {}
+
+/// An owned reference to a Lean value of type `T`: released when dropped, another one taken only by [`Obj::clone`].
 #[repr(transparent)]
-pub struct Obj(O);
+pub struct Obj<T = Any>(O, std::marker::PhantomData<fn() -> T>);
 
 impl Obj {
     /// Take over the reference `o` its caller owns.
     #[inline(always)]
     pub unsafe fn from_raw(o: O) -> Obj {
-        Obj(o)
-    }
-    /// Hand the reference over to a caller that owns it from now on.
-    #[inline(always)]
-    pub fn into_raw(self) -> O {
-        let o = self.0;
-        std::mem::forget(self);
-        o
+        Obj(o, std::marker::PhantomData)
     }
     /// The scalar `n`, boxed.
     #[inline(always)]
     pub fn scalar(n: usize) -> Obj {
-        Obj(bx(n))
-    }
-    #[inline(always)]
-    pub fn borrow(&self) -> Ref<'_> {
-        Ref(self.0, std::marker::PhantomData)
+        Obj(bx(n), std::marker::PhantomData)
     }
     /// A constructor of tag `tag` with the object fields `fields`, which it takes over, and `scalar_sz` bytes of
     /// scalars, zeroed.
@@ -834,13 +907,13 @@ impl Obj {
             for (i, v) in fields.enumerate() {
                 ctor_set(o, i, v.into_raw());
             }
-            Obj(o)
+            Obj::from_raw(o)
         }
     }
     /// A string object for `s`.
     #[inline(always)]
     pub fn string(s: &str) -> Obj {
-        Obj(mk_string(s))
+        unsafe { Obj::from_raw(mk_string(s)) }
     }
     /// An array of `items`, which it takes over.
     pub fn array(items: impl ExactSizeIterator<Item = Obj>) -> Obj {
@@ -850,27 +923,27 @@ impl Obj {
             for (i, v) in items.enumerate() {
                 *array_data(o).add(i) = v.into_raw();
             }
-            Obj(o)
+            Obj::from_raw(o)
         }
     }
     /// The `List` of `items` in order (`nil` the scalar 0, `cons` constructor 1), which it takes over.
     pub fn list(items: impl DoubleEndedIterator<Item = Obj>) -> Obj {
         items.rev().fold(Obj::scalar(0), |tail, head| Obj::ctor(1, [head, tail], 0))
     }
-    #[inline(always)]
-    pub fn is_exclusive(&self) -> bool {
-        unsafe { is_exclusive(self.0) }
+    /// A closure of function `fun` of `arity` parameters, none of them applied.
+    pub fn closure(fun: u32, arity: u16) -> Obj {
+        unsafe { Obj::from_raw(alloc_closure(fun as usize, arity, 0)) }
     }
     /// The constructor itself when exclusive, else a copy sharing its fields.
     pub fn unshared(self) -> Obj {
         if self.is_exclusive() {
             return self;
         }
-        unsafe { Obj(copy_ctor(self.0)) }
+        unsafe { Obj::from_raw(copy_ctor(self.into_raw())) }
     }
     /// Replace field `i` of an exclusive constructor by `v`, releasing the old value.
     #[inline(always)]
-    pub fn set(&mut self, i: usize, v: Obj) {
+    pub fn set<F>(&mut self, i: usize, v: Obj<F>) {
         debug_assert!(self.is_exclusive());
         unsafe {
             dec(ctor_get(self.0, i));
@@ -884,48 +957,90 @@ impl Obj {
         unsafe {
             let v = ctor_get(self.0, i);
             ctor_set(self.0, i, bx(0));
-            Obj(v)
+            Obj::from_raw(v)
         }
     }
     /// Element `i` of an exclusive array, which keeps the scalar 0 in its place.
     #[inline(always)]
     pub fn array_take(&mut self, i: usize) -> Obj {
         debug_assert!(self.is_exclusive());
-        unsafe { Obj(std::mem::replace(&mut *array_data(self.0).add(i), bx(0))) }
+        unsafe { Obj::from_raw(std::mem::replace(&mut *array_data(self.0).add(i), bx(0))) }
     }
     /// Replace element `i` of an exclusive array by `v`, releasing the old value.
     #[inline(always)]
-    pub fn array_set(&mut self, i: usize, v: Obj) {
+    pub fn array_set<F>(&mut self, i: usize, v: Obj<F>) {
         debug_assert!(self.is_exclusive());
         unsafe { dec(std::mem::replace(&mut *array_data(self.0).add(i), v.into_raw())) }
     }
+    /// Write word `i` (counting the object fields) of an exclusive constructor: a `USize` field.
+    #[inline(always)]
+    pub fn set_usize_field(&mut self, i: usize, v: usize) {
+        debug_assert!(self.is_exclusive());
+        unsafe { *(ctor_objs(self.0).add(i) as *mut usize) = v }
+    }
     /// Write the scalar at byte `off` past the first `n` object fields of an exclusive constructor.
     #[inline(always)]
-    pub fn set_scalar_field<T: Copy>(&mut self, n: usize, off: usize, v: T) {
+    pub fn set_scalar_field<S: Copy>(&mut self, n: usize, off: usize, v: S) {
         debug_assert!(self.is_exclusive());
-        unsafe { (ctor_scalar(self.0, n, off) as *mut T).write_unaligned(v) }
+        unsafe { (ctor_scalar(self.0, n, off) as *mut S).write_unaligned(v) }
     }
 }
 
-impl Drop for Obj {
+impl<T> Obj<T> {
+    /// Hand the reference over to a caller that owns it from now on.
+    #[inline(always)]
+    pub fn into_raw(self) -> O {
+        let o = self.0;
+        std::mem::forget(self);
+        o
+    }
+    #[inline(always)]
+    pub fn borrow(&self) -> Ref<'_, T> {
+        Ref(self.0, std::marker::PhantomData)
+    }
+    #[inline(always)]
+    pub fn is_exclusive(&self) -> bool {
+        unsafe { is_exclusive(self.0) }
+    }
+    /// The same reference, its Lean type forgotten.
+    #[inline(always)]
+    pub fn erase(self) -> Obj {
+        unsafe { Obj::from_raw(self.into_raw()) }
+    }
+    /// The same reference as a value of type `U`, which it is.
+    #[inline(always)]
+    pub unsafe fn cast<U>(self) -> Obj<U> {
+        Obj(self.into_raw(), std::marker::PhantomData)
+    }
+}
+
+impl<T> Drop for Obj<T> {
     #[inline(always)]
     fn drop(&mut self) {
         dec(self.0)
     }
 }
 
-impl Clone for Obj {
+impl<T> Clone for Obj<T> {
     #[inline(always)]
-    fn clone(&self) -> Obj {
+    fn clone(&self) -> Obj<T> {
         inc(self.0);
-        Obj(self.0)
+        Obj(self.0, std::marker::PhantomData)
     }
 }
 
-/// A Lean value borrowed for `'a`: neither released nor kept past it.
+/// A Lean value of type `T` borrowed for `'a`: neither released nor kept past it.
 #[repr(transparent)]
-#[derive(Clone, Copy)]
-pub struct Ref<'a>(O, std::marker::PhantomData<&'a Obj>);
+pub struct Ref<'a, T = Any>(O, std::marker::PhantomData<(&'a Obj, fn() -> T)>);
+
+impl<T> Clone for Ref<'_, T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Ref<'_, T> {}
 
 impl<'a> Ref<'a> {
     /// Borrow `o` for `'a`, during which its owner keeps it.
@@ -938,6 +1053,52 @@ impl<'a> Ref<'a> {
     pub fn scalar(n: usize) -> Ref<'static> {
         Ref(bx(n), std::marker::PhantomData)
     }
+    /// Field `i` of a constructor.
+    #[inline(always)]
+    pub fn field(self, i: usize) -> Ref<'a> {
+        Ref(unsafe { ctor_get(self.0, i) }, std::marker::PhantomData)
+    }
+    /// Element `i` of an array, which must have it.
+    #[inline(always)]
+    pub fn array_get(self, i: usize) -> Ref<'a> {
+        Ref(unsafe { array_get(self.0, i) }, std::marker::PhantomData)
+    }
+    #[inline(always)]
+    pub fn array_size(self) -> usize {
+        unsafe { array_size(self.0) }
+    }
+    #[inline(always)]
+    pub fn str(self) -> &'a str {
+        unsafe { str_ref(self.0) }
+    }
+    /// The bytes of a string, without the terminator.
+    #[inline(always)]
+    pub fn bytes(self) -> &'a [u8] {
+        unsafe { str_bytes(self.0) }
+    }
+    #[inline(always)]
+    pub fn num_objs(self) -> usize {
+        unsafe { ctor_num_objs(self.0) }
+    }
+    /// The scalar at byte `off` past the first `n` object fields of a constructor (the IR's `sproj[n, off]`).
+    #[inline(always)]
+    pub fn scalar_field<S: Copy>(self, n: usize, off: usize) -> S {
+        unsafe { (ctor_scalar(self.0, n, off) as *const S).read_unaligned() }
+    }
+    /// The value of a cell (`ST.Ref`, thunk or task), borrowed while the runtime is: nothing replaces it while no
+    /// Lean code runs.
+    #[inline(always)]
+    pub fn cell<'r, H: crate::interp::Host>(self, _rt: &'r crate::interp::Rt<H>) -> Ref<'r> where 'a: 'r {
+        Ref(unsafe { *cell_val(self.0) }, std::marker::PhantomData)
+    }
+    /// Store `v` in a cell (`ST.Ref.set`), giving back the value it held.
+    #[inline(always)]
+    pub fn cell_replace<H: crate::interp::Host>(self, _rt: &mut crate::interp::Rt<H>, v: Obj) -> Obj {
+        unsafe { Obj::from_raw(std::mem::replace(&mut *cell_val(self.0), v.into_raw())) }
+    }
+}
+
+impl<'a, T> Ref<'a, T> {
     /// The borrowed value, for code that has not moved to these types yet.
     #[inline(always)]
     pub fn raw(self) -> O {
@@ -945,13 +1106,23 @@ impl<'a> Ref<'a> {
     }
     /// A reference of its own to the value.
     #[inline(always)]
-    pub fn to_owned(self) -> Obj {
+    pub fn to_owned(self) -> Obj<T> {
         inc(self.0);
-        Obj(self.0)
+        Obj(self.0, std::marker::PhantomData)
+    }
+    /// The same value, its Lean type forgotten.
+    #[inline(always)]
+    pub fn erase(self) -> Ref<'a> {
+        Ref(self.0, std::marker::PhantomData)
+    }
+    /// The same value as one of type `U`, which it is.
+    #[inline(always)]
+    pub unsafe fn cast<U>(self) -> Ref<'a, U> {
+        Ref(self.0, std::marker::PhantomData)
     }
     /// Whether `self` and `other` are the same object (or the same scalar).
     #[inline(always)]
-    pub fn same(self, other: Ref<'_>) -> bool {
+    pub fn same<U>(self, other: Ref<'_, U>) -> bool {
         self.0 == other.0
     }
     #[inline(always)]
@@ -972,29 +1143,6 @@ impl<'a> Ref<'a> {
     pub fn tag(self) -> u8 {
         unsafe { tag(self.0) }
     }
-    /// Field `i` of a constructor.
-    #[inline(always)]
-    pub fn field(self, i: usize) -> Ref<'a> {
-        Ref(unsafe { ctor_get(self.0, i) }, std::marker::PhantomData)
-    }
-    #[inline(always)]
-    pub fn array_size(self) -> usize {
-        unsafe { array_size(self.0) }
-    }
-    /// Element `i` of an array, which must have it.
-    #[inline(always)]
-    pub fn array_get(self, i: usize) -> Ref<'a> {
-        Ref(unsafe { array_get(self.0, i) }, std::marker::PhantomData)
-    }
-    #[inline(always)]
-    pub fn str(self) -> &'a str {
-        unsafe { str_ref(self.0) }
-    }
-    /// The bytes of a string, without the terminator.
-    #[inline(always)]
-    pub fn bytes(self) -> &'a [u8] {
-        unsafe { str_bytes(self.0) }
-    }
     /// The constructor index of a boxed scalar or an object (`lean_obj_tag`).
     #[inline(always)]
     pub fn obj_tag(self) -> usize {
@@ -1014,25 +1162,6 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn addr(self) -> usize {
         self.0 as usize
-    }
-    #[inline(always)]
-    pub fn num_objs(self) -> usize {
-        unsafe { ctor_num_objs(self.0) }
-    }
-    /// The scalar at byte `off` past the first `n` object fields of a constructor (the IR's `sproj[n, off]`).
-    #[inline(always)]
-    pub fn scalar_field<T: Copy>(self, n: usize, off: usize) -> T {
-        unsafe { (ctor_scalar(self.0, n, off) as *const T).read_unaligned() }
-    }
-    /// The value of a cell (`ST.Ref`, thunk or task).
-    #[inline(always)]
-    pub fn cell(self) -> Ref<'a> {
-        Ref(unsafe { *cell_val(self.0) }, std::marker::PhantomData)
-    }
-    /// Store `v` in a cell (`ST.Ref.set`), giving back the value it held.
-    #[inline(always)]
-    pub fn cell_replace(self, v: Obj) -> Obj {
-        unsafe { Obj(std::mem::replace(&mut *cell_val(self.0), v.into_raw())) }
     }
 }
 
@@ -1479,6 +1608,7 @@ mod tests {
         assert_eq!(count.get(), 64);
     }
 
+    #[cfg(not(feature = "rc-check"))]
     #[test]
     fn cached_names_preserve_layout_and_heartbeats_while_scratch_chunks_are_reclaimed() {
         std::thread::spawn(|| {
@@ -1561,6 +1691,29 @@ mod tests {
                 assert_eq!((f.reserved, f.tails), (0, 0));
                 assert!(f.chunks.is_empty() && f.heads.iter().all(|h| h.is_null()));
             }
+        }
+    }
+
+    #[cfg(feature = "heap-check")]
+    #[test]
+    fn freed_cells_keep_their_marks_through_reuse_and_chunk_release() {
+        unsafe {
+            let make = |i: usize| {
+                let o = alloc_ctor(0, i % 6, 8 * (i % 3));
+                for j in 0..i % 6 { ctor_set(o, j, bx(j)); }
+                o
+            };
+            let mut kept = Vec::new();
+            for round in 0..3 {
+                for i in 0..20_000 {
+                    let o = make(i);
+                    if i % 7 == 0 { kept.push(o) } else { dec(o) }
+                }
+                if round == 1 { FREE.with(|f| release_empty_chunks(&mut *f.get())); }
+            }
+            for o in kept { dec(o); }
+            FREE.with(|f| release_empty_chunks(&mut *f.get()));
+            for i in 0..20_000 { dec(make(i)); }
         }
     }
 

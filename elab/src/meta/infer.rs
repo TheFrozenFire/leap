@@ -169,7 +169,12 @@ impl Meta {
                             j = i;
                             ft = b;
                         }
-                        _ => return err("function expected"),
+                        // `throwFunctionExpected (mkAppRange f 0 (i+1) args)`.
+                        _ => {
+                            let fa = self.st.apps(f, &args[..=i]);
+                            let text = super::msg_data::MsgData::Text("function expected".into());
+                            return Err(Ex::Error(self.message_from_parts(vec![text, super::msg_data::MsgData::Indent(fa)])));
+                        }
                     }
                 }
             }
@@ -338,28 +343,28 @@ impl Meta {
         go(self, l)
     }
 
-    /// Whether `e` is a proposition.
-    pub fn is_prop(&mut self, e: Expr) -> bool {
+    /// Whether `e` is a proposition (`isProp`); an error inferring its type is the answer's.
+    pub fn is_prop(&mut self, e: Expr) -> R<bool> {
         match self.is_prop_quick(e) {
-            LB3::True => return true,
-            LB3::False => return false,
+            LB3::True => return Ok(true),
+            LB3::False => return Ok(false),
             LB3::Undef => {}
         }
-        let Ok(t) = self.infer(e) else { return false };
+        let t = self.infer(e)?;
         let t = self.whnf_d(t);
-        match self.st.get(t) {
+        Ok(match self.st.get(t) {
             E::Sort(l) => self.is_always_zero(l),
             _ => false,
-        }
+        })
     }
     /// Whether `e` is a proof.
-    pub fn is_proof(&mut self, e: Expr) -> bool {
+    pub fn is_proof(&mut self, e: Expr) -> R<bool> {
         match self.is_proof_quick(e) {
-            LB3::True => return true,
-            LB3::False => return false,
+            LB3::True => return Ok(true),
+            LB3::False => return Ok(false),
             LB3::Undef => {}
         }
-        let Ok(t) = self.infer(e) else { return false };
+        let t = self.infer(e)?;
         self.is_prop(t)
     }
 
@@ -504,15 +509,15 @@ impl Meta {
         }
     }
     /// Whether `e` is a type (its type is a sort).
-    pub fn is_type(&mut self, e: Expr) -> bool {
-        let Ok(t) = self.infer(e) else { return false };
+    pub fn is_type(&mut self, e: Expr) -> R<bool> {
+        let t = self.infer(e)?;
         let t = self.whnf_d(t);
-        matches!(self.st.get(t), E::Sort(_))
+        Ok(matches!(self.st.get(t), E::Sort(_)))
     }
 
     /// The class at the head of `ty` (after binders), if any (Lean's `isClass?`).
     pub fn is_class(&mut self, ty: Expr) -> Option<Name> {
-        if let Some(&r) = self.caches.is_class.get(&ty) {
+        if let Some(&(generation, r)) = self.caches.is_class.get(&ty) && generation == self.environment_generation {
             return r;
         }
         // `isClassQuick?` can look under binders without introducing locals. Reduction, on the other
@@ -555,7 +560,7 @@ impl Meta {
             }
         };
         if !self.st.has_mvar(ty) {
-            self.caches.is_class.insert(ty, r);
+            self.caches.is_class.insert(ty, (self.environment_generation, r));
         }
         r
     }

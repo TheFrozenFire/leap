@@ -264,7 +264,7 @@ impl<C: Core> Elab<C> {
     fn split_monad_app(&mut self, ty: Expr) -> R<Option<(MonadInfo, Expr)>> {
         let t = self.consume_mdata(ty);
         let E::App(m, r) = self.m.st_ref().get(t) else { return Ok(None) };
-        if !self.m.is_type(r) {
+        if !self.m.is_type(r)? {
             return Ok(None);
         }
         let u = self.dec_level_of(r)?;
@@ -1080,7 +1080,7 @@ impl<C: Core> Elab<C> {
         Syntax::node(self.k.do_let_arrow, vec![Syntax::atom("let"), self.null(vec![]), self.empty_let_config(), decl])
     }
 
-    fn empty_let_config(&self) -> Syntax {
+    pub(in crate::elab) fn empty_let_config(&self) -> Syntax {
         Syntax::node(self.k.let_config, vec![self.null(vec![])])
     }
 
@@ -1125,12 +1125,12 @@ mod tests {
         assert!(result.arg(0).struct_eq(&result.arg(1)));
         let disagree = Syntax::with_info(Node::Node(el.k.choice, vec![a.clone(), b.clone()]), span);
         let ex = el.expand_nested_actions(&disagree).unwrap_err();
-        assert!(matches!(ex, Ex::Error(msg) if msg.contains("inconsistent syntax variants")));
+        assert!(matches!(ex, Ex::Error(msg) if msg.native_text().contains("inconsistent syntax variants")));
 
         let forbidden = Syntax::node(el.k.fun_, vec![a.clone()]);
         let choices = Syntax::with_info(Node::Node(el.k.choice, vec![a, b, forbidden]), span);
         let ex = el.expand_nested_actions(&choices).unwrap_err();
-        assert!(matches!(ex, Ex::Error(msg) if msg.contains("over a binder")));
+        assert!(matches!(ex, Ex::Error(msg) if msg.native_text().contains("over a binder")));
     }
 
     #[test]
@@ -1179,7 +1179,7 @@ mod tests {
         };
         let dec = DoCont { name: el.m.n("__r"), ty: prop, k: Rc::new(move |_, _| Ok(escaped)), dup: false };
         let result = el.with_duplicable_cont(&ctx, dec, &ControlInfo::pure(), Rc::new(move |_, _, _| Ok(prop)));
-        assert!(matches!(result, Err(Ex::Error(msg)) if msg.contains("Failed to assign join point RHS")));
+        assert!(matches!(result, Err(Ex::Error(msg)) if msg.native_text().contains("Failed to assign join point RHS")));
         assert_eq!(el.m.lctx(), lctx);
     }
 

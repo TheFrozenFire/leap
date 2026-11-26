@@ -33,6 +33,8 @@ pids=()
 for k in 0 1; do
   (
     export REMOTE_DEPS_CHECKPOINT="$out/checkpoints-$k"
+    # A lane's job: its leases go ahead of others', and the validation waits for them (watch-main.sh).
+    export REMOTE_PRIORITY=1
     for attempt in 1 2; do
       echo "Shard $k, attempt $attempt"
       status=0

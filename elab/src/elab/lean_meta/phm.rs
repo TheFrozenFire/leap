@@ -1,337 +1,290 @@
 //! Lean's persistent hash maps (`PersistentHashMap`, and `PersistentHashSet` over one), read in place: the
 //! entries one map has that another lacks, skipping the subtrees the two share. A map is its root node:
-//! `entries` (tag 0: an array of `entry k v` (tag 0), `ref node` (tag 1) or `null` (a scalar)) or `collision`
-//! (tag 1: keys, values).
+//! `entries` (an array of `entry k v`, `ref node` or `null`) or `collision` (keys, values).
 use lean_rt::obj::*;
+use lean_rt::view::Array;
+use lean_rt::views::{PhmEntry, PhmEntryMut, PhmEntryView, PhmNode, PhmNodeMut, PhmNodeView};
 
-pub trait Keys {
+/// The hash and equality of a map's keys, as the map's `Hashable` and `BEq` instances give them.
+pub trait Keys<K> {
     type Error;
-    fn hash(&mut self, key: O) -> Result<u64, Self::Error>;
-    fn equal(&mut self, key: O, other: O) -> Result<bool, Self::Error>;
+    fn hash(&mut self, key: Ref<K>) -> Result<u64, Self::Error>;
+    fn equal(&mut self, key: Ref<K>, other: Ref<K>) -> Result<bool, Self::Error>;
 }
 
-unsafe fn unique(node: O) -> O {
-    if unsafe { is_exclusive(node) } { node } else {
-        let copy = unsafe { copy_ctor(node) };
-        dec(node);
-        copy
-    }
+type Entry<K, V> = PhmEntry<K, V, PhmNode<K, V>>;
+
+fn null<K, V>() -> Obj<Entry<K, V>> { Obj::<Entry<K, V>>::null() }
+
+/// The key of an `entry`.
+fn entry_key<K, V>(e: Ref<Entry<K, V>>) -> Ref<K> {
+    let PhmEntryView::Entry(x) = e.view() else { unreachable!("an entry") };
+    x.key()
 }
 
 /// Lean's `insertAux`, on owned nodes, keys and values. Collision expansion preserves array order.
-pub unsafe fn phm_insert<K: Keys>(keys: &mut K, node: O, hash: u64, depth: u64, key: O, value: O) -> Result<O, K::Error> {
-    unsafe {
-        let node = unique(node);
-        if tag(node) == 1 {
-            let (ks, vs) = (ctor_get(node, 0), ctor_get(node, 1));
-            let n = array_size(ks);
+pub fn phm_insert<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash: u64, depth: u64, key: Obj<K>, value: Obj<V>) -> Result<Obj<PhmNode<K, V>>, S::Error> {
+    match node.into_mut() {
+        PhmNodeMut::Collision(mut c) => {
+            let (mut ks, mut vs) = (c.take_ks(), c.take_vs());
+            let n = ks.borrow().len();
             let mut i = 0;
-            while i < n && !keys.equal(key, array_get(ks, i))? { i += 1; }
-            let extra = usize::from(i == n);
-            let ks = lean_rt::prims::array::exclusive(ks, extra);
-            let vs = lean_rt::prims::array::exclusive(vs, extra);
-            ctor_set(node, 0, ks); ctor_set(node, 1, vs);
-            if i < n { dec(array_get(ks, i)); dec(array_get(vs, i)); }
-            *array_data(ks).add(i) = key;
-            *array_data(vs).add(i) = value;
-            set_array_size(ks, n + extra); set_array_size(vs, n + extra);
-            if depth >= 7 || n + extra < 4 { return Ok(node); }
-            let mut root = alloc_ctor(0, 1, 0);
-            ctor_set(root, 0, lean_rt::prims::array::mk_array(&[bx(2); 32]));
-            for i in 0..array_size(ks) {
-                let (k, v) = (array_get(ks, i), array_get(vs, i));
-                let h = keys.hash(k)? >> (5 * (depth - 1));
-                inc(k); inc(v);
-                root = phm_insert(keys, root, h, depth, k, v)?;
+            while i < n && !keys.equal(key.borrow(), ks.borrow().get(i).expect("a key"))? { i += 1; }
+            if i < n { ks.put(i, key); vs.put(i, value); } else { ks = ks.push(key); vs = vs.push(value); }
+            let size = ks.borrow().len();
+            if depth >= 7 || size < 4 {
+                c.set_ks(ks); c.set_vs(vs);
+                return Ok(c.into_obj());
             }
-            dec(node);
-            return Ok(root);
+            drop(c);
+            let mut root = Obj::<PhmNode<K, V>>::entries(Obj::array_of((0..32).map(|_| null())));
+            for (k, v) in ks.borrow().iter().zip(vs.borrow().iter()) {
+                let h = keys.hash(k)? >> (5 * (depth - 1));
+                root = phm_insert(keys, root, h, depth, k.to_owned(), v.to_owned())?;
+            }
+            Ok(root)
         }
-        let entries = lean_rt::prims::array::exclusive(ctor_get(node, 0), 0);
-        ctor_set(node, 0, entries);
-        let i = (hash & 31) as usize;
-        assert!(i < array_size(entries));
-        let entry = array_get(entries, i);
-        *array_data(entries).add(i) = bx(2);
-        let entry = if is_scalar(entry) {
-            let entry = alloc_ctor(0, 2, 0);
-            ctor_set(entry, 0, key); ctor_set(entry, 1, value);
-            entry
-        } else if tag(entry) == 1 {
-            let entry = unique(entry);
-            let child = phm_insert(keys, ctor_get(entry, 0), hash >> 5, depth + 1, key, value)?;
-            ctor_set(entry, 0, child);
-            entry
-        } else if keys.equal(key, ctor_get(entry, 0))? {
-            let entry = unique(entry);
-            dec(ctor_get(entry, 0)); dec(ctor_get(entry, 1));
-            ctor_set(entry, 0, key); ctor_set(entry, 1, value);
-            entry
-        } else {
-            let (old_key, old_value) = (ctor_get(entry, 0), ctor_get(entry, 1));
-            inc(old_key); inc(old_value);
-            dec(entry);
-            let (ks, vs) = (alloc_array(2, 4), alloc_array(2, 4));
-            *array_data(ks) = old_key; *array_data(ks).add(1) = key;
-            *array_data(vs) = old_value; *array_data(vs).add(1) = value;
-            let collision = alloc_ctor(1, 2, 0);
-            ctor_set(collision, 0, ks); ctor_set(collision, 1, vs);
-            let entry = alloc_ctor(1, 1, 0);
-            ctor_set(entry, 0, collision);
-            entry
-        };
-        *array_data(entries).add(i) = entry;
-        Ok(node)
+        PhmNodeMut::Entries(mut e) => {
+            let mut entries = e.take_es();
+            let i = (hash & 31) as usize;
+            let entry = entries.take(i);
+            let entry = match entry.into_mut() {
+                PhmEntryMut::Null => Obj::<Entry<K, V>>::entry(key, value),
+                PhmEntryMut::Ref(mut r) => {
+                    let child = phm_insert(keys, r.take_node(), hash >> 5, depth + 1, key, value)?;
+                    r.set_node(child);
+                    r.into_obj()
+                }
+                PhmEntryMut::Entry(mut x) if keys.equal(key.borrow(), entry_key(x.get()))? => {
+                    x.set_key(key);
+                    x.set_val(value);
+                    x.into_obj()
+                }
+                PhmEntryMut::Entry(mut x) => {
+                    let (old_key, old_value) = (x.take_key(), x.take_val());
+                    let collision = Obj::<PhmNode<K, V>>::collision(Obj::array_of([old_key, key].into_iter()), Obj::array_of([old_value, value].into_iter()));
+                    Obj::<Entry<K, V>>::ref_(collision)
+                }
+            };
+            entries.put(i, entry);
+            e.set_es(entries);
+            Ok(e.into_obj())
+        }
     }
 }
 
 /// A borrowed entry along Lean's five-bit hash path, with collision keys compared in array order.
-pub fn phm_find<'a, E>(mut node: Ref<'a>, mut hash: u64, mut equal: impl FnMut(Ref<'a>) -> Result<bool, E>) -> Result<Option<(Ref<'a>, Ref<'a>)>, E> {
+pub fn phm_find<'a, K, V, E>(mut node: Ref<'a, PhmNode<K, V>>, mut hash: u64, mut equal: impl FnMut(Ref<'a, K>) -> Result<bool, E>) -> Result<Option<(Ref<'a, K>, Ref<'a, V>)>, E> {
     loop {
-        if node.tag() == 0 {
-            let entries = node.field(0);
-            let i = (hash & 31) as usize;
-            assert!(i < entries.array_size());
-            let entry = entries.array_get(i);
-            if entry.is_scalar() { return Ok(None); }
-            if entry.tag() == 0 {
-                let key = entry.field(0);
-                return Ok(if equal(key)? { Some((key, entry.field(1))) } else { None });
+        match node.view() {
+            PhmNodeView::Entries(n) => {
+                let entries = n.es();
+                let entry = entries.get((hash & 31) as usize).expect("a node of 32 entries");
+                match entry.view() {
+                    PhmEntryView::Null => return Ok(None),
+                    PhmEntryView::Entry(e) => {
+                        let key = e.key();
+                        return Ok(if equal(key)? { Some((key, e.val())) } else { None });
+                    }
+                    PhmEntryView::Ref(r) => node = r.node(),
+                }
+                hash >>= 5;
             }
-            node = entry.field(0);
-            hash >>= 5;
-        } else {
-            let (keys, values) = (node.field(0), node.field(1));
-            for i in 0..keys.array_size() {
-                let key = keys.array_get(i);
-                if equal(key)? { return Ok(Some((key, values.array_get(i)))); }
+            PhmNodeView::Collision(n) => {
+                for (key, value) in n.ks().iter().zip(n.vs().iter()) {
+                    if equal(key)? { return Ok(Some((key, value))); }
+                }
+                return Ok(None);
             }
-            return Ok(None);
         }
-    }
-}
-
-/// Lookup in a map keyed by a metavariable or free variable ID (a one-field name wrapper).
-pub(super) fn id_value(map: O, id: O) -> lean_rt::interp::R<Option<O>> {
-    unsafe {
-        let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(Ref::from_raw(id)));
-        let id = Ref::from_raw(id);
-        phm_find(Ref::from_raw(map), hash, |other| Ok(lean_rt::name::name_eq(id, other)))
-            .map(|entry| entry.map(|(_, decl)| decl.raw()))
     }
 }
 
 /// Lean's `eraseAux`, consuming the map and borrowing the key. A unary child is promoted into its
 /// parent's entry; collision arrays retain the order of their remaining keys and values.
-pub unsafe fn phm_erase<K: Keys>(keys: &mut K, node: O, hash: u64, key: O) -> Result<O, K::Error> {
-    unsafe {
-        if tag(node) == 1 {
-            let ks = ctor_get(node, 0);
+pub fn phm_erase<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash: u64, key: Ref<K>) -> Result<Obj<PhmNode<K, V>>, S::Error> {
+    let index = (hash & 31) as usize;
+    match node.borrow().view() {
+        PhmNodeView::Collision(c) => {
             let mut found = None;
-            for i in 0..array_size(ks) {
-                if keys.equal(key, array_get(ks, i))? { found = Some(i); break; }
+            for (i, k) in c.ks().iter().enumerate() {
+                if keys.equal(key, k)? { found = Some(i); break; }
             }
-            let Some(index) = found else { return Ok(node); };
-            let node = unique(node);
-            for field in 0..2 {
-                let array = lean_rt::prims::array::exclusive(ctor_get(node, field), 0);
-                ctor_set(node, field, array);
-                let n = array_size(array);
-                dec(array_get(array, index));
-                std::ptr::copy(array_data(array).add(index + 1), array_data(array).add(index), n - index - 1);
-                set_array_size(array, n - 1);
-            }
-            return Ok(node);
+            let Some(i) = found else { return Ok(node) };
+            let PhmNodeMut::Collision(mut c) = node.into_mut() else { unreachable!("a collision node") };
+            let (ks, vs) = (c.take_ks(), c.take_vs());
+            c.set_ks(Obj::array_of(ks.borrow().iter().enumerate().filter(|&(j, _)| j != i).map(|(_, k)| k.to_owned()).collect::<Vec<_>>().into_iter()));
+            c.set_vs(Obj::array_of(vs.borrow().iter().enumerate().filter(|&(j, _)| j != i).map(|(_, v)| v.to_owned()).collect::<Vec<_>>().into_iter()));
+            return Ok(c.into_obj());
         }
-        let index = (hash & 31) as usize;
-        let entry = array_get(ctor_get(node, 0), index);
-        if is_scalar(entry) { return Ok(node); }
-        if tag(entry) == 0 && !keys.equal(key, ctor_get(entry, 0))? { return Ok(node); }
-        let node = unique(node);
-        let array = lean_rt::prims::array::exclusive(ctor_get(node, 0), 0);
-        ctor_set(node, 0, array);
-        let entry = array_get(array, index);
-        *array_data(array).add(index) = bx(2);
-        if tag(entry) == 0 { dec(entry); return Ok(node); }
-        let child = ctor_get(entry, 0);
-        inc(child); dec(entry);
-        let child = phm_erase(keys, child, hash >> 5, key)?;
-        let mut unary = None;
-        if tag(child) == 1 {
-            if array_size(ctor_get(child, 0)) == 1 {
-                unary = Some((array_get(ctor_get(child, 0), 0), array_get(ctor_get(child, 1), 0)));
-            }
-        } else {
-            for i in 0..array_size(ctor_get(child, 0)) {
-                let e = array_get(ctor_get(child, 0), i);
-                if is_scalar(e) { continue; }
-                if tag(e) == 1 || unary.is_some() { unary = None; break; }
-                unary = Some((ctor_get(e, 0), ctor_get(e, 1)));
+        PhmNodeView::Entries(e) => match e.es().get(index).expect("a node of 32 entries").view() {
+            PhmEntryView::Null => return Ok(node),
+            PhmEntryView::Entry(x) if !keys.equal(key, x.key())? => return Ok(node),
+            _ => {}
+        },
+    }
+    let PhmNodeMut::Entries(mut e) = node.into_mut() else { unreachable!("an entries node") };
+    let mut entries = e.take_es();
+    let entry = entries.take(index);
+    let entry = match entry.into_mut() {
+        PhmEntryMut::Ref(mut r) => {
+            let child = phm_erase(keys, r.take_node(), hash >> 5, key)?;
+            match unary(child.borrow()) {
+                Some((k, v)) => Obj::<Entry<K, V>>::entry(k.to_owned(), v.to_owned()),
+                None => { r.set_node(child); r.into_obj() }
             }
         }
-        let entry = if let Some((k, v)) = unary {
-            inc(k); inc(v); dec(child);
-            let e = alloc_ctor(0, 2, 0);
-            ctor_set(e, 0, k); ctor_set(e, 1, v);
-            e
-        } else {
-            let e = alloc_ctor(1, 1, 0);
-            ctor_set(e, 0, child);
-            e
-        };
-        *array_data(array).add(index) = entry;
-        Ok(node)
+        _ => null(),
+    };
+    entries.put(index, entry);
+    e.set_es(entries);
+    Ok(e.into_obj())
+}
+
+/// The one entry of a node that has exactly one, not in a nested node.
+fn unary<'a, K, V>(node: Ref<'a, PhmNode<K, V>>) -> Option<(Ref<'a, K>, Ref<'a, V>)> {
+    match node.view() {
+        PhmNodeView::Collision(c) => (c.ks().len() == 1).then(|| (c.ks().get(0).expect("a key"), c.vs().get(0).expect("a value"))),
+        PhmNodeView::Entries(e) => {
+            let mut found = None;
+            for entry in e.es().iter() {
+                match entry.view() {
+                    PhmEntryView::Null => {}
+                    PhmEntryView::Ref(_) => return None,
+                    PhmEntryView::Entry(x) => {
+                        if found.is_some() { return None; }
+                        found = Some((x.key(), x.val()));
+                    }
+                }
+            }
+            found
+        }
     }
 }
 
-pub unsafe fn phm_empty(n: O) -> bool {
+/// Whether the map has no entries.
+pub fn phm_empty<K, V>(n: Ref<PhmNode<K, V>>) -> bool {
     let mut v = Vec::new();
-    unsafe { phm_all(n, &mut v) };
+    phm_all(n, &mut v);
     v.is_empty()
 }
 
-pub unsafe fn phm_all(n: O, out: &mut Vec<(O, O)>) {
-    unsafe {
-        if tag(n) == 0 {
-            let es = ctor_get(n, 0);
-            for i in 0..array_size(es) {
-                let e = array_get(es, i);
-                if is_scalar(e) {
-                    continue;
-                }
-                if tag(e) == 0 {
-                    out.push((ctor_get(e, 0), ctor_get(e, 1)));
-                } else {
-                    phm_all(ctor_get(e, 0), out);
-                }
-            }
-        } else {
-            let (ks, vs) = (ctor_get(n, 0), ctor_get(n, 1));
-            for i in 0..array_size(ks) {
-                out.push((array_get(ks, i), array_get(vs, i)));
-            }
-        }
+/// The map's entries, in Lean's order of nodes.
+pub fn phm_all<'a, K, V>(n: Ref<'a, PhmNode<K, V>>, out: &mut Vec<(Ref<'a, K>, Ref<'a, V>)>) {
+    match n.view() {
+        PhmNodeView::Entries(e) => for entry in e.es().iter() { entry_all(entry, out) },
+        PhmNodeView::Collision(c) => out.extend(c.ks().iter().zip(c.vs().iter())),
     }
 }
 
-/// The entries of node `new` that node `old` lacks or maps to another value (`(key, new value, old value)`),
-/// skipping subtrees the two share; `removed` when `old` has keys `new` lacks.
-pub unsafe fn phm_diff(old: Option<O>, new: O, eq: &impl Fn(O, O) -> bool, out: &mut Vec<(O, O, Option<O>)>, removed: &mut bool) {
-    unsafe {
-        if old == Some(new) {
-            return;
-        }
-        if let Some(o) = old
-            && tag(o) == 0
-            && tag(new) == 0
-            && array_size(ctor_get(o, 0)) == array_size(ctor_get(new, 0))
-        {
-            let (eo, en) = (ctor_get(o, 0), ctor_get(new, 0));
-            for i in 0..array_size(en) {
-                let (a, b) = (array_get(eo, i), array_get(en, i));
-                if a == b {
-                    continue;
-                }
-                if !is_scalar(a) && !is_scalar(b) && tag(a) == 1 && tag(b) == 1 {
-                    phm_diff(Some(ctor_get(a, 0)), ctor_get(b, 0), eq, out, removed);
-                    continue;
-                }
-                let (mut xa, mut xb) = (Vec::new(), Vec::new());
-                entry_all(a, &mut xa);
-                entry_all(b, &mut xb);
-                diff_lists(&xa, &xb, eq, out, removed);
-            }
-            return;
-        }
-        let (mut xa, mut xb) = (Vec::new(), Vec::new());
-        if let Some(o) = old {
-            phm_all(o, &mut xa);
-        }
-        phm_all(new, &mut xb);
-        diff_lists(&xa, &xb, eq, out, removed);
+fn entry_all<'a, K, V>(e: Ref<'a, Entry<K, V>>, out: &mut Vec<(Ref<'a, K>, Ref<'a, V>)>) {
+    match e.view() {
+        PhmEntryView::Null => {}
+        PhmEntryView::Entry(x) => out.push((x.key(), x.val())),
+        PhmEntryView::Ref(r) => phm_all(r.node(), out),
     }
 }
 
-unsafe fn entry_all(e: O, out: &mut Vec<(O, O)>) {
-    unsafe {
-        if is_scalar(e) {
-            return;
+/// A changed entry: its key, its new value and its old value, if it had one.
+pub type Change<'a, K, V> = (Ref<'a, K>, Ref<'a, V>, Option<Ref<'a, V>>);
+
+/// The entries of node `new` that node `old` lacks or maps to another value, skipping subtrees the two share;
+/// `removed` when `old` has keys `new` lacks.
+pub fn phm_diff<'a, K, V>(old: Option<Ref<'a, PhmNode<K, V>>>, new: Ref<'a, PhmNode<K, V>>, eq: &impl Fn(Ref<K>, Ref<K>) -> bool, out: &mut Vec<Change<'a, K, V>>, removed: &mut bool) {
+    if old.is_some_and(|o| o.same(new)) { return; }
+    if let Some(o) = old
+        && let (PhmNodeView::Entries(eo), PhmNodeView::Entries(en)) = (o.view(), new.view())
+        && eo.es().len() == en.es().len()
+    {
+        for (a, b) in eo.es().iter().zip(en.es().iter()) {
+            if a.same(b) { continue; }
+            if let (PhmEntryView::Ref(x), PhmEntryView::Ref(y)) = (a.view(), b.view()) {
+                phm_diff(Some(x.node()), y.node(), eq, out, removed);
+                continue;
+            }
+            let (mut xa, mut xb) = (Vec::new(), Vec::new());
+            entry_all(a, &mut xa);
+            entry_all(b, &mut xb);
+            diff_lists(&xa, &xb, eq, out, removed);
         }
-        if tag(e) == 0 {
-            out.push((ctor_get(e, 0), ctor_get(e, 1)));
-        } else {
-            phm_all(ctor_get(e, 0), out);
-        }
+        return;
     }
+    let (mut xa, mut xb) = (Vec::new(), Vec::new());
+    if let Some(o) = old { phm_all(o, &mut xa); }
+    phm_all(new, &mut xb);
+    diff_lists(&xa, &xb, eq, out, removed);
 }
 
 /// Whether `new` extends `old` with fewer than `limit` changed entries, accumulated in `changes`.
 /// Stop at a removed key or once the candidate cannot improve the caller's best match.
-pub unsafe fn phm_extension(old: O, new: O, eq: &impl Fn(O, O) -> bool, limit: usize,
-    changes: &mut usize) -> bool {
-    unsafe {
-        if old == new { return true; }
-        if tag(old) == 0 && tag(new) == 0
-            && array_size(ctor_get(old, 0)) == array_size(ctor_get(new, 0)) {
-            let (eo, en) = (ctor_get(old, 0), ctor_get(new, 0));
-            for i in 0..array_size(en) {
-                let (a, b) = (array_get(eo, i), array_get(en, i));
-                if a == b { continue; }
-                let kind = |entry| if is_scalar(entry) { 2 } else { tag(entry) };
-                match (kind(a), kind(b)) {
-                    (0, 2) => return false,
-                    (1, 1) => {
-                        if !phm_extension(ctor_get(a, 0), ctor_get(b, 0), eq, limit, changes) {
-                            return false;
-                        }
-                    }
-                    (0, 0) | (2, 0) => {
-                        if !is_scalar(a) {
-                            if !eq(ctor_get(a, 0), ctor_get(b, 0)) { return false; }
-                            if ctor_get(a, 1) == ctor_get(b, 1) { continue; }
-                        }
-                        *changes += 1;
-                        if *changes >= limit { return false; }
-                    }
-                    _ => {
-                        let (mut old, mut new) = (Vec::new(), Vec::new());
-                        entry_all(a, &mut old);
-                        entry_all(b, &mut new);
-                        if !extension_lists(&old, &new, eq, limit, changes) { return false; }
-                    }
+pub fn phm_extension<K, V>(old: Ref<PhmNode<K, V>>, new: Ref<PhmNode<K, V>>, eq: &impl Fn(Ref<K>, Ref<K>) -> bool, limit: usize, changes: &mut usize) -> bool {
+    if old.same(new) { return true; }
+    if let (PhmNodeView::Entries(eo), PhmNodeView::Entries(en)) = (old.view(), new.view())
+        && eo.es().len() == en.es().len()
+    {
+        for (a, b) in eo.es().iter().zip(en.es().iter()) {
+            if a.same(b) { continue; }
+            match (a.view(), b.view()) {
+                (PhmEntryView::Entry(_), PhmEntryView::Null) => return false,
+                (PhmEntryView::Ref(x), PhmEntryView::Ref(y)) => {
+                    if !phm_extension(x.node(), y.node(), eq, limit, changes) { return false; }
+                }
+                (PhmEntryView::Entry(x), PhmEntryView::Entry(y)) => {
+                    if !eq(x.key(), y.key()) { return false; }
+                    if x.val().same(y.val()) { continue; }
+                    *changes += 1;
+                    if *changes >= limit { return false; }
+                }
+                (PhmEntryView::Null, PhmEntryView::Entry(_)) => {
+                    *changes += 1;
+                    if *changes >= limit { return false; }
+                }
+                _ => {
+                    let (mut old, mut new) = (Vec::new(), Vec::new());
+                    entry_all(a, &mut old);
+                    entry_all(b, &mut new);
+                    if !extension_lists(&old, &new, eq, limit, changes) { return false; }
                 }
             }
-            true
-        } else {
-            let (mut a, mut b) = (Vec::new(), Vec::new());
-            phm_all(old, &mut a);
-            phm_all(new, &mut b);
-            extension_lists(&a, &b, eq, limit, changes)
         }
+        true
+    } else {
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        phm_all(old, &mut a);
+        phm_all(new, &mut b);
+        extension_lists(&a, &b, eq, limit, changes)
     }
 }
 
-fn extension_lists(a: &[(O, O)], b: &[(O, O)], eq: &impl Fn(O, O) -> bool, limit: usize, changes: &mut usize) -> bool {
-    if a.len() > b.len() || a.iter().any(|(k, _)| !b.iter().any(|(k2, _)| eq(*k2, *k))) { return false; }
+fn extension_lists<K, V>(a: &[(Ref<K>, Ref<V>)], b: &[(Ref<K>, Ref<V>)], eq: &impl Fn(Ref<K>, Ref<K>) -> bool, limit: usize, changes: &mut usize) -> bool {
+    if a.len() > b.len() || a.iter().any(|&(k, _)| !b.iter().any(|&(k2, _)| eq(k2, k))) { return false; }
     for &(k, v) in b {
-        if a.iter().find(|&&(old, _)| eq(old, k)).is_some_and(|&(_, value)| value == v) { continue; }
+        if a.iter().find(|&&(old, _)| eq(old, k)).is_some_and(|&(_, value)| value.same(v)) { continue; }
         *changes += 1;
         if *changes >= limit { return false; }
     }
     true
 }
 
-fn diff_lists(a: &[(O, O)], b: &[(O, O)], eq: &impl Fn(O, O) -> bool, out: &mut Vec<(O, O, Option<O>)>, removed: &mut bool) {
+fn diff_lists<'a, K, V>(a: &[(Ref<'a, K>, Ref<'a, V>)], b: &[(Ref<'a, K>, Ref<'a, V>)], eq: &impl Fn(Ref<K>, Ref<K>) -> bool, out: &mut Vec<Change<'a, K, V>>, removed: &mut bool) {
     for &(k, v) in b {
-        match a.iter().find(|(k2, _)| eq(*k2, k)) {
-            Some(&(_, w)) if w == v => {}
+        match a.iter().find(|&&(k2, _)| eq(k2, k)) {
+            Some(&(_, w)) if w.same(v) => {}
             Some(&(_, w)) => out.push((k, v, Some(w))),
             None => out.push((k, v, None)),
         }
     }
-    if a.iter().any(|(k, _)| !b.iter().any(|(k2, _)| eq(*k2, *k))) {
+    if a.iter().any(|&(k, _)| !b.iter().any(|&(k2, _)| eq(k2, k))) {
         *removed = true;
     }
+}
+
+/// Lookup in a map keyed by a metavariable or free variable ID (a one-field name wrapper).
+pub(super) fn id_value<'a, V>(map: Ref<'a, PhmNode<lean_rt::views::Name, V>>, id: Ref<lean_rt::views::Name>) -> Option<Ref<'a, V>> {
+    let hash = lean_rt::name::mix_hash(0, id.hash());
+    let found: Result<_, std::convert::Infallible> = phm_find(map, hash, |other| Ok(id.eq(other)));
+    let Ok(entry) = found;
+    entry.map(|(_, v)| v)
 }
 
 #[cfg(test)]
@@ -339,55 +292,48 @@ mod tests {
     use super::*;
 
     struct ScalarKeys;
-    impl Keys for ScalarKeys {
+    impl Keys<Any> for ScalarKeys {
         type Error = std::convert::Infallible;
-        fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok((unbx(key) % 5) as u64) }
-        fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(a == b) }
+        fn hash(&mut self, key: Ref) -> Result<u64, Self::Error> { Ok((key.unbox() % 5) as u64) }
+        fn equal(&mut self, a: Ref, b: Ref) -> Result<bool, Self::Error> { Ok(a.same(b)) }
+    }
+
+    type Map = PhmNode<Any, Any>;
+
+    fn insert(root: Obj<Map>, hash: usize, key: usize, value: usize) -> Obj<Map> {
+        let Ok(root) = phm_insert(&mut ScalarKeys, root, hash as u64, 1, Obj::scalar(key), Obj::scalar(value));
+        root
     }
 
     #[test]
     fn bounded_extensions_match_complete_differences_across_collisions_and_shared_branches() {
-        unsafe {
-            let empty = alloc_ctor(0, 1, 0);
-            ctor_set(empty, 0, lean_rt::prims::array::mk_array(&[bx(2); 32]));
-            let mut maps = vec![empty];
-            for mask in 1..32 {
-                inc(empty);
-                let mut root = empty;
-                for i in 0..25 {
-                    if mask & (1 << (i % 5)) != 0 {
-                        root = phm_insert(&mut ScalarKeys, root, (i % 5) as u64, 1, bx(i), bx(i + 1)).unwrap();
-                    }
-                }
-                maps.push(root);
-                inc(root);
-                maps.push(phm_insert(&mut ScalarKeys, root, 0, 1, bx(0), bx(mask + 100)).unwrap());
+        let empty = Obj::<Map>::entries(Obj::array_of((0..32).map(|_| null())));
+        let mut maps = vec![empty.clone()];
+        for mask in 1..32 {
+            let mut root = empty.clone();
+            for i in 0..25 {
+                if mask & (1 << (i % 5)) != 0 { root = insert(root, i % 5, i, i + 1); }
             }
-            // Erasing can leave a reference to an empty node behind.
-            let empty_ref = alloc_ctor(1, 1, 0);
-            inc(empty);
-            ctor_set(empty_ref, 0, empty);
-            let mut entries = [bx(2); 32];
-            entries[0] = empty_ref;
-            let empty_branch = alloc_ctor(0, 1, 0);
-            ctor_set(empty_branch, 0, lean_rt::prims::array::mk_array(&entries));
-            maps.push(empty_branch);
-
-            for &old in &maps {
-                for &new in &maps {
-                    let mut full = Vec::new();
-                    let mut removed = false;
-                    phm_diff(Some(old), new, &|a, b| a == b, &mut full, &mut removed);
-                    for limit in [1, 2, 10, usize::MAX] {
-                        let mut bounded = 0;
-                        let fits = phm_extension(old, new, &|a, b| a == b, limit, &mut bounded);
-                        assert_eq!(fits, !removed && full.len() < limit);
-                        if fits { assert_eq!(bounded, full.len()); }
-                    }
+            maps.push(root.clone());
+            maps.push(insert(root, 0, 0, mask + 100));
+        }
+        // Erasing can leave a reference to an empty node behind.
+        let mut entries: Vec<Obj<Entry<Any, Any>>> = (0..32).map(|_| null()).collect();
+        entries[0] = Obj::<Entry<Any, Any>>::ref_(empty.clone());
+        maps.push(Obj::<Map>::entries(Obj::array_of(entries.into_iter())));
+        let eq = |a: Ref, b: Ref| a.same(b);
+        for old in &maps {
+            for new in &maps {
+                let mut full = Vec::new();
+                let mut removed = false;
+                phm_diff(Some(old.borrow()), new.borrow(), &eq, &mut full, &mut removed);
+                for limit in [1, 2, 10, usize::MAX] {
+                    let mut bounded = 0;
+                    let fits = phm_extension(old.borrow(), new.borrow(), &eq, limit, &mut bounded);
+                    assert_eq!(fits, !removed && full.len() < limit);
+                    if fits { assert_eq!(bounded, full.len()); }
                 }
             }
-            for root in maps { dec(root); }
         }
     }
 }
-

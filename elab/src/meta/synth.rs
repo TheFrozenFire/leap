@@ -467,7 +467,9 @@ impl Meta {
                 } else if let Some(&p) = lmap.get(&m) {
                     p
                 } else {
-                    let n = self.fresh_name("_abstMVar");
+                    // Lean numbers the parameters per call, so equal answers abstract to equal types.
+                    let base = self.st.names.of("_abstMVar");
+                    let n = self.st.names.num(base, lparams.len() as u64);
                     lparams.push(n);
                     let p = self.st.lv.param(n);
                     lmap.insert(m, p);
@@ -883,9 +885,9 @@ impl Meta {
         let timeout = self.hb.timeout.take();
         let r = self.tc_main(ty);
         let r = match r {
-            Err(Ex::Error(m)) if self.hb.timeout.is_some() || m.text().contains("maximum recursion depth") => {
+            Err(Ex::Error(m)) if self.hb.timeout.is_some() || m.native_text().contains("maximum recursion depth") => {
                 Err(Ex::Error(format!("failed to synthesize\n  {}\n{}\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.",
-                    crate::pp::pp(self, ty, 8), m.text()).into()))
+                    crate::pp::pp(self, ty, 8), m.native_text()).into()))
             }
             r => r,
         };
@@ -1431,5 +1433,19 @@ mod tests {
         let inner = m.st.lam(Name::ANON, BI::Default, b, expected);
         let expected = m.st.lam(Name::ANON, BI::Default, sort, inner);
         assert_eq!(result.expr, expected);
+    }
+
+    #[test]
+    fn abstracting_equal_answers_gives_equal_results() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let abstract_sort = |m: &mut Meta| {
+            let u = m.new_lmvar();
+            let sort = m.st.sort(u);
+            m.abstract_mvars(sort).unwrap()
+        };
+        let first = abstract_sort(&mut m);
+        let second = abstract_sort(&mut m);
+        assert_eq!(first.lparams, second.lparams);
+        assert_eq!(first.expr, second.expr);
     }
 }

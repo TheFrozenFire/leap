@@ -152,12 +152,20 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
     let parts = c.items.iter().map(|i| syntax_item(h, i)).collect::<R<Vec<_>>>()?;
     let ps = null(h, parts);
     let term = h.st().names.of("term");
-    let kind = attr_kind(h, &c.cmd, 2)?;
-    let cmd = SyntaxCmd { doc: c.doc.clone(), attrs, kind: Some(kind), prec: c.prec.clone(), name: c.name.clone(), prio, ps, cat: term };
+    let kind = attr_kind(h, &c.cmd, 2).map_err(|e| out.errors.push(e)).ok();
+    let cmd = SyntaxCmd { doc: c.doc.clone(), attrs, kind, prec: c.prec.clone(), name: c.name.clone(), prio, ps, cat: term };
     let k = elab_syntax(h, &cmd, out)?;
     h.finish_syntax(out)?;
     let vars: Vec<Name> = c.items.iter().filter(|i| kind_is(h, i, "Lean.Parser.Command.identPrec")).filter_map(|i| ident(&arg(i, 0))).collect();
     let qrhs = antiquote(h, &vars, &c.rhs);
+    let Some(kind) = kind else {
+        // The `macro_rules` fails its check of the unregistered kind, and the unexpander its `toAttributeKind`.
+        unregistered_kind(h, &c.cmd, k, out)?;
+        if unexpander_target(h, &qrhs).is_some() && let Err(e) = attr_kind(h, &c.cmd, 2) {
+            out.errors.push(e);
+        }
+        return Ok(());
+    };
     // The `macro_rules`' ``($qrhs)`` is prechecked when it elaborates (`elabPrecheckedQuot`).
     let r = h.precheck_notation(&qrhs, matches!(kind, Kind::Local));
     out.log(r);
@@ -228,16 +236,21 @@ fn has_duplicate_antiquot<H: Host>(h: &H, stxs: &[Stx]) -> bool {
 /// `mkUnexpander`: for `notation ... => c args`, `c` a constant, the declaration
 /// `@[$attrKind app_unexpander c] aux_def unexpand c : Lean.PrettyPrinter.Unexpander :=
 /// fun | `($$f:ident args) => withRef f `($pat) | _ => throw ()`.
-fn unexpander<H: Host>(h: &mut H, kind: Kind, pat: &Stx, qrhs: &Stx, out: &mut Out) -> R<()> {
+/// `mkUnexpander`'s target: the constant `qrhs` applies, the one global it resolves to, and its arguments.
+fn unexpander_target<H: Host>(h: &mut H, qrhs: &Stx) -> Option<(Name, Vec<Stx>)> {
     let (c, args) = match qrhs {
         Stx::Ident(_, _, c, _) => (*c, Vec::new()),
         _ if kind_is(h, qrhs, "Lean.Parser.Term.app") && matches!(arg(qrhs, 0), Stx::Ident(..)) => (ident(&arg(qrhs, 0)).unwrap(), arg(qrhs, 1).args().to_vec()),
-        _ => return Ok(()),
+        _ => return None,
     };
-    let c = match h.resolve_global(c).as_slice() {
-        [(c, fs)] if fs.is_empty() => *c,
-        _ => return Ok(()),
-    };
+    match h.resolve_global(c).as_slice() {
+        [(c, fs)] if fs.is_empty() => Some((*c, args)),
+        _ => None,
+    }
+}
+
+fn unexpander<H: Host>(h: &mut H, kind: Kind, pat: &Stx, qrhs: &Stx, out: &mut Out) -> R<()> {
+    let Some((c, args)) = unexpander_target(h, qrhs) else { return Ok(()) };
     let args = args.iter().map(|a| remove_parens(h, a)).collect::<R<Vec<_>>>()?;
     if has_duplicate_antiquot(h, &args) {
         return Ok(());
@@ -466,7 +479,7 @@ fn macro_syntax<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<(Name, Vec<St
 /// `elabElabRulesAux`'s check that the alternatives' kind is a syntax node kind fails.
 fn unregistered_kind<H: Host>(h: &mut H, stx: &Stx, k: Name, out: &mut Out) -> R<()> {
     let at = super::cmd::after_attr_kind(h, stx, 2);
-    let msg = format!("invalid syntax node kind `{}`", h.st_ref().names.display(k));
+    let msg = format!("invalid syntax node kind `{}`", crate::pretty::names::to_string(&h.st_ref().names, k));
     out.errors.push(super::Error::at(&at, msg));
     Ok(())
 }

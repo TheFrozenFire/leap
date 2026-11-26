@@ -424,11 +424,15 @@ impl Conv {
             let id = self.fvar(rt, x);
             let un = syntax::lean_name(&mut rt.host, d.name);
             let ty = self.term(rt, d.ty)?;
-            l = match d.val {
-                None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), d.kind as u64])?,
-                Some(v) => {
+            l = match (d.val, d.kind) {
+                (None, crate::meta::LocalKind::AuxDecl(Some(full))) => {
+                    let full = syntax::lean_name(&mut rt.host, full);
+                    call(rt, f.mk_aux_decl, &[l as u64, id as u64, un as u64, ty as u64, full as u64])?
+                }
+                (None, kind) => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), kind.lean_index()])?,
+                (Some(v), kind) => {
                     let v = self.term(rt, v)?;
-                    call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, d.kind as u64])?
+                    call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, kind.lean_index()])?
                 }
             };
             inc(l);
@@ -1175,6 +1179,14 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    /// `Leap.instantiateInContext (mctx : @&) (e : @&)`: `e` read in Lean's metavariable context `mctx`, which need
+    /// not be a context the engine synchronized (a tree's context, once its declaration's frames ended).
+    fn instantiate_in_context[C: Core](rt: H<C>, mctx: Ref, e: Ref) -> Obj {
+        super::terms::instantiate_mvars_in(rt, unsafe { mctx.cast() }, unsafe { e.cast() }).map(Obj::erase)
+    }
+}
+
+lean_rt::prim! {
     /// `Leap.freezeFVarId (x : @&)` and `Leap.freezeMVarId (m : @&)`.
     fn freeze_var[const MVAR: bool, C: Core](rt: H<C>, x: Ref) -> Obj {
         super::owned(freeze_var_in::<MVAR, C>(rt, &[x.raw() as u64]))
@@ -1207,6 +1219,7 @@ lean_rt::prim! {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_typed("Leap.freezeExpr", freeze_expr::<C>());
+    rt.over_typed("Leap.instantiateInContext", instantiate_in_context::<C>());
     rt.over_typed("Leap.freezeFVarId", freeze_var::<false, C>());
     rt.over_typed("Leap.freezeMVarId", freeze_var::<true, C>());
     rt.over_typed("Leap.frozenMCtx", frozen_mctx::<C>());

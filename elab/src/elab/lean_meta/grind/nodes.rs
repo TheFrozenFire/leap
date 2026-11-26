@@ -9,7 +9,7 @@ fn key_hash(expr: O) -> u64 {
 
 pub(super) fn entry(map: O, expr: O) -> Option<O> {
     unsafe {
-        phm::phm_find(Ref::from_raw(map), key_hash(expr), |key| Ok::<_, std::convert::Infallible>(key.raw() == expr))
+        phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(map).cast() }, key_hash(expr), |key| Ok::<_, std::convert::Infallible>(key.raw() == expr))
             .unwrap().map(|(_, value)| value.raw())
     }
 }
@@ -48,7 +48,7 @@ lean_rt::prim! {
 
 /// Insert an owned key and value into an owned E-graph map.
 pub(super) fn insert_entry(map: O, key: O, value: O) -> R<O> {
-    unsafe { phm::phm_insert(&mut ExprKeys, map, key_hash(key), 1, key, value) }
+    unsafe { phm::phm_insert::<Any, Any, _>(&mut ExprKeys, Obj::from_raw(map).cast(), key_hash(key), 1, Obj::from_raw(key), Obj::from_raw(value)).map(Obj::into_raw) }
 }
 
 pub(super) fn root_hash(map: O, expr: O) -> u64 {

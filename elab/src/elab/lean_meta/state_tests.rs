@@ -6,9 +6,9 @@ use crate::info::Info;
 fn declaration(m: O) -> O {
     let mut entries = Vec::new();
     let mut removed = false;
-    unsafe { super::super::phm::phm_diff(None, ctor_get(m, mctx::DECLS), &|x, y| lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(y)), &mut entries, &mut removed) };
+    unsafe { super::super::phm::phm_diff::<Any, Any>(None, Ref::from_raw(ctor_get(m, mctx::DECLS)).cast(), &|x, y| lean_rt::name::name_eq(x, y), &mut entries, &mut removed) };
     assert_eq!(entries.len(), 1);
-    entries[0].1
+    entries[0].1.raw()
 }
 
 #[test]
@@ -355,7 +355,7 @@ fn declaration_indices_survive_partial_and_nested_projections() {
             let ctx = initial(rt, &[holes[index]]).unwrap();
             let expr_decl = declaration(ctx);
             let id = rt.host.hs.lmvar_name[&(index as u32)];
-            let level_decl = super::super::phm::id_value(unsafe { ctor_get(ctx, mctx::LDECLS) }, id).unwrap().unwrap();
+            let level_decl = super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(ctx, mctx::LDECLS)).cast() }, unsafe { Ref::from_raw(id).cast() }).unwrap().raw();
             unsafe {
                 assert_eq!(depth_of(ctx), 1);
                 assert_eq!(unbx(ctor_get(expr_decl, 3)), index);
@@ -538,7 +538,7 @@ fn undeclared_variables_translate_and_are_declared_in_place() {
         assert_eq!(elab.m.fdecl(x).home, crate::meta::UNDECLARED);
         // Looking its declaration up is Lean's error, under Lean's display of the variable.
         match elab.m.infer(e) {
-            Err(crate::meta::Ex::Error(msg)) => assert_eq!(msg.as_str(), "unknown free variable '_fvar.4242'"),
+            Err(crate::meta::Ex::Error(msg)) => assert_eq!(msg.native_text(), "unknown free variable '_fvar.4242'"),
             r => panic!("{r:?}"),
         }
         // It is Lean's variable back: its ID names it.
@@ -719,4 +719,63 @@ fn declared_metavariables_stand_for_the_skipped_ones() {
         mvars = n;
         assert!((0..mvars as u32 + 64).all(|j| skipped(mvars, &declared, j) == skipped_ids.contains(&j)), "step {step}");
     }
+}
+
+/// A native simp callback continues the last one's frame while the engine only grew since: its context has what the
+/// engine assigned between the two and the declarations of the last one, the last context is no version of it, and
+/// after a restore below the last version the callback has a frame of its own.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn callback_frames_continue_while_the_engine_grew() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let prop = elab.m.st.prop();
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        let id_of = |elab: &mut Elab<Native>, e: Expr| { let E::MVar(i) = elab.m.st.get(e) else { unreachable!() }; i };
+        let first = elab.m.new_mvar(ty, MKind::Natural);
+        let other = elab.m.new_mvar(ty, MKind::Natural);
+        let (a, b) = (id_of(&mut elab, first), id_of(&mut elab, other));
+        layer.rt.host.set_test_elab(&mut elab);
+        let rt = &mut layer.rt;
+        let has = |rt: &mut Rt<MetaHost<Native>>, m: O, field: usize, i: u32| {
+            let name = mvar_name(&mut rt.host, i);
+            super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(m, field)).cast() }, unsafe { name.borrow().cast() }).is_some()
+        };
+        let outer = rt.host.sync.suspend();
+        let c1 = callback_context(rt, &[first, other]).unwrap();
+        assert!(!has(rt, c1, mctx::EASSIGNMENT, a));
+        sync(rt, c1).unwrap();
+        stash_callback(rt, outer);
+        elab.m.assign(a, prop);
+        let outer = rt.host.sync.suspend();
+        let c2 = callback_context(rt, &[first]).unwrap();
+        assert!(has(rt, c2, mctx::EASSIGNMENT, a), "the assignment the engine made between the callbacks");
+        assert!(has(rt, c2, mctx::DECLS, b), "the last callback's declaration");
+        assert_eq!(rt.host.sync.versions.len(), 2);
+        // Lean code that kept the last callback's context gives it as one made from nothing: the engine keeps its state.
+        sync(rt, c1).unwrap();
+        assert_eq!(elab.m.assignment(a), Some(prop));
+        stash_callback(rt, outer);
+        let saved = elab.m.save();
+        let third = elab.m.new_mvar(ty, MKind::Natural);
+        let c = id_of(&mut elab, third);
+        elab.m.assign(c, prop);
+        let outer = rt.host.sync.suspend();
+        let c3 = callback_context(rt, &[third]).unwrap();
+        assert!(has(rt, c3, mctx::DECLS, b));
+        stash_callback(rt, outer);
+        elab.m.restore(saved);
+        let outer = rt.host.sync.suspend();
+        let c4 = callback_context(rt, &[first]).unwrap();
+        assert!(!has(rt, c4, mctx::DECLS, b), "a frame of its own declares what its roots reach");
+        assert!(has(rt, c4, mctx::EASSIGNMENT, a));
+        stash_callback(rt, outer);
+        for o in [c1, c2, c3, c4] { dec(o); }
+        rt.host.sync.end_declaration();
+        rt.host.set_test_elab(std::ptr::null_mut());
+    }).unwrap().join().unwrap();
 }

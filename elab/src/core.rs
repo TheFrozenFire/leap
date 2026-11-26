@@ -210,6 +210,12 @@ pub trait Core: 'static {
     fn exit_smart_unfolding(&mut self, saved: Option<Box<crate::meta::SmartUnfoldingSaved>>);
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction;
     fn cfg_mut(&mut self) -> &mut Cfg;
+    /// `Meta::trace_open`.
+    fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize>;
+    /// `Meta::trace_close`.
+    fn trace_close(&mut self, class: crate::meta::trace::Class, from: usize, data: crate::meta::msg_data::MsgData, ok: bool);
+    /// A trace leaf of `class`.
+    fn trace_data(&mut self, class: crate::meta::trace::Class, data: crate::meta::msg_data::MsgData);
     /// Periodic checks of Lean's heartbeat budget and the native recursion stack.
     fn tick(&mut self) -> bool;
     /// The error of a heartbeat or recursion check at `site`.
@@ -239,6 +245,8 @@ pub trait Core: 'static {
     fn draw_lean_fresh(&mut self, n: u64);
     fn fvar_id(&self, e: Expr) -> u32;
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
+    /// Extend the current context with a local Lean code declared (`Meta::push_lean_local`).
+    fn push_lean_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: crate::meta::LocalKind) -> Expr;
     /// Extend the current context with a replacement declaration of `x` from `original`.
     fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr;
     /// Introduce a source binder with Lean’s `LocalDeclKind.ofBinderName`.
@@ -250,6 +258,8 @@ pub trait Core: 'static {
     /// Whether variable `x` is in context `c`, and how many variables `c` has.
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool;
     fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32>;
+    /// `Meta::local_index`.
+    fn local_index(&self, ctx: Ctx, x: u32) -> Option<u32>;
     fn fvars_in_context(&mut self, c: Ctx, e: Expr) -> Expr;
     fn ctx_len(&self, c: Ctx) -> u32;
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32>;
@@ -260,7 +270,7 @@ pub trait Core: 'static {
     /// A free variable without a declaration (`meta::UNDECLARED`), `name` in Lean's errors.
     fn undeclared_fvar(&mut self, name: Name) -> Expr;
     /// Give the undeclared free variable `x` its declaration, added to the current context.
-    fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool);
+    fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: crate::meta::LocalKind);
     /// A metavariable without a declaration, `name` in Lean's errors.
     fn undeclared_mvar(&mut self, name: Name) -> Expr;
     /// A universe metavariable without a declaration (never assignable until one comes).
@@ -365,6 +375,9 @@ pub trait Core: 'static {
     /// Whether a restore undid metavariable or universe metavariable `id` (`Meta::undone`).
     fn undone_mvar(&self, id: u32) -> bool;
     fn undone_lmvar(&self, id: u32) -> bool;
+    /// `Meta::undone_below`, `Meta::grew_since`.
+    fn undone_below(&self, s: &Self::Saved) -> crate::meta::UndoneBelow;
+    fn grew_since(&self, s: &Self::Saved, undone: &crate::meta::UndoneBelow) -> bool;
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     /// `Meta::origin`, `Meta::adopt_snapshot`.
@@ -449,10 +462,12 @@ pub trait Core: 'static {
     fn reduce_matcher(&mut self, e: Expr) -> crate::meta::whnf::Matcher;
     fn infer(&mut self, e: Expr) -> R<Expr>;
     fn get_level(&mut self, ty: Expr) -> R<Level>;
-    fn is_type(&mut self, e: Expr) -> bool;
+    fn is_type(&mut self, e: Expr) -> R<bool>;
     fn is_type_correct(&mut self, e: Expr) -> bool;
+    /// Lean's `Meta.letToHave`.
+    fn let_to_have(&mut self, e: Expr) -> R<Expr>;
     fn is_class(&mut self, ty: Expr) -> Option<Name>;
-    fn fun_info(&mut self, f: Expr, nargs: usize) -> FunInfo;
+    fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo>;
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
     fn instantiate_level(&mut self, l: Level) -> Level;
     fn normalize_level(&mut self, l: Level) -> Level;
@@ -460,6 +475,9 @@ pub trait Core: 'static {
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
     fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event>;
+    /// `Meta::suspend_can_unfold`, and `exit_can_unfold` to restore what it suspended.
+    fn suspend_can_unfold(&mut self) -> Option<crate::meta::CanUnfoldSaved>;
+    fn resume_can_unfold(&mut self, saved: Option<crate::meta::CanUnfoldSaved>);
     /// Lean's `checkExponent` (`Meta::check_exponent`).
     fn check_exponent(&mut self, n: &BigUint, warning: bool) -> bool;
     /// The exponents refused with a warning since the last call, for the caller's message log.
@@ -506,7 +524,7 @@ pub trait Core: 'static {
     }
 
     // For tactics.
-    fn is_prop(&mut self, e: Expr) -> bool;
+    fn is_prop(&mut self, e: Expr) -> R<bool>;
     /// Lean's `evalNat`.
     fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint>;
     /// Lean's `isOffset?`: `e` as `a + k`.
@@ -514,7 +532,7 @@ pub trait Core: 'static {
     /// Lean's `withCanUnfoldAtMatcherPred` on (`true`) or off: `canUnfoldAtMatcher` in place of the transparency's and
     /// any custom predicate. Returns the previous setting.
     fn set_at_matcher(&mut self, on: bool) -> bool;
-    fn is_proof(&mut self, e: Expr) -> bool;
+    fn is_proof(&mut self, e: Expr) -> R<bool>;
     /// Field `i` of a constructor application.
     fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr>;
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name>;
@@ -737,7 +755,7 @@ impl Core for Meta {
                 self.environment_generation += 1;
                 continue;
             }
-            if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, &self.env, n)) {
+            if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, n)) {
                 return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
             }
             self.kernel_pending.retain(|&x| x != n);
@@ -894,6 +912,15 @@ impl Core for Meta {
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction {
         &mut self.reduction_diagnostics
     }
+    fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize> {
+        Meta::trace_open(self, class)
+    }
+    fn trace_close(&mut self, class: crate::meta::trace::Class, from: usize, data: crate::meta::msg_data::MsgData, ok: bool) {
+        Meta::trace_close(self, class, from, data, ok)
+    }
+    fn trace_data(&mut self, class: crate::meta::trace::Class, data: crate::meta::msg_data::MsgData) {
+        Meta::trace_leaf(self, class, |_| data)
+    }
     fn cfg_mut(&mut self) -> &mut Cfg {
         &mut self.cfg
     }
@@ -952,6 +979,9 @@ impl Core for Meta {
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_local(self, name, ty, val, bi, nondep)
     }
+    fn push_lean_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: crate::meta::LocalKind) -> Expr {
+        Meta::push_lean_local(self, name, ty, val, bi, nondep, kind)
+    }
     fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
         Meta::push_local_alias(self, original, x, ty, val, nondep)
     }
@@ -969,6 +999,9 @@ impl Core for Meta {
     }
     fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32> {
         Meta::local_fvar(self, c, x)
+    }
+    fn local_index(&self, ctx: Ctx, x: u32) -> Option<u32> {
+        Meta::local_index(self, ctx, x)
     }
     fn fvars_in_context(&mut self, c: Ctx, e: Expr) -> Expr {
         Meta::fvars_in_context(self, c, e)
@@ -994,8 +1027,8 @@ impl Core for Meta {
     fn undeclared_fvar(&mut self, name: Name) -> Expr {
         Meta::undeclared_fvar(self, name)
     }
-    fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) {
-        Meta::declare_fvar(self, x, name, ty, val, bi, nondep)
+    fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: crate::meta::LocalKind) {
+        Meta::declare_fvar(self, x, name, ty, val, bi, nondep, kind)
     }
     fn undeclared_mvar(&mut self, name: Name) -> Expr {
         Meta::undeclared_mvar(self, name)
@@ -1167,6 +1200,12 @@ impl Core for Meta {
     fn undone_lmvar(&self, id: u32) -> bool {
         self.undone.1.contains(id)
     }
+    fn undone_below(&self, s: &Saved) -> crate::meta::UndoneBelow {
+        Meta::undone_below(self, s)
+    }
+    fn grew_since(&self, s: &Saved, undone: &crate::meta::UndoneBelow) -> bool {
+        Meta::grew_since(self, s, undone)
+    }
     fn snapshot(&self, base: &Saved) -> Snap {
         Meta::snapshot(self, base)
     }
@@ -1317,7 +1356,11 @@ impl Core for Meta {
             zeta: (self.zeta_delta != zeta_on || !zeta_set.is_empty() || !self.zeta_delta_set.is_empty())
                 .then(|| self.enter_zeta_delta(zeta_on, zeta_set)),
             at_matcher: std::mem::replace(&mut self.at_matcher, b(23)),
-            can_unfold: can_unfold.map(|p| self.enter_can_unfold(p)),
+            // The Lean context's predicate, or none: a context without one unfolds by the transparency alone.
+            can_unfold: match can_unfold {
+                Some(p) => Some(self.enter_can_unfold(p)),
+                None => self.suspend_can_unfold(),
+            },
             track: track_zeta.then(|| self.enter_zeta_tracking()),
         }
     }
@@ -1394,16 +1437,19 @@ impl Core for Meta {
     fn get_level(&mut self, ty: Expr) -> R<Level> {
         Meta::get_level(self, ty)
     }
-    fn is_type(&mut self, e: Expr) -> bool {
+    fn is_type(&mut self, e: Expr) -> R<bool> {
         Meta::is_type(self, e)
     }
     fn is_type_correct(&mut self, e: Expr) -> bool {
         Meta::is_type_correct(self, e)
     }
+    fn let_to_have(&mut self, e: Expr) -> R<Expr> {
+        Meta::let_to_have(self, e)
+    }
     fn is_class(&mut self, ty: Expr) -> Option<Name> {
         Meta::is_class(self, ty)
     }
-    fn fun_info(&mut self, f: Expr, nargs: usize) -> FunInfo {
+    fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo> {
         Meta::fun_info(self, f, nargs)
     }
     fn instantiate_mvars(&mut self, e: Expr) -> Expr {
@@ -1420,6 +1466,14 @@ impl Core for Meta {
     }
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr> {
         Meta::instantiate_value(self, n, us)
+    }
+    fn suspend_can_unfold(&mut self) -> Option<crate::meta::CanUnfoldSaved> {
+        Meta::suspend_can_unfold(self)
+    }
+    fn resume_can_unfold(&mut self, saved: Option<crate::meta::CanUnfoldSaved>) {
+        if let Some(saved) = saved {
+            Meta::exit_can_unfold(self, saved);
+        }
     }
     fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event> {
         self.trace_journal.take()
@@ -1506,10 +1560,10 @@ impl Core for Meta {
     fn set_at_matcher(&mut self, on: bool) -> bool {
         std::mem::replace(&mut self.at_matcher, on)
     }
-    fn is_prop(&mut self, e: Expr) -> bool {
+    fn is_prop(&mut self, e: Expr) -> R<bool> {
         Meta::is_prop(self, e)
     }
-    fn is_proof(&mut self, e: Expr) -> bool {
+    fn is_proof(&mut self, e: Expr) -> R<bool> {
         Meta::is_proof(self, e)
     }
     fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr> {
