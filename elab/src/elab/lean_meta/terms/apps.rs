@@ -1,5 +1,6 @@
 //! Application-spine array construction through Lean's expression views.
 use super::*;
+use super::raw::*;
 use lean_rt::interp::Own;
 use lean_rt::prims::array::{push, set_core};
 use lean_rt::typed::take;
@@ -68,7 +69,7 @@ mod tests {
             let mut nodes = vec![mk_bvar(rt, 0).unwrap().into_raw()];
             for n in 0..8 {
                 let f = unsafe { Ref::from_raw(*nodes.last().unwrap()) }.to_owned();
-                let arg = mk_bvar(rt, n + 1).unwrap();
+                let arg = mk_bvar(rt, n + 1).unwrap().erase();
                 nodes.push(build(rt, APP, [f, arg], &[]).unwrap().into_raw());
                 if n == 3 {
                     let e = unsafe { Ref::from_raw(*nodes.last().unwrap()) }.to_owned();
