@@ -206,7 +206,11 @@ impl<C: Core> Elab<C> {
                 return Err("elaboration: an auxiliary declaration has metavariables left".into());
             }
             let kind = a.const_kind(value);
-            out.push((Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported));
+            let c = Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
+            // `addDecl`'s `warnIfUsesSorry`, at the command.
+            let reference = me.get_ref().clone();
+            me.warn_if_uses_sorry(&reference, &[&c])?;
+            out.push((c, a.exported));
             Ok(())
         };
         let mut aux_iter = aux_all.into_iter();
@@ -219,6 +223,8 @@ impl<C: Core> Elab<C> {
         }
         let hints = custom_hints.unwrap_or_else(|| self.regular_hints(x));
         let c = Const { name: decl, lparams, ty, kind: crate::env::Kind::Def { value: x, hints, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
+        let reference = self.get_ref().clone();
+        self.warn_if_uses_sorry(&reference, &[&c])?;
         let exported = self.syntax_export(&c, attrs);
         out.push((c, exported));
         for a in aux_iter {

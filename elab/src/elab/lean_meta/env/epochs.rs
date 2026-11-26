@@ -12,6 +12,10 @@
 //! child (`parent < epoch`), so the tree is acyclic and its existing segments never change. The engine has one tree,
 //! which no extension view holds: restoring a view selects an earlier epoch and leaves the tree as it is, so every
 //! epoch an environment carries, a dropped branch's included, stays an epoch of the tree.
+//!
+//! A process builds modules one after another in the one tree. The epochs up to the one the current module began at
+//! (`begin_module`) are earlier modules', their branches' included: what those added is the current module's imports,
+//! which every environment of the current module sees.
 
 use std::rc::Rc;
 
@@ -32,11 +36,13 @@ struct Link {
 pub(super) struct EpochTree {
     /// The segment of each epoch, by epoch.
     by_epoch: Vec<Rc<Segment>>,
+    /// The newest epoch when the current module began: it and every older epoch are earlier modules'.
+    module_start: usize,
 }
 
 impl Default for EpochTree {
     fn default() -> Self {
-        Self { by_epoch: vec![Rc::new(Segment { depth: 0, parent: None, jump: None })] }
+        Self { by_epoch: vec![Rc::new(Segment { depth: 0, parent: None, jump: None })], module_start: 0 }
     }
 }
 
@@ -67,9 +73,17 @@ impl EpochTree {
         last + 1
     }
 
-    /// Whether epoch `added` is `seen` or one of its ancestors: an environment at `seen` sees what was added at
-    /// `added`.
+    /// A new module begins: every existing epoch is an earlier module's from now on.
+    pub(super) fn begin_module(&mut self) {
+        self.module_start = self.last();
+    }
+
+    /// Whether an environment at `seen` sees what was added at `added`: `added` is `seen` or one of its ancestors, or
+    /// an earlier module's epoch and `seen` the current module's.
     pub(super) fn sees(&self, seen: usize, added: usize) -> bool {
+        if added <= self.module_start && seen >= self.module_start {
+            return true;
+        }
         if added >= seen {
             return added == seen;
         }
@@ -199,6 +213,26 @@ mod tests {
         assert!(tree.sees(n, 2));
         assert!(!tree.sees(n, 1));
         assert!(tree.sees(n - 1, 1));
+    }
+
+    #[test]
+    fn a_later_module_sees_every_epoch_of_earlier_ones() {
+        // The earlier module: a main line 1, 2 and an asynchronous branch 3 off 1, which the main line never sees.
+        let mut tree = EpochTree::default();
+        let main = tree.enter(0);
+        let end = tree.enter(main);
+        let branch = tree.enter(main);
+        assert!(!tree.sees(end, branch));
+        tree.begin_module();
+        // The next module's environments, a main line and a branch of their own, see all of it; not each other.
+        let next = tree.enter(end);
+        let fork = tree.enter(end);
+        let later = tree.enter(next);
+        for e in [next, fork, later] {
+            assert!(tree.sees(e, branch) && tree.sees(e, end) && tree.sees(e, main));
+        }
+        assert!(!tree.sees(later, fork) && !tree.sees(fork, next));
+        assert!(tree.sees(later, next));
     }
 
     #[test]
