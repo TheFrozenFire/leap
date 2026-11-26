@@ -168,6 +168,11 @@ impl<C: Core> Elab<C> {
                 self.branch_only_realized.insert(c.name);
             }
             Exported::Absent
+        } else if private && self.m.module_of(for_const).is_none() && self.m.contains_public(for_const) {
+            // A private owner of the module that is public was added under `backward.privateInPublic`, which its
+            // realization context keeps (`enableRealizationsForConst`'s options): `addDeclCore` exports the
+            // realization as is.
+            Exported::AsIs
         } else if original_view && reserved {
             // The public environment consults allRealizations only for names reserved
             // in that view. isFunInductName and isFunCasesName require a definition.

@@ -3866,7 +3866,8 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (backward.isDefEq.lazyWhnfCore.get opts), toString (backward.isDefEq.lazyProjDelta.get opts),
   toString (backward.isDefEq.implicitBump.get opts), toString (backward.isDefEq.throwOnStuckAfterApp.get opts),
   toString (backward.isDefEq.respectTransparency.instanceSearchTypes.get opts),
-  toString (backward.whnf.reducibleClassField.get opts), toString (backward.synthInstance.canonInstances.get opts)]
+  toString (backward.whnf.reducibleClassField.get opts), toString (backward.synthInstance.canonInstances.get opts),
+  toString (Lean.Meta.simp.rfl.checkTransparency.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]
