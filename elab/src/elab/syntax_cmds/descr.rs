@@ -281,7 +281,23 @@ impl<H: Host> Descr<'_, H> {
     /// Lean's `resolveParserNameCore` with `elabParserName`'s errors: the first of the quotation's preresolved
     /// declarations (`pre`) that is a parser, else a category, else the parser declarations the name resolves to in the
     /// scope, else an alias.
+    /// `elabParserName?`: the resolution, the category or parser it names recorded as a dependency.
     fn resolve(&mut self, id: Name, erased: Name, pre: &[crate::syntax::Pre]) -> R<Res> {
+        let r = self.resolve_core(id, erased, pre)?;
+        match r {
+            Res::Category => {
+                let decl = self.h.parser_scope().cats.get(&erased).map(|c| c.decl);
+                if let Some(decl) = decl {
+                    self.h.record_extra_mod_use_from_decl(decl, true)?;
+                }
+            }
+            Res::Parser(c) | Res::Descr(c) => self.h.record_extra_mod_use_from_decl(c, true)?,
+            Res::Alias => {}
+        }
+        Ok(r)
+    }
+
+    fn resolve_core(&mut self, id: Name, erased: Name, pre: &[crate::syntax::Pre]) -> R<Res> {
         for p in pre {
             if let crate::syntax::Pre::Decl(n, fields) = p
                 && fields.is_empty()
