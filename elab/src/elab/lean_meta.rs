@@ -2761,6 +2761,11 @@ pub fn in_forwarded_command<C: Core>() -> bool {
     Meta::<C>::enter_alone().is_some_and(|m| m.rt.host.forward_depth > 0)
 }
 
+pub(super) fn reset_forwarded_indices<C: Core>(elab: &mut Elab<C>) {
+    let mut meta = Meta::enter(elab).expect("a forwarded command's meta layer");
+    state::replace_projection_counters(&mut meta.rt, (0, 0));
+}
+
 pub fn forget_terms<C: Core>() {
     if in_forwarded_command::<C>() {
         return;
