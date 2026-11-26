@@ -128,8 +128,9 @@ impl DependencySet {
         (e, m)
     }
 
-    /// Each module's data (its artifact's module section), in build order.
-    pub(crate) fn module_data(&self) -> Vec<ModuleData> {
+    /// What a build takes of each module's data (its artifact's module section) besides its parser entries, in build
+    /// order.
+    pub(crate) fn module_data(&self) -> Vec<SetModuleData> {
         self.modules.iter().map(|module| {
             let a = module.open();
             serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data")
@@ -223,9 +224,29 @@ pub fn empty(head: &Path, set: &Path) {
     std::fs::write(set.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
 }
 
+/// The part of a set module's data ([`ModuleData`]) a build reads at startup: its auxiliary renaming, its recursion
+/// metadata and whether it is a module of the module system. The rest of its JSON is skipped, not built.
+#[derive(serde::Deserialize)]
+pub(crate) struct SetModuleData {
+    pub(crate) renames: Vec<(serde_json::Value, serde_json::Value)>,
+    pub(crate) recursion: serde_json::Value,
+    visibility: SetVisibility,
+}
+
+#[derive(serde::Deserialize)]
+struct SetVisibility {
+    module: bool,
+}
+
+impl SetModuleData {
+    pub(crate) fn is_module(&self) -> bool {
+        self.visibility.module
+    }
+}
+
 /// Each module's renames of stock's auxiliary declarations to its own (`data`, its module data's checked pairs), in build
 /// order: stock data that names a set module's declarations (the parser export's builtin state, `head.jsonl`, stock's
 /// terms and records of the modules over the set) names stock's.
-pub(crate) fn renames(data: &[ModuleData], names: &mut crate::name::Names) -> Vec<Vec<(crate::name::Name, crate::name::Name)>> {
+pub(crate) fn renames(data: &[SetModuleData], names: &mut crate::name::Names) -> Vec<Vec<(crate::name::Name, crate::name::Name)>> {
     data.iter().map(|d| d.renames.iter().map(|(stock, ours)| (crate::info::name(names, stock), crate::info::name(names, ours))).collect()).collect()
 }

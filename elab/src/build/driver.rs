@@ -231,7 +231,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
             path: m.path.clone(), hash: m.hash,
             imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
-            is_module: d.visibility["module"].as_bool().expect("a module's visibility header"),
+            is_module: d.is_module(),
         })
     }).collect();
     crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], images);
