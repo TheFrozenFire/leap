@@ -2352,17 +2352,20 @@ struct Forwarded {
 }
 
 /// The module's extension states before a command Lean code elaborates natively, with the scope changes they had
-/// applied: the length of the scope log then, and how much of it each state had applied.
+/// applied (the length of the scope log then, and how much of it each state had applied) and the states before the
+/// record layers they had taken up.
 pub struct ForwardedStart {
     base: ExtensionStates,
     carried: Shared<rustc_hash::FxHashSet<usize>>,
     scope_log: usize,
     scope_seen: Shared<FxHashMap<usize, usize>>,
+    layered_bases: Shared<FxHashMap<usize, (State, usize, usize)>>,
 }
 
 pub fn forwarded_start<C: Core>(rt: &Rt<H<C>>) -> ForwardedStart {
     let exts = &rt.host.exts;
-    ForwardedStart { base: exts.base.clone(), carried: exts.carried.clone(), scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone() }
+    ForwardedStart { base: exts.base.clone(), carried: exts.carried.clone(), scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone(),
+        layered_bases: exts.layered_bases.clone() }
 }
 
 /// How many commands Lean code elaborated natively in the running Lean commands.
@@ -2386,6 +2389,8 @@ pub fn end_forwarded<C: Core>(rt: &mut Rt<H<C>>, mark: usize, env: O) {
             exts.scope_log.truncate(start.scope_log);
         }
         exts.scope_seen = start.scope_seen;
+        // A state saved before a layer the command's work took up has that work's scope changes and records.
+        exts.layered_bases = start.layered_bases;
         exts.envs.clear();
     }
 }
