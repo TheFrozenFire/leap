@@ -855,7 +855,7 @@ mod tests {
                     }
                 }
             }
-            let whnf = super::super::super::fun(rt, "Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3");
+            let whnf = super::super::super::fun(rt, "_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go");
             let Kind::Prim(native, ownership) = rt.fns[whnf as usize].kind else { panic!("native WHNF handler"); };
             let native_host = rt.fns[whnf as usize].host;
             for &e in &pool {
