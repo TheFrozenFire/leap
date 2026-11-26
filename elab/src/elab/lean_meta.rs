@@ -230,6 +230,9 @@ pub struct MetaHost<C: Core> {
     reducibility: boundary::Reducibility,
     /// Lean tactics run, numbering the prefixes of their fresh names.
     runs: usize,
+    /// The engine's universe metavariable count when each Lean run started, for the order of the metavariables the
+    /// run names (`LMVarOrder`).
+    run_lmvar_counts: Vec<u32>,
     /// The images the interpreter's objects live in.
     im: Images,
     /// `Simp.mainCore` calls on the native simp, and those that ran from IR by reason.
@@ -1264,6 +1267,7 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         exts: env::Exts::bootstrapping(),
         reducibility: boundary::Reducibility::default(),
         runs: 0,
+        run_lmvar_counts: Vec::new(),
         im: Images::new(Vec::new()),
         simp_counts: simp::Counts::default(),
         simp_runs: Vec::new(),
