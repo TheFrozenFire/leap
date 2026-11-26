@@ -1253,6 +1253,8 @@ def exportMeta (dir : System.FilePath) (modules : List Name) (only? : Option (Li
         emitConstant o n
       for (a, t) in aliasExtension.getModuleEntries env i do
         o.emit [("alias", nameToJson a), ("target", nameToJson t)]
+      for e in getExtraModUses env i do
+        o.emit [("extraModUse", nameToJson e.module), ("exported", toJson e.isExported), ("meta", toJson e.isMeta)]
       for n in namespaceEntries env i do
         unless n.isAnonymous do
           o.emit [("namespace", nameToJson n)]

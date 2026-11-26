@@ -1055,6 +1055,9 @@ pub struct Info {
     /// Declarations tagged by Lean’s `Meta.recExt`, including packed functions and recursive theorems.
     pub recursive: crate::name::NameSet,
     pub structural_rec: crate::shared::LayeredMap<Name, u32>,
+    /// The additional import dependencies each module recorded (Lean's `extraModUses`, whose state a module starts
+    /// empty): the module that recorded it, the dependency's module, whether exported and whether `meta`.
+    pub extra_mod_uses: crate::shared::Shared<FxHashSet<(u32, Name, bool, bool)>>,
     /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
     /// eliminator by whether it is for `induction` and the head constants of the targets' types,
     /// later entries replacing earlier ones. Scoped entries are left out.

@@ -11,18 +11,18 @@ use crate::meta::{Ex, MKind, Transparency as T};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
-    /// `wrapInstance inst expectedType (exposeAux)` at `instances` transparency, its auxiliary declarations exported
-    /// as `expose_aux` says.
-    pub(super) fn wrap_instance(&mut self, inst: Expr, expected: Expr, expose_aux: bool) -> R<Expr> {
+    /// `wrapInstance inst expectedType (isMeta) (exposeAux)` at `instances` transparency, its auxiliary declarations
+    /// exported as `expose_aux` says.
+    pub(super) fn wrap_instance(&mut self, inst: Expr, expected: Expr, is_meta: bool, expose_aux: bool) -> R<Expr> {
         let old = self.m.transparency();
         self.m.set_transparency(T::Instances);
-        let r = self.wrap_go(inst, expected, false, expose_aux);
+        let r = self.wrap_go(inst, expected, false, is_meta, expose_aux);
         self.m.set_transparency(old);
         Ok(r?.expect("wrapInstance outside eta-expansion returns an instance"))
     }
 
     /// `wrapInstance.go`: with `is_eta`, `None` when no sub-instance was found (eta-expansion had no effect).
-    fn wrap_go(&mut self, inst: Expr, expected: Expr, is_eta: bool, expose_aux: bool) -> R<Option<Expr>> {
+    fn wrap_go(&mut self, inst: Expr, expected: Expr, is_eta: bool, is_meta: bool, expose_aux: bool) -> R<Option<Expr>> {
         let Some(class) = self.m.is_class(expected) else { return Ok(Some(inst)) };
         if self.m.is_prop(expected)? {
             if !self.m.opts().wrap_instance_definitions {
@@ -30,6 +30,10 @@ impl<C: Core> Elab<C> {
             }
             let base = self.aux_name_base;
             return Ok(Some(self.mk_aux_theorem(expected, inst, base, true)?));
+        }
+        // The instance found is a dependency, recorded before `whnf` may remove it.
+        if let Some(n) = self.m.st_ref().head_const(inst) {
+            self.record_extra_mod_use_from_decl(n, is_meta)?;
         }
         let reuse = self.m.opts().wrap_reuse_sub_instances;
         let w = self.m.whnf(inst);
@@ -41,7 +45,7 @@ impl<C: Core> Elab<C> {
                 return Ok(Some(inst));
             }
             if reuse && let Some(e) = self.eta_struct_expand(inst)?
-                && let Some(r) = self.wrap_go(e, expected, true, expose_aux)?
+                && let Some(r) = self.wrap_go(e, expected, true, is_meta, expose_aux)?
             {
                 return Ok(Some(r));
             }
@@ -110,13 +114,13 @@ impl<C: Core> Elab<C> {
                 }
                 if is_eta
                     && let Some(e) = self.eta_struct_expand(arg)?
-                    && let Some(r) = self.wrap_go(e, arg_ty, true, expose_aux)?
+                    && let Some(r) = self.wrap_go(e, arg_ty, true, is_meta, expose_aux)?
                 {
                     self.m.assign(m, r);
                     is_eta = false;
                     continue;
                 }
-                let r = self.wrap_go(arg, arg_ty, false, expose_aux)?.expect("an instance");
+                let r = self.wrap_go(arg, arg_ty, false, is_meta, expose_aux)?.expect("an instance");
                 self.m.assign(m, r);
                 continue;
             }

@@ -128,6 +128,14 @@ impl<C: Core> Host for ElabHost<'_, C> {
         let decl = if local { "Leap.precheckLocalNotationCommand" } else { "Leap.precheckNotationCommand" };
         self.e.lean_builtin_command(decl, "notation", false, qrhs).map_err(|e| format!("{e:?}").into())
     }
+    fn set_exporting(&mut self, exporting: bool) -> bool {
+        let old = self.e.exporting();
+        self.e.set_exporting(exporting);
+        old
+    }
+    fn record_extra_mod_use_from_decl(&mut self, decl: Name, is_meta: bool) -> R<()> {
+        self.e.record_extra_mod_use_from_decl(decl, is_meta).map_err(super::Error::from)
+    }
     fn alias(&self, n: Name) -> Option<AliasInfo> {
         self.view.aliases.get(&n).copied()
     }

@@ -2031,6 +2031,7 @@ impl<C: Core> Elab<C> {
             if me.in_file {
                 me.check_attribute_use(name)?;
             }
+            me.record_attribute_use(name)?;
             Ok(instance)
         })
     }

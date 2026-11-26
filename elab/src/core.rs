@@ -164,6 +164,12 @@ pub trait Core: 'static {
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
     /// force at once.
     fn add_entry(&mut self, r: &crate::record::Record);
+    /// Whether the current module's `extraModUses` has the dependency on `module` (exported, `meta`).
+    fn has_extra_mod_use(&self, module: crate::name::Name, exported: bool, meta: bool) -> bool;
+    /// The current module's `extraModUses`: the dependencies' modules, whether exported and whether `meta`.
+    fn extra_mod_uses(&self) -> Vec<(crate::name::Name, bool, bool)>;
+    /// Lean's `modifyEnv` or `setEnv` in `MetaM`, which drops the `Meta` caches, the `synthInstance` cache among them.
+    fn meta_env_modified(&mut self);
     /// Log a record for the meta layer's states of the current module, in force for Lean code from now on
     /// (`Meta::log_entry`); `add_logged_entry` takes it up natively.
     fn log_entry(&mut self, r: &crate::record::Record);
@@ -815,6 +821,18 @@ impl Core for Meta {
     }
     fn add_entry(&mut self, r: &crate::record::Record) {
         Meta::add_entry(self, r)
+    }
+    fn has_extra_mod_use(&self, module: crate::name::Name, exported: bool, meta: bool) -> bool {
+        let current = self.modules.as_ref().and_then(|m| m.current).expect("an extra module use outside a module");
+        self.info.extra_mod_uses.contains(&(current, module, exported, meta))
+    }
+    fn extra_mod_uses(&self) -> Vec<(crate::name::Name, bool, bool)> {
+        let current = self.modules.as_ref().and_then(|m| m.current).expect("extra module uses outside a module");
+        self.info.extra_mod_uses.iter().filter(|e| e.0 == current).map(|&(_, m, x, meta)| (m, x, meta)).collect()
+    }
+    fn meta_env_modified(&mut self) {
+        self.environment_generation += 1;
+        self.synth.change_view(("modifyEnv", self.environment_generation));
     }
     fn log_entry(&mut self, r: &crate::record::Record) {
         Meta::log_entry(self, r)

@@ -496,6 +496,16 @@ pub struct Elab<C: Core> {
     pub after_compile_parsers: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
     pub marked_meta: rustc_hash::FxHashSet<Name>,
+    /// The `extraModUses` entries `recordExtraModUseFromDecl` makes, by module, declaration, `isMeta` and the exporting
+    /// view: they depend on the module's imports only.
+    pub extra_mod_uses_of: rustc_hash::FxHashMap<(Name, Name, bool, bool), std::rc::Rc<[(Name, bool, bool)]>>,
+    /// The handler declarations `expandEval` records for a tactic kind the native elaborator takes, by module, kind,
+    /// the active namespaces' hash and whether a tactic (`lean_tactic_handler`).
+    pub lean_handlers: rustc_hash::FxHashMap<(Name, Name, u64, bool), Option<(Name, bool)>>,
+    /// Set by `eval_native_tactic` when the native elaborator has no handler of the tactic's kind.
+    pub native_tactic_unhandled: bool,
+    /// The macros of a kind that apply, by module, kind and the active namespaces' hash (`macro_candidates`).
+    pub macro_candidates_of: rustc_hash::FxHashMap<(Name, Name, u64), std::rc::Rc<[(u32, bool, Name)]>>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
@@ -789,6 +799,10 @@ impl<C: Core> Elab<C> {
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
+            extra_mod_uses_of: Default::default(),
+            lean_handlers: Default::default(),
+            native_tactic_unhandled: false,
+            macro_candidates_of: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
             eqn_thm_owner: Default::default(),
@@ -1701,6 +1715,8 @@ impl<C: Core> Elab<C> {
                 |me| me.mk_partial_term_info(el, stx, expected, None),
             );
         }
+        // A macro of the kind Lean would expand the term with is recorded, the native elaborator taking the term itself.
+        self.record_term_macro(stx)?;
         self.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
     }
 
@@ -2137,7 +2153,7 @@ impl<C: Core> Elab<C> {
                 let coe_m = self.n("Lean.Internal.coeM");
                 let f = self.m.st().cnst(coe_m, &[u, v]);
                 let r = self.m.st().apps(f, &[m, alpha, beta, inst, monad, e]);
-                Ok(Some(self.expand_coe(r)))
+                Ok(Some(self.expand_coe(r)?))
             })();
             return match r {
                 Ok(Some(r)) => Ok(Some(r)),
@@ -2193,7 +2209,7 @@ impl<C: Core> Elab<C> {
             let lift_coe_m = self.n("Lean.Internal.liftCoeM");
             let f = self.m.st().cnst(lift_coe_m, &[u1, u2, u3]);
             let r = self.m.st().apps(f, &[m, n, alpha, beta, inst, coe, monad, e]);
-            let r = self.expand_coe(r);
+            let r = self.expand_coe(r)?;
             let rt = self.m.infer(r)?;
             Ok(self.m.is_def_eq(expected, rt)?.then_some(r))
         })();
@@ -2219,7 +2235,7 @@ impl<C: Core> Elab<C> {
                 let f = self.n("CoeT.coe");
                 let f = self.m.st().cnst(f, &[u, v]);
                 let r = self.m.st().apps(f, &[et, e, expected, inst]);
-                let r = self.expand_coe_collecting(r, &mut names);
+                let r = self.expand_coe_collecting(r, &mut names)?;
                 let rt = self.m.infer(r)?;
                 if !self.m.is_def_eq(rt, expected)? {
                     return err("coerced expression has wrong type");
@@ -2253,7 +2269,7 @@ impl<C: Core> Elab<C> {
         let f = self.n("CoeFun.coe");
         let f = self.m.st().cnst(f, &[u, v]);
         let r = self.m.st().apps(f, &[a, g, inst, e]);
-        let r = self.expand_coe(r);
+        let r = self.expand_coe(r)?;
         let t = self.m.infer(r)?;
         let t = self.m.whnf(t);
         if !matches!(self.m.st().get(t), E::Pi(..)) {
@@ -2282,7 +2298,7 @@ impl<C: Core> Elab<C> {
         let f = self.n("CoeSort.coe");
         let f = self.m.st().cnst(f, &[u, v]);
         let r = self.m.st().apps(f, &[a, b, inst, e]);
-        let r = self.expand_coe(r);
+        let r = self.expand_coe(r)?;
         let t = self.m.infer(r)?;
         let t = self.m.whnf(t);
         if !matches!(self.m.st().get(t), E::Sort(_)) {
@@ -2304,15 +2320,21 @@ impl<C: Core> Elab<C> {
         ]))
     }
 
-    /// `expandCoe`: unfold `@[coe_decl]` definitions (at instances transparency).
-    pub fn expand_coe(&mut self, e: Expr) -> Expr {
+    /// `expandCoe`: unfold `@[coe_decl]` definitions (at instances transparency), each recorded as a dependency by
+    /// the target of its projections (`recProjTarget`).
+    pub fn expand_coe(&mut self, e: Expr) -> R<Expr> {
         self.expand_coe_collecting(e, &mut None)
     }
 
-    fn expand_coe_collecting(&mut self, e: Expr, names: &mut Option<&mut Vec<Name>>) -> Expr {
+    fn expand_coe_collecting(&mut self, e: Expr, names: &mut Option<&mut Vec<Name>>) -> R<Expr> {
         let e = self.m.instantiate_mvars(e);
         let coe = self.n("Coe.coe");
-        self.m.with_transparency(T::Instances, |m| expand_coe_go(m, e, 0, coe, names))
+        let mut uses = Vec::new();
+        let r = self.m.with_transparency(T::Instances, |m| expand_coe_go(m, e, 0, coe, names, &mut uses));
+        for decl in uses {
+            self.record_extra_mod_use_from_decl(decl, false)?;
+        }
+        Ok(r)
     }
 
     // Universe levels.
@@ -2565,11 +2587,30 @@ impl<C: Core> Elab<C> {
     }
 }
 
-fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut Option<&mut Vec<Name>>) -> Expr {
+/// `recProjTarget`: through the projection functions applied in `e` (`(f a).fst.snd`), the constant at the head of
+/// their innermost structure argument, else `nm`.
+fn rec_proj_target<C: Core>(m: &mut C, e: Expr, nm: Name) -> Name {
+    let Some(info) = m.info().projections.get(&nm).cloned() else { return nm };
+    let (_, args) = m.st().app_args(e);
+    let Some(&target) = args.get(info.nparams as usize) else { return nm };
+    let head = m.st().app_fn(target);
+    match m.st().get(head) {
+        E::Const(c, _) => rec_proj_target(m, target, c),
+        _ => nm,
+    }
+}
+
+fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut Option<&mut Vec<Name>>, uses: &mut Vec<Name>) -> Expr {
     if depth > 64 {
         return e;
     }
     let f = m.st().app_fn(e);
+    if let E::Const(c, _) = m.st().get(f)
+        && m.info().coe_decls.contains(&c)
+    {
+        // Unfolding an instance projection unfolds the projection's target: that one is the dependency.
+        uses.push(rec_proj_target(m, e, c));
+    }
     if let E::Const(c, _) = m.st().get(f)
         && m.info().coe_decls.contains(&c)
         && let Some(e2) = m.unfold_definition(e)
@@ -2581,42 +2622,42 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut
             }
         }
         let e2 = m.st().head_beta(e2);
-        return expand_coe_go(m, e2, depth + 1, coe, names);
+        return expand_coe_go(m, e2, depth + 1, coe, names, uses);
     }
     // `Meta.transform`: an application is rebuilt as it is (`mkAppN`); binders are rebuilt by `mkLambdaFVars`,
     // `mkForallFVars` and `mkLetFVars`, which head-beta-reduce the binder types.
     match m.st().get(e) {
         E::App(..) => {
             let (f, args) = m.st().app_args(e);
-            let f2 = expand_coe_go(m, f, depth + 1, coe, names);
-            let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1, coe, names)).collect();
+            let f2 = expand_coe_go(m, f, depth + 1, coe, names, uses);
+            let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1, coe, names, uses)).collect();
             m.st().apps(f2, &args2)
         }
         E::Lam(x, bi, t, b) => {
-            let t2 = expand_coe_go(m, t, depth + 1, coe, names);
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses);
             let t2 = m.st().head_beta(t2);
-            let b2 = expand_coe_go(m, b, depth + 1, coe, names);
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses);
             m.st().lam(x, bi, t2, b2)
         }
         E::Pi(x, bi, t, b) => {
-            let t2 = expand_coe_go(m, t, depth + 1, coe, names);
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses);
             let t2 = m.st().head_beta(t2);
-            let b2 = expand_coe_go(m, b, depth + 1, coe, names);
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses);
             m.st().pi(x, bi, t2, b2)
         }
         E::Let(x, t, v, b, nd) => {
-            let t2 = expand_coe_go(m, t, depth + 1, coe, names);
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses);
             let t2 = m.st().head_beta(t2);
-            let v2 = expand_coe_go(m, v, depth + 1, coe, names);
-            let b2 = expand_coe_go(m, b, depth + 1, coe, names);
+            let v2 = expand_coe_go(m, v, depth + 1, coe, names, uses);
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses);
             m.st().mk(E::Let(x, t2, v2, b2, nd))
         }
         E::MData(kv, x) => {
-            let x2 = expand_coe_go(m, x, depth + 1, coe, names);
+            let x2 = expand_coe_go(m, x, depth + 1, coe, names, uses);
             m.st().mdata(kv, x2)
         }
         E::Proj(s, i, x) => {
-            let x2 = expand_coe_go(m, x, depth + 1, coe, names);
+            let x2 = expand_coe_go(m, x, depth + 1, coe, names, uses);
             m.st().mk(E::Proj(s, i, x2))
         }
         _ => e,

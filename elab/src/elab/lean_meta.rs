@@ -1621,22 +1621,30 @@ impl<C: Core> Meta<C> {
 
     /// Expand `stx` (a Lean `Syntax`, consumed) with the first macro of its kind that applies: `Ok(None)` when none
     /// does.
-    fn expand(&mut self, stx: O) -> Result<Option<O>, MacroError> {
+    /// `expandMacroImpl?`: the expansion of `stx` by the latest macro of its kind that does not reject it, with the
+    /// macro's declaration when it is not builtin (the one `liftMacroM` records, `expandedMacroDecls`).
+    fn expand(&mut self, stx: O) -> Result<Option<(O, Option<crate::name::Name>)>, MacroError> {
         if is_scalar(stx) || unsafe { tag(stx) } != 1 {
             dec(stx);
             return Ok(None);
         }
         let kind = NameKey(unsafe { ctor_get(stx, 1) });
         let table = std::mem::take(&mut self.rt.host.macros);
-        let fns: Vec<(u32, bool)> = self.applicable(Table::Macros, &table, kind).into_iter().map(|f| (f, self.is_core(&table, kind, f))).collect();
+        let fns: Vec<(u32, bool, bool)> = self.applicable(Table::Macros, &table, kind).into_iter()
+            .map(|f| (f, self.is_core(&table, kind, f), table.get(&kind).into_iter().flatten().any(|e| e.0 == f && e.2 == usize::MAX)))
+            .collect();
         self.rt.host.macros = table;
         // Lean's own macros run interpreted are reported as its core tactics are.
         let label = format!("macro {}", name_string(kind.0));
-        for (f, core) in fns {
+        for (f, core, builtin) in fns {
             inc(stx);
             if let Some(e) = self.core_run(core, &label, |me| me.expand_one(f, stx))? {
                 dec(stx);
-                return Ok(Some(e));
+                let decl = (!builtin).then(|| {
+                    let decl = self.rt.name_of(f);
+                    self.rt.elab().m.n(&decl)
+                });
+                return Ok(Some((e, decl)));
             }
         }
         dec(stx);
@@ -4154,6 +4162,110 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `recordExtraModUseFromDecl decl isMeta` under the current exporting view: the module declaring `decl`
+    /// (none of the current module), as a `meta` dependency when `is_meta` and `decl` is not itself `meta`, and the
+    /// modules `indirectModUseExt` gives for `decl`, each recorded when new to the module.
+    pub(in crate::elab) fn record_extra_mod_use_from_decl(&mut self, decl: crate::name::Name, is_meta: bool) -> R<()> {
+        let entries = self.extra_mod_uses_entries(decl, is_meta)?;
+        for &(module, exported, meta) in entries.iter() {
+            self.record_extra_mod_use_core(module, exported, meta);
+        }
+        Ok(())
+    }
+
+    /// The handler Lean's `expandEval` runs for a tactic of kind `kind` whose declaration it records: the latest
+    /// macro of the kind (`true`), else its latest tactic elaborator when that is not builtin (`false`).
+    pub(in crate::elab) fn lean_tactic_handler(&mut self, kind: crate::name::Name) -> R<Option<(crate::name::Name, bool)>> {
+        let key = (self.module, kind, self.active_namespaces_hash(), true);
+        if let Some(&h) = self.lean_handlers.get(&key) { return Ok(h); }
+        let h = self.lean_tactic_handler_uncached(kind)?;
+        self.lean_handlers.insert(key, h);
+        Ok(h)
+    }
+
+    fn active_namespaces_hash(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        for n in self.scope.active.iter() { n.hash(&mut h); }
+        h.finish()
+    }
+
+    fn lean_tactic_handler_uncached(&mut self, kind: crate::name::Name) -> R<Option<(crate::name::Name, bool)>> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+        let key = NameKey(syntax::lean_name(&mut meta.rt.host, kind));
+        let macros = std::mem::take(&mut meta.rt.host.macros);
+        let m = meta.applicable(Table::Macros, &macros, key).into_iter().next();
+        meta.rt.host.macros = macros;
+        let found = match m {
+            Some(f) => Some((f, true)),
+            None => {
+                let tactics = std::mem::take(&mut meta.rt.host.tactics);
+                let t = meta.applicable(Table::Tactics, &tactics, key).into_iter().next()
+                    .filter(|&f| !tactics.get(&key).into_iter().flatten().any(|e| e.0 == f && e.2 == usize::MAX));
+                meta.rt.host.tactics = tactics;
+                t.map(|f| (f, false))
+            }
+        };
+        let found = found.map(|(f, is_macro)| (meta.rt.name_of(f), is_macro));
+        drop(meta);
+        Ok(found.map(|(decl, is_macro)| (self.m.n(&decl), is_macro)))
+    }
+
+    /// The entries `recordExtraModUseFromDecl decl isMeta` makes under the current exporting view, memoized.
+    fn extra_mod_uses_entries(&mut self, decl: crate::name::Name, is_meta: bool) -> R<std::rc::Rc<[(crate::name::Name, bool, bool)]>> {
+        let key = (self.module, decl, is_meta, self.exporting());
+        if let Some(es) = self.extra_mod_uses_of.get(&key) {
+            return Ok(es.clone());
+        }
+        let es: std::rc::Rc<[_]> = self.extra_mod_uses_of_decl(decl, is_meta, key.3)?.into();
+        self.extra_mod_uses_of.insert(key, es.clone());
+        Ok(es)
+    }
+
+    /// Whether `record_extra_mod_use_from_decl decl is_meta` would add an entry the module does not have.
+    pub(in crate::elab) fn adds_extra_mod_uses(&mut self, decl: crate::name::Name, is_meta: bool) -> R<bool> {
+        let entries = self.extra_mod_uses_entries(decl, is_meta)?;
+        Ok(entries.iter().any(|&(m, x, meta)| !self.m.has_extra_mod_use(m, x, meta)))
+    }
+
+    /// Lean's `recordExtraModUse module isMeta` under the current exporting view: none for the current module.
+    pub(in crate::elab) fn record_extra_mod_use(&mut self, module: crate::name::Name, is_meta: bool) {
+        if module != self.module {
+            let exported = self.exporting();
+            self.record_extra_mod_use_core(module, exported, is_meta);
+        }
+    }
+
+    /// `recordExtraModUseCore`: the entry, when new to the module's `extraModUses`, added (Lean's `modifyEnv`).
+    pub(in crate::elab) fn record_extra_mod_use_core(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
+        if self.m.has_extra_mod_use(module, exported, meta) {
+            return;
+        }
+        let rec = crate::record::Record::ExtraModUse { module, exported, meta };
+        self.m.add_entry(&rec);
+        self.effects.entries.push(rec);
+    }
+
+    fn extra_mod_uses_of_decl(&mut self, decl: crate::name::Name, is_meta: bool, exporting: bool) -> R<Vec<(crate::name::Name, bool, bool)>> {
+        let module = self.module;
+        let Some(mut meta) = Meta::enter(self) else { return Ok(Vec::new()) };
+        let rt = &mut meta.rt;
+        let result = env::environment(rt, module).and_then(|env| {
+            let f = fun(rt, "Leap.extraModUsesOfDecl");
+            let name = syntax::lean_name(&mut rt.host, decl);
+            let out = rt.call(f, &[env.argument(rt, f, 0), name as u64, is_meta as u64, exporting as u64])? as O;
+            let entries = (0..unsafe { array_size(out) }).map(|i| unsafe {
+                let e = array_get(out, i);
+                let flags = ctor_get(e, 1);
+                (syntax::native_name(&mut rt.host, ctor_get(e, 0)), unbx(ctor_get(flags, 0)) != 0, unbx(ctor_get(flags, 1)) != 0)
+            }).collect();
+            unsafe { dec(out) };
+            Ok(entries)
+        });
+        drop(meta);
+        result.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
     /// `isMarkedMeta` for the native command's declarations and imported declarations.
     pub(super) fn is_marked_meta(&mut self, n: crate::name::Name) -> R<bool> {
         if self.marked_meta.contains(&n) { return Ok(true); }
@@ -4388,11 +4500,102 @@ impl<C: Core> Elab<C> {
             return None;
         }
         Some(match self.core_macro(stx)? {
-            Ok(Some(x)) => Some(Ok(x.with_quotation_info(stx.synth_info()))),
+            Ok(Some(x)) => match self.record_term_macro(stx) {
+                Ok(()) => Some(Ok(x.with_quotation_info(stx.synth_info()))),
+                Err(e) => Some(Err(e)),
+            },
             Ok(None) => None,
             Err(e @ crate::meta::Ex::Error(_)) => Some(Err(e)),
             Err(_) => Some(crate::meta::err("core macro")),
         })
+    }
+
+    /// `liftMacroM`'s record of the macro `elabTermAux` expands the term `stx` with, before any elaborator of its kind,
+    /// where the native elaborator takes the term itself: the latest macro of the kind that does not reject it
+    /// (`expandMacroImpl?`), none when that one is builtin or one throws. The macros are tried on a copy of the
+    /// quotation state, only when one of them would record a dependency new to the module.
+    pub(in crate::elab) fn record_term_macro(&mut self, stx: &Stx) -> R<()> {
+        if !matches!(&*stx.0, crate::syntax::Node::Node(..)) {
+            return Ok(());
+        }
+        let candidates = self.macro_candidates(stx.kind());
+        let mut new = false;
+        for &(_, builtin, decl) in candidates.iter() {
+            if !builtin && self.adds_extra_mod_uses(decl, true)? {
+                new = true;
+                break;
+            }
+        }
+        if !new {
+            return Ok(());
+        }
+        let applied = self.without_modifying_quot(|me| me.first_expanding_macro(stx, &candidates));
+        match applied {
+            Some((false, decl)) => self.record_extra_mod_use_from_decl(decl, true),
+            _ => Ok(()),
+        }
+    }
+
+    /// The macros of `kind` that apply in the current scope, the latest first: their functions, whether builtin, and
+    /// their declarations.
+    pub(in crate::elab) fn macro_candidates(&mut self, kind: crate::name::Name) -> std::rc::Rc<[(u32, bool, crate::name::Name)]> {
+        let key = (self.module, kind, self.active_namespaces_hash());
+        if let Some(c) = self.macro_candidates_of.get(&key) {
+            return c.clone();
+        }
+        let found: Vec<(u32, bool, String)> = match Meta::enter(self) {
+            None => Vec::new(),
+            Some(mut meta) => {
+                let k = NameKey(syntax::lean_name(&mut meta.rt.host, kind));
+                let table = std::mem::take(&mut meta.rt.host.macros);
+                let fs = meta.applicable(Table::Macros, &table, k);
+                let found = fs.into_iter().map(|f| {
+                    let builtin = table.get(&k).into_iter().flatten().any(|e| e.0 == f && e.2 == usize::MAX);
+                    (f, builtin, meta.rt.name_of(f))
+                }).collect();
+                meta.rt.host.macros = table;
+                found
+            }
+        };
+        let c: std::rc::Rc<[_]> = found.into_iter().map(|(f, b, d)| (f, b, self.m.n(&d))).collect::<Vec<_>>().into();
+        self.macro_candidates_of.insert(key, c.clone());
+        c
+    }
+
+    /// `expandEval`'s record of the macro of tactic kind `kind` declared in `module`, for a native evaluation of the
+    /// alternative that macro expands to, as it is about to run.
+    pub(in crate::elab) fn record_macro_alternative(&mut self, kind: crate::name::Name, module: &str) -> R<()> {
+        let module = self.m.n(module);
+        let candidates = self.macro_candidates(kind);
+        for &(_, _, decl) in candidates.iter() {
+            if self.extra_mod_uses_entries(decl, false)?.first().is_some_and(|e| e.0 == module) {
+                return self.record_extra_mod_use_from_decl(decl, true);
+            }
+        }
+        Ok(())
+    }
+
+    /// The first of `candidates` whose expansion of `stx` succeeds, with whether it is builtin; none when all reject
+    /// it or one throws.
+    fn first_expanding_macro(&mut self, stx: &Stx, candidates: &[(u32, bool, crate::name::Name)]) -> Option<(bool, crate::name::Name)> {
+        let mut meta = Meta::enter(self)?;
+        let lstx = syntax::to_lean(&mut meta.rt.host, stx);
+        let mut found = None;
+        for &(f, builtin, decl) in candidates {
+            inc(lstx);
+            match meta.expand_one(f, lstx) {
+                Ok(Some(e)) => {
+                    dec(e);
+                    found = Some((builtin, decl));
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => break,
+            }
+        }
+        dec(lstx);
+        drop(meta);
+        found
     }
 
     /// The expansion by the imported macros run by the meta layer.
@@ -4408,16 +4611,22 @@ impl<C: Core> Elab<C> {
             return None;
         }
         let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-        let out = match meta.expand(lstx) {
-            Ok(Some(e)) => {
+        let (out, decl) = match meta.expand(lstx) {
+            Ok(Some((e, decl))) => {
                 let s = syntax::of_lean(&mut meta.rt.host, e);
                 dec(e);
-                Some(Ok(s))
+                (Some(Ok(s)), decl)
             }
-            Ok(None) => None,
-            Err(e) => Some(Err(e.into_ex())),
+            Ok(None) => (None, None),
+            Err(e) => (Some(Err(e.into_ex())), None),
         };
         drop(meta);
+        // `liftMacroM` records the macro it expanded with.
+        if let Some(decl) = decl
+            && let Err(e) = self.record_extra_mod_use_from_decl(decl, true)
+        {
+            return Some(Err(e));
+        }
         out
     }
 
@@ -4472,6 +4681,27 @@ impl<C: Core> Elab<C> {
         });
         drop(meta);
         result.map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
+    /// `elabAttr`'s record of the declaration registering attribute `name` with a regular `initialize`.
+    pub(super) fn record_attribute_use(&mut self, name: crate::name::Name) -> R<()> {
+        let module = self.module;
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let result = env::environment(rt, module).and_then(|env| {
+            let name = syntax::lean_name(&mut rt.host, name);
+            let f = fun(rt, "Leap.regularAttributeRef");
+            let out = rt.call_borrowing(f, &[env.0 as u64, name as u64])? as O;
+            let r = if out == bx(0) { None } else { Some(syntax::native_name(&mut rt.host, unsafe { ctor_get(out, 0) })) };
+            dec(out);
+            Ok(r)
+        });
+        drop(meta);
+        match result {
+            Ok(Some(decl)) => self.record_extra_mod_use_from_decl(decl, true),
+            Ok(None) => Ok(()),
+            Err(Trap(e)) => err(e),
+        }
     }
 
     pub(super) fn check_attribute_use(&mut self, name: crate::name::Name) -> R<()> {
@@ -4653,7 +4883,7 @@ fn m_expand_macro<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::inte
     dec(a[1] as O);
     let r = meta.expand(a[0] as O).map_err(|e| Trap(e.message))?;
     let opt = match r {
-        Some(e) => unsafe {
+        Some((e, _)) => unsafe {
             let o = alloc_ctor(1, 1, 0);
             ctor_set(o, 0, e);
             o

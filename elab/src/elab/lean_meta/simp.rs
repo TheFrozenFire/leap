@@ -1076,7 +1076,10 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta:
     }
     m.ctx.erased.extend(m.erased.iter().copied());
     let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) }).map_err(tr)?;
-    rt.elab().simp_catching_runtime(&mut m.ctx, e)
+    let r = rt.elab().simp_catching_runtime(&mut m.ctx, e)?;
+    // `mainCore`'s `recordSimpUses`.
+    rt.elab().record_simp_uses(&m.ctx)?;
+    Ok(r)
 }
 
 /// A `Simp.Result` (cached).

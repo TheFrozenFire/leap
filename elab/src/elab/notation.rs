@@ -230,7 +230,10 @@ impl<C: Core> Elab<C> {
                 };
                 cs.retain(|&c| me.exists(c));
                 match cs[..] {
-                    [c] => Ok(me.name_to_expr(c)),
+                    [c] => {
+                        me.record_extra_mod_use_from_decl(c, false)?;
+                        Ok(me.name_to_expr(c))
+                    }
                     [] => me.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n)))),
                     _ => err(format!("ambiguous identifier {}", me.m.st().names.display(n))),
                 }
@@ -959,7 +962,10 @@ impl<C: Core> Elab<C> {
         };
         // The wrapper can expose its body only when the source and target types agree in the exported environment.
         let exposed = self.m.is_def_eq_exported(ty, et).unwrap_or(false);
-        let inst = self.wrap_instance(inst, et, exposed)?;
+        // `isMeta`: the declaration being elaborated is marked `meta`.
+        let decl = self.decl_name;
+        let is_meta = decl != Name::ANON && self.is_marked_meta(decl)?;
+        let inst = self.wrap_instance(inst, et, is_meta, exposed)?;
         self.ensure_has_type(Some(et), inst)
     }
 

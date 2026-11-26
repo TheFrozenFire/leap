@@ -618,7 +618,28 @@ impl<C: Core> Elab<C> {
         ctx.cache.clear();
         ctx.dsimp_cache.clear();
         ctx.congr_cache.clear();
-        self.simp_catching_runtime(ctx, e)
+        let r = self.simp_catching_runtime(ctx, e)?;
+        self.record_simp_uses(ctx)?;
+        Ok(r)
+    }
+
+    /// Lean's `recordSimpUses` after a run (`mainCore`): the declarations the statistics say were used, Lean's builtin
+    /// simprocs aside, recorded as dependencies, since `rfl` theorems and simprocs may leave no reference in the proof.
+    pub(crate) fn record_simp_uses(&mut self, ctx: &SimpCtx) -> R<()> {
+        for o in ctx.stats.used.to_array() {
+            if let super::simp_stats::Origin::Decl { name, .. } = o
+                && !self.is_builtin_simproc(name)
+            {
+                self.record_extra_mod_use_from_decl(name, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Lean's `isBuiltinSimproc`: a simproc Lean registers itself.
+    fn is_builtin_simproc(&self, c: Name) -> bool {
+        self.m.info().simprocs.iter().any(|s| s.name == c && s.module == crate::info::ALWAYS)
+            || super::method_specs::BUILTIN_SIMPROC_DECLS.contains(&self.m.st_ref().names.display(c).as_str())
     }
 
     pub(crate) fn simp_catching_runtime(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
@@ -5181,6 +5202,8 @@ impl<C: Core> Elab<C> {
             let t = self.m.fdecl(x).ty;
             let t = self.m.instantiate_mvars(t);
             let t2 = self.dsimp(ctx, t)?;
+            // `dsimpMainCore`'s `recordSimpUses`.
+            self.record_simp_uses(ctx)?;
             if self.is_false(t2) {
                 let target = self.goal_type(g);
                 let u = self.m.get_level(target)?;
@@ -5211,6 +5234,8 @@ impl<C: Core> Elab<C> {
         let g = goals[0];
         let t = self.goal_type(g);
         let t2 = self.dsimp(ctx, t)?;
+        // `dsimpMainCore`'s `recordSimpUses`.
+        self.record_simp_uses(ctx)?;
         if self.is_true(t2) {
             let v = self.mk_const_app("True.intro", &[], &[]);
             self.m.assign(g, v);

@@ -121,6 +121,9 @@ pub enum Record {
     Macro { name: Name, decl: Name, scope: Scope },
     TermElab { name: Name, decl: Name, scope: Scope },
     Alias { name: Name, target: Name },
+    /// An additional import dependency of the module (Lean's `extraModUses`): the module, whether it must be imported
+    /// publicly and whether as `meta`.
+    ExtraModUse { module: Name, exported: bool, meta: bool },
     Eqns { name: Name, thms: Vec<Name> },
     DeprecatedArg { name: Name, old_arg: Name, new_arg: Option<Name> },
     GrindSymbolPrio { name: Name, prio: u32, scope: Scope },
@@ -337,6 +340,7 @@ impl Record {
             "macro" => Record::Macro { name: r.name("macro")?, decl: r.name("decl")?, scope: r.scope()? },
             "termElab" => Record::TermElab { name: r.name("termElab")?, decl: r.name("decl")?, scope: r.scope()? },
             "alias" => Record::Alias { name: r.name("alias")?, target: r.name("target")? },
+            "extraModUse" => Record::ExtraModUse { module: r.name("extraModUse")?, exported: r.bool("exported")?, meta: r.bool("meta")? },
             "eqns" => Record::Eqns { name: r.name("eqns")?, thms: r.names("thms")? },
             "deprecatedArg" => Record::DeprecatedArg { name: r.name("deprecatedArg")?, old_arg: r.name("oldArg")?, new_arg: r.opt_name("newArg")? },
             "grindSymbolPrio" => Record::GrindSymbolPrio { name: r.name("grindSymbolPrio")?, prio: r.nat("prio")?, scope: r.scope()? },
@@ -448,6 +452,7 @@ impl Record {
             Record::Macro { name, decl, scope } => { put("macro", n(*name)); put("decl", n(*decl)); put("scope", on(*scope)); }
             Record::TermElab { name, decl, scope } => { put("termElab", n(*name)); put("decl", n(*decl)); put("scope", on(*scope)); }
             Record::Alias { name, target } => { put("alias", n(*name)); put("target", n(*target)); }
+            Record::ExtraModUse { module, exported, meta } => { put("extraModUse", n(*module)); put("exported", json!(exported)); put("meta", json!(meta)); }
             Record::Eqns { name, thms } => { put("eqns", n(*name)); put("thms", ns(thms)); }
             Record::DeprecatedArg { name, old_arg, new_arg } => { put("deprecatedArg", n(*name)); put("oldArg", n(*old_arg)); put("newArg", on(*new_arg)); }
             Record::GrindSymbolPrio { name, prio, scope } => { put("grindSymbolPrio", n(*name)); put("prio", json!(prio)); put("scope", on(*scope)); }

@@ -169,11 +169,21 @@ pub fn elab_syntax_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<Name> 
 
 /// The node kind and declaration of a `syntax` command (`elabSyntax`), stock's names exactly.
 pub fn elab_syntax<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<Name> {
+    // `withExporting (isExporting := !isLocalAttrKind attrKind)`.
+    let outer = h.set_exporting(!matches!(c.kind, Some(Kind::Local)));
+    let r = elab_syntax_exporting(h, c, out);
+    h.set_exporting(outer);
+    r
+}
+
+fn elab_syntax_exporting<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<Name> {
     let kind = c.kind.unwrap_or(Kind::Global);
     let cat = h.st_ref().names.erase_macro_scopes(c.cat);
-    if !h.parser_scope().cats.contains_key(&cat) {
+    let Some(cat_decl) = h.parser_scope().cats.get(&cat).map(|c| c.decl) else {
         return Err(format!("unknown category `{}`", h.st_ref().names.display(cat)).into());
-    }
+    };
+    // The category must be imported but is not directly referenced afterwards.
+    h.record_extra_mod_use_from_decl(cat_decl, true)?;
     let ps = c.ps.clone();
     let prec_default = if is_atom_like(h, &ps) { MAX_PREC } else { LEAD_PREC };
     let prec = opt_prec(h, &c.prec)?.unwrap_or(prec_default);

@@ -350,6 +350,7 @@ impl Info {
                 self.added.push((module, Added::Coe(*name, CoeInfo { kind, num_args: *num_args, coercee: *coercee })));
             }
             Record::Alias { name, target } => self.added.push((module, Added::Alias(*name, *target))),
+            Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta)); }
             Record::StructuralRec { name, rec_arg_pos } => { self.structural_rec.insert(*name, *rec_arg_pos); }
             Record::Tag(tag, name) => {
                 let name = *name;
@@ -710,6 +711,7 @@ impl Clone for Info {
             namespaces: self.namespaces.clone(),
             recursive: self.recursive.clone(),
             structural_rec: self.structural_rec.clone(),
+            extra_mod_uses: self.extra_mod_uses.clone(),
             custom_eliminators: self.custom_eliminators.clone(),
             ext_theorems: self.ext_theorems.clone(),
             refl_lemmas: self.refl_lemmas.clone(),
