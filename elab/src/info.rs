@@ -860,7 +860,7 @@ impl<'a> SimpSetView<'a> {
         flat.chain(added).filter(move |&(p, n, _, m)| sees.sees_entry(m, n) && !erased_after(p, n)).map(|(_, n, s, _)| (n, s))
     }
     /// Lean's `isDeclToUnfold`, the namespaces that scope a declaration aside.
-    fn unfolds(&self, decl: Name) -> bool {
+    pub fn unfolds(&self, decl: Name) -> bool {
         self.unfold().any(|(n, _)| n == decl)
     }
     /// Lean's `toUnfoldThms` of definition `c`: the equation lemmas its last visible registration gives.
