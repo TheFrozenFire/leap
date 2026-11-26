@@ -24,6 +24,7 @@ pub mod congr_simp;
 pub mod conv;
 pub mod decl;
 pub mod deriving;
+mod deprecated_syntax;
 mod deriving_stx;
 pub mod do_elab;
 pub mod dep_rw;
@@ -129,7 +130,7 @@ pub struct Scope {
     pub simproc_erasures: LocalEntries<(Name, bool)>,
     /// The innermost scope that delimits local simp entries.
     pub simp_depth: usize,
-    pub local_red: LocalEntries<(Name, crate::info::Red)>,
+    pub(crate) red_scope: LocalEntries<crate::info::RedScopeEvent>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
     pub local_macros: LocalEntries<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// Default body exposure from an enclosing `@[expose] section`.
@@ -168,18 +169,20 @@ pub trait ParserFrontend<C: crate::core::Core> {
 pub struct LocalAttrs {
     instances: LocalEntries<crate::info::InstanceScopeEvent>,
     simproc_erasures: LocalEntries<(Name, bool)>,
-    red: LocalEntries<(Name, crate::info::Red)>,
+    red: LocalEntries<crate::info::RedScopeEvent>,
     ext: LocalEntries<crate::info::ExtEntry>,
     ext_erasures: LocalEntries<(Name, bool)>,
 }
 
 /// Definitions `compileDecls` compiles once the command has added them, with what it reports of their errors, at the
-/// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from.
+/// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from. A
+/// realization's (`realizeConst`'s) compiles in the environment of the constant it was realized for.
 #[derive(Clone)]
 struct CompileGroup {
     names: Vec<Name>,
     errors: CompileErrors,
     reference: Syntax,
+    realized_for: Option<Name>,
 }
 
 /// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.
@@ -195,6 +198,7 @@ impl Scope {
     pub(crate) fn sync<C: crate::core::Core>(&self, m: &mut C) {
         m.set_instance_scope(self.instance_scope.shared());
         m.set_unification_hint_scope(self.unification_hint_scope.shared());
+        m.set_reducibility_scope(self.red_scope.shared());
     }
 
     /// Activate namespace `ns`, in environment layer `layer`.
@@ -202,6 +206,11 @@ impl Scope {
         let action = crate::info::UnificationHintAction::Open(ns);
         self.unification_hint_scope.push(crate::info::UnificationHintScope { after: info.unification_hints.entries.len(), action }, layer);
         self.instance_event(info, crate::info::InstanceScopeAction::Open(ns), layer);
+        if !self.active.contains(&ns) {
+            self.red_scope.push(crate::info::RedScopeEvent {
+                after: info.red.extra_len(), change: crate::info::RedScopeChange::Open(ns),
+            }, layer);
+        }
         self.active.push(ns, layer);
     }
 
@@ -222,7 +231,7 @@ impl Scope {
     }
 
     fn local_attrs_len(&self) -> [usize; 5] {
-        [self.instance_scope.len(), self.simproc_erasures.len(), self.local_red.len(), self.local_ext.len(), self.ext_erasures.len()]
+        [self.instance_scope.len(), self.simproc_erasures.len(), self.red_scope.len(), self.local_ext.len(), self.ext_erasures.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
     fn local_attrs_since(&self, [a, b, c, d, e]: [usize; 5]) -> LocalAttrs {
@@ -230,7 +239,7 @@ impl Scope {
             instances: self.instance_scope.since(a)
                 .filtered(|event| matches!(event.action, crate::info::InstanceScopeAction::Local(..) | crate::info::InstanceScopeAction::Erase(_))),
             simproc_erasures: self.simproc_erasures.since(b),
-            red: self.local_red.since(c),
+            red: self.red_scope.since(c).filtered(|event| matches!(event.change, crate::info::RedScopeChange::Local(..))),
             ext: self.local_ext.since(d),
             ext_erasures: self.ext_erasures.since(e),
         }
@@ -238,7 +247,7 @@ impl Scope {
     fn add_local_attrs(&mut self, l: LocalAttrs) {
         self.instance_scope.append(&l.instances);
         self.simproc_erasures.append(&l.simproc_erasures);
-        self.local_red.append(&l.red);
+        self.red_scope.append(&l.red);
         self.local_ext.append(&l.ext);
         self.ext_erasures.append(&l.ext_erasures);
     }
@@ -249,7 +258,7 @@ impl Scope {
         self.unification_hint_scope.clone_from(&other.unification_hint_scope);
         self.instance_scope.clone_from(&other.instance_scope);
         self.simproc_erasures.clone_from(&other.simproc_erasures);
-        self.local_red.clone_from(&other.local_red);
+        self.red_scope.clone_from(&other.red_scope);
         self.local_ext.clone_from(&other.local_ext);
         self.ext_erasures.clone_from(&other.ext_erasures);
         self.local_macros.clone_from(&other.local_macros);
@@ -261,7 +270,7 @@ impl Scope {
         self.unification_hint_scope.drop_layers(dropped);
         self.instance_scope.drop_layers(dropped);
         self.simproc_erasures.drop_layers(dropped);
-        self.local_red.drop_layers(dropped);
+        self.red_scope.drop_layers(dropped);
         self.local_ext.drop_layers(dropped);
         self.ext_erasures.drop_layers(dropped);
         self.local_macros.drop_layers(dropped);
@@ -424,6 +433,9 @@ pub struct Elab<C: Core> {
     pub may_postpone: bool,
     pub(super) err_to_sorry: bool,
     pub(super) check_deprecated: bool,
+    /// `deprecatedSyntaxExt` of the module's environment: each deprecated syntax kind with its deprecation text, read
+    /// at the first syntax step after the module begins and after each `deprecated_syntax` command.
+    pub(super) deprecated_syntax: Option<rustc_hash::FxHashMap<Name, Option<std::rc::Rc<str>>>>,
     pub(super) tactic_recover: bool,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
@@ -494,6 +506,8 @@ pub struct Elab<C: Core> {
     compile_queue: Vec<CompileGroup>,
     /// The declaration's `afterCompilation` attributes, in source order.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
+    /// Definition ranges to publish after the declaration's compilation and attributes.
+    after_compile_ranges: smallvec::SmallVec<[(Name, Syntax); 1]>,
     /// Declarations whose class reducibility is checked after compilation-time attributes.
     class_def_checks: Vec<(Name, Syntax)>,
     /// The options each of the module's declarations was made under, native and Lean's: its realizations run under
@@ -511,6 +525,16 @@ pub struct Elab<C: Core> {
     pub after_compile_parsers: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
     pub marked_meta: rustc_hash::FxHashSet<Name>,
+    /// The `extraModUses` entries `recordExtraModUseFromDecl` makes, by module, declaration, `isMeta` and the exporting
+    /// view: they depend on the module's imports only.
+    pub extra_mod_uses_of: rustc_hash::FxHashMap<(Name, Name, bool, bool), std::rc::Rc<[(Name, bool, bool)]>>,
+    /// The handler declarations `expandEval` records for a tactic kind the native elaborator takes, by module, kind,
+    /// the active namespaces' hash and whether a tactic (`lean_tactic_handler`).
+    pub lean_handlers: rustc_hash::FxHashMap<(Name, Name, u64, bool), Option<(Name, bool)>>,
+    /// Set by `eval_native_tactic` when the native elaborator has no handler of the tactic's kind.
+    pub native_tactic_unhandled: bool,
+    /// The macros of a kind that apply, by module, kind and the active namespaces' hash (`macro_candidates`).
+    pub macro_candidates_of: rustc_hash::FxHashMap<(Name, Name, u64), std::rc::Rc<[(u32, bool, Name)]>>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
@@ -787,6 +811,7 @@ impl<C: Core> Elab<C> {
             may_postpone: true,
             err_to_sorry: true,
             check_deprecated: true,
+            deprecated_syntax: None,
             tactic_recover: true,
             heed_elab_as_elim: true,
             run_tactics: false,
@@ -813,6 +838,7 @@ impl<C: Core> Elab<C> {
             aux_decls: ModuleList::new(&module_marks, ListKind::Declarations),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
+            after_compile_ranges: Default::default(),
             class_def_checks: Vec::new(),
             declaration_options: Default::default(),
             inline_marks: Vec::new(),
@@ -820,6 +846,10 @@ impl<C: Core> Elab<C> {
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
+            extra_mod_uses_of: Default::default(),
+            lean_handlers: Default::default(),
+            native_tactic_unhandled: false,
+            macro_candidates_of: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: ModuleList::new(&module_marks, ListKind::Matchers),
             eqn_thm_owner: Default::default(),
@@ -1710,6 +1740,9 @@ impl<C: Core> Elab<C> {
 
     fn elab_term_step(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         self.elab_term_scopes(stx);
+        if self.check_deprecated {
+            self.check_deprecated_syntax(stx)?;
+        }
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
             let el = info_tree::Elaborator::Anonymous;
@@ -1722,6 +1755,8 @@ impl<C: Core> Elab<C> {
                 |me| me.mk_partial_term_info(el, stx, expected, None),
             );
         }
+        // A macro of the kind Lean would expand the term with is recorded, the native elaborator taking the term itself.
+        self.record_term_macro(stx)?;
         self.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
     }
 
@@ -2324,7 +2359,8 @@ impl<C: Core> Elab<C> {
         ]))
     }
 
-    /// `expandCoe`: unfold `@[coe_decl]` definitions (at instances transparency).
+    /// `expandCoe`: unfold `@[coe_decl]` definitions (at instances transparency), each recorded as a dependency by
+    /// the target of its projections (`recProjTarget`).
     pub fn expand_coe(&mut self, e: Expr) -> R<Expr> {
         self.expand_coe_collecting(e, &mut None)
     }
@@ -2332,7 +2368,12 @@ impl<C: Core> Elab<C> {
     fn expand_coe_collecting(&mut self, e: Expr, names: &mut Option<&mut Vec<Name>>) -> R<Expr> {
         let e = self.m.instantiate_mvars(e);
         let coe = self.n("Coe.coe");
-        self.m.with_transparency(T::Instances, |m| expand_coe_go(m, e, 0, coe, names))
+        let mut uses = Vec::new();
+        let r = self.m.with_transparency(T::Instances, |m| expand_coe_go(m, e, 0, coe, names, &mut uses))?;
+        for decl in uses {
+            self.record_extra_mod_use_from_decl(decl, false)?;
+        }
+        Ok(r)
     }
 
     // Universe levels.
@@ -2585,11 +2626,30 @@ impl<C: Core> Elab<C> {
     }
 }
 
-fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut Option<&mut Vec<Name>>) -> R<Expr> {
+/// `recProjTarget`: through the projection functions applied in `e` (`(f a).fst.snd`), the constant at the head of
+/// their innermost structure argument, else `nm`.
+fn rec_proj_target<C: Core>(m: &mut C, e: Expr, nm: Name) -> Name {
+    let Some(info) = m.info().projections.get(&nm).cloned() else { return nm };
+    let (_, args) = m.st().app_args(e);
+    let Some(&target) = args.get(info.nparams as usize) else { return nm };
+    let head = m.st().app_fn(target);
+    match m.st().get(head) {
+        E::Const(c, _) => rec_proj_target(m, target, c),
+        _ => nm,
+    }
+}
+
+fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut Option<&mut Vec<Name>>, uses: &mut Vec<Name>) -> R<Expr> {
     if depth > 64 {
         return Ok(e);
     }
     let f = m.st().app_fn(e);
+    if let E::Const(c, _) = m.st().get(f)
+        && m.info().coe_decls.contains(&c)
+    {
+        // Unfolding an instance projection unfolds the projection's target: that one is the dependency.
+        uses.push(rec_proj_target(m, e, c));
+    }
     if let E::Const(c, _) = m.st().get(f)
         && m.info().coe_decls.contains(&c)
         && let Some(e2) = m.unfold_definition(e)?
@@ -2601,42 +2661,42 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut
             }
         }
         let e2 = m.st().head_beta(e2);
-        return expand_coe_go(m, e2, depth + 1, coe, names);
+        return expand_coe_go(m, e2, depth + 1, coe, names, uses);
     }
     // `Meta.transform`: an application is rebuilt as it is (`mkAppN`); binders are rebuilt by `mkLambdaFVars`,
     // `mkForallFVars` and `mkLetFVars`, which head-beta-reduce the binder types.
     Ok(match m.st().get(e) {
         E::App(..) => {
             let (f, args) = m.st().app_args(e);
-            let f2 = expand_coe_go(m, f, depth + 1, coe, names)?;
-            let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1, coe, names)).collect::<R<_>>()?;
+            let f2 = expand_coe_go(m, f, depth + 1, coe, names, uses)?;
+            let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1, coe, names, uses)).collect::<R<_>>()?;
             m.st().apps(f2, &args2)
         }
         E::Lam(x, bi, t, b) => {
-            let t2 = expand_coe_go(m, t, depth + 1, coe, names)?;
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses)?;
             let t2 = m.st().head_beta(t2);
-            let b2 = expand_coe_go(m, b, depth + 1, coe, names)?;
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses)?;
             m.st().lam(x, bi, t2, b2)
         }
         E::Pi(x, bi, t, b) => {
-            let t2 = expand_coe_go(m, t, depth + 1, coe, names)?;
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses)?;
             let t2 = m.st().head_beta(t2);
-            let b2 = expand_coe_go(m, b, depth + 1, coe, names)?;
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses)?;
             m.st().pi(x, bi, t2, b2)
         }
         E::Let(x, t, v, b, nd) => {
-            let t2 = expand_coe_go(m, t, depth + 1, coe, names)?;
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses)?;
             let t2 = m.st().head_beta(t2);
-            let v2 = expand_coe_go(m, v, depth + 1, coe, names)?;
-            let b2 = expand_coe_go(m, b, depth + 1, coe, names)?;
+            let v2 = expand_coe_go(m, v, depth + 1, coe, names, uses)?;
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses)?;
             m.st().mk(E::Let(x, t2, v2, b2, nd))
         }
         E::MData(kv, x) => {
-            let x2 = expand_coe_go(m, x, depth + 1, coe, names)?;
+            let x2 = expand_coe_go(m, x, depth + 1, coe, names, uses)?;
             m.st().mdata(kv, x2)
         }
         E::Proj(s, i, x) => {
-            let x2 = expand_coe_go(m, x, depth + 1, coe, names)?;
+            let x2 = expand_coe_go(m, x, depth + 1, coe, names, uses)?;
             m.st().mk(E::Proj(s, i, x2))
         }
         _ => e,

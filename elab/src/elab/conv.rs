@@ -37,7 +37,7 @@ impl<C: Core> Elab<C> {
             return self.replace_hyp_eq(g, x, t_new, prf, Vec::new(), goals).map(|_| ());
         }
         let (t_new, prf) = self.conv_convert(target, run)?;
-        self.replace_target_eq(g, target, t_new, prf, Vec::new(), goals)?;
+        self.replace_target_eq(g, t_new, prf, Vec::new(), goals)?;
         // `try with_reducible rfl`.
         let _ = self.backtracking(goals, |me, gs| me.with_transparency(T::Reducible, |me| me.tac_rfl(gs)));
         Ok(())

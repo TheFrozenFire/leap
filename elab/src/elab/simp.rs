@@ -643,7 +643,28 @@ impl<C: Core> Elab<C> {
         ctx.cache.clear();
         ctx.dsimp_cache.clear();
         ctx.congr_cache.clear();
-        self.simp_catching_runtime(ctx, e)
+        let r = self.simp_catching_runtime(ctx, e)?;
+        self.record_simp_uses(ctx)?;
+        Ok(r)
+    }
+
+    /// Lean's `recordSimpUses` after a run (`mainCore`): the declarations the statistics say were used, Lean's builtin
+    /// simprocs aside, recorded as dependencies, since `rfl` theorems and simprocs may leave no reference in the proof.
+    pub(crate) fn record_simp_uses(&mut self, ctx: &SimpCtx) -> R<()> {
+        for o in ctx.stats.used.to_array() {
+            if let super::simp_stats::Origin::Decl { name, .. } = o
+                && !self.is_builtin_simproc(name)
+            {
+                self.record_extra_mod_use_from_decl(name, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Lean's `isBuiltinSimproc`: a simproc Lean registers itself.
+    fn is_builtin_simproc(&self, c: Name) -> bool {
+        self.m.info().simprocs.iter().any(|s| s.name == c && s.module == crate::info::ALWAYS)
+            || super::method_specs::BUILTIN_SIMPROC_DECLS.contains(&self.m.st_ref().names.display(c).as_str())
     }
 
     pub(crate) fn simp_catching_runtime(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
@@ -1785,10 +1806,10 @@ impl<C: Core> Elab<C> {
             let mut doms = Vec::new();
             let mut out = Vec::new();
             while xs.len() < n {
-                if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                    t = self.m.whnf(t)?;
-                }
-                let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { break };
+                // `forallBoundedTelescope`: the type reduced only to expose a further binder; without one, the
+                // result type is the unreduced one.
+                let pi = if matches!(self.m.st_ref().get(t), E::Pi(..)) { t } else { self.m.whnf(t)? };
+                let E::Pi(x, bi, d, b) = self.m.st_ref().get(pi) else { break };
                 let is_prop = self.m.is_prop(d)?;
                 let is_dec = {
                     // Lean's `isDecInst` opens all binders: predicate and relation decisions
@@ -4195,11 +4216,13 @@ impl<C: Core> Elab<C> {
             return Ok(Some(g));
         }
         let ng = self.new_goal_of(g, r.expr);
-        let u = self.m.get_level(t)?;
+        // `replaceTargetEq` and `replaceTargetDefEq` build on the goal's type as stored (`getType`).
+        let target = self.m.mdecl(g).ty;
+        let u = self.m.get_level(target)?;
         let v = match r.proof {
             // `replaceTargetDefEq`: the new goal under `mkExpectedTypeHint` for the old target.
-            None => self.mk_const_app("id", &[u], &[t, ng]),
-            Some(h) => self.eq_mpr_hinted(t, r.expr, h, ng)?,
+            None => self.mk_const_app("id", &[u], &[target, ng]),
+            Some(h) => self.eq_mpr_hinted(target, r.expr, h, ng)?,
         };
         self.m.assign(g, v);
         Ok(Some(self.mvar_id(ng)))
@@ -5366,6 +5389,8 @@ impl<C: Core> Elab<C> {
             let t = self.m.fdecl(x).ty;
             let t = self.m.instantiate_mvars(t);
             let t2 = self.dsimp(ctx, t)?;
+            // `dsimpMainCore`'s `recordSimpUses`.
+            self.record_simp_uses(ctx)?;
             if self.is_false(t2) {
                 let target = self.goal_type(g);
                 let u = self.m.get_level(target)?;
@@ -5400,6 +5425,8 @@ impl<C: Core> Elab<C> {
         let (t, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);
         let t2 = self.dsimp(ctx, t)?;
+        // `dsimpMainCore`'s `recordSimpUses`.
+        self.record_simp_uses(ctx)?;
         if self.is_true(t2) {
             let v = self.mk_const_app("True.intro", &[], &[]);
             self.m.assign(g, v);

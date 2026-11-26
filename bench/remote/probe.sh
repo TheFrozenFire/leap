@@ -102,12 +102,12 @@ if [ ! -s "$cache/$dest/status.jsonl" ]; then
   trap 'rm -r "$tmp"' EXIT
   "$partsh" "$tree" "$tmp" "$part" ${targets//,/ }
   mkdir -p "$cache/$dest"
-  cp "$tmp/$dest/"{memory.json,memory-samples.jsonl} "$cache/$dest/"
+  cp "$tmp/$dest/"{memory.json,memory-samples.jsonl,trace.jsonl} "$cache/$dest/"
   cp "$tmp/$dest/status.jsonl" "$cache/$dest/status.tmp"
   mv "$cache/$dest/status.tmp" "$cache/$dest/status.jsonl"
 fi
 mkdir -p "$out/reference/$dest"
-cp "$cache/$dest/"{status.jsonl,memory.json,memory-samples.jsonl} "$out/reference/$dest/"
+cp "$cache/$dest/"{status.jsonl,memory.json,memory-samples.jsonl,trace.jsonl} "$out/reference/$dest/"
 EOF
   done
 fi

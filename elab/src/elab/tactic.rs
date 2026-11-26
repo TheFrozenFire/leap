@@ -341,6 +341,9 @@ impl<C: Core> Elab<C> {
             self.enter_goal(g);
         }
         let k = stx.kind();
+        if k != self.k.null && self.check_deprecated && !stx.is_missing() {
+            self.check_deprecated_syntax(stx)?;
+        }
         let kk = &self.k;
         if k == kk.null {
             // Lean's `evalTactic` runs the tactic sequences built by macros with `mkNullNode`.
@@ -368,6 +371,39 @@ impl<C: Core> Elab<C> {
                 return result;
             }
         }
+        // The handler Lean's `expandEval` runs for the kind records its declaration: a macro once it expanded, a
+        // tactic elaborator that is not builtin once it succeeded.
+        // A macro's record comes before its expansion runs; when the native elaborator does not take the kind, the
+        // handler search below records the macro that applies instead.
+        let handler = self.lean_tactic_handler(k)?;
+        let mut before_record = None;
+        if let Some((decl, true)) = handler
+            && self.adds_extra_mod_uses(decl, true)?
+        {
+            before_record = Some(self.save_elab());
+            self.record_extra_mod_use_from_decl(decl, true)?;
+        }
+        self.native_tactic_unhandled = false;
+        let r = self.eval_native_tactic(stx, goals);
+        if std::mem::take(&mut self.native_tactic_unhandled) {
+            if let Some(s) = before_record {
+                self.restore_elab(&s);
+            }
+            if let Some(r) = self.lean_meta_tactic(stx, goals) {
+                return r;
+            }
+            let msg = format!("Tactic `{}` has not been implemented", self.m.st_ref().names.display(k));
+            return self.with_ref(stx, |_| err(msg));
+        }
+        if let (Some((decl, false)), Ok(())) = (handler, &r) {
+            self.record_extra_mod_use_from_decl(decl, true)?;
+        }
+        r
+    }
+
+    /// The tactic `stx` of a kind the native elaborator takes, else Lean's handlers of its kind.
+    fn eval_native_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let k = stx.kind();
         let kk = &self.k;
         if k == kk.tactic_exact {
             return self.tac_exact(&stx.arg(1), goals);
@@ -583,6 +619,9 @@ impl<C: Core> Elab<C> {
             }
             self.restore_elab(&s);
             let config = self.omega_config(&stx.arg(1), goals)?;
+            // `omegaTactic`: all of `Init.Omega` is a dependency.
+            let init_omega = self.m.n("Init.Omega");
+            self.record_extra_mod_use(init_omega, false);
             return self.tac_omega(goals, config);
         }
         if k == kk.tactic_rcases {
@@ -903,11 +942,9 @@ impl<C: Core> Elab<C> {
         if (k == self.k.tactic_grind && !self.m.opts().terminal_tactics_as_sorry) || k == self.k.tactic_grind_trace {
             self.realize_grind_param_eqns(&stx.arg(3))?;
         }
-        if let Some(r) = self.lean_meta_tactic(stx, goals) {
-            return r;
-        }
-        let msg = format!("Tactic `{}` has not been implemented", self.m.st_ref().names.display(k));
-        self.with_ref(stx, |_| err(msg))
+        // No native handler: Lean's handlers of the kind (`eval_tactic_core`).
+        self.native_tactic_unhandled = true;
+        Ok(())
     }
 
     /// Lean's `repeat'` of the `refine` term `t` from goal `g`: on each new goal again, a goal kept
@@ -2162,7 +2199,11 @@ impl<C: Core> Elab<C> {
             return self.eval_tactic(&stx, goals);
         }
         let range = self.m.n("Init.Data.Range.Polymorphic.GetElemTactic");
-        if self.m.visible_module_named(range) && self.backtracking(goals, |me, gs| me.get_elem_range(gs)).is_ok() {
+        // Each alternative records the macro it is, declared in the module named, as it starts (`expandEval`).
+        if self.m.visible_module_named(range) && self.backtracking(goals, |me, gs| {
+            me.record_macro_alternative(ext, "Init.Data.Range.Polymorphic.GetElemTactic")?;
+            me.get_elem_range(gs)
+        }).is_ok() {
             return Ok(());
         }
         // `apply lemma ‹_› (by second)` (`apply lemma; assumption; second`): the membership helpers of
@@ -2184,16 +2225,23 @@ impl<C: Core> Elab<C> {
         let poly = self.m.n("Init.Data.Range.Polymorphic.Basic");
         if self.m.visible_module_named(poly) {
             for lemma in ["Std.Rco.Internal.get_elem_helper_upper_open", "Std.Roo.Internal.get_elem_helper_upper_open", "Std.Rio.Internal.get_elem_helper_upper_open"] {
-                if self.backtracking(goals, |me, gs| helper(me, gs, lemma, false)).is_ok() {
+                if self.backtracking(goals, |me, gs| {
+                    me.record_macro_alternative(ext, "Init.Data.Range.Polymorphic.Basic")?;
+                    helper(me, gs, lemma, false)
+                }).is_ok() {
                     return Ok(());
                 }
             }
         }
         let legacy = self.m.n("Init.Data.Range.Basic");
-        if self.m.visible_module_named(legacy) && self.backtracking(goals, |me, gs| helper(me, gs, "Membership.get_elem_helper", true)).is_ok() {
+        if self.m.visible_module_named(legacy) && self.backtracking(goals, |me, gs| {
+            me.record_macro_alternative(ext, "Init.Data.Range.Basic")?;
+            helper(me, gs, "Membership.get_elem_helper", true)
+        }).is_ok() {
             return Ok(());
         }
         let fin_rule = |me: &mut Self, gs: &mut Goals| {
+            me.record_macro_alternative(ext, "Init.GetElem")?;
             let g = me.main_goal(gs)?;
             let mut main = vec![g];
             let lemma = me.m.n("Fin.val_lt_of_le");
@@ -2213,10 +2261,14 @@ impl<C: Core> Elab<C> {
         if self.backtracking(goals, fin_rule).is_ok() {
             return Ok(());
         }
-        if self.backtracking(goals, |me, gs| me.tac_trivial(gs)).is_ok() {
+        if self.backtracking(goals, |me, gs| {
+            me.record_macro_alternative(ext, "Init.Tactics")?;
+            me.tac_trivial(gs)
+        }).is_ok() {
             return Ok(());
         }
         let simp_arith = |me: &mut Self, gs: &mut Goals| {
+            me.record_macro_alternative(ext, "Init.Tactics")?;
             let g = me.main_goal(gs)?;
             let none = Syntax::node(me.k.null, vec![]);
             let mut ctx = me.simp_ctx(false, &none, &none, super::simp_args::SimpKind::Simp, gs)?;
@@ -2233,7 +2285,13 @@ impl<C: Core> Elab<C> {
         if self.backtracking(goals, simp_arith).is_ok() {
             return Ok(());
         }
-        self.backtracking(goals, |me, gs| me.tac_omega(gs, Default::default()))
+        self.backtracking(goals, |me, gs| {
+            me.record_macro_alternative(ext, "Init.Tactics")?;
+            // `omegaTactic`: all of `Init.Omega` is a dependency.
+            let init_omega = me.m.n("Init.Omega");
+            me.record_extra_mod_use(init_omega, false);
+            me.tac_omega(gs, Default::default())
+        })
     }
 
     /// `Init.Data.Range.Polymorphic.GetElemTactic`'s extension: range membership rewrites, `Vector.size`
@@ -2506,7 +2564,7 @@ impl<C: Core> Elab<C> {
         let target = self.enter_goal(g);
         let (t_new, prf, new) = self.with_synthesize(|el| el.elab_rewrite(g, target, rule, symm, cfg))?;
         let new = self.finish_rewrite_goals(new)?;
-        self.replace_target_eq(g, target, t_new, prf, new, goals)
+        self.replace_target_eq(g, t_new, prf, new, goals)
     }
 
     /// Lean's `replaceTargetEq`'s value: `Eq.mpr target t_new (id (target = t_new) prf) ng`, the proof under
@@ -2519,8 +2577,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `replaceTargetEq` on the main goal `g`: `Eq.mpr prf ?g'` with `prf : target = t_new`,
-    /// then the goals `new`.
-    pub(super) fn replace_target_eq(&mut self, g: u32, target: Expr, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
+    /// then the goals `new`. The target is the goal's type as stored (`getType`), its assigned metavariables
+    /// uninstantiated, and so are its level and the equation's.
+    pub(super) fn replace_target_eq(&mut self, g: u32, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
+        let target = self.m.mdecl(g).ty;
         let ng = self.new_goal_of(g, t_new);
         let v = self.eq_mpr_hinted(target, t_new, prf, ng)?;
         self.m.assign(g, v);

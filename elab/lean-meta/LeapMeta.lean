@@ -7,6 +7,7 @@ import all Lean.Elab.App
 import all Lean.Meta.Tactic.Apply
 import all Lean.Environment
 import all Lean.CoreM
+import all Lean.ExtraModUses
 import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
 import Lean.Elab.DeprecatedSyntax
@@ -861,7 +862,9 @@ structure FrameSpec where
   /-- The macro scope the frame's code runs in and the next fresh one. -/
   currMacroScope : Nat
   nextMacroScope : Nat
+  /-- The frame's `NameGenerator`: Lean's `_uniq`, from a first index of the frame's own. -/
   namePrefix : Name
+  ngenIdx : Nat
   ref : Syntax
   lctx : LocalContext
   localInstances : LocalInstances
@@ -935,8 +938,8 @@ def scopeParts (base : Options) (s : Command.Scope) : IO
 
 /-- `FrameSpec`'s constructor, which the native elaborator calls. -/
 def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
-    (openDecls : List OpenDecl) (currMacroScope nextMacroScope : Nat) (namePrefix : Name) (ref : Syntax) (lctx : LocalContext)
-    (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
+    (openDecls : List OpenDecl) (currMacroScope nextMacroScope : Nat) (namePrefix : Name) (ngenIdx : Nat) (ref : Syntax)
+    (lctx : LocalContext) (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varDecls : Array Syntax) (varUIds : Array Name)
     (macroStack : MacroStack) (fixedTermElabs : Array Term.FixedTermElabRef) (scopeHeader : String) (includedVars omittedVars : List Name)
@@ -944,7 +947,7 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (postponed : Array Meta.PostponedEntry)
     (mayPostpone errToSorry heedElabAsElim saveRecAppSyntax inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated
       ignoreTCFailures holesAsSyntheticOpaque : Bool) : FrameSpec :=
-  { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, currMacroScope, nextMacroScope, namePrefix, ref, lctx, localInstances,
+  { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, currMacroScope, nextMacroScope, namePrefix, ngenIdx, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, saveRecAppSyntax, inPattern,
     isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed, checkDeprecated,
     ignoreTCFailures, holesAsSyntheticOpaque }
@@ -997,7 +1000,7 @@ def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
   let auxDeclNGen ← auxDeclNGen
   let st : Core.State := {
     env := s.env, messages := ← currentMessages, snapshotTasks := ← currentSnapshotTasks,
-    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
+    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix, idx := s.ngenIdx }, auxDeclNGen }
   return st
 
 /-- `Meta.ConfigWithKey` of a configuration's key. -/
@@ -1460,6 +1463,11 @@ def deprecatedArgsOf (s : FrameSpec) (declName : Name) : IO (Out (Array (Name ×
     let some m := deprecatedArgExt.getState (← getEnv) |>.find? declName | return #[]
     return m.foldl (init := #[]) fun acc old e => acc.push (old, e.newArg?)
 
+/-- The syntax kinds `deprecated_syntax` deprecates (`deprecatedSyntaxExt`), each with its deprecation text. -/
+def deprecatedSyntaxEntries (s : FrameSpec) : IO (Out (Array (Name × Option String))) :=
+  runFrame s do
+    return (deprecatedSyntaxExt.getState (← getEnv)).foldl (init := #[]) fun acc kind e => acc.push (kind, e.text?)
+
 def matchingReflLemmas (s : FrameSpec) (rel : Expr) : IO (Out (Array Name)) :=
   runFrame s do (Meta.Rfl.reflExt.getState (← getEnv)).getMatch rel
 
@@ -1610,14 +1618,10 @@ def checkTermDeprecation (s : FrameSpec) (name : Name) (component : Option (Nat 
 def termChecksDeprecation (ctx : Term.Context) : Bool :=
   ctx.checkDeprecated
 
-def isDeprecatedSyntax (env : Environment) (kind : SyntaxNodeKind) : Bool :=
-  (deprecatedSyntaxExt.getState env).contains kind
-
-def checkTacticSyntaxDeprecation (s : FrameSpec) : IO (Out Unit) :=
+/-- `liftMacroM`'s traces of an expansion's `Macro.State.traceMsgs` (newest first): each as `trace` adds it. -/
+def macroTraces (s : FrameSpec) (msgs : List (Name × String)) : IO (Out Unit) :=
   runFrame s do
-    let ctx ← readThe Term.Context
-    if ctx.checkDeprecated then
-      checkDeprecatedSyntax s.ref ctx.macroStack
+    msgs.reverse.forM fun (cls, msg) => trace cls fun _ => msg
 
 /-- A tactic handler returns the goal list at the point where it succeeded or threw. -/
 inductive TacticResult where
@@ -2083,7 +2087,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     snapshotTasks := ← currentSnapshotTasks
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
       s.isNoncomputableSection s.isPublic s.isMetaSection s.expose :: s.outerScopes
-    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix }, auxDeclNGen := ← auxDeclNGen }
+    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix, idx := s.ngenIdx }, auxDeclNGen := ← auxDeclNGen }
   return (ctx, st)
 
 unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a == ptrAddrUnsafe b
@@ -2278,6 +2282,13 @@ def attributeKind (env : Environment) (n : Name) : IO Nat := do
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
   return (getAttributeImpl env n).toOption.map (·.ref)
 
+/-- The declaration that registers attribute `n` when a regular `initialize` does (`elabAttr` records it as a
+dependency; `builtin_initialize` attributes are skipped). -/
+def regularAttributeRef (env : Environment) (n : Name) : Option Name := do
+  let impl ← (getAttributeImpl env n).toOption
+  guard (regularInitAttr.getParam? env impl.ref).isSome
+  return impl.ref
+
 /-- Validate attribute use in the private environment, independently of the handler's visibility. -/
 def attributeUseError (env : Environment) (name : Name) : Option String := Id.run do
   let .ok impl := getAttributeImpl env name
@@ -2294,16 +2305,31 @@ def attributeUseError (env : Environment) (name : Name) : Option String := Id.ru
 def attributeApplicationTime (env : Environment) (n : Name) : IO AttributeApplicationTime :=
   return (getAttributeImpl env n).toOption.map (·.applicationTime) |>.getD .afterTypeChecking
 
-/-- `env` after the scope operations `ops` on scoped extension `ext`, in order: `pushScope` (0), `popScope` (1),
-`activateScoped ns` (2) or `setDelimitsLocal depth` (3), as Lean's `section`, `namespace`, `end`, `open` and `in`
-make them. -/
+/-- Apply pending scope operations to a scoped extension's stack in one environment update. -/
 def scopeOps (env : Environment) (ext : ScopedEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState)
     (ops : Array (Nat × Name × Nat)) : Environment :=
-  ops.foldl (init := env) fun env (op, ns, depth) => match op with
-    | 0 => ext.pushScope env
-    | 1 => ext.popScope env
-    | 2 => ext.activateScoped env ns
-    | _ => ext.setDelimitsLocal env depth
+  ext.ext.modifyState (asyncMode := .local) env fun s =>
+    let stateStack := ops.foldl (init := s.stateStack) fun stack (op, ns, depth) =>
+      match stack with
+      | [] => []
+      | top :: rest =>
+        match op with
+        | 0 => { top with delimitsLocal := true } :: stack
+        | 1 => if rest.isEmpty then stack else rest
+        | 2 =>
+          if top.activeScopes.contains ns then stack
+          else
+            let state := match s.scopedEntries.map.find? ns with
+              | some entries => entries.foldl ext.descr.addEntry top.state
+              | none => top.state
+            { top with state, activeScopes := top.activeScopes.insert ns } :: rest
+        | _ => nonDelimiting depth stack
+    { s with stateStack }
+where
+  nonDelimiting : Nat → List (ScopedEnvExtension.State EnvExtensionState) → List (ScopedEnvExtension.State EnvExtensionState)
+    | 0, stack => stack
+    | _, [] => []
+    | n + 1, top :: rest => { top with delimitsLocal := false } :: nonDelimiting n rest
 
 /-- Parser-category membership in the environment of a pre-parsed declaration. -/
 def parserCategoryContains (env : Environment) (category kind : Name) : Bool :=
@@ -2353,6 +2379,20 @@ def importedConstantMap (moduleData : Array ModuleData) : Std.HashMap Name Const
         if let some cinfoPrev := cinfoPrev? then
           if Lean.subsumesInfo map cinfo cinfoPrev then
             map := map.insert cname cinfo
+  return map
+
+/-- `finalizeImport`'s `const2ModIdx`: each module's constants of `moduleData` in turn, then the auxiliary declarations
+its IR has (`extraConstNames`, `extra` at the module's position), the first module of a name keeping it, into a map
+made with room for all of them. -/
+def importedConst2ModIdx (moduleData : Array ModuleData) (extra : Array (Array Name)) : Std.HashMap Name ModuleIdx := Id.run do
+  let numPrivateConsts := moduleData.foldl (init := 0) fun n data => n + data.constants.size
+  let numExtraConsts := extra.foldl (init := 0) fun n names => n + names.size
+  let mut map : Std.HashMap Name ModuleIdx := Std.HashMap.emptyWithCapacity (capacity := numPrivateConsts + numExtraConsts)
+  for h : modIdx in [:moduleData.size] do
+    for cname in moduleData[modIdx].constNames do
+      map := map.insertIfNew cname modIdx
+    for cname in extra[modIdx]?.getD #[] do
+      map := map.insertIfNew cname modIdx
   return map
 
 /-- The empty collection of constants of `Environment.asyncConstsMap` at one level. -/
@@ -2659,7 +2699,7 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name]
+      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -2797,6 +2837,20 @@ unsafe def declRangeEntries (n : Name) (range selection : Array Nat) : IO (Array
 unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
   return #[recordEntry aliasExtension.name ((a, t) : AliasEntry)]
 
+/-- The additional import dependency on `module` (`extraModUses`). -/
+unsafe def extraModUseEntries (module : Name) (isExported isMeta : Bool) : IO (Array RecordEntry) :=
+  return #[recordEntry extraModUses.name ({ module, isExported, isMeta } : ExtraModUse)]
+
+/-- The `extraModUses` entries `recordExtraModUseFromDecl declName isMeta` makes in `env` under `isExporting`, as module
+name, exported and meta flags: none for a declaration of the current module. -/
+def extraModUsesOfDecl (env : Environment) (declName : Name) (isMeta isExporting : Bool) : Array (Name × Bool × Bool) := Id.run do
+  let some mod := env.getModuleIdxFor? declName |>.bind (env.header.modules[·]?) | return #[]
+  let isMeta := isMeta && !isMarkedMeta env declName
+  let mut out := #[(mod.module, isExporting, isMeta)]
+  for modIdx in (indirectModUseExt.getState (asyncMode := .local) env)[declName]?.getD #[] do
+    out := out.push (env.header.modules[modIdx]!.module, isExporting, false)
+  return out
+
 /-- The structural predefinition, recursion argument and fixed parameters used by smart unfolding and equations. -/
 unsafe def structuralEqnEntries (n : Name) (levelParams : Array Name) (type value : Expr) (recArgPos : Nat)
     (declNames : Array Name) (numFixed : Nat) (perms : Array FixedParamPerm) (revDeps : Array (Array (Array Nat))) :
@@ -2845,6 +2899,18 @@ unsafe def reducibilityEntries (env : Environment) (n : Name) (status : String) 
   if scope.isAnonymous && (env.getModuleIdxFor? n).isNone then
     return #[recordEntry reducibilityCoreExt.name (n, status)]
   return #[recordEntry reducibilityExtraExt.ext.name (scopedEntry scope (n, status))]
+
+/-- Install a prepared reducibility status in the current local scope. -/
+unsafe def addLocalReducibilityEntry (env : Environment) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let #[r] := entries | throw <| IO.userError "expected one reducibility entry"
+  let entry : Name × ReducibilityStatus ←
+    if r.ext == reducibilityCoreExt.name then
+      pure (unsafeCast r.entry)
+    else do
+      let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry (Name × ReducibilityStatus))
+        | throw <| IO.userError "unexpected namespace on a local reducibility entry"
+      pure e
+  return (reducibilityExtraExt.addLocalEntry env entry, reducibilityExtraExt.ext.toEnvExtension.idx)
 
 /-- Declaration `n` in a tag extension: `meta` (0), `noncomputable` (1), an auxiliary recursor (2), a constructor
 eliminator (3, `sparseCasesOnExt`), matcher-like (4), `defeq` (5) or `backward_defeq` (6). -/
@@ -3001,7 +3067,7 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, declRangeExt.name] ++
+      Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -3144,6 +3210,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
     out := out ++ (← persistentRecords aliasExtension.name fun es => return es.toArray.map fun entry =>
       let (a, t) : AliasEntry := unsafeCast entry
       (record [("alias", nameToJson a), ("target", nameToJson t)], #[⟨aliasExtension.name, entry⟩]))
+  if changed.contains extraModUses.name then
+    out := out ++ (← persistentRecords extraModUses.name fun es => return es.toArray.map fun entry =>
+      let e : ExtraModUse := unsafeCast entry
+      (record [("extraModUse", nameToJson e.module), ("exported", e.isExported), ("meta", e.isMeta)],
+        #[⟨extraModUses.name, entry⟩]))
   if changed.contains instanceExtension.ext.name then
     out := out ++ (← scopedRecords instanceExtension fun es => do
       let mut rs := #[]
@@ -3732,11 +3803,38 @@ inductive CompileErrors where
   | ignore
   | metaOnly
 
+/-- The module whose declarations `closedTermsBefore` holds, and for each of its compiled declarations the closed-term
+cache (`closedTermCacheExt`) before Lean compiled it: the cache of the environment `enableRealizationsForConst` saved
+for it, which Lean saves before it compiles the declaration (`mkMatcherAuxDefinition`). -/
+initialize closedTermsBefore : IO.Ref (Name × NameMap ClosedTermCache) ← IO.mkRef (.anonymous, {})
+
+/-- `compileDecls names` of a realization for `forConst`, as `realizeConst` compiles it: in the closed-term cache of
+`forConst`'s environment (the imports' for an imported constant, which have none of the module's), the closed terms it
+adds then replayed into the current one (`closedTermCacheExt`'s `replay?`). -/
+def compileRealization (forConst : Name) (names : Array Name) (logErrors : Bool) (cache : NameMap ClosedTermCache) :
+    CoreM Unit := do
+  let saved ← if ((← getEnv).getModuleIdxFor? forConst).isSome then pure {} else
+    match cache.find? forConst with
+    | some saved => pure saved
+    | none => throwError "a realization's compilation for the module's `{forConst}`, which the module has not compiled"
+  let current := closedTermCacheExt.getState (← getEnv)
+  modifyEnv (closedTermCacheExt.setState · saved)
+  try
+    compileDecls names (logErrors := logErrors)
+  finally
+    let after := closedTermCacheExt.getState (← getEnv)
+    let newExprs := after.revExprs.take (after.revExprs.length - saved.revExprs.length)
+    let replayed := newExprs.foldl (init := current) fun s e =>
+      let c := after.map.find! e
+      { s with map := s.map.insert e c, constNames := s.constNames.insert c, revExprs := e :: s.revExprs }
+    modifyEnv (closedTermCacheExt.setState · replayed)
+
 /-- The inline attributes `inlines` (kinds numbered as `InlineAttributeKind`; an attribute application runs the
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
-implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group with its error policy. -/
+implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group with its error policy, a realization's as `realizeConst` compiles it
+(`compileRealization`). -/
 def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors × Syntax)) : CoreM Unit := do
+    (groups : Array (Array Name × CompileErrors × Syntax × Option Name)) : CoreM Unit := do
   for (n, k, attr) in inlines do
     let kind : Compiler.InlineAttributeKind := match k with
       | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
@@ -3748,24 +3846,32 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
   for (n, i) in impls do
     Lean.setImplementedBy n i
-  for (names, errors, ref) in groups do
+  let module := (← getEnv).mainModule
+  let (owner, cache) ← closedTermsBefore.get
+  let mut cache := if owner == module then cache else {}
+  for (names, errors, ref, realizedFor?) in groups do
     let logErrors ← match errors with
       | .report => pure true
       | .ignore => pure false
       | .metaOnly => do
         let env ← getEnv
         pure (names.any (isMarkedMeta env))
+    let before := closedTermCacheExt.getState (← getEnv)
+    cache := names.foldl (init := cache) fun c n => c.insert n before
+    closedTermsBefore.set (module, cache)
     -- At the reference Lean compiles the group at (a definition's `preDef.ref`).
-    withRef ref <| compileDecls names (logErrors := logErrors)
+    withRef ref <| match realizedFor? with
+      | none => compileDecls names (logErrors := logErrors)
+      | some forConst => compileRealization forConst names logErrors cache
 
 def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × CompileErrors × Syntax × Option Name)) : Command.CommandElab := fun _ =>
   Command.liftCoreM <| compileDeclarations inlines impls groups
 
 /-- Synchronous compilation in a recursive recovery attempt. A compilation error
 returns the discarded command result to the caller so it can restore the attempt. -/
 def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × CompileErrors × Syntax × Option Name)) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     try compileDeclarations inlines impls groups
     catch _ => throwUnsupportedSyntax
@@ -3809,6 +3915,12 @@ the first time. -/
 def forwardedParserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) :
     Command.CommandElab :=
   fun _ => parserEntriesCore false entries
+
+/-- The option Lean's C++ interpreter registers at startup (`initialize_ir_interpreter`'s `register_bool_option`),
+which no Lean initializer declares. -/
+initialize Lean.registerOption `interpreter.prefer_native {
+    name := `interpreter.prefer_native, declName := .anonymous, defValue := .ofBool true,
+    descr := "(interpreter) whether to use precompiled code where available" }
 
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}

@@ -30,8 +30,7 @@ impl<C: Core> Elab<C> {
         if !self.m.find(decl).is_some_and(|c| matches!(c.kind, crate::env::Kind::Def { .. })) {
             return self.throw_msg(crate::md!["failed to set reducibility status, `", name, "` is not a definition", note]);
         }
-        let old = self.scope.local_red.iter().rev().find(|(n, _)| *n == decl)
-            .map_or_else(|| self.m.info().red(decl), |(_, red)| *red);
+        let old = self.m.info().red(decl);
         match kind {
             AttrKind::Scoped => return self.throw_msg(crate::md![
                 "failed to set reducibility status for `", name, "`, the `scoped` modifier is not recommended for this kind of attribute", note]),

@@ -14,6 +14,10 @@ pub struct Module {
     /// `.olean`, `.olean.server`, `.olean.private`, once loaded.
     pub olean: Option<[Region; 3]>,
     pub path: PathBuf,
+    /// For a module whose `.olean` parts are provided and whose IR is the search path's, the image built with that IR:
+    /// its private `.olean` part (or, outside the module system, the IR's own `.olean`), once loaded.
+    ir_olean: Option<Region>,
+    ir_provided: bool,
 }
 
 /// A module's image made from elsewhere than its `.olean` and `.ir` on the search path (an artifact of our own build):
@@ -91,6 +95,30 @@ impl Images {
         Ok(self.entry_directory()?.get(ext).map_or(&[], Vec::as_slice))
     }
 
+    /// The entries of extension `ext` in each module's image built with the IR the runtime loads, in module order:
+    /// its private `.olean` part, but for a module whose `.olean` parts are provided and whose IR is the search path's,
+    /// that IR's own image. The loader reads its initializers and exports from them, so that their names are the
+    /// loaded IR's, while elaboration reads the provided parts.
+    pub fn ir_extension_entries(&mut self, ext: &str) -> Result<Vec<(usize, O)>, region::Error> {
+        let mut out = Vec::new();
+        for i in 0..self.modules.len() {
+            let root = if self.modules[i].ir_provided {
+                self.olean(i)?[2].root
+            } else {
+                if self.modules[i].ir_olean.is_none() {
+                    let m = &self.modules[i];
+                    let image = if m.ir_sig.is_some() { module_parts(&m.path)?[2] } else { m.ir };
+                    self.modules[i].ir_olean = Some(image);
+                }
+                self.modules[i].ir_olean.expect("loaded above").root
+            };
+            if let Some(es) = Self::entries(root, ext) {
+                out.push((i, es));
+            }
+        }
+        Ok(out)
+    }
+
     pub fn index_entries(entries: O) -> FxHashMap<String, O> {
         let mut index = FxHashMap::default();
         for i in 0..unsafe { array_size(entries) } {
@@ -136,7 +164,7 @@ impl Images {
         self.registration_cache = None;
         let mut seen = rustc_hash::FxHashSet::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
-        type Image = (Region, Option<Region>, PathBuf, Option<[Region; 3]>);
+        type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], bool)>);
         let mut stack: Vec<(O, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
         while let Some((n, img, next)) = stack.pop() {
             let (ir, ir_sig, path, olean) = match img {
@@ -162,7 +190,7 @@ impl Images {
                             }
                         }
                     };
-                    (ir, ir_sig, path, given.map(|p| p.olean))
+                    (ir, ir_sig, path, given.map(|p| (p.olean, p.ir.is_some())))
                 }
             };
             let imports = unsafe { ctor_get(ir.root, module_data::IMPORTS) };
@@ -174,7 +202,8 @@ impl Images {
                 stack.push((n, Some((ir, ir_sig, path, olean)), next));
                 stack.push((m, None, 0));
             } else {
-                self.modules.push(Module { name: n, ir, ir_sig, olean, path });
+                let ir_provided = olean.is_none_or(|(_, provided)| provided);
+                self.modules.push(Module { name: n, ir, ir_sig, olean: olean.map(|(parts, _)| parts), path, ir_olean: None, ir_provided });
                 self.generation += 1;
             }
         }
