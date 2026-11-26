@@ -1508,3 +1508,10 @@ fn guess_lex_tactic_goal_is_cleaned_up() {
 fn partial_fixpoint_hint_outside_parameters() {
     check_project(&[("CompPoly", include_str!("fixtures/partial_fixpoint_hint_context.lean"))]);
 }
+
+/// An exposed declaration's body is elaborated in the public scope, where a definition whose body is not exposed does
+/// not unfold.
+#[test]
+fn exposed_body_hides_definitions() {
+    check_project(&[("CompPoly", include_str!("fixtures/exposed_body_hides_definitions.lean"))]);
+}

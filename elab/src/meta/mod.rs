@@ -1344,12 +1344,10 @@ pub struct ViewState {
 /// run on caches of their own.
 type ViewStamp = (u64, usize, u64, u64, u64, u64, [bool; 6]);
 
-/// The view `Meta::enter_view` left: its reduction state, flags and replay log.
+/// The view `Meta::enter_view` left: its flags.
 pub struct ViewSaved {
-    state: Box<ViewState>,
     exported_lookup: bool,
     exporting: bool,
-    qlog: Option<Box<crate::qlog::QLog>>,
 }
 
 /// How the engine's work for a Lean environment sees constants of the module that environment does not see as the
@@ -1363,6 +1361,10 @@ pub struct Meta {
     /// The exported view's reduction state while the declaration's view is in force, with the stamp it was valid
     /// at: a later switch to the exported view takes it up when the stamp still holds.
     exported_view: Option<(ViewStamp, Box<ViewState>)>,
+    /// The declaration view's reduction state and replay log while the exported view is in force, the state with
+    /// the stamp it was valid at, as `exported_view`.
+    declaration_view: Option<(ViewStamp, Box<ViewState>)>,
+    declaration_qlog: Option<Box<crate::qlog::QLog>>,
     /// Counts the resets of the reduction caches that no other part of `ViewStamp` shows.
     pub(crate) view_epoch: u64,
     pub st: Store,
@@ -1627,6 +1629,8 @@ impl Meta {
         let mut m = Meta {
             exported_lookup: false,
             exported_view: None,
+            declaration_view: None,
+            declaration_qlog: None,
             view_epoch: 0,
             st,
             realization_stores: Vec::new(),
@@ -1801,6 +1805,7 @@ impl Meta {
         self.caches.clear();
         self.view_epoch += 1;
         self.exported_view = None;
+        self.declaration_view = None;
         self.zeta_delta = true;
         self.zeta_delta_set.clear();
         self.zeta_stash = [None, None];
@@ -3271,22 +3276,13 @@ impl Meta {
     }
 
     /// Look constants up in the module's exported view (`exported`, Lean's `isExporting` environment of a `module`
-    /// file) or in the declaration's until `leave_view`. Each view has its own reduction state: the exported view's
-    /// is kept across switches while what it depends on stays (`ViewStamp`), and one entered from the exported view
-    /// starts afresh.
+    /// file) or in the declaration's until `leave_view`, with `exporting` set to match.
     pub fn enter_view(&mut self, exported: bool) -> Option<ViewSaved> {
         if self.exported_lookup == exported || exported && !self.is_export_module() {
             return None;
         }
-        let state = match self.exported_view.take() {
-            Some((stamp, state)) if exported && stamp == self.view_stamp() => state,
-            _ => Box::new(self.fresh_view_state()),
-        };
-        let state = self.swap_view_state(state);
-        // A replay log describes queries in the ordinary declaration view.
-        let qlog = if exported { self.qlog.take() } else { None };
-        let saved = ViewSaved { state, exported_lookup: self.exported_lookup, exporting: self.exporting, qlog };
-        self.exported_lookup = exported;
+        let saved = ViewSaved { exported_lookup: self.exported_lookup, exporting: self.exporting };
+        self.switch_view(exported);
         self.exporting = exported;
         Some(saved)
     }
@@ -3294,13 +3290,34 @@ impl Meta {
     /// Go back to the view `enter_view` left.
     pub fn leave_view(&mut self, saved: Option<ViewSaved>) {
         let Some(saved) = saved else { return };
-        let left = self.swap_view_state(saved.state);
-        if self.exported_lookup {
-            self.exported_view = Some((self.view_stamp(), left));
-            self.qlog = saved.qlog;
-        }
-        self.exported_lookup = saved.exported_lookup;
+        self.switch_view(saved.exported_lookup);
         self.exporting = saved.exporting;
+    }
+
+    /// Put the module's exported view in force when `exported` and the current module is a `module` file, as
+    /// Lean's `isExporting` environment looks constants up, and the declaration's otherwise. Each view has its own
+    /// reduction state, kept while the other is in force and taken up again while what it depends on stays
+    /// (`ViewStamp`); the replay log stays with the declaration's view.
+    pub(crate) fn switch_view(&mut self, exported: bool) {
+        let exported = exported && self.is_export_module();
+        if self.exported_lookup == exported {
+            return;
+        }
+        let stamp = self.view_stamp();
+        let stashed = if exported { self.exported_view.take() } else { self.declaration_view.take() };
+        let state = match stashed {
+            Some((at, state)) if at == stamp => state,
+            _ => Box::new(self.fresh_view_state()),
+        };
+        let left = self.swap_view_state(state);
+        if exported {
+            self.declaration_view = Some((stamp, left));
+            self.declaration_qlog = self.qlog.take();
+        } else {
+            self.exported_view = Some((stamp, left));
+            self.qlog = self.declaration_qlog.take();
+        }
+        self.exported_lookup = exported;
     }
 
     fn view_stamp(&self) -> ViewStamp {

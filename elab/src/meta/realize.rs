@@ -171,6 +171,7 @@ impl Meta {
         self.synth.cache.clear();
         self.synth.clear_scope_caches();
         self.environment_generation += 1;
+        self.switch_view(self.exporting);
         true
     }
 

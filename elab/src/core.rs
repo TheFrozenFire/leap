@@ -1684,6 +1684,7 @@ impl Core for Meta {
     }
     fn set_exporting(&mut self, exporting: bool) {
         self.exporting = exporting;
+        self.switch_view(exporting);
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {
         Meta::visible_entry(self, m, n)
