@@ -42,7 +42,12 @@ struct Check<'a> {
     params: &'a dyn Fn(u32) -> Option<Vec<Param>>,
     name: &'a dyn Fn(u32) -> String,
     depth: u32,
+    /// Blocks left to check: paths multiply through `case`s and join points.
+    budget: u32,
 }
+
+/// Blocks the check of one function visits at most.
+const BUDGET: u32 = 200_000;
 
 /// Whether a value of type `ty` may be a reference (`isPossibleRef`): `tagged` is always a scalar.
 fn counted(ty: &Ty) -> bool {
@@ -72,7 +77,7 @@ pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<P
         for p in &jp.params { if counted(&p.ty) { counted_vars.insert(p.x); } }
         collect(&jp.body, &mut counted_vars);
     }
-    Check { code, counted: counted_vars, shared: FxHashMap::default(), params: callee, name, depth: 0 }.block(&code.body, st)
+    Check { code, counted: counted_vars, shared: FxHashMap::default(), params: callee, name, depth: 0, budget: BUDGET }.block(&code.body, st)
 }
 
 impl Check<'_> {
@@ -154,6 +159,8 @@ impl Check<'_> {
     }
 
     fn block(&mut self, b: &Block, mut st: State) -> Result<(), String> {
+        if self.budget == 0 { return Err(format!("its paths exceed {BUDGET} blocks: unchecked")); }
+        self.budget -= 1;
         for i in &b.instrs {
             match i {
                 Instr::VDecl(x, _, e) => match e {
