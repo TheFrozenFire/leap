@@ -154,6 +154,10 @@ def commandOptions (s : Command.State) : Options := s.scopes.head!.opts
 /-- `Command.Context.suppressElabErrors`. -/
 def commandSuppressElabErrors (ctx : @& Command.Context) : Bool := ctx.suppressElabErrors
 
+/-- The reference, macro scope and recursion depth a declaration elaborator inherits from its caller. -/
+def commandDeclarationContext (ctx : @& Command.Context) : Syntax × Nat × Nat :=
+  (ctx.ref, ctx.currMacroScope, ctx.currRecDepth)
+
 /-- The native elaborator's declaration name generator (`Core.State.auxDeclNGen`), which Lean code run on its behalf
 continues. -/
 @[extern "leap_aux_decl_ngen"] opaque auxDeclNGen : BaseIO DeclNameGenerator
@@ -3695,6 +3699,9 @@ def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome sta
   { ref, msg }
 
 def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Core.State :=
+  { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
+
+def appendNativeCommandTraces (state : Command.State) (entries : Array TraceElem) : Command.State :=
   { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
 
 
