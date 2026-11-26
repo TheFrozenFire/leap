@@ -206,6 +206,7 @@ pub trait Core: 'static {
     /// erased instances.
     fn set_instance_scope(&mut self, scope: &crate::info::InstanceScope);
     fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes);
+    fn set_reducibility_scope(&mut self, scope: &crate::info::RedScope);
 
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
     /// `records` and the scoped extension views, until `exit_entries` brings the engine's back.
@@ -389,6 +390,8 @@ pub trait Core: 'static {
     fn exit_depth(&mut self);
     fn save(&self) -> Self::Saved;
     fn restore(&mut self, s: Self::Saved);
+    /// Restore temporary metavariables while retaining tracked zeta-delta reductions.
+    fn restore_preserving_zeta(&mut self, s: Self::Saved);
     /// `Meta::point`, `Meta::goto_point`, `Point::saved`.
     fn point(&mut self) -> Self::Point;
     fn goto_point(&mut self, p: &Self::Point) -> bool;
@@ -922,6 +925,11 @@ impl Core for Meta {
             self.unification_hints_changed();
         }
     }
+    fn set_reducibility_scope(&mut self, scope: &crate::info::RedScope) {
+        if self.info.red.set_scope(scope) {
+            self.reducibility_view_changed();
+        }
+    }
     fn enter_entries(&mut self, records: &[crate::record::Record], instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>,
     ) -> EntriesSaved {
@@ -1262,6 +1270,9 @@ impl Core for Meta {
     }
     fn restore(&mut self, s: Saved) {
         Meta::restore(self, s)
+    }
+    fn restore_preserving_zeta(&mut self, s: Saved) {
+        Meta::restore_preserving_zeta(self, s)
     }
     fn point(&mut self) -> std::rc::Rc<crate::meta::Point> {
         Meta::point(self)
