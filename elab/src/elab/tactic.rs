@@ -907,7 +907,11 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_have {
             let decl = stx.arg(2).arg(0);
-            if decl.kind() == self.k.let_id_decl && decl.arg(2).nargs() > 0 && decl.arg(4).kind() == self.k.by_tactic {
+            if stx.arg(1).arg(0).nargs() == 0
+                && decl.kind() == self.k.let_id_decl
+                && decl.arg(2).nargs() > 0
+                && decl.arg(4).kind() == self.k.by_tactic
+            {
                 // `have id bs* : type := by tacs` is `focus (refine no_implicit_lambda% (have id bs* : type := ?body; ?_);
                 // case body => tacs)`: the tactics run on the goal `?body` itself, not as a term-level `by` (which
                 // would leave the exporting context for a proof).
@@ -943,8 +947,6 @@ impl<C: Core> Elab<C> {
                 self.with_ref(&case_ref, |me| me.close_using_or_admit(&mut gs, |me, gs| {
                     me.with_tactic_info(&case_tokens, case, gs, |me, gs| me.with_tactic_info(&by_tk, annotate, gs, |me, gs| me.eval_tactic(&tacs, gs)))
                 }))?;
-                // `refine_lift`'s `rotate_right`: the main goal first.
-                if !main.is_empty() { main.rotate_right(1); }
                 goals.splice(0..1, main);
                 return Ok(());
             }
