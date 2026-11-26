@@ -8,7 +8,7 @@ and passes at the previous one; one that fails at both fails through the data (o
 commit. Each round runs probe.sh at SPLIT commits per group of items, chosen so that their ancestries split the group's
 candidates evenly, all at once on the workers' VMs, with only the parts the items need (the term corpus, a project's
 verification corpus, a project's file build restricted to the item modules, a paired full-project build for peak PSS,
-the rc-check part); a failure narrows an item's candidates to the probed commit's ancestry and a pass removes that
+the rc-check part, the fixture suite's item tests); a failure narrows an item's candidates to the probed commit's ancestry and a pass removes that
 ancestry, as git bisect does, until one commit is left: the first one the item fails at (a merge when only the two
 sides together fail). Writes OUT/culprits.txt (each culprit with the branch it landed from, the landing merge it came
 through and its items, then the items that fail at the previous revision too, and those that passed at OUT's revision
@@ -33,7 +33,7 @@ def git(*a):
     return subprocess.run(['git', '-C', str(repo), *a], capture_output=True, text=True, check=True).stdout.strip()
 
 
-# (An rc-check, rc-check-interp, heap-check or interp item's report follows it, indented.)
+# (An rc-check, rc-check-interp, heap-check, interp or fixture item's report follows it, indented.)
 items = [l for l in (out / 'newly-failing.txt').read_text().splitlines() if l and not l[0].isspace()]
 previous = out.parent / (out / 'previous').read_text().strip()
 prev = (previous / 'revision').read_text().strip()
@@ -118,7 +118,7 @@ stopped = None
 
 def spec(group):
     """probe.sh's part arguments for the items."""
-    parts, modules, measurements, full = set(), {}, set(), set()
+    parts, modules, measurements, full, tests = set(), {}, set(), set(), set()
     for item in group:
         kind, rest = item.split(' ', 1)
         if kind == 'term':
@@ -127,6 +127,8 @@ def spec(group):
             parts.add(f'verification-{rest.split(" ", 1)[0]}')
         elif kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp'):
             parts.add(kind)
+        elif kind == 'fixture':
+            tests.add(rest)
         elif kind in PROJECT_METRIC:
             full.add(rest)
             measurements.add(f'full-pss-{rest}')
@@ -138,7 +140,7 @@ def spec(group):
     options = ['--performance-base', prev, ','.join(sorted(measurements))] if measurements else []
     return options + sorted(parts | measurements) + [
         f'files-{p}:{",".join(sorted(ms))}' for p, ms in sorted(modules.items()) if p not in full
-    ]
+    ] + ([f'fixtures:{",".join(sorted(tests))}'] if tests else [])
 
 
 def probe(commit, group, slot):

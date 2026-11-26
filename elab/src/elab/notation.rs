@@ -214,25 +214,27 @@ impl<C: Core> Elab<C> {
             return Ok(self.name_to_expr(n));
         }
         if k == kk.double_quoted_name {
-            // `realizeGlobalConstNoOverload`.
+            // `realizeGlobalConstNoOverload`, `withoutExporting`: a quoted name may name what an exported body cannot.
             let id = stx.arg(2);
             let n = id.ident_name().unwrap_or(Name::ANON);
             let pres: Vec<Name> = id.pre().iter().filter_map(|p| match p {
                 crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
                 _ => None,
             }).collect();
-            let mut cs: Vec<Name> = if pres.is_empty() {
-                self.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?
-                    .into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
-            } else {
-                pres
-            };
-            cs.retain(|&c| self.exists(c));
-            return match cs[..] {
-                [c] => Ok(self.name_to_expr(c)),
-                [] => self.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n)))),
-                _ => err(format!("ambiguous identifier {}", self.m.st().names.display(n))),
-            };
+            return self.with_exporting(false, |me| {
+                let mut cs: Vec<Name> = if pres.is_empty() {
+                    me.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?
+                        .into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
+                } else {
+                    pres
+                };
+                cs.retain(|&c| me.exists(c));
+                match cs[..] {
+                    [c] => Ok(me.name_to_expr(c)),
+                    [] => me.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n)))),
+                    _ => err(format!("ambiguous identifier {}", me.m.st().names.display(n))),
+                }
+            });
         }
         if k == self.k.state_ref_t {
             // `elabStateRefT`: `StateRefT' ω σ m` for a fresh `ω` and a pending `STWorld ω m` instance.
@@ -492,10 +494,11 @@ impl<C: Core> Elab<C> {
     /// `Ex::UnsupportedSyntax`): a macro the command's expansion did not reach (syntax Lean code elaborates),
     /// expanded (`expandMacroImpl?`, its error propagating) and its expansion elaborated; else Lean's elaborators of
     /// the kind in `elabUsingElabFns`, recovered under `errToSorry` (`elabUsingElabFnsAux`); else its error for a
-    /// kind without elaborators, which `errToSorry` does not turn into `sorry`. `saved` is the state to postpone from.
-    pub(super) fn elab_term_without_builtin(&mut self, stx: &Syntax, expected: Option<Expr>, saved: Option<&super::app::ElabSaved<C>>) -> R<Expr> {
+    /// kind without elaborators, which `errToSorry` does not turn into `sorry`. `saved` is the state to postpone from;
+    /// the expansion is elaborated with the term's `catch_postpone` and `implicit_lambda`, as `elabTermAux` passes them.
+    pub(super) fn elab_term_without_builtin(&mut self, stx: &Syntax, expected: Option<Expr>, saved: Option<&super::app::ElabSaved<C>>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         match self.lean_meta_expand_macro(stx) {
-            Some(Ok(x)) => return self.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, true, true)),
+            Some(Ok(x)) => return self.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda)),
             Some(Err(e)) => return Err(e),
             None => {}
         }
