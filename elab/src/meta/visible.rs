@@ -269,6 +269,13 @@ impl Meta {
         if rebuild {
             self.clear_local_instance_suffix();
         }
+        // A dependency new to the module's `extraModUses` is Lean's `modifyEnv` in `MetaM`, which drops the
+        // `synthInstance` cache.
+        if let crate::record::Record::ExtraModUse { module: dep, exported, meta } = *r
+            && !self.info.extra_mod_uses.contains(&(module, dep, exported, meta))
+        {
+            self.synth.change_view(("extraModUses", dep, exported, meta));
+        }
         let first = self.info.instances.len();
         if self.info.add_record(&mut self.st.names, r, module) {
             for index in first..self.info.instances.len() {
@@ -279,14 +286,21 @@ impl Meta {
         }
         // Instance answers and candidates kept across declarations were found under the reducibility settings in force.
         if let crate::record::Record::Reducibility { name, status, scope } = r {
-            self.xcache.clear_answers();
-            self.xcands.clear();
-            self.synth.clear_scope_caches();
-            self.synth.change_view((name, status, scope));
+            if scope.is_none() && crate::core::Core::module_of(self, *name).is_some() {
+                self.info.red.add_extra(None, *name, crate::info::Red::from_record(status));
+            }
+            self.reducibility_view_changed();
         }
         if matches!(r, crate::record::Record::UnificationHint { .. }) {
             self.unification_hints_changed();
         }
+    }
+
+    pub(crate) fn reducibility_view_changed(&mut self) {
+        self.xcache.clear_answers();
+        self.xcands.clear();
+        self.synth.clear_scope_caches();
+        self.synth.change_view(self.info.red.version());
     }
     /// The constant named `n` the current module's environment has, of a module in its whole import closure or the
     /// module itself (Lean's import loads them all, its realizations found there): the one it resolves `n` to when

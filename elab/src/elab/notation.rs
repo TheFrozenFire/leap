@@ -230,7 +230,10 @@ impl<C: Core> Elab<C> {
                 };
                 cs.retain(|&c| me.exists(c));
                 match cs[..] {
-                    [c] => Ok(me.name_to_expr(c)),
+                    [c] => {
+                        me.record_extra_mod_use_from_decl(c, false)?;
+                        Ok(me.name_to_expr(c))
+                    }
                     [] => me.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n)))),
                     _ => err(format!("ambiguous identifier {}", me.m.st().names.display(n))),
                 }
@@ -263,15 +266,9 @@ impl<C: Core> Elab<C> {
             return err("`do←` may only appear as the last argument of a function application inside an enclosing `do` block, optionally inside a `fun` binder");
         }
         if k == kk.term_open {
-            let saved = self.scope.clone();
-            let r = (|| {
-                self.process_open(&stx.arg(1))?;
-                self.scope.sync(&mut self.m);
-                self.elab_term(&stx.arg(3), expected, true, true)
-            })();
-            self.scope = saved;
-            self.scope.sync(&mut self.m);
-            return r;
+            return self.with_open(&stx.arg(1), |me| {
+                me.with_save_info_context(|me| me.elab_term(&stx.arg(3), expected, true, true))
+            });
         }
         if k == kk.term_clear {
             return self.elab_clear(stx, expected);
@@ -727,7 +724,7 @@ impl<C: Core> Elab<C> {
         })?;
         let heq_type = self.m.infer(heq)?;
         let heq_type = self.m.instantiate_mvars(heq_type);
-        let reduced = if self.m.st_ref().head_const(heq_type) == Some(self.m.k().eq) { heq_type } else { self.m.whnf(heq_type) };
+        let reduced = if self.m.st_ref().head_const(heq_type) == Some(self.m.k().eq) { heq_type } else { self.m.whnf(heq_type)? };
         let (f, args) = self.m.st().app_args(reduced);
         if self.m.st().const_name(f) != Some(self.m.k().eq) || args.len() != 3 {
             use crate::meta::msg_data::MsgData;
@@ -783,7 +780,7 @@ impl<C: Core> Elab<C> {
                             (h0, true)
                         } else {
                             let hs_symm = self.mk_eq_symm(heq)?;
-                            (self.mk_eq_rec(motive, h0, hs_symm, alpha, rhs, lhs)?, false)
+                            (self.mk_eq_rec(motive, h0, hs_symm)?, false)
                         }
                     }
                     Err(ex) => return Err(ex),
@@ -813,7 +810,7 @@ impl<C: Core> Elab<C> {
                     }
                     return err("invalid `▸` notation, failed to compute motive for the substitution");
                 }
-                self.mk_eq_rec(motive, h, heq, alpha, lhs, rhs)
+                self.mk_eq_rec(motive, h, heq)
             }
             None => {
                 let h = self.elab(&stx.arg(2), None)?;
@@ -839,7 +836,7 @@ impl<C: Core> Elab<C> {
                 if !self.m.is_type_correct(motive) {
                     return err("invalid `▸` notation, failed to compute motive for the substitution");
                 }
-                self.mk_eq_rec(motive, h, heq, alpha, lhs, rhs)
+                self.mk_eq_rec(motive, h, heq)
             }
         }
     }
@@ -876,7 +873,7 @@ impl<C: Core> Elab<C> {
             return Ok(h);
         }
         let ty = self.m.infer(h)?;
-        let ty = self.whnf_d(ty);
+        let ty = self.whnf_d(ty)?;
         let Some((alpha, lhs, rhs)) = self.eq_args(ty) else {
             return self.throw_msg(crate::md![
                 "AppBuilder for `Eq.symm`, equality proof expected",
@@ -905,13 +902,34 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn mk_eq_rec(&mut self, motive: Expr, h: Expr, heq: Expr, alpha: Expr, lhs: Expr, rhs: Expr) -> R<Expr> {
-        let ht = self.m.infer(h)?;
-        let u = self.m.get_level(ht)?;
-        let v = self.m.get_level(alpha)?;
-        let c = self.n("Eq.rec");
-        let c = self.m.st().cnst(c, &[u, v]);
-        Ok(self.m.st().apps(c, &[alpha, lhs, motive, h, rhs, heq]))
+    /// Lean's `mkEqRec motive h1 h2`: the equation's type, sides and level from `h2`'s own type (its metavariables
+    /// as written), the motive's level from its type.
+    fn mk_eq_rec(&mut self, motive: Expr, h1: Expr, h2: Expr) -> R<Expr> {
+        let refl = self.m.n("Eq.refl");
+        if self.m.st_ref().head_const(h2) == Some(refl) {
+            return Ok(h1);
+        }
+        let ty = self.m.infer(h2)?;
+        let ty = self.whnf_d(ty)?;
+        let Some((alpha, a, b)) = self.eq_args(ty) else {
+            return self.throw_msg(crate::md!["AppBuilder for `Eq.rec`, equality proof expected", MsgData::indent_expr(h2)]);
+        };
+        let u2 = self.m.get_level(alpha)?;
+        let mt = self.m.infer(motive)?;
+        let u1 = match self.m.st_ref().get(mt) {
+            E::Pi(_, _, _, b) => match self.m.st_ref().get(b) {
+                E::Pi(_, _, _, s) => match self.m.st_ref().get(s) {
+                    E::Sort(l) => Some(l),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(u1) = u1 else {
+            return self.throw_msg(crate::md!["AppBuilder for `Eq.rec`, invalid motive", MsgData::indent_expr(motive)]);
+        };
+        Ok(self.mk_const_app("Eq.rec", &[u1, u2], &[alpha, a, motive, h1, b, h2]))
     }
 
     /// `inferInstanceAs T`: `T` unified with the (metavariable-free) expected type, its
@@ -959,7 +977,10 @@ impl<C: Core> Elab<C> {
         };
         // The wrapper can expose its body only when the source and target types agree in the exported environment.
         let exposed = self.m.is_def_eq_exported(ty, et).unwrap_or(false);
-        let inst = self.wrap_instance(inst, et, exposed)?;
+        // `isMeta`: the declaration being elaborated is marked `meta`.
+        let decl = self.decl_name;
+        let is_meta = decl != Name::ANON && self.is_marked_meta(decl)?;
+        let inst = self.wrap_instance(inst, et, is_meta, exposed)?;
         self.ensure_has_type(Some(et), inst)
     }
 
@@ -1124,7 +1145,7 @@ impl<C: Core> Elab<C> {
         const UNKNOWN: &str = "Invalid `⟨...⟩` notation: The expected type of this term could not be determined";
         let note = || MsgData::note("This notation can only be used when the expected type is an inductive type with a single constructor");
         let Some(et) = expected else { return err(UNKNOWN) };
-        let et = self.m.whnf(et);
+        let et = self.m.whnf(et)?;
         let h = self.m.st().app_fn(et);
         if matches!(self.m.st().get(h), E::MVar(_)) {
             return err(UNKNOWN);
@@ -1151,7 +1172,7 @@ impl<C: Core> Elab<C> {
         let Some(crate::env::Kind::Ctor { nparams, .. }) = self.m.const_kind(ctor).cloned() else { return err("constructor expected") };
         let ct = self.m.find(ctor).expect("a constructor").ty;
         let saved = self.m.lctx();
-        let (xs, _) = self.m.forall_telescope_reducing(ct);
+        let (xs, _) = self.m.forall_telescope_reducing(ct)?;
         let num_explicit = xs.iter().skip(nparams as usize).filter(|&&x| self.m.fdecl(self.m.fvar_id(x)).bi.is_explicit()).count();
         self.m.set_lctx(saved);
         let mut args: Vec<Syntax> = stx.arg(1).args().iter().step_by(2).cloned().collect();

@@ -8,8 +8,9 @@
 # whose bench/remote scripts the workers run, to origin/main. Every ten minutes it keeps the host's disk above 350 GB
 # free (host-disk.sh), warns when the plan's compute runs low (budget_warn), updates the progress dashboard
 # (dashboard/collect.py, which also follows the kernel-proof branch) and measures stock's baselines again when stale
-# (stock_baselines); every minute it keeps the pool's VMs' lifetimes long (pool_keepalive). Runs as the user service
-# validate-watch.
+# (stock_baselines) and writes the day's Boat spend per VM and role (spend); every minute it keeps the pool's VMs'
+# lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled for 30 minutes (stop_idle;
+# a lease or vm-wake resumes one). Runs as the user service validate-watch.
 # stock_baselines: stock's baselines whose stored measurement is stale (its key differs: the guards, the project's pins,
 # the measuring scripts changed) measured again, each kind in a user unit of its own: stock's peak memory on each
 # project's guard closure (stock-guard-memory.py, on a worker VM, into ~/code/leap-scratch/baseline-run/guard-memory),
@@ -38,13 +39,22 @@ stock_baselines() {
   fi
 }
 
+# spend: today's Boat spend table (spend.py), and in the first three hours of a UTC day yesterday's again, while Boat's
+# wallet total for it settles.
+spend() {
+  local repo=$HOME/code/leap
+  python3 -B "$repo/bench/remote/spend.py" > /dev/null || true
+  [ "$(date -u +%H)" -ge 3 ] || python3 -B "$repo/bench/remote/spend.py" "$(date -ud yesterday +%F)" > /dev/null || true
+}
+
 main() {
   local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err mismatch why inputs_said= yield yield_said=
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
-    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; }
+    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; }
     pool_keepalive
+    stop_idle
     git -C "$repo" fetch -q origin || true
     # Workers run remote-run and land from this checkout: every five minutes it is fast-forwarded to origin/main when it
     # is on main without changes to tracked files; when it cannot be, the journal says why (once per head and reason).
@@ -84,11 +94,11 @@ main() {
     runs=$(grep -lxF "$head" "$v"/*/revision 2>/dev/null | wc -l)
     boards=$(for r in $(grep -lxF "$head" "$v"/*/revision 2>/dev/null); do [ -e "$(dirname "$r")/passes.txt" ] && echo x; done | wc -l)
     # Keep the generation alive until the lane pins it. Checks must precede creation of a run.
-    # The validation VMs also serve the other lanes' shared, worker and worker-xl jobs (the daily Lean tests, the
-    # dependency run's parts), only between validations: a validation does not start while one of theirs waits as a
-    # priority lease (an ordinary one becomes one after an hour).
+    # The validation VMs serve the other lanes' shared, worker and worker-xl jobs (the daily Lean tests, the dependency
+    # run's parts) between validations, and a waiting validation's leases go ahead of theirs; only a bisection
+    # (validate-bisect-SHORT, which leases its probes one after another) goes ahead of the next validation, whole.
     yield=
-    for role in shared worker worker-xl; do ! priority_waiting "$role" || yield=$role; done
+    ! systemctl --user list-units --state=active --plain --no-legend 'validate-bisect-*' | grep -q . || yield=bisection
     if [ -n "$yield" ]; then
       [ "$yield_said" = "$yield" ] || echo "not starting a validation while a $yield job waits for a VM"
       yield_said=$yield

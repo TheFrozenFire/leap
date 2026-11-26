@@ -14,6 +14,19 @@ pub struct Module {
     /// `.olean`, `.olean.server`, `.olean.private`, once loaded.
     pub olean: Option<[Region; 3]>,
     pub path: PathBuf,
+    /// For a module whose `.olean` parts are provided and whose IR is the search path's, the image built with that IR:
+    /// its private `.olean` part (or, outside the module system, the IR's own `.olean`), once loaded.
+    ir_olean: Option<Region>,
+    ir_provided: bool,
+}
+
+/// A module's image made from elsewhere than its `.olean` and `.ir` on the search path (an artifact of our own build):
+/// its `.olean` parts, and its IR unless the module's `.ir` on the search path is to be loaded as its IR. A root is a
+/// `ModuleData`; the IR's imports are the module's.
+pub struct Provided {
+    pub ir: Option<Region>,
+    pub olean: [Region; 3],
+    pub path: PathBuf,
 }
 
 /// Nonempty directory rows are kept in module order. A null slot denotes a missing entry.
@@ -44,9 +57,10 @@ impl Images {
         Images { search, modules: Vec::new(), generation: 1, entries: None, registration_cache: None }
     }
 
-    pub fn imported(search: Vec<PathBuf>, roots: &[O]) -> Result<Self, region::Error> {
+    /// The images of `roots` and their imports, a module `provided` gives taken from it.
+    pub fn imported(search: Vec<PathBuf>, roots: &[O], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<Self, region::Error> {
         let mut images = Self::new(search);
-        images.load(roots)?;
+        images.load(roots, provided)?;
         Ok(images)
     }
 
@@ -79,6 +93,30 @@ impl Images {
 
     pub fn extension_entries(&mut self, ext: &str) -> Result<&[(usize, [O; 2])], region::Error> {
         Ok(self.entry_directory()?.get(ext).map_or(&[], Vec::as_slice))
+    }
+
+    /// The entries of extension `ext` in each module's image built with the IR the runtime loads, in module order:
+    /// its private `.olean` part, but for a module whose `.olean` parts are provided and whose IR is the search path's,
+    /// that IR's own image. The loader reads its initializers and exports from them, so that their names are the
+    /// loaded IR's, while elaboration reads the provided parts.
+    pub fn ir_extension_entries(&mut self, ext: &str) -> Result<Vec<(usize, O)>, region::Error> {
+        let mut out = Vec::new();
+        for i in 0..self.modules.len() {
+            let root = if self.modules[i].ir_provided {
+                self.olean(i)?[2].root
+            } else {
+                if self.modules[i].ir_olean.is_none() {
+                    let m = &self.modules[i];
+                    let image = if m.ir_sig.is_some() { module_parts(&m.path)?[2] } else { m.ir };
+                    self.modules[i].ir_olean = Some(image);
+                }
+                self.modules[i].ir_olean.expect("loaded above").root
+            };
+            if let Some(es) = Self::entries(root, ext) {
+                out.push((i, es));
+            }
+        }
+        Ok(out)
     }
 
     pub fn index_entries(entries: O) -> FxHashMap<String, O> {
@@ -119,32 +157,40 @@ impl Images {
         path
     }
 
-    /// Load the IR of `roots` and everything they import, in import order (dependencies first).
-    pub fn load(&mut self, roots: &[O]) -> Result<(), region::Error> {
+    /// Load the IR of `roots` and everything they import, in import order (dependencies first), a module `provided`
+    /// gives taken from it.
+    pub fn load(&mut self, roots: &[O], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<(), region::Error> {
         self.entries = None;
         self.registration_cache = None;
         let mut seen = rustc_hash::FxHashSet::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
-        let mut stack: Vec<(O, Option<(Region, Option<Region>, PathBuf)>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
+        type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], bool)>);
+        let mut stack: Vec<(O, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
         while let Some((n, img, next)) = stack.pop() {
-            let (ir, ir_sig, path) = match img {
+            let (ir, ir_sig, path, olean) = match img {
                 Some(x) => x,
                 None => {
                     if !seen.insert(NameKey(n)) {
                         continue;
                     }
-                    let Some(path) = self.locate(n) else {
-                        return Err(region::Error::Format(format!("module {} not found", name_string(n))));
+                    let given = provided(&name_string(n));
+                    let (ir, ir_sig, path) = match given.as_ref().and_then(|p| p.ir.map(|ir| (ir, p.path.clone()))) {
+                        Some((ir, path)) => (ir, None, path),
+                        None => {
+                            let Some(path) = self.locate(n) else {
+                                return Err(region::Error::Format(format!("module {} not found", name_string(n))));
+                            };
+                            // A module of the module system has its IR in `.ir`; others in their only `.olean`.
+                            let ir_path = path.with_extension("ir");
+                            if ir_path.exists() {
+                                let sig = region::read(&path.with_extension("ir.sig"), &[])?;
+                                (region::read(&ir_path, &[sig])?, Some(sig), path)
+                            } else {
+                                (region::read(&path.with_extension("olean"), &[])?, None, path)
+                            }
+                        }
                     };
-                    // A module of the module system has its IR in `.ir`; others in their only `.olean`.
-                    let ir_path = path.with_extension("ir");
-                    let (ir, ir_sig) = if ir_path.exists() {
-                        let sig = region::read(&path.with_extension("ir.sig"), &[])?;
-                        (region::read(&ir_path, &[sig])?, Some(sig))
-                    } else {
-                        (region::read(&path.with_extension("olean"), &[])?, None)
-                    };
-                    (ir, ir_sig, path)
+                    (ir, ir_sig, path, given.map(|p| (p.olean, p.ir.is_some())))
                 }
             };
             let imports = unsafe { ctor_get(ir.root, module_data::IMPORTS) };
@@ -153,10 +199,11 @@ impl Images {
                 (!seen.contains(&NameKey(m))).then_some((i + 1, m))
             });
             if let Some((next, m)) = next_import {
-                stack.push((n, Some((ir, ir_sig, path)), next));
+                stack.push((n, Some((ir, ir_sig, path, olean)), next));
                 stack.push((m, None, 0));
             } else {
-                self.modules.push(Module { name: n, ir, ir_sig, olean: None, path });
+                let ir_provided = olean.is_none_or(|(_, provided)| provided);
+                self.modules.push(Module { name: n, ir, ir_sig, olean: olean.map(|(parts, _)| parts), path, ir_olean: None, ir_provided });
                 self.generation += 1;
             }
         }

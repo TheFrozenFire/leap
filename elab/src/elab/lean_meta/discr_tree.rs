@@ -1,7 +1,7 @@
 //! Discrimination-tree root reduction, with Lean's normalization and unfolding callbacks.
 use super::{MetaHost, owned, terms};
 use crate::core::Core;
-use lean_rt::{interp::{R, Rt}, obj::*, typed::Erased};
+use lean_rt::{interp::{R, Rt}, obj::*, typed::Erased, views::{self as lean, ExprView}};
 
 type H<C> = MetaHost<C>;
 
@@ -176,9 +176,9 @@ fn reduce_step_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 return Ok(lean_rt::prims::sys::io_ok(e.0) as u64);
             }
             let next = ctor_get(option, 0);
-            let mut head = next;
-            while terms::tag_of(rt, unsafe { Ref::from_raw(head) })? == 5 { head = terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw(); }
-            if !matches!(terms::tag_of(rt, unsafe { Ref::from_raw(head) })?, 1 | 4 | 7 | 9 | 11) {
+            let mut head = Ref::from_raw(next).cast::<lean::Expr>();
+            while let ExprView::App(app) = head.view(rt)? { head = app.fn_(rt)?; }
+            if !matches!(head.view(rt)?, ExprView::Fvar(_) | ExprView::Const(_) | ExprView::ForallE(_) | ExprView::Lit(_) | ExprView::Proj(_)) {
                 inc(e.0);
                 return Ok(lean_rt::prims::sys::io_ok(e.0) as u64);
             }
@@ -196,7 +196,7 @@ fn reduce_root_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         unsafe {
             if tag(reduced.0) != 0 { return Ok(reduced.result()); }
             let value = ctor_get(reduced.0, 0);
-            if terms::tag_of(rt, unsafe { Ref::from_raw(value) })? != 6 { return Ok(reduced.result()); }
+            if !matches!(Ref::from_raw(value).cast::<lean::Expr>().view(rt)?, ExprView::Lam(_)) { return Ok(reduced.result()); }
             let eta = Held(rt.call_borrowing(rt.host.fns.discr_tree[3], &[value as u64])? as O);
             if is_scalar(eta.0) { return Ok(reduced.result()); }
             e = Held::borrowed(ctor_get(eta.0, 0));
@@ -243,6 +243,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::metam::testing::{core_state, meta_state};
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
@@ -358,27 +359,10 @@ mod tests {
                     let mut root_matches = Vec::new();
                     let mut key_results = Vec::new();
                     for native in [false, true] {
-                        let mctx = super::super::state::initial(rt, &[term]).unwrap();
-                        let state = unsafe {
-                            let s = alloc_ctor(0, 5, 0);
-                            for i in 0..5 { ctor_set(s, i, bx(0)); }
-                            ctor_set(s, 0, mctx);
-                            alloc_cell(REF, s, bx(0))
-                        };
-                        let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
-                        let env = env_root.0;
-                        let empty = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64; 4]).unwrap() as O;
-                        let core = unsafe {
-                            let cache = alloc_ctor(0, 2, 0);
-                            inc(empty); ctor_set(cache, 0, empty); ctor_set(cache, 1, empty);
-                            let s = alloc_ctor(0, 9, 0);
-                            for i in 0..9 { ctor_set(s, i, bx(0)); }
-                            let generator = alloc_ctor(0, 2, 0);
-                            ctor_set(generator, 0, lean_rt::images::mk_name("_uniq")); ctor_set(generator, 1, bx(1));
-                            inc(env); ctor_set(s, 0, env); ctor_set(s, 2, generator); ctor_set(s, 5, cache);
-                            alloc_cell(REF, s, bx(0))
-                        };
-                        let args = [input.0 as u64, context.0 as u64, state as u64, core_context.0 as u64, core as u64, 0];
+                        let state = meta_state(rt, &[term]);
+                        let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+                        let core = core_state(rt, env);
+                        let args = [input.0 as u64, context.0 as u64, state.borrow().raw() as u64, core_context.0 as u64, core.borrow().raw() as u64, 0];
                         let output = if native { reduce(rt, &args) } else {
                             for (p, &arg) in rt.fns[step as usize].head.as_ref().unwrap().params.iter().zip(&args) {
                                 if p.ty.is_obj() && !p.borrow { inc(arg as O); }
@@ -417,7 +401,7 @@ mod tests {
                         let mut args = vec![bx(0) as u64; rt.fns[matching as usize].head.as_ref().unwrap().params.len()];
                         let start = args.len() - 8;
                         args[start..].copy_from_slice(&[todo.0 as u64, tree.0 as u64, initial.0 as u64,
-                            context.0 as u64, state as u64, core_context.0 as u64, core as u64, 0]);
+                            context.0 as u64, state.borrow().raw() as u64, core_context.0 as u64, core.borrow().raw() as u64, 0]);
                         let found = Held(if native { match_loop_in(rt, &args[start..]) }
                             else { rt.call_borrowing(matching, &args) }.unwrap() as O);
                         unsafe {
@@ -428,7 +412,7 @@ mod tests {
                         let mut args = vec![bx(0) as u64; rt.fns[core_matching as usize].head.as_ref().unwrap().params.len()];
                         let start = args.len() - 7;
                         args[start..].copy_from_slice(&[root.0 as u64, input.0 as u64,
-                            context.0 as u64, state as u64, core_context.0 as u64, core as u64, 0]);
+                            context.0 as u64, state.borrow().raw() as u64, core_context.0 as u64, core.borrow().raw() as u64, 0]);
                         let found = Held(if native { match_core_in(rt, &args[start..]) }
                             else { rt.call_borrowing(core_matching, &args) }.unwrap() as O);
                         unsafe {
@@ -438,7 +422,7 @@ mod tests {
                             let values = ctor_get(pair, 1);
                             root_matches.push((key, (0..array_size(values)).map(|i| unbx(array_get(values, i))).collect::<Vec<_>>()));
                         }
-                        dec(output); dec(state); dec(core);
+                        dec(output);
                     }
                     assert!(terms::eq(rt, unsafe { Ref::from_raw(results[0]).cast() }, unsafe { Ref::from_raw(results[1]).cast() }, false).unwrap());
                     assert_eq!(matches[0], matches[1]);

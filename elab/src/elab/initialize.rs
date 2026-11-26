@@ -33,7 +33,7 @@ impl<C: Core> Elab<C> {
             let ty = head.arg(1).arg(1);
             let id_name = id.ident_name().unwrap_or(Name::ANON);
             let full = self.m.st().names.append(self.scope.ns, id_name);
-            let full = if mods.arg(2).has_atom("private") { self.mk_private_name(full) } else { full };
+            let full = if self.decl_private(&mods) { self.mk_private_name(full) } else { full };
             let block = self.do_block(&seq);
             let body = self.syn("Lean.Parser.Term.withDeclName", vec![Syntax::atom("with_decl_name%"), Syntax::node(Name::ANON, vec![]), Syntax::ident(full), block]);
             let no_expose = self.attr_simple("no_expose", None);
@@ -54,8 +54,8 @@ impl<C: Core> Elab<C> {
             let opaque_decl = Syntax(opaque_decl.0, reference);
             let name = self.file_decl_name(&opaque_decl)?;
             self.add_builtin_declaration_ranges(name, &opaque_decl);
-            self.file_declaration(&init_def)?;
-            self.file_declaration(&opaque_decl)
+            self.elab_nested_command(&init_def.to_stx())?;
+            self.elab_nested_command(&opaque_decl.to_stx())
         } else {
             let mut attrs = vec![self.attr_simple("no_expose", None)];
             attrs.extend(user_attrs);
@@ -67,7 +67,7 @@ impl<C: Core> Elab<C> {
             let def = self.definition(&fn_id, io, block);
             let init_def = self.declaration(def_mods, def);
             let init_def = Syntax(init_def.0, reference);
-            self.file_declaration(&init_def)
+            self.elab_nested_command(&init_def.to_stx())
         }
     }
 

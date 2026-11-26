@@ -5,7 +5,8 @@
 //! A module's store is a file in the store's directory, named by the hash of the runtime's preparation code and
 //! registrations ([`Rt::open_prepared`]), the module's name and the hash of its IR image. It holds the images its
 //! entries depend on (their literals', their callees' and those whose bodies they inlined) with their hashes, and is
-//! used only when all of them are loaded with those hashes; the callee names its entries refer to; and an entry per
+//! used unless one of them is loaded with another hash (an entry reading a literal of an image the process has not
+//! loaded stays unused); the callee names its entries refer to; and an entry per
 //! function: its `Prog` with what refers to the process replaced: function ids by indices of callee names, case tables
 //! by operation indices, and literal objects by an image and an offset in it. The file's images are checked and its
 //! names resolved once per process; an entry is decoded when its function first runs. A function whose code is not in
@@ -56,8 +57,9 @@ struct File {
 
 /// A module's file as the process uses it.
 struct Loaded {
-    /// Where each of the file's images is mapped; `None` when one of them is not loaded with the file's hash.
-    begins: Option<Vec<usize>>,
+    /// Where each of the file's images is mapped (`None` for one this process has not loaded); `None` when one of them is
+    /// loaded with another hash than the file's.
+    begins: Option<Vec<Option<usize>>>,
     names: Vec<Vec<u8>>,
     /// The function ids of `names`, once resolved.
     fids: Vec<u32>,
@@ -116,10 +118,11 @@ impl Store {
     fn loaded(&mut self, i: u32) -> &mut Loaded {
         if self.files[i as usize].is_none() {
             let f = self.read(i);
-            let begins = f.images.iter().map(|(n, h)| {
-                let j = *self.by_name.get(n)?;
-                let m = &self.images[j as usize];
-                (m.hash == *h).then_some(m.begin)
+            // An image this process has not loaded leaves the entries that read its literals unused; one loaded with
+            // another hash makes the file stale.
+            let begins = f.images.iter().map(|(n, h)| match self.by_name.get(n) {
+                None => Some(None),
+                Some(&j) => (self.images[j as usize].hash == *h).then_some(Some(self.images[j as usize].begin)),
             }).collect();
             let fids = vec![UNRESOLVED; f.names.len()];
             self.files[i as usize] = Some(Loaded { begins, names: f.names, fids, entries: f.entries.into_iter().collect() });
@@ -157,7 +160,7 @@ pub(crate) fn literals(code: &Code) -> Vec<O> {
             }
         }
         if let Term::Case(_, _, _, alts) = &*b.term {
-            for (_, b) in alts {
+            for (_, _, b) in alts {
                 block(b, out);
             }
         }
@@ -224,7 +227,7 @@ impl<H: Host> Rt<H> {
         let begins = file.begins.as_ref()?;
         // The entry's bytes go once decoded: the function keeps its code for the rest of the run.
         let e: Entry = bincode::deserialize(&file.entries.remove(&key)?).ok()?;
-        let lits: Vec<u64> = e.lits.iter().map(|&(d, off)| (begins[d as usize] + off as usize) as u64).collect();
+        let lits: Vec<u64> = e.lits.iter().map(|&(d, off)| begins[d as usize].map(|b| (b + off as usize) as u64)).collect::<Option<_>>()?;
         let mut ops = e.ops;
         for &(k, w, l) in &e.vals {
             *vals_of(&mut ops[k as usize])[w as usize] = lits[l as usize];
@@ -318,9 +321,16 @@ impl<H: Host> Rt<H> {
         let Some(mut pending) = self.prepared.as_mut().map(|st| std::mem::take(&mut st.pending)) else { return };
         for (i, new) in pending.drain() {
             let st = self.prepared.as_ref().unwrap();
+            // Processes finishing together merge into one file: each reads, merges and writes it holding its lock, so
+            // that none drops what another added meanwhile.
+            let lock = std::fs::File::create(st.path(i).with_extension("lock")).ok();
+            if let Some(l) = &lock {
+                unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(l), libc::LOCK_EX) };
+            }
             let mut file = st.read(i);
-            // A file written for other versions of the images it depends on starts over.
-            if file.images.iter().any(|(n, h)| st.by_name.get(n).is_none_or(|&j| st.images[j as usize].hash != *h)) {
+            // A file written for other versions of the images it depends on starts over; one this process has not loaded
+            // keeps the entries of the processes that have.
+            if file.images.iter().any(|(n, h)| st.by_name.get(n).is_some_and(|&j| st.images[j as usize].hash != *h)) {
                 file = File::default();
             }
             let mut entries: FxHashMap<Vec<u8>, Vec<u8>> = std::mem::take(&mut file.entries).into_iter().collect();
@@ -361,6 +371,7 @@ impl<H: Host> Rt<H> {
             {
                 let _ = std::fs::rename(&tmp, &path);
             }
+            drop(lock);
             self.prepared.as_mut().unwrap().files[i as usize] = None;
         }
     }

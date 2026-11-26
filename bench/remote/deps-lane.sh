@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
-# deps-lane.sh TREE OUT PART...: build the dependency board of parts PART... (core, small, mathlib, mathlib-all, lean)
-# for checkout TREE, resuming incomplete parts in OUT.
+# deps-lane.sh TREE OUT PART...: build the dependency board of parts PART... (toolchain, core, lean, small, mathlib,
+# mathlib-all, compstark-deps) for checkout TREE, resuming incomplete parts in OUT. The parts chain through dependency
+# sets: toolchain stands in Lean core (Init, Std, Lean, Lake), stock's, over none, as Lake builds projects over the
+# toolchain's prebuilt modules; small, mathlib and mathlib-all build over toolchain's set, and compstark-deps (CompStark's
+# own packages) over mathlib's. core (Init and Std, over none) and lean (Lean and Lake, over core's set) build our own
+# Lean core, which no other part imports. A part takes its input part's set from this run when the run
+# has that part, and the published one (deps-lib.sh's `part`) otherwise. Each complete part's set (OUT/PART/set) comes
+# back to the host, its artifacts hard links to copies already here (they are content-addressed), and is published as
+# the shared data's deps/P (deps-publish.sh) when it differs from the published one.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
+source "$REMOTE_DIR/deps-lib.sh"
 tree=$(cd "$1" && pwd)
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
@@ -24,33 +32,21 @@ for item in revision generation; do
 done
 parts=("${@:3}")
 printf '%s\n' "${parts[@]}" > "$out/parts.txt"
+# A resumed run's parts end again: their dependents wait for this run's ends.
+rm -f "$out"/*.ended
 start=$(date +%s)
 
-part() {
-  local p=$1 s try t
-  shift
-  [ ! -e "$out/$p.done" ] || return 0
-  t=$(date +%s)
-  for try in 1 2; do
-    s=0
-    (cd "$tree" && env "$@" "$REMOTE_DIR/remote-run" bench/remote/deps-part.sh "$out" "$p") >> "$out/$p.remote.log" 2>&1 || s=$?
-    if jq -e '.complete' "$out/$p/summary.json" > /dev/null 2>&1 && [ "$s" != 255 ]; then
-      touch "$out/$p.done"
-      # The dashboard's Aeneas end to end reads parts as they complete.
-      python3 -B "$HOME/code/leap/bench/dashboard/collect.py" > /dev/null || true
-      break
-    fi
-  done
-  echo "$p: exit $s, $(( $(date +%s) - t )) s" >> "$out/timing.txt"
-}
 # mathlib, the Mathlib closure Aeneas end to end waits on, takes the `deps` VM (remote-run); the other xlarge parts
 # take `worker-xl` VMs.
 for p in "${parts[@]}"; do
   case $p in
-    core | small) part "$p" REMOTE_EXCLUSIVE=1 & ;;
-    mathlib) part mathlib REMOTE_TYPE=xlarge REMOTE_PRIORITY=1 "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" & ;;
-    mathlib-all) part mathlib-all REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib-all" & ;;
-    lean) part lean REMOTE_TYPE=xlarge & ;;
+    toolchain) part toolchain '' REMOTE_EXCLUSIVE=1 & ;;
+    core) part core '' REMOTE_EXCLUSIVE=1 & ;;
+    lean) part lean core REMOTE_TYPE=xlarge & ;;
+    small) part small toolchain REMOTE_EXCLUSIVE=1 & ;;
+    mathlib) part mathlib toolchain REMOTE_TYPE=xlarge REMOTE_PRIORITY=1 "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" & ;;
+    mathlib-all) part mathlib-all toolchain REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib-all" & ;;
+    compstark-deps) part compstark-deps mathlib REMOTE_TYPE=xlarge & ;;
     *) echo "deps-lane.sh: no part $p" >&2; exit 2 ;;
   esac
 done
@@ -68,6 +64,7 @@ for p in "${parts[@]}"; do
 done
 echo "total: $(( $(date +%s) - start )) s" >> "$out/timing.txt"
 python3 -B "$board" "$out"
+! deps_stale || "$REMOTE_DIR/shared-write" "$REMOTE_DIR/deps-publish.sh" "$out"
 if [ "$(wc -l < "$out/complete.txt")" -ne "${#parts[@]}" ]; then
   exit 1
 fi

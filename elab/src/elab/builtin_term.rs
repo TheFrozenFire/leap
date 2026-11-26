@@ -37,9 +37,35 @@ impl<C: Core> Elab<C> {
             self.elab_wait_for_expected_type(stx, expected)
         } else if k == kk.show_term_impl {
             self.elab_show_term(stx, expected)
+        } else if k == kk.by_elab {
+            self.elab_by_elab(stx, expected)
         } else {
             return self.elab_checked_named_error(stx, expected);
         })
+    }
+
+    /// Lean's `elabRunElab`: compile and run a term elaborator.
+    fn elab_by_elab(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let lone_term = |seq: &Syntax| {
+            if seq.kind() != self.k.do_seq_indent {
+                return None;
+            }
+            let items = seq.arg(0);
+            let [item] = items.args() else { return None };
+            let elem = item.arg(0);
+            (elem.kind() == self.k.do_expr && item.arg(1).nargs() == 0).then(|| elem.arg(0))
+        };
+        // The second quotation in `elabRunElab` matches a `doSeq` containing a lambda against the extracted term.
+        if let Some(value) = lone_term(&stx.arg(1))
+            && let Some(term) = lone_term(&value)
+            && term.kind() == self.k.fun_
+        {
+            let lambda = term.arg(1);
+            if lambda.kind() == self.k.basic_fun && lambda.arg(1).nargs() == 0 {
+                return self.lean_builtin_term("Leap.evalTermElabFunction", &value, expected);
+            }
+        }
+        self.lean_builtin_term("Leap.evalTermElabSequence", stx, expected)
     }
 
     /// Lean's `elabCheckedNamedError`: validate the name and elaborate the expanded logging call.
@@ -196,29 +222,25 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabValueOf`: the value of the constant or let variable `stx[1]`.
     fn elab_value_of(&mut self, stx: &Syntax) -> R<Expr> {
         let id = stx.arg(1);
-        let n = id.ident_name().unwrap_or(Name::ANON);
-        if let Some((x, fs)) = self.resolve_local(n)
-            && fs.is_empty()
-        {
-            let x = self.m.fvar_id(x);
-            return match self.m.fdecl(x).val {
-                Some(v) => Ok(v),
-                None => err("Local declaration has no value."),
+        self.with_ref(&id, |me| {
+            let Some(e) = me.resolve_id(&id, "term", true)? else {
+                let name = id.ident_name().expect("resolveId checked the syntax");
+                return Err(Ex::Error(me.unknown_constant(name)));
             };
-        }
-        let cs = self.resolve_name(n, id.pre(), &[]).ok().filter(|cs| cs.len() == 1 && cs[0].1.is_empty());
-        let Some(cs) = cs else {
-            // `throwUnknownConstantAt ident ident.getId`.
-            return self.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n))));
-        };
-        let E::Const(c, us) = self.m.st_ref().get(cs[0].0) else { return err("resolveId? returned an unexpected expression") };
-        let ci = self.m.find(c).expect("a resolved constant").clone();
-        let value = match ci.kind {
-            crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value, .. } => value,
-            _ => return err("Constant has no value."),
-        };
-        let us: Vec<crate::level::Level> = self.m.st_ref().lv.list_get(us).to_vec();
-        Ok(self.m.st().instantiate_lparams(value, &ci.lparams, &us))
+            match me.m.st_ref().get(e) {
+                E::Const(c, us) => {
+                    if !matches!(me.m.find(c).map(|ci| &ci.kind), Some(crate::env::Kind::Def { .. })) {
+                        return me.throw_msg("Constant has no value.".into());
+                    }
+                    Ok(me.m.instantiate_value(c, us).expect("a definition has a value"))
+                }
+                E::FVar(x) => match me.m.fdecl(x).visible_value() {
+                    Some(value) => Ok(value),
+                    None => me.throw_msg("Local declaration has no value.".into()),
+                },
+                _ => unreachable!("resolveId returns a constant or a local variable"),
+            }
+        })
     }
 
     /// Lean's `elabEnsureTypeOf`: `stx[3]` at the type of `stx[1]`, a mismatch reported under the header `stx[2]`.
@@ -275,7 +297,7 @@ impl<C: Core> Elab<C> {
         let Some(expected) = expected else {
             return err("invalid 'for_in%' notation, expected type is not available");
         };
-        let expected_whnf = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(expected));
+        let expected_whnf = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(expected))?;
         let E::App(monad, _) = self.m.st_ref().get(expected_whnf) else {
             return self.throw_msg(crate::md![
                 "invalid 'for_in%' notation, expected type is not of the form `M α`",

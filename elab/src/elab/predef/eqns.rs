@@ -245,14 +245,17 @@ impl<C: Core> Elab<C> {
             self.prepend_error(prefix, |me| {
                 // `mkProof`'s `go` tries `simpMatch?` before splitting on the argument: the equations of the
                 // matchers it visits are realized within this realization.
-                let matchers = me.simp_match_visits(v);
+                let matchers = me.simp_match_visits(v)?;
                 me.with_aux_name_base(name, |me| -> R<()> {
                     for m in matchers {
                         me.match_eqns(m)?;
                     }
                     Ok(())
                 })?;
-                me.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))
+                match me.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))? {
+                    Some(proof) => Ok(Some(proof)),
+                    None => err("no progress at goal"),
+                }
             })?
         } else {
             None
@@ -291,7 +294,7 @@ impl<C: Core> Elab<C> {
         if self.in_file && rfl {
             return self.add_rfl_eqn(for_const, name, lparams, ty);
         }
-        self.realize_eqn(name, lparams, ty, rfl);
+        self.realize_eqn(name, lparams, ty, rfl)?;
         Ok(())
     }
 
@@ -300,14 +303,14 @@ impl<C: Core> Elab<C> {
         let name = self.eq_like_name(p.name, "eq_def");
         let (ty, rfl) = self.unfold_eq_type(p.name, &p.lparams, p.value, false)?;
         let ty = self.m.let_to_have(ty)?;
-        self.realize_eqn(name, p.lparams.clone(), ty, rfl);
+        self.realize_eqn(name, p.lparams.clone(), ty, rfl)?;
         Ok(())
     }
 
     /// The matchers whose equations `Split.simpMatch` asks for on `e` (`Simp.simpMatchCore`), in the order it visits
     /// them: each application of a matcher whose discriminants are not all constructor applications
     /// (`reduceRecMatcher?` reduces those), first visits only.
-    fn simp_match_visits(&mut self, e: Expr) -> Vec<Name> {
+    fn simp_match_visits(&mut self, e: Expr) -> R<Vec<Name>> {
         let mut out = Vec::new();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];
@@ -323,11 +326,13 @@ impl<C: Core> Elab<C> {
                     {
                         let first = mi.num_params as usize + 1;
                         let discrs = args.get(first..first + mi.num_discrs as usize).unwrap_or_default().to_vec();
-                        let reducible = !discrs.is_empty() && discrs.iter().all(|&d| {
-                            let w = self.m.whnf(d);
+                        let mut reducible = !discrs.is_empty();
+                        for &d in &discrs {
+                            if !reducible { break; }
+                            let w = self.m.whnf(d)?;
                             let h = self.m.st_ref().app_fn(w);
-                            self.m.st_ref().const_name(h).is_some_and(|n| matches!(self.m.const_kind(n), Some(Kind::Ctor { .. })))
-                        });
+                            reducible = self.m.st_ref().const_name(h).is_some_and(|n| matches!(self.m.const_kind(n), Some(Kind::Ctor { .. })));
+                        }
                         if !reducible && !out.contains(&c) {
                             out.push(c);
                         }
@@ -350,7 +355,7 @@ impl<C: Core> Elab<C> {
                 _ => {}
             }
         }
-        out
+        Ok(out)
     }
 
     /// Lean's `tryURefl`: `Eq.refl` proves `l = r`, with smart unfolding off.
@@ -378,21 +383,23 @@ impl<C: Core> Elab<C> {
     /// Add a realized equation lemma: visible for the rest of the declaration and not the gate's. It gets
     /// `@[defeq]` when Lean's `inferDefEqAttr` gives it: a `rfl` proof whose sides are definitionally equal at
     /// implicit transparency.
-    fn realize_eqn(&mut self, name: Name, lparams: Vec<Name>, ty: Expr, rfl: bool) {
+    fn realize_eqn(&mut self, name: Name, lparams: Vec<Name>, ty: Expr, rfl: bool) -> R<()> {
         if rfl {
             let saved = self.m.lctx();
             let (_, body) = self.m.forall_telescope(ty);
-            let strict = match self.match_eq(body) {
+            let eq = self.match_eq(body);
+            self.m.set_lctx(saved);
+            let strict = match eq? {
                 Some((_, l, r)) => self.m.with_transparency(Transparency::Implicit, |m| m.is_def_eq(l, r)).unwrap_or(false),
                 None => false,
             };
-            self.m.set_lctx(saved);
             if strict {
                 self.m.info_mut().defeq.insert(name);
             }
             self.m.info_mut().backward_defeq.insert(name);
         }
         self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
+        Ok(())
     }
 
     /// Lean's `mkEqns`'s `doRealize` in a file build for an equation `tryURefl` proves: the theorem
@@ -493,7 +500,7 @@ impl<C: Core> Elab<C> {
         };
         let saved = self.m.lctx();
         let types = self.with_new_mctx_depth(|me| {
-            let (_, goal) = me.forall_bounded_clean(target, usize::MAX);
+            let (_, goal) = me.forall_bounded_clean(target, usize::MAX)?;
             let names = if me.is_recursive_definition(c) {
                 let info = me.m.find(c).expect("the owner of the equation");
                 info.all().to_vec()
@@ -512,16 +519,8 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getEqnsFor?`: `c.eq_1`, `c.eq_2`, …, the ones in the environment or realized.
     pub fn eqns_for(&mut self, c: Name) -> R<Option<Vec<Name>>> {
-        // One `realizeConst` for each equation; `alreadyGenerated?` sees the branch only, so lemmas an earlier
-        // declaration's asynchronous proof made are realized again.
-        let eq1 = self.eq_like_name(c, "eq_1");
-        let realizes = self.realizes(eq1);
-        let start = self.realization_start();
-        let r = self.in_empty_lctx(|me| me.eqns_for_core(c))?;
+        let r = self.in_empty_lctx(|me| me.with_eqn_options(c, |me| me.eqns_for_core(c)))?;
         if let Some(eqs) = &r {
-            for &n in eqs {
-                if realizes { self.realized_on_branch(n, start); } else { self.note_replay(n); }
-            }
             self.register_eqn_thms(c, eqs);
         }
         Ok(r)
@@ -538,8 +537,9 @@ impl<C: Core> Elab<C> {
         // `mkEqns` runs again, realizing the unfolding lemma and the matchers' equations here.
         let eq1 = self.eq_like_name(c, "eq_1");
         if self.m.find(eq1).is_some() {
-            if self.realizes(eq1) {
-                self.with_equation_options(c, |me| me.eqn_realization_value(|me| me.eqn_statements(c)))?;
+            let start = self.realizes(eq1).then(|| self.realization_start());
+            if start.is_some() {
+                self.eqn_realization_value(|me| me.eqn_statements(c))?;
             }
             let mut eqs = vec![eq1];
             loop {
@@ -549,6 +549,7 @@ impl<C: Core> Elab<C> {
                 }
                 eqs.push(n);
             }
+            self.finish_generated_eqns(&eqs, start);
             return Ok(Some(eqs));
         }
         if let Some(result) = self.registered_eqns(c) {
@@ -558,36 +559,58 @@ impl<C: Core> Elab<C> {
         if let Some(thms) = self.m.info().eqns.get(&c) {
             return Ok(Some(thms.clone()));
         }
-        self.with_equation_options(c, |me| me.generate_eqns(c))
+        self.generate_eqns(c)
     }
 
     /// Lean's default registered getter, run with the definition's equation options.
     pub(in crate::elab) fn generate_eqns(&mut self, c: Name) -> R<Option<Vec<Name>>> {
+        let eq1 = self.eq_like_name(c, "eq_1");
+        let start = self.realizes(eq1).then(|| self.realization_start());
+        let result = self.generate_eqns_core(c, eq1)?;
+        if let Some(eqs) = &result {
+            self.finish_generated_eqns(eqs, start);
+        }
+        Ok(result)
+    }
+
+    /// Track this branch's requests for native equation realizations. Custom getters
+    /// and stored equation metadata can return the names of existing declarations.
+    fn finish_generated_eqns(&mut self, eqs: &[Name], start: Option<crate::elab::RealizationStart>) {
+        for &n in eqs {
+            if let Some(start) = start {
+                self.realized_on_branch(n, start);
+            } else {
+                self.note_replay(n);
+            }
+        }
+    }
+
+    fn generate_eqns_core(&mut self, c: Name, eq1: Name) -> R<Option<Vec<Name>>> {
         let Some(info) = self.m.find(c) else { return Ok(None) };
         let lparams = info.lparams.clone();
         if !self.m.opts().nonrecursive_eqns && !self.is_recursive_definition(c) {
-            let eq1 = self.eq_like_name(c, "eq_1");
             // `mkSimpleEqThm`'s `realizeConst`.
             self.check_realization_owner(c)?;
-            self.simple_equation(c, eq1)?;
+            self.with_equation_options(c, |me| me.simple_equation(c, eq1))?;
             return Ok(Some(vec![eq1]));
         }
-        self.without_tactic_hygiene(|me| {
-            let types = me.eqn_realization_value(|me| me.eqn_statements_core(c))?;
-            let mut names = Vec::new();
-            for (i, ty) in types.into_iter().enumerate() {
-                // `mkEqns`'s `realizeConst` of each equation.
-                me.check_realization_owner(c)?;
-                let n = me.eq_like_name(c, &format!("eq_{}", i + 1));
+        // `mkEqns`: the statements under the options `getEqnsFor?` runs with, the caller's under `withEqnOptions`; each
+        // equation's proof in its `realizeConst`, under `c`'s declaration options.
+        let types = self.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)))?;
+        let mut names = Vec::new();
+        for (i, ty) in types.into_iter().enumerate() {
+            self.check_realization_owner(c)?;
+            let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
+            self.with_equation_options(c, |me| me.without_tactic_hygiene(|me| {
                 let value = me.eqn_realization_value(|me| {
                     me.in_equation_view(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)))
                 })?;
                 let (ty, value) = me.finish_eqn_proof(ty, value)?;
-                me.publish_equation(c, n, lparams.clone(), ty, value)?;
-                names.push(n);
-            }
-            Ok(Some(names))
-        })
+                me.publish_equation(c, n, lparams.clone(), ty, value)
+            }))?;
+            names.push(n);
+        }
+        Ok(Some(names))
     }
 
     /// Lean's `mkEqnProof`: introduce the binders and try reflexivity, then unfold the
@@ -599,7 +622,7 @@ impl<C: Core> Elab<C> {
             let g = self.intros(self.mvar_id(main))?;
             if !self.eqn_goal_refl(g)? {
                 let target = self.goal_type(g);
-                let Some((_, lhs, rhs)) = self.match_eq(target) else { return err("unfoldLHS: expected an equality") };
+                let Some((_, lhs, rhs)) = self.match_eq(target)? else { return err("unfoldLHS: expected an equality") };
                 let (head, args) = self.m.st_ref().app_args(lhs);
                 let E::Const(c, us) = self.m.st_ref().get(head) else { return err("unfoldLHS: expected a constant on the left") };
                 if c != owner { return err("unfoldLHS: unexpected left-hand side"); }
@@ -607,7 +630,7 @@ impl<C: Core> Elab<C> {
                     let thm = self.m.st().cnst_l(unfold, us);
                     let h = self.m.st().apps(thm, &args);
                     let ht = self.m.infer(h)?;
-                    let Some((_, _, body)) = self.match_eq(ht) else { return err("unfoldLHS: expected an unfolding equality") };
+                    let Some((_, _, body)) = self.match_eq(ht)? else { return err("unfoldLHS: expected an unfolding equality") };
                     let new_target = self.mk_eq(body, rhs)?;
                     let next = self.new_goal_of(g, new_target);
                     let proof = self.mk_eq_trans(h, next)?;
@@ -649,7 +672,7 @@ impl<C: Core> Elab<C> {
     /// `tryURefl`: the goal's sides definitionally equal, closed by `Eq.refl`.
     fn eqn_goal_refl(&mut self, g: u32) -> R<bool> {
         let target = self.goal_type(g);
-        let Some((alpha, l, r)) = self.match_eq(target) else { return Ok(false) };
+        let Some((alpha, l, r)) = self.match_eq(target)? else { return Ok(false) };
         if !self.try_urefl(l, r) {
             return Ok(false);
         }
@@ -697,7 +720,7 @@ impl<C: Core> Elab<C> {
             }
             self.m.restore(saved);
             let target = self.goal_type(g);
-            let eq = self.match_eq(target);
+            let eq = self.match_eq(target)?;
             if let Some(owner) = structural && let Some((_, lhs, rhs)) = eq {
                 let rhs = self.m.st().strip_mdata(rhs);
                 let (head, args) = self.m.st_ref().app_args(rhs);
@@ -734,8 +757,8 @@ impl<C: Core> Elab<C> {
 
     fn whnf_equation_goal(&mut self, g: u32) -> R<Option<u32>> {
         let target = self.goal_type(g);
-        let Some((_, lhs, rhs)) = self.match_eq(target) else { return Ok(None) };
-        let reduced = self.whnf_equation_lhs(lhs);
+        let Some((_, lhs, rhs)) = self.match_eq(target)? else { return Ok(None) };
+        let reduced = self.whnf_equation_lhs(lhs)?;
         if reduced == lhs {
             return Ok(None);
         }
@@ -743,20 +766,20 @@ impl<C: Core> Elab<C> {
     }
 
     /// `Eqns.whnfAux` also reduces the argument of a projection at the head of an application.
-    fn whnf_equation_lhs(&mut self, e: Expr) -> Expr {
-        let mut e = self.m.whnf_r(e);
+    fn whnf_equation_lhs(&mut self, e: Expr) -> R<Expr> {
+        let mut e = self.m.whnf_r(e)?;
         let mut projections = Vec::new();
         loop {
             let (head, args) = self.m.st_ref().app_args(e);
             let E::Proj(name, index, body) = self.m.st_ref().get(head) else { break };
             projections.push((name, index, args));
-            e = self.m.whnf_r(body);
+            e = self.m.whnf_r(body)?;
         }
         for (name, index, args) in projections.into_iter().rev() {
             let proj = self.m.st().mk(E::Proj(name, index, e));
             e = self.m.st().apps(proj, &args);
         }
-        e
+        Ok(e)
     }
 
 }

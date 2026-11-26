@@ -706,12 +706,12 @@ mod tests {
         let ty = meta.st.prop();
         meta.add_const(Const { name: foo, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
         let class = meta.st.cnst(foo, &[]);
-        assert_eq!(meta.is_class(class), None);
+        assert_eq!(meta.is_class(class).unwrap(), None);
         let before = meta.environment_checkpoint();
         meta.add_entry(&crate::record::Record::Class { name: foo, out_params: vec![], out_level_params: vec![] });
-        assert_eq!(meta.is_class(class), Some(foo));
+        assert_eq!(meta.is_class(class).unwrap(), Some(foo));
         meta.restore_environment(&before);
-        assert_eq!(meta.is_class(class), None);
+        assert_eq!(meta.is_class(class).unwrap(), None);
     }
 }
 
@@ -985,7 +985,7 @@ impl Modules {
     /// Dependency axiom views are made only as the modules read them.
     fn read(dir: &Path, names: &mut Names, env: &Env) -> Modules {
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
-        let module_names: Vec<Name> = read("modules.txt").lines().map(|m| names.of(m)).collect();
+        let module_names: Vec<Name> = read("modules.txt").lines().map(|m| crate::meta::discr::parse_name(names, m)).collect();
         let by_name = module_names.iter().enumerate().map(|(i, &m)| (m, i as u32)).collect();
         let imports: Vec<crate::shared::Shared<Vec<Import>>> = read("imports.txt")
             .lines()
@@ -1140,10 +1140,6 @@ impl Modules {
                 owners.push((m, export));
             }
         }
-    }
-    /// The modules other than its owner that have constant `i` too (Lean's import merges their copies).
-    pub fn adopters(&self, i: usize) -> impl Iterator<Item = u32> + '_ {
-        self.adopted.get(&(i as u32)).into_iter().flatten().map(|&(m, _)| m)
     }
     /// Remove module `m`'s adopted view of constant `i`, preserving the other owners' views.
     pub(crate) fn remove_adoption(&mut self, m: u32, i: usize) -> bool {

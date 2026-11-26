@@ -134,7 +134,7 @@ impl<C: Core> Elab<C> {
         let mut xs = Vec::new();
         loop {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                let w = self.m.whnf(t);
+                let w = self.m.whnf(t)?;
                 if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
                     return Ok((xs, t));
                 }
@@ -247,9 +247,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// `whnfForall`.
-    fn whnf_forall(&mut self, t: Expr) -> Expr {
-        let w = self.m.whnf(t);
-        if matches!(self.m.st_ref().get(w), E::Pi(..)) { w } else { t }
+    fn whnf_forall(&mut self, t: Expr) -> R<Expr> {
+        let w = self.m.whnf(t)?;
+        Ok(if matches!(self.m.st_ref().get(w), E::Pi(..)) { w } else { t })
     }
 
     /// Lean's `getTargetArity`.
@@ -270,13 +270,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// The type of `x`, reduced until its head is the inductive type `ty` (Lean's `whnfUntil`).
-    fn whnf_until(&mut self, t: Expr, ty: Name) -> Option<Expr> {
+    fn whnf_until(&mut self, t: Expr, ty: Name) -> R<Option<Expr>> {
         let t = self.m.instantiate_mvars(t);
         if self.m.st_ref().head_const(t) == Some(ty) {
-            return Some(t);
+            return Ok(Some(t));
         }
-        let w = self.m.whnf(t);
-        (self.m.st_ref().head_const(w) == Some(ty)).then_some(w)
+        let w = self.m.whnf(t)?;
+        Ok((self.m.st_ref().head_const(w) == Some(ty)).then_some(w))
     }
 
     /// Lean's `MVarId.induction` with the recursor `rec`, the fields of each minor premise named by `names`
@@ -285,7 +285,7 @@ impl<C: Core> Elab<C> {
         self.goal_type(g);
         let ri = self.recursor_info(rec)?;
         let major_ty = self.m.fdecl(major).ty;
-        let Some(major_ty) = self.whnf_until(major_ty, ri.type_name) else { return err("induction: unexpected major premise type") };
+        let Some(major_ty) = self.whnf_until(major_ty, ri.type_name)? else { return err("induction: unexpected major premise type") };
         let (_, args) = self.m.st_ref().app_args(major_ty);
         let args = args.to_vec();
         if ri.params_pos.iter().flatten().any(|&p| p >= args.len()) {
@@ -327,7 +327,7 @@ impl<C: Core> Elab<C> {
         let tl = self.m.get_level(target)?;
         let tl = self.m.normalize_level(tl);
         let major_ty = self.m.fdecl(major).ty;
-        let Some(major_ty) = self.whnf_until(major_ty, ri.type_name) else { return err("induction: unexpected major premise type") };
+        let Some(major_ty) = self.whnf_until(major_ty, ri.type_name)? else { return err("induction: unexpected major premise type") };
         let (f, args) = self.m.st_ref().app_args(major_ty);
         let args = args.to_vec();
         let E::Const(_, fl) = self.m.st_ref().get(f) else { return err("induction: major premise is not of the form (C ...)") };
@@ -357,7 +357,7 @@ impl<C: Core> Elab<C> {
                 Some(k) => recursor = self.m.st().app(recursor, args[k]),
                 None => {
                     let rt = self.m.infer(recursor)?;
-                    let rt = self.whnf_forall(rt);
+                    let rt = self.whnf_forall(rt)?;
                     let E::Pi(_, _, d, _) = self.m.st_ref().get(rt) else { return err("induction: ill-formed recursor") };
                     let Some(inst) = self.m.synth_instance(d)? else { return err("induction: failed to generate type class instance parameter") };
                     recursor = self.m.st().app(recursor, inst);
@@ -390,7 +390,7 @@ impl<C: Core> Elab<C> {
         let mut subgoals = Vec::new();
         loop {
             self.goal_type(g);
-            rt = self.whnf_forall(rt);
+            rt = self.whnf_forall(rt)?;
             let E::Pi(name, bi, d, b) = self.m.st_ref().get(rt) else { break };
             if pos >= ri.num_args {
                 break;
@@ -398,11 +398,11 @@ impl<C: Core> Elab<C> {
             if pos == ri.first_index_pos() {
                 for &ix in indices {
                     recursor = self.m.st().app(recursor, ix);
-                    rt = self.whnf_forall(rt);
+                    rt = self.whnf_forall(rt)?;
                     let E::Pi(_, _, _, b) = self.m.st_ref().get(rt) else { return err("induction: ill-formed recursor") };
                     rt = self.m.st().instantiate1(b, ix);
                 }
-                rt = self.whnf_forall(rt);
+                rt = self.whnf_forall(rt)?;
                 let E::Pi(_, _, _, b) = self.m.st_ref().get(rt) else { return err("induction: ill-formed recursor") };
                 recursor = self.m.st().app(recursor, major);
                 rt = self.m.st().instantiate1(b, major);
@@ -488,7 +488,7 @@ impl<C: Core> Elab<C> {
         let var_name = self.m.local_name(lctx, x);
         let e = self.m.st().fvar(x);
         let ty = self.m.fdecl(x).ty;
-        let ty = self.m.whnf(ty);
+        let ty = self.m.whnf(ty)?;
         let (f, args) = self.m.st_ref().app_args(ty);
         let args = args.to_vec();
         let Some(Kind::Induct { nparams, nindices, .. }) = self.m.st_ref().head_const(ty).and_then(|c| self.m.const_kind(c)).cloned() else {
@@ -550,7 +550,7 @@ impl<C: Core> Elab<C> {
     fn meta_cases_core(&mut self, g: u32, x: u32, names: &[(bool, Vec<Name>)], nat_aux: bool, interesting: Option<&[Name]>) -> R<Vec<CasesSubgoal>> {
         self.goal_type(g);
         let ty = self.m.fdecl(x).ty;
-        let ty = self.m.whnf(ty);
+        let ty = self.m.whnf(ty)?;
         let args = self.m.st_ref().app_args(ty).1.to_vec();
         let nargs = args.len();
         let not_applicable = |me: &mut Self| me.throw_tactic_ex("cases", g, "not applicable to the given hypothesis".into());
@@ -667,7 +667,7 @@ impl<C: Core> Elab<C> {
     fn induction_cases_on(&mut self, g: u32, x: u32, ind: Name, ctors: &[Name], names: &[(bool, Vec<Name>)], nat_aux: bool, interesting: Option<&[Name]>) -> R<Vec<CasesSubgoal>> {
         self.goal_type(g);
         let xt = self.m.fdecl(x).ty;
-        let w = self.m.whnf(xt);
+        let w = self.m.whnf(xt)?;
         let (f, args) = self.m.st_ref().app_args(w);
         let args = args.to_vec();
         let E::Const(_, us) = self.m.st_ref().get(f) else { return err("cases: inductive type expected") };
@@ -717,6 +717,29 @@ impl<C: Core> Elab<C> {
             return Ok(n);
         }
         let name = self.mk_aux_decl_name("_sparseCasesOn");
+        let c = self.sparse_cases_on_decl(name, ind, ctors)?;
+        let Kind::Def { value, .. } = c.kind else { unreachable!("a sparse casesOn is a definition") };
+        let Some(Kind::Induct { nparams, nindices, .. }) = self.m.const_kind(ind).cloned() else { unreachable!("an inductive type, as the sparse casesOn's") };
+        let (nparams, nindices) = (nparams as usize, nindices as usize);
+        let d = super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone };
+        self.add_aux_decl(d, None, Some(crate::info::Red::Reducible))?;
+        // `mkSparseCasesOn` calls `addDecl` without `compileDecls`; in a realization, `addDecl` forks once more.
+        self.fork_on_add(super::decl::AuxKind::Def(crate::env::Hints::Abbrev), false);
+        if self.m.opts().elab_async && self.realizing_async {
+            self.aux_name_idx += 1;
+        }
+        let si = crate::info::SparseCasesOnInfo {
+            ind, major_pos: (nparams + 1 + nindices) as u32,
+            arity: (nparams + 1 + nindices + 1 + ctors.len() + 1) as u32, ctors: ctors.to_vec(),
+        };
+        let prev = self.m.info_mut().sparse_cases_on.insert(name, si);
+        self.note_aux_registration(super::decl::AuxRestore::Sparse(name, prev));
+        self.module_matchers.push(name.into());
+        Ok(name)
+    }
+
+    /// The sparse `casesOn` of `ind` for the constructors `ctors`, as `mkSparseCasesOn` makes it, named `name`.
+    pub(crate) fn sparse_cases_on_decl(&mut self, name: Name, ind: Name, ctors: &[Name]) -> R<crate::env::Const> {
         let Some(Kind::Induct { nparams, nindices, ctors: all, .. }) = self.m.const_kind(ind).cloned() else {
             return err("mkSparseCasesOn: inductive type expected");
         };
@@ -769,7 +792,7 @@ impl<C: Core> Elab<C> {
             let mut alt_tys = Vec::new();
             let mut t = et;
             for _ in 0..all.len() {
-                t = self.whnf_forall(t);
+                t = self.whnf_forall(t)?;
                 let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { return err("mkSparseCasesOn: casesOn type") };
                 alt_tys.push(d);
                 t = b;
@@ -799,21 +822,8 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let value = r?;
         let ty = self.m.infer(value)?;
-        let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone };
-        self.add_aux_decl(d, None, Some(crate::info::Red::Reducible))?;
-        // `mkSparseCasesOn` calls `addDecl` without `compileDecls`; in a realization, `addDecl` forks once more.
-        self.fork_on_add(super::decl::AuxKind::Def(crate::env::Hints::Abbrev), false);
-        if self.m.opts().elab_async && self.realizing_async {
-            self.aux_name_idx += 1;
-        }
-        let si = crate::info::SparseCasesOnInfo {
-            ind, major_pos: (nparams + 1 + nindices) as u32,
-            arity: (nparams + 1 + nindices + 1 + ctors.len() + 1) as u32, ctors: ctors.to_vec(),
-        };
-        let prev = self.m.info_mut().sparse_cases_on.insert(name, si);
-        self.note_aux_registration(super::decl::AuxRestore::Sparse(name, prev));
-        self.module_matchers.push(name.into());
-        Ok(name)
+        Ok(crate::env::Const { name, lparams: c.lparams.clone(), ty, unsafe_: c.unsafe_,
+            kind: Kind::Def { value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false } })
     }
 
     /// Lean's `getSparseCasesOnEq`: the theorem `S.else_eq : ∀ xs (h : Nat.hasNotBit mask (I.ctorIdx … major)),
@@ -845,7 +855,7 @@ impl<C: Core> Elab<C> {
             let minors = xs[np + 2 + ni..xs.len() - 1].to_vec();
             let else_ = xs[xs.len() - 1];
             let else_ty = self.m.fdecl(self.m.fvar_id(else_)).ty;
-            let else_whnf = self.whnf_forall(else_ty);
+            let else_whnf = self.whnf_forall(else_ty)?;
             let E::Pi(_, _, hyp, _) = self.m.st_ref().get(else_whnf) else { return err("sparse casesOn: catch-all type") };
             let hn = self.m.n("h");
             let h = self.m.push_local(hn, hyp, None, BI::Default, false);
@@ -873,7 +883,7 @@ impl<C: Core> Elab<C> {
             e = self.m.st().apps(e, &ism);
             let mut t = self.m.infer(e)?;
             for (k, _) in all.iter().enumerate() {
-                t = self.whnf_forall(t);
+                t = self.whnf_forall(t)?;
                 let E::Pi(_, _, alt_ty, rest) = self.m.st_ref().get(t) else { return err("sparse casesOn: casesOn type") };
                 let saved2 = self.m.lctx();
                 // The constructor's fields, then the motive's catch-all and hypothesis.
@@ -884,7 +894,7 @@ impl<C: Core> Elab<C> {
                     // `Nat.beq`.
                     let lit = self.m.st().nat_lit(k as u64);
                     let hb = self.mk_has_not_bit(lit, &idxs)?;
-                    let Some(u) = self.m.unfold_definition(hb) else { return err("hasNotBit: cannot unfold") };
+                    let Some(u) = self.m.unfold_definition(hb)? else { return err("hasNotBit: cannot unfold") };
                     let u = self.m.st().head_beta(u);
                     let (_, args) = self.m.st_ref().app_args(u);
                     let (l, r) = (args[1], args[2]);
@@ -924,7 +934,7 @@ impl<C: Core> Elab<C> {
     /// The module's sparse `casesOn` of `ind` with arms for `ctors`: one whose minor premises, but the last, end
     /// in the motive applied to those constructors.
     fn find_sparse_cases_on(&mut self, ind: Name, ctors: &[Name]) -> R<Option<Name>> {
-        for entry in self.module_matchers.clone() {
+        for entry in self.module_matchers.to_vec() {
             let n = entry.name;
             let names = &self.m.st_ref().names;
             if names.is_private(n) != (self.module_file && !self.exporting()) {
@@ -1011,7 +1021,7 @@ impl<C: Core> Elab<C> {
     /// `lhs ≠ rhs`.
     pub(super) fn mk_has_not_bit_proof(&mut self, e: Expr, ns: &[usize]) -> R<Expr> {
         let h = self.mk_has_not_bit(e, ns)?;
-        let Some(u) = self.m.unfold_definition(h) else { return err("hasNotBit: cannot unfold") };
+        let Some(u) = self.m.unfold_definition(h)? else { return err("hasNotBit: cannot unfold") };
         let u = self.m.st().head_beta(u);
         let (_, args) = self.m.st_ref().app_args(u);
         if args.len() != 3 {

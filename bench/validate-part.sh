@@ -14,15 +14,19 @@
 #                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
 #   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
 #                   project the modules of rc_modules below and the project modules they import, with native code
-#                   (compiled checked, as rc-check's runtime is): OUT/rc-check/P, rc-check/P.log, and
-#                   rc-check/P.report when the run reported a reference-counting violation, a segmentation fault in
-#                   the meta layer or a stack overflow (each ends the build), with its stack; a failed build of that
-#                   elaborator is every project's report.
+#                   (compiled checked, as rc-check's runtime is) and each function's ownership discipline checked
+#                   before it first runs interpreted (LEAP_CHECK_OWNERSHIP): OUT/rc-check/P, rc-check/P.log, and
+#                   rc-check/P.report when the run reported a reference-counting or ownership violation, a
+#                   segmentation fault in the meta layer or a stack overflow (each ends the build), with its stack; a
+#                   failed build of that elaborator is every project's report.
 #   rc-check-interp the same with LEAP_NATIVE=off (the interpreter): OUT/rc-check-interp/...
 #   heap-check      the same modules by the elaborator built with lean-rt's `heap-check` feature (elab/target/heap: the
 #                   free lists' integrity checked where cells are freed and taken, native code's inline allocation
 #                   included): OUT/heap-check/P, heap-check/P.log, and heap-check/P.report when the run reported a double
 #                   free or a write to a freed cell (it aborts the build) or a segmentation fault in the meta layer
+#   selfhost [TEST...] the toolchain leap builds itself (deps/ours with LeapMeta built over it, LEAP_TOOLCHAIN), and over
+#                   it the Lean-test sample TESTs and Lean core's guard modules: OUT/selfhost/{tests,core}, or
+#                   OUT/selfhost/report when the toolchain did not build.
 #   interp          the interpreter as the reference tier: Aeneas's verification lines and the file build of Aeneas's
 #                   CoInd and its imports, with native code (the default) and with LEAP_NATIVE=off on the same VM:
 #                   OUT/interp/{native,off}/{verification,files}, and OUT/interp/ITEM.report (ITEM verification or
@@ -62,7 +66,7 @@ file_build() {
     taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
      "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
-    "$bin" build "${checkout[$p]}" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
+    "$bin" build "${checkout[$p]}" "$s/deps/$p" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
   if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
     python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
@@ -156,17 +160,49 @@ PY
     d=$out/$part
     mkdir -p "$d"
     if [ "$part" = rc-check-interp ]; then export LEAP_NATIVE=off; fi
-    if [ "$part" = heap-check ]; then feature=heap-check target=heap; else feature=rc-check target=rc; fi
+    if [ "$part" = heap-check ]; then feature=heap-check target=heap; else feature=rc-check target=rc; export LEAP_CHECK_OWNERSHIP=1; fi
     if (cd "$tree/elab" && cargo build --release -q --features "lean-rt/$feature" --target-dir "target/$target") > "$d/build.log" 2>&1; then
       for p in aeneas comppoly compstark; do
         # shellcheck disable=SC2086
         file_build "$tree/elab/target/$target/release/leap-elab" "$p" "$d/$p" ${rc_modules[$p]}
-        sed -nE '/^(rc-check: |heap-check: |Stack overflow detected|\[segv\] )/,$p' "$d/$p.log" | head -80 > "$d/$p.report"
+        sed -nE '/^(rc-check: |heap-check: |ownership: |Stack overflow detected|\[segv\] )/,$p' "$d/$p.log" | head -80 > "$d/$p.report"
         [ -s "$d/$p.report" ] || rm "$d/$p.report"
       done
     else
       for p in aeneas comppoly compstark; do { echo "the $feature build failed:"; tail -40 "$d/build.log"; } > "$d/$p.report"; done
     fi
+    ;;
+  selfhost)
+    # The toolchain leap builds itself: our Lean core and Lean (the published deps/ours) with LeapMeta built over them,
+    # whose artifacts, IR included, the runtime and the native library take every toolchain module from
+    # (LEAP_TOOLCHAIN); over it, the Lean-test sample (TESTs) and Lean core's guard modules. Reported, not among the items.
+    d=$out/selfhost
+    rm -rf "$d"
+    mkdir -p "$d"
+    if [ ! -s "$s/deps/ours/format" ]; then
+      echo "no published set of our own Lean core (deps/ours)" > "$d/report"
+      exit 0
+    fi
+    LEAP_TOOLCHAIN=$s/deps/ours python3 -B "$tree/bench/file-build/dependencies.py" --deps "$s/deps/ours" "$d/leapmeta" leapmeta > "$d/leapmeta.log" 2>&1 || true
+    if [ ! -s "$d/leapmeta/set/format" ]; then
+      echo "LeapMeta's set over deps/ours did not build (leapmeta.log)" > "$d/report"
+      exit 0
+    fi
+    export LEAP_TOOLCHAIN=$d/leapmeta/set
+    if ! (cd "$tree/elab" && ./native.sh "$bin") > "$d/native.log" 2>&1; then
+      echo "the native library did not build from the set (native.log)" > "$d/report"
+      exit 0
+    fi
+    # The Lean tests build over SCRATCH/deps/lean: a view of the shared data whose deps/lean is the set.
+    view=$(mktemp -d)
+    trap 'rm -rf "$view"' EXIT
+    for e in "$s"/*; do [ "${e##*/}" = deps ] || ln -s "$e" "$view/"; done
+    mkdir "$view/deps"
+    for e in "$s"/deps/*; do [ "${e##*/}" = lean ] || ln -s "$e" "$view/deps/"; done
+    ln -s "$LEAP_TOOLCHAIN" "$view/deps/lean"
+    SCRATCH=$view python3 -B "$tree/bench/lean-tests/run.py" build "$d/tests" 0/1 "$@" > "$d/tests.log" 2>&1 || true
+    mapfile -t core < <(grep -v '^#' "$tree/bench/file-build/core-guards.txt")
+    python3 -B "$tree/bench/file-build/dependencies.py" "$d/core" core "${core[@]}" > "$d/core.log" 2>&1 || true
     ;;
   fixtures)
     d=$out/fixtures

@@ -13,11 +13,10 @@ nat_lor_perturbed.ndjson	accept	the perturbed operation is checked by unfolding 
 nat_xor_perturbed.ndjson	accept	the perturbed operation is checked by unfolding its stored definition; native arithmetic is authorized only for the pinned definitions
 nat_shiftleft_perturbed.ndjson	accept	the perturbed operation is checked by unfolding its stored definition; native arithmetic is authorized only for the pinned definitions
 nat_shiftright_perturbed.ndjson	accept	the perturbed operation is checked by unfolding its stored definition; native arithmetic is authorized only for the pinned definitions
-indexed_one_ctor_proj.ndjson	accept	projection on a one-constructor indexed type, typed as the official kernel types it; con-leche declines conservatively
+indexed_one_ctor_proj.ndjson	reject	projection from an indexed family is refused even with a single constructor, a deliberate deviation from stock Lean aligned with lean4#14977
 level_fuel_const.ndjson	accept	universe levels are normalized without a fuel limit
 level_fuel_sort.ndjson	accept	universe levels are normalized without a fuel limit
 level_fuel_mutual.ndjson	accept	universe levels are normalized without a fuel limit
-iff_rec_opaque.ndjson	accept	a stuck proof of a Prop structure is eta-expanded to its constructor before iota, justified by proof irrelevance; con-leche rescues only And
 restrict_m2_defeq_levels.ndjson	accept	mutual-block members are compared at definitionally equal universe levels
 empty_redefined.ndjson	accept	Empty and And are ordinary declarations here: no reduction depends on their shape
 corner_andpin_swapped_bad.ndjson	accept	Empty and And are ordinary declarations here: no reduction depends on their shape

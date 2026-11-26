@@ -1,15 +1,18 @@
 //! The compatibility check of a file build (bench/file-build.md): a module's output from our stack against stock's
 //! export of the same module, under the contract. Both are read into one store. Names users can write in source and
-//! all types match stock exactly; definition bodies match up to a renaming of auxiliary declarations; a theorem's
+//! all types match stock exactly; definition bodies match up to a renaming of auxiliary declarations and up to their
+//! binder names (alpha-equivalence, as Lean's `Expr` equality and the kernel compare); a theorem's
 //! proof is anything the kernel accepts. An auxiliary declaration is one whose name is internal (`Name.isInternal`: a
 //! component starting with `_`), names a matcher or private `unsafe` term helper (or a declaration nested under one),
 //! or carries macro scopes. Such names compare up to one injective renaming per module, and one present on one side
 //! only does not count. A binder name with macro scopes, which no other declaration
-//! refers to, compares up to an injective renaming of its own declaration. The constants compare in their universe parameters, kinds and
+//! refers to, compares up to a renaming of its own declaration that pairs no two of stock's with one of ours; one of
+//! stock's pairs with several of ours only when they differ from each other in their last macro scope alone. The constants compare in their universe parameters, kinds and
 //! fields, types, and values for all but theorems; the auxiliary theorems definition bodies use are proofs, free as a
-//! theorem's proof is, their statements included, and so is a subterm of our definition's value that the built
-//! module's environment finds a proof, with stock's in its place; a definition's reducibility height compares up to
-//! what those proofs mention. Stock's structurally identical copies of an auxiliary
+//! theorem's proof is, their statements included, and so is a subterm of our constant's type or definition's value
+//! that the built module's environment finds a proof, with stock's in its place (the terms around it compare exactly,
+//! so stock's proves the same proposition); a definition's reducibility height compares up to what the value's proofs
+//! mention. Stock's structurally identical copies of an auxiliary
 //! declaration may map to a single one of ours. The elaboration-data records (`TermElab.lean meta`) must be the same
 //! set under the same renaming, a record that mentions an auxiliary constant present on one side only, and the namespace
 //! record of a namespace only auxiliary constants are in, left out.
@@ -113,14 +116,25 @@ struct Renaming<'a, 'p> {
     inv: FxHashMap<Name, Name>,
     /// The renaming of the declaration being compared's binder names with macro scopes.
     binders: FxHashMap<Name, Name>,
+    /// Whether a definition's value is being compared, whose binder names do not count (a type's do: named arguments
+    /// refer to them).
+    in_value: bool,
     binders_inv: FxHashMap<Name, Name>,
     /// The pairs of terms found equal in the declaration being compared.
     seen: FxHashSet<(Expr, Expr)>,
     trail: Vec<Undo>,
-    /// Our module's environment: which subterms of our definitions' values are proofs, free as a theorem's proof is.
+    /// Our module's environment: which subterms of our constants' types and definitions' values are proofs, free as a
+    /// theorem's proof is.
     env: ModuleEnv<'p>,
     /// The pairs of stock's and our subterms the declaration being compared's value compared free as proofs.
     freed: Vec<(Expr, Expr)>,
+}
+
+/// The term of one of our constants that a path starts from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Root {
+    Type,
+    Value,
 }
 
 /// A step from a term of ours to one of its subterms.
@@ -139,9 +153,9 @@ pub enum Step {
 
 /// What the comparison asks of our module's environment, of names in the comparison's store.
 pub trait Environment {
-    /// Of the subterms on `path` (from its root) into the value of our constant `ours`, the first that is a proof: the
-    /// length of the path's prefix that reaches it (`proof_prefix`).
-    fn proof_prefix(&mut self, ours: Name, path: &[Step]) -> Option<usize>;
+    /// Of the subterms on `path` (from its root) into the type or value of our constant `ours`, the first that is a
+    /// proof: the length of the path's prefix that reaches it (`proof_prefix`).
+    fn proof_prefix(&mut self, ours: Name, root: Root, path: &[Step]) -> Option<usize>;
     /// The height of the imported constant `n` when it is a definition of regular reducibility.
     fn height(&mut self, n: Name) -> Option<u32>;
 }
@@ -217,7 +231,7 @@ impl<'a, 'p> Renaming<'a, 'p> {
         r.difference(x, y).is_none()
     }
     fn new(st: &'a Store, stock: &'a FxHashMap<Name, &'a Const>, consts: &'a [FxHashMap<Name, &'a Const>; 2], aux_thms: &'a [FxHashSet<Name>; 2], env: ModuleEnv<'p>) -> Self {
-        Renaming { st, stock, consts, aux_thms, map: FxHashMap::default(), inv: FxHashMap::default(), binders: FxHashMap::default(), binders_inv: FxHashMap::default(), seen: FxHashSet::default(), trail: Vec::new(), env, freed: Vec::new() }
+        Renaming { st, stock, consts, aux_thms, map: FxHashMap::default(), inv: FxHashMap::default(), binders: FxHashMap::default(), binders_inv: FxHashMap::default(), in_value: false, seen: FxHashSet::default(), trail: Vec::new(), env, freed: Vec::new() }
     }
     /// The auxiliary theorem `e` applies, if any.
     fn aux_proof(&self, e: Expr, side: usize) -> Option<Name> {
@@ -227,14 +241,33 @@ impl<'a, 'p> Renaming<'a, 'p> {
             _ => None,
         }
     }
-    /// Binder names: equal, or both with macro scopes and paired by the declaration's renaming.
+    /// Binder names: equal, or both with macro scopes and paired by the declaration's renaming. One of stock's may pair
+    /// with several of ours that differ from each other only in their last macro scope: binders an import's terms bring
+    /// carry that module's macro-scope counters, and two imports that share one of stock's need not share ours. Two of
+    /// stock's never pair with one of ours.
     fn binder(&mut self, a: Name, b: Name) -> bool {
+        if self.in_value {
+            return true;
+        }
         let names = &self.st.names;
         if !(names.has_macro_scopes(a) && names.has_macro_scopes(b)) {
             return a == b;
         }
         if let Some(&m) = self.binders.get(&a) {
-            return m == b;
+            if m == b {
+                return true;
+            }
+            if scope_key(names, m) != scope_key(names, b) {
+                return false;
+            }
+            return match self.binders_inv.get(&b) {
+                Some(&x) => x == a,
+                None => {
+                    self.binders_inv.insert(b, a);
+                    self.trail.push(Undo::BinderInv(b));
+                    true
+                }
+            };
         }
         if self.binders_inv.contains_key(&b) {
             return false;
@@ -264,11 +297,19 @@ impl<'a, 'p> Renaming<'a, 'p> {
     fn expr(&mut self, a: Expr, b: Expr) -> bool {
         self.terms(a, b, None)
     }
-    /// Whether stock's `a` and our `b` compare equal. In the value of our constant `body`, a subterm of ours that is a
-    /// proof compares free, stock's in its place included: where the terms around it agree, stock's is a proof of the
-    /// same proposition.
-    fn terms(&mut self, a: Expr, b: Expr, body: Option<Name>) -> bool {
-        let body = body.filter(|_| self.env.is_some());
+    /// Whether stock's `a` and our `b` compare equal. In the type or value `root` of our constant, a subterm of ours
+    /// that is a proof compares free, stock's in its place included: where the terms around it agree, stock's is a
+    /// proof of the same proposition.
+    fn terms(&mut self, a: Expr, b: Expr, root: Option<(Name, Root)>) -> bool {
+        // A declaration's type is compared before its value, so the pairs `seen` holds from the value, compared
+        // without binder names, never stand in for a type's.
+        let outer = std::mem::replace(&mut self.in_value, matches!(root, Some((_, Root::Value))));
+        let r = self.terms_in(a, b, root);
+        self.in_value = outer;
+        r
+    }
+    fn terms_in(&mut self, a: Expr, b: Expr, root: Option<(Name, Root)>) -> bool {
+        let body = root.filter(|_| self.env.is_some());
         let mut visits: Vec<Visit> = Vec::new();
         let mut todo = vec![(a, b, usize::MAX, None)];
         while let Some((a, b, parent, step)) = todo.pop() {
@@ -323,7 +364,7 @@ impl<'a, 'p> Renaming<'a, 'p> {
             if ok {
                 continue;
             }
-            let Some(free) = body.and_then(|n| self.proof_around(&visits, at, n)) else { return false };
+            let Some(free) = body.and_then(|root| self.proof_around(&visits, at, root)) else { return false };
             // The proof's comparison is undone: neither its renamings nor its pending subterms count, and the pair is
             // not found equal (with loose bound variables, it may be a proof in this position only).
             let (pair, trail, pending) = (visits[free].pair, visits[free].trail, visits[free].todo);
@@ -382,14 +423,14 @@ impl<'a, 'p> Renaming<'a, 'p> {
         out
     }
     /// The visit, of `at` and those it lies in, whose subterm of ours is the outermost proof, if any.
-    fn proof_around(&mut self, visits: &[Visit], at: usize, body: Name) -> Option<usize> {
+    fn proof_around(&mut self, visits: &[Visit], at: usize, (ours, root): (Name, Root)) -> Option<usize> {
         let mut chain = vec![at];
         while let Some(&i) = chain.last() && visits[i].parent != usize::MAX {
             chain.push(visits[i].parent);
         }
         chain.reverse();
         let path: Vec<Step> = chain.iter().filter_map(|&i| visits[i].step).collect();
-        let k = self.env.as_mut().expect("our module's environment").proof_prefix(body, &path)?;
+        let k = self.env.as_mut().expect("our module's environment").proof_prefix(ours, root, &path)?;
         // The outermost visit at our position `k` steps in.
         let mut depth = 0;
         chain.into_iter().find(|&i| {
@@ -448,13 +489,15 @@ impl<'a, 'p> Renaming<'a, 'p> {
         if !self.names(&a.lparams, &b.lparams) {
             return Some("universe parameters");
         }
-        if !self.expr(a.ty, b.ty) {
+        if !self.terms(a.ty, b.ty, Some((b.name, Root::Type))) {
             return Some("type");
         }
+        // The value's free proofs alone explain a difference in reducibility heights.
+        self.freed.clear();
         let same = match (&a.kind, &b.kind) {
             (Kind::Axiom, Kind::Axiom) => true,
             (Kind::Def { value: v, hints: h, partial: p, .. }, Kind::Def { value: w, hints: g, partial: q, .. }) => {
-                if !self.terms(*v, *w, Some(b.name)) {
+                if !self.terms(*v, *w, Some((b.name, Root::Value))) {
                     return Some("value");
                 }
                 if h != g && !self.heights_explained(*v, *w, *h, *g) {
@@ -468,7 +511,7 @@ impl<'a, 'p> Renaming<'a, 'p> {
             // A theorem's value is its proof, which may differ.
             (Kind::Thm { .. }, Kind::Thm { .. }) => true,
             (Kind::Opaque { value: v, .. }, Kind::Opaque { value: w, .. }) => {
-                if !self.terms(*v, *w, Some(b.name)) {
+                if !self.terms(*v, *w, Some((b.name, Root::Value))) {
                     return Some("value");
                 }
                 true
@@ -509,15 +552,16 @@ impl<'a, 'p> Renaming<'a, 'p> {
 pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
     let (st, s) = crate::ingest::read_module(st, stock);
     let (st, o) = crate::ingest::read_module(st, ours);
-    let r = declarations(&st, &s, &o, None);
+    let r = declarations(&st, &s, &o, &[], None);
     (st, r)
 }
 
-/// Structural comparison in a shared store, with our module's `proofs`. An auxiliary constant one side has and the
-/// other does not is not a difference.
-pub fn declarations(st: &Store, s: &[Const], o: &[Const], env: ModuleEnv<'_>) -> Report {
+/// Structural comparison in a shared store, with stock's auxiliary names `imported` (the imports' renames, stock's and
+/// ours) as ours, and our module's environment `env`. An auxiliary constant one side has and the other does not is not
+/// a difference.
+pub fn declarations(st: &Store, s: &[Const], o: &[Const], imported: &[(Name, Name)], env: ModuleEnv<'_>) -> Report {
     let free = [s, o].map(|cs| body_proofs(st, cs));
-    compare(st, s, o, &[], free, &[s, o].map(by_name), env)
+    compare(st, s, o, imported, free, &[s, o].map(by_name), env)
 }
 
 fn by_name(cs: &[Const]) -> FxHashMap<Name, &Const> {
@@ -711,13 +755,13 @@ pub struct BuiltModule<'a> {
     m: &'a mut crate::meta::Meta,
     consts: &'a [&'a Const],
     names: &'a crate::name::Names,
-    /// Our constants' values by name, made on the first question.
-    values: Option<FxHashMap<Name, Expr>>,
+    /// Our constants' types and values by name, made on the first question.
+    terms: Option<FxHashMap<Name, (Expr, Option<Expr>)>>,
 }
 
 impl<'a> BuiltModule<'a> {
     pub fn new(m: &'a mut crate::meta::Meta, consts: &'a [&'a Const], names: &'a crate::name::Names) -> Self {
-        BuiltModule { m, consts, names, values: None }
+        BuiltModule { m, consts, names, terms: None }
     }
     /// The name of `m`'s store that the comparison's `n` is.
     fn name(&mut self, n: Name) -> Name {
@@ -729,15 +773,19 @@ impl<'a> BuiltModule<'a> {
 }
 
 impl Environment for BuiltModule<'_> {
-    fn proof_prefix(&mut self, ours: Name, path: &[Step]) -> Option<usize> {
+    fn proof_prefix(&mut self, ours: Name, root: Root, path: &[Step]) -> Option<usize> {
         let n = self.name(ours);
         let consts = self.consts;
-        let values = self.values.get_or_insert_with(|| consts.iter().filter_map(|c| match c.kind {
-            Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some((c.name, value)),
+        let terms = self.terms.get_or_insert_with(|| consts.iter().map(|c| (c.name, (c.ty, match c.kind {
+            Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some(value),
             _ => None,
-        }).collect());
-        let value = *values.get(&n)?;
-        proof_prefix(self.m, value, path)
+        }))).collect());
+        let &(ty, value) = terms.get(&n)?;
+        let term = match root {
+            Root::Type => ty,
+            Root::Value => value?,
+        };
+        proof_prefix(self.m, term, path)
     }
     fn height(&mut self, n: Name) -> Option<u32> {
         let n = self.name(n);
@@ -771,13 +819,13 @@ fn canonical(v: &serde_json::Value) -> String {
 }
 
 /// Names in records appear as component arrays and as the heads of discrimination-tree keys.
-pub(super) struct RecordRenaming {
+pub(crate) struct RecordRenaming {
     names: FxHashMap<Vec<serde_json::Value>, serde_json::Value>,
     heads: FxHashMap<String, String>,
 }
 
 impl RecordRenaming {
-    pub(super) fn new(names: &crate::name::Names, pairs: &[(Name, Name)]) -> Self {
+    pub(crate) fn new(names: &crate::name::Names, pairs: &[(Name, Name)]) -> Self {
         let arrays = pairs.iter().map(|&(a, b)| {
             let serde_json::Value::Array(key) = crate::run::name_json(names, a) else { unreachable!("a name array"); };
             (key, crate::run::name_json(names, b))
@@ -786,9 +834,9 @@ impl RecordRenaming {
         Self { names: arrays, heads }
     }
 
-    pub(super) fn is_empty(&self) -> bool { self.names.is_empty() }
+    pub(crate) fn is_empty(&self) -> bool { self.names.is_empty() }
 
-    pub(super) fn apply(&self, v: serde_json::Value) -> serde_json::Value {
+    pub(crate) fn apply(&self, v: serde_json::Value) -> serde_json::Value {
         use serde_json::Value;
         if self.names.is_empty() { return v; }
         match v {
@@ -824,7 +872,8 @@ pub fn ordered_records(names: &crate::name::Names, stock: &serde_json::Value, ou
 
 /// The check of the elaboration-data records, JSON lines compared as values, stock's names renamed as the constants'
 /// check renamed them; a record that mentions an auxiliary constant of its side the renaming pairs with none of the
-/// other's does not count, nor the namespace record of a namespace only auxiliary constants are in.
+/// other's does not count, nor the namespace record of a namespace only auxiliary constants are in, nor an additional
+/// import dependency (`extraModUses`).
 pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Report) {
     let to = RecordRenaming::new(names, &r.renamed);
     let set = |s: &str, side: usize| -> FxHashMap<String, usize> {
@@ -834,7 +883,9 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
         let mut m = FxHashMap::default();
         for l in s.lines().filter(|l| !l.is_empty()) {
             let v: serde_json::Value = crate::json::J::parse(l).to_value();
-            if mentions(&v, &one_sided) || v.get("namespace").is_some_and(|n| namespaces.contains(&canonical(n))) {
+            if mentions(&v, &one_sided) || v.get("namespace").is_some_and(|n| namespaces.contains(&canonical(n)))
+                || v.get("extraModUse").is_some()
+            {
                 continue;
             }
             let v = if side == 0 { to.apply(v) } else { v };
@@ -1125,7 +1176,7 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
     let consts=Default::default();
     let mut rn=Renaming::new(&st,&stock_by_name,&consts,&free,None);
     if !corpus {
-        for (x,y) in declarations(&st,&s,&o,None).renamed {rn.name(x,y);}
+        for (x,y) in declarations(&st,&s,&o,&[],None).renamed {rn.name(x,y);}
     }
     rn.map.insert(sn,on);
     rn.inv.insert(on,sn);
@@ -1148,7 +1199,10 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
             match (&a.kind,&b.kind) {
                 (Kind::Def {value:x,..},Kind::Def {value:y,..}) | (Kind::Opaque {value:x,..},Kind::Opaque {value:y,..})=> {
                     path[0]="value".into();
-                    locate_term(&mut rn,*x,*y,corpus,&local,&mut path)
+                    rn.in_value=true;
+                    let found=locate_term(&mut rn,*x,*y,corpus,&local,&mut path);
+                    rn.in_value=false;
+                    found
                 },
                 _=>None,
             }
@@ -1391,7 +1445,7 @@ mod diagnostic_tests {
         for reverse in [false, true] {
             let mut ordered = ours.clone();
             if reverse { ordered.reverse(); }
-            let report = declarations(&st, &stock, &ordered, None);
+            let report = declarations(&st, &stock, &ordered, &[], None);
             assert!(report.first_difference(&st.names).is_none());
             assert_eq!(report.matched_renames.len(), 4);
             for i in 0..2 {
@@ -1408,7 +1462,7 @@ mod diagnostic_tests {
         let mut ours = ours;
         stock.push(public(a[0].name));
         ours.push(public(x[0].name));
-        let report = declarations(&st, &stock, &ours, None);
+        let report = declarations(&st, &stock, &ours, &[], None);
         assert!(report.differ.contains(&(a[1].name, "type")));
         assert!(!report.matched_renames.contains(&(a[1].name, x[1].name)));
     }
@@ -1429,7 +1483,7 @@ mod diagnostic_tests {
         let types = ["Int8", "Int16", "Int32"];
         let stock: Vec<Const> = types.iter().enumerate().map(|(i, ty)| def(&mut st, &format!("{ty}.isValue._@.M.{i}._hygCtx._hyg.9"), tru)).collect();
         let ours: Vec<Const> = types.iter().enumerate().rev().map(|(i, ty)| def(&mut st, &format!("{ty}.isValue._@.M.{i}._hygCtx._hyg.6"), tru)).collect();
-        let report = declarations(&st, &stock, &ours, None);
+        let report = declarations(&st, &stock, &ours, &[], None);
         assert!(report.first_difference(&st.names).is_none());
         for (a, b) in stock.iter().zip(ours.iter().rev()) {
             assert!(report.renamed.contains(&(a.name, b.name)), "{} unpaired", st.names.display(a.name));
@@ -1447,9 +1501,9 @@ mod diagnostic_tests {
         };
         let stock = [stock.clone(), uses(&mut st, &stock)].concat();
         let mut ours = [ours.clone(), uses(&mut st, &ours)].concat();
-        assert!(declarations(&st, &stock, &ours, None).first_difference(&st.names).is_none());
+        assert!(declarations(&st, &stock, &ours, &[], None).first_difference(&st.names).is_none());
         if let Kind::Def { value, .. } = &mut ours[0].kind { *value = fls; }
-        let report = declarations(&st, &stock, &ours, None);
+        let report = declarations(&st, &stock, &ours, &[], None);
         assert!(report.first_difference(&st.names).is_some());
     }
 
@@ -1473,7 +1527,7 @@ mod diagnostic_tests {
         };
         let left = declarations_for(stock, prop);
         let right = declarations_for(ours, ty);
-        let report = declarations(&st, &left, &right, None);
+        let report = declarations(&st, &left, &right, &[], None);
         assert_eq!(report.renamed.len(), 3);
         assert_eq!(report.differ, [(stock[1], "type")]);
         assert_eq!(report.matched_renames, [(stock[0], ours[0])]);
@@ -1552,6 +1606,27 @@ mod diagnostic_tests {
         assert_eq!(first_difference(&st, stock, renamed), None);
     }
 
+    #[test]
+    fn one_hygienic_binder_name_of_stock_pairs_with_ours_of_other_last_macro_scopes() {
+        let mut st = Store::empty();
+        let x = st.names.of("x._@.Imported._hyg");
+        let y = st.names.of("y._@.Imported._hyg");
+        let [p, s, q, r] = [11, 12, 21, 20].map(|i| st.names.num(x, i));
+        let other = st.names.num(y, 20);
+        let prop = st.prop();
+        let body = st.bvar(0);
+        let [p, s, q, r, other] = [p, s, q, r, other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
+        let [shared, distinct, split, collapsed, foreign] = [(p, p), (p, s), (q, r), (q, q), (q, other)].map(|(f, a)| st.app(f, a));
+        let t = st.names.of("t");
+        let axiom = |ty| Const { name: t, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
+        let differs = |stock, ours| declarations(&st, &[axiom(stock)], &[axiom(ours)], &[], None).first_difference(&st.names);
+        // One of stock's, ours split by their last macro scope: the same.
+        assert_eq!(differs(shared, split), None);
+        // Two of stock's as one of ours, or ours of another name: different.
+        assert!(differs(distinct, collapsed).is_some());
+        assert!(differs(shared, foreign).is_some());
+    }
+
     /// An environment in which the argument of a value's root application is a proof, with the heights of the
     /// imported definitions `heights`.
     struct ArgumentProofs {
@@ -1560,7 +1635,7 @@ mod diagnostic_tests {
     }
 
     impl Environment for ArgumentProofs {
-        fn proof_prefix(&mut self, _: Name, path: &[Step]) -> Option<usize> {
+        fn proof_prefix(&mut self, _: Name, _: Root, path: &[Step]) -> Option<usize> {
             self.asked.push(path.to_vec());
             (path.first() == Some(&Step::Argument)).then_some(1)
         }
@@ -1592,17 +1667,63 @@ mod diagnostic_tests {
         let heights = FxHashMap::from_iter([(names[0], 3), (names[1], 1), (names[2], 1), (names[3], 5)]);
         let [stock, ours, other] = [0, 1, 2].map(|i| [def(&mut st, values[i], Regular(6))]);
         let mut env = ArgumentProofs { asked: Vec::new(), heights };
-        assert!(declarations(&st, &stock, &ours, Some(&mut env)).first_difference(&st.names).is_none());
+        assert!(declarations(&st, &stock, &ours, &[], Some(&mut env)).first_difference(&st.names).is_none());
         // One question for the proof: its other difference was pending below it and is dropped with it.
         assert_eq!(env.asked, vec![vec![Step::Argument, Step::Argument]]);
-        assert_eq!(declarations(&st, &stock, &other, Some(&mut env)).differ, vec![(stock[0].name, "value")]);
-        assert_eq!(declarations(&st, &stock, &ours, None).differ, vec![(stock[0].name, "value")]);
+        assert_eq!(declarations(&st, &stock, &other, &[], Some(&mut env)).differ, vec![(stock[0].name, "value")]);
+        assert_eq!(declarations(&st, &stock, &ours, &[], None).differ, vec![(stock[0].name, "value")]);
         // `g x (q y)`, whose proof mentions no `p`: height 4, as its value derives it, against stock's 6. Without the
         // proofs both values have height 4; a height not its value's stays a difference.
         let lower = [def(&mut st, values[3], Regular(4))];
-        assert!(declarations(&st, &stock, &lower, Some(&mut env)).first_difference(&st.names).is_none());
+        assert!(declarations(&st, &stock, &lower, &[], Some(&mut env)).first_difference(&st.names).is_none());
         let wrong = [def(&mut st, values[3], Regular(5))];
-        assert_eq!(declarations(&st, &stock, &wrong, Some(&mut env)).differ, vec![(stock[0].name, "reducibility hints")]);
-        assert_eq!(declarations(&st, &stock, &lower, None).differ, vec![(stock[0].name, "value")]);
+        assert_eq!(declarations(&st, &stock, &wrong, &[], Some(&mut env)).differ, vec![(stock[0].name, "reducibility hints")]);
+        assert_eq!(declarations(&st, &stock, &lower, &[], None).differ, vec![(stock[0].name, "value")]);
+    }
+
+    /// A proof nested in a constant's type compares free, by the proposition it proves alone: stock's and our types
+    /// that differ only in a subterm of ours the module's environment finds a proof compare equal, a statement or
+    /// definition type alike; one whose proposition differs too (a difference outside the proof) does not, and neither
+    /// does a type without the environment.
+    #[test]
+    fn inline_proofs_in_types_are_free() {
+        use crate::env::Hints::Regular;
+        let mut st = Store::empty();
+        let names = ["S", "P", "Q", "p", "q", "h", "t", "d"].map(|n| st.names.of(n));
+        let [s, pp, qq, p, q, h] = [0, 1, 2, 3, 4, 5].map(|i| st.cnst(names[i], &[]));
+        // `S P (q p)` against `S P (p q)`: the proof of `P` differs in shape; `S Q (p q)` proves another proposition.
+        let (qp, pq) = (st.app(q, p), st.app(p, q));
+        let [sp, sq] = [pp, qq].map(|x| st.app(s, x));
+        let [stock_ty, shape_ty, other_ty] = [(sp, qp), (sp, pq), (sq, pq)].map(|(f, x)| st.app(f, x));
+        let thm = |ty| Const { name: names[6], lparams: vec![], ty, kind: Kind::Thm { value: h, all: crate::env::Block::Alone }, unsafe_: false };
+        let def = |ty| Const { name: names[7], lparams: vec![], ty, kind: Kind::Def { value: h, hints: Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false };
+        for mk in [&thm as &dyn Fn(Expr) -> Const, &def] {
+            let [stock, shape, other] = [stock_ty, shape_ty, other_ty].map(|ty| [mk(ty)]);
+            let mut env = ArgumentProofs { asked: Vec::new(), heights: FxHashMap::default() };
+            assert!(declarations(&st, &stock, &shape, &[], Some(&mut env)).first_difference(&st.names).is_none());
+            assert_eq!(declarations(&st, &stock, &other, &[], Some(&mut env)).differ, vec![(stock[0].name, "type")]);
+            assert_eq!(declarations(&st, &stock, &shape, &[], None).differ, vec![(stock[0].name, "type")]);
+        }
+    }
+
+    /// A definition's value compares up to its binder names (alpha-equivalence); its type does not, since named
+    /// arguments refer to them.
+    #[test]
+    fn values_compare_up_to_binder_names_types_do_not() {
+        use crate::env::Hints::Regular;
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let [a, i] = ["a", "i"].map(|n| st.names.of(n));
+        let body = st.bvar(0);
+        // `fun (a : Prop) => a` against `fun (i : Prop) => i`, and the types `(a : Prop) → Prop` against `(i : Prop) → Prop`.
+        let [lam_a, lam_i] = [a, i].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
+        let [pi_a, pi_i] = [a, i].map(|n| st.pi(n, crate::expr::BI::Default, prop, prop));
+        let def = |st: &mut Store, ty, value| {
+            let name = st.names.of("f");
+            Const { name, lparams: vec![], ty, kind: Kind::Def { value, hints: Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false }
+        };
+        let [stock, renamed_value, renamed_type] = [(pi_a, lam_a), (pi_a, lam_i), (pi_i, lam_a)].map(|(t, v)| [def(&mut st, t, v)]);
+        assert!(declarations(&st, &stock, &renamed_value, &[], None).first_difference(&st.names).is_none());
+        assert_eq!(declarations(&st, &stock, &renamed_type, &[], None).differ, vec![(stock[0].name, "type")]);
     }
 }

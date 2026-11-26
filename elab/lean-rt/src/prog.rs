@@ -625,7 +625,7 @@ impl Fl<'_> {
             }
             Term::Case(_, x, ty, alts) => {
                 // The first alternative in order that covers a tag, as the tree's `case` picks it.
-                let max = alts.iter().filter_map(|(c, _)| *c).max().map_or(0, |m| m as usize + 1);
+                let max = alts.iter().filter_map(|(c, _, _)| *c).max().map_or(0, |m| m as usize + 1);
                 let t = self.tables.len() as u32;
                 self.tables.resize(self.tables.len() + max + 1, NONE);
                 let fused = match self.last(start) {
@@ -641,11 +641,11 @@ impl Fl<'_> {
                 };
                 if !fused { self.op(if ty.is_obj() { Op::Case { y: *x, t, len: max as u32 } } else { Op::CaseU { y: *x, t, len: max as u32 } }); }
                 let mut starts = Vec::with_capacity(alts.len());
-                for (_, blk) in alts {
+                for (_, _, blk) in alts {
                     starts.push(self.block(blk));
                 }
                 for tag in 0..=max {
-                    let pick = alts.iter().zip(&starts).find(|((c, _), _)| match c {
+                    let pick = alts.iter().zip(&starts).find(|((c, _, _), _)| match c {
                         Some(c) => tag < max && *c as usize == tag,
                         None => true,
                     });
@@ -881,7 +881,7 @@ fn renumber(code: &mut Code) {
         match &mut *b.term {
             Term::Case(_, x, _, alts) => {
                 m(x);
-                for (_, b) in alts { block(b, m); }
+                for (_, _, b) in alts { block(b, m); }
             }
             Term::Ret(a) => arg(a, m),
             Term::Jmp(_, ys) => ys.iter_mut().for_each(|a| arg(a, m)),
@@ -1001,11 +1001,11 @@ mod tests {
         unsafe {
             assert_eq!([array_get(actual, 0), array_get(actual, 1), array_get(actual, 2)], [a, a, b]);
             assert_eq!([array_get(original, 0), array_get(original, 1), array_get(original, 2)], [a, b, a]);
-            assert_eq!((*a).rc, 4);
-            assert_eq!((*b).rc, 2);
+            assert_eq!(ref_count(a), 4);
+            assert_eq!(ref_count(b), 2);
         }
         dec(actual);
-        unsafe { assert_eq!((*a).rc, 2); assert_eq!((*b).rc, 1); }
+        unsafe { assert_eq!(ref_count(a), 2); assert_eq!(ref_count(b), 1); }
         dec(original);
     }
 }

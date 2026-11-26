@@ -35,18 +35,18 @@ fn context_maps_release_each_owned_reference_at_declaration_end() {
     assert_eq!(sync.converted_prefix(&[slot]), Some((1, Ctx(1))));
     assert_eq!(sync.converted_prefix(&[slot, slot]), Some((1, Ctx(1))));
     assert_eq!(sync.converted_prefix(&[bx(0), slot]), None);
-    assert_eq!(unsafe { (*lctx).rc }, 2);
+    assert_eq!(unsafe { ref_count(lctx) }, 2);
     sync.cache_context(lctx, Ctx(2));
-    assert_eq!(unsafe { (*lctx).rc }, 2);
+    assert_eq!(unsafe { ref_count(lctx) }, 2);
     assert_eq!(sync.ctx_of[&(lctx as usize)], Ctx(2));
     inc(lctx);
     sync.lctx_of.insert(2, lctx);
     sync.end_declaration();
-    assert_eq!(unsafe { (*lctx).rc }, 1);
+    assert_eq!(unsafe { ref_count(lctx) }, 1);
     assert!(sync.ctx_of.is_empty());
     assert_eq!(sync.converted_prefix(&[slot]), None);
     sync.end_declaration();
-    assert_eq!(unsafe { (*lctx).rc }, 1);
+    assert_eq!(unsafe { ref_count(lctx) }, 1);
     dec(lctx);
 }
 
@@ -774,7 +774,48 @@ fn callback_frames_continue_while_the_engine_grew() {
         assert!(!has(rt, c4, mctx::DECLS, b), "a frame of its own declares what its roots reach");
         assert!(has(rt, c4, mctx::EASSIGNMENT, a));
         stash_callback(rt, outer);
-        for o in [c1, c2, c3, c4] { dec(o); }
+        let scope = elab.m.enter_depth_scope();
+        let temporary = elab.m.new_mvar(ty, MKind::Natural);
+        let temporary_id = id_of(&mut elab, temporary);
+        let outer = rt.host.sync.suspend();
+        let inner = callback_context(rt, &[temporary]).unwrap();
+        assert!(has(rt, inner, mctx::DECLS, temporary_id));
+        stash_callback(rt, outer);
+        elab.m.exit_depth_scope(scope);
+        let sibling = elab.m.enter_depth_scope();
+        let outer = rt.host.sync.suspend();
+        let next = callback_context(rt, &[first]).unwrap();
+        assert!(!has(rt, next, mctx::DECLS, temporary_id), "sibling depth scopes do not share declarations");
+        assert!(has(rt, next, mctx::EASSIGNMENT, a));
+        stash_callback(rt, outer);
+        elab.m.exit_depth_scope(sibling);
+        for o in [c1, c2, c3, c4, inner, next] { dec(o); }
+
+        let entry = initial(rt, &[first]).unwrap();
+        run_entered(rt, 0);
+        let advanced = hand_over(rt, entry, &[first]).unwrap();
+        dec(advanced);
+        rt.host.sync.collect_versions();
+        let resumed = run_left(rt, 0);
+        assert_eq!(resumed, entry, "the run keeps its entry context through version collection");
+        dec(resumed);
+
+        run_entered(rt, 1);
+        let scope = elab.m.enter_depth_scope();
+        let (first_context, checkpoint) = run_callback_context(rt, 1, &[first]).unwrap();
+        let made = elab.m.new_mvar(ty, MKind::Natural);
+        let changed = hand_over(rt, first_context, &[made]).unwrap();
+        dec(changed);
+        run_callback_left(rt, 1, checkpoint, true);
+        assert_eq!(rt.host.sync.depth, 0);
+        let (continued, checkpoint) = run_callback_context(rt, 1, &[first]).unwrap();
+        assert_eq!(rt.host.sync.depth, elab.m.mctx_depth() as usize,
+            "continuing a callback's context at its current depth synchronizes the engine depth");
+        dec(continued);
+        run_callback_left(rt, 1, checkpoint, true);
+        dec(run_left(rt, 1));
+        elab.m.exit_depth_scope(scope);
+
         rt.host.sync.end_declaration();
         rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();

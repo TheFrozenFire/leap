@@ -111,6 +111,12 @@ of_roots() {
   done
 }
 
+# seeded_paths: of the seed paths on stdin, those a VM must have before its job: on a worker's own VM (REMOTE_VM) not the
+# shared data's, which the job's sync brings back when the worker removed them to free its disk.
+seeded_paths() {
+  if [ -n "${REMOTE_VM:-}" ]; then grep -v '^/home/agent/code/leap-scratch/' || true; else cat; fi
+}
+
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
 # (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed (kernel-vm.sh itself brings a VM up as
 # `kernel-seed`). The regress suite's data (KERNEL_DATA) is not part of it: every kernel job syncs it first.
@@ -139,11 +145,13 @@ ready_paths() {
 }
 
 # vm_up ID ROLE: check that VM ID runs, write its ssh_config, check its seed, and run vm-setup.sh on it (perf counters,
-# job environment, disk room). Fails, saying why, for a VM that does not run (its role's VMs keep running; the infra
-# agent restarts or replaces one that stopped), and one whose disk is not seeded. Health `degraded` is not broken:
-# Boat's tunnel to the VM is down, and the ssh below, which goes to the VM's direct address, decides.
+# job environment, disk room), resuming it when stop_idle stopped it. Fails, saying why, for a VM that does not run
+# (its role's VMs keep running; the infra agent restarts or replaces one that stopped), and one whose disk is not
+# seeded. Health `degraded` is not broken: Boat's tunnel to the VM is down, and the ssh below, which goes to the VM's
+# direct address, decides.
 vm_up() {
   local id=$1 role=$2 state
+  [ ! -e "$R/stopped/$id" ] || vm_resume "$id" || return 1
   state=$(vm_state "$id") || return 1
   case $state in ready|idle|running) ;; *) say "$id does not run (state $state)"; return 1 ;; esac
   vm_ssh_config "$id" || return 1
@@ -153,7 +161,7 @@ vm_up() {
   # A resumed VM downloads its disk in the background and swaps directories in place when done, under any job working
   # in them: until then (the home directory is not yet on the local disk) it takes no job.
   missing=$(vm_ssh "$id" "[ \$(stat -f -c %T /home/agent) = ext2/ext3 ] || echo 'its disk (still downloading)'
-    for f in $(seed_paths "$role" | of_roots "$id" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
+    for f in $(seed_paths "$role" | of_roots "$id" | seeded_paths | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
   # A build or job a lease left running (its remote-run went away, or lost the connection) stops first, on this slot and
@@ -419,9 +427,9 @@ vm_release() {
   (flock 9 && { vm_disk_has_room "$1" 2> /dev/null || vm_setup "$1" || say "could not trim the disk of $1"; }) 9>> "$R/lock/$1.setup"
 }
 
-# lease_log EVENT ID SLOT [ROLE KEY]: a line of leases.log (epoch seconds, lease or release, the VM, the slot, its role
-# and key, and the process: pid=PID), from which lease-hours.py compares the hours VMs ran with the hours they were
-# leased.
+# lease_log EVENT ID [SLOT ROLE KEY]: a line of leases.log (epoch seconds, lease, release or resume, the VM, the slot,
+# its role and key, and the process: pid=PID), from which lease-hours.py compares the hours VMs ran with the hours
+# they were leased.
 lease_log() {
   echo "$(date +%s) $* pid=$BASHPID" >> "$R/leases.log"
 }
@@ -435,6 +443,76 @@ pool_keepalive() {
     grep -xFf <(awk '$1 !~ /^host-/ {print $1}' "$R/pool.tsv")); do
     bo extend "$id" --hours 720 > /dev/null && say "extended the lifetime of $id" || say "could not extend the lifetime of $id"
   done
+}
+
+# The VMs outside the pool that stop_idle stops too: the kernel team's own VMs, one ID per line. Their workers wake one
+# with vm-wake before working on it over ssh; remote-run's REMOTE_VM jobs resume it themselves (vm_up).
+IDLE_STOP=$R/idle-stop.txt
+
+# stop_idle: stop each pool VM and each VM of $IDLE_STOP that is idle, and record it in $R/stopped/ID; a lease takes a
+# stopped VM only when no running one is free, and vm_up resumes it. Idle means no lease held for 30 minutes (no slot
+# locked, its last lease or release that long ago) and no work outside the leases on the VM: no lake, lean, cargo,
+# rustc or leap-elab process and a 5-minute load of at most 1, checked over ssh (at most every 10 minutes per VM,
+# $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
+# file with two hard links, /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
+stop_idle() {
+  local id lock last fd fds status
+  mkdir -p "$R/stopped" "$R/idle-check"
+  for id in $(awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv") $(cat "$IDLE_STOP"); do
+    [ ! -e "$R/stopped/$id" ] || continue
+    last=$(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1} END {print t + 0}')
+    [ $(( $(date +%s) - last )) -ge 1800 ] || continue
+    [ -z "$(find "$R/idle-check/$id" -mmin -10 2>/dev/null)" ] || continue
+    fds=()
+    for lock in "$R/lock/$id" "$R/lock/$id".[0-9]*; do
+      [ -e "$lock" ] || continue
+      exec {fd}>> "$lock"
+      if flock -n "$fd"; then fds+=("$fd"); else exec {fd}>&-; fds+=(busy); fi
+    done
+    if [[ " ${fds[*]} " != *" busy "* ]]; then
+      touch "$R/idle-check/$id"
+      status=0
+      { [ -e "$R/ssh/$id" ] || vm_ssh_config "$id" > /dev/null 2>&1; } &&
+        vm_ssh_for 30 "$id" 'ps -eo comm= | grep -qxE "lake|lean|cargo|rustc|leap-elab" && exit 2
+          awk "{exit !(\$2 > 1)}" /proc/loadavg && exit 2
+          p=/home/agent/.link-probe; rm -f $p $p.2; date > $p; ln $p $p.2; exit 3' 2> /dev/null || status=$?
+      if [ "$status" = 3 ] && bo stop "$id" > /dev/null 2>&1; then
+        touch "$R/stopped/$id"
+        say "stopped $id: idle for 30 minutes"
+      fi
+    fi
+    for fd in "${fds[@]}"; do [ "$fd" = busy ] || exec {fd}>&-; done
+  done
+}
+
+# vm_resume ID: resume VM ID, stopped while idle, and wait (20 minutes at most) until it runs with its disk local. When
+# the restored disk lost hard links (/home/agent/.link-probe has one link), it drops the VM's Lake artifact cache
+# (rk-lake), whose hard links into the builds a restore without them would turn into stale copies. Its resume line in
+# leases.log gives the VM 30 minutes before stop_idle may stop it again.
+vm_resume() {
+  local id=$1 i status
+  say "resuming $id, stopped while idle"
+  bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true
+  for i in $(seq 60); do
+    case $(vm_state "$id") in ready|idle|running)
+      if vm_ssh_config "$id" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$id" 'stat -f -c %T /home/agent' 2>/dev/null)" = ext2/ext3 ]; then
+        status=0
+        vm_ssh_for 600 "$id" 'p=/home/agent/.link-probe; [ ! -e $p ] || [ "$(stat -c %h $p)" = 2 ] && exit 0
+          rm -rf /home/agent/rk-lake/artifacts /home/agent/rk-lake/outputs; exit 3' || status=$?
+        case $status in
+          0) ;;
+          3) say "$id: its restored disk lost hard links; dropped its Lake artifact cache (rk-lake)" ;;
+          *) say "$id: checking its restored disk's hard links failed"; return 1 ;;
+        esac
+        rm -f "$R/stopped/$id"
+        lease_log resume "$id"
+        return 0
+      fi ;;
+    esac
+    sleep 20
+  done
+  say "$id did not come back within 20 minutes"
+  return 1
 }
 
 # pool ROLE: the VMs of ROLE, one per line.
@@ -546,6 +624,8 @@ lease() {
     avoid=$(printf '%s\n' ${REMOTE_LOST:-} ${LEASE_AVOID:-})
     others=$(tr ' ' '\n' <<< "$ids" | grep -v '^$' | grep -vxF "$avoid" | tr '\n' ' ' || true)
     [ -z "$avoid" ] || [ -z "${others// }" ] || ids=$others
+    # A VM stopped while idle comes after the running ones: it is resumed only when they are all leased.
+    ids="$(for id in $ids; do [ -e "$R/stopped/$id" ] || echo "$id"; done) $(for id in $ids; do [ ! -e "$R/stopped/$id" ] || echo "$id"; done)"
     local slot lock
     for id in $ids; do
       if [[ $id == host-* ]] && [ -z "$mark" ] && priority_waiting_for_slot "$id"; then
@@ -556,6 +636,15 @@ lease() {
       if [ "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")" != "$role" ] && [[ $id != host-* ]] &&
         priority_waiting "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")"; then
         continue
+      fi
+      # An ordinary lease leaves a VM of several roles to a priority lease waiting for any of them (the daily Lean tests'
+      # shards over the daily dependency parts on the lanes' xlarge).
+      if [ -z "$mark" ] && [[ $id != host-* ]]; then
+        local other waiting=
+        for other in $(awk -v id="$id" '$1 == id {for (i = 2; i <= NF; i++) print $i; exit}' "$R/pool.tsv"); do
+          [ "$other" = "$role" ] || ! priority_waiting "$other" || waiting=1
+        done
+        [ -z "$waiting" ] || continue
       fi
       # A host slot runs in the caller's checkout itself.
       if ! is_host "$id"; then

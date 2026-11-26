@@ -20,7 +20,7 @@ pub type R<T> = Result<T, Trap>;
 /// Whether block `b` calls `g`.
 fn calls(b: &Block, g: u32) -> bool {
     b.instrs.iter().any(|i| matches!(i, Instr::VDecl(_, _, Expr::Fap(h, _) | Expr::Pap(h, _)) if *h == g))
-        || matches!(&*b.term, Term::Case(_, _, _, alts) if alts.iter().any(|(_, b)| calls(b, g)))
+        || matches!(&*b.term, Term::Case(_, _, _, alts) if alts.iter().any(|(_, _, b)| calls(b, g)))
 }
 
 /// The most parameters a primitive with an inline form has (erased ones included).
@@ -67,8 +67,10 @@ enum Entry<H: Host> {
     /// A primitive, with the arguments it receives owned and the interpreter releases after it (bit `i` for argument
     /// `i`).
     Prim(Prim<H>, u64),
-    /// A constant's value, once computed (persistent).
+    /// A constant's persistent value, once computed.
     Const(u64),
+    /// A constant's shared value, kept alive by a permanent reference and retained for each caller.
+    ConstShared(u64),
     /// Native code, through its adapter.
     Native(crate::native::Adapter),
 }
@@ -687,6 +689,8 @@ pub struct Rt<H: Host> {
     /// function id), as a compiled program's code references them.
     pub externs_reached: rustc_hash::FxHashSet<u32>,
     pub trace: bool,
+    /// Check each function's ownership discipline ([`crate::ownership::check`]) before it first runs interpreted.
+    pub check_ownership: bool,
     /// Print every frame of a trap's context to stderr.
     pub trace_frames: bool,
     /// A sampling profile of the IR functions running, when set.
@@ -719,7 +723,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None, directory_key: None }
     }
 
     #[inline]
@@ -964,7 +968,7 @@ impl<H: Host> Rt<H> {
 
     /// Whether `f`'s value is computed and cached (a constant).
     pub(crate) fn is_constant(&self, f: u32) -> bool {
-        matches!(self.entry[f as usize], Entry::Const(_))
+        matches!(self.entry[f as usize], Entry::Const(_) | Entry::ConstShared(_))
     }
 
     /// A closure of `g` with the owned arguments `args` (the IR's `pap`).
@@ -1060,6 +1064,9 @@ impl<H: Host> Rt<H> {
     fn code(&mut self, f: u32) -> &'static Prog {
         if let Some(c) = self.fns[f as usize].code {
             return c;
+        }
+        if self.check_ownership {
+            self.check_function(f);
         }
         if self.prepared.is_some()
             && let Some(p) = self.prepared_code(f)
@@ -1443,9 +1450,15 @@ impl<H: Host> Rt<H> {
         let mut failed = Vec::new();
         for f in std::mem::take(&mut self.init_order) {
             if self.inits.contains_key(&f) {
-                if let Err(Trap(t)) = self.constant(f) {
-                    self.trapped_frames.clear();
-                    failed.push(format!("{}: {t}", self.name_of(f)));
+                match self.constant(f) {
+                    Ok(v) => {
+                        // The constant table keeps its own lifetime; initialization returns an owned token.
+                        if self.fns[f as usize].head.as_ref().unwrap().ret.is_obj() { dec(v as O); }
+                    }
+                    Err(Trap(t)) => {
+                        self.trapped_frames.clear();
+                        failed.push(format!("{}: {t}", self.name_of(f)));
+                    }
                 }
                 continue;
             }
@@ -1469,8 +1482,10 @@ impl<H: Host> Rt<H> {
 
     /// The value of a nullary declaration: its initializer's result, or its body's, computed once.
     fn constant(&mut self, f: u32) -> R<u64> {
-        if let Entry::Const(v) = self.entry[f as usize] {
-            return Ok(v);
+        match self.entry[f as usize] {
+            Entry::Const(v) => return Ok(v),
+            Entry::ConstShared(v) => { inc(v as O); return Ok(v); }
+            _ => {}
         }
         let v = if let Some(&init) = self.inits.get(&f) {
             self.initializing += 1;
@@ -1499,7 +1514,11 @@ impl<H: Host> Rt<H> {
         if ret_obj {
             mark_persistent(v as O);
         }
-        self.entry[f as usize] = Entry::Const(v);
+        self.entry[f as usize] = if ret_obj && !is_scalar(v as O) && !(v as O).is_null() && unsafe { is_mt(v as O) } {
+            Entry::ConstShared(v)
+        } else {
+            Entry::Const(v)
+        };
         Ok(v)
     }
 
@@ -1818,9 +1837,10 @@ impl<H: Host> Rt<H> {
                         pc = ops;
                         continue;
                     }
-                    if let Entry::Const(v) = unsafe { *self.entry.get_unchecked(g as usize) } {
-                        wr!(x, v);
-                        continue;
+                    match unsafe { *self.entry.get_unchecked(g as usize) } {
+                        Entry::Const(v) => { wr!(x, v); continue; }
+                        Entry::ConstShared(v) => { inc(v as O); wr!(x, v); continue; }
+                        _ => {}
                     }
                     let v = self.invoke(g, fp, sl!(a, n))?;
                     wr!(x, v);
@@ -1828,6 +1848,7 @@ impl<H: Host> Rt<H> {
                 Op::Constant { x, f: g } => {
                     let value = match unsafe { *self.entry.get_unchecked(g as usize) } {
                         Entry::Const(value) => value,
+                        Entry::ConstShared(value) => { inc(value as O); value },
                         _ => self.invoke(g, fp, &[])?,
                     };
                     wr!(x, value);
@@ -2165,10 +2186,15 @@ impl<H: Host> Rt<H> {
         self.call(f, args)
     }
 
-    /// `lean_apply_n`: apply closure `c` (consumed) to owned arguments.
+    /// `lean_apply_n`: apply closure `c` (consumed) to owned arguments. A scalar `c` is an erased proof, which applied
+    /// to anything is itself.
     pub fn apply(&mut self, c: O, args: &[O]) -> R<O> {
         unsafe {
-            if is_scalar(c) || tag(c) != CLOSURE {
+            if is_scalar(c) {
+                for &a in args { dec(a); }
+                return Ok(c);
+            }
+            if tag(c) != CLOSURE {
                 return trap("application of a value that is not a closure");
             }
             let arity = closure_arity(c);
@@ -2553,7 +2579,7 @@ mod tests {
                 let mut rt = Rt::new(TestHost);
                 let f = ir(&mut rt, "join_transfers", 4, vec![], vec![]);
                 let params = (0..arity).map(|i| Param { x: 4 + i, borrow: true, ty: Ty::U64 }).collect();
-                let alts = (0..=1).map(|tag| (Some(tag), Block {
+                let alts = (0..=1).map(|tag| (Some(tag), false, Block {
                     instrs: vec![],
                     term: Box::new(Term::Jmp(0, (0..arity).map(|i| Arg::Var(if tag == 0 { i + 1 } else { 3 - i })).collect())),
                 })).collect();
@@ -2612,7 +2638,7 @@ mod tests {
                 assert_eq!(result, value);
                 unsafe {
                     assert_eq!(*cell_val(cell), if take { bx(0) } else { value });
-                    assert_eq!((*value).rc, if take { 1 } else { 2 });
+                    assert_eq!(ref_count(value), if take { 1 } else { 2 });
                 }
                 dec(result); dec(cell);
             }
@@ -2758,12 +2784,12 @@ mod tests {
                         unsafe {
                             assert_eq!(tag(result), 7);
                             for i in 0..fields as usize { assert_eq!(ctor_get(result, i), input); }
-                            assert_eq!((*input).rc, fields as i32 + 1);
+                            assert_eq!(ref_count(input), fields as i32 + 1);
                         }
                         assert!(rt.frames.is_empty());
                         assert_eq!(rt.stack.top, 0);
                         dec(result);
-                        unsafe { assert_eq!((*input).rc, 1); }
+                        unsafe { assert_eq!(ref_count(input), 1); }
                         dec(input);
                     }
                 }
@@ -2795,7 +2821,7 @@ mod tests {
                     let input = mk_string("tail result");
                     let result = rt.call_borrowing(if nested { caller } else { tail }, &[input as u64]).unwrap() as O;
                     assert_eq!(result, input);
-                    unsafe { assert_eq!((*input).rc, 2); }
+                    unsafe { assert_eq!(ref_count(input), 2); }
                     dec(result); dec(input);
                     assert!(rt.frames.is_empty());
                     assert_eq!(rt.stack.top, 0);
@@ -2910,7 +2936,7 @@ mod tests {
             let args = if f == full { vec![bx(0) as u64, value as u64] } else { vec![value as u64] };
             let out = rt.call_borrowing(f, &args).unwrap() as O;
             assert_eq!(out, value);
-            unsafe { assert_eq!((*value).rc, 2); }
+            unsafe { assert_eq!(ref_count(value), 2); }
             dec(out);
         }
         dec(value);
@@ -2939,7 +2965,7 @@ mod tests {
         let value = mk_string("borrowed by the extern");
         let result = rt.call_borrowing(f, &[value as u64]).unwrap() as O;
         assert_eq!(result, value);
-        unsafe { assert_eq!((*value).rc, 2); }
+        unsafe { assert_eq!(ref_count(value), 2); }
         dec(result);
         dec(value);
     }
@@ -2968,7 +2994,7 @@ mod tests {
             for _ in 0..3 {
                 let out = rt.call_borrowing(f, &[parent as u64]).unwrap() as O;
                 assert_eq!(out, child);
-                unsafe { assert_eq!((*parent).rc, 1); assert_eq!((*child).rc, 2); }
+                unsafe { assert_eq!(ref_count(parent), 1); assert_eq!(ref_count(child), 2); }
                 dec(out);
                 assert!(rt.frames.is_empty());
             }
@@ -2977,7 +3003,7 @@ mod tests {
             for _ in 0..3 {
                 inc(parent);
                 assert_eq!(rt.call(f, &[parent as u64]).unwrap_err().0, "borrowed failure");
-                unsafe { assert_eq!((*parent).rc, 1); }
+                unsafe { assert_eq!(ref_count(parent), 1); }
             }
             dec(parent);
             assert!(rt.frames.is_empty());
@@ -3017,7 +3043,7 @@ mod tests {
                     let value = mk_string("owned argument");
                     inc(value);
                     assert_eq!(rt.call(f, &[value as u64]).unwrap_err().0, "native failure");
-                    unsafe { assert_eq!((*value).rc, 1); }
+                    unsafe { assert_eq!(ref_count(value), 1); }
                     dec(value);
                     assert!(rt.frames.is_empty());
                     assert!(rt.trap_frames().starts_with("failed_native"));
@@ -3060,13 +3086,13 @@ mod tests {
                         if shared { inc(parent); }
                         let result = rt.call(f, &[parent as u64]).unwrap() as O;
                         assert_eq!(result, value);
-                        unsafe { assert_eq!((*value).rc, 1 + count as i32 + if shared { 2 } else { 0 }); }
+                        unsafe { assert_eq!(ref_count(value), 1 + count as i32 + if shared { 2 } else { 0 }); }
                         if shared {
                             unsafe { assert_eq!(ctor_get(parent, 0), value); assert_eq!(ctor_get(parent, 1), value); }
                             dec(parent);
                         }
                         for _ in 0..count { dec(result); }
-                        unsafe { assert_eq!((*value).rc, 1); }
+                        unsafe { assert_eq!(ref_count(value), 1); }
                         dec(value);
                     }
                 }
@@ -3115,7 +3141,7 @@ mod tests {
                         unsafe { for (i, &value) in values.iter().enumerate() { assert_eq!(ctor_get(result, i), value); } }
                         dec(result);
                         if shared { dec(closure); }
-                        for value in values { unsafe { assert_eq!((*value).rc, 1); } dec(value); }
+                        for value in values { unsafe { assert_eq!(ref_count(value), 1); } dec(value); }
                         assert!(rt.frames.is_empty());
                     }
                     let fail = named(&mut rt, "closure_failure");
@@ -3135,7 +3161,7 @@ mod tests {
                         for &value in &values[fixed..] { inc(value); }
                         assert_eq!(rt.apply(closure, &values[fixed..]).unwrap_err().0, "closure failure");
                         if shared { dec(closure); }
-                        for value in values { unsafe { assert_eq!((*value).rc, 1); } dec(value); }
+                        for value in values { unsafe { assert_eq!(ref_count(value), 1); } dec(value); }
                         assert!(rt.frames.is_empty());
                         assert_eq!(rt.trap_frames(), "closure_failure");
                     }
@@ -3200,7 +3226,7 @@ mod tests {
         let text = mk_string("literal pair");
         mark_persistent(number);
         mark_persistent(text);
-        let alts = (0..2).map(|branch| (Some(branch), Block {
+        let alts = (0..2).map(|branch| (Some(branch), false, Block {
             instrs: vec![
                 Instr::VDecl(1, Ty::U64, Expr::Lit(Lit::Num(number))),
                 Instr::VDecl(2, Ty::Object, Expr::Lit(Lit::Str(text))),
@@ -3282,7 +3308,7 @@ mod tests {
                         assert_eq!(rt.call_borrowing(f, &[input as u64]).unwrap(), if dependent { 7 } else { 9 });
                         if input == external { assert_eq!(rt.host.0, if dependent { vec![0] } else { vec![0, 1] }); }
                         else { assert!(rt.host.0.is_empty()); }
-                        unsafe { assert_eq!((*root).rc, 1); assert_eq!((*child).rc, 1); }
+                        unsafe { assert_eq!(ref_count(root), 1); assert_eq!(ref_count(child), 1); }
                     }
                 }
                 dec(external); dec(root);
@@ -3299,7 +3325,7 @@ mod tests {
                 let selected = Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(1))) };
                 let default = Block { instrs: vec![Instr::VDecl(2, Ty::U64, Expr::Lit(Lit::Num(bx(17))))],
                     term: Box::new(Term::Ret(Arg::Var(2))) };
-                let mut alts = vec![(Some(explicit), selected), (None, default)];
+                let mut alts = vec![(Some(explicit), false, selected), (None, false, default)];
                 if default_first { alts.reverse(); }
                 let code = Code { params: vec![0], nvars: 3, jps: vec![], body: Block {
                     instrs: vec![Instr::VDecl(1, Ty::U8, Expr::IsShared(0))],
@@ -3314,7 +3340,7 @@ mod tests {
                     if shared { inc(value); }
                     let result = rt.call(f, &[value as u64]).unwrap();
                     assert_eq!(result, if !default_first && u32::from(shared) == explicit { u64::from(shared) } else { 17 });
-                    unsafe { assert_eq!((*value).rc, if shared { 2 } else { 1 }); }
+                    unsafe { assert_eq!(ref_count(value), if shared { 2 } else { 1 }); }
                     if shared { dec(value); }
                 }
                 dec(value);
@@ -3347,8 +3373,8 @@ mod tests {
                 body: Block {
                     instrs: vec![Instr::VDecl(2, Ty::U8, Expr::Fap(cmp, vec![Arg::Var(0), Arg::Var(1)]))],
                     term: Box::new(Term::Case(bx(0), 2, Ty::U8, vec![
-                        (Some(explicit), Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(2))) }),
-                        (None, Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(0))) }),
+                        (Some(explicit), false, Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(2))) }),
+                        (None, false, Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(0))) }),
                     ])),
                 },
                 jps: vec![],
@@ -3479,7 +3505,7 @@ mod tests {
                 if shared { inc(closure); }
                 let result = rt.call(parent, &[closure as u64, bx(0) as u64]).unwrap() as O;
                 assert_eq!(result, capture);
-                assert_eq!(unsafe { (*capture).rc }, if shared { 2 } else { 1 });
+                assert_eq!(unsafe { ref_count(capture) }, if shared { 2 } else { 1 });
                 if shared { assert_eq!(unsafe { *closure_args(closure) }, capture); dec(closure); }
                 dec(result);
                 assert_eq!(rt.stack.top, 0);
@@ -3531,7 +3557,7 @@ mod tests {
             let capture = mk_string("tail capture");
             let result = rt.call(if nested { parent } else { f }, &[capture as u64, bx(count) as u64]).unwrap() as O;
             assert_eq!(result, capture);
-            assert_eq!(unsafe { (*capture).rc }, 1);
+            assert_eq!(unsafe { ref_count(capture) }, 1);
             dec(result);
             assert_eq!(rt.stack.top, 0);
             assert!(rt.frames.is_empty());
@@ -3734,6 +3760,58 @@ mod tests {
     }
 
     #[test]
+    fn shared_constant_returns_an_owned_reference_on_every_call_path() {
+        let mut rt = Rt::new(TestHost);
+        let value = unsafe { alloc_ctor(0, 0, 0) };
+        mark_mt(value);
+        let constant = ir(&mut rt, "shared_constant", 0, vec![Op::ValRet { v: value as u64 }], vec![]);
+        rt.fns[constant as usize].head.as_mut().unwrap().ret = Ty::Object;
+        let via_constant = ir(&mut rt, "via_constant", 1, vec![
+            Op::Constant { x: 1, f: constant }, Op::Ret { y: 1 },
+        ], vec![]);
+        rt.fns[via_constant as usize].head.as_mut().unwrap().ret = Ty::Object;
+        let via_call = ir(&mut rt, "via_call", 1, vec![
+            Op::Fap { x: 1, f: constant, a: 0, n: 0 }, Op::Ret { y: 1 },
+        ], vec![]);
+        rt.fns[via_call as usize].head.as_mut().unwrap().ret = Ty::Object;
+
+        assert_eq!(rt.call(constant, &[]).unwrap() as O, value);
+        dec(value);
+        assert_eq!(unsafe { ref_count(value) }, -1);
+        for _ in 0..3 {
+            for f in [constant, via_constant, via_call] {
+                let result = rt.call(f, if f == constant { &[] } else { &[0] }).unwrap() as O;
+                assert_eq!(result, value);
+                dec(result);
+                assert_eq!(unsafe { ref_count(value) }, -1);
+            }
+        }
+    }
+
+    #[test]
+    fn shared_initialized_constant_keeps_one_permanent_reference() {
+        let mut rt = Rt::new(TestHost);
+        let value = unsafe { alloc_ctor(0, 0, 0) };
+        mark_mt(value);
+        let output = unsafe { alloc_ctor(0, 1, 0) };
+        unsafe { ctor_set(output, 0, value); }
+        let initializer = ir(&mut rt, "shared_initializer", 1, vec![Op::ValRet { v: output as u64 }], vec![]);
+        rt.fns[initializer as usize].head.as_mut().unwrap().ret = Ty::Object;
+        let constant = ir(&mut rt, "initialized_shared_constant", 0, vec![Op::Unreachable], vec![]);
+        rt.fns[constant as usize].head.as_mut().unwrap().ret = Ty::Object;
+        rt.inits.insert(constant, initializer);
+        rt.init_order.push(constant);
+
+        assert!(rt.run_inits().is_empty());
+        assert!(matches!(rt.entry[constant as usize], Entry::ConstShared(_)));
+        assert_eq!(unsafe { ref_count(value) }, -1);
+        let result = rt.call(constant, &[]).unwrap() as O;
+        assert_eq!(result, value);
+        dec(result);
+        assert_eq!(unsafe { ref_count(value) }, -1);
+    }
+
+    #[test]
     fn nullary_calls_keep_ir_constants_lazy_and_invoke_native_functions_each_time() {
         fn native(rt: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {
             rt.init_order.push(rt.current());
@@ -3817,9 +3895,9 @@ mod tests {
             inc(root);
             let result = rt.cleanup_annotations(root).unwrap();
             assert_eq!(result, ty);
-            assert_eq!((*root).rc, 1);
+            assert_eq!(ref_count(root), 1);
             dec(root);
-            assert_eq!((*ty).rc, 2);
+            assert_eq!(ref_count(ty), 2);
             dec(result);
             dec(ty);
 
@@ -3984,8 +4062,8 @@ mod tests {
             assert!(!rt.expr_is_app_of(app, name).unwrap());
             assert!(!rt.expr_is_app_of(view, name).unwrap());
             dec(name);
-            assert_eq!((*metadata).rc, 1);
-            assert_eq!((*head).rc, 1);
+            assert_eq!(ref_count(metadata), 1);
+            assert_eq!(ref_count(head), 1);
             dec(outer); dec(view); dec(app);
         }
     }
@@ -4039,7 +4117,7 @@ mod tests {
                         let index = if usize { i as u64 } else { bx(i) as u64 };
                         let value = rt.call_borrowing(f, &[array as u64, index]).unwrap() as O;
                         assert_eq!(value, [first, second][i]);
-                        unsafe { assert_eq!((*value).rc, if owned { 2 } else { 1 }); }
+                        unsafe { assert_eq!(ref_count(value), if owned { 2 } else { 1 }); }
                         if owned { dec(value); }
                     }
                     dec(array);
@@ -4060,10 +4138,10 @@ mod tests {
                         instrs: vec![Instr::VDecl(1, Ty::U64, Expr::Lit(Lit::Num(bx(value))))],
                         term: Box::new(Term::Ret(Arg::Var(1))),
                     };
-                    let mut alternatives = vec![(Some(1), ret(11))];
+                    let mut alternatives = vec![(Some(1), false, ret(11))];
                     if has_default {
-                        if default_first { alternatives.insert(0, (None, ret(22))); }
-                        else { alternatives.push((None, ret(22))); }
+                        if default_first { alternatives.insert(0, (None, false, ret(22))); }
+                        else { alternatives.push((None, false, ret(22))); }
                     }
                     let code = Code { params: vec![0], nvars: 2, jps: vec![], body: Block {
                         instrs: vec![], term: Box::new(Term::Case(bx(0), 0,

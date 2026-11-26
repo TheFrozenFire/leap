@@ -305,18 +305,25 @@ impl<C: Core> Elab<C> {
         [kk.null, kk.tactic_seq, kk.tactic_seq1, kk.tactic_seq_bracketed, kk.tactic_paren, kk.tactic_cdot, kk.tactic_focus, kk.tactic_next, kk.tactic_classical, kk.tactic_induction, kk.tactic_cases].contains(&k)
     }
 
+    /// Lean's `withTacticInfoContext`: its `getUnsolvedGoals` drops the solved goals from the list before the tactic
+    /// runs, and with info trees on, `mkTacticInfo`'s does after it, whether or not it succeeded.
     pub(super) fn with_tactic_info<T>(
         &mut self, stx: &Syntax, kind: Name, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<T>,
     ) -> R<T> {
-        if stx.is_missing() || !self.info.enabled {
+        if stx.is_missing() {
             return f(self, goals);
         }
-        let before = self.unsolved_goals(goals);
+        self.prune(goals);
+        if !self.info.enabled {
+            return f(self, goals);
+        }
+        let before = goals.clone();
         let dump_before = crate::tactic_dump::selected(stx).then(|| crate::tactic_dump::goals(self, &before));
         let elaborator = super::info_tree::Elaborator::TacticKind(kind);
         self.push_info_frame();
         let r = f(self, goals);
-        let after = self.unsolved_goals(goals);
+        self.prune(goals);
+        let after = goals.clone();
         let children = self.pop_info_frame();
         let dump = dump_before.map(|before| (before, crate::tactic_dump::goals(self, &after)));
         let info = super::info_tree::Info::Tactic { elaborator, stx: stx.clone(), goals_before: before, goals_after: after };
@@ -326,11 +333,6 @@ impl<C: Core> Elab<C> {
         }
         self.info.trees.push(super::info_tree::Tree::Node(info, children));
         r
-    }
-
-    /// `getUnsolvedGoals`.
-    fn unsolved_goals(&self, goals: &Goals) -> Vec<u32> {
-        goals.iter().copied().filter(|&g| !self.m.is_assigned(g)).collect()
     }
 
     fn eval_tactic_core(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
@@ -366,6 +368,39 @@ impl<C: Core> Elab<C> {
                 return result;
             }
         }
+        // The handler Lean's `expandEval` runs for the kind records its declaration: a macro once it expanded, a
+        // tactic elaborator that is not builtin once it succeeded.
+        // A macro's record comes before its expansion runs; when the native elaborator does not take the kind, the
+        // handler search below records the macro that applies instead.
+        let handler = self.lean_tactic_handler(k)?;
+        let mut before_record = None;
+        if let Some((decl, true)) = handler
+            && self.adds_extra_mod_uses(decl, true)?
+        {
+            before_record = Some(self.save_elab());
+            self.record_extra_mod_use_from_decl(decl, true)?;
+        }
+        self.native_tactic_unhandled = false;
+        let r = self.eval_native_tactic(stx, goals);
+        if std::mem::take(&mut self.native_tactic_unhandled) {
+            if let Some(s) = before_record {
+                self.restore_elab(&s);
+            }
+            if let Some(r) = self.lean_meta_tactic(stx, goals) {
+                return r;
+            }
+            let msg = format!("Tactic `{}` has not been implemented", self.m.st_ref().names.display(k));
+            return self.with_ref(stx, |_| err(msg));
+        }
+        if let (Some((decl, false)), Ok(())) = (handler, &r) {
+            self.record_extra_mod_use_from_decl(decl, true)?;
+        }
+        r
+    }
+
+    /// The tactic `stx` of a kind the native elaborator takes, else Lean's handlers of its kind.
+    fn eval_native_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let k = stx.kind();
         let kk = &self.k;
         if k == kk.tactic_exact {
             return self.tac_exact(&stx.arg(1), goals);
@@ -405,7 +440,7 @@ impl<C: Core> Elab<C> {
             return self.tac_apply_rfl(goals);
         }
         if k == kk.tactic_constructor {
-            return self.tac_constructor(goals);
+            return self.tac_constructor(stx, goals);
         }
         if k == kk.tactic_assumption {
             return self.tac_assumption(goals);
@@ -581,6 +616,9 @@ impl<C: Core> Elab<C> {
             }
             self.restore_elab(&s);
             let config = self.omega_config(&stx.arg(1), goals)?;
+            // `omegaTactic`: all of `Init.Omega` is a dependency.
+            let init_omega = self.m.n("Init.Omega");
+            self.record_extra_mod_use(init_omega, false);
             return self.tac_omega(goals, config);
         }
         if k == kk.tactic_rcases {
@@ -899,14 +937,12 @@ impl<C: Core> Elab<C> {
             let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
             return self.refine_lift(t, goals);
         }
-        if k == self.k.tactic_grind || k == self.k.tactic_grind_trace {
+        if (k == self.k.tactic_grind && !self.m.opts().terminal_tactics_as_sorry) || k == self.k.tactic_grind_trace {
             self.realize_grind_param_eqns(&stx.arg(3))?;
         }
-        if let Some(r) = self.lean_meta_tactic(stx, goals) {
-            return r;
-        }
-        let msg = format!("Tactic `{}` has not been implemented", self.m.st_ref().names.display(k));
-        self.with_ref(stx, |_| err(msg))
+        // No native handler: Lean's handlers of the kind (`eval_tactic_core`).
+        self.native_tactic_unhandled = true;
+        Ok(())
     }
 
     /// Lean's `repeat'` of the `refine` term `t` from goal `g`: on each new goal again, a goal kept
@@ -1332,19 +1368,20 @@ impl<C: Core> Elab<C> {
 
     /// The number of arguments `ty` expects (binders after `whnf`), and whether its result has a
     /// metavariable head (`getExpectedNumArgsAux`).
-    pub(super) fn expected_num_args(&mut self, ty: Expr) -> (usize, bool) {
+    pub(super) fn expected_num_args(&mut self, ty: Expr) -> R<(usize, bool)> {
         if let Some(n) = self.binders_over_inductive(ty) {
-            return (n, false);
+            return Ok((n, false));
         }
         let saved = self.m.lctx();
         let old = self.m.transparency();
         self.m.set_transparency(T::Default);
-        let (xs, body) = self.m.forall_telescope_reducing(ty);
+        let r = self.m.forall_telescope_reducing(ty);
         self.m.set_transparency(old);
         self.m.set_lctx(saved);
+        let (xs, body) = r?;
         let h = self.m.st_ref().app_fn(body);
         let mvar_head = matches!(self.m.st_ref().get(h), E::MVar(_));
-        (xs.len(), mvar_head)
+        Ok((xs.len(), mvar_head))
     }
 
     /// The number of binders of `ty` when they end in an application of an inductive type: the telescope
@@ -1382,7 +1419,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `forallMetaTelescopeReducing ty n`: natural metavariables for the first `n` binders.
-    pub(super) fn meta_telescope(&mut self, ty: Expr, n: usize) -> (Vec<Expr>, Vec<BI>, Expr) {
+    pub(super) fn meta_telescope(&mut self, ty: Expr, n: usize) -> R<(Vec<Expr>, Vec<BI>, Expr)> {
         let mut t = ty;
         let mut ms = Vec::new();
         let mut bis = Vec::new();
@@ -1392,7 +1429,7 @@ impl<C: Core> Elab<C> {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
                 t = self.m.st().instantiate_rev(t, &ms[start..]);
                 start = ms.len();
-                let reduced = self.m.whnf(t);
+                let reduced = self.m.whnf(t)?;
                 if !matches!(self.m.st_ref().get(reduced), E::Pi(..)) { break; }
                 t = reduced;
             }
@@ -1405,7 +1442,7 @@ impl<C: Core> Elab<C> {
             t = b;
         }
         let t = self.m.st().instantiate_rev(t, &ms[start..]);
-        (ms, bis, t)
+        Ok((ms, bis, t))
     }
 
     /// Lean's `MVarId.apply`: the goal is `e` applied to new metavariables, as many as make its
@@ -1429,7 +1466,7 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn apply_n(&mut self, g: u32, e: Expr, n: usize, approx: bool) -> R<Goals> {
         self.with_apply_goal(g, |me, target| {
             let ety = me.m.infer(e)?;
-            let (ms, _, t) = me.meta_telescope(ety, n);
+            let (ms, _, t) = me.meta_telescope(ety, n)?;
             if ms.len() != n {
                 let text = format!("Applied type takes fewer than {n} arguments");
                 return Err(me.tactic_error(crate::meta::LeanThrow::ApplyArity(n), vec![t], text));
@@ -1469,17 +1506,17 @@ impl<C: Core> Elab<C> {
 
     fn apply_in_context(&mut self, g: u32, e: Expr, target: Expr, cfg: ApplyConfig, subject: crate::meta::ApplySubject) -> R<Goals> {
         let ety = self.m.infer(e)?;
-        let (num, mvar_head) = self.expected_num_args(ety);
+        let (num, mvar_head) = self.expected_num_args(ety)?;
         let start = if mvar_head {
             num
         } else {
-            let (tnum, _) = self.expected_num_args(target);
+            let (tnum, _) = self.expected_num_args(target)?;
             num.saturating_sub(tnum)
         };
         let mut found = None;
         for i in start..=num {
             let s = self.m.save();
-            let (ms, bis, t) = self.meta_telescope(ety, i);
+            let (ms, bis, t) = self.meta_telescope(ety, i)?;
             if self.is_def_eq_apply(t, target, cfg.approx) {
                 found = Some((ms, bis));
                 break;
@@ -1487,7 +1524,7 @@ impl<C: Core> Elab<C> {
             self.m.restore(s);
         }
         let Some((ms, bis)) = found else {
-            let conclusion = if start == 0 { ety } else { self.meta_telescope(ety, start).2 };
+            let conclusion = if start == 0 { ety } else { self.meta_telescope(ety, start)?.2 };
             let goal = self.m.st().mvar(g);
             let diagnostic = crate::meta::LeanThrow::ApplyUnification { subject, conclusion: start != 0 };
             let text = "apply: could not unify the conclusion with the target".into();
@@ -1804,17 +1841,17 @@ impl<C: Core> Elab<C> {
             }
             return out;
         }
-        let mut stack = vec![d.arg(0)];
-        while let Some(s) = stack.pop() {
-            if let Some(n) = s.ident_name() {
-                return vec![n];
-            }
-            stack.extend(s.args().iter().rev().cloned());
-            if s.kind() == self.k.hole {
-                break;
-            }
+        // `getLetIdVars` of the declaration's `letId`: its identifier, none for `_`, `this` for a hygiene-info one.
+        let id = d.arg(0);
+        let id = if id.kind() == self.k.let_id { id.arg(0) } else { id };
+        if id.kind() == self.k.hygiene_info {
+            // `HygieneInfo.mkIdent`: `this` with the hygiene info's macro scopes.
+            let this = self.m.n("this");
+            let Some(n) = id.arg(0).ident_name() else { return vec![this] };
+            let (_, scopes) = self.split_macro_scopes(n);
+            return vec![self.review(this, scopes)];
         }
-        vec![self.m.n("this")]
+        id.ident_name().into_iter().collect()
     }
 
     /// The given name, or an inaccessible one for none or `_` (Lean's `mkAuxNameImp`).
@@ -1844,7 +1881,7 @@ impl<C: Core> Elab<C> {
             if self.m.is_assigned(g) {
                 return Err(self.tactic_error(LeanThrow::ReflAssigned, vec![goal], "rfl: goal already assigned".into()));
             }
-            let target = self.m.whnf(target);
+            let target = self.m.whnf(target)?;
             let target = self.m.instantiate_mvars(target);
             let (head, args) = self.m.st_ref().app_args(target);
             if let E::Const(name, levels) = self.m.st_ref().get(head)
@@ -1896,7 +1933,7 @@ impl<C: Core> Elab<C> {
         let outer = self.m.lctx();
         let target = self.enter_goal(g);
         let result = (|| {
-            let t = self.m.whnf_r(target);
+            let t = self.m.whnf_r(target)?;
             let goal = self.m.st().mvar(g);
             let binary = match self.m.st_ref().get(t) {
                 E::App(f, rhs) => match self.m.st_ref().get(f) {
@@ -1952,28 +1989,58 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `constructor` (`MVarId.constructor`): apply the first constructor of the target's inductive type (the target
-    /// in whnf, `getType'`) that applies.
-    fn tac_constructor(&mut self, goals: &mut Goals) -> R<()> {
+    /// Lean's `evalConstructorCore`: report ambiguity unless the user requests the first match.
+    fn tac_constructor(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let first = self.constructor_first(&stx.arg(1), goals)?;
         let g = self.main_goal(goals)?;
-        let t = self.enter_goal(g);
+        let decl = self.m.mdecl(g);
+        let (lctx, t) = (decl.lctx, decl.ty);
+        self.m.set_lctx(lctx);
+        let t = self.m.whnf(t)?;
         let t = self.m.instantiate_mvars(t);
-        let t = self.m.whnf(t);
         let f = self.m.st_ref().app_fn(t);
-        let E::Const(ind, us) = self.m.st_ref().get(f) else { return err("constructor: target is not an inductive type") };
-        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(ind).cloned() else {
-            return err("constructor: target is not an inductive type");
+        let not_inductive = "target is not an inductive datatype";
+        let E::Const(ind, us) = self.m.st_ref().get(f) else {
+            return self.throw_tactic_ex("constructor", g, not_inductive.into());
         };
+        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(ind).cloned() else {
+            return self.throw_tactic_ex("constructor", g, not_inductive.into());
+        };
+
+        // `constructorCore` probes each application without retaining its assignments, then applies the first match.
+        let initial = self.save_elab();
+        let mut matching = Vec::new();
         for c in ctors {
-            let s = self.m.save();
             let e = self.m.st().cnst_l(c, us);
-            if let Ok(new) = self.apply_core(g, e) {
-                goals.splice(0..1, new);
-                return Ok(());
+            let applies = self.discarding(|me| me.apply_core(g, e).is_ok());
+            self.restore_elab(&initial);
+            if applies {
+                matching.push(c);
+                if first {
+                    break;
+                }
             }
-            self.m.restore(s);
         }
-        err("constructor: no constructor applies")
+        let Some((&selected, others)) = matching.split_first() else {
+            return self.throw_tactic_ex("constructor", g, "no applicable constructor found".into());
+        };
+        let e = self.m.st().cnst_l(selected, us);
+        let new = self.apply_core(g, e)?;
+        if !others.is_empty() {
+            let alternatives = MsgData::and_list(others.iter().map(|&c| crate::md!["`", MsgData::ConstName(c), "`"]).collect());
+            let matches = if others.len() == 1 { "matches" } else { "match" };
+            let message = self.msg(crate::md![
+                "Tactic `constructor` applied constructor `", MsgData::ConstName(selected), "`, but ",
+                alternatives, " also ", matches, " the goal.",
+            ]);
+            let suggestion = crate::meta::HintSuggestion::at_reference("constructor!").without_diff();
+            let message = self.with_message_hint(message, stx.arg(0),
+                "Use `constructor!` to apply the first matching constructor without this warning:".into(), vec![suggestion]);
+            self.log_at(stx, super::log::Severity::Warning, message)?;
+        }
+        self.synthesize(Postpone::No)?;
+        goals.splice(0..1, new);
+        Ok(())
     }
 
     /// Validate the replacement in the focused initial state, then log the warning in the current state.
@@ -2112,7 +2179,11 @@ impl<C: Core> Elab<C> {
             return self.eval_tactic(&stx, goals);
         }
         let range = self.m.n("Init.Data.Range.Polymorphic.GetElemTactic");
-        if self.m.visible_module_named(range) && self.backtracking(goals, |me, gs| me.get_elem_range(gs)).is_ok() {
+        // Each alternative records the macro it is, declared in the module named, as it starts (`expandEval`).
+        if self.m.visible_module_named(range) && self.backtracking(goals, |me, gs| {
+            me.record_macro_alternative(ext, "Init.Data.Range.Polymorphic.GetElemTactic")?;
+            me.get_elem_range(gs)
+        }).is_ok() {
             return Ok(());
         }
         // `apply lemma ‹_› (by second)` (`apply lemma; assumption; second`): the membership helpers of
@@ -2134,16 +2205,23 @@ impl<C: Core> Elab<C> {
         let poly = self.m.n("Init.Data.Range.Polymorphic.Basic");
         if self.m.visible_module_named(poly) {
             for lemma in ["Std.Rco.Internal.get_elem_helper_upper_open", "Std.Roo.Internal.get_elem_helper_upper_open", "Std.Rio.Internal.get_elem_helper_upper_open"] {
-                if self.backtracking(goals, |me, gs| helper(me, gs, lemma, false)).is_ok() {
+                if self.backtracking(goals, |me, gs| {
+                    me.record_macro_alternative(ext, "Init.Data.Range.Polymorphic.Basic")?;
+                    helper(me, gs, lemma, false)
+                }).is_ok() {
                     return Ok(());
                 }
             }
         }
         let legacy = self.m.n("Init.Data.Range.Basic");
-        if self.m.visible_module_named(legacy) && self.backtracking(goals, |me, gs| helper(me, gs, "Membership.get_elem_helper", true)).is_ok() {
+        if self.m.visible_module_named(legacy) && self.backtracking(goals, |me, gs| {
+            me.record_macro_alternative(ext, "Init.Data.Range.Basic")?;
+            helper(me, gs, "Membership.get_elem_helper", true)
+        }).is_ok() {
             return Ok(());
         }
         let fin_rule = |me: &mut Self, gs: &mut Goals| {
+            me.record_macro_alternative(ext, "Init.GetElem")?;
             let g = me.main_goal(gs)?;
             let mut main = vec![g];
             let lemma = me.m.n("Fin.val_lt_of_le");
@@ -2163,10 +2241,14 @@ impl<C: Core> Elab<C> {
         if self.backtracking(goals, fin_rule).is_ok() {
             return Ok(());
         }
-        if self.backtracking(goals, |me, gs| me.tac_trivial(gs)).is_ok() {
+        if self.backtracking(goals, |me, gs| {
+            me.record_macro_alternative(ext, "Init.Tactics")?;
+            me.tac_trivial(gs)
+        }).is_ok() {
             return Ok(());
         }
         let simp_arith = |me: &mut Self, gs: &mut Goals| {
+            me.record_macro_alternative(ext, "Init.Tactics")?;
             let g = me.main_goal(gs)?;
             let none = Syntax::node(me.k.null, vec![]);
             let mut ctx = me.simp_ctx(false, &none, &none, super::simp_args::SimpKind::Simp, gs)?;
@@ -2183,7 +2265,13 @@ impl<C: Core> Elab<C> {
         if self.backtracking(goals, simp_arith).is_ok() {
             return Ok(());
         }
-        self.backtracking(goals, |me, gs| me.tac_omega(gs, Default::default()))
+        self.backtracking(goals, |me, gs| {
+            me.record_macro_alternative(ext, "Init.Tactics")?;
+            // `omegaTactic`: all of `Init.Omega` is a dependency.
+            let init_omega = me.m.n("Init.Omega");
+            me.record_extra_mod_use(init_omega, false);
+            me.tac_omega(gs, Default::default())
+        })
     }
 
     /// `Init.Data.Range.Polymorphic.GetElemTactic`'s extension: range membership rewrites, `Vector.size`
@@ -2358,7 +2446,7 @@ impl<C: Core> Elab<C> {
         }
         let ht = self.m.infer(heq_in)?;
         let ht = self.m.instantiate_mvars(ht);
-        let (ms, bis, ht) = self.meta_telescope(ht, usize::MAX);
+        let (ms, bis, ht) = self.meta_telescope(ht, usize::MAX)?;
         let mut heq = self.m.st().apps(heq_in, &ms);
         let mut ht = ht;
         // `Iff` rewrites through `propext`.
@@ -2371,7 +2459,7 @@ impl<C: Core> Elab<C> {
             heq = self.m.st().apps(pe, &[a, b, heq]);
             ht = self.mk_eq(a, b)?;
         }
-        let Some((alpha, mut lhs, mut rhs)) = self.match_eq(ht) else {
+        let Some((alpha, mut lhs, mut rhs)) = self.match_eq(ht)? else {
             return Err(self.rewrite_error(LeanThrow::RewriteInvalid, vec![heq, ht], "Invalid rewrite argument: equality or iff proof expected".into()));
         };
         if symm {

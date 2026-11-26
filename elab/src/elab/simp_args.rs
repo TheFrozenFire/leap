@@ -73,24 +73,52 @@ impl<C: Core> Elab<C> {
                     && fs.is_empty()
                 {
                     let id = self.m.fvar_id(x);
-                    if self.m.fdecl(id).val.is_some() {
-                        ctx.index_zeta_set.insert(id);
+                    if self.m.fdecl(id).val.is_some() && ctx.index_zeta_set.insert(id) {
+                        ctx.zeta_delta_args.push(id);
                     }
                 }
             }
         }
+        let zeta = if ctx.index_zeta_set.is_empty() {
+            None
+        } else {
+            let tracking = self.m.enter_zeta_tracking();
+            let (on, _) = self.m.zeta_delta_config();
+            let delta = self.m.enter_zeta_delta(on, ctx.index_zeta_set.clone());
+            Some((tracking, delta))
+        };
+        let result = self.elab_simp_args_core(ctx, items, erase_local, kind, ignore_star, lean_sets, lean_listed);
+        if let Some((tracking, delta)) = zeta {
+            self.m.exit_zeta_delta(delta);
+            self.m.exit_zeta_tracking(tracking);
+        }
+        result
+    }
+
+    fn elab_simp_args_core(&mut self, ctx: &mut SimpCtx, items: &[Syntax], erase_local: bool, kind: SimpKind, ignore_star: bool,
+        lean_sets: &mut Vec<Name>, lean_listed: &mut Vec<(Name, bool)>) -> R<Vec<(Syntax, SimpArgResult)>> {
         let mut star = false;
         let mut args = Vec::with_capacity(items.len());
         for it in items {
-            // `elabSimpArg`: at the argument, an error logged and the argument dropped under `recover`.
+            // `elabSimpArg`: at the argument, an error logged and the argument dropped under `recover`. Its
+            // `try … catch` is `TacticM`'s, which restores the state before the handler (`tryCatchRestore`): the
+            // messages the failed elaboration logged go with it. A runtime error is not caught.
             let el = erase_local || star;
-            let r = self.with_ref(it, |me| match me.elab_simp_arg(ctx, it, el, kind) {
-                Ok(r) => Ok(r),
-                Err(ex) if me.tactic_recover => {
-                    me.log_exception(&ex)?;
-                    Ok(SimpArgResult::None)
+            let r = self.with_ref(it, |me| {
+                let (saved, lctx) = (me.save_elab(), me.m.lctx());
+                match me.elab_simp_arg(ctx, it, el, kind) {
+                    Ok(r) => Ok(r),
+                    Err(ex) if ex.is_runtime() => Err(ex),
+                    Err(ex) => {
+                        me.restore_elab(&saved);
+                        me.m.set_lctx(lctx);
+                        if !me.tactic_recover {
+                            return Err(ex);
+                        }
+                        me.log_exception(&ex)?;
+                        Ok(SimpArgResult::None)
+                    }
                 }
-                Err(ex) => Err(ex),
             })?;
             star = !ignore_star && (star || matches!(r, SimpArgResult::Star));
             args.push((it.clone(), r));
@@ -135,6 +163,7 @@ impl<C: Core> Elab<C> {
                 SimpArgResult::Star | SimpArgResult::None => {}
             }
         }
+        ctx.init_used_zeta_delta.extend(ctx.zeta_delta_args.iter().copied().filter(|&x| self.m.zeta_tracked_contains(x)));
         if star {
             // `applyStarArg`: `getPropHyps`, those erased skipped.
             for x in self.local_hyps() {

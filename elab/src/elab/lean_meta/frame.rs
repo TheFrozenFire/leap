@@ -73,7 +73,12 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         (k, k + 1)
     };
     rt.host.runs += 1;
-    let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
+    let lmvars = rt.elab().m.num_lmvars() as u32;
+    rt.host.run_lmvar_counts.push(lmvars);
+    // Lean code names what it makes `_uniq.N`, as Lean's one `NameGenerator` does: each run from an index of its own,
+    // `RUN_NAMES` per run, which also tells the run that made a name (`handles::lmvar_order`).
+    let prefix = lean_rt::name::mk_name_str(bx(0), "_uniq");
+    let first_name = rt.host.runs * RUN_NAMES;
     let config_key = rt.elab().m.meta_config_key();
     let decl_name = {
         let n = rt.elab().decl_name;
@@ -119,10 +124,11 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     let section = lean_rt::prims::array::mk_array(&section);
     let var_arrays = section_variables(rt).map(|a| a as u64);
     let e = rt.elab();
-    let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public, e.scope.expose, e.exporting(), e.check_deprecated];
+    let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public, e.scope.expose, e.exporting(), e.check_deprecated,
+        e.ignore_tc_failures, e.holes_as_synthetic_opaque];
     let env = super::env::environment(rt, module_n)?;
     let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
-        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
+        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, bx(first_name) as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
     args.push(super::term_reader::macro_stack(rt) as u64);
@@ -236,6 +242,8 @@ impl Drop for Owned {
 }
 
 /// `FrameSpec.env`, the environment a run starts in.
+/// The `_uniq` indices of each Lean run: run `R` names from `R * RUN_NAMES`.
+pub(super) const RUN_NAMES: usize = 1 << 32;
 pub(super) const SPEC_ENV: usize = 0;
 
 /// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees, postponed, diagnostics?, traces.

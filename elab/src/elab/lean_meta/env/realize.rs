@@ -2,7 +2,7 @@
 use super::*;
 use std::rc::{Rc, Weak};
 
-pub(super) const K_MODULES: usize = 15;
+pub(in crate::elab::lean_meta) const K_MODULES: usize = 15;
 const SCOPE_BITS: usize = 32;
 const EPOCH_MASK: usize = (1 << SCOPE_BITS) - 1;
 pub(super) const FROZEN: usize = 1 << 63;
@@ -15,9 +15,9 @@ pub(super) struct Scopes {
     expired: Rc<std::cell::RefCell<Vec<usize>>>,
     retired: Rc<std::cell::RefCell<Vec<Rc<Context>>>>,
     imported: FxHashMap<u32, State>,
-    /// The realization contexts of the module's constants the native elaborator declared, by constant: made on the first
-    /// `realizeValue` for one, as Lean's `enableRealizationsForConst` makes them when the declaration is added, and kept
-    /// with their memo for the rest of the module.
+    /// The realization contexts `enableRealizationsForConst` made for the module's constants when they were declared, by
+    /// constant, kept with their memo for the rest of the module: the environments the native elaborator gives Lean
+    /// code later do not carry them.
     declared: FxHashMap<u32, State>,
     active: usize,
     invocation: usize,
@@ -808,6 +808,9 @@ fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, result: O) -> R<O> 
         c
     };
     dec(out);
+    let n = native_name(&mut rt.host, name);
+    inc(context);
+    rt.host.exts.realizations.declared.insert(n.0, State(context));
     let f = rt.host.fns.realization_helpers[3];
     for x in [after, name] { inc(x); }
     let map = helper(rt, f, &[after, name, context])?;
@@ -827,38 +830,24 @@ pub(super) fn modules_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     with_scope(rt, id, |rt| Ok(lean_module_idx(rt, name)?.is_some() as u64))
 }
 
-/// Whether `name` (borrowed) is a constant of the module the native elaborator declared with a realization context
-/// (`Elab::can_realize_for`).
+/// Whether `enableRealizationsForConst` made a realization context for the module's constant `name` (borrowed).
 fn declared_realizes<C: Core>(rt: &mut Rt<H<C>>, name: O) -> bool {
     let n = native_name(&mut rt.host, name);
-    let e = rt.elab();
-    e.m.find(n).is_some() && e.can_realize_for(n)
+    rt.host.exts.realizations.declared.contains_key(&n.0)
 }
 
-/// `env` (borrowed) with the realization context of the module's natively declared constant `name` (borrowed) when its
-/// context map lacks one (owned), else none: the context's environment the frozen `env`, its options the caller's, its
-/// memo shared by every later `realizeValue` for `name`.
+/// `env` (borrowed) with the realization context `enableRealizationsForConst` made for the module's constant `name`
+/// (borrowed) when `env`'s context map lacks it (owned), else none: the declaration's frozen environment and options,
+/// and its memo, which every later `realizeValue` for `name` shares.
 fn with_declared_context<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<O>> {
     if with_environment(rt, env, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(None); }
     let map = unsafe { ctor_get(env, 6) };
     let out = context_lookup(rt, map, name)?;
     let present = !is_scalar(out);
     dec(out);
-    if present || !declared_realizes(rt, name) { return Ok(None); }
+    if present { return Ok(None); }
     let n = native_name(&mut rt.host, name);
-    let context = match rt.host.exts.realizations.declared.get(&n.0) {
-        Some(ctx) => ctx.0,
-        None => {
-            let saved = freeze(rt, env, false)?;
-            let opts = super::super::options::caller(rt)? as O;
-            let f = rt.host.fns.realization_helpers[1];
-            let empty = helper(rt, f, &[bx(0)])?;
-            let ref_ = unsafe { alloc_cell(REF, empty, bx(0)) };
-            let ctx = mk(0, &[saved, opts, ref_], 0);
-            rt.host.exts.realizations.declared.insert(n.0, State(ctx));
-            ctx
-        }
-    };
+    let Some(context) = rt.host.exts.realizations.declared.get(&n.0).map(|ctx| ctx.0) else { return Ok(None) };
     let f = rt.host.fns.realization_helpers[3];
     for x in [map, name, context] { inc(x); }
     let map = helper(rt, f, &[map, name, context])?;
@@ -933,14 +922,14 @@ fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
     let f = rt.host.fns.realization_helpers[5];
     let values = rt.call_borrowing(f, &[opts as u64])? as O;
     let mut value = crate::meta::Opts::default();
-    for (i, key) in ["backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",
+    for (i, key) in ["debug.terminalTacticsAsSorry", "backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",
         "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
         "maxHeartbeats", "synthInstance.maxHeartbeats", "backward.inferInstanceAs.wrap.reuseSubInstances",
         "tactic.hygienic", "tactic.simp.trace", "tactic.skipAssignedInstances", "backward.inferInstanceAs.wrap",
         "backward.inferInstanceAs.wrap.instances", "backward.inferInstanceAs.wrap.data", "autoLift",
         "backward.isDefEq.lazyWhnfCore", "backward.isDefEq.lazyProjDelta", "backward.isDefEq.implicitBump",
         "backward.isDefEq.throwOnStuckAfterApp", "backward.isDefEq.respectTransparency.instanceSearchTypes",
-        "backward.whnf.reducibleClassField", "backward.synthInstance.canonInstances"].iter().enumerate() {
+        "backward.whnf.reducibleClassField", "backward.synthInstance.canonInstances", "simp.rfl.checkTransparency"].iter().enumerate() {
         value.set(key, unsafe { str_ref(array_get(values, i)) });
     }
     dec(values);
@@ -969,14 +958,14 @@ mod tests {
         let env = State(mk(0, &[base, retained(), task, async_consts, bx(6), bx(7), bx(8)], 0));
         let template = environment_template(env.0);
         drop(env);
-        assert_eq!(unsafe { (*state.0).rc }, 1, "the template must not retain overwritten native state");
+        assert_eq!(unsafe { ref_count(state.0) }, 1, "the template must not retain overwritten native state");
         unsafe {
             let kernel = ctor_get(ctor_get(template.0, 0), 0);
             assert_eq!([ctor_get(kernel, 1), ctor_get(kernel, 4), ctor_get(kernel, 5)], [bx(2), bx(3), bx(4)]);
             assert_eq!(*ctor_scalar(kernel, 6, 0), 1);
             let map = ctor_get(template.0, 3);
             assert_eq!([ctor_get(map, 0), ctor_get(map, 1)], [collection, bx(0)]);
-            assert_eq!((*collection).rc, 1, "the template keeps the collection as the base of later views");
+            assert_eq!(ref_count(collection), 1, "the template keeps the collection as the base of later views");
             for i in 4..7 { assert_eq!(ctor_get(template.0, i), bx(i + 2)); }
         }
     }
@@ -1006,7 +995,7 @@ mod tests {
         assert!(exts.found.contains(found));
         dec(found);
         assert_eq!(exts.checked_env.as_ref().map(|s| s.object.0), Some(checked.0));
-        assert_eq!(unsafe { (*checked.0).rc }, 2);
+        assert_eq!(unsafe { ref_count(checked.0) }, 2);
         assert_eq!(captured.order.as_ptr(), exts.order.as_ptr());
         assert!(captured.is_current(&exts));
         let project = exts.intern_module("Project");
@@ -1023,7 +1012,7 @@ mod tests {
         assert!(!captured.added_at.contains_key(&20));
         exts.forget_terms();
         assert!(exts.checked_env.is_none());
-        assert_eq!(unsafe { (*checked.0).rc }, 1);
+        assert_eq!(unsafe { ref_count(checked.0) }, 1);
     }
 
     #[test]
@@ -1068,12 +1057,12 @@ mod tests {
             dec(root);
             rt.host.exts.realizations.end_declaration();
             rt.host.exts.collect_versions();
-            assert_eq!(unsafe { (*state).rc }, 2);
+            assert_eq!(unsafe { ref_count(state) }, 2);
             assert_eq!(rt.host.exts.versions[index - 1][&0].0, state);
             dec(retained);
             rt.host.exts.collect_versions();
             assert!(rt.host.exts.versions[index - 1].is_empty());
-            assert_eq!(unsafe { (*state).rc }, 1);
+            assert_eq!(unsafe { ref_count(state) }, 1);
             dec(state);
             let tasks = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.tasks")).unwrap();
             let out = rt.call_borrowing(tasks, &[bx(0) as u64]).unwrap();
@@ -1140,14 +1129,14 @@ mod tests {
             let constant = lookup_constant(rt, frozen, auxiliary).unwrap().unwrap();
             assert_eq!(unsafe { tag(constant.0) }, 0);
             // Ours and the frozen context's kept answer, which a second lookup returns.
-            assert_eq!(unsafe { (*constant.0).rc }, 2);
+            assert_eq!(unsafe { ref_count(constant.0) }, 2);
             let again = lookup_constant(rt, frozen, auxiliary).unwrap().unwrap();
             assert_eq!(again.0, constant.0);
             drop(again);
             let map = unsafe { ctor_get(ctor_get(ctor_get(frozen, 0), 0), 0) };
             let from_map = constants_find(rt, map, auxiliary).unwrap().unwrap();
             assert_eq!(unsafe { tag(from_map.0) }, 0);
-            assert_eq!(unsafe { (*from_map.0).rc }, 1);
+            assert_eq!(unsafe { ref_count(from_map.0) }, 1);
             drop(constant);
             drop(from_map);
             let temporary = mk_string("isolated constant cache");
@@ -1156,7 +1145,7 @@ mod tests {
                 assert!(rt.host.exts.consts.insert(u32::MAX, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, temporary)).is_none());
                 Ok(())
             }).unwrap();
-            assert_eq!(unsafe { (*temporary).rc }, 1);
+            assert_eq!(unsafe { ref_count(temporary) }, 1);
             dec(temporary);
             let state = mk_string("isolated extension state");
             let descriptor = mk_string("isolated extension descriptor");
@@ -1167,10 +1156,10 @@ mod tests {
                 assert!(rt.host.exts.applied.insert(usize::MAX, (descriptor, 0)).is_none());
                 Ok(State::retain(state))
             }).unwrap();
-            assert_eq!(unsafe { (*state).rc }, 2);
-            assert_eq!(unsafe { (*descriptor).rc }, 1);
+            assert_eq!(unsafe { ref_count(state) }, 2);
+            assert_eq!(unsafe { ref_count(descriptor) }, 1);
             drop(retained);
-            assert_eq!(unsafe { (*state).rc }, 1);
+            assert_eq!(unsafe { ref_count(state) }, 1);
             dec(state);
             dec(descriptor);
             let borrowed = mk_string("isolated built-state lookup");
@@ -1181,9 +1170,9 @@ mod tests {
                 assert!(rt.host.exts.base.insert(index, State(borrowed)).is_none());
                 Ok(built_state(rt, ext, frozen)?.unwrap())
             }).unwrap();
-            assert_eq!(unsafe { (*borrowed).rc }, 2);
+            assert_eq!(unsafe { ref_count(borrowed) }, 2);
             drop(retained);
-            assert_eq!(unsafe { (*borrowed).rc }, 1);
+            assert_eq!(unsafe { ref_count(borrowed) }, 1);
             dec(borrowed);
             dec(ext);
             let discarded = mk_string("failed realization extension state");
@@ -1193,7 +1182,7 @@ mod tests {
                 trap("realization fixture failure")
             });
             assert!(result.is_err());
-            assert_eq!(unsafe { (*discarded).rc }, 1);
+            assert_eq!(unsafe { ref_count(discarded) }, 1);
             dec(discarded);
             let id = scope(frozen);
             let branch = rt.host.exts.push_version(Default::default(), id);

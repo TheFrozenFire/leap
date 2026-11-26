@@ -56,6 +56,7 @@ pub mod lean_meta;
 pub(crate) mod log;
 pub mod let_rec;
 pub mod local_entries;
+mod module_list;
 mod level_errors;
 pub mod mutual_def;
 mod mvar_errors;
@@ -66,6 +67,7 @@ pub mod omega_tac;
 pub mod predef;
 pub mod rcases;
 mod recover;
+mod reducibility;
 pub mod resolve;
 pub mod simp;
 mod simpa;
@@ -94,6 +96,7 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 use kinds::Kinds;
 use local_entries::LocalEntries;
+use module_list::{ListKind, ModuleList, ModuleMarks, TaskEntryMark};
 use crate::record::RecordLayer;
 use rustc_hash::FxHashSet;
 
@@ -126,7 +129,7 @@ pub struct Scope {
     pub simproc_erasures: LocalEntries<(Name, bool)>,
     /// The innermost scope that delimits local simp entries.
     pub simp_depth: usize,
-    pub local_red: LocalEntries<(Name, crate::info::Red)>,
+    pub(crate) red_scope: LocalEntries<crate::info::RedScopeEvent>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
     pub local_macros: LocalEntries<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// Default body exposure from an enclosing `@[expose] section`.
@@ -165,9 +168,18 @@ pub trait ParserFrontend<C: crate::core::Core> {
 pub struct LocalAttrs {
     instances: LocalEntries<crate::info::InstanceScopeEvent>,
     simproc_erasures: LocalEntries<(Name, bool)>,
-    red: LocalEntries<(Name, crate::info::Red)>,
+    red: LocalEntries<crate::info::RedScopeEvent>,
     ext: LocalEntries<crate::info::ExtEntry>,
     ext_erasures: LocalEntries<(Name, bool)>,
+}
+
+/// Definitions `compileDecls` compiles once the command has added them, with what it reports of their errors, at the
+/// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from.
+#[derive(Clone)]
+struct CompileGroup {
+    names: Vec<Name>,
+    errors: CompileErrors,
+    reference: Syntax,
 }
 
 /// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.
@@ -183,6 +195,7 @@ impl Scope {
     pub(crate) fn sync<C: crate::core::Core>(&self, m: &mut C) {
         m.set_instance_scope(self.instance_scope.shared());
         m.set_unification_hint_scope(self.unification_hint_scope.shared());
+        m.set_reducibility_scope(self.red_scope.shared());
     }
 
     /// Activate namespace `ns`, in environment layer `layer`.
@@ -190,6 +203,11 @@ impl Scope {
         let action = crate::info::UnificationHintAction::Open(ns);
         self.unification_hint_scope.push(crate::info::UnificationHintScope { after: info.unification_hints.entries.len(), action }, layer);
         self.instance_event(info, crate::info::InstanceScopeAction::Open(ns), layer);
+        if !self.active.contains(&ns) {
+            self.red_scope.push(crate::info::RedScopeEvent {
+                after: info.red.extra_len(), change: crate::info::RedScopeChange::Open(ns),
+            }, layer);
+        }
         self.active.push(ns, layer);
     }
 
@@ -210,7 +228,7 @@ impl Scope {
     }
 
     fn local_attrs_len(&self) -> [usize; 5] {
-        [self.instance_scope.len(), self.simproc_erasures.len(), self.local_red.len(), self.local_ext.len(), self.ext_erasures.len()]
+        [self.instance_scope.len(), self.simproc_erasures.len(), self.red_scope.len(), self.local_ext.len(), self.ext_erasures.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
     fn local_attrs_since(&self, [a, b, c, d, e]: [usize; 5]) -> LocalAttrs {
@@ -218,7 +236,7 @@ impl Scope {
             instances: self.instance_scope.since(a)
                 .filtered(|event| matches!(event.action, crate::info::InstanceScopeAction::Local(..) | crate::info::InstanceScopeAction::Erase(_))),
             simproc_erasures: self.simproc_erasures.since(b),
-            red: self.local_red.since(c),
+            red: self.red_scope.since(c).filtered(|event| matches!(event.change, crate::info::RedScopeChange::Local(..))),
             ext: self.local_ext.since(d),
             ext_erasures: self.ext_erasures.since(e),
         }
@@ -226,7 +244,7 @@ impl Scope {
     fn add_local_attrs(&mut self, l: LocalAttrs) {
         self.instance_scope.append(&l.instances);
         self.simproc_erasures.append(&l.simproc_erasures);
-        self.local_red.append(&l.red);
+        self.red_scope.append(&l.red);
         self.local_ext.append(&l.ext);
         self.ext_erasures.append(&l.ext_erasures);
     }
@@ -237,7 +255,7 @@ impl Scope {
         self.unification_hint_scope.clone_from(&other.unification_hint_scope);
         self.instance_scope.clone_from(&other.instance_scope);
         self.simproc_erasures.clone_from(&other.simproc_erasures);
-        self.local_red.clone_from(&other.local_red);
+        self.red_scope.clone_from(&other.red_scope);
         self.local_ext.clone_from(&other.local_ext);
         self.ext_erasures.clone_from(&other.ext_erasures);
         self.local_macros.clone_from(&other.local_macros);
@@ -249,7 +267,7 @@ impl Scope {
         self.unification_hint_scope.drop_layers(dropped);
         self.instance_scope.drop_layers(dropped);
         self.simproc_erasures.drop_layers(dropped);
-        self.local_red.drop_layers(dropped);
+        self.red_scope.drop_layers(dropped);
         self.local_ext.drop_layers(dropped);
         self.ext_erasures.drop_layers(dropped);
         self.local_macros.drop_layers(dropped);
@@ -477,13 +495,18 @@ pub struct Elab<C: Core> {
     /// Identifiers excluded by enclosing auto-implicit contexts.
     pub auto_bound_forbidden: Vec<Name>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
-    pub aux_decls: Vec<decl::AuxDecl>,
+    pub aux_decls: ModuleList<decl::AuxDecl>,
     /// Declaration groups and their compiler diagnostic policies, in elaboration order.
-    compile_queue: Vec<(Vec<Name>, CompileErrors)>,
+    compile_queue: Vec<CompileGroup>,
     /// The declaration's `afterCompilation` attributes, in source order.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
+    /// Definition ranges to publish after the declaration's compilation and attributes.
+    after_compile_ranges: smallvec::SmallVec<[(Name, Syntax); 1]>,
     /// Declarations whose class reducibility is checked after compilation-time attributes.
     class_def_checks: Vec<(Name, Syntax)>,
+    /// The options each of the module's declarations was made under, native and Lean's: its realizations run under
+    /// them, as Lean's realization context keeps the options `enableRealizationsForConst` saw.
+    declaration_options: rustc_hash::FxHashMap<Name, (crate::meta::Opts, lean_meta::ScopeOptions)>,
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
@@ -496,11 +519,22 @@ pub struct Elab<C: Core> {
     pub after_compile_parsers: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
     pub marked_meta: rustc_hash::FxHashSet<Name>,
+    /// The `extraModUses` entries `recordExtraModUseFromDecl` makes, by module, declaration, `isMeta` and the exporting
+    /// view: they depend on the module's imports only.
+    pub extra_mod_uses_of: rustc_hash::FxHashMap<(Name, Name, bool, bool), std::rc::Rc<[(Name, bool, bool)]>>,
+    /// The handler declarations `expandEval` records for a tactic kind the native elaborator takes, by module, kind,
+    /// the active namespaces' hash and whether a tactic (`lean_tactic_handler`).
+    pub lean_handlers: rustc_hash::FxHashMap<(Name, Name, u64, bool), Option<(Name, bool)>>,
+    /// Set by `eval_native_tactic` when the native elaborator has no handler of the tactic's kind.
+    pub native_tactic_unhandled: bool,
+    /// The macros of a kind that apply, by module, kind and the active namespaces' hash (`macro_candidates`).
+    pub macro_candidates_of: rustc_hash::FxHashMap<(Name, Name, u64), std::rc::Rc<[(u32, bool, Name)]>>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
-    pub module_matchers: Vec<matcher::ModuleMatcher>,
+    pub module_matchers: ModuleList<matcher::ModuleMatcher>,
+    module_marks: ModuleMarks,
     /// The equation theorems registered for their definitions by `getEqnsFor?` in the module's environment, each
     /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
     pub(in crate::elab) eqn_thm_owner: im::HashMap<Name, Name>,
@@ -510,7 +544,7 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) macro_seq: u64,
     /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
     /// from the corpus line, then the current declaration's.
-    pub module_aux_lemmas: Vec<AuxLemma>,
+    pub module_aux_lemmas: ModuleList<AuxLemma>,
     /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
     /// `WF.eqnInfoExt`), under each function of their clique.
     pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
@@ -628,6 +662,19 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
+    /// Roll the auxiliary declarations, auxiliary lemmas and module matchers back to these lengths.
+    pub(crate) fn truncate_module_lists(&mut self, aux_decls: usize, aux_lemmas: usize, matchers: usize) {
+        self.aux_decls.truncate(aux_decls);
+        self.module_aux_lemmas.truncate(aux_lemmas);
+        self.module_matchers.truncate(matchers);
+    }
+
+    fn mark_task_entries(&self) -> TaskEntryMark {
+        self.module_marks.mark([
+            self.aux_decls.len(), self.module_aux_lemmas.len(), self.module_matchers.len(),
+        ])
+    }
+
     /// `withNewMCtxDepth`: nested assignments and postponed universe constraints are local
     /// to the computation. Returned terms must have their local metavariables instantiated.
     fn with_new_mctx_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -704,6 +751,7 @@ impl<C: Core> Elab<C> {
 
     /// An elaborator on `m` with the syntax kinds `k`, interned in `m`'s name table.
     pub fn with_kinds(m: C, k: Kinds) -> Self {
+        let module_marks = ModuleMarks::default();
         Elab {
             reset_generation: 0,
             m,
@@ -780,21 +828,28 @@ impl<C: Core> Elab<C> {
             term_reader: Default::default(),
             auto_bound: None,
             auto_bound_forbidden: Vec::new(),
-            aux_decls: Vec::new(),
+            aux_decls: ModuleList::new(&module_marks, ListKind::Declarations),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
+            after_compile_ranges: Default::default(),
             class_def_checks: Vec::new(),
+            declaration_options: Default::default(),
             inline_marks: Vec::new(),
             extern_decls: Default::default(),
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
+            extra_mod_uses_of: Default::default(),
+            lean_handlers: Default::default(),
+            native_tactic_unhandled: false,
+            macro_candidates_of: Default::default(),
             aux_restore: Vec::new(),
-            module_matchers: Vec::new(),
+            module_matchers: ModuleList::new(&module_marks, ListKind::Matchers),
             eqn_thm_owner: Default::default(),
             module_macros: LocalEntries::default(),
             macro_seq: 0,
-            module_aux_lemmas: Vec::new(),
+            module_aux_lemmas: ModuleList::new(&module_marks, ListKind::Lemmas),
+            module_marks,
             rec_eqn_infos: Default::default(),
             pf_eqn_infos: Default::default(),
             app_builder_fresh: 0,
@@ -894,6 +949,7 @@ impl<C: Core> Elab<C> {
         // A command Lean code has the engine elaborate keeps the engine's terms: the Lean code holds some.
         if forwarded {
             self.m.reset_settings();
+            lean_meta::reset_forwarded_indices(self);
         } else {
             self.m.reset();
             self.reset_generation += 1;
@@ -1103,10 +1159,6 @@ impl<C: Core> Elab<C> {
         }
         false
     }
-    fn has_assignable_mvar_in(&mut self, e: Expr) -> bool {
-        let ms = self.m.collect_mvars(e);
-        ms.iter().any(|&m| self.m.is_assignable(m))
-    }
 
     fn synthesize_step(&mut self, postpone_on_error: bool) -> R<bool> {
         let pending: Vec<u32> = std::mem::take(&mut self.pending).into_iter().collect();
@@ -1283,8 +1335,8 @@ impl<C: Core> Elab<C> {
                 if ignore_stuck_tc || self.has_errors()? {
                     return Ok(());
                 }
-                let ty = self.m.instantiate_mvars(d.ty);
-                Err(self.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref()))
+                // `explainStuckTypeclassProblem` inspects the declared type before instantiating its arguments.
+                Err(self.inst_error(crate::meta::InstanceFailure::Stuck, vec![d.ty], note.as_ref()))
             }
             Some(SynthKind::Coe { e, expected, header, f, calc }) => {
                 if let Some(ends) = calc { return self.calc_failure(&ends, expected, e); }
@@ -1409,7 +1461,7 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         self.m.set_lctx(lctx);
         let r = (|| {
-            let Some(c) = self.m.is_class(ty) else { return Ok(false) };
+            let Some(c) = self.m.is_class(ty)? else { return Ok(false) };
             let Some(defs) = self.m.info().default_instances.get(&c).cloned() else { return Ok(false) };
             // Newest first, as the extension keeps them.
             for (inst, p) in defs.into_iter().rev() {
@@ -1424,7 +1476,7 @@ impl<C: Core> Elab<C> {
                 let mut ct = self.m.infer(cand)?;
                 let mut inst_mvars = Vec::new();
                 loop {
-                    ct = self.m.whnf(ct);
+                    ct = self.m.whnf(ct)?;
                     let E::Pi(_, bi, d, b) = self.m.st().get(ct) else { break };
                     let kind = if bi == BI::Inst { MKind::Synthetic } else { MKind::Natural };
                     let mv = self.m.new_mvar(d, kind);
@@ -1599,9 +1651,11 @@ impl<C: Core> Elab<C> {
     // Elaboration entry points.
 
     /// Postpone if `e` (instantiated) is a metavariable.
+    /// Lean's `tryPostponeIfMVar`: postpone when `e`'s reducible weak head normal form is a metavariable application
+    /// (`isMVarApp`), as `ToType X` is while its concrete category instance is pending.
     pub fn try_postpone_if_mvar(&mut self, e: Expr) -> R<()> {
         if self.may_postpone {
-            let e = self.m.instantiate_mvars(e);
+            let e = self.m.whnf_r(e)?;
             if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(e)), E::MVar(_)) {
                 return Err(Ex::Postpone);
             }
@@ -1636,7 +1690,7 @@ impl<C: Core> Elab<C> {
     /// term with a synthetic `sorry` aborts (its error is logged).
     pub fn ensure_type(&mut self, e: Expr) -> R<Expr> {
         let t = self.m.infer(e)?;
-        let tw = self.m.whnf(t);
+        let tw = self.m.whnf(t)?;
         if matches!(self.m.st().get(tw), E::Sort(_)) {
             return Ok(e);
         }
@@ -1678,9 +1732,10 @@ impl<C: Core> Elab<C> {
         if let Ok(e) = r {
             self.m.trace_data(Class::ElabStepResult, MsgData::Expr(e));
         }
+        // `ToMessageData (Option Expr)`: an absent expected type is `<not-available>`.
         let expected = match expected {
             Some(t) => MsgData::Expr(t),
-            None => MsgData::Text("none".into()),
+            None => MsgData::Text("<not-available>".into()),
         };
         let header = crate::md!["expected type: ", expected, ", term\n", MsgData::Syntax(stx.clone())];
         self.m.trace_close(Class::ElabStep, from, header, r.is_ok());
@@ -1701,6 +1756,8 @@ impl<C: Core> Elab<C> {
                 |me| me.mk_partial_term_info(el, stx, expected, None),
             );
         }
+        // A macro of the kind Lean would expand the term with is recorded, the native elaborator taking the term itself.
+        self.record_term_macro(stx)?;
         self.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
     }
 
@@ -1718,6 +1775,7 @@ impl<C: Core> Elab<C> {
         match self.lean_meta_expand_dependency_macro(stx) {
             Some(Ok(x)) => Ok(Some(x)),
             Some(Err(e)) => Err(e),
+            None if k == self.k.assumption_term => self.lean_meta_expand_imported_macro(stx).transpose(),
             None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
             None if k == self.k.struct_inst => self.struct_inst_macro(stx),
             None if k == self.k.show_term => {
@@ -1883,10 +1941,8 @@ impl<C: Core> Elab<C> {
     fn blocks_implicit_lambda(&self, stx: &Syntax) -> bool {
         let k = stx.kind();
         let kk = &self.k;
-        if k == kk.paren {
-            return self.blocks_implicit_lambda(&stx.arg(1));
-        }
-        if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription || k == kk.hole || k == kk.synthetic_hole {
+        // The parenthesis elaborator performs its expansion before deciding on an implicit lambda for the result.
+        if k == kk.paren || k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription || k == kk.hole || k == kk.synthetic_hole {
             return true;
         }
         // `isTacticBlock` and `isExplicitApp`.
@@ -1908,7 +1964,7 @@ impl<C: Core> Elab<C> {
             return Ok(ImplicitLambda::No);
         }
         let et = self.m.instantiate_mvars(expected);
-        let et = self.m.whnf_forall(et);
+        let et = self.m.whnf_forall(et)?;
         let E::Pi(_, bi, _, _) = self.m.st().get(et) else { return Ok(ImplicitLambda::No) };
         if bi != BI::Implicit && bi != BI::Inst {
             return Ok(ImplicitLambda::No);
@@ -1919,7 +1975,7 @@ impl<C: Core> Elab<C> {
         {
             let t = self.m.infer(x)?;
             let t = self.m.instantiate_mvars(t);
-            let t = self.m.whnf_r(t);
+            let t = self.m.whnf_r(t)?;
             if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(t)), E::MVar(_)) {
                 return Ok(ImplicitLambda::Postpone);
             }
@@ -1931,7 +1987,7 @@ impl<C: Core> Elab<C> {
             loop {
                 // Reduce only to find the next binder. The body still elaborates at the original
                 // codomain, where unification can use the head of a reducible application.
-                let reduced = self.m.whnf_forall(t);
+                let reduced = self.m.whnf_forall(t)?;
                 let E::Pi(x, bi, d, b) = self.m.st().get(reduced) else { break };
                 if bi == BI::Default {
                     break;
@@ -2054,7 +2110,7 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.coerce_monad_lift(e, expected)? {
             return Ok(Some(r));
         }
-        let ex = self.m.whnf_r(expected);
+        let ex = self.m.whnf_r(expected)?;
         if matches!(self.m.st().get(ex), E::Pi(..))
             && let Some(f) = self.coerce_to_function(e)?
         {
@@ -2067,18 +2123,18 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `isTypeApp?`: `m α` of `t` at reducible transparency.
-    fn type_app(&mut self, t: Expr) -> Option<(Expr, Expr)> {
-        let w = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.whnf(t));
-        match self.m.st_ref().get(w) {
+    fn type_app(&mut self, t: Expr) -> R<Option<(Expr, Expr)>> {
+        let w = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.whnf(t))?;
+        Ok(match self.m.st_ref().get(w) {
             E::App(m, a) => Some((self.m.instantiate_mvars(m), self.m.instantiate_mvars(a))),
             _ => None,
-        }
+        })
     }
 
     /// The domain and codomain sorts of a candidate monad constructor.
     fn type_ctor_sorts(&mut self, m: Expr) -> R<Option<(Level, Level)>> {
         let t = self.m.infer(m)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { return Ok(None) };
         let (E::Sort(a), E::Sort(c)) = (self.m.st_ref().get(d), self.m.st_ref().get(b)) else { return Ok(None) };
         Ok(Some((a, c)))
@@ -2113,8 +2169,8 @@ impl<C: Core> Elab<C> {
         let expected = self.m.instantiate_mvars(expected);
         let et = self.m.infer(e)?;
         let et = self.m.instantiate_mvars(et);
-        let Some((n, beta)) = self.type_app(expected) else { return Ok(None) };
-        let Some((m, alpha)) = self.type_app(et) else { return Ok(None) };
+        let Some((n, beta)) = self.type_app(expected)? else { return Ok(None) };
+        let Some((m, alpha)) = self.type_app(et)? else { return Ok(None) };
         let saved = self.save_elab();
         if self.m.is_def_eq(m, n)? {
             let Some(monad) = self.monad_inst(n)? else {
@@ -2137,7 +2193,7 @@ impl<C: Core> Elab<C> {
                 let coe_m = self.n("Lean.Internal.coeM");
                 let f = self.m.st().cnst(coe_m, &[u, v]);
                 let r = self.m.st().apps(f, &[m, alpha, beta, inst, monad, e]);
-                Ok(Some(self.expand_coe(r)))
+                Ok(Some(self.expand_coe(r)?))
             })();
             return match r {
                 Ok(Some(r)) => Ok(Some(r)),
@@ -2193,7 +2249,7 @@ impl<C: Core> Elab<C> {
             let lift_coe_m = self.n("Lean.Internal.liftCoeM");
             let f = self.m.st().cnst(lift_coe_m, &[u1, u2, u3]);
             let r = self.m.st().apps(f, &[m, n, alpha, beta, inst, coe, monad, e]);
-            let r = self.expand_coe(r);
+            let r = self.expand_coe(r)?;
             let rt = self.m.infer(r)?;
             Ok(self.m.is_def_eq(expected, rt)?.then_some(r))
         })();
@@ -2219,7 +2275,7 @@ impl<C: Core> Elab<C> {
                 let f = self.n("CoeT.coe");
                 let f = self.m.st().cnst(f, &[u, v]);
                 let r = self.m.st().apps(f, &[et, e, expected, inst]);
-                let r = self.expand_coe_collecting(r, &mut names);
+                let r = self.expand_coe_collecting(r, &mut names)?;
                 let rt = self.m.infer(r)?;
                 if !self.m.is_def_eq(rt, expected)? {
                     return err("coerced expression has wrong type");
@@ -2253,9 +2309,9 @@ impl<C: Core> Elab<C> {
         let f = self.n("CoeFun.coe");
         let f = self.m.st().cnst(f, &[u, v]);
         let r = self.m.st().apps(f, &[a, g, inst, e]);
-        let r = self.expand_coe(r);
+        let r = self.expand_coe(r)?;
         let t = self.m.infer(r)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         if !matches!(self.m.st().get(t), E::Pi(..)) {
             return self.throw_coe_result_mismatch(e, r, inst, "function", "CoeFun");
         }
@@ -2282,9 +2338,9 @@ impl<C: Core> Elab<C> {
         let f = self.n("CoeSort.coe");
         let f = self.m.st().cnst(f, &[u, v]);
         let r = self.m.st().apps(f, &[a, b, inst, e]);
-        let r = self.expand_coe(r);
+        let r = self.expand_coe(r)?;
         let t = self.m.infer(r)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         if !matches!(self.m.st().get(t), E::Sort(_)) {
             return self.throw_coe_result_mismatch(e, r, inst, "type", "CoeSort");
         }
@@ -2304,15 +2360,21 @@ impl<C: Core> Elab<C> {
         ]))
     }
 
-    /// `expandCoe`: unfold `@[coe_decl]` definitions (at instances transparency).
-    pub fn expand_coe(&mut self, e: Expr) -> Expr {
+    /// `expandCoe`: unfold `@[coe_decl]` definitions (at instances transparency), each recorded as a dependency by
+    /// the target of its projections (`recProjTarget`).
+    pub fn expand_coe(&mut self, e: Expr) -> R<Expr> {
         self.expand_coe_collecting(e, &mut None)
     }
 
-    fn expand_coe_collecting(&mut self, e: Expr, names: &mut Option<&mut Vec<Name>>) -> Expr {
+    fn expand_coe_collecting(&mut self, e: Expr, names: &mut Option<&mut Vec<Name>>) -> R<Expr> {
         let e = self.m.instantiate_mvars(e);
         let coe = self.n("Coe.coe");
-        self.m.with_transparency(T::Instances, |m| expand_coe_go(m, e, 0, coe, names))
+        let mut uses = Vec::new();
+        let r = self.m.with_transparency(T::Instances, |m| expand_coe_go(m, e, 0, coe, names, &mut uses))?;
+        for decl in uses {
+            self.record_extra_mod_use_from_decl(decl, false)?;
+        }
+        Ok(r)
     }
 
     // Universe levels.
@@ -2565,14 +2627,33 @@ impl<C: Core> Elab<C> {
     }
 }
 
-fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut Option<&mut Vec<Name>>) -> Expr {
+/// `recProjTarget`: through the projection functions applied in `e` (`(f a).fst.snd`), the constant at the head of
+/// their innermost structure argument, else `nm`.
+fn rec_proj_target<C: Core>(m: &mut C, e: Expr, nm: Name) -> Name {
+    let Some(info) = m.info().projections.get(&nm).cloned() else { return nm };
+    let (_, args) = m.st().app_args(e);
+    let Some(&target) = args.get(info.nparams as usize) else { return nm };
+    let head = m.st().app_fn(target);
+    match m.st().get(head) {
+        E::Const(c, _) => rec_proj_target(m, target, c),
+        _ => nm,
+    }
+}
+
+fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut Option<&mut Vec<Name>>, uses: &mut Vec<Name>) -> R<Expr> {
     if depth > 64 {
-        return e;
+        return Ok(e);
     }
     let f = m.st().app_fn(e);
     if let E::Const(c, _) = m.st().get(f)
         && m.info().coe_decls.contains(&c)
-        && let Some(e2) = m.unfold_definition(e)
+    {
+        // Unfolding an instance projection unfolds the projection's target: that one is the dependency.
+        uses.push(rec_proj_target(m, e, c));
+    }
+    if let E::Const(c, _) = m.st().get(f)
+        && m.info().coe_decls.contains(&c)
+        && let Some(e2) = m.unfold_definition(e)?
     {
         if c == coe && let Some(names) = names.as_deref_mut() {
             let (_, args) = m.st().app_args(e);
@@ -2581,46 +2662,46 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut
             }
         }
         let e2 = m.st().head_beta(e2);
-        return expand_coe_go(m, e2, depth + 1, coe, names);
+        return expand_coe_go(m, e2, depth + 1, coe, names, uses);
     }
     // `Meta.transform`: an application is rebuilt as it is (`mkAppN`); binders are rebuilt by `mkLambdaFVars`,
     // `mkForallFVars` and `mkLetFVars`, which head-beta-reduce the binder types.
-    match m.st().get(e) {
+    Ok(match m.st().get(e) {
         E::App(..) => {
             let (f, args) = m.st().app_args(e);
-            let f2 = expand_coe_go(m, f, depth + 1, coe, names);
-            let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1, coe, names)).collect();
+            let f2 = expand_coe_go(m, f, depth + 1, coe, names, uses)?;
+            let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1, coe, names, uses)).collect::<R<_>>()?;
             m.st().apps(f2, &args2)
         }
         E::Lam(x, bi, t, b) => {
-            let t2 = expand_coe_go(m, t, depth + 1, coe, names);
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses)?;
             let t2 = m.st().head_beta(t2);
-            let b2 = expand_coe_go(m, b, depth + 1, coe, names);
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses)?;
             m.st().lam(x, bi, t2, b2)
         }
         E::Pi(x, bi, t, b) => {
-            let t2 = expand_coe_go(m, t, depth + 1, coe, names);
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses)?;
             let t2 = m.st().head_beta(t2);
-            let b2 = expand_coe_go(m, b, depth + 1, coe, names);
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses)?;
             m.st().pi(x, bi, t2, b2)
         }
         E::Let(x, t, v, b, nd) => {
-            let t2 = expand_coe_go(m, t, depth + 1, coe, names);
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses)?;
             let t2 = m.st().head_beta(t2);
-            let v2 = expand_coe_go(m, v, depth + 1, coe, names);
-            let b2 = expand_coe_go(m, b, depth + 1, coe, names);
+            let v2 = expand_coe_go(m, v, depth + 1, coe, names, uses)?;
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses)?;
             m.st().mk(E::Let(x, t2, v2, b2, nd))
         }
         E::MData(kv, x) => {
-            let x2 = expand_coe_go(m, x, depth + 1, coe, names);
+            let x2 = expand_coe_go(m, x, depth + 1, coe, names, uses)?;
             m.st().mdata(kv, x2)
         }
         E::Proj(s, i, x) => {
-            let x2 = expand_coe_go(m, x, depth + 1, coe, names);
+            let x2 = expand_coe_go(m, x, depth + 1, coe, names, uses)?;
             m.st().mk(E::Proj(s, i, x2))
         }
         _ => e,
-    }
+    })
 }
 
 /// A memoized realization: the constants it made (its nested realizations' among them) and the records it took, one
@@ -2703,9 +2784,9 @@ impl<C: Core> Elab<C> {
     fn hold_realization(&mut self, n: Name) {
         let held = HeldRealization {
             consts: take_named(&mut self.effects.consts, n, |c| c.name),
-            aux_decls: take_named(&mut self.aux_decls, n, |d| d.name),
-            aux_lemmas: take_named(&mut self.module_aux_lemmas, n, |l| l.name),
-            matchers: take_named(&mut self.module_matchers, n, |m| m.name),
+            aux_decls: self.aux_decls.extract_from(0, |d| d.name == n).collect(),
+            aux_lemmas: self.module_aux_lemmas.extract_from(0, |l| l.name == n).collect(),
+            matchers: self.module_matchers.extract_from(0, |m| m.name == n).collect(),
         };
         self.unregister_name_prefixes(n);
         if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty()) {

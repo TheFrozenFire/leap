@@ -9,16 +9,14 @@ use crate::obj::*;
 use crate::region;
 use rustc_hash::FxHashMap;
 
-/// The `ParametricAttribute` entries `(declName, value)` of extension `ext` in the private part of each
-/// module's `.olean` (which holds those of the other parts too).
-fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(O, O)>, region::Error> {
+/// The `ParametricAttribute` entries `(declName, value)` of extension `ext` in each module's image built with the IR
+/// the runtime loads (`Images::ir_extension_entries`): its private part, which holds those of the other parts too.
+fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::Error> {
     let mut v = Vec::new();
-    for &(_, [_, es]) in im.extension_entries(ext)? {
-        if !es.is_null() {
-            for k in 0..unsafe { array_size(es) } {
-                let p = unsafe { array_get(es, k) };
-                v.push(unsafe { (ctor_get(p, 0), ctor_get(p, 1)) });
-            }
+    for (i, es) in im.ir_extension_entries(ext)? {
+        for k in 0..unsafe { array_size(es) } {
+            let p = unsafe { array_get(es, k) };
+            v.push(unsafe { (i, ctor_get(p, 0), ctor_get(p, 1)) });
         }
     }
     Ok(v)
@@ -46,7 +44,7 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
     rt.refuse_signature_errors();
     rt.link_reduced();
     let mut exports: FxHashMap<String, O> = FxHashMap::default();
-    for (decl, sym) in parametric(&mut im, "Lean.exportAttr")? {
+    for (_, decl, sym) in parametric(&mut im, "Lean.exportAttr")? {
         exports.insert(name_string(sym), decl);
     }
     for f in 0..rt.fns.len() {
@@ -62,15 +60,17 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
             }
         }
     }
+    // An initializer's declaration, and its initializing function, have IR in the image that declares them: one
+    // without is a broken image, on which stock's import fails too.
+    let missing = |what: &str, ext: &str, d: O| region::Error::Format(format!("{ext}: {what} {} has no IR declaration", name_string(d)));
     for ext in ["Lean.builtinInitAttr", "Lean.regularInitAttr"] {
-        for (decl, init) in parametric(&mut im, ext)? {
-            let Some(d) = rt.find(decl) else { continue };
-            if is_scalar(init) {
-                rt.init_order.push(d);
-            } else if let Some(i) = rt.find(init) {
+        for (_, decl, init) in parametric(&mut im, ext)? {
+            let d = rt.find(decl).ok_or_else(|| missing("the declaration", ext, decl))?;
+            if !is_scalar(init) {
+                let i = rt.find(init).ok_or_else(|| missing("the initializer", ext, init))?;
                 rt.inits.insert(d, i);
-                rt.init_order.push(d);
             }
+            rt.init_order.push(d);
         }
     }
     if let Some(cache) = cache { cache.save(&rt, &im)?; }

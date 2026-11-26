@@ -87,6 +87,8 @@ pub struct PreDefGroup {
     pub recursive: bool,
     /// The separate packed fixed point, when the source definitions wrap one.
     pub packed: Option<Name>,
+    /// `addPreDefsFromUnary` applies after-type-checking attributes with `allowUnsafeReducibility`.
+    pub from_unary: bool,
     /// The length of the compile queue once the clique is added: the definitions compiled before the next clique's
     /// attributes apply (`addAndCompileNonRec` compiles each clique as it adds it).
     pub compile_end: usize,
@@ -166,18 +168,21 @@ enum Binder {
 impl<C: Core> Elab<C> {
     /// Lean's `mkDeclName` short name after namespaced declaration expansion, at the declaration's identifier
     /// `decl_id` (`withRef declId`). A protected declaration's recursive local includes the last namespace component.
-    pub(super) fn short_decl_name(&mut self, decl_id: &Syntax, id: Name, namespaced: bool, protected: bool) -> R<Name> {
-        self.with_ref(decl_id, |me| me.short_decl_name_core(id, namespaced, protected))
+    pub(super) fn short_decl_name(&mut self, decl_id: &Syntax, id: Name, protected: bool) -> R<Name> {
+        self.with_ref(decl_id, |me| me.short_decl_name_core(id, protected))
     }
 
-    fn short_decl_name_core(&mut self, id: Name, namespaced: bool, protected: bool) -> R<Name> {
+    fn short_decl_name_core(&mut self, id: Name, protected: bool) -> R<Name> {
         let (base, scopes) = self.split_macro_scopes(id);
         let root = self.m.k().root_prefix;
         let rooted = self.m.st_ref().names.root(base) == root;
         if base == root { return err("invalid declaration name `_root_`, `_root_` is a prefix used to refer to the 'root' namespace"); }
-        let part = self.m.st_ref().names.part(base);
-        let short = if rooted || namespaced { self.m.st().names.mk(Name::ANON, part) } else { base };
-        let short = if rooted { short } else { self.review(short, scopes) };
+        let short = if rooted {
+            let part = self.m.st_ref().names.part(base);
+            self.m.st().names.mk(Name::ANON, part)
+        } else {
+            self.review(base, scopes)
+        };
         if !protected { return Ok(short); }
         let ns = if rooted {
             let prefix = self.m.st_ref().names.prefix(base);
@@ -253,7 +258,7 @@ impl<C: Core> Elab<C> {
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }
-        self.m.add_aux(d.constant(), d.exported);
+        self.add_preliminary_aux(d.constant(), d.exported);
         self.lean_code_aux(d.name);
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
@@ -264,6 +269,16 @@ impl<C: Core> Elab<C> {
             self.note_aux_registration(AuxRestore::Red(d.name, prev));
         }
         self.aux_decls.push(d);
+    }
+
+    /// Keep the native declaration overlay closed so it can survive a realization snapshot. The pending
+    /// declaration retains its original terms for `addDecl` and its diagnostic.
+    pub(super) fn add_preliminary_aux(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported) {
+        let st = self.m.st_ref();
+        if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e)) {
+            c = self.provisional_malformed_const(&c).0;
+        }
+        self.m.add_aux(c, exported);
     }
 
     /// `f` with the declaration name generator fresh (index 1, the branch indices `parents`), as a scope that sets it
@@ -324,18 +339,18 @@ impl<C: Core> Elab<C> {
         self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
+            let made = self.realized_by[&key].consts.clone();
             // What the realization made lives in the context its key was realized for.
             if let Some(&owner) = self.realized_for.get(&key) {
-                let made = self.realized_by[&key].consts.clone();
                 for &n in made.iter() { self.note_realization_owner(n, owner); }
             }
+            self.bind_native_realization(&made);
         }
         let replayed = if fresh { None } else { self.realized_by.get(&key).map(|r| r.consts.clone()) };
         if let Some(made) = &replayed {
             self.replayed.extend(made.iter().copied());
         }
-        self.module_matchers.truncate(matchers);
-        self.module_aux_lemmas.truncate(aux_lemmas);
+        self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
         self.suppress_tactic_hygiene = suppressed;
         self.set_exporting(exporting);
         if fresh {
@@ -773,7 +788,7 @@ impl<C: Core> Elab<C> {
             };
             if local {
                 for &n in targets.iter().flatten() {
-                    self.scope.local_red.push((n, red), self.m.local_entry_layer());
+                    self.scope_reducibility(n, red);
                 }
             }
         }
@@ -1088,19 +1103,8 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// Activate scoped instances and local attributes for the declaration.
-    pub(super) fn apply_scope_attrs(&mut self) -> Vec<(Name, Red)> {
-        let mut undo = Vec::new();
-        for &(n, r) in self.scope.local_red.clone().iter() {
-            let old = self.m.info().red(n);
-            undo.push((n, old));
-            self.m.info_mut().red.insert(n, r);
-        }
-        undo
-    }
-
     /// Elaborate a declaration of the corpus.
-    pub fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var]) -> R<Elaborated> {
+    pub(crate) fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var]) -> R<Elaborated> {
         self.decl_short = Name::ANON;
         std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.section_fvars.clear();
@@ -1128,31 +1132,16 @@ impl<C: Core> Elab<C> {
             _ => (d.arg(1), d.arg(2), d.arg(3)),
         };
         let unsafe_ = stx.arg(0).arg(5).nargs() > 0;
-        // `def A.b` elaborates inside namespace `A`.
-        if !decl_id.is_missing() {
-            let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
-            let base = self.m.st().names.erase_macro_scopes(id);
-            let root = self.m.k().root_prefix;
-            let namespaced = !self.m.st().names.prefix(base).is_anon() && self.m.st().names.root(base) != root;
-            if namespaced {
-                let pre = self.m.st().names.prefix(base);
-                for p in self.m.st().names.parts(pre) {
-                    self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
-                    let ns = self.scope.ns;
-                    self.scope_open(ns);
-                    // `namespace A` registers it (`addNamespace`).
-                    self.register_namespace(ns)?;
-                }
-                // The namespace's scoped instances and unification hints, in force for the declaration.
-                self.scope.sync(&mut self.m);
-            }
-            self.decl_short = self.short_decl_name(&decl_id, id, namespaced, stx.arg(0).arg(3).has_atom("protected"))?;
-        }
-        // The corpus supplies the expanded target name for an anonymous instance.
-        if self.decl_short.is_anon() {
+        self.decl_short = if let Some(id) = decl_id.arg(0).ident_name() {
+            self.short_decl_name(&decl_id, id, stx.arg(0).arg(3).has_atom("protected"))?
+        } else {
+            // The corpus supplies the expanded target name for an anonymous instance.
             let user = self.private_to_user_name(self.decl_name);
-            self.decl_short = self.short_decl_name(&decl_id, user, true, false)?;
-        }
+            let (base, scopes) = self.split_macro_scopes(user);
+            let part = self.m.st_ref().names.part(base);
+            let short = self.m.st().names.mk(Name::ANON, part);
+            self.review(short, scopes)
+        };
         let header_ref = self.header_ref(&d);
         self.check_not_section_var(&header_ref, self.decl_short)?;
         self.level_names = self.scope.univs.clone();
@@ -1162,7 +1151,7 @@ impl<C: Core> Elab<C> {
         if !self.in_example {
             self.mark_defeq_syntax(&val, &mut attrs);
         }
-        let undo = self.apply_scope_attrs();
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
         let termination = self.termination_hints(&val)?;
         let modifiers = super::predef::Modifiers {
             compute_kind: self.decl_compute_kind(&mods, kind),
@@ -1184,9 +1173,6 @@ impl<C: Core> Elab<C> {
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
         if abbrev {
             self.set_inline_attr(self.decl_name, 0);
-        }
-        for (n, r) in undo {
-            self.m.info_mut().red.insert(n, r);
         }
         r
     }
@@ -1422,7 +1408,7 @@ impl<C: Core> Elab<C> {
         let mut header = self.m.instantiate_mvars(header);
         let is_prop = {
             let t = self.m.infer(header)?;
-            let t = self.m.whnf(t);
+            let t = self.m.whnf(t)?;
             self.m.st().get(t) == E::Sort(Level(0))
         };
         let thm_like = kind == DeclKind::Theorem || is_prop;
@@ -1444,6 +1430,9 @@ impl<C: Core> Elab<C> {
         } else { None };
         // Body.
         let saved = self.m.lctx();
+        // The header's binders: the values are elaborated in a telescope of their own, and the pre-definitions are
+        // added outside it (`elabMutualDef`), so a goal they report does not show them.
+        let header_ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         if let Some(used) = &used_for_thm {
             let erase: Vec<u32> = var_ids.iter().copied().filter(|x| !used.contains(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &erase);
@@ -1455,12 +1444,23 @@ impl<C: Core> Elab<C> {
         let header_now = self.m.instantiate_mvars(header);
         let fork = self.m.opts().elab_async && self.restrict_theorem_section_vars(kind)
             && !self.m.st_ref().ex.has_any_mvar(header_now);
-        if fork && self.m.opts().cleanup_let_to_have {
-            let used = used_for_thm.as_ref().expect("async theorem has header section variables");
-            let used_ordered: Vec<u32> = var_ids.iter().copied().filter(|id| used.contains(id)).collect();
-            let signature = self.m.mk_binding(false, &used_ordered, header_now, false)?;
-            self.with_ref(&header_ref, |me| me.m.let_to_have(signature).map(|_| ()))?;
-        }
+        let signature = if fork {
+            let included = used_for_thm.as_ref().expect("an async theorem has header section variables");
+            let vars: Vec<u32> = var_ids.iter().copied().filter(|x| included.contains(x)).collect();
+            let ty = self.m.mk_binding(false, &vars, header, false)?;
+            let ty = self.level_mvar_to_param(ty, false);
+            let scope_univs = self.scope_level_names.clone();
+            let lparams = self.sort_level_params(&scope_univs, &user_univs, &[ty])?;
+            // Lean commits the closed, cleaned signature on the command before starting the proof snapshot.
+            let ty = if self.m.opts().cleanup_let_to_have {
+                self.with_ref(decl_id, |me| me.m.let_to_have(ty))?
+            } else {
+                ty
+            };
+            Some((lparams, ty))
+        } else {
+            None
+        };
         // Async theorem attributes are applied on the main branch, independently of the proof.
         let exposed = !fork && self.take_decl_exposure(kind, ty, &mut modifiers)?;
         self.set_exporting(self.exporting() && exposed);
@@ -1472,15 +1472,18 @@ impl<C: Core> Elab<C> {
         // `.auxDecl` (a tactic may apply it to a recursive goal). The parameters come after it, introduced again from the header (Lean's
         // `forallBoundedTelescope` with `cleanupAnnotations`), so that a parameter of the same name shadows it and
         // the value's binders have no `optParam`/`autoParam` annotations.
-        let fun_local = {
+        let (fun_local, body_lctx) = {
             let short = self.decl_short;
             let t = self.m.instantiate_mvars(header);
             let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &ids);
             self.m.set_lctx(c);
             let f = (!modifiers.nonrec).then(|| self.push_fun_local(short, self.decl_name, t));
+            let body_lctx = self.m.lctx();
+            let clean = self.m.cleanup_lctx_types(body_lctx, crate::meta::Ctx(0));
+            self.m.set_lctx(clean);
             let mut xs = Vec::with_capacity(bfvars.len());
-            let mut rest = t;
+            let mut rest = if clean == body_lctx { t } else { self.m.fvars_in_context(clean, t) };
             for _ in 0..bfvars.len() {
                 let E::Pi(x, bi, d, b) = self.m.st_ref().get(rest) else { unreachable!("the header has a binder per parameter") };
                 let d = self.m.st().instantiate_rev(d, &xs);
@@ -1495,7 +1498,7 @@ impl<C: Core> Elab<C> {
                 self.add_local_var_info(id, x);
             }
             bfvars = xs;
-            f
+            (f, (clean != body_lctx).then_some(body_lctx))
         };
         // Under `Elab.async` the theorem's body is elaborated and added in a task (`elabAsync`), whose messages the
         // command reports after its own (attributes are applied on the main branch). The task's exception is among
@@ -1535,13 +1538,16 @@ impl<C: Core> Elab<C> {
             let (body, branch_idx) = body;
             let branch = fork.then_some(branch_idx);
             if fork {
-                this.module_aux_lemmas.truncate(aux_lemmas);
-                this.module_matchers.truncate(matchers);
+                this.truncate_module_lists(this.aux_decls.len(), aux_lemmas, matchers);
             }
-            this.m.set_lctx(saved);
+            let outer = this.m.ctx_erase(saved, &header_ids);
+            this.m.set_lctx(outer);
             let header = this.m.instantiate_mvars(header);
             let value = match body {
-                Ok(body) => this.m.mk_lambda(&bfvars, body)?,
+                Ok(body) => {
+                    let value = this.m.mk_lambda(&bfvars, body)?;
+                    body_lctx.map_or(value, |ctx| this.m.fvars_in_context(ctx, value))
+                }
                 Err(ex) => {
                     this.log_fun_values_failure(ex)?;
                     this.with_ref(decl_id, |me| me.mk_labeled_sorry(header, true, true))?
@@ -1563,7 +1569,7 @@ impl<C: Core> Elab<C> {
             };
             // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
             if !this.let_recs_to_lift.is_empty() {
-                let main = super::let_rec::MainDef { ref_: this.pre_def_ref(decl), declaration: decl.clone(), name: this.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+                let main = super::let_rec::MainDef { ref_: this.pre_def_ref(decl), declaration: decl.clone(), name: this.decl_name, kind, example: this.in_example, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
                 return this.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
             }
             let used: Vec<u32> = match used_for_thm {
@@ -1597,6 +1603,7 @@ impl<C: Core> Elab<C> {
             let pd = super::predef::PreDef {
                 ref_: this.pre_def_ref(decl),
                 kind,
+                example: this.in_example,
                 lparams,
                 modifiers,
                 name: this.decl_name,
@@ -1608,8 +1615,21 @@ impl<C: Core> Elab<C> {
             };
             this.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
         };
-        if fork {
-            self.in_task_log(|me| rest(me).or_else(|ex| {
+        if let Some((lparams, ty)) = signature {
+            self.in_task_log(|me| rest(me).and_then(|mut proof| {
+                // `commitConst` requires the proof declaration to agree with the main branch's signature.
+                if proof.lparams != lparams {
+                    let names = |ps: &[Name]| ps.iter().map(|&p| me.m.st_ref().names.display(p)).collect::<Vec<_>>().join(", ");
+                    return err(format!("AddConstAsyncResult.commitConst: constant has level params [{}] but expected [{}]",
+                        names(&proof.lparams), names(&lparams)));
+                }
+                if !crate::meta::alpha_eq(me.m.st_ref(), proof.ty, ty, &mut rustc_hash::FxHashSet::default()) {
+                    return me.throw_msg(crate::md!["AddConstAsyncResult.commitConst: constant has type ", proof.ty, " but expected ", ty]);
+                }
+                proof.ty = ty;
+                proof.lparams = lparams;
+                Ok(proof)
+            }).or_else(|ex| {
                 me.log_exception(&ex)?;
                 Err(Ex::Abort)
             }))
@@ -1728,13 +1748,19 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `compileDecl` of the definitions `names`, run once the command has added its constants.
     pub(in crate::elab) fn compile_later(&mut self, names: &[Name]) {
-        self.compile_queue.push((names.to_vec(), super::CompileErrors::Report));
+        self.queue_compile(names.to_vec(), super::CompileErrors::Report);
     }
 
     /// `PreDefinition.compileDecl` reports failures in a noncomputable section only for meta declarations.
     pub(super) fn compile_predefinition(&mut self, names: &[Name]) {
         let errors = if self.scope.noncomputable { super::CompileErrors::MetaOnly } else { super::CompileErrors::Report };
-        self.compile_queue.push((names.to_vec(), errors));
+        self.queue_compile(names.to_vec(), errors);
+    }
+
+    /// Compile `names` once the command has added its constants, at the current reference, as Lean compiles them.
+    pub(in crate::elab) fn queue_compile(&mut self, names: Vec<Name>, errors: super::CompileErrors) {
+        let reference = self.reference.clone();
+        self.compile_queue.push(super::CompileGroup { names, errors, reference });
     }
 
     /// The forks of the declaration name generator when a declaration of `kind` is added under `Elab.async`:

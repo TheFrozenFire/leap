@@ -41,7 +41,7 @@ impl<C: Core> Elab<C> {
             let (xs, _) = self.lambda_telescope(p.value);
             let arity = xs.len();
             self.m.set_lctx(saved);
-            let (ys, _) = self.forall_bounded(p.ty, arity);
+            let (ys, _) = self.forall_bounded(p.ty, arity)?;
             if ys.len() != arity || perms.perms[idx].len() != arity {
                 return err("varyingVarNames: arity mismatch");
             }
@@ -74,7 +74,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(e)?;
         let saved = self.m.lctx();
         let r = (|| {
-            let (xs, _) = self.forall_bounded(t, missing);
+            let (xs, _) = self.forall_bounded(t, missing)?;
             if xs.len() < missing {
                 return err("Failed to eta-expand partial application");
             }
@@ -90,7 +90,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `packCalls`: calls to the clique's functions replaced by calls to `new_f` on the packed argument.
     fn pack_calls(&mut self, perms: &FixedParamPerms, ap: &ArgsPacker, names: &[Name], new_f: Expr, e: Expr) -> R<Expr> {
         let ft = self.m.infer(new_f)?;
-        let ft = self.m.whnf(ft);
+        let ft = self.m.whnf(ft)?;
         let E::Pi(_, _, domain, _) = self.m.st_ref().get(ft) else { return err("packCalls: not a function") };
         let mut memo = rustc_hash::FxHashMap::default();
         self.pack_calls_visit(perms, ap, names, new_f, domain, e, &mut memo)
@@ -213,7 +213,7 @@ impl<C: Core> Elab<C> {
             let mt = self.fixed_instantiate_forall(&perms.perms[i], mt, fixed)?;
             let saved = self.m.lctx();
             let r = (|| {
-                let (xs, codomain) = self.forall_bounded(mt, arities[i]);
+                let (xs, codomain) = self.forall_bounded(mt, arities[i])?;
                 if xs.iter().any(|&x| self.has_local(codomain, x)) {
                     return self.with_ref(&m.ref_, |me| me.throw_msg(crate::md![
                         "The termination measure's type must not depend on the function's varying parameters, but ",
@@ -288,7 +288,7 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         let mut var_name = Name::ANON;
         let wf_fix = (|| {
-            let (x, body) = self.forall_bounded(ty, 1);
+            let (x, body) = self.forall_bounded(ty, 1)?;
             let x = x[0];
             var_name = self.m.fdecl(self.m.fvar_id(x)).name;
             let alpha = self.m.infer(x)?;
@@ -315,7 +315,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let wf_fix = wf_fix?;
         let ft = self.m.infer(wf_fix)?;
-        let ft = self.m.whnf(ft);
+        let ft = self.m.whnf(ft)?;
         let E::Pi(_, _, fdom, _) = self.m.st_ref().get(ft) else { return err("mkFix: unexpected fix type") };
         let saved = self.m.lctx();
         let r = (|| {
@@ -323,7 +323,7 @@ impl<C: Core> Elab<C> {
             let E::Pi(_, xbi, xd, rest) = self.m.st_ref().get(fdom) else { return err("mkFix: unexpected functional type") };
             let x = self.m.push_local(var_name, xd, None, xbi, false);
             let rest = self.m.st().instantiate1(rest, x);
-            let (fs, _) = self.forall_bounded(rest, 1);
+            let (fs, _) = self.forall_bounded(rest, 1)?;
             let f = fs[0];
             let mut args = prefix.to_vec();
             args.push(x);
@@ -331,7 +331,8 @@ impl<C: Core> Elab<C> {
             let val = self.process_sum_cases_on(x, f, val, &mut |me, x, f, val| {
                 me.process_psigma_cases_on(x, f, val, &mut |me, f, val| me.wf_replace_rec_apps(p.name, prefix.len(), f, val))
             })?;
-            let val = self.solve_decreasing_goals(fun_names, ap, decr, val)?;
+            // `solveDecreasingGoals` is entering proofs (`withoutExporting`).
+            let val = self.with_exporting(false, |me| me.solve_decreasing_goals(fun_names, ap, decr, val))?;
             let inner = self.m.mk_lambda(&[x, f], val)?;
             let body = self.m.st().app(wf_fix, inner);
             self.m.mk_lambda(prefix, body)
@@ -552,7 +553,7 @@ impl<C: Core> Elab<C> {
         let a = self.wf_loop(fn_name, fixed, f, args[fixed], memo)?;
         let r = self.m.st().app(f, a);
         let rt = self.m.infer(r)?;
-        let rt = self.m.whnf(rt);
+        let rt = self.m.whnf(rt)?;
         let E::Pi(_, _, decreasing, _) = self.m.st_ref().get(rt) else { return err("replaceRecApps: unexpected type of F") };
         // `mkDecreasingProof`: the current ref, the recursive call, annotates the goal's type.
         let reference = self.get_ref().clone();
@@ -573,7 +574,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(e)?;
         let saved = self.m.lctx();
         let r = (|| {
-            let (xs, _) = self.m.forall_telescope_reducing(t);
+            let (xs, _) = self.m.forall_telescope_reducing(t)?;
             let b = self.m.st().apps(e, &xs);
             self.m.mk_lambda(&xs, b)
         })();
@@ -584,6 +585,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `solveDecreasingGoals`: the decreasing goals of `value`, grouped by the calling function, closed by
     /// its `decreasing_by` tactic or `clean_wf; decreasing_tactic`.
     fn solve_decreasing_goals(&mut self, fun_names: &[Name], ap: &ArgsPacker, decr: &[Option<Syntax>], value: Expr) -> R<Expr> {
+        // Entering proofs (`withoutExporting`): a private declaration is in scope for them.
+        self.with_exporting(false, |me| me.solve_decreasing_goals_core(fun_names, ap, decr, value))
+    }
+
+    fn solve_decreasing_goals_core(&mut self, fun_names: &[Name], ap: &ArgsPacker, decr: &[Option<Syntax>], value: Expr) -> R<Expr> {
         let goals = self.mvars_no_delayed_pub(value);
         let goals = self.assign_subsumed(goals);
         let mut groups: Vec<Vec<u32>> = vec![Vec::new(); fun_names.len()];
@@ -737,12 +743,13 @@ impl<C: Core> Elab<C> {
         let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.clone()).collect();
         let saved = self.m.lctx();
         let value = (|| {
-            let (fixed, t) = self.forall_bounded(unary.ty, perms.num_fixed);
-            let t = self.m.whnf_forall(t);
+            let (fixed, t) = self.forall_bounded(unary.ty, perms.num_fixed)?;
+            let t = self.m.whnf_forall(t)?;
             let E::Pi(_, _, arg_type, _) = self.m.st_ref().get(t) else { return err("wfRecursion: expected unary function type") };
             let measures = match measures.into_iter().collect::<Option<Vec<_>>>() {
                 Some(m) => m,
-                None => self.guess_lex(preds, &processed, &perms, &ap)?,
+                // Generating a proof (`withoutExporting`).
+                None => self.with_exporting(false, |me| me.guess_lex(preds, &processed, &perms, &ap))?,
             };
             // `elabWFRel` and its continuation under `withDeclName` of the unary function: `mkFix` in an environment
             // that is discarded (`withoutModifyingEnv'`), the constants its tactics made unfolded (`unfoldDeclsFrom`).
@@ -751,9 +758,17 @@ impl<C: Core> Elab<C> {
                 me.fork_on_add_axioms(1);
                 let (v, made) = me.without_modifying_env(|me| {
                     let value = me.mk_fix(&processed, &fixed, &ap, rel, &names, &decr)?;
-                    Ok(me.erase_rec_app_syntax(value))
+                    Ok((me.erase_rec_app_syntax(value), me.m.extra_mod_uses()))
                 });
-                Ok((v?, made))
+                // `withoutModifyingEnv'`'s `setEnv`, then `copyExtraModUses`: the dependencies the discarded
+                // environment's tactics recorded are kept, both `modifyEnv`s in `MetaM`.
+                me.m.meta_env_modified();
+                let (v, recorded) = v?;
+                me.m.meta_env_modified();
+                for (module, exported, meta) in recorded {
+                    me.record_extra_mod_use_core(module, exported, meta);
+                }
+                Ok((v, made))
             })?;
             Ok(self.unfold_decls_from(v, &made))
         })();
@@ -791,7 +806,7 @@ impl<C: Core> Elab<C> {
             let arity = perms.perms[fidx].len();
             let saved = self.m.lctx();
             let r = (|| {
-                let (params, _) = self.forall_bounded(p.ty, arity);
+                let (params, _) = self.forall_bounded(p.ty, arity)?;
                 let xs = pick_fixed(&perms.perms[fidx], &params);
                 let ys = pick_varying(&perms.perms[fidx], &params);
                 let c = self.cnst(unary.name, &us);
@@ -838,12 +853,12 @@ impl<C: Core> Elab<C> {
             let (ff, x) = (fargs[fargs.len() - 2], fargs[fargs.len() - 1]);
             let fx = self.m.st().app(ff, x);
             let fxt = self.m.infer(fx)?;
-            let fxt = self.m.whnf(fxt);
+            let fxt = self.m.whnf(fxt)?;
             let E::Pi(_, _, ftype, _) = self.m.st_ref().get(fxt) else { return Ok(None) };
             let ucall_fn = self.m.st().apps(uh, &uargs[..uargs.len() - 1]);
             let saved2 = self.m.lctx();
             let fp = (|| {
-                let (ys, _) = self.forall_bounded(ftype, 2);
+                let (ys, _) = self.forall_bounded(ftype, 2)?;
                 let b = self.m.st().app(ucall_fn, ys[0]);
                 self.m.mk_lambda(&ys, b)
             })();

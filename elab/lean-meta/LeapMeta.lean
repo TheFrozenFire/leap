@@ -7,6 +7,7 @@ import all Lean.Elab.App
 import all Lean.Meta.Tactic.Apply
 import all Lean.Environment
 import all Lean.CoreM
+import all Lean.ExtraModUses
 import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
 import Lean.Elab.DeprecatedSyntax
@@ -154,6 +155,10 @@ def commandOptions (s : Command.State) : Options := s.scopes.head!.opts
 /-- `Command.Context.suppressElabErrors`. -/
 def commandSuppressElabErrors (ctx : @& Command.Context) : Bool := ctx.suppressElabErrors
 
+/-- The reference, macro scope and recursion depth a declaration elaborator inherits from its caller. -/
+def commandDeclarationContext (ctx : @& Command.Context) : Syntax × Nat × Nat :=
+  (ctx.ref, ctx.currMacroScope, ctx.currRecDepth)
+
 /-- The native elaborator's declaration name generator (`Core.State.auxDeclNGen`), which Lean code run on its behalf
 continues. -/
 @[extern "leap_aux_decl_ngen"] opaque auxDeclNGen : BaseIO DeclNameGenerator
@@ -287,10 +292,6 @@ def throwInductiveParamMismatch (e arg param : Expr) : MetaM Unit := do
   let (arg, param) ← Meta.addPPExplicitToExposeDiff arg param
   let msg := m!"Mismatched inductive type parameter in{indentExpr e}\nThe provided argument{indentExpr arg}\nis not definitionally equal to the expected parameter{indentExpr param}"
   throwNamedError lean.inductiveParamMismatch (msg ++ .note m!"The value of parameter `{param}` must be fixed throughout the inductive declaration. Consider making this parameter an index if it must vary.")
-
-def throwInductiveParamMissing (parent e expected : Expr) : MetaM Unit := do
-  let msg := m!"Missing parameter(s) in occurrence of inductive type: In the expression{indentExpr parent}\nfound{indentExpr e}\nbut expected all parameters to be specified:{indentExpr expected}"
-  throwNamedError lean.inductiveParamMissing (msg ++ .note m!"All occurrences of an inductive type in the types of its constructors must specify its fixed parameters. Only indices can be omitted in a partial application of the type constructor.")
 
 private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit := do
   throwError "{msg}{indentExpr (← Term.exposeLevelMVars e)}"
@@ -647,6 +648,7 @@ inductive NativeMsg where
   | autoImplicitFailure (name : Name) (expected : String)
   | inlineExprTrailing (e : Expr)
   | level (l : Level)
+  | exprList (es : Array Expr)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -685,6 +687,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .autoImplicitFailure id expected => mkAutoImplicitFailureHint id expected
   | .inlineExprTrailing e => pure (Lean.inlineExprTrailing e)
   | .level l => pure (.ofLevel l)
+  | .exprList es => pure (Lean.toMessageData es.toList)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -854,7 +857,9 @@ structure FrameSpec where
   /-- The macro scope the frame's code runs in and the next fresh one. -/
   currMacroScope : Nat
   nextMacroScope : Nat
+  /-- The frame's `NameGenerator`: Lean's `_uniq`, from a first index of the frame's own. -/
   namePrefix : Name
+  ngenIdx : Nat
   ref : Syntax
   lctx : LocalContext
   localInstances : LocalInstances
@@ -890,6 +895,8 @@ structure FrameSpec where
   maxRecDepth? : Option Nat
   postponed : Array Meta.PostponedEntry
   checkDeprecated : Bool
+  ignoreTCFailures : Bool
+  holesAsSyntheticOpaque : Bool
 
 /-- A command scope from the native elaborator's parts. -/
 def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
@@ -926,17 +933,19 @@ def scopeParts (base : Options) (s : Command.Scope) : IO
 
 /-- `FrameSpec`'s constructor, which the native elaborator calls. -/
 def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
-    (openDecls : List OpenDecl) (currMacroScope nextMacroScope : Nat) (namePrefix : Name) (ref : Syntax) (lctx : LocalContext)
-    (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
+    (openDecls : List OpenDecl) (currMacroScope nextMacroScope : Nat) (namePrefix : Name) (ngenIdx : Nat) (ref : Syntax)
+    (lctx : LocalContext) (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varDecls : Array Syntax) (varUIds : Array Name)
     (macroStack : MacroStack) (fixedTermElabs : Array Term.FixedTermElabRef) (scopeHeader : String) (includedVars omittedVars : List Name)
     (outerScopes : List Command.Scope) (recDepth : Nat) (maxRecDepth? : Option Nat)
     (postponed : Array Meta.PostponedEntry)
-    (mayPostpone errToSorry heedElabAsElim saveRecAppSyntax inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated : Bool) : FrameSpec :=
-  { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, currMacroScope, nextMacroScope, namePrefix, ref, lctx, localInstances,
+    (mayPostpone errToSorry heedElabAsElim saveRecAppSyntax inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated
+      ignoreTCFailures holesAsSyntheticOpaque : Bool) : FrameSpec :=
+  { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, currMacroScope, nextMacroScope, namePrefix, ngenIdx, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, saveRecAppSyntax, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed, checkDeprecated }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed, checkDeprecated,
+    ignoreTCFailures, holesAsSyntheticOpaque }
 
 def postponedFromArray (entries : Array Meta.PostponedEntry) : PersistentArray Meta.PostponedEntry :=
   entries.foldl PersistentArray.push {}
@@ -986,7 +995,7 @@ def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
   let auxDeclNGen ← auxDeclNGen
   let st : Core.State := {
     env := s.env, messages := ← currentMessages, snapshotTasks := ← currentSnapshotTasks,
-    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
+    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix, idx := s.ngenIdx }, auxDeclNGen }
   return st
 
 /-- `Meta.ConfigWithKey` of a configuration's key. -/
@@ -1010,7 +1019,8 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
   { declName? := s.declName?, macroStack := s.macroStack, fixedTermElabs := s.fixedTermElabs,
     mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
     heedElabAsElim := s.heedElabAsElim, saveRecAppSyntax := s.saveRecAppSyntax, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
-    isMetaSection := s.isMetaSection, sectionVars, sectionFVars, checkDeprecated := s.checkDeprecated
+    isMetaSection := s.isMetaSection, sectionVars, sectionFVars, checkDeprecated := s.checkDeprecated,
+    ignoreTCFailures := s.ignoreTCFailures, holesAsSyntheticOpaque := s.holesAsSyntheticOpaque
     autoBoundImplicitContext := s.autoBoundVars?.map fun xs =>
       { autoImplicitEnabled := autoImplicit.get s.opts, boundVariables := xs.toPArray' } }
 
@@ -1208,9 +1218,6 @@ def throwRewriteEquations (decl : Name) (hint : Bool) : MetaM Unit := do
 def throwRwaTypeMismatch (hyp actual target : Expr) : MetaM Unit := do
   throwError "Type mismatch: The rewritten hypothesis{indentExpr hyp}\n{← Meta.mkHasTypeButIsExpectedMsg actual target}"
 
-def throwLocationFVar (e : Expr) : MetaM Unit :=
-  throwError "Unexpected term `{e}`; expected single reference to variable"
-
 /-- The error raised by the final type check of a native `simpa using`. -/
 def throwSimpaMismatch (term target actual h : Expr) : MetaM Unit :=
   Term.throwTypeMismatchError target actual h
@@ -1249,24 +1256,9 @@ def throwStuckInstance (type : Expr) (extra? : Option MessageData) : MetaM Unit 
     | throwError "typeclass instance problem is stuck, it is often due to metavariables{indentExpr type}{extra}"
   throwError m!"typeclass instance problem is stuck{indentExpr type}{note}{extra}"
 
-def throwForwardHint (head : Syntax) (before : String) (ty : Option Expr) (after : String) : MetaM Unit := do
-  let arg : MessageData := ty.map (fun e => m!"`{e}`") |>.getD .nil
-  let reason := toMessageData before ++ arg ++ toMessageData after
-  throwError "`{head}` is not a valid `do←` wrapper: {reason}. The wrapper must have type `(… → m α) → m α` for some `α` that is universally quantified in the wrapper's signature and does not appear elsewhere."
-
 def throwMatchPatternCount (expected : Nat) (patterns : Array Syntax) : MetaM Unit := do
   Meta.Match.throwIncorrectNumberOfPatternsAt (← getRef)
     (if patterns.size < expected then "Not enough" else "Too many") expected patterns.size patterns.toList
-
-def throwDoDependentMatch (block result : Expr) : MetaM Unit := do
-  throwError "Dependent match is not supported when the result type of the `do` block \
-    {indentExpr block}\n is different to the result type of the `match` \
-    {indentExpr result}"
-
-def throwDoRefinedResult (expected monadic : Expr) : MetaM Unit := do
-  throwError "Could not determine dependently-refined result type of `do` block.\n
-        Expected type {expected} was not def eq to {monadic}"
-
 
 def throwSimpaOccurs (term goal : Expr) : MetaM Unit :=
   throwError "Occurs check failed: Expression{indentExpr term}\ncontains the goal {goal}"
@@ -1503,27 +1495,9 @@ def throwInferredDefEqAttr (cause : MetaM Unit) (decl : Expr) : MetaM Unit := do
     throwError m!"Theorem {decl.constName!} has a `rfl`-proof but could not be validated \
       as a definitional equality:{indentD e.toMessageData}"
 
-def throwMutualCodomain (first lhs other rhs : Expr) : MetaM Unit := do
-  withOptions (pp.sanitizeNames.set · false) do
-    throwError m!"invalid mutual definition, result types must be in the same universe level, resulting type " ++
-      m!"for `{first.constName!}` is{indentExpr lhs} : {← inferType lhs}\n" ++
-      m!"and for `{other.constName!}` is{indentExpr rhs} : {← inferType rhs}"
-
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
     (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
-
-def throwProjectedFieldType (field parent : Name) (actual expected : Expr) : MetaM Unit := do
-  throwError m!"type of field `{field}` from structure `{.ofConstName parent}` " ++ (← mkHasTypeButIsExpectedMsg actual expected)
-
-def throwInheritedFieldType (field parent : Name) (actual expected : Expr) : MetaM Unit := do
-  throwError m!"Field type mismatch: Field `{field}` from parent `{.ofConstName parent}` " ++ (← mkHasTypeButIsExpectedMsg actual expected)
-
-def throwParentTypeMismatch (actual expected : Expr) : MetaM Unit := do
-  throwError m!"Parent type mismatch: {← mkHasTypeButIsExpectedMsg actual expected}"
-
-def throwInferredFieldType (field : Name) (actual expected : Expr) : MetaM Unit := do
-  throwError m!"field `{field}` inferred from a parent class " ++ (← mkHasTypeButIsExpectedMsg actual expected)
 
 def throwAssumptionFailed (goal : Expr) : MetaM Unit := do
   goal.mvarId!.checkNotAssigned `assumption
@@ -1667,6 +1641,11 @@ def termChecksDeprecation (ctx : Term.Context) : Bool :=
 def isDeprecatedSyntax (env : Environment) (kind : SyntaxNodeKind) : Bool :=
   (deprecatedSyntaxExt.getState env).contains kind
 
+/-- `liftMacroM`'s traces of an expansion's `Macro.State.traceMsgs` (newest first): each as `trace` adds it. -/
+def macroTraces (s : FrameSpec) (msgs : List (Name × String)) : IO (Out Unit) :=
+  runFrame s do
+    msgs.reverse.forM fun (cls, msg) => trace cls fun _ => msg
+
 def checkTacticSyntaxDeprecation (s : FrameSpec) : IO (Out Unit) :=
   runFrame s do
     let ctx ← readThe Term.Context
@@ -1695,6 +1674,14 @@ def rewriteConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover 
     let config ← run.run { elaborator := ``Tactic.evalRewriteSeq, recover } |>.run' { goals }
     return (config.transparency, config.offsetCnstrs, config.occs)
 
+/-- Evaluate constructor's generated configuration elaborator in the calling tactic context. -/
+def constructorFirst (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out Bool) :=
+  runFrame s do
+    let run := Tactic.elabConstructorConfig cfg
+    let config ← run.run { elaborator := ``Tactic.evalConstructor, recover } |>.run' { goals }
+    return config.first
+
 def omegaConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
     IO (Out (Bool × Bool × Bool × Bool)) :=
   runFrame s do
@@ -1721,6 +1708,20 @@ def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedTyp
       | .internal id _ =>
         if (← read).errToSorry && id == abortTermExceptionId then Term.exceptionToSorry ex expectedType? else throw ex
     instantiateMVars e
+
+/-- Compile and run the sequence of a `by_elab` term in the active elaborator. -/
+unsafe def evalTermElabSequence : Term.TermElab := fun stx _ => do
+  let cmds : TSyntax `Lean.Parser.Term.doSeq := ⟨stx[1]⟩
+  (← Term.evalTerm (TermElabM Expr) (mkApp (Lean.mkConst ``TermElabM) (Lean.mkConst ``Expr))
+    (← `(do $cmds)))
+
+/-- Compile a `by_elab` lambda and apply it to the expected type. -/
+unsafe def evalTermElabFunction : Term.TermElab := fun value expectedType? => do
+  let expr := Lean.mkConst ``Expr
+  let type := Lean.mkForall `x .default (mkApp (Lean.mkConst ``Option) expr)
+    (mkApp (Lean.mkConst ``TermElabM) expr)
+  let action ← Term.evalTerm (Option Expr → TermElabM Expr) type value
+  action expectedType?
 
 /-- Control effects returned by a source-defined do element's handler. -/
 structure DoControlResult where
@@ -1992,6 +1993,12 @@ def simpCallbackEnv (config : Simp.Config) (userConfig : Options) (full : Option
     return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef, thms, base)
   | .error e => return .error (← e.toMessageData.toString)
 
+def simpCongrTheoremsIn (env : Environment) : SimpCongrTheorems :=
+  congrExtension.getState env
+
+def simpCongrEntries (theorems : SimpCongrTheorems) : Array (Name × List SimpCongrTheorem) :=
+  theorems.lemmas.fold (fun entries name lemmas => entries.push (name, lemmas)) #[]
+
 /-- The exception `throwError msg` raises. -/
 def mkError (msg : String) : Exception :=
   .error .missing (MessageData.ofFormat (.text msg))
@@ -2109,7 +2116,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     snapshotTasks := ← currentSnapshotTasks
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
       s.isNoncomputableSection s.isPublic s.isMetaSection s.expose :: s.outerScopes
-    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix }, auxDeclNGen := ← auxDeclNGen }
+    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix, idx := s.ngenIdx }, auxDeclNGen := ← auxDeclNGen }
   return (ctx, st)
 
 unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a == ptrAddrUnsafe b
@@ -2304,6 +2311,13 @@ def attributeKind (env : Environment) (n : Name) : IO Nat := do
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
   return (getAttributeImpl env n).toOption.map (·.ref)
 
+/-- The declaration that registers attribute `n` when a regular `initialize` does (`elabAttr` records it as a
+dependency; `builtin_initialize` attributes are skipped). -/
+def regularAttributeRef (env : Environment) (n : Name) : Option Name := do
+  let impl ← (getAttributeImpl env n).toOption
+  guard (regularInitAttr.getParam? env impl.ref).isSome
+  return impl.ref
+
 /-- Validate attribute use in the private environment, independently of the handler's visibility. -/
 def attributeUseError (env : Environment) (name : Name) : Option String := Id.run do
   let .ok impl := getAttributeImpl env name
@@ -2320,16 +2334,31 @@ def attributeUseError (env : Environment) (name : Name) : Option String := Id.ru
 def attributeApplicationTime (env : Environment) (n : Name) : IO AttributeApplicationTime :=
   return (getAttributeImpl env n).toOption.map (·.applicationTime) |>.getD .afterTypeChecking
 
-/-- `env` after the scope operations `ops` on scoped extension `ext`, in order: `pushScope` (0), `popScope` (1),
-`activateScoped ns` (2) or `setDelimitsLocal depth` (3), as Lean's `section`, `namespace`, `end`, `open` and `in`
-make them. -/
+/-- Apply pending scope operations to a scoped extension's stack in one environment update. -/
 def scopeOps (env : Environment) (ext : ScopedEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState)
     (ops : Array (Nat × Name × Nat)) : Environment :=
-  ops.foldl (init := env) fun env (op, ns, depth) => match op with
-    | 0 => ext.pushScope env
-    | 1 => ext.popScope env
-    | 2 => ext.activateScoped env ns
-    | _ => ext.setDelimitsLocal env depth
+  ext.ext.modifyState (asyncMode := .local) env fun s =>
+    let stateStack := ops.foldl (init := s.stateStack) fun stack (op, ns, depth) =>
+      match stack with
+      | [] => []
+      | top :: rest =>
+        match op with
+        | 0 => { top with delimitsLocal := true } :: stack
+        | 1 => if rest.isEmpty then stack else rest
+        | 2 =>
+          if top.activeScopes.contains ns then stack
+          else
+            let state := match s.scopedEntries.map.find? ns with
+              | some entries => entries.foldl ext.descr.addEntry top.state
+              | none => top.state
+            { top with state, activeScopes := top.activeScopes.insert ns } :: rest
+        | _ => nonDelimiting depth stack
+    { s with stateStack }
+where
+  nonDelimiting : Nat → List (ScopedEnvExtension.State EnvExtensionState) → List (ScopedEnvExtension.State EnvExtensionState)
+    | 0, stack => stack
+    | _, [] => []
+    | n + 1, top :: rest => { top with delimitsLocal := false } :: nonDelimiting n rest
 
 /-- Parser-category membership in the environment of a pre-parsed declaration. -/
 def parserCategoryContains (env : Environment) (category kind : Name) : Bool :=
@@ -2379,6 +2408,20 @@ def importedConstantMap (moduleData : Array ModuleData) : Std.HashMap Name Const
         if let some cinfoPrev := cinfoPrev? then
           if Lean.subsumesInfo map cinfo cinfoPrev then
             map := map.insert cname cinfo
+  return map
+
+/-- `finalizeImport`'s `const2ModIdx`: each module's constants of `moduleData` in turn, then the auxiliary declarations
+its IR has (`extraConstNames`, `extra` at the module's position), the first module of a name keeping it, into a map
+made with room for all of them. -/
+def importedConst2ModIdx (moduleData : Array ModuleData) (extra : Array (Array Name)) : Std.HashMap Name ModuleIdx := Id.run do
+  let numPrivateConsts := moduleData.foldl (init := 0) fun n data => n + data.constants.size
+  let numExtraConsts := extra.foldl (init := 0) fun n names => n + names.size
+  let mut map : Std.HashMap Name ModuleIdx := Std.HashMap.emptyWithCapacity (capacity := numPrivateConsts + numExtraConsts)
+  for h : modIdx in [:moduleData.size] do
+    for cname in moduleData[modIdx].constNames do
+      map := map.insertIfNew cname modIdx
+    for cname in extra[modIdx]?.getD #[] do
+      map := map.insertIfNew cname modIdx
   return map
 
 /-- The empty collection of constants of `Environment.asyncConstsMap` at one level. -/
@@ -2685,7 +2728,7 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name]
+      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -2823,6 +2866,20 @@ unsafe def declRangeEntries (n : Name) (range selection : Array Nat) : IO (Array
 unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
   return #[recordEntry aliasExtension.name ((a, t) : AliasEntry)]
 
+/-- The additional import dependency on `module` (`extraModUses`). -/
+unsafe def extraModUseEntries (module : Name) (isExported isMeta : Bool) : IO (Array RecordEntry) :=
+  return #[recordEntry extraModUses.name ({ module, isExported, isMeta } : ExtraModUse)]
+
+/-- The `extraModUses` entries `recordExtraModUseFromDecl declName isMeta` makes in `env` under `isExporting`, as module
+name, exported and meta flags: none for a declaration of the current module. -/
+def extraModUsesOfDecl (env : Environment) (declName : Name) (isMeta isExporting : Bool) : Array (Name × Bool × Bool) := Id.run do
+  let some mod := env.getModuleIdxFor? declName |>.bind (env.header.modules[·]?) | return #[]
+  let isMeta := isMeta && !isMarkedMeta env declName
+  let mut out := #[(mod.module, isExporting, isMeta)]
+  for modIdx in (indirectModUseExt.getState (asyncMode := .local) env)[declName]?.getD #[] do
+    out := out.push (env.header.modules[modIdx]!.module, isExporting, false)
+  return out
+
 /-- The structural predefinition, recursion argument and fixed parameters used by smart unfolding and equations. -/
 unsafe def structuralEqnEntries (n : Name) (levelParams : Array Name) (type value : Expr) (recArgPos : Nat)
     (declNames : Array Name) (numFixed : Nat) (perms : Array FixedParamPerm) (revDeps : Array (Array (Array Nat))) :
@@ -2871,6 +2928,18 @@ unsafe def reducibilityEntries (env : Environment) (n : Name) (status : String) 
   if scope.isAnonymous && (env.getModuleIdxFor? n).isNone then
     return #[recordEntry reducibilityCoreExt.name (n, status)]
   return #[recordEntry reducibilityExtraExt.ext.name (scopedEntry scope (n, status))]
+
+/-- Install a prepared reducibility status in the current local scope. -/
+unsafe def addLocalReducibilityEntry (env : Environment) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let #[r] := entries | throw <| IO.userError "expected one reducibility entry"
+  let entry : Name × ReducibilityStatus ←
+    if r.ext == reducibilityCoreExt.name then
+      pure (unsafeCast r.entry)
+    else do
+      let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry (Name × ReducibilityStatus))
+        | throw <| IO.userError "unexpected namespace on a local reducibility entry"
+      pure e
+  return (reducibilityExtraExt.addLocalEntry env entry, reducibilityExtraExt.ext.toEnvExtension.idx)
 
 /-- Declaration `n` in a tag extension: `meta` (0), `noncomputable` (1), an auxiliary recursor (2), a constructor
 eliminator (3, `sparseCasesOnExt`), matcher-like (4), `defeq` (5) or `backward_defeq` (6). -/
@@ -3027,7 +3096,7 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, declRangeExt.name] ++
+      Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -3170,6 +3239,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
     out := out ++ (← persistentRecords aliasExtension.name fun es => return es.toArray.map fun entry =>
       let (a, t) : AliasEntry := unsafeCast entry
       (record [("alias", nameToJson a), ("target", nameToJson t)], #[⟨aliasExtension.name, entry⟩]))
+  if changed.contains extraModUses.name then
+    out := out ++ (← persistentRecords extraModUses.name fun es => return es.toArray.map fun entry =>
+      let e : ExtraModUse := unsafeCast entry
+      (record [("extraModUse", nameToJson e.module), ("exported", e.isExported), ("meta", e.isMeta)],
+        #[⟨extraModUses.name, entry⟩]))
   if changed.contains instanceExtension.ext.name then
     out := out ++ (← scopedRecords instanceExtension fun es => do
       let mut rs := #[]
@@ -3411,6 +3485,35 @@ unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent 
         out := out.push (simpRecord attr Json.null (.toUnfoldThms n thms))
   return out
 
+/-- The records of the entries Lean code added to the simp sets of `env` beyond `env₀` as local ones
+(`ScopedEnvExtension.addLocalEntry`, an attribute applied `local`): what the innermost scope's state has beyond `env₀`'s
+that the module entries `env` added (`newEntries`) do not hold. -/
+unsafe def localSimpRecords (env₀ env : Environment) : IO (Array String) := do
+  let mut out := #[]
+  for (attr, ext) in ← simpSets do
+    let s₀ := ext.getState env₀
+    let s := ext.getState env
+    if ptrAddrUnsafe s == ptrAddrUnsafe s₀ then continue
+    let entries := (ext.ext.getState env).newEntries
+    let module := (entries.take (entries.length - (ext.ext.getState env₀).newEntries.length)).map
+      fun | .global e | .scoped _ e => e
+    let isModule (e : SimpEntry) : Bool := module.any fun m => match m, e with
+      | .thm t, .thm u => t.origin == u.origin
+      | .toUnfold n, .toUnfold n' => n == n'
+      | .toUnfoldThms n _, .toUnfoldThms n' _ => n == n'
+      | _, _ => false
+    let mut added := (simpTreeAdded s₀.lemmaNames s₀.pre s.pre (simpTreeAdded s₀.lemmaNames s₀.post s.post #[])).map .thm
+    for n in s.toUnfold.toList do
+      unless s₀.toUnfold.contains n || s.toUnfoldThms.contains n do
+        added := added.push (.toUnfold n)
+    for (n, thms) in s.toUnfoldThms.toList do
+      unless s₀.toUnfoldThms.contains n do
+        added := added.push (.toUnfoldThms n thms)
+    for e in added do
+      unless isModule e do
+        out := out.push (simpRecord attr Json.null e)
+  return out
+
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
 def sourceText : String := include_str "LeapMeta.lean"
 
@@ -3546,6 +3649,7 @@ inductive StructureTracePart where
   | defaultVal (e : Expr) (deps : Array Name)
   | exception (ex : Exception)
   | stxs (ss : Array Syntax)
+  | goal (e : Expr)
 
 private def StructureTracePart.message : StructureTracePart → TermElabM MessageData
   | .text s => return m!"{s}"
@@ -3575,6 +3679,7 @@ private def StructureTracePart.message : StructureTracePart → TermElabM Messag
     let deps : NameSet := deps.foldl (init := {}) fun s n => s.insert n
     return inlineExpr e ++ (if deps.isEmpty then m!"" else m!"(depends on fields {deps.toArray})")
   | .exception ex => return ex.toMessageData
+  | .goal e => return .ofGoal e.mvarId!
 
 /-- Result, time counters and children of a native execution of a traced action. -/
 structure NativeTraceNode where
@@ -3648,6 +3753,9 @@ def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome sta
   { ref, msg }
 
 def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Core.State :=
+  { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
+
+def appendNativeCommandTraces (state : Command.State) (entries : Array TraceElem) : Command.State :=
   { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
 
 
@@ -3727,7 +3835,8 @@ inductive CompileErrors where
 /-- The inline attributes `inlines` (kinds numbered as `InlineAttributeKind`; an attribute application runs the
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
 implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group with its error policy. -/
-def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × CompileErrors)) : CoreM Unit := do
+def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × CompileErrors × Syntax)) : CoreM Unit := do
   for (n, k, attr) in inlines do
     let kind : Compiler.InlineAttributeKind := match k with
       | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
@@ -3739,22 +3848,24 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
   for (n, i) in impls do
     Lean.setImplementedBy n i
-  for (names, errors) in groups do
+  for (names, errors, ref) in groups do
     let logErrors ← match errors with
       | .report => pure true
       | .ignore => pure false
       | .metaOnly => do
         let env ← getEnv
         pure (names.any (isMarkedMeta env))
-    compileDecls names (logErrors := logErrors)
+    -- At the reference Lean compiles the group at (a definition's `preDef.ref`).
+    withRef ref <| compileDecls names (logErrors := logErrors)
 
-def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × CompileErrors)) : Command.CommandElab := fun _ =>
+def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
   Command.liftCoreM <| compileDeclarations inlines impls groups
 
 /-- Synchronous compilation in a recursive recovery attempt. A compilation error
 returns the discarded command result to the caller so it can restore the attempt. -/
 def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors)) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     try compileDeclarations inlines impls groups
     catch _ => throwUnsupportedSyntax
@@ -3798,6 +3909,12 @@ the first time. -/
 def forwardedParserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) :
     Command.CommandElab :=
   fun _ => parserEntriesCore false entries
+
+/-- The option Lean's C++ interpreter registers at startup (`initialize_ir_interpreter`'s `register_bool_option`),
+which no Lean initializer declares. -/
+initialize Lean.registerOption `interpreter.prefer_native {
+    name := `interpreter.prefer_native, declName := .anonymous, defValue := .ofBool true,
+    descr := "(interpreter) whether to use precompiled code where available" }
 
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
@@ -3844,6 +3961,7 @@ def insertRealizationContext (m : NameMap α) (n : Name) (ctx : α) : NameMap α
 
 /-- The option values used by native primitives in a realization's fresh meta state. -/
 def realizationNativeOptions (opts : Options) : Array String := #[
+  toString (Lean.Meta.debug.terminalTacticsAsSorry.get opts),
   toString (backward.isDefEq.respectTransparency.get opts),
   toString (backward.isDefEq.respectTransparency.types.get opts),
   toString (maxSynthPendingDepth.get opts), toString (autoImplicit.get opts),
@@ -3857,7 +3975,8 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (backward.isDefEq.lazyWhnfCore.get opts), toString (backward.isDefEq.lazyProjDelta.get opts),
   toString (backward.isDefEq.implicitBump.get opts), toString (backward.isDefEq.throwOnStuckAfterApp.get opts),
   toString (backward.isDefEq.respectTransparency.instanceSearchTypes.get opts),
-  toString (backward.whnf.reducibleClassField.get opts), toString (backward.synthInstance.canonInstances.get opts)]
+  toString (backward.whnf.reducibleClassField.get opts), toString (backward.synthInstance.canonInstances.get opts),
+  toString (Lean.Meta.simp.rfl.checkTransparency.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]
@@ -4196,25 +4315,32 @@ private def usesExpr (acc : Uses) : IR.Expr → Uses
   | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => useVar acc x
   | .lit _ => acc
 
-/-- The variables `b` uses, positioned in the order it first uses them, after `acc`'s. -/
-private partial def usesBody (acc : Uses) : FnBody → Uses
-  | .vdecl _ _ e b => usesBody (usesExpr acc e) b
-  | .jdecl _ _ v b => usesBody (usesBody acc v) b
-  | .set x _ y b => usesBody (useArg (useVar acc x) y) b
-  | .setTag x _ b | .del x b | .inc x _ _ _ b | .dec x _ _ _ b => usesBody (useVar acc x) b
-  | .uset x _ y b | .sset x _ _ y _ b => usesBody (useVar (useVar acc x) y) b
+/-- The variables used by the body, in first-use order. The first pass excludes the
+reference-count operations whose positions in an increment or decrement run may vary. -/
+private partial def usesBody (includeRC : Bool) (acc : Uses) : FnBody → Uses
+  | .vdecl _ _ e b => usesBody includeRC (usesExpr acc e) b
+  | .jdecl _ _ v b => usesBody includeRC (usesBody includeRC acc v) b
+  | .set x _ y b => usesBody includeRC (useArg (useVar acc x) y) b
+  | .setTag x _ b | .del x b => usesBody includeRC (useVar acc x) b
+  | .inc x _ _ _ b | .dec x _ _ _ b =>
+    usesBody includeRC (if includeRC then useVar acc x else acc) b
+  | .uset x _ y b | .sset x _ _ y _ b => usesBody includeRC (useVar (useVar acc x) y) b
   | .case _ x _ cs => cs.foldl (init := useVar acc x) fun acc c => match c with
-    | .ctor _ b | .default b => usesBody acc b
+    | .ctor _ b | .default b => usesBody includeRC acc b
   | .ret a => useArg acc a
   | .jmp _ ys => ys.foldl useArg acc
   | .unreachable => acc
 
-/-- The positions of the parameters `xs` of a join point with body `v` that `v` uses, in the order it first uses
-them. A parameter it does not use (neither read nor released) cannot change what the code does. -/
+/-- Put a join point's parameters in first-use order. An increment or decrement must
+not determine the order of parameters also used by other instructions. -/
 private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
-  let uses := usesBody {} v
-  let used := (Array.range xs.size).filter fun i => uses.contains xs[i]!.x.idx
-  used.qsort fun i j => uses[xs[i]!.x.idx]! < uses[xs[j]!.x.idx]!
+  let uses := usesBody false {} v
+  let allUses := if xs.all (fun p => uses.contains p.x.idx) then uses else usesBody true {} v
+  let order := fun i =>
+    let x := xs[i]!.x.idx
+    (uses[x]?).getD (uses.size + allUses[x]!)
+  let used := (Array.range xs.size).filter fun i => allUses.contains xs[i]!.x.idx
+  used.qsort fun i j => order i < order j
 
 /-- `b` with each join point's used parameters in `paramOrder` of its canonical body, the jumps to it passing those
 alike (`perms`: the orders of the join points in scope). -/
@@ -4268,6 +4394,9 @@ private partial def sortRC : FnBody → FnBody
     | .default b => .default (sortRC b))
   | b => b
 
+private def canonParams (params : Array Param) : Array Param :=
+  params.mapIdx fun i param => { param with x := ⟨i + 1⟩ }
+
 end IRCanon
 
 /-- IR declaration `d` with its join points' used parameters ordered by first use, its variables numbered as
@@ -4276,8 +4405,8 @@ def canonIRDecl (d : IR.Decl) : IR.Decl :=
   match d with
   | .fdecl f xs ty b info =>
     match (IR.Decl.fdecl f xs ty (IRCanon.canonBody {} b) info).normalizeIds with
-    | .fdecl f xs ty b info => .fdecl f xs ty (IRCanon.sortRC b) info
+    | .fdecl f xs ty b info => .fdecl f (IRCanon.canonParams xs) ty (IRCanon.sortRC b) info
     | d => d
-  | d => d
+  | .extern f xs ty ext => .extern f (IRCanon.canonParams xs) ty ext
 
 end Leap

@@ -40,13 +40,13 @@ impl<C: Core> Elab<C> {
         let n = types.len();
         let saved = self.m.lctx();
         let r = (|| {
-            let (ps, _) = self.forall_bounded(types[0].ty, np);
+            let (ps, _) = self.forall_bounded(types[0].ty, np)?;
             let mut bodies = Vec::new();
             for t in &types {
                 let b = self.instantiate_forall(t.ty, &ps)?;
                 // `coinductive` defines predicates only.
                 let lctx = self.m.lctx();
-                let (_, r) = self.m.forall_telescope_reducing(b);
+                let (_, r) = self.m.forall_telescope_reducing(b)?;
                 self.m.set_lctx(lctx);
                 if !matches!(self.m.st_ref().get(r), E::Sort(l) if l == LevelStore::ZERO) {
                     return err("`coinductive` keyword can only be used to define predicates");
@@ -134,7 +134,7 @@ impl<C: Core> Elab<C> {
         // Their values: the existential forms at the predicates themselves.
         let mut values = Vec::new();
         {
-            let (params, _) = self.forall_bounded(infos[0].ty, orig);
+            let (params, _) = self.forall_bounded(infos[0].ty, orig)?;
             let consts: Vec<Expr> = users.iter().map(|&u| {
                 let c = self.m.st().cnst(u, &us);
                 self.m.st().apps(c, &params)
@@ -179,6 +179,7 @@ impl<C: Core> Elab<C> {
             clique.push(PreDef {
                 ref_: d.clone(),
                 kind: DeclKind::Def,
+                example: false,
                 lparams: lparams.clone(),
                 modifiers: Modifiers {
                     compute_kind: self.decl_compute_kind(&mods, DeclKind::Def),
@@ -197,13 +198,12 @@ impl<C: Core> Elab<C> {
         let mut group = super::decl::PreDefGroup { recursive: true, members: clique.iter().map(|p| (p.name, p.modifiers.attrs.clone())).collect(), ..Default::default() };
         self.partial_fixpoint(&clique, Name::ANON, &mut group)?;
         self.commit_aux_since(before)?;
-        self.begin_predef_group(&group)?;
-        for p in &clique {
-            self.decl_attrs = true;
-            let applied = self.apply_decl_attrs_at(p.name, &p.modifiers.attrs, false);
-            self.decl_attrs = false;
-            applied?;
-        }
+        self.apply_predef_group_attrs(&group, |me, name, attrs| {
+            me.decl_attrs = true;
+            let applied = me.apply_decl_attrs_at(name, attrs, false);
+            me.decl_attrs = false;
+            applied
+        })?;
         self.coinductive_unfold_lemmas(users, &infos, orig, &us, exported)?;
         for (i, info) in infos.iter().enumerate() {
             let Kind::Induct { ctors, .. } = info.kind.clone() else { unreachable!() };
@@ -235,7 +235,7 @@ impl<C: Core> Elab<C> {
             let np = nparams as usize;
             let lctx = self.m.lctx();
             let r = (|| {
-                let (args, _) = self.m.forall_telescope_reducing(info.ty);
+                let (args, _) = self.m.forall_telescope_reducing(info.ty)?;
                 let params = args[..orig].to_vec();
                 let idx = args[np..].to_vec();
                 let lhs = self.m.st().cnst(users[i], us);
@@ -284,7 +284,7 @@ impl<C: Core> Elab<C> {
         let np = nparams as usize;
         let lctx = self.m.lctx();
         let r = (|| {
-            let (args, body) = self.forall_bounded(k.ty, np);
+            let (args, body) = self.forall_bounded(k.ty, np)?;
             let params = args[..orig].to_vec();
             let preds: Vec<Expr> = users.iter().map(|&u| {
                 let c = self.m.st().cnst(u, us);
@@ -336,7 +336,7 @@ impl<C: Core> Elab<C> {
         let ck = self.m.env().get(cases_on).cloned().expect("the flat type's casesOn");
         let lctx = self.m.lctx();
         let r = (|| {
-            let (params, _) = self.forall_bounded(info.ty, orig);
+            let (params, _) = self.forall_bounded(info.ty, orig)?;
             let preds: Vec<Expr> = users.iter().map(|&u| {
                 let c = self.m.st().cnst(u, us);
                 self.m.st().apps(c, &params)
@@ -375,7 +375,7 @@ impl<C: Core> Elab<C> {
             });
             let unfold = self.m.st().names.str(user, "functor_unfold");
             let eq_proof = self.m.st().cnst(unfold, us);
-            let (margs, goal_rest) = self.forall_bounded(goal_ty, 1);
+            let (margs, goal_rest) = self.forall_bounded(goal_ty, 1)?;
             let motive = margs[0];
             let E::Pi(_, _, motive_ty, _) = self.m.st_ref().get(applied_ty) else { return err("casesOn: a motive expected") };
             // The motive: `fun idx t => motive idx (Eq.mp h t)`, with `h : flat idx = p idx` (`replaceLocalDecl`).
@@ -405,12 +405,12 @@ impl<C: Core> Elab<C> {
                 r?
             };
             original = self.m.st().app(original, motive_val);
-            let (indices, goal_rest) = self.forall_bounded(goal_rest, nindices as usize);
+            let (indices, goal_rest) = self.forall_bounded(goal_rest, nindices as usize)?;
             original = self.m.st().apps(original, &indices);
-            let (targs, _) = self.forall_bounded(goal_rest, 1);
+            let (targs, _) = self.forall_bounded(goal_rest, 1)?;
             let target = targs[0];
             let oty = self.m.infer(original)?;
-            let oty = self.m.whnf(oty);
+            let oty = self.m.whnf(oty)?;
             let E::Pi(_, _, major_ty, _) = self.m.st_ref().get(oty) else { return err("casesOn: a major premise expected") };
             let (e_new, prf, _) = self.rewrite_coinductive_type(major_ty, eq_proof, true)?;
             let major = self.eq_mpr_hinted(major_ty, e_new, prf, target)?;
@@ -446,7 +446,7 @@ impl<C: Core> Elab<C> {
         let us: Vec<Level> = k.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let lctx = self.m.lctx();
         let r = (|| {
-            let (fvars, body) = self.m.forall_telescope_reducing(k.ty);
+            let (fvars, body) = self.m.forall_telescope_reducing(k.ty)?;
             if !matches!(self.m.st_ref().get(body), E::Sort(l) if l == LevelStore::ZERO) {
                 return err("mk_iff only applies to prop-valued declarations");
             }
@@ -705,7 +705,7 @@ impl<C: Core> Elab<C> {
         let mut e = self.m.st().cnst(c, us);
         let mut t = self.m.infer(e)?;
         for a in given {
-            let t2 = self.m.whnf(t);
+            let t2 = self.m.whnf(t)?;
             let E::Pi(_, _, d, b) = self.m.st_ref().get(t2) else { return err("mk_iff: constructor arity") };
             let a = match a {
                 Some(a) => a,
@@ -724,7 +724,7 @@ impl<C: Core> Elab<C> {
         if n <= 1 {
             return self.prove_disjunct(t, kept, neqs);
         }
-        let t = self.m.whnf_r(t);
+        let t = self.m.whnf_r(t)?;
         let (_, args) = self.m.st().app_args(t);
         let [a, b] = args[..] else { return err("mk_iff: a disjunction expected") };
         if j == 0 {

@@ -63,6 +63,11 @@ pub fn lean_name<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
 /// The size of `MetaHost`'s name memos, direct-mapped tables: 4096 entries each.
 pub(super) const NAME_MEMO_BITS: u32 = 12;
 
+/// Intern a borrowed Lean name in the elaborator's name store.
+pub(super) fn native_name_ref<C: Core>(h: &mut MetaHost<C>, name: Ref<lean_rt::views::Name>) -> Name {
+    native_name(h, name.raw())
+}
+
 /// The native name of a Lean name. A persistent object is never freed, so its address names it for the run (in
 /// `persistent_name_memo`, else `native_names`); any other is found by its cached hash in `name_memo` when the entry
 /// there has its components.
@@ -70,7 +75,7 @@ pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
     if is_scalar(o) {
         return Name::ANON;
     }
-    let persistent = unsafe { (*o).rc == 0 };
+    let persistent = unsafe { ref_count(o) == 0 };
     let address = o as usize;
     let persistent_slot = address.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - NAME_MEMO_BITS);
     if persistent {

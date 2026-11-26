@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # remote/validate.sh SHA OUT: bench/validate.sh's suites on commit SHA, with the parts spread over the pool's
-# validation VMs (role `validate` in pool.tsv, one lane of parts per VM, each lane leasing its own). Lane 0 builds SHA
-# (elab/build.sh and the meta layer's image) and hands the binary and the image to the others, which lease their VMs
-# five minutes into the build; each runs its lane's parts with this checkout's validate-part.sh; OUT here gets the
+# validation VMs (role `validate` in pool.tsv, one lane per VM, each lane leasing its own). Lane 0 builds SHA (the
+# measure profile's build and the meta layer's image) and hands the binary and the image to the others, which lease
+# their VMs five minutes into the build; each lane takes parts from one queue, longest first, as its VM comes free,
+# and runs them with this checkout's validate-part.sh; OUT here gets the
 # parts' results and logs, and validate-board.sh's boards and passes.txt, as bench/validate.sh writes them. Run it as
 # a systemd user unit.
 set -euo pipefail
@@ -25,10 +26,11 @@ echo "$sha" > "$out/revision"
 # 90), and say so. A part that ends incomplete (run_part, part_incomplete: an exit status other than
 # 0, results missing lines or modules, or out of memory) runs again on a VM of its own; one that is incomplete again is
 # listed in OUT/incomplete.txt, and its partial results never reach OUT.
-lanes=(
-  "term verification-comppoly verification-compstark verification-aeneas files-comppoly perf-comppoly rc-check heap-check interp"
-  "files-aeneas files-compstark perf-aeneas perf-compstark rc-check-interp fixtures"
-)
+# The parts, longest first: the lanes take them from one queue as their VMs come free (next_part), so that the long ones
+# start early and no lane idles while another has parts left.
+order=(selfhost fixtures rc-check perf-compstark rc-check-interp files-compstark files-comppoly perf-comppoly files-aeneas
+  perf-aeneas heap-check interp verification-compstark verification-comppoly term verification-aeneas)
+lanes=(0 1)
 perf_tree=/home/agent/validate/performance
 # Full-project file builds run in 8 lanes, the parallel build as it runs on 8 cores, and the other parts in one, as the
 # guards do: a lane count that followed the VM's free memory would make runs incomparable.
@@ -36,7 +38,7 @@ full_lanes=8
 perf_suite=$( { cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py"; echo "lanes $full_lanes"; } | sha256sum | cut -d' ' -f1)
 start=$(date +%s)
 # The parts, and (complete.txt) those that completed: validate-board.sh leaves out the others.
-for l in "${lanes[@]}"; do for g in $l; do printf '%s\n' ${g//+/ }; done; done > "$out/parts.txt"
+printf '%s\n' "${order[@]}" > "$out/parts.txt"
 # Every lane and rerun reads the same pinned generation.
 echo "shared data generation $SHARED_PINNED" >> "$out/timing.txt"
 products=$(mktemp -d)
@@ -70,16 +72,18 @@ machine() {
     echo "$cpu $type" | sed 's/^ *//; s/[^A-Za-z0-9]\+/-/g; s/-$//'
 }
 
-# lane I: lease a VM (each lane has its home VM, which keeps its caches warm) and run lane I's parts there; lane 0
-# builds first. The VM is released when the lane ends, however it ends.
-# lane I [PARTS]: lane I's parts (or PARTS) on a VM it leases for key validate-lane-I.
+# lane I [PARTS]: lease a VM for key validate-lane-I (each lane has its home VM, which keeps its caches warm) and run
+# there the parts of the lanes' shared queue as they come (or PARTS, a rerun's); lane 0 builds first. The VM is
+# released when the lane ends, however it ends.
 lane() {
   local i=$1 parts id group part t vtype rerun tree=/home/agent/validate/tree partsh=/home/agent/validate/validate-part.sh
-  if [ $# -gt 1 ]; then parts=$2; else parts=${lanes[$1]}; fi
+  # The lanes' shared queue, or a rerun's own.
+  local queue=$products/queue
+  if [ $# -gt 1 ]; then queue=$products/queue-$i; printf '%s\n' $2 > "$queue"; fi
   # Parts an earlier, stopped run of SHA completed are taken over (below); a lane with nothing left leases nothing,
   # except lane 0 while another lane still needs its build.
   local todo=
-  for part in ${parts//+/ }; do grep -qx "$part" "$out/complete.txt" 2>/dev/null || todo=1; done
+  for part in $(cat "$queue"); do grep -qx "$part" "$out/complete.txt" 2>/dev/null || todo=1; done
   if [ -z "$todo" ]; then
     [ "$i" = 0 ] && grep -vqxF -f <(cat "$out/complete.txt"; echo) "$out/parts.txt" || return 0
   fi
@@ -120,15 +124,15 @@ lane() {
     # Lean code runs from native code (leap-elab's default), which shapes the instructions too.
     echo "native on" >> "$out/cpus.txt"
     echo "performance-suite $perf_suite" >> "$out/cpus.txt"
-    if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && (cd lean-meta && lake build -q) && ./native.sh target/measure/leap-elab" > "$out/build.log" 2>&1; then
-      vm_rsync "$id" -a "$id:$tree/elab/target/measure/leap-elab" "$id:$tree/elab/target/measure/native" "$products/"
+    # One build, the measured one (the measure profile, without profile-guided passes), for every part: the binary the
+    # performance parts measure is the one the others run.
+    if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && RUSTFLAGS=-Ctarget-cpu=x86-64-v3 cargo build --profile measure -q --target-dir target/performance && (cd lean-meta && lake build -q) && ./native.sh target/performance/measure/leap-elab" > "$out/build.log" 2>&1; then
+      vm_rsync "$id" -a "$id:$tree/elab/target/performance/measure/leap-elab" "$id:$tree/elab/target/performance/measure/native" "$products/"
       # The parts run the elaborator at target/release (validate-part.sh), as the other lane's VM gets it.
-      vm_ssh "$id" "mkdir -p $tree/elab/target/release && cp -a $tree/elab/target/measure/leap-elab $tree/elab/target/measure/native $tree/elab/target/release/"
+      vm_ssh "$id" "mkdir -p $tree/elab/target/release && cp -a $tree/elab/target/performance/measure/leap-elab $tree/elab/target/performance/measure/native $tree/elab/target/release/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
-      if vm_ssh_for 1200 "$id" ". /home/agent/.remote-env && cd $tree/elab && RUSTFLAGS=-Ctarget-cpu=x86-64-v3 cargo build --profile measure -q --target-dir target/performance && ./native.sh target/performance/measure/leap-elab" > "$out/performance-build.log" 2>&1; then
-        vm_rsync "$id" -a "$id:$tree/elab/target/performance/measure/leap-elab" "$products/leap-elab-perf"
-        vm_rsync "$id" -a "$id:$tree/elab/target/performance/measure/native/" "$products/native-perf/"
-      fi
+      cp -a "$products/leap-elab" "$products/leap-elab-perf"
+      cp -a "$products/native" "$products/native-perf"
       touch "$products/built"
     else
       touch "$products/failed"
@@ -147,42 +151,39 @@ lane() {
     vm_rsync "$id" -a "$products/leap-elab-perf" "$id:$perf_tree/elab/target/release/leap-elab"
     vm_rsync "$id" -a "$products/native-perf/" "$id:$perf_tree/elab/target/release/native/"
   fi
-  for group in $parts; do
-    for part in ${group//+/ }; do
-      ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
-      (
-        t=$(date +%s)
-        oom=$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")
-        status=$(run_part "$id" "$part")
-        # Lost with its VM (unreachable for 10 minutes): the VM's failure; the part runs again on another slot (below).
-        [ "$status" != 255 ] || vm_failed "$id" "validation part $part lost its connection"
-        why=$(part_incomplete "$id" "$part" "$status")
-        state=$(bo info "$id" | jq -r .sandbox.state)
-        cpu=$(sed -n 's/^model name[[:space:]]*: //p' "$out/part-$part.log" | head -1)
-        echo "$part on $id ($cpu, $vtype): $(elapsed $t), exit $status, VM $state${why:+, incomplete: $why}" >> "$out/timing.txt"
-        echo "$part $cpu, $vtype" >> "$out/cpus.txt"
-        [ "$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")" = "$oom" ] || why="ran out of memory${why:+, $why}"
-        [ "$part" = "${part#perf-}" ] || [ -s "$products/leap-elab-perf" ] || why="release build failed"
-        [ -n "$why" ] || echo "$part" >> "$out/complete.txt"
-        if [ -n "$why" ]; then
-          # Its partial results never reach the board; on its first try it runs again on a VM of its own.
-          vm_ssh "$id" "$(part_results "$part" | sed 's|^|rm -rf |')" || true
-          if [ "${i#rerun-}" = "$i" ]; then
-            echo "$part" >> "$products/rerun-$i"
-            say "validation part $part on $id is incomplete ($why); it runs again on a VM of its own"
-          else
-            echo "$part: $why" >> "$out/incomplete.txt"
-            say "validation part $part is incomplete again ($why); the board leaves it out"
-          fi
+  while part=$(next_part "$queue"); [ -n "$part" ]; do
+    ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
+    (
+      t=$(date +%s)
+      oom=$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")
+      status=$(run_part "$id" "$part")
+      # Lost with its VM (unreachable for 10 minutes): the VM's failure; the part runs again on another slot (below).
+      [ "$status" != 255 ] || vm_failed "$id" "validation part $part lost its connection"
+      why=$(part_incomplete "$id" "$part" "$status")
+      state=$(bo info "$id" | jq -r .sandbox.state)
+      cpu=$(sed -n 's/^model name[[:space:]]*: //p' "$out/part-$part.log" | head -1)
+      echo "$part on $id ($cpu, $vtype): $(elapsed $t), exit $status, VM $state${why:+, incomplete: $why}" >> "$out/timing.txt"
+      echo "$part $cpu, $vtype" >> "$out/cpus.txt"
+      [ "$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")" = "$oom" ] || why="ran out of memory${why:+, $why}"
+      [ "$part" = "${part#perf-}" ] || [ -s "$products/leap-elab-perf" ] || why="release build failed"
+      [ -n "$why" ] || echo "$part" >> "$out/complete.txt"
+      if [ -n "$why" ]; then
+        # Its partial results never reach the board; on its first try it runs again on a VM of its own.
+        vm_ssh "$id" "$(part_results "$part" | sed 's|^|rm -rf |')" || true
+        if [ "${i#rerun-}" = "$i" ]; then
+          echo "$part" >> "$products/rerun-$i"
+          say "validation part $part on $id is incomplete ($why); it runs again on a VM of its own"
+        else
+          echo "$part: $why" >> "$out/incomplete.txt"
+          say "validation part $part is incomplete again ($why); the board leaves it out"
         fi
-      ) &
-    done
-    wait
+      fi
+    )
   done
   # The parts' results that validate-board.sh reads and keeps, and their logs.
   vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
     --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/files/*/trace.jsonl' --include='/files/*/wall.json' --include='/files/*.stock-wall.json' --include='/performance/files/*/trace.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
-    --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/heap-check/*/status.jsonl' --include='/heap-check/*/memory*.json*' --include='/heap-check/*.report' --include='/interp/*.report' --include='/fixtures/results.jsonl' --include='/fixtures/*.report' --exclude='*' "$id:$out/" "$out/"
+    --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/heap-check/*/status.jsonl' --include='/heap-check/*/memory*.json*' --include='/heap-check/*.report' --include='/interp/*.report' --include='/fixtures/results.jsonl' --include='/fixtures/*.report' --include='/selfhost/report' --include='/selfhost/tests/ours-0.jsonl' --include='/selfhost/core/summary.json' --include='/selfhost/core/build/status.jsonl' --exclude='*' "$id:$out/" "$out/"
   vm_ssh "$id" "rm -rf $out"
   # The wall times' machine, and stock's baselines measured on it, into the store.
   local m f p
@@ -205,12 +206,21 @@ lane() {
   wait
 }
 
+# next_part QUEUE: take the first line of QUEUE (a file the lanes share), or nothing when it is empty.
+next_part() {
+  (
+    flock 9
+    head -1 "$1"
+    sed -i 1d "$1"
+  ) 9>> "$1.lock"
+}
+
 # run_part ID PART: validate-part.sh PART on VM ID, detached there (its own session, its log and exit status in files
 # beside OUT), so that a dropped connection costs a reconnect, not the part; prints its exit status (124 when it has
 # not ended after 45 minutes (the fixture suite: 90), 255 when the VM cannot be reached for 10 minutes on end). Its log goes to part-PART.log.
 run_part() {
   local id=$1 part=$2 f=$out/.part-$2 t down=0 status checkout=$tree targets= lanes=1 stock= m limit=2700
-  [ "$part" != fixtures ] || limit=5400
+  [ "$part" != fixtures ] && [ "$part" != selfhost ] || limit=5400
   [[ $part = files-* ]] && lanes=$full_lanes
   if [[ $part = files-* ]] && m=$(machine "$id") &&
     [ "$(jq -r .key "$stock_store/$m/${part#files-}.json" 2>/dev/null)" != "$(stock_key "${part#files-}")" ]; then
@@ -221,6 +231,7 @@ run_part() {
     checkout=$perf_tree
     targets=$(awk -v p="${part#perf-}" '$1 == p {print $2}' "$repo/bench/file-build/guards.txt" | paste -sd ' ' -)
   fi
+  [ "$part" != selfhost ] || targets=$("$repo/bench/lean-tests/sample.sh" | paste -sd ' ' -)
   vm_ssh "$id" "rm -f $f.*; setsid nohup bash -c 'echo \$\$ > $f.pgid; . /home/agent/.remote-env; grep -m1 \"model name\" /proc/cpuinfo; /usr/bin/time -f \"peak %M KB, %e s\" env LEAP_BUILD_LANES=$lanes $stock $partsh $checkout $out $part $targets; echo \$? > $f.status.tmp; mv $f.status.tmp $f.status' > $f.log 2>&1 < /dev/null &" || { echo 255; return; }
   t=$(date +%s)
   while :; do
@@ -248,6 +259,7 @@ part_results() {
     rc-check|rc-check-interp|heap-check) echo "$out/$1" ;;
     interp) echo "$out/interp" ;;
     fixtures) echo "$out/fixtures" ;;
+    selfhost) echo "$out/selfhost" ;;
   esac
 }
 
@@ -256,7 +268,8 @@ part_results() {
 # the build's final summary line), or, for rc-check, rc-check-interp and heap-check, each project's build has its final summary
 # line or a report, or,
 # for interp, each side has Aeneas's verification results and its build's final summary line, or, for fixtures, the suite
-# did not build or its run has libtest's final summary.
+# did not build or its run has libtest's final summary, or, for selfhost, the toolchain did not build or both its runs
+# have results.
 part_incomplete() {
   local id=$1 part=$2 status=$3 s=/home/agent/code/leap-scratch
   [ "$status" = 0 ] || { echo "exit $status"; return; }
@@ -273,6 +286,7 @@ part_incomplete() {
       vm_ssh "$id" "for artifact in status.jsonl memory.json memory-samples.jsonl; do test -s $out/performance/files/$p/\$artifact || echo \"missing \$artifact\"; done" ;;
     rc-check|rc-check-interp|heap-check) vm_ssh "$id" "for p in aeneas comppoly compstark; do [ -e $out/$part/\$p.report ] || grep -q '^file build: ' $out/$part/\$p.log 2>/dev/null || echo \"\$p: no final summary\"; done" ;;
     fixtures) vm_ssh "$id" "[ -e $out/fixtures/build.report ] || grep -q '^test result: ' $out/fixtures.log 2>/dev/null || echo 'no test result'" ;;
+    selfhost) vm_ssh "$id" "[ -e $out/selfhost/report ] || { [ -s $out/selfhost/tests/ours-0.jsonl ] || echo 'no Lean-test results'; [ -s $out/selfhost/core/summary.json ] || echo 'no core summary'; }" ;;
     interp) vm_ssh "$id" "for x in native off; do [ -s $out/interp/\$x/verification/tac/aeneas/gate.jsonl ] || echo \"\$x: no verification results\"; grep -q '^file build: ' $out/interp/\$x/files.log 2>/dev/null || echo \"\$x: no final summary\"; done" ;;
   esac | tr '\n' ';' | sed 's/;$//; s/;/; /g'
 }
@@ -299,8 +313,9 @@ for prev in "$(dirname "$out")"/*; do
   done
 done
 
+printf '%s\n' "${order[@]}" > "$products/queue"
 pids=()
-for i in "${!lanes[@]}"; do
+for i in "${lanes[@]}"; do
   (lane "$i") & pids+=($!)
 done
 # A builder lane that dies before handing over the build lets the others go.
