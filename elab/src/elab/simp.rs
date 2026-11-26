@@ -4737,12 +4737,29 @@ impl<C: Core> Elab<C> {
     pub(crate) fn simp_location(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<super::simp_stats::SimpStats> {
         let g = self.main_goal_pub(goals)?;
         let (hyps, target) = self.simp_location_targets(&self.expand_location(loc), g)?;
-        let (r, stats) = self.simp_goal(ctx, g, target, &hyps, Default::default())?;
+        let (r, stats) = self.with_goal_type_check_note(g, |me| me.simp_goal(ctx, g, target, &hyps, Default::default()))?;
         match r {
             Some((_, ng)) => goals[0] = ng,
             None => { goals.remove(0); }
         }
         Ok(stats)
+    }
+
+    /// `withInstancesTypeCheckNote`: on failure check the original goal lazily in its own local context.
+    fn with_goal_type_check_note<T>(&mut self, g: u32, run: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let goal = self.m.mdecl(g);
+        let (target, lctx) = (goal.ty, goal.lctx);
+        match run(self) {
+            Err(ex @ Ex::Error(_)) if !ex.is_runtime() => {
+                let Ex::Error(msg) = ex else { unreachable!() };
+                let outer = self.m.lctx();
+                self.m.set_lctx(lctx);
+                let msg = self.with_rewrite_diagnostic(msg, "Leap.withInstancesNote", &[target]);
+                self.m.set_lctx(outer);
+                Err(Ex::Error(msg))
+            }
+            result => result,
+        }
     }
 
     /// Lean's `simpGoal`: the hypotheses `hyps` and (when `target`) the target of `g` simplified, the statistics
@@ -4950,6 +4967,10 @@ impl<C: Core> Elab<C> {
     /// changed one) are asserted anew and the old ones cleared where possible.
     pub(super) fn tac_simp_all(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
         let g = self.main_goal_pub(goals)?;
+        self.with_goal_type_check_note(g, |me| me.tac_simp_all_at(stx, g, goals))
+    }
+
+    fn tac_simp_all_at(&mut self, stx: &Syntax, g: u32, goals: &mut Vec<u32>) -> R<()> {
         let only = stx.arg(3).nargs() > 0;
         if Self::discharger(&stx.arg(2)).is_some() {
             return err("Tactic `simp_all` does not support the `discharger` option");
@@ -5209,11 +5230,13 @@ impl<C: Core> Elab<C> {
     /// one becomes `False`, a hypothesis cleared when it becomes `True`, its type replaced otherwise;
     /// then the target as `dsimp` does it.
     fn dsimp_at(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<()> {
-        let mut g = self.main_goal_pub(goals)?;
-        self.goal_type(g);
-        // Lean's `dsimpLocation`/`dsimpGoal`: the hypotheses by their place in the context, which
-        // `replace_local_defeq` keeps.
+        let g = self.main_goal_pub(goals)?;
         let (xs, target) = self.simp_location_targets(&self.expand_location(loc), g)?;
+        self.with_goal_type_check_note(g, |me| me.dsimp_at_core(ctx, g, &xs, target, goals))
+    }
+
+    fn dsimp_at_core(&mut self, ctx: &mut SimpCtx, mut g: u32, xs: &[u32], target: bool, goals: &mut Vec<u32>) -> R<()> {
+        // `dsimpGoal`: the hypotheses by their place in the context, which `replace_local_defeq` keeps.
         let order = self.m.ctx_fvars(self.m.lctx());
         let places: Vec<usize> = xs.iter().filter_map(|x| order.iter().position(|y| y == x)).collect();
         let mut progress = false;
