@@ -382,7 +382,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getIntValue?`: `OfNat.ofNat Int n _`, or its negation.
-    fn int_value(&mut self, e: Expr) -> R<Option<i128>> {
+    pub(super) fn int_value(&mut self, e: Expr) -> R<Option<i128>> {
         if let Some((n, _)) = self.of_nat_lit_value(e, "Int")? {
             return Ok(Some(n as i128));
         }
@@ -407,7 +407,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getFinValue?`: `OfNat.ofNat (Fin n) k _` with `n` reducing to a positive literal, as `(n, k mod n)`.
-    fn fin_value(&mut self, e: Expr) -> R<Option<(u64, u64)>> {
+    pub(super) fn fin_value(&mut self, e: Expr) -> R<Option<(u64, u64)>> {
         let (k, ty) = crate::or_none!(self.of_nat_lit_value(e, "Fin")?);
         let n = crate::or_none!(self.type_arg(ty));
         let n = self.whnf_default(n)?;
