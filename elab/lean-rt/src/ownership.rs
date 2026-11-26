@@ -458,9 +458,13 @@ impl<H: crate::interp::Host> crate::interp::Rt<H> {
     /// Check function `f`'s ownership discipline when it runs from an IR declaration: a violation ends the process
     /// with a report.
     pub(crate) fn check_function(&mut self, f: u32) {
-        struct Res<'a, H: crate::interp::Host>(&'a mut crate::interp::Rt<H>);
+        struct Res<'a, H: crate::interp::Host>(&'a mut crate::interp::Rt<H>, Vec<u32>);
         impl<H: crate::interp::Host> Resolve for Res<'_, H> {
-            fn fun(&mut self, name: crate::obj::O) -> u32 { self.0.fun_id(name) }
+            fn fun(&mut self, name: crate::obj::O) -> u32 {
+                let g = self.0.fun_id(name);
+                self.1.push(g);
+                g
+            }
         }
         let fun = &self.fns[f as usize];
         let name = crate::name::name_string(fun.name);
@@ -468,7 +472,14 @@ impl<H: crate::interp::Host> crate::interp::Rt<H> {
             return;
         }
         let head = self.fns[f as usize].head.take().unwrap();
-        let code = unsafe { decode_code(&head, &mut Res(self)) };
+        let mut res = Res(self, Vec::new());
+        let code = unsafe { decode_code(&head, &mut res) };
+        // The callees' declarations, as calling them adds them: their parameters' borrow flags.
+        for g in std::mem::take(&mut res.1) {
+            if self.fns[g as usize].head.is_none() {
+                let _ = H::resolve(self, g);
+            }
+        }
         let params = |g: u32| self.fns[g as usize].head.as_ref().map(|h| h.params.clone());
         let callee = |g: u32| crate::name::name_string(self.fns[g as usize].name);
         let r = check(&code, &head.params, &params, &callee);
