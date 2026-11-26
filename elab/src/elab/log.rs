@@ -81,6 +81,9 @@ pub(super) struct MessageLog {
     /// The snapshot tasks logged so far; `None` when there are none or, in a native call from Lean code, when they
     /// are the caller's still.
     pub(super) snapshot_tasks: Option<LeanSnapshotTasks>,
+    /// Whether the log a task's log started from had errors: they count for `has_errors`, and the task doesn't
+    /// report them again (`wrapAsyncAsSnapshot`'s `markAllReported`).
+    pub(super) reported_errors: bool,
 }
 
 #[derive(Default, Clone)]
@@ -91,7 +94,7 @@ struct Entries {
 
 impl MessageLog {
     pub fn len(&self) -> usize { self.entries.as_ref().map_or(0, |log| log.items.len()) }
-    pub(super) fn has_errors(&self) -> bool { self.entries.as_ref().is_some_and(|log| log.errors != 0) }
+    pub(super) fn has_errors(&self) -> bool { self.reported_errors || self.entries.as_ref().is_some_and(|log| log.errors != 0) }
 
     pub fn push(&mut self, message: Message) { self.push_shared(Rc::new(message)); }
 

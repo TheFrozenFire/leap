@@ -285,16 +285,49 @@ mod tests {
         rt.typed_fn(f)
     }
 
-    /// The constructor's own result for `actual`'s native construction equals Lean's (`expected`) in every field and
-    /// its computed data.
-    fn same_node<T>(expected: Ref<T>, actual: Ref<T>) {
-        assert_eq!(expected.obj_tag(), actual.obj_tag());
-        if expected.is_scalar() { return assert!(expected.same(actual)); }
-        let (e, a) = (expected.erase(), actual.erase());
-        assert_eq!(e.num_objs(), a.num_objs());
-        let n = e.num_objs();
-        for i in 0..n { assert!(e.field(i).same(a.field(i))); }
-        assert_eq!(e.scalar_field::<u64>(n, 0), a.scalar_field::<u64>(n, 0));
+    fn same_level_node(expected: Ref<lean::Level>, actual: Ref<lean::Level>, rt: &mut Rt<H<Native>>) {
+        assert_eq!(level_data_of(rt, expected).unwrap(), level_data_of(rt, actual).unwrap());
+        let same = match (expected.view(rt).unwrap(), actual.view(rt).unwrap()) {
+            (LevelView::Zero, LevelView::Zero) => true,
+            (LevelView::Succ(a), LevelView::Succ(b)) => a.field0(rt).unwrap().same(b.field0(rt).unwrap()),
+            (LevelView::Max(a), LevelView::Max(b)) => a.field0(rt).unwrap().same(b.field0(rt).unwrap()) && a.field1(rt).unwrap().same(b.field1(rt).unwrap()),
+            (LevelView::Imax(a), LevelView::Imax(b)) => a.field0(rt).unwrap().same(b.field0(rt).unwrap()) && a.field1(rt).unwrap().same(b.field1(rt).unwrap()),
+            (LevelView::Param(a), LevelView::Param(b)) => a.field0(rt).unwrap().same(b.field0(rt).unwrap()),
+            (LevelView::Mvar(a), LevelView::Mvar(b)) => a.field0(rt).unwrap().same(b.field0(rt).unwrap()),
+            _ => false,
+        };
+        assert!(same);
+    }
+
+    fn same_expr_node(expected: E, actual: E, rt: &mut Rt<H<Native>>) {
+        assert_eq!(expr_data(rt, expected).unwrap(), expr_data(rt, actual).unwrap());
+        let same = match (expected.view(rt).unwrap(), actual.view(rt).unwrap()) {
+            (ExprView::Sort(a), ExprView::Sort(b)) => a.u(rt).unwrap().same(b.u(rt).unwrap()),
+            (ExprView::Const(a), ExprView::Const(b)) => a.decl_name(rt).unwrap().same(b.decl_name(rt).unwrap()) && a.us(rt).unwrap().same(b.us(rt).unwrap()),
+            (ExprView::Fvar(a), ExprView::Fvar(b)) => a.fvar_id(rt).unwrap().same(b.fvar_id(rt).unwrap()),
+            (ExprView::Mvar(a), ExprView::Mvar(b)) => a.mvar_id(rt).unwrap().same(b.mvar_id(rt).unwrap()),
+            (ExprView::Lam(a), ExprView::Lam(b)) => {
+                a.binder_name(rt).unwrap().same(b.binder_name(rt).unwrap())
+                    && a.binder_type(rt).unwrap().same(b.binder_type(rt).unwrap())
+                    && a.body(rt).unwrap().same(b.body(rt).unwrap())
+                    && a.binder_info(rt).unwrap() == b.binder_info(rt).unwrap()
+            }
+            (ExprView::ForallE(a), ExprView::ForallE(b)) => {
+                a.binder_name(rt).unwrap().same(b.binder_name(rt).unwrap())
+                    && a.binder_type(rt).unwrap().same(b.binder_type(rt).unwrap())
+                    && a.body(rt).unwrap().same(b.body(rt).unwrap())
+                    && a.binder_info(rt).unwrap() == b.binder_info(rt).unwrap()
+            }
+            (ExprView::LetE(a), ExprView::LetE(b)) => {
+                a.decl_name(rt).unwrap().same(b.decl_name(rt).unwrap())
+                    && a.type_(rt).unwrap().same(b.type_(rt).unwrap())
+                    && a.value(rt).unwrap().same(b.value(rt).unwrap())
+                    && a.body(rt).unwrap().same(b.body(rt).unwrap())
+                    && a.nondep(rt).unwrap() == b.nondep(rt).unwrap()
+            }
+            _ => false,
+        };
+        assert!(same);
     }
 
     #[test]
@@ -403,37 +436,21 @@ mod tests {
             for (name, bi) in queries {
                 let f = super::super::super::fun(rt, &format!("Lean.Expr.{name}"));
                 let probe = Box::leak(Box::new(Prog { ops: vec![Op::Bi2 { x: 1, bi, y: 0, z: 0, n: 1, f }, Op::Ret { y: 1 }], args: vec![], tables: vec![], nvars: 2, np: 1, erased: false }));
-                // The IR's results, then the probe's.
-                let mut run = |rt: &mut Rt<H<Native>>, probe: Option<&'static Prog>| -> Vec<Obj> {
-                    let original = probe.map(|p| rt.fns[f as usize].code.replace(p));
-                    let out = match bi {
-                        Bi::ExprAppFn { .. } => {
-                            let f: Fun<(Ref<lean::Expr>,), Obj<lean::Expr>> = rt.typed_fn(f);
-                            pool.iter().map(|e| rt.call_fn_ir(f, (e.borrow(),)).unwrap().erase()).collect()
-                        }
-                        Bi::ExprAppNumArgs { .. } => {
-                            let f: Fun<(Ref<lean::Expr>,), Obj<Nat>> = rt.typed_fn(f);
-                            pool.iter().map(|e| rt.call_fn_ir(f, (e.borrow(),)).unwrap().erase()).collect()
-                        }
-                        _ => {
-                            let f: Fun<(Ref<lean::Expr>,), u8> = rt.typed_fn(f);
-                            pool.iter().map(|e| Obj::scalar(rt.call_fn_ir(f, (e.borrow(),)).unwrap() as usize)).collect()
-                        }
-                    };
-                    if let Some(original) = original { rt.fns[f as usize].code = original; }
-                    out
-                };
-                let expected = run(rt, None);
-                let actual = run(rt, Some(probe));
-                for (x, y) in expected.iter().zip(&actual) {
-                    if matches!(bi, Bi::ExprAppFn { .. }) {
-                        // Both are terms: the probe's head and the IR's may be a handle and an object.
-                        let (x, y) = (x.clone(), y.clone());
-                        let (x, y): (Obj<lean::Expr>, Obj<lean::Expr>) = unsafe { (x.cast(), y.cast()) };
-                        assert!(eq(rt, x.borrow(), y.borrow(), false).unwrap(), "{name}");
-                    } else {
-                        assert!(x.borrow().same(y.borrow()), "{name}");
-                    }
+                fn compare<T: lean_rt::typed::Param>(
+                    rt: &mut Rt<H<Native>>, id: u32, probe: &'static Prog, pool: &[Obj<lean::Expr>],
+                    mut equal: impl FnMut(&mut Rt<H<Native>>, T, T) -> bool, name: &str,
+                ) {
+                    let f: Fun<(E<'static>,), T> = typed(rt, id);
+                    let expected: Vec<_> = pool.iter().map(|e| rt.call_fn_ir(f, (e.borrow(),)).unwrap()).collect();
+                    let original = rt.fns[id as usize].code.replace(probe);
+                    let actual: Vec<_> = pool.iter().map(|e| rt.call_fn_ir(f, (e.borrow(),)).unwrap()).collect();
+                    rt.fns[id as usize].code = original;
+                    for (x, y) in expected.into_iter().zip(actual) { assert!(equal(rt, x, y), "{name}"); }
+                }
+                match bi {
+                    Bi::ExprAppFn { .. } => compare(rt, f, probe, &pool, |rt, x: Obj<lean::Expr>, y: Obj<lean::Expr>| eq(rt, x.borrow(), y.borrow(), false).unwrap(), name),
+                    Bi::ExprAppNumArgs { .. } => compare(rt, f, probe, &pool, |_, x: Obj<Nat>, y: Obj<Nat>| x.borrow().eq(y.borrow()), name),
+                    _ => compare(rt, f, probe, &pool, |_, x: u8, y: u8| x == y, name),
                 }
             }
             rt.host.set_test_elab(std::ptr::null_mut());
@@ -480,10 +497,24 @@ mod tests {
             }
             for n in 1..=8 {
                 compare(rt, n + 1, &|rt, f, ir| {
-                    let words: Vec<u64> = strings[..n].iter().map(|s| s.clone().into_raw() as u64).collect();
-                    let r = if ir { rt.call_ir(f, &words) } else { rt.call(f, &words) }.unwrap();
-                    // The words were references of their own; the result is the name the constructor gave.
-                    unsafe { Obj::from_raw(r as O).cast() }
+                    macro_rules! call {
+                        ($($i:literal),+) => {{
+                            let args = ($(strings[$i].clone(),)+);
+                            let f = typed(rt, f);
+                            if ir { rt.call_fn_ir(f, args) } else { rt.call_fn(f, args) }.unwrap()
+                        }};
+                    }
+                    match n {
+                        1 => call!(0),
+                        2 => call!(0, 1),
+                        3 => call!(0, 1, 2),
+                        4 => call!(0, 1, 2, 3),
+                        5 => call!(0, 1, 2, 3, 4),
+                        6 => call!(0, 1, 2, 3, 4, 5),
+                        7 => call!(0, 1, 2, 3, 4, 5, 6),
+                        8 => call!(0, 1, 2, 3, 4, 5, 6, 7),
+                        _ => unreachable!("a name constructor arity"),
+                    }
                 });
             }
             let mut suffixes = vec![anonymous(), parent.clone()];
@@ -502,11 +533,11 @@ mod tests {
                         if ir { rt.call_fn_ir(f, (prefix.borrow(), suffix.clone())) } else { rt.call_fn(f, (prefix.borrow(), suffix.clone())) }.unwrap()
                     });
                     compare(rt, 11, &|rt, f, ir| call2(rt, f, ir, prefix.clone().erase(), suffix.clone().erase()));
-                    let args = [prefix.borrow().raw() as u64, suffix.borrow().raw() as u64];
+                    let order = prefix.borrow().quick_cmp(suffix.borrow());
                     let expected = rt.call_fn_ir(lt, (prefix.borrow(), suffix.borrow())).unwrap();
-                    assert_eq!(Some(expected as u64), lean_rt::prog::eval_bi(lean_rt::prog::Bi::NameLt, args));
+                    assert_eq!(expected, u8::from(order.is_lt()));
                     let expected = rt.call_fn_ir(cmp, (prefix.borrow(), suffix.borrow())).unwrap();
-                    assert_eq!(Some(expected as u64), lean_rt::prog::eval_bi(lean_rt::prog::Bi::NameCmp, args));
+                    assert_eq!(expected, (order as i8 + 1) as u8);
                 }
             }
             let scoped = Obj::num(Obj::<lean::Name>::of_str("Names.scoped._@.Module._hyg"), Obj::small(17));
@@ -537,13 +568,13 @@ mod tests {
                 levels.push(rt.call_fn_ir(level1[0], (u,)).unwrap());
             }
             for f in level2 { levels.push(rt.call_fn_ir(f, (levels[1].clone(), levels[3].clone())).unwrap()); }
-            same_node(rt.call_fn_ir(level_name[0], (name.clone(),)).unwrap().borrow(), mk_level_param(name.clone()).borrow());
-            same_node(rt.call_fn_ir(level_name[1], (name.clone(),)).unwrap().borrow(), mk_level_mvar(name.clone()).borrow());
+            same_level_node(rt.call_fn_ir(level_name[0], (name.clone(),)).unwrap().borrow(), mk_level_param(name.clone()).borrow(), rt);
+            same_level_node(rt.call_fn_ir(level_name[1], (name.clone(),)).unwrap().borrow(), mk_level_mvar(name.clone()).borrow(), rt);
             for u in &levels {
-                same_node(rt.call_fn_ir(level1[0], (u.clone(),)).unwrap().borrow(), mk_level_succ(rt, u.clone()).unwrap().borrow());
+                same_level_node(rt.call_fn_ir(level1[0], (u.clone(),)).unwrap().borrow(), mk_level_succ(rt, u.clone()).unwrap().borrow(), rt);
                 for v in &levels {
                     for (imax, f) in [(false, level2[0]), (true, level2[1])] {
-                        same_node(rt.call_fn_ir(f, (u.clone(), v.clone())).unwrap().borrow(), mk_level_max(rt, imax, u.clone(), v.clone()).unwrap().borrow());
+                        same_level_node(rt.call_fn_ir(f, (u.clone(), v.clone())).unwrap().borrow(), mk_level_max(rt, imax, u.clone(), v.clone()).unwrap().borrow(), rt);
                     }
                 }
             }
@@ -553,13 +584,13 @@ mod tests {
             let mut lists = vec![Obj::<List<lean::Level>>::list_of(std::iter::empty())];
             for u in &levels {
                 lists.push(Obj::<List<lean::Level>>::cons(u.clone(), lists.last().unwrap().clone()));
-                same_node(rt.call_fn_ir(sort_ir, (u.clone(),)).unwrap().borrow(), mk_sort(rt, u.clone()).unwrap().borrow());
+                same_expr_node(rt.call_fn_ir(sort_ir, (u.clone(),)).unwrap().borrow(), mk_sort(rt, u.clone()).unwrap().borrow(), rt);
             }
             for us in &lists {
-                same_node(rt.call_fn_ir(const_ir, (name.clone(), us.clone())).unwrap().borrow(), mk_const(rt, name.clone(), us.clone()).unwrap().borrow());
+                same_expr_node(rt.call_fn_ir(const_ir, (name.clone(), us.clone())).unwrap().borrow(), mk_const(rt, name.clone(), us.clone()).unwrap().borrow(), rt);
             }
-            same_node(rt.call_fn_ir(var_ir[0], (name.clone(),)).unwrap().borrow(), mk_fvar(name.clone()).borrow());
-            same_node(rt.call_fn_ir(var_ir[1], (name.clone(),)).unwrap().borrow(), mk_mvar(name.clone()).borrow());
+            same_expr_node(rt.call_fn_ir(var_ir[0], (name.clone(),)).unwrap().borrow(), mk_fvar(name.clone()).borrow(), rt);
+            same_expr_node(rt.call_fn_ir(var_ir[1], (name.clone(),)).unwrap().borrow(), mk_mvar(name.clone()).borrow(), rt);
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
@@ -595,7 +626,7 @@ mod tests {
                         let expected = rt.call_fn_ir(f, (name.clone(), ty.clone(), body.clone(), bi)).unwrap();
                         let actual = mk_binding(rt, kind, name.clone(), ty.clone(), body.clone(), bi).unwrap();
                         assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap(), "kind {kind}, type {i}");
-                        same_node(expected.borrow(), actual.borrow());
+                        same_expr_node(expected.borrow(), actual.borrow(), rt);
                         let info = |rt: &mut Rt<H<Native>>, e: &Obj<lean::Expr>| match e.borrow().view(rt).unwrap() {
                             ExprView::Lam(v) => v.binder_info(rt).unwrap(),
                             ExprView::ForallE(v) => v.binder_info(rt).unwrap(),
@@ -607,7 +638,7 @@ mod tests {
                     let expected = rt.call_fn_ir(let_ir, (name.clone(), ty.clone(), value.clone(), body.clone(), nondep as u8)).unwrap();
                     let actual = mk_let(rt, name.clone(), ty.clone(), value.clone(), body.clone(), nondep).unwrap();
                     assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap(), "let, type {i}");
-                    same_node(expected.borrow(), actual.borrow());
+                    same_expr_node(expected.borrow(), actual.borrow(), rt);
                     let ExprView::LetE(v) = expected.borrow().view(rt).unwrap() else { unreachable!("a let") };
                     assert_eq!(v.nondep(rt).unwrap(), nondep);
                 }
