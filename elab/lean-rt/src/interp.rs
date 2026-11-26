@@ -67,8 +67,10 @@ enum Entry<H: Host> {
     /// A primitive, with the arguments it receives owned and the interpreter releases after it (bit `i` for argument
     /// `i`).
     Prim(Prim<H>, u64),
-    /// A constant's value, once computed (persistent).
+    /// A constant's persistent value, once computed.
     Const(u64),
+    /// A constant's shared value, kept alive by a permanent reference and retained for each caller.
+    ConstShared(u64),
     /// Native code, through its adapter.
     Native(crate::native::Adapter),
 }
@@ -966,7 +968,7 @@ impl<H: Host> Rt<H> {
 
     /// Whether `f`'s value is computed and cached (a constant).
     pub(crate) fn is_constant(&self, f: u32) -> bool {
-        matches!(self.entry[f as usize], Entry::Const(_))
+        matches!(self.entry[f as usize], Entry::Const(_) | Entry::ConstShared(_))
     }
 
     /// A closure of `g` with the owned arguments `args` (the IR's `pap`).
@@ -1474,8 +1476,10 @@ impl<H: Host> Rt<H> {
 
     /// The value of a nullary declaration: its initializer's result, or its body's, computed once.
     fn constant(&mut self, f: u32) -> R<u64> {
-        if let Entry::Const(v) = self.entry[f as usize] {
-            return Ok(v);
+        match self.entry[f as usize] {
+            Entry::Const(v) => return Ok(v),
+            Entry::ConstShared(v) => { inc(v as O); return Ok(v); }
+            _ => {}
         }
         let v = if let Some(&init) = self.inits.get(&f) {
             self.initializing += 1;
@@ -1504,7 +1508,11 @@ impl<H: Host> Rt<H> {
         if ret_obj {
             mark_persistent(v as O);
         }
-        self.entry[f as usize] = Entry::Const(v);
+        self.entry[f as usize] = if ret_obj && !is_scalar(v as O) && !(v as O).is_null() && unsafe { is_mt(v as O) } {
+            Entry::ConstShared(v)
+        } else {
+            Entry::Const(v)
+        };
         Ok(v)
     }
 
@@ -1823,9 +1831,10 @@ impl<H: Host> Rt<H> {
                         pc = ops;
                         continue;
                     }
-                    if let Entry::Const(v) = unsafe { *self.entry.get_unchecked(g as usize) } {
-                        wr!(x, v);
-                        continue;
+                    match unsafe { *self.entry.get_unchecked(g as usize) } {
+                        Entry::Const(v) => { wr!(x, v); continue; }
+                        Entry::ConstShared(v) => { inc(v as O); wr!(x, v); continue; }
+                        _ => {}
                     }
                     let v = self.invoke(g, fp, sl!(a, n))?;
                     wr!(x, v);
@@ -1833,6 +1842,7 @@ impl<H: Host> Rt<H> {
                 Op::Constant { x, f: g } => {
                     let value = match unsafe { *self.entry.get_unchecked(g as usize) } {
                         Entry::Const(value) => value,
+                        Entry::ConstShared(value) => { inc(value as O); value },
                         _ => self.invoke(g, fp, &[])?,
                     };
                     wr!(x, value);
@@ -3736,6 +3746,35 @@ mod tests {
         assert_eq!(rt.call(root, &[]).unwrap(), 42);
         assert!(rt.frames.is_empty());
         assert_eq!(rt.stack.top, 0);
+    }
+
+    #[test]
+    fn shared_constant_returns_an_owned_reference_on_every_call_path() {
+        let mut rt = Rt::new(TestHost);
+        let value = unsafe { alloc_ctor(0, 0, 0) };
+        mark_mt(value);
+        let constant = ir(&mut rt, "shared_constant", 0, vec![Op::ValRet { v: value as u64 }], vec![]);
+        rt.fns[constant as usize].head.as_mut().unwrap().ret = Ty::Object;
+        let via_constant = ir(&mut rt, "via_constant", 1, vec![
+            Op::Constant { x: 1, f: constant }, Op::Ret { y: 1 },
+        ], vec![]);
+        rt.fns[via_constant as usize].head.as_mut().unwrap().ret = Ty::Object;
+        let via_call = ir(&mut rt, "via_call", 1, vec![
+            Op::Fap { x: 1, f: constant, a: 0, n: 0 }, Op::Ret { y: 1 },
+        ], vec![]);
+        rt.fns[via_call as usize].head.as_mut().unwrap().ret = Ty::Object;
+
+        assert_eq!(rt.call(constant, &[]).unwrap() as O, value);
+        dec(value);
+        assert_eq!(unsafe { ref_count(value) }, -1);
+        for _ in 0..3 {
+            for f in [constant, via_constant, via_call] {
+                let result = rt.call(f, if f == constant { &[] } else { &[0] }).unwrap() as O;
+                assert_eq!(result, value);
+                dec(result);
+                assert_eq!(unsafe { ref_count(value) }, -1);
+            }
+        }
     }
 
     #[test]
