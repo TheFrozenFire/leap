@@ -1,8 +1,8 @@
 //! Discrimination-tree key construction after Lean's root-sensitive reduction.
-use super::super::metam::{MetaArgs, MetaFn, With};
+use super::super::metam::{MetaArgs, With};
 use super::*;
 use lean_rt::typed::Fun;
-use lean_rt::view::{Array, Bool, IoResult, Opt, Prod};
+use lean_rt::view::{Array, IoResult};
 
 type KeyResult = Prod<lean::DiscrKey, Array<lean::Expr>>;
 
@@ -34,14 +34,19 @@ pub(super) fn key_args_in<C: Core>(
     root: bool,
     m: MetaArgs<'_>,
 ) -> R<Obj<IoResult<KeyResult>>> {
-    let [reduce, numeral, matcher, recursor, read_only] = rt.host.fns.discr_keys;
-    let reduce: MetaFn<(Obj<lean::Expr>, u8), lean::Expr> = rt.typed_fn(reduce);
+    let Functions {
+        reduce,
+        numeral,
+        matcher,
+        recursor,
+        read_only,
+        ..
+    } = super::fns(rt);
     let reduced = rt.call_fn(reduce, (e, root as u8).meta(m))?;
     let Some(e) = reduced.borrow().ok() else {
         return Ok(reduced.rethrow());
     };
     if !root {
-        let numeral: Fun<(Obj<lean::Expr>,), Obj<Opt<lean::Literal>>> = rt.typed_fn(numeral);
         let literal = rt.call_fn(numeral, (e.to_owned(),))?;
         if let Some(lit) = literal.borrow().get() {
             return Ok(result(Obj::lit(lit.to_owned()), Vec::new()));
@@ -66,10 +71,6 @@ pub(super) fn key_args_in<C: Core>(
                 if rt.call_fn(reducible, (env.borrow(), name))? == 0 {
                     return stuck(rt);
                 }
-                let matcher: Fun<
-                    (Ref<lean_rt::obj::Any>, Ref<lean::Expr>),
-                    Obj<Opt<lean::MatcherInfo>>,
-                > = rt.typed_fn(matcher);
                 let info = rt.call_fn(matcher, (env.borrow(), e))?;
                 if let Some(info) = info.borrow().get() {
                     let start = info
@@ -92,8 +93,6 @@ pub(super) fn key_args_in<C: Core>(
                         }
                     }
                 } else {
-                    let recursor: Fun<(Ref<lean_rt::obj::Any>, Ref<lean::Name>), u8> =
-                        rt.typed_fn(recursor);
                     if rt.call_fn(recursor, (env.borrow(), name))? != 0 {
                         return stuck(rt);
                     }
@@ -109,7 +108,6 @@ pub(super) fn key_args_in<C: Core>(
             if m.ctx.keyed_config().config().is_def_eq_stuck_ex() {
                 return Ok(result(Obj::star(), Vec::new()));
             }
-            let read_only: MetaFn<(Obj<lean::MVarId>,), Bool> = rt.typed_fn(read_only);
             let mvar_id = v.mvar_id(rt)?.to_owned();
             let answer = rt.call_fn(read_only, (mvar_id,).meta(m))?;
             let Some(value) = answer.borrow().ok() else {
