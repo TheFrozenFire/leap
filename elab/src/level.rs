@@ -91,6 +91,20 @@ impl LevelStore {
             LNode::MVar(_) => HAS_MVAR,
         }
     }
+    /// Lean's `Level.hash` (its `Level.Data`'s low 32 bits). A metavariable's is of its native id, since native level
+    /// metavariables have no Lean name.
+    pub fn lean_hash(&self, names: &Names, l: Level) -> u64 {
+        use lean_rt::name::mix_hash;
+        let h = match self.get(l) {
+            LNode::Zero => 2221,
+            LNode::MVar(i) => mix_hash(2237, mix_hash(0, i as u64)),
+            LNode::Param(n) => mix_hash(2239, names.lean_hash(n)),
+            LNode::Succ(a) => mix_hash(2243, self.lean_hash(names, a)),
+            LNode::Max(a, b) => mix_hash(2251, mix_hash(self.lean_hash(names, a), self.lean_hash(names, b))),
+            LNode::IMax(a, b) => mix_hash(2267, mix_hash(self.lean_hash(names, a), self.lean_hash(names, b))),
+        };
+        h as u32 as u64
+    }
     #[inline]
     pub fn get(&self, l: Level) -> LNode {
         if l.0 < PERSIST_BASE { self.nodes[l.0 as usize] } else { self.pget(l) }

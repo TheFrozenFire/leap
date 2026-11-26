@@ -330,3 +330,4 @@ mod tests;
 #[path = "declaration/identical.rs"]
 mod identical;
 pub use identical::fingerprint_of;
+pub(crate) use identical::Fingerprints;
