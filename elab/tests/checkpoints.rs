@@ -1057,3 +1057,16 @@ fn macro_rules_ranges_start_at_the_keyword() {
 fn convert_resumes_postponed_coe() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_postponed_coe.lean"))]);
 }
+
+/// A structure named `A.B` elaborates inside namespace `A` through its last attribute: `mk_iff` names its theorem
+/// there.
+#[test]
+fn structure_attributes_run_in_its_namespace() {
+    check_project(&[("CompPoly", include_str!("fixtures/structure_namespace_attrs.lean"))]);
+}
+
+/// An `ext` theorem's `ext_iff` proves each hypothesis's converse by `rfl`, `@[refl]` relations included, or `simp`.
+#[test]
+fn ext_iff_converse_by_rfl_or_simp() {
+    check_project(&[("CompPoly", include_str!("fixtures/ext_iff_refl_simp.lean"))]);
+}
