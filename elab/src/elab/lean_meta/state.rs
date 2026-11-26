@@ -1534,7 +1534,7 @@ fn to_expr_moved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ctx, o: O, moved: &FxHa
 
 /// Whether the Lean `Nat` `o` (borrowed) is `n`.
 fn nat_is(o: O, n: usize) -> bool {
-    unsafe { Ref::from_raw(o).cast::<lean_rt::view::Nat>() }.small() == Some(n)
+    unsafe { Ref::from_raw(o).cast::<lean_rt::view::Nat>() }.to_machine::<usize>() == Some(n)
 }
 
 fn meta_depth(decl: O, field: usize) -> R<u32> {
