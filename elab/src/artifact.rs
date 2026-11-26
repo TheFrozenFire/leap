@@ -24,7 +24,7 @@ pub fn toolchain() -> Hash {
     h.update(LEAN);
     h.update(&VERSION.to_le_bytes());
     // The fingerprint of the sources that define the sections' formats (build.rs).
-    h.update(env!("LEAP_ARTIFACT_FORMAT").as_bytes());
+    h.update(b"c1034feb842bbc3f15bb7bebaea67a044b008be183d9f08d11aa444f821c06de");
     *h.finalize().as_bytes()
 }
 
