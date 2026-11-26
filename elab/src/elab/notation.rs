@@ -1043,9 +1043,26 @@ impl<C: Core> Elab<C> {
         let su = self.m.st().sort(u);
         let ty = self.m.new_mvar(su, MKind::Synthetic);
         if let Some(et) = expected {
-            let _ = self.m.is_def_eq(et, ty);
+            self.m.is_def_eq(et, ty)?;
         }
-        let u = self.dec_level_of(ty)?;
+        let u = match self.dec_level_of(ty) {
+            Ok(u) => u,
+            Err(ex) => {
+                let Some(expected) = expected.filter(|_| !ex.is_runtime()) else { return Err(ex); };
+                use crate::meta::msg_data::MsgData;
+                if self.m.is_prop(expected)? {
+                    return self.throw_msg(crate::md![
+                        "numerals are data in Lean, but the expected type is a proposition",
+                        MsgData::indent_expr(expected), " : Prop",
+                    ]);
+                }
+                let sort = self.m.infer(expected)?;
+                return self.throw_msg(crate::md![
+                    "numerals are data in Lean, but the expected type is universe polymorphic and may be a proposition",
+                    MsgData::indent_expr(expected), " : ", sort,
+                ]);
+            }
+        };
         let ofnat = self.m.k().of_nat_class;
         let c = self.m.st().cnst(ofnat, &[u]);
         let ity = self.m.st().apps(c, &[ty, lit]);
