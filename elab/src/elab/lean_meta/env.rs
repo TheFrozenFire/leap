@@ -4882,7 +4882,7 @@ pub fn ir_difference<C: Core>(
             roots.push((ours, stock));
         }
     }
-    let global = |a, b| mappings.get(&b).map_or(a == b, |&ours| a == ours);
+    let global = |a, b| cmp::same_import(a, b, &mappings);
     let mut left_code: Vec<Option<Obj>> = (0..left.decls.len()).map(|_| None).collect();
     let mut right_code: Vec<Option<Obj>> = (0..right.decls.len()).map(|_| None).collect();
     let mut error = None;

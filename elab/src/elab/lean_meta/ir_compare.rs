@@ -82,6 +82,27 @@ pub(super) fn same(a: O, b: O) -> bool {
     objects(a, b, Role::Data, &mut FxHashSet::default(), &mut |_, _| unreachable!())
 }
 
+/// Compilation adds suffixes such as _redArg and _boxed to declarations. An imported
+/// declaration's known renaming also applies to a reference with the same suffix.
+pub(super) fn same_import(mut ours: NameKey, mut stock: NameKey, map: &FxHashMap<NameKey, NameKey>) -> bool {
+    if map.is_empty() { return ours == stock; }
+    loop {
+        if let Some(&expected) = map.get(&stock) {
+            return expected == ours;
+        }
+        if is_scalar(ours.0) || is_scalar(stock.0) {
+            return ours == stock;
+        }
+        unsafe {
+            if tag(ours.0) != tag(stock.0) || !same(ctor_get(ours.0, 1), ctor_get(stock.0, 1)) {
+                return false;
+            }
+            ours = NameKey(ctor_get(ours.0, 0));
+            stock = NameKey(ctor_get(stock.0, 0));
+        }
+    }
+}
+
 pub(super) fn same_init(a: O, b: O, mut symbol: impl FnMut(NameKey, NameKey) -> bool) -> bool {
     objects(a, b, Role::InitEntry, &mut FxHashSet::default(), &mut symbol)
 }
@@ -313,6 +334,12 @@ mod tests {
         let stock = [call("f", old.clone()), constant(old, 4)];
         let ours = [constant(new.clone(), 4), call("f", new)];
         assert_eq!(compare(&ours, &stock), Some(vec![("f._closed_3".into(), "f._closed_1".into())]));
+        assert_eq!(compare(&stock, &ours), Some(vec![("f._closed_1".into(), "f._closed_3".into())]));
+        let imported = [name("g.match_1"), name("g.match_2"), name("g.match_1._redArg"), name("g.match_2._redArg")];
+        let [old, new, old_wrapper, new_wrapper] = imported.each_ref().map(|n| NameKey(n.borrow().raw()));
+        let aliases = FxHashMap::from_iter([(old, new)]);
+        assert!(same_import(new_wrapper, old_wrapper, &aliases));
+        assert!(!same_import(old_wrapper, old_wrapper, &aliases));
     }
 
     #[test]
