@@ -4092,28 +4092,29 @@ impl<C: Core> Elab<C> {
         None
     }
 
-    fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool) -> R<(crate::env::Const, crate::modules::Exported)> {
+    fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, export: LeanExport) -> R<(crate::env::Const, crate::modules::Exported)> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
         let st = self.m.st_ref();
         if [ty, value].iter().any(|&e| st.has_fvar(e) || st.has_mvar(e)) {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));
         }
         let kind = d.const_kind(value);
-        let export = self.lean_const_export(&d, exporting, force);
+        let export = self.lean_const_export(&d, export);
         let c = crate::env::Const { name: d.name, lparams: d.lparams, ty, kind, unsafe_: d.unsafe_ };
         Ok((c, export))
     }
 
-    /// How `addDeclCore` exports a constant Lean code adds: `exporting` is the environment's `isExporting`, `force` the
-    /// call's `forceExpose`.
-    fn lean_const_export(&self, d: &super::decl::AuxDecl, exporting: bool, force: bool) -> crate::modules::Exported {
+    /// How `addDeclCore` exports a constant Lean code adds: a private one as is under `backward.privateInPublic`, else
+    /// not at all.
+    fn lean_const_export(&self, d: &super::decl::AuxDecl, export: LeanExport) -> crate::modules::Exported {
         let thm = matches!(d.kind, super::decl::AuxKind::Thm);
         let private = self.m.st_ref().names.display(self.m.st_ref().names.root(d.name)) == "_private";
         match () {
             _ if !self.module_file => crate::modules::Exported::AsIs,
+            _ if private && export.private_in_public => crate::modules::Exported::AsIs,
             _ if private => crate::modules::Exported::Absent,
             _ if matches!(d.kind, super::decl::AuxKind::Axiom) => crate::modules::Exported::AsIs,
-            _ if !force && (thm || !exporting) => crate::modules::Exported::Axiom,
+            _ if !export.force && (thm || !export.exporting) => crate::modules::Exported::Axiom,
             _ => crate::modules::Exported::AsIs,
         }
     }
@@ -4122,10 +4123,10 @@ impl<C: Core> Elab<C> {
     /// an axiom at its type, which the elaborator goes on with, and `addAsAxiom`'s replacement for the kernel (the
     /// same axiom for a definition or a theorem whose type the kernel takes, else `axiom n : sorryAx.{1} Prop true`,
     /// which is also the preliminary constant when the type itself is refused).
-    pub(super) fn provisional_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool)
+    pub(super) fn provisional_lean_const(&mut self, d: super::decl::AuxDecl, export: LeanExport)
         -> (crate::env::Const, crate::modules::Exported, crate::kernel::worker::Fallback, Option<crate::env::Const>)
     {
-        let export = self.lean_const_export(&d, exporting, force);
+        let export = self.lean_const_export(&d, export);
         let mut decl = d.constant();
         decl.ty = self.m.instantiate_mvars(decl.ty);
         let (c, fallback, replacement) = self.provisional_malformed_const(&decl);
@@ -4833,4 +4834,13 @@ fn native_origin<C: Core>(rt: &mut Rt<MetaHost<C>>, o: &super::simp_stats::Origi
             }
         }
     }
+}
+
+/// What decides how `addDeclCore` exports the constants Lean code adds: the environment's `isExporting`, the call's
+/// `forceExpose`, and the Core context's `backward.privateInPublic`.
+#[derive(Clone, Copy)]
+pub(super) struct LeanExport {
+    pub exporting: bool,
+    pub force: bool,
+    pub private_in_public: bool,
 }

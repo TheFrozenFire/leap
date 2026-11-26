@@ -5932,7 +5932,8 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64
             let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
             let elab = rt.elab();
             (|| {
-                let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, false)).collect::<crate::meta::R<Vec<_>>>()?;
+                let export = super::LeanExport { exporting, force: false, private_in_public: false };
+                let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
                 if check {
                     elab.m.check_declarations(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>())?;
                 }
@@ -6219,6 +6220,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         // override it around `addDecl` to observe a kernel exception before it continues.
         let async_default = rt.elab().m.opts().elab_async;
         let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
+        let key = State(lean_rt::images::mk_name("backward.privateInPublic"));
+        let private_in_public = super::options::bool_value(opts.0, key.0, 0) != 0;
+        let export = super::LeanExport { exporting, force, private_in_public };
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
         // The kernel refuses a declaration whose terms have metavariables or free variables: now when checking now,
         // else after the command, as `addDeclCore`'s checking task does, the elaborator going on with its preliminary
@@ -6230,7 +6234,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let text = super::kernel_exception::decl_term_text(rt, kind, name, e, opts.0)?;
             let d = aux.into_iter().next().expect("one declaration checked after its command");
             let elab = rt.elab();
-            let (c, export, fallback, replacement) = elab.provisional_lean_const(d, exporting, force);
+            let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export);
             if let Err(e) = elab.publish_lean_const(c, export) {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
@@ -6242,7 +6246,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
         let mut refused = None;
         let result = (|| {
-            let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, force)).collect::<crate::meta::R<Vec<_>>>()?;
+            let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
                 if let Err(e) = elab.m.check_declarations(&batch) {
