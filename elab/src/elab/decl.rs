@@ -1096,24 +1096,35 @@ impl<C: Core> Elab<C> {
     pub(super) fn elab_section_vars(&mut self, vars: &[Var], kept: usize) -> R<(Vec<Expr>, Vec<Expr>)> {
         let var_tys = self.section_var_types(vars)?;
         let messages = self.messages.clone();
-        self.with_auto_bound(|me| {
-            let mut xs = Vec::new();
-            for (i, (v, ty)) in vars.iter().zip(&var_tys).enumerate() {
-                if i == kept {
-                    me.messages = messages.clone();
-                }
+        let (existing, added) = vars.split_at(kept);
+        let (existing_types, added_types) = var_tys.split_at(kept);
+        let push = |me: &mut Self, vars: &[Var], types: &[Syntax]| -> R<Vec<Expr>> {
+            let mut xs = Vec::with_capacity(vars.len());
+            for (v, ty) in vars.iter().zip(types) {
                 let n = v.local_name(me);
                 let t = me.elab_type(ty)?;
                 me.check_binder_annotation(v.bi, t, ty)?;
                 me.synthesize(Postpone::Yes)?;
                 xs.push(me.m.push_local(n, t, None, v.bi, false));
             }
-            me.synthesize(Postpone::No)?;
-            if kept == vars.len() {
-                me.messages = messages.clone();
-            }
             Ok(xs)
-        })
+        };
+        let (mut xs, mut autos) = self.with_auto_bound(|me| {
+            let xs = push(me, existing, existing_types)?;
+            me.synthesize(Postpone::No)?;
+            Ok(xs)
+        })?;
+        self.messages = messages;
+        if !added.is_empty() {
+            // `elabVariable`: the new binders have their own auto-bound scope. Its `withSynthesize`
+            // runs the postponed elaborators after that scope has been left.
+            let (more, more_autos) = self.with_synthesize(|me| {
+                me.with_auto_bound(|me| push(me, added, added_types))
+            })?;
+            xs.extend(more);
+            autos.extend(more_autos);
+        }
+        Ok((xs, autos))
     }
 
     /// Activate scoped instances and local attributes for the declaration.
