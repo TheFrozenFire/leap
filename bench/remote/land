@@ -24,7 +24,7 @@ cd "$(git rev-parse --show-toplevel)"
 dirty=$(git status --porcelain)
 [ -z "$dirty" ] || { echo "land: commit or remove these first:"; echo "$dirty"; exit 1; } >&2
 # What frees a worker's VM for a landing (WORKER-RULES.md, 'Your VM').
-free_disk="on a large VM, delete ~/code/leap-scratch/{term-elab,snap,deps,pgo} unless your own work reads them (jobs don't re-sync them), and leftovers: ~/code/leap-scratch/build-cache, ~/leap-cache/{startup,guard-target,term-index}, /tmp/leap-* and /tmp/land-base.*"
+free_disk="on a large VM, delete ~/code/leap-scratch/{term-elab,snap,pgo} unless your own work reads them (jobs don't re-sync them), and leftovers: ~/code/leap-scratch/build-cache, ~/leap-cache/{startup,guard-target,term-index}, /tmp/leap-* and /tmp/land-base.*"
 sources='\.(rs|lean)$|(^|/)(Cargo\.(toml|lock)|build\.rs|lakefile\.(lean|toml)|lake-manifest\.json|lean-toolchain)$'
 # merge: merge origin/main into HEAD. A merge that fails leaves the checkout as it was: one that stopped on conflicts
 # is aborted, and tracked files changed since land began (land's checkout is clean then) stop it before merging.
@@ -120,6 +120,14 @@ elif git diff --name-only "$checked" "$landed" | grep -qxF -f <(python3 -B "$rem
   echo "land: ${landed:0:12} changes the snapshots' data types; rebuilding the four shared snapshots with it" >&2
   "$remote/shared-write" "$remote/snap-rebuild.sh" "$landed" ||
     { echo "land: the snapshot rebuild failed (above); run bench/remote/shared-write bench/remote/snap-rebuild.sh $landed again" >&2; exit 1; }
+fi
+# A landing that changes the module artifacts' format (artifact-format.py) leaves the published dependency sets
+# unreadable to the landed elaborator: the sets are made again with it (deps-sets.sh: the dependency lane's core, lean,
+# mathlib and compstark-deps parts, some hours) and published under shared-write before land returns.
+if python3 -B "$remote/artifact-format.py" changed "$checked" "$landed"; then
+  echo "land: ${landed:0:12} changes the module artifacts' format; making the projects' dependency sets again with it (hours)" >&2
+  "$remote/shared-write" "$remote/deps-sets.sh" "$landed" ||
+    { echo "land: the dependency sets' rebuild failed (above); run bench/remote/shared-write bench/remote/deps-sets.sh $landed again" >&2; exit 1; }
 fi
 exit
 }

@@ -647,6 +647,7 @@ inductive NativeMsg where
   | autoImplicitFailure (name : Name) (expected : String)
   | inlineExprTrailing (e : Expr)
   | level (l : Level)
+  | exprList (es : Array Expr)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -685,6 +686,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .autoImplicitFailure id expected => mkAutoImplicitFailureHint id expected
   | .inlineExprTrailing e => pure (Lean.inlineExprTrailing e)
   | .level l => pure (.ofLevel l)
+  | .exprList es => pure (Lean.toMessageData es.toList)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -890,6 +892,8 @@ structure FrameSpec where
   maxRecDepth? : Option Nat
   postponed : Array Meta.PostponedEntry
   checkDeprecated : Bool
+  ignoreTCFailures : Bool
+  holesAsSyntheticOpaque : Bool
 
 /-- A command scope from the native elaborator's parts. -/
 def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
@@ -933,10 +937,12 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (macroStack : MacroStack) (fixedTermElabs : Array Term.FixedTermElabRef) (scopeHeader : String) (includedVars omittedVars : List Name)
     (outerScopes : List Command.Scope) (recDepth : Nat) (maxRecDepth? : Option Nat)
     (postponed : Array Meta.PostponedEntry)
-    (mayPostpone errToSorry heedElabAsElim saveRecAppSyntax inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated : Bool) : FrameSpec :=
+    (mayPostpone errToSorry heedElabAsElim saveRecAppSyntax inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated
+      ignoreTCFailures holesAsSyntheticOpaque : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, currMacroScope, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, saveRecAppSyntax, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed, checkDeprecated }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed, checkDeprecated,
+    ignoreTCFailures, holesAsSyntheticOpaque }
 
 def postponedFromArray (entries : Array Meta.PostponedEntry) : PersistentArray Meta.PostponedEntry :=
   entries.foldl PersistentArray.push {}
@@ -1010,7 +1016,8 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
   { declName? := s.declName?, macroStack := s.macroStack, fixedTermElabs := s.fixedTermElabs,
     mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
     heedElabAsElim := s.heedElabAsElim, saveRecAppSyntax := s.saveRecAppSyntax, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
-    isMetaSection := s.isMetaSection, sectionVars, sectionFVars, checkDeprecated := s.checkDeprecated
+    isMetaSection := s.isMetaSection, sectionVars, sectionFVars, checkDeprecated := s.checkDeprecated,
+    ignoreTCFailures := s.ignoreTCFailures, holesAsSyntheticOpaque := s.holesAsSyntheticOpaque
     autoBoundImplicitContext := s.autoBoundVars?.map fun xs =>
       { autoImplicitEnabled := autoImplicit.get s.opts, boundVariables := xs.toPArray' } }
 
@@ -3546,6 +3553,7 @@ inductive StructureTracePart where
   | defaultVal (e : Expr) (deps : Array Name)
   | exception (ex : Exception)
   | stxs (ss : Array Syntax)
+  | goal (e : Expr)
 
 private def StructureTracePart.message : StructureTracePart → TermElabM MessageData
   | .text s => return m!"{s}"
@@ -3575,6 +3583,7 @@ private def StructureTracePart.message : StructureTracePart → TermElabM Messag
     let deps : NameSet := deps.foldl (init := {}) fun s n => s.insert n
     return inlineExpr e ++ (if deps.isEmpty then m!"" else m!"(depends on fields {deps.toArray})")
   | .exception ex => return ex.toMessageData
+  | .goal e => return .ofGoal e.mvarId!
 
 /-- Result, time counters and children of a native execution of a traced action. -/
 structure NativeTraceNode where
@@ -3857,7 +3866,8 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (backward.isDefEq.lazyWhnfCore.get opts), toString (backward.isDefEq.lazyProjDelta.get opts),
   toString (backward.isDefEq.implicitBump.get opts), toString (backward.isDefEq.throwOnStuckAfterApp.get opts),
   toString (backward.isDefEq.respectTransparency.instanceSearchTypes.get opts),
-  toString (backward.whnf.reducibleClassField.get opts), toString (backward.synthInstance.canonInstances.get opts)]
+  toString (backward.whnf.reducibleClassField.get opts), toString (backward.synthInstance.canonInstances.get opts),
+  toString (Lean.Meta.simp.rfl.checkTransparency.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]

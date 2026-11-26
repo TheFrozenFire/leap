@@ -760,6 +760,13 @@ pub struct Opts {
     pub legacy_do: bool,
     /// `tactic.simp.trace`
     pub simp_trace: bool,
+    /// `simp.rfl.checkTransparency`
+    pub simp_rfl_check_transparency: bool,
+    /// `warning.simp.varHead` and `warning.simp.otherHead`.
+    pub warn_simp_var_head: bool,
+    pub warn_simp_other_head: bool,
+    /// `backward.split`
+    pub(crate) backward_split: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
     /// `warn.sorry`
@@ -777,8 +784,6 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `showInferredTerminationBy`
     pub show_inferred_termination_by: bool,
-    /// `trace.Elab.definition.fixedParams`
-    pub trace_fixed_params: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
     /// `maxUniverseOffset`
@@ -853,6 +858,10 @@ impl Default for Opts {
             tactic_hygienic: true,
             legacy_do: false,
             simp_trace: false,
+            simp_rfl_check_transparency: false,
+            warn_simp_var_head: true,
+            warn_simp_other_head: true,
+            backward_split: true,
             skip_assigned_instances: true,
             cleanup_let_to_have: true,
             warn_sorry: true,
@@ -865,7 +874,6 @@ impl Default for Opts {
             deep_recursive_split: true,
             defeq_use_backward: false,
             show_inferred_termination_by: false,
-            trace_fixed_params: false,
             max_rec_depth: 512,
             max_universe_offset: 32,
             inductive_auto_promote_indices: true,
@@ -944,6 +952,7 @@ impl Opts {
             "backward.synthInstance.canonInstances" => self.canon_instances = on,
             "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
             "backward.dsimp.instances" => self.dsimp_instances = on,
+            "backward.split" => self.backward_split = on,
             "exponentiation.threshold" => self.exponentiation_threshold = value.parse().unwrap_or(u64::MAX),
             "autoImplicit" => self.auto_implicit = on,
             "autoLift" => self.auto_lift = on,
@@ -961,6 +970,9 @@ impl Opts {
             "tactic.hygienic" => self.tactic_hygienic = on,
             "backward.do.legacy" => self.legacy_do = on,
             "tactic.simp.trace" => self.simp_trace = on,
+            "simp.rfl.checkTransparency" => self.simp_rfl_check_transparency = on,
+            "warning.simp.varHead" => self.warn_simp_var_head = on,
+            "warning.simp.otherHead" => self.warn_simp_other_head = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
             "synthInstance.checkSynthOrder" => self.check_synth_order = on,
@@ -986,7 +998,6 @@ impl Opts {
             "trace.Elab.structInst" => self.trace_struct_inst = on,
             "trace.Elab.structInst.modifyOp" => self.trace_modify_op = on,
             "trace.Elab.definition.body" => self.trace_definition_body = on,
-            "trace.Elab.definition.fixedParams" => self.trace_fixed_params = on,
             "trace.Elab.structure" => self.trace_structure = on,
             "trace.Elab.command" => self.trace_elab_command = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
@@ -1040,6 +1051,31 @@ pub struct Delayed {
 #[derive(Clone, Copy, Debug)]
 pub struct LMVarDecl {
     pub depth: u32,
+    pub order: LMVarOrder,
+}
+
+/// Where a universe metavariable stands in the order of Lean's metavariable names, which `Level.normLt` sorts them by:
+/// Lean names each `_uniq.N` as it creates it. The engine's `i`-th one is `(i, anonymous)`; one Lean code created is
+/// `(b, n)`, with `b` the engine's count when the Lean run that made it started and `n` its Lean name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LMVarOrder {
+    pub created_after: u32,
+    pub lean_name: Name,
+}
+
+/// Universe metavariable `a` before `b` in [`LMVarOrder`]'s order, a total one: the engine's count before, the engine's
+/// metavariables before Lean code's, Lean names by `Name.lt`.
+pub(crate) fn lmvar_lt(names: &crate::name::Names, lmvars: &[LMVarDecl], a: u32, b: u32) -> bool {
+    let (x, y) = (lmvars[a as usize].order, lmvars[b as usize].order);
+    if x.created_after != y.created_after {
+        return x.created_after < y.created_after;
+    }
+    match (x.lean_name == Name::ANON, y.lean_name == Name::ANON) {
+        (true, false) => true,
+        (false, true) => false,
+        (false, false) if x.lean_name != y.lean_name => crate::level::name_lt(names, x.lean_name, y.lean_name),
+        _ => a < b,
+    }
 }
 
 enum Undo {
@@ -1088,6 +1124,17 @@ pub struct Snap {
     depth: u32,
     parent: Option<Rc<Snap>>,
     postponed: Vec<Postponed>,
+    /// Which of the metavariables and universe metavariables made since the base were undone when the snapshot was
+    /// taken: the others belong to its state, which `goto` brings back with them (Lean's restored context has them).
+    undone: (UndoneSpan, UndoneSpan),
+}
+
+/// The undone IDs among `lo..hi`.
+#[derive(Clone, Debug, Default)]
+struct UndoneSpan {
+    lo: u32,
+    hi: u32,
+    undone: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -1161,6 +1208,30 @@ impl Undone {
             if last.0 < from { last.1 = from; break; }
             self.0.pop();
         }
+    }
+    /// The undone IDs among `lo..hi`.
+    fn span(&self, lo: u32, hi: u32) -> UndoneSpan {
+        let i = self.0.partition_point(|&(_, e)| e <= lo);
+        let undone = self.0[i..].iter().take_while(|&&(s, _)| s < hi).map(|&(s, e)| (s.max(lo), e.min(hi))).collect();
+        UndoneSpan { lo, hi, undone }
+    }
+    /// The IDs among `span.lo..span.hi` are undone exactly as `span` has them.
+    fn set_span(&mut self, span: &UndoneSpan) {
+        let (lo, hi) = (span.lo, span.hi);
+        if lo >= hi { return; }
+        // The ranges that meet or touch `lo..hi`: their parts outside it stay, the span replaces the rest.
+        let i = self.0.partition_point(|&(_, e)| e < lo);
+        let j = i + self.0[i..].iter().take_while(|&&(s, _)| s <= hi).count();
+        let mut pieces: Vec<(u32, u32)> = Vec::with_capacity(span.undone.len() + 2);
+        let outside_before = (i < j && self.0[i].0 < lo).then(|| (self.0[i].0, lo));
+        let outside_after = (i < j && self.0[j - 1].1 > hi).then(|| (hi, self.0[j - 1].1));
+        for (s, e) in outside_before.into_iter().chain(span.undone.iter().copied()).chain(outside_after) {
+            match pieces.last_mut() {
+                Some(last) if last.1 >= s => last.1 = last.1.max(e),
+                _ => pieces.push((s, e)),
+            }
+        }
+        self.0.splice(i..j, pieces);
     }
     /// The ranges below `n`.
     fn below(&self, n: u32) -> Vec<(u32, u32)> {
@@ -2328,15 +2399,22 @@ impl Meta {
     }
     /// A universe metavariable without a declaration: at no depth, so never assignable, until the declaration comes
     /// (`redeclare_lmvar`).
-    pub fn undeclared_lmvar(&mut self) -> Level {
+    pub fn undeclared_lmvar(&mut self, order: LMVarOrder) -> Level {
         let id = self.lmvars.len() as u32;
-        self.lmvars.push(LMVarDecl { depth: u32::MAX });
+        self.lmvars.push(LMVarDecl { depth: u32::MAX, order });
+        self.lassign.push(None);
+        self.st.lv.mvar(id)
+    }
+    /// A universe metavariable Lean code made, at the current depth.
+    pub fn new_lean_lmvar(&mut self, order: LMVarOrder) -> Level {
+        let id = self.lmvars.len() as u32;
+        self.lmvars.push(LMVarDecl { depth: self.depth, order });
         self.lassign.push(None);
         self.st.lv.mvar(id)
     }
     pub fn new_lmvar(&mut self) -> Level {
         let id = self.lmvars.len() as u32;
-        self.lmvars.push(LMVarDecl { depth: self.depth });
+        self.lmvars.push(LMVarDecl { depth: self.depth, order: LMVarOrder { created_after: id, lean_name: Name::ANON } });
         self.lassign.push(None);
         self.st.lv.mvar(id)
     }
@@ -2804,7 +2882,7 @@ impl Meta {
             if self.trail.len() == *end && self.postponed.is_empty() && parent.postponed.is_empty()
                 && self.user_names.ptr_eq(&parent.user_names)
             {
-                return (**parent).clone();
+                return Snap { undone: self.undone_spans(base), ..(**parent).clone() };
             }
             return Snap {
                 user_names: self.user_names.clone(),
@@ -2812,9 +2890,21 @@ impl Meta {
                 depth: parent.depth + 1,
                 parent: Some(parent.clone()),
                 postponed: self.postponed.clone(),
+                undone: self.undone_spans(base),
             };
         }
-        Snap { user_names: self.user_names.clone(), entries: Rc::new(self.snap_entries(base.trail)), depth: 0, parent: None, postponed: self.postponed.clone() }
+        Snap {
+            user_names: self.user_names.clone(),
+            entries: Rc::new(self.snap_entries(base.trail)),
+            depth: 0,
+            parent: None,
+            postponed: self.postponed.clone(),
+            undone: self.undone_spans(base),
+        }
+    }
+    /// Which metavariables and universe metavariables made since `base` are undone now.
+    fn undone_spans(&self, base: &Saved) -> (UndoneSpan, UndoneSpan) {
+        (self.undone.0.span(base.mvars, self.mvars.len() as u32), self.undone.1.span(base.lmvars, self.lmvars.len() as u32))
     }
     /// Return to the state `base` extended by `snap`.
     pub fn goto(&mut self, base: &Saved, snap: &Snap) {
@@ -2849,6 +2939,8 @@ impl Meta {
         }
         self.postponed = snap.postponed.clone();
         self.user_names = snap.user_names.clone();
+        self.undone.0.set_span(&snap.undone.0);
+        self.undone.1.set_span(&snap.undone.1);
     }
     fn replay(&mut self, e: &SnapEntry) {
         match e {
@@ -2938,7 +3030,9 @@ impl Meta {
     }
     pub fn normalize_level(&mut self, l: Level) -> Level {
         let l = self.instantiate_level(l);
-        self.st.lv.normalize(&self.st.names, l)
+        let lmvars = &self.lmvars;
+        let names = &self.st.names;
+        self.st.lv.normalize(names, &|a, b| lmvar_lt(names, lmvars, a, b), l)
     }
 
     pub fn fresh_name(&mut self, base: &str) -> Name {

@@ -378,15 +378,31 @@ fn show_coerces_its_body() {
     check_project(&[("CompPoly", include_str!("fixtures/show_coerced_body.lean"))]);
 }
 
+/// Expected type propagation instantiates the function type before the next explicit argument: a function argument
+/// keeps the beta redex of an earlier argument substituted into its expected type's unfolding.
+#[test]
+fn fun_argument_keeps_beta_redex() {
+    check_project(&[("CompPoly", include_str!("fixtures/fun_arg_beta_redex.lean"))]);
+}
+
+/// `h ▸ e` takes the equation type's level from its constant's type instantiated with the universe metavariables
+/// the application wrote, which instantiate afterwards without simplification.
+#[test]
+fn subst_level_keeps_its_instantiation() {
+    check_project(&[("CompPoly", include_str!("fixtures/subst_level_unsimplified.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
 fn structure_handlers_take_their_command_records() {
-    // The module fails, so it is no reference of its own: it is compared with the pinned project's.
-    let project = fixture_on_stock(&[("CompPoly", include_str!("fixtures/structure_handler_records.lean"))], &["CompPoly"]);
+    // The module fails, so it is no reference of its own: it is compared with the pinned project's module of its name,
+    // one whose imports are in the project's dependency set.
+    let module = "CompPoly.Data.Classes.LawfulBEq";
+    let project = fixture_on_stock(&[(module, include_str!("fixtures/structure_handler_records.lean"))], &[module]);
     let out = project.0.join("out");
-    let stderr = run_build(&project, &out, "CompPoly", &[]);
-    let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
+    let stderr = run_build(&project, &out, module, &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == module).unwrap_or_else(|| panic!("{stderr}"));
     assert_eq!(row["status"], "failed", "{row}\n{stderr}");
     let reason = row["reason"].as_str().unwrap();
     assert!(reason.starts_with("Type mismatch") && !reason.contains("meta layer"), "{reason}");
@@ -1048,6 +1064,7 @@ fn build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, 
     let mut command = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
     command.arg("build")
         .arg(&project.0)
+        .arg(scratch.join(format!("deps/{}", project.1)))
         .arg(project.0.join("export"))
         .arg(project.0.join("meta"))
         .arg(project.0.join("parse.jsonl"))
@@ -1151,6 +1168,13 @@ fn convert_resumes_postponed_coe() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_postponed_coe.lean"))]);
 }
 
+/// `convert`'s `ignoreTCFailures` reaches the native elaboration inside a Lean elaborator its term calls: Mathlib's
+/// `Finset` set builder leaves an instance no search finds to unification.
+#[test]
+fn convert_ignores_instance_failures_in_lean_elaborators() {
+    check_project(&[("CompPoly", include_str!("fixtures/convert_ignored_instance_failure.lean"))]);
+}
+
 /// A structure named `A.B` elaborates inside namespace `A` through its last attribute: `mk_iff` names its theorem
 /// there.
 #[test]
@@ -1189,4 +1213,30 @@ fn section_variable_notation_in_lean_tactic() {
 #[test]
 fn mutual_non_recursive_first_declaration_is_visible_to_later_cliques() {
     check_project(&[("CompPoly", include_str!("fixtures/mutual_nonrec_first.lean"))]);
+}
+
+/// `getFunInfo` of a constant whose realizations are enabled, at universe metavariables of the caller's context: its
+/// realization context sees them as Lean's does (an argument of type `α : Sort ?u` is no proof).
+#[test]
+fn fun_info_at_level_metavariables() {
+    check_project(&[("CompPoly", include_str!("fixtures/fun_info_level_mvars.lean"))]);
+}
+
+/// `split_ifs` does not reuse a then-branch simp result in the else-branch.
+#[test]
+fn split_ifs_does_not_reuse_then_branch_results() {
+    check_project(&[("CompPoly", include_str!("fixtures/split_ifs_branch_cache.lean"))]);
+}
+
+/// `convert` makes the instance it could not synthesize a new goal when its function is an overloaded name.
+#[test]
+fn convert_collects_instance_goals_of_an_overloaded_function() {
+    check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
+}
+
+/// Lean code's `addDecl` exports a private declaration as is under `backward.privateInPublic`: a private definition's
+/// `simps` lemma is visible to public declarations.
+#[test]
+fn private_in_public_lean_add_decl() {
+    check_project(&[("CompPoly", include_str!("fixtures/private_in_public_simps.lean"))]);
 }

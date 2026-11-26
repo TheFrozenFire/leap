@@ -14,7 +14,7 @@ use self::wire::{Reader, Row, Writer, index32};
 use super::{Checkpoint, Input, ModuleIdentity};
 use crate::check::Result;
 use crate::storage::packed::MappedArtifactRows;
-use crate::term::Name;
+use crate::term::{NAT_LITERAL_NAMES, Name, STRING_LITERAL_NAMES};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
@@ -466,7 +466,7 @@ fn replay(
     let mut rows = Rows::default();
     arena::read_tables(input, &mut reader, &imported, &mut rows)?;
     let directory = decls::read_directory(input, &mut reader, &imported, &mut rows, provenance)?;
-    let needs = arena::read_terms(
+    let (needs, literals) = arena::read_terms(
         input,
         &mut reader,
         &imported,
@@ -476,6 +476,13 @@ fn replay(
     )?;
     decls::read_blocks(input, &mut reader, &imported, &rows, &directory, &needs)?;
     reader.end()?;
+    // Later artifacts can share every row. Check literal support in the completed
+    // view, including support declarations installed by this artifact.
+    if literals.string {
+        input.literal_dependencies(&STRING_LITERAL_NAMES)?;
+    } else if literals.nat {
+        input.literal_dependencies(&NAT_LITERAL_NAMES)?;
+    }
     Ok((rows, directory.addresses))
 }
 

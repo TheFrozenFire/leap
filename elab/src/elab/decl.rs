@@ -334,8 +334,7 @@ impl<C: Core> Elab<C> {
         if let Some(made) = &replayed {
             self.replayed.extend(made.iter().copied());
         }
-        self.module_matchers.truncate(matchers);
-        self.module_aux_lemmas.truncate(aux_lemmas);
+        self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
         self.suppress_tactic_hygiene = suppressed;
         self.set_exporting(exporting);
         if fresh {
@@ -1455,6 +1454,23 @@ impl<C: Core> Elab<C> {
         let header_now = self.m.instantiate_mvars(header);
         let fork = self.m.opts().elab_async && self.restrict_theorem_section_vars(kind)
             && !self.m.st_ref().ex.has_any_mvar(header_now);
+        let signature = if fork {
+            let included = used_for_thm.as_ref().expect("an async theorem has header section variables");
+            let vars: Vec<u32> = var_ids.iter().copied().filter(|x| included.contains(x)).collect();
+            let ty = self.m.mk_binding(false, &vars, header, false)?;
+            let ty = self.level_mvar_to_param(ty, false);
+            let scope_univs = self.scope_level_names.clone();
+            let lparams = self.sort_level_params(&scope_univs, &user_univs, &[ty])?;
+            // Lean commits the closed, cleaned signature on the command before starting the proof snapshot.
+            let ty = if self.m.opts().cleanup_let_to_have {
+                self.with_ref(decl_id, |me| me.m.let_to_have(ty))?
+            } else {
+                ty
+            };
+            Some((lparams, ty))
+        } else {
+            None
+        };
         // Async theorem attributes are applied on the main branch, independently of the proof.
         let exposed = !fork && self.take_decl_exposure(kind, ty, &mut modifiers)?;
         self.set_exporting(self.exporting() && exposed);
@@ -1529,8 +1545,7 @@ impl<C: Core> Elab<C> {
             let (body, branch_idx) = body;
             let branch = fork.then_some(branch_idx);
             if fork {
-                this.module_aux_lemmas.truncate(aux_lemmas);
-                this.module_matchers.truncate(matchers);
+                this.truncate_module_lists(this.aux_decls.len(), aux_lemmas, matchers);
             }
             this.m.set_lctx(saved);
             let header = this.m.instantiate_mvars(header);
@@ -1557,7 +1572,7 @@ impl<C: Core> Elab<C> {
             };
             // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
             if !this.let_recs_to_lift.is_empty() {
-                let main = super::let_rec::MainDef { ref_: this.pre_def_ref(decl), declaration: decl.clone(), name: this.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+                let main = super::let_rec::MainDef { ref_: this.pre_def_ref(decl), declaration: decl.clone(), name: this.decl_name, kind, example: this.in_example, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
                 return this.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
             }
             let used: Vec<u32> = match used_for_thm {
@@ -1591,6 +1606,7 @@ impl<C: Core> Elab<C> {
             let pd = super::predef::PreDef {
                 ref_: this.pre_def_ref(decl),
                 kind,
+                example: this.in_example,
                 lparams,
                 modifiers,
                 name: this.decl_name,
@@ -1602,8 +1618,21 @@ impl<C: Core> Elab<C> {
             };
             this.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
         };
-        if fork {
-            self.in_task_log(|me| rest(me).or_else(|ex| {
+        if let Some((lparams, ty)) = signature {
+            self.in_task_log(|me| rest(me).and_then(|mut proof| {
+                // `commitConst` requires the proof declaration to agree with the main branch's signature.
+                if proof.lparams != lparams {
+                    let names = |ps: &[Name]| ps.iter().map(|&p| me.m.st_ref().names.display(p)).collect::<Vec<_>>().join(", ");
+                    return err(format!("AddConstAsyncResult.commitConst: constant has level params [{}] but expected [{}]",
+                        names(&proof.lparams), names(&lparams)));
+                }
+                if !crate::meta::alpha_eq(me.m.st_ref(), proof.ty, ty, &mut rustc_hash::FxHashSet::default()) {
+                    return me.throw_msg(crate::md!["AddConstAsyncResult.commitConst: constant has type ", proof.ty, " but expected ", ty]);
+                }
+                proof.ty = ty;
+                proof.lparams = lparams;
+                Ok(proof)
+            }).or_else(|ex| {
                 me.log_exception(&ex)?;
                 Err(Ex::Abort)
             }))

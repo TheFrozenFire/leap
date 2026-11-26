@@ -25,15 +25,20 @@ pub(crate) enum Class {
     ElabStepResult,
     LetToHave,
     LetToHaveDebug,
+    FixedParams,
+    SplitDebug,
+    SplitFailure,
+    SplitIf,
 }
 
 impl Class {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 24] = [
         Self::Synth, Self::Apply, Self::Instances, Self::TryResolve, Self::Answer,
         Self::Resume, Self::UnusedArgs, Self::NewAnswer, Self::Cache, Self::Pending,
         Self::Assign, Self::AssignCheckTypes, Self::AssignBeforeMkLambda, Self::AssignTypeError,
         Self::LevelDefEq, Self::LevelDefEqStuck, Self::ElabStep, Self::ElabStepResult,
-        Self::LetToHave, Self::LetToHaveDebug,
+        Self::LetToHave, Self::LetToHaveDebug, Self::FixedParams,
+        Self::SplitDebug, Self::SplitFailure, Self::SplitIf,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -58,6 +63,10 @@ impl Class {
             Self::ElabStepResult => "Elab.step.result",
             Self::LetToHave => "Meta.letToHave",
             Self::LetToHaveDebug => "Meta.letToHave.debug",
+            Self::FixedParams => "Elab.definition.fixedParams",
+            Self::SplitDebug => "split.debug",
+            Self::SplitFailure => "split.failure",
+            Self::SplitIf => "Meta.Tactic.splitIf",
         }
     }
 
@@ -90,7 +99,7 @@ impl Options {
 
     pub(crate) fn any_enabled(self) -> bool { self.enabled != 0 }
 
-    fn enabled(self, class: Class) -> bool {
+    pub(crate) fn enabled(self, class: Class) -> bool {
         let bit = 1 << class as u8;
         if self.specified & bit != 0 {
             return self.enabled & bit != 0;

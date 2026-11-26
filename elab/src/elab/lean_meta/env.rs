@@ -872,7 +872,7 @@ impl Exts {
     }
 }
 
-fn mk(tag: u8, fields: &[O], scalars: usize) -> O {
+pub(super) fn mk(tag: u8, fields: &[O], scalars: usize) -> O {
     unsafe {
         let o = alloc_ctor(tag, fields.len(), scalars);
         for (i, f) in fields.iter().enumerate() {
@@ -1124,7 +1124,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
 }
 
 /// Lean's `Import`.
-fn import_obj(module: O, all: bool, exported: bool, meta: bool) -> O {
+pub(super) fn import_obj(module: O, all: bool, exported: bool, meta: bool) -> O {
     let o = mk(0, &[module], 3);
     unsafe {
         *ctor_scalar(o, 1, 0) = all as u8;
@@ -2627,6 +2627,11 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
     Ok(lookup_entry(rt, env, name)?.0)
 }
 
+/// Look up a constant in the caller's environment, retaining its typed view.
+pub(super) fn lookup_constant_info<C: Core>(rt: &mut Rt<H<C>>, env: Ref, name: Ref<lean_rt::views::Name>) -> R<Option<Obj<lean_rt::views::ConstantInfo>>> {
+    Ok(lookup_constant(rt, env.raw(), name.raw())?.map(Constant::into_info))
+}
+
 /// `lookup_constant`, with the slot of the `FindMemo` entry that holds the constant now, if one does.
 fn lookup_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<Constant>, Option<usize>)> {
     in_environments_view(rt, |rt| environment_entry(rt, env, name))
@@ -3291,10 +3296,25 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     if rt.host.exts.extra_owners.is_empty() {
         import_work(rt, |rt| {
             for i in (0..rt.host.im.modules.len()).rev() {
-                if super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules[i].name)) {
+                let module = lean_rt::name::name_string(rt.host.im.modules[i].name);
+                if super::is_build_module(&module) {
                     continue;
                 }
-                let names = unsafe { ctor_get(rt.host.im.modules[i].ir.root, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
+                let ir = rt.host.im.modules[i].ir.root;
+                if super::artifact_ir(&module) {
+                    // An artifact's IR has no `extraConstNames`: its declarations without a constant of the
+                    // environment are the compiler's auxiliaries.
+                    let Some(decls) = lean_rt::images::Images::entries(ir, "Lean.IR.declMapExt") else { continue };
+                    for k in 0..unsafe { array_size(decls) } {
+                        let n = unsafe { ctor_get(array_get(decls, k), 0) };
+                        let native = native_name(&mut rt.host, n);
+                        if rt.elab().m.env().index_of(native).is_none() {
+                            rt.host.exts.extra_owners.insert(NameKey(n), i);
+                        }
+                    }
+                    continue;
+                }
+                let names = unsafe { ctor_get(ir, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
                 for k in 0..unsafe { array_size(names) } {
                     rt.host.exts.extra_owners.insert(NameKey(unsafe { array_get(names, k) }), i);
                 }
@@ -4879,9 +4899,17 @@ pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>>
     Ok(builds.into_iter().map(|n| lean_rt::name::name_string(lean_name(&mut rt.host, n))).collect())
 }
 
+/// Install a module built on our stack, from the entries region of its artifact (the mapped result of `module_export`,
+/// of content hash `content`), for its importers: this process's own or a lane's. A region this process compacted
+/// without mutable cells (`immutable`) is registered as an exported image.
+pub fn install_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, region: lean_rt::region::Region, content: [u8; 32], immutable: bool) {
+    if immutable { rt.host.hs.register_export(region); }
+    add_module_entries(rt, module, region.root, content);
+}
+
 /// Take what build module `module` exports (the mapped result of `module_export`, of content hash `content`) for its
 /// importers.
-pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, content: [u8; 32]) {
+fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, content: [u8; 32]) {
     rt.host.exts.module_entries_content.insert(module.to_string(), content);
     super::drop_records(module);
     forget_record_entries(rt);
@@ -5663,8 +5691,8 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<bool> {
     Ok(some)
 }
 /// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`Leap.runModuleInits`,
-/// each `[init]` declaration at most once in the process): stock's modules ran theirs when the runtime started, as their native
-/// code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
+/// each `[init]` declaration at most once in the process): the images, stock's modules and those of our dependency set,
+/// ran theirs when the runtime started, as their native code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
@@ -5858,7 +5886,8 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64
             let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
             let elab = rt.elab();
             (|| {
-                let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, false)).collect::<crate::meta::R<Vec<_>>>()?;
+                let export = super::LeanExport { exporting, force: false, private_in_public: false };
+                let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
                 if check {
                     elab.m.check_declarations(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>())?;
                 }
@@ -6145,6 +6174,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         // override it around `addDecl` to observe a kernel exception before it continues.
         let async_default = rt.elab().m.opts().elab_async;
         let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
+        let key = State(lean_rt::images::mk_name("backward.privateInPublic"));
+        let private_in_public = super::options::bool_value(opts.0, key.0, 0) != 0;
+        let export = super::LeanExport { exporting, force, private_in_public };
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
         // The kernel refuses a declaration whose terms have metavariables or free variables: now when checking now,
         // else after the command, as `addDeclCore`'s checking task does, the elaborator going on with its preliminary
@@ -6156,7 +6188,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let text = super::kernel_exception::decl_term_text(rt, kind, name, e, opts.0)?;
             let d = aux.into_iter().next().expect("one declaration checked after its command");
             let elab = rt.elab();
-            let (c, export, fallback, replacement) = elab.provisional_lean_const(d, exporting, force);
+            let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export);
             if let Err(e) = elab.publish_lean_const(c, export) {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
@@ -6168,7 +6200,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
         let mut refused = None;
         let result = (|| {
-            let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, force)).collect::<crate::meta::R<Vec<_>>>()?;
+            let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
                 if let Err(e) = elab.m.check_declarations(&batch) {

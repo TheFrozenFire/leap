@@ -111,6 +111,12 @@ of_roots() {
   done
 }
 
+# seeded_paths: of the seed paths on stdin, those a VM must have before its job: on a worker's own VM (REMOTE_VM) not the
+# shared data's, which the job's sync brings back when the worker removed them to free its disk.
+seeded_paths() {
+  if [ -n "${REMOTE_VM:-}" ]; then grep -v '^/home/agent/code/leap-scratch/' || true; else cat; fi
+}
+
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
 # (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed (kernel-vm.sh itself brings a VM up as
 # `kernel-seed`). The regress suite's data (KERNEL_DATA) is not part of it: every kernel job syncs it first.
@@ -153,7 +159,7 @@ vm_up() {
   # A resumed VM downloads its disk in the background and swaps directories in place when done, under any job working
   # in them: until then (the home directory is not yet on the local disk) it takes no job.
   missing=$(vm_ssh "$id" "[ \$(stat -f -c %T /home/agent) = ext2/ext3 ] || echo 'its disk (still downloading)'
-    for f in $(seed_paths "$role" | of_roots "$id" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
+    for f in $(seed_paths "$role" | of_roots "$id" | seeded_paths | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
   # A build or job a lease left running (its remote-run went away, or lost the connection) stops first, on this slot and
