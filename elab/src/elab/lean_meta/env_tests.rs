@@ -701,3 +701,22 @@ fn scope_catch_up_keeps_delimiter_changes_in_enclosing_scopes() {
     let needed = pending_scope_ops(&[Push, Push, DelimitsLocal(2), Pop]);
     assert!(matches!(needed.as_slice(), [Push, Push, DelimitsLocal(2), Pop]));
 }
+
+#[test]
+fn frozen_import_layers_keep_the_planned_graph_while_adding_lane_views() {
+    let mut layers = ImportLayers::default();
+    let dependency = layers.extend(0, ImportSource::Image(1, false));
+    let inherited = layers.extend(dependency, ImportSource::Image(2, true));
+    layers.freeze();
+
+    assert_eq!(layers.extend(0, ImportSource::Image(1, false)), dependency);
+    assert_eq!(layers.extend(dependency, ImportSource::Image(2, true)), inherited);
+    let project = layers.extend(dependency, ImportSource::Entries(ModuleId(3), false));
+    let descendant = layers.extend(project, ImportSource::Image(4, false));
+    assert_eq!(layers.extend(project, ImportSource::Image(4, false)), descendant);
+    assert_eq!(*layers.node(project), (dependency, ImportSource::Entries(ModuleId(3), false)));
+    assert_eq!(*layers.node(descendant), (project, ImportSource::Image(4, false)));
+    assert!(!layers.is_project(inherited));
+    assert!(layers.is_project(project));
+    assert!(layers.is_project(descendant));
+}
