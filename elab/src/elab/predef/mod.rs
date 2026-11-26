@@ -616,23 +616,12 @@ impl<C: Core> Elab<C> {
             self.compile_predefinition(&[p.name]);
         }
         // `addNonRec`'s `addDecl`, at the pre-definition.
-        let decl = AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all: all.clone() };
+        let decl = AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all };
         self.warn_if_uses_sorry(&p.ref_, &[&decl.constant()])?;
         if p.name == target {
-            // The declaration is in Lean's environment from here on: the cliques after it in its block see it, and
-            // its height counts for what follows it.
-            self.m.add_aux(decl.constant(), decl.exported);
+            let target = self.stage_target_predefinition(decl, p.kind);
             self.fork_on_add(kind, compiled);
-            let hints = match kind {
-                AuxKind::Def(h) => {
-                    if let Hints::Regular(k) = h {
-                        self.target_height = Some((target, k));
-                    }
-                    Some(h)
-                }
-                _ => None,
-            };
-            return Ok(Some(Elaborated { all, lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, exported: self.aux_export(p.name, kind), groups: Vec::new() }));
+            return Ok(Some(target));
         }
         let (name, compute_kind) = (p.name, p.modifiers.compute_kind);
         self.push_aux_decl(decl, None, None);
@@ -640,6 +629,31 @@ impl<C: Core> Elab<C> {
         self.mark_compute_kind(name, compute_kind);
         self.fork_on_add(kind, compiled);
         Ok(None)
+    }
+
+    /// Install the command's main declaration for later cliques and keep its place in the command's output.
+    pub(super) fn stage_target_predefinition(&mut self, decl: AuxDecl, kind: DeclKind) -> Elaborated {
+        self.m.add_aux(decl.constant(), decl.exported);
+        let hints = match decl.kind {
+            AuxKind::Def(hints) => {
+                if let Hints::Regular(height) = hints {
+                    self.target_height = Some((decl.name, height));
+                }
+                Some(hints)
+            }
+            _ => None,
+        };
+        Elaborated {
+            all: decl.all,
+            lparams: decl.lparams,
+            ty: decl.ty,
+            value: decl.value,
+            kind,
+            aux_before: self.aux_decls.len(),
+            hints,
+            exported: decl.exported,
+            groups: Vec::new(),
+        }
     }
 
     /// Lean's `getRecAppSyntax?` of the annotation `kv`.

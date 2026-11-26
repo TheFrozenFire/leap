@@ -33,7 +33,7 @@ impl<C: Core> Elab<C> {
         let mut out = None;
         for (p, d) in clique.iter().zip(decls) {
             if p.name == target {
-                out = Some(Elaborated { all: all.clone(), lparams: d.lparams, ty: d.ty, value: d.value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque), exported: d.exported, groups: Vec::new() });
+                out = Some(self.stage_target_predefinition(d, p.kind));
             } else {
                 self.push_aux_decl(d, None, None);
             }
