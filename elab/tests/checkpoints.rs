@@ -1603,3 +1603,9 @@ fn is_def_eq_traces() {
 fn key_names_read_back() {
     check_project(&[("Aeneas", include_str!("fixtures/key_name_escapes.lean"))]);
 }
+
+/// Lean code's `elabTerm` resolves names in its Core reader's `currNamespace`.
+#[test]
+fn lean_code_elaborates_in_its_namespace() {
+    check_project(&[("Aeneas", include_str!("fixtures/caller_namespace.lean"))]);
+}
