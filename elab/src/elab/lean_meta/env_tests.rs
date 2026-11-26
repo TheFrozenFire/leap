@@ -195,11 +195,25 @@ fn check_attribute_declarations() {
     let cv = mk(0, &[lean_name(&mut rt.host, theorem), bx(0), expr(&mut rt.host, ty).into_raw()], 0);
     let val = mk(0, &[cv, expr(&mut rt.host, value).into_raw(), bx(0)], 0);
     let decl = mk(2, &[val], 0);
+    // A command's Core context and state, the state in the module's environment.
+    let spec = State(super::super::frame::spec(rt, super::super::frame::FrameIn {
+        lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: true,
+    }).unwrap());
+    let f = super::super::fun(rt, "Leap.FrameSpec.coreContext");
+    let out = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
+    let core_ctx = State(est_value(rt, out, "core context").unwrap());
+    let f = super::super::fun(rt, "Leap.FrameSpec.coreState");
+    let core = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
     let env_root = environment(rt, Name(0)).unwrap();
-    let env = env_root.0;
-    inc(env);
-    let state = unsafe { alloc_cell(REF, mk(0, &[env], 0), bx(0)) };
-    let args = [decl as u64, bx(0) as u64, bx(0) as u64, state as u64, bx(0) as u64];
+    let core = unsafe {
+        let copy = if is_exclusive(core) { core } else { let c = copy_ctor(core); dec(core); c };
+        dec(ctor_get(copy, 0));
+        inc(env_root.0);
+        ctor_set(copy, 0, env_root.0);
+        copy
+    };
+    let state = unsafe { alloc_cell(REF, core, bx(0)) };
+    let args = [decl as u64, 0, core_ctx.0 as u64, state as u64, bx(0) as u64];
     rt.host.adds_native = Some("grind".into());
     rt.host.command = true;
     // A realization for a declaration the current command hides is the native elaborator's.
@@ -427,6 +441,27 @@ fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_bind
     assert!(!exts.hidden_at(outer.0, name));
     assert!(!exts.sees_epoch(reused, outer_epoch));
     assert!(!std::rc::Rc::ptr_eq(&inner_binding.retired, &exts.added_at[&name.0].retired));
+}
+
+/// A realization an earlier module of the process bound on a branch its last environment does not see (an asynchronous
+/// proof's, an `example`'s) is the next module's import: neither hidden from its environments nor in their branch view.
+#[test]
+fn an_earlier_modules_branch_binding_is_not_hidden_from_the_next_module() {
+    let mut exts = Exts::default();
+    let (earlier, next, name) = (Name(2), Name(3), Name(42));
+    let main = exts.enter_constants_epoch(earlier, 0, &[]);
+    let branch = exts.enter_constants_epoch(earlier, 0, &[(name, Some(7))]);
+    let end = exts.enter_constants_epoch(earlier, main, &[]);
+    assert!(exts.hidden_at(State(constants_object(&exts, end, &exts.added_at)).0, name));
+    assert!(exts.hidden_from(end).get(&name).is_some());
+    exts.epochs.begin_module();
+    let start = exts.enter_constants_epoch(next, end, &[]);
+    let fork = exts.enter_constants_epoch(next, end, &[]);
+    for epoch in [start, fork] {
+        assert!(!exts.hidden_at(State(constants_object(&exts, epoch, &exts.added_at)).0, name));
+        assert!(exts.hidden_from(epoch).get(&name).is_none());
+    }
+    assert!(!exts.sees_epoch(fork, start) && exts.sees_epoch(fork, branch));
 }
 
 #[test]

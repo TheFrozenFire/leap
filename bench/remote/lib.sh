@@ -83,6 +83,28 @@ host_run() {
     -p MemorySwapMax=0 "$@"
 }
 
+# shared_roots ID: the shared data's top-level directories (under ~/code/leap-scratch) that VM ID gets: every one
+# shared.filter names, or of those only the ones $R/shared-roots/ID lists (a worker's VM, whose land reads a few of them,
+# and whose disk has no room for the rest).
+shared_roots() {
+  local all
+  all=$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u)
+  if [ -s "$R/shared-roots/$1" ]; then grep -xF -f "$R/shared-roots/$1" <<< "$all" || true; else echo "$all"; fi
+}
+
+# of_roots ID: of the paths on stdin, those outside the shared data and those in VM ID's shared roots.
+of_roots() {
+  local roots
+  roots=" $(shared_roots "$1" | tr '\n' ' ') "
+  tr ' ' '\n' | while read -r p; do
+    [ -n "$p" ] || continue
+    case $p in
+      /home/agent/code/leap-scratch/*/*) r=${p#/home/agent/code/leap-scratch/}; [[ $roots == *" ${r%%/*} "* ]] && echo "$p" ;;
+      *) echo "$p" ;;
+    esac
+  done
+}
+
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
 # (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed (kernel-vm.sh itself brings a VM up as
 # `kernel-seed`). The regress suite's data (KERNEL_DATA) is not part of it: every kernel job syncs it first.
@@ -125,7 +147,7 @@ vm_up() {
   # A resumed VM downloads its disk in the background and swaps directories in place when done, under any job working
   # in them: until then (the home directory is not yet on the local disk) it takes no job.
   missing=$(vm_ssh "$id" "[ \$(stat -f -c %T /home/agent) = ext2/ext3 ] || echo 'its disk (still downloading)'
-    for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
+    for f in $(seed_paths "$role" | of_roots "$id" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
   # A build or job a lease left running (its remote-run went away, or lost the connection) stops first, on this slot and
@@ -152,7 +174,7 @@ vm_up() {
   fi
   # What a job runs must run: the toolchains' commands, and for the roles with the shared data Mathlib's builds.
   missing=$(vm_ssh "$id" ". /home/agent/.remote-env && cd /home/agent/code/leap/elab/lean-meta && for c in lake lean cargo rustc; do \$c --version > /dev/null 2>&1 || echo \$c; done
-    for f in $(ready_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
+    for f in $(ready_paths "$role" | of_roots "$id" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
   [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
 }
 
@@ -213,7 +235,7 @@ vm_setup() {
   # On a VM of several slots, another slot's job may be running: the trim then leaves what its lease uses (vm-setup.sh,
   # from the slots' lease marks).
   ! vm_busy "$id" || busy=1
-  vm_ssh "$id" "BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+  vm_ssh "$id" "BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(shared_roots "$id" | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   vm_disk_has_room "$id"
 }
@@ -556,12 +578,13 @@ lease() {
   done
 }
 
-# sync_shared ID GENERATION: the VM's copy of the shared data made generation GENERATION's (a no-op when it is already),
+# sync_shared ID GENERATION: the VM's copy of the shared data (its shared_roots) made generation GENERATION's (a no-op
+# when it is already),
 # or with GENERATION `live` the host's working copy's (a regeneration's own jobs read what it has written so far).
 sync_shared() {
   local id=$1 gen=$2 src synced
   # A VM's copy is of a generation through a filter: a checkout whose shared.filter names other roots syncs again.
-  synced="$gen $(sha256sum < "$REMOTE_DIR/shared.filter" | cut -c1-16)"
+  synced="$gen $(sha256sum < "$REMOTE_DIR/shared.filter" | cut -c1-16) $(shared_roots "$id" | paste -sd,)"
   if [ "$gen" = live ]; then src=$HOME/code/leap-scratch; else
     [ "$(cat "$R/shared/$id" 2>/dev/null)" != "$synced" ] || return 0
     src=$GENERATIONS/$gen
@@ -571,9 +594,9 @@ sync_shared() {
   # time: sshd drops new connections at random beyond ten being set up at once.
   rm -f "$R/shared/$id"
   local missing
-  missing=$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | while read -r root; do [ -e "$src/$root" ] || echo "$root"; done)
+  missing=$(shared_roots "$id" | while read -r root; do [ -e "$src/$root" ] || echo "$root"; done)
   [ -z "$missing" ] || { say "generation $gen has no $(echo $missing), which this checkout's shared.filter names: merge main"; return 1; }
-  sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u |
+  shared_roots "$id" |
     (cd "$src" && xargs -P 6 -I{} rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --chmod=u+w --delete --no-owner \
       --no-group --filter="merge $REMOTE_DIR/shared.filter" "./{}" "$id:/home/agent/code/leap-scratch/") || return 1
   echo "$synced" > "$R/shared/$id"

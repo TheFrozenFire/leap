@@ -257,7 +257,7 @@ impl<C: Core> Elab<C> {
                 let g = me.main_goal(gs)?;
                 let (lhs, _) = me.conv_sides(g)?;
                 let (lhs2, prf, new) = me.with_synthesize(|el| el.elab_rewrite(g, lhs, rule, symm, &cfg))?;
-                let new = me.finish_rewrite_goals(new);
+                let new = me.finish_rewrite_goals(new)?;
                 me.conv_update_lhs(lhs2, prf, gs)?;
                 gs.splice(1..1, new);
                 Ok(())
@@ -491,7 +491,7 @@ impl<C: Core> Elab<C> {
                     goals[0] = self.mvar_id(next);
                     return Ok(());
                 }
-                if !self.m.is_prop(b) || !self.m.is_prop(lhs) {
+                if !self.m.is_prop(b)? || !self.m.is_prop(lhs)? {
                     return self.throw_msg(md![format!("`{tactic}` conv tactic failed, cannot select domain")]);
                 }
                 let pred = self.m.st().lam(n, binder, d, b);
@@ -564,8 +564,8 @@ impl<C: Core> Elab<C> {
         let lhs = self.cleanup_annotations(lhs);
         if let E::Pi(_, _, d, b) = self.m.st_ref().get(lhs)
             && !self.m.st_ref().has_loose_bvar(b, 0)
-            && self.m.is_prop(d)
-            && self.m.is_prop(b)
+            && self.m.is_prop(d)?
+            && self.m.is_prop(b)?
         {
             let implies_congr = self.m.n("implies_congr");
             let mut inner = vec![g];
