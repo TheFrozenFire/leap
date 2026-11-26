@@ -188,6 +188,13 @@ fn restored_states_bring_back_their_pending_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
 }
 
+/// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
+/// also after a nested `by` assigned a metavariable of it.
+#[test]
+fn all_goals_restores_for_the_next_goal() {
+    check_project(&[("CompPoly", include_str!("fixtures/all_goals_restore.lean"))]);
+}
+
 /// Aesop restores the goal states of its search tree: each comes back with its own branch's assignments only.
 #[test]
 fn aesop_branches_keep_their_assignments() {
@@ -198,6 +205,14 @@ fn aesop_branches_keep_their_assignments() {
 #[test]
 fn sibling_branch_states_keep_their_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/sibling_branch_states.lean"))]);
+}
+
+/// A structure default filled by `aesop` over an instance's locals, also in declarations Lean's `elabDeclaration`
+/// elaborates: the declaration's own local reaches Lean code with its full name, so instantiating the metavariables
+/// of a goal keeps the goal's local context.
+#[test]
+fn aux_decls_reach_lean_code_with_their_full_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/aesop_struct_default.lean"))]);
 }
 
 /// A simproc that one native `simp` run calls several times sees the metavariables its earlier calls made, as in

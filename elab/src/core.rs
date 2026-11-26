@@ -239,6 +239,8 @@ pub trait Core: 'static {
     fn draw_lean_fresh(&mut self, n: u64);
     fn fvar_id(&self, e: Expr) -> u32;
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
+    /// Extend the current context with a local Lean code declared (`Meta::push_lean_local`).
+    fn push_lean_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: crate::meta::LocalKind) -> Expr;
     /// Extend the current context with a replacement declaration of `x` from `original`.
     fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr;
     /// Introduce a source binder with Lean’s `LocalDeclKind.ofBinderName`.
@@ -250,6 +252,8 @@ pub trait Core: 'static {
     /// Whether variable `x` is in context `c`, and how many variables `c` has.
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool;
     fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32>;
+    /// `Meta::local_index`.
+    fn local_index(&self, ctx: Ctx, x: u32) -> Option<u32>;
     fn fvars_in_context(&mut self, c: Ctx, e: Expr) -> Expr;
     fn ctx_len(&self, c: Ctx) -> u32;
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32>;
@@ -260,7 +264,7 @@ pub trait Core: 'static {
     /// A free variable without a declaration (`meta::UNDECLARED`), `name` in Lean's errors.
     fn undeclared_fvar(&mut self, name: Name) -> Expr;
     /// Give the undeclared free variable `x` its declaration, added to the current context.
-    fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool);
+    fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: crate::meta::LocalKind);
     /// A metavariable without a declaration, `name` in Lean's errors.
     fn undeclared_mvar(&mut self, name: Name) -> Expr;
     /// A universe metavariable without a declaration (never assignable until one comes).
@@ -958,6 +962,9 @@ impl Core for Meta {
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_local(self, name, ty, val, bi, nondep)
     }
+    fn push_lean_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: crate::meta::LocalKind) -> Expr {
+        Meta::push_lean_local(self, name, ty, val, bi, nondep, kind)
+    }
     fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
         Meta::push_local_alias(self, original, x, ty, val, nondep)
     }
@@ -975,6 +982,9 @@ impl Core for Meta {
     }
     fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32> {
         Meta::local_fvar(self, c, x)
+    }
+    fn local_index(&self, ctx: Ctx, x: u32) -> Option<u32> {
+        Meta::local_index(self, ctx, x)
     }
     fn fvars_in_context(&mut self, c: Ctx, e: Expr) -> Expr {
         Meta::fvars_in_context(self, c, e)
@@ -1000,8 +1010,8 @@ impl Core for Meta {
     fn undeclared_fvar(&mut self, name: Name) -> Expr {
         Meta::undeclared_fvar(self, name)
     }
-    fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) {
-        Meta::declare_fvar(self, x, name, ty, val, bi, nondep)
+    fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: crate::meta::LocalKind) {
+        Meta::declare_fvar(self, x, name, ty, val, bi, nondep, kind)
     }
     fn undeclared_mvar(&mut self, name: Name) -> Expr {
         Meta::undeclared_mvar(self, name)

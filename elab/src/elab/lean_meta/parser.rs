@@ -236,10 +236,13 @@ fn encode_state<C: Core>(rt: &mut Rt<H<C>>, inp: O, st: &St) -> R<O> {
     let recovered: Vec<O> = st
         .recovered
         .iter()
-        .map(|(p, _, e)| {
-            let empty = syntax_stack(&mut rt.host, inp, &[], 0);
+        .map(|(p, trailing, e)| {
+            // The stack Lean keeps with a recovered error is read only for its `lastTrailing`: an empty atom ending
+            // where that whitespace starts carries it.
+            let tail: Vec<Stx> = trailing.iter().map(|&(end, trail)| Stx::Atom(Info::Orig { lead: end, pos: end, trail, end }, "".into())).collect();
+            let stack = syntax_stack(&mut rt.host, inp, &tail, 0);
             let e = error(&mut rt.host, inp, e);
-            pair(bx(*p as usize), pair(empty, e))
+            pair(bx(*p as usize), pair(stack, e))
         })
         .collect();
     inc(inp);
