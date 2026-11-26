@@ -624,7 +624,7 @@ impl<C: Core> Elab<C> {
                             return me.throw_msg(crate::md!["MVar not annotated as a recursive call:", MsgData::indent_expr(t)]);
                         };
                         me.set_goal_type(g, inner);
-                        me.with_ref(&reference, |me| me.run_tactics_on(vec![g], &[&clean, &dec]))?;
+                        me.with_ref(&reference, |me| me.run_tactics_reporting(vec![g], &[&clean, &dec]))?;
                     }
                     Ok(())
                 }
@@ -634,7 +634,7 @@ impl<C: Core> Elab<C> {
                         let E::MData(_, inner) = me.m.st_ref().get(t) else { unreachable!("grouped goals are annotated") };
                         me.set_goal_type(g, inner);
                     }
-                    me.run_tactics_on(gs, &[&clean_all, &d.arg(1)])
+                    me.run_tactics_reporting(gs, &[&clean_all, &d.arg(1)])
                 }),
             })?;
         }
@@ -677,9 +677,8 @@ impl<C: Core> Elab<C> {
         goals.into_iter().zip(keep).filter(|(_, k)| *k).map(|(g, _)| g).collect()
     }
 
-    /// Run the tactics `tacs` in sequence on `goals` (Lean's `Tactic.run` with `setGoals`); every goal must be
-    /// solved.
-    pub(in crate::elab) fn run_tactics_on(&mut self, goals: Vec<u32>, tacs: &[&Syntax]) -> R<()> {
+    /// Run the tactics `tacs` in sequence on `goals` (Lean's `Tactic.run` with `setGoals`): the goals that remain.
+    pub(in crate::elab) fn run_tactics_on(&mut self, goals: Vec<u32>, tacs: &[&Syntax]) -> R<Vec<u32>> {
         let saved_lctx = self.m.lctx();
         let saved_pending = std::mem::take(&mut self.pending);
         let saved_run = std::mem::replace(&mut self.run_tactics, false);
@@ -696,10 +695,14 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved_lctx);
         r?;
         self.prune(&mut goals);
-        if let Some(&g) = goals.first() {
-            let ty = self.m.mdecl(g).ty;
-            let ty = self.m.instantiate_mvars(ty);
-            return self.throw_msg(crate::md!["failed to prove termination: unsolved goal ", ty]);
+        Ok(goals)
+    }
+
+    /// `Tactic.run` of `tacs` on `goals`, then `Term.reportUnsolvedGoals` of the goals that remain.
+    pub(in crate::elab) fn run_tactics_reporting(&mut self, goals: Vec<u32>, tacs: &[&Syntax]) -> R<()> {
+        let rest = self.run_tactics_on(goals, tacs)?;
+        if !rest.is_empty() {
+            self.report_unsolved_goals(&rest)?;
         }
         Ok(())
     }

@@ -1300,7 +1300,7 @@ impl<C: Core> Elab<C> {
             self.set_exporting(false);
         }
         let outer_decl = std::mem::replace(&mut self.decl_name, name);
-        let r = self.with_aux_name_base(name, |me| me.run_tactics_on(goals_run.clone(), &[&tactic]));
+        let r = self.with_aux_name_base(name, |me| me.run_tactics_reporting(goals_run.clone(), &[&tactic]));
         self.decl_name = outer_decl;
         if private_proofs {
             self.set_exporting(true);
