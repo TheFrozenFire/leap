@@ -1473,6 +1473,7 @@ mod diagnostic_tests {
         // Two of stock's as one of ours, or ours of another name: different.
         assert!(differs(distinct, collapsed).is_some());
         assert!(differs(shared, foreign).is_some());
+    }
 
     /// A definition's value compares its proofs free: stock's and our values differ only in a subterm of ours the
     /// module's environment finds a proof, and compare equal; without the environment, or with another difference

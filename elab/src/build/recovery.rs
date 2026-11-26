@@ -172,7 +172,7 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
         let (result, timed_out) = wait_for_worker(&mut worker, &active_file)?;
         if let Some(code) = replay_after(result, timed_out, oom_before, &panic_file, &active_file, &mut failures, out)? {
             if code != 0 && let Some(stripe) = super::checkpoint::Stripe::from_env() {
-                let layout = super::layout::Layout::new(Path::new(&args[1]), Path::new(&args[0]));
+                let layout = super::layout::Layout::new(&super::deps::DependencySet::load(Path::new(&args[1])).within(Path::new(&args[2])), Path::new(&args[2]), Path::new(&args[0]));
                 abandon_lane(&stripe, &layout.names, &active_file, code);
             }
             return Ok(code);
