@@ -777,7 +777,6 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `showInferredTerminationBy`
     pub show_inferred_termination_by: bool,
-    /// `trace.Elab.definition.fixedParams`
     /// `maxRecDepth`
     pub max_rec_depth: u32,
     /// `maxUniverseOffset`
