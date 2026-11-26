@@ -524,7 +524,7 @@ fn align8(n: usize) -> usize {
 }
 unsafe fn init(o: O, tag: u8, other: u8, cs_sz: u16) {
     unsafe {
-        (*o).rc.store(1, Ordering::Relaxed);
+        (&raw mut (*o).rc).write(AtomicI32::new(1));
         (*o).tag = tag;
         (*o).other = other;
         (*o).cs_sz = cs_sz;
@@ -1496,10 +1496,11 @@ pub unsafe fn release_fields(o: O) {
 /// A copy of a constructor object (fields shared, reference counts incremented).
 pub unsafe fn copy_ctor(o: O) -> O {
     unsafe {
-        let sz = (*o).cs_sz as usize;
-        let r = raw_alloc(sz);
-        ptr::copy_nonoverlapping(o as *const u8, r as *mut u8, sz);
-        (*r).rc.store(1, Ordering::Relaxed);
+        let size = (*o).cs_sz;
+        let r = raw_alloc(size as usize);
+        init(r, (*o).tag, (*o).other, size);
+        let header = layout::HEADER as usize;
+        ptr::copy_nonoverlapping(o.cast::<u8>().add(header), r.cast::<u8>().add(header), size as usize - header);
         for i in 0..ctor_num_objs(r) {
             inc(ctor_get(r, i));
         }

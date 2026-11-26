@@ -342,8 +342,9 @@ impl Compactor {
                     _ if t <= MAX_CTOR_TAG => {
                         let n = ctor_num_objs(o);
                         let size = (*o).cs_sz as usize;
-                        out[off..off + size].copy_from_slice(std::slice::from_raw_parts(o as *const u8, size));
                         header(&mut out, (*o).cs_sz, (*o).other);
+                        let scalar = 8 + 8 * n;
+                        out[off + scalar..off + size].copy_from_slice(std::slice::from_raw_parts(o.cast::<u8>().add(scalar), size - scalar));
                         for i in 0..n {
                             put(&mut out, off + 8 + 8 * i, ptr(ctor_get(o, i)));
                         }
