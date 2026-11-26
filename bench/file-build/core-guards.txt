@@ -1,6 +1,6 @@
 # Lean core's guard modules (guard-run.sh), one per line: Init and Std modules in the areas that keep regressing
-# (equation lemmas, structure instances, deriving, simprocs and simp sets, grind, realized declarations), built with
-# their import closure from source on own imports by `dependencies.py core`: about 190 modules and 900 G instructions.
+# (equation lemmas, structure instances, deriving, simprocs and simp sets, grind, realized declarations, tactic macros under namespaces), built with
+# their import closure from source on own imports by `dependencies.py core`: about 330 modules.
 Init.Data.List.TakeDrop
 Init.Data.Array.Lemmas
 Init.Data.Rat.Basic
@@ -11,3 +11,5 @@ Init.Grind.Ordered.Linarith
 Init.Grind.Order
 Std.Do.WP.SimpLemmas
 Std.Data.ByteSlice
+Init.Internal.Order.Basic
+Std.Internal.Order.Heyting

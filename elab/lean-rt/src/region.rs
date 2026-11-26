@@ -342,8 +342,9 @@ impl Compactor {
                     _ if t <= MAX_CTOR_TAG => {
                         let n = ctor_num_objs(o);
                         let size = (*o).cs_sz as usize;
-                        out[off..off + size].copy_from_slice(std::slice::from_raw_parts(o as *const u8, size));
                         header(&mut out, (*o).cs_sz, (*o).other);
+                        let scalar = 8 + 8 * n;
+                        out[off + scalar..off + size].copy_from_slice(std::slice::from_raw_parts(o.cast::<u8>().add(scalar), size - scalar));
                         for i in 0..n {
                             put(&mut out, off + 8 + 8 * i, ptr(ctor_get(o, i)));
                         }
@@ -453,7 +454,7 @@ mod tests {
             });
             assert_eq!(result.is_err(), failure != 0);
             assert_eq!(calls, 2, "each external is converted once");
-            assert_eq!(unsafe { (*value).rc }, 1, "the caller owns the only remaining reference");
+            assert_eq!(unsafe { ref_count(value) }, 1, "the caller owns the only remaining reference");
             dec(root);
             dec(value);
         }
@@ -527,7 +528,7 @@ mod tests {
             assert_eq!(mpz_value(array_get(a, 1)), num_bigint::BigInt::from(-1) << 100);
             assert_eq!(str_ref(array_get(a, 2)), "handle");
             assert_eq!(array_get(a, 3), bx(5));
-            assert_eq!((*a).rc, 0);
+            assert_eq!(ref_count(a), 0);
             libc::munmap(r.begin as *mut libc::c_void, r.size);
         }
         std::fs::remove_dir_all(dir).unwrap();
