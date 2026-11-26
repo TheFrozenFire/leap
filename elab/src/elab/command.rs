@@ -826,7 +826,7 @@ impl<C: Core> Elab<C> {
         };
         let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export);
         let mut consts = Vec::new();
-        let aux = std::mem::take(&mut self.aux_decls);
+        let aux = self.aux_decls.take();
         for (i, a) in aux.iter().enumerate() {
             if i == el.aux_before {
                 consts.push(main.clone());
@@ -2113,7 +2113,7 @@ impl<C: Core> Elab<C> {
         if self.aux_decls.len() <= before {
             return Ok(());
         }
-        let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain(before..).collect();
+        let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain_from(before).collect();
         self.commit_aux_info();
         for a in made {
             let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), a.ty), crate::env::strip_unexported_mdata(self.m.st(), a.value));
@@ -2788,7 +2788,7 @@ impl<C: Core> Elab<C> {
             let r = self.with_command_aux_names(|me| me.elab_section_vars(&vars, first_new));
             self.m.set_lctx(lctx);
             r?;
-            let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain(before..).collect();
+            let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain_from(before).collect();
             // The tactic defaults' syntax definitions and the auxiliary theorems their tactics made (`mkAuxTheorem`).
             for a in made {
                 let kind = a.const_kind(a.value);
