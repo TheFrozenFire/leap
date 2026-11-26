@@ -55,7 +55,7 @@ fn command() {
                 traces => (None, traces),
             };
             tactic_dump::init(&build::layout::source(p(2), &args[8]), p(7), args[9].parse().expect("START"), args[10].parse().expect("END"), traces);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &args[8..9], bootstrap, None);
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &args[8..9], bootstrap, None, false);
         }
         Some("measure-memory") => {
             assert!(args.len() >= 4, "measure-memory OUT PROGRAM [ARG…]");
@@ -82,12 +82,12 @@ fn command() {
         }
         Some("build-worker") => {
             lean_rt::obj::prepare_file_build_allocator();
-            // build PROJECT DEPS EXPORT META PARSE OUT [--parser-bootstrap EXPORT] [MODULE…]: build every module of
-            // the project checked out at PROJECT over the dependency set DEPS, or the named ones and the project
-            // modules they import (build/driver.rs).
+            // build PROJECT DEPS EXPORT META PARSE OUT [--parser-bootstrap EXPORT] [--toolchain] [MODULE…]: build every
+            // module of the project checked out at PROJECT over the dependency set DEPS, or the named ones and the
+            // project modules they import (build/driver.rs); with --toolchain, each module is stock's, stood in.
             let p = |i: usize| std::path::Path::new(&args[i]);
             let t = build::targets(&args[8..]);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &t.only, t.parser_bootstrap, t.lake_workspace);
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &t.only, t.parser_bootstrap, t.lake_workspace, t.toolchain);
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]

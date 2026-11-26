@@ -19,15 +19,19 @@ pub struct Targets<'a> {
     pub only: Vec<String>,
     pub parser_bootstrap: Option<&'a std::path::Path>,
     pub lake_workspace: Option<&'a std::path::Path>,
+    /// The build is of the toolchain (`--toolchain`): every module is stock's, stood in, as the toolchain's prebuilt
+    /// modules are what Lake builds projects over.
+    pub toolchain: bool,
 }
 
 pub fn targets(rest: &[String]) -> Targets<'_> {
-    let mut t = Targets { only: Vec::new(), parser_bootstrap: None, lake_workspace: None };
+    let mut t = Targets { only: Vec::new(), parser_bootstrap: None, lake_workspace: None, toolchain: false };
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
             "--parser-bootstrap" => { t.parser_bootstrap = Some(std::path::Path::new(&rest[i + 1])); i += 2; }
             "--lake-workspace" => { t.lake_workspace = Some(std::path::Path::new(&rest[i + 1])); i += 2; }
+            "--toolchain" => { t.toolchain = true; i += 1; }
             _ => { t.only.push(rest[i].clone()); i += 1; }
         }
     }

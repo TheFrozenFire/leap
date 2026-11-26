@@ -216,9 +216,9 @@ def parallel_build(cmd, env, build, names, owners, first):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path, help='new output directory')
-    parser.add_argument('project', choices=['core', *CORE, 'small', *LIBRARIES, *PROJECTS, 'compstark-deps'])
+    parser.add_argument('project', choices=['toolchain', 'core', *CORE, 'small', *LIBRARIES, *PROJECTS, 'compstark-deps'])
     parser.add_argument('modules', nargs='*', help='focused modules; mathlib defaults to the three projects\' union import closure')
-    parser.add_argument('--deps', type=Path, help='the dependency set the build imports (a part\'s OUT/set); core takes none')
+    parser.add_argument('--deps', type=Path, help='the dependency set the build imports (a part\'s OUT/set); toolchain and core take none')
     args = parser.parse_intermixed_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -229,9 +229,9 @@ def main():
     env['LEAN_PATH'] = (SCRATCH / 'verif-elab/comppoly-env/lean-path.txt').read_text().strip()
     exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
     run([LEAN.parent / 'lake', 'build', '-q'], env, ROOT / 'bench/term-elab/export')
-    is_core = args.project == 'core' or args.project in CORE
-    if (args.deps is None) != (args.project in ('core', 'init', 'std')):
-        raise ValueError('Lean core\'s Init and Std build without a dependency set; every other part takes one (--deps)')
+    is_core = args.project in ('toolchain', 'core') or args.project in CORE
+    if (args.deps is None) != (args.project in ('toolchain', 'core', 'init', 'std')):
+        raise ValueError('the toolchain and Lean core\'s Init and Std build without a dependency set; every other part takes one (--deps)')
     # The dependency set's modules are the build's dependencies, though their source is in a checkout here too.
     in_set = set() if args.deps is None else set(
         line.split(' ')[0] for line in (args.deps / 'modules.txt').read_text().splitlines())
@@ -239,8 +239,9 @@ def main():
     parser_bootstrap = None
     if is_core:
         env['LEAN_PATH'] = str(LEAN.parent.parent / 'lib/lean')
-        # The lean part builds all of Lean and Lake (projects import Lake: Aeneas's closure has Lake.Util.String).
-        libraries = {'core': ['init', 'std'], 'lean': ['lean', 'lake']}.get(args.project, [args.project])
+        # The lean part builds all of Lean and Lake (projects import Lake: Aeneas's closure has Lake.Util.String); the
+        # toolchain part stands in all four, stock's, as Lake builds projects over the toolchain's prebuilt modules.
+        libraries = {'toolchain': ['init', 'std', 'lean', 'lake'], 'core': ['init', 'std'], 'lean': ['lean', 'lake']}.get(args.project, [args.project])
         targets = args.modules or [m for package in libraries for m in library_modules(package)]
         stock = inputs / 'stock'
         stock.mkdir()
@@ -324,6 +325,8 @@ def main():
         build_cmd.extend(['--parser-bootstrap', parser_bootstrap])
     if not is_core:
         build_cmd.extend(['--lake-workspace', PROJECTS.get(args.project.removesuffix('-deps'), PROJECTS['comppoly'])])
+    if args.project == 'toolchain':
+        build_cmd.append('--toolchain')
     build_cmd.extend(targets)
     try:
         if 'LEAP_BUILD_CHECKPOINTS' in env:

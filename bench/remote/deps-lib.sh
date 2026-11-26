@@ -60,9 +60,10 @@ part() {
   touch "$out/$p.ended"
 }
 
-# deps_sets: the published sets, one NAME PART line each: deps/NAME is part PART's set (core and lean for Lean core's
-# own builds, such as the Lean test suite's; mathlib's for CompPoly and Aeneas; compstark-deps's for CompStark).
-deps_sets() { printf '%s\n' 'core core' 'lean lean' 'comppoly mathlib' 'aeneas mathlib' 'compstark compstark-deps'; }
+# deps_sets: the published sets, one NAME PART line each: deps/NAME is part PART's set (core's for our builds of Lean
+# and Lake; toolchain's, stock's Lean core, for the builds over Lean core alone, such as the Lean test suite's; mathlib's
+# for CompPoly and Aeneas; compstark-deps's for CompStark).
+deps_sets() { printf '%s\n' 'core core' 'lean toolchain' 'comppoly mathlib' 'aeneas mathlib' 'compstark compstark-deps'; }
 
 # deps_stale: whether the set of any part the run completed differs from the published one in format or modules.
 deps_stale() {
