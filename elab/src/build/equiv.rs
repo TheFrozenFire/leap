@@ -5,7 +5,8 @@
 //! component starting with `_`), names a matcher or private `unsafe` term helper (or a declaration nested under one),
 //! or carries macro scopes. Such names compare up to one injective renaming per module, and one present on one side
 //! only does not count. A binder name with macro scopes, which no other declaration
-//! refers to, compares up to an injective renaming of its own declaration. The constants compare in their universe parameters, kinds and
+//! refers to, compares up to a renaming of its own declaration that pairs no two of stock's with one of ours; one of
+//! stock's pairs with several of ours only when they differ from each other in their last macro scope alone. The constants compare in their universe parameters, kinds and
 //! fields, types, and values for all but theorems; the auxiliary theorems definition bodies use are proofs, free as a
 //! theorem's proof is, their statements included, and so is a subterm of our definition's value that the built
 //! module's environment finds a proof, with stock's in its place; a definition's reducibility height compares up to
@@ -227,14 +228,30 @@ impl<'a, 'p> Renaming<'a, 'p> {
             _ => None,
         }
     }
-    /// Binder names: equal, or both with macro scopes and paired by the declaration's renaming.
+    /// Binder names: equal, or both with macro scopes and paired by the declaration's renaming. One of stock's may pair
+    /// with several of ours that differ from each other only in their last macro scope: binders an import's terms bring
+    /// carry that module's macro-scope counters, and two imports that share one of stock's need not share ours. Two of
+    /// stock's never pair with one of ours.
     fn binder(&mut self, a: Name, b: Name) -> bool {
         let names = &self.st.names;
         if !(names.has_macro_scopes(a) && names.has_macro_scopes(b)) {
             return a == b;
         }
         if let Some(&m) = self.binders.get(&a) {
-            return m == b;
+            if m == b {
+                return true;
+            }
+            if scope_key(names, m) != scope_key(names, b) {
+                return false;
+            }
+            return match self.binders_inv.get(&b) {
+                Some(&x) => x == a,
+                None => {
+                    self.binders_inv.insert(b, a);
+                    self.trail.push(Undo::BinderInv(b));
+                    true
+                }
+            };
         }
         if self.binders_inv.contains_key(&b) {
             return false;
@@ -509,15 +526,16 @@ impl<'a, 'p> Renaming<'a, 'p> {
 pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
     let (st, s) = crate::ingest::read_module(st, stock);
     let (st, o) = crate::ingest::read_module(st, ours);
-    let r = declarations(&st, &s, &o, None);
+    let r = declarations(&st, &s, &o, &[], None);
     (st, r)
 }
 
-/// Structural comparison in a shared store, with our module's `proofs`. An auxiliary constant one side has and the
-/// other does not is not a difference.
-pub fn declarations(st: &Store, s: &[Const], o: &[Const], env: ModuleEnv<'_>) -> Report {
+/// Structural comparison in a shared store, with stock's auxiliary names `imported` (the imports' renames, stock's and
+/// ours) as ours, and our module's environment `env`. An auxiliary constant one side has and the other does not is not
+/// a difference.
+pub fn declarations(st: &Store, s: &[Const], o: &[Const], imported: &[(Name, Name)], env: ModuleEnv<'_>) -> Report {
     let free = [s, o].map(|cs| body_proofs(st, cs));
-    compare(st, s, o, &[], free, &[s, o].map(by_name), env)
+    compare(st, s, o, imported, free, &[s, o].map(by_name), env)
 }
 
 fn by_name(cs: &[Const]) -> FxHashMap<Name, &Const> {
@@ -771,13 +789,13 @@ fn canonical(v: &serde_json::Value) -> String {
 }
 
 /// Names in records appear as component arrays and as the heads of discrimination-tree keys.
-pub(super) struct RecordRenaming {
+pub(crate) struct RecordRenaming {
     names: FxHashMap<Vec<serde_json::Value>, serde_json::Value>,
     heads: FxHashMap<String, String>,
 }
 
 impl RecordRenaming {
-    pub(super) fn new(names: &crate::name::Names, pairs: &[(Name, Name)]) -> Self {
+    pub(crate) fn new(names: &crate::name::Names, pairs: &[(Name, Name)]) -> Self {
         let arrays = pairs.iter().map(|&(a, b)| {
             let serde_json::Value::Array(key) = crate::run::name_json(names, a) else { unreachable!("a name array"); };
             (key, crate::run::name_json(names, b))
@@ -786,9 +804,9 @@ impl RecordRenaming {
         Self { names: arrays, heads }
     }
 
-    pub(super) fn is_empty(&self) -> bool { self.names.is_empty() }
+    pub(crate) fn is_empty(&self) -> bool { self.names.is_empty() }
 
-    pub(super) fn apply(&self, v: serde_json::Value) -> serde_json::Value {
+    pub(crate) fn apply(&self, v: serde_json::Value) -> serde_json::Value {
         use serde_json::Value;
         if self.names.is_empty() { return v; }
         match v {
@@ -1125,7 +1143,7 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
     let consts=Default::default();
     let mut rn=Renaming::new(&st,&stock_by_name,&consts,&free,None);
     if !corpus {
-        for (x,y) in declarations(&st,&s,&o,None).renamed {rn.name(x,y);}
+        for (x,y) in declarations(&st,&s,&o,&[],None).renamed {rn.name(x,y);}
     }
     rn.map.insert(sn,on);
     rn.inv.insert(on,sn);
@@ -1391,7 +1409,7 @@ mod diagnostic_tests {
         for reverse in [false, true] {
             let mut ordered = ours.clone();
             if reverse { ordered.reverse(); }
-            let report = declarations(&st, &stock, &ordered, None);
+            let report = declarations(&st, &stock, &ordered, &[], None);
             assert!(report.first_difference(&st.names).is_none());
             assert_eq!(report.matched_renames.len(), 4);
             for i in 0..2 {
@@ -1408,7 +1426,7 @@ mod diagnostic_tests {
         let mut ours = ours;
         stock.push(public(a[0].name));
         ours.push(public(x[0].name));
-        let report = declarations(&st, &stock, &ours, None);
+        let report = declarations(&st, &stock, &ours, &[], None);
         assert!(report.differ.contains(&(a[1].name, "type")));
         assert!(!report.matched_renames.contains(&(a[1].name, x[1].name)));
     }
@@ -1429,7 +1447,7 @@ mod diagnostic_tests {
         let types = ["Int8", "Int16", "Int32"];
         let stock: Vec<Const> = types.iter().enumerate().map(|(i, ty)| def(&mut st, &format!("{ty}.isValue._@.M.{i}._hygCtx._hyg.9"), tru)).collect();
         let ours: Vec<Const> = types.iter().enumerate().rev().map(|(i, ty)| def(&mut st, &format!("{ty}.isValue._@.M.{i}._hygCtx._hyg.6"), tru)).collect();
-        let report = declarations(&st, &stock, &ours, None);
+        let report = declarations(&st, &stock, &ours, &[], None);
         assert!(report.first_difference(&st.names).is_none());
         for (a, b) in stock.iter().zip(ours.iter().rev()) {
             assert!(report.renamed.contains(&(a.name, b.name)), "{} unpaired", st.names.display(a.name));
@@ -1447,9 +1465,9 @@ mod diagnostic_tests {
         };
         let stock = [stock.clone(), uses(&mut st, &stock)].concat();
         let mut ours = [ours.clone(), uses(&mut st, &ours)].concat();
-        assert!(declarations(&st, &stock, &ours, None).first_difference(&st.names).is_none());
+        assert!(declarations(&st, &stock, &ours, &[], None).first_difference(&st.names).is_none());
         if let Kind::Def { value, .. } = &mut ours[0].kind { *value = fls; }
-        let report = declarations(&st, &stock, &ours, None);
+        let report = declarations(&st, &stock, &ours, &[], None);
         assert!(report.first_difference(&st.names).is_some());
     }
 
@@ -1473,7 +1491,7 @@ mod diagnostic_tests {
         };
         let left = declarations_for(stock, prop);
         let right = declarations_for(ours, ty);
-        let report = declarations(&st, &left, &right, None);
+        let report = declarations(&st, &left, &right, &[], None);
         assert_eq!(report.renamed.len(), 3);
         assert_eq!(report.differ, [(stock[1], "type")]);
         assert_eq!(report.matched_renames, [(stock[0], ours[0])]);
@@ -1552,6 +1570,27 @@ mod diagnostic_tests {
         assert_eq!(first_difference(&st, stock, renamed), None);
     }
 
+    #[test]
+    fn one_hygienic_binder_name_of_stock_pairs_with_ours_of_other_last_macro_scopes() {
+        let mut st = Store::empty();
+        let x = st.names.of("x._@.Imported._hyg");
+        let y = st.names.of("y._@.Imported._hyg");
+        let [p, s, q, r] = [11, 12, 21, 20].map(|i| st.names.num(x, i));
+        let other = st.names.num(y, 20);
+        let prop = st.prop();
+        let body = st.bvar(0);
+        let [p, s, q, r, other] = [p, s, q, r, other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
+        let [shared, distinct, split, collapsed, foreign] = [(p, p), (p, s), (q, r), (q, q), (q, other)].map(|(f, a)| st.app(f, a));
+        let t = st.names.of("t");
+        let axiom = |ty| Const { name: t, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
+        let differs = |stock, ours| declarations(&st, &[axiom(stock)], &[axiom(ours)], &[], None).first_difference(&st.names);
+        // One of stock's, ours split by their last macro scope: the same.
+        assert_eq!(differs(shared, split), None);
+        // Two of stock's as one of ours, or ours of another name: different.
+        assert!(differs(distinct, collapsed).is_some());
+        assert!(differs(shared, foreign).is_some());
+    }
+
     /// An environment in which the argument of a value's root application is a proof, with the heights of the
     /// imported definitions `heights`.
     struct ArgumentProofs {
@@ -1592,17 +1631,17 @@ mod diagnostic_tests {
         let heights = FxHashMap::from_iter([(names[0], 3), (names[1], 1), (names[2], 1), (names[3], 5)]);
         let [stock, ours, other] = [0, 1, 2].map(|i| [def(&mut st, values[i], Regular(6))]);
         let mut env = ArgumentProofs { asked: Vec::new(), heights };
-        assert!(declarations(&st, &stock, &ours, Some(&mut env)).first_difference(&st.names).is_none());
+        assert!(declarations(&st, &stock, &ours, &[], Some(&mut env)).first_difference(&st.names).is_none());
         // One question for the proof: its other difference was pending below it and is dropped with it.
         assert_eq!(env.asked, vec![vec![Step::Argument, Step::Argument]]);
-        assert_eq!(declarations(&st, &stock, &other, Some(&mut env)).differ, vec![(stock[0].name, "value")]);
-        assert_eq!(declarations(&st, &stock, &ours, None).differ, vec![(stock[0].name, "value")]);
+        assert_eq!(declarations(&st, &stock, &other, &[], Some(&mut env)).differ, vec![(stock[0].name, "value")]);
+        assert_eq!(declarations(&st, &stock, &ours, &[], None).differ, vec![(stock[0].name, "value")]);
         // `g x (q y)`, whose proof mentions no `p`: height 4, as its value derives it, against stock's 6. Without the
         // proofs both values have height 4; a height not its value's stays a difference.
         let lower = [def(&mut st, values[3], Regular(4))];
-        assert!(declarations(&st, &stock, &lower, Some(&mut env)).first_difference(&st.names).is_none());
+        assert!(declarations(&st, &stock, &lower, &[], Some(&mut env)).first_difference(&st.names).is_none());
         let wrong = [def(&mut st, values[3], Regular(5))];
-        assert_eq!(declarations(&st, &stock, &wrong, Some(&mut env)).differ, vec![(stock[0].name, "reducibility hints")]);
-        assert_eq!(declarations(&st, &stock, &lower, None).differ, vec![(stock[0].name, "value")]);
+        assert_eq!(declarations(&st, &stock, &wrong, &[], Some(&mut env)).differ, vec![(stock[0].name, "reducibility hints")]);
+        assert_eq!(declarations(&st, &stock, &lower, &[], None).differ, vec![(stock[0].name, "value")]);
     }
 }

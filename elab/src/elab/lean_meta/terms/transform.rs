@@ -98,9 +98,9 @@ mod tests {
             STEPS.with_borrow_mut(|log| log.push((index, cctx.borrow().curr_rec_depth().unbox())));
             if index % 5 == 0 {
                 let error: Fun<(Obj,), Obj> = rt.typed_fn(rt.host.fns.mk_abort_tactic_exception);
-                return Ok(Obj::error(rt.call_fn(error, (Obj::scalar(0),))?));
+                return Ok(Obj::<IoResult<_>>::error(rt.call_fn(error, (Obj::scalar(0),))?));
             }
-            Ok(Obj::ok(Obj::<lean::TransformStep>::done(e)))
+            Ok(Obj::<IoResult<_>>::ok(Obj::<lean::TransformStep>::done(e)))
         }
     }
 
