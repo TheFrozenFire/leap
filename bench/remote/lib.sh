@@ -83,23 +83,29 @@ host_run() {
     -p MemorySwapMax=0 "$@"
 }
 
-# shared_roots ID: the shared data's top-level directories (under ~/code/leap-scratch) that VM ID gets: every one
-# shared.filter names, or of those only the ones $R/shared-roots/ID lists (a worker's VM, whose land reads a few of them,
-# and whose disk has no room for the rest).
+# shared_roots ID: what of the shared data (paths under ~/code/leap-scratch) VM ID gets: every top-level directory
+# shared.filter names, or the entries $R/shared-roots/ID lists under those (a worker's VM, whose land reads a few of
+# them, and whose disk has no room for the rest): a top-level directory, or a path below one, synced alone.
 shared_roots() {
-  local all
+  local all e
   all=$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u)
-  if [ -s "$R/shared-roots/$1" ]; then grep -xF -f "$R/shared-roots/$1" <<< "$all" || true; else echo "$all"; fi
+  if [ -s "$R/shared-roots/$1" ]; then
+    while read -r e; do [ -n "$e" ] && grep -qxF "${e%%/*}" <<< "$all" && echo "$e"; done < "$R/shared-roots/$1"
+  else
+    echo "$all"
+  fi
 }
 
-# of_roots ID: of the paths on stdin, those outside the shared data and those in VM ID's shared roots.
+# of_roots ID: of the paths on stdin, those outside the shared data and those within VM ID's shared roots.
 of_roots() {
-  local roots
-  roots=" $(shared_roots "$1" | tr '\n' ' ') "
+  local roots e r
+  roots=$(shared_roots "$1")
   tr ' ' '\n' | while read -r p; do
     [ -n "$p" ] || continue
     case $p in
-      /home/agent/code/leap-scratch/*/*) r=${p#/home/agent/code/leap-scratch/}; [[ $roots == *" ${r%%/*} "* ]] && echo "$p" ;;
+      /home/agent/code/leap-scratch/*/*)
+        r=${p#/home/agent/code/leap-scratch/}
+        while read -r e; do [ "$r" = "$e" ] || [[ $r == "$e"/* ]] && { echo "$p"; break; }; done <<< "$roots" ;;
       *) echo "$p" ;;
     esac
   done
