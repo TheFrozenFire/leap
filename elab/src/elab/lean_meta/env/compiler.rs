@@ -99,11 +99,11 @@ mod tests {
             type Layer = super::super::super::Meta<Native>;
 
             let path = std::env::var("LEAP_LEAN_PATH").unwrap();
-            let imports = super::super::super::load_images(&path, vec!["Batteries".into()]);
+            let imports = super::super::super::load_images(&path, vec!["Batteries".into(), "Lean.Linter.Extra.UnreachableTactic".into()]);
             let mut main = Layer::from_images(&path, imports.clone());
             let expected = extension_names(&mut main.rt).unwrap();
             let registry = main.rt.call(main.rt.host.fns.pexts_ref, &[]).unwrap() as usize;
-            let ignore = "Batteries.Linter.ignoreTacticKindsRef";
+            let ignore = "Lean.Linter.Extra.UnreachableTactic.ignoreTacticKindsRef";
             let ignore_fn = main.rt.find_str(ignore).unwrap();
             let ignore_ref = main.rt.call(ignore_fn, &[]).unwrap() as usize;
             let ignore_value = State::reference_value(ignore_ref as O).0 as usize;
