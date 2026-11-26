@@ -95,6 +95,7 @@ impl Lease {
         let staging = staging(&self.path);
         if staging.try_exists()? { fs::remove_dir_all(&staging)?; }
         fs::create_dir(&staging)?;
+        let _slot = maker_slot(self.path.parent().unwrap())?;
         build(&staging);
         SnapshotFiles::seal(&staging, key)?;
         fs::rename(&staging, &self.path)?;
@@ -148,6 +149,26 @@ impl SnapshotFiles {
             if !metadata.is_file() || metadata.len() != len { return Ok(false); }
         }
         Ok(true)
+    }
+}
+
+/// The memory a set's making takes at its peak: the dependency snapshot's ingest reads the whole export (about 6 GB for
+/// CompPoly's dependencies).
+const MAKER_MEMORY: u64 = 8 << 30;
+
+/// A slot for making a set (`.make-N`), of one per MAKER_MEMORY of the machine's memory: sets of different keys are made
+/// at the same time as far as memory allows, and one at a time on a machine of less than twice that.
+fn maker_slot(root: &Path) -> io::Result<File> {
+    let meminfo = fs::read_to_string("/proc/meminfo")?;
+    let total: u64 = meminfo.lines().find_map(|l| l.strip_prefix("MemTotal:"))
+        .and_then(|v| v.split_whitespace().next()?.parse().ok()).expect("MemTotal");
+    let slots = ((total << 10) / MAKER_MEMORY).max(1);
+    loop {
+        for slot in 0..slots {
+            let file = open_lock(&root.join(format!(".make-{slot}")))?;
+            if lock(&file, libc::LOCK_EX | libc::LOCK_NB).is_ok() { return Ok(file); }
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -440,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn sets_of_different_keys_are_made_at_the_same_time() {
+    fn another_key_is_leased_while_a_set_is_made() {
         use std::sync::mpsc;
         let project = Project::new();
         let root = &project.0;
@@ -458,12 +479,13 @@ mod tests {
                 first.published();
             });
             made.recv().unwrap();
-            // While the first set is being made, another key's set is made, and pruning leaves the first one alone.
+            // While the first set is being made, another key is leased (pruning on the way leaves the first set alone);
+            // its set is made once a maker slot is free.
             let mut second = Lease::in_project(root, "second");
-            second.prepare_snapshot(env).unwrap();
-            second.published();
             assert!(root.join("first-bootstrap.kernelbase-1.tmp").is_dir());
             finish.send(()).unwrap();
+            second.prepare_snapshot(env).unwrap();
+            second.published();
         });
         assert!(SnapshotFiles::complete(&root.join("first-bootstrap.kernelbase-1"), "first-bootstrap.kernelbase-1").unwrap());
         assert!(SnapshotFiles::complete(&root.join("second"), "second").unwrap());
