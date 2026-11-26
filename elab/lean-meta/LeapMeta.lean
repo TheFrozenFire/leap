@@ -1258,24 +1258,9 @@ def throwStuckInstance (type : Expr) (extra? : Option MessageData) : MetaM Unit 
     | throwError "typeclass instance problem is stuck, it is often due to metavariables{indentExpr type}{extra}"
   throwError m!"typeclass instance problem is stuck{indentExpr type}{note}{extra}"
 
-def throwForwardHint (head : Syntax) (before : String) (ty : Option Expr) (after : String) : MetaM Unit := do
-  let arg : MessageData := ty.map (fun e => m!"`{e}`") |>.getD .nil
-  let reason := toMessageData before ++ arg ++ toMessageData after
-  throwError "`{head}` is not a valid `do←` wrapper: {reason}. The wrapper must have type `(… → m α) → m α` for some `α` that is universally quantified in the wrapper's signature and does not appear elsewhere."
-
 def throwMatchPatternCount (expected : Nat) (patterns : Array Syntax) : MetaM Unit := do
   Meta.Match.throwIncorrectNumberOfPatternsAt (← getRef)
     (if patterns.size < expected then "Not enough" else "Too many") expected patterns.size patterns.toList
-
-def throwDoDependentMatch (block result : Expr) : MetaM Unit := do
-  throwError "Dependent match is not supported when the result type of the `do` block \
-    {indentExpr block}\n is different to the result type of the `match` \
-    {indentExpr result}"
-
-def throwDoRefinedResult (expected monadic : Expr) : MetaM Unit := do
-  throwError "Could not determine dependently-refined result type of `do` block.\n
-        Expected type {expected} was not def eq to {monadic}"
-
 
 def throwSimpaOccurs (term goal : Expr) : MetaM Unit :=
   throwError "Occurs check failed: Expression{indentExpr term}\ncontains the goal {goal}"
@@ -1494,12 +1479,6 @@ def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
   runFrame s do
     let stx ← withOptions (pp.mvars.set · false) <| PrettyPrinter.delab value
     pure (← PrettyPrinter.ppCategory `term stx).pretty
-
-def throwMutualCodomain (first lhs other rhs : Expr) : MetaM Unit := do
-  withOptions (pp.sanitizeNames.set · false) do
-    throwError m!"invalid mutual definition, result types must be in the same universe level, resulting type " ++
-      m!"for `{first.constName!}` is{indentExpr lhs} : {← inferType lhs}\n" ++
-      m!"and for `{other.constName!}` is{indentExpr rhs} : {← inferType rhs}"
 
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
@@ -3756,7 +3735,8 @@ inductive CompileErrors where
 /-- The inline attributes `inlines` (kinds numbered as `InlineAttributeKind`; an attribute application runs the
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
 implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group with its error policy. -/
-def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × CompileErrors)) : CoreM Unit := do
+def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × CompileErrors × Syntax)) : CoreM Unit := do
   for (n, k, attr) in inlines do
     let kind : Compiler.InlineAttributeKind := match k with
       | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
@@ -3768,22 +3748,24 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
   for (n, i) in impls do
     Lean.setImplementedBy n i
-  for (names, errors) in groups do
+  for (names, errors, ref) in groups do
     let logErrors ← match errors with
       | .report => pure true
       | .ignore => pure false
       | .metaOnly => do
         let env ← getEnv
         pure (names.any (isMarkedMeta env))
-    compileDecls names (logErrors := logErrors)
+    -- At the reference Lean compiles the group at (a definition's `preDef.ref`).
+    withRef ref <| compileDecls names (logErrors := logErrors)
 
-def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × CompileErrors)) : Command.CommandElab := fun _ =>
+def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
   Command.liftCoreM <| compileDeclarations inlines impls groups
 
 /-- Synchronous compilation in a recursive recovery attempt. A compilation error
 returns the discarded command result to the caller so it can restore the attempt. -/
 def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors)) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     try compileDeclarations inlines impls groups
     catch _ => throwUnsupportedSyntax

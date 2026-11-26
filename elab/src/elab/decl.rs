@@ -88,6 +88,8 @@ pub struct PreDefGroup {
     pub recursive: bool,
     /// The separate packed fixed point, when the source definitions wrap one.
     pub packed: Option<Name>,
+    /// `addPreDefsFromUnary` applies after-type-checking attributes with `allowUnsafeReducibility`.
+    pub from_unary: bool,
     /// The length of the compile queue once the clique is added: the definitions compiled before the next clique's
     /// attributes apply (`addAndCompileNonRec` compiles each clique as it adds it).
     pub compile_end: usize,
@@ -1797,13 +1799,19 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `compileDecl` of the definitions `names`, run once the command has added its constants.
     pub(in crate::elab) fn compile_later(&mut self, names: &[Name]) {
-        self.compile_queue.push((names.to_vec(), super::CompileErrors::Report));
+        self.queue_compile(names.to_vec(), super::CompileErrors::Report);
     }
 
     /// `PreDefinition.compileDecl` reports failures in a noncomputable section only for meta declarations.
     pub(super) fn compile_predefinition(&mut self, names: &[Name]) {
         let errors = if self.scope.noncomputable { super::CompileErrors::MetaOnly } else { super::CompileErrors::Report };
-        self.compile_queue.push((names.to_vec(), errors));
+        self.queue_compile(names.to_vec(), errors);
+    }
+
+    /// Compile `names` once the command has added its constants, at the current reference, as Lean compiles them.
+    pub(in crate::elab) fn queue_compile(&mut self, names: Vec<Name>, errors: super::CompileErrors) {
+        let reference = self.reference.clone();
+        self.compile_queue.push(super::CompileGroup { names, errors, reference });
     }
 
     /// The forks of the declaration name generator when a declaration of `kind` is added under `Elab.async`:

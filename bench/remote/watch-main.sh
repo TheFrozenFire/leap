@@ -8,7 +8,8 @@
 # whose bench/remote scripts the workers run, to origin/main. Every ten minutes it keeps the host's disk above 350 GB
 # free (host-disk.sh), warns when the plan's compute runs low (budget_warn), updates the progress dashboard
 # (dashboard/collect.py, which also follows the kernel-proof branch) and measures stock's baselines again when stale
-# (stock_baselines); every minute it keeps the pool's VMs' lifetimes long (pool_keepalive). Runs as the user service
+# (stock_baselines); every minute it keeps the pool's VMs' lifetimes long (pool_keepalive) and stops those no lease held for 30 minutes
+# (pool_stop_idle; a lease resumes one). Runs as the user service
 # validate-watch.
 # stock_baselines: stock's baselines whose stored measurement is stale (its key differs: the guards, the project's pins,
 # the measuring scripts changed) measured again, each kind in a user unit of its own: stock's peak memory on each
@@ -45,6 +46,7 @@ main() {
     n=$((n + 1))
     [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; }
     pool_keepalive
+    pool_stop_idle
     git -C "$repo" fetch -q origin || true
     # Workers run remote-run and land from this checkout: every five minutes it is fast-forwarded to origin/main when it
     # is on main without changes to tracked files; when it cannot be, the journal says why (once per head and reason).

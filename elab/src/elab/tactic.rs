@@ -1824,17 +1824,17 @@ impl<C: Core> Elab<C> {
             }
             return out;
         }
-        let mut stack = vec![d.arg(0)];
-        while let Some(s) = stack.pop() {
-            if let Some(n) = s.ident_name() {
-                return vec![n];
-            }
-            stack.extend(s.args().iter().rev().cloned());
-            if s.kind() == self.k.hole {
-                break;
-            }
+        // `getLetIdVars` of the declaration's `letId`: its identifier, none for `_`, `this` for a hygiene-info one.
+        let id = d.arg(0);
+        let id = if id.kind() == self.k.let_id { id.arg(0) } else { id };
+        if id.kind() == self.k.hygiene_info {
+            // `HygieneInfo.mkIdent`: `this` with the hygiene info's macro scopes.
+            let this = self.m.n("this");
+            let Some(n) = id.arg(0).ident_name() else { return vec![this] };
+            let (_, scopes) = self.split_macro_scopes(n);
+            return vec![self.review(this, scopes)];
         }
-        vec![self.m.n("this")]
+        id.ident_name().into_iter().collect()
     }
 
     /// The given name, or an inaccessible one for none or `_` (Lean's `mkAuxNameImp`).
