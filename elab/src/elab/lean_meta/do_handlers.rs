@@ -53,9 +53,9 @@ impl<C: Core> Elab<C> {
         let transparency = self.m.transparency();
         let mut meta = Meta::enter(self).ok_or_else(|| Ex::error("do element handler requires the Lean runtime"))?;
         let rt = &mut meta.rt;
-        let versions = rt.host.sync.suspend();
         let core_state = rt.host.core_state.get();
-        if let Some(cell) = core_state { frame::take_macro_scope(cell); }
+        if let Some(cell) = core_state { frame::take_macro_scope(cell).map_err(|Trap(s)| Ex::error(s))?; }
+        let versions = rt.host.sync.suspend();
         let trap = |Trap(s)| Ex::error(s);
         let result = (|| {
             let stx = syntax::to_lean(&mut rt.host, reference);
@@ -277,7 +277,7 @@ fn decode_reader<C: Core>(rt: &mut Rt<MetaHost<C>>, reader: Ref) -> RuntimeResul
     let v: Level = handles::to_level(&mut rt.host, mi.field(2))?;
     let muts = boundary::objs(reader.field(1).raw()).iter().map(|&mv| {
         let mv = unsafe { Ref::from_raw(mv) };
-        let ident = syntax::of_lean(&mut rt.host, mv.field(0).raw());
+        let ident = syntax::of_lean(&mut rt.host, mv.field(0).raw())?;
         let name = ident.ident_name().ok_or_else(|| Trap("do mutable binding is missing its identifier".into()))?;
         let base_id = mv.field(1);
         let base = match rt.host.hs.fvar_of.get(&super::NameKey(base_id.raw())) {
