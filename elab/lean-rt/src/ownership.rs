@@ -16,6 +16,9 @@ struct State {
     owned: FxHashMap<u32, u32>,
     /// A projection's parent; `u32::MAX` for a borrowed parameter, which outlives the function.
     from: FxHashMap<u32, u32>,
+    /// The constructor (or value) a `case` on the path chose, by variable, carried into join points: the
+    /// alternatives the path cannot take are not checked.
+    known: FxHashMap<u32, u32>,
 }
 
 struct Check<'a> {
@@ -153,8 +156,12 @@ impl Check<'_> {
         match &*b.term {
             Term::Case(_, x, _, alts) => {
                 self.use_(&st, *x, "case")?;
-                for (c, scalar, a) in alts {
+                let taken = st.known.get(x).map(|&k| alts.iter().position(|(c, _, _)| *c == Some(k))
+                    .or_else(|| alts.iter().position(|(c, _, _)| c.is_none())));
+                for (i, (c, scalar, a)) in alts.iter().enumerate() {
+                    if taken.is_some_and(|t| t != Some(i)) { continue; }
                     let mut st = st.clone();
+                    if let Some(c) = c { st.known.insert(*x, *c); }
                     if *scalar { st.owned.remove(x); }
                     // `false`: the tested variable is exclusive, its projections own what its fields held.
                     if let (Some(0), Some(&y)) = (c, self.shared.get(x)) {
@@ -176,6 +183,8 @@ impl Check<'_> {
                 let jp = &self.code.jps[*j as usize];
                 for (p, a) in jp.params.iter().zip(args) {
                     let Arg::Var(y) = a else { continue };
+                    if let Some(&k) = st.known.get(y) { st.known.insert(p.x, k); }
+                    if let Some(&t) = self.shared.get(y) { self.shared.insert(p.x, t); }
                     if !counted(&p.ty) { continue; }
                     if p.borrow {
                         self.use_(&st, *y, "a borrowed join point argument")?;
