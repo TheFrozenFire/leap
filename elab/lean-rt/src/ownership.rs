@@ -110,6 +110,12 @@ fn collect(b: &Block, out: &mut FxHashSet<u32>) {
     }
 }
 
+/// Functions outside the discipline: the borrowing getters' boxed variants return the borrowed element, as the getters
+/// do.
+pub fn exempt(name: &str) -> bool {
+    matches!(name.strip_suffix("._boxed"), Some("Array.getInternalBorrowed" | "Array.get!InternalBorrowed" | "Array.ugetBorrowed"))
+}
+
 /// Check `code`, of parameters `params`; `callee` gives a called function's parameters, `name` its name.
 pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<Param>>, name: &dyn Fn(u32) -> String) -> Result<(), String> {
     let mut counted_vars = FxHashSet::default();
@@ -457,10 +463,8 @@ impl<H: crate::interp::Host> crate::interp::Rt<H> {
         let mut f = 0;
         while f < self.fns.len().min(limit) {
             let fun = &self.fns[f];
-            // The borrowing getters' boxed variants return the borrowed element, as the getters do.
-            let getter = matches!(crate::name::name_string(fun.name).strip_suffix("._boxed"),
-                Some("Array.getInternalBorrowed" | "Array.get!InternalBorrowed" | "Array.ugetBorrowed"));
-            let checked = matches!(fun.kind, crate::interp::Kind::Ir) && !fun.host && !getter && fun.head.as_ref().is_some_and(|h| !h.is_extern());
+            let checked = matches!(fun.kind, crate::interp::Kind::Ir) && !fun.host && !exempt(&crate::name::name_string(fun.name))
+                && fun.head.as_ref().is_some_and(|h| !h.is_extern());
             if checked {
                 let decl = fun.head.as_ref().unwrap().source();
                 let head = unsafe { decode_head(decl) };

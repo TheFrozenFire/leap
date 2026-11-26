@@ -173,7 +173,7 @@ fn main() {
         for n in &all {
             let Some(&d) = by_name.get(*n) else { println!("{n}: no IR"); continue };
             let h = unsafe { decode_head(d) };
-            if h.ext.is_some() { continue; }
+            if h.ext.is_some() || lean_rt::ownership::exempt(n) { continue; }
             let mut names = Names(Vec::new(), Default::default());
             let c = unsafe { decode_code(&h, &mut names) };
             let params = |g: u32| by_name.get(&names.0[g as usize]).map(|&d| unsafe { decode_head(d) }.params);
