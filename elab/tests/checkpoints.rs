@@ -1364,6 +1364,12 @@ fn norm_cast_replaces_defeq_hypotheses_in_place() {
     check_project(&[("CompPoly", include_str!("fixtures/norm_cast_defeq_hyp_in_place.lean"))]);
 }
 
+/// A hypothesis simp rewrites definitionally stays the same local theorem at its new type for the later locations.
+#[test]
+fn simp_local_thm_after_defeq_replace() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_local_thm_after_defeq_replace.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
@@ -1616,4 +1622,10 @@ fn is_def_eq_traces() {
 #[test]
 fn key_names_read_back() {
     check_project(&[("Aeneas", include_str!("fixtures/key_name_escapes.lean"))]);
+}
+
+/// Lean code's `elabTerm` resolves names in its Core reader's `currNamespace`.
+#[test]
+fn lean_code_elaborates_in_its_namespace() {
+    check_project(&[("Aeneas", include_str!("fixtures/caller_namespace.lean"))]);
 }
