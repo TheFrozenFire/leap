@@ -4388,10 +4388,11 @@ impl<C: Core> Elab<C> {
             .map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
-    /// Options saved by the owner of a realization, read from the current environment.
-    pub(super) fn with_equation_options<T>(&mut self, decl: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    /// `eqnOptionsExt`'s entries for `decl` in the current module's Lean environment: the equation-affecting options
+    /// it was declared under that differ from their defaults.
+    fn saved_equation_options(&mut self, decl: Name) -> R<Vec<(String, String)>> {
         let module = self.module;
-        let Some(mut meta) = Meta::enter(self).filter(|_| file_build()) else { return f(self) };
+        let Some(mut meta) = Meta::enter(self).filter(|_| file_build()) else { return Ok(Vec::new()) };
         let rt = &mut meta.rt;
         let entries = (|| {
             let environment = env::environment(rt, module)?;
@@ -4404,19 +4405,17 @@ impl<C: Core> Elab<C> {
             }).collect::<Vec<_>>() })
         })();
         drop(meta);
-        let entries = entries.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?;
+        entries.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
+    /// Lean's `withEqnOptions decl`: `f` under the current options with `eqnAffectingOptions` reset to their defaults
+    /// and then set to the values saved for `decl`. `getEqnsFor?` runs so, and `mkEqns` makes the equations' statements
+    /// there, under the caller's other options.
+    pub(super) fn with_eqn_options<T>(&mut self, decl: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let entries = self.saved_equation_options(decl)?;
         let opts = *self.m.opts();
         let outer_scope = self.scope.options.clone();
-        // The realization context's options, those its owner was declared under, and then the saved equation options
-        // over them (`withEqnOptions`), whatever options the caller has.
-        if let Some((declared, scope)) = self.declaration_options.get(&decl).cloned() {
-            *self.m.opts_mut() = declared;
-            self.scope.options = scope;
-        }
-        for (key, value) in entries {
-            self.m.opts_mut().set(&key, &value);
-            self.scope.options.push((key, value));
-        }
+        self.set_eqn_options(entries);
         let result = f(self);
         self.scope.options = outer_scope;
         *self.m.opts_mut() = opts;
@@ -4444,6 +4443,37 @@ impl<C: Core> Elab<C> {
         })();
         drop(meta);
         r.map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))
+    }
+
+    /// `f` in the realization context of an equation of `decl` (`realizeConst`'s callback): the options `decl` was
+    /// declared under, then `withEqnOptions decl` over them, whatever options the caller has.
+    pub(super) fn with_equation_options<T>(&mut self, decl: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let entries = self.saved_equation_options(decl)?;
+        let opts = *self.m.opts();
+        let outer_scope = self.scope.options.clone();
+        if let Some((declared, scope)) = self.declaration_options.get(&decl).cloned() {
+            *self.m.opts_mut() = declared;
+            self.scope.options = scope;
+        }
+        self.set_eqn_options(entries);
+        let result = f(self);
+        self.scope.options = outer_scope;
+        *self.m.opts_mut() = opts;
+        result
+    }
+
+    /// `withEqnOptions`'s change of the options: `eqnAffectingOptions` at their defaults, then `saved` over them.
+    fn set_eqn_options(&mut self, saved: Vec<(String, String)>) {
+        const DEFAULTS: [(&str, &str); 3] = [
+            ("backward.eqns.nonrecursive", "true"),
+            ("backward.eqns.deepRecursiveSplit", "true"),
+            ("backward.defeqAttrib.useBackward", "false"),
+        ];
+        let defaults = DEFAULTS.iter().map(|&(k, v)| (k.to_owned(), v.to_owned()));
+        for (key, value) in defaults.chain(saved) {
+            self.m.opts_mut().set(&key, &value);
+            self.scope.options.push((key, value));
+        }
     }
 
     /// Lean's `addDecl` of an inductive block from a dependency's command elaborator: types `(name, type, ctors)` of
