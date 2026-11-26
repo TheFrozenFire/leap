@@ -83,7 +83,7 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         for &d in discrs {
             self.goal_type(g);
-            if !matches!(self.m.st_ref().get(d), E::FVar(_)) && self.m.is_proof(d) {
+            if !matches!(self.m.st_ref().get(d), E::FVar(_)) && self.m.is_proof(d)? {
                 let (ids, g2) = self.generalize(g, &[(d, None, None)])?;
                 g = g2;
                 out.push(self.m.st().fvar(ids[0]));

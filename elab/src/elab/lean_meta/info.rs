@@ -424,11 +424,15 @@ impl Conv {
             let id = self.fvar(rt, x);
             let un = syntax::lean_name(&mut rt.host, d.name);
             let ty = self.term(rt, d.ty)?;
-            l = match d.val {
-                None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), d.kind as u64])?,
-                Some(v) => {
+            l = match (d.val, d.kind) {
+                (None, crate::meta::LocalKind::AuxDecl(Some(full))) => {
+                    let full = syntax::lean_name(&mut rt.host, full);
+                    call(rt, f.mk_aux_decl, &[l as u64, id as u64, un as u64, ty as u64, full as u64])?
+                }
+                (None, kind) => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), kind.lean_index()])?,
+                (Some(v), kind) => {
                     let v = self.term(rt, v)?;
-                    call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, d.kind as u64])?
+                    call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, kind.lean_index()])?
                 }
             };
             inc(l);

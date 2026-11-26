@@ -201,7 +201,11 @@ impl<C: Core> Elab<C> {
                     Some(extra) => data.compose_preserving_kind(extra.clone()),
                     None => data,
                 };
-                let msg = self.msg(data);
+                // `mvarId.withContext`: in the metavariable's local context, its declaration in the message's.
+                let outer = self.m.lctx();
+                self.m.set_lctx(self.m.mdecl(info.id).lctx);
+                let msg = self.msg_about(data, vec![info.id]);
+                self.m.set_lctx(outer);
                 return self.log_at(&info.reference, super::log::Severity::Error, msg);
             }
             Kind::Hole => ("don't know how to synthesize placeholder".to_owned(), " for argument", self.m.mdecl(info.id).lctx, None),
