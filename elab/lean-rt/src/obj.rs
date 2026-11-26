@@ -1333,6 +1333,7 @@ pub unsafe fn sole_reference(o: O) -> bool {
 /// fields are a cache its host fills, borrowed from the host's tables, so a shared one carries none: native code asks
 /// the host of the thread it runs on.
 pub fn mark_mt(o: O) {
+    if is_scalar(o) || o.is_null() || unsafe { (*o).ref_count() <= 0 } { return; }
     let mut todo = vec![o];
     while let Some(o) = todo.pop() {
         if is_scalar(o) || o.is_null() {
