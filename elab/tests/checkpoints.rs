@@ -1313,6 +1313,12 @@ fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
 }
 
+/// `omega` splits disjunctions as deep as they nest.
+#[test]
+fn omega_splits_without_a_depth_bound() {
+    check_project(&[("CompPoly", include_str!("fixtures/omega_deep_case_splits.lean"))]);
+}
+
 /// `norm_cast` changes a hypothesis in place when its new type is definitionally equal.
 #[test]
 fn norm_cast_replaces_defeq_hypotheses_in_place() {
