@@ -269,8 +269,10 @@ impl Check<'_> {
                         if st.exclusive.remove(y) { st.exclusive.insert(p.x); }
                         let moved: Vec<(u32, u32)> = st.field.iter().filter(|((c, _), _)| c == y).map(|((_, i), f)| (*i, *f)).collect();
                         for (i, f) in moved { st.field.remove(&(*y, i)); st.field.insert((p.x, i), f); }
-                        self.take(&mut st, *y, "a join point argument")?;
-                        st.owned.insert(p.x, 1);
+                        // The parameter is the argument's value, which a reference of it now reaches.
+                        self.use_(&st, *y, "a join point argument")?;
+                        let v = Self::val(&st, *y);
+                        st.value.insert(p.x, v);
                     }
                 }
                 self.depth += 1;
