@@ -54,7 +54,7 @@ pub fn size(code: &Code) -> usize {
         b.instrs.len()
             + 1
             + match &*b.term {
-                Term::Case(_, _, _, alts) => alts.iter().map(|(_, b)| block(b)).sum(),
+                Term::Case(_, _, _, alts) => alts.iter().map(|(_, _, b)| block(b)).sum(),
                 _ => 0,
             }
     }
@@ -119,7 +119,7 @@ impl Cx<'_> {
             instrs.push(i);
         }
         let term = match *term {
-            Term::Case(t, x, ty, alts) => Term::Case(t, x, ty, alts.into_iter().map(|(c, b)| (c, self.block(b))).collect()),
+            Term::Case(t, x, ty, alts) => Term::Case(t, x, ty, alts.into_iter().map(|(c, s, b)| (c, s, self.block(b))).collect()),
             t => t,
         };
         Block { instrs, term: Box::new(term) }
@@ -181,7 +181,7 @@ impl Rn {
             });
         }
         let term = match &*b.term {
-            Term::Case(t, x, ty, alts) => Term::Case(*t, self.var(*x)?, ty.clone(), alts.iter().map(|(c, b)| Some((*c, self.block(b)?))).collect::<Option<Vec<_>>>()?),
+            Term::Case(t, x, ty, alts) => Term::Case(*t, self.var(*x)?, ty.clone(), alts.iter().map(|(c, s, b)| Some((*c, *s, self.block(b)?))).collect::<Option<Vec<_>>>()?),
             Term::Ret(a) => match self.ret {
                 Some(k) => Term::Jmp(k, vec![self.arg(a)]),
                 None => Term::Ret(self.arg(a)),

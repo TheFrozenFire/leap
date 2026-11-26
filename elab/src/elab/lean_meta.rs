@@ -1518,6 +1518,7 @@ impl<C: Core> Meta<C> {
             }
         }
         rt.trace = std::env::var_os("LEAP_TRACE_META_IR").is_some();
+        rt.check_ownership = std::env::var_os("LEAP_CHECK_OWNERSHIP").is_some();
         rt.trace_frames = std::env::var_os("LEAP_TRACE_META").is_some();
         if std::env::var_os("LEAP_PROFILE_META").is_some() {
             rt.profile = Some(lean_rt::interp::Profile::new(256, crate::instr::raw));
