@@ -971,8 +971,10 @@ impl<C: Core> Elab<C> {
             let k = decl.kind();
             let (ids, ty, bi2): (Vec<Syntax>, Option<Syntax>, BI) = if k == self.k.explicit_binder {
                 let ids = decl.arg(1).args().to_vec();
-                if decl.arg(3).nargs() != 0 && binder_ids.iter().any(|b| contains(&ids, b)) {
-                    return err("cannot update binder annotation of variables with default values/tactics");
+                if decl.arg(3).nargs() != 0
+                    && let Some(id) = binder_ids.iter().find(|b| contains(&ids, b))
+                {
+                    return self.with_ref(id, |_| err("cannot update binder annotation of variables with default values/tactics"));
                 }
                 (ids, (decl.arg(2).nargs() > 0).then(|| decl.arg(2).arg(1)), BI::Default)
             } else if k == self.k.implicit_binder || k == self.k.strict_implicit_binder {
@@ -985,8 +987,8 @@ impl<C: Core> Elab<C> {
                 continue;
             };
             if bi == bi2 {
-                if binder_ids.iter().any(|b| contains(&ids, b)) {
-                    return err("redundant binder annotation update");
+                if let Some(id) = binder_ids.iter().find(|b| contains(&ids, b)) {
+                    return self.with_ref(id, |_| err("redundant binder annotation update"));
                 }
                 new_rev.push(decl.clone());
             } else if binder_ids.iter().all(|b| !contains(&ids, b)) {
@@ -999,9 +1001,13 @@ impl<C: Core> Elab<C> {
                             binder_ids.remove(i);
                             modified = true;
                             if bi == BI::Inst {
+                                use crate::meta::msg_data::MsgData;
+                                let error = |cause: MsgData| crate::md![
+                                    "cannot update binder annotation of variable `", MsgData::Syntax(id.clone()),
+                                    "` to instance implicit:\n", cause,
+                                ];
                                 let Some(t) = &ty else {
-                                    let x = self.m.st_ref().names.display(id.ident_name().unwrap_or(Name::ANON));
-                                    return err(format!("cannot update binder annotation of variable `{x}` to instance implicit:\nvariable was originally declared without an explicit type"));
+                                    return self.with_ref(binder, |me| me.throw_msg(error("variable was originally declared without an explicit type".into())));
                                 };
                                 // The new binder elaborated, to make sure it is valid as instance implicit.
                                 let b = self.single_binder(id, bi, Some(t));
@@ -1011,9 +1017,11 @@ impl<C: Core> Elab<C> {
                                 let r = self.with_command_aux_names(|me| me.elab_section_vars(&vars, vars.len()));
                                 self.m.set_lctx(lctx);
                                 if let Err(e) = r {
-                                    let x = self.m.st_ref().names.display(id.ident_name().unwrap_or(Name::ANON));
-                                    let msg = self.ex_text(&e);
-                                    return err(format!("cannot update binder annotation of variable `{x}` to instance implicit:\n{msg}"));
+                                    let cause = match e {
+                                        crate::meta::Ex::Error(msg) => MsgData::Captured(msg),
+                                        _ => self.ex_text(&e).into(),
+                                    };
+                                    return self.with_ref(binder, |me| me.throw_msg(error(cause)));
                                 }
                             }
                             new_rev.push(self.single_binder(id, bi, ty.as_ref()));
@@ -1089,23 +1097,35 @@ impl<C: Core> Elab<C> {
     pub(super) fn elab_section_vars(&mut self, vars: &[Var], kept: usize) -> R<(Vec<Expr>, Vec<Expr>)> {
         let var_tys = self.section_var_types(vars)?;
         let messages = self.messages.clone();
-        self.with_auto_bound(|me| {
-            let mut xs = Vec::new();
-            for (i, (v, ty)) in vars.iter().zip(&var_tys).enumerate() {
-                if i == kept {
-                    me.messages = messages.clone();
-                }
+        let (existing, added) = vars.split_at(kept);
+        let (existing_types, added_types) = var_tys.split_at(kept);
+        let push = |me: &mut Self, vars: &[Var], types: &[Syntax]| -> R<Vec<Expr>> {
+            let mut xs = Vec::with_capacity(vars.len());
+            for (v, ty) in vars.iter().zip(types) {
                 let n = v.local_name(me);
                 let t = me.elab_type(ty)?;
+                me.check_binder_annotation(v.bi, t, ty)?;
                 me.synthesize(Postpone::Yes)?;
                 xs.push(me.m.push_local(n, t, None, v.bi, false));
             }
-            me.synthesize(Postpone::No)?;
-            if kept == vars.len() {
-                me.messages = messages.clone();
-            }
             Ok(xs)
-        })
+        };
+        let (mut xs, mut autos) = self.with_auto_bound(|me| {
+            let xs = push(me, existing, existing_types)?;
+            me.synthesize(Postpone::No)?;
+            Ok(xs)
+        })?;
+        self.messages = messages;
+        if !added.is_empty() {
+            // `elabVariable`: the new binders have their own auto-bound scope. Its `withSynthesize`
+            // runs the postponed elaborators after that scope has been left.
+            let (more, more_autos) = self.with_synthesize(|me| {
+                me.with_auto_bound(|me| push(me, added, added_types))
+            })?;
+            xs.extend(more);
+            autos.extend(more_autos);
+        }
+        Ok((xs, autos))
     }
 
     /// Elaborate a declaration of the corpus.
