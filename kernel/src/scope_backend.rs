@@ -176,9 +176,9 @@ impl TermHints {
         }
         if let Some(&older) = self.previous.get(&id) {
             self.heads.insert(tag, older);
-            self.previous.remove(&id) && self.previous.get(&id).is_none()
+            self.previous.remove_exact(&id)
         } else {
-            self.heads.remove(&tag) && self.heads.get(&tag).is_none()
+            self.heads.remove_exact(&tag)
         }
     }
 
@@ -531,6 +531,19 @@ mod tests {
         assert!(hints.pop(42, 2));
         assert!(!hints.pop(42, 1));
         assert_eq!(frozen.heads.get(&42), Some(&1));
+    }
+
+    #[test]
+    fn rewind_hint_removal_clears_an_owned_base_and_tail_binding() {
+        let mut hints = TermHints::default();
+        hints.insert(42, 1);
+        let frozen = hints.fork();
+        hints.insert(42, 2);
+        drop(frozen);
+
+        assert!(hints.pop(42, 2));
+        assert!(hints.pop(42, 1));
+        assert!(hints.heads.get(&42).is_none());
     }
 
     #[test]
