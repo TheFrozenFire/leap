@@ -153,6 +153,22 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `checkAllDeclNamesDistinct`: two declarations of the block with one user name (a private one counting
+    /// as its user name) are an error, logged at the first and thrown at the second.
+    fn check_all_decl_names_distinct(&mut self, preds: &[PreDef]) -> R<()> {
+        let mut names: rustc_hash::FxHashMap<Name, Syntax> = Default::default();
+        for p in preds {
+            let user = self.private_to_user(p.name);
+            if let Some(dup) = names.get(&user).cloned() {
+                let msg = format!("`mutual` block contains two declarations of the same name `{}`", self.m.st_ref().names.display(user));
+                self.log_at(&dup, super::log::Severity::Error, msg.clone().into())?;
+                return self.with_ref(&p.ref_, |_| err(msg));
+            }
+            names.insert(user, p.ref_.clone());
+        }
+        Ok(())
+    }
+
     /// Lean's `ensureReservedNameAvailable`: the reserved name `decl.suffix` is not declared already.
     pub(super) fn ensure_reserved_name_available(&mut self, decl: Name, suffix: &str) -> R<()> {
         let reserved = self.m.st().names.str(decl, suffix);
@@ -175,6 +191,9 @@ impl<C: Core> Elab<C> {
     /// constant made goes through `add_aux_decl` except the declaration being elaborated (`decl_name`), which is
     /// returned.
     pub fn add_pre_definitions(&mut self, preds: Vec<PreDef>) -> R<Elaborated> {
+        // `elabMutualDef`'s `checkAllDeclNamesDistinct` on `MutualClosure.main`'s pre-definitions, `let rec`s and `where`
+        // declarations included.
+        self.check_all_decl_names_distinct(&preds)?;
         let target = self.decl_name;
         if self.m.opts().trace_definition_body {
             let lctx = self.m.lctx();
@@ -447,7 +466,8 @@ impl<C: Core> Elab<C> {
             self.pend_entry(crate::record::Record::StructuralRec { name: p.name, rec_arg_pos: pos as u32 });
             let su = self.smart_unfolding_pre_def(&p, pos)?;
             group.realizations.extend([SaveOptions(su.name), Enable(su.name)]);
-            self.add_non_rec(su, target, Block::Alone, true, false, false)?;
+            // `addSmartUnfoldingDef`: `addNonRec … (cleanupValue := true)`.
+            self.add_non_rec(su, target, Block::Alone, true, false, true)?;
         }
         group.realizations.extend(names.iter().copied().map(SaveOptions));
         group.realizations.extend(names.into_iter().map(Enable));
@@ -559,19 +579,29 @@ impl<C: Core> Elab<C> {
     fn add_non_rec(&mut self, p: PreDef, target: Name, all: Block, cache_proofs: bool, compile: bool, cleanup_value: bool) -> R<Option<Elaborated>> {
         let mut p = p;
         p.value = self.abstract_nested_proofs_pre_def(&p, cache_proofs)?;
+        self.let_to_have_type(&mut p)?;
         if cleanup_value && self.m.opts().cleanup_let_to_have && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty)? {
-            p.value = self.let_to_have(p.value)?;
+            p.value = self.m.let_to_have(p.value)?;
         }
-        self.add_decl_non_rec(p, target, all, compile)
+        self.add_decl_non_rec_core(p, target, all, compile)
     }
 
-    /// `addNonRec` after `abstractNestedProofs`: under `cleanup.letToHave`, the type's non-dependent `let`s as
-    /// `have`s (`letToHaveType`).
+    /// `letToHaveType`: under `cleanup.letToHave`, the type's non-dependent `let`s as `have`s, except for an example.
+    fn let_to_have_type(&mut self, p: &mut PreDef) -> R<()> {
+        if self.m.opts().cleanup_let_to_have && !self.in_example {
+            p.ty = self.m.let_to_have(p.ty)?;
+        }
+        Ok(())
+    }
+
+    /// `addNonRec` after `abstractNestedProofs`: `letToHaveType`, then the declaration added.
     fn add_decl_non_rec(&mut self, p: PreDef, target: Name, all: Block, compile: bool) -> R<Option<Elaborated>> {
         let mut p = p;
-        if self.m.opts().cleanup_let_to_have {
-            p.ty = self.let_to_have(p.ty)?;
-        }
+        self.let_to_have_type(&mut p)?;
+        self.add_decl_non_rec_core(p, target, all, compile)
+    }
+
+    fn add_decl_non_rec_core(&mut self, p: PreDef, target: Name, all: Block, compile: bool) -> R<Option<Elaborated>> {
         let kind = match p.kind {
             DeclKind::Theorem => AuxKind::Thm,
             DeclKind::Opaque => AuxKind::Opaque,
@@ -587,8 +617,10 @@ impl<C: Core> Elab<C> {
         let decl = AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all: all.clone() };
         self.warn_if_uses_sorry(&p.ref_, &[&decl.constant()])?;
         if p.name == target {
+            // The declaration is in Lean's environment from here on: the cliques after it in its block see it, and
+            // its height counts for what follows it.
+            self.m.add_aux(decl.constant(), decl.exported);
             self.fork_on_add(kind, compiled);
-            // The declaration is in Lean's environment from here on: its height counts for what follows it.
             let hints = match kind {
                 AuxKind::Def(h) => {
                     if let Hints::Regular(k) = h {
@@ -678,13 +710,8 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved);
             let q = PreDef { kind: DeclKind::Opaque, value: value?, ..p.clone() };
-            let unsafe_ = q.modifiers.unsafe_;
             // `addNonRec` under `withRef preDef.ref`.
             if let Some(e) = self.with_ref(&p.ref_, |me| me.add_non_rec(q, target, all.clone(), true, false, false))? {
-                // `addNonRec` adds the declaration to the environment at once; the command's own one is published
-                // when it ends, so the compilation of `addAndCompilePartialRec` finds it meanwhile.
-                let c = Const { name: p.name, lparams: e.lparams.clone(), ty: e.ty, kind: Kind::Opaque { value: e.value, all: e.all.clone() }, unsafe_ };
-                self.m.add_aux(c, e.exported);
                 out = Some(e);
             }
         }

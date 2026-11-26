@@ -822,10 +822,20 @@ impl<H: Host> Rt<H> {
 
     /// Run the original Lean implementation on the borrowed arguments received by an override.
     pub fn fallback(&mut self, args: &[u64]) -> R<u64> {
+        self.fallback_passing(args, false)
+    }
+
+    /// [`Rt::fallback`] with the arguments as the running function's declaration takes them: those it takes owned
+    /// are given.
+    pub fn fallback_given(&mut self, args: &[u64]) -> R<u64> {
+        self.fallback_passing(args, true)
+    }
+
+    fn fallback_passing(&mut self, args: &[u64], given: bool) -> R<u64> {
         let mut f = self.current();
         if let Some(&imp) = self.exported_original.get(&f) {
             let args = self.relevant_args(f, args);
-            return self.call_borrowing(imp, &args);
+            return if given { self.call(imp, &args) } else { self.call_borrowing(imp, &args) };
         }
         let reduced;
         let args = if let Some(&r) = self.reduced_original.get(&f) {
@@ -833,7 +843,7 @@ impl<H: Host> Rt<H> {
             f = r;
             reduced.as_slice()
         } else { args };
-        if let Some(h) = &self.fns[f as usize].head {
+        if !given && let Some(h) = &self.fns[f as usize].head {
             for (p, &a) in h.params.iter().zip(args) {
                 if p.ty.is_obj() && !p.borrow {
                     inc(a as O);

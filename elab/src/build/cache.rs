@@ -12,7 +12,9 @@ const RUN_CACHE: &str = "LEAP_BUILD_CACHE";
 pub(crate) struct Lease {
     pub path: PathBuf,
     file: File,
-    project: Option<File>,
+    /// The set's writer lock (`KEY.build`), held from acquisition until the set is published: one process at a time
+    /// checks, makes or repairs a set, while sets of other keys are made at the same time.
+    writer: Option<File>,
 }
 
 fn lock(file: &File, operation: i32) -> std::io::Result<()> {
@@ -25,6 +27,22 @@ fn lock(file: &File, operation: i32) -> std::io::Result<()> {
 
 fn open_lock(path: &Path) -> std::io::Result<File> {
     File::options().read(true).write(true).create(true).truncate(false).open(path)
+}
+
+/// Open and lock the lock file at `path`, which prune may unlink: a lock taken on a file unlinked meanwhile is dropped
+/// and taken again on the file now at `path`.
+fn lock_path(path: &Path, operation: i32) -> std::io::Result<File> {
+    use std::os::unix::fs::MetadataExt;
+    loop {
+        let file = open_lock(path)?;
+        lock(&file, operation)?;
+        match std::fs::metadata(path) {
+            Ok(now) if now.ino() == file.metadata()?.ino() && now.dev() == file.metadata()?.dev() => return Ok(file),
+            Ok(_) => {},
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 fn process_gone(error: &std::io::Error) -> bool {
@@ -51,6 +69,9 @@ impl Lease {
 
     fn in_project(root: &Path, key: &str) -> Self {
         std::fs::create_dir_all(root).expect("create project cache");
+        // The set's writer lock first, then the project lock: no process waits for a set while holding the project
+        // lock, which covers only opening a lease and pruning (prune unlinks the lease files of the sets it removes).
+        let writer = lock_path(&root.join(format!("{key}.build")), libc::LOCK_EX).expect("lock cache set");
         let project = open_lock(&root.join(".lock")).expect("project cache lock");
         lock(&project, libc::LOCK_EX).expect("lock project cache");
         let file = open_lock(&root.join(format!("{key}.lease"))).expect("cache lease");
@@ -61,17 +82,17 @@ impl Lease {
         if !root.join(key).exists() && std::env::var_os(RUN_CACHE).is_none() {
             prune(root, key, SystemTime::now()).expect("prune project cache");
         }
-        Self { path: root.join(key), file, project: Some(project) }
+        Self { path: root.join(key), file, writer: Some(writer) }
     }
 
-    /// The project lock serializes writers. An exclusive entry lease also drains readers
+    /// The set's writer lock serializes its writers. An exclusive entry lease also drains readers
     /// before an incomplete snapshot is replaced.
     pub(super) fn prepare_snapshot(&self, build: impl FnOnce(&Path)) -> io::Result<()> {
         let key = self.path.file_name().unwrap().to_str().unwrap();
         if SnapshotFiles::complete(&self.path, key)? { return Ok(()); }
         lock(&self.file, libc::LOCK_EX)?;
         if self.path.try_exists()? { fs::remove_dir_all(&self.path)?; }
-        let staging = self.path.with_extension("tmp");
+        let staging = staging(&self.path);
         if staging.try_exists()? { fs::remove_dir_all(&staging)?; }
         fs::create_dir(&staging)?;
         build(&staging);
@@ -83,8 +104,8 @@ impl Lease {
 
     pub fn published(&mut self) {
         self.file.set_modified(SystemTime::now()).expect("touch cache lease");
-        // The project lock covers publication; subsequent runs can share the snapshot while this lease lives.
-        self.project.take();
+        // The writer lock covers publication; subsequent runs can share the snapshot while this lease lives.
+        self.writer.take();
     }
 }
 
@@ -128,6 +149,13 @@ impl SnapshotFiles {
         }
         Ok(true)
     }
+}
+
+/// Where a set is made before it is renamed into place: `KEY.tmp`, whose key prune reads back.
+fn staging(path: &Path) -> PathBuf {
+    let mut name = path.file_name().expect("cache set").to_owned();
+    name.push(".tmp");
+    path.with_file_name(name)
 }
 
 impl Drop for Lease {
@@ -195,9 +223,10 @@ fn prune(root: &Path, current: &str, now: SystemTime) -> std::io::Result<()> {
         let entry = entry?;
         if !entry.file_type()?.is_dir() { continue; }
         let name = entry.file_name().to_string_lossy().into_owned();
-        let key = name.split('.').next().unwrap();
+        // A key may contain dots (a bootstrap set's names the kernel base file).
+        let key = name.strip_suffix(".tmp").unwrap_or(&name);
         if key == current {
-            // Publication is serialized by the project lock, so another transaction cannot be writing here.
+            // The caller holds this set's writer lock, so another transaction cannot be writing here.
             if name.ends_with(".tmp") && process_holds(&entry.path()).is_ok_and(|held| !held) {
                 std::fs::remove_dir_all(entry.path())?;
             }
@@ -228,7 +257,14 @@ fn prune(root: &Path, current: &str, now: SystemTime) -> std::io::Result<()> {
         if expired || retained >= 2 || name.ends_with(".tmp") {
             std::fs::remove_dir_all(root.join(&name))?;
             // A transaction may share its key with the published set.
-            if !name.ends_with(".tmp") { std::fs::remove_file(lease_path)?; }
+            if !name.ends_with(".tmp") {
+                std::fs::remove_file(lease_path)?;
+                // The set's writer lock goes with it unless a process holds it (or waits for it: lock_path).
+                let writer = root.join(format!("{}.build", name));
+                if let Ok(file) = open_lock(&writer) && lock(&file, libc::LOCK_EX | libc::LOCK_NB).is_ok() {
+                    std::fs::remove_file(&writer)?;
+                }
+            }
             continue;
         }
         retained += 1;
@@ -329,7 +365,7 @@ mod tests {
         }
         fn set(&self, key: &str, age: u64) {
             std::fs::create_dir(self.0.join(key)).unwrap();
-            open_lock(&self.0.join(format!("{}.lease", key.split('.').next().unwrap()))).unwrap()
+            open_lock(&self.0.join(format!("{}.lease", key.strip_suffix(".tmp").unwrap_or(key)))).unwrap()
                 .set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
         }
         fn acquire(&self, key: &str) -> Lease {
@@ -401,6 +437,36 @@ mod tests {
             drop(reader);
             wrote.recv().unwrap();
         });
+    }
+
+    #[test]
+    fn sets_of_different_keys_are_made_at_the_same_time() {
+        use std::sync::mpsc;
+        let project = Project::new();
+        let root = &project.0;
+        let env = |dir: &Path| fs::write(dir.join("env.bin"), b"environment").unwrap();
+        std::thread::scope(|threads| {
+            let (making, made) = mpsc::channel();
+            let (finish, finishing) = mpsc::channel::<()>();
+            threads.spawn(move || {
+                let mut first = Lease::in_project(root, "first-bootstrap.kernelbase-1");
+                first.prepare_snapshot(|dir| {
+                    env(dir);
+                    making.send(()).unwrap();
+                    finishing.recv().unwrap();
+                }).unwrap();
+                first.published();
+            });
+            made.recv().unwrap();
+            // While the first set is being made, another key's set is made, and pruning leaves the first one alone.
+            let mut second = Lease::in_project(root, "second");
+            second.prepare_snapshot(env).unwrap();
+            second.published();
+            assert!(root.join("first-bootstrap.kernelbase-1.tmp").is_dir());
+            finish.send(()).unwrap();
+        });
+        assert!(SnapshotFiles::complete(&root.join("first-bootstrap.kernelbase-1"), "first-bootstrap.kernelbase-1").unwrap());
+        assert!(SnapshotFiles::complete(&root.join("second"), "second").unwrap());
     }
 
     #[test]

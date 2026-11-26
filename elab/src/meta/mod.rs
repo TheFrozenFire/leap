@@ -12,6 +12,7 @@ pub mod fvbound;
 pub mod infer;
 pub mod inst;
 pub mod kabstract;
+mod let_to_have;
 pub mod levels;
 pub mod mpool;
 pub(crate) mod projection;
@@ -776,6 +777,8 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `showInferredTerminationBy`
     pub show_inferred_termination_by: bool,
+    /// `trace.Elab.definition.fixedParams`
+    pub trace_fixed_params: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
     /// `maxUniverseOffset`
@@ -862,6 +865,7 @@ impl Default for Opts {
             deep_recursive_split: true,
             defeq_use_backward: false,
             show_inferred_termination_by: false,
+            trace_fixed_params: false,
             max_rec_depth: 512,
             max_universe_offset: 32,
             inductive_auto_promote_indices: true,
@@ -925,8 +929,8 @@ impl Opts {
     /// Set option `name` to `value` as `set_option` does; options that don't change elaboration are ignored.
     pub fn set(&mut self, name: &str, value: &str) {
         let on = value == "true";
-        if name.starts_with("trace.Meta.") {
-            self.trace_meta.set(&name["trace.".len()..], on);
+        if let Some(class) = name.strip_prefix("trace.") {
+            self.trace_meta.set(class, on);
         }
         match name {
             "backward.isDefEq.respectTransparency" => self.respect_transparency = on,
@@ -982,6 +986,7 @@ impl Opts {
             "trace.Elab.structInst" => self.trace_struct_inst = on,
             "trace.Elab.structInst.modifyOp" => self.trace_modify_op = on,
             "trace.Elab.definition.body" => self.trace_definition_body = on,
+            "trace.Elab.definition.fixedParams" => self.trace_fixed_params = on,
             "trace.Elab.structure" => self.trace_structure = on,
             "trace.Elab.command" => self.trace_elab_command = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
@@ -1464,6 +1469,13 @@ pub struct Meta {
     pub entry_journals: crate::shared::Shared<Vec<layers::EntryJournal>>,
     /// The modules the current declaration sees, all when none.
     pub visible: Option<crate::modules::ModuleSet>,
+    /// The modules whose constants the current declaration finds: `visible`'s, except in an environment after import
+    /// (`importEnv?`), which has the current module's constants its own lineage added (the constant index from
+    /// `import_revision`) and none of the module's entries.
+    pub visible_constants: Option<crate::modules::ModuleSet>,
+    /// The constant index right after the current module's imports (`enter_module`): its revision and length; before
+    /// a module, every constant is an import.
+    import_revision: Option<(usize, usize)>,
     /// The modules the current module's environment has, all when none (`Modules::loaded`).
     pub loaded: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.
@@ -1648,6 +1660,8 @@ impl Meta {
             layer_used: false,
             entry_journals: Default::default(),
             visible: None,
+            visible_constants: None,
+            import_revision: None,
             loaded: None,
             import_all_modules: Vec::new(),
             exporting: true,
@@ -2875,7 +2889,9 @@ impl Meta {
             self.synth.clear_scope_caches();
         }
     }
+    /// Lean's `postponeIsLevelDefEq`.
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
+        self.trace_leaf(trace::Class::LevelDefEqStuck, |_| crate::md![msg_data::MsgData::Level(lhs), " =?= ", msg_data::MsgData::Level(rhs)]);
         self.postponed.push(Postponed { lhs, rhs, origin: None });
     }
     pub fn take_postponed(&mut self) -> Vec<Postponed> {

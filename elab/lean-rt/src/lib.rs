@@ -18,3 +18,5 @@ pub mod region;
 pub(crate) mod segv;
 pub mod tasks;
 pub mod typed;
+pub mod view;
+pub mod views;

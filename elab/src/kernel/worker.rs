@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 enum Component { Str(String), Num(u64) }
 type WireName = Vec<Component>;
 
@@ -320,6 +320,16 @@ impl BuildKernel {
     pub fn take_refusals(&mut self) -> Vec<Refusal> {
         match self {
             Self::Background(w) => std::mem::take(&mut w.refused),
+            #[cfg(test)]
+            Self::Local(_) => Vec::new(),
+        }
+    }
+
+    /// The refusals of the declarations named `names` among those taken so far, once; the others stay for
+    /// `take_refusals`. With `finish` first, those of everything the caller submitted (a command Lean code runs).
+    pub fn take_refusals_of(&mut self, st: &Store, names: &[Name]) -> Vec<Refusal> {
+        match self {
+            Self::Background(w) => take_named(&mut w.refused, &names.iter().map(|&n| name(st, n)).collect::<Vec<_>>()),
             #[cfg(test)]
             Self::Local(_) => Vec::new(),
         }
@@ -930,6 +940,13 @@ fn validate(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String
     rollback.and(result)
 }
 
+/// The refusals among `refused` of the names `names`, in order, removed from it.
+fn take_named(refused: &mut Vec<Refusal>, names: &[WireName]) -> Vec<Refusal> {
+    let (taken, kept) = std::mem::take(refused).into_iter().partition(|r| names.contains(&r.name));
+    *refused = kept;
+    taken
+}
+
 /// A declaration the kernel refused in a `Check`, and what Lean's `addAsAxiom` put in its place.
 #[derive(Serialize, Deserialize)]
 pub struct Refusal {
@@ -1311,6 +1328,17 @@ mod tests {
         }
         assert!(output.is_empty());
         assert_eq!(kernel.input.count(), 0);
+    }
+
+    #[test]
+    fn refusals_are_taken_by_name_and_the_others_kept_in_order() {
+        let mut st = Store::empty();
+        let [a, b, c] = ["a", "b", "c"].map(|n| st.names.of(n));
+        let refusal = |n| Refusal { name: name(&st, n), message: String::new(), report: None, fallback: Fallback::None };
+        let mut refused = vec![refusal(a), refusal(b), refusal(c)];
+        let taken = take_named(&mut refused, &[name(&st, c), name(&st, a)]);
+        assert!(taken.iter().map(|r| r.name.clone()).eq([name(&st, a), name(&st, c)]));
+        assert!(refused.iter().map(|r| r.name.clone()).eq([name(&st, b)]));
     }
 
     #[test]
