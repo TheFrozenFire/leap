@@ -1680,7 +1680,7 @@ mod diagnostic_tests {
             Const { name, lparams: vec![], ty, kind: Kind::Def { value, hints: Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false }
         };
         let [stock, renamed_value, renamed_type] = [(pi_a, lam_a), (pi_a, lam_i), (pi_i, lam_a)].map(|(t, v)| [def(&mut st, t, v)]);
-        assert!(declarations(&st, &stock, &renamed_value, None).first_difference(&st.names).is_none());
-        assert_eq!(declarations(&st, &stock, &renamed_type, None).differ, vec![(stock[0].name, "type")]);
+        assert!(declarations(&st, &stock, &renamed_value, &[], None).first_difference(&st.names).is_none());
+        assert_eq!(declarations(&st, &stock, &renamed_type, &[], None).differ, vec![(stock[0].name, "type")]);
     }
 }
