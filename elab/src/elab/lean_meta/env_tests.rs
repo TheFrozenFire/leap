@@ -195,11 +195,25 @@ fn check_attribute_declarations() {
     let cv = mk(0, &[lean_name(&mut rt.host, theorem), bx(0), expr(&mut rt.host, ty).into_raw()], 0);
     let val = mk(0, &[cv, expr(&mut rt.host, value).into_raw(), bx(0)], 0);
     let decl = mk(2, &[val], 0);
+    // A command's Core context and state, the state in the module's environment.
+    let spec = State(super::super::frame::spec(rt, super::super::frame::FrameIn {
+        lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: true,
+    }).unwrap());
+    let f = super::super::fun(rt, "Leap.FrameSpec.coreContext");
+    let out = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
+    let core_ctx = State(est_value(rt, out, "core context").unwrap());
+    let f = super::super::fun(rt, "Leap.FrameSpec.coreState");
+    let core = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
     let env_root = environment(rt, Name(0)).unwrap();
-    let env = env_root.0;
-    inc(env);
-    let state = unsafe { alloc_cell(REF, mk(0, &[env], 0), bx(0)) };
-    let args = [decl as u64, bx(0) as u64, bx(0) as u64, state as u64, bx(0) as u64];
+    let core = unsafe {
+        let copy = if is_exclusive(core) { core } else { let c = copy_ctor(core); dec(core); c };
+        dec(ctor_get(copy, 0));
+        inc(env_root.0);
+        ctor_set(copy, 0, env_root.0);
+        copy
+    };
+    let state = unsafe { alloc_cell(REF, core, bx(0)) };
+    let args = [decl as u64, 0, core_ctx.0 as u64, state as u64, bx(0) as u64];
     rt.host.adds_native = Some("grind".into());
     rt.host.command = true;
     // A realization for a declaration the current command hides is the native elaborator's.
