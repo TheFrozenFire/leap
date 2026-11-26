@@ -146,34 +146,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `resolveId? stx "pattern"`: the unique global constant (no projections) an identifier names.
     fn pattern_resolve_const(&mut self, id: &Syntax, with_info: bool) -> R<Option<Name>> {
-        self.with_ref(id, |me| {
-            let Some(n) = id.ident_name() else { return err("identifier expected") };
-            let cands = match me.resolve_name(n, id.pre(), &[]) {
-                Ok(c) => c,
-                Err(_) => return Ok(None),
-            };
-            let fs: Vec<_> = cands.into_iter().filter(|(_, projs)| projs.is_empty()).map(|(f, _)| f).collect();
-            match fs.as_slice() {
-                [] => Ok(None),
-                [f] => {
-                    if with_info {
-                        me.add_term_info(id, *f, None, None, super::info_tree::Elaborator::Anonymous, false);
-                    }
-                    Ok(me.m.st_ref().const_name(*f))
-                }
-                _ => {
-                    let mut parts = vec![MsgData::from("ambiguous pattern, use fully qualified name, possible interpretations [")];
-                    for (i, f) in fs.into_iter().enumerate() {
-                        if i != 0 {
-                            parts.push(MsgData::from(", "));
-                        }
-                        parts.push(MsgData::Expr(f));
-                    }
-                    parts.push(MsgData::from("]"));
-                    me.throw_msg(MsgData::Compose(parts))
-                }
-            }
-        })
+        Ok(self.resolve_id(id, "pattern", with_info)?.and_then(|f| self.m.st_ref().const_name(f)))
     }
 
     /// `throwCtorExpected`: include visible constructor and pattern names with the requested suffix.

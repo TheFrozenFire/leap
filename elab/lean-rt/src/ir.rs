@@ -82,8 +82,9 @@ pub enum Instr {
 
 #[derive(Clone, Debug)]
 pub enum Term {
-    /// The type name, the scrutinee and its type, and the alternatives: a constructor index or the default.
-    Case(O, u32, Ty, Vec<(Option<u32>, Block)>),
+    /// The type name, the scrutinee and its type, and the alternatives: a constructor index (and whether the
+    /// constructor has no fields, so that its value is a scalar) or the default.
+    Case(O, u32, Ty, Vec<(Option<u32>, bool, Block)>),
     Ret(Arg),
     Jmp(u32, Vec<Arg>),
     Unreachable,
@@ -284,13 +285,15 @@ impl<R: Resolve> Dec<'_, R> {
     unsafe fn ctor_info(&mut self, o: O) -> CtorInfo {
         unsafe {
             let name = ctor_get(o, 0);
-            CtorInfo {
+            let info = CtorInfo {
                 name,
                 cidx: nat(ctor_get(o, 1)),
                 size: nat(ctor_get(o, 2)),
                 usize: nat(ctor_get(o, 3)),
                 ssize: nat(ctor_get(o, 4)),
-            }
+            };
+            crate::view::check_layout(&info);
+            info
         }
     }
     unsafe fn expr(&mut self, e: O) -> Expr {
@@ -391,9 +394,10 @@ impl<R: Resolve> Dec<'_, R> {
                             let a = array_get(cs, i);
                             if tag(a) == 0 {
                                 let info = ctor_get(a, 0);
-                                alts.push((Some(nat(ctor_get(info, 1))), self.block(ctor_get(a, 1))));
+                                let scalar = (2..5).all(|k| nat(ctor_get(info, k)) == 0);
+                                alts.push((Some(nat(ctor_get(info, 1))), scalar, self.block(ctor_get(a, 1))));
                             } else {
-                                alts.push((None, self.block(ctor_get(a, 0))));
+                                alts.push((None, false, self.block(ctor_get(a, 0))));
                             }
                         }
                         break Term::Case(f(0), x, ty, alts);

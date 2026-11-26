@@ -39,7 +39,7 @@ guard_inputs() {
   local view=$work/$side-inputs exporter=$checkout/bench/term-elab/export paths
   local -a roots
   mkdir -p "$view/verif-elab"
-  for paths in projects aeneas-lib parse heavy-run; do ln -s "$scratch/$paths" "$view/"; done
+  for paths in projects aeneas-lib parse heavy-run deps; do ln -s "$scratch/$paths" "$view/"; done
   if [ "${want%/*}" != "${have%/*}" ]; then (cd "$exporter" && lake build -q leapexport) >&2; fi
   for project in comppoly compstark aeneas; do
     envdir=$view/verif-elab/$project-env
@@ -86,6 +86,7 @@ if [ "${#tests[@]}" -gt 0 ]; then
   echo "guards: ${#tests[@]} Lean tests"
   python3 -B "$tree/bench/lean-tests/run.py" build "$out/lean-tests" 0/1 "${tests[@]}" > "$out/lean-tests.log" 2>&1 || true
   reference=$scratch/guard-reference/$refkey
+  sample=$reference/lean-tests
   if [ ! -e "$reference/complete" ]; then
     if ! git cat-file -e "$base^{commit}" 2>/dev/null; then git fetch -q origin "$base"; fi
     git worktree add -q --detach "$work/base" "$base"
@@ -94,12 +95,16 @@ if [ "${#tests[@]}" -gt 0 ]; then
     echo "guards: the sample on main ${base:0:12}, once for its later guards"
     (cd "$work/base/elab" && cargo build --release -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }) > "$out/reference-build.log" 2>&1
     python3 -B "$work/base/bench/lean-tests/run.py" build "$work/reference-tests" 0/1 "${tests[@]}" > "$out/reference-tests.log" 2>&1 || true
-    # Written whole, then marked; remote-run copies it back to the host.
-    rm -rf "$reference"
-    mkdir -p "$reference"
-    cp -r "$work/reference-tests" "$reference/lean-tests"
-    touch "$reference/complete"
+    sample=$work/reference-tests
+    # A sample that built no test (inputs missing on the VM, a failed build) is this guard's reference but no later
+    # one's. A kept one is written whole, then marked; remote-run copies it back to the host.
+    if grep -qs '"status": "built"' "$sample/ours-0.jsonl"; then
+      rm -rf "$reference"
+      mkdir -p "$reference"
+      cp -r "$sample" "$reference/lean-tests"
+      touch "$reference/complete"
+    fi
   fi
   mkdir -p "$out/reference"
-  cp -r "$reference/lean-tests" "$out/reference/lean-tests"
+  cp -r "$sample" "$out/reference/lean-tests"
 fi

@@ -16,6 +16,7 @@ use lean_rt::interp::Prim;
 use lean_rt::typed::{Erased, Typed, arg};
 use lean_rt::obj::*;
 use lean_rt::prims::sys::io_ok;
+use lean_rt::views::{self as lean, ExprView};
 
 type H<C> = MetaHost<C>;
 
@@ -622,7 +623,8 @@ fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, 
 /// Weak-head normalization returns binders, sorts and literals with their original
 /// subterms. Lean code can index those subterms by pointer after hash-consing them.
 fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<Option<O>> {
-    if matches!(terms::tag_of(rt, unsafe { Ref::from_raw(e) })?, tags::SORT | tags::LAM | tags::FORALL | tags::LIT) {
+    let term = unsafe { Ref::from_raw(e).cast::<lean::Expr>() };
+    if matches!(term.view(rt)?, ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_)) {
         inc(e);
         Ok(Some(e))
     } else {
@@ -692,7 +694,7 @@ fn lean_throw<C: Core>(rt: &mut Rt<H<C>>, thrower: &str, args: &[u64], ctx: &[u6
 }
 
 fn local_decl(context: O, id: O) -> R<Option<O>> {
-    super::phm::id_value(unsafe { ctor_get(context, 0) }, id)
+    Ok(super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(context, 0)).cast() }, unsafe { Ref::from_raw(id).cast() }).map(Ref::raw))
 }
 
 /// `withSynthesizeImp k postpone` and `withSynthesizeLightImp k` (any variant; the term state reference is the sixth
@@ -742,16 +744,14 @@ fn whnf_easy_cases_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (k, meta_ctx, ms_ref) = (a[1] as O, a[2] as O, a[3] as O);
     let mut e = a[0] as O;
     loop {
-        match terms::tag_of(rt, unsafe { Ref::from_raw(e) })? {
-            // Bound variables, sorts, binders and literals.
-            0 | 3 | 6 | 7 | 9 => { inc(e); return ok(e); }
-            10 => e = terms::field(rt, unsafe { Ref::from_raw(e) }, 1)?.raw(),
-            1 => {
-                let id = terms::field(rt, unsafe { Ref::from_raw(e) }, 0)?.raw();
+        match unsafe { Ref::from_raw(e).cast::<lean::Expr>() }.view(rt)? {
+            ExprView::Bvar(_) | ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) => { inc(e); return ok(e); }
+            ExprView::Mdata(v) => e = v.expr(rt)?.raw(),
+            ExprView::Fvar(v) => {
+                let id = v.fvar_id(rt)?.raw();
                 let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
                 let Some(decl) = local_decl(lctx, id)? else {
-                    let fv = terms::field(rt, unsafe { Ref::from_raw(e) }, 0)?.raw();
-                    return lean_throw(rt, "Leap.throwUnknownFVarId", &[fv as u64], &a[4..6]);
+                    return lean_throw(rt, "Leap.throwUnknownFVarId", &[id as u64], &a[4..6]);
                 };
                 // `LocalDecl.ldecl` with `nondep := false`; its kind after `nondep`.
                 if unsafe { tag(decl) } != 1 || unsafe { *ctor_scalar(decl, 5, 0) } != 0 {
@@ -770,9 +770,9 @@ fn whnf_easy_cases_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 }
                 e = unsafe { ctor_get(decl, 4) };
             }
-            2 => {
+            ExprView::Mvar(v) => {
                 let mctx = unsafe { ctor_get(*cell_val(ms_ref), 0) };
-                let name = terms::field(rt, unsafe { Ref::from_raw(e) }, 0)?.raw();
+                let name = v.mvar_id(rt)?.raw();
                 let v = rt.call_borrowing(rt.host.fns.assignment_helpers[0], &[mctx as u64, name as u64])? as O;
                 if is_scalar(v) {
                     inc(e);
@@ -858,29 +858,33 @@ pub(super) fn infer_type_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // inferFVarType and inferMVarType return the actual declaration type. Its subterms may
     // be hash-consed in the caller's state (for example, in grind's E-graph).
     let e = a[0] as O;
-    let tag = terms::tag_of(rt, unsafe { Ref::from_raw(e) })?;
-    if tag == tags::CONST {
-        let name = terms::field(rt, unsafe { Ref::from_raw(e) }, 0)?.raw();
-        let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
-        if !super::env::has_current_type_binding(rt, env, name) {
-            let levels = terms::field(rt, unsafe { Ref::from_raw(e) }, 1)?.raw();
-            return infer_const_type_in(rt, &[name as u64, levels as u64, a[1], a[2], a[3], a[4], a[5]]);
-        }
-    }
-    if matches!(tag, tags::FVAR | tags::MVAR) {
-        let id = terms::field(rt, unsafe { Ref::from_raw(e) }, 0)?.raw();
-        let ty = unsafe {
-            if tag == tags::FVAR {
-                local_decl(ctor_get(a[1] as O, MCTX_LCTX), id)?.map(|d| ctor_get(d, 3))
-            } else {
-                let mctx = ctor_get(*cell_val(a[2] as O), 0);
-                super::phm::id_value(ctor_get(mctx, state::mctx::DECLS), id)?.map(|d| ctor_get(d, 2))
+    let term = unsafe { Ref::from_raw(e).cast::<lean::Expr>() };
+    let ty = match term.view(rt)? {
+        ExprView::Const(v) => {
+            let name = v.decl_name(rt)?.raw();
+            let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+            if !super::env::has_current_type_binding(rt, env, name) {
+                let levels = v.us(rt)?.raw();
+                return infer_const_type_in(rt, &[name as u64, levels as u64, a[1], a[2], a[3], a[4], a[5]]);
             }
-        };
-        if let Some(ty) = ty {
-            inc(ty);
-            return ok(ty);
+            None
         }
+        ExprView::Fvar(v) => {
+            let id = v.fvar_id(rt)?.raw();
+            unsafe { local_decl(ctor_get(a[1] as O, MCTX_LCTX), id)?.map(|d| ctor_get(d, 3)) }
+        }
+        ExprView::Mvar(v) => {
+            let id = v.mvar_id(rt)?;
+            unsafe {
+                let mctx = ctor_get(*cell_val(a[2] as O), 0);
+                super::phm::id_value::<Any>(Ref::from_raw(ctor_get(mctx, state::mctx::DECLS)).cast(), id).map(|d| ctor_get(d.raw(), 2))
+            }
+        }
+        _ => None,
+    };
+    if let Some(ty) = ty {
+        inc(ty);
+        return ok(ty);
     }
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     // A variable no context declares (grind's `introNext` takes the level of a type that mentions the hypothesis
@@ -1060,7 +1064,7 @@ pub(super) fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
         }
         // A term of Lean code's own variables stays Lean's, instantiated under Lean's metavariable context (its
         // delayed assignments over those variables too).
-        None => terms::instantiate_mvars_in(rt, unsafe { Ref::from_raw(m) }, unsafe { arg(a, 1) })?.into_raw(),
+        None => terms::instantiate_mvars_in(rt, unsafe { Ref::from_raw(m).cast() }, unsafe { arg(a, 1).cast() })?.into_raw(),
     };
     inc(m);
     unsafe {
@@ -1301,8 +1305,8 @@ fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: O, subst: &[O], rev: bool) -> R<u64> {
         let r = rt.elab().m.st().instantiate_rev(native, &values);
         return Ok(expr(&mut rt.host, r).into_raw() as u64);
     }
-    let subst: Vec<Ref> = subst.iter().map(|&x| unsafe { Ref::from_raw(x) }).collect();
-    Ok(terms::instantiate(rt, unsafe { Ref::from_raw(e) }, 0, &subst, rev)?.into_raw() as u64)
+    let subst: Vec<Ref<lean_rt::views::Expr>> = subst.iter().map(|&x| unsafe { Ref::from_raw(x).cast() }).collect();
+    Ok(terms::instantiate(rt, unsafe { Ref::from_raw(e).cast() }, 0, &subst, rev)?.into_raw() as u64)
 }
 pub(super) fn instantiate_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let s = unsafe { std::slice::from_raw_parts(array_data(a[1] as O), array_size(a[1] as O)) };
@@ -1349,8 +1353,8 @@ fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: O, xs: &[O]) -> R<u64> {
         }
     }
     // Lean code's own variables, or metavariables abstracted (`abstractM`).
-    let xs: Vec<Ref> = xs.iter().map(|&x| unsafe { Ref::from_raw(x) }).collect();
-    Ok(terms::abstract_(rt, unsafe { Ref::from_raw(e) }, &xs)?.into_raw() as u64)
+    let xs: Vec<Ref<lean_rt::views::Expr>> = xs.iter().map(|&x| unsafe { Ref::from_raw(x).cast() }).collect();
+    Ok(terms::abstract_(rt, unsafe { Ref::from_raw(e).cast() }, &xs)?.into_raw() as u64)
 }
 pub(super) fn abstract_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let xs = objs(a[1] as O);
@@ -1372,7 +1376,7 @@ pub(super) fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let r = rt.elab().m.st().lift_loose(e, s as u32, d as u32);
             Ok(expr(&mut rt.host, r).into_raw() as u64)
         }
-        None => Ok(terms::lift(rt, unsafe { arg(a, 0) }, s as u32, d as u32)?.into_raw() as u64),
+        None => Ok(terms::lift(rt, unsafe { arg(a, 0).cast() }, s as u32, d as u32)?.into_raw() as u64),
     }
 }
 pub(super) fn lower_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1386,7 +1390,7 @@ pub(super) fn lower_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let r = rt.elab().m.st().lower_loose(e, s as u32, d as u32);
             Ok(expr(&mut rt.host, r).into_raw() as u64)
         }
-        None => Ok(terms::lower(rt, unsafe { arg(a, 0) }, s as u32, d as u32)?.into_raw() as u64),
+        None => Ok(terms::lower(rt, unsafe { arg(a, 0).cast() }, s as u32, d as u32)?.into_raw() as u64),
     }
 }
 pub(super) fn has_loose_bvar_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1394,29 +1398,11 @@ pub(super) fn has_loose_bvar_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
     if i >= handles::expr_range(rt, unsafe { arg(a, 0) })? as usize { return Ok(0); }
     match handles::known_expr(&mut rt.host, unsafe { arg(a, 0) })? {
         Some(e) => Ok(rt.elab().m.st_ref().has_loose_bvar(e, i as u32) as u64),
-        None => Ok(terms::has_loose_bvar(rt, unsafe { arg(a, 0) }, i as u32)? as u64),
+        None => Ok(terms::has_loose_bvar(rt, unsafe { arg(a, 0).cast() }, i as u32)? as u64),
     }
 }
 pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
-    if a[0] == a[1] {
-        return Ok(1);
-    }
-    // Lean rejects unequal cached hashes before traversing either expression.
-    if handles::expr_data(rt, unsafe { arg(a, 0) })? as u32 != handles::expr_data(rt, unsafe { arg(a, 1) })? as u32 {
-        return Ok(0);
-    }
-    if terms::tag_of(rt, unsafe { arg(a, 0) })? <= 4 {
-        return Ok(terms::eq(rt, unsafe { arg(a, 0) }, unsafe { arg(a, 1) }, binders)? as u64);
-    }
-    let x = handles::known_expr(&mut rt.host, unsafe { arg(a, 0) })?;
-    let y = match x {
-        Some(_) => handles::known_expr(&mut rt.host, unsafe { arg(a, 1) })?,
-        None => None,
-    };
-    match (x, y) {
-        (Some(x), Some(y)) => Ok(rt.elab().m.st_ref().expr_equal(x, y, binders) as u64),
-        _ => Ok(terms::eq(rt, unsafe { arg(a, 0) }, unsafe { arg(a, 1) }, binders)? as u64),
-    }
+    Ok(terms::expr_eq(rt, unsafe { arg(a, 0).cast() }, unsafe { arg(a, 1).cast() }, binders)? as u64)
 }
 pub(super) fn eqv_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     eq_go(rt, a, false)
@@ -1425,13 +1411,13 @@ pub(super) fn equal_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     eq_go(rt, a, true)
 }
 pub(super) fn expr_lt_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(terms::lt(rt, unsafe { arg(a, 0) }, unsafe { arg(a, 1) }, false)? as u64)
+    Ok(terms::lt(rt, unsafe { arg(a, 0).cast() }, unsafe { arg(a, 1).cast() }, false)? as u64)
 }
 pub(super) fn expr_quick_lt_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(terms::lt(rt, unsafe { arg(a, 0) }, unsafe { arg(a, 1) }, true)? as u64)
+    Ok(terms::lt(rt, unsafe { arg(a, 0).cast() }, unsafe { arg(a, 1).cast() }, true)? as u64)
 }
 pub(super) fn level_beq_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(terms::level_eq(rt, unsafe { arg(a, 0) }, unsafe { arg(a, 1) })? as u64)
+    Ok(terms::level_eq(rt, unsafe { arg(a, 0).cast() }, unsafe { arg(a, 1).cast() })? as u64)
 }
 /// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
 pub(super) fn replace_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1443,7 +1429,7 @@ pub(super) fn replace_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             return Ok(expr(&mut rt.host, r).into_raw() as u64);
         }
     }
-    Ok(terms::replace_with(rt, unsafe { arg(a, 1) }, unsafe { arg(a, 0) })?.into_raw() as u64)
+    Ok(terms::replace_with(rt, unsafe { arg(a, 1).cast() }, unsafe { arg(a, 0).cast() })?.into_raw() as u64)
 }
 /// `None` when a replacement mentions variables the engine does not know yet.
 fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Option<Expr>> {
@@ -1498,7 +1484,7 @@ pub(super) fn find_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let p = a[0] as O;
     // Lean-owned expressions are searched in place; only external views use the native store.
     if unsafe { tag(a[1] as O) } != EXTERNAL {
-        return Ok(terms::find(rt, unsafe { arg(a, 1) }, unsafe { arg(a, 0) }, false)?.into_raw() as u64);
+        return Ok(terms::find(rt, unsafe { arg(a, 1).cast() }, unsafe { arg(a, 0).cast() }, false)?.into_raw() as u64);
     }
     let e = to_expr(&mut rt.host, unsafe { arg(a, 1) })?;
     let mut seen = rustc_hash::FxHashSet::default();
@@ -1535,7 +1521,7 @@ pub(super) fn find_ext_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let p = a[0] as O;
     // Lean-owned expressions are searched in place; only external views use the native store.
     if unsafe { tag(a[1] as O) } != EXTERNAL {
-        return Ok(terms::find(rt, unsafe { arg(a, 1) }, unsafe { arg(a, 0) }, true)?.into_raw() as u64);
+        return Ok(terms::find(rt, unsafe { arg(a, 1).cast() }, unsafe { arg(a, 0).cast() }, true)?.into_raw() as u64);
     }
     let e = to_expr(&mut rt.host, unsafe { arg(a, 1) })?;
     let mut seen = rustc_hash::FxHashSet::default();
@@ -1911,6 +1897,7 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
         MsgData::AutoImplicitFailure { name: id, expected } => Obj::ctor(18, [name(rt, *id), Obj::string(expected)], 0),
         MsgData::InlineExprTrailing(e) => Obj::ctor(19, [expr(&mut rt.host, *e)], 0),
         MsgData::Level(l) => Obj::ctor(20, [super::handles::level(&mut rt.host, *l)], 0),
+        MsgData::ExprList(es) => Obj::ctor(21, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
     })
 }
 
@@ -2094,6 +2081,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
                         }
                         el.with_ref(&stx.to_syntax(), |el| el.log_exception(&ex))?;
                     }
+                    el.report_command_kernel_refusals(consts0)?;
                     Ok(None)
                 })
             })
@@ -2753,7 +2741,7 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Expr.dbgToString (e : @&)`.
-    pub(super) fn dbg_to_string[C: Core](rt: H<C>, e: Ref) -> Obj {
+    pub(super) fn dbg_to_string[C: Core](rt: H<C>, e: Ref<lean_rt::views::Expr>) -> Obj<lean_rt::view::Str> {
         terms::debug::to_string(rt, e)
     }
 }
@@ -3341,7 +3329,7 @@ mod expression_tests {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
             fn predicate<const EXTENDED: bool>(rt: &mut Rt<H<Native>>, a: &[u64]) -> R<u64> {
-                let found = terms::tag_of(rt, unsafe { arg(a, 0) })? == 1;
+                let found = matches!(unsafe { arg(a, 0).cast::<lean::Expr>() }.view(rt)?, ExprView::Fvar(_));
                 Ok(bx(if EXTENDED { usize::from(!found) } else { usize::from(found) }) as u64)
             }
             super::super::set_imports(&["Lean".into()]);
@@ -3376,7 +3364,7 @@ mod expression_tests {
                 rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler, Own::Borrow);
                 let p = unsafe { alloc_closure(f as usize, 1, 0) };
                 for &e in &nodes {
-                    let expected = terms::find(rt, unsafe { Ref::from_raw(e) }, unsafe { Ref::from_raw(p) }, extended).unwrap().into_raw();
+                    let expected = terms::find(rt, unsafe { Ref::from_raw(e).cast() }, unsafe { Ref::from_raw(p).cast() }, extended).unwrap().into_raw();
                     let expressions = rt.elab().m.st_ref().ex.len();
                     let out = if extended { find_ext_in(rt, &[p as u64, e as u64]) }
                         else { find_in(rt, &[p as u64, e as u64]) }.unwrap() as O;
@@ -3415,6 +3403,10 @@ mod expression_tests {
             let bound = elab.m.st.bvar(0);
             let identity = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, bound);
             let beta = elab.m.st.app(identity, prop);
+            // `whnf` reads the Core state's environment and the Core context's limits.
+            let core_ctx = super::super::metam::testing::core_context(rt, 1000);
+            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+            let core_state = super::super::metam::testing::core_state(rt, env);
             for mode in 0..6 {
                 let keyed = unsafe { ctor_get(context, MCTX_CONFIG) };
                 let set = rt.host.fns.config_set_transparency;
@@ -3425,7 +3417,7 @@ mod expression_tests {
                     let f = super::super::fun(rt, name);
                     for term in [prop, identity, beta] {
                         let term = expr(&mut rt.host, term).into_raw();
-                        let args = [term as u64, ctx as u64, reference as u64, bx(0) as u64, bx(0) as u64, 0];
+                        let args = [term as u64, ctx as u64, reference as u64, core_ctx.borrow().raw() as u64, core_state.borrow().raw() as u64, 0];
                         for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) {
                             if p.ty.is_obj() && !p.borrow { inc(o as O); }
                         }
@@ -3433,7 +3425,7 @@ mod expression_tests {
                         let actual = handler(rt, &args).unwrap() as O;
                         unsafe {
                             assert_eq!(tag(expected), 0); assert_eq!(tag(actual), 0);
-                            assert!(terms::eq(rt, unsafe { Ref::from_raw(ctor_get(expected, 0)) }, unsafe { Ref::from_raw(ctor_get(actual, 0)) }, false).unwrap());
+                            assert!(terms::eq(rt, unsafe { Ref::from_raw(ctor_get(expected, 0)).cast() }, unsafe { Ref::from_raw(ctor_get(actual, 0)).cast() }, false).unwrap());
                             assert_eq!(*ctor_scalar(ctor_get(keyed, 0), 0, 9) as u64, mode);
                             assert_eq!(ctor_get(ctx, MCTX_CONFIG), keyed);
                         }
@@ -3595,7 +3587,8 @@ mod expression_tests {
             for e in locals {
                 let e = expr(&mut rt.host, e).into_raw();
                 let app = rt.call_borrowing(rt.host.hs.expr_ctor[5], &[e as u64, e as u64]).unwrap() as O;
-                let id = terms::field(rt, unsafe { Ref::from_raw(e) }, 0).unwrap().raw();
+                let ExprView::Fvar(var) = unsafe { Ref::from_raw(e).cast::<lean::Expr>() }.view(rt).unwrap() else { unreachable!("the local") };
+                let id = var.fvar_id(rt).unwrap().raw();
                 let Some(decl) = local_decl(lctx, id).unwrap() else { panic!("local lookup"); };
                 assert_eq!(unsafe { ctor_get(decl, 1) }, id);
                 for (f, input, handler) in [(get_type, id, fvar_type::<Native> as Prim<H<Native>>)] {
@@ -3606,7 +3599,7 @@ mod expression_tests {
                     unsafe {
                         assert_eq!(tag(expected), 0);
                         assert_eq!(tag(actual), 0);
-                        assert!(terms::eq(rt, unsafe { Ref::from_raw(ctor_get(expected, 0)) }, unsafe { Ref::from_raw(ctor_get(actual, 0)) }, false).unwrap());
+                        assert!(terms::eq(rt, unsafe { Ref::from_raw(ctor_get(expected, 0)).cast() }, unsafe { Ref::from_raw(ctor_get(actual, 0)).cast() }, false).unwrap());
                     }
                     dec(expected); dec(actual);
                 }
@@ -3785,7 +3778,7 @@ mod expression_tests {
                     }
                     let expected = rt.call_ir(f, &input).unwrap() as O;
                     let actual = mk_app_n_in(rt, &input).unwrap() as O;
-                    assert!(terms::eq(rt, unsafe { Ref::from_raw(expected) }, unsafe { Ref::from_raw(actual) }, true).unwrap());
+                    assert!(terms::eq(rt, unsafe { Ref::from_raw(expected).cast() }, unsafe { Ref::from_raw(actual).cast() }, true).unwrap());
                     assert_eq!(handles::expr_data(rt, unsafe { Ref::from_raw(expected) }).unwrap(), handles::expr_data(rt, unsafe { Ref::from_raw(actual) }).unwrap());
                     if expected_head != head { dec(expected_head); }
                     expected_head = expected;

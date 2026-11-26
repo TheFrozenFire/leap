@@ -1,243 +1,365 @@
 //! Lean's binding constructors, including their computed `Expr.data` fields.
 use super::*;
-use lean_rt::interp::Own;
-use lean_rt::name::{mix_hash, name_hash};
-use lean_rt::typed::{arg, take};
+use lean_rt::name::mix_hash;
+use lean_rt::view::Str;
+use lean_rt::views::NameView;
 
-fn level_bits<C: Core>(rt: &mut Rt<H<C>>, u: Ref) -> R<u64> {
-    if u.is_scalar() { return Ok(2221); }
-    if u.is_external() { super::super::handles::level_data(rt, u) }
-    else { Ok(u.scalar_field::<u64>(u.num_objs(), 0)) }
+/// `Level.data` of a level: `zero`'s constant, a handle's or Lean's object's computed field.
+fn level_bits<C: Core>(rt: &mut Rt<H<C>>, u: Ref<lean::Level>) -> R<u64> {
+    Ok(match u.view(rt)? {
+        LevelView::Zero => 2221,
+        LevelView::Succ(v) => v.data(rt)?,
+        LevelView::Max(v) => v.data(rt)?,
+        LevelView::Imax(v) => v.data(rt)?,
+        LevelView::Param(v) => v.data(rt)?,
+        LevelView::Mvar(v) => v.data(rt)?,
+    })
 }
 
-/// A term constructor of tag `kind` with the owned `fields` and the computed `data`, then the `scalars` bytes.
-fn object(kind: usize, fields: Vec<Obj>, data: u64, scalars: &[u8]) -> Obj {
-    let n = fields.len();
-    let mut out = Obj::ctor_of(kind as u8, fields.into_iter(), 8 + scalars.len());
-    out.set_scalar_field(n, 0, data);
-    for (i, &b) in scalars.iter().enumerate() { out.set_scalar_field(n, 8 + i, b); }
-    out
-}
-
-/// The object arguments `a[..n]` of a constructor, owned.
-unsafe fn fields(a: &[u64], n: usize) -> Vec<Obj> {
-    (0..n).map(|i| unsafe { take(a, i) }).collect()
-}
-
-fn variable_data(name: Ref, kind: usize) -> u64 {
-    let h = mix_hash(if kind == FVAR { 13 } else { 17 }, mix_hash(0, name_hash(name)));
+/// `Expr.data` of `fvar` (`kind` [`FVAR`]) or `mvar` of `name`.
+pub(crate) fn variable_data(name: Ref<lean::Name>, kind: usize) -> u64 {
+    let h = mix_hash(if kind == FVAR { 13 } else { 17 }, mix_hash(0, name.hash()));
     (h as u32 as u64) | (1 << if kind == FVAR { 40 } else { 41 })
 }
 
-/// Computed fields shared by expression constructors and the native term views.
-pub(crate) fn expression_data<C: Core>(rt: &mut Rt<H<C>>, kind: usize, a: &[Ref]) -> R<u64> {
-    match kind {
-        SORT => {
-            let u = level_bits(rt, a[0])?;
-            Ok((mix_hash(11, u as u32 as u64) as u32 as u64) | ((u & (3 << 32)) << 10))
-        }
-        FVAR | MVAR => Ok(variable_data(a[0], kind)),
-        CONST => {
-            let mut us = a[1];
-            let mut hash = 7;
-            let mut flags = 0;
-            while !us.is_scalar() {
-                let data = level_bits(rt, us.field(0))?;
-                hash = mix_hash(hash, data as u32 as u64);
-                flags |= data;
-                us = us.field(1);
-            }
-            let hash = mix_hash(5, mix_hash(name_hash(a[0]), hash));
-            Ok((hash as u32 as u64) | ((flags & (3 << 32)) << 10))
-        }
-        APP => Ok(lean_rt::prog::expr_app_data(expr_data(rt, a[0])?, expr_data(rt, a[1])?)),
-        LAM | FORALL | LET => {
-            let n = if kind == LET { 4 } else { 3 };
-            let ty = expr_data(rt, a[1])?;
-            let body = expr_data(rt, a[n - 1])?;
-            let mut depth = ((ty >> 32) & 255).max((body >> 32) & 255);
-            let mut range = (ty >> 44).max((body >> 44).saturating_sub(1));
-            let mut flags = ty | body;
-            let mut hash = body as u32 as u64;
-            if kind == LET {
-                let value = expr_data(rt, a[2])?;
-                depth = depth.max((value >> 32) & 255);
-                range = range.max(value >> 44);
-                flags |= value;
-                hash = mix_hash(value as u32 as u64, hash);
-            }
-            depth += 1;
-            // The hash uses the depth before `mkData` clamps its stored approximation to 255.
-            hash = mix_hash(depth, mix_hash(ty as u32 as u64, hash));
-            Ok((hash as u32 as u64) | (depth.min(255) << 32) | (flags & (15 << 40)) | (range << 44))
-        }
-        _ => unreachable!("expression computed field"),
+/// `Expr.data` of `sort u`.
+pub(crate) fn sort_data<C: Core>(rt: &mut Rt<H<C>>, u: Ref<lean::Level>) -> R<u64> {
+    let u = level_bits(rt, u)?;
+    Ok((mix_hash(11, u as u32 as u64) as u32 as u64) | ((u & (3 << 32)) << 10))
+}
+
+/// `Expr.data` of `const n us`.
+pub(crate) fn const_data<C: Core>(rt: &mut Rt<H<C>>, n: Ref<lean::Name>, us: Ref<List<lean::Level>>) -> R<u64> {
+    let mut hash = 7;
+    let mut flags = 0;
+    for u in us.iter() {
+        let data = level_bits(rt, u)?;
+        hash = mix_hash(hash, data as u32 as u64);
+        flags |= data;
     }
+    let hash = mix_hash(5, mix_hash(n.hash(), hash));
+    Ok((hash as u32 as u64) | ((flags & (3 << 32)) << 10))
 }
 
-/// A constructor of `n` owned object arguments `a`, with its computed `data` from `compute` (which may fail, releasing
-/// them).
-fn constructed<C: Core>(rt: &mut Rt<H<C>>, kind: usize, a: &[u64], n: usize, scalars: &[u8],
-    compute: impl FnOnce(&mut Rt<H<C>>, &[Ref]) -> R<u64>) -> R<u64> {
-    let fields = unsafe { fields(a, n) };
-    let data = compute(rt, &fields.iter().map(Obj::borrow).collect::<Vec<_>>())?;
-    Ok(object(kind, fields, data, scalars).into_raw() as u64)
+/// `Expr.data` of `app f a`.
+pub(crate) fn app_data<C: Core>(rt: &mut Rt<H<C>>, f: E, a: E) -> R<u64> {
+    Ok(lean_rt::prog::expr_app_data(expr_data(rt, f)?, expr_data(rt, a)?))
 }
 
-fn sort<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    constructed(rt, SORT, a, 1, &[], |rt, f| expression_data(rt, SORT, f))
+/// `Expr.data` of a binder over `ty` and `body` (`lam`, `forallE`), or of a `letE` with `value`.
+pub(crate) fn binding_data<C: Core>(rt: &mut Rt<H<C>>, ty: E, value: Option<E>, body: E) -> R<u64> {
+    let ty = expr_data(rt, ty)?;
+    let body = expr_data(rt, body)?;
+    let mut depth = ((ty >> 32) & 255).max((body >> 32) & 255);
+    let mut range = (ty >> 44).max((body >> 44).saturating_sub(1));
+    let mut flags = ty | body;
+    let mut hash = body as u32 as u64;
+    if let Some(value) = value {
+        let value = expr_data(rt, value)?;
+        depth = depth.max((value >> 32) & 255);
+        range = range.max(value >> 44);
+        flags |= value;
+        hash = mix_hash(value as u32 as u64, hash);
+    }
+    depth += 1;
+    // The hash uses the depth before `mkData` clamps its stored approximation to 255.
+    hash = mix_hash(depth, mix_hash(ty as u32 as u64, hash));
+    Ok((hash as u32 as u64) | (depth.min(255) << 32) | (flags & (15 << 40)) | (range << 44))
 }
 
-fn variable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], kind: usize) -> R<u64> {
-    constructed(rt, kind, a, 1, &[], |_, f| Ok(variable_data(f[0], kind)))
+/// `Expr.sort u`.
+pub(super) fn mk_sort<C: Core>(rt: &mut Rt<H<C>>, u: Obj<lean::Level>) -> R<Obj<lean::Expr>> {
+    let data = sort_data(rt, u.borrow())?;
+    Ok(Obj::<lean::Expr>::sort_impl(data, u))
 }
-fn fvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { variable(rt, a, FVAR) }
-fn mvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { variable(rt, a, MVAR) }
-
-fn constant<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    constructed(rt, CONST, a, 2, &[], |rt, f| expression_data(rt, CONST, f))
+/// `Expr.fvar id`.
+pub(super) fn mk_fvar(id: Obj<lean::FVarId>) -> Obj<lean::Expr> {
+    Obj::<lean::Expr>::fvar_impl(variable_data(id.borrow(), FVAR), id)
+}
+/// `Expr.mvar id`.
+pub(super) fn mk_mvar(id: Obj<lean::MVarId>) -> Obj<lean::Expr> {
+    Obj::<lean::Expr>::mvar_impl(variable_data(id.borrow(), MVAR), id)
+}
+/// `Expr.const n us`.
+pub(super) fn mk_const<C: Core>(rt: &mut Rt<H<C>>, n: Obj<lean::Name>, us: Obj<List<lean::Level>>) -> R<Obj<lean::Expr>> {
+    let data = const_data(rt, n.borrow(), us.borrow())?;
+    Ok(Obj::<lean::Expr>::const_impl(data, n, us))
+}
+/// `Expr.app f a`.
+pub(super) fn mk_app<C: Core>(rt: &mut Rt<H<C>>, f: Obj<lean::Expr>, a: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
+    rt.mk_app(f, a)
+}
+/// `Expr.lam` (`kind` [`LAM`]) or `Expr.forallE` of binder name `n`, type `ty`, body `body` and info `bi`.
+pub(super) fn mk_binding<C: Core>(rt: &mut Rt<H<C>>, kind: usize, n: Obj<lean::Name>, ty: Obj<lean::Expr>, body: Obj<lean::Expr>, bi: u8) -> R<Obj<lean::Expr>> {
+    let data = binding_data(rt, ty.borrow(), None, body.borrow())?;
+    Ok(if kind == LAM { Obj::<lean::Expr>::lam_impl(data, n, ty, body, bi) } else { Obj::<lean::Expr>::forall_e_impl(data, n, ty, body, bi) })
+}
+/// `Expr.letE n ty value body nondep`.
+pub(super) fn mk_let<C: Core>(rt: &mut Rt<H<C>>, n: Obj<lean::Name>, ty: Obj<lean::Expr>, value: Obj<lean::Expr>, body: Obj<lean::Expr>, nondep: bool) -> R<Obj<lean::Expr>> {
+    let data = binding_data(rt, ty.borrow(), Some(value.borrow()), body.borrow())?;
+    Ok(Obj::<lean::Expr>::let_e_impl(data, n, ty, value, body, nondep))
 }
 
-pub(crate) fn level_node_data<C: Core>(rt: &mut Rt<H<C>>, a: &[Ref], kind: usize) -> R<u64> {
-    let (hash, depth, flags) = match kind {
-        4 => (mix_hash(2239, name_hash(a[0])), 0, 1 << 33),
-        5 => (mix_hash(2237, mix_hash(0, name_hash(a[0]))), 0, 1 << 32),
-        1 => {
-            let u = level_bits(rt, a[0])?;
-            (mix_hash(2243, u as u32 as u64), (u >> 40) + 1, u & (3 << 32))
-        }
-        2 | 3 => {
-            let u = level_bits(rt, a[0])?;
-            let v = level_bits(rt, a[1])?;
-            (mix_hash(if kind == 2 { 2251 } else { 2267 }, mix_hash(u as u32 as u64, v as u32 as u64)),
-                (u >> 40).max(v >> 40) + 1, (u | v) & (3 << 32))
-        }
-        _ => unreachable!("nonzero level constructor"),
-    };
+/// `Level.data` from its hash, depth and flags, refusing a depth `mkData` refuses.
+fn level_data_word(hash: u64, depth: u64, flags: u64) -> R<u64> {
     if depth >= 1 << 24 { return lean_rt::interp::trap("universe level depth is too big"); }
     Ok((hash as u32 as u64) | (depth << 40) | flags)
 }
-fn level_node<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], kind: usize) -> R<u64> {
-    constructed(rt, kind, a, a.len(), &[], |rt, f| level_node_data(rt, f, kind))
+/// `Level.data` of `succ u`.
+pub(crate) fn level_succ_data<C: Core>(rt: &mut Rt<H<C>>, u: Ref<lean::Level>) -> R<u64> {
+    let u = level_bits(rt, u)?;
+    level_data_word(mix_hash(2243, u as u32 as u64), (u >> 40) + 1, u & (3 << 32))
 }
-fn level_succ<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, a, 1) }
-fn level_max<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, a, 2) }
-fn level_imax<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, a, 3) }
-fn level_param<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, a, 4) }
-fn level_mvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, a, 5) }
-
-fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], kind: usize) -> R<u64> {
-    let n = if kind == LET { 4 } else { 3 };
-    constructed(rt, kind, a, n, &[a[n] as u8], |rt, f| expression_data(rt, kind, f))
+/// `Level.data` of `max u v`, or of `imax u v` when `imax`.
+pub(crate) fn level_max_data<C: Core>(rt: &mut Rt<H<C>>, imax: bool, u: Ref<lean::Level>, v: Ref<lean::Level>) -> R<u64> {
+    let u = level_bits(rt, u)?;
+    let v = level_bits(rt, v)?;
+    level_data_word(mix_hash(if imax { 2267 } else { 2251 }, mix_hash(u as u32 as u64, v as u32 as u64)),
+        (u >> 40).max(v >> 40) + 1, (u | v) & (3 << 32))
 }
-
-fn lam<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { binding(rt, a, LAM) }
-fn forall<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { binding(rt, a, FORALL) }
-fn let_expr<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { binding(rt, a, LET) }
-
-fn app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    rt.expr_app(a[0] as O, a[1] as O).map(|out| out as u64)
+/// `Level.data` of `param n`.
+pub(crate) fn level_param_data(n: Ref<lean::Name>) -> u64 {
+    (mix_hash(2239, n.hash()) as u32 as u64) | 1 << 33
 }
-
-/// A `Name.str` (`kind` 1) or `Name.num` (2) node of the owned `parent` and `component`.
-fn name_node(parent: Obj, component: Obj, kind: u8) -> Obj {
-    unsafe { Obj::from_raw(lean_rt::name::name_node(parent.into_raw(), component.into_raw(), kind)) }
+/// `Level.data` of `mvar n`.
+pub(crate) fn level_mvar_data(n: Ref<lean::LevelMVarId>) -> u64 {
+    (mix_hash(2237, mix_hash(0, n.hash())) as u32 as u64) | 1 << 32
 }
 
-fn name_str<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { Ok(unsafe { name_node(take(a, 0), take(a, 1), 1) }.into_raw() as u64) }
-fn name_num<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { Ok(unsafe { name_node(take(a, 0), take(a, 1), 2) }.into_raw() as u64) }
-
-fn name_append<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (prefix, suffix) = unsafe { (arg(a, 0), arg(a, 1)) };
-    Ok(lean_rt::name::name_append(prefix.raw(), suffix.raw()) as u64)
+/// `Level.succ u`.
+pub(super) fn mk_level_succ<C: Core>(rt: &mut Rt<H<C>>, u: Obj<lean::Level>) -> R<Obj<lean::Level>> {
+    let data = level_succ_data(rt, u.borrow())?;
+    Ok(Obj::<lean::Level>::succ_impl(data, u))
+}
+/// `Level.max u v`, or `Level.imax u v` when `imax`.
+pub(super) fn mk_level_max<C: Core>(rt: &mut Rt<H<C>>, imax: bool, u: Obj<lean::Level>, v: Obj<lean::Level>) -> R<Obj<lean::Level>> {
+    let data = level_max_data(rt, imax, u.borrow(), v.borrow())?;
+    Ok(if imax { Obj::<lean::Level>::imax_impl(data, u, v) } else { Obj::<lean::Level>::max_impl(data, u, v) })
+}
+/// `Level.param n`.
+pub(super) fn mk_level_param(n: Obj<lean::Name>) -> Obj<lean::Level> {
+    Obj::<lean::Level>::param_impl(level_param_data(n.borrow()), n)
+}
+/// `Level.mvar n`.
+pub(super) fn mk_level_mvar(n: Obj<lean::LevelMVarId>) -> Obj<lean::Level> {
+    Obj::<lean::Level>::mvar_impl(level_mvar_data(n.borrow()), n)
 }
 
-fn name_append_hygienic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    // `Name.hasMacroScopes`: numeric suffixes ending at the string `_hyg`.
-    for i in 0..a.len() {
-        let mut name = unsafe { arg(a, i) };
-        while !name.is_scalar() && name.tag() == 2 { name = name.field(0); }
-        if !name.is_scalar() && name.field(1).bytes() == b"_hyg" {
-            return rt.fallback(a);
+/// `Name.hasMacroScopes`: numeric components ending at the string `_hyg`.
+fn has_macro_scopes(mut n: Ref<lean::Name>) -> bool {
+    loop {
+        match n.view() {
+            NameView::Num(v) => n = v.pre(),
+            NameView::Str(v) => return v.str().bytes() == b"_hyg",
+            NameView::Anonymous => return false,
         }
     }
-    name_append(rt, a)
 }
 
-fn name_strings<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let mut name = Obj::scalar(0);
-    for i in 0..a.len() { name = name_node(name, unsafe { take(a, i) }, 1); }
-    Ok(name.into_raw() as u64)
+lean_rt::prim! {
+    fn name_str[C: Core](_rt: H<C>, p: Obj<lean::Name>, s: Obj<Str>) -> Obj<lean::Name> { Ok(Obj::str(p, s)) }
+}
+lean_rt::prim! {
+    fn name_num[C: Core](_rt: H<C>, p: Obj<lean::Name>, n: Obj<Nat>) -> Obj<lean::Name> { Ok(Obj::num(p, n)) }
+}
+lean_rt::prim! {
+    fn name_append[C: Core](_rt: H<C>, prefix: Ref<lean::Name>, suffix: Obj<lean::Name>) -> Obj<lean::Name> {
+        Ok(prefix.append(suffix.borrow()))
+    }
+}
+lean_rt::prim! {
+    /// `Name.append`, which Lean's code runs when either name has macro scopes.
+    fn name_append_hygienic[C: Core](rt: H<C>, prefix: Obj<lean::Name>, suffix: Obj<lean::Name>) -> Obj<lean::Name> {
+        if has_macro_scopes(prefix.borrow()) || has_macro_scopes(suffix.borrow()) {
+            return rt.fallback_fn((prefix, suffix));
+        }
+        Ok(prefix.borrow().append(suffix.borrow()))
+    }
+}
+
+/// `Name.mkStrN s₁ … sₙ`.
+macro_rules! name_strings {
+    ($($f:ident($($s:ident),+);)*) => {$(
+        lean_rt::prim! {
+            fn $f[C: Core](_rt: H<C>, $($s: Obj<Str>),+) -> Obj<lean::Name> {
+                let mut name = Obj::<lean::Name>::anonymous_impl();
+                $(name = Obj::str(name, $s);)+
+                Ok(name)
+            }
+        }
+    )*};
+}
+name_strings! {
+    name_str1(s0);
+    name_str2(s0, s1);
+    name_str3(s0, s1, s2);
+    name_str4(s0, s1, s2, s3);
+    name_str5(s0, s1, s2, s3, s4);
+    name_str6(s0, s1, s2, s3, s4, s5);
+    name_str7(s0, s1, s2, s3, s4, s5, s6);
+    name_str8(s0, s1, s2, s3, s4, s5, s6, s7);
+}
+
+lean_rt::prim! {
+    fn sort[C: Core](rt: H<C>, u: Obj<lean::Level>) -> Obj<lean::Expr> { mk_sort(rt, u) }
+}
+lean_rt::prim! {
+    fn fvar[C: Core](_rt: H<C>, id: Obj<lean::FVarId>) -> Obj<lean::Expr> { Ok(mk_fvar(id)) }
+}
+lean_rt::prim! {
+    fn mvar[C: Core](_rt: H<C>, id: Obj<lean::MVarId>) -> Obj<lean::Expr> { Ok(mk_mvar(id)) }
+}
+lean_rt::prim! {
+    fn constant[C: Core](rt: H<C>, n: Obj<lean::Name>, us: Obj<List<lean::Level>>) -> Obj<lean::Expr> { mk_const(rt, n, us) }
+}
+lean_rt::prim! {
+    fn level_succ[C: Core](rt: H<C>, u: Obj<lean::Level>) -> Obj<lean::Level> { mk_level_succ(rt, u) }
+}
+lean_rt::prim! {
+    fn level_max[C: Core](rt: H<C>, u: Obj<lean::Level>, v: Obj<lean::Level>) -> Obj<lean::Level> { mk_level_max(rt, false, u, v) }
+}
+lean_rt::prim! {
+    fn level_imax[C: Core](rt: H<C>, u: Obj<lean::Level>, v: Obj<lean::Level>) -> Obj<lean::Level> { mk_level_max(rt, true, u, v) }
+}
+lean_rt::prim! {
+    fn level_param[C: Core](_rt: H<C>, n: Obj<lean::Name>) -> Obj<lean::Level> { Ok(mk_level_param(n)) }
+}
+lean_rt::prim! {
+    fn level_mvar[C: Core](_rt: H<C>, n: Obj<lean::LevelMVarId>) -> Obj<lean::Level> { Ok(mk_level_mvar(n)) }
+}
+lean_rt::prim! {
+    fn app[C: Core](rt: H<C>, f: Obj<lean::Expr>, a: Obj<lean::Expr>) -> Obj<lean::Expr> { mk_app(rt, f, a) }
+}
+lean_rt::prim! {
+    fn lam[C: Core](rt: H<C>, n: Obj<lean::Name>, ty: Obj<lean::Expr>, body: Obj<lean::Expr>, bi: u8) -> Obj<lean::Expr> {
+        mk_binding(rt, LAM, n, ty, body, bi)
+    }
+}
+lean_rt::prim! {
+    fn forall[C: Core](rt: H<C>, n: Obj<lean::Name>, ty: Obj<lean::Expr>, body: Obj<lean::Expr>, bi: u8) -> Obj<lean::Expr> {
+        mk_binding(rt, FORALL, n, ty, body, bi)
+    }
+}
+lean_rt::prim! {
+    fn let_expr[C: Core](rt: H<C>, n: Obj<lean::Name>, ty: Obj<lean::Expr>, value: Obj<lean::Expr>, body: Obj<lean::Expr>, nondep: u8) -> Obj<lean::Expr> {
+        mk_let(rt, n, ty, value, body, nondep != 0)
+    }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Lean.Name.str._override", name_str, Own::Decl);
-    rt.over("Lean.Name.num._override", name_num, Own::Decl);
-    rt.over("Lean.Name.appendCore", name_append, Own::Borrow);
-    rt.over("Lean.Name.append", name_append_hygienic, Own::Borrow);
-    for n in 1..=8 { rt.over(&format!("Lean.Name.mkStr{n}"), name_strings, Own::Decl); }
-    rt.over("Lean.mkSort", sort, Own::Decl);
-    rt.over("Lean.mkFVar", fvar, Own::Decl);
-    rt.over("Lean.mkMVar", mvar, Own::Decl);
-    rt.over("Lean.mkConst", constant, Own::Decl);
-    rt.over("Lean.Expr.sort._override", sort, Own::Decl);
-    rt.over("Lean.Expr.fvar._override", fvar, Own::Decl);
-    rt.over("Lean.Expr.mvar._override", mvar, Own::Decl);
-    rt.over("Lean.Expr.const._override", constant, Own::Decl);
-    rt.over("Lean.Level.succ._override", level_succ, Own::Decl);
-    rt.over("Lean.Level.max._override", level_max, Own::Decl);
-    rt.over("Lean.Level.imax._override", level_imax, Own::Decl);
-    rt.over("Lean.Level.param._override", level_param, Own::Decl);
-    rt.over("Lean.Level.mvar._override", level_mvar, Own::Decl);
-    rt.over("Lean.Expr.app._override", app, Own::Decl);
-    rt.over("Lean.Expr.lam._override", lam, Own::Decl);
-    rt.over("Lean.Expr.forallE._override", forall, Own::Decl);
-    rt.over("Lean.Expr.letE._override", let_expr, Own::Decl);
+    rt.over_typed("Lean.Name.str._override", name_str::<C>());
+    rt.over_typed("Lean.Name.num._override", name_num::<C>());
+    rt.over_typed("Lean.Name.appendCore", name_append::<C>());
+    rt.over_typed("Lean.Name.append", name_append_hygienic::<C>());
+    for (n, f) in [name_str1::<C>(), name_str2::<C>(), name_str3::<C>(), name_str4::<C>(), name_str5::<C>(), name_str6::<C>(), name_str7::<C>(), name_str8::<C>()].into_iter().enumerate() {
+        rt.over_typed(&format!("Lean.Name.mkStr{}", n + 1), f);
+    }
+    rt.over_typed("Lean.mkSort", sort::<C>());
+    rt.over_typed("Lean.mkFVar", fvar::<C>());
+    rt.over_typed("Lean.mkMVar", mvar::<C>());
+    rt.over_typed("Lean.mkConst", constant::<C>());
+    rt.over_typed("Lean.Expr.sort._override", sort::<C>());
+    rt.over_typed("Lean.Expr.fvar._override", fvar::<C>());
+    rt.over_typed("Lean.Expr.mvar._override", mvar::<C>());
+    rt.over_typed("Lean.Expr.const._override", constant::<C>());
+    rt.over_typed("Lean.Level.succ._override", level_succ::<C>());
+    rt.over_typed("Lean.Level.max._override", level_max::<C>());
+    rt.over_typed("Lean.Level.imax._override", level_imax::<C>());
+    rt.over_typed("Lean.Level.param._override", level_param::<C>());
+    rt.over_typed("Lean.Level.mvar._override", level_mvar::<C>());
+    rt.over_typed("Lean.Expr.app._override", app::<C>());
+    rt.over_typed("Lean.Expr.lam._override", lam::<C>());
+    rt.over_typed("Lean.Expr.forallE._override", forall::<C>());
+    rt.over_typed("Lean.Expr.letE._override", let_expr::<C>());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::super::handles::term as expr;
+    use lean_rt::typed::Fun;
 
-    fn eq_raw<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, binders: bool) -> R<bool> {
-        eq(rt, unsafe { Ref::from_raw(a) }, unsafe { Ref::from_raw(b) }, binders)
+    type Native = crate::meta::Meta;
+
+    fn typed<A: lean_rt::typed::Args, T: lean_rt::typed::Param>(rt: &Rt<H<Native>>, f: u32) -> Fun<A, T> {
+        rt.typed_fn(f)
     }
-    use super::super::super::handles::expr;
+
+    fn same_level_node(expected: Ref<lean::Level>, actual: Ref<lean::Level>, rt: &mut Rt<H<Native>>) {
+        assert_eq!(level_data_of(rt, expected).unwrap(), level_data_of(rt, actual).unwrap());
+        let same = match (expected.view(rt).unwrap(), actual.view(rt).unwrap()) {
+            (LevelView::Zero, LevelView::Zero) => true,
+            (LevelView::Succ(a), LevelView::Succ(b)) => a.field0(rt).unwrap().same(b.field0(rt).unwrap()),
+            (LevelView::Max(a), LevelView::Max(b)) => a.field0(rt).unwrap().same(b.field0(rt).unwrap()) && a.field1(rt).unwrap().same(b.field1(rt).unwrap()),
+            (LevelView::Imax(a), LevelView::Imax(b)) => a.field0(rt).unwrap().same(b.field0(rt).unwrap()) && a.field1(rt).unwrap().same(b.field1(rt).unwrap()),
+            (LevelView::Param(a), LevelView::Param(b)) => a.field0(rt).unwrap().same(b.field0(rt).unwrap()),
+            (LevelView::Mvar(a), LevelView::Mvar(b)) => a.field0(rt).unwrap().same(b.field0(rt).unwrap()),
+            _ => false,
+        };
+        assert!(same);
+    }
+
+    fn same_expr_node(expected: E, actual: E, rt: &mut Rt<H<Native>>) {
+        assert_eq!(expr_data(rt, expected).unwrap(), expr_data(rt, actual).unwrap());
+        let same = match (expected.view(rt).unwrap(), actual.view(rt).unwrap()) {
+            (ExprView::Sort(a), ExprView::Sort(b)) => a.u(rt).unwrap().same(b.u(rt).unwrap()),
+            (ExprView::Const(a), ExprView::Const(b)) => a.decl_name(rt).unwrap().same(b.decl_name(rt).unwrap()) && a.us(rt).unwrap().same(b.us(rt).unwrap()),
+            (ExprView::Fvar(a), ExprView::Fvar(b)) => a.fvar_id(rt).unwrap().same(b.fvar_id(rt).unwrap()),
+            (ExprView::Mvar(a), ExprView::Mvar(b)) => a.mvar_id(rt).unwrap().same(b.mvar_id(rt).unwrap()),
+            (ExprView::Lam(a), ExprView::Lam(b)) => {
+                a.binder_name(rt).unwrap().same(b.binder_name(rt).unwrap())
+                    && a.binder_type(rt).unwrap().same(b.binder_type(rt).unwrap())
+                    && a.body(rt).unwrap().same(b.body(rt).unwrap())
+                    && a.binder_info(rt).unwrap() == b.binder_info(rt).unwrap()
+            }
+            (ExprView::ForallE(a), ExprView::ForallE(b)) => {
+                a.binder_name(rt).unwrap().same(b.binder_name(rt).unwrap())
+                    && a.binder_type(rt).unwrap().same(b.binder_type(rt).unwrap())
+                    && a.body(rt).unwrap().same(b.body(rt).unwrap())
+                    && a.binder_info(rt).unwrap() == b.binder_info(rt).unwrap()
+            }
+            (ExprView::LetE(a), ExprView::LetE(b)) => {
+                a.decl_name(rt).unwrap().same(b.decl_name(rt).unwrap())
+                    && a.type_(rt).unwrap().same(b.type_(rt).unwrap())
+                    && a.value(rt).unwrap().same(b.value(rt).unwrap())
+                    && a.body(rt).unwrap().same(b.body(rt).unwrap())
+                    && a.nondep(rt).unwrap() == b.nondep(rt).unwrap()
+            }
+            _ => false,
+        };
+        assert!(same);
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn native_application_construction_matches_lean_on_views_and_objects() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            type Native = crate::meta::Meta;
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             let prop = elab.m.st().prop();
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let f = rt.host.hs.expr_ctor[APP];
-            let handle = expr(&mut rt.host, prop).into_raw();
-            let object = rt.call_ir(rt.host.hs.expr_ctor[SORT], &[bx(0) as u64]).unwrap() as O;
-            for function in [handle, object] {
-                for arg in [handle, object] {
-                    inc(function); inc(arg);
-                    let expected = rt.call_ir(f, &[function as u64, arg as u64]).unwrap() as O;
-                    inc(function); inc(arg);
-                    let actual = rt.expr_app(function, arg).unwrap();
-                    assert!(eq_raw(rt, actual, expected, false).unwrap());
-                    assert_eq!(expr_data(rt, unsafe { Ref::from_raw(actual) }).unwrap(), expr_data(rt, unsafe { Ref::from_raw(expected) }).unwrap());
-                    let native = super::super::super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(actual) }).unwrap();
+            let app_ir: Fun<(Obj<lean::Expr>, Obj<lean::Expr>), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[APP]);
+            let sort_ir: Fun<(Obj<lean::Level>,), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[SORT]);
+            let handle = expr(&mut rt.host, prop);
+            let object = rt.call_fn_ir(sort_ir, (Obj::<lean::Level>::zero_impl(),)).unwrap();
+            for function in [&handle, &object] {
+                for arg in [&handle, &object] {
+                    let expected = rt.call_fn_ir(app_ir, (function.clone(), arg.clone())).unwrap();
+                    let actual = rt.mk_app(function.clone(), arg.clone()).unwrap();
+                    assert!(eq(rt, actual.borrow(), expected.borrow(), false).unwrap());
+                    assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap());
+                    let native = super::super::super::handles::to_expr(&mut rt.host, actual.borrow().erase()).unwrap();
                     assert_eq!(native, rt.elab().m.st().app(prop, prop));
-                    if unsafe { tag(actual) } == EXTERNAL {
-                        let object = super::super::super::handles::native_term(rt, unsafe { Ref::from_raw(actual) }).unwrap().into_raw();
-                        assert_eq!(unsafe { tag(object) } as usize, APP);
-                        assert!(eq_raw(rt, object, expected, false).unwrap());
-                        dec(object);
+                    if actual.borrow().is_external() {
+                        let object = super::super::super::handles::native_expr(rt, actual.borrow()).unwrap();
+                        assert!(!object.borrow().is_external() && matches!(object.borrow().view(rt).unwrap(), ExprView::App(_)));
+                        assert!(eq(rt, object.borrow(), expected.borrow(), false).unwrap());
                     }
-                    dec(actual); dec(expected);
                 }
             }
-            dec(handle); dec(object);
+            drop((handle, object));
             rt.host.hs.end_declaration();
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
@@ -247,65 +369,56 @@ mod tests {
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn expression_constructor_wrappers_equal_lean_and_transfer_owned_arguments() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            type Native = crate::meta::Meta;
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let name = lean_rt::images::mk_name("Constructor.x");
-            for (wrapper, args) in [
-                ("Lean.mkFVar", vec![name as u64]),
-                ("Lean.mkMVar", vec![name as u64]),
-                ("Lean.mkSort", vec![bx(0) as u64]),
-                ("Lean.mkConst", vec![name as u64, bx(0) as u64]),
-            ] {
+            let name = Obj::<lean::Name>::of_str("Constructor.x");
+            let mut pairs = Vec::new();
+            for wrapper in ["Lean.mkFVar", "Lean.mkMVar"] {
                 let f = super::super::super::fun(rt, wrapper);
-                assert!(rt.fns[f as usize].head.as_ref().unwrap().params.iter().all(|p| !p.borrow));
-                let actual = rt.call_borrowing(f, &args).unwrap() as O;
-                for &a in &args { inc(a as O); }
-                let expected = rt.call_ir(f, &args).unwrap() as O;
-                assert!(eq_raw(rt, actual, expected, false).unwrap(), "{wrapper}");
-                assert_eq!(expr_data(rt, unsafe { Ref::from_raw(actual) }).unwrap(), expr_data(rt, unsafe { Ref::from_raw(expected) }).unwrap(), "{wrapper}");
-                dec(actual); dec(expected);
+                let f: Fun<(Obj<lean::Name>,), Obj<lean::Expr>> = typed(rt, f);
+                pairs.push((rt.call_fn(f, (name.clone(),)).unwrap(), rt.call_fn_ir(f, (name.clone(),)).unwrap()));
             }
-            assert_eq!(unsafe { (*name).rc }, 1);
-            dec(name);
+            let f = super::super::super::fun(rt, "Lean.mkSort");
+                let f: Fun<(Obj<lean::Level>,), Obj<lean::Expr>> = typed(rt, f);
+            pairs.push((rt.call_fn(f, (Obj::<lean::Level>::zero_impl(),)).unwrap(), rt.call_fn_ir(f, (Obj::<lean::Level>::zero_impl(),)).unwrap()));
+            let f = super::super::super::fun(rt, "Lean.mkConst");
+                let f: Fun<(Obj<lean::Name>, Obj<List<lean::Level>>), Obj<lean::Expr>> = typed(rt, f);
+            pairs.push((rt.call_fn(f, (name.clone(), Obj::list_of(std::iter::empty()))).unwrap(), rt.call_fn_ir(f, (name.clone(), Obj::list_of(std::iter::empty()))).unwrap()));
+            for (actual, expected) in pairs {
+                assert!(eq(rt, actual.borrow(), expected.borrow(), false).unwrap());
+                assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap());
+            }
+            assert!(name.is_exclusive());
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
+    /// The interpreter's inline forms of term queries (`Bi`) against the IR they replace, on terms built by Lean's
+    /// constructors and on handles.
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn expression_query_operations_equal_lean_on_objects_and_views() {
         use lean_rt::prog::{Bi, Op, Prog};
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            type Native = crate::meta::Meta;
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let prop = rt.elab().m.st.prop();
-            let handle = expr(&mut rt.host, prop).into_raw();
-            let name = lean_rt::images::mk_name("Query.x");
-            let mut pool = vec![handle, mk_bvar(rt, 3).unwrap().into_raw()];
-            for kind in [FVAR, MVAR] { pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[kind], &[name as u64]).unwrap() as O); }
-            for kind in [4, 5] {
-                let u = rt.call_borrowing(rt.host.hs.level_ctor[kind], &[name as u64]).unwrap() as O;
-                pool.push(rt.call(rt.host.hs.expr_ctor[SORT], &[u as u64]).unwrap() as O);
-            }
+            let handle = expr(&mut rt.host, prop);
+            let name = Obj::<lean::Name>::of_str("Query.x");
+            let mut pool = vec![handle.clone(), mk_bvar(rt, 3).unwrap(), mk_fvar(name.clone()), mk_mvar(name.clone())];
+            for u in [mk_level_param(name.clone()), mk_level_mvar(name.clone())] { pool.push(mk_sort(rt, u).unwrap()); }
             for e in pool.clone() {
-                for kind in [APP, LAM, FORALL, LET, MDATA, PROJ] {
-                    let args = match kind {
-                        APP => vec![e as u64, handle as u64],
-                        LAM | FORALL => vec![name as u64, handle as u64, e as u64, 0],
-                        LET => vec![name as u64, handle as u64, handle as u64, e as u64, 0],
-                        MDATA => vec![bx(0) as u64, e as u64],
-                        _ => vec![name as u64, bx(0) as u64, e as u64],
-                    };
-                    pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[kind], &args).unwrap() as O);
-                }
+                pool.push(mk_app(rt, e.clone(), handle.clone()).unwrap());
+                for kind in [LAM, FORALL] { pool.push(mk_binding(rt, kind, name.clone(), handle.clone(), e.clone(), 0).unwrap()); }
+                pool.push(mk_let(rt, name.clone(), handle.clone(), handle.clone(), e.clone(), false).unwrap());
+                pool.push(mk_mdata(rt, Obj::<lean::KVMap>::list_of(std::iter::empty()), e.clone()).unwrap());
+                pool.push(mk_proj(rt, name.clone(), Obj::small(0), e.clone()).unwrap());
             }
             let mut queries = vec![
                 ("hasFVar", Bi::ExprHas { shift: 40, width: 1 }),
@@ -323,19 +436,23 @@ mod tests {
             for (name, bi) in queries {
                 let f = super::super::super::fun(rt, &format!("Lean.Expr.{name}"));
                 let probe = Box::leak(Box::new(Prog { ops: vec![Op::Bi2 { x: 1, bi, y: 0, z: 0, n: 1, f }, Op::Ret { y: 1 }], args: vec![], tables: vec![], nvars: 2, np: 1, erased: false }));
-                for &e in &pool {
-                    let expected = rt.call_ir(f, &[e as u64]).unwrap();
-                    let original = rt.fns[f as usize].code.replace(probe);
-                    let actual = rt.call_ir(f, &[e as u64]).unwrap();
-                    rt.fns[f as usize].code = original;
-                    if matches!(bi, Bi::ExprAppFn { .. }) {
-                        assert!(eq_raw(rt, expected as O, actual as O, false).unwrap(), "{name}");
-                        dec(expected as O); dec(actual as O);
-                    } else { assert_eq!(actual, expected, "{name}"); }
+                fn compare<T: lean_rt::typed::Param>(
+                    rt: &mut Rt<H<Native>>, id: u32, probe: &'static Prog, pool: &[Obj<lean::Expr>],
+                    mut equal: impl FnMut(&mut Rt<H<Native>>, T, T) -> bool, name: &str,
+                ) {
+                    let f: Fun<(E<'static>,), T> = typed(rt, id);
+                    let expected: Vec<_> = pool.iter().map(|e| rt.call_fn_ir(f, (e.borrow(),)).unwrap()).collect();
+                    let original = rt.fns[id as usize].code.replace(probe);
+                    let actual: Vec<_> = pool.iter().map(|e| rt.call_fn_ir(f, (e.borrow(),)).unwrap()).collect();
+                    rt.fns[id as usize].code = original;
+                    for (x, y) in expected.into_iter().zip(actual) { assert!(equal(rt, x, y), "{name}"); }
+                }
+                match bi {
+                    Bi::ExprAppFn { .. } => compare(rt, f, probe, &pool, |rt, x: Obj<lean::Expr>, y: Obj<lean::Expr>| eq(rt, x.borrow(), y.borrow(), false).unwrap(), name),
+                    Bi::ExprAppNumArgs { .. } => compare(rt, f, probe, &pool, |_, x: Obj<Nat>, y: Obj<Nat>| x.borrow().eq(y.borrow()), name),
+                    _ => compare(rt, f, probe, &pool, |_, x: u8, y: u8| x == y, name),
                 }
             }
-            for e in pool { dec(e); }
-            dec(name);
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
@@ -344,7 +461,6 @@ mod tests {
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn name_constructors_equal_lean_including_large_numerals() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            type Native = crate::meta::Meta;
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
@@ -353,72 +469,82 @@ mod tests {
             names.push("Lean.Name.appendCore".to_string());
             names.push("Lean.Name.append".to_string());
             let fs: Vec<_> = names.iter().map(|n| super::super::super::fun(rt, n)).collect();
-            let kinds: Vec<_> = fs.iter().map(|&f| match rt.fns[f as usize].kind {
-                lean_rt::interp::Kind::Prim(native, own) => (native, own),
-                _ => panic!("native name constructor"),
-            }).collect();
-            let strings: Vec<_> = ["", "Lean", "λ", "a.b", "_hyg", "x", "123", "last"].into_iter().map(mk_string).collect();
-            let max = lean_rt::prims::num::mk_nat_u64(u64::MAX);
-            let large = lean_rt::prims::num::mk_nat(lean_rt::prims::num::big(max) + 1);
-            let numbers = [bx(0), bx(usize::MAX >> 1), max, large];
-            let parent = lean_rt::images::mk_name("Names.test");
-            let compare = |rt: &mut Rt<H<Native>>, i: usize, args: &[u64]| {
-                for &f in &fs { rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir; rt.fns[f as usize].host = false; }
-                let expected = rt.call_borrowing(fs[i], args).unwrap() as O;
-                for (&f, &(native, own)) in fs.iter().zip(&kinds) { rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native, own); rt.fns[f as usize].host = true; }
-                let actual = rt.call_borrowing(fs[i], args).unwrap() as O;
-                unsafe {
-                    assert_eq!(name_hash(Ref::from_raw(expected)), name_hash(Ref::from_raw(actual)));
-                    assert!(lean_rt::name::name_eq(Ref::from_raw(expected), Ref::from_raw(actual)));
-                }
-                if i < 2 {
-                    for &arg in args { inc(arg as O); }
-                    let inline = lean_rt::prog::eval_bi(if i == 0 { lean_rt::prog::Bi::NameStr } else { lean_rt::prog::Bi::NameNum }, [args[0], args[1]]).unwrap() as O;
-                    unsafe {
-                        assert_eq!(name_hash(Ref::from_raw(expected)), name_hash(Ref::from_raw(inline)));
-                        assert!(lean_rt::name::name_eq(Ref::from_raw(expected), Ref::from_raw(inline)));
-                    }
-                    dec(inline);
-                }
-                dec(expected); dec(actual);
+            let strings: Vec<_> = ["", "Lean", "λ", "a.b", "_hyg", "x", "123", "last"].into_iter().map(Obj::<Str>::string_of).collect();
+            let max = Obj::<Nat>::of_big(u64::MAX.into());
+            let large = Obj::<Nat>::of_big(max.borrow().big() + 1);
+            let numbers = [Obj::small(0), Obj::small(usize::MAX >> 1), max, large];
+            let parent = Obj::<lean::Name>::of_str("Names.test");
+            let anonymous = Obj::<lean::Name>::anonymous_impl;
+            // Lean's IR of constructor `i` and the native one, on the same arguments.
+            let compare = |rt: &mut Rt<H<Native>>, i: usize, run: &dyn Fn(&mut Rt<H<Native>>, u32, bool) -> Obj<lean::Name>| {
+                let expected = run(rt, fs[i], true);
+                let actual = run(rt, fs[i], false);
+                assert_eq!(expected.borrow().hash(), actual.borrow().hash());
+                assert!(expected.borrow().eq(actual.borrow()));
             };
-            for p in [bx(0), parent] {
-                for &s in &strings { compare(rt, 0, &[p as u64, s as u64]); }
-                for &n in &numbers { compare(rt, 1, &[p as u64, n as u64]); }
-            }
-            for n in 1..=8 { compare(rt, n + 1, &strings[..n].iter().map(|&s| s as u64).collect::<Vec<_>>()); }
-            let mut suffixes = vec![bx(0), parent];
-            inc(parent);
-            for (&s, &n) in strings.iter().zip(numbers.iter()) {
-                let tail = *suffixes.last().unwrap();
-                inc(tail); inc(s);
-                let tail = unsafe { name_node(Obj::from_raw(tail), Obj::from_raw(s), 1) };
-                inc(n);
-                suffixes.push(name_node(tail, unsafe { Obj::from_raw(n) }, 2).into_raw());
-            }
-            for &prefix in &suffixes {
-                for &suffix in &suffixes {
-                    compare(rt, 10, &[prefix as u64, suffix as u64]);
-                    compare(rt, 11, &[prefix as u64, suffix as u64]);
-                    let args = [prefix as u64, suffix as u64];
-                    let lt = super::super::super::fun(rt, "Lean.Name.quickLt");
-                    let expected = rt.call_ir(lt, &args).unwrap();
-                    assert_eq!(Some(expected), lean_rt::prog::eval_bi(lean_rt::prog::Bi::NameLt, args));
-                    let cmp = super::super::super::fun(rt, "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl");
-                    let expected = rt.call_ir(cmp, &args).unwrap();
-                    assert_eq!(Some(expected), lean_rt::prog::eval_bi(lean_rt::prog::Bi::NameCmp, args));
+            let call2 = |rt: &mut Rt<H<Native>>, f: u32, ir: bool, a: Obj, b: Obj| -> Obj<lean::Name> {
+                let f: Fun<(Obj, Obj), Obj<lean::Name>> = rt.typed_fn(f);
+                if ir { rt.call_fn_ir(f, (a, b)).unwrap() } else { rt.call_fn(f, (a, b)).unwrap() }
+            };
+            for p in [anonymous(), parent.clone()] {
+                for s in &strings {
+                    compare(rt, 0, &|rt, f, ir| call2(rt, f, ir, p.clone().erase(), s.clone().erase()));
+                    assert!(Obj::str(p.clone(), s.clone()).borrow().eq(call2(rt, fs[0], true, p.clone().erase(), s.clone().erase()).borrow()));
+                }
+                for n in &numbers {
+                    compare(rt, 1, &|rt, f, ir| call2(rt, f, ir, p.clone().erase(), n.clone().erase()));
                 }
             }
-            let scoped = lean_rt::name::mk_name_num(lean_rt::images::mk_name("Names.scoped._@.Module._hyg"), 17);
-            for &name in &suffixes {
-                compare(rt, 11, &[name as u64, scoped as u64]);
-                compare(rt, 11, &[scoped as u64, name as u64]);
+            for n in 1..=8 {
+                compare(rt, n + 1, &|rt, f, ir| {
+                    macro_rules! call {
+                        ($($i:literal),+) => {{
+                            let args = ($(strings[$i].clone(),)+);
+                            let f = typed(rt, f);
+                            if ir { rt.call_fn_ir(f, args) } else { rt.call_fn(f, args) }.unwrap()
+                        }};
+                    }
+                    match n {
+                        1 => call!(0),
+                        2 => call!(0, 1),
+                        3 => call!(0, 1, 2),
+                        4 => call!(0, 1, 2, 3),
+                        5 => call!(0, 1, 2, 3, 4),
+                        6 => call!(0, 1, 2, 3, 4, 5),
+                        7 => call!(0, 1, 2, 3, 4, 5, 6),
+                        8 => call!(0, 1, 2, 3, 4, 5, 6, 7),
+                        _ => unreachable!("a name constructor arity"),
+                    }
+                });
             }
-            dec(scoped);
-            for suffix in suffixes { dec(suffix); }
-            for s in strings { dec(s); }
-            for n in numbers { dec(n); }
-            dec(parent);
+            let mut suffixes = vec![anonymous(), parent.clone()];
+            for (s, n) in strings.iter().zip(numbers.iter()) {
+                let tail = suffixes.last().unwrap().clone();
+                suffixes.push(Obj::num(Obj::str(tail, s.clone()), n.clone()));
+            }
+            let lt = super::super::super::fun(rt, "Lean.Name.quickLt");
+            let lt: Fun<(Ref<lean::Name>, Ref<lean::Name>), u8> = typed(rt, lt);
+            let cmp = super::super::super::fun(rt, "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl");
+            let cmp: Fun<(Ref<lean::Name>, Ref<lean::Name>), u8> = typed(rt, cmp);
+            for prefix in &suffixes {
+                for suffix in &suffixes {
+                    compare(rt, 10, &|rt, f, ir| {
+                        let f: Fun<(Ref<lean::Name>, Obj<lean::Name>), Obj<lean::Name>> = rt.typed_fn(f);
+                        if ir { rt.call_fn_ir(f, (prefix.borrow(), suffix.clone())) } else { rt.call_fn(f, (prefix.borrow(), suffix.clone())) }.unwrap()
+                    });
+                    compare(rt, 11, &|rt, f, ir| call2(rt, f, ir, prefix.clone().erase(), suffix.clone().erase()));
+                    let order = prefix.borrow().quick_cmp(suffix.borrow());
+                    let expected = rt.call_fn_ir(lt, (prefix.borrow(), suffix.borrow())).unwrap();
+                    assert_eq!(expected, u8::from(order.is_lt()));
+                    let expected = rt.call_fn_ir(cmp, (prefix.borrow(), suffix.borrow())).unwrap();
+                    assert_eq!(expected, (order as i8 + 1) as u8);
+                }
+            }
+            let scoped = Obj::num(Obj::<lean::Name>::of_str("Names.scoped._@.Module._hyg"), Obj::small(17));
+            for name in &suffixes {
+                compare(rt, 11, &|rt, f, ir| call2(rt, f, ir, name.clone().erase(), scoped.clone().erase()));
+                compare(rt, 11, &|rt, f, ir| call2(rt, f, ir, scoped.clone().erase(), name.clone().erase()));
+            }
         }).unwrap().join().unwrap();
     }
 
@@ -426,77 +552,45 @@ mod tests {
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn atomic_and_level_constructors_equal_lean() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            type Native = crate::meta::Meta;
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            for f in rt.host.hs.expr_ctor.into_iter().chain(rt.host.hs.level_ctor).filter(|&f| f != 0) {
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
-                rt.fns[f as usize].host = false;
-            }
-            let name = lean_rt::images::mk_name("Level.name");
-            let n = name as u64;
-            let mut levels = vec![bx(0)];
-            for k in [4, 5] { levels.push(rt.call_borrowing(rt.host.hs.level_ctor[k], &[n]).unwrap() as O); }
+            let level1: [Fun<(Obj<lean::Level>,), Obj<lean::Level>>; 1] = [typed(rt, rt.host.hs.level_ctor[1])];
+            let level2: [Fun<(Obj<lean::Level>, Obj<lean::Level>), Obj<lean::Level>>; 2] = [typed(rt, rt.host.hs.level_ctor[2]), typed(rt, rt.host.hs.level_ctor[3])];
+            let level_name: [Fun<(Obj<lean::Name>,), Obj<lean::Level>>; 2] = [typed(rt, rt.host.hs.level_ctor[4]), typed(rt, rt.host.hs.level_ctor[5])];
+            let name = Obj::<lean::Name>::of_str("Level.name");
+            let mut levels = vec![Obj::<lean::Level>::zero_impl()];
+            for f in level_name { levels.push(rt.call_fn_ir(f, (name.clone(),)).unwrap()); }
             for _ in 0..3 {
-                let u = *levels.last().unwrap();
-                levels.push(rt.call_borrowing(rt.host.hs.level_ctor[1], &[u as u64]).unwrap() as O);
+                let u = levels.last().unwrap().clone();
+                levels.push(rt.call_fn_ir(level1[0], (u,)).unwrap());
             }
-            for k in [2, 3] {
-                levels.push(rt.call_borrowing(rt.host.hs.level_ctor[k], &[levels[1] as u64, levels[3] as u64]).unwrap() as O);
-            }
-            let equal_data = |rt: &mut Rt<H<Native>>, expected: O, actual: O| {
-                unsafe {
-                    assert_eq!(tag(expected), tag(actual));
-                    assert_eq!(ctor_num_objs(expected), ctor_num_objs(actual));
-                    let count = ctor_num_objs(expected);
-                    for i in 0..count { assert_eq!(ctor_get(expected, i), ctor_get(actual, i)); }
-                    assert_eq!(*(ctor_scalar(expected, count, 0) as *const u64), *(ctor_scalar(actual, count, 0) as *const u64));
-                }
-                dec(expected); dec(actual);
-                let _ = rt;
-            };
-            for kind in 1..6 {
-                let args: Vec<Vec<u64>> = if kind >= 4 { vec![vec![n]] }
-                    else if kind == 1 { levels.iter().map(|&u| vec![u as u64]).collect() }
-                    else { levels.iter().flat_map(|&u| levels.iter().map(move |&v| vec![u as u64, v as u64])).collect() };
-                for args in args {
-                    let expected = rt.call_borrowing(rt.host.hs.level_ctor[kind], &args).unwrap() as O;
-                    for &arg in &args { inc(arg as O); }
-                    let actual = level_node(rt, &args, kind).unwrap() as O;
-                    equal_data(rt, expected, actual);
+            for f in level2 { levels.push(rt.call_fn_ir(f, (levels[1].clone(), levels[3].clone())).unwrap()); }
+            same_level_node(rt.call_fn_ir(level_name[0], (name.clone(),)).unwrap().borrow(), mk_level_param(name.clone()).borrow(), rt);
+            same_level_node(rt.call_fn_ir(level_name[1], (name.clone(),)).unwrap().borrow(), mk_level_mvar(name.clone()).borrow(), rt);
+            for u in &levels {
+                same_level_node(rt.call_fn_ir(level1[0], (u.clone(),)).unwrap().borrow(), mk_level_succ(rt, u.clone()).unwrap().borrow(), rt);
+                for v in &levels {
+                    for (imax, f) in [(false, level2[0]), (true, level2[1])] {
+                        same_level_node(rt.call_fn_ir(f, (u.clone(), v.clone())).unwrap().borrow(), mk_level_max(rt, imax, u.clone(), v.clone()).unwrap().borrow(), rt);
+                    }
                 }
             }
-            let mut lists = vec![bx(0)];
-            for &u in &levels {
-                let cell = unsafe { alloc_ctor(1, 2, 0) };
-                inc(u); inc(*lists.last().unwrap());
-                unsafe { ctor_set(cell, 0, u); ctor_set(cell, 1, *lists.last().unwrap()); }
-                lists.push(cell);
-                let args = [u as u64];
-                let expected = rt.call_borrowing(rt.host.hs.expr_ctor[SORT], &args).unwrap() as O;
-                inc(u);
-                let actual = sort(rt, &args).unwrap() as O;
-                equal_data(rt, expected, actual);
+            let sort_ir: Fun<(Obj<lean::Level>,), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[SORT]);
+            let const_ir: Fun<(Obj<lean::Name>, Obj<List<lean::Level>>), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[CONST]);
+            let var_ir: [Fun<(Obj<lean::Name>,), Obj<lean::Expr>>; 2] = [typed(rt, rt.host.hs.expr_ctor[FVAR]), typed(rt, rt.host.hs.expr_ctor[MVAR])];
+            let mut lists = vec![Obj::<List<lean::Level>>::list_of(std::iter::empty())];
+            for u in &levels {
+                lists.push(Obj::<List<lean::Level>>::cons(u.clone(), lists.last().unwrap().clone()));
+                same_expr_node(rt.call_fn_ir(sort_ir, (u.clone(),)).unwrap().borrow(), mk_sort(rt, u.clone()).unwrap().borrow(), rt);
             }
-            for &us in &lists {
-                let args = [n, us as u64];
-                let expected = rt.call_borrowing(rt.host.hs.expr_ctor[CONST], &args).unwrap() as O;
-                inc(name); inc(us);
-                let actual = constant(rt, &args).unwrap() as O;
-                equal_data(rt, expected, actual);
+            for us in &lists {
+                same_expr_node(rt.call_fn_ir(const_ir, (name.clone(), us.clone())).unwrap().borrow(), mk_const(rt, name.clone(), us.clone()).unwrap().borrow(), rt);
             }
-            for kind in [FVAR, MVAR] {
-                let expected = rt.call_borrowing(rt.host.hs.expr_ctor[kind], &[n]).unwrap() as O;
-                inc(name);
-                let actual = variable(rt, &[n], kind).unwrap() as O;
-                equal_data(rt, expected, actual);
-            }
-            for a in lists { dec(a); }
-            for a in levels { dec(a); }
-            dec(name);
+            same_expr_node(rt.call_fn_ir(var_ir[0], (name.clone(),)).unwrap().borrow(), mk_fvar(name.clone()).borrow(), rt);
+            same_expr_node(rt.call_fn_ir(var_ir[1], (name.clone(),)).unwrap().borrow(), mk_mvar(name.clone()).borrow(), rt);
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
@@ -505,58 +599,50 @@ mod tests {
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn binding_constructors_equal_lean_on_objects_and_handles() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            type Native = crate::meta::Meta;
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             let native = elab.m.st().prop();
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            for kind in [LAM, FORALL, LET] {
-                let f = rt.host.hs.expr_ctor[kind];
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
-                rt.fns[f as usize].host = false;
-            }
-            let name = lean_rt::images::mk_name("x");
+            let binders: [Fun<(Obj<lean::Name>, Obj<lean::Expr>, Obj<lean::Expr>, u8), Obj<lean::Expr>>; 2] = [typed(rt, rt.host.hs.expr_ctor[LAM]), typed(rt, rt.host.hs.expr_ctor[FORALL])];
+            let let_ir: Fun<(Obj<lean::Name>, Obj<lean::Expr>, Obj<lean::Expr>, Obj<lean::Expr>, u8), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[LET]);
+            let name = Obj::<lean::Name>::of_str("x");
+            // Terms of every depth, loose bound variable range and flags the computed data combines.
             let mut terms = Vec::new();
-            unsafe {
-                for depth in [0, 1, 254, 255] {
-                    for range in [0, 1, 2, 1048575] {
-                        for flags in [0, 1, 2, 4, 8, 15] {
-                            let e = alloc_ctor(0, 1, 8);
-                            ctor_set(e, 0, bx(0));
-                            *(ctor_scalar(e, 1, 0) as *mut u64) = 0xabcdef01 | (depth << 32) | (flags << 40) | (range << 44);
-                            terms.push(e);
-                        }
+            for depth in [0, 1, 254, 255] {
+                for range in [0, 1, 2, 1048575] {
+                    for flags in [0, 1, 2, 4, 8, 15] {
+                        terms.push(Obj::<lean::Expr>::bvar_impl(0xabcdef01 | (depth << 32) | (flags << 40) | (range << 44), Obj::small(0)));
                     }
                 }
             }
-            terms.push(expr(&mut rt.host, native).into_raw());
-            for (i, &ty) in terms.iter().enumerate() {
-                for &body in &terms {
-                    let value = terms[(i + 1) % terms.len()];
-                    for kind in [LAM, FORALL, LET] {
-                        let mut args = vec![name as u64, ty as u64];
-                        if kind == LET { args.push(value as u64); }
-                        args.extend([body as u64, (i % if kind == LET { 2 } else { 4 }) as u64]);
-                        let f = rt.host.hs.expr_ctor[kind];
-                        let expected = rt.call_borrowing(f, &args).unwrap() as O;
-                        for &arg in &args[..args.len() - 1] { inc(arg as O); }
-                        let actual = binding(rt, &args, kind).unwrap() as O;
-                        let n = args.len() - 1;
-                        unsafe {
-                            assert_eq!(tag(actual), tag(expected));
-                            assert_eq!(expr_data(rt, unsafe { Ref::from_raw(actual) }).unwrap(), expr_data(rt, unsafe { Ref::from_raw(expected) }).unwrap(), "kind {kind}, type {i}");
-                            assert_eq!(*ctor_scalar(actual, n, 8), *ctor_scalar(expected, n, 8));
-                            for j in 0..n { assert_eq!(ctor_get(actual, j), ctor_get(expected, j)); }
-                        }
-                        dec(actual);
-                        dec(expected);
+            terms.push(expr(&mut rt.host, native));
+            for (i, ty) in terms.iter().enumerate() {
+                for body in &terms {
+                    let value = &terms[(i + 1) % terms.len()];
+                    for (kind, f) in [(LAM, binders[0]), (FORALL, binders[1])] {
+                        let bi = (i % 4) as u8;
+                        let expected = rt.call_fn_ir(f, (name.clone(), ty.clone(), body.clone(), bi)).unwrap();
+                        let actual = mk_binding(rt, kind, name.clone(), ty.clone(), body.clone(), bi).unwrap();
+                        assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap(), "kind {kind}, type {i}");
+                        same_expr_node(expected.borrow(), actual.borrow(), rt);
+                        let info = |rt: &mut Rt<H<Native>>, e: &Obj<lean::Expr>| match e.borrow().view(rt).unwrap() {
+                            ExprView::Lam(v) => v.binder_info(rt).unwrap(),
+                            ExprView::ForallE(v) => v.binder_info(rt).unwrap(),
+                            _ => unreachable!("a binder"),
+                        };
+                        assert_eq!(info(rt, &expected), info(rt, &actual));
                     }
+                    let nondep = i % 2 == 1;
+                    let expected = rt.call_fn_ir(let_ir, (name.clone(), ty.clone(), value.clone(), body.clone(), nondep as u8)).unwrap();
+                    let actual = mk_let(rt, name.clone(), ty.clone(), value.clone(), body.clone(), nondep).unwrap();
+                    assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap(), "let, type {i}");
+                    same_expr_node(expected.borrow(), actual.borrow(), rt);
+                    let ExprView::LetE(v) = expected.borrow().view(rt).unwrap() else { unreachable!("a let") };
+                    assert_eq!(v.nondep(rt).unwrap(), nondep);
                 }
             }
-            for e in terms { dec(e); }
-            dec(name);
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }

@@ -2,6 +2,9 @@
 use crate::name::{Name, Names, Part};
 use rustc_hash::FxHashMap;
 
+/// The order of universe metavariables `Level.normLt` sorts by: Lean compares their names.
+pub type MVarLt<'a> = &'a dyn Fn(u32, u32) -> bool;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
 pub struct Level(pub u32);
 
@@ -90,6 +93,20 @@ impl LevelStore {
             LNode::Param(_) => HAS_PARAM,
             LNode::MVar(_) => HAS_MVAR,
         }
+    }
+    /// Lean's `Level.hash` (its `Level.Data`'s low 32 bits). A metavariable's is of its native id, since native level
+    /// metavariables have no Lean name.
+    pub fn lean_hash(&self, names: &Names, l: Level) -> u64 {
+        use lean_rt::name::mix_hash;
+        let h = match self.get(l) {
+            LNode::Zero => 2221,
+            LNode::MVar(i) => mix_hash(2237, mix_hash(0, i as u64)),
+            LNode::Param(n) => mix_hash(2239, names.lean_hash(n)),
+            LNode::Succ(a) => mix_hash(2243, self.lean_hash(names, a)),
+            LNode::Max(a, b) => mix_hash(2251, mix_hash(self.lean_hash(names, a), self.lean_hash(names, b))),
+            LNode::IMax(a, b) => mix_hash(2267, mix_hash(self.lean_hash(names, a), self.lean_hash(names, b))),
+        };
+        h as u32 as u64
     }
     #[inline]
     pub fn get(&self, l: Level) -> LNode {
@@ -466,17 +483,17 @@ impl LevelStore {
             LNode::IMax(..) => 5,
         }
     }
-    fn norm_lt_aux(&self, names: &Names, l1: Level, k1: u64, l2: Level, k2: u64) -> bool {
+    fn norm_lt_aux(&self, names: &Names, mvar_lt: MVarLt, l1: Level, k1: u64, l2: Level, k2: u64) -> bool {
         match (self.get(l1), self.get(l2)) {
-            (LNode::Succ(a), _) => self.norm_lt_aux(names, a, k1 + 1, l2, k2),
-            (_, LNode::Succ(b)) => self.norm_lt_aux(names, l1, k1, b, k2 + 1),
+            (LNode::Succ(a), _) => self.norm_lt_aux(names, mvar_lt, a, k1 + 1, l2, k2),
+            (_, LNode::Succ(b)) => self.norm_lt_aux(names, mvar_lt, l1, k1, b, k2 + 1),
             (LNode::Max(a1, a2), LNode::Max(b1, b2)) | (LNode::IMax(a1, a2), LNode::IMax(b1, b2)) => {
                 if self.same_level(l1, l2) {
                     k1 < k2
                 } else if !self.same_level(a1, b1) {
-                    self.norm_lt_aux(names, a1, 0, b1, 0)
+                    self.norm_lt_aux(names, mvar_lt, a1, 0, b1, 0)
                 } else {
-                    self.norm_lt_aux(names, a2, 0, b2, 0)
+                    self.norm_lt_aux(names, mvar_lt, a2, 0, b2, 0)
                 }
             }
             (LNode::Param(n1), LNode::Param(n2)) => {
@@ -490,7 +507,7 @@ impl LevelStore {
                 if a == b {
                     k1 < k2
                 } else {
-                    a < b
+                    mvar_lt(a, b)
                 }
             }
             _ => {
@@ -502,15 +519,15 @@ impl LevelStore {
             }
         }
     }
-    fn max_args(&mut self, names: &Names, l: Level, normalized: bool, out: &mut Vec<Level>) {
+    fn max_args(&mut self, names: &Names, mvar_lt: MVarLt, l: Level, normalized: bool, out: &mut Vec<Level>) {
         match self.get(l) {
             LNode::Max(a, b) => {
-                self.max_args(names, a, normalized, out);
-                self.max_args(names, b, normalized, out);
+                self.max_args(names, mvar_lt, a, normalized, out);
+                self.max_args(names, mvar_lt, b, normalized, out);
             }
             _ if !normalized => {
-                let n = self.normalize(names, l);
-                self.max_args(names, n, true, out);
+                let n = self.normalize(names, mvar_lt, l);
+                self.max_args(names, mvar_lt, n, true, out);
             }
             _ => out.push(l),
         }
@@ -519,18 +536,19 @@ impl LevelStore {
         let p = self.add_offset(prev, k);
         if self.is_zero(result) { p } else { self.max_raw(result, p) }
     }
-    pub fn normalize(&mut self, names: &Names, l: Level) -> Level {
+    /// Lean's `Level.normalize`, with `mvar_lt` Lean's order of metavariable names (`normLt`'s).
+    pub fn normalize(&mut self, names: &Names, mvar_lt: MVarLt, l: Level) -> Level {
         let (u, k) = self.offset(l);
         match self.get(u) {
             LNode::Zero | LNode::Param(_) | LNode::MVar(_) => l,
             LNode::Max(a, b) => {
                 let mut lvls = Vec::new();
-                self.max_args(names, a, false, &mut lvls);
-                self.max_args(names, b, false, &mut lvls);
+                self.max_args(names, mvar_lt, a, false, &mut lvls);
+                self.max_args(names, mvar_lt, b, false, &mut lvls);
                 // Stable insertion sort with normLt.
                 for i in 1..lvls.len() {
                     let mut j = i;
-                    while j > 0 && self.norm_lt_aux(names, lvls[j], 0, lvls[j - 1], 0) {
+                    while j > 0 && self.norm_lt_aux(names, mvar_lt, lvls[j], 0, lvls[j - 1], 0) {
                         lvls.swap(j, j - 1);
                         j -= 1;
                     }
@@ -559,11 +577,11 @@ impl LevelStore {
             LNode::IMax(a, b) => {
                 if self.is_never_zero(b) {
                     let m = self.max_raw(a, b);
-                    let n = self.normalize(names, m);
+                    let n = self.normalize(names, mvar_lt, m);
                     self.add_offset(n, k)
                 } else {
-                    let a = self.normalize(names, a);
-                    let b = self.normalize(names, b);
+                    let a = self.normalize(names, mvar_lt, a);
+                    let b = self.normalize(names, mvar_lt, b);
                     let r = if b == Self::ZERO {
                         Self::ZERO
                     } else if a == Self::ZERO || self.to_nat(a) == Some(1) {
@@ -579,18 +597,19 @@ impl LevelStore {
             LNode::Succ(_) => unreachable!(),
         }
     }
+    /// Lean's `Level.isEquiv`; any order of metavariables normalizes both sides alike.
     pub fn is_equiv(&mut self, names: &Names, a: Level, b: Level) -> bool {
         if self.same_level(a, b) {
             return true;
         }
-        let a = self.normalize(names, a);
-        let b = self.normalize(names, b);
+        let a = self.normalize(names, &|x, y| x < y, a);
+        let b = self.normalize(names, &|x, y| x < y, b);
         self.same_level(a, b)
     }
     /// `u ≥ v` for all parameter values (Lean's incomplete `Level.geq`).
     pub fn geq(&mut self, names: &Names, u: Level, v: Level) -> bool {
-        let u = self.normalize(names, u);
-        let v = self.normalize(names, v);
+        let u = self.normalize(names, &|x, y| x < y, u);
+        let v = self.normalize(names, &|x, y| x < y, v);
         self.geq_go(u, v)
     }
     fn geq_go(&self, u: Level, v: Level) -> bool {

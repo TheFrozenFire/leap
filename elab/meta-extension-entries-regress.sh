@@ -12,7 +12,7 @@ export LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-me
 for v in rule control; do
   "$s/heavy-run" timeout 400 systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH \
     "$bin" build "$here/meta-extension-entries-regress/$v" \
-    "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
+    "$corpus/../deps/comppoly" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
     "$s/parse/stock/comppoly/export.jsonl" "$out/$v" \
     CompPoly > "$out/$v.log" 2>&1
 done

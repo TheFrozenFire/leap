@@ -144,10 +144,18 @@ pub struct Version<P> {
     pub pending: (usize, super::boundary::NativeTermState),
 }
 
-impl<P> Version<P> {
+impl<P: Clone> Version<P> {
     /// Whether the version skips the engine's metavariable `j` (`declared`).
     fn skipped(&self, j: u32) -> bool {
         skipped(self.mvars, &self.declared, j)
+    }
+
+    /// The version with a reference of its own to its context.
+    fn retained(&self) -> Self {
+        inc(self.obj);
+        Version { obj: self.obj, point: self.point.clone(), seq: self.seq, mvars: self.mvars, open: self.open.clone(),
+            lmvars: self.lmvars.clone(), lopen: self.lopen.clone(), llog: self.llog, depth: self.depth,
+            declared: self.declared.clone(), renamed: self.renamed.clone(), pending: self.pending.clone() }
     }
 }
 
@@ -1072,6 +1080,49 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     Ok(r)
 }
 
+/// A native step that Lean code called (`Simp.Methods.discharge?` from a simproc) runs in its caller's context, the
+/// top version: stock threads one metavariable context through the caller, the step and the Lean callbacks the step
+/// makes. The step's native simp callbacks continue that context, as a callback continues the last one's
+/// (`callback_context`): the caller's frame is made the last callback frame. Returns the caller's frame's base, which
+/// the frames continuing it keep (`callback_context_after`).
+pub(super) fn continue_caller_in_callbacks<C: Core>(rt: &mut Rt<MetaHost<C>>) -> u64 {
+    if let Some(old) = rt.host.sync.callback.take() { old.release(); }
+    let (el, sync) = rt.host.elab_and_sync();
+    let top = sync.versions.last().expect("the caller's frame");
+    let frame = top.point.as_ref().map(|point| {
+        let undone = el.m.undone_below(C::point_saved(point));
+        CallbackFrame { versions: vec![sync.versions[0].retained(), top.retained()], depth: sync.depth, undone }
+    });
+    sync.callback = frame;
+    sync.versions[0].seq
+}
+
+/// After a step that `continue_caller_in_callbacks` started (the caller's frame cut back to its versions at the
+/// call): the last context of the callbacks that continued the caller's, `base` the caller's frame's base, when the
+/// engine still extends it (no restore since went below it), made the caller's frame's top version. The step's
+/// write-back adds to it what the engine did since, so the caller gets what the callbacks' Lean code declared and
+/// assigned and has not dropped itself. `None` when no callback continued the caller's context: the caller's context
+/// at the call is the one to add to.
+pub(super) fn callback_context_after<C: Core>(rt: &mut Rt<MetaHost<C>>, base: u64, caller: O) -> Option<O> {
+    let frame = rt.host.sync.callback.take()?;
+    let top = frame.versions.last().expect("a callback frame's last version");
+    let m = &rt.host.elab_ref().m;
+    let continued = frame.versions[0].seq == base && top.obj != caller && top.depth == m.mctx_depth() as usize
+        && top.point.as_ref().is_some_and(|p| m.grew_since(C::point_saved(p), &frame.undone));
+    if !continued {
+        frame.release();
+        return None;
+    }
+    let CallbackFrame { mut versions, .. } = frame;
+    let last = versions.pop().expect("a callback frame's last version");
+    for v in versions { dec(v.obj); }
+    let m = last.obj;
+    inc(m);
+    rt.host.sync.versions.push(last);
+    rt.host.sync.scanned_revision = None;
+    Some(m)
+}
+
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
 pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     let m = record_base(rt)?;
@@ -1109,18 +1160,18 @@ fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -
 /// the version, and the assignments of those it declares without one.
 /// `MVarId` and `LMVarId` keys: the name, hashed as their derived `Hashable` (`mixHash 0 (hash name)`).
 struct IdKeys;
-impl super::phm::Keys for IdKeys {
+impl super::phm::Keys<Any> for IdKeys {
     type Error = std::convert::Infallible;
-    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(lean_rt::name::mix_hash(0, unsafe { lean_rt::name::name_hash(Ref::from_raw(key)) })) }
-    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
+    fn hash(&mut self, key: Ref) -> Result<u64, Self::Error> { Ok(lean_rt::name::mix_hash(0, lean_rt::name::name_hash(key))) }
+    fn equal(&mut self, a: Ref, b: Ref) -> Result<bool, Self::Error> { Ok(lean_rt::name::name_eq(a, b)) }
 }
 
 /// `Name` keys (`userNames`).
 struct NameKeys;
-impl super::phm::Keys for NameKeys {
+impl super::phm::Keys<Any> for NameKeys {
     type Error = std::convert::Infallible;
-    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(Ref::from_raw(key)) }) }
-    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
+    fn hash(&mut self, key: Ref) -> Result<u64, Self::Error> { Ok(lean_rt::name::name_hash(key)) }
+    fn equal(&mut self, a: Ref, b: Ref) -> Result<bool, Self::Error> { Ok(lean_rt::name::name_eq(a, b)) }
 }
 
 /// `m` (owned), unshared.
@@ -1135,11 +1186,11 @@ unsafe fn exclusive(m: O) -> O {
 }
 
 /// `PersistentHashMap.insert` into field `field` of `m` (exclusive): `key` and `value` owned.
-unsafe fn insert_field<K: super::phm::Keys<Error = std::convert::Infallible>>(m: O, field: usize, mut keys: K, key: O, value: O) {
+unsafe fn insert_field<K: super::phm::Keys<Any, Error = std::convert::Infallible>>(m: O, field: usize, mut keys: K, key: O, value: O) {
     unsafe {
-        let hash = keys.hash(key).unwrap();
+        let hash = keys.hash(Ref::from_raw(key)).unwrap();
         let map = ctor_get(m, field);
-        let Ok(map) = super::phm::phm_insert(&mut keys, map, hash, 1, key, value);
+        let Ok(map) = super::phm::phm_insert::<Any, Any, _>(&mut keys, Obj::from_raw(map).cast(), hash, 1, Obj::from_raw(key), Obj::from_raw(value)).map(Obj::into_raw);
         ctor_set(m, field, map);
     }
 }
@@ -1287,7 +1338,9 @@ fn add_captured_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate:
 /// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value);
 /// `removed` when `old` has keys `new` lacks.
 unsafe fn phm_added(old: O, new: O, out: &mut Vec<(O, O, Option<O>)>, removed: &mut bool) {
-    unsafe { super::phm::phm_diff(Some(old), new, &|x, y| lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(y)), out, removed) };
+    let mut changes = Vec::new();
+    unsafe { super::phm::phm_diff::<Any, Any>(Some(Ref::from_raw(old).cast()), Ref::from_raw(new).cast(), &|x, y| lean_rt::name::name_eq(x, y), &mut changes, removed) };
+    out.extend(changes.into_iter().map(|(k, v, o)| (k.raw(), v.raw(), o.map(Ref::raw))));
 }
 
 /// Whether declaration `new`, of a name the engine knows, declares a metavariable anew rather than updating the
@@ -1548,7 +1601,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                     engine.redeclare_lmvar(j, lean_depth as u32);
                 }
                 // The native caller may have assigned this universe since Lean captured the declaration.
-                let binding = super::phm::id_value(unsafe { ctor_get(m, mctx::LASSIGNMENT) }, k)?;
+                let binding = super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(m, mctx::LASSIGNMENT)).cast() }, unsafe { Ref::from_raw(k).cast() }).map(Ref::raw);
                 let value = binding.map(|v| super::handles::to_level(&mut rt.host, unsafe { Ref::from_raw(v) })).transpose()?;
                 rt.elab().m.set_level_assignment(j, value);
                 rt.host.sync.level_indices.set(j, index);
@@ -1557,8 +1610,10 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 continue;
             }
         }
+        let lean_name = super::syntax::native_name(&mut rt.host, k);
+        let order = super::handles::lmvar_order(&mut rt.host, lean_name);
         set_depth(rt, lean_depth);
-        let l = rt.elab().m.new_lmvar();
+        let l = rt.elab().m.new_lean_lmvar(order);
         set_depth(rt, depth);
         let j = match rt.elab().m.st_ref().lv.get(l) {
             crate::level::LNode::MVar(j) => j,

@@ -4,6 +4,7 @@ use super::super::Elab;
 use super::PreDef;
 use crate::core::Core;
 use crate::expr::{E, Expr};
+use crate::meta::{msg_data::MsgData, trace::Class};
 use crate::meta::{R, err};
 
 /// The analysis state (Lean's `FixedParams.Info`): `graph[callee][arg]` is `None` once the parameter is known to
@@ -28,6 +29,21 @@ impl Info {
         }
         info
     }
+    /// `Info.format`: a line per function, each parameter `❌` when varying, else its callers' parameters.
+    fn format(&self) -> String {
+        let lines: Vec<String> = self.graph.iter().map(|params| {
+            let params: Vec<String> = params.iter().map(|p| match p {
+                None => "❌".to_string(),
+                Some(callers) => {
+                    let callers: Vec<String> = callers.iter().map(|c| c.map_or("?".to_string(), |i| format!("#{}", i + 1))).collect();
+                    format!("[{}]", callers.join(" "))
+                }
+            }).collect();
+            format!("• {}", params.join(" "))
+        }).collect();
+        lines.join("\n")
+    }
+
     fn may_be_fixed(&self, f: usize, p: usize) -> bool {
         self.graph[f][p].is_some()
     }
@@ -228,7 +244,23 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             r?;
         }
+        if self.m.opts().trace_meta.enabled(Class::FixedParams) {
+            // `getFixedParams:{info.format.indentD}`.
+            let text = format!("getFixedParams:\n  {}", info.format().replace('\n', "\n  "));
+            self.m.trace_data(Class::FixedParams, text.into());
+            self.retain_meta_traces()?;
+        }
         Ok(info)
+    }
+
+    /// `getFixedParams`' trace of a varying argument with the recursive call's local context.
+    fn trace_not_fixed(&mut self, callee: usize, arg: usize, e: Expr, reason: impl FnOnce() -> MsgData) -> R<()> {
+        if self.m.opts().trace_meta.enabled(Class::FixedParams) {
+            let head = format!("getFixedParams: notFixed {callee} {arg}:\nIn ");
+            self.m.trace_data(Class::FixedParams, crate::md![head, e, "\n", reason()]);
+            self.retain_meta_traces()?;
+        }
+        Ok(())
     }
 
     /// The pre-order visit of `getFixedParamsInfo`'s `Meta.transform` (constant heads skipped).
@@ -255,12 +287,15 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 if arg_idx >= args.len() {
+                    self.trace_not_fixed(callee, arg_idx, e, || format!("too few arguments for {arg_idx}").into())?;
                     info.set_varying(callee, arg_idx);
                     continue;
                 }
                 let arg = args[arg_idx];
                 if let Some(param_idx) = info.caller_param(callee, arg_idx, caller) {
-                    if !self.is_def_eq_fixed(params[param_idx], arg)? {
+                    let param = params[param_idx];
+                    if !self.is_def_eq_fixed(param, arg)? {
+                        self.trace_not_fixed(callee, arg_idx, e, || crate::md![param, " =/= ", arg])?;
                         info.set_varying(callee, arg_idx);
                     }
                 } else {
@@ -272,6 +307,7 @@ impl<C: Core> Elab<C> {
                         }
                     }
                     if !any {
+                        self.trace_not_fixed(callee, arg_idx, e, || crate::md![arg, " not matched"])?;
                         info.set_varying(callee, arg_idx);
                     }
                 }

@@ -89,6 +89,9 @@ pub trait Core: 'static {
     fn find_revision(&self) -> (&crate::meta::Found, crate::meta::FindRevision);
     /// Whether a constant named `n` is in the current module's import closure or the module itself.
     fn sees_name(&self, n: Name) -> bool;
+    /// The kernel's verdicts on the declarations `names` now: the pending declarations submitted, the checks waited
+    /// for (`BuildKernel::finish`), and the refusals of `names` taken (the others stay for the module's kernel mark).
+    fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>>;
     /// See `BuildKernel::refuse`: a declaration the elaborator refuses before the kernel sees it.
     fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>);
     /// See `Meta::loaded_copy`.
@@ -210,6 +213,12 @@ pub trait Core: 'static {
     fn exit_smart_unfolding(&mut self, saved: Option<Box<crate::meta::SmartUnfoldingSaved>>);
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction;
     fn cfg_mut(&mut self) -> &mut Cfg;
+    /// `Meta::trace_open`.
+    fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize>;
+    /// `Meta::trace_close`.
+    fn trace_close(&mut self, class: crate::meta::trace::Class, from: usize, data: crate::meta::msg_data::MsgData, ok: bool);
+    /// A trace leaf of `class`.
+    fn trace_data(&mut self, class: crate::meta::trace::Class, data: crate::meta::msg_data::MsgData);
     /// Periodic checks of Lean's heartbeat budget and the native recursion stack.
     fn tick(&mut self) -> bool;
     /// The error of a heartbeat or recursion check at `site`.
@@ -268,7 +277,7 @@ pub trait Core: 'static {
     /// A metavariable without a declaration, `name` in Lean's errors.
     fn undeclared_mvar(&mut self, name: Name) -> Expr;
     /// A universe metavariable without a declaration (never assignable until one comes).
-    fn undeclared_lmvar(&mut self) -> Level;
+    fn undeclared_lmvar(&mut self, order: crate::meta::LMVarOrder) -> Level;
     /// The context `c` extended by the existing fvar `x` under the user name `name`.
     fn ctx_push(&mut self, c: Ctx, x: u32, name: Name) -> Ctx;
     /// The fvars of `c` with their user names in it, oldest first.
@@ -311,6 +320,7 @@ pub trait Core: 'static {
     fn synthetic_hole(&mut self, name: Name, expected: Option<Expr>) -> R<Expr>;
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
+    fn new_lean_lmvar(&mut self, order: crate::meta::LMVarOrder) -> Level;
     fn mdecl(&self, m: u32) -> &MVarDecl;
     fn instantiate_mvar_decl_mvars(&mut self, m: u32);
     /// Declare metavariable `m` anew (`Meta::redeclare_mvar`).
@@ -458,6 +468,8 @@ pub trait Core: 'static {
     fn get_level(&mut self, ty: Expr) -> R<Level>;
     fn is_type(&mut self, e: Expr) -> R<bool>;
     fn is_type_correct(&mut self, e: Expr) -> bool;
+    /// Lean's `Meta.letToHave`.
+    fn let_to_have(&mut self, e: Expr) -> R<Expr>;
     fn is_class(&mut self, ty: Expr) -> Option<Name>;
     fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo>;
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
@@ -628,6 +640,18 @@ impl Core for Meta {
     }
     fn sees_name(&self, n: Name) -> bool {
         Meta::sees_name(self, n)
+    }
+    fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>> {
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(Vec::new()) };
+        if !self.kernel_pending.is_empty() {
+            let pending = self.kernel_pending.iter().map(|&n| {
+                self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+            }).collect::<R<Vec<_>>>()?;
+            kernel.submit(&self.st, &self.env, &pending).map_err(crate::meta::Ex::error)?;
+            self.kernel_pending.clear();
+        }
+        kernel.finish().map_err(crate::meta::Ex::error)?;
+        Ok(kernel.take_refusals_of(&self.st, names))
     }
     fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>) {
         if let Some(kernel) = &mut self.kernel {
@@ -904,6 +928,15 @@ impl Core for Meta {
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction {
         &mut self.reduction_diagnostics
     }
+    fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize> {
+        Meta::trace_open(self, class)
+    }
+    fn trace_close(&mut self, class: crate::meta::trace::Class, from: usize, data: crate::meta::msg_data::MsgData, ok: bool) {
+        Meta::trace_close(self, class, from, data, ok)
+    }
+    fn trace_data(&mut self, class: crate::meta::trace::Class, data: crate::meta::msg_data::MsgData) {
+        Meta::trace_leaf(self, class, |_| data)
+    }
     fn cfg_mut(&mut self) -> &mut Cfg {
         &mut self.cfg
     }
@@ -1016,8 +1049,8 @@ impl Core for Meta {
     fn undeclared_mvar(&mut self, name: Name) -> Expr {
         Meta::undeclared_mvar(self, name)
     }
-    fn undeclared_lmvar(&mut self) -> Level {
-        Meta::undeclared_lmvar(self)
+    fn undeclared_lmvar(&mut self, order: crate::meta::LMVarOrder) -> Level {
+        Meta::undeclared_lmvar(self, order)
     }
     fn ctx_push(&mut self, c: Ctx, x: u32, name: Name) -> Ctx {
         Meta::push_named(self, c, x, name)
@@ -1057,6 +1090,9 @@ impl Core for Meta {
     }
     fn new_lmvar(&mut self) -> Level {
         Meta::new_lmvar(self)
+    }
+    fn new_lean_lmvar(&mut self, order: crate::meta::LMVarOrder) -> Level {
+        Meta::new_lean_lmvar(self, order)
     }
     fn mdecl(&self, m: u32) -> &MVarDecl {
         Meta::mdecl(self, m)
@@ -1425,6 +1461,9 @@ impl Core for Meta {
     }
     fn is_type_correct(&mut self, e: Expr) -> bool {
         Meta::is_type_correct(self, e)
+    }
+    fn let_to_have(&mut self, e: Expr) -> R<Expr> {
+        Meta::let_to_have(self, e)
     }
     fn is_class(&mut self, ty: Expr) -> Option<Name> {
         Meta::is_class(self, ty)

@@ -36,6 +36,16 @@ def source(root, module):
     return root / (module.replace('.', '/') + '.lean')
 
 
+def library_modules(package):
+    """Every module of Lean core's package `package` (init, std, lean, lake), from its sources: the core parts build all
+    of each, since a part above them may import any."""
+    root, modules = CORE_PACKAGES[package], []
+    for top in sorted(CORE_ROOTS[package]):
+        modules += [top] if (root / f'{top}.lean').is_file() else []
+        modules += sorted('.'.join(path.relative_to(root).with_suffix('').parts) for path in (root / top).rglob('*.lean'))
+    return modules
+
+
 def owns(package, root, module):
     if package in CORE and module.split('.')[0] not in CORE_ROOTS[package]:
         return False
@@ -96,8 +106,9 @@ def filter_inputs(export, meta, destination, targets, include_core_bootstrap=Tru
     return [names[i] for i in order], [[(index[j], flags) for j, flags in imports[i]] for i in order]
 
 
-def parallel_build(cmd, env, build, names, owners):
-    """Run the native build's import-ordered workers against one module checkpoint store."""
+def parallel_build(cmd, env, build, names, owners, first):
+    """Run the native build's import-ordered workers against one module checkpoint store. The build's modules have
+    checkpoint indices from `first`, the number of its dependency set's modules it loads."""
     checkpoints = Path(env['LEAP_BUILD_CHECKPOINTS'])
     checkpoints.mkdir(parents=True, exist_ok=True)
     for entry in checkpoints.iterdir():
@@ -109,7 +120,6 @@ def parallel_build(cmd, env, build, names, owners):
                 checkpoints / 'artifacts' / f"{row.get('artifact')}.leap").is_file():
             shutil.rmtree(entry)
     modules = [name for name in names if name in owners]
-    first = len(names) - len(modules)
 
     # Reserve room for the VM and concurrent compiler processes. When pressure grows,
     # keep committed modules and restart with fewer workers.
@@ -121,6 +131,9 @@ def parallel_build(cmd, env, build, names, owners):
     memory = proc_value('meminfo', 'MemTotal:')
     workers = max(1, min(len(os.sched_getaffinity(0)), (memory - 4 * gib) // (10 * gib)))
     build.mkdir()
+    # The build's artifacts are the workers' shared store, as a build in lanes has them.
+    (checkpoints / 'artifacts').mkdir(exist_ok=True)
+    (build / 'artifacts').symlink_to(checkpoints / 'artifacts')
     start = time.monotonic()
     while True:
         # A lane takes back only the claims of its own index: the claims of a set of lanes that stopped would hold
@@ -203,8 +216,9 @@ def parallel_build(cmd, env, build, names, owners):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path, help='new output directory')
-    parser.add_argument('project', choices=['core', *CORE, 'small', *LIBRARIES, *PROJECTS])
+    parser.add_argument('project', choices=['toolchain', 'core', *CORE, 'small', *LIBRARIES, *PROJECTS, 'compstark-deps'])
     parser.add_argument('modules', nargs='*', help='focused modules; mathlib defaults to the three projects\' union import closure')
+    parser.add_argument('--deps', type=Path, help='the dependency set the build imports (a part\'s OUT/set); toolchain and core take none')
     args = parser.parse_intermixed_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -215,19 +229,38 @@ def main():
     env['LEAN_PATH'] = (SCRATCH / 'verif-elab/comppoly-env/lean-path.txt').read_text().strip()
     exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
     run([LEAN.parent / 'lake', 'build', '-q'], env, ROOT / 'bench/term-elab/export')
-    is_core = args.project == 'core' or args.project in CORE
+    is_core = args.project in ('toolchain', 'core') or args.project in CORE
+    if (args.deps is None) != (args.project in ('toolchain', 'core', 'init', 'std')):
+        raise ValueError('the toolchain and Lean core\'s Init and Std build without a dependency set; every other part takes one (--deps)')
+    # The dependency set's modules are the build's dependencies, though their source is in a checkout here too.
+    in_set = set() if args.deps is None else set(
+        line.split(' ')[0] for line in (args.deps / 'modules.txt').read_text().splitlines())
+    sources = CORE_PACKAGES if is_core else SOURCES
     parser_bootstrap = None
     if is_core:
         env['LEAN_PATH'] = str(LEAN.parent.parent / 'lib/lean')
-        # The lean part builds all of Lake with Lean, as Lean's own build does (`Lake.All` and the executable's
-        # `LakeMain`): projects import it (Aeneas's closure has Lake.Util.String).
-        targets = args.modules or {'core': ['Init', 'Std'], 'lean': ['Lean', 'Lake.All', 'LakeMain']}.get(args.project) or [CORE[args.project]]
+        # The lean part builds all of Lean and Lake (projects import Lake: Aeneas's closure has Lake.Util.String); the
+        # toolchain part stands in all four, stock's, as Lake builds projects over the toolchain's prebuilt modules.
+        libraries = {'toolchain': ['init', 'std', 'lean', 'lake'], 'core': ['init', 'std'], 'lean': ['lean', 'lake']}.get(args.project, [args.project])
+        targets = args.modules or [m for package in libraries for m in library_modules(package)
+                                   # The toolchain's libraries, not its executables' main modules (each declares `main`).
+                                   if args.project != 'toolchain' or m.split('.')[0] not in ('LeanExport', 'LakeMain')]
         stock = inputs / 'stock'
         stock.mkdir()
         export, meta = stock / 'modules', stock / 'meta'
         run([exporter, f'--modules={export}', 'Lean', *targets], env)
         run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env)
         parser_bootstrap = export
+    elif args.project == 'compstark-deps':
+        # CompStark's own packages (its CompPoly, VCVio, Arklib and the rest), from its checkout's, over the set of
+        # the Mathlib it shares with the other projects.
+        envdir = SCRATCH / 'verif-elab/compstark-env'
+        export, meta = envdir / 'modules', envdir / 'meta'
+        env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
+        packages = PROJECTS['compstark'] / '.lake/packages'
+        sources = {p.name: p for p in sorted(packages.iterdir()) if p.is_dir()}
+        targets = [m for m in (export / 'modules.txt').read_text().splitlines()
+                   if m not in in_set and any(owns(p, root, m) for p, root in sources.items())]
     elif args.project in PROJECTS:
         envdir = SCRATCH / f'verif-elab/{args.project}-env'
         export, meta = envdir / 'modules', envdir / 'meta'
@@ -239,11 +272,12 @@ def main():
         if args.modules:
             targets = args.modules
         else:
+            # Every module of the projects' import closures that Mathlib's closure has: the projects import modules of
+            # Mathlib's own dependencies (Batteries, …) that Mathlib does not.
             union = set()
             for p in PROJECTS:
-                union.update(m for m in (SCRATCH / f'verif-elab/{p}-env/modules/modules.txt').read_text().splitlines()
-                             if m == 'Mathlib' or m.startswith('Mathlib.'))
-            targets = [m for m in (export / 'modules.txt').read_text().splitlines() if m in union]
+                union.update((SCRATCH / f'verif-elab/{p}-env/modules/modules.txt').read_text().splitlines())
+            targets = [m for m in (export / 'modules.txt').read_text().splitlines() if m in union and m not in in_set]
     else:
         packages = [p for p in LIBRARIES if p != 'mathlib'] if args.project == 'small' else [args.project]
         # Default Lean libraries, excluding test, demo and executable targets.
@@ -256,12 +290,11 @@ def main():
         run([exporter, f'--modules={export}', 'Lean', *targets], env, PROJECTS['comppoly'])
         run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env, PROJECTS['comppoly'])
     names, imports = filter_inputs(export, meta, inputs, targets, include_core_bootstrap=not is_core)
-    sources = CORE_PACKAGES if is_core else SOURCES
     owners = {}
     checkout = inputs / 'source'
     checkout.mkdir()
     for name in names:
-        providers = [p for p, root in sources.items() if owns(p, root, name)]
+        providers = [p for p, root in sources.items() if owns(p, root, name) and name not in in_set]
         if len(providers) > 1:
             raise ValueError(f'ambiguous source module {name}: {providers}')
         if providers:
@@ -272,9 +305,9 @@ def main():
             path.symlink_to(source(sources[package], name))
     external = sorted({names[j] for i, name in enumerate(names) if name in owners
                        for j, _ in imports[i] if names[j] not in owners})
-    unexpected = [m for m in external if m.split('.')[0] not in CORE_MODULE_ROOTS]
+    unexpected = [m for m in external if m not in in_set]
     if unexpected:
-        raise ValueError(f'non-bootstrap imports have no source: {unexpected}')
+        raise ValueError(f'imports neither built here nor in the dependency set: {unexpected}')
     (inputs / 'external-roots.txt').write_text(''.join(m + '\n' for m in external))
     (inputs / 'owners.json').write_text(json.dumps(owners) + '\n')
     (inputs / 'expected-modules.txt').write_text(''.join(m + '\n' for m in names if m in owners))
@@ -282,16 +315,27 @@ def main():
     run([LEAN, '--run', HERE / 'ParseExport.lean', inputs / 'parse.jsonl', *targets], env)
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(ROOT / 'elab/lean-meta/.lake/build/lib/lean')
     build = out / 'build'
-    build_cmd = [ROOT / 'elab/target/release/leap-elab', 'build', checkout, inputs / 'modules', inputs / 'meta',
+    if args.deps is None:
+        # Lean core's first modules import nothing: the empty set, with the toolchain's builtin entries.
+        deps = inputs / 'deps'
+        run([ROOT / 'elab/target/release/leap-elab', 'deps-empty', inputs / 'meta' / 'head.jsonl', deps], env)
+    else:
+        deps = args.deps.resolve()
+    build_cmd = [ROOT / 'elab/target/release/leap-elab', 'build', checkout, deps, inputs / 'modules', inputs / 'meta',
                  inputs / 'parse.jsonl', build]
     if parser_bootstrap is not None:
         build_cmd.extend(['--parser-bootstrap', parser_bootstrap])
     if not is_core:
-        build_cmd.extend(['--lake-workspace', PROJECTS.get(args.project, PROJECTS['comppoly'])])
+        build_cmd.extend(['--lake-workspace', PROJECTS.get(args.project.removesuffix('-deps'), PROJECTS['comppoly'])])
+    if args.project == 'toolchain':
+        build_cmd.append('--toolchain')
     build_cmd.extend(targets)
     try:
         if 'LEAP_BUILD_CHECKPOINTS' in env:
-            parallel_build(build_cmd, env, build, names, owners)
+            # The build loads the set's modules its export lists (`DependencySet::within`), its first indices.
+            listed = set((inputs / 'modules' / 'modules.txt').read_text().splitlines())
+            loaded = [line.split(' ')[0] for line in (deps / 'modules.txt').read_text().splitlines()]
+            parallel_build(build_cmd, env, build, names, owners, sum(m in listed for m in loaded))
         else:
             run(build_cmd, env)
     finally:
@@ -320,6 +364,9 @@ def main():
             summary['compatibleOnOwnImports'] = sum(r['status'] == 'built' and r.get('compatible', False)
                                                     and not r['onStandIns'] for r in records)
             (out / 'summary.json').write_text(json.dumps(summary) + '\n')
+            if summary['complete']:
+                # The dependency set of the parts above this one: its own and this build's modules.
+                run([ROOT / 'elab/target/release/leap-elab', 'deps-set', build, deps, out / 'set'], env)
             # The shared build owns every module artifact; package columns retain the original rows.
             print(f"Compatible modules built on own imports: {summary['compatibleOnOwnImports']} / {summary['expected']} (including dependencies)", flush=True)
             run([sys.executable, HERE / 'board.py', out / 'packages', SCRATCH / 'baseline-run/out'], env)

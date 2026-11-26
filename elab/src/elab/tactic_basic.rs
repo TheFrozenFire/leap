@@ -27,13 +27,9 @@ impl<C: Core> Elab<C> {
         }).collect()
     }
 
+    /// Lean's `getFVarIds`: elaborate each reference in the main goal's context.
     fn local_ids(&mut self, stx: &Syntax) -> R<Vec<u32>> {
-        let mut out = Vec::new();
-        for n in self.ident_list(stx) {
-            let Some((x, _)) = self.resolve_local(n) else { return err(format!("unknown hypothesis {}", self.m.st_ref().names.display(n))) };
-            out.push(self.m.fvar_id(x));
-        }
-        Ok(out)
+        stx.args().iter().map(|id| self.location_fvar(id)).collect()
     }
 
     /// `intros xs*` (all binders, inaccessible, when no names are given).
@@ -514,11 +510,12 @@ impl<C: Core> Elab<C> {
             cs.push(self.resolve_global_const(n)?);
         }
         let names: Vec<String> = cs.iter().map(|&c| self.m.st_ref().names.display(c).to_string()).collect();
-        let names = format!("#[{}]", names.join(", "));
+        // `{declNames}`: an array's message is its list's.
+        let names = format!("[{}]", names.join(", "));
         self.with_location(&self.expand_location(&stx.arg(2)), goals, |el, hyp, gs| match hyp {
             Some(x) => el.delta_local(&cs, &names, x, gs),
             None => el.delta_target(&cs, &names, gs),
-        }, |_, _| err(format!("tactic 'delta' failed, did not delta reduce {names}")))
+        }, |el, g| el.throw_tactic_ex("delta", g, format!("did not delta reduce {names}").into()))
     }
 
     /// Lean's `deltaTarget`: the main target delta-expanded (`replaceTargetDefEq`), or an error if unchanged.
@@ -527,7 +524,7 @@ impl<C: Core> Elab<C> {
         let target = self.goal_type(g);
         let new = self.delta_expand(target, cs, &mut Default::default());
         if new == target {
-            return err(format!("tactic 'delta' failed, did not delta reduce {names}"));
+            return self.throw_tactic_ex("delta", g, format!("did not delta reduce {names}").into());
         }
         let ng = self.new_goal_of(g, new);
         let u = self.m.get_level(target)?;
@@ -545,7 +542,7 @@ impl<C: Core> Elab<C> {
         let new = self.delta_expand(ty, cs, &mut Default::default());
         if new == ty {
             let user = self.m.st_ref().names.display(self.m.local_name(self.m.lctx(), x)).to_string();
-            return err(format!("tactic 'delta' failed, did not delta reduce {names} at {user}"));
+            return self.throw_tactic_ex("delta", g, format!("did not delta reduce {names} at {user}").into());
         }
         let (_, g2) = self.replace_local_defeq(g, x, new)?;
         goals[0] = g2;
@@ -789,7 +786,7 @@ impl<C: Core> Elab<C> {
         }, |_, _| err("beta_reduce failed"))
     }
 
-    /// `by_cases h : p`: `open Classical in refine (dite p (fun h => ?pos) (fun h => ?neg))`.
+    /// `by_cases h : p`: `open Classical in refine (dite p (fun h => ?pos) (fun h => ?neg))` (`classical_cases`).
     pub(super) fn tac_by_cases(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
@@ -804,10 +801,7 @@ impl<C: Core> Elab<C> {
                 i.ident_name().unwrap_or_else(|| self.m.n("h"))
             }
         };
-        let p = self.with_synthesize(|el| el.elab_type(&stx.arg(2)))?;
-        let p = self.m.instantiate_mvars(p);
-        let tags = (self.m.n("pos"), self.m.n("neg"));
-        let (gp, gn) = self.by_cases_core(g, p, name, tags)?;
+        let (gp, gn) = self.classical_cases(g, &stx.arg(2), name)?;
         goals.splice(0..1, [gp, gn]);
         Ok(())
     }
@@ -897,10 +891,7 @@ impl<C: Core> Elab<C> {
                 self.inaccessible(h)
             }
         };
-        let p = self.with_synthesize(|el| el.elab_type(&stx.arg(a)))?;
-        let p = self.m.instantiate_mvars(p);
-        let tags = (self.m.n("pos"), self.m.n("neg"));
-        let (gp, gn) = self.by_cases_core(g, p, name, tags)?;
+        let (gp, gn) = self.classical_cases(g, &stx.arg(a), name)?;
         let mut out = Vec::new();
         for (sg, branch) in [(gp, stx.arg(a + 2)), (gn, stx.arg(a + 4))] {
             if branch.kind() == self.k.hole || branch.kind() == self.k.synthetic_hole {
@@ -916,6 +907,18 @@ impl<C: Core> Elab<C> {
         }
         goals.splice(0..1, out);
         Ok(())
+    }
+
+    /// `open Classical in refine (dite c (fun name => ?pos) (fun name => ?neg))`, as `by_cases` and the tactic `if`
+    /// expand: the condition `c` and its `Decidable` instance elaborated with `Classical`'s scoped instances.
+    fn classical_cases(&mut self, g: u32, c: &Syntax, name: Name) -> R<(u32, u32)> {
+        let classical = Syntax::node(self.k.open_simple, vec![Syntax::node(self.k.null, vec![Syntax::ident(self.m.n("Classical"))])]);
+        self.with_open(&classical, |me| {
+            let p = me.with_synthesize(|el| el.elab_type(c))?;
+            let p = me.m.instantiate_mvars(p);
+            let tags = (me.m.n("pos"), me.m.n("neg"));
+            me.by_cases_core(g, p, name, tags)
+        })
     }
 
     /// The goals `name : p ⊢ target` and `name : ¬p ⊢ target` of goal `g`, by `dite p` at `p`'s

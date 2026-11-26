@@ -179,6 +179,8 @@ impl State {
         borrowed_argument(rt, f, index, self.0)
     }
     pub(super) fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
+    /// The root, owned.
+    pub(super) fn into_obj(self) -> Obj { unsafe { Obj::from_raw(self.into_object()) } }
 }
 
 pub(super) fn borrowed_argument<C: Core>(rt: &Rt<H<C>>, f: u32, index: usize, o: O) -> u64 {
@@ -735,23 +737,25 @@ impl Exts {
             "entrySources": self.entry_sources.len(),
             "buildIRModules": self.build_ir.len(), "buildData": self.build_data.len()})
     }
-    /// Retain the immutable dependency folds. Live environments own any project states they still need;
+    /// Retain the immutable dependency folds, and the project folds the build plans a later reader for
+    /// (`advance_import_plan` releases them). Live environments own any other project states they still need;
     /// another import view can replay its project entries over the dependency prefix.
     fn forget_project_imports(&mut self) {
         self.dependency_states.retain(|&(layer, _), state| {
-            if !self.imports.is_project(layer) { return true; }
+            if !self.imports.is_project(layer) || self.import_plan.last_reader(layer).is_some() { return true; }
             dec(*state);
             false
         });
         for imports in self.scoped_imports.values_mut() {
+            let lifetime = &imports.lifetime;
             imports.states.retain(|key, (state, scoped)| {
-                if !self.project_entry_keys.contains(key) { return true; }
+                if !self.project_entry_keys.contains(key) || lifetime.planned_key(*key) { return true; }
                 dec(*state);
                 dec(*scoped);
                 false
             });
             imports.finalized.retain(|key, state| {
-                if !self.project_entry_keys.contains(key) { return true; }
+                if !self.project_entry_keys.contains(key) || lifetime.planned_view(*key) { return true; }
                 dec(*state);
                 false
             });
@@ -868,7 +872,7 @@ impl Exts {
     }
 }
 
-fn mk(tag: u8, fields: &[O], scalars: usize) -> O {
+pub(super) fn mk(tag: u8, fields: &[O], scalars: usize) -> O {
     unsafe {
         let o = alloc_ctor(tag, fields.len(), scalars);
         for (i, f) in fields.iter().enumerate() {
@@ -1120,7 +1124,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
 }
 
 /// Lean's `Import`.
-fn import_obj(module: O, all: bool, exported: bool, meta: bool) -> O {
+pub(super) fn import_obj(module: O, all: bool, exported: bool, meta: bool) -> O {
     let o = mk(0, &[module], 3);
     unsafe {
         *ctor_scalar(o, 1, 0) = all as u8;
@@ -2547,6 +2551,8 @@ pub(super) struct Constant(pub O);
 impl Constant {
     fn retain(o: O) -> Self { inc(o); Self(o) }
     pub(super) fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
+    /// The constant's `ConstantInfo`, owned.
+    pub(super) fn into_info(self) -> Obj<lean_rt::views::ConstantInfo> { unsafe { Obj::from_raw(self.into_object()).cast() } }
 }
 
 impl Drop for Constant {
@@ -2619,6 +2625,11 @@ fn memo_generation<C: Core>(h: &mut H<C>) -> u64 {
 /// A retained constant, after this environment's visibility and hidden-target checks.
 pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<Constant>> {
     Ok(lookup_entry(rt, env, name)?.0)
+}
+
+/// Look up a constant in the caller's environment, retaining its typed view.
+pub(super) fn lookup_constant_info<C: Core>(rt: &mut Rt<H<C>>, env: Ref, name: Ref<lean_rt::views::Name>) -> R<Option<Obj<lean_rt::views::ConstantInfo>>> {
+    Ok(lookup_constant(rt, env.raw(), name.raw())?.map(Constant::into_info))
 }
 
 /// `lookup_constant`, with the slot of the `FindMemo` entry that holds the constant now, if one does.
@@ -3285,10 +3296,25 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     if rt.host.exts.extra_owners.is_empty() {
         import_work(rt, |rt| {
             for i in (0..rt.host.im.modules.len()).rev() {
-                if super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules[i].name)) {
+                let module = lean_rt::name::name_string(rt.host.im.modules[i].name);
+                if super::is_build_module(&module) {
                     continue;
                 }
-                let names = unsafe { ctor_get(rt.host.im.modules[i].ir.root, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
+                let ir = rt.host.im.modules[i].ir.root;
+                if super::artifact_ir(&module) {
+                    // An artifact's IR has no `extraConstNames`: its declarations without a constant of the
+                    // environment are the compiler's auxiliaries.
+                    let Some(decls) = lean_rt::images::Images::entries(ir, "Lean.IR.declMapExt") else { continue };
+                    for k in 0..unsafe { array_size(decls) } {
+                        let n = unsafe { ctor_get(array_get(decls, k), 0) };
+                        let native = native_name(&mut rt.host, n);
+                        if rt.elab().m.env().index_of(native).is_none() {
+                            rt.host.exts.extra_owners.insert(NameKey(n), i);
+                        }
+                    }
+                    continue;
+                }
+                let names = unsafe { ctor_get(ir, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
                 for k in 0..unsafe { array_size(names) } {
                     rt.host.exts.extra_owners.insert(NameKey(unsafe { array_get(names, k) }), i);
                 }
@@ -4086,6 +4112,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
         };
         key = rt.host.exts.entry_key(i, key, entries, !matches!(source, ImportSource::Image(..)));
         rt.host.exts.cache_entry_key(i, layer, key);
+        rt.host.exts.plan_project_key(i, layer, key, layer == target);
     }
     // Keep completed views and the planned branch points, including build-module boundaries. Without a build plan, checkpoint every
     // 32nd non-empty source. Intermediate folds can update exclusive accumulators as Lean's addImportedFn does.
@@ -4872,9 +4899,17 @@ pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>>
     Ok(builds.into_iter().map(|n| lean_rt::name::name_string(lean_name(&mut rt.host, n))).collect())
 }
 
+/// Install a module built on our stack, from the entries region of its artifact (the mapped result of `module_export`,
+/// of content hash `content`), for its importers: this process's own or a lane's. A region this process compacted
+/// without mutable cells (`immutable`) is registered as an exported image.
+pub fn install_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, region: lean_rt::region::Region, content: [u8; 32], immutable: bool) {
+    if immutable { rt.host.hs.register_export(region); }
+    add_module_entries(rt, module, region.root, content);
+}
+
 /// Take what build module `module` exports (the mapped result of `module_export`, of content hash `content`) for its
 /// importers.
-pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, content: [u8; 32]) {
+fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, content: [u8; 32]) {
     rt.host.exts.module_entries_content.insert(module.to_string(), content);
     super::drop_records(module);
     forget_record_entries(rt);
@@ -5656,8 +5691,8 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<bool> {
     Ok(some)
 }
 /// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`Leap.runModuleInits`,
-/// each `[init]` declaration at most once in the process): stock's modules ran theirs when the runtime started, as their native
-/// code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
+/// each `[init]` declaration at most once in the process): the images, stock's modules and those of our dependency set,
+/// ran theirs when the runtime started, as their native code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
@@ -6272,6 +6307,14 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     // first request made, whichever branch asks.
     if let Some(made) = rt.elab().memoized_realization(n) {
         replayed_constants(rt, &made, a[6] as O);
+        // What the realization logged, reported to this request as to the first.
+        if let Some(task) = rt.host.realization_snapshots.get(&n).cloned() {
+            let replay = rt.host.fns.realization_state[3];
+            let state = a[6] as O;
+            let s = State::retain(unsafe { *cell_val(state) });
+            let replayed = rt.call_borrowing(replay, &[s.0 as u64, task.borrow().raw() as u64])? as O;
+            replace_cell(state, replayed);
+        }
         // An enclosing realization's constants include them.
         rt.elab().replayed.extend(made.iter().copied());
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
@@ -6299,7 +6342,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     // The realization logs in a state of its own, reported as a snapshot task of the caller's (`realizeAndReport`).
     let state = a[6] as O;
     let outer = State::retain(unsafe { *cell_val(state) });
-    let [begin, end] = rt.host.fns.realization_state;
+    let [begin, end, snapshot, _] = rt.host.fns.realization_state;
     replace_cell(state, rt.call_borrowing(begin, &[outer.0 as u64])? as O);
     super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
     rt.host.realizing.push(older.then_some(for_const));
@@ -6314,7 +6357,16 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     let inner = unsafe { *cell_val(state) };
     let ended = rt.call_borrowing(end, &[outer.0 as u64, inner as u64, a[5], bx(0) as u64]);
     let r = match ended {
-        Ok(s) => { replace_cell(state, s as O); r }
+        Ok(s) => {
+            replace_cell(state, s as O);
+            let task = rt.call_borrowing(snapshot, &[outer.0 as u64, s])? as O;
+            if !is_scalar(task) {
+                let t = unsafe { Ref::from_raw(ctor_get(task, 0)) }.to_owned();
+                rt.host.realization_snapshots.insert(n, t);
+            }
+            dec(task);
+            r
+        }
         Err(e) => Err(e),
     };
     rt.host.realizing.pop();

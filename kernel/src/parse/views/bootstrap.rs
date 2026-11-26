@@ -4,11 +4,15 @@ use super::Input;
 use crate::check::Result;
 use crate::parse::artifact::Digest;
 use crate::term::Name;
-use rustc_hash::FxHashMap;
 
 impl Input {
     /// Generated recursors are formed from their inductive's actual name.
-    pub(crate) fn plan_bootstrap_recursor(&mut self, display: Name, formers: &FxHashMap<Name, usize>) {
+    #[cfg(test)]
+    pub(crate) fn plan_bootstrap_recursor(
+        &mut self,
+        display: Name,
+        formers: &rustc_hash::FxHashMap<Name, usize>,
+    ) {
         let crate::env::NameKey::Str(display_parent, suffix) = self.env.name_key(display) else { return };
         let Some(&nested) = formers.get(display_parent) else { return };
         let suffix = suffix.clone();
@@ -64,6 +68,7 @@ impl Input {
         }
         self.views.owner.insert(name, module);
         self.views.declaration_rows.insert(name, (module, row));
+        self.forget_fingerprints();
         if name != display {
             let mut copies = match self.views.copies.get(&display) {
                 Some(copies) => copies.clone(),
