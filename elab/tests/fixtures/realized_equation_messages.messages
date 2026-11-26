@@ -1,0 +1,11 @@
+12:0-12:6: info: g.eq_1 (i : Nat) : g i Nat.zero = if i < 5 then 0 else 1
+13:0-13:6: info: g.eq_2 (i j_2 : Nat) : g i j_2.succ = if i < 5 then 0 else g i j_2
+14:0-14:6: info: g.eq_def (i j : Nat) :
+  g i j =
+    if i < 5 then 0
+    else
+      match j with
+      | Nat.zero => 1
+      | j.succ => g i j
+26:0-26:6: info: k.eq_2 (n : Nat) : k n.succ = k n +++ 1
+28:0-28:6: info: k.eq_2 (n : Nat) : k n.succ = Foo.f (k n) 1

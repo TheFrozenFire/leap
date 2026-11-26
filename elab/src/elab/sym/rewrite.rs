@@ -249,7 +249,7 @@ impl<C: Core> Elab<C> {
     /// proposition (`p = True`).
     pub(in crate::elab) fn sym_theorem_from_decl(&mut self, s: &SymState, c: Name) -> R<Theorem> {
         let Some(k) = self.m.find(c).cloned() else { return err(format!("unknown constant `{}`", self.m.st_ref().names.display(c))) };
-        if !self.m.is_prop(k.ty) {
+        if !self.m.is_prop(k.ty)? {
             return err(format!("cannot use `{}` as a simp theorem, its type is not a proposition", self.m.st_ref().names.display(c)));
         }
         let (pattern, rhs, adapt) = self.mk_eq_key_pattern_from_decl(s, c)?;
@@ -396,7 +396,7 @@ impl<C: Core> Elab<C> {
         if expr == e {
             return Ok(SymRes::rfl_cd(is_cd));
         }
-        if thm.perm && !self.ac_lt(expr, e)? {
+        if thm.perm && !self.ac_lt_unreduced(expr, e)? {
             return Ok(SymRes::rfl_cd(is_cd));
         }
         Ok(SymRes::step_cd(expr, proof, is_cd))

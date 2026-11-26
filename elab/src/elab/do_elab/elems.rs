@@ -1,6 +1,7 @@
 //! Lean's `BuiltinDo` elements other than `for`, `match` and `try`: expressions, `let`s and reassignments, `if`,
 //! `unless`, the jumps and the debugging elements.
 use super::super::Elab;
+use super::super::binders::LetConfig;
 use super::{DoCont, DoCtx, DoK, MutVar};
 use crate::core::Core;
 use crate::expr::{BI, Expr};
@@ -15,14 +16,6 @@ enum LetKind {
     Let { mutable: bool, erased: bool },
     Have,
     Reassign,
-}
-
-#[derive(Default)]
-struct LetConfig {
-    nondep: bool,
-    used_only: bool,
-    zeta: bool,
-    eq: Option<Syntax>,
 }
 
 impl<C: Core> Elab<C> {
@@ -185,36 +178,12 @@ impl<C: Core> Elab<C> {
 
     /// `mkLetConfig`, with the restrictions of `getLetConfigAndCheckMut` and `checkLetConfigInDo`.
     fn do_let_config(&mut self, stx: &Syntax, mutable: bool, nondep: bool) -> R<LetConfig> {
-        let mut cfg = LetConfig { nondep, ..Default::default() };
-        let mut postpone_value = false;
-        let mut generalize = false;
-        let items = stx.arg(0);
-        if mutable && items.nargs() != 0 {
+        if mutable && stx.arg(0).nargs() != 0 {
             return self.with_ref(stx, |_| err("configuration options are not allowed with `let mut`"));
         }
-        for item in items.args() {
-            if item.kind() == self.k.let_opt_eq {
-                let binder = item.arg(3);
-                cfg.eq = Some(if binder.is_ident() {
-                    binder
-                } else {
-                    let h = self.m.n("h");
-                    let name = self.fresh_binder_name_for_tactic(h);
-                    Syntax::with_info(Node::Ident(name, vec![]), binder.synth_info())
-                });
-                continue;
-            }
-            let enabled = item.kind() == self.k.let_pos_opt;
-            if !enabled && item.kind() != self.k.let_neg_opt { continue; }
-            let key = item.arg(1).arg(0).kind();
-            if key == self.k.let_opt_nondep { cfg.nondep = enabled; }
-            if key == self.k.let_opt_used_only { cfg.used_only = enabled; }
-            if key == self.k.let_opt_zeta { cfg.zeta = enabled; }
-            if key == self.k.let_opt_postpone_value { postpone_value = enabled; }
-            if key == self.k.let_opt_generalize { generalize = enabled; }
-        }
-        if postpone_value { return err("`+postponeValue` is not supported in `do` blocks"); }
-        if generalize { return err("`+generalize` is not supported in `do` blocks"); }
+        let cfg = self.mk_let_config(stx, LetConfig { nondep, ..Default::default() });
+        if cfg.postpone_value { return err("`+postponeValue` is not supported in `do` blocks"); }
+        if cfg.generalize { return err("`+generalize` is not supported in `do` blocks"); }
         Ok(cfg)
     }
 
@@ -241,7 +210,7 @@ impl<C: Core> Elab<C> {
             if Self::find_mut_var(ctx, x).is_none() {
                 let s = self.m.st_ref().names.display(self.m.st_ref().names.erase_macro_scopes(x));
                 return self.with_ref(id, |_| err(format!(
-                    "Variable `{s}` cannot be mutated. Only variables declared using `let mut` can be mutated.\nIf you did not intend to mutate but define `{s}`, consider using `let {s}` instead"
+                    "Variable `{s}` cannot be mutated. Only variables declared using `let mut` can be mutated.\n      If you did not intend to mutate but define `{s}`, consider using `let {s}` instead"
                 )));
             }
         }

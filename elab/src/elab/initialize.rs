@@ -185,10 +185,12 @@ impl<C: Core> Elab<C> {
     /// index past those the module has used, its macro scopes starting afresh.
     pub fn enter_top_level_command(&mut self, stx: &crate::parse::stx::Stx, text: &str) {
         self.m.begin_heartbeats();
+        self.begin_command_records();
         // The command's term elaboration starts with no postponed problems (`runTermElabM`'s fresh `Term.State`): a
         // failed command's are dropped with it.
         self.pending = super::Pending::new();
         self.level_errors.clear();
+        self.mvar_errors = Default::default();
         // Messages and info trees are per command.
         self.info = super::info_tree::State { enabled: self.info.enabled, ..Default::default() };
         let span = source_span(stx);

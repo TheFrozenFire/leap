@@ -318,7 +318,7 @@ impl Meta {
 
     // Function information.
 
-    pub fn fun_info(&mut self, f: Expr, nargs: usize) -> FunInfo {
+    pub fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo> {
         // The information depends on a constant's levels only through which binder types are propositions, and
         // an unassigned universe metavariable is never known to be zero, like a parameter: such heads share the
         // information of the head with a canonical parameter in their place.
@@ -335,7 +335,7 @@ impl Meta {
         let key = (f, nargs as u32);
         let cacheable = !self.st.ex.has_any_mvar(f);
         if cacheable && let Some(fi) = self.dq.fun_info.get(&key) {
-            return fi.clone();
+            return Ok(fi.clone());
         }
         let ckey = match self.st.get(f) {
             E::Const(c, us) if cacheable && !self.is_hidden(c) => {
@@ -353,22 +353,29 @@ impl Meta {
         {
             let fi = fi.clone();
             self.dq.fun_info.insert(key, fi.clone());
-            return fi;
+            return Ok(fi);
         }
-        let fi = Rc::new(self.compute_fun_info(f, nargs));
+        let fi = Rc::new(self.compute_fun_info(f, nargs)?);
         if cacheable {
             self.dq.fun_info.insert(key, fi.clone());
         }
         if let Some(k) = ckey {
             self.dq.const_fun_info.insert(k, (fi.clone(), self.found.clone()));
         }
-        fi
+        Ok(fi)
     }
-    fn compute_fun_info(&mut self, f: Expr, nargs: usize) -> Vec<ParamInfo> {
-        let Ok(mut ft) = self.infer(f) else { return Vec::new() };
+    /// `getFunInfoAux`: errors inferring the types it inspects are its own.
+    fn compute_fun_info(&mut self, f: Expr, nargs: usize) -> R<Vec<ParamInfo>> {
+        let ft = self.infer(f)?;
         let saved = self.lctx;
         let old = self.transparency;
         self.transparency = self.transparency.max(T::Default);
+        let r = self.fun_info_params(ft, nargs);
+        self.transparency = old;
+        self.lctx = saved;
+        r
+    }
+    fn fun_info_params(&mut self, mut ft: Expr, nargs: usize) -> R<Vec<ParamInfo>> {
         let mut out: Vec<ParamInfo> = Vec::with_capacity(nargs);
         let mut fvars: Vec<u32> = Vec::new();
         let mut ho: Vec<u32> = Vec::new();
@@ -390,7 +397,7 @@ impl Meta {
             let dep_ho = !ho.is_empty() && ho.iter().any(|&h| self.mentions_fvar(d, h));
             let class = self.is_class(d);
             let is_inst = class.is_some() && !bi.is_explicit();
-            let is_prop = self.is_prop(d);
+            let is_prop = self.is_prop(d)?;
             let h = self.push_local_raw(x, d, None, bi);
             let hid = self.fvar_id(h);
             out.push(ParamInfo { bi, is_prop, is_inst, ho_out: false, dep_ho_out: dep_ho });
@@ -405,8 +412,8 @@ impl Meta {
                     if outs.contains(&(i as u32))
                         && let E::FVar(y) = self.st.get(a)
                         && let Some(idx) = fvars.iter().position(|&z| z == y)
-                        && let Ok(at) = self.infer(a)
                     {
+                        let at = self.infer(a)?;
                         let at = self.whnf(at);
                         if matches!(self.st.get(at), E::Pi(..)) {
                             out[idx].ho_out = true;
@@ -419,9 +426,7 @@ impl Meta {
             hs.push(h);
             ft = b;
         }
-        self.transparency = old;
-        self.lctx = saved;
-        out
+        Ok(out)
     }
     pub fn mentions_fvar_pub(&self, e: Expr, x: u32) -> bool {
         self.mentions_fvar(e, x)
@@ -519,7 +524,7 @@ impl Meta {
         if a1.len() != a2.len() {
             return Ok(false);
         }
-        let fi = self.fun_info(f, a1.len());
+        let fi = self.fun_info(f, a1.len())?;
         let mut post_impl = Vec::new();
         let mut post_ho = Vec::new();
         for (i, info) in fi.iter().enumerate() {
@@ -653,7 +658,17 @@ impl Meta {
     // Assignment.
 
     pub(crate) fn check_types_and_assign(&mut self, mvar: Expr, v: Expr) -> R<bool> {
-        let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
+        self.trace_node_before(super::trace::Class::AssignCheckTypes, |me| {
+            let (mt, vt) = (me.infer(mvar)?, me.infer(v)?);
+            Ok(crate::md!["(", mvar, " : ", mt, ") := (", v, " : ", vt, ")"])
+        }, |me| me.check_types_and_assign_core(mvar, v))
+    }
+
+    fn check_types_and_assign_core(&mut self, mvar: Expr, v: Expr) -> R<bool> {
+        let E::MVar(m) = self.st.get(mvar) else {
+            self.trace_leaf(super::trace::Class::AssignCheckTypes, |_| "metavariable expected".into());
+            return Ok(false);
+        };
         let mt = self.mvars[m as usize].ty;
         if self.opts.respect_instance_search_types && self.mvars[m as usize].instance_typed {
             // The value must have the instance's type up to instances transparency, or be the synthesized
@@ -935,7 +950,7 @@ impl Meta {
                     return Err(CA::OutOfScope);
                 }
             }
-            E::MVar(n) => self.ca_mvar(m, lctx, fvars, hcl, n)?,
+            E::MVar(n) => self.ca_mvar(m, lctx, fvars, hcl, n, cache)?,
             E::App(..) => match self.ca_app(m, lctx, fvars, hcl, e, cache) {
                 Ok(r) => r,
                 Err(CA::Fail) | Err(CA::OutOfScope) if self.st.is_head_beta_target(e) => {
@@ -949,14 +964,15 @@ impl Meta {
         cache.insert(e, r);
         Ok(r)
     }
-    fn ca_mvar(&mut self, m: u32, lctx: super::Ctx, fvars: &[u32], hcl: bool, n: u32) -> Result<Expr, CA> {
+    /// Lean's `checkMVar`. `cache` is the run's (`CheckAssignmentM`'s state), shared by the checks of an assigned
+    /// metavariable's value and of a restricted one's type.
+    fn ca_mvar(&mut self, m: u32, lctx: super::Ctx, fvars: &[u32], hcl: bool, n: u32, cache: &mut FxHashMap<Expr, Expr>) -> Result<Expr, CA> {
         let e = self.st.mvar(n);
         if n == m {
             return Err(CA::Fail);
         }
         if let Some(v) = self.assignment(n) {
-            let mut c = FxHashMap::default();
-            return self.ca_check(m, lctx, fvars, hcl, v, &mut c);
+            return self.ca_check(m, lctx, fvars, hcl, v, cache);
         }
         if hcl {
             return Err(CA::Fail);
@@ -995,8 +1011,7 @@ impl Meta {
         }
         let new_lctx = self.ctx_erase(nl, &erase);
         let nt = self.mvars[n as usize].ty;
-        let mut c = FxHashMap::default();
-        let nt = self.ca_check(m, lctx, fvars, hcl, nt, &mut c)?;
+        let nt = self.ca_check(m, lctx, fvars, hcl, nt, cache)?;
         let nm = self.new_mvar_in(nt, new_lctx, MKind::Natural, Name::ANON);
         let nsa = self.mvars[n as usize].num_scope_args;
         if let E::MVar(k) = self.st.get(nm) {
@@ -1060,8 +1075,9 @@ impl Meta {
                 return Err(CA::OutOfScope);
             }
             let et = self.infer(e).map_err(CA::Ex)?;
-            let mut c = FxHashMap::default();
-            let mt = self.ca_check(m, lctx, fvars, hcl, et, &mut c)?;
+            // Lean's `check eType` runs in the same `CheckAssignmentM`: its cache already maps an out-of-scope
+            // application this check restricted to a constant function, which the type may mention.
+            let mt = self.ca_check(m, lctx, fvars, hcl, et, cache)?;
             let nm = self.new_mvar_in(mt, lctx, MKind::Natural, Name::ANON);
             if self.assign_to_const_fun(f2, args.len(), nm).map_err(CA::Ex)? {
                 return Ok(nm);
@@ -1267,7 +1283,7 @@ impl Meta {
                 let xt = self.infer(x)?;
                 let xt = self.whnf(xt);
                 let pt = self.infer(e)?;
-                if self.is_prop(xt) && !self.is_prop(pt) {
+                if self.is_prop(xt)? && !self.is_prop(pt)? {
                     return Err(Ex::Error("invalid projection".into()));
                 }
                 Ok(())
@@ -1330,7 +1346,13 @@ impl Meta {
         self.check_go(body, &mut seen)
     }
 
+    /// Lean's `processAssignment`: `?m a₁ … aₙ =?= v` by assigning `?m`, which is unassigned.
     fn process_assignment(&mut self, mvar_app: Expr, v: Expr) -> R<bool> {
+        self.trace_node_before(super::trace::Class::Assign, |_| Ok(crate::md![mvar_app, " := ", v]),
+            |me| me.process_assignment_core(mvar_app, v))
+    }
+
+    fn process_assignment_core(&mut self, mvar_app: Expr, v: Expr) -> R<bool> {
         let (mvar, args) = self.st.app_args(mvar_app);
         let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
         let lctx = self.mvars[m as usize].lctx;
@@ -1379,12 +1401,23 @@ impl Meta {
         match self.check_assignment(m, &args, v)? {
             None => use_fo(self, &args, i),
             Some(v2) => {
+                self.trace_leaf(super::trace::Class::AssignBeforeMkLambda, |_| {
+                    // `{mvar} {args} := {v}`, the arguments as Lean shows an array (`MessageData.ofList`).
+                    let mut parts = vec![super::msg_data::MsgData::Expr(mvar), " [".into()];
+                    for (k, &a) in args.iter().enumerate() {
+                        if k != 0 { parts.push(", ".into()); }
+                        parts.push(super::msg_data::MsgData::Expr(a));
+                    }
+                    parts.extend(["] := ".into(), super::msg_data::MsgData::Expr(v2)]);
+                    super::msg_data::MsgData::Compose(parts)
+                });
                 let lam = self.mk_lambda_with_let_deps(&args, v2)?;
                 let has_ctx = args.iter().any(|&a| self.local_fvar(lctx, self.fvar_id(a)).is_some());
                 if has_ctx {
                     if self.is_type_correct(lam) {
                         self.check_types_and_assign(mvar, lam)
                     } else {
+                        self.trace_leaf(super::trace::Class::AssignTypeError, |_| crate::md![mvar, " := ", lam]);
                         use_fo(self, &args, i)
                     }
                 } else {
@@ -1651,7 +1684,7 @@ impl Meta {
     }
 
     fn proof_irrel(&mut self, t: Expr, s: Expr) -> R<LB> {
-        if self.cfg.no_proof_irrel || !self.is_proof(t) {
+        if self.cfg.no_proof_irrel || !self.is_proof(t)? {
             return Ok(LB::Undef);
         }
         let tt = self.infer(t)?;
@@ -1852,8 +1885,8 @@ impl Meta {
     }
 
     /// Lean's `evalNat`: the value of a `Nat` expression of literals, `Nat.zero`, `Nat.succ` and the
-    /// arithmetic operations at the `Nat` instances (tested structurally), powers up to the
-    /// exponent 256 (`exponentiation.threshold`).
+    /// arithmetic operations at the `Nat` instances (tested structurally), powers whose exponent passes
+    /// `check_exponent`.
     pub(crate) fn eval_nat(&mut self, e: Expr) -> Option<BigUint> {
         match self.st.get(e) {
             E::MData(_, x) => return self.eval_nat(x),
@@ -1916,8 +1949,8 @@ impl Meta {
         };
         if op == '^' {
             let n = self.eval_nat(b)?;
-            let n = u32::try_from(&n).ok().filter(|&n| n <= 256)?;
-            return Some(self.eval_nat(a)?.pow(n));
+            if !self.check_exponent(&n, true) { return None; }
+            return Some(self.eval_nat(a)?.pow(u32::try_from(&n).ok()?));
         }
         let (x, y) = bin(self, a, b)?;
         Some(match op {
@@ -2415,7 +2448,7 @@ impl Meta {
             for i in nparams as usize..bargs.len() {
                 let j = (i - nparams as usize) as u32;
                 let proj = me.mk_proj_fn(induct, us, &bargs[..nparams as usize], j, a);
-                if me.is_proof(proj) && !me.is_abstracted_unassigned_mvar(bargs[i]) {
+                if me.is_proof(proj)? && !me.is_abstracted_unassigned_mvar(bargs[i]) {
                     continue;
                 }
                 if !me.is_def_eq(proj, bargs[i])? {
@@ -2625,6 +2658,42 @@ mod tests {
         assert!(m.process_assignment2(original, redex).unwrap());
         let E::MVar(id) = m.st.get(f) else { unreachable!() };
         assert!(!m.is_assigned(id));
+    }
+
+    #[test]
+    fn out_of_scope_application_types_reuse_the_checks_constant_functions() {
+        // `?β := P (?φ i) (?ts i)` with `i` out of `?β`'s scope and `?ts : (j : ι) → C (?φ j)`: `?φ i` becomes a constant
+        // function's fresh metavariable, and the type `C (?φ i)` of `?ts i` is checked with that same result.
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let one = m.st.lv.succ(Level(0));
+        let ty = m.st.sort(one);
+        let ty_to_ty = m.st.pi(Name::ANON, BI::Default, ty, ty);
+        let c_name = m.n("C");
+        m.env.push(Const { name: c_name, ty: ty_to_ty, lparams: vec![], kind: Kind::Axiom, unsafe_: false });
+        let c = m.st.cnst(c_name, &[]);
+        let c_b0 = { let b0 = m.st.bvar(0); m.st.app(c, b0) };
+        let p_ty = m.st.pi(Name::ANON, BI::Default, c_b0, ty);
+        let p_ty = m.st.pi(Name::ANON, BI::Default, ty, p_ty);
+        let p_name = m.n("P");
+        m.env.push(Const { name: p_name, ty: p_ty, lparams: vec![], kind: Kind::Axiom, unsafe_: false });
+        let p = m.st.cnst(p_name, &[]);
+        let iota_name = m.n("ι");
+        let iota = m.push_local(iota_name, ty, None, BI::Default, false);
+        let beta = m.new_mvar(ty, MKind::Natural);
+        let i_name = m.n("i");
+        let i = m.push_local(i_name, iota, None, BI::Default, false);
+        let phi_ty = m.st.pi(Name::ANON, BI::Default, iota, ty);
+        let phi = m.new_mvar(phi_ty, MKind::Natural);
+        let phi_b0 = { let b0 = m.st.bvar(0); m.st.app(phi, b0) };
+        let ts_body = m.st.app(c, phi_b0);
+        let ts_ty = m.st.pi(Name::ANON, BI::Default, iota, ts_body);
+        let ts = m.new_mvar(ts_ty, MKind::Natural);
+        let phi_i = m.st.app(phi, i);
+        let ts_i = m.st.app(ts, i);
+        let value = m.st.apps(p, &[phi_i, ts_i]);
+        assert!(m.is_def_eq(beta, value).unwrap());
+        let assigned = m.instantiate_mvars(beta);
+        assert!(!m.st.has_fvar(assigned));
     }
 
     #[test]

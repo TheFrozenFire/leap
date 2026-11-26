@@ -3,7 +3,9 @@ use super::{Constructor, IndView, StructureState};
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::expr::Expr;
+use crate::lean_map::{LeanHash, LeanMap};
 use crate::level::{LNode, Level, LevelStore};
+use crate::meta::msg_data::MsgData;
 use crate::meta::{Ex, LeanThrow, R, err};
 use crate::name::Name;
 
@@ -65,12 +67,16 @@ impl<C: Core> Elab<C> {
             self.check_level_mvars(*h, LeanThrow::InductiveTypeLevel(view.name), None)?;
             for c in cs {
                 if self.m.st_ref().ex.has_lmvar(c.ty) {
+                    // `withRef ctorView.ref`.
                     let ctx = self.m.lctx();
                     let (fields, result) = self.m.forall_telescope(c.ty);
-                    let check = fields.into_iter().try_for_each(|field| {
-                        let ty = self.m.fdecl(self.m.fvar_id(field)).ty;
-                        self.check_level_mvars(ty, LeanThrow::InductiveFieldLevel(c.name), Some(field))
-                    }).and_then(|()| self.check_level_mvars(result, LeanThrow::InductiveCtorLevel(c.name), None));
+                    let check = self.with_ref(&c.reference, |me| {
+                        fields.into_iter().try_for_each(|field| {
+                            let ty = me.m.fdecl(me.m.fvar_id(field)).ty;
+                            me.check_level_mvars(ty, LeanThrow::InductiveFieldLevel(c.name), Some(field))
+                        })?;
+                        me.check_level_mvars(result, LeanThrow::InductiveCtorLevel(c.name), None)
+                    });
                     self.m.set_lctx(ctx);
                     check?;
                 }
@@ -79,30 +85,42 @@ impl<C: Core> Elab<C> {
         }
         let u = self.m.instantiate_level(u);
         let u = self.m.normalize_level(u);
-        if u != LevelStore::ZERO && !self.m.st_ref().lv.is_never_zero(u)
-            && (!structures.is_empty() || self.m.opts().inductive_check_resulting_universe) {
-            return err(format!("Invalid universe polymorphic resulting type: The resulting universe is not `Prop`, but it may be `Prop` for some parameter values:\n  {}\n\nHint: A possible solution is to use levels of the form `max 1 _` or `_ + 1` to ensure the universe is of the form `Type _`", self.inductive_sort_text(u)));
+        // `checkResultingUniversePolymorphism`: a structure does not allow `Sort` polymorphism, the others when the
+        // option is on; the error at the view's type (`withTypeRef`).
+        if u != LevelStore::ZERO && !self.m.st_ref().lv.is_never_zero(u) {
+            let view = views.iter().find(|v| matches!(v.ctors, super::Ctors::Structure { .. }))
+                .or(self.m.opts().inductive_check_resulting_universe.then(|| &views[0]));
+            if let Some(view) = view {
+                let reference = self.view_type_syntax(view).unwrap_or_else(|| view.d.clone());
+                let sort = self.m.st().sort(u);
+                return self.with_ref(&reference, |me| me.throw_msg(crate::md![
+                    "Invalid universe polymorphic resulting type: The resulting universe is not `Prop`, but it may be `Prop` for some parameter values:",
+                    indent_d(MsgData::Expr(sort)),
+                    MsgData::Hint("A possible solution is to use levels of the form `max 1 _` or `_ + 1` to ensure the universe is of the form `Type _`".into()),
+                ]));
+            }
         }
         for (view, cs) in views.iter().zip(ctors) {
             if u != LevelStore::ZERO && let Some((_, state)) = structures.iter().find(|(name, _)| *name == view.name) {
                 let ctx = self.m.lctx();
                 self.m.set_lctx(state.field_context);
                 let check = state.fields.iter().try_for_each(|field| {
-                    self.with_ref(&field.reference, |me| me.check_inductive_field_universe(None, field.name, field.ty, u))
+                    self.with_ref(&field.reference, |me| me.check_inductive_field_universe(None, field.name, None, field.ty, u))
                 });
                 self.m.set_lctx(ctx);
                 check?;
             }
             for c in cs {
                 if u != LevelStore::ZERO {
-                    self.with_ctor_fields(c.ty, promoted, |me, fields| {
+                    // `withCtorRef`.
+                    self.with_ctor_fields(c.ty, promoted, |me, fields| me.with_ref(&c.reference, |me| {
                         for &f in fields {
                             let decl = me.m.fdecl(me.m.fvar_id(f));
                             let (name, ty) = (decl.name, decl.ty);
-                            me.check_inductive_field_universe(Some(c.name), name, ty, u)?;
+                            me.check_inductive_field_universe(Some(c.name), name, Some(f), ty, u)?;
                         }
                         Ok(())
-                    })?;
+                    }))?;
                 }
                 c.ty = self.closed_type(c.ty, c.name)?;
             }
@@ -118,42 +136,34 @@ impl<C: Core> Elab<C> {
         result
     }
 
-    fn inductive_level_text(&self, l: Level) -> String {
-        let st = self.m.st_ref();
-        st.lv.display(&st.names, l)
-    }
-
-    fn inductive_sort_text(&self, l: Level) -> String {
-        match self.m.st_ref().lv.get(l) {
-            LNode::Zero => "Prop".into(),
-            LNode::Succ(LevelStore::ZERO) => "Type".into(),
-            LNode::Succ(u) => format!("Type {}", self.inductive_level_text(u)),
-            _ => format!("Sort {}", self.inductive_level_text(l)),
-        }
-    }
-
-    fn check_inductive_field_universe(&mut self, ctor: Option<Name>, field: Name, ty: Expr, u: Level) -> R<()> {
+    /// `checkResultingUniverses` (a constructor's parameter `field`, `arg` its local) and
+    /// `checkResultingUniversesForFields` (a structure's field `field`).
+    fn check_inductive_field_universe(&mut self, ctor: Option<Name>, field: Name, arg: Option<Expr>, ty: Expr, u: Level) -> R<()> {
         let ty = self.m.instantiate_mvars(ty);
         let v = self.m.get_level(ty)?;
         let v = self.m.instantiate_level(v);
         let v = self.m.normalize_level(v);
         let st = self.m.st();
-        if !st.lv.geq(&st.names, u, v) {
-            let (who, container) = match ctor {
-                Some(n) => {
-                    let param = if st.names.has_macro_scopes(field) { String::new() } else { format!(" `{}`", st.names.display(field)) };
-                    (format!("Invalid universe level in constructor `{}`: Parameter{param}", st.names.display(n)), "inductive type")
-                }
-                None => (format!("Invalid universe level for field `{}`: Field", st.names.display(field)), "structure"),
-            };
-            let ty = match st.get(ty) {
-                crate::expr::E::Sort(l) => self.inductive_sort_text(l),
-                _ => self.show(ty),
-            };
-            return err(format!("{who} has type\n  {ty}\nat universe level\n  {}\nwhich is not less than or equal to the {container}'s resulting universe level\n  {}",
-                self.inductive_level_text(v), self.inductive_level_text(u)));
+        if st.lv.geq(&st.names, u, v) {
+            return Ok(());
         }
-        Ok(())
+        let mut msg = match (ctor, arg) {
+            (Some(n), Some(arg)) => {
+                let mut m = vec![MsgData::from("Invalid universe level in constructor `"), MsgData::Name(n), "`: Parameter".into()];
+                if !st.names.has_macro_scopes(field) {
+                    m.extend([" `".into(), MsgData::Expr(arg), "`".into()]);
+                }
+                m.push(" has type".into());
+                m
+            }
+            _ => vec![MsgData::from("Invalid universe level for field `"), MsgData::Name(field), "`: Field has type".into()],
+        };
+        let container = if ctor.is_some() { "inductive type" } else { "structure" };
+        msg.extend([
+            MsgData::Indent(ty), "\nat universe level".into(), indent_d(MsgData::Level(v)),
+            format!("\nwhich is not less than or equal to the {container}'s resulting universe level").into(), indent_d(MsgData::Level(u)),
+        ]);
+        self.throw_msg(MsgData::Compose(msg))
     }
 
     fn infer_resulting_universe(&mut self, u: Level, inds: &[Expr], ctors: &[Vec<Constructor>],
@@ -166,15 +176,22 @@ impl<C: Core> Elab<C> {
         if !self.m.st_ref().lv.has_mvar(u) { return Ok((un, None)); }
         let mut vars = Vec::new();
         self.level_mvars_of(u, &mut vars);
-        let invalid = |me: &Self, msg: &str| format!("Cannot infer resulting universe level of inductive datatype: {msg}\n  {}\n\nHint: Provide the uninferred universe explicitly", me.inductive_sort_text(u));
-        if vars.len() != 1 { return err(invalid(self, "The resulting universe contains more than one metavariable")); }
+        // `throwCannotInferResultingUniverse`.
+        let invalid = |me: &mut Self, reason: &str| -> R<(Level, Option<(u32, Level)>)> {
+            let sort = me.m.st().sort(u);
+            me.throw_msg(crate::md![
+                "Cannot infer resulting universe level of inductive datatype: ", reason, MsgData::Indent(sort),
+                MsgData::Hint("Provide the uninferred universe explicitly".into()),
+            ])
+        };
+        if vars.len() != 1 { return invalid(self, "The resulting universe contains more than one metavariable"); }
         let simplified = self.simplify_resulting_universe(un, true);
         let (base, k) = self.m.st_ref().lv.offset(simplified);
         let LNode::MVar(m) = self.m.st_ref().lv.get(base) else {
-            return err(invalid(self, "The resulting universe contains a level metavariable but is not in a form suitable for inference"));
+            return invalid(self, "The resulting universe contains a level metavariable but is not in a form suitable for inference");
         };
         let k = k as i64;
-        let mut acc = Vec::new();
+        let mut acc = LeanMap::default();
         for c in ctors.iter().flatten() {
             self.with_ctor_fields(c.ty, promoted, |me, fields| {
                 for &field in fields {
@@ -187,12 +204,13 @@ impl<C: Core> Elab<C> {
                 Ok(())
             })?;
         }
-        if k == 0 { push_min(&mut acc, LevelStore::ZERO, -1); }
-        acc.retain(|&(l, off)| {
+        if k == 0 { self.push_min(&mut acc, LevelStore::ZERO, -1); }
+        // The constraints not already satisfied, in the `LevelMap`'s order.
+        let acc: Vec<(Level, i64)> = acc.iter().map(|(l, &off)| (l.level, off)).filter(|&(l, off)| {
             let st = self.m.st();
             let ideal = st.lv.add_offset(l, (k - off).max(0) as u64);
             !st.lv.geq(&st.names, u, ideal)
-        });
+        }).collect();
         let mut inferred = LevelStore::ZERO;
         for &(l, off) in &acc {
             let lifted = self.m.st().lv.add_offset(l, (-off).max(0) as u64);
@@ -238,7 +256,7 @@ impl<C: Core> Elab<C> {
                 for &field in fields {
                     let ty = me.m.fdecl(me.m.fvar_id(field)).ty;
                     let ty = me.m.instantiate_mvars(ty);
-                    if !me.m.is_prop(ty) || me.fvars_of(ty).iter().any(|id| inds.iter().any(|&i| me.m.fvar_id(i) == *id)) {
+                    if !me.m.is_prop(ty)? || me.fvars_of(ty).iter().any(|id| inds.iter().any(|&i| me.m.fvar_id(i) == *id)) {
                         return Ok(false);
                     }
                 }
@@ -401,21 +419,29 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// `AccLevelState.push`: the constraint `l ≤ ?r + off`, the least offset kept for `l`.
+    fn push_min(&self, acc: &mut LeanMap<LevelKey, i64>, l: Level, off: i64) {
+        let st = self.m.st_ref();
+        let key = LevelKey { level: l, hash: st.lv.lean_hash(&st.names, l) };
+        let off = acc.get(&key).map_or(off, |&o| o.min(off));
+        acc.insert(key, off);
+    }
+
     /// Lean's `accLevel`: the constraints `u ≤ ?r + off` gives, `max` and `imax` taken apart.
-    fn acc_level(&mut self, u: Level, r: u32, off: i64, type_lmvars: &[u32], acc: &mut Vec<(Level, i64)>, field: Expr) -> R<()> {
+    fn acc_level(&mut self, u: Level, r: u32, off: i64, type_lmvars: &[u32], acc: &mut LeanMap<LevelKey, i64>, field: Expr) -> R<()> {
         match self.m.st_ref().lv.get(u) {
             LNode::Max(a, b) | LNode::IMax(a, b) => {
                 self.acc_level(a, r, off, type_lmvars, acc, field)?;
                 self.acc_level(b, r, off, type_lmvars, acc, field)
             }
             LNode::Param(_) => {
-                push_min(acc, u, off);
+                self.push_min(acc, u, off);
                 Ok(())
             }
             LNode::Succ(a) => self.acc_level(a, r, off - 1, type_lmvars, acc, field),
             LNode::Zero => {
                 if off < 0 {
-                    push_min(acc, LevelStore::ZERO, off);
+                    self.push_min(acc, LevelStore::ZERO, off);
                 }
                 Ok(())
             }
@@ -423,13 +449,15 @@ impl<C: Core> Elab<C> {
                 if i == r {
                     if off < 0 {
                         let upper = self.m.st().lv.add_offset(u, off.unsigned_abs());
-                        let inconsistent = format!("`: Level inequality `{} ≤ {}` is inconsistent.", self.inductive_level_text(upper), self.inductive_level_text(u));
-                        return self.throw_msg(crate::md!["Failed to infer universe level for resulting type due to the constructor argument `", field, inconsistent]);
+                        return self.throw_msg(crate::md![
+                            "Failed to infer universe level for resulting type due to the constructor argument `", field,
+                            "`: Level inequality `", MsgData::Level(upper), " ≤ ", MsgData::Level(u), "` is inconsistent.",
+                        ]);
                     }
                 } else if type_lmvars.contains(&i) {
-                    push_min(acc, u, off);
+                    self.push_min(acc, u, off);
                 } else if off < 0 {
-                    push_min(acc, LevelStore::ZERO, off);
+                    self.push_min(acc, LevelStore::ZERO, off);
                 }
                 Ok(())
             }
@@ -438,10 +466,20 @@ impl<C: Core> Elab<C> {
 
 }
 
-/// A constraint recorded at its lowest offset (Lean's `AccLevelState.push`).
-fn push_min(acc: &mut Vec<(Level, i64)>, l: Level, off: i64) {
-    match acc.iter_mut().find(|(m, _)| *m == l) {
-        Some(e) => e.1 = e.1.min(off),
-        None => acc.push((l, off)),
+/// A `LevelMap` key: the level with its Lean hash.
+#[derive(PartialEq, Eq)]
+struct LevelKey {
+    level: Level,
+    hash: u64,
+}
+
+impl LeanHash for LevelKey {
+    fn lean_hash(&self) -> u64 {
+        self.hash
     }
+}
+
+/// `indentD m`.
+fn indent_d(m: MsgData) -> MsgData {
+    MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, m])))
 }

@@ -685,7 +685,7 @@ impl<'a, H: Host> Q<'a, H> {
                     return Ok(self.app(raw, vec![ks, t]));
                 }
                 if self.is_token_antiquot(stx) && !self.is_escaped(stx) {
-                    let Stx::Atom(_, val) = arg(stx, 0) else { return Err("expected token".into()) };
+                    let Stx::Atom(_, val) = arg(stx, 0) else { return Err(super::Error::at(stx, "expected token")) };
                     let t = self.antiquot_term(stx);
                     let t = self.conv(&t)?;
                     let canonical = s_ident(self.n("canonical"));
@@ -699,7 +699,7 @@ impl<'a, H: Host> Q<'a, H> {
                 if self.suffix_splice_kind(stx).is_some() && !self.is_escaped(&self.canonical_antiquot(&arg(stx, 0)))
                     || self.splice_kind(stx).is_some() && !self.is_escaped(stx)
                 {
-                    return Err("unexpected antiquotation splice".into());
+                    return Err(super::Error::at(stx, "unexpected antiquotation splice"));
                 }
                 // `unescapeAntiquot`.
                 let mut args: Vec<Stx> = args.to_vec();
@@ -730,7 +730,7 @@ impl<'a, H: Host> Q<'a, H> {
                                     self.app(raw, vec![ks, val])
                                 }
                                 "sepBy" => {
-                                    let Stx::Atom(_, suffix) = arg(a, 1) else { return Err("unexpected antiquotation splice".into()) };
+                                    let Stx::Atom(_, suffix) = arg(a, 1) else { return Err(super::Error::at(a, "unexpected antiquotation splice")) };
                                     let sep = suffix.strip_suffix('*').unwrap_or(&suffix).to_string();
                                     let ks = self.q_names(&ks);
                                     let sep = self.str_lit(&sep);
@@ -1192,7 +1192,7 @@ impl<H: Host> Q<'_, H> {
                     return Ok(if unnamed || kinds.iter().all(|k| k.1) { Head::Unconditional(b) } else { Head::Antiquot(ks, b) });
                 }
                 if self.suffix_splice_kind(quoted).is_some() || self.splice_kind(quoted).is_some() {
-                    return Err("unexpected antiquotation splice".into());
+                    return Err(super::Error::at(quoted, "unexpected antiquotation splice"));
                 }
                 if quoted.args().len() == 1 && let Some(sk) = self.suffix_splice_kind(&arg(quoted, 0)) {
                     let inner = arg(&arg(quoted, 0), 0);

@@ -6,6 +6,8 @@ use super::simp::SRes;
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{Expr, E};
+use crate::md;
+use crate::meta::msg_data::MsgData;
 use crate::meta::{MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
@@ -102,8 +104,7 @@ impl<C: Core> Elab<C> {
         self.prune(&mut gs);
         self.m.set_lctx(lctx);
         if !gs.is_empty() {
-            use crate::meta::msg_data::MsgData;
-            return self.throw_msg(crate::md!["Tactic `conv` failed: There are unsolved goals\n", MsgData::goals(&gs)]);
+            return self.throw_msg(md!["Tactic `conv` failed: There are unsolved goals\n", MsgData::goals(&gs)]);
         }
         Ok((self.m.instantiate_mvars(rhs), self.m.instantiate_mvars(g)))
     }
@@ -125,9 +126,7 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal(goals)?;
         let (_, rhs) = self.conv_sides(g)?;
         let eq = self.conv_eq(lhs2, rhs)?;
-        let ng = self.new_goal_of(g, eq);
-        self.m.assign(g, ng);
-        goals[0] = self.mvar_id(ng);
+        goals[0] = self.replace_target_def_eq(g, eq)?;
         Ok(())
     }
 
@@ -163,8 +162,13 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// A conv tactic or sequence.
+    /// `evalTactic` on a conv tactic or sequence: under its reference and info node.
     fn eval_conv(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_conv_core(stx, gs))))
+    }
+
+    /// A conv tactic or sequence.
+    fn eval_conv_core(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         if let Some(&g) = goals.iter().find(|&&g| !self.m.is_assigned(g)) {
             self.enter_goal(g);
         }
@@ -194,26 +198,39 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         if k == kk.conv_lhs {
-            return self.conv_arg(-2, false, goals);
+            return self.conv_arg("lhs", -2, false, goals);
         }
         if k == kk.conv_rhs {
-            return self.conv_arg(-1, false, goals);
+            return self.conv_arg("rhs", -1, false, goals);
         }
         if k == kk.conv_arg {
             return self.conv_arg_stx(&stx.arg(1), goals);
         }
         if k == kk.conv_enter {
-            for (i, a) in stx.arg(2).args().iter().enumerate() {
-                if i % 2 == 0 {
-                    let a = a.arg(0);
-                    if a.kind() == self.k.conv_arg_arg {
-                        self.conv_arg_stx(&a, goals)?;
-                    } else if a.kind() == self.k.binder_ident {
-                        self.conv_ext(a.arg(0).ident_name(), goals)?;
-                    } else {
-                        return err("conv enter: pattern steps are not supported");
-                    }
-                }
+            // Lean's `evalEnter`: the state up to `[`, then each step as `arg` or `ext` with the state up to
+            // the next `,`.
+            let null = kk.null;
+            let head = Syntax::node(null, vec![stx.arg(0), stx.arg(1)]);
+            self.with_tactic_info(&head, k, goals, |_, _| Ok(()))?;
+            let items = stx.arg(2).args().to_vec();
+            for i in 0..items.len().div_ceil(2) {
+                let enter_arg = &items[2 * i];
+                let sep = items.get(2 * i + 1).cloned().unwrap_or_else(Syntax::missing);
+                let a = enter_arg.arg(0);
+                let step = if a.kind() == self.k.conv_arg_arg {
+                    Some(Syntax::node(self.k.conv_arg, vec![Syntax::atom("arg"), a]))
+                } else if a.kind() == self.k.binder_ident {
+                    Some(Syntax::node(self.k.conv_ext, vec![Syntax::atom("ext"), Syntax::node(null, vec![a])]))
+                } else {
+                    None
+                };
+                let node = Syntax::node(null, vec![enter_arg.clone(), sep]);
+                self.with_tactic_info(&node, k, goals, |me, gs| {
+                    me.with_ref(enter_arg, |me| match &step {
+                        Some(step) => me.eval_conv(step, gs),
+                        None => Ok(()),
+                    })
+                })?;
             }
             return Ok(());
         }
@@ -226,6 +243,9 @@ impl<C: Core> Elab<C> {
             }
             return Ok(());
         }
+        if k == kk.conv_fun {
+            return self.conv_fun(goals);
+        }
         if k == kk.conv_congr {
             return self.conv_congr_tac(goals);
         }
@@ -237,7 +257,7 @@ impl<C: Core> Elab<C> {
                 let g = me.main_goal(gs)?;
                 let (lhs, _) = me.conv_sides(g)?;
                 let (lhs2, prf, new) = me.with_synthesize(|el| el.elab_rewrite(g, lhs, rule, symm, &cfg))?;
-                let new = me.finish_rewrite_goals(new);
+                let new = me.finish_rewrite_goals(new)?;
                 me.conv_update_lhs(lhs2, prf, gs)?;
                 gs.splice(1..1, new);
                 Ok(())
@@ -281,12 +301,24 @@ impl<C: Core> Elab<C> {
             let lhs2 = self.m.whnf(lhs);
             return self.conv_change_lhs(lhs2, goals);
         }
-        if k == kk.conv_nested_tactic || k == kk.conv_nested_tactic_core {
+        if k == kk.conv_nested_tactic {
+            // Lean's `evalNestedTactic`: the main goal without its conversion annotation, focused.
             let g = self.main_goal(goals)?;
+            let t = self.goal_type(g);
+            let kind = self.m.n("_lhsGoal");
+            let g = match self.annotation(kind, t) {
+                Some(eq) => self.replace_target_def_eq(g, eq)?,
+                None => g,
+            };
             let mut inner = vec![g];
             self.eval_tactic(&stx.arg(2), &mut inner)?;
+            self.conv_remark(&mut inner)?;
             goals.splice(0..1, inner);
             return Ok(());
+        }
+        if k == kk.conv_nested_tactic_core {
+            self.eval_tactic(&stx.arg(2), goals)?;
+            return self.conv_remark(goals);
         }
         if k == kk.conv_conv_seq {
             let g = self.main_goal(goals)?;
@@ -323,9 +355,12 @@ impl<C: Core> Elab<C> {
                 let q = self.m.mk_lambda(&[a], qa)?;
                 let h = self.m.mk_lambda(&[a], ng)?;
                 let rhs2 = self.m.mk_forall(&[a], qa)?;
+                self.conv_resolve_rhs("ext", rhs, rhs2)?;
                 let u = self.m.get_level(d)?;
                 let proof = self.mk_const_app("forall_congr", &[u], &[d, p, q, h]);
-                self.conv_resolve(g, rhs, SRes { expr: rhs2, proof: Some(proof) }, vec![ng], goals)
+                self.m.assign(g, proof);
+                goals[0] = self.mvar_id(ng);
+                Ok(())
             })();
             self.m.set_lctx(saved);
             return r;
@@ -335,6 +370,9 @@ impl<C: Core> Elab<C> {
             let r = (|| {
                 let bi = crate::expr::BI::Default;
                 let f = self.m.st().lam(n, bi, d, b);
+                if !self.m.is_type_correct(f) {
+                    return err("failed to abstract let-expression, result is not type correct");
+                }
                 let a = self.m.push_local(n, d, None, bi, false);
                 let body = self.m.st().instantiate1(b, a);
                 let ty = self.m.infer(body)?;
@@ -344,7 +382,7 @@ impl<C: Core> Elab<C> {
                 let E::Lam(_, _, _, rb) = self.m.st_ref().get(f2) else { unreachable!() };
                 let rhs2 = self.m.st().mk(E::Let(n, d, v, rb, false));
                 if !self.m.is_def_eq(rhs, rhs2)? {
-                    return err("conv ext: failed to resolve the let body");
+                    return err("failed to go inside let-declaration, type error");
                 }
                 self.m.set_lctx(saved.clone());
                 let a = self.m.push_local(n, d, None, bi, false);
@@ -365,81 +403,123 @@ impl<C: Core> Elab<C> {
             return r;
         }
         let ty = self.m.infer(lhs)?;
-        let ty = self.m.whnf(ty);
+        let ty = self.whnf_d(ty);
         if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
-            return err("conv ext: function or arrow expected");
+            return self.throw_msg(md!["invalid 'ext' conv tactic, function or arrow expected", MsgData::indent_d(md![MsgData::Expr(lhs), " : ", MsgData::Expr(ty)])]);
         }
         let funext = self.m.n("funext");
         let mut inner = vec![g];
         self.apply_const_pub(funext, &mut inner)?;
         if inner.len() != 1 {
-            return err("conv ext: unexpected funext goals");
+            return err("'apply funext' unexpected result");
         }
-        inner[0] = self.intro1(inner[0], name)?;
+        let h = self.intro1(inner[0], name)?;
+        inner[0] = self.conv_mark(h)?;
         goals.splice(0..1, inner);
         Ok(())
     }
 
-    /// `arg @? -? i`.
+    /// Lean's `elabArg`: `arg @? -? i`, with `arg 0` the function (`congrFunN`).
     fn conv_arg_stx(&mut self, a: &Syntax, goals: &mut Goals) -> R<()> {
         let explicit = a.arg(0).nargs() > 0;
         let neg = a.arg(1).nargs() > 0;
         let Some(i) = a.arg(2).arg(0).atom_val().and_then(|n| n.parse::<i64>().ok()) else { return err("conv arg: index expected") };
         let i = if neg { -i } else { i };
         if i == 0 {
-            return err("conv: `arg 0` is not supported");
+            return self.conv_fun_n(goals);
         }
-        self.conv_arg(i, explicit, goals)
+        self.conv_arg("arg", i, explicit, goals)
+    }
+
+    /// Lean's `congrFunN`: `arg 0` selects the function of an application.
+    fn conv_fun_n(&mut self, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let (lhs, rhs) = self.conv_sides(g)?;
+        let lhs = self.cleanup_annotations(lhs);
+        if !matches!(self.m.st_ref().get(lhs), E::App(..)) {
+            return self.throw_msg(md!["invalid 'arg 0' conv tactic, application expected", MsgData::indent_expr(lhs)]);
+        }
+        let (f, xs) = self.m.st_ref().app_args(lhs);
+        let (f2, next) = self.conv_goal_for(f)?;
+        let mut proof = next;
+        for &x in &xs {
+            proof = self.mk_congr_fun(proof, x)?;
+        }
+        self.m.assign(g, proof);
+        let rhs2 = self.m.st().apps(f2, &xs);
+        self.conv_resolve_rhs("arg 0", rhs, rhs2)?;
+        goals[0] = self.mvar_id(next);
+        Ok(())
+    }
+
+    /// Lean's conv `fun`: select the function of an application `f a`.
+    fn conv_fun(&mut self, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let (lhs, rhs) = self.conv_sides(g)?;
+        let lhs = self.cleanup_annotations(lhs);
+        let E::App(f, a) = self.m.st_ref().get(lhs) else {
+            return self.throw_msg(md!["invalid 'fun' conv tactic, application expected", MsgData::indent_expr(lhs)]);
+        };
+        let (f2, next) = self.conv_goal_for(f)?;
+        let proof = self.mk_congr_fun(next, a)?;
+        self.m.assign(g, proof);
+        let rhs2 = self.m.st().app(f2, a);
+        self.conv_resolve_rhs("fun", rhs, rhs2)?;
+        goals[0] = self.mvar_id(next);
+        Ok(())
     }
 
     /// Lean's `congrArgN`: select a forall's domain or codomain, or an application's
     /// `i`-th argument (explicit ones unless `explicit`), counted from the end when negative.
-    fn conv_arg(&mut self, i: i64, explicit: bool, goals: &mut Goals) -> R<()> {
+    fn conv_arg(&mut self, tactic: &str, i: i64, explicit: bool, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let (lhs, rhs) = self.conv_sides(g)?;
         let lhs = self.cleanup_annotations(lhs);
         if let E::Pi(n, bi, d, b) = self.m.st_ref().get(lhs) {
+            if !(1..=2).contains(&i.abs()) {
+                return self.throw_msg(md![format!("invalid `{tactic}` conv tactic, index is out of bounds for pi type")]);
+            }
             let binder = crate::expr::BI::Default;
-            let (proof, next) = match i {
-                1 | -2 => {
-                    let (d2, next) = self.conv_goal_for(d)?;
-                    if !self.m.st_ref().has_loose_bvar(b, 0) {
-                        let refl = self.mk_eq_refl(b)?;
-                        let proof = self.mk_app_m("implies_congr", &[next, refl])?;
-                        let expr = self.m.st().pi(n, bi, d2, b);
-                        return self.conv_resolve(g, rhs, SRes { expr, proof: Some(proof) }, vec![next], goals);
-                    }
-                    if !self.m.is_prop(d) || !self.m.is_prop(lhs) {
-                        return err("conv arg: cannot select domain");
-                    }
-                    let pred = self.m.st().lam(n, binder, d, b);
-                    (self.mk_app_m("forall_prop_congr_dom", &[next, pred])?, next)
+            let (proof, next) = if i == 1 || i == -2 {
+                let (d2, next) = self.conv_goal_for(d)?;
+                if !self.m.st_ref().has_loose_bvar(b, 0) {
+                    let refl = self.mk_eq_refl(b)?;
+                    let proof = self.mk_app_m("implies_congr", &[next, refl])?;
+                    self.m.assign(g, proof);
+                    let rhs2 = self.m.st().pi(n, bi, d2, b);
+                    self.conv_resolve_rhs(tactic, rhs, rhs2)?;
+                    goals[0] = self.mvar_id(next);
+                    return Ok(());
                 }
-                2 | -1 => {
-                    let saved = self.m.lctx();
-                    let r: R<_> = (|| {
-                        let name = self.intro_name(None, n);
-                        let a = self.m.push_local(name, d, None, binder, false);
-                        let qa = self.m.st().instantiate1(b, a);
-                        let (qb, next) = self.conv_goal_for(qa)?;
-                        let p = self.m.st().lam(n, binder, d, b);
-                        let q = self.m.mk_lambda(&[a], qb)?;
-                        let h = self.m.mk_lambda(&[a], next)?;
-                        let u = self.m.get_level(d)?;
-                        let v = self.m.get_level(qa)?;
-                        Ok((self.mk_const_app("pi_congr", &[u, v], &[d, p, q, h]), next))
-                    })();
-                    self.m.set_lctx(saved);
-                    r?
+                if !self.m.is_prop(b)? || !self.m.is_prop(lhs)? {
+                    return self.throw_msg(md![format!("`{tactic}` conv tactic failed, cannot select domain")]);
                 }
-                _ => return err("conv arg: index out of bounds for pi type"),
+                let pred = self.m.st().lam(n, binder, d, b);
+                (self.mk_app_m("forall_prop_congr_dom", &[next, pred])?, next)
+            } else {
+                let saved = self.m.lctx();
+                let r: R<_> = (|| {
+                    let name = self.intro_name(None, n);
+                    let a = self.m.push_local(name, d, None, binder, false);
+                    let qa = self.m.st().instantiate1(b, a);
+                    let (qb, next) = self.conv_goal_for(qa)?;
+                    let p = self.m.st().lam(n, binder, d, b);
+                    let q = self.m.mk_lambda(&[a], qb)?;
+                    let h = self.m.mk_lambda(&[a], next)?;
+                    let u = self.m.get_level(d)?;
+                    let v = self.m.get_level(qa)?;
+                    Ok((self.mk_const_app("pi_congr", &[u, v], &[d, p, q, h]), next))
+                })();
+                self.m.set_lctx(saved);
+                r?
             };
-            let ty = self.m.infer(proof)?;
-            let Some((_, _, expr)) = self.match_eq(ty) else { return err("conv arg: expected congruence equality") };
-            return self.conv_resolve(g, rhs, SRes { expr, proof: Some(proof) }, vec![next], goals);
+            self.conv_resolve_from_proof(tactic, rhs, proof)?;
+            self.m.assign(g, proof);
+            goals[0] = self.mvar_id(next);
+            return Ok(());
         }
         if !matches!(self.m.st_ref().get(lhs), E::App(..)) {
-            return err("conv arg: application expected");
+            return self.throw_msg(md![format!("invalid `{tactic}` conv tactic, application or implication expected"), MsgData::indent_expr(lhs)]);
         }
         let (f, xs) = self.m.st_ref().app_args(lhs);
         let idxs: Vec<usize> = if explicit {
@@ -462,39 +542,108 @@ impl<C: Core> Elab<C> {
         let n = idxs.len() as i64;
         let j = if i > 0 { i - 1 } else { i + n };
         if j < 0 || j >= n {
-            return err("conv arg: index out of bounds");
+            let what = if explicit { "argument(s)" } else { "explicit argument(s)" };
+            return self.throw_msg(md![format!("invalid `{tactic}` tactic, application has {n} {what} but the index is out of bounds")]);
         }
         let idx = idxs[j as usize];
         let f2 = self.m.st().apps(f, &xs[..idx]);
         let tag = self.m.mdecl(g).user_name;
-        let (r, new) = self.conv_congr(f2, &xs[idx..], true, tag)?;
-        self.conv_resolve(g, rhs, r, new, goals)
+        let (proof, new) = self.conv_congr(tactic, f2, &xs[idx..], true, tag)?;
+        self.conv_resolve_from_proof(tactic, rhs, proof)?;
+        self.m.assign(g, proof);
+        let new: Vec<u32> = new.into_iter().map(|h| self.mvar_id(h)).collect();
+        goals.splice(0..1, new);
+        Ok(())
     }
 
-    /// Lean's conv `congr` on an application: a conversion goal for each explicit argument.
+    /// Lean's conv `congr`: `implies_congr` on an implication, else a conversion goal for each
+    /// explicit argument of an application.
     fn conv_congr_tac(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let (lhs, rhs) = self.conv_sides(g)?;
         let lhs = self.cleanup_annotations(lhs);
+        if let E::Pi(_, _, d, b) = self.m.st_ref().get(lhs)
+            && !self.m.st_ref().has_loose_bvar(b, 0)
+            && self.m.is_prop(d)?
+            && self.m.is_prop(b)?
+        {
+            let implies_congr = self.m.n("implies_congr");
+            let mut inner = vec![g];
+            self.apply_const_pub(implies_congr, &mut inner)?;
+            let &[g1, g2, _, _] = inner.as_slice() else { return err("'apply implies_congr' unexpected result") };
+            let g1 = self.conv_mark(g1)?;
+            let g2 = self.conv_mark(g2)?;
+            goals.splice(0..1, [g1, g2]);
+            return Ok(());
+        }
         if !matches!(self.m.st_ref().get(lhs), E::App(..)) {
-            return err("conv congr: application expected");
+            return self.throw_msg(md!["invalid 'congr' conv tactic, application or implication expected", MsgData::indent_expr(lhs)]);
         }
         let (f, xs) = self.m.st_ref().app_args(lhs);
         let tag = self.m.mdecl(g).user_name;
-        let (r, new) = self.conv_congr(f, &xs, false, tag)?;
-        self.conv_resolve(g, rhs, r, new, goals)
-    }
-
-    /// Lean's `resolveRhsFromProof`, then `g` proved by the congruence step `r` and replaced by the
-    /// goals `new`.
-    fn conv_resolve(&mut self, g: u32, rhs: Expr, r: SRes, new: Vec<Expr>, goals: &mut Goals) -> R<()> {
-        if !self.m.is_def_eq(rhs, r.expr)? {
-            return err("conv: failed to resolve the right-hand side");
-        }
-        let prf = self.get_proof(r)?;
-        self.m.assign(g, prf);
+        let (proof, new) = self.conv_congr("congr", f, &xs, false, tag)?;
+        self.conv_resolve_from_proof("congr", rhs, proof)?;
+        self.m.assign(g, proof);
         let new: Vec<u32> = new.into_iter().map(|h| self.mvar_id(h)).collect();
         goals.splice(0..1, new);
         Ok(())
+    }
+
+    /// Lean's `markAsConvGoal`: `g` with its target annotated as a conversion goal.
+    fn conv_mark(&mut self, g: u32) -> R<u32> {
+        let t = self.goal_type(g);
+        let kind = self.m.n("_lhsGoal");
+        if self.annotation(kind, t).is_some() {
+            return Ok(g);
+        }
+        let t = self.mk_lhs_goal(t);
+        self.replace_target_def_eq(g, t)
+    }
+
+    /// Lean's `mkLHSGoal`: the equality `t` (in weak head normal form unless it is one) annotated as a
+    /// conversion goal.
+    fn mk_lhs_goal(&mut self, t: Expr) -> Expr {
+        let t = if self.eq_args(t).is_some() { t } else { self.m.whnf(t) };
+        let kind = self.m.n("_lhsGoal");
+        self.mk_annotation(kind, t)
+    }
+
+    /// Lean's `remarkAsConvGoal`: each unsolved goal `⊢ a = ?m …` marked as a conversion goal.
+    fn conv_remark(&mut self, goals: &mut Goals) -> R<()> {
+        self.prune(goals);
+        for i in 0..goals.len() {
+            let g = goals[i];
+            let t = self.goal_type(g);
+            let Some((_, _, rhs)) = self.match_eq(t) else { continue };
+            let head = self.m.st_ref().app_fn(rhs);
+            if matches!(self.m.st_ref().get(head), E::MVar(_)) {
+                let t = self.mk_lhs_goal(t);
+                goals[i] = self.replace_target_def_eq(g, t)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Lean's `resolveRhs`: the conversion goal's `?rhs` unified with the selected right-hand side.
+    fn conv_resolve_rhs(&mut self, tactic: &str, rhs: Expr, rhs2: Expr) -> R<()> {
+        if !self.is_def_eq_guarded(rhs, rhs2) {
+            return self.throw_msg(md![
+                format!("invalid `{tactic}` conv tactic, failed to resolve"),
+                MsgData::indent_expr(rhs),
+                "\n=?=",
+                MsgData::indent_expr(rhs2)
+            ]);
+        }
+        Ok(())
+    }
+
+    /// Lean's `resolveRhsFromProof`: `resolveRhs` with the right-hand side of `proof`'s equality.
+    pub(super) fn conv_resolve_from_proof(&mut self, tactic: &str, rhs: Expr, proof: Expr) -> R<()> {
+        let ty = self.m.infer(proof)?;
+        let ty = self.m.whnf(ty);
+        let Some((_, _, rhs2)) = self.eq_args(ty) else {
+            return self.throw_msg(md![format!("`{tactic}` conv tactic failed, equality expected")]);
+        };
+        self.conv_resolve_rhs(tactic, rhs, rhs2)
     }
 }

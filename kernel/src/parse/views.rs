@@ -481,6 +481,7 @@ impl Input {
             i += 1;
         }
         self.views.base = modules.len();
+        self.forget_fingerprints();
         Ok(())
     }
     /// The base declaration `n` belongs to base module `module`: only modules importing it see `n`. Give it before
@@ -608,13 +609,14 @@ impl Input {
         }
         self.screen_copy_name(n)
     }
-    /// Only [`Input::declaration_name`] makes names with the reserved component [`COPY`]. An unknown handle is
-    /// left to the declaration's own validation.
+    /// Only [`Input::declaration_name`] makes names with the reserved component [`COPY`]: a copy minted in the current
+    /// view, or an installed copy that the view resolves a display name to, which the declaration then redeclares.
+    /// An unknown handle is left to the declaration's own validation.
     pub(crate) fn screen_copy_name(&self, n: Name) -> Result<()> {
         if self.env.name_keys.try_get(n as usize).is_none() {
             return Ok(());
         }
-        if has_copy_component(&self.env, n) && !self.views.minted.contains_key(&n) {
+        if has_copy_component(&self.env, n) && !self.views.minted.contains_key(&n) && !self.views.copy_of.contains_key(&n) {
             return Err(format!("invalid declaration '{}', it uses the reserved component '{COPY}'", self.env.names[n as usize]).into());
         }
         Ok(())

@@ -45,6 +45,8 @@ pub(super) struct StructureView {
     name: Name,
     pub reference: Syntax,
     pub(super) ctor: Name,
+    /// The constructor's `CtorView.ref`: its name, or the structure's name when it has none.
+    ctor_ref: Syntax,
     parents: Vec<StructureParentView>,
     legacy_result: Option<Syntax>,
     pub(super) fields: Vec<StructureFieldView>,
@@ -89,6 +91,8 @@ struct Constructor {
     name: Name,
     ty: Expr,
     binders: Vec<(usize, BI)>,
+    /// The constructor's syntax (`CtorView.ref`), the declaration's for a structure's.
+    reference: Syntax,
 }
 
 /// An inherited structure and its constructor-valued local.
@@ -211,6 +215,45 @@ impl<C: Core> Elab<C> {
     /// `structure`): its types, then their constructors in order. The types share the first header's parameters
     /// (`checkHeaders`), each header's own parameters checked against them; the indices every constructor of the
     /// block keeps fixed become parameters, the resulting universe is inferred from all the constructors.
+    /// Lean's `checkNoInductiveNameConflicts`: the block's type names and constructor names (private ones as their
+    /// user names) are distinct, else an error logged at the first and thrown at the second.
+    pub(super) fn check_no_inductive_name_conflicts(&mut self, views: &[IndView], coinductive: bool) -> R<()> {
+        let decl = if coinductive { "coinductive predicate" } else { "inductive type" };
+        let mut unique: rustc_hash::FxHashMap<Name, (bool, Syntax)> = Default::default();
+        for v in views {
+            let ty = self.private_to_user(v.name);
+            let id = v.d.arg(1);
+            if let Some((prev_is_type, prev)) = unique.get(&ty).cloned() {
+                let kinds = if prev_is_type { format!("multiple {decl}s") } else { format!("an {decl} and a constructor") };
+                let msg = format!("Cannot define {kinds} with the same name `{}`", self.m.st_ref().names.display(ty));
+                return self.throw_errors_at(&prev, &id, msg);
+            }
+            unique.insert(ty, (true, id));
+            let ctors: Vec<(Name, Syntax)> = match v.ctors {
+                // The views' constructor names (`CtorView.declName`), before any check of them.
+                Ctors::Inductive(cs) => cs.args().iter().map(|c| (self.user_ctor_name(v.user_name, &c.arg(3), &c.arg(2)), c.arg(3))).collect(),
+                Ctors::Structure { view, .. } => vec![(view.ctor, view.ctor_ref.clone())],
+            };
+            for (ctor, id) in ctors {
+                let ctor = self.private_to_user(ctor);
+                if let Some((prev_is_type, prev)) = unique.get(&ctor).cloned() {
+                    // Lean's text here is a plain string literal: `{declString}` is not interpolated.
+                    let kinds = if prev_is_type { "an {declString} and a constructor" } else { "multiple constructors" };
+                    let msg = format!("Cannot define {kinds} with the same name `{}`", self.m.st_ref().names.display(ctor));
+                    return self.throw_errors_at(&prev, &id, msg);
+                }
+                unique.insert(ctor, (false, id));
+            }
+        }
+        Ok(())
+    }
+
+    /// `throwErrorsAt init cur msg`: `msg` logged at `init`, then thrown at `cur`.
+    fn throw_errors_at(&mut self, init: &Syntax, cur: &Syntax, msg: String) -> R<()> {
+        self.log_at(init, super::log::Severity::Error, msg.clone().into())?;
+        self.with_ref(cur, |_| err(msg))
+    }
+
     pub(super) fn elab_inductives(&mut self, views: &[IndView], vars: &[Var], unsafe_: bool) -> R<InductiveBlock> {
         std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.section_fvars.clear();
@@ -342,7 +385,8 @@ impl<C: Core> Elab<C> {
                         t = me.check_ctor_param_occs(t, &inds, &params)?;
                         let ctx = me.m.lctx();
                         let (_, result) = me.m.forall_telescope_reducing(t);
-                        let result_check = me.check_ctor_result(cname, ind, result);
+                        // `throwNamedErrorAt ctorType`.
+                        let result_check = me.with_ref(cty_stx.as_ref().expect("a constructor type"), |me| me.check_ctor_result(cname, ind, result));
                         me.m.set_lctx(ctx);
                         result_check?;
                     }
@@ -360,7 +404,7 @@ impl<C: Core> Elab<C> {
                 let cty = self.m.mk_forall(&xs, t)?;
                 let cty = self.reorder_ctor_args(cty, ind)?;
                 self.m.set_lctx(lctx);
-                ctors.push(Constructor { name: cname, ty: cty, binders });
+                ctors.push(Constructor { name: cname, ty: cty, binders, reference: c.clone() });
             }
             ctors_of.push(ctors);
         }
@@ -804,7 +848,7 @@ impl<C: Core> Elab<C> {
         members.state.parent_locals = members.parent_locals;
         members.state.ancestors = members.ancestors;
         self.m.set_lctx(lctx);
-        Ok((Constructor { name: cname, ty: t, binders: overrides }, members.state))
+        Ok((Constructor { name: cname, ty: t, binders: overrides, reference: view.ctor_ref.clone() }, members.state))
     }
 
     /// `t` with the domain of its `i`-th binder `autoParam.{u} d c` for each `(i, c, u)`.
@@ -1511,7 +1555,7 @@ impl<C: Core> Elab<C> {
                 let overrides = &field.param_overrides;
                 if overrides.iter().any(|&(p, _)| p >= np) { return err(failure(el, "too many structure parameter overrides")); }
                 let d = el.m.consume_type_annotations(d);
-                let is_prop = el.m.is_prop(d);
+                let is_prop = el.m.is_prop(d)?;
                 if predicate && !is_prop {
                     let names = &el.m.st_ref().names;
                     let header = format!("failed to generate projection `{}` for the 'Prop'-valued type `{}`, field must be a proof, but it has type",
@@ -1581,7 +1625,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.st().beta(ty, &args);
             let ty = self.reduce_field_projs(ty, ancestors);
             let ty = self.eta_struct_reduce(ty, ancestors)?;
-            let is_prop = self.m.is_prop(ty);
+            let is_prop = self.m.is_prop(ty)?;
             let mut ty = self.m.mk_forall(&[source], ty)?;
             let instance = class && self.m.info().classes.contains_key(&parent);
             if instance {

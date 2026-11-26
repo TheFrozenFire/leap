@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 enum Component { Str(String), Num(u64) }
 type WireName = Vec<Component>;
 
@@ -80,9 +80,6 @@ enum Request {
     RegisterModule { index: u32, name: String },
     /// Install a module from its kernel section, over its imports already installed.
     ImportSection(NativeModule, SectionAt),
-    /// Install a dependency from stock's declarations, the trusted lean4export fragment of the module
-    /// (`fragment::module_fragment`), and answer its kernel section (BLAKE3, then the bytes).
-    BootstrapModule(NativeModule, #[serde(with = "bytes")] Vec<u8>),
     /// Write the dependencies' kernel image to the path: a fresh kernel's replay of their bootstrap sections, in order.
     WriteBootstrapImage(std::path::PathBuf, Vec<(NativeModule, SectionAt)>),
     /// Take the dependencies' kernel image at the path, of their bootstrap sections `(index, hash)` in replay order, as
@@ -115,6 +112,8 @@ struct Response {
     instructions: u64,
     /// The worker's [`crate::instr::cpu_times`].
     cpu: [u64; 2],
+    /// The worker's cycles since it started.
+    cycles: u64,
 }
 
 /// Byte payloads on the wire as one length and the raw bytes (serde's own `Vec<u8>` goes element by element).
@@ -205,7 +204,7 @@ impl BuildKernel {
         let mut worker = Worker {
             output: BufReader::new(child.stdout.take().expect("piped stdout")),
             input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, deferred_failure: None,
-            kept: Kept::default(), report: None, refused: Vec::new(),
+            kept: Kept::default(), report: None, refused: Vec::new(), refused_before: Default::default(),
         };
         worker.read_done()??;
         Ok(Self::Background(worker))
@@ -231,7 +230,9 @@ impl BuildKernel {
             Self::Background(w) => {
                 w.finish()?;
                 w.kept.resolve(env);
-                let mut batch = w.kept.unchecked(pending, env);
+                let forms = w.kernel_forms(env, pending);
+                let pending: Vec<&Const> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
+                let mut batch = w.kept.unchecked(&pending, env);
                 batch.extend_from_slice(candidates);
                 w.request(&Request::Tentative(Writer::transport(st, &batch)));
                 w.done()?;
@@ -271,6 +272,28 @@ impl BuildKernel {
         self.submit(st, env, &kept)
     }
 
+    /// A declaration the elaborator refuses before the kernel sees it, as the kernel refuses one it checks after its
+    /// command (`addDeclCore`'s checking task): its error `message`, and `fallback` with the constant the kernel takes
+    /// instead (`replacement`; none when the declaration's own constant, an axiom at its type, is the replacement).
+    pub fn refuse(&mut self, n: Name, message: String, fallback: Fallback, replacement: Option<Const>) {
+        match self {
+            Self::Background(w) => { w.refused_before.insert(n, (message, fallback, replacement)); }
+            #[cfg(test)]
+            Self::Local(_) => {}
+        }
+    }
+
+    /// The kernel holds `replacement` (`addAsAxiom`'s axiom) for the constant of name `n` that `env` has, a
+    /// declaration the kernel refused that the elaborator keeps as Lean's preliminary constant: that installation is
+    /// `replacement` wherever the kernel checks it again.
+    pub fn hold(&mut self, env: &Env, n: Name, replacement: Const) {
+        match self {
+            Self::Background(w) => { w.kept.held.insert(env.index_of(n).expect("an installed constant"), replacement); }
+            #[cfg(test)]
+            Self::Local(_) => {}
+        }
+    }
+
     /// Queue completed declarations while elaboration continues. `finish` is required before accepting the module.
     pub fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         match self {
@@ -294,6 +317,16 @@ impl BuildKernel {
     pub fn take_refusals(&mut self) -> Vec<Refusal> {
         match self {
             Self::Background(w) => std::mem::take(&mut w.refused),
+            #[cfg(test)]
+            Self::Local(_) => Vec::new(),
+        }
+    }
+
+    /// The refusals of the declarations named `names` among those taken so far, once; the others stay for
+    /// `take_refusals`. With `finish` first, those of everything the caller submitted (a command Lean code runs).
+    pub fn take_refusals_of(&mut self, st: &Store, names: &[Name]) -> Vec<Refusal> {
+        match self {
+            Self::Background(w) => take_named(&mut w.refused, &names.iter().map(|&n| name(st, n)).collect::<Vec<_>>()),
             #[cfg(test)]
             Self::Local(_) => Vec::new(),
         }
@@ -357,21 +390,6 @@ impl BuildKernel {
                 w.finish()?;
                 w.request(&Request::ImportSection(module, section));
                 w.done().map(|_| ())
-            }
-            #[cfg(test)]
-            Self::Local(_) => unreachable!("file builds use the kernel process"),
-        }
-    }
-
-    /// Install the dependency `module` from stock's declarations, its `fragment`: its kernel section's BLAKE3 and bytes.
-    pub fn bootstrap_module(&mut self, module: NativeModule, fragment: Vec<u8>) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
-        match self {
-            Self::Background(w) => {
-                w.finish()?;
-                w.request(&Request::BootstrapModule(module, fragment));
-                let mut bytes = w.done()?;
-                let section = bytes.split_off(32);
-                Ok((bytes.try_into().expect("a section hash"), section))
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -451,7 +469,7 @@ impl BuildKernel {
         }
     }
 
-    pub fn declared(&mut self, st: &Store, env: &Env, n: Name) -> bool {
+    pub fn declared(&mut self, st: &Store, n: Name) -> bool {
         match self {
             Self::Background(w) => {
                 let response = (|| {
@@ -459,7 +477,7 @@ impl BuildKernel {
                     w.request(&Request::Declared(name(st, n)));
                     w.done()
                 })().expect("kernel process availability");
-                if response == [1] { w.kept.confirm_name(env, n); true } else { false }
+                response == [1]
             }
             #[cfg(test)]
             Self::Local(k) => k.declared(st, n),
@@ -485,7 +503,7 @@ impl BuildKernel {
                 }
                 // A layer, confirmed by position once the caller has added them.
                 w.kept.tentative.push(Layer { names: out.iter().map(|c| c.name).collect(), keys: Vec::new() });
-                w.kept.unresolved.extend(out.iter().map(|c| c.name));
+                w.kept.unresolved.extend(out.iter().map(|c| (c.name, None)));
                 Ok(out)
             }
             #[cfg(test)]
@@ -515,35 +533,65 @@ pub struct Worker {
     input: BufWriter<ChildStdin>,
     output: BufReader<ChildStdout>,
     /// The submitted batch awaiting its reply: each declaration's name, key and wire name.
-    pending: Option<Vec<(Name, Confirmed, WireName)>>,
+    pending: Option<Vec<(Name, Option<Confirmed>, WireName)>>,
     deferred_failure: Option<String>,
     kept: Kept,
     /// The declarations the kernel refused in submitted batches, with their replacements, for the elaborator.
     refused: Vec<Refusal>,
     /// The structured exception of the last refusal.
     report: Option<super::report::Report>,
+    /// Declarations the elaborator refused before the kernel saw them (`BuildKernel::refuse`): their message,
+    /// replacement, and the constant the kernel takes instead (none for the declaration's own axiom view).
+    refused_before: rustc_hash::FxHashMap<Name, (String, Fallback, Option<Const>)>,
 }
 
-/// A constant the kernel has: by its position in the elaborator's environment (modules that do not see each other
-/// may each declare a constant of one name), by name while it is not there (a realization's).
+/// A constant the kernel checked: the elaborator's environment's constant at a position, as itself (modules that do
+/// not see each other may each declare a constant of one name); the axiom it holds for that position
+/// (`BuildKernel::hold`); a constant of a name the environment does not have (a realization's).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Confirmed {
     At(usize),
+    Held(usize),
     Named(Name),
 }
 
-fn key(env: &Env, n: Name) -> Confirmed {
-    env.index_of(n).map_or(Confirmed::Named(n), Confirmed::At)
+/// Whether `a` and `b` are one constant: the same name, universe parameters, kind, type and value.
+fn same(a: &Const, b: &Const) -> bool {
+    a.name == b.name && a.lparams == b.lparams && a.ty == b.ty && a.value() == b.value() && a.unsafe_ == b.unsafe_
+        && std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
 }
 
 impl Worker {
+    /// The constants the kernel holds instead of the installations among `cs` (`BuildKernel::hold`).
+    fn kernel_forms(&self, env: &Env, cs: &[&Const]) -> Vec<Option<Const>> {
+        cs.iter().map(|&c| env.index_of(c.name).filter(|&i| std::ptr::eq(env.at(i), c)).and_then(|i| self.kept.held.get(&i)).cloned()).collect()
+    }
+
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
         self.kept.resolve(env);
-        let cs = self.kept.unchecked(cs, env);
+        let forms = self.kernel_forms(env, cs);
+        let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
+        // A declaration the elaborator refused is the refusal it recorded, and the kernel checks its replacement.
+        let mut replacements = Vec::new();
+        let mut kept_cs = Vec::with_capacity(cs.len());
+        for &c in &cs {
+            match self.refused_before.remove(&c.name) {
+                Some((message, fallback, replacement)) => {
+                    self.refused.push(Refusal { name: name(st, c.name), message, report: None, fallback });
+                    match replacement {
+                        Some(r) => replacements.push(r),
+                        None => kept_cs.push(c),
+                    }
+                }
+                None => kept_cs.push(c),
+            }
+        }
+        let cs: Vec<&Const> = kept_cs.into_iter().chain(replacements.iter()).collect();
+        let cs = self.kept.unchecked(&cs, env);
         if cs.is_empty() { return Ok(()) }
         self.request(&Request::Check(Writer::transport(st, &cs)));
-        self.pending = Some(cs.iter().map(|c| (c.name, key(env, c.name), name(st, c.name))).collect());
+        self.pending = Some(cs.iter().map(|c| (c.name, self.kept.key(env, c), name(st, c.name))).collect());
         Ok(())
     }
     // A transport failure loses the kernel environment. Panic in the active module or stand-in
@@ -560,8 +608,9 @@ impl Worker {
 
     /// The outer result covers the protocol. The inner result is the kernel's check.
     fn read_done(&mut self) -> Result<Result<Vec<u8>, String>, String> {
-        let Response { result, report, instructions, cpu } = receive(&mut self.output)?;
+        let Response { result, report, instructions, cpu, cycles } = receive(&mut self.output)?;
         crate::instr::set_background(instructions);
+        crate::instr::set_background_cycles(cycles);
         crate::instr::set_background_cpu_times(cpu);
         // The last refusal's exception stays until it is taken: an `addAsAxiom` checked after the refusal does not
         // clear it.
@@ -584,7 +633,7 @@ impl Worker {
         let mut layer = Layer { names: Vec::with_capacity(names.len()), keys: Vec::new() };
         for (n, k, wire) in names {
             layer.names.push(n);
-            if !refused.iter().any(|r| r.fallback == Fallback::None && r.name == wire) && self.kept.confirm(k) {
+            if let Some(k) = k && !refused.iter().any(|r| r.fallback == Fallback::None && r.name == wire) && self.kept.confirm(k) {
                 layer.keys.push(k);
             }
         }
@@ -599,8 +648,11 @@ impl Worker {
 struct Kept {
     confirmed: FxHashSet<Confirmed>,
     /// Constants the kernel has that the elaborator's environment does not have yet: an inductive block's, a
-    /// tentative batch's candidates until they are published.
-    unresolved: Vec<Name>,
+    /// tentative batch's candidates until they are published, with the position the name had when they were checked.
+    unresolved: Vec<(Name, Option<usize>)>,
+    /// The axioms the kernel holds for installations of the module's environment, by their positions
+    /// (`BuildKernel::hold`).
+    held: rustc_hash::FxHashMap<usize, Const>,
     /// What was confirmed since the module started, which a module rollback discards.
     module: Option<Vec<Confirmed>>,
     /// The open tentative layers, oldest first.
@@ -620,24 +672,40 @@ impl Kept {
         if new && let Some(module) = &mut self.module { module.push(k); }
         new
     }
-    /// Confirm `n` as the environment has it, as part of the open layer that holds it.
-    fn confirm_name(&mut self, env: &Env, n: Name) {
-        let k = key(env, n);
+    /// What a check of `c` confirms: the environment's constant at its name's position, the axiom held for that
+    /// position, or the name the environment does not have; nothing for another constant of a name the environment
+    /// has.
+    fn key(&self, env: &Env, c: &Const) -> Option<Confirmed> {
+        let Some(i) = env.index_of(c.name) else { return Some(Confirmed::Named(c.name)) };
+        if same(env.at(i), c) {
+            Some(Confirmed::At(i))
+        } else if self.held.get(&i).is_some_and(|h| same(h, c)) {
+            Some(Confirmed::Held(i))
+        } else {
+            None
+        }
+    }
+    /// Confirm `k` as part of the open layer that holds `n`.
+    fn confirm_in_layer(&mut self, n: Name, k: Confirmed) {
         if self.confirm(k) && let Some(layer) = self.tentative.iter_mut().find(|l| l.names.contains(&n)) {
             layer.keys.push(k);
         }
     }
-    /// Confirm by position what the kernel has that the environment has now.
+    /// Confirm by position what the kernel has that the environment has added since it was checked: the published
+    /// constant, or the held axiom when the kernel holds one for that position.
     fn resolve(&mut self, env: &Env) {
-        for n in std::mem::take(&mut self.unresolved) {
+        for (n, checked_at) in std::mem::take(&mut self.unresolved) {
             match env.index_of(n) {
-                Some(_) => self.confirm_name(env, n),
-                None => self.unresolved.push(n),
+                Some(i) if Some(i) != checked_at => {
+                    let k = if self.held.contains_key(&i) { Confirmed::Held(i) } else { Confirmed::At(i) };
+                    self.confirm_in_layer(n, k);
+                }
+                _ => self.unresolved.push((n, checked_at)),
             }
         }
     }
     fn unchecked<'a>(&self, cs: &[&'a Const], env: &Env) -> Vec<&'a Const> {
-        unchecked(cs, env, &self.confirmed)
+        unchecked(cs, |c| self.key(env, c).is_some_and(|k| self.confirmed.contains(&k)))
     }
     fn in_module(&self) -> bool {
         self.module.is_some()
@@ -645,6 +713,7 @@ impl Kept {
     fn begin_module(&mut self) {
         assert!(self.module.is_none());
         self.module = Some(Vec::new());
+        self.held.clear();
     }
     fn commit_module(&mut self) {
         self.module.take().expect("active module");
@@ -656,10 +725,12 @@ impl Kept {
     /// A batch the worker installed as a tentative layer: what the environment has is confirmed by position, the
     /// rest once it is published.
     fn add_layer(&mut self, env: &Env, batch: &[&Const]) {
-        let names: Vec<Name> = batch.iter().map(|c| c.name).collect();
-        self.tentative.push(Layer { names: names.clone(), keys: Vec::new() });
-        for n in names {
-            if env.index_of(n).is_some() { self.confirm_name(env, n) } else { self.unresolved.push(n) }
+        self.tentative.push(Layer { names: batch.iter().map(|c| c.name).collect(), keys: Vec::new() });
+        for &c in batch {
+            match self.key(env, c) {
+                Some(Confirmed::Named(_)) | None => self.unresolved.push((c.name, env.index_of(c.name))),
+                Some(k) => self.confirm_in_layer(c.name, k),
+            }
         }
     }
     /// The depth of the first open layer holding any of `names`.
@@ -674,7 +745,7 @@ impl Kept {
         let names: Vec<Name> = layers.into_iter().flat_map(|l| l.names).collect();
         for k in &keys { self.confirmed.remove(k); }
         if let Some(module) = &mut self.module { module.retain(|k| !keys.contains(k)); }
-        self.unresolved.retain(|n| !names.contains(n));
+        self.unresolved.retain(|(n, _)| !names.contains(n));
         names
     }
     /// The open layers are part of the module now.
@@ -685,13 +756,13 @@ impl Kept {
 
 /// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
-    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::BootstrapModule(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Quit)
+    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Quit)
 }
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
 /// packet's binary encoding. A block already checked at its inductive command needs no second packet.
-fn unchecked<'a>(cs: &[&'a Const], env: &Env, confirmed: &FxHashSet<Confirmed>) -> Vec<&'a Const> {
-    let pending: Vec<_> = cs.iter().copied().filter(|c| !confirmed.contains(&key(env, c.name))).collect();
+fn unchecked<'a>(cs: &[&'a Const], confirmed: impl Fn(&Const) -> bool) -> Vec<&'a Const> {
+    let pending: Vec<_> = cs.iter().copied().filter(|c| !confirmed(c)).collect();
     if pending.iter().all(|c| !matches!(c.kind, Kind::Induct { .. } | Kind::Ctor { .. } | Kind::Rec { .. })) {
         return pending;
     }
@@ -705,7 +776,7 @@ fn unchecked<'a>(cs: &[&'a Const], env: &Env, confirmed: &FxHashSet<Confirmed>) 
         _ => None,
     };
     let needed: FxHashSet<_> = pending.iter().filter_map(|c| block(c)).collect();
-    cs.iter().copied().filter(|c| !confirmed.contains(&key(env, c.name)) || block(c).is_some_and(|b| needed.contains(&b))).collect()
+    cs.iter().copied().filter(|c| !confirmed(c) || block(c).is_some_and(|b| needed.contains(&b))).collect()
 }
 
 impl Drop for Worker {
@@ -728,16 +799,18 @@ fn decode(st: &mut Option<Store>, bytes: &[u8]) -> Vec<Const> {
 }
 
 fn run(input: &mut impl Read, output: &mut impl Write) -> Result<(), String> {
+    // The cycle counter starts with the worker.
+    crate::instr::cycles_with_threads();
     let start = crate::instr::count_with_threads();
     // Every module the build imports arrives as a section, its dependencies' as their bootstrap sections.
     let mut kernel = Kernel::empty(std::num::NonZeroUsize::MIN);
     // Retain declarations and handles beside the elaborator, without bootstrap value caches or freed pages.
     kernel.input.flush().map_err(|e| e.to_string())?;
     release_checking_memory(&mut kernel)?;
-    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times() })?;
+    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times(), cycles: crate::instr::cycles_with_threads() })?;
     requests(&mut kernel, input, output, start)?;
     drop(kernel);
-    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times() })
+    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times(), cycles: crate::instr::cycles_with_threads() })
 }
 
 fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, start: u64) -> Result<(), String> {
@@ -756,9 +829,6 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             Request::WriteBootstrapImage(path, sections) => write_bootstrap_image(&path, &sections).map(|()| Vec::new()),
             Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
                 .map(|input| { *kernel = Kernel { input, to: super::ToKernel::new() }; Vec::new() }),
-            Request::BootstrapModule(m, fragment) => m.with_kernel(|module| kernel.input.bootstrap_module_artifact(module, fragment.as_slice()))
-                .map(|section| { let mut bytes = section.hash.to_vec(); bytes.extend(section.bytes); bytes })
-                .map_err(|e| e.to_string()),
             // A module the kernel cannot enter (an import clash) leaves no transaction behind.
             Request::BeginModule(m) => module.begin(kernel, m).map(|()| Vec::new()),
             Request::CommitModule(provenance) => module.commit(kernel, provenance).map(|(hash, mut bytes)| {
@@ -823,7 +893,7 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         if kernel.input.take_large_checking_release() {
             collect_pages();
         }
-        send(output, &Response { result, report, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times() })?;
+        send(output, &Response { result, report, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times(), cycles: crate::instr::cycles_with_threads() })?;
     }
 }
 
@@ -847,6 +917,13 @@ fn validate(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String
     let rollback = kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string());
     kernel.to.rollback(checkpoint.memo);
     rollback.and(result)
+}
+
+/// The refusals among `refused` of the names `names`, in order, removed from it.
+fn take_named(refused: &mut Vec<Refusal>, names: &[WireName]) -> Vec<Refusal> {
+    let (taken, kept) = std::mem::take(refused).into_iter().partition(|r| names.contains(&r.name));
+    *refused = kept;
+    taken
 }
 
 /// A declaration the kernel refused in a `Check`, and what Lean's `addAsAxiom` put in its place.
@@ -1096,8 +1173,7 @@ mod tests {
         NativeModule { index, name: format!("Module{index}"), imports: Vec::new() }
     }
 
-    /// A dependency installed from stock's declarations, a module checked over it, and both installed again by a fresh
-    /// kernel from their sections alone.
+    /// A dependency, a module checked over it, and both installed again by a fresh kernel from their sections alone.
     #[test]
     fn sections_install_what_their_modules_committed() {
         let mut st = Store::empty();
@@ -1105,32 +1181,13 @@ mod tests {
         let a = Const { name: st.names.of("A"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         let a_ref = st.cnst(a.name, &[]);
         let b = Const { name: st.names.of("b"), lparams: vec![], ty: prop, kind: Kind::Def { value: a_ref, hints: Hints::Regular(1), all: Block::Alone, partial: false }, unsafe_: false };
-        let fragment = super::super::fragment::module_fragment(&st, &[&a]);
         let mut first = Vec::new();
-        for request in [register(0), register(1), Request::BootstrapModule(native(0), fragment)] {
+        for request in [register(0), register(1), Request::BeginModule(native(0)), Request::Check(Writer::transport(&st, &[&a])),
+            Request::CommitModule(Provenance::Source)] {
             send(&mut first, &request).unwrap();
         }
         let new_kernel = || Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
         let section = |result: Result<Vec<u8>, String>| { let mut bytes = result.unwrap(); let rest = bytes.split_off(32); (<[u8; 32]>::try_from(bytes).unwrap(), rest) };
-        // The dependency's section first: module 1 names its hash.
-        let mut kernel = new_kernel();
-        let mut output = Vec::new();
-        send(&mut first, &Request::Quit).unwrap();
-        requests(&mut kernel, &mut first.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
-        let mut output = output.as_slice();
-        for _ in 0..2 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
-        let dependency = section(receive::<Response>(&mut output).unwrap().result);
-        let module1 = NativeModule { index: 1, name: "Module1".into(), imports: vec![(0, dependency.0)] };
-        let mut second = Vec::new();
-        for request in [Request::BeginModule(module1.clone()), Request::Check(Writer::transport(&st, &[&b])), Request::CommitModule(Provenance::Source), Request::Quit] {
-            send(&mut second, &request).unwrap();
-        }
-        let mut output = Vec::new();
-        requests(&mut kernel, &mut second.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
-        let mut output = output.as_slice();
-        for _ in 0..2 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
-        let built = section(receive::<Response>(&mut output).unwrap().result);
-        // A fresh kernel installs both from their sections, written where an artifact would hold them.
         let dir = std::env::temp_dir().join(format!("leap-sections-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let at = |name: &str, (hash, bytes): &([u8; 32], Vec<u8>)| {
@@ -1138,14 +1195,31 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             SectionAt { path, offset: 0, len: bytes.len() as u64, hash: *hash }
         };
+        let run = |stream: Vec<u8>| { let mut output = Vec::new(); requests(&mut new_kernel(), &mut stream.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap(); output };
+        // The dependency's section first: module 1 names its hash.
+        send(&mut first, &Request::Quit).unwrap();
+        let output = run(first);
+        let mut output = output.as_slice();
+        for _ in 0..4 { assert!(receive::<Response>(&mut output).unwrap().result.unwrap().is_empty()); }
+        let dependency = section(receive::<Response>(&mut output).unwrap().result);
+        // Module 1 is checked by a kernel that installed its dependency from the section, written where an artifact would hold it.
+        let module1 = NativeModule { index: 1, name: "Module1".into(), imports: vec![(0, dependency.0)] };
+        let mut second = Vec::new();
+        for request in [register(0), register(1), Request::ImportSection(native(0), at("0", &dependency)), Request::BeginModule(module1.clone()),
+            Request::Check(Writer::transport(&st, &[&b])), Request::CommitModule(Provenance::Source), Request::Quit] {
+            send(&mut second, &request).unwrap();
+        }
+        let output = run(second);
+        let mut output = output.as_slice();
+        for _ in 0..5 { assert!(receive::<Response>(&mut output).unwrap().result.unwrap().is_empty()); }
+        let built = section(receive::<Response>(&mut output).unwrap().result);
+        // A fresh kernel installs both from their sections.
         let mut third = Vec::new();
         for request in [register(0), register(1), Request::ImportSection(native(0), at("0", &dependency)), Request::ImportSection(module1, at("1", &built)),
             Request::Declared(name(&st, a.name)), Request::Declared(name(&st, b.name)), Request::Quit] {
             send(&mut third, &request).unwrap();
         }
-        let mut kernel = new_kernel();
-        let mut output = Vec::new();
-        requests(&mut kernel, &mut third.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let output = run(third);
         let mut output = output.as_slice();
         for _ in 0..4 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
         for expected in [vec![1], vec![1]] {
@@ -1233,6 +1307,17 @@ mod tests {
     }
 
     #[test]
+    fn refusals_are_taken_by_name_and_the_others_kept_in_order() {
+        let mut st = Store::empty();
+        let [a, b, c] = ["a", "b", "c"].map(|n| st.names.of(n));
+        let refusal = |n| Refusal { name: name(&st, n), message: String::new(), report: None, fallback: Fallback::None };
+        let mut refused = vec![refusal(a), refusal(b), refusal(c)];
+        let taken = take_named(&mut refused, &[name(&st, c), name(&st, a)]);
+        assert!(taken.iter().map(|r| r.name.clone()).eq([name(&st, a), name(&st, c)]));
+        assert!(refused.iter().map(|r| r.name.clone()).eq([name(&st, b)]));
+    }
+
+    #[test]
     fn retracted_layers_are_submitted_again_and_settled_ones_are_not() {
         let mut st = Store::empty();
         let prop = st.prop();
@@ -1263,6 +1348,33 @@ mod tests {
         kept.add_layer(&published, &[&c]);
         kept.rollback_module();
         assert_eq!(names(kept.unchecked(&[&a, &c], &published)), [a.name, c.name]);
+    }
+
+    /// A check confirms the constant it checked, never another constant of the same name: a candidate checked while
+    /// the name is the environment's earlier constant confirms nothing of it, and the axiom the kernel holds for a
+    /// refused installation confirms the axiom, not the refused declaration the environment keeps.
+    #[test]
+    fn confirmations_follow_the_checked_constant() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let other = st.names.of("T");
+        let other = st.cnst(other, &[]);
+        let n = st.names.of("n");
+        let first = Const { name: n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let second = Const { ty: other, ..first.clone() };
+        let names = |cs: Vec<&Const>| cs.iter().map(|c| c.name).collect::<Vec<_>>();
+        let env = Env::new(vec![first.clone()]);
+        let mut kept = Kept::default();
+        kept.begin_module();
+        kept.add_layer(&env, &[&second]);
+        kept.resolve(&env);
+        assert_eq!(names(kept.unchecked(&[&first], &env)), [n]);
+        kept.retract(0);
+        // `first` is refused and the kernel holds `second` for it.
+        kept.held.insert(0, second.clone());
+        kept.add_layer(&env, &[&second]);
+        assert_eq!(names(kept.unchecked(&[&first], &env)), [n]);
+        assert!(kept.unchecked(&[&second], &env).is_empty());
     }
 
     #[test]
@@ -1300,6 +1412,75 @@ mod tests {
         }
         assert!(output.is_empty());
         assert_eq!(kernel.input.count(), 1);
+    }
+
+    /// A module that declares a name an unrelated module already declared gets its own copy. Once a tentative layer
+    /// installs that copy, retracting a later layer keeps it, and the module's batch resubmits the declaration as an
+    /// identical one.
+    #[test]
+    fn a_kept_copy_is_redeclared_after_a_later_layer_is_retracted() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let x = Const { name: st.names.of("x"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let other = Const { name: st.names.of("other"), ..x.clone() };
+        let packet = |c: &Const| Writer::transport(&st, &[c]);
+        let mut input = Vec::new();
+        for request in [register(0), register(1),
+            Request::BeginModule(native(0)), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source),
+            Request::BeginModule(native(1)), Request::Tentative(packet(&x)), Request::Tentative(packet(&other)), Request::Retract(1),
+            Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
+            send(&mut input, &request).unwrap();
+        }
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for i in 0..11 {
+            let Response { result, .. } = receive(&mut output).unwrap();
+            let bytes = result.unwrap_or_else(|e| panic!("response {i}: {e}"));
+            // Responses 3 and 9 are the checks: no refusals. 4 and 10 are sections.
+            if i == 3 || i == 9 { assert!(bytes.is_empty(), "response {i} refused: {:?}", bincode::deserialize::<Vec<Refusal>>(&bytes).map(|r| r.len())); }
+        }
+        assert!(output.is_empty());
+    }
+
+    /// A module whose import holds a copy of a name (the import declared it outside the first declarer's closure)
+    /// and that declares the name again redeclares that copy, identically.
+    #[test]
+    fn an_imported_copy_is_redeclared_by_an_importer() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let x = Const { name: st.names.of("x"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let packet = |c: &Const| Writer::transport(&st, &[c]);
+        let section = |result: Result<Vec<u8>, String>| { let mut bytes = result.unwrap(); let rest = bytes.split_off(32); (<[u8; 32]>::try_from(bytes).unwrap(), rest) };
+        let mut first = Vec::new();
+        for request in [register(0), register(1), register(2),
+            Request::BeginModule(native(0)), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source),
+            Request::BeginModule(native(1)), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
+            send(&mut first, &request).unwrap();
+        }
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut first.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for i in 0..8 {
+            let Response { result, .. } = receive(&mut output).unwrap();
+            if let Err(e) = result { panic!("response {i}: {e}") }
+        }
+        let copy = section(receive::<Response>(&mut output).unwrap().result);
+        let module2 = NativeModule { index: 2, name: "Module2".into(), imports: vec![(1, copy.0)] };
+        let mut second = Vec::new();
+        for request in [Request::BeginModule(module2), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
+            send(&mut second, &request).unwrap();
+        }
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut second.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for i in 0..3 {
+            let Response { result, .. } = receive(&mut output).unwrap();
+            let bytes = result.unwrap_or_else(|e| panic!("module 2, response {i}: {e}"));
+            if i == 1 { assert!(bytes.is_empty(), "module 2's check refused its redeclaration: {:?}", bincode::deserialize::<Vec<Refusal>>(&bytes).map(|r| r.len())); }
+        }
     }
 
     #[test]
@@ -1447,13 +1628,15 @@ mod tests {
         let value = Const { name: instance, ty, kind: Kind::Axiom, ..block.clone() };
         let cs = [&block, &constructor, &value];
         let env = Env::new(cs.iter().map(|c| (*c).clone()).collect());
-        let confirmed = [key(&env, root), key(&env, ctor)].into_iter().collect();
-        let pending = unchecked(&cs, &env, &confirmed);
+        let at = |n| Confirmed::At(env.index_of(n).unwrap());
+        let mut kept = Kept { confirmed: [at(root), at(ctor)].into_iter().collect(), ..Kept::default() };
+        let pending = kept.unchecked(&cs, &env);
         assert_eq!(pending.iter().map(|c| c.name).collect::<Vec<_>>(), [instance]);
-        assert!(unchecked(&cs[..2], &env, &confirmed).is_empty());
+        assert!(kept.unchecked(&cs[..2], &env).is_empty());
 
         // An incomplete confirmation still has to transmit a decodable, whole inductive block.
-        let partial = unchecked(&cs, &env, &[key(&env, root)].into_iter().collect());
+        kept.confirmed = [at(root)].into_iter().collect();
+        let partial = kept.unchecked(&cs, &env);
         let (_, decoded) = crate::ingest::read_module(Store::empty(), &Writer::transport(&st, &partial));
         assert_eq!(decoded.len(), 3);
         let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };

@@ -95,6 +95,14 @@ impl<C: Core> Elab<C> {
         realizes
     }
 
+    /// The constants of the memoized realization keyed on `n` that a request replays, as Lean's realization context
+    /// hands back its first result to every branch: none when nothing realized `n` or a restore took the realization
+    /// back with its records (`dropped_realized`).
+    pub(in crate::elab) fn memoized_realization(&self, n: Name) -> Option<std::rc::Rc<[Name]>> {
+        if self.dropped_realized.contains(&n) || self.m.find(n).is_none() { return None; }
+        self.realized_by.get(&n).map(|r| r.consts.clone())
+    }
+
     /// `n` realized on the current branch.
     pub(in crate::elab) fn note_realized(&mut self, n: Name) {
         self.dropped_realized.remove(&n);
@@ -597,8 +605,8 @@ pub(in crate::elab) enum Reserved {
     MatchCongrEq(Name),
     FunInd(Name, bool),
     FunCases(Name, bool),
-    /// A lattice-theoretic fixpoint's (co)induction principle, the clique's when `true`.
-    FixpointInduct(Name, bool),
+    /// A lattice-theoretic fixpoint's (co)induction principle: its function, whether the clique's, whether strong.
+    FixpointInduct(Name, bool, bool),
     PartialCorrectness(Name, bool),
     /// A sparse `casesOn`'s `else_eq` (`SparseCasesOnEq.isName`).
     SparseCasesOnEq(Name),
@@ -638,8 +646,8 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.reserved_fun_ind_name(n) {
             return Some(r);
         }
-        if let Some((d, mutual)) = self.reserved_fixpoint_induct_name(n) {
-            return Some(Reserved::FixpointInduct(d, mutual));
+        if let Some((d, mutual, strong)) = self.reserved_fixpoint_induct_name(n) {
+            return Some(Reserved::FixpointInduct(d, mutual, strong));
         }
         if let Some((d, mutual)) = self.reserved_partial_correctness_name(n) {
             return Some(Reserved::PartialCorrectness(d, mutual));
@@ -691,6 +699,7 @@ impl<C: Core> Elab<C> {
     /// Lean's reserved name actions for `n` when it is not a constant yet: realize the lemmas it names.
     pub(in crate::elab) fn realize_reserved(&mut self, n: Name) -> R<()> {
         if self.m.find(n).is_some() {
+            self.replay_realization_of(n);
             return Ok(());
         }
         match self.reserved_name(n) {
@@ -715,8 +724,8 @@ impl<C: Core> Elab<C> {
             Some(Reserved::FunCases(d, unfolding)) => {
                 self.derive_cases(unfolding, d)?;
             }
-            Some(Reserved::FixpointInduct(d, mutual)) => {
-                self.derive_fixpoint_induction(d, mutual)?;
+            Some(Reserved::FixpointInduct(d, mutual, strong)) => {
+                self.derive_fixpoint_induction(d, mutual, strong)?;
             }
             Some(Reserved::PartialCorrectness(d, mutual)) => {
                 self.derive_partial_correctness(d, n, mutual)?;

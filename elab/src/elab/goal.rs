@@ -50,6 +50,20 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(next))
     }
 
+    /// Lean's `MVarId.replaceTargetDefEq`: `g` itself when its target is `target_new`, else a goal of the
+    /// definitionally equal `target_new` with `g`'s tag, assigned to `g` under `mkExpectedTypeHint`.
+    pub(super) fn replace_target_def_eq(&mut self, g: u32, target_new: Expr) -> R<u32> {
+        let target = self.goal_type(g);
+        if target == target_new {
+            return Ok(g);
+        }
+        let ng = self.new_goal_of(g, target_new);
+        let u = self.m.get_level(target)?;
+        let value = self.mk_const_app("id", &[u], &[target, ng]);
+        self.m.assign(g, value);
+        Ok(self.mvar_id(ng))
+    }
+
     /// The goal's instantiated type, with the local context set to the goal's.
     pub(super) fn goal_type(&mut self, g: u32) -> Expr {
         let d = self.m.mdecl(g);
@@ -556,10 +570,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `substVar`: eliminate `x` by a hypothesis `x = t` or `t = x`.
     pub(super) fn subst_var(&mut self, g: u32, x: u32) -> R<u32> {
         self.goal_type(g);
+        let var = self.m.st().fvar(x);
         if self.m.fdecl(x).val.is_some() {
-            return err("subst: the variable is a let-declaration");
+            return self.throw_tactic_ex("subst", g, crate::md!["variable '", var, "' is a let-declaration"]);
         }
-        for y in self.m.ctx_fvars(self.m.lctx()) {
+        for y in self.local_hyps() {
             let t = self.m.fdecl(y).ty;
             let Some((_, lhs, rhs)) = self.match_eq(t) else { continue };
             let lhs = self.m.instantiate_mvars(lhs);
@@ -571,7 +586,7 @@ impl<C: Core> Elab<C> {
                 return Ok(self.subst_core(g, y, false, FVarSubst::default(), true)?.1);
             }
         }
-        err("subst: did not find an equation for eliminating the variable")
+        self.throw_tactic_ex("subst", g, crate::md!["did not find equation for eliminating '", var, "'"])
     }
 
     /// The tactic-level `subst` let case: zeta-delta the definition and restore its forward
@@ -745,7 +760,8 @@ impl<C: Core> Elab<C> {
         let E::Const(iname, us) = self.m.st_ref().get(ind) else { return err("noConfusion: inductive type expected") };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
         let u = self.m.get_level(target)?;
-        let (Some((ca, fa)), Some((cb, fb))) = (self.ctor_app(a), self.ctor_app(b)) else {
+        // `constructorApp'?` of each side: a `Nat` offset is `Nat.succ` of its predecessor.
+        let (Some((ca, fa)), Some((cb, fb))) = (self.ctor_args(a), self.ctor_args(b)) else {
             return err("noConfusion: no manifest constructors");
         };
         let (Some(crate::env::Kind::Ctor { cidx: ia, nparams, .. }), Some(crate::env::Kind::Ctor { cidx: ib, .. })) =
@@ -890,7 +906,7 @@ mod dependency_tests {
         let target = el.m.st.app(family, from_target);
         let goal = el.m.new_mvar(target, MKind::SyntheticOpaque);
         let id = el.mvar_id(goal);
-        assert_eq!(el.nondep_prop_hyps(id), [independent, dependent, have].map(|e| el.m.fvar_id(e)));
+        assert_eq!(el.nondep_prop_hyps(id).unwrap(), [independent, dependent, have].map(|e| el.m.fvar_id(e)));
     }
 
     #[test]
@@ -982,6 +998,10 @@ mod intro_tests {
         assert!(empty.is_empty());
         assert_eq!(unchanged, next);
         el.m.assign(next, s[&el.m.fvar_id(y)]);
+        // The proof names Lean's FVarId of `y`, which each context reads as its own declaration.
+        assert_eq!(el.m.lctx(), ctx);
+        assert_eq!(el.m.instantiate_mvars(goal), s[&el.m.fvar_id(y)]);
+        el.m.set_lctx(original);
         let proof = el.m.instantiate_mvars(goal);
         assert_eq!(proof, y);
         let original_y = el.m.fvar_id(y);

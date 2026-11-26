@@ -170,7 +170,7 @@ impl<C: Core> Elab<C> {
             let ys = xs[..perms.num_fixed].to_vec();
             let param = xs[perms.num_fixed];
             let mut out = Vec::new();
-            self.with_rec_apps(unary.name, perms.num_fixed, param, body, &mut |me, param, args, reference| {
+            self.with_rec_apps(unary.name, perms.num_fixed, param, body, &mut |me, param, args| {
                 if args.len() < perms.num_fixed + 1 {
                     return err("Insufficient arguments in recursive call");
                 }
@@ -179,7 +179,7 @@ impl<C: Core> Elab<C> {
                 let Some((callee, cargs)) = me.args_unpack(ap, arg) else { return err("Cannot unpack arg") };
                 let params = build_args(&perms.perms[caller], &ys, &params);
                 let cargs = build_args(&perms.perms[callee], &ys, &cargs);
-                out.push(RecCall { caller, params, callee, args: cargs, lctx: me.m.lctx(), reference });
+                out.push(RecCall { caller, params, callee, args: cargs, lctx: me.m.lctx(), reference: me.get_ref().clone() });
                 Ok(())
             })?;
             Ok(out)
@@ -189,18 +189,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withRecApps`: `k` at every saturated call of `f`, with `param` refined through matchers.
-    fn with_rec_apps(&mut self, f: Name, fixed: usize, param: Expr, e: Expr, k: &mut dyn FnMut(&mut Self, Expr, &[Expr], Syntax) -> R<()>) -> R<()> {
+    fn with_rec_apps(&mut self, f: Name, fixed: usize, param: Expr, e: Expr, k: &mut dyn FnMut(&mut Self, Expr, &[Expr]) -> R<()>) -> R<()> {
         if !self.mentions_any(e, &[f]) {
             return Ok(());
-        }
-        let mut e = e;
-        let mut reference = Syntax::missing();
-        while let E::MData(kv, body) = self.m.st_ref().get(e) {
-            let key = self.m.n("_recApp");
-            if let Some(crate::expr::KVal::Syntax(stx)) = self.m.st_ref().kv_get(kv, key).cloned() {
-                reference = stx.to_syntax(&mut self.m.st().names);
-            }
-            e = body;
         }
         match self.m.st_ref().get(e) {
             E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
@@ -222,8 +213,13 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 r
             }
+            // A recursive call's syntax is the ref of what it contains.
+            E::MData(kv, b) => match self.rec_app_syntax(kv) {
+                Some(stx) => self.with_ref(&stx, |me| me.with_rec_apps(f, fixed, param, b, k)),
+                None => self.with_rec_apps(f, fixed, param, b, k),
+            },
             E::Proj(_, _, b) => self.with_rec_apps(f, fixed, param, b, k),
-            E::Const(c, _) if c == f => self.with_rec_apps_rec(f, fixed, param, e, reference, k),
+            E::Const(c, _) if c == f => self.with_rec_apps_rec(f, fixed, param, e, k),
             E::App(..) => {
                 if let Some(ma) = self.match_matcher_app(e, true)
                     && let Some(alt_params) = self.matcher_app_refine_through(&ma, param)
@@ -255,7 +251,7 @@ impl<C: Core> Elab<C> {
                     self.with_rec_apps(f, fixed, param, a, k)?;
                 }
                 if self.m.st_ref().const_name(h) == Some(f) {
-                    self.with_rec_apps_rec(f, fixed, param, e, reference, k)
+                    self.with_rec_apps_rec(f, fixed, param, e, k)
                 } else {
                     self.with_rec_apps(f, fixed, param, h, k)
                 }
@@ -264,7 +260,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn with_rec_apps_rec(&mut self, f: Name, fixed: usize, param: Expr, e: Expr, reference: Syntax, k: &mut dyn FnMut(&mut Self, Expr, &[Expr], Syntax) -> R<()>) -> R<()> {
+    fn with_rec_apps_rec(&mut self, f: Name, fixed: usize, param: Expr, e: Expr, k: &mut dyn FnMut(&mut Self, Expr, &[Expr]) -> R<()>) -> R<()> {
         let (_, args) = self.m.st_ref().app_args(e);
         if args.len() < fixed + 1 {
             let t = self.m.infer(e)?;
@@ -276,11 +272,9 @@ impl<C: Core> Elab<C> {
                 Ok::<_, crate::meta::Ex>(eta)
             })();
             self.m.set_lctx(saved);
-            return self.with_rec_apps(f, fixed, param, r?, &mut |me, param, args, _| {
-                k(me, param, args, reference.clone())
-            });
+            return self.with_rec_apps(f, fixed, param, r?, k);
         }
-        k(self, param, &args, reference)
+        k(self, param, &args)
     }
 
     fn rec_call_position(&self, reference: &Syntax) -> String {
@@ -500,8 +494,9 @@ impl<C: Core> Elab<C> {
                     let clean = Syntax::node(self.m.n("tacticClean_wf"), vec![Syntax::atom("clean_wf")]);
                     let dec = Syntax::node(self.m.n("tacticDecreasing_tactic"), vec![Syntax::atom("decreasing_tactic")]);
                     let tac = decr.cloned().unwrap_or(dec);
-                    // Under `withoutModifyingState`: what the tactics add to the environment is discarded.
-                    self.without_modifying_env(|me| me.discarding(|me| me.with_aux_name_base(caller, |me| me.run_tactics_on(vec![g], &[&clean, &tac])))).0.is_ok()
+                    // Under `withoutModifyingState`: what the tactics add to the environment is discarded. The tactics
+                    // run under `withoutErrToSorry` and `withoutRecover`, so a failure is the proof's, not logged.
+                    self.without_modifying_env(|me| me.discarding(|me| me.with_aux_name_base(caller, |me| me.without_recover(|me| me.run_tactics_on(vec![g], &[&clean, &tac]))))).0.is_ok_and(|rest| rest.is_empty())
                 };
                 self.m.restore(s2);
                 if ok {
@@ -647,7 +642,9 @@ impl<C: Core> Elab<C> {
         }).collect();
         let mutual = self.generate_measures(&measuress.iter().map(|m| m.len()).collect::<Vec<_>>())?;
         if mutual.len() == 1 {
-            return self.to_termination_measures(preds, perms, &param_names, &measuress, &mutual);
+            let measures = self.to_termination_measures(preds, perms, &param_names, &measuress, &mutual)?;
+            self.report_termination_measures(preds, &measures)?;
+            return Ok(measures);
         }
         let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.as_ref().map(|ref_| ref_.arg(1))).collect();
         let mut cache: Vec<rustc_hash::FxHashMap<(usize, usize), Rel>> = (0..rcs.len()).map(|_| Default::default()).collect();
@@ -707,7 +704,19 @@ impl<C: Core> Elab<C> {
             acc.push(measures.remove(mi));
             todo = rest;
         }
-        self.to_termination_measures(preds, perms, &param_names, &measuress, &acc)
+        let measures = self.to_termination_measures(preds, perms, &param_names, &measuress, &acc)?;
+        self.report_termination_measures(preds, &measures)?;
+        Ok(measures)
+    }
+
+    /// Lean's `reportTerminationMeasures`.
+    fn report_termination_measures(&mut self, preds: &[PreDef], measures: &[TerminationMeasure]) -> R<()> {
+        for (p, m) in preds.iter().zip(measures) {
+            if p.termination.by_q.is_some() || self.m.opts().show_inferred_termination_by {
+                self.report_termination_measure(&p.ref_, p.termination.by_q.as_ref(), p.value, m.fn_, None, p.termination.extra_params)?;
+            }
+        }
+        Ok(())
     }
 }
 

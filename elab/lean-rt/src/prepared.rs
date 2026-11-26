@@ -31,8 +31,6 @@ pub struct PreparedImage {
 struct Entry {
     /// The callees the function's own body names (their externs are reached when it is prepared).
     decoded: Vec<u32>,
-    /// The callees whose bodies it runs inline.
-    inlined: Vec<u32>,
     /// Literal objects: an image and an offset in it.
     lits: Vec<(u32, u64)>,
     /// Literal words in the operations: operation index, which word of it, literal.
@@ -191,13 +189,15 @@ impl<H: Host> Rt<H> {
         }
         let _ = std::fs::create_dir_all(&dir);
         let mut h = blake3::Hasher::new();
-        for src in [include_str!("prog.rs"), include_str!("inline.rs"), include_str!("ir.rs"), include_str!("interp.rs"), include_str!("prepared.rs")] {
+        for src in [include_str!("prog.rs"), include_str!("inline.rs"), include_str!("ir.rs"), include_str!("interp.rs"), include_str!("prepared.rs"), include_str!("view.rs"), include_str!("views.rs")] {
             h.update(src.as_bytes());
         }
         for r in self.registrations() {
             h.update(r.as_bytes());
             h.update(b"\n");
         }
+        // Prepared code inlines only callees without native code (`Rt::inline_body`).
+        h.update(&[self.native.is_some() as u8]);
         images.sort_by_key(|m| m.begin);
         let by_name = images.iter().enumerate().map(|(i, m)| (m.name.clone(), i as u32)).collect();
         let n = images.len();
@@ -241,10 +241,6 @@ impl<H: Host> Rt<H> {
                 self.externs_reached.insert(g);
             }
         }
-        for &k in &e.inlined {
-            let g = self.prepared_fid(i, k);
-            self.inlined_ir.insert(g);
-        }
         let tables = case_targets(&ops, e.tables);
         self.prepared.as_mut().unwrap().hits += 1;
         Some(Prog { ops, args: e.args, tables, nvars: e.nvars, np: e.np, erased: e.erased })
@@ -283,7 +279,6 @@ impl<H: Host> Rt<H> {
             }
         }
         let decoded: Vec<u32> = decoded.iter().map(|&g| callee(g, &mut callees)).collect();
-        let inlined_callees: Vec<u32> = inlined.iter().map(|&g| callee(g, &mut callees)).collect();
         let st = self.prepared.as_ref().unwrap();
         let mut images: Vec<u32> = vec![i];
         for &g in callees.iter().chain(inlined) {
@@ -310,7 +305,7 @@ impl<H: Host> Rt<H> {
         }
         let base = p.ops.as_ptr() as usize;
         let tables = p.tables.iter().map(|&a| if a == 0 { NONE } else { ((a - base) / std::mem::size_of::<Op>()) as u32 }).collect();
-        let entry = Entry { decoded, inlined: inlined_callees, lits: lit_rows, vals, ops, args: p.args.clone(), tables, nvars: p.nvars, np: p.np, erased: p.erased };
+        let entry = Entry { decoded, lits: lit_rows, vals, ops, args: p.args.clone(), tables, nvars: p.nvars, np: p.np, erased: p.erased };
         let pending = Pending { name: encode_name(self.fns[f as usize].name), images, callees, entry };
         let st = self.prepared.as_mut().unwrap();
         st.recorded += 1;

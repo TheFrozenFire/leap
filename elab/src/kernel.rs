@@ -14,7 +14,6 @@ use leap_kernel::parse::Input;
 use leap_kernel::term::{self as kt, Node, Univ};
 use rustc_hash::FxHashMap;
 
-pub mod fragment;
 pub mod report;
 pub mod worker;
 
@@ -1862,8 +1861,8 @@ mod kernel_query_tests {
         candidate.kind = Kind::Thm { value: m.st.cnst(dependency.name, &[]), all: Block::Alone };
         m.check_declarations(&[&candidate]).unwrap();
         let kernel = m.kernel.as_mut().unwrap();
-        assert!(!kernel.declared(&m.st, &m.env, candidate.name));
-        assert!(!kernel.declared(&m.st, &m.env, dependency.name));
+        assert!(!kernel.declared(&m.st, candidate.name));
+        assert!(!kernel.declared(&m.st, dependency.name));
         kernel.check(&m.st, &m.env, &[&dependency, &candidate]).unwrap();
     }
 
@@ -1966,6 +1965,6 @@ mod kernel_query_tests {
         let result = m.check_with_kernel(term).unwrap();
         assert_eq!(result, ty);
         assert!(m.kernel_pending.is_empty());
-        assert!(m.kernel.as_mut().unwrap().declared(&m.st, &m.env, name));
+        assert!(m.kernel.as_mut().unwrap().declared(&m.st, name));
     }
 }

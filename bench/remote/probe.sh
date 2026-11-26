@@ -2,7 +2,7 @@
 # probe.sh SHA OUT PART[:MODULE,...]...: a focused run of commit SHA on a worker VM,
 # for bisect.py: SHA's elaborator (a plain release build for the one target, -Ctarget-cpu=x86-64-v3 as elab/build.sh,
 # without its profile-guided passes, which change instruction counts but not results) and meta-layer image, then each
-# validate-part.sh PART (a file build restricted to the MODULEs given). OUT gets the parts' results in validate.sh's
+# validate-part.sh PART (a file build restricted to the MODULEs given, the fixture suite to the tests given). OUT gets the parts' results in validate.sh's
 # layout (passes.py reads them) and build.log; exits 3 when SHA does not build, 4 when the pinned generation of the
 # shared data has another export format than SHA's exporter writes (lib.sh's shared_format_check; nothing runs). The term part runs on a snapshot built
 # by SHA's elaborator (build-meta) when the shared one has other data types.
@@ -61,7 +61,9 @@ build() {
   run_on 2400 "$1" <<'EOF'
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
-cd "$1/elab" && cargo build --release -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }
+# The measured build, where validate-part.sh runs the elaborator (target/release), as validation's part VMs have it.
+cd "$1/elab" && cargo build --profile measure -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh target/measure/leap-elab; } &&
+  mkdir -p target/release && cp -a target/measure/leap-elab target/measure/native target/release/
 EOF
 }
 build "$tree" > "$out/build.log" 2>&1 || exit 3
@@ -153,4 +155,4 @@ native_objects_put "$id" /home/agent/validate/.native-marker-probe
 vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
   --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/performance/files/*/trace.jsonl' \
   --include='/reference/performance/files/*/status.jsonl' --include='/reference/performance/files/*/memory*.json*' --include='/reference/performance/files/*/trace.jsonl' \
-  --include='/reference/files/*/status.jsonl' --include='/reference/files/*/memory*.json*' --include='/reference/files/*/trace.jsonl' --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/files/*/memory-samples.jsonl' --include='/files/*/trace.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$vout/" "$out/"
+  --include='/reference/files/*/status.jsonl' --include='/reference/files/*/memory*.json*' --include='/reference/files/*/trace.jsonl' --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/files/*/memory-samples.jsonl' --include='/files/*/trace.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/heap-check/*/status.jsonl' --include='/heap-check/*/memory*.json*' --include='/heap-check/*.report' --include='/interp/*.report' --exclude='*' "$id:$vout/" "$out/"

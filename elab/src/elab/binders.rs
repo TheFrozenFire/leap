@@ -143,6 +143,17 @@ impl<C: Core> Elab<C> {
         Ok(Syntax::node(self.k.app, vec![Syntax::ident(ap), Syntax::node(self.k.null, vec![ty.clone(), c])]))
     }
 
+    /// Lean's `ensureAtomicBinderName`.
+    fn ensure_atomic_binder_name(&mut self, v: &BinderView) -> R<()> {
+        let names = &self.m.st_ref().names;
+        let n = names.erase_macro_scopes(v.id);
+        if names.prefix(n).is_anon() {
+            return Ok(());
+        }
+        let msg = format!("invalid binder name `{}`, it must be atomic", names.display(n));
+        self.with_ref(&v.stx, |_| err(msg))
+    }
+
     /// Lean's `elabBinders`: `k` on the binders' variables, pushed on the local context (see `elab_binders_ex_then`).
     pub fn elab_binders_then<T>(&mut self, bs: &[Syntax], k: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
         self.elab_binders_ex_then(bs, |me, xs| k(me, xs.into_iter().map(|(_, x)| x).collect()))
@@ -163,16 +174,53 @@ impl<C: Core> Elab<C> {
         for b in bs {
             let mut declared = None;
             for v in self.binder_views(b)? {
+                self.ensure_atomic_binder_name(&v)?;
                 let ty = self.binder_type(&v.ty, &v.tactic, &mut declared)?;
                 let t = self.elab_type(&ty)?;
                 self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
                 self.register_binder_error(t, &v);
+                // `elabBinderViews`' `checkBinderAnnotations`: an instance-implicit binder's type is a class, a valid
+                // local instance.
+                if v.bi == BI::Inst && self.scope_option("checkBinderAnnotations").as_deref() != Some("false") {
+                    if self.m.is_class(t).is_none() {
+                        return self.with_ref(&ty, |me| me.throw_msg(crate::md![
+                            "invalid binder annotation, type is not a class instance",
+                            crate::meta::msg_data::MsgData::indent_expr(t),
+                            crate::meta::msg_data::MsgData::note("Use the command `set_option checkBinderAnnotations false` to disable the check"),
+                        ]));
+                    }
+                    self.with_ref(&ty, |me| me.check_local_instance_parameters(t))?;
+                }
                 let x = self.m.push_binder(v.id, t, None, v.bi, false);
                 self.add_local_var_info(&v.stx, x);
                 xs.push((v.stx, x));
             }
         }
         Ok(xs)
+    }
+
+    /// Lean's `checkLocalInstanceParameters`: each non-instance parameter of a local instance's type occurs in what
+    /// follows it, else type class resolution could not infer it.
+    fn check_local_instance_parameters(&mut self, ty: Expr) -> R<()> {
+        let saved = self.m.lctx();
+        let r = (|| {
+            let mut ty = ty;
+            loop {
+                let w = self.m.whnf(ty);
+                let E::Pi(n, bi, d, b) = self.m.st_ref().get(w) else { return Ok(()) };
+                if bi != BI::Inst && !self.m.st_ref().has_loose_bvar(b, 0) {
+                    return self.throw_msg(crate::md![
+                        "invalid parametric local instance, parameter with type",
+                        crate::meta::msg_data::MsgData::indent_expr(d),
+                        "\ndoes not have forward dependencies, type class resolution cannot use this kind of local instance because it will not be able to infer a value for this parameter.",
+                    ]);
+                }
+                let x = self.m.push_local(n, d, None, bi, false);
+                ty = self.m.st().instantiate1(b, x);
+            }
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     /// `∀ binders, b`; with a type, `∀ x y : T, b` is `∀ (x : T) (y : T), b` (Lean's `expandForall` and
@@ -185,7 +233,7 @@ impl<C: Core> Elab<C> {
             let null = self.k.null;
             for b in bs.iter_mut() {
                 if !(b.is_ident() || b.kind() == self.k.hole) {
-                    return err("unexpected type ascription");
+                    return self.with_ref(&t, |_| err("unexpected type ascription"));
                 }
                 *b = Syntax::node(self.k.explicit_binder, vec![
                     Syntax::atom("("),
@@ -251,6 +299,11 @@ impl<C: Core> Elab<C> {
         // `fun x y : T => b`: the type applies to every binder.
         let mut views = Vec::new();
         for bd in binders {
+            // `expandFun`'s `expandSimpleBinderWithType`: under a type, each binder is an identifier or `_`.
+            if opt_ty.nargs() > 0 && !(bd.is_ident() || bd.kind() == self.k.hole) {
+                let t = opt_ty.arg(0).arg(1);
+                return self.with_ref(&t, |_| err("unexpected type ascription"));
+            }
             if bd.kind() == self.k.tuple {
                 return err("unsupported fun binder pattern");
             }
@@ -273,6 +326,7 @@ impl<C: Core> Elab<C> {
             let mut exp = expected;
             let mut xs = Vec::new();
             for v in views {
+                self.ensure_atomic_binder_name(&v)?;
                 let t = self.elab_type(&v.ty)?;
                 self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
                 self.register_binder_error(t, &v);
@@ -289,7 +343,8 @@ impl<C: Core> Elab<C> {
                         body_ty = Some(b2);
                     }
                 }
-                let t = self.m.instantiate_mvars(t);
+                // The declaration keeps the elaborated type, as Lean's: abstracting the binder head-beta-reduces
+                // that type before instantiating its metavariables, so an assigned redex domain stays a redex.
                 let x = self.m.push_binder(v.id, t, None, v.bi, false);
                 self.add_local_var_info(&v.stx, x);
                 xs.push(x);
@@ -309,10 +364,53 @@ impl<C: Core> Elab<C> {
         Syntax::node(self.k.let_id_decl, vec![d.arg(0), d.arg(1), d.arg(2), assign, val])
     }
 
-    /// Lean's `elabLetDeclCore`: `let`/`have` (nondependent when `have`), the value elaborated after the body when
-    /// `postpone_value` (`let_delayed`). The declaration follows the `letConfig` when there is one.
-    pub fn elab_let(&mut self, stx: &Syntax, expected: Option<Expr>, nondep: bool, postpone_value: bool) -> R<Expr> {
-        let decl_idx = if stx.arg(1).kind() == self.k.let_decl { 1 } else { 2 };
+    /// Lean's `mkLetConfig`: `init` updated by the options of the `letConfig` node `stx`.
+    pub(super) fn mk_let_config(&mut self, stx: &Syntax, init: LetConfig) -> LetConfig {
+        let mut cfg = init;
+        if stx.kind() != self.k.let_config {
+            return cfg;
+        }
+        for item in stx.arg(0).args() {
+            if item.kind() == self.k.let_opt_eq {
+                let binder = item.arg(3);
+                cfg.eq = Some(if binder.is_ident() {
+                    binder
+                } else {
+                    let h = self.m.n("h");
+                    let name = self.fresh_binder_name_for_tactic(h);
+                    Syntax::with_info(Node::Ident(name, vec![]), binder.synth_info())
+                });
+                continue;
+            }
+            let enabled = item.kind() == self.k.let_pos_opt;
+            if !enabled && item.kind() != self.k.let_neg_opt {
+                continue;
+            }
+            let key = item.arg(1).arg(0).kind();
+            if key == self.k.let_opt_nondep {
+                cfg.nondep = enabled;
+            } else if key == self.k.let_opt_used_only {
+                cfg.used_only = enabled;
+            } else if key == self.k.let_opt_zeta {
+                cfg.zeta = enabled;
+            } else if key == self.k.let_opt_postpone_value {
+                cfg.postpone_value = enabled;
+            } else if key == self.k.let_opt_generalize {
+                cfg.generalize = enabled;
+            }
+        }
+        cfg
+    }
+
+    /// Lean's `elabLetDeclCore`: a `let`-like declaration under the configuration `init` of its syntax kind (`have`
+    /// is nondependent, `let_delayed` postpones the value, `letI` inlines it, ...) updated by its `letConfig`.
+    pub fn elab_let(&mut self, stx: &Syntax, expected: Option<Expr>, init: LetConfig) -> R<Expr> {
+        let (cfg, decl_idx) = if stx.arg(1).kind() == self.k.let_config {
+            (self.mk_let_config(&stx.arg(1), init.clone()), 2)
+        } else {
+            (init.clone(), 1)
+        };
+        let (nondep, postpone_value) = (cfg.nondep, cfg.postpone_value);
         let decl = stx.arg(decl_idx);
         let body = stx.arg(decl_idx + 2);
         let d = decl.arg(0);
@@ -326,10 +424,16 @@ impl<C: Core> Elab<C> {
                 let decl = Syntax::node(stx.arg(2).kind(), vec![id_decl]);
                 let mut args = stx.args().to_vec();
                 args[decl_idx] = decl;
-                return self.elab_let(&Syntax::node(stx.kind(), args), expected, nondep, postpone_value);
+                return self.elab_let(&Syntax::node(stx.kind(), args), expected, init);
             }
             if postpone_value {
                 return err("`+deferValue` with patterns is not allowed");
+            }
+            if cfg.used_only {
+                return err("`+usedOnly` with patterns is not allowed");
+            }
+            if cfg.zeta {
+                return err("`+zeta` with patterns is not allowed");
             }
             let val = if d.arg(2).nargs() > 0 {
                 let ty = Syntax::node(self.k.null, vec![d.arg(2).arg(0).arg(1)]);
@@ -337,7 +441,17 @@ impl<C: Core> Elab<C> {
             } else {
                 d.arg(4)
             };
-            let m = self.mk_match_one(val, pat, body);
+            let m = self.mk_match_one(val.clone(), pat, body);
+            // `match h : val with | pat => body` with `(eq := h)`.
+            let m = match &cfg.eq {
+                Some(h) => {
+                    let mut args = m.args().to_vec();
+                    let name = Syntax::node(self.k.null, vec![h.clone(), Syntax::atom(":")]);
+                    args[3] = Syntax::node(self.k.null, vec![Syntax::node(self.k.match_discr, vec![name, val])]);
+                    Syntax::node(m.kind(), args)
+                }
+                None => m,
+            };
             return self.elab(&m, expected);
         }
         if d.kind() == self.k.let_eqns_decl {
@@ -346,7 +460,7 @@ impl<C: Core> Elab<C> {
             let mut args = stx.args().to_vec();
             args[decl_idx] = decl;
             let expanded = Syntax::node(stx.kind(), args);
-            return self.with_macro_expansion_info(stx, &expanded, |me| me.elab_let(&expanded, expected, nondep, postpone_value));
+            return self.with_macro_expansion_info(stx, &expanded, |me| me.elab_let(&expanded, expected, init));
         }
         if d.kind() != self.k.let_id_decl {
             return err("unsupported let declaration");
@@ -365,6 +479,12 @@ impl<C: Core> Elab<C> {
             }
             None => self.m.n("this"),
         };
+        if cfg.generalize {
+            if postpone_value {
+                return err("`+postponeValue` and `+generalize` are incompatible");
+            }
+            self.try_postpone_if_none_or_mvar(expected)?;
+        }
         let binders: Vec<Syntax> = d.arg(1).args().to_vec();
         // `expandOptType id optType`.
         let ty_stx = if d.arg(2).nargs() > 0 { d.arg(2).arg(0).arg(1) } else { self.hole_from(&id_stx) };
@@ -393,15 +513,35 @@ impl<C: Core> Elab<C> {
             if id_stx.arg(0).is_ident() {
                 self.add_local_var_info(&id_stx.arg(0), x);
             }
-            let b = self.elab_ensuring(&body, expected)?;
-            let b = self.m.instantiate_mvars(b);
             let xid = self.m.fvar_id(x);
-            // A `let` that is always kept (`usedLetOnly := false`).
-            let ab = self.m.elim_mvar_deps(&[xid], b)?;
-            let ab = self.m.st().abstract_fvars(ab, &[xid]);
-            // `mkLetFVars` instantiates the declaration's type too (`elimMVarDeps`).
-            let ty = self.m.instantiate_mvars(ty);
-            Ok(self.m.st().mk(E::Let(id, ty, val, ab, nondep)))
+            let Some(h) = cfg.eq.clone() else {
+                let b = self.elab_let_body(&body, expected, &cfg, x, val)?;
+                if cfg.zeta {
+                    let b = self.m.elim_mvar_deps(&[xid], b)?;
+                    let b = self.m.st().abstract_fvars(b, &[xid]);
+                    return Ok(self.m.st().instantiate1(b, val));
+                }
+                return self.m.mk_let_fvars(&[xid], b, cfg.used_only);
+            };
+            // `(eq := h)`: `h : x = val := rfl`, nondependent.
+            let eq = self.mk_eq(x, val)?;
+            let refl = self.mk_eq_refl(x)?;
+            let hyp = self.m.push_binder(h.ident_name().expect("an identifier"), eq, Some(refl), BI::Default, true);
+            self.add_local_var_info(&h, hyp);
+            let ids = [xid, self.m.fvar_id(hyp)];
+            let b = self.elab_let_body(&body, expected, &cfg, x, val)?;
+            if cfg.zeta || nondep {
+                let refl = self.mk_eq_refl(val)?;
+                if cfg.zeta {
+                    let b = self.m.elim_mvar_deps(&ids, b)?;
+                    let b = self.m.st().abstract_fvars(b, &ids);
+                    return Ok(self.m.st().instantiate_rev(b, &[val, refl]));
+                }
+                // `(fun (x : α) (h : x = val) => b) val rfl`: the nondependent lets become lambdas.
+                let f = self.m.mk_lambda(&[x, hyp], b)?;
+                return Ok(self.m.st().apps(f, &[val, refl]));
+            }
+            self.m.mk_let_fvars(&ids, b, cfg.used_only)
         })();
         self.m.set_lctx(saved);
         let r = r?;
@@ -490,6 +630,31 @@ impl<C: Core> Elab<C> {
         Ok((new_binders, body, is_pattern))
     }
 
+    /// `elabLetDeclAux`'s `elabBody`: the body against the expected type, with `+generalize` the expected type with
+    /// the value (`val`) abstracted to the declared variable `x`.
+    fn elab_let_body(&mut self, body: &Syntax, expected: Option<Expr>, cfg: &LetConfig, x: Expr, val: Expr) -> R<Expr> {
+        let mut expected = expected;
+        if cfg.generalize {
+            let no_type = "failed to elaborate with `+generalize`, expected type is not available";
+            let Some(et) = expected else { return err(no_type) };
+            let et = self.m.instantiate_mvars(et);
+            if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(et)), E::MVar(_)) {
+                return err(no_type);
+            }
+            let val = self.m.instantiate_mvars(val);
+            let motive = self.m.kabstract(et, val, &crate::meta::kabstract::Occurrences::All)?;
+            let motive = self.m.st().instantiate1(motive, x);
+            // Without `nondep`, the motive is definitionally equal to the expected type.
+            if cfg.nondep && !self.m.is_type_correct(motive) {
+                use crate::meta::msg_data::MsgData;
+                return self.throw_msg(crate::md!["failed to elaborate with `+generalize`, generalized expected type is not type correct:", MsgData::indent_expr(motive)]);
+            }
+            expected = Some(motive);
+        }
+        let b = self.elab_ensuring(body, expected)?;
+        Ok(self.m.instantiate_mvars(b))
+    }
+
     /// `match d with | p => rhs`.
     pub(super) fn mk_match_one(&mut self, d: Syntax, p: Syntax, rhs: Syntax) -> Syntax {
         let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
@@ -521,8 +686,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// `show T from e` / `show T by tac`.
-    /// Lean's `elabShow`: `show T from e` is `have this : T := e; this`, whose type is `T`
-    /// structurally (as a `simp` or `rw` argument needs); `show T by tac` is `show T from by tac`.
+    /// Lean's `elabShow`: `show T from e` is `have this : T := e; this` elaborated against the expected type, its
+    /// type `T` structurally (as a `simp` or `rw` argument needs) and a coercion to the expected type applied to its
+    /// body; `show T by tac` is `show T from by tac`.
     pub fn elab_show(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let from = stx.arg(2);
         let val = if from.kind() == self.k.from_term {
@@ -539,10 +705,13 @@ impl<C: Core> Elab<C> {
             }
             Ok(t)
         })?;
-        let v = self.elab_ensuring(&val, Some(ty))?;
-        let this = self.m.n("this");
-        let b = self.m.st().bvar(0);
-        Ok(self.m.st().mk(E::Let(this, ty, v, b, true)))
+        let null = self.k.null;
+        let this = Syntax::with_info(crate::syntax::Node::Ident(self.m.n("this"), Vec::new()), stx.synth_info());
+        let ty = self.expr_syntax(ty);
+        let ty = Syntax::node(null, vec![Syntax::node(null, vec![Syntax::atom(":"), ty])]);
+        let decl = Syntax::node(self.k.let_id_decl, vec![Syntax::node(null, vec![this.clone()]), Syntax::node(null, vec![]), ty, Syntax::atom(":="), val]);
+        let have = Syntax::node(self.k.have_, vec![Syntax::atom("have"), self.empty_let_config(), Syntax::node(null, vec![decl]), Syntax::node(null, vec![]), this]);
+        self.elab_term(&have, expected, true, true)
     }
 
     fn expr_syntax_const(&mut self, c: Name) -> Syntax {
@@ -550,4 +719,21 @@ impl<C: Core> Elab<C> {
         self.expr_syntax(e)
     }
 
+}
+
+/// Lean's `LetConfig`: how a `let`-like declaration is elaborated and what it becomes.
+#[derive(Clone, Default)]
+pub(in crate::elab) struct LetConfig {
+    /// A nondependent `let` (`have`).
+    pub nondep: bool,
+    /// Left out when the body does not use it (`usedLetOnly`).
+    pub used_only: bool,
+    /// The value inlined into the body.
+    pub zeta: bool,
+    /// The value elaborated after the body.
+    pub postpone_value: bool,
+    /// The value abstracted from the expected type before the body is elaborated.
+    pub generalize: bool,
+    /// `(eq := h)`: a hypothesis `h : x = v` for the body.
+    pub eq: Option<Syntax>,
 }

@@ -5,7 +5,7 @@ use super::decl::PreDefRealization::{Enable, SaveOptions};
 use super::Elab;
 use super::lean_meta::traces::Part;
 use crate::core::Core;
-use crate::env::{Block, Hints};
+use crate::env::{Block, Const, Hints, Kind};
 use crate::expr::{E, Expr};
 use crate::meta::{Ctx, R, err};
 use crate::name::Name;
@@ -56,6 +56,8 @@ pub struct Modifiers {
     pub nonrec: bool,
     /// The attribute instances, as written.
     pub attrs: Vec<Syntax>,
+    /// The doc comment (`docString?`), which `addPreDefDocs` adds once the definition is compiled.
+    pub doc: Option<Syntax>,
 }
 
 /// A `termination_by` clause (Lean's `TerminationBy`).
@@ -151,6 +153,22 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `checkAllDeclNamesDistinct`: two declarations of the block with one user name (a private one counting
+    /// as its user name) are an error, logged at the first and thrown at the second.
+    fn check_all_decl_names_distinct(&mut self, preds: &[PreDef]) -> R<()> {
+        let mut names: rustc_hash::FxHashMap<Name, Syntax> = Default::default();
+        for p in preds {
+            let user = self.private_to_user(p.name);
+            if let Some(dup) = names.get(&user).cloned() {
+                let msg = format!("`mutual` block contains two declarations of the same name `{}`", self.m.st_ref().names.display(user));
+                self.log_at(&dup, super::log::Severity::Error, msg.clone().into())?;
+                return self.with_ref(&p.ref_, |_| err(msg));
+            }
+            names.insert(user, p.ref_.clone());
+        }
+        Ok(())
+    }
+
     /// Lean's `ensureReservedNameAvailable`: the reserved name `decl.suffix` is not declared already.
     pub(super) fn ensure_reserved_name_available(&mut self, decl: Name, suffix: &str) -> R<()> {
         let reserved = self.m.st().names.str(decl, suffix);
@@ -173,6 +191,9 @@ impl<C: Core> Elab<C> {
     /// constant made goes through `add_aux_decl` except the declaration being elaborated (`decl_name`), which is
     /// returned.
     pub fn add_pre_definitions(&mut self, preds: Vec<PreDef>) -> R<Elaborated> {
+        // `elabMutualDef`'s `checkAllDeclNamesDistinct` on `MutualClosure.main`'s pre-definitions, `let rec`s and `where`
+        // declarations included.
+        self.check_all_decl_names_distinct(&preds)?;
         let target = self.decl_name;
         if self.m.opts().trace_definition_body {
             let lctx = self.m.lctx();
@@ -205,7 +226,8 @@ impl<C: Core> Elab<C> {
         for clique in self.partition_pre_defs(&preds) {
             let clique: Vec<PreDef> = clique.into_iter().map(|i| preds[i].clone()).collect();
             let members = clique.iter().map(|p| (p.name, p.modifiers.attrs.clone())).collect();
-            let mut group = PreDefGroup { members, ..Default::default() };
+            let docs = clique.iter().filter_map(|p| p.modifiers.doc.clone().map(|d| (p.name, d, p.binders.clone()))).collect();
+            let mut group = PreDefGroup { members, docs, ..Default::default() };
             if clique.len() == 1 && !self.mentions_any(clique[0].value, &[clique[0].name]) {
                 let mut p = clique.into_iter().next().unwrap();
                 // The declaration may refer to a different member of the original mutual block.
@@ -248,11 +270,15 @@ impl<C: Core> Elab<C> {
                 }
                 let reference = clique[0].ref_.clone();
                 self.with_ref(&reference, |me| me.ensure_reserved_name_available(clique[0].name, "mutual_induct"))?;
+                let provisional = self.m.aux_len();
                 let result = match self.elab_recursive_clique(&clique, target, &mut group) {
                     Ok(result) => { group.recursive = true; result },
                     Err(ex) => {
                         group.realizations.clear();
                         group.packed = None;
+                        // The functions' axioms the recursion compilers added are theirs alone (`withRecFunsAsAxioms`,
+                        // `wfRecursion`'s `withoutModifyingEnv`): the recovery's declarations are found, not them.
+                        self.m.truncate_aux(provisional);
                         self.log_exception(&ex)?;
                         self.recover_recursive_clique(&clique, target)?
                     }
@@ -405,6 +431,12 @@ impl<C: Core> Elab<C> {
     fn structural_recursion(&mut self, clique: &[PreDef], measures: &[Option<termination::TerminationMeasure>], target: Name, group: &mut PreDefGroup) -> R<Option<Elaborated>> {
         let mut out = None;
         let nr = self.structural_non_rec(clique, measures)?;
+        // `reportTermMeasure`.
+        for (p, &pos) in clique.iter().zip(&nr.rec_arg_pos) {
+            if let Some(by_q) = &p.termination.by_q {
+                self.report_termination_measure(&p.ref_, Some(by_q), p.value, p.value, Some(pos), p.termination.extra_params)?;
+            }
+        }
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
         let info = std::rc::Rc::new(fun_ind::RecEqnInfo::Structural { decl_names: names.clone(), rec_arg_pos: nr.rec_arg_pos.clone(), perms: nr.perms.clone() });
         let all = Block::of(names[0], names.clone());
@@ -416,7 +448,7 @@ impl<C: Core> Elab<C> {
         }
         self.add_and_compile_partial_rec(clique)?;
         for (p, &pos) in clique.iter().zip(&nr.rec_arg_pos) {
-            if p.kind == DeclKind::Theorem || self.m.is_prop(p.ty) {
+            if p.kind == DeclKind::Theorem || self.m.is_prop(p.ty)? {
                 continue;
             }
             let mut p = p.clone();
@@ -434,7 +466,8 @@ impl<C: Core> Elab<C> {
             self.pend_entry(crate::record::Record::StructuralRec { name: p.name, rec_arg_pos: pos as u32 });
             let su = self.smart_unfolding_pre_def(&p, pos)?;
             group.realizations.extend([SaveOptions(su.name), Enable(su.name)]);
-            self.add_non_rec(su, target, Block::Alone, true, false, false)?;
+            // `addSmartUnfoldingDef`: `addNonRec … (cleanupValue := true)`.
+            self.add_non_rec(su, target, Block::Alone, true, false, true)?;
         }
         group.realizations.extend(names.iter().copied().map(SaveOptions));
         group.realizations.extend(names.into_iter().map(Enable));
@@ -451,7 +484,14 @@ impl<C: Core> Elab<C> {
         for &n in &names {
             self.ensure_eqn_reserved_names_available(n)?;
         }
-        if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !clique.iter().all(|p| self.m.is_prop(p.ty)) {
+        let mut all_props = true;
+        for p in clique {
+            if !self.m.is_prop(p.ty)? {
+                all_props = false;
+                break;
+            }
+        }
+        if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !all_props {
             for &n in &names {
                 self.rec_eqn_infos.insert(n, info.clone());
             }
@@ -491,7 +531,7 @@ impl<C: Core> Elab<C> {
             self.clean_pre_def(&mut q, false)?;
             clean.push(q);
         }
-        if !self.m.is_prop(unary_pre.ty) {
+        if !self.m.is_prop(unary_pre.ty)? {
             // `WF.mkUnfoldEq` and `mkBinaryUnfoldEq`, at the reference recursion runs at.
             (|me: &mut Self| -> R<()> {
                 let proved = me.wf_mk_unfold_eq(&unary_pre, unary_name, unary_value, unary_value, &preprocessed)?;
@@ -500,7 +540,7 @@ impl<C: Core> Elab<C> {
                 }
                 let pending: Vec<(Name, Expr)> = clean.iter().map(|p| p.name).zip(values.iter().copied()).collect();
                 for (p, &v) in clean.iter().zip(&values) {
-                    if p.name != unary_name && p.kind != DeclKind::Theorem && !me.m.is_prop(p.ty) {
+                    if p.name != unary_name && p.kind != DeclKind::Theorem && !me.m.is_prop(p.ty)? {
                         if proved {
                             me.wf_mk_binary_unfold_eq(p, v, unary_name, &pending)?;
                         } else {
@@ -539,24 +579,34 @@ impl<C: Core> Elab<C> {
     fn add_non_rec(&mut self, p: PreDef, target: Name, all: Block, cache_proofs: bool, compile: bool, cleanup_value: bool) -> R<Option<Elaborated>> {
         let mut p = p;
         p.value = self.abstract_nested_proofs_pre_def(&p, cache_proofs)?;
-        if cleanup_value && self.m.opts().cleanup_let_to_have && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty) {
-            p.value = self.let_to_have(p.value)?;
+        self.let_to_have_type(&mut p)?;
+        if cleanup_value && self.m.opts().cleanup_let_to_have && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty)? {
+            p.value = self.m.let_to_have(p.value)?;
         }
-        self.add_decl_non_rec(p, target, all, compile)
+        self.add_decl_non_rec_core(p, target, all, compile)
     }
 
-    /// `addNonRec` after `abstractNestedProofs`: under `cleanup.letToHave`, the type's non-dependent `let`s as
-    /// `have`s (`letToHaveType`).
+    /// `letToHaveType`: under `cleanup.letToHave`, the type's non-dependent `let`s as `have`s, except for an example.
+    fn let_to_have_type(&mut self, p: &mut PreDef) -> R<()> {
+        if self.m.opts().cleanup_let_to_have && !self.in_example {
+            p.ty = self.m.let_to_have(p.ty)?;
+        }
+        Ok(())
+    }
+
+    /// `addNonRec` after `abstractNestedProofs`: `letToHaveType`, then the declaration added.
     fn add_decl_non_rec(&mut self, p: PreDef, target: Name, all: Block, compile: bool) -> R<Option<Elaborated>> {
         let mut p = p;
-        if self.m.opts().cleanup_let_to_have {
-            p.ty = self.let_to_have(p.ty)?;
-        }
+        self.let_to_have_type(&mut p)?;
+        self.add_decl_non_rec_core(p, target, all, compile)
+    }
+
+    fn add_decl_non_rec_core(&mut self, p: PreDef, target: Name, all: Block, compile: bool) -> R<Option<Elaborated>> {
         let kind = match p.kind {
             DeclKind::Theorem => AuxKind::Thm,
             DeclKind::Opaque => AuxKind::Opaque,
             DeclKind::Abbrev => AuxKind::Def(Hints::Abbrev),
-            DeclKind::Instance if self.m.is_prop(p.ty) => AuxKind::Thm,
+            DeclKind::Instance if self.m.is_prop(p.ty)? => AuxKind::Thm,
             DeclKind::Def | DeclKind::Instance => AuxKind::Def(Hints::Regular(self.max_height(p.value) + 1)),
         };
         let compiled = compile && p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable;
@@ -567,8 +617,10 @@ impl<C: Core> Elab<C> {
         let decl = AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all: all.clone() };
         self.warn_if_uses_sorry(&p.ref_, &[&decl.constant()])?;
         if p.name == target {
+            // The declaration is in Lean's environment from here on: the cliques after it in its block see it, and
+            // its height counts for what follows it.
+            self.m.add_aux(decl.constant(), decl.exported);
             self.fork_on_add(kind, compiled);
-            // The declaration is in Lean's environment from here on: its height counts for what follows it.
             let hints = match kind {
                 AuxKind::Def(h) => {
                     if let Hints::Regular(k) = h {
@@ -586,6 +638,24 @@ impl<C: Core> Elab<C> {
         self.mark_compute_kind(name, compute_kind);
         self.fork_on_add(kind, compiled);
         Ok(None)
+    }
+
+    /// Lean's `getRecAppSyntax?` of the annotation `kv`.
+    pub(super) fn rec_app_syntax(&mut self, kv: crate::expr::KV) -> Option<Syntax> {
+        let key = self.m.n("_recApp");
+        match self.m.st_ref().kv_get(kv, key).cloned() {
+            Some(crate::expr::KVal::Syntax(stx)) => Some(stx.to_syntax(&mut self.m.st().names)),
+            _ => None,
+        }
+    }
+
+    /// Lean's `mkRecAppWithSyntax`: `e` annotated with the recursive call `stx`.
+    pub(super) fn mk_rec_app_with_syntax(&mut self, e: Expr, stx: &Syntax) -> Expr {
+        let source = self.parser_view.as_ref().map_or_else(|| "".into(), |view| view.src.clone());
+        let syntax = crate::expr::syntax_value::SyntaxValue::capture(stx, &self.m.st_ref().names, &source);
+        let key = self.m.n("_recApp");
+        let kv = self.m.st().kv(&[(key, crate::expr::KVal::Syntax(syntax.into()))]);
+        self.m.st().mdata(kv, e)
     }
 
     /// Lean's `eraseRecAppSyntaxExpr`: discard the annotations used to report recursive calls.

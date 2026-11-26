@@ -15,7 +15,8 @@
 //! which dec leaves to the runtime's release, as for a last reference.
 use lean_rt::ir::*;
 use lean_rt::name::{NameKey, name_string};
-use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT, EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
+use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
+use lean_rt::layout;
 use lean_rt::obj::*;
 use lean_rt::prog::{Bi, builtin};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -46,14 +47,16 @@ const APP_DATA: u32 = std::mem::offset_of!(NativeCtx, app_data) as u32;
 const HEADS: u32 = std::mem::offset_of!(NativeCtx, heads) as u32;
 const BEATS: u32 = std::mem::offset_of!(NativeCtx, beats) as u32;
 const EXPR_APP: u32 = std::mem::offset_of!(NativeCtx, expr_app) as u32;
-const INC: u32 = std::mem::offset_of!(NativeCtx, inc) as u32;
 const LIVE: u32 = std::mem::offset_of!(NativeCtx, live) as u32;
+const POP_CHECK: u32 = std::mem::offset_of!(NativeCtx, pop_check) as u32;
 
-/// Code for a runtime that checks reference counts (`rc-check`, [`lean_rt::native::CHECKED`]): every reference count
-/// operation and allocation goes to the runtime's, an object's liveness is checked before native code reads or writes
-/// its header or fields and at function entry, and calls that the interpreter would check (primitives and every
-/// function the inline forms replace) go through the runtime.
+/// Code for a runtime that checks reference counts (`rc-check`, [`lean_rt::native::CHECKED`]): the same code, inline
+/// forms, counting and allocation included, with an object's liveness checked before native code changes its count,
+/// reads or writes its header or fields, and at function entry.
 const CHECKED: bool = lean_rt::native::CHECKED;
+
+// The prelude's `lean_inc` and `lean_dec` read and write the count at the object's address.
+const _: () = assert!(layout::RC == 0);
 
 const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
 
@@ -96,6 +99,11 @@ enum Form {
     StrAtEnd,
     RefGet,
     RefTake,
+    /// `ByteArray.size` and, with `string`, `String.utf8ByteSize`.
+    BytesSize { string: bool },
+    /// `ByteArray.get` (`usize`: `ByteArray.uget`) and, with `string`, `String.getUTF8Byte`: the byte at an index
+    /// the caller's proof keeps within the bytes.
+    ByteGet { string: bool, usize: bool },
     Push,
     Set { usize: bool },
     GetD { owned: bool },
@@ -116,7 +124,9 @@ impl Form {
         }
         Some(match self {
             Form::Bi(Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) | Form::PtrAddr | Form::NameEq | Form::StrEq
-            | Form::StrNext | Form::StrGet | Form::StrAtEnd | Form::RefGet | Form::RefTake | Form::GetD { .. } => "B",
+            | Form::StrNext | Form::StrGet | Form::StrAtEnd | Form::RefGet | Form::RefTake | Form::GetD { .. }
+            | Form::BytesSize { .. } | Form::ByteGet { string: false, .. } => "B",
+            Form::ByteGet { string: true, .. } => "bo-",
             Form::Push => "-oo",
             Form::Set { .. } => "-o-o",
             _ => return None,
@@ -128,9 +138,6 @@ impl Form {
 /// whatever implements them; the forms on objects mirror the runtime's primitives of the name, and the functions must
 /// take their arguments as [`Form::rule`] says.
 fn inline_form(name: &str, nargs: usize) -> Option<Form> {
-    if CHECKED {
-        return None;
-    }
     match name {
         "String.decEq" if nargs == 2 => return Some(Form::StrEq),
         "String.Pos.Raw.next" | "String.Internal.next" if nargs == 2 => return Some(Form::StrNext),
@@ -138,6 +145,11 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
         "String.Pos.Raw.get" | "String.Internal.get" if nargs == 2 => return Some(Form::StrGet),
         "String.Pos.Raw.get'" if nargs == 3 => return Some(Form::StrGet),
         "String.Pos.Raw.atEnd" | "String.Internal.atEnd" if nargs == 2 => return Some(Form::StrAtEnd),
+        "ByteArray.size" if nargs == 1 => return Some(Form::BytesSize { string: false }),
+        "String.utf8ByteSize" if nargs == 1 => return Some(Form::BytesSize { string: true }),
+        "ByteArray.get" if nargs == 3 => return Some(Form::ByteGet { string: false, usize: false }),
+        "ByteArray.uget" if nargs == 3 => return Some(Form::ByteGet { string: false, usize: true }),
+        "String.getUTF8Byte" if nargs == 3 => return Some(Form::ByteGet { string: true, usize: false }),
         "UInt8.ofNat" | "UInt16.ofNat" | "UInt32.ofNat" | "UInt64.ofNat" | "USize.ofNat" if nargs == 1 => {
             let bits = match name { "UInt8.ofNat" => 8, "UInt16.ofNat" => 16, "UInt32.ofNat" => 32, _ => 64 };
             return Some(Form::OfNat(bits));
@@ -334,19 +346,11 @@ impl Fun<'_> {
         a
     }
     fn inc_n(&mut self, o: &str, n: u32) {
-        if CHECKED {
-            let f = self.rt_fn(INC);
-            self.line(&format!("call void {f}(i64 {o}, i32 {n})"));
-            return;
-        }
+        self.live(o);
         self.line(&format!("call void @lean_inc(i64 {o}, i32 {n})"));
     }
     fn dec(&mut self, o: &str) {
-        if CHECKED {
-            let f = self.rt_fn(FREE);
-            self.line(&format!("call void {f}(i64 {o})"));
-            return;
-        }
+        self.live(o);
         self.line(&format!("call void @lean_dec(ptr %ctx, i64 {o})"));
     }
     /// With [`CHECKED`], that `o` (an object or a scalar) is not freed.
@@ -372,7 +376,7 @@ impl Fun<'_> {
     /// answer.
     fn proj(&mut self, o: &str, i: u32) -> String {
         self.live(o);
-        let tg = self.load("i8", o, 7);
+        let tg = self.load("i8", o, layout::TAG);
         let c = self.t();
         self.line(&format!("{c} = icmp eq i64 {tg}, {EXTERNAL}"));
         let (ext, own, done) = (self.l(), self.l(), self.l());
@@ -380,12 +384,12 @@ impl Fun<'_> {
         self.begin(&ext);
         let carried = if (i as usize) < EXTERNAL_FIELD_COUNT {
             let (check, got, ask) = (self.l(), self.l(), self.l());
-            let other = self.load("i8", o, 6);
+            let other = self.load("i8", o, layout::OTHER);
             let f = self.t();
             self.line(&format!("{f} = icmp eq i64 {other}, {EXTERNAL_FIELDS}"));
             self.line(&format!("br i1 {f}, label %{check}, label %{ask}, !prof !2"));
             self.begin(&check);
-            let w = self.load("i64", o, (EXTERNAL_FIELDS_OFFSET + 8 * i as usize) as u64);
+            let w = self.load("i64", o, layout::EXTERNAL_FIELDS + 8 * i as u64);
             let known = self.t();
             self.line(&format!("{known} = icmp ne i64 {w}, 0"));
             self.line(&format!("br i1 {known}, label %{got}, label %{ask}, !prof !2"));
@@ -403,7 +407,7 @@ impl Fun<'_> {
         let ext_end = self.cur();
         self.line(&format!("br label %{done}"));
         self.begin(&own);
-        let vo = self.load("i64", o, 8 + 8 * i as u64);
+        let vo = self.load("i64", o, layout::ctor_word(i as u64));
         self.line(&format!("br label %{done}"));
         self.begin(&done);
         match carried {
@@ -425,7 +429,7 @@ impl Fun<'_> {
         let ts = self.unbx(v);
         self.line(&format!("br label %{done}"));
         self.begin(&ob);
-        let tg = self.load("i8", v, 7);
+        let tg = self.load("i8", v, layout::TAG);
         let c = self.t();
         self.line(&format!("{c} = icmp eq i64 {tg}, {EXTERNAL}"));
         let ob_end = self.l();
@@ -433,12 +437,12 @@ impl Fun<'_> {
         self.begin(&ext);
         // An `EXTERNAL_FIELDS` object carries its tag plus one, 0 when the host is to be asked.
         let (check, got, ask) = (self.l(), self.l(), self.l());
-        let other = self.load("i8", v, 6);
+        let other = self.load("i8", v, layout::OTHER);
         let fc = self.t();
         self.line(&format!("{fc} = icmp eq i64 {other}, {EXTERNAL_FIELDS}"));
         self.line(&format!("br i1 {fc}, label %{check}, label %{ask}, !prof !2"));
         self.begin(&check);
-        let w = self.load("i64", v, EXTERNAL_TAG_OFFSET as u64);
+        let w = self.load("i64", v, layout::EXTERNAL_TAG);
         let known = self.t();
         self.line(&format!("{known} = icmp ne i64 {w}, 0"));
         self.line(&format!("br i1 {known}, label %{got}, label %{ask}, !prof !2"));
@@ -479,7 +483,7 @@ impl Fun<'_> {
             me.line(&format!("{o} = call i64 {f}(i64 {tag}, i64 {objs}, i64 {scalars})"));
             o
         };
-        if CHECKED || sz > lean_rt::obj::SMALL_BYTES as u64 {
+        if sz > lean_rt::obj::SMALL_BYTES as u64 {
             return slow_call(self);
         }
         let hp = self.t();
@@ -495,6 +499,12 @@ impl Fun<'_> {
         let (fast, slow, done) = (self.l(), self.l(), self.l());
         self.line(&format!("br i1 {none}, label %{slow}, label %{fast}, !prof !0"));
         self.begin(&fast);
+        if lean_rt::native::HEAP_CHECK {
+            let f = self.rt_fn(POP_CHECK);
+            let w = self.t();
+            self.line(&format!("{w} = ptrtoint ptr {cell} to i64"));
+            self.line(&format!("call void {f}(i64 {w}, i64 {})", sz / 8));
+        }
         let next = self.t();
         self.line(&format!("{next} = load ptr, ptr {cell}"));
         self.line(&format!("store ptr {next}, ptr {list}"));
@@ -508,7 +518,7 @@ impl Fun<'_> {
         self.line(&format!("{b1} = add i64 {b}, 1"));
         self.line(&format!("store i64 {b1}, ptr {beats}"));
         // The header: count 1, byte size, object fields, tag.
-        let header = 1u64 | (sz << 32) | ((objs as u64) << 48) | ((tag as u64) << 56);
+        let header = layout::header_word(1, sz as u16, objs as u8, tag as u8);
         self.line(&format!("store i64 {}, ptr {cell}", header as i64));
         for w in (1 + objs as u64)..(sz / 8) {
             let p = self.t();
@@ -657,14 +667,14 @@ impl Fun<'_> {
                 }
             }
             Bi::ArraySize | Bi::ArrayUSize => {
-                let n = self.load("i64", &vs[1], 8);
+                let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
                 if bi == Bi::ArraySize { self.bx(&n) } else { n }
             }
             Bi::Get { owned, usize } => {
                 let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
                 let off = self.t();
                 self.line(&format!("{off} = shl i64 {i}, 3"));
-                let base = self.at(&vs[1], 24);
+                let base = self.at(&vs[1], layout::ARRAY_DATA);
                 let p = self.t();
                 self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
                 let x = self.t();
@@ -766,12 +776,61 @@ impl Fun<'_> {
     fn inline_obj(&mut self, form: Form, k: u32, vs: &[String]) -> String {
         match form {
             Form::PtrAddr => return vs[1].clone(),
+            Form::BytesSize { string } => {
+                // `lean_byte_array_size`, `lean_string_utf8_byte_size`: the size field, a string's without its
+                // terminator.
+                let n = self.load("i64", &vs[0], if string { layout::STRING_SIZE } else { layout::ARRAY_SIZE });
+                let size = if string {
+                    let m = self.t();
+                    self.line(&format!("{m} = sub i64 {n}, 1"));
+                    m
+                } else {
+                    n
+                };
+                return self.bx(&size);
+            }
+            Form::ByteGet { string, usize } => {
+                // `lean_byte_array_fget`, `lean_byte_array_uget`, `lean_string_get_byte_fast`: the byte at the index,
+                // which the caller's proof keeps within the bytes; a boxed index that is not a small number goes to
+                // the runtime.
+                let (b, p) = (&vs[0], &vs[1]);
+                let data = if string { layout::STRING_DATA } else { layout::ARRAY_DATA };
+                if usize {
+                    let base = self.at(b, data);
+                    let q = self.t();
+                    self.line(&format!("{q} = getelementptr i8, ptr {base}, i64 {p}"));
+                    let c8 = self.t();
+                    self.line(&format!("{c8} = load i8, ptr {q}"));
+                    let c = self.t();
+                    self.line(&format!("{c} = zext i8 {c8} to i64"));
+                    return c;
+                }
+                let (fast, slow, done) = (self.l(), self.l(), self.l());
+                let small = self.is_scalar(p);
+                self.line(&format!("br i1 {small}, label %{fast}, label %{slow}"));
+                self.begin(&fast);
+                let i = self.unbx(p);
+                let base = self.at(b, data);
+                let q = self.t();
+                self.line(&format!("{q} = getelementptr i8, ptr {base}, i64 {i}"));
+                let c8 = self.t();
+                self.line(&format!("{c8} = load i8, ptr {q}"));
+                let c = self.t();
+                self.line(&format!("{c} = zext i8 {c8} to i64"));
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let r = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((&c, &fast), (&r, &slow_end));
+            }
             Form::StrAtEnd => {
                 // `lean_string_utf8_at_end`: a position past the bytes; one that is not a small number is.
                 let (s, p) = (&vs[0], &vs[1]);
                 let small = self.is_scalar(p);
                 let i = self.unbx(p);
-                let n = self.load("i64", s, 8);
+                let n = self.load("i64", s, layout::STRING_SIZE);
                 let len = self.t();
                 self.line(&format!("{len} = sub i64 {n}, 1"));
                 let past = self.t();
@@ -791,14 +850,14 @@ impl Fun<'_> {
                 self.line(&format!("br i1 {small}, label %{inside}, label %{slow}"));
                 self.begin(&inside);
                 let i = self.unbx(p);
-                let n = self.load("i64", s, 8);
+                let n = self.load("i64", s, layout::STRING_SIZE);
                 let len = self.t();
                 self.line(&format!("{len} = sub i64 {n}, 1"));
                 let within = self.t();
                 self.line(&format!("{within} = icmp ult i64 {i}, {len}"));
                 self.line(&format!("br i1 {within}, label %{byte}, label %{slow}"));
                 self.begin(&byte);
-                let bytes = self.at(s, 32);
+                let bytes = self.at(s, layout::STRING_DATA);
                 let q = self.t();
                 self.line(&format!("{q} = getelementptr i8, ptr {bytes}, i64 {i}"));
                 let c8 = self.t();
@@ -831,14 +890,14 @@ impl Fun<'_> {
                 self.line(&format!("{same} = icmp eq i64 {a}, {b}"));
                 self.line(&format!("br i1 {same}, label %{done}, label %{sizes}"));
                 self.begin(&sizes);
-                let na = self.load("i64", a, 8);
-                let nb = self.load("i64", b, 8);
+                let na = self.load("i64", a, layout::STRING_SIZE);
+                let nb = self.load("i64", b, layout::STRING_SIZE);
                 let equal = self.t();
                 self.line(&format!("{equal} = icmp eq i64 {na}, {nb}"));
                 self.line(&format!("br i1 {equal}, label %{bytes}, label %{done}"));
                 self.begin(&bytes);
-                let pa = self.at(a, 32);
-                let pb = self.at(b, 32);
+                let pa = self.at(a, layout::STRING_DATA);
+                let pb = self.at(b, layout::STRING_DATA);
                 let c = self.t();
                 self.line(&format!("{c} = call i32 @memcmp(ptr {pa}, ptr {pb}, i64 {na})"));
                 let z = self.t();
@@ -865,8 +924,8 @@ impl Fun<'_> {
                 let scalar = self.is_scalar(&either);
                 self.line(&format!("br i1 {scalar}, label %{done}, label %{hashes}"));
                 self.begin(&hashes);
-                let ha = self.load("i64", a, 24);
-                let hb = self.load("i64", b, 24);
+                let ha = self.load("i64", a, layout::ctor_scalar(2, 0));
+                let hb = self.load("i64", b, layout::ctor_scalar(2, 0));
                 let equal = self.t();
                 self.line(&format!("{equal} = icmp eq i64 {ha}, {hb}"));
                 self.line(&format!("br i1 {equal}, label %{call}, label %{done}"));
@@ -899,7 +958,7 @@ impl Fun<'_> {
                 return h2;
             }
             Form::RefGet | Form::RefTake => {
-                let p = self.at(&vs[2], 8);
+                let p = self.at(&vs[2], layout::CELL_VALUE);
                 let v = self.t();
                 self.line(&format!("{v} = load i64, ptr {p}"));
                 if form == Form::RefTake {
@@ -923,16 +982,16 @@ impl Fun<'_> {
                 self.line(&format!("br i1 {s}, label %{ok}, label %{slow}"));
                 self.begin(&ok);
                 let i = self.unbx(&vs[3]);
-                let n = self.load("i64", &vs[2], 8);
+                let n = self.load("i64", &vs[2], layout::ARRAY_SIZE);
                 self.line(&format!("{r} = icmp ult i64 {i}, {n}"));
                 r
             }
             Form::Push => {
-                let rc = self.load("i32", &vs[1], 0);
+                let rc = self.load("i32", &vs[1], layout::RC);
                 let e = self.t();
                 self.line(&format!("{e} = icmp eq i64 {rc}, 1"));
-                let n = self.load("i64", &vs[1], 8);
-                let cap = self.load("i64", &vs[1], 16);
+                let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
+                let cap = self.load("i64", &vs[1], layout::ARRAY_CAPACITY);
                 let room = self.t();
                 self.line(&format!("{room} = icmp ult i64 {n}, {cap}"));
                 let c = self.t();
@@ -947,10 +1006,10 @@ impl Fun<'_> {
                     self.begin(&ok);
                 }
                 let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
-                let rc = self.load("i32", &vs[1], 0);
+                let rc = self.load("i32", &vs[1], layout::RC);
                 let e = self.t();
                 self.line(&format!("{e} = icmp eq i64 {rc}, 1"));
-                let n = self.load("i64", &vs[1], 8);
+                let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
                 let inb = self.t();
                 self.line(&format!("{inb} = icmp ult i64 {i}, {n}"));
                 let c = self.t();
@@ -974,7 +1033,7 @@ impl Fun<'_> {
                 let i = self.unbx(&vs[3]);
                 let off = self.t();
                 self.line(&format!("{off} = shl i64 {i}, 3"));
-                let base = self.at(&vs[2], 24);
+                let base = self.at(&vs[2], layout::ARRAY_DATA);
                 let p = self.t();
                 self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
                 let x = self.t();
@@ -983,23 +1042,23 @@ impl Fun<'_> {
                 x
             }
             Form::Push => {
-                let n = self.load("i64", &vs[1], 8);
+                let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
                 let off = self.t();
                 self.line(&format!("{off} = shl i64 {n}, 3"));
-                let base = self.at(&vs[1], 24);
+                let base = self.at(&vs[1], layout::ARRAY_DATA);
                 let p = self.t();
                 self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
                 self.line(&format!("store i64 {}, ptr {p}", vs[2]));
                 let n1 = self.t();
                 self.line(&format!("{n1} = add i64 {n}, 1"));
-                self.store("i64", &vs[1], 8, &n1);
+                self.store("i64", &vs[1], layout::ARRAY_SIZE, &n1);
                 vs[1].clone()
             }
             Form::Set { usize } => {
                 let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
                 let off = self.t();
                 self.line(&format!("{off} = shl i64 {i}, 3"));
-                let base = self.at(&vs[1], 24);
+                let base = self.at(&vs[1], layout::ARRAY_DATA);
                 let p = self.t();
                 self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
                 let old = self.t();
@@ -1022,10 +1081,10 @@ impl Fun<'_> {
 
     /// The data field of an expression constructor object (not external).
     fn expr_data(&mut self, o: &str) -> String {
-        let n = self.load("i8", o, 6);
+        let n = self.load("i8", o, layout::OTHER);
         let off = self.t();
         self.line(&format!("{off} = shl i64 {n}, 3"));
-        let base = self.at(o, 8);
+        let base = self.at(o, layout::ctor_word(0));
         let p = self.t();
         self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
         let v = self.t();
@@ -1034,7 +1093,7 @@ impl Fun<'_> {
     }
 
     fn is_external(&mut self, o: &str) -> String {
-        let tg = self.load("i8", o, 7);
+        let tg = self.load("i8", o, layout::TAG);
         let c = self.t();
         self.line(&format!("{c} = icmp eq i64 {tg}, {EXTERNAL}"));
         c
@@ -1093,9 +1152,9 @@ impl Fun<'_> {
             let da = self.expr_data(&vs[1]);
             let d = helper(self, APP_DATA, &[&df, &da]);
             let o = self.alloc_ctor(5, 2, 8);
-            self.store("i64", &o, 8, &vs[0]);
-            self.store("i64", &o, 16, &vs[1]);
-            self.store("i64", &o, 24, &d);
+            self.store("i64", &o, layout::ctor_word(0), &vs[0]);
+            self.store("i64", &o, layout::ctor_word(1), &vs[1]);
+            self.store("i64", &o, layout::ctor_scalar(2, 0), &d);
             o
         };
         let fast_end = self.cur();
@@ -1161,24 +1220,24 @@ impl Fun<'_> {
                 let o = self.rd(*x);
                 self.live(&o);
                 let v = self.arg(y);
-                self.store("i64", &o, 8 + 8 * *i as u64, &v);
+                self.store("i64", &o, layout::ctor_word(*i as u64), &v);
             }
             Instr::SetTag(x, c) => {
                 let o = self.rd(*x);
                 self.live(&o);
-                self.store("i8", &o, 7, &c.to_string());
+                self.store("i8", &o, layout::TAG, &c.to_string());
             }
             Instr::USet(x, i, y) => {
                 let o = self.rd(*x);
                 self.live(&o);
                 let v = self.rd(*y);
-                self.store("i64", &o, 8 + 8 * *i as u64, &v);
+                self.store("i64", &o, layout::ctor_word(*i as u64), &v);
             }
             Instr::SSet(x, n, off, y, ty) => {
                 let o = self.rd(*x);
                 self.live(&o);
                 let v = self.rd(*y);
-                self.store(scalar_ty(ty), &o, 8 + 8 * *n as u64 + *off as u64, &v);
+                self.store(scalar_ty(ty), &o, layout::ctor_scalar(*n as u64, *off as u64), &v);
             }
             // Every `inc` and `dec` tests for a scalar, as the interpreter's do: the host can pass a scalar where the IR
             // takes an object (`box(0)` for a closure that is not called).
@@ -1208,7 +1267,7 @@ impl Fun<'_> {
     fn ctor_fields(&mut self, o: &str, ys: &[Arg]) {
         for (i, y) in ys.iter().enumerate() {
             let v = self.arg(y);
-            self.store("i64", o, 8 + 8 * i as u64, &v);
+            self.store("i64", o, layout::ctor_word(i as u64), &v);
         }
     }
 
@@ -1225,14 +1284,14 @@ impl Fun<'_> {
             Expr::Reset(n, y) => {
                 let o = self.rd(*y);
                 self.live(&o);
-                let rc = self.load("i32", &o, 0);
+                let rc = self.load("i32", &o, layout::RC);
                 let c = self.t();
                 self.line(&format!("{c} = icmp eq i64 {rc}, 1"));
                 let (excl, shared, done) = (self.l(), self.l(), self.l());
                 self.line(&format!("br i1 {c}, label %{excl}, label %{shared}"));
                 self.begin(&excl);
                 for i in 0..*n {
-                    let f = self.load("i64", &o, 8 + 8 * i as u64);
+                    let f = self.load("i64", &o, layout::ctor_word(i as u64));
                     self.dec(&f);
                 }
                 let excl_end = self.cur();
@@ -1254,7 +1313,7 @@ impl Fun<'_> {
                 self.begin(&keep);
                 self.live(&o);
                 if *upd {
-                    self.store("i8", &o, 7, &info.cidx.to_string());
+                    self.store("i8", &o, layout::TAG, &info.cidx.to_string());
                 }
                 self.line(&format!("br label %{done}"));
                 self.begin(&done);
@@ -1269,12 +1328,12 @@ impl Fun<'_> {
             Expr::UProj(i, y) => {
                 let o = self.rd(*y);
                 self.live(&o);
-                self.load("i64", &o, 8 + 8 * *i as u64)
+                self.load("i64", &o, layout::ctor_word(*i as u64))
             }
             Expr::SProj(n, off, y) => {
                 let o = self.rd(*y);
                 self.live(&o);
-                let tg = self.load("i8", &o, 7);
+                let tg = self.load("i8", &o, layout::TAG);
                 let c = self.t();
                 self.line(&format!("{c} = icmp eq i64 {tg}, {EXTERNAL}"));
                 let (ext, own, done) = (self.l(), self.l(), self.l());
@@ -1287,7 +1346,7 @@ impl Fun<'_> {
                 let ext_end = self.cur();
                 self.line(&format!("br label %{done}"));
                 self.begin(&own);
-                let vo = self.load(scalar_ty(ty), &o, 8 + 8 * *n as u64 + *off as u64);
+                let vo = self.load(scalar_ty(ty), &o, layout::ctor_scalar(*n as u64, *off as u64));
                 let own_end = self.cur();
                 self.line(&format!("br label %{done}"));
                 self.begin(&done);
@@ -1335,12 +1394,12 @@ impl Fun<'_> {
                     Ty::U8 | Ty::U16 | Ty::U32 => self.bx(&v),
                     Ty::U64 | Ty::USize | Ty::Float => {
                         let o = self.alloc_ctor(0, 0, 8);
-                        self.store("i64", &o, 8, &v);
+                        self.store("i64", &o, layout::ctor_scalar(0, 0), &v);
                         o
                     }
                     Ty::Float32 => {
                         let o = self.alloc_ctor(0, 0, 4);
-                        self.store("i32", &o, 8, &v);
+                        self.store("i32", &o, layout::ctor_scalar(0, 0), &v);
                         o
                     }
                     _ => v,
@@ -1351,8 +1410,8 @@ impl Fun<'_> {
                 self.live(&o);
                 match ty {
                     Ty::U8 | Ty::U16 | Ty::U32 => self.unbx(&o),
-                    Ty::U64 | Ty::USize | Ty::Float => self.load("i64", &o, 8),
-                    Ty::Float32 => self.load("i32", &o, 8),
+                    Ty::U64 | Ty::USize | Ty::Float => self.load("i64", &o, layout::ctor_scalar(0, 0)),
+                    Ty::Float32 => self.load("i32", &o, layout::ctor_scalar(0, 0)),
                     _ => o,
                 }
             }
@@ -1384,7 +1443,7 @@ impl Fun<'_> {
             Expr::IsShared(y) => {
                 let o = self.rd(*y);
                 self.live(&o);
-                let rc = self.load("i32", &o, 0);
+                let rc = self.load("i32", &o, layout::RC);
                 let c = self.t();
                 self.line(&format!("{c} = icmp ne i64 {rc}, 1"));
                 let r = self.t();
@@ -1554,8 +1613,16 @@ done:
 }
 "#;
 
-/// The LLVM IR of a module, `decls` its IR declarations, `name` and `image_hash` its identity, `image` where its IR
-/// image is mapped and its size, `symbol` its descriptor's symbol.
+/// What a module's code is compiled from: its IR image (where it is mapped and its size), whose declarations and
+/// literal objects the code refers to by offset, or the declarations of a module the host built, which the code names.
+#[derive(Clone, Copy)]
+pub enum Source {
+    Image(usize, usize),
+    Declarations,
+}
+
+/// The LLVM IR of a module, `decls` its IR declarations, `name` and `image_hash` its identity, `source` what they are
+/// read from, `symbol` its descriptor's symbol.
 /// Where a module's functions go in the library: whether each function marks that it ran (a profiling build, for the
 /// runtime's report of the functions that ran), and the functions that ran in profiled workloads, placed together
 /// (`lean_hot`) so that a run's code fills few pages.
@@ -1588,7 +1655,10 @@ pub fn exported(modules: &[(Vec<O>, (usize, usize))], indirect: &FxHashSet<Strin
     declared.into_iter().filter(|(n, (count, _))| *count == 1 && !indirect.contains(n)).map(|(n, (_, arity))| (n, arity)).collect()
 }
 
-pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls: &[O], symbol: &str, layout: &Layout) -> String {
+pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], symbol: &str, layout: &Layout) -> String {
+    // A module compiled from its declarations has no image: every declaration given is the module's, and literals are
+    // made from their bytes.
+    let image = match source { Source::Image(begin, size) => (begin, size), Source::Declarations => (0, 0) };
     let mut slots = Slots::default();
     let mut codes = Vec::new();
     for (i, &d) in decls.iter().enumerate() {
@@ -1627,7 +1697,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     // Calls of the module's own functions that the runtime runs from their IR are direct, so that LLVM can inline
     // them: a function gets native code only from its module's image, so a caller's code is installed only with its
     // callee's. A name the module declares twice stays a call through the table.
-    let in_image = |d: O| (d as usize).checked_sub(image.0).is_some_and(|o| o < image.1);
+    let in_image = |d: O| matches!(source, Source::Declarations) || (d as usize).checked_sub(image.0).is_some_and(|o| o < image.1);
     let mut declared: FxHashMap<String, usize> = FxHashMap::default();
     for (head, _, _, decl) in &codes {
         if in_image(decls[*decl]) {
@@ -1665,8 +1735,12 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     let mut funs = Vec::new();
     let mut seen = FxHashSet::default();
     for (head, code, me, decl) in &codes {
-        // Native code is installed for functions of the module's image only.
-        let Some(off) = (decls[*decl] as usize).checked_sub(image.0).filter(|&o| o < image.1) else { continue };
+        // Native code is installed for functions of the module's image only, or by name for a module compiled from its
+        // declarations.
+        let off = match source {
+            Source::Image(..) => match (decls[*decl] as usize).checked_sub(image.0).filter(|&o| o < image.1) { Some(o) => o, None => continue },
+            Source::Declarations => 0,
+        };
         let fi = funs.len();
         let fname = name_string(head.name);
         let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else { "" };
@@ -1718,7 +1792,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         let loads: Vec<String> = (0..nparams).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
         let _ = writeln!(out, "define internal i64 {}(ptr %ctx, ptr %args){section} {{\n{}\n  %r = call tailcc i64 {sym}(ptr %ctx{}{})\n  ret i64 %r\n}}\n", symbol_of(&sym_name, "#entry"),
             loads.join("\n"), if params.is_empty() { "" } else { ", " }, params.join(", "));
-        funs.push((sym_name, sym, off, head.params.len()));
+        funs.push((sym_name, sym, off, head.params.len(), head.name));
     }
     // Stubs: a slot's callee through the runtime.
     for (k, s) in slots.slots.iter().enumerate() {
@@ -1753,10 +1827,16 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     // Arrays of self-relative offsets (`lean_rt::native::rel`): the offset of a field is its target's address minus its own.
     let rel = |target: &str, at: String| format!("i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64))");
     let nf = funs.len();
-    let fty = "{ i64, i64, i64, i64 }";
-    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, sym, decl, nparams))| {
+    if matches!(source, Source::Declarations) {
+        for (i, f) in funs.iter().enumerate() {
+            cstr(&mut out, &format!("fun.name.{i}"), &encode_name(f.4), "lean_load");
+        }
+    }
+    let fty = "{ i64, i64, i64, i64, i64 }";
+    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, sym, decl, nparams, _))| {
         let at = |f: u32| format!("getelementptr ([{nf} x {fty}], ptr @funs, i64 0, i64 {i}, i32 {f})");
-        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams} }}", rel(sym, at(1)), rel(&symbol_of(n, "#entry"), at(2)))
+        let fname = match source { Source::Image(..) => "i64 0".to_string(), Source::Declarations => rel(&format!("@fun.name.{i}"), at(4)) };
+        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams}, {fname} }}", rel(sym, at(1)), rel(&symbol_of(n, "#entry"), at(2)))
     }).collect();
     let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_load\"", fun_entries.join(", "));
     let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {

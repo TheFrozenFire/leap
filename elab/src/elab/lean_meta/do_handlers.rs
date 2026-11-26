@@ -14,7 +14,7 @@ use lean_rt::obj::*;
 
 impl<C: Core> Elab<C> {
     pub(in crate::elab) fn lean_legacy_do(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        self.run_do_handler(stx, expected.as_slice(), |rt, spec| {
+        self.run_lean_frame(stx, expected.as_slice(), |rt, spec| {
             let f = super::fun(rt, "Leap.runLegacyDo");
             let expected = frame::Owned(expected.map_or(bx(0), |e| {
                 syntax::mk(1, &[handles::expr(&mut rt.host, e).into_raw()])
@@ -24,7 +24,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(in crate::elab) fn registered_do_control_info(&mut self, stx: &Syntax) -> R<ControlInfo> {
-        self.run_do_handler(stx, &[], |rt, spec| {
+        self.run_lean_frame(stx, &[], |rt, spec| {
             let f = rt.find_str("Leap.runDoControlInfo").ok_or_else(|| Trap("missing do control info entry point".into()))?;
             rt.call_borrowing(f, &[spec as u64, bx(0) as u64])
         }, |rt, value| unsafe {
@@ -43,7 +43,9 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    fn run_do_handler<T>(&mut self, reference: &Syntax, roots: &[Expr],
+    /// Run the Lean entry `run` (given the frame spec) in a frame over the elaborator's local context with `roots`, at
+    /// `reference`: its value decoded by `decode`, its exception as the native one.
+    pub(in crate::elab) fn run_lean_frame<T>(&mut self, reference: &Syntax, roots: &[Expr],
         run: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<u64>,
         decode: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<T>,
     ) -> R<T> {
@@ -70,28 +72,7 @@ impl<C: Core> Elab<C> {
             register_pending(rt, unsafe { ctor_get(ran.out.0, frame::OUT_PENDING) }).map_err(trap)?;
             match ran.result {
                 Ok(value) => decode(rt, value).map_err(trap),
-                Err(kind) => {
-                    let exception = unsafe { ctor_get(ctor_get(ran.out.0, 0), 0) };
-                    Err(match kind {
-                        frame::Thrown::Postpone => Ex::Postpone,
-                        frame::Thrown::Stuck => Ex::Stuck,
-                        frame::Thrown::Abort => Ex::Abort,
-                        frame::Thrown::AbortTerm => Ex::AbortTerm,
-                        frame::Thrown::AbortTactic => Ex::AbortTactic,
-                        frame::Thrown::AutoBound(n) => Ex::AutoBound(n),
-                        frame::Thrown::Error(text) => {
-                            let (reference, data) = unsafe { (ctor_get(exception, 0), ctor_get(exception, 1)) };
-                            let data = StructuredMessage::retained(rt, data).map_err(trap)?;
-                            let mut msg = crate::meta::ErrMsg::from(text).with_structure(data);
-                            msg.set_ref(&syntax::of_lean(&mut rt.host, reference));
-                            Ex::Error(msg)
-                        }
-                        other => Ex::Internal(InternalException {
-                            name: super::thrown_message(rt, other),
-                            value: env::State(env::retain_value(rt, exception).map_err(trap)?),
-                        }),
-                    })
-                }
+                Err(ex) => Err(ex),
             }
         })();
         let el = rt.elab();
@@ -218,7 +199,7 @@ impl<C: Core> Elab<C> {
         let u = self.m.st().sort(ctx.mi.u);
         let v = self.m.st().sort(ctx.mi.v);
         let roots: Vec<_> = roots.iter().copied().chain([ctx.mi.m, u, v, ctx.block_ty, ctx.ci.ret.ty]).collect();
-        self.run_do_handler(reference, &roots, |rt, spec| {
+        self.run_lean_frame(reference, &roots, |rt, spec| {
             let reader = frame::Owned(encode_reader(rt, ctx)?);
             run(rt, spec, reader.0)
         }, decode)

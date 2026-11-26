@@ -111,6 +111,10 @@ pub enum P {
     /// `withoutVersoSyntax`, `ifVersoFn` and `ifVersoModuleDocsFn` (with `true`).
     WithoutVerso(Pid),
     IfVerso(Pid, Pid, bool),
+    /// `withSetOption` (`false`: the `set_option` command on top of the stack) and `withSetOptionValue` (`true`: the
+    /// option's name two entries below its value on top): the option set for the parser, which reads only
+    /// `doc.verso` and `doc.verso.module`.
+    WithSetOption(Pid, bool),
     // The `ParserFn`s parsers are made of; predicates are closures of the graph, run by the [`Interp`].
     TakeUntil(u32),
     TakeWhile(u32),
@@ -167,6 +171,8 @@ pub trait Interp {
     /// Run the parser written in Lean `h` on `input` in context `c` from state `s`; `native` runs a parser of ours
     /// the Lean code calls, possibly on another input, with the interpreter of the host the Lean code lends it.
     fn lean_run(&mut self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(&mut dyn Interp, Pid, &str, &Ctx, &mut St)) -> Result<(), String>;
+    /// Whether parsers written in Lean run here.
+    fn runs_lean(&self) -> bool;
 }
 
 pub enum Arg<'s> {
@@ -327,6 +333,9 @@ pub struct Graph {
     pub symbols: FxHashMap<Pid, Written>,
     /// The parser declaration each declaration node stands for.
     pub decl_nodes: FxHashMap<Pid, Name>,
+    /// The declarations read where Lean does not run (the builtin tables) that failed to run in Lean too.
+    #[serde(skip)]
+    pub lean_unreadable: rustc_hash::FxHashSet<Name>,
 }
 
 impl Graph {
@@ -376,7 +385,7 @@ impl Graph {
             P::Pp(_) => PInfo::eps(),
             P::PpWrap(_, q) | P::SepByIndent { inner: q, .. } | P::LeadingNode { inner: q, .. } | P::TrailingNode { inner: q, .. } => return self.info(q),
             P::Node(n, q) | P::TrailingNodeAux(n, q) => same(self, q).node(n),
-            P::Alias(q) | P::Atomic(q) | P::Lookahead(q) | P::Many1NoAntiquot(q) | P::TokenWithAntiquot(q) | P::WithPosition(q) | P::WithPositionAfterLinebreak(q) | P::AddQuotDepth(_, q) | P::SuppressInsideQuot(q) | P::WithoutPosition(q) | P::WithForbidden(_, q) | P::WithoutForbidden(q) | P::WithCache(_, q) | P::WithResetCache(q) | P::SetExpected(_, q) | P::Recover(q, _) | P::WithForbiddens(_, q) | P::WithoutVerso(q) | P::WithOpen(q, _) => return self.info(q),
+            P::Alias(q) | P::Atomic(q) | P::Lookahead(q) | P::Many1NoAntiquot(q) | P::TokenWithAntiquot(q) | P::WithPosition(q) | P::WithPositionAfterLinebreak(q) | P::AddQuotDepth(_, q) | P::SuppressInsideQuot(q) | P::WithoutPosition(q) | P::WithForbidden(_, q) | P::WithoutForbidden(q) | P::WithCache(_, q) | P::WithResetCache(q) | P::SetExpected(_, q) | P::Recover(q, _) | P::WithForbiddens(_, q) | P::WithoutVerso(q) | P::WithSetOption(q, _) | P::WithOpen(q, _) => return self.info(q),
             P::AndThen(a, b) | P::WithAntiquotSuffixSplice(_, a, b) => {
                 let (a, b) = (same(self, a), same(self, b));
                 PInfo { first: a.first.seq(b.first), tokens: cat(a.tokens, b.tokens), kinds: cat(b.kinds, a.kinds) }
@@ -1061,13 +1070,16 @@ impl<'a> Engine<'a> {
                     match lx.ident_parts(i as usize) {
                         Ok((stop, parts)) => {
                             let tok = Tok { kind: Kind::Ident, start: i as usize, stop, trail: 0 };
-                            match lx.whitespace(stop) {
-                                Ok(trail) => {
-                                    let stx = self.ident_stx(Tok { trail, ..tok }, &parts);
-                                    s.pos = trail as u32;
-                                    s.stack.push(stx);
-                                }
-                                Err(e) => self.lex_error(e, s),
+                            // `mkIdResult`: the identifier pushed, then the whitespace's error if any.
+                            let (trail, failed) = match lx.whitespace(stop) {
+                                Ok(trail) => (trail, None),
+                                Err(e) => (e.pos, Some(e)),
+                            };
+                            let stx = self.ident_stx(Tok { trail, ..tok }, &parts);
+                            s.pos = trail as u32;
+                            s.stack.push(stx);
+                            if let Some(e) = failed {
+                                self.lex_error(e, s);
                             }
                         }
                         Err(e) => self.lex_error(e, s),
@@ -1118,13 +1130,17 @@ impl<'a> Engine<'a> {
             }
             P::CommentBody => {
                 let lx = Lexer::new(self.src, &c.scope.tokens);
-                match lx.comment_body(s.pos as usize) {
-                    Ok(t) => {
-                        let info = Info::Orig { lead: t.start as u32, pos: t.start as u32, trail: t.trail as u32, end: t.stop as u32 };
-                        s.pos = t.trail as u32;
-                        s.stack.push(Stx::Atom(info, self.src[t.start..t.stop].into()));
-                    }
-                    Err(e) => self.lex_error(e, s),
+                // `rawAux`: the atom pushed after its whitespace, also when the whitespace fails.
+                let (t, failed) = match lx.comment_body(s.pos as usize) {
+                    Ok(t) => (t, None),
+                    Err(LexError { token: Some(t), msg, .. }) => (t, Some(msg)),
+                    Err(e) => return self.lex_error(e, s),
+                };
+                let info = Info::Orig { lead: t.start as u32, pos: t.start as u32, trail: t.trail as u32, end: t.stop as u32 };
+                s.pos = t.trail as u32;
+                s.stack.push(Stx::Atom(info, self.src[t.start..t.stop].into()));
+                if let Some(msg) = failed {
+                    s.mk_unexpected(msg, false);
                 }
             }
             P::CheckWsBefore(m) => {
@@ -1257,6 +1273,33 @@ impl<'a> Engine<'a> {
             }
             P::WithoutVerso(p) => {
                 let c2 = Ctx { verso: false, ..c.clone() };
+                let drop = std::mem::replace(&mut s.drop, 0);
+                let cache = std::mem::take(&mut s.cache);
+                self.run(*p, &c2, s);
+                s.cache = cache;
+                s.drop = drop;
+            }
+            P::WithSetOption(p, value) => {
+                let (name, val) = if *value {
+                    let n = s.size();
+                    if n < 3 { return self.run(*p, c, s); }
+                    (s.stack[s.stack.len() - 3].clone(), s.back())
+                } else {
+                    let top = s.back();
+                    if top.node_kind().map(|k| self.rt.names().display(k).to_string()).as_deref() != Some("Lean.Parser.Command.set_option") {
+                        return self.run(*p, c, s);
+                    }
+                    (top.args().get(1).cloned().unwrap_or(Stx::Missing), top.args().get(3).cloned().unwrap_or(Stx::Missing))
+                };
+                // `optionValueToDataValue?`: only `true` and `false` matter to the options the parser reads.
+                let v = match &val { Stx::Atom(_, a) if &**a == "true" => Some(true), Stx::Atom(_, a) if &**a == "false" => Some(false), _ => None };
+                let option = match &name { Stx::Ident(_, _, n, _) => Some(self.rt.names().display(self.rt.names().erase_macro_scopes(*n)).to_string()), _ => None };
+                let c2 = match (option.as_deref(), v) {
+                    (Some("doc.verso"), Some(v)) => Ctx { verso: v, ..c.clone() },
+                    (Some("doc.verso.module"), Some(v)) => Ctx { verso_module: Some(v), ..c.clone() },
+                    _ => return self.run(*p, c, s),
+                };
+                // `adaptUncacheableContextFn`: a cache of its own.
                 let drop = std::mem::replace(&mut s.drop, 0);
                 let cache = std::mem::take(&mut s.cache);
                 self.run(*p, &c2, s);
@@ -1438,6 +1481,11 @@ impl<'a> Engine<'a> {
                 }
             }
             P::Unsupported(n) => {
+                // Read where Lean did not run (a builtin table): the driver reads it in Lean, then parses again.
+                if self.rt.runs_lean() && !self.g.lean_unreadable.contains(n) {
+                    self.needed.push(*n);
+                    return s.mk_unexpected("parser not read yet", true);
+                }
                 *self.unsupported.entry(*n).or_default() += 1;
                 let m = format!("unsupported parser {}", self.rt.names().display(*n));
                 s.mk_unexpected(&m, true);
@@ -1946,8 +1994,13 @@ impl<'a> Engine<'a> {
             return;
         }
         let lx = Lexer::new(self.src, &c.scope.tokens);
-        match lx.token(i as usize) {
-            Ok(t) => {
+        let (t, failed) = match lx.token(i as usize) {
+            Ok(t) => (t, None),
+            Err(LexError { token: Some(t), msg, .. }) => (t, Some(msg)),
+            Err(e) => return self.lex_error(e, s),
+        };
+        {
+            {
                 let stx = match t.kind {
                     Kind::Atom => {
                         let v = &self.src[t.start..t.stop];
@@ -1969,11 +2022,15 @@ impl<'a> Engine<'a> {
                 };
                 s.pos = t.trail as u32;
                 s.stack.push(stx.clone());
+                // `mkNodeToken`: the token pushed, then its whitespace's error (`updateTokenCache` caches no error).
+                if let Some(msg) = failed {
+                    s.mk_unexpected(msg, false);
+                    return;
+                }
                 if s.size() > 0 {
                     s.tk_cache = TokenCache { start: i, stop: s.pos, token: stx };
                 }
             }
-            Err(e) => self.lex_error(e, s),
         }
     }
 
@@ -1982,7 +2039,7 @@ impl<'a> Engine<'a> {
             s.mk_error_at(e.msg, e.pos as u32, None);
         } else {
             s.pos = e.pos as u32;
-            s.mk_unexpected(e.msg, true);
+            s.mk_unexpected(e.msg, e.push_missing);
         }
     }
 
@@ -1996,7 +2053,11 @@ impl<'a> Engine<'a> {
     fn push_lit_token(&self, k: Name, start: u32, stop: u32, lx: &Lexer, s: &mut St) {
         match lx.whitespace(stop as usize) {
             Ok(trail) => self.push_lit(k, Tok { kind: Kind::Num, start: start as usize, stop: stop as usize, trail }, s),
-            Err(e) => self.lex_error(e, s),
+            // `mkNodeToken`: the literal pushed, then the whitespace's error.
+            Err(e) => {
+                self.push_lit(k, Tok { kind: Kind::Num, start: start as usize, stop: stop as usize, trail: e.pos }, s);
+                self.lex_error(e, s);
+            }
         }
     }
 

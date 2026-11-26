@@ -6,7 +6,23 @@
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{expr, to_expr};
 use super::syntax::native_name;
-use super::phm::{phm_all, phm_diff, phm_empty, phm_extension};
+/// The persistent hash maps' entries, as the untyped words this module reads them by.
+unsafe fn phm_all(n: O, out: &mut Vec<(O, O)>) {
+    let mut entries = Vec::new();
+    super::phm::phm_all::<Any, Any>(unsafe { Ref::from_raw(n).cast() }, &mut entries);
+    out.extend(entries.into_iter().map(|(k, v)| (k.raw(), v.raw())));
+}
+unsafe fn phm_empty(n: O) -> bool {
+    super::phm::phm_empty::<Any, Any>(unsafe { Ref::from_raw(n).cast() })
+}
+unsafe fn phm_diff(old: Option<O>, new: O, eq: &impl Fn(O, O) -> bool, out: &mut Vec<(O, O, Option<O>)>, removed: &mut bool) {
+    let mut changes = Vec::new();
+    super::phm::phm_diff::<Any, Any>(old.map(|o| unsafe { Ref::from_raw(o).cast() }), unsafe { Ref::from_raw(new).cast() }, &|a, b| eq(a.raw(), b.raw()), &mut changes, removed);
+    out.extend(changes.into_iter().map(|(k, v, o)| (k.raw(), v.raw(), o.map(Ref::raw))));
+}
+unsafe fn phm_extension(old: O, new: O, eq: &impl Fn(O, O) -> bool, limit: usize, changes: &mut usize) -> bool {
+    super::phm::phm_extension::<Any, Any>(unsafe { Ref::from_raw(old).cast() }, unsafe { Ref::from_raw(new).cast() }, &|a, b| eq(a.raw(), b.raw()), limit, changes)
+}
 use super::{MetaHost, boundary, env, owned, state};
 use crate::core::Core;
 use crate::elab::Elab;
@@ -446,7 +462,7 @@ impl<C: Core> Elab<C> {
             });
             drop(meta);
             self.m.set_lctx(lctx);
-            let value = result.map_err(|t| Ex::error(t.0))?;
+            let value = result?;
             cfg = read_config(unsafe { ctor_get(value.0, 0) });
             user = Some(LeanSimpOptions(env::State::retain(unsafe { ctor_get(value.0, 1) })));
         }
@@ -916,8 +932,10 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             ctor_set(pair, 1, state);
             Ok(io_ok(pair) as u64)
         },
-        Err(crate::meta::Ex::Error(s)) => boundary::meta_error(rt, &s),
-        Err(e) => boundary::meta_error(rt, &format!("{e:?}")),
+        Err(e) => {
+            let text = super::messages::ex_text(rt, &e);
+            boundary::meta_error(rt, &text)
+        }
     }
 }
 
@@ -1105,9 +1123,9 @@ fn set_mctx(ms_ref: O, m: O) {
 /// discharge depth: the value of its result.
 /// `callback` for a simproc a native simp tactic uses: in a `SimpM` context made for the call (`Leap.simpCallbackEnv`)
 /// over the engine's state, the run's own synchronized versions set aside meanwhile.
-fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Expr) -> R<Result<O, String>> {
+fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Expr) -> R<crate::meta::R<O>> {
     let outer = rt.host.sync.suspend();
-    let r = (|| -> R<Result<O, String>> {
+    let r = (|| -> R<crate::meta::R<O>> {
         let ctx = unsafe { &mut *ctx };
         let mut roots = vec![root];
         let same_sets = |t: &LeanThms| t.base == ctx.base && t.sets == ctx.sets;
@@ -1123,7 +1141,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             }
         };
         let c = rt.elab().m.lctx();
-        let spec = env::State(super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?);
+        let spec = env::State(super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?);
         let config = env::State(lean_config(&ctx.cfg));
         let user = match &ctx.user_config {
             Some(options) => options.0.clone(),
@@ -1141,14 +1159,13 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         let entry = rt.host.fns.simp_callback_env;
         let args = [config.argument(rt, entry, 0), user.argument(rt, entry, 1), full.argument(rt, entry, 2), cached.argument(rt, entry, 3),
             mk.argument(rt, entry, 4), spec.argument(rt, entry, 5), bx(0) as u64];
-        let out = rt.call(entry, &args)? as O;
+        let ex = env::call_io(rt, entry, &args, "simp's callback environment")?;
         drop(spec);
-        // `EST.Out.ok (Except String (MethodsRef × Context × … × IO.Ref Core.State × SimpTheoremsArray × SimpTheoremsArray))`.
-        let ex = unsafe { ctor_get(out, 0) };
+        // `Except String (MethodsRef × Context × … × IO.Ref Core.State × SimpTheoremsArray × SimpTheoremsArray)`.
         if unsafe { tag(ex) } == 0 {
             let msg = unsafe { str_ref(ctor_get(ex, 0)) }.to_string();
-            dec(out);
-            return Ok(Err(msg));
+            dec(ex);
+            return Ok(Err(crate::meta::Ex::error(msg)));
         }
         let mut objs = [bx(0); 7];
         let mut t = unsafe { ctor_get(ex, 0) };
@@ -1164,7 +1181,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
                 sets: ctx.sets.clone(), base: ctx.base, thms: env::State::retain(base), version: ctx.overlay_version, full: env::State::retain(thms),
             });
         }
-        dec(out);
+        dec(ex);
         let entry = rt.host.sync.versions.last().expect("the callback's entry state").obj;
         inc(entry);
         let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len(), mctx: entry });
@@ -1172,7 +1189,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         super::messages::finish_core(rt, initial_messages, objs[6])?;
         result
     })();
-    rt.host.sync.resume(outer);
+    state::stash_callback(rt, outer);
     r
 }
 
@@ -1274,7 +1291,7 @@ fn callback_thms_closure<C: Core>(rt: &mut Rt<H<C>>, fixed: [Obj; 5]) -> R<O> {
     }
 }
 
-fn callback<C: Core>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: *mut SimpCtx, root: Expr) -> R<Result<O, String>> {
+fn callback<C: Core>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: *mut SimpCtx, root: Expr) -> R<crate::meta::R<O>> {
     match unsafe { (*ctx).lean_env.clone() } {
         Some(e) => {
             let core_ref = e.0.objs[6];
@@ -1288,7 +1305,7 @@ fn callback<C: Core>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: *mut SimpCtx, root: Exp
 }
 
 /// Call `f` (borrowed) on `root` in the context `e`.
-fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut SimpCtx, root: Expr) -> R<Result<O, String>> {
+fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut SimpCtx, root: Expr) -> R<crate::meta::R<O>> {
     let depth = unsafe { (*ctx).discharge_depth };
     let t0 = crate::instr::count();
     let [methods, sctx, sref, meta_ctx, ms_ref, core_ctx, cs_ref] = e.objs;
@@ -1350,21 +1367,16 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
         let failed = tag(r.borrow().raw()) != 0;
         drop(r);
         if failed {
-            let s = rt.call(rt.host.fns.exception_to_string, &[v as u64, bx(0) as u64])? as O;
-            let msg = if tag(s) == 0 { str_ref(ctor_get(s, 0)).to_string() } else { "a Lean simproc or discharger failed".to_string() };
-            dec(s);
-            return Ok(Err(msg));
+            let ex = super::frame::exception(rt, v);
+            dec(v);
+            return Ok(Err(ex?));
         }
         Ok(Ok(v))
     }
 }
 
-fn engine<C: Core, T>(r: R<Result<T, String>>) -> crate::meta::R<T> {
-    match r {
-        Ok(Ok(v)) => Ok(v),
-        Ok(Err(m)) => Err(crate::meta::Ex::Error(m.into())),
-        Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0).into())),
-    }
+fn engine<C: Core, T>(r: R<crate::meta::R<T>>) -> crate::meta::R<T> {
+    r.unwrap_or_else(|t| Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0).into())))
 }
 
 impl<C: Core> Elab<C> {
@@ -1388,7 +1400,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_simprocs(&mut self, ctx: &mut SimpCtx, only: bool, sets: &[Name], listed: &[(Name, bool)]) -> crate::meta::R<()> {
         let mut meta = super::Meta::enter(self).expect("the meta layer runs the simp that calls back");
         let rt = &mut meta.rt;
-        let r = (|| -> R<Result<(), String>> {
+        let r = (|| -> R<crate::meta::R<()>> {
             let module = rt.elab().module;
             let env_root = env::environment(rt, module)?;
             let env = env_root.0;
@@ -1406,12 +1418,12 @@ impl<C: Core> Elab<C> {
                 p
             }).collect();
             let listed = lean_rt::prims::array::mk_array(&listed);
-            let out = rt.call(rt.host.fns.simprocs_array, &[(!only) as u64, sets as u64, listed as u64, env_root.argument(rt, rt.host.fns.simprocs_array, 3), opts, bx(0) as u64])? as O;
-            let ex = unsafe { ctor_get(out, 0) };
+            let f = rt.host.fns.simprocs_array;
+            let ex = env::call_io(rt, f, &[(!only) as u64, sets as u64, listed as u64, env_root.argument(rt, f, 3), opts, bx(0) as u64], "the simprocs array")?;
             if unsafe { tag(ex) } == 0 {
                 let msg = unsafe { str_ref(ctor_get(ex, 0)) }.to_string();
-                dec(out);
-                return Ok(Err(msg));
+                dec(ex);
+                return Ok(Err(crate::meta::Ex::error(msg)));
             }
             let simprocs = unsafe { ctor_get(ex, 0) };
             let sp_bases = bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env)?;
@@ -1420,8 +1432,8 @@ impl<C: Core> Elab<C> {
                 let s = match cached_simprocs_of(rt, sp, &sp_bases) {
                     Ok(s) => s,
                     Err(m) => {
-                        dec(out);
-                        return Ok(Err(m));
+                        dec(ex);
+                        return Ok(Err(crate::meta::Ex::error(m)));
                     }
                 };
                 add_simprocs(ctx, &s);
@@ -1431,7 +1443,7 @@ impl<C: Core> Elab<C> {
                 let procs: Vec<String> = ctx.lean_simprocs.iter().map(|s| names.display(s.name).to_string()).collect();
                 eprintln!("[simp] simprocs (only {only}, sets {}, listed {}): {}", sets_n, listed_n, procs.join(" "));
             }
-            dec(out);
+            dec(ex);
             Ok(Ok(()))
         })();
         drop(meta);
@@ -1443,7 +1455,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_simp_ext_registered(&mut self, n: Name) -> crate::meta::R<bool> {
         let mut meta = super::Meta::enter(self).expect("the meta layer runs the simp that calls back");
         let rt = &mut meta.rt;
-        let r = (|| -> R<Result<bool, String>> {
+        let r = (|| -> R<crate::meta::R<bool>> {
             for map in ["Lean.Meta.simpExtensionMapRef", "Lean.Meta.Simp.simprocExtensionMapRef"] {
                 let m = ref_const(rt, map)?;
                 for (k, _) in unsafe { hashmap_entries(m) } {
@@ -1463,7 +1475,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_is_simproc(&mut self, n: Name) -> crate::meta::R<bool> {
         let mut meta = super::Meta::enter(self).expect("the meta layer runs the simp that calls back");
         let rt = &mut meta.rt;
-        let r = (|| -> R<Result<bool, String>> {
+        let r = (|| -> R<crate::meta::R<bool>> {
             let module = rt.elab().module;
             let env_root = env::environment(rt, module)?;
             let opts = super::options::caller(rt)?;
@@ -1569,13 +1581,19 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
     // The entry checkpoint, pinned while the run adds versions after it.
     let v0 = rt.host.sync.versions[n - 1].obj;
     inc(v0);
+    let base = state::continue_caller_in_callbacks(rt);
     let r = match to_expr(&mut rt.host, unsafe { Ref::from_raw(a[0] as O) }) {
         Ok(e) => f(rt.elab(), unsafe { &mut *ctx }, e),
         Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0).into())),
     };
     state::truncate(rt, n);
+    // The caller continues what the step's callbacks left of its context, else its context at the call.
+    let m = match state::callback_context_after(rt, base, v0) {
+        Some(m) => { dec(v0); m }
+        None => v0,
+    };
     let rs = r.as_ref().map(&roots).unwrap_or_default();
-    boundary::leave_from(rt, a[5] as O, old, &rs, v0)?;
+    boundary::leave_from(rt, a[5] as O, old, &rs, m)?;
     Ok(r)
 }
 
@@ -1583,8 +1601,10 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
 fn step_out<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>, v: impl FnOnce(&mut Rt<H<C>>, T) -> O) -> R<u64> {
     match r {
         Ok(x) => Ok(io_ok(v(rt, x)) as u64),
-        Err(crate::meta::Ex::Error(s)) => boundary::meta_error(rt, &s),
-        Err(e) => boundary::meta_error(rt, &format!("{e:?}")),
+        Err(e) => {
+            let text = super::messages::ex_text(rt, &e);
+            boundary::meta_error(rt, &text)
+        }
     }
 }
 

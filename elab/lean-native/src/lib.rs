@@ -56,7 +56,7 @@ pub fn build_env(images: &Images, profile: bool, indirect: rustc_hash::FxHashSet
         let image_hash = lean_rt::native::image_hash(path).map_err(|e| format!("{name}: {e}"))?;
         // A module's object depends on the functions of the others it calls directly: it is kept by its LLVM IR.
         let symbol = format!("leap_desc_{}", hex(&blake3::hash(name.as_bytes()).as_bytes()[..16]));
-        let ll_text = emit::emit_module(*n, &image_hash, *image, decls, &symbol, &layout);
+        let ll_text = emit::emit_module(*n, &image_hash, emit::Source::Image(image.0, image.1), decls, &symbol, &layout);
         let mut h = blake3::Hasher::new();
         h.update(&id);
         h.update(&[layout.profile as u8]);
@@ -95,9 +95,44 @@ pub fn build_env(images: &Images, profile: bool, indirect: rustc_hash::FxHashSet
     Ok(())
 }
 
+/// The code of a module the host built (a package's module that Lake precompiles), compiled from its IR declarations:
+/// its LLVM IR, the key its library is kept by (this compiler and that IR), and its descriptor's symbol.
+pub struct ModuleCode {
+    pub ll: String,
+    pub key: String,
+    symbol: String,
+}
+
+/// Module `name`'s code from its IR declarations `decls`, the functions the runtime does not run from their IR
+/// (`indirect`) called through its table.
+pub fn module_code(name: O, decls: &[O], indirect: rustc_hash::FxHashSet<String>) -> ModuleCode {
+    let symbol = format!("leap_desc_{}", hex(&blake3::hash(name_string(name).as_bytes()).as_bytes()[..16]));
+    let layout = emit::Layout { profile: false, hot: Default::default(), indirect, exported: Default::default() };
+    let ll = emit::emit_module(name, &[0; 32], emit::Source::Declarations, decls, &symbol, &layout);
+    let mut h = blake3::Hasher::new();
+    h.update(&compiler_id());
+    h.update(ll.as_bytes());
+    ModuleCode { key: hex(&h.finalize().as_bytes()[..16]), ll, symbol }
+}
+
+/// Compile `code` to the library `lib`, its object kept in `dir/objects` by its key.
+pub fn build_module(code: &ModuleCode, dir: &Path, lib: &Path) -> Result<(), String> {
+    let objects_dir = dir.join("objects");
+    let work = dir.join("work");
+    std::fs::create_dir_all(&objects_dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let bin = tools();
+    let obj = objects_dir.join(format!("{}.o", code.key));
+    if !used(&obj) {
+        let ll = work.join(format!("{}-{}.ll", code.key, std::process::id()));
+        std::fs::write(&ll, &code.ll).map_err(|e| e.to_string())?;
+        compile(&bin, &ll, &obj, false)?;
+    }
+    link(&bin, &work, std::slice::from_ref(&code.symbol), &[obj], lib)
+}
+
 /// What the compiled code depends on besides a module's IR: this compiler and the runtime's native interface.
-/// What the native cache (`dir` of [`build_env`]: the build's module libraries, the object files and the compiler's work
-/// files) may hold, in bytes.
+/// What the native cache (`dir` of [`build_env`]: the object files and the compiler's work files) may hold, in bytes.
 const CACHE_BYTES: u64 = 12 << 30;
 
 /// How long after its last use an entry is kept whatever the cache's size: a process that found a library or an object
@@ -116,7 +151,7 @@ pub fn used(path: &Path) -> bool {
 /// [`KEEP_USED`]. Several processes may prune at once; a file another one removed first is skipped.
 pub fn prune(dir: &Path) {
     let mut entries = Vec::new();
-    for sub in ["built", "objects", "work"] {
+    for sub in ["objects", "work"] {
         let Ok(rd) = std::fs::read_dir(dir.join(sub)) else { continue };
         for e in rd.flatten() {
             let Ok(m) = e.metadata() else { continue };
@@ -155,7 +190,7 @@ pub fn compiler_id() -> [u8; 32] {
     h.update(include_bytes!("../../lean-rt/src/native/abi.rs"));
     h.update(include_bytes!("../../lean-rt/src/prog.rs"));
     h.update(&lean_rt::native::VERSION.to_le_bytes());
-    h.update(&[lean_rt::native::CHECKED as u8]);
+    h.update(&[lean_rt::native::CHECKED as u8, lean_rt::native::HEAP_CHECK as u8]);
     h.update(OPT.join(" ").as_bytes());
     *h.finalize().as_bytes()
 }
@@ -208,56 +243,3 @@ pub fn link(bin: &Path, work: &Path, symbols: &[String], objects: &[PathBuf], li
     Ok(())
 }
 
-/// A module's library as a build makes it, for the module's importers: its key, by which `dir` caches it, and what
-/// is left to do when it is not cached yet.
-pub enum ModuleLibrary {
-    Cached(PathBuf),
-    /// The module's LLVM IR, written: compiling and linking it, which [`ModuleLibrary::finish`] does, need no Lean
-    /// object and may run on another thread.
-    Pending { bin: PathBuf, ll: PathBuf, obj: PathBuf, symbol: String, lib: PathBuf, work: PathBuf, frame_pointers: bool },
-}
-
-/// The library of a module the build made, whose IR `decls` are objects of the region at `image` (where they and
-/// their literals are), `image_hash` its content, `indirect` those of its functions the runtime does not run from their
-/// IR (`emit::Layout::indirect`), keeping frame pointers with `frame_pointers` (as a profiling environment library
-/// does): in `dir`, by the hash of the content, of `indirect`, of `frame_pointers` and of this compiler.
-pub fn module_library(dir: &Path, name: O, image_hash: &[u8; 32], image: (usize, usize), decls: &[O], indirect: rustc_hash::FxHashSet<String>, frame_pointers: bool) -> Result<ModuleLibrary, String> {
-    let mut h = blake3::Hasher::new();
-    h.update(&compiler_id());
-    h.update(&[frame_pointers as u8]);
-    h.update(image_hash);
-    h.update(lean_rt::name::name_string(name).as_bytes());
-    let mut of: Vec<&String> = indirect.iter().collect();
-    of.sort();
-    for n in of {
-        h.update(n.as_bytes());
-        h.update(b"\n");
-    }
-    let key = hex(&h.finalize().as_bytes()[..16]);
-    let lib = dir.join(format!("{key}.so"));
-    if used(&lib) {
-        return Ok(ModuleLibrary::Cached(lib));
-    }
-    let work = dir.join("work");
-    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
-    let symbol = format!("leap_desc_{key}");
-    let layout = emit::Layout { profile: false, hot: Default::default(), indirect, exported: Default::default() };
-    let ll = work.join(format!("{key}-{}.ll", std::process::id()));
-    std::fs::write(&ll, emit::emit_module(name, image_hash, image, decls, &symbol, &layout)).map_err(|e| e.to_string())?;
-    Ok(ModuleLibrary::Pending { bin: tools(), obj: work.join(format!("{key}-{}.o", std::process::id())), ll, symbol, lib, work, frame_pointers })
-}
-
-impl ModuleLibrary {
-    /// The library, compiled and linked if it was not cached.
-    pub fn finish(self) -> Result<PathBuf, String> {
-        match self {
-            ModuleLibrary::Cached(lib) => Ok(lib),
-            ModuleLibrary::Pending { bin, ll, obj, symbol, lib, work, frame_pointers } => {
-                compile(&bin, &ll, &obj, frame_pointers)?;
-                link(&bin, &work, &[symbol], std::slice::from_ref(&obj), &lib)?;
-                let _ = std::fs::remove_file(&obj);
-                Ok(lib)
-            }
-        }
-    }
-}

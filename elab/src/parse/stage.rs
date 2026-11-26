@@ -27,13 +27,14 @@ use std::rc::Rc;
 
 pub fn main(args: &[String]) {
     let p = |i: usize| Path::new(&args[i]);
-    let (project, export, meta, stock, out) = (p(0), p(1), p(2), p(3), p(4));
+    let (project, set, export, stock, out) = (p(0), p(1), p(2), p(3), p(4));
     std::fs::create_dir_all(out).expect("create OUT");
-    let layout = Layout::new(export, project);
+    let set = crate::build::deps::DependencySet::load(set).within(export);
+    let layout = Layout::new(&set, export, project);
     let deps = out.join("deps");
-    let (dexport, dmeta, _) = layout.deps_dirs(export, meta, &deps);
+    std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let snap = deps.join("snap");
-    let _cache_lease = crate::build::driver::deps_snapshot(&dexport, &dmeta, &snap, export);
+    let _cache_lease = crate::build::driver::deps_snapshot(&set, &snap, export);
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     let mut modules = crate::modules::Modules::load(&snap, &mut m.st.names, &m.env);
     for k in layout.deps..layout.names.len() {
@@ -44,6 +45,7 @@ pub fn main(args: &[String]) {
     }
     m.modules = Some(modules);
     let mut pexport = Export::load(stock.join("export.jsonl").to_str().expect("a path in UTF-8"), &mut m.st.names);
+    pexport.builtin = set.renaming(&mut m.st.names).apply(std::mem::take(&mut pexport.builtin));
     for k in layout.deps..layout.names.len() {
         pexport.remove(&layout.names[k]);
     }
@@ -192,13 +194,14 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
             fc.at_command(idx as u64, ps, &mut src, &before.tokens, m);
         }
         e.set_parser_view(ParserView { scope: f.scope().clone(), aliases: Rc::new(ps.alias_info.clone()), src: f.file.src.clone() });
+        e.begin_command_records();
         let res = e.elab_command(&got);
         let effects = e.take_effects();
         if std::env::var("LEAP_PARSE_STAGE_TRACE").is_ok_and(|t| t == m) {
             let kind = got.node_kind().map(|k| e.m.st.names.display(k)).unwrap_or_default();
             let res = match &res {
                 Ok(()) => "ok".to_string(),
-                Err(crate::meta::Ex::Error(x)) => x.to_string(),
+                Err(crate::meta::Ex::Error(x)) => e.error_text(x).to_owned(),
                 Err(_) => "postponed".into(),
             };
             let fx: Vec<String> = effects.parser.iter().map(|p| match p {
@@ -239,7 +242,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
         {
             let kind = got.node_kind().map(|k| e.m.st.names.display(k)).unwrap_or_default();
             let (why, blocks) = match &res {
-                Err(crate::meta::Ex::Error(msg)) => (msg.to_string(), true),
+                Err(crate::meta::Ex::Error(msg)) => (e.error_text(msg).to_owned(), true),
                 Err(_) => ("postponed or out of fuel".into(), true),
                 Ok(()) => (format!("its parser state change differs: {d}"), false),
             };

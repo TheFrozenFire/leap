@@ -80,6 +80,8 @@ pub struct Elaborated {
 #[derive(Default)]
 pub struct PreDefGroup {
     pub members: Vec<(Name, Vec<Syntax>)>,
+    /// The members' doc comments with their parameter binders, which `addPreDefDocs` adds after the clique compiles.
+    pub docs: Vec<(Name, Syntax, Syntax)>,
     pub realizations: Vec<PreDefRealization>,
     /// Structural and fixed-point translations mark their source definitions as recursive.
     pub recursive: bool,
@@ -310,7 +312,7 @@ impl<C: Core> Elab<C> {
         // The realization's additions to the module-local caches (`matcherExt`, `sparseCasesOnCacheExt`,
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
-        let (consts, aux) = (self.effects.consts.len(), self.aux_decls.len());
+        let start = self.realization_start();
         // Its records are the module's, as its constants are: in the engine and among the command's effects.
         let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
         let entries_layer = self.effects.entries.enter_layer(crate::record::MODULE_LAYER);
@@ -321,21 +323,18 @@ impl<C: Core> Elab<C> {
         self.effects.entries.leave_layer(entries_layer);
         self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
-            let made: std::rc::Rc<[Name]> = self.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
-                .chain(self.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
-            self.realized_consts.extend(made.iter().copied());
+            self.memoize_realization(key, start);
             // What the realization made lives in the context its key was realized for.
             if let Some(&owner) = self.realized_for.get(&key) {
+                let made = self.realized_by[&key].consts.clone();
                 for &n in made.iter() { self.note_realization_owner(n, owner); }
             }
-            self.realized_by.insert(key, made);
         }
-        let replayed = if fresh { None } else { self.realized_by.get(&key).cloned() };
+        let replayed = if fresh { None } else { self.realized_by.get(&key).map(|r| r.consts.clone()) };
         if let Some(made) = &replayed {
             self.replayed.extend(made.iter().copied());
         }
-        self.module_matchers.truncate(matchers);
-        self.module_aux_lemmas.truncate(aux_lemmas);
+        self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
         self.suppress_tactic_hygiene = suppressed;
         self.set_exporting(exporting);
         if fresh {
@@ -464,7 +463,8 @@ impl<C: Core> Elab<C> {
 
     /// Lean code's synchronous `addDecl` of `decls` that the kernel refused: `addAsAxiom`'s axiom published. A single
     /// declaration stays for elaboration (Lean's main environment has its preliminary constant), the module's constant
-    /// being the axiom; a mutual block's only constant is the axiom. Return the published name for the Lean environment.
+    /// being the axiom, which the kernel holds for it; a mutual block's only constant is the axiom. The refusal fails the
+    /// module only as the error Lean code logs. Return the published name for the Lean environment.
     pub(crate) fn publish_refused(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>) -> R<Option<Name>> {
         use crate::env::{Const, Kind};
         let names: Vec<Name> = decls.iter().map(|(c, _)| c.name).collect();
@@ -480,7 +480,10 @@ impl<C: Core> Elab<C> {
             self.publish_lean_const(c, export)?;
             let ty = self.m.st().persist(axiom.ty).expect("the persistent segment is full");
             let last = self.effects.consts.iter().rposition(|c| c.name == axiom.name).expect("the published declaration's entry");
-            self.effects.consts[last] = Const { ty, ..axiom };
+            let axiom = Const { ty, ..axiom };
+            self.effects.consts[last] = axiom.clone();
+            self.m.kernel_holds(axiom);
+            self.refused_consts.push(name);
         } else {
             self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
         }
@@ -488,20 +491,20 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether a declaration would be exposed in this scope, without an explicit attribute.
-    pub(super) fn default_decl_exposure(&mut self, kind: DeclKind, ty: Expr, modifiers: &super::predef::Modifiers) -> bool {
-        match kind {
+    pub(super) fn default_decl_exposure(&mut self, kind: DeclKind, ty: Expr, modifiers: &super::predef::Modifiers) -> R<bool> {
+        Ok(match kind {
             DeclKind::Abbrev => true,
-            DeclKind::Instance => !self.m.is_prop(ty),
+            DeclKind::Instance => !self.m.is_prop(ty)?,
             DeclKind::Def => self.scope.expose && (modifiers.compute_kind != ComputeKind::Meta || self.scope.meta),
             DeclKind::Theorem | DeclKind::Opaque => false,
-        }
+        })
     }
 
     /// The synchronous declaration view consumes exposure attributes before handler application.
     pub(super) fn take_decl_exposure(
         &mut self, kind: DeclKind, ty: Expr, modifiers: &mut super::predef::Modifiers,
     ) -> R<bool> {
-        let default = self.default_decl_exposure(kind, ty, modifiers);
+        let default = self.default_decl_exposure(kind, ty, modifiers)?;
         self.warn_expose_attributes(modifiers, default)?;
         let mut expose = false;
         let mut no_expose = false;
@@ -783,6 +786,18 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `addConstInfo`: the constant `c` at its level parameters, elaborated at `stx`.
+    pub(super) fn add_const_info(&mut self, stx: &Syntax, c: Name) {
+        if !self.info.enabled {
+            return;
+        }
+        let Some(k) = self.m.find(c) else { return };
+        let lparams = k.lparams.clone();
+        let us: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let e = self.m.st().cnst(c, &us);
+        self.add_term_info(stx, e, None, None, super::info_tree::Elaborator::Anonymous, false);
+    }
+
     /// `elabAttr`'s declaration of the identifier `ident`: `realizeGlobalConstWithInfos` (its preresolved
     /// constants, else the global constants it resolves to without field projections), else a builtin simproc of
     /// that name (so that `attribute [-simp]` can disable one), else `throwUnknownConstantAt`; then
@@ -799,6 +814,10 @@ impl<C: Core> Elab<C> {
             pre
         };
         let decls = if !decls.is_empty() {
+            // `realizeGlobalConstWithInfos`' `addConstInfo` for each.
+            for &d in &decls {
+                self.add_const_info(ident, d);
+            }
             decls
         } else {
             let name = self.m.st().names.erase_macro_scopes(n);
@@ -972,7 +991,7 @@ impl<C: Core> Elab<C> {
                                 self.m.set_lctx(lctx);
                                 if let Err(e) = r {
                                     let x = self.m.st_ref().names.display(id.ident_name().unwrap_or(Name::ANON));
-                                    let msg = match e { crate::meta::Ex::Error(m) => m.to_string(), other => format!("{other:?}") };
+                                    let msg = self.ex_text(&e);
                                     return err(format!("cannot update binder annotation of variable `{x}` to instance implicit:\n{msg}"));
                                 }
                             }
@@ -1150,6 +1169,7 @@ impl<C: Core> Elab<C> {
             partial: mods.has_atom("partial"),
             nonrec: mods.has_atom("nonrec"),
             attrs,
+            doc: (mods.arg(0).nargs() > 0).then(|| mods.arg(0).arg(0)),
         };
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         self.mark_compute_kind(self.decl_name, modifiers.compute_kind);
@@ -1413,7 +1433,7 @@ impl<C: Core> Elab<C> {
         }
         let checked = HeaderCheck::new(kind, &modifiers, self.level_names.clone(), self.in_example);
         self.check_def_header(&header_ref, &checked, None)?;
-        self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs);
+        self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs)?;
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
         // Section variables of the declaration.
@@ -1508,8 +1528,7 @@ impl<C: Core> Elab<C> {
             let (body, branch_idx) = body;
             let branch = fork.then_some(branch_idx);
             if fork {
-                this.module_aux_lemmas.truncate(aux_lemmas);
-                this.module_matchers.truncate(matchers);
+                this.truncate_module_lists(this.aux_decls.len(), aux_lemmas, matchers);
             }
             this.m.set_lctx(saved);
             let header = this.m.instantiate_mvars(header);
@@ -1593,7 +1612,7 @@ impl<C: Core> Elab<C> {
 
     /// `pushMain` checks a theorem's type once its body and section variables have been elaborated.
     pub(super) fn check_theorem_type(&mut self, kind: DeclKind, name: Name, ty: Expr, reference: &Syntax) -> R<()> {
-        if kind != DeclKind::Theorem || self.m.is_prop(ty) {
+        if kind != DeclKind::Theorem || self.m.is_prop(ty)? {
             return Ok(());
         }
         use crate::meta::msg_data::MsgData;

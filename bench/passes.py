@@ -3,9 +3,10 @@
 passes(out) returns the passing items, one string each: `term NAME` (a term-elab line the gate accepts),
 `verification PROJECT NAME` (a verification line that elaborates and that the gate accepts), `built PROJECT MODULE` (a
 module built on own imports), `compatible PROJECT MODULE` (one of those, compatible with stock's), `rc-check PROJECT`
-(the rc-check part's build of the project ended without a report; `rc-check-interp PROJECT` the same interpreted)
-and `interp ITEM` (the interp part's native and
-interpreted outputs of ITEM, verification or files, are the same), and the headline numbers of the parts present. `passes.py OUT` prints the items."""
+(the rc-check part's build of the project ended without a report; `rc-check-interp PROJECT` the same interpreted, `heap-check PROJECT` with lean-rt's heap-check)
+`interp ITEM` (the interp part's native and
+interpreted outputs of ITEM, verification or files, are the same) and `fixture TEST` (a test of the fixtures part that
+passed), and the headline numbers of the parts present. `passes.py OUT` prints the items."""
 import json, os, sys
 from pathlib import Path
 
@@ -41,7 +42,7 @@ def passes(out):
             if r['compatible']:
                 items.add(f'compatible {d.name} {r["module"]}')
         heads.append(f'{d.name}: {len(rows)} built on own imports, {sum(r["compatible"] for r in rows)} compatible')
-    for kind in ('rc-check', 'rc-check-interp'):
+    for kind in ('rc-check', 'rc-check-interp', 'heap-check'):
         rc = sorted(p.stem for p in (out / kind).glob('*.log') if p.stem != 'build')
         if rc:
             clean = [p for p in rc if not (out / kind / f'{p}.report').exists()
@@ -53,6 +54,13 @@ def passes(out):
         items |= {f'interp {x}' for x in same}
         heads.append(f'interp: native and interpreted outputs the same in {len(same)}/2'
                      + ''.join(f', {x} differ' for x in ('verification', 'files') if x not in same))
+    fixtures = out / 'fixtures'
+    if fixtures.is_dir():
+        rows = lines(fixtures / 'results.jsonl')
+        passed = [r['test'] for r in rows if r['pass']]
+        items |= {f'fixture {t}' for t in passed}
+        heads.append(f'fixtures: {len(passed)}/{len(rows)} pass'
+                     + (', the suite did not build' if (fixtures / 'build.report').exists() else ''))
     return items, heads
 
 

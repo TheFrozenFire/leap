@@ -27,13 +27,9 @@ impl<C: Core> Elab<C> {
         }).collect()
     }
 
+    /// Lean's `getFVarIds`: elaborate each reference in the main goal's context.
     fn local_ids(&mut self, stx: &Syntax) -> R<Vec<u32>> {
-        let mut out = Vec::new();
-        for n in self.ident_list(stx) {
-            let Some((x, _)) = self.resolve_local(n) else { return err(format!("unknown hypothesis {}", self.m.st_ref().names.display(n))) };
-            out.push(self.m.fvar_id(x));
-        }
-        Ok(out)
+        stx.args().iter().map(|id| self.location_fvar(id)).collect()
     }
 
     /// `intros xs*` (all binders, inaccessible, when no names are given).
@@ -199,7 +195,7 @@ impl<C: Core> Elab<C> {
             let mut base = self.m.local_name(self.m.lctx(), x);
             if self.m.st_ref().names.has_macro_scopes(base) {
                 base = self.m.st().names.erase_macro_scopes(base);
-                if (base == x_name || base == a_name) && self.m.is_prop(d.ty) {
+                if (base == x_name || base == a_name) && self.m.is_prop(d.ty)? {
                     base = h_name;
                 }
             }
@@ -232,6 +228,33 @@ impl<C: Core> Elab<C> {
         Ok(g3)
     }
 
+    /// `getCaseGoals`' `notFound`: the error for the missing tag `tag` (written `tag_stx`), with the goals' tags as
+    /// suggestions.
+    fn case_tag_not_found(&mut self, goals: &Goals, tag: Name, tag_stx: &Syntax) -> crate::meta::Ex {
+        use crate::meta::{HintSuggestion, msg_data::MsgData};
+        let show = |me: &Self, n: Name| format!("`{}`", me.m.st_ref().names.display(n));
+        let first = format!("Case tag {} not found.", show(self, tag));
+        let original = matches!(tag_stx.head_info(), Some(crate::syntax::Info::Orig { .. }));
+        // An anonymous goal is not offered: users should not be encouraged to write `case anonymous`.
+        let available: Vec<Name> = goals.iter().map(|&g| self.m.mdecl(g).user_name).filter(|n| !n.is_anon()).collect();
+        let suggestion = |me: &Self, n: Name, many: bool| {
+            let text = me.m.st_ref().names.display(n).to_string();
+            let s = HintSuggestion::at_reference(text.clone()).with_title(format!("Change case name: {text}"));
+            if many { s.with_pre_info(format!("`{text}`: ")) } else { s }
+        };
+        let (text, suggestions) = match available.as_slice() {
+            [] => return crate::meta::Ex::Error(self.msg(crate::md![first, MsgData::note("There are no cases to select.")])),
+            [n] => (format!("The only available case tag is {}.", show(self, *n)), vec![suggestion(self, *n, false)]),
+            ns => ("Available tags:".to_string(), ns.iter().map(|&n| suggestion(self, n, true)).collect()),
+        };
+        if !original {
+            let list = if available.len() > 1 { format!(" {}", available.iter().map(|&n| show(self, n)).collect::<Vec<_>>().join(", ")) } else { String::new() };
+            return crate::meta::Ex::Error(self.msg(crate::md![first, MsgData::Hint(format!("{text}{list}"))]));
+        }
+        let msg = self.msg(crate::md![first]);
+        crate::meta::Ex::Error(self.with_message_hint(msg, tag_stx.clone(), text, suggestions))
+    }
+
     /// Lean's `case` (`closed`) and `case'`: for each `tag hs*`, the goal it names (`findTag?`, the main goal for
     /// `_`) with its inaccessible hypotheses renamed `hs`, the tactic run on it alone, and for `case` the goal
     /// required to be closed; `case'` keeps what the tactic leaves, before the other goals.
@@ -249,7 +272,7 @@ impl<C: Core> Elab<C> {
                     let t = self.m.st().names.erase_macro_scopes(t);
                     match self.find_tag(goals, t) {
                         Some(i) => i,
-                        None => return err(format!("Case tag `{}` not found.", self.m.st_ref().names.display(t))),
+                        None => return Err(self.case_tag_not_found(goals, t, &tag)),
                     }
                 }
                 None => {
@@ -487,11 +510,12 @@ impl<C: Core> Elab<C> {
             cs.push(self.resolve_global_const(n)?);
         }
         let names: Vec<String> = cs.iter().map(|&c| self.m.st_ref().names.display(c).to_string()).collect();
-        let names = format!("#[{}]", names.join(", "));
+        // `{declNames}`: an array's message is its list's.
+        let names = format!("[{}]", names.join(", "));
         self.with_location(&self.expand_location(&stx.arg(2)), goals, |el, hyp, gs| match hyp {
             Some(x) => el.delta_local(&cs, &names, x, gs),
             None => el.delta_target(&cs, &names, gs),
-        }, |_, _| err(format!("tactic 'delta' failed, did not delta reduce {names}")))
+        }, |el, g| el.throw_tactic_ex("delta", g, format!("did not delta reduce {names}").into()))
     }
 
     /// Lean's `deltaTarget`: the main target delta-expanded (`replaceTargetDefEq`), or an error if unchanged.
@@ -500,7 +524,7 @@ impl<C: Core> Elab<C> {
         let target = self.goal_type(g);
         let new = self.delta_expand(target, cs, &mut Default::default());
         if new == target {
-            return err(format!("tactic 'delta' failed, did not delta reduce {names}"));
+            return self.throw_tactic_ex("delta", g, format!("did not delta reduce {names}").into());
         }
         let ng = self.new_goal_of(g, new);
         let u = self.m.get_level(target)?;
@@ -518,7 +542,7 @@ impl<C: Core> Elab<C> {
         let new = self.delta_expand(ty, cs, &mut Default::default());
         if new == ty {
             let user = self.m.st_ref().names.display(self.m.local_name(self.m.lctx(), x)).to_string();
-            return err(format!("tactic 'delta' failed, did not delta reduce {names} at {user}"));
+            return self.throw_tactic_ex("delta", g, format!("did not delta reduce {names} at {user}").into());
         }
         let (_, g2) = self.replace_local_defeq(g, x, new)?;
         goals[0] = g2;
@@ -762,7 +786,7 @@ impl<C: Core> Elab<C> {
         }, |_, _| err("beta_reduce failed"))
     }
 
-    /// `by_cases h : p`: `open Classical in refine (dite p (fun h => ?pos) (fun h => ?neg))`.
+    /// `by_cases h : p`: `open Classical in refine (dite p (fun h => ?pos) (fun h => ?neg))` (`classical_cases`).
     pub(super) fn tac_by_cases(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
@@ -777,10 +801,7 @@ impl<C: Core> Elab<C> {
                 i.ident_name().unwrap_or_else(|| self.m.n("h"))
             }
         };
-        let p = self.with_synthesize(|el| el.elab_type(&stx.arg(2)))?;
-        let p = self.m.instantiate_mvars(p);
-        let tags = (self.m.n("pos"), self.m.n("neg"));
-        let (gp, gn) = self.by_cases_core(g, p, name, tags)?;
+        let (gp, gn) = self.classical_cases(g, &stx.arg(2), name)?;
         goals.splice(0..1, [gp, gn]);
         Ok(())
     }
@@ -870,10 +891,7 @@ impl<C: Core> Elab<C> {
                 self.inaccessible(h)
             }
         };
-        let p = self.with_synthesize(|el| el.elab_type(&stx.arg(a)))?;
-        let p = self.m.instantiate_mvars(p);
-        let tags = (self.m.n("pos"), self.m.n("neg"));
-        let (gp, gn) = self.by_cases_core(g, p, name, tags)?;
+        let (gp, gn) = self.classical_cases(g, &stx.arg(a), name)?;
         let mut out = Vec::new();
         for (sg, branch) in [(gp, stx.arg(a + 2)), (gn, stx.arg(a + 4))] {
             if branch.kind() == self.k.hole || branch.kind() == self.k.synthetic_hole {
@@ -889,6 +907,18 @@ impl<C: Core> Elab<C> {
         }
         goals.splice(0..1, out);
         Ok(())
+    }
+
+    /// `open Classical in refine (dite c (fun name => ?pos) (fun name => ?neg))`, as `by_cases` and the tactic `if`
+    /// expand: the condition `c` and its `Decidable` instance elaborated with `Classical`'s scoped instances.
+    fn classical_cases(&mut self, g: u32, c: &Syntax, name: Name) -> R<(u32, u32)> {
+        let classical = Syntax::node(self.k.open_simple, vec![Syntax::node(self.k.null, vec![Syntax::ident(self.m.n("Classical"))])]);
+        self.with_open(&classical, |me| {
+            let p = me.with_synthesize(|el| el.elab_type(c))?;
+            let p = me.m.instantiate_mvars(p);
+            let tags = (me.m.n("pos"), me.m.n("neg"));
+            me.by_cases_core(g, p, name, tags)
+        })
     }
 
     /// The goals `name : p ⊢ target` and `name : ¬p ⊢ target` of goal `g`, by `dite p` at `p`'s
@@ -957,7 +987,7 @@ impl<C: Core> Elab<C> {
         }
         if revert {
             let g = self.main_goal_pub(goals)?;
-            let mut g = self.mvar_cleanup(g);
+            let mut g = self.mvar_cleanup(g)?;
             let mut locals = Vec::new();
             for x in self.m.ctx_fvars(self.m.mdecl(g).lctx) {
                 if self.aux_rec_name(x).is_some() {
@@ -1189,7 +1219,7 @@ impl<C: Core> Elab<C> {
                 return Ok(true);
             }
             // `(h : p)` with `decide p` evaluating to `false`.
-            if !self.m.st_ref().has_fvar(t) && !self.m.st_ref().has_mvar(t) && self.m.is_prop(t) {
+            if !self.m.st_ref().has_fvar(t) && !self.m.st_ref().has_mvar(t) && self.m.is_prop(t)? {
                 let dec = self.mk_const_app("Decidable", &[], &[t]);
                 if let Ok(Some(inst)) = self.m.synth_instance(dec) {
                     let d = self.mk_const_app("Decidable.decide", &[], &[t, inst]);

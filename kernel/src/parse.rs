@@ -192,7 +192,8 @@ pub struct Input {
     pub(crate) count: usize,
     threads: NonZeroUsize,
     jobs: Vec<Job>,
-    pending: Vec<std::thread::JoinHandle<Outcome>>,
+    /// The outcomes of the workers of the batch being checked.
+    pending: Vec<checkers::Handle<Outcome>>,
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
@@ -212,6 +213,8 @@ pub struct Input {
     clique: Option<Clique>,
     /// The module views of a file build.
     views: views::ModuleViews,
+    /// Value fingerprints computed so far (`declaration::fingerprint_of`).
+    pub(crate) fingerprints: crate::declaration::Fingerprints,
 }
 /// Definition records sharing an `all` list of several names, which Lean
 /// adds as one unsafe or partial mutual block. Members follow each other
@@ -269,6 +272,7 @@ impl Input {
             string_package: false,
             clique: None,
             views: views::ModuleViews::default(),
+            fingerprints: Default::default(),
         }
     }
     #[inline]
@@ -1265,7 +1269,7 @@ impl Input {
     fn finish(&mut self) -> Result<()> {
         let mut result = crate::verified_driver::Results::default();
         for handle in std::mem::take(&mut self.pending) {
-            match handle.join() {
+            match handle.wait() {
                 Ok((r, store, large_release)) => {
                     self.large_checking_release |= large_release;
                     result.add(r);
@@ -1334,50 +1338,47 @@ impl Input {
             // A store refers only to frozen terms and its own universe levels,
             // so it keeps its values and caches from one batch to the next.
             let mut store = self.stores.pop().unwrap_or_default();
-            let handle = std::thread::Builder::new()
-                .name("check".into())
-                .stack_size(STACK_BYTES)
-                .spawn(move || {
-                    let base = terms.checkpoint();
-                    // The first job of the run being checked.
-                    let mut at = 0;
-                    let mut budget = CheckingBudget { bytes: store_budget, large_release: false };
-                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        loop {
-                            // Long runs while much of the batch is left, short
-                            // ones towards its end, so that workers finish together.
-                            let claim = next.fetch_update(
-                                std::sync::atomic::Ordering::Relaxed,
-                                std::sync::atomic::Ordering::Relaxed,
-                                |start| {
-                                    let left = jobs.len().saturating_sub(start);
-                                    (left > 0).then(|| {
-                                        start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN)
-                                    })
-                                },
-                            );
-                            let Ok(start) = claim else { break };
-                            at = start;
-                            let left = jobs.len() - start;
-                            let end =
-                                start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
-                            check_run(&mut terms, &env, &mut store, &jobs[start..end], base, &mut budget)?;
-                        }
-                        Ok(())
-                    }));
-                    // Runs are claimed in increasing order, and each worker
-                    // checks its runs in order and stops at its first error,
-                    // which it reports keyed by the first job of its run. So
-                    // every run before the earliest of the reported errors was
-                    // claimed and checked without error, and that error is the
-                    // one of the first failing job, as one worker would find.
-                    match r {
-                        Ok(r) => (r.map_err(|e| (at, e)), store, budget.large_release),
-                        // A store left by a panic is not kept.
-                        Err(_) => (Err((at, "worker panic".into())), Store::default(), budget.large_release),
+            let handle = checkers::run(move || {
+                let base = terms.checkpoint();
+                // The first job of the run being checked.
+                let mut at = 0;
+                let mut budget = CheckingBudget { bytes: store_budget, large_release: false };
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    loop {
+                        // Long runs while much of the batch is left, short
+                        // ones towards its end, so that workers finish together.
+                        let claim = next.fetch_update(
+                            std::sync::atomic::Ordering::Relaxed,
+                            std::sync::atomic::Ordering::Relaxed,
+                            |start| {
+                                let left = jobs.len().saturating_sub(start);
+                                (left > 0).then(|| {
+                                    start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN)
+                                })
+                            },
+                        );
+                        let Ok(start) = claim else { break };
+                        at = start;
+                        let left = jobs.len() - start;
+                        let end =
+                            start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
+                        check_run(&mut terms, &env, &mut store, &jobs[start..end], base, &mut budget)?;
                     }
-                })
-                .map_err(|e| e.to_string())?;
+                    Ok(())
+                }));
+                // Runs are claimed in increasing order, and each worker
+                // checks its runs in order and stops at its first error,
+                // which it reports keyed by the first job of its run. So
+                // every run before the earliest of the reported errors was
+                // claimed and checked without error, and that error is the
+                // one of the first failing job, as one worker would find.
+                // A store left by a panic is not kept, nor its thread.
+                match r {
+                    Ok(r) => ((r.map_err(|e| (at, e)), store, budget.large_release), true),
+                    Err(_) => ((Err((at, "worker panic".into())), Store::default(), budget.large_release), false),
+                }
+            })
+            .map_err(|e| e.to_string())?;
             self.pending.push(handle);
         }
         Ok(())
@@ -1470,6 +1471,8 @@ fn check_job(
     store: Store,
     job: &Job,
 ) -> (Terms, Store, Result<()>) {
+    #[cfg(test)]
+    tests::panic_probe(env, job);
     if let Err(e) = crate::builtins::validate(&mut t, env, &job.decl) {
         return (t, store, Err(e));
     }
@@ -1482,6 +1485,55 @@ mod tests {
 
     fn input_with(threads: usize) -> Input {
         Input::new(NonZeroUsize::new(threads).unwrap())
+    }
+
+    /// The name of a declaration whose check panics, and the checking threads
+    /// it panicked on.
+    const PANIC_PROBE: &str = "checking_thread_panic_probe";
+    static PANICKED: std::sync::Mutex<Vec<std::thread::ThreadId>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn panic_probe(env: &Environment, job: &Job) {
+        if *env.names[job.decl.name as usize] == *PANIC_PROBE {
+            PANICKED.lock().unwrap().push(std::thread::current().id());
+            panic!("checking thread panic probe");
+        }
+    }
+
+    /// Declare identity functions `names` on `Prop`, those marked `false` at
+    /// the type `Prop`, and check them as one batch.
+    fn identity_batch(input: &mut Input, names: &[(&str, bool)]) -> Result<()> {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let value = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        for &(name, accepted) in names {
+            let name = input.env.name(name);
+            let ty = if accepted { arrow } else { prop };
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value,
+                hints: Hints::Abbrev, safety: Safety::Safe,
+            })?;
+        }
+        input.flush()
+    }
+
+    #[test]
+    fn a_batch_after_a_worker_panic_checks_as_on_new_threads() {
+        let batch = [("before", true), ("wrong", false), ("after", true)];
+        let fresh = identity_batch(&mut input_with(2), &batch).unwrap_err().to_string();
+        let panic = identity_batch(&mut input_with(2), &[("first", true), (PANIC_PROBE, true)]).unwrap_err();
+        assert!(panic.to_string().contains("worker panic"), "{panic}");
+        assert_eq!(identity_batch(&mut input_with(2), &batch).unwrap_err().to_string(), fresh);
+        identity_batch(&mut input_with(2), &[("before", true), ("after", true)]).unwrap();
+        // The thread a check panicked on runs no later work.
+        let panicked = PANICKED.lock().unwrap().clone();
+        assert!(!panicked.is_empty());
+        for _ in 0..64 {
+            let id = checkers::run(|| (std::thread::current().id(), true)).unwrap().wait().unwrap();
+            assert!(!panicked.contains(&id));
+        }
     }
 
     #[test]
@@ -1951,7 +2003,16 @@ mod tests {
         let list_type = r#"{"ie":1000000000013,"app":{"fn":1000000000012,"arg":1000000000006}}"#;
         let string_decl = string_decl.replace(r#""value":1000000000003"#, r#""value":1000000000013"#);
         generated = generated.replace(list_type, &format!("{list_type}\n{string_decl}"));
-        generated = generated.replace(r#""body":1000000000015"#, r#""body":1000000000009"#);
+        // String.ofList data := List.cons Char (Char.ofNat Nat.zero) data, a constructor-headed spine.
+        let of_list_body = r#"{"ie":1000000000210,"const":{"name":60,"us":[0]}}
+{"ie":1000000000211,"const":{"name":1000000000011,"us":[]}}
+{"ie":1000000000212,"app":{"fn":1000000000211,"arg":1000000000015}}
+{"ie":1000000000213,"app":{"fn":1000000000210,"arg":1000000000006}}
+{"ie":1000000000214,"app":{"fn":1000000000213,"arg":1000000000212}}
+{"ie":1000000000215,"app":{"fn":1000000000214,"arg":1000000000009}}
+"#;
+        generated = generated.replace(r#"{"ie":1000000000016,"#, &format!(r#"{of_list_body}{{"ie":1000000000016,"#));
+        generated = generated.replace(r#""body":1000000000015"#, r#""body":1000000000215"#);
         // The support signatures are exact; the recursor must remain stuck on the literal.
         generated.push_str(r#"{"ie":1000000000200,"const":{"name":63,"us":[2,0]}}
 {"ie":1000000000201,"lam":{"name":0,"type":1000000000013,"body":336,"binderInfo":"default"}}
@@ -2074,6 +2135,8 @@ mod views;
 mod query;
 #[path = "parse/pages.rs"]
 pub(crate) mod pages;
+#[path = "parse/checkers.rs"]
+mod checkers;
 pub use transaction::Checkpoint;
 #[cfg(test)]
 #[path = "parse/closed_tests.rs"]

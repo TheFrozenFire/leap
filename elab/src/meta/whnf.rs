@@ -838,7 +838,9 @@ impl Meta {
         if !self.is_proj_inst(c) {
             return None;
         }
-        if self.info.red(c) == Red::Irreducible {
+        // Lean's `withDefault <| unfoldDefinition? e`: the default transparency, under any custom unfolding
+        // predicate (`withCanUnfoldPred`) in force.
+        if !self.with_transparency(T::Default, |m| m.can_unfold_name(c)) {
             return None;
         }
         let (_, args) = self.st.app_args(e);
@@ -1157,11 +1159,10 @@ impl Meta {
                 }
             }
             ("pow", [a, x]) => {
-                let x = x.to_u32()?;
-                if x > (1 << 24) {
+                if !self.check_exponent(x, true) {
                     return None;
                 }
-                a.pow(x)
+                a.pow(x.to_u32()?)
             }
             ("gcd", [a, x]) => num_integer::Integer::gcd(a, x),
             ("beq", [a, x]) => return Some(b(self, a == x)),
@@ -1198,6 +1199,16 @@ impl Meta {
         if !self.tick() {
             return e;
         }
+        // `whnfImp`'s `withIncRecDepth`, counted once per call that gets past the easy cases.
+        if self.recursion_depth.enter(self.opts.max_rec_depth).is_err() {
+            self.hb.timeout = Some(super::Timeout::RecDepth);
+            return e;
+        }
+        let r = self.whnf_main(e);
+        self.recursion_depth.current -= 1;
+        r
+    }
+    fn whnf_main(&mut self, e: Expr) -> Expr {
         // Free variables are never reused within a declaration and their declarations never change; results for
         // terms with metavariables, or reached through a let value with metavariables, hold while no assignment
         // changes.
@@ -1410,6 +1421,9 @@ impl Meta {
 
     /// Check Lean's heartbeat budget and the native recursion stack periodically.
     pub fn tick(&mut self) -> bool {
+        if self.hb.timeout == Some(super::Timeout::RecDepth) {
+            return false;
+        }
         self.caches.ticks = self.caches.ticks.wrapping_add(1);
         if self.caches.ticks & 0x3f == 0 {
             if !crate::stack::ok() {
@@ -1474,6 +1488,7 @@ impl Meta {
         super::Ex::Error(match self.hb.timeout {
             Some(super::Timeout::Synth) => super::timeout_message("typeclass", "synthInstance.maxHeartbeats", self.opts.synth_max_heartbeats),
             Some(super::Timeout::Core) => super::timeout_message(site, "maxHeartbeats", self.opts.max_heartbeats),
+            Some(super::Timeout::RecDepth) => super::MAX_REC_DEPTH_MESSAGE.into(),
             None => format!("{site}: maximum recursion depth reached"),
         }.into())
     }
@@ -1632,6 +1647,11 @@ mod tests {
     fn reduction_caches_follow_reducibility_changes_and_restores() {
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
         let name = m.n("redTarget");
+        // `Nat`, which typing the literal needs.
+        let one = m.st.lv.one();
+        let sort = m.st.sort(one);
+        m.add_const(crate::env::Const { name: m.k.nat, lparams: Vec::new(), ty: sort, kind: Kind::Axiom, unsafe_: false },
+            crate::modules::Exported::AsIs);
         let ty = m.st.cnst(m.k.nat, &[]);
         let seven = m.st.nat_lit(7);
         m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false },

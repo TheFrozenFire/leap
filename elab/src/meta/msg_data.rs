@@ -10,6 +10,8 @@ pub enum MsgData {
     Text(String),
     /// `MessageData.ofExpr`.
     Expr(Expr),
+    /// `MessageData.ofLevel`.
+    Level(crate::level::Level),
     /// `MessageData.ofGoal` of a metavariable.
     Goal(u32),
     /// `MessageData.ofConstName`.
@@ -140,6 +142,16 @@ impl MsgData {
         }
     }
 
+    /// `MessageData.hasTag p`: whether a tag of the message (through compositions, nesting and tags) satisfies `p`.
+    pub fn has_tag(&self, p: &mut impl FnMut(Name) -> bool) -> bool {
+        match self {
+            MsgData::Nest(_, m) => m.has_tag(p),
+            MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().any(|m| m.has_tag(p)),
+            MsgData::Tagged(n, m) => p(*n) || m.has_tag(p),
+            _ => false,
+        }
+    }
+
     /// `mkTacticExMsg tactic goal msg`.
     pub fn tactic_ex(tactic: &str, goal: u32, msg: MsgData) -> MsgData {
         MsgData::Compose(vec![MsgData::Text(format!("Tactic `{tactic}` failed: ")), msg, MsgData::from("\n\n"), MsgData::Goal(goal)])
@@ -149,6 +161,7 @@ impl MsgData {
     pub fn roots(&self, st: &mut crate::env::Store, out: &mut Vec<Expr>) {
         match self {
             MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::InlineExprTrailing(e) | MsgData::Indent(e) => out.push(*e),
+            MsgData::Level(l) => out.push(st.sort(*l)),
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
             MsgData::ExprArray(es) => out.extend(es),
@@ -159,12 +172,24 @@ impl MsgData {
         }
     }
 
+    /// Call `f` on each captured message.
+    pub fn for_each_captured(&self, f: &mut impl FnMut(&super::ErrMsg)) {
+        match self {
+            MsgData::Captured(msg) => f(msg),
+            MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.for_each_captured(f),
+            MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().for_each(|m| m.for_each_captured(f)),
+            _ => {}
+        }
+    }
+
     /// The engine's rendering, for its own error matching and debugging: terms shown by `show`.
-    pub fn render(&self, show: &mut impl FnMut(Expr) -> String, names: &crate::name::Names, out: &mut String) {
+    pub fn render(&self, show: &mut impl FnMut(Expr) -> String, st: &crate::env::Store, out: &mut String) {
+        let names = &st.names;
         match self {
             MsgData::Text(s) => out.push_str(s),
-            MsgData::Captured(msg) => out.push_str(msg),
+            MsgData::Captured(msg) => out.push_str(msg.formatted().expect("a captured message is formatted before rendering (`Elab::msg`)")),
             MsgData::Expr(e) => out.push_str(&show(*e)),
+            MsgData::Level(l) => out.push_str(&st.lv.display(names, *l)),
             MsgData::InlineExpr(e) => {
                 out.push_str(" `");
                 out.push_str(&show(*e));
@@ -180,10 +205,10 @@ impl MsgData {
             MsgData::Line => out.push('\n'),
             MsgData::Nest(k, m) => {
                 let mut inner = String::new();
-                m.render(show, names, &mut inner);
+                m.render(show, st, &mut inner);
                 out.push_str(&inner.replace('\n', &format!("\n{}", " ".repeat(*k as usize))));
             }
-            MsgData::Compose(ms) => ms.iter().for_each(|m| m.render(show, names, out)),
+            MsgData::Compose(ms) => ms.iter().for_each(|m| m.render(show, st, out)),
             MsgData::Indent(e) => {
                 out.push_str("\n  ");
                 out.push_str(&show(*e));
@@ -193,13 +218,13 @@ impl MsgData {
             }
             MsgData::Note(ms) => {
                 out.push_str("\n\nNote: ");
-                ms.iter().for_each(|m| m.render(show, names, out));
+                ms.iter().for_each(|m| m.render(show, st, out));
             }
             MsgData::Hint(s) => {
                 out.push_str("\n\nHint: ");
                 out.push_str(s);
             }
-            MsgData::Tagged(_, m) => m.render(show, names, out),
+            MsgData::Tagged(_, m) => m.render(show, st, out),
             MsgData::ExprArray(es) => {
                 out.push('#');
                 render_array(es.iter().map(|&e| Some(e)), show, out);

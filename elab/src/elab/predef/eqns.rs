@@ -4,6 +4,7 @@ use super::super::Elab;
 use crate::core::Core;
 use crate::env::{Const, Block, Kind};
 use crate::expr::{E, Expr};
+use crate::meta::msg_data::MsgData;
 use crate::meta::{R, Transparency, err};
 use crate::name::Name;
 
@@ -62,10 +63,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `shouldGenerateEqnThms`: a definition, not a matcher, whose type is not a proposition.
-    fn should_generate_eqn_thms(&mut self, c: Name) -> bool {
-        let Some(k) = self.m.find(c) else { return false };
+    fn should_generate_eqn_thms(&mut self, c: Name) -> R<bool> {
+        let Some(k) = self.m.find(c) else { return Ok(false) };
         let ty = k.ty;
-        matches!(k.kind, Kind::Def { .. }) && !self.m.info().matchers.contains_key(&c) && !self.m.is_prop(ty)
+        Ok(matches!(k.kind, Kind::Def { .. }) && !self.m.info().matchers.contains_key(&c) && !self.m.is_prop(ty)?)
     }
 
     /// Whether `c` is defined by recursion (Lean's `isRecursiveDefinition`).
@@ -101,11 +102,14 @@ impl<C: Core> Elab<C> {
     pub fn unfold_eqn_for(&mut self, c: Name, non_rec: bool) -> R<Option<Name>> {
         let name = self.eq_like_name(c, "eq_def");
         let realizes = self.realizes(name);
+        let start = self.realization_start();
         let r = self.in_empty_lctx(|me| me.with_exporting(false, |me| {
             me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec))
         }))?;
         if realizes && r.is_some() {
-            self.realized_on_branch(name);
+            self.realized_on_branch(name, start);
+        } else if !realizes {
+            self.note_replay(name);
         }
         Ok(r)
     }
@@ -166,9 +170,10 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `realizeConst` of `n` done: it is on the branch, and the caller's generator moves past a child
-    /// (`wrapAsyncAsSnapshot`).
-    pub(in crate::elab) fn realized_on_branch(&mut self, n: Name) {
+    /// Lean's `realizeConst` of `n`, begun at `start`, done: memoized, on the branch, and the caller's generator moves
+    /// past a child (`wrapAsyncAsSnapshot`).
+    pub(in crate::elab) fn realized_on_branch(&mut self, n: Name, start: crate::elab::RealizationStart) {
+        self.memoize_realization(n, start);
         self.note_realized(n);
         self.aux_name_idx += 1;
     }
@@ -178,7 +183,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(name).is_some() {
             return Ok(Some(name));
         }
-        if !self.should_generate_eqn_thms(c) {
+        if !self.should_generate_eqn_thms(c)? {
             return Ok(None);
         }
         if self.is_recursive_definition(c) {
@@ -213,6 +218,21 @@ impl<C: Core> Elab<C> {
         Ok(Some(name))
     }
 
+    /// Lean's `prependError prefix x`: an error of `f` as `prefix` followed by it, indented, at its own position.
+    pub(in crate::elab) fn prepend_error<T>(&mut self, prefix: MsgData, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        match f(self) {
+            Err(crate::meta::Ex::Error(e)) => {
+                let reference = e.reference().cloned();
+                let mut m = self.msg(MsgData::Compose(vec![prefix, MsgData::indent_d(MsgData::Captured(e))]));
+                if let Some(r) = reference {
+                    m.set_ref(&r);
+                }
+                Err(crate::meta::Ex::Error(m))
+            }
+            r => r,
+        }
+    }
+
     fn structural_unfold_eqn(&mut self, c: Name, name: Name) -> R<Option<Name>> {
         // Structural `mkUnfoldEq` uses the registered pre-definition, including unused lets.
         let Some(info) = self.m.env().structural.get(&c).cloned() else { return Ok(None) };
@@ -220,20 +240,27 @@ impl<C: Core> Elab<C> {
         let v = self.m.st().strip_mdata(info.value);
         let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
         let proof = if self.in_file && !rfl {
-            // `Structural.mkProof`'s `go` tries `simpMatch?` before splitting on the argument: the equations
-            // of the matchers it visits are realized within this realization.
-            let matchers = self.simp_match_visits(v);
-            self.with_aux_name_base(name, |me| -> R<()> {
-                for m in matchers {
-                    me.match_eqns(m)?;
+            // `Structural.mkProof`, under its `prependError`.
+            let prefix = crate::md!["failed to generate equational theorem for `", MsgData::ConstName(c), "`"];
+            self.prepend_error(prefix, |me| {
+                // `mkProof`'s `go` tries `simpMatch?` before splitting on the argument: the equations of the
+                // matchers it visits are realized within this realization.
+                let matchers = me.simp_match_visits(v);
+                me.with_aux_name_base(name, |me| -> R<()> {
+                    for m in matchers {
+                        me.match_eqns(m)?;
+                    }
+                    Ok(())
+                })?;
+                match me.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))? {
+                    Some(proof) => Ok(Some(proof)),
+                    None => err("no progress at goal"),
                 }
-                Ok(())
-            })?;
-            self.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))?
+            })?
         } else {
             None
         };
-        let ty = self.let_to_have(ty)?;
+        let ty = self.m.let_to_have(ty)?;
         if let Some(value) = proof {
             self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
         } else {
@@ -253,7 +280,7 @@ impl<C: Core> Elab<C> {
             let lhs = self.m.st().apps(head, &xs);
             let eq = self.mk_eq(lhs, rhs)?;
             let ty = self.m.mk_forall(&xs, eq)?;
-            let ty = self.let_to_have(ty)?;
+            let ty = self.m.let_to_have(ty)?;
             let proof = self.mk_eq_refl(lhs)?;
             Ok((ty, self.m.mk_lambda(&xs, proof)?))
         })();
@@ -275,7 +302,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn realize_unfold_eq_statement(&mut self, p: &super::PreDef) -> R<()> {
         let name = self.eq_like_name(p.name, "eq_def");
         let (ty, rfl) = self.unfold_eq_type(p.name, &p.lparams, p.value, false)?;
-        let ty = self.let_to_have(ty)?;
+        let ty = self.m.let_to_have(ty)?;
         self.realize_eqn(name, p.lparams.clone(), ty, rfl);
         Ok(())
     }
@@ -492,12 +519,11 @@ impl<C: Core> Elab<C> {
         // declaration's asynchronous proof made are realized again.
         let eq1 = self.eq_like_name(c, "eq_1");
         let realizes = self.realizes(eq1);
+        let start = self.realization_start();
         let r = self.in_empty_lctx(|me| me.eqns_for_core(c))?;
         if let Some(eqs) = &r {
-            if realizes {
-                for &n in eqs {
-                    self.realized_on_branch(n);
-                }
+            for &n in eqs {
+                if realizes { self.realized_on_branch(n, start); } else { self.note_replay(n); }
             }
             self.register_eqn_thms(c, eqs);
         }
@@ -508,7 +534,7 @@ impl<C: Core> Elab<C> {
         // getEqnsFor? checks findAsync? in the caller's environment. An unexposed
         // definition is an axiom there when exporting, even with an `import all`.
         // getUnfoldEqnFor?, by contrast, checks the private environment.
-        if self.exporting() && !self.has_exposed_body(c) || !self.should_generate_eqn_thms(c) {
+        if self.exporting() && !self.has_exposed_body(c) || !self.should_generate_eqn_thms(c)? {
             return Ok(None);
         }
         // `alreadyGenerated?`. Equations an earlier declaration's asynchronous proof realized are not on this branch:
@@ -549,7 +575,8 @@ impl<C: Core> Elab<C> {
             self.simple_equation(c, eq1)?;
             return Ok(Some(vec![eq1]));
         }
-        self.without_tactic_hygiene(|me| {
+        // `getEqnsFor?`'s `mkEqns` under `withEqnOptions`, in the realization context of `c`: its declaration's options.
+        self.with_equation_options(c, |me| me.without_tactic_hygiene(|me| {
             let types = me.eqn_realization_value(|me| me.eqn_statements_core(c))?;
             let mut names = Vec::new();
             for (i, ty) in types.into_iter().enumerate() {
@@ -564,7 +591,7 @@ impl<C: Core> Elab<C> {
                 names.push(n);
             }
             Ok(Some(names))
-        })
+        }))
     }
 
     /// Lean's `mkEqnProof`: introduce the binders and try reflexivity, then unfold the
@@ -661,7 +688,7 @@ impl<C: Core> Elab<C> {
             ctx.user_congr = false;
             for x in self.m.ctx_fvars(self.m.lctx()) {
                 let ty = self.m.fdecl(x).ty;
-                if self.m.is_prop(ty) {
+                if self.m.is_prop(ty)? {
                     let h = self.m.st().fvar(x);
                     self.add_hyp_thm_pub(&mut ctx, h)?;
                 }

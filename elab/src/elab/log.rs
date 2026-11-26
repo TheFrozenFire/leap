@@ -81,6 +81,9 @@ pub(super) struct MessageLog {
     /// The snapshot tasks logged so far; `None` when there are none or, in a native call from Lean code, when they
     /// are the caller's still.
     pub(super) snapshot_tasks: Option<LeanSnapshotTasks>,
+    /// Whether the log a task's log started from had errors: they count for `has_errors`, and the task doesn't
+    /// report them again (`wrapAsyncAsSnapshot`'s `markAllReported`).
+    pub(super) reported_errors: bool,
 }
 
 #[derive(Default, Clone)]
@@ -91,7 +94,7 @@ struct Entries {
 
 impl MessageLog {
     pub fn len(&self) -> usize { self.entries.as_ref().map_or(0, |log| log.items.len()) }
-    pub(super) fn has_errors(&self) -> bool { self.entries.as_ref().is_some_and(|log| log.errors != 0) }
+    pub(super) fn has_errors(&self) -> bool { self.reported_errors || self.entries.as_ref().is_some_and(|log| log.errors != 0) }
 
     pub fn push(&mut self, message: Message) { self.push_shared(Rc::new(message)); }
 
@@ -135,9 +138,10 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn with_ref<T>(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.retain_meta_traces()?;
+        self.log_refused_exponents()?;
         let outer = reference.head_pos().map(|_| std::mem::replace(&mut self.reference, reference.clone()));
         let mut result = f(self);
-        if let Err(error) = self.retain_meta_traces() { result = Err(error); }
+        if let Err(error) = self.retain_meta_traces().and_then(|()| self.log_refused_exponents()) { result = Err(error); }
         if let Err(Ex::Error(msg)) = &mut result {
             msg.set_ref(&self.reference);
             if let Err(error) = self.bind_meta_message(msg) { result = Err(error); }
@@ -148,10 +152,22 @@ impl<C: Core> Elab<C> {
 
     /// A user-visible message: Lean's `MessageData` `data` in the current local context, which Lean renders.
     pub(crate) fn msg(&mut self, data: crate::meta::msg_data::MsgData) -> MessageData {
+        self.msg_about(data, Vec::new())
+    }
+
+    /// `msg` with the declarations of the metavariables `context` in the message's metavariable context, as a
+    /// message made under their `withContext` has them.
+    pub(crate) fn msg_about(&mut self, data: crate::meta::msg_data::MsgData, context: Vec<u32>) -> MessageData {
+        data.for_each_captured(&mut |msg| { self.error_text(msg); });
         let m = &self.m;
         let mut text = String::new();
-        data.render(&mut |e| crate::pp::pp(m, e, 8), &m.st_ref().names, &mut text);
-        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data) })
+        data.render(&mut |e| crate::pp::pp(m, e, 8), m.st_ref(), &mut text);
+        // `CoreM`'s `logMessage` under `suppressElabErrors` keeps these, as important and unlikely to mislead.
+        let names = &m.st_ref().names;
+        let kept = data.has_tag(&mut |n| {
+            matches!(names.display(n).to_string().as_str(), "Elab.synthPlaceholder" | "Tactic.unsolvedGoals" | "lean.inductionWithNoAlts._namedError" | "trace")
+        });
+        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data), context }).keep_on_partial_syntax(kept)
     }
 
     /// `throwError data`.
@@ -202,7 +218,10 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn log_lint(&mut self, option: crate::name::Name, reference: &Syntax, msg: MessageData) -> R<()> {
-        let msg = if msg.structure().is_some() || msg.deferred().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
+        let msg = match msg.formatted() {
+            Some(text) if msg.structure().is_none() && msg.deferred().is_none() => self.structured_message(text.to_owned(), crate::meta::Msg::Text),
+            _ => msg,
+        };
         self.emit_message(reference, Severity::Warning, msg, Some(option))
     }
 
@@ -228,6 +247,7 @@ impl<C: Core> Elab<C> {
     /// The end of the command: the messages of its snapshot tasks after its own (stock's frontend reports a
     /// command's snapshot tree in that order), all of them the module's; its errors.
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
+        let refused = self.log_refused_exponents();
         let reported = match self.messages.snapshot_tasks.take() {
             Some(tasks) => self.report_snapshot_tasks(tasks),
             None => Ok(()),
@@ -236,6 +256,9 @@ impl<C: Core> Elab<C> {
         let mut errors = self.messages.errors_since(0);
         if let Err(e) = reported {
             errors.push(format!("snapshot tasks: {e}"));
+        }
+        if let Err(e) = refused {
+            errors.push(format!("exponent warnings: {e:?}"));
         }
         let messages = std::mem::take(&mut self.messages);
         for line in Self::module_lines(&messages) {
@@ -259,10 +282,17 @@ impl<C: Core> Elab<C> {
     /// replacement `addAsAxiom` gave it (a safe axiom at its type, `axiom n : sorryAx.{1} Prop true`, or none).
     /// Elaboration keeps the declaration, as Lean's main environment keeps its preliminary constant.
     pub(crate) fn report_kernel_refusals(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<Vec<String>> {
-        use crate::kernel::worker::Fallback;
         let mut messages = Vec::with_capacity(refusals.len());
         for r in refusals {
             let name = r.name(self.m.st());
+            let suppressed = self.suppressed_decls.contains(&name);
+            if suppressed {
+                // Lean's kernel error went to a log that discards it; the declaration still falls back.
+                if let Some(i) = consts.iter().position(|c| c.name == name) {
+                    self.refusal_fallback(&r, name, consts, i);
+                }
+                continue;
+            }
             messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
             let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
             let outer = std::mem::take(&mut self.messages);
@@ -275,6 +305,15 @@ impl<C: Core> Elab<C> {
             logged?;
             self.module_messages.insert_at_kernel_mark(lines);
             let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
+            self.refusal_fallback(&r, name, consts, i);
+        }
+        Ok(messages)
+    }
+
+    /// The refused declaration `consts[i]` replaced as the kernel's refusal `r` says (`addAsAxiom`, `sorry`, dropped).
+    fn refusal_fallback(&mut self, r: &crate::kernel::worker::Refusal, name: crate::name::Name, consts: &mut Vec<crate::env::Const>, i: usize) {
+        use crate::kernel::worker::Fallback;
+        {
             match r.fallback {
                 Fallback::AtType => {
                     let c = &mut consts[i];
@@ -296,7 +335,6 @@ impl<C: Core> Elab<C> {
                 Fallback::None => drop(consts.remove(i)),
             }
         }
-        Ok(messages)
     }
 
     /// A batch of declarations went to the kernel: its refusals' messages follow the messages logged so far.
@@ -308,6 +346,9 @@ impl<C: Core> Elab<C> {
     pub(super) fn note_added(&mut self, n: crate::name::Name) {
         let reference = self.get_ref().clone();
         self.decl_refs.insert(n, reference);
+        if self.suppress_elab_errors {
+            self.suppressed_decls.insert(n);
+        }
     }
 
     /// What Lean code writes to the process's standard output or error while the module elaborates: `lean` prints it

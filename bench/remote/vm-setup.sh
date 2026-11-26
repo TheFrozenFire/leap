@@ -27,6 +27,10 @@ if [ ! -x $H/.elan/bin/elan ]; then
   curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
 fi
 [ -d $H/.elan/toolchains/leanprover--lean4---v4.35.0 ] || $H/.elan/bin/elan toolchain install leanprover/lean4:v4.35.0
+# The default for a Lean process run outside a directory with a lean-toolchain file (one Lake spawns, say). A full disk
+# can leave elan's settings empty, which elan then refuses to read; it writes them anew when they are missing.
+[ -s $H/.elan/settings.toml ] || rm -f $H/.elan/settings.toml
+$H/.elan/bin/elan default leanprover/lean4:v4.35.0 > /dev/null 2>&1
 # elan's proxies (lake, lean, ...) are hard links to elan, which a Boat disk restore can lose; elan runs as any of them
 # through a symlink too.
 for p in lake lean leanc leanchecker leanmake leanpkg; do [ -e $H/.elan/bin/$p ] || ln -s elan $H/.elan/bin/$p; done
@@ -70,15 +74,13 @@ export PATH=$H/.local/remote-bin:$H/.elan/bin:$H/.cargo/bin:/usr/local/bin:/usr/
 # Every build on a VM is for one target, whichever processor the VM runs on (elab/build.sh sets the same).
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
 SH
-# Disk, so that the shared data fits a `large` VM's 147 GB: the kernel's base files of older kernel ABIs untouched for
-# a day (the gate rebuilds a missing one) and file-build cache entries untouched for two days.
+# A worker's own VM (OWN=1, remote-run's REMOTE_VM; marked by $H/.worker-vm) keeps its disk as the worker keeps it,
+# whatever setup runs on it, a pool lease's taken before the VM went to the worker included: it gets Mathlib's builds
+# below and none of the trims after them.
+[ "${OWN:-0}" != 1 ] || touch $H/.worker-vm
 (
   set +e
   s=$H/code/leap-scratch
-  find $s -name '*.kernelbase' -type f -delete 2>/dev/null || true
-  find $s -name '*.kernelbase-*' -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn |
-    awk -v old=$(( $(date +%s) - 86400 )) '{p = $2; sub(/\.kernelbase-[^\/]*$/, "", p); if (seen[p]++ && $1 < old) print $2}' | xargs -r rm -f
-  find $s/build-cache -mindepth 2 -maxdepth 2 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null || true
   # The builds of Mathlib and its dependencies, which shared.filter leaves out (CACHED_PACKAGES): fetched with Mathlib's cache into
   # ml-check (Mathlib's checkout) when missing (a disk restore can lose hard-linked files), and linked from the three
   # projects' packages at the same revisions, so that the disk holds one copy (a symbolic link survives a restore); a
@@ -111,6 +113,17 @@ PY
     [ -e "$s/$d/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean" ] || (cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
   done
 ) || true
+[ ! -e $H/.worker-vm ] || exit 0
+# Disk, so that the shared data fits a `large` VM's 147 GB: the kernel's base files of older kernel ABIs untouched for
+# a day (the gate rebuilds a missing one) and file-build cache entries untouched for two days.
+(
+  set +e
+  s=$H/code/leap-scratch
+  find $s -name '*.kernelbase' -type f -delete 2>/dev/null || true
+  find $s -name '*.kernelbase-*' -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn |
+    awk -v old=$(( $(date +%s) - 86400 )) '{p = $2; sub(/\.kernelbase-[^\/]*$/, "", p); if (seen[p]++ && $1 < old) print $2}' | xargs -r rm -f
+  find $s/build-cache -mindepth 2 -maxdepth 2 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null || true
+) || true
 # Disk: a job needs room (FLOOR, lib.sh's lease_min_gb: a validation lane's builds and parts take about 25 GB, a
 # shared VM's slot less). Below 45 GB free, what is made again when missing goes, least recently used first, until
 # 45 GB are free (a large VM's shared data, toolchains and system leave about 50); what was used in the last six hours
@@ -122,17 +135,26 @@ PY
 # ~/code/leap-scratch's entries outside the shared data (job outputs, which remote-run copied back to the host, and
 # caches), ~/validate's outputs and this user's files in /tmp.
 free_gb() { df -BG --output=avail $H | tail -1 | tr -dc 0-9; }
-if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ]; then
+# Dependency term indexes of the LEXIDX02 format, which older binaries write and nothing removes, outlive the
+# snapshots they index (about 366 MB for each of a fixture build's); one is safe to remove while jobs run (a reader
+# keeps its mapping, a miss makes it again). Later formats' publishers remove their own stale indexes.
+magic=$(mktemp)
+printf LEXIDX02 > $magic
+find $H/leap-cache/term-index -maxdepth 1 -type f -mmin +20 -exec cmp -s -n 8 {} $magic \; -delete 2> /dev/null || true
+rm -f $magic
+# Not while another slot's job runs: its build reads cache artifacts nothing pins yet.
+if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1 ]; then
   (
     set +e
     keep=$(mktemp)
     { cat $H/rk-lake/.keep 2>/dev/null; find $H/kp-wt/*/kernel/verification/aeneas/lean/.lake -name '*.hash' -exec cat {} + 2>/dev/null | fold -w 16; } | sort -u > $keep
-    cd $H/rk-lake/artifacts && ls | awk -F. 'NR == FNR {k[$1]; next} !($1 in k)' $keep - | xargs -r rm -f
+    # Artifacts a build wrote in the last six hours stay: it may be running.
+    cd $H/rk-lake/artifacts && find . -maxdepth 1 -type f -mmin +360 -printf '%f\n' | awk -F. 'NR == FNR {k[$1]; next} !($1 in k)' $keep - | xargs -r rm -f
     rm -f $keep
   ) || true
 fi
 [ "$(free_gb)" -ge 45 ] || SHARED_ROOTS=${SHARED_ROOTS:-} python3 - <<'EOF' || true
-import os, shutil, subprocess, time
+import glob, os, shutil, subprocess, time
 H = '/home/agent'
 S = f'{H}/code/leap-scratch'
 TARGET = 45
@@ -211,10 +233,11 @@ if os.path.isdir(f'{H}/validate'):
         p = f'{H}/validate/{n}'
         if p not in worktrees and n != 'validate-part.sh':
             cands.append((newest(p), p))
+# This user's files in /tmp unused for six hours (a job's work directories there may be in use until then).
 for n in os.listdir('/tmp'):
     p = f'/tmp/{n}'
     try:
-        if os.lstat(p).st_uid == os.getuid():
+        if os.lstat(p).st_uid == os.getuid() and time.time() - newest(p) > 6 * 3600:
             cands.append((newest(p), p))
     except OSError:
         pass
@@ -223,13 +246,25 @@ for n in os.listdir('/tmp'):
 # objects (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
 # stay below what a lease needs (FLOOR), entries unused for six hours first; those used since go last, least recently
 # used first, and only while no other job runs on the VM (a lease refused for want of disk costs more than the next job
-# making one again). Entries of tiers 0 and 1 used in the last six hours go likewise only below the floor; while another job runs on the VM (BUSY, a shared VM's
-# other slots), whose they may be, of these only the build directories of worktrees in which no process runs (its
-# working directory or executable there) go: a shared VM serves dozens of checkouts a day, each with its own build.
+# making one again). Entries of tiers 0 and 1 used in the last six hours go likewise only below the floor; while
+# another job runs on the VM (BUSY, a shared VM's other slots), whose they may be, of these only the build directories
+# of worktrees and leap-elab's cache files go that were last used before every other slot's lease began (its mark) and
+# that no process uses now (runs in, has open or mapped), and never a leased checkout's: a shared VM serves dozens of
+# checkouts a day, each with its own build and caches.
 # Leap-elab's work directories stay while BUSY, and otherwise are left over.
 FLOOR, RECENT = int(os.environ.get('FLOOR', 35)), 6 * 3600
 busy = os.environ.get('BUSY') == '1'
-running = set()
+# The other slots' lease marks (remote-run's): their checkouts, and since when they lease.
+marks = [m for m in glob.glob(f'{H}/.remote-jobs/slot-*/lease') if not m.startswith(f"{H}/.remote-jobs/slot-{os.environ.get('SLOT', '0')}/")]
+# A busy VM without marks (leases older than them) keeps everything recent.
+leased_tops, since = set(), (time.time() if marks else 0)
+for m in marks:
+    try:
+        leased_tops.add(open(m).read().strip())
+        since = min(since, os.stat(m).st_mtime)
+    except OSError:
+        pass
+running, open_files = set(), set()
 for pid in filter(str.isdigit, os.listdir('/proc')):
     for link in ('cwd', 'exe'):
         try:
@@ -237,6 +272,12 @@ for pid in filter(str.isdigit, os.listdir('/proc')):
         except OSError:
             continue
         running.update(w for w in worktrees if t == w or t.startswith(w + '/'))
+    # The files processes have open or mapped (a job's leap-elab maps its caches).
+    try:
+        open_files.update(os.readlink(f'/proc/{pid}/fd/{fd}') for fd in os.listdir(f'/proc/{pid}/fd'))
+        open_files.update(l.split(None, 5)[5].strip() for l in open(f'/proc/{pid}/maps') if len(l.split(None, 5)) == 6)
+    except OSError:
+        pass
 OBJECTS, WORK = f'{H}/leap-cache/native/objects/', f'{H}/leap-cache/native/work/'
 
 
@@ -256,7 +297,11 @@ for target, tiers, recent in passes:
             break
         if tier(p) not in tiers or not os.path.lexists(p):
             continue
-        if busy and recent and (p not in builds or builds[p] in running):
+        # While other jobs run, of what they may be using only the builds of worktrees no process runs in go, and
+        # leap-elab's cache files (the term index, prepared code; one set per binary, which dozens of checkouts a day
+        # multiply) that no process has open or mapped.
+        if busy and recent and not (t < since and p not in open_files and builds.get(p) not in leased_tops and
+                                    builds.get(p) not in running and (p in builds or tier(p) == 1)):
             continue
         # Work directories are left over unless a job runs; otherwise an entry goes in its pass by its last use.
         if not (p.startswith(WORK) and not busy) and (now - t < RECENT) != recent:

@@ -123,6 +123,9 @@ pub struct Conv {
     mvars_seen: rustc_hash::FxHashSet<u32>,
     lmvars: Vec<u32>,
     lmvars_seen: rustc_hash::FxHashSet<u32>,
+    /// The holes of the trees made so far that the conversion's assignment can fill: native holes, and those of Lean
+    /// code's trees it named.
+    holes: Vec<u32>,
     insts: FxHashMap<u32, O>,
     env: O,
     /// The conversion's metavariable context, made empty and given its declarations once the trees are made; for a
@@ -421,11 +424,15 @@ impl Conv {
             let id = self.fvar(rt, x);
             let un = syntax::lean_name(&mut rt.host, d.name);
             let ty = self.term(rt, d.ty)?;
-            l = match d.val {
-                None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), d.kind as u64])?,
-                Some(v) => {
+            l = match (d.val, d.kind) {
+                (None, crate::meta::LocalKind::AuxDecl(Some(full))) => {
+                    let full = syntax::lean_name(&mut rt.host, full);
+                    call(rt, f.mk_aux_decl, &[l as u64, id as u64, un as u64, ty as u64, full as u64])?
+                }
+                (None, kind) => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), kind.lean_index()])?,
+                (Some(v), kind) => {
                     let v = self.term(rt, v)?;
-                    call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, d.kind as u64])?
+                    call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, kind.lean_index()])?
                 }
             };
             inc(l);
@@ -821,7 +828,7 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (_, l) = handles::handle_id(&mut rt.host, Ref::from_raw(o))?;
+                let (_, l) = handles::handle_id(Ref::from_raw(o))?;
                 let l = rt.elab().m.instantiate_level(Level(l));
                 self.level(rt, l)?
             } else {
@@ -865,7 +872,7 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (_, e) = handles::handle_id(&mut rt.host, Ref::from_raw(o))?;
+                let (_, e) = handles::handle_id(Ref::from_raw(o))?;
                 self.term(rt, Expr(e))?
             } else {
                 let ctor = rt.host.hs.expr_ctor;
@@ -945,6 +952,38 @@ impl Conv {
     }
 }
 
+/// The native holes of Lean's info tree `t` (borrowed), whose metavariable names are `prefix`'s (`Conv::var`).
+unsafe fn lean_holes(t: O, prefix: O, out: &mut Vec<u32>) {
+    unsafe fn children(n: O, prefix: O, out: &mut Vec<u32>) {
+        unsafe {
+            let a = ctor_get(n, 0);
+            for i in 0..array_size(a) {
+                let x = array_get(a, i);
+                if tag(n) == 0 { children(x, prefix, out) } else { lean_holes(x, prefix, out) }
+            }
+        }
+    }
+    unsafe {
+        match tag(t) {
+            0 => lean_holes(ctor_get(t, 1), prefix, out),
+            1 => {
+                let cs = ctor_get(t, 1);
+                children(ctor_get(cs, 0), prefix, out);
+                let tail = ctor_get(cs, 1);
+                for i in 0..array_size(tail) {
+                    lean_holes(array_get(tail, i), prefix, out);
+                }
+            }
+            _ => {
+                let n = ctor_get(t, 0);
+                if !is_scalar(n) && tag(n) == 2 && ctor_get(n, 0) == prefix && is_scalar(ctor_get(n, 1)) {
+                    out.push(unbx(ctor_get(n, 1)) as u32);
+                }
+            }
+        }
+    }
+}
+
 /// The Lean tree of `t`.
 fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
     let f = rt.host.info_fns;
@@ -964,7 +1003,10 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
             call(rt, f.node, &[i as u64, a as u64])
         }
         Tree::Hole(m) => {
-            let m = with_conv(rt, |cv, rt| Ok(cv.mvar(rt, *m)))?;
+            let m = with_conv(rt, |cv, rt| {
+                cv.holes.push(*m);
+                Ok(cv.mvar(rt, *m))
+            })?;
             call(rt, f.hole, &[m as u64])
         }
         Tree::Lean(t) => {
@@ -972,7 +1014,12 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
             if rt.host.info_conv.as_ref().is_some_and(|c| c.live) {
                 return Ok(t.0);
             }
-            call(rt, f.freeze_tree, &[t.0 as u64])
+            let frozen = call(rt, f.freeze_tree, &[t.0 as u64])?;
+            with_conv(rt, |cv, _| {
+                unsafe { lean_holes(frozen, cv.mvar_prefix, &mut cv.holes) };
+                Ok(())
+            })?;
+            Ok(frozen)
         }
         Tree::Frozen(t) => {
             inc(t.0);
@@ -1011,6 +1058,7 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
         mvars_seen: Default::default(),
         lmvars: Vec::new(),
         lmvars_seen: Default::default(),
+        holes: Vec::new(),
         insts: FxHashMap::default(),
         env,
         mctx,
@@ -1026,12 +1074,16 @@ fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) 
     for t in ts {
         out.push(tree(rt, t)?);
     }
-    if !holes.is_empty() {
-        let (mut ids, mut vals) = (Vec::with_capacity(holes.len()), Vec::with_capacity(holes.len()));
-        for (&m, t) in holes {
-            ids.push(with_conv(rt, |c, _| Ok(Conv::var(c.mvar_prefix, m)))?);
-            vals.push(tree(rt, t)?);
-        }
+    // The holes the trees reach, also through the trees filling them: `InfoTree.substitute` looks up no others.
+    let (mut ids, mut vals) = (Vec::new(), Vec::new());
+    let mut filled = rustc_hash::FxHashSet::default();
+    while let Some(m) = with_conv(rt, |c, _| Ok(c.holes.pop()))? {
+        let Some(t) = holes.get(&m) else { continue };
+        if !filled.insert(m) { continue; }
+        ids.push(with_conv(rt, |c, _| Ok(Conv::var(c.mvar_prefix, m)))?);
+        vals.push(tree(rt, t)?);
+    }
+    if !ids.is_empty() {
         let (ts, ids, vals) = (lean_rt::prims::array::mk_array(&out), lean_rt::prims::array::mk_array(&ids), lean_rt::prims::array::mk_array(&vals));
         let a = call(rt, rt.host.info_fns.substitute, &[ts as u64, ids as u64, vals as u64])?;
         out = unsafe {
@@ -1127,6 +1179,14 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    /// `Leap.instantiateInContext (mctx : @&) (e : @&)`: `e` read in Lean's metavariable context `mctx`, which need
+    /// not be a context the engine synchronized (a tree's context, once its declaration's frames ended).
+    fn instantiate_in_context[C: Core](rt: H<C>, mctx: Ref, e: Ref) -> Obj {
+        super::terms::instantiate_mvars_in(rt, unsafe { mctx.cast() }, unsafe { e.cast() }).map(Obj::erase)
+    }
+}
+
+lean_rt::prim! {
     /// `Leap.freezeFVarId (x : @&)` and `Leap.freezeMVarId (m : @&)`.
     fn freeze_var[const MVAR: bool, C: Core](rt: H<C>, x: Ref) -> Obj {
         super::owned(freeze_var_in::<MVAR, C>(rt, &[x.raw() as u64]))
@@ -1159,6 +1219,7 @@ lean_rt::prim! {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_typed("Leap.freezeExpr", freeze_expr::<C>());
+    rt.over_typed("Leap.instantiateInContext", instantiate_in_context::<C>());
     rt.over_typed("Leap.freezeFVarId", freeze_var::<false, C>());
     rt.over_typed("Leap.freezeMVarId", freeze_var::<true, C>());
     rt.over_typed("Leap.frozenMCtx", frozen_mctx::<C>());

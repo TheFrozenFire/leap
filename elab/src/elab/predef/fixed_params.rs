@@ -4,6 +4,7 @@ use super::super::Elab;
 use super::PreDef;
 use crate::core::Core;
 use crate::expr::{E, Expr};
+use crate::elab::lean_meta::traces::Part;
 use crate::meta::{R, err};
 
 /// The analysis state (Lean's `FixedParams.Info`): `graph[callee][arg]` is `None` once the parameter is known to
@@ -28,6 +29,21 @@ impl Info {
         }
         info
     }
+    /// `Info.format`: a line per function, each parameter `❌` when varying, else its callers' parameters.
+    fn format(&self) -> String {
+        let lines: Vec<String> = self.graph.iter().map(|params| {
+            let params: Vec<String> = params.iter().map(|p| match p {
+                None => "❌".to_string(),
+                Some(callers) => {
+                    let callers: Vec<String> = callers.iter().map(|c| c.map_or("?".to_string(), |i| format!("#{}", i + 1))).collect();
+                    format!("[{}]", callers.join(" "))
+                }
+            }).collect();
+            format!("• {}", params.join(" "))
+        }).collect();
+        lines.join("\n")
+    }
+
     fn may_be_fixed(&self, f: usize, p: usize) -> bool {
         self.graph[f][p].is_some()
     }
@@ -228,7 +244,23 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             r?;
         }
+        if self.m.opts().trace_fixed_params {
+            // `getFixedParams:{info.format.indentD}`.
+            let text = format!("getFixedParams:\n  {}", info.format().replace('\n', "\n  "));
+            self.capture_trace("Elab.definition.fixedParams", &[Part::Text(&text)])?;
+        }
         Ok(info)
+    }
+
+    /// `getFixedParams`' trace of the argument `arg` of the call `e` found varying, with the reason's parts.
+    fn trace_not_fixed(&mut self, callee: usize, arg: usize, e: Expr, reason: Vec<Part<'_>>) -> R<()> {
+        if !self.m.opts().trace_fixed_params {
+            return Ok(());
+        }
+        let head = format!("getFixedParams: notFixed {callee} {arg}:\nIn ");
+        let mut parts = vec![Part::Text(&head), Part::Expr(e), Part::Text("\n")];
+        parts.extend(reason);
+        self.capture_trace("Elab.definition.fixedParams", &parts)
     }
 
     /// The pre-order visit of `getFixedParamsInfo`'s `Meta.transform` (constant heads skipped).
@@ -255,12 +287,16 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 if arg_idx >= args.len() {
+                    let reason = format!("too few arguments for {arg_idx}");
+                    self.trace_not_fixed(callee, arg_idx, e, vec![Part::Text(&reason)])?;
                     info.set_varying(callee, arg_idx);
                     continue;
                 }
                 let arg = args[arg_idx];
                 if let Some(param_idx) = info.caller_param(callee, arg_idx, caller) {
-                    if !self.is_def_eq_fixed(params[param_idx], arg)? {
+                    let param = params[param_idx];
+                    if !self.is_def_eq_fixed(param, arg)? {
+                        self.trace_not_fixed(callee, arg_idx, e, vec![Part::Expr(param), Part::Text(" =/= "), Part::Expr(arg)])?;
                         info.set_varying(callee, arg_idx);
                     }
                 } else {
@@ -272,6 +308,7 @@ impl<C: Core> Elab<C> {
                         }
                     }
                     if !any {
+                        self.trace_not_fixed(callee, arg_idx, e, vec![Part::Expr(arg), Part::Text(" not matched")])?;
                         info.set_varying(callee, arg_idx);
                     }
                 }
@@ -332,14 +369,12 @@ impl<C: Core> Elab<C> {
         if param == arg {
             return Ok(true);
         }
-        // Without proof irrelevance, a proof argument is fixed only when it is the parameter up to reducible
-        // unfolding of its structure; `isDefEq` compares proofs of the same proposition as equal, so proofs are
-        // compared syntactically.
-        if self.m.is_proof(param) {
-            return Ok(false);
-        }
+        // `withoutProofIrrelevance <| withReducible <| isDefEq param arg`.
         let s = self.m.save();
-        let r = self.is_def_eq_reducible(param, arg)?;
+        let irrel = std::mem::replace(&mut self.m.cfg_mut().no_proof_irrel, true);
+        let r = self.is_def_eq_reducible(param, arg);
+        self.m.cfg_mut().no_proof_irrel = irrel;
+        let r = r?;
         if !r {
             self.m.restore(s);
         }

@@ -69,6 +69,8 @@ table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 th, td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--grid); }
 th { color: var(--ink-2); font-weight: 500; }
 td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+td.agent { max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+td.n, th.n { white-space: nowrap; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 a { color: var(--ink); }
 </style>
@@ -89,6 +91,12 @@ a { color: var(--ink); }
 
   <h2 id="memory">Memory against stock</h2>
   <div class="grid" id="memory-grid"></div>
+
+  <h2 id="kernel">Kernel</h2>
+  <div class="grid" id="kernel-grid"></div>
+
+  <h2 id="agents">Agents</h2>
+  <div class="grid" id="agents-grid"></div>
 </main>
 <script>
 'use strict';
@@ -116,6 +124,7 @@ const times = v => v == null ? '–' : `${fmt(v, 2)}×`;
 const inRange = t => !RANGE || t >= Date.now() - RANGE * DAY;
 const geomean = xs => xs.length ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length) : null;
 const share = f => f && f[1] ? 100 * f[0] / f[1] : null;
+const median = xs => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 function niceTicks(lo, hi, n) {
   const span = hi - lo || Math.abs(hi) || 1, mag = 10 ** Math.floor(Math.log10(span / n));
@@ -134,7 +143,7 @@ function lineChart(parent, rows, series, opt = {}) {
   const value = opt.value || fmt;
   const W = Math.max(260, box.clientWidth), H = opt.height || 200;
   const longest = Math.max(...series.map(s => `${s.name} ${value(0)}`.length));
-  const m = { l: 44, r: Math.min(150, 14 + 6.4 * longest), t: 10, b: 22 };
+  const m = { l: 44, r: Math.min(190, 14 + 6.4 * longest), t: 10, b: 22 };
   const vals = rows.flatMap(r => series.map(s => r.values[s.key])).filter(v => v != null);
   if (opt.ref) vals.push(opt.ref.value);
   let lo = opt.min != null ? Math.min(opt.min, ...vals) : Math.min(...vals), hi = opt.max != null ? opt.max : Math.max(...vals);
@@ -266,13 +275,15 @@ function series() {
     const xs = PS.map(s => get(r, s.key));
     return xs.every(x => x != null && isFinite(x)) ? { ...at(r), v: geomean(xs), per: xs } : null;
   }).filter(Boolean);
-  const spanRows = [...DATA.validate, ...DATA.wall].sort((a, b) => a.time < b.time ? -1 : 1);
-  const spanOf = (r, k) => r.source === 'validate' ? (r.files[k] && r.files[k].span && r.files[k].stockSpan / r.files[k].span)
-    : (r.projects[k] && r.projects[k].oursSpan && r.projects[k].stockSpan / r.projects[k].oursSpan);
-  const wallOf = (r, k) => r.projects[k] && r.projects[k].oursWall && r.projects[k].stockWall / r.projects[k].oursWall;
+  // Wall times: each validation's full builds (files[P].wall), and the earlier daily ground-truth runs.
+  const wallRows = [...DATA.validate, ...DATA.wall].sort((a, b) => a.time < b.time ? -1 : 1);
+  const spanOf = (r, k) => r.files[k] && r.files[k].span && r.files[k].stockSpan / r.files[k].span;
+  const wallOf = (r, k) => { const w = r.source === 'validate' ? r.files[k] && r.files[k].wall && { ours: r.files[k].wall.ours, stock: r.files[k].wall.stock }
+    : r.projects[k] && { ours: r.projects[k].oursWall, stock: r.projects[k].stockWall }; return w && w.ours && w.stock ? w.stock / w.ours : null; };
+  const wallNote = (r, k) => r.source === 'validate' ? (r.files[k] && r.files[k].wall && r.files[k].wall.machine) || '' : 'daily run';
   const memOf = (r, k) => r.files[k] && r.files[k].peakPss && r.files[k].stockPeakPss && r.files[k].peakPss / r.files[k].stockPeakPss;
-  return { e2e, projects, core, mathlib, span: ratio(spanRows, spanOf), wall: ratio(DATA.wall, wallOf), memory: ratio(DATA.validate, memOf),
-    spanOf, wallOf, memOf, spanRows };
+  return { e2e, projects, core, mathlib, span: ratio(DATA.validate, spanOf), wall: ratio(wallRows, wallOf), memory: ratio(DATA.validate, memOf),
+    spanOf, wallOf, wallNote, memOf, wallRows };
 }
 
 function render() {
@@ -350,10 +361,26 @@ function render() {
   // Ratio charts start at 0, with stock's level marked for reference.
   const ratio = { value: times, min: 0, ref: { value: 1, label: 'stock' } };
   c = card(sp, '8-core span, stock ÷ leap', 'Simulated makespan of a full project build on 8 cores, stock\'s over leap\'s; higher is faster.');
-  lineChart(c, S.spanRows.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.spanOf(r, s.key) || null])) })), PS, ratio);
-  c = card(sp, 'Wall time on 8 CPUs, stock ÷ leap', 'Full project builds, median of the daily runs, stock\'s over leap\'s; higher is faster.');
-  lineChart(c, DATA.wall.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.wallOf(r, s.key) || null])) })), PS, ratio);
+  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.spanOf(r, s.key) || null])) })), PS, ratio);
+  c = card(sp, 'Wall time on 8 CPUs, stock ÷ leap', 'Full project builds, stock\'s time over leap\'s on the same machine; higher is faster.');
+  lineChart(c, S.wallRows.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.wallOf(r, s.key) || null])),
+    note: Object.fromEntries(PS.map(s => [s.key, S.wallNote(r, s.key)])) })), PS, ratio);
 
+  more(sp, '8-core span in instructions and cycles', d => {
+    const g = el('div', { class: 'grid' }, d);
+    for (const s of PS) {
+      const c = card(g, s.name, 'Leap\'s 8-core span in G instructions and in G cycles (user plus kernel, the median of the last five runs), and stock\'s; cycles: noisy on shared VMs.');
+      const recent = [];
+      const rows = DATA.validate.filter(r => r.files[s.key]).map(r => {
+        const f = r.files[s.key];
+        if (f.spanCycles != null) recent.push(f.spanCycles);
+        return { ...at(r), values: { ins: f.span, cyc: f.spanCycles != null ? median(recent.slice(-5)) : null, stockCyc: f.stockSpanCycles } };
+      });
+      const stock = [...DATA.validate].reverse().map(r => r.files[s.key] && r.files[s.key].stockSpan).find(v => v != null);
+      lineChart(c, rows, [{ key: 'ins', name: 'instructions', color: '--s1' }, { key: 'cyc', name: 'cycles', color: '--s2' }, { key: 'stockCyc', name: 'stock cycles', color: '--s3' }],
+        { min: 0, ref: stock != null ? { value: stock, label: 'stock instructions' } : undefined, height: 180 });
+    }
+  });
   more(sp, 'Landing guard modules', guards => {
   const c = card(guards, 'Instructions, stock ÷ leap', 'Geometric mean over each project\'s guard modules (bench/file-build/guards.txt).');
   const geo = mods => geomean(Object.values(mods || {}).map(([o, s]) => s / o));
@@ -382,6 +409,82 @@ function render() {
   const c = card(anon, 'Peak anonymous memory, leap ÷ stock', 'The build cgroup\'s anonymous memory (file-backed pages such as mapped .olean files excluded), for the landing guard closures.');
   lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key, 'Cgroup')])) })), PS, ratio);
   });
+
+  // Kernel: the proof of leap-kernel (the kernel-proof branch, one point per commit it pointed at) and its speed.
+  const kg = document.getElementById('kernel-grid'); kg.replaceChildren();
+  const K = DATA.kernel || [];
+  c = card(kg, 'Kernel proof, open premises', 'What the proof of leap-kernel still assumes; lower is progress.');
+  lineChart(c, K.filter(r => r.openPremises != null).map(r => ({ ...at(r), values: { v: r.openPremises } })), [{ key: 'v', name: 'open premises', color: '--s1' }], { min: 0 });
+  c = card(kg, 'Kernel proof, Lean lines (thousands)', 'The Lean proof, and the generated Lean translation of the kernel it proves.');
+  lineChart(c, K.map(r => ({ ...at(r), values: { proof: r.proofLines / 1000, generated: r.generatedLines / 1000 } })),
+    [{ key: 'proof', name: 'proof', color: '--s1' }, { key: 'generated', name: 'generated', color: '--s2' }], { min: 0, value: v => `${fmt(v)}k` });
+  c = card(kg, 'Kernel check, stock ÷ leap', 'Instructions of stock\'s kernel replaying each module\'s constants over leap-kernel\'s check of them; higher is faster.');
+  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => { const k = r.kernel && r.kernel[s.key]; return [s.key, k ? k.stock / k.ours : null]; })),
+    note: Object.fromEntries(PS.map(s => { const k = r.kernel && r.kernel[s.key]; return [s.key, k ? `${k.modules} modules` : '']; })) })), PS, ratio);
+
+  // Lean Kernel Arena, Mathlib: leap-kernel's daily run against the arena leaderboard's published figures, each
+  // leaderboard figure holding until the leaderboard changes it.
+  const LB = [{ key: 'nano-lean', name: 'nano-lean (leaderboard)', color: '--s2' }, { key: 'con-ron', name: 'con-ron (leaderboard)', color: '--s3' },
+    { key: 'official', name: 'stock (leaderboard)', color: '--s4' }];
+  const AC = [{ key: 'leap-kernel', name: 'leap-kernel', color: '--s1' }, ...LB];
+  const minutes = n => n / 6e9 / 60;
+  const said = x => x.exit === 1 ? 'rejects' : x.exit === 2 ? 'declines' : `exits with ${x.exit} on`;
+  const arenaRows = [];
+  let board = null;
+  for (const r of [...(DATA.arena || []), ...(DATA.leaderboard || [])].sort((a, b) => a.time < b.time ? -1 : 1)) {
+    if (r.source === 'leaderboard') board = r.checkers;
+    const row = { ...at(r), values: {}, note: {} };
+    if (r.source === 'arena') {
+      row.values['leap-kernel'] = r.exit === 0 ? r.instructions : null;
+      row.note['leap-kernel'] = r.exit === 0 ? `${fmt(r.wall)} s wall, ${fmt(r.maxRssKiB / 2 ** 20, 1)} GiB peak` : said(r);
+    }
+    for (const s of LB) {
+      const x = board && board[s.key];
+      if (x && x.status === 'accepted') { row.values[s.key] = x.instructions; row.note[s.key] = `measured ${x.date.slice(0, 10)}`; }
+    }
+    arenaRows.push(row);
+  }
+  const la = (DATA.arena || []).slice(-1)[0];
+  c = card(kg, 'Kernel Arena, Mathlib: virtual time (minutes)', 'User instructions at 6.0 G per second, four checking threads: leap-kernel measured daily on a pool VM, the others the arena leaderboard\'s' + (la ? `; input sha256 ${la.input.slice(0, 12)}…` : '') + '.');
+  lineChart(c, arenaRows.map(r => ({ ...r, values: Object.fromEntries(Object.entries(r.values).map(([k, v]) => [k, v == null ? null : minutes(v)])) })),
+    AC, { min: 0, value: v => fmt(v, v < 10 ? 2 : 1) });
+  if (la && la.exit !== 0) el('p', { class: 'sub' }, c, `leap-kernel ${said(la)} this export: ${(la.output || '').split('\n')[0].slice(0, 160)}`);
+  c = card(kg, 'Kernel Arena, Mathlib: stock ÷ checker', 'Stock\'s instructions on the arena leaderboard over each checker\'s; higher is faster.');
+  lineChart(c, arenaRows.map(r => ({ ...r, values: Object.fromEntries(AC.slice(0, 3).map(s => [s.key, r.values[s.key] && r.values.official ? r.values.official / r.values[s.key] : null])) })),
+    AC.slice(0, 3), ratio);
+
+  // Agents: model time over wall time, the share of time agents spend generating or writing, per team and hour.
+  const ag = document.getElementById('agents-grid'); ag.replaceChildren();
+  const H = DATA.agents || [];
+  const teams = [{ key: 'leap', name: 'Leap', color: '--s1' }, { key: 'kernel', name: 'Leap kernel', color: '--s2' }];
+  const secs = s => Object.values(s.seconds).reduce((a, x) => a + x, 0);
+  const teamShare = (sessions, team) => { const t = sessions.filter(s => s.team === team); const w = t.reduce((a, s) => a + secs(s), 0);
+    return w ? 100 * t.reduce((a, s) => a + s.seconds.model, 0) / w : null; };
+  c = card(ag, 'Model time ÷ wall time', 'Each team\'s agents together, per hour.');
+  lineChart(c, H.map(r => ({ t: Date.parse(r.run), label: `${new Date(r.run).getHours()}:00`, values: Object.fromEntries(teams.map(s => [s.key, teamShare(r.sessions, s.key)])),
+    note: Object.fromEntries(teams.map(s => [s.key, `${r.sessions.filter(x => x.team === s.key).length} agents`])) })), teams, { min: 0, value: pct, tick: v => v + '%' });
+  if (H.length) {
+    c = card(ag, 'Per agent', 'Model time ÷ wall time in the latest hour and today, and today\'s wall time.');
+    const latest = H[H.length - 1], midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+    const day = new Map();
+    for (const r of H.filter(r => Date.parse(r.run) >= midnight.getTime())) for (const s of r.sessions) {
+      const d = day.get(s.id) || { session: s.session, team: s.team, model: 0, wall: 0 };
+      d.model += s.seconds.model; d.wall += secs(s); day.set(s.id, d);
+    }
+    const now = new Map(latest.sessions.map(s => [s.id, s]));
+    const t = el('table', {}, el('div', { class: 'scroll' }, c)), hr = el('tr', {}, el('thead', {}, t));
+    for (const [x, n] of [['agent', 0], ['latest hour', 1], ['today', 1], ['wall h today', 1]]) el('th', n ? { class: 'n' } : {}, hr, x);
+    const body = el('tbody', {}, t);
+    for (const team of teams) {
+      el('th', { colspan: 4, style: 'padding-top:10px' }, el('tr', {}, body), team.name);
+      for (const [id, d] of [...day].filter(([, d]) => d.team === team.key).sort((a, b) => b[1].wall - a[1].wall)) {
+      const tr = el('tr', {}, body), s = now.get(id);
+      el('td', { class: 'agent', title: d.session }, tr, d.session);
+      el('td', { class: 'n' }, tr, s ? pct(100 * s.seconds.model / secs(s)) : '');
+      el('td', { class: 'n' }, tr, pct(100 * d.model / d.wall)); el('td', { class: 'n' }, tr, fmt(d.wall / 3600, 1));
+      }
+    }
+  }
 }
 
 function rangeButtons() {

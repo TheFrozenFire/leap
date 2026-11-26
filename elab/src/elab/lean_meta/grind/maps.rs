@@ -13,29 +13,29 @@ const THEOREMS_INSERT: [&str; 2] = [
 ];
 
 struct Origins;
-impl Keys for Origins {
+impl Keys<Any> for Origins {
     type Error = std::convert::Infallible;
-    fn hash(&mut self, key: O) -> Result<u64, Self::Error> {
-        Ok(unsafe { lean_rt::name::name_hash(Ref::from_raw(ctor_get(key, 0))) })
+    fn hash(&mut self, key: Ref) -> Result<u64, Self::Error> {
+        Ok(lean_rt::name::name_hash(key.field(0)))
     }
-    fn equal(&mut self, key: O, other: O) -> Result<bool, Self::Error> {
-        Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(key, 0)), Ref::from_raw(ctor_get(other, 0))) })
+    fn equal(&mut self, key: Ref, other: Ref) -> Result<bool, Self::Error> {
+        Ok(lean_rt::name::name_eq(key.field(0), other.field(0)))
     }
 }
 
 lean_rt::prim! {
     fn insert[C: Core](rt: H<C>, node: Obj, hash: usize, depth: usize, key: Obj, value: Obj) -> Obj {
-        let result = unsafe { phm::phm_insert(&mut Origins, node.into_raw(), hash as u64, depth as u64, key.into_raw(), value.into_raw()) };
-        Ok(unsafe { Obj::from_raw(result.unwrap()) })
+        let Ok(result) = phm::phm_insert::<Any, Any, _>(&mut Origins, unsafe { node.cast() }, hash as u64, depth as u64, key, value);
+        Ok(result.erase())
     }
 }
 
 struct Names;
-impl Keys for Names {
+impl Keys<Any> for Names {
     type Error = std::convert::Infallible;
-    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(Ref::from_raw(key)) }) }
-    fn equal(&mut self, key: O, other: O) -> Result<bool, Self::Error> {
-        Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(key), Ref::from_raw(other)) })
+    fn hash(&mut self, key: Ref) -> Result<u64, Self::Error> { Ok(lean_rt::name::name_hash(key)) }
+    fn equal(&mut self, key: Ref, other: Ref) -> Result<bool, Self::Error> {
+        Ok(lean_rt::name::name_eq(key, other))
     }
 }
 
@@ -60,10 +60,10 @@ fn theorem_insert_in<C: Core>(rt: &mut Rt<H<C>>, state: O, theorem: O) -> R<O> {
         let tail = ctor_get(symbols, 1); inc(tail); ctor_set(theorem, 4, tail);
         let origin = ctor_get(theorem, 5);
         let [smap, origins, erased, omap] = std::array::from_fn(|i| ctor_get(state, i));
-        let hash = Names.hash(name).unwrap();
-        let origin_hash = Origins.hash(origin).unwrap();
-        let old = phm::phm_find(Ref::from_raw(smap), hash, |k| Names.equal(name, k.raw())).unwrap().map_or(bx(0), |(_, v)| v.raw());
-        let old_origin = phm::phm_find(Ref::from_raw(omap), origin_hash, |k| Origins.equal(origin, k.raw())).unwrap().map_or(bx(0), |(_, v)| v.raw());
+        let hash = Names.hash(Ref::from_raw(name)).unwrap();
+        let origin_hash = Origins.hash(Ref::from_raw(origin)).unwrap();
+        let old = phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(smap).cast() }, hash, |k| Names.equal(Ref::from_raw(name), k.erase())).unwrap().map_or(bx(0), |(_, v)| v.raw());
+        let old_origin = phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(omap).cast() }, origin_hash, |k| Origins.equal(Ref::from_raw(origin), k.erase())).unwrap().map_or(bx(0), |(_, v)| v.raw());
         let cons = |list| {
             inc(theorem); inc(list);
             let next = alloc_ctor(1, 2, 0);
@@ -72,12 +72,12 @@ fn theorem_insert_in<C: Core>(rt: &mut Rt<H<C>>, state: O, theorem: O) -> R<O> {
         };
         for o in [smap, origins, erased, omap] { inc(o); }
         inc(origin);
-        let origins = phm::phm_insert(&mut Origins, origins, origin_hash, 1, origin, bx(0)).unwrap();
-        let erased = phm::phm_erase(&mut Origins, erased, origin_hash, origin).unwrap();
+        let origins = phm::phm_insert::<Any, Any, _>(&mut Origins, Obj::from_raw(origins).cast(), origin_hash, 1, Obj::from_raw(origin), Obj::from_raw(bx(0))).map(Obj::into_raw).unwrap();
+        let erased = phm::phm_erase::<Any, Any, _>(&mut Origins, Obj::from_raw(erased).cast(), origin_hash, Ref::from_raw(origin)).map(Obj::into_raw).unwrap();
         inc(name);
-        let smap = phm::phm_insert(&mut Names, smap, hash, 1, name, cons(old)).unwrap();
+        let smap = phm::phm_insert::<Any, Any, _>(&mut Names, Obj::from_raw(smap).cast(), hash, 1, Obj::from_raw(name), Obj::from_raw(cons(old))).map(Obj::into_raw).unwrap();
         inc(origin);
-        let omap = phm::phm_insert(&mut Origins, omap, origin_hash, 1, origin, cons(old_origin)).unwrap();
+        let omap = phm::phm_insert::<Any, Any, _>(&mut Origins, Obj::from_raw(omap).cast(), origin_hash, 1, Obj::from_raw(origin), Obj::from_raw(cons(old_origin))).map(Obj::into_raw).unwrap();
         dec(theorem);
         let result = alloc_ctor(0, 4, 0);
         for (i, o) in [smap, origins, erased, omap].into_iter().enumerate() { ctor_set(result, i, o); }
@@ -90,21 +90,21 @@ fn theorem_insert_in<C: Core>(rt: &mut Rt<H<C>>, state: O, theorem: O) -> R<O> {
 fn retrieve<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     unsafe {
         let (states, name) = (a[a.len() - 2] as O, a[a.len() - 1] as O);
-        let hash = Names.hash(name).unwrap();
+        let hash = Names.hash(Ref::from_raw(name)).unwrap();
         let mut result = Vec::new();
         let mut updated = states;
         inc(updated);
         for i in 0..array_size(states) {
             let state = array_get(states, i);
             let smap = ctor_get(state, 0);
-            if let Some((_, list)) = phm::phm_find(Ref::from_raw(smap), hash, |key| Names.equal(name, key.raw())).unwrap() {
+            if let Some((_, list)) = phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(smap).cast() }, hash, |key| Names.equal(Ref::from_raw(name), key.erase())).unwrap() {
                 let mut list = list.raw();
                 while !is_scalar(list) {
                     let thm = ctor_get(list, 0); inc(thm); result.push(thm);
                     list = ctor_get(list, 1);
                 }
                 inc(smap);
-                let smap = phm::phm_erase(&mut Names, smap, hash, name).unwrap();
+                let smap = phm::phm_erase::<Any, Any, _>(&mut Names, Obj::from_raw(smap).cast(), hash, Ref::from_raw(name)).map(Obj::into_raw).unwrap();
                 let state = copy_ctor(state);
                 dec(ctor_get(state, 0)); ctor_set(state, 0, smap);
                 updated = lean_rt::prims::array::exclusive(updated, 0);
@@ -127,9 +127,9 @@ fn retrieve<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn is_erased<C: Core, const BOXED: bool>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     unsafe {
         let (states, origin) = (a[a.len() - 2] as O, a[a.len() - 1] as O);
-        let hash = Origins.hash(origin).unwrap();
+        let hash = Origins.hash(Ref::from_raw(origin)).unwrap();
         let found = (0..array_size(states)).any(|i| {
-            phm::phm_find(Ref::from_raw(ctor_get(array_get(states, i), 2)), hash, |key| Origins.equal(origin, key.raw())).unwrap().is_some()
+            phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(ctor_get(array_get(states, i), 2)).cast() }, hash, |key| Origins.equal(Ref::from_raw(origin), key.erase())).unwrap().is_some()
         });
         Ok(if BOXED { bx(found as usize) as u64 } else { found as u64 })
     }
@@ -187,10 +187,10 @@ mod tests {
                             ctor_set(cons, 0, bx(value)); ctor_set(cons, 1, list); list = cons;
                         }
                         inc(name);
-                        smap = phm::phm_insert(&mut Names, smap, Names.hash(name).unwrap(), 1, name, list).unwrap();
+                        smap = phm::phm_insert::<Any, Any, _>(&mut Names, Obj::from_raw(smap).cast(), Names.hash(Ref::from_raw(name)).unwrap(), 1, Obj::from_raw(name), Obj::from_raw(list)).map(Obj::into_raw).unwrap();
                         if i % 5 == branch {
                             let origin = origins[i]; inc(origin);
-                            erased = phm::phm_insert(&mut Origins, erased, Origins.hash(origin).unwrap(), 1, origin, bx(0)).unwrap();
+                            erased = phm::phm_insert::<Any, Any, _>(&mut Origins, Obj::from_raw(erased).cast(), Origins.hash(Ref::from_raw(origin)).unwrap(), 1, Obj::from_raw(origin), Obj::from_raw(bx(0))).map(Obj::into_raw).unwrap();
                         }
                     }
                     let state = alloc_ctor(0, 4, 0);
@@ -260,7 +260,7 @@ mod tests {
                         if kind == 2 { ctor_set(o, 1, bx(0)); }
                         o
                     };
-                    let hash = Origins.hash(key).unwrap();
+                    let hash = Origins.hash(unsafe { Ref::from_raw(key) }).unwrap();
                     inc(key);
                     expected = rt.call_ir(f, &[expected as u64, hash, 1, key as u64, bx(i) as u64]).unwrap() as O;
                     actual = (insert::<Native>().imp)(rt, &[actual as u64, hash, 1, key as u64, bx(i) as u64]).unwrap() as O;
@@ -300,7 +300,7 @@ mod tests {
                 let mut erased = empty();
                 for i in 0..193 {
                     let k = origin(i);
-                    erased = unsafe { phm::phm_insert(&mut Origins, erased, Origins.hash(k).unwrap(), 1, k, bx(0)) }.unwrap();
+                    erased = unsafe { phm::phm_insert::<Any, Any, _>(&mut Origins, Obj::from_raw(erased).cast(), Origins.hash(Ref::from_raw(k)).unwrap(), 1, Obj::from_raw(k), Obj::from_raw(bx(0))).map(Obj::into_raw) }.unwrap();
                 }
                 let initial = unsafe {
                     let s = alloc_ctor(0, 4, 0);

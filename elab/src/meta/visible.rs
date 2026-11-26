@@ -31,9 +31,9 @@ impl Meta {
     pub(crate) fn seen(&self, n: Name) -> Option<&crate::env::Const> {
         let (i, c) = self.env.get_indexed(n)?;
         if self.exported_lookup {
-            return self.modules.as_ref().expect("a module's exported view").as_public(self.visible.as_ref(), i, c);
+            return self.modules.as_ref().expect("a module's exported view").as_public(self.visible_constants.as_ref(), i, c);
         }
-        match &self.visible {
+        match &self.visible_constants {
             None => Some(c),
             Some(v) => self.module_seen(v, i, c),
         }
@@ -67,7 +67,7 @@ impl Meta {
             return self.find(n).is_some_and(|c| c.value().is_some());
         }
         let Some((i, c)) = self.env.get_indexed(n) else { return false };
-        c.value().is_some() && self.modules.as_ref().expect("the snapshot's modules").exposed(i, self.visible.as_ref())
+        c.value().is_some() && self.modules.as_ref().expect("the snapshot's modules").exposed(i, self.visible_constants.as_ref())
     }
     /// Lean's `env.isExporting`, which only a `module` file's environment takes on (`setExporting`): its public scope
     /// sees the public environment.
@@ -90,7 +90,7 @@ impl Meta {
         }
         if self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| !ms.is_module(c))) { return true; }
         let Some(i) = self.env.index_of(n) else { return !self.st.names.is_private(n) };
-        self.modules.as_ref().expect("the snapshot's modules").contains_public(i, self.visible.as_ref())
+        self.modules.as_ref().expect("the snapshot's modules").contains_public(i, self.visible_constants.as_ref())
     }
     /// Add a constant the elaboration of a command made (Lean's `addDecl`), for the rest of the run: its terms are
     /// persisted, `find` sees it at once, and with the snapshot's modules it is a constant of the current module,
@@ -154,6 +154,17 @@ impl Meta {
             modules.push_const(m, i, &c, export);
         }
         self.branch_take_up(c.name);
+    }
+    /// `c`, the module's checked constant of its name, in place of the installation the module's elaboration had
+    /// (a refused declaration's preliminary constant): the modules after it see `c`.
+    pub fn install_checked_const(&mut self, c: Const) {
+        let old = self.env.index_of(c.name).expect("the module's constant of the name");
+        let i = self.env.push_repeated(c.clone());
+        self.env.unlist(c.name, |j| j != old);
+        if let Some(modules) = &mut self.modules {
+            modules.replace_const(old, i, &c);
+        }
+        self.environment_generation += 1;
     }
     /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when a module
     /// its environment has added an identical one (Lean merges such realizations on import), exported as `export`:
@@ -299,7 +310,7 @@ impl Meta {
     }
     /// Whether the current module sees the `i`-th constant's module (every constant without modules).
     fn sees_const(&self, i: usize) -> bool {
-        match (&self.modules, &self.visible) {
+        match (&self.modules, &self.visible_constants) {
             (Some(ms), Some(v)) => v.contains(ms.of_const(i)),
             _ => true,
         }
@@ -334,6 +345,7 @@ impl Meta {
         for i in repeated {
             self.env.point(i);
         }
+        self.import_revision = Some((self.env.revision(), self.env.len()));
         self.loaded = Some(modules.loaded(m));
         if self.visible.as_ref() == Some(&visible) {
             return;
@@ -346,6 +358,7 @@ impl Meta {
             .filter_map(|(n, _)| (n != module && visible.private(modules.index(n).expect("visible module"))).then_some(n)).collect();
         self.info.module_view(&self.st.names, modules, &visible);
         self.environment_generation += 1;
+        self.visible_constants = Some(visible.clone());
         self.visible = Some(visible);
         self.initialize_instance_view();
         self.synth.view = 0;

@@ -28,8 +28,14 @@ struct NestedCx<'a> {
 }
 
 impl<C: Core> Elab<C> {
-    /// `mkSizeOfInstances` for the block of `ty`, with the instances exposed even when a constructor is private.
+    /// `mkSizeOfInstances` for the block of `ty`, with the instances exposed even when a constructor is private, under
+    /// its `prependError`.
     pub(super) fn add_size_of_instances(&mut self, ty: Name, functions_export: Exported, exported: Exported) -> R<()> {
+        let prefix = crate::md!["failed to generate `SizeOf` instance for `", crate::meta::msg_data::MsgData::ConstName(ty), "`:"];
+        self.prepend_error(prefix, |me| me.add_size_of_instances_core(ty, functions_export, exported))
+    }
+
+    fn add_size_of_instances_core(&mut self, ty: Name, functions_export: Exported, exported: Exported) -> R<()> {
         let size_of = self.m.n("SizeOf");
         if !self.m.opts().gen_size_of || self.m.find(size_of).is_none() {
             return Ok(());
@@ -58,6 +64,9 @@ impl<C: Core> Elab<C> {
         }
         for (&t, &f) in all.iter().zip(&fns) {
             self.mk_size_of_inst(t, f, exported)?;
+        }
+        if !self.m.opts().gen_size_of_spec {
+            return Ok(());
         }
         let fns = SizeOfFns { fns, rec_map, nested: nnested > 0 };
         for &t in &all {
@@ -412,6 +421,10 @@ impl<C: Core> Elab<C> {
                 self.mk_const_app("Eq.refl", &[one], &[nat, rhs])
             };
             let value = self.m.mk_lambda(&bs, proof)?;
+            let vt = self.m.infer(value)?;
+            if !self.m.is_def_eq(vt, ty)? {
+                return err("type mismatch");
+            }
             Ok(Const { name, lparams: ci.lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
         })();
         self.m.set_lctx(saved);

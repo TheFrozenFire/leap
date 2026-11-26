@@ -56,15 +56,31 @@ impl<C: Core> Elab<C> {
             .filter(|&t| matches!(self.m.const_kind(t), Some(crate::env::Kind::Induct { .. })));
         let saved = self.m.lctx();
         let r = (|| {
+            use crate::meta::msg_data::MsgData;
             let (xs, body) = self.m.forall_telescope_reducing(elim_ty);
             let (motive, margs) = self.m.st_ref().app_args(body);
-            let Some(motive_pos) = xs.iter().position(|&x| x == motive) else {
-                return err("induction: the eliminator's conclusion is not an application of its motive");
-            };
+            if !matches!(self.m.st_ref().get(motive), E::FVar(_)) {
+                return self.throw_msg(crate::md!["Expected resulting type of eliminator to be an application of one of its parameters (the motive), but found", MsgData::indent_expr(body)]);
+            }
             let targets: Vec<Expr> = margs.iter().copied().take_while(|&a| matches!(self.m.st_ref().get(a), E::FVar(_))).collect();
+            let motive_ty = self.m.infer(motive)?;
+            let inner = self.m.lctx();
+            let (params, result) = self.m.forall_telescope_reducing(motive_ty);
+            self.m.set_lctx(inner);
+            if params.len() != margs.len() {
+                return self.throw_msg(crate::md![format!("Expected {} parameters at motive type, got {}:", margs.len(), params.len()), MsgData::indent_expr(motive_ty)]);
+            }
+            if !matches!(self.m.st_ref().get(result), E::Sort(_)) {
+                return self.throw_msg(crate::md!["Motive result type must be a sort, not", MsgData::indent_expr(motive_ty)]);
+            }
+            let Some(motive_pos) = xs.iter().position(|&x| x == motive) else {
+                return self.throw_msg(crate::md!["Unexpected eliminator type", MsgData::indent_expr(elim_ty)]);
+            };
             let mut targets_pos = Vec::new();
             for &t in &targets {
-                let Some(p) = xs.iter().position(|&x| x == t) else { return err("induction: unexpected eliminator type") };
+                let Some(p) = xs.iter().position(|&x| x == t) else {
+                    return self.throw_msg(crate::md!["Unexpected eliminator type", MsgData::indent_expr(elim_ty)]);
+                };
                 targets_pos.push(p);
             }
             let mut alts = Vec::new();
@@ -99,6 +115,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `addImplicitTargets`: the eliminator's targets, the implicit ones (indices) inferred.
     fn add_implicit_targets(&mut self, info: &ElimInfo, targets: &[Expr]) -> R<Vec<Expr>> {
+        use crate::meta::msg_data::MsgData;
         let mut t = info.elim_ty;
         let mut out = Vec::new();
         let mut implicits = Vec::new();
@@ -106,10 +123,12 @@ impl<C: Core> Elab<C> {
         let mut i = 0;
         loop {
             t = self.m.whnf(t);
-            let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { break };
+            let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { break };
             let a = if info.targets_pos.contains(&i) {
                 if bi == BI::Default {
-                    let Some(&target) = targets.get(ti) else { return err("induction: insufficient number of targets") };
+                    let Some(&target) = targets.get(ti) else {
+                        return self.throw_msg(crate::md!["Insufficient number of targets for `", MsgData::Expr(info.elim), "`"]);
+                    };
                     ti += 1;
                     let tt = self.m.infer(target)?;
                     if !self.m.is_def_eq(d, tt)? {
@@ -118,7 +137,7 @@ impl<C: Core> Elab<C> {
                     out.push(target);
                     target
                 } else {
-                    let mv = self.m.new_mvar(d, MKind::Natural);
+                    let mv = self.m.new_mvar_named(d, MKind::Natural, n);
                     implicits.push(self.mvar_id(mv));
                     out.push(mv);
                     mv
@@ -130,11 +149,15 @@ impl<C: Core> Elab<C> {
             i += 1;
         }
         if ti != targets.len() {
-            return err("induction: too many targets");
+            return self.throw_msg(crate::md!["Too many targets for `", MsgData::Expr(info.elim), "`"]);
         }
         for m in implicits {
             if !self.m.is_assigned(m) {
-                return err("induction: failed to infer implicit target");
+                let name = self.m.mdecl(m).user_name;
+                if name.is_anon() || self.m.st_ref().names.has_macro_scopes(name) {
+                    return err("Failed to infer implicit target");
+                }
+                return self.throw_msg(crate::md!["Failed to infer implicit target `", MsgData::Name(name), "`"]);
             }
         }
         Ok(out.into_iter().map(|e| self.m.instantiate_mvars(e)).collect())
@@ -142,6 +165,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `ElimApp.mkElimApp`.
     fn mk_elim_app(&mut self, info: &ElimInfo, targets: &[Expr], tag: Name) -> R<ElimApp> {
+        use crate::meta::msg_data::MsgData;
         let mut f = info.elim;
         let mut ft = info.elim_ty;
         let mut motive = None;
@@ -160,7 +184,9 @@ impl<C: Core> Elab<C> {
                 motive = Some(self.mvar_id(m));
                 m
             } else if info.targets_pos.contains(&pos) {
-                let Some(&target) = targets.get(ti) else { return err("induction: insufficient number of targets") };
+                let Some(&target) = targets.get(ti) else {
+                    return self.throw_msg(crate::md!["Insufficient number of targets for `", MsgData::Expr(info.elim), "`"]);
+                };
                 ti += 1;
                 let tt = self.m.infer(target)?;
                 let old = self.m.cfg_mut().assign_synthetic_opaque;
@@ -184,7 +210,7 @@ impl<C: Core> Elab<C> {
                         let alt_tag = super::hygiene::append_tag(&mut self.m.st().names, tag, bn);
                         let m = self.m.new_mvar_named(d, MKind::SyntheticOpaque, alt_tag);
                         let k = alts.len();
-                        let Some(&ai) = info.alts.get(k) else { return err("induction: ill-formed eliminator") };
+                        let Some(&ai) = info.alts.get(k) else { return err("Internal error in mkElimApp: more alternatives than the eliminator's") };
                         alts.push(Alt { name: bn, info: ai, goal: self.mvar_id(m) });
                         m
                     }
@@ -195,25 +221,30 @@ impl<C: Core> Elab<C> {
             pos += 1;
         }
         if ti != targets.len() {
-            return err("induction: unexpected number of targets");
+            return self.throw_msg(crate::md!["Unexpected number of targets for `", MsgData::Expr(info.elim), "`"]);
         }
+        // An instance that is not synthesized becomes a goal (`setKind .syntheticOpaque`).
         let mut others = Vec::new();
         for m in insts {
             let s = self.m.save();
             if !self.synth_inst_core(m).unwrap_or(false) {
                 self.m.restore(s);
+                self.m.set_mvar_kind(m, MKind::SyntheticOpaque);
                 others.push(m);
             }
         }
         let alts = alts.into_iter().filter(|a| !self.m.is_assigned(a.goal)).collect();
-        let Some(motive) = motive else { return err("induction: motive not found") };
+        let Some(motive) = motive else { return err("Internal error in mkElimApp: Motive not found") };
         let (head, motive_args) = self.m.st_ref().app_args(ft);
-        if !matches!(self.m.st_ref().get(head), E::MVar(m) if m == motive)
-            || !motive_args.get(..targets.len()).is_some_and(|args| args.iter().all(|a| targets.contains(a)))
-        {
-            return err("induction: expected the motive applied to the targets in the eliminator's conclusion");
+        if !matches!(self.m.st_ref().get(head), E::MVar(m) if m == motive) {
+            let mv = self.m.st().mvar(motive);
+            return self.throw_msg(crate::md!["Internal error in mkElimApp: Expected application of ", MsgData::Expr(mv), ":", MsgData::indent_expr(ft)]);
         }
-        let complex_args = motive_args[targets.len()..].to_vec();
+        // The motive can take the targets in another order than the eliminator.
+        if !motive_args.iter().take(targets.len()).all(|a| targets.contains(a)) {
+            return self.throw_msg(crate::md![format!("Internal error in mkElimApp: Expected first {} arguments of motive in conclusion to be one of the targets:", targets.len()), MsgData::indent_expr(ft)]);
+        }
+        let complex_args = motive_args[targets.len().min(motive_args.len())..].to_vec();
         let app = self.m.instantiate_mvars(f);
         let args = self.m.st_ref().app_args(app).1[elim_nargs..].to_vec();
         Ok(ElimApp { app, args, motive, complex_args, alts, others })
@@ -248,8 +279,10 @@ impl<C: Core> Elab<C> {
         }
         let m = self.m.mk_lambda(&xs, ty)?;
         let mt = self.m.infer(m)?;
-        if !self.m.is_def_eq(mt, expected)? {
-            return err("induction: type mismatch when assigning the motive");
+        // `isDefEqGuarded`: an exception is a failure.
+        if !self.m.is_def_eq(mt, expected).unwrap_or(false) {
+            use crate::meta::msg_data::MsgData;
+            return self.throw_msg(crate::md!["Type mismatch when assigning motive", MsgData::indent_expr(m), "\n", MsgData::HasTypeButIsExpected(mt, expected)]);
         }
         self.m.assign(app.motive, m);
         Ok(())
@@ -309,9 +342,10 @@ impl<C: Core> Elab<C> {
     /// by `generalizing`.
     fn generalize_vars(&mut self, g: u32, user: &[u32], targets: &[Expr], elim: Expr) -> R<(Vec<u32>, u32)> {
         self.goal_type(g);
-        let mut forbidden = self.generalization_forbidden(targets)?;
-        let ef = self.fvars_of(elim);
-        forbidden.extend(ef);
+        let forbidden1 = self.generalization_forbidden(targets)?;
+        let forbidden2 = self.generalization_forbidden(&[elim])?;
+        let mut forbidden = forbidden1.clone();
+        forbidden.extend(forbidden2.iter().copied());
         let mut s: Vec<u32> = targets.iter().filter_map(|&t| match self.m.st_ref().get(t) {
             E::FVar(x) => Some(x),
             _ => None,
@@ -336,10 +370,18 @@ impl<C: Core> Elab<C> {
             }
         }
         for &u in user {
-            if forbidden.contains(&u) {
-                return err("induction: a generalized variable is a target or a dependency of one");
+            use crate::meta::msg_data::MsgData;
+            let x = self.m.st().fvar(u);
+            if forbidden1.contains(&u) {
+                return self.throw_msg(crate::md!["Variable `", MsgData::Expr(x), "` cannot be generalized because the induction target depends on it"]);
             }
-            if !r.contains(&u) {
+            if forbidden2.contains(&u) {
+                return self.throw_msg(crate::md!["Variable `", MsgData::Expr(x), "` cannot be generalized because the induction principle depends on it"]);
+            }
+            if r.contains(&u) {
+                let here = self.get_ref().clone();
+                self.throw_or_log_msg_at(&here, crate::md!["Unnecessary `generalizing` argument: Variable `", MsgData::Expr(x), "` is generalized automatically"])?;
+            } else {
                 r.push(u);
             }
         }
@@ -355,9 +397,11 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         let r = (|| {
             let (ys, _) = self.m.forall_telescope_reducing(motive_ty);
-            if ys.len() != targets.len() {
-                return err("cases: unexpected number of targets");
+            if ys.len() < targets.len() {
+                return err(format!("Invalid number of targets: {} targets provided, but motive only takes {}", targets.len(), ys.len()));
             }
+            // The motive's parameters after the targets are its complex arguments.
+            let ys = ys[..targets.len()].to_vec();
             let mut eqs = Vec::new();
             let mut refls = Vec::new();
             for (&t, &y) in targets.iter().zip(&ys) {
@@ -384,7 +428,8 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (ty, refls) = r?;
-        let ng = self.m.new_mvar(ty, MKind::SyntheticOpaque);
+        let tag = self.m.mdecl(g).user_name;
+        let ng = self.m.new_mvar_named(ty, MKind::SyntheticOpaque, tag);
         let v = self.m.st().apps(ng, targets);
         let v = self.m.st().apps(v, &refls);
         self.m.assign(g, v);
@@ -666,8 +711,8 @@ impl<C: Core> Elab<C> {
             hty = self.mk_eq(l, r)?;
         }
         let Some((_, a, b)) = self.match_eq(hty) else { return err("injection: equality expected") };
-        // Recognize literals before WHNF can unfold their instance projections.
-        let (Some(ac), Some(bc)) = (self.ctor_app_pub(a), self.ctor_app_pub(b)) else {
+        // `isConstructorApp'?` of each side.
+        let (Some((ac, _)), Some((bc, _))) = (self.ctor_args(a), self.ctor_args(b)) else {
             return err("injection: equality of constructor applications expected");
         };
         let (nparams, nfields) = match self.m.const_kind(ac) {
@@ -701,7 +746,7 @@ impl<C: Core> Elab<C> {
         let mut n = 0;
         for &x in xs.iter().skip(nparams).take(nfields) {
             let t = self.m.infer(x)?;
-            if self.m.is_prop(t) {
+            if self.m.is_prop(t)? {
                 n += 1;
             }
         }
@@ -711,13 +756,13 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `evalAlts`.
     #[allow(clippy::too_many_arguments)]
-    fn eval_alts(&mut self, alts: Vec<Alt>, alts_stx: Option<&Syntax>, num_eqs: usize, generalized: usize, to_clear: &[u32], goals: &mut Goals) -> R<()> {
+    fn eval_alts(&mut self, alts: Vec<Alt>, alts_stx: Option<&Syntax>, tac_stx: &Syntax, num_eqs: usize, generalized: usize, to_clear: &[u32], goals: &mut Goals) -> R<()> {
         let pre_tactic = alts_stx.map_or_else(Syntax::missing, |stx| stx.arg(1).arg(0));
         let mut pending: Vec<Alt> = alts;
         let mut out: Goals = Vec::new();
         // Goals of omitted alternatives, admitted at the end.
         let mut to_admit: Goals = Vec::new();
-        let tac_ref = self.get_ref().clone();
+        let tac_kind = self.get_ref().kind();
         if let Some(stx) = alts_stx {
             // Lean's `expandAlt?`: each LHS an alternative of its own, with the same RHS or a hole at that LHS.
             // With the alternative's `=>`, `mkAtomFrom lhs "=>"` when it has no right-hand side.
@@ -740,7 +785,7 @@ impl<C: Core> Elab<C> {
                 (l.clone(), alt)
             }).collect();
             self.check_alt_names(&pending, &lhss_view)?;
-            for (lhs, rhs, arrow) in &lhss {
+            for ((lhs, rhs, arrow), (_, alt_stx)) in lhss.iter().zip(&lhss_view) {
                 let head = lhs.arg(1);
                 let explicit = head.arg(0).nargs() > 0;
                 let id = head.arg(1);
@@ -755,18 +800,25 @@ impl<C: Core> Elab<C> {
                     continue;
                 } else {
                     if pending.is_empty() {
-                        self.throw_or_log_error_at(lhs, "Wildcard alternative is not needed".into())?;
+                        self.throw_or_log_error_at(alt_stx, "Wildcard alternative is not needed".into())?;
                     }
                     std::mem::take(&mut pending)
                 };
                 for alt in chosen {
+                    // `applyAltStx`: at most as many names as the fields they name, the explicit ones without `@`.
+                    let to_name = if explicit { alt.info.num_fields } else { self.num_explicit_fields(alt.goal, alt.info.num_fields)? };
+                    if vars.len() > to_name {
+                        let msg = format!("Too many variable names provided at alternative `{}`: {} provided, but {to_name} expected",
+                            self.m.st_ref().names.display(alt.name), vars.len());
+                        self.throw_or_log_error_at(alt_stx, msg)?;
+                    }
                     // `unusedAlt` of an unreachable alternative.
                     let (fields, g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)?;
                     let Some(g) = g else {
                         self.alt_add_info(lhs, alt.info.decl, fields.0, &fields.1, explicit)?;
                         if id.is_ident() {
                             let msg = format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name));
-                            self.throw_or_log_error_at(lhs, msg)?;
+                            self.throw_or_log_error_at(alt_stx, msg)?;
                         }
                         continue;
                     };
@@ -777,7 +829,7 @@ impl<C: Core> Elab<C> {
                     }
                     if remaining.is_empty() && id.is_ident() {
                         let msg = format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name));
-                        self.throw_or_log_error_at(lhs, msg)?;
+                        self.throw_or_log_error_at(alt_stx, msg)?;
                     }
                     // `withNarrowedArgTacticReuse` on the right-hand side; `withoutTacticIncrementality` if it runs
                     // more than once.
@@ -785,7 +837,7 @@ impl<C: Core> Elab<C> {
                     self.tac_incremental &= remaining.len() == 1 && head.kind() != self.k.hole;
                     let info_stx = Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![lhs.clone()]), arrow.clone()]);
                     let r = self.with_reuse_context(rhs, |me| remaining.into_iter().try_for_each(|g| {
-                        me.eval_alt_rhs(g, rhs, arrow, &info_stx, tac_ref.kind(), &mut out, |me| me.alt_add_info(lhs, added.0, added.1.0, &added.1.1, explicit))
+                        me.eval_alt_rhs(g, rhs, arrow, &info_stx, tac_kind, &mut out, |me| me.alt_add_info(lhs, added.0, added.1.0, &added.1.1, explicit))
                     }));
                     self.tac_incremental = incremental;
                     r?;
@@ -799,7 +851,7 @@ impl<C: Core> Elab<C> {
                 out.extend(remaining.iter().copied());
                 if !remaining.is_empty() && alts_stx.is_some() {
                     let msg = format!("Alternative `{}` has not been provided", self.m.st_ref().names.display(alt.name));
-                    self.throw_or_log_error_at(&tac_ref, msg)?;
+                    self.throw_or_log_error_at(tac_stx, msg)?;
                     to_admit.splice(0..0, remaining);
                 }
             }
@@ -810,6 +862,17 @@ impl<C: Core> Elab<C> {
         }
         self.prune(goals);
         Ok(())
+    }
+
+    /// Lean's `getNumExplicitFields`: of the `num_fields` fields `introN` introduces in `goal`, how many the user can
+    /// name without `@` (the explicit and the `let`-bound ones).
+    fn num_explicit_fields(&mut self, goal: u32, num_fields: usize) -> R<usize> {
+        let saved = self.m.save();
+        let lctx = self.m.lctx();
+        let r = self.intro_n(goal, num_fields, &[], false, false).map(|(xs, _)| xs.iter().filter(|&&x| self.m.fdecl(x).bi == BI::Default).count());
+        self.m.restore(saved);
+        self.m.set_lctx(lctx);
+        r
     }
 
     /// Lean's `checkAltNames`: a wildcard only last; duplicate, unknown and missing alternative names reported
@@ -1040,7 +1103,9 @@ impl<C: Core> Elab<C> {
         }
         // `elabTermForElim`: without `errToSorry` and `heedElabAsElim`.
         let saved = std::mem::replace(&mut self.heed_elab_as_elim, false);
-        let r = self.without_err_to_sorry(|me| me.with_synthesize_as(super::Postpone::Partial, |me| me.elab_term(&term, None, true, false)));
+        // `synthesizeSyntheticMVars (postpone := .no) (ignoreStuckTC := true)`: a stuck instance problem is dropped, its
+        // metavariable abstracted with the others.
+        let r = self.without_err_to_sorry(|me| me.with_synthesize_stuck_tc(super::Postpone::No, true, |me| me.elab_term(&term, None, true, false)));
         self.heed_elab_as_elim = saved;
         let e = self.m.instantiate_mvars(r?);
         let e = self.eta_elim(e);
@@ -1063,6 +1128,23 @@ impl<C: Core> Elab<C> {
     /// Lean's `getElimNameInfo` without `using`: the custom eliminator for the head constants of the
     /// targets' types (`getCustomEliminator?`), else the default one of a single target.
     fn elim_for(&mut self, g: u32, targets: &[Expr], induction: bool) -> R<Expr> {
+        if self.scope_option("tactic.customEliminators").as_deref() != Some("false")
+            && let Some(e) = self.custom_eliminator(targets, induction)?
+        {
+            return Ok(e);
+        }
+        if targets.len() != 1 {
+            use crate::meta::msg_data::MsgData;
+            let tac = if induction { "induction" } else { "cases" };
+            return self.throw_msg(crate::md![
+                "Missing eliminator: An eliminator must be provided when multiple induction targets are specified and no default eliminator has been registered",
+                MsgData::Hint(format!("Write `using <eliminator-name>` to specify an eliminator, or register a default eliminator with the attribute `[{tac}_eliminator]`"))]);
+        }
+        self.default_elim(g, targets[0], induction)
+    }
+
+    /// Lean's `getCustomEliminator?`: the eliminator registered for the head constants of the targets' types.
+    fn custom_eliminator(&mut self, targets: &[Expr], induction: bool) -> R<Option<Expr>> {
         let mut key = Vec::with_capacity(targets.len());
         for &t in targets {
             let ty = self.m.infer(t)?;
@@ -1079,12 +1161,9 @@ impl<C: Core> Elab<C> {
         if !key.is_empty()
             && let Some(&c) = self.m.info().custom_eliminators.get(&(induction, key))
         {
-            return Ok(self.const_fresh(c));
+            return Ok(Some(self.const_fresh(c)));
         }
-        if targets.len() != 1 {
-            return err("induction: an eliminator must be given for several targets");
-        }
-        self.default_elim(g, targets[0], induction)
+        Ok(None)
     }
 
     /// Lean's `mkConstWithFreshMVarLevels`.
@@ -1100,7 +1179,23 @@ impl<C: Core> Elab<C> {
         let t = self.m.whnf(t);
         let f = self.m.st_ref().app_fn(t);
         let ind = match self.m.st_ref().get(f) {
-            E::Const(ind, _) if matches!(self.m.const_kind(ind), Some(crate::env::Kind::Induct { .. })) => ind,
+            E::Const(ind, _) if matches!(self.m.const_kind(ind), Some(crate::env::Kind::Induct { .. })) => {
+                // `throwUnsupportedInductionType`.
+                let kind = match self.m.const_kind(ind) {
+                    Some(crate::env::Kind::Induct { all, .. }) if induction && all.len() != 1 => Some("mutually inductive"),
+                    Some(crate::env::Kind::Induct { nnested, .. }) if induction && *nnested > 0 => Some("a nested inductive type"),
+                    _ => None,
+                };
+                {
+                    if let Some(kind) = kind {
+                        use crate::meta::msg_data::MsgData;
+                        return self.throw_msg(crate::md![
+                            format!("The `induction` tactic does not support the type `{}` because it is {kind}", self.m.st_ref().names.display(ind)),
+                            MsgData::Hint("Consider using the `cases` tactic instead".into())]);
+                    }
+                }
+                ind
+            }
             // `getInductiveValFromMajor`.
             _ => {
                 use crate::meta::msg_data::MsgData;
@@ -1117,9 +1212,6 @@ impl<C: Core> Elab<C> {
             }
         };
         let name = self.m.st().names.str(ind, if induction { "rec" } else { "casesOn" });
-        if self.m.find(name).is_none() {
-            return err("induction: eliminator not found");
-        }
         Ok(self.const_fresh(name))
     }
 
@@ -1130,14 +1222,18 @@ impl<C: Core> Elab<C> {
         let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
         goals[0] = g;
         self.goal_type(g);
-        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(g, &targets, true)? };
-        let info = self.tac_elim_info(elim)?;
+        let info = self.elim_name_info(g, &stx.arg(2), &targets, true)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
+        let elim = info.elim;
+        // `checkInductionTargets`.
         let mut ids = Vec::new();
         for &t in &targets {
-            let E::FVar(x) = self.m.st_ref().get(t) else { return err("induction: index in target's type is not a variable") };
+            use crate::meta::msg_data::MsgData;
+            let E::FVar(x) = self.m.st_ref().get(t) else {
+                return self.throw_msg(crate::md!["Invalid target: Index in target's type is not a variable (consider using the `cases` tactic instead)", MsgData::indent_expr(t)]);
+            };
             if ids.contains(&x) {
-                return err("induction: target (or one of its indices) occurs more than once");
+                return self.throw_msg(crate::md!["Invalid target: Target (or one of its indices) occurs more than once", MsgData::indent_expr(t)]);
             }
             ids.push(x);
         }
@@ -1151,14 +1247,16 @@ impl<C: Core> Elab<C> {
         }
         let (generalized, g) = self.generalize_vars(g, &user, &targets, elim)?;
         self.goal_type(g);
-        let app = self.mk_elim_app(&info, &targets, self.m.mdecl(g).user_name)?;
+        let tag = self.m.mdecl(g).user_name;
+        let app = self.with_ref(&stx.arg(1), |me| me.mk_elim_app(&info, &targets, tag))?;
         self.set_motive_arg(g, &app, &ids)?;
+        let opt_alts = stx.arg(4);
+        self.check_induction_with_no_alts("induction", &opt_alts)?;
         self.m.assign(g, app.app);
         goals.remove(0);
-        let alts_stx = stx.arg(4);
-        let alts_stx = (alts_stx.nargs() > 0).then(|| alts_stx.arg(0));
+        let alts_stx = (opt_alts.nargs() > 0).then(|| opt_alts.arg(0));
         let mut new_goals = Vec::new();
-        self.eval_alts(app.alts, alts_stx.as_ref(), 0, generalized.len(), &ids, &mut new_goals)?;
+        self.eval_alts(app.alts, alts_stx.as_ref(), &stx.arg(0), 0, generalized.len(), &ids, &mut new_goals)?;
         new_goals.extend(app.others);
         goals.splice(0..0, new_goals);
         Ok(())
@@ -1171,20 +1269,53 @@ impl<C: Core> Elab<C> {
         let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
         goals[0] = g;
         self.goal_type(g);
-        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(g, &targets, false)? };
-        let info = self.tac_elim_info(elim)?;
+        let info = self.elim_name_info(g, &stx.arg(2), &targets, false)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
-        let app = self.mk_elim_app(&info, &targets, self.m.mdecl(g).user_name)?;
+        let tag = self.m.mdecl(g).user_name;
+        let app = self.with_ref(&stx.arg(1), |me| me.mk_elim_app(&info, &targets, tag))?;
         let ts: Vec<Expr> = info.targets_pos.iter().map(|&i| self.m.instantiate_mvars(app.args[i])).collect();
         let motive_ty = self.m.infer(app.args[info.motive_pos])?;
         let g = self.generalize_targets_eq(g, motive_ty, &ts)?;
         let (news, g) = self.intro_n(g, ts.len(), &[], false, false)?;
         self.set_motive_arg(g, &app, &news)?;
+        let opt_alts = stx.arg(3);
+        self.check_induction_with_no_alts("case analysis", &opt_alts)?;
         self.m.assign(g, app.app);
         goals.remove(0);
-        let alts_stx = stx.arg(3);
-        let alts_stx = (alts_stx.nargs() > 0).then(|| alts_stx.arg(0));
-        self.eval_alts(app.alts, alts_stx.as_ref(), ts.len(), 0, &news, goals)
+        let alts_stx = (opt_alts.nargs() > 0).then(|| opt_alts.arg(0));
+        self.eval_alts(app.alts, alts_stx.as_ref(), &stx.arg(0), ts.len(), 0, &news, goals)
+    }
+
+    /// Lean's `getElimNameInfo`: the eliminator of `using`, elaborated at its term, or the default one of the
+    /// targets.
+    fn elim_name_info(&mut self, g: u32, using: &Syntax, targets: &[Expr], induction: bool) -> R<ElimInfo> {
+        if using.nargs() == 0 {
+            let elim = self.elim_for(g, targets, induction)?;
+            return self.tac_elim_info(elim);
+        }
+        let term = using.arg(1);
+        let elim = self.with_ref(&term, |me| me.using_elim(using))?;
+        self.with_ref(&term, |me| me.tac_elim_info(elim))
+    }
+
+    /// Lean's `checkForInductionWithNoAlts`: `with n` as a Natural Numbers Game proof writes it, where `n` parses as
+    /// an unknown tactic.
+    fn check_induction_with_no_alts(&mut self, tactic_kind: &str, opt_alts: &Syntax) -> R<()> {
+        let [alts] = opt_alts.args() else { return Ok(()) };
+        let [with, tacs] = alts.args() else { return Ok(()) };
+        if alts.kind() != self.m.n("Lean.Parser.Tactic.inductionAlts") || with.atom_val() != Some("with") || tacs.kind() != self.k.null {
+            return Ok(());
+        }
+        let [unknown] = tacs.args() else { return Ok(()) };
+        let [var, missing] = unknown.args() else { return Ok(()) };
+        if unknown.kind() != self.m.n("Lean.Parser.Tactic.unknown") || !missing.is_missing() {
+            return Ok(());
+        }
+        use crate::meta::msg_data::MsgData;
+        let msg = crate::md![
+            format!("Invalid syntax for {tactic_kind} tactic: The `with` keyword must be followed by a tactic or by an alternative (e.g. `| zero =>`), but here it is followed by the identifier `"),
+            MsgData::Syntax(var.clone()), "`."];
+        self.with_ref(opt_alts, |me| me.throw_named("lean.inductionWithNoAlts", msg))
     }
 
     /// Mathlib's `fin_cases h, …` on the main goal: each hypothesis split on every goal so far

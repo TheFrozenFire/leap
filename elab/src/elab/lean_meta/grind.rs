@@ -1,7 +1,7 @@
 //! Lean core's E-matching argument dispatch, retaining its assignment and equality operations.
 use super::{MetaHost, owned, terms};
 use crate::core::Core;
-use lean_rt::{interp::{Own, R, Rt}, obj::*, typed::Erased};
+use lean_rt::{interp::{Own, R, Rt}, obj::*, typed::Erased, views::{self as lean, ExprView}};
 
 type H<C> = MetaHost<C>;
 
@@ -174,8 +174,8 @@ fn match_ground<C: Core>(rt: &mut Rt<H<C>>, c: O, p: O, e: O, gen_info: Option<O
 
 fn after_source<C: Core>(rt: &mut Rt<H<C>>, c: O, a: &[u64]) -> R<u64> {
     let (p, e, context) = (a[1] as O, a[2] as O, &a[3..]);
-    if terms::tag_of(rt, unsafe { Ref::from_raw(p) })? == 0 {
-        let idx = terms::field(rt, unsafe { Ref::from_raw(p) }, 0)?.raw();
+    if let ExprView::Bvar(v) = unsafe { Ref::from_raw(p).cast::<lean::Expr>() }.view(rt)? {
+        let idx = v.de_bruijn_index(rt)?.raw();
         return call(rt, 5, &[c as u64, idx as u64, e as u64], context).map(|out| out as u64);
     }
     let mut owned = Vec::new();
@@ -199,8 +199,8 @@ fn after_source<C: Core>(rt: &mut Rt<H<C>>, c: O, a: &[u64]) -> R<u64> {
         if !is_scalar(generated) {
             let pair = unsafe { ctor_get(generated, 0) };
             let (info, p) = unsafe { (ctor_get(pair, 0), ctor_get(pair, 1)) };
-            if terms::tag_of(rt, unsafe { Ref::from_raw(p) })? == 0 {
-                let idx = terms::field(rt, unsafe { Ref::from_raw(p) }, 0)?.raw();
+            if let ExprView::Bvar(v) = unsafe { Ref::from_raw(p).cast::<lean::Expr>() }.view(rt)? {
+                let idx = v.de_bruijn_index(rt)?.raw();
                 let assigned = call(rt, 5, &[c as u64, idx as u64, e as u64], context)?;
                 if unsafe { tag(assigned) } != 0 || is_scalar(unsafe { ctor_get(assigned, 0) }) { return Ok(assigned as u64); }
                 let choice = unsafe { ctor_get(ctor_get(assigned, 0), 0) };
@@ -259,26 +259,29 @@ fn match_arg_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// Lean matches the last argument first, carrying each choice to the next argument.
 fn match_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (mut pattern, mut term) = (a[1] as O, a[2] as O);
+    let (mut pattern, mut term) = unsafe {
+        (Ref::from_raw(a[1] as O).cast::<lean::Expr>(), Ref::from_raw(a[2] as O).cast::<lean::Expr>())
+    };
     let mut choice = a[0] as O;
     inc(choice);
     let result = (|| {
         let mut args = a.to_vec();
-        while terms::tag_of(rt, unsafe { Ref::from_raw(pattern) })? == 5 {
+        while let ExprView::App(p) = pattern.view(rt)? {
             args[0] = choice as u64;
-            if terms::tag_of(rt, unsafe { Ref::from_raw(term) })? != 5 {
+            let ExprView::App(t) = term.view(rt)? else {
                 // Lean's app projections supply the diagnostic for a malformed application spine.
-                args[1] = pattern as u64; args[2] = term as u64;
+                args[1] = pattern.raw() as u64;
+                args[2] = term.raw() as u64;
                 return rt.fallback(&args);
-            }
-            args[1] = terms::field(rt, unsafe { Ref::from_raw(pattern) }, 1)?.raw() as u64;
-            args[2] = terms::field(rt, unsafe { Ref::from_raw(term) }, 1)?.raw() as u64;
+            };
+            args[1] = p.arg(rt)?.raw() as u64;
+            args[2] = t.arg(rt)?.raw() as u64;
             let out = rt.call_borrowing(rt.host.fns.ematch[8], &args)? as O;
             if unsafe { tag(out) } != 0 || is_scalar(unsafe { ctor_get(out, 0) }) { return Ok(out as u64); }
             let next = unsafe { ctor_get(ctor_get(out, 0), 0) };
             inc(next); dec(out); dec(choice); choice = next;
-            pattern = terms::field(rt, unsafe { Ref::from_raw(pattern) }, 0)?.raw();
-            term = terms::field(rt, unsafe { Ref::from_raw(term) }, 0)?.raw();
+            pattern = p.fn_(rt)?;
+            term = t.fn_(rt)?;
         }
         Ok(some_choice(choice))
     })();
@@ -288,17 +291,17 @@ fn match_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 struct ExprKeys;
 
-impl super::phm::Keys for ExprKeys {
+impl super::phm::Keys<Any> for ExprKeys {
     type Error = lean_rt::interp::Trap;
-    fn hash(&mut self, key: O) -> R<u64> { Ok((key as usize >> 3) as u64) }
-    fn equal(&mut self, key: O, other: O) -> R<bool> { Ok(key == other) }
+    fn hash(&mut self, key: Ref) -> R<u64> { Ok((key.addr() >> 3) as u64) }
+    fn equal(&mut self, key: Ref, other: Ref) -> R<bool> { Ok(key.same(other)) }
 }
 
 /// Lean's `ParentSet.insert`: retain its list order and its expression equality.
 fn parent_insert<C: Core>(rt: &mut Rt<H<C>>, parents: O, parent: O) -> R<O> {
     let mut cursor = parents;
     while !is_scalar(cursor) {
-        if terms::eq(rt, unsafe { Ref::from_raw(parent) }, unsafe { Ref::from_raw(unsafe { ctor_get(cursor, 0) }) }, false)? {
+        if terms::eq(rt, unsafe { Ref::from_raw(parent).cast() }, unsafe { Ref::from_raw(unsafe { ctor_get(cursor, 0) }).cast() }, false)? {
             inc(parents);
             return Ok(parents);
         }
@@ -329,7 +332,7 @@ lean_rt::prim! {
         let state = ctor_get(goal, 0);
         let map = ctor_get(state, 3);
         let hash = (root as usize >> 3) as u64;
-        let parents = super::phm::phm_find(Ref::from_raw(map), hash, |other| Ok::<_, lean_rt::interp::Trap>(root == other.raw()))?.map_or(bx(0), |(_, value)| value.raw());
+        let parents = super::phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(map).cast() }, hash, |other| Ok::<_, lean_rt::interp::Trap>(root == other.raw()))?.map_or(bx(0), |(_, value)| value.raw());
         let parents = match parent_insert(rt, parents, parent.borrow().raw()) {
             Ok(value) => value,
             Err(err) => { dec(found); return Err(err); }
@@ -340,7 +343,7 @@ lean_rt::prim! {
         let state = unique(ctor_get(goal, 0));
         ctor_set(goal, 0, state);
         inc(root);
-        let map = super::phm::phm_insert(&mut ExprKeys, ctor_get(state, 3), hash, 1, root, parents)?;
+        let map = super::phm::phm_insert::<Any, Any, _>(&mut ExprKeys, Obj::from_raw(ctor_get(state, 3)).cast(), hash, 1, Obj::from_raw(root), Obj::from_raw(parents)).map(Obj::into_raw)?;
         ctor_set(state, 3, map);
         *cell_val(goal_ref) = goal;
         dec(found);
@@ -351,37 +354,30 @@ lean_rt::prim! {
 
 /// The grind annotations tested by its expression traversals are exact application spines; metadata
 /// is not transparent to `Expr.isAppOfArity`.
-fn annotation_of<C: Core, const KIND: u8>(rt: &mut Rt<H<C>>, e: O) -> R<bool> {
+fn annotation_of<C: Core, const KIND: u8>(rt: &mut Rt<H<C>>, mut head: Ref<lean::Expr>) -> R<bool> {
     let (name, arity): (&[u8], _) = match KIND {
         0 => (b"simpMatchDiscrsOnly", 2),
         1 => (b"PreMatchCond", 1),
         2 => (b"MatchCond", 1),
         _ => unreachable!(),
     };
-    let mut head = e;
-    let mut matches = true;
     for _ in 0..arity {
-        if terms::tag_of(rt, unsafe { Ref::from_raw(head) })? != 5 { matches = false; break; }
-        head = terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw();
+        let ExprView::App(app) = head.view(rt)? else { return Ok(false); };
+        head = app.fn_(rt)?;
     }
-    if matches {
-        matches = terms::tag_of(rt, unsafe { Ref::from_raw(head) })? == 4;
-        if matches {
-            matches = congruence::named(terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?, &[name, b"Grind", b"Lean"]);
-        }
-    }
-    Ok(matches)
+    let ExprView::Const(constant) = head.view(rt)? else { return Ok(false); };
+    Ok(congruence::named(constant.decl_name(rt)?, &[name, b"Grind", b"Lean"]))
 }
 
 lean_rt::prim! {
-    fn annotation[C: Core, const KIND: u8](rt: H<C>, e: Ref) -> bool {
-        annotation_of::<C, KIND>(rt, e.raw())
+    fn annotation[C: Core, const KIND: u8](rt: H<C>, e: Ref<lean::Expr>) -> bool {
+        annotation_of::<C, KIND>(rt, e)
     }
 }
 
 lean_rt::prim! {
-    fn annotation_boxed[C: Core, const KIND: u8](rt: H<C>, e: Obj) -> Obj {
-        Ok(Obj::scalar(usize::from(annotation_of::<C, KIND>(rt, e.borrow().raw())?)))
+    fn annotation_boxed[C: Core, const KIND: u8](rt: H<C>, e: Obj<lean::Expr>) -> Obj {
+        Ok(Obj::scalar(usize::from(annotation_of::<C, KIND>(rt, e.borrow())?)))
     }
 }
 

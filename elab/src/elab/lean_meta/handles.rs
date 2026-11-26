@@ -31,6 +31,25 @@ pub const K_EXPR: usize = 1;
 pub const K_LEVEL: usize = 2;
 pub const K_DEAD: usize = 99;
 
+/// A handle's external kind word: its kind (`K_EXPR`, `K_LEVEL`) in the low byte, the handle table that made it
+/// ([`Handles::owner`]) in the next, and its store id in the high half, so that any thread reads which term a handle
+/// stands for without the table that made it.
+fn handle_word(kind: usize, owner: u8, id: u32) -> usize {
+    kind | (owner as usize) << 8 | (id as usize) << 32
+}
+
+/// The kind of external object `o`: a handle's without its owner and store id.
+#[inline]
+pub(super) unsafe fn handle_kind(o: O) -> usize {
+    unsafe { external_kind(o) & 0xff }
+}
+
+/// The store id handle `o` stands for.
+#[inline]
+unsafe fn handle_store_id(o: O) -> u32 {
+    unsafe { (external_kind(o) >> 32) as u32 }
+}
+
 /// Lean's constructor indices of `Expr` and `Level`.
 pub(super) mod tags {
     pub const BVAR: usize = 0;
@@ -111,6 +130,8 @@ impl Drop for Renames {
 
 #[derive(Default)]
 pub struct Handles {
+    /// Which handle table this is: the one of the thread's meta layer, recorded in each handle it makes.
+    owner: u8,
     /// The universe metavariables of terms carried past their declaration (`make_lasting`): rigid levels of these
     /// names natively, metavariables of these names to Lean code, as Lean's carry a metavariable no later context
     /// declares.
@@ -162,7 +183,9 @@ pub struct Handles {
     /// A conversion for `known_expr`: a variable the engine has none for fails it.
     known_only: bool,
     /// The engine's free variables of an ID Lean declared again with another type or value, oldest first.
-    pub fvar_alts: FxHashMap<NameKey, Vec<u32>>,
+    fvar_alts: FxHashMap<NameKey, Vec<u32>>,
+    /// Changes with every variable `fvar_alts` gains, unique among all handles' (`next_alts_generation`).
+    alts_generation: u64,
     /// The Lean local declaration each free variable last matched.
     pub fvar_decl: FxHashMap<u32, Obj>,
     pub mvar_name: FxHashMap<u32, O>,
@@ -217,7 +240,7 @@ impl Handles {
     pub(crate) fn swap_context(&mut self, other: &mut Self) {
         self.swap_metavariable_context(other);
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
-        fields!(fvar_name, fvar_of, fvar_alts, fvar_decl, variable_names);
+        fields!(fvar_name, fvar_of, fvar_alts, alts_generation, fvar_decl, variable_names);
     }
     /// `swap_context` of the metavariable handles and the term conversions that may hold them, the free variables'
     /// handles kept: terms of the live local context still name their variables.
@@ -295,6 +318,7 @@ impl Handles {
         crate::shared::clear_map(&mut self.fvar_name);
         crate::shared::clear_map(&mut self.fvar_of);
         crate::shared::clear_map(&mut self.fvar_alts);
+        self.alts_generation = next_alts_generation();
         self.fvar_decl.clear();
         crate::shared::clear_map(&mut self.fvar_decl);
         crate::shared::clear_map(&mut self.mvar_name);
@@ -334,6 +358,23 @@ impl Handles {
         old
     }
 
+    /// The engine's free variables of each ID Lean declared again, oldest first.
+    pub fn fvar_alts(&self) -> &FxHashMap<NameKey, Vec<u32>> {
+        &self.fvar_alts
+    }
+
+    /// The generation of `fvar_alts`: equal generations have the same variables.
+    pub fn alts_generation(&self) -> u64 {
+        self.alts_generation
+    }
+
+    /// `x` is another engine variable of Lean's ID `id`, whose variable was `first` (the ID's first, if it has none
+    /// besides).
+    pub fn add_fvar_alt(&mut self, id: NameKey, first: u32, x: u32) {
+        self.fvar_alts.entry(id).or_insert_with(|| vec![first]).push(x);
+        self.alts_generation = next_alts_generation();
+    }
+
     /// Forget the converted objects, releasing them.
     pub fn release_conversions(&mut self) {
         let _meter = super::meters::enter(super::meters::Kind::Terms);
@@ -348,7 +389,7 @@ impl Handles {
         let before = held.len();
         let mut kept = Vec::with_capacity(before);
         for o in held.into_iter().rev() {
-            if unsafe { (*o.borrow().raw()).rc == 1 } {
+            if unsafe { sole_reference(o.borrow().raw()) } {
                 self.conv.remove(&o.borrow().addr());
             } else {
                 kept.push(o);
@@ -363,15 +404,15 @@ impl Handles {
         self.applications = None;
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         let mut todo: Vec<usize> = self.local.values().chain(self.local_lv.values()).copied()
-            .filter(|&o| unsafe { (*o).rc == 1 && external_data(o) & LOCAL != 0 })
+            .filter(|&o| unsafe { sole_reference(o) && external_data(o) & LOCAL != 0 })
             .map(|o| unsafe { external_data(o) } & !LOCAL).collect();
         while let Some(i) = todo.pop() {
             let slot = &mut self.local_slots[i];
             // Slots may be queued by several shared fields; look up the owning table before reading the object.
             let Some(o) = self.local.get(&slot.id).into_iter().chain(self.local_lv.get(&slot.id)).copied()
                 .find(|&o| unsafe { external_data(o) == (i | LOCAL) }) else { continue; };
-            if unsafe { (*o).rc != 1 } { continue; }
-            let map = if unsafe { external_kind(o) } == K_EXPR { &mut self.local } else { &mut self.local_lv };
+            if unsafe { !sole_reference(o) } { continue; }
+            let map = if unsafe { handle_kind(o) } == K_EXPR { &mut self.local } else { &mut self.local_lv };
             if map.get(&slot.id) != Some(&o) { continue; }
             map.remove(&slot.id);
             let fields = std::mem::take(&mut slot.fields);
@@ -382,10 +423,10 @@ impl Handles {
                 while let Some(child) = children_to_release.pop() {
                     if child.is_null() || is_scalar(child) { continue; }
                     unsafe {
-                        if tag(child) == EXTERNAL && matches!(external_kind(child), K_EXPR | K_LEVEL)
+                        if tag(child) == EXTERNAL && matches!(handle_kind(child), K_EXPR | K_LEVEL)
                             && external_data(child) & LOCAL != 0 {
                             todo.push(external_data(child) & !LOCAL);
-                        } else if (*child).rc == 1 {
+                        } else if sole_reference(child) {
                             children(child, &mut children_to_release);
                         }
                     }
@@ -410,7 +451,7 @@ impl Handles {
         self.applications = None;
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         loop {
-            let unused = |o: &Option<Obj>| o.as_ref().is_some_and(|o| unsafe { (*o.borrow().raw()).rc == 1 });
+            let unused = |o: &Option<Obj>| o.as_ref().is_some_and(|o| unsafe { sole_reference(o.borrow().raw()) });
             let mut todo: Vec<_> = self.lasting_objects.iter().enumerate()
                 .filter_map(|(i, o)| unused(o).then_some(i)).collect();
             while let Some(i) = todo.pop() {
@@ -418,7 +459,7 @@ impl Handles {
                 let handle = self.lasting_objects[i].take().expect("an unused handle");
                 let o = handle.borrow().raw();
                 let id = self.slots[i].id;
-                let map = if unsafe { external_kind(o) } == K_EXPR { &mut self.lasting } else { &mut self.lasting_lv };
+                let map = if unsafe { handle_kind(o) } == K_EXPR { &mut self.lasting } else { &mut self.lasting_lv };
                 if map.get(&id) == Some(&o) { map.remove(&id); }
                 let fields = std::mem::take(&mut self.slots[i].fields);
                 self.free_lasting_slots.push(i);
@@ -428,10 +469,10 @@ impl Handles {
                     while let Some(child) = children_to_release.pop() {
                         if child.is_null() || is_scalar(child) { continue; }
                         unsafe {
-                            if tag(child) == EXTERNAL && matches!(external_kind(child), K_EXPR | K_LEVEL) {
+                            if tag(child) == EXTERNAL && matches!(handle_kind(child), K_EXPR | K_LEVEL) {
                                 let slot = external_data(child);
                                 if slot & LOCAL == 0 { todo.push(slot); }
-                            } else if (*child).rc == 1 {
+                            } else if sole_reference(child) {
                                 children(child, &mut children_to_release);
                             }
                         }
@@ -447,9 +488,9 @@ impl Handles {
     fn collect_field_values(&mut self) -> bool {
         self.lits.retain(|_, value| unsafe {
             let value = value.borrow().raw();
-            (*value).rc != 1 || {
+            !sole_reference(value) || {
                 let child = ctor_get(value, 0);
-                !is_scalar(child) && (*child).rc != 1
+                !is_scalar(child) && !sole_reference(child)
             }
         });
         let before = self.lists.len();
@@ -459,10 +500,10 @@ impl Handles {
             if is_scalar(list) { return true; }
             while !is_scalar(list) {
                 unsafe {
-                    if (*list).rc != 1 { return true; }
+                    if !sole_reference(list) { return true; }
                     let level = ctor_get(list, 0);
                     if !is_scalar(level) {
-                        if tag(level) != EXTERNAL || external_kind(level) != K_LEVEL { return true; }
+                        if tag(level) != EXTERNAL || handle_kind(level) != K_LEVEL { return true; }
                         let slot = external_data(level);
                         // Several handles can denote one persisted level. A rebuilt list must reuse this handle.
                         if slot & LOCAL != 0 || indexed.get(&slots[slot].id) != Some(&level) { return true; }
@@ -566,7 +607,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
                 todo.extend(fields.iter().enumerate().map(|(i, &field)| (field, prior.get(i).copied().unwrap_or(bx(0)))));
                 continue;
             }
-            let (k, d) = (external_kind(o), external_data(o));
+            let (k, d) = (handle_kind(o), external_data(o));
             if d & LOCAL == 0 || (k != K_EXPR && k != K_LEVEL) {
                 continue;
             }
@@ -588,6 +629,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
             let slot = h.hs.new_slot(true, id, t as usize);
             // The old slot's fields go with it; the new one has none yet.
             clear_external_fields(o);
+            *((o as *mut u8).add(8) as *mut usize) = handle_word(k, h.hs.owner, id);
             *((o as *mut u8).add(16) as *mut usize) = slot;
             h.hs.cache_lasting(k, id, slot, Ref::from_raw(o).to_owned());
         }
@@ -682,19 +724,25 @@ fn retain_expr_lmvars<C: Core>(h: &mut MetaHost<C>, e: Expr, retained: &mut FxHa
 /// The handle of store term `e`.
 #[inline]
 pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj {
+    term(h, e).erase()
+}
+
+/// The handle of store term `e`, a Lean `Expr`.
+#[inline]
+pub fn term<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let lasting = h.elab_held().m.st_ref().ex.is_lasting(e);
     let map = if lasting { &h.hs.lasting } else { &h.hs.local };
     if let Some(&o) = map.get(&e.0) {
-        return unsafe { Ref::from_raw(o) }.to_owned();
+        return unsafe { Ref::from_raw(o).cast() }.to_owned();
     }
-    expr_uncached(h, e, lasting)
+    unsafe { expr_uncached(h, e, lasting).cast() }
 }
 
 /// A new handle, which its table keeps (the lasting slot or the local map own one reference).
 fn new_handle(h: &mut Handles, kind: usize, id: u32, lasting: bool, t: usize) -> Obj {
     let d = h.new_slot(lasting, id, t);
-    let o = unsafe { Obj::from_raw(alloc_external_fields(kind, d, t)) };
+    let o = unsafe { Obj::from_raw(alloc_external_fields(handle_word(kind, h.owner, id), d, t)) };
     let r = o.clone();
     if lasting { h.cache_lasting(kind, id, d, o); }
     else if kind == K_EXPR { h.local.insert(id, o.into_raw()); }
@@ -741,6 +789,12 @@ fn levels<C: Core>(h: &mut MetaHost<C>, ls: Levels) -> Obj {
     l
 }
 
+/// A generation of `Handles::fvar_alts` no handles had before.
+fn next_alts_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The Lean name of an engine free variable, metavariable or universe metavariable.
 fn var_name(map: &mut FxHashMap<u32, O>, back: &mut FxHashMap<NameKey, u32>, generated: &mut FxHashMap<u32, O>, prefix_obj: &mut O, prefix: &str, i: u32) -> O {
     if let Some(&o) = map.get(&i) {
@@ -778,7 +832,7 @@ pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
         &mut h.hs.generated_prefixes[0], "_leap_fvar", root);
     if i != root {
         h.hs.fvar_name.insert(i, name);
-        h.hs.fvar_alts.entry(NameKey(name)).or_insert_with(|| vec![root]).push(i);
+        h.hs.add_fvar_alt(NameKey(name), root, i);
     }
     unsafe { Ref::from_raw(name) }.to_owned()
 }
@@ -806,14 +860,14 @@ pub(super) fn bi_byte(b: BI) -> u64 {
 }
 
 /// The engine term or universe level a live handle `o` stands for: `(kind, id)`.
-pub(super) fn handle_id<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<(usize, u32)> {
-    let (k, d) = live(o)?;
-    Ok((k, h.hs.slot(d).id))
+pub(super) fn handle_id(o: Ref) -> R<(usize, u32)> {
+    let (k, _) = live(o)?;
+    Ok((k, unsafe { handle_store_id(o.raw()) }))
 }
 
 /// The kind and data of a live external object (a handle's data is its slot index).
 fn live(o: Ref) -> R<(usize, usize)> {
-    let (k, d) = unsafe { (external_kind(o.raw()), external_data(o.raw())) };
+    let (k, d) = unsafe { (handle_kind(o.raw()), external_data(o.raw())) };
     if k == K_DEAD {
         return trap("use of an engine term from an earlier declaration");
     }
@@ -825,10 +879,10 @@ fn live(o: Ref) -> R<(usize, usize)> {
 #[inline]
 pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
     if f.borrow().is_external() && a.borrow().is_external() {
-        let (fk, fd) = live(f.borrow())?;
-        let (ak, ad) = live(a.borrow())?;
+        let (fk, _) = live(f.borrow())?;
+        let (ak, _) = live(a.borrow())?;
         if fk == K_EXPR && ak == K_EXPR {
-            let (f_id, a_id) = (rt.host.hs.slot(fd).id, rt.host.hs.slot(ad).id);
+            let (f_id, a_id) = unsafe { (handle_store_id(f.borrow().raw()), handle_store_id(a.borrow().raw())) };
             let i = (f_id.wrapping_mul(31) ^ a_id) as usize & 255;
             // Persisting a local application can change the result of interning the same pair.
             let persisted = rt.elab().m.st_ref().ex.persisted_len();
@@ -1005,14 +1059,6 @@ pub fn app_spine<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<(E
     }
 }
 
-/// `Expr.isAppOfArity` (`isAppOfArity'` when `mdata`, which skips metadata) of an expression handle: an application
-/// of exactly `arity` arguments to the constant `name` (a Lean `Name`, borrowed), read from the native term.
-pub fn app_of_arity<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, name: Ref, arity: usize, mdata: bool) -> R<bool> {
-    let (head, n) = app_spine(rt, o, mdata)?;
-    let st = rt.elab().m.st_ref();
-    Ok(n == arity && matches!(st.get(head), E::Const(c, _) if super::syntax::same_name(&st.names, c, name.raw())))
-}
-
 /// Variable flags and the loose bound variable range in Lean's `Expr.data` layout, without its hash.
 pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     if !o.is_external() {
@@ -1049,10 +1095,21 @@ pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     let nobj = [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t];
     let v = match t {
         tags::FVAR | tags::MVAR | tags::SORT | tags::CONST | tags::APP | tags::LAM | tags::FORALL | tags::LET => {
+            use super::terms::constructors as c;
             let mut args = [Ref::scalar(0); 4];
             let first = usize::from(matches!(t, tags::LAM | tags::FORALL | tags::LET));
             for (i, arg) in args.iter_mut().enumerate().take(nobj).skip(first) { *arg = proj(rt, o, i)?; }
-            super::terms::constructors::expression_data(rt, t, &args[..nobj])?
+            // The handle's fields are of the constructor's types.
+            unsafe {
+                match t {
+                    tags::FVAR | tags::MVAR => c::variable_data(args[0].cast(), t),
+                    tags::SORT => c::sort_data(rt, args[0].cast())?,
+                    tags::CONST => c::const_data(rt, args[0].cast(), args[1].cast())?,
+                    tags::APP => c::app_data(rt, args[0].cast(), args[1].cast())?,
+                    tags::LET => c::binding_data(rt, args[1].cast(), Some(args[2].cast()), args[3].cast())?,
+                    _ => c::binding_data(rt, args[1].cast(), None, args[2].cast())?,
+                }
+            }
         }
         _ => {
             let args: Vec<u64> = (0..nobj).map(|i| proj(rt, o, i).map(|x| x.raw() as u64)).collect::<R<_>>()?;
@@ -1088,6 +1145,11 @@ pub fn native_term<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<Obj> {
     super::owned(rt.call_ir(f, &args))
 }
 
+/// Lean's own object for an `Expr` handle.
+pub fn native_expr<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<lean_rt::views::Expr>) -> R<Obj<lean_rt::views::Expr>> {
+    native_term(rt, o.erase()).map(|t| unsafe { t.cast() })
+}
+
 /// Lean's `Level.data` of a level handle: that of Lean's constructor applied to its fields.
 pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     let (_, d) = live(o)?;
@@ -1099,7 +1161,16 @@ pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
         let nobj = [0, 1, 2, 2, 1, 1][t];
         let mut args = [Ref::scalar(0); 2];
         for (i, arg) in args.iter_mut().enumerate().take(nobj) { *arg = proj(rt, o, i)?; }
-        super::terms::constructors::level_node_data(rt, &args[..nobj], t)?
+        use super::terms::constructors as c;
+        // The handle's fields are of the constructor's types.
+        unsafe {
+            match t {
+                1 => c::level_succ_data(rt, args[0].cast())?,
+                2 | 3 => c::level_max_data(rt, t == 3, args[0].cast(), args[1].cast())?,
+                4 => c::level_param_data(args[0].cast()),
+                _ => c::level_mvar_data(args[0].cast()),
+            }
+        }
     };
     rt.host.hs.slot(d).data = Some(v);
     Ok(v)
@@ -1110,8 +1181,8 @@ pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
 pub fn to_expr<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     if o.is_external() {
-        let (kind, slot) = live(o)?;
-        return if kind == K_EXPR { Ok(Expr(h.hs.slot(slot).id)) }
+        let (kind, _) = live(o)?;
+        return if kind == K_EXPR { Ok(Expr(unsafe { handle_store_id(o.raw()) })) }
             else { trap(format!("an external object of kind {kind} as a term")) };
     }
     if h.hs.conv_held.len() > h.hs.conv_collected.saturating_mul(2).max(1 << 16) {
@@ -1138,6 +1209,18 @@ pub fn known_expr<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Option<Expr>> {
 }
 
 const UNKNOWN: &str = "a variable the engine has none for";
+
+/// The engine's level for `o` (borrowed), or `None` for one with a metavariable the engine has none for.
+pub fn known_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Option<Level>> {
+    h.hs.known_only = true;
+    let r = to_level(h, o);
+    h.hs.known_only = false;
+    match r {
+        Ok(l) => Ok(Some(l)),
+        Err(lean_rt::interp::Trap(t)) if t == UNKNOWN => Ok(None),
+        Err(e) => Err(e),
+    }
+}
 
 /// The engine's free variable for Lean's `id`, which no context the engine was given declares (Lean code made it):
 /// undeclared until one does (`state::to_ctx`). Lean shows it as `_fvar.N` (`delabFVar`).
@@ -1166,8 +1249,8 @@ fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
 
 fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, Expr>) -> R<Expr> {
     if o.is_external() {
-        let (k, d) = live(o)?;
-        return if k == K_EXPR { Ok(Expr(h.hs.slot(d).id)) } else { trap(format!("an external object of kind {k} as a term")) };
+        let (k, _) = live(o)?;
+        return if k == K_EXPR { Ok(Expr(unsafe { handle_store_id(o.raw()) })) } else { trap(format!("an external object of kind {k} as a term")) };
     }
     // Only shared nodes need a DAG memo. Retaining a unique node would keep a temporary
     // expression alive and prevent Lean's interpreter from updating it in place.
@@ -1322,8 +1405,8 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
         return Ok(crate::level::LevelStore::ZERO);
     }
     if o.is_external() {
-        let (k, d) = live(o)?;
-        return if k == K_LEVEL { Ok(Level(h.hs.slot(d).id)) } else { trap(format!("an external object of kind {k} as a level")) };
+        let (k, _) = live(o)?;
+        return if k == K_LEVEL { Ok(Level(unsafe { handle_store_id(o.raw()) })) } else { trap(format!("an external object of kind {k} as a level")) };
     }
     let f = |i| o.field(i);
     Ok(match o.tag() {
@@ -1371,7 +1454,7 @@ mod tests {
 
     fn local(h: &mut Handles, kind: usize, id: u32) -> O {
         let i = h.new_slot(false, id, 0);
-        let o = unsafe { alloc_external_fields(kind, i, 0) };
+        let o = unsafe { alloc_external_fields(handle_word(kind, h.owner, id), i, 0) };
         if kind == K_EXPR { h.local.insert(id, o); } else { h.local_lv.insert(id, o); }
         inc(o);
         o
@@ -1379,9 +1462,9 @@ mod tests {
 
     /// The words an `EXTERNAL_FIELDS` handle carries: its tag plus one and its fields.
     fn carried(o: O) -> [usize; 5] {
-        use lean_rt::native::{EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
-        let w = |off: usize| unsafe { *((o as *mut u8).add(off) as *const usize) };
-        [w(EXTERNAL_TAG_OFFSET), w(EXTERNAL_FIELDS_OFFSET), w(EXTERNAL_FIELDS_OFFSET + 8), w(EXTERNAL_FIELDS_OFFSET + 16), w(EXTERNAL_FIELDS_OFFSET + 24)]
+        use lean_rt::layout;
+        let w = |off: u64| unsafe { *((o as *mut u8).add(off as usize) as *const usize) };
+        [w(layout::EXTERNAL_TAG), w(layout::EXTERNAL_FIELDS), w(layout::EXTERNAL_FIELDS + 8), w(layout::EXTERNAL_FIELDS + 16), w(layout::EXTERNAL_FIELDS + 24)]
     }
 
     #[test]
@@ -1397,7 +1480,7 @@ mod tests {
         unsafe { clear_external_fields(child) };
         assert_eq!(carried(child), [1, 0, 0, 0, 0]);
         h.end_declaration();
-        assert_eq!(unsafe { external_kind(parent) }, K_DEAD);
+        assert_eq!(unsafe { handle_kind(parent) }, K_DEAD);
         assert_eq!(carried(parent), [0; 5]);
         dec(parent);
         dec(child);
@@ -1405,7 +1488,7 @@ mod tests {
 
     fn lasting(h: &mut Handles, kind: usize, id: u32) -> O {
         let slot = h.new_slot(true, id, 0);
-        let o = unsafe { Obj::from_raw(alloc_external_fields(kind, slot, 0)) };
+        let o = unsafe { Obj::from_raw(alloc_external_fields(handle_word(kind, h.owner, id), slot, 0)) };
         let r = o.clone().into_raw();
         h.cache_lasting(kind, id, slot, o);
         r
@@ -1762,6 +1845,40 @@ mod tests {
     }
 
     #[test]
+    fn handles_carry_their_kind_table_and_store_id() {
+        let mut h = Handles { owner: 3, ..Handles::default() };
+        let e = local(&mut h, K_EXPR, 7);
+        let l = lasting(&mut h, K_LEVEL, u32::MAX);
+        unsafe {
+            assert_eq!((handle_kind(e), handle_store_id(e), (external_kind(e) >> 8) as u8), (K_EXPR, 7, 3));
+            assert_eq!((handle_kind(l), handle_store_id(l), (external_kind(l) >> 8) as u8), (K_LEVEL, u32::MAX, 3));
+        }
+        h.end_declaration();
+        assert_eq!(unsafe { handle_kind(e) }, K_DEAD);
+        dec(e);
+        dec(l);
+    }
+
+    #[test]
+    fn sweeps_release_shared_handles_their_table_alone_keeps() {
+        let mut h = Handles::default();
+        let kept = local(&mut h, K_EXPR, 1);
+        let unused = local(&mut h, K_EXPR, 2);
+        let saved = lasting(&mut h, K_EXPR, 3);
+        for o in [kept, unused, saved] { mark_mt(o); }
+        dec(unused);
+        dec(saved);
+        h.collect_unused();
+        assert!(h.local.contains_key(&1) && !h.local.contains_key(&2));
+        h.collect_lasting();
+        assert!(!h.lasting.contains_key(&3));
+        dec(kept);
+        h.collect_unused();
+        assert!(h.local.is_empty());
+        h.end_declaration();
+    }
+
+    #[test]
     fn unused_handles_release_shared_fields_and_reuse_slots() {
         let mut h = Handles::default();
         let parent = local(&mut h, K_EXPR, 1);
@@ -1817,7 +1934,7 @@ mod tests {
             if is_scalar(o) { return Ok(o); }
             if let Some(&value) = memo.get(&(o as usize)) { inc(value); return Ok(value); }
             let value = if tag(o) == EXTERNAL {
-                let k = external_kind(o);
+                let k = handle_kind(o);
                 let t = case_tag(rt, Ref::from_raw(o))?;
                 if k == K_LEVEL && t == 0 { return Ok(bx(0)); }
                 let n = if k == K_EXPR { [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t] } else { [0, 1, 2, 2, 1, 1][t] };

@@ -1,24 +1,31 @@
 #!/usr/bin/env bash
-# deps-part.sh OUT PART: one part of the dependency validation (deps-lane.sh), run by remote-run in a checkout (its
-# working directory): bench/file-build/dependencies.py's build of PART (core: Lean's Init and Std; lean: Lean core's Lean and Lake on them; small: the eight
-# packages below Mathlib; mathlib: the Mathlib modules the three projects import; mathlib-all: all of Mathlib) in a
-# directory of its own on the slot, of which OUT/PART gets the log, summary.json, the build's status.jsonl, each package's packages/P/status.jsonl
-# and the plan's expected-modules.txt and owners.json. Exits with dependencies.py's status.
+# deps-part.sh OUT PART [DEPS]: one part of the dependency validation (deps-lane.sh), run by remote-run in a checkout
+# (its working directory): bench/file-build/dependencies.py's build of PART (toolchain: Lean core, stock's, stood in;
+# core: Lean's Init and Std; lean: Lean core's Lean and Lake on them; small: the eight packages below Mathlib; mathlib:
+# the Mathlib modules the three projects import; mathlib-all: all of Mathlib; compstark-deps: CompStark's own packages)
+# over the dependency set DEPS (every part but toolchain and core), in a directory of its own on the slot, of which OUT/PART gets the log, summary.json, the build's status.jsonl, each package's
+# packages/P/status.jsonl, the plan's expected-modules.txt and owners.json, and, when the part is complete, its
+# dependency set (set: DEPS with the part's modules). Exits with dependencies.py's status.
 set -uo pipefail
-out=$1 part=$2
+out=$1 part=$2 deps=${3:-}
 case $part in
+  toolchain) args=(toolchain) ;;
   core) args=(core) ;;
   lean) args=(lean) ;;
   small) args=(small) ;;
   mathlib) args=(mathlib) ;;
   mathlib-all) args=(mathlib Mathlib) ;;
+  compstark-deps) args=(compstark-deps) ;;
   *) echo "deps-part.sh: unknown part $part" >&2; exit 2 ;;
 esac
 w=/tmp/deps-$part
 rm -rf "$w" "$out/$part"
 mkdir -p "$out/$part"
 status=0
+[ -z "$deps" ] || args+=(--deps "$deps")
 python3 -B bench/file-build/dependencies.py "$w" "${args[@]}" 2>&1 | tee "$out/$part/log" || status=$?
+# Only a whole set: one has its module list and its format.
+[ ! -s "$w/set/modules.txt" ] || [ ! -s "$w/set/format" ] || cp -a "$w/set" "$out/$part/set"
 for f in summary.json inputs/expected-modules.txt inputs/owners.json; do [ ! -e "$w/$f" ] || cp "$w/$f" "$out/$part/"; done
 for f in status.jsonl memory.json memory-samples.jsonl; do [ ! -e "$w/build/$f" ] || cp "$w/build/$f" "$out/$part/"; done
 for f in "$w"/packages/*/status.jsonl; do

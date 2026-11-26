@@ -137,10 +137,28 @@ fn inferred_pi_sort_tracks_assignments_in_the_domain_declaration() {
     let one = m.st.lv.one();
     let two = m.st.lv.succ(one);
     m.lassign_set(id, two);
-    assert_eq!(m.get_level(pi).unwrap(), two);
+    // `inferForallType` normalizes the level without substituting level assignments.
+    let level = m.get_level(pi).unwrap();
+    assert!(m.st.lv.has_mvar(level));
+    assert_eq!(m.normalize_level(level), two);
     m.restore(saved);
     m.lassign_set(id, one);
-    assert_eq!(m.get_level(pi).unwrap(), one);
+    let level = m.get_level(pi).unwrap();
+    assert_eq!(m.normalize_level(level), one);
+    // A function whose declared type is assigned differently on each branch.
+    let ty = m.st.sort(one);
+    let t = m.new_mvar(ty, MKind::Natural);
+    let E::MVar(t_id) = m.st.get(t) else { unreachable!() };
+    let f = m.push_local_raw(Name::ANON, t, None, BI::Default);
+    let app = m.st.app(f, prop);
+    let saved = m.save();
+    let to_prop = m.st.pi(Name::ANON, BI::Default, ty, prop);
+    m.assign(t_id, to_prop);
+    assert_eq!(m.infer(app).unwrap(), prop);
+    m.restore(saved);
+    let to_type = m.st.pi(Name::ANON, BI::Default, ty, ty);
+    m.assign(t_id, to_type);
+    assert_eq!(m.infer(app).unwrap(), ty);
 }
 
 #[test]
@@ -307,4 +325,63 @@ fn held_points_return_after_the_trail_leaves_them() {
     m.restore(origin);
     assert!(m.goto_point(&third));
     assert_eq!(m.assignment(id), Some(r));
+}
+
+/// A restore undoes the metavariables made since its save point; returning to a held point does not.
+#[test]
+fn restores_undo_the_metavariables_made_since() {
+    let (mut m, _, _, _) = setup();
+    let prop = m.st.prop();
+    let new_id = |m: &mut Meta| { let e = m.new_mvar(prop, MKind::Natural); let E::MVar(i) = m.st.get(e) else { unreachable!() }; i };
+    let kept = new_id(&mut m);
+    let saved = m.save();
+    let point = m.point();
+    let a = new_id(&mut m);
+    let b = new_id(&mut m);
+    m.restore(saved);
+    assert!(!m.undone.0.contains(kept) && m.undone.0.contains(a) && m.undone.0.contains(b));
+    let c = new_id(&mut m);
+    m.goto_point(&point);
+    assert!(!m.undone.0.contains(c));
+    let saved = m.save();
+    let d = new_id(&mut m);
+    m.restore(saved);
+    assert!(m.undone.0.contains(d) && !m.undone.0.contains(c) && m.undone.0.contains(a));
+}
+
+/// A state grew since a saved one when it only made metavariables and assigned some anew; undoing, assigning one of
+/// the saved state's again or renaming one is not growing, nor is a restore that undid one of its metavariables
+/// without going below its trail.
+#[test]
+fn growth_since_a_saved_state_is_new_metavariables_and_assignments() {
+    let (mut m, _, _, _) = setup();
+    let prop = m.st.prop();
+    let new_id = |m: &mut Meta| { let e = m.new_mvar(prop, MKind::Natural); let E::MVar(i) = m.st.get(e) else { unreachable!() }; i };
+    let before = m.save();
+    let made = new_id(&mut m);
+    let s = m.save();
+    let undone = m.undone_below(&s);
+    assert!(m.grew_since(&s, &undone));
+    let a = new_id(&mut m);
+    m.assign(made, prop);
+    m.assign(a, prop);
+    assert!(m.grew_since(&s, &undone));
+    let fresh = m.st.names.of("fresh");
+    m.set_mvar_user_name(a, fresh);
+    assert!(m.grew_since(&s, &undone));
+    let t = m.save();
+    let renamed = m.st.names.of("renamed");
+    m.set_mvar_user_name(made, renamed);
+    assert!(!m.grew_since(&s, &undone));
+    m.restore(t.clone());
+    let other = m.st.sort(crate::level::Level(0));
+    m.reassign_pub(made, other);
+    assert!(!m.grew_since(&s, &undone));
+    m.restore(t);
+    assert!(m.grew_since(&s, &undone));
+    m.restore(s.clone());
+    assert!(m.grew_since(&s, &undone));
+    // Back to before `made`, with no assignment between: the trail stays, the metavariable goes.
+    m.restore(before);
+    assert!(!m.grew_since(&s, &undone));
 }
