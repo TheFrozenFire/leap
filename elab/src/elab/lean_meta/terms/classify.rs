@@ -821,7 +821,7 @@ mod tests {
             let env = layer::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
             let default_ctx: Fun<(), Obj<lean::MetaContext>> = f(rt, "Lean.Meta.instInhabitedContext");
             let mctx = rt.call_fn(default_ctx, ()).unwrap();
-            let ms = meta_state(rt);
+            let ms = meta_state(rt, &[]);
             let cctx = core_context(rt, 1000);
             let cs = core_state(rt, env);
             let ctx = MetaArgs { ctx: mctx.borrow(), state: ms.borrow(), core_ctx: cctx.borrow(), core_state: cs.borrow() };

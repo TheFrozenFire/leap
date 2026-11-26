@@ -98,8 +98,8 @@ pub(super) mod testing {
     }
 
     /// A state cell with Lean's default fields and the engine's initial metavariable context.
-    pub(in crate::elab::lean_meta) fn meta_state<C: crate::core::Core>(rt: &mut Rt<super::super::MetaHost<C>>) -> Obj<StRef<lean::MetaState>> {
-        let context = super::super::state::initial(rt, &[]).expect("the initial metavariable context");
+    pub(in crate::elab::lean_meta) fn meta_state<C: crate::core::Core>(rt: &mut Rt<super::super::MetaHost<C>>, roots: &[crate::expr::Expr]) -> Obj<StRef<lean::MetaState>> {
+        let context = super::super::state::initial(rt, roots).expect("the initial metavariable context");
         let f = super::super::fun(rt, "Lean.Meta.instInhabitedState");
         let f: Fun<(), Obj<lean::MetaState>> = rt.typed_fn(f);
         let mut state = rt.call_fn(f, ()).expect("Lean's default Meta state").into_mut();
