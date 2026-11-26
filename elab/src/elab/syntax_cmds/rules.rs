@@ -227,7 +227,8 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         if let Some(quoted) = quoted {
             native(h, kind, k, name, &[(Pat::Var(*binder), quoted)], out);
         }
-        let range = span([&doc, &attrs, &keyword, &rhs].into_iter());
+        // `withRef (mkNullNode #[tk, rhs])`: the range leaves out the documentation and modifiers.
+        let range = span([&keyword, &rhs].into_iter());
         let selection = span([&keyword, &kind_id].into_iter());
         out.ranges.push((name, range, selection));
         out.decorate(h, name, &doc, &attrs);
@@ -259,9 +260,8 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
             compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
         }
         let name = rules(h, kind, k, compiled, &attrs, out)?;
-        let modifiers = explicit_kind.then_some([&doc, &attrs]);
-        let parts = modifiers.iter().flatten().copied();
-        let range = span(parts.chain(std::iter::once(&keyword)).chain(&alts));
+        // `withRef (mkNullNode #[tk, mkNullNode alts])`: the range leaves out the documentation and modifiers.
+        let range = span(std::iter::once(&keyword).chain(&alts));
         out.ranges.push((name, range, selection));
         if let Some(alts) = pure {
             native(h, kind, k, name, &alts, out);

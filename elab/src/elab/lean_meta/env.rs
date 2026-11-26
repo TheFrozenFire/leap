@@ -4310,6 +4310,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
 /// Imported extension states and constants share their import layers; declaration-local extension versions and
 /// temporary constants belong to this view.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)]) {
+    rt.host.exts.epochs.begin_module();
     rt.host.exts.diagnostic_env = None;
     module_indices(rt);
     let mut visible = FxHashMap::default();
