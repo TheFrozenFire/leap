@@ -366,6 +366,12 @@ fn if_and_by_cases_open_classical() {
     check_project(&[("CompPoly", include_str!("fixtures/classical_if_condition.lean"))]);
 }
 
+/// `show T from e` coerces its body to the expected type, inside its `have`.
+#[test]
+fn show_coerces_its_body() {
+    check_project(&[("CompPoly", include_str!("fixtures/show_coerced_body.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
