@@ -2490,17 +2490,24 @@ mod tests {
 
         let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut rt = Rt::new(TestHost);
-        let (sender, task) = crate::tasks::background_task(&mut rt, |_, n: usize| Ok(Obj::scalar(n))).unwrap();
+        let (sender, task) = crate::tasks::background_task(&mut rt, |_, value: PublishedObj| Ok(value.into_obj())).unwrap();
         let (started, running) = channel();
-        let (finish, release) = channel();
+        let (finish, release) = channel::<PublishedObj>();
         let worker = std::thread::spawn(move || {
             started.send(()).unwrap();
-            sender.finish(release.recv().unwrap());
+            let input = release.recv().unwrap().into_obj();
+            // SAFETY: the new constructor contains only ordinary Lean objects.
+            sender.finish(unsafe { PublishedObj::new(Obj::ctor(0, [input, Obj::scalar(41)], 0)) });
         });
         running.recv_timeout(Duration::from_secs(2)).unwrap();
-        finish.send(41).unwrap();
+        let text = Obj::string("worker input");
+        // SAFETY: an ordinary Lean string has no host state.
+        finish.send(unsafe { PublishedObj::new(text.clone()) }).unwrap();
         let value = (crate::tasks::io_wait().imp)(&mut rt, &[0, task.into_raw() as u64, 0]).unwrap();
-        assert_eq!(value, bx(41) as u64);
+        let value = unsafe { Obj::from_raw(value as O) };
+        assert_eq!(value.borrow().field(0).raw(), text.borrow().raw());
+        assert_eq!(value.borrow().field(1).unbox(), 41);
+        drop(value);
         worker.join().unwrap();
         while crate::prims::uv::run_once(&mut rt).unwrap() {}
     }

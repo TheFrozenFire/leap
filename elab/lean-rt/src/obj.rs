@@ -1011,6 +1011,28 @@ pub enum Any {}
 #[repr(transparent)]
 pub struct Obj<T = Any>(O, std::marker::PhantomData<fn() -> T>);
 
+/// An owned Lean value in transit between runtimes.
+pub struct PublishedObj<T = Any>(Obj<T>);
+
+// SAFETY: construction marks the reachable heap objects for shared reference
+// counting and requires host-specific payloads to be valid on the receiver.
+unsafe impl<T> Send for PublishedObj<T> {}
+
+impl<T> PublishedObj<T> {
+    /// Prepare an object to cross a thread boundary.
+    ///
+    /// # Safety
+    /// The caller owns every positive-count object that marking visits. All reachable
+    /// host payloads and closures must be meaningful on the receiver and safe to drop
+    /// there. Pending tasks and promises belong to the creating scheduler.
+    pub unsafe fn new(object: Obj<T>) -> Self {
+        mark_mt(object.borrow().raw());
+        Self(object)
+    }
+
+    pub fn into_obj(self) -> Obj<T> { self.0 }
+}
+
 impl Obj {
     /// Take over the reference `o` its caller owns.
     #[inline(always)]
