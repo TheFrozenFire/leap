@@ -198,7 +198,7 @@ mod tests {
                 Obj::<lean::PhmNode<lean::Name, V>>::entries(Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<lean::Name, V, lean::PhmNode<lean::Name, V>>>::null())))
             }
             let caches = Obj::<lean::CoreCache>::new(empty(), empty());
-            let state = rt.new_ref(Obj::<lean::CoreState>::new(z(), Obj::small(0), z(), z(), z(), caches, z(), z(), Obj::<Array<Any>>::array_of(std::iter::empty())));
+            let state = rt.new_ref(Obj::<lean::CoreState>::new(z(), Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, z(), z(), Obj::<Array<Any>>::array_of(std::iter::empty())));
             let name = Obj::<lean::Name>::of_str("u");
             let param = constructors::mk_level_param(name.clone());
             let succ = constructors::mk_level_succ(rt, param.clone()).unwrap();
@@ -229,7 +229,7 @@ mod tests {
                         let (expected, actual) = lean_and_host(rt, f, &[], (e.clone(), ctx.borrow(), state.borrow(), Erased)).unwrap();
                         match (expected.borrow().ok(), actual.borrow().ok()) {
                             (Some(x), Some(y)) => assert!(eq(rt, y, x, true).unwrap(), "limit {limit}"),
-                            (None, None) => assert_eq!(expected.borrow().erase().field(0).obj_tag(), actual.borrow().erase().field(0).obj_tag(), "limit {limit}"),
+                            (None, None) => assert_eq!(expected.borrow().error().map(Ref::obj_tag), actual.borrow().error().map(Ref::obj_tag), "limit {limit}"),
                             _ => panic!("one side failed, limit {limit}"),
                         }
                     }
