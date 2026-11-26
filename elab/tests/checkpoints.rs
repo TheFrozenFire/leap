@@ -1277,6 +1277,11 @@ fn namespaced_instance_selection_covers_universes() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_universe_selection.lean"))]);
 }
 
+#[test]
+fn dotted_declarations_use_their_namespace() {
+    check_project(&[("CompPoly", include_str!("fixtures/dotted_declarations.lean"))]);
+}
+
 /// Lean code's `addDecl` exports a private declaration as is under `backward.privateInPublic`: a private definition's
 /// `simps` lemma is visible to public declarations.
 #[test]
