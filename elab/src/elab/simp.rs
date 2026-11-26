@@ -1591,7 +1591,7 @@ impl<C: Core> Elab<C> {
             let l = self.m.instantiate_mvars(lhs);
             proof = self.mk_const_app("propext", &[], &[l, e_new, proof]);
         }
-        if self.has_assignable_mvar(proof) || self.has_assignable_mvar(e_new) {
+        if self.m.has_assignable_mvar(proof) || self.m.has_assignable_mvar(e_new) {
             return Ok(None);
         }
         // `congrArgs` with the extra arguments.
@@ -2829,7 +2829,7 @@ impl<C: Core> Elab<C> {
             } else {
                 let p = me.m.st().apps(val, &ms);
                 let p = me.m.instantiate_mvars(p);
-                if me.has_assignable_mvar(p) {
+                if me.m.has_assignable_mvar(p) {
                     if traces.rewrite {
                         me.trace_simp_theorem(label, perm, REWRITE_TRACE, vec![TracePart::Text(", has unassigned metavariables after unification")])?;
                     }
@@ -2856,7 +2856,7 @@ impl<C: Core> Elab<C> {
             // `Simp.tryTheoremCore`: a theorem's `binderNameHint`s resolved in its instance.
             let hint = me.m.n("binderNameHint");
             let rhs = if me.mentions_any(ty, &[hint]) { me.resolve_binder_name_hint(rhs) } else { rhs };
-            if me.has_assignable_mvar(rhs) {
+            if me.m.has_assignable_mvar(rhs) {
                 if traces.rewrite {
                     me.trace_simp_theorem(label, perm, REWRITE_TRACE, vec![TracePart::Text(", resulting expression has unassigned metavariables")])?;
                 }
@@ -3104,10 +3104,6 @@ impl<C: Core> Elab<C> {
         } else {
             None
         }
-    }
-
-    fn has_assignable_mvar(&mut self, e: Expr) -> bool {
-        self.m.collect_mvars(e).iter().any(|&m| self.m.is_assignable(m))
     }
 
     /// Lean's `synthesizeArgs`: instances synthesized, propositions discharged.

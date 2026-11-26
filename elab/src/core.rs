@@ -321,6 +321,8 @@ pub trait Core: 'static {
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
     fn new_lean_lmvar(&mut self, order: crate::meta::LMVarOrder) -> Level;
+    /// Lean's `hasAssignableMVar`.
+    fn has_assignable_mvar(&self, e: Expr) -> bool;
     fn mdecl(&self, m: u32) -> &MVarDecl;
     fn instantiate_mvar_decl_mvars(&mut self, m: u32);
     /// Declare metavariable `m` anew (`Meta::redeclare_mvar`).
@@ -1093,6 +1095,9 @@ impl Core for Meta {
     }
     fn new_lean_lmvar(&mut self, order: crate::meta::LMVarOrder) -> Level {
         Meta::new_lean_lmvar(self, order)
+    }
+    fn has_assignable_mvar(&self, e: Expr) -> bool {
+        Meta::has_assignable_mvar(self, e)
     }
     fn mdecl(&self, m: u32) -> &MVarDecl {
         Meta::mdecl(self, m)

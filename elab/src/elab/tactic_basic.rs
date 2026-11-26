@@ -1293,7 +1293,7 @@ impl<C: Core> Elab<C> {
         }
         let proof = self.m.st().apps(h, &args);
         let proof = self.m.instantiate_mvars(proof);
-        Ok((!self.has_assignable_mvar_in(proof)).then_some(proof))
+        Ok((!self.m.has_assignable_mvar(proof)).then_some(proof))
     }
 
     /// Lean's `ElimEmptyInductive.elim`: `cases` on `x` leaves only goals with a field that is itself eliminated.

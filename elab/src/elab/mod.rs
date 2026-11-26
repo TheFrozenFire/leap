@@ -1125,10 +1125,6 @@ impl<C: Core> Elab<C> {
         }
         false
     }
-    fn has_assignable_mvar_in(&mut self, e: Expr) -> bool {
-        let ms = self.m.collect_mvars(e);
-        ms.iter().any(|&m| self.m.is_assignable(m))
-    }
 
     fn synthesize_step(&mut self, postpone_on_error: bool) -> R<bool> {
         let pending: Vec<u32> = std::mem::take(&mut self.pending).into_iter().collect();
