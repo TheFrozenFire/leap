@@ -1114,20 +1114,24 @@ pub(super) fn stash_callback<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVer
 /// save point now, and the synchronized depth. The top version stays at its depth, which the callbacks after the
 /// attempt continue. Also returns the synchronized depth before, which the caller's frame goes back to when the
 /// callback ends.
-fn at_engine_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> (O, usize) {
+fn at_engine_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<(O, usize)> {
     let before = rt.host.sync.depth;
     let depth = rt.elab().m.mctx_depth() as usize;
-    if depth_of(m) >= depth { return (m, before); }
+    let current = match meta_depth(m, mctx::DEPTH) {
+        Ok(current) => current as usize,
+        Err(e) => { dec(m); return Err(e); }
+    };
+    if current >= depth { return Ok((m, before)); }
     let c = unsafe {
         let c = copy_ctor(m);
         dec(m);
         ctor_set(c, mctx::DEPTH, bx(depth));
         c
     };
-    record_now(rt, c);
+    if let Err(e) = record_now(rt, c) { dec(c); return Err(e); }
     // The native caller has already raised the engine's depth.
     rt.host.sync.depth = depth;
-    (c, before)
+    Ok((c, before))
 }
 
 /// The metavariable context of a native simp callback's frame: the newest a callback left that the engine still
@@ -1165,7 +1169,7 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     let old = rt.host.sync.versions.remove(1);
     dec(old.obj);
     // The frame's synchronized depth ends with it (`stash_callback`).
-    Ok(at_engine_depth(rt, r).0)
+    Ok(at_engine_depth(rt, r)?.0)
 }
 
 /// A native step that Lean code called (`Simp.Methods.discharge?` from a simproc) runs in its caller's context, the
@@ -1236,7 +1240,7 @@ fn run_continued<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> O {
 pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, roots: &[Expr]) -> R<(O, CallbackCheckpoint)> {
     let m = run_continued(rt, env);
     let r = hand_over(rt, m, roots)?;
-    let (r, depth) = at_engine_depth(rt, r);
+    let (r, depth) = at_engine_depth(rt, r)?;
     let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
     Ok((r, CallbackCheckpoint { depth, seq }))
 }
@@ -1977,15 +1981,15 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     }
     let c = unsafe { copy_ctor(r) };
     dec(r);
-    record_now(rt, c);
+    if let Err(e) = record_now(rt, c) { dec(c); return Err(e); }
     Ok(c)
 }
 
 /// Record `c` (borrowed), a context with what the top version declares, as a version with the engine's save point now.
-fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: O) {
+fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: O) -> R<()> {
     let top = rt.host.sync.versions.last().expect("synchronized context");
     let (open, lmvars, lopen, llog, declared) = (top.open.clone(), top.lmvars.clone(), top.lopen.clone(), top.llog, top.declared.clone());
-    let depth = depth_of(c);
+    let depth = meta_depth(c, mctx::DEPTH)? as usize;
     let n = rt.elab().m.num_mvars();
     let point = rt.elab().m.point();
     inc(c);
@@ -1993,6 +1997,7 @@ fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: O) {
     let pending = pending_of(rt);
     rt.host.sync.record(Version { obj: c, point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, llog, depth, declared, renamed, pending });
     rt.host.sync.scanned_revision = None;
+    Ok(())
 }
 
 /// `m` (consumed) with the counters `exprs` and `levels`.
@@ -2039,7 +2044,7 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<
     } else {
         None
     };
-    let r = new.map_or(r, |r| { record_now(rt, r); r });
+    if let Some(new) = new && let Err(e) = record_now(rt, new) { dec(new); return Err(e); }
     if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
     Ok(r)
 }
