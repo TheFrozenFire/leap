@@ -345,7 +345,7 @@ impl Meta {
         for i in repeated {
             self.env.point(i);
         }
-        self.import_revision = (self.env.revision(), self.env.len());
+        self.import_revision = Some((self.env.revision(), self.env.len()));
         self.loaded = Some(modules.loaded(m));
         if self.visible.as_ref() == Some(&visible) {
             return;

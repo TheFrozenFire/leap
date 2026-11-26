@@ -208,11 +208,13 @@ impl Meta {
             (self.inst_trie.clone(), self.local.environment())
         };
         let xcands = self.xcands.environment(info.instances.len());
+        // The environment after import has the constant index as the imports left it.
+        let (revision, constants) = match self.import_revision {
+            Some(after_import) if imported => after_import,
+            _ => (self.env.revision(), self.env.len()),
+        };
         Environment {
-            exporting: self.exporting,
-            // The environment after import has the constant index as the imports left it.
-            revision: if imported { self.import_revision.0 } else { self.env.revision() },
-            constants: if imported { self.import_revision.1 } else { self.env.len() },
+            exporting: self.exporting, revision, constants,
             visible_constants: self.visible_constants.clone(),
             xcache: self.xcache.environment(), xcands, local, info, modules: self.modules.clone(),
             wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank: self.import_rank.clone(), trie, visible, loaded,

@@ -1460,8 +1460,9 @@ pub struct Meta {
     /// (`importEnv?`), which has the current module's constants its own lineage added (the constant index from
     /// `import_revision`) and none of the module's entries.
     pub visible_constants: Option<crate::modules::ModuleSet>,
-    /// The constant index right after the current module's imports (`enter_module`): its revision and length.
-    import_revision: (usize, usize),
+    /// The constant index right after the current module's imports (`enter_module`): its revision and length; before
+    /// a module, every constant is an import.
+    import_revision: Option<(usize, usize)>,
     /// The modules the current module's environment has, all when none (`Modules::loaded`).
     pub loaded: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.
@@ -1647,7 +1648,7 @@ impl Meta {
             entry_journals: Default::default(),
             visible: None,
             visible_constants: None,
-            import_revision: (0, 0),
+            import_revision: None,
             loaded: None,
             import_all_modules: Vec::new(),
             exporting: true,
