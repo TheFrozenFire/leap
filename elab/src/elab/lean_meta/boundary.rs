@@ -1697,7 +1697,6 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
     let lean = match msg {
         Msg::Text => "Leap.throwText",
         Msg::Instance { kind, .. } => kind.function(),
-        Msg::ForwardHint { .. } => "Leap.throwForwardHint",
         Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
         Msg::DeprecatedArg { .. } => "Leap.throwDeprecatedArg",
         Msg::InvalidNamedArg { .. } => "Leap.throwInvalidNamedArg",
@@ -1725,10 +1724,6 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
             };
             args.push(State(extra));
             args
-        }
-        Msg::ForwardHint { head, prefix, ty, suffix } => {
-            let arg = ty.map_or(bx(0), |e| super::env::some(expr(&mut rt.host, e).into_raw()));
-            vec![State(super::syntax::to_lean(&mut rt.host, head)), State(mk_string(prefix)), State(arg), State(mk_string(suffix))]
         }
         Msg::PatternCount { expected, patterns } => {
             let pats = patterns.iter().map(|p| super::syntax::to_lean(&mut rt.host, p)).collect::<Vec<_>>();
