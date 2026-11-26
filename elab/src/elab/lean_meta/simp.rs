@@ -58,13 +58,13 @@ fn congr_view<C: Core>(rt: &mut Rt<H<C>>, state: env::State) -> R<CongrView> {
     let to_u32 = |n: Ref<'_, Nat>| nat_value(n.raw()).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
     let mut view = FxHashMap::default();
     for pair in entries.iter() {
-        let head = native_name(&mut rt.host, pair.fst().raw());
+        let head = super::syntax::native_name_ref(&mut rt.host, pair.fst());
         let theorems: Vec<_> = pair.snd().iter().map(|thm| {
             // `SimpCongrTheorem`: theorem name, function name, hypothesis positions and priority.
-            let name: Ref<'_, LeanName> = unsafe { thm.obj_field(0, 4, 0) };
-            let hyps: Ref<'_, Array<Nat>> = unsafe { thm.obj_field(0, 4, 2) };
-            let prio: Ref<'_, Nat> = unsafe { thm.obj_field(0, 4, 3) };
-            crate::info::CongrThm { name: native_name(&mut rt.host, name.raw()), hyps: hyps.iter().map(to_u32).collect(), prio: to_u32(prio) }
+            let name = super::syntax::native_name_ref(&mut rt.host, unsafe { thm.field(0).cast() });
+            let hyps: Ref<'_, Array<Nat>> = unsafe { thm.field(2).cast() };
+            let prio = to_u32(unsafe { thm.field(3).cast() });
+            crate::info::CongrThm { name, hyps: hyps.iter().map(to_u32).collect(), prio }
         }).collect();
         view.insert(head, Rc::from(theorems));
     }
