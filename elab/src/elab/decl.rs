@@ -1526,9 +1526,16 @@ impl<C: Core> Elab<C> {
                     let body_stx = me.decl_value_term(kind, val, unsafe_, header)?;
                     // The body, instantiated, in the info trees for the unused variables linter (`mkBodyInfo`).
                     me.with_incremental_body(val, |me| me.with_body_info(&body_stx, |me| {
-                        let v = me.elab_ensuring(&body_stx, Some(ty))?;
-                        me.synthesize(Postpone::No)?;
-                        Ok(me.m.instantiate_mvars(v))
+                        // An exposed body is elaborated in the public scope, which looks constants up as importers
+                        // see them: a definition whose body is not exposed does not unfold.
+                        let view = if me.module_file && me.exporting() { me.m.enter_view(true) } else { None };
+                        let v = (|| {
+                            let v = me.elab_ensuring(&body_stx, Some(ty))?;
+                            me.synthesize(Postpone::No)?;
+                            Ok(me.m.instantiate_mvars(v))
+                        })();
+                        me.m.leave_view(view);
+                        v
                     }))
                 }));
                 (me.async_branch, me.async_proof) = saved;

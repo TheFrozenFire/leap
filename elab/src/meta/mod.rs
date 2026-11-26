@@ -3294,11 +3294,11 @@ impl Meta {
         self.exporting = saved.exporting;
     }
 
-    /// Put the module's exported view in force when `exported` and the current module is a `module` file, as
-    /// Lean's `isExporting` environment looks constants up, and the declaration's otherwise. Each view has its own
+    /// Put the module's exported view in force when `exported` and the current module is a `module` file, and the
+    /// declaration's otherwise. Each view has its own
     /// reduction state, kept while the other is in force and taken up again while what it depends on stays
     /// (`ViewStamp`); the replay log stays with the declaration's view.
-    pub(crate) fn switch_view(&mut self, exported: bool) {
+    fn switch_view(&mut self, exported: bool) {
         let exported = exported && self.is_export_module();
         if self.exported_lookup == exported {
             return;

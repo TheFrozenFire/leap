@@ -361,7 +361,6 @@ impl Meta {
         }
         self.import_revision = Some((self.env.revision(), self.env.len()));
         self.loaded = Some(modules.loaded(m));
-        self.switch_view(self.exporting);
         if self.visible.as_ref() == Some(&visible) {
             return;
         }
