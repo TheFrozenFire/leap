@@ -1617,9 +1617,11 @@ impl<C: Core> Elab<C> {
     // Elaboration entry points.
 
     /// Postpone if `e` (instantiated) is a metavariable.
+    /// Lean's `tryPostponeIfMVar`: postpone when `e`'s reducible weak head normal form is a metavariable application
+    /// (`isMVarApp`), as `ToType X` is while its concrete category instance is pending.
     pub fn try_postpone_if_mvar(&mut self, e: Expr) -> R<()> {
         if self.may_postpone {
-            let e = self.m.instantiate_mvars(e);
+            let e = self.m.whnf_r(e)?;
             if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(e)), E::MVar(_)) {
                 return Err(Ex::Postpone);
             }
@@ -1736,6 +1738,7 @@ impl<C: Core> Elab<C> {
         match self.lean_meta_expand_dependency_macro(stx) {
             Some(Ok(x)) => Ok(Some(x)),
             Some(Err(e)) => Err(e),
+            None if k == self.k.assumption_term => self.lean_meta_expand_imported_macro(stx).transpose(),
             None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
             None if k == self.k.struct_inst => self.struct_inst_macro(stx),
             None if k == self.k.show_term => {
@@ -1901,10 +1904,8 @@ impl<C: Core> Elab<C> {
     fn blocks_implicit_lambda(&self, stx: &Syntax) -> bool {
         let k = stx.kind();
         let kk = &self.k;
-        if k == kk.paren {
-            return self.blocks_implicit_lambda(&stx.arg(1));
-        }
-        if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription || k == kk.hole || k == kk.synthetic_hole {
+        // The parenthesis elaborator performs its expansion before deciding on an implicit lambda for the result.
+        if k == kk.paren || k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription || k == kk.hole || k == kk.synthetic_hole {
             return true;
         }
         // `isTacticBlock` and `isExplicitApp`.
