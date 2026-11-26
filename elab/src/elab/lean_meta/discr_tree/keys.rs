@@ -6,8 +6,8 @@ use lean_rt::view::{Array, IoResult};
 
 type KeyResult = Prod<lean::DiscrKey, Array<lean::Expr>>;
 
-fn result(key: Obj<lean::DiscrKey>, args: Vec<Obj<lean::Expr>>) -> Obj<IoResult<KeyResult>> {
-    Obj::<IoResult<KeyResult>>::ok(Obj::pair(key, Obj::array_of(args.into_iter())))
+fn result(key: Obj<lean::DiscrKey>, args: Vec<Ref<'_, lean::Expr>>) -> Obj<IoResult<KeyResult>> {
+    Obj::<IoResult<KeyResult>>::ok(Obj::pair(key, Obj::array_of(args.into_iter().map(Ref::to_owned))))
 }
 
 fn stuck<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj<IoResult<KeyResult>>> {
@@ -55,7 +55,7 @@ pub(super) fn key_args_in<C: Core>(
     let mut head = e;
     let mut args = Vec::new();
     while let ExprView::App(app) = head.view(rt)? {
-        args.push(app.arg(rt)?.to_owned());
+        args.push(app.arg(rt)?);
         head = app.fn_(rt)?;
     }
     let key = match head.view(rt)? {
@@ -85,8 +85,8 @@ pub(super) fn key_args_in<C: Core>(
                         .unwrap_or(usize::MAX);
                     let len = args.len();
                     for i in start.min(len)..end.min(len) {
-                        let arg = &args[len - 1 - i];
-                        if (super::super::handles::expr_flags(rt, arg.borrow().erase())? >> 41) & 1
+                        let arg = args[len - 1 - i];
+                        if (super::super::handles::expr_flags(rt, arg.erase())? >> 41) & 1
                             != 0
                         {
                             return stuck(rt);
@@ -123,7 +123,7 @@ pub(super) fn key_args_in<C: Core>(
             ));
         }
         ExprView::Proj(proj) => {
-            args.insert(0, proj.struct_(rt)?.to_owned());
+            args.insert(0, proj.struct_(rt)?);
             Obj::proj(
                 proj.type_name(rt)?.to_owned(),
                 proj.idx(rt)?.to_owned(),
@@ -133,7 +133,7 @@ pub(super) fn key_args_in<C: Core>(
         ExprView::ForallE(binder) => {
             return Ok(result(
                 Obj::arrow(),
-                vec![binder.binder_type(rt)?.to_owned()],
+                vec![binder.binder_type(rt)?],
             ));
         }
         _ => return Ok(result(Obj::other(), Vec::new())),
