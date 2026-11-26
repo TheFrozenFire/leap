@@ -3020,6 +3020,12 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let t = self.m.infer(h)?;
             let t = self.m.instantiate_mvars(t);
+            if !self.m.is_prop(t)? {
+                return self.throw_msg(crate::md![
+                    "Invalid simp theorem: Expected a proposition, but found",
+                    crate::meta::msg_data::MsgData::Indent(t),
+                ]);
+            }
             let mut out = Vec::new();
             self.preprocess_go(h, t, inv, global, &mut out)?;
             Ok(out)
@@ -3103,9 +3109,6 @@ impl<C: Core> Elab<C> {
                 return self.preprocess_go(r, args[1], inv, global, out);
             }
             _ => {
-                if !self.m.is_prop(t)? {
-                    return Ok(());
-                }
                 if inv {
                     return self.throw_msg(crate::md![
                         "Invalid `←` modifier: Cannot be applied to a rule that rewrites to `True`",
