@@ -29,3 +29,9 @@ example : twoPlain = 2 := by simp [SuppressedDecls.base]
 @[local simp] def SuppressedDecls.two : Nat := base + 1
 
 example : SuppressedDecls.two = 2 := by simp [SuppressedDecls.base]
+
+open scoped Classical in
+def ofPropPlain (p : Prop) : Nat := if p then 1 else 0
+
+open scoped Classical in
+def SuppressedDecls.ofProp (p : Prop) : Nat := if p then 1 else 0
