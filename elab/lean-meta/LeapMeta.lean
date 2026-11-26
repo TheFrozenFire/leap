@@ -1659,6 +1659,11 @@ def termChecksDeprecation (ctx : Term.Context) : Bool :=
 def isDeprecatedSyntax (env : Environment) (kind : SyntaxNodeKind) : Bool :=
   (deprecatedSyntaxExt.getState env).contains kind
 
+/-- `liftMacroM`'s traces of an expansion's `Macro.State.traceMsgs` (newest first): each as `trace` adds it. -/
+def macroTraces (s : FrameSpec) (msgs : List (Name × String)) : IO (Out Unit) :=
+  runFrame s do
+    msgs.reverse.forM fun (cls, msg) => trace cls fun _ => msg
+
 def checkTacticSyntaxDeprecation (s : FrameSpec) : IO (Out Unit) :=
   runFrame s do
     let ctx ← readThe Term.Context

@@ -1415,3 +1415,9 @@ fn decide_kernel_checks_its_lemma_in_the_tactic() {
 fn check_app_type_mismatch_in_its_context() {
     check_project(&[("CompPoly", include_str!("fixtures/check_app_type_mismatch_context.lean"))]);
 }
+
+/// A macro's `Macro.trace` messages are traced after its expansion.
+#[test]
+fn macro_trace_messages_are_traced() {
+    check_project(&[("Aeneas", include_str!("fixtures/macro_trace_messages.lean"))]);
+}
