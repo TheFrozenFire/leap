@@ -399,7 +399,7 @@ pub fn main(args: &[String]) {
 #[allow(clippy::too_many_arguments)]
 fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export, namespaces: &crate::name::NameSet, module: &str, lo: usize, hi: usize, text: &str, lines: &[Value], rel: &str, st: &mut Stats) {
     st.files += 1;
-    e.module = e.m.st.names.of(module);
+    e.module = crate::meta::discr::parse_name(&mut e.m.st.names, module);
     // The environment and the meta layer's entries as the module sees them.
     e.m.enter_module(e.module);
     let (view, order) = (e.m.module_view(), e.m.module_import_order());

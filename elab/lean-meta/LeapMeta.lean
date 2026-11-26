@@ -1256,24 +1256,9 @@ def throwStuckInstance (type : Expr) (extra? : Option MessageData) : MetaM Unit 
     | throwError "typeclass instance problem is stuck, it is often due to metavariables{indentExpr type}{extra}"
   throwError m!"typeclass instance problem is stuck{indentExpr type}{note}{extra}"
 
-def throwForwardHint (head : Syntax) (before : String) (ty : Option Expr) (after : String) : MetaM Unit := do
-  let arg : MessageData := ty.map (fun e => m!"`{e}`") |>.getD .nil
-  let reason := toMessageData before ++ arg ++ toMessageData after
-  throwError "`{head}` is not a valid `do←` wrapper: {reason}. The wrapper must have type `(… → m α) → m α` for some `α` that is universally quantified in the wrapper's signature and does not appear elsewhere."
-
 def throwMatchPatternCount (expected : Nat) (patterns : Array Syntax) : MetaM Unit := do
   Meta.Match.throwIncorrectNumberOfPatternsAt (← getRef)
     (if patterns.size < expected then "Not enough" else "Too many") expected patterns.size patterns.toList
-
-def throwDoDependentMatch (block result : Expr) : MetaM Unit := do
-  throwError "Dependent match is not supported when the result type of the `do` block \
-    {indentExpr block}\n is different to the result type of the `match` \
-    {indentExpr result}"
-
-def throwDoRefinedResult (expected monadic : Expr) : MetaM Unit := do
-  throwError "Could not determine dependently-refined result type of `do` block.\n
-        Expected type {expected} was not def eq to {monadic}"
-
 
 def throwSimpaOccurs (term goal : Expr) : MetaM Unit :=
   throwError "Occurs check failed: Expression{indentExpr term}\ncontains the goal {goal}"
@@ -1509,12 +1494,6 @@ def throwInferredDefEqAttr (cause : MetaM Unit) (decl : Expr) : MetaM Unit := do
   catch e =>
     throwError m!"Theorem {decl.constName!} has a `rfl`-proof but could not be validated \
       as a definitional equality:{indentD e.toMessageData}"
-
-def throwMutualCodomain (first lhs other rhs : Expr) : MetaM Unit := do
-  withOptions (pp.sanitizeNames.set · false) do
-    throwError m!"invalid mutual definition, result types must be in the same universe level, resulting type " ++
-      m!"for `{first.constName!}` is{indentExpr lhs} : {← inferType lhs}\n" ++
-      m!"and for `{other.constName!}` is{indentExpr rhs} : {← inferType rhs}"
 
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
@@ -2355,16 +2334,31 @@ def attributeUseError (env : Environment) (name : Name) : Option String := Id.ru
 def attributeApplicationTime (env : Environment) (n : Name) : IO AttributeApplicationTime :=
   return (getAttributeImpl env n).toOption.map (·.applicationTime) |>.getD .afterTypeChecking
 
-/-- `env` after the scope operations `ops` on scoped extension `ext`, in order: `pushScope` (0), `popScope` (1),
-`activateScoped ns` (2) or `setDelimitsLocal depth` (3), as Lean's `section`, `namespace`, `end`, `open` and `in`
-make them. -/
+/-- Apply pending scope operations to a scoped extension's stack in one environment update. -/
 def scopeOps (env : Environment) (ext : ScopedEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState)
     (ops : Array (Nat × Name × Nat)) : Environment :=
-  ops.foldl (init := env) fun env (op, ns, depth) => match op with
-    | 0 => ext.pushScope env
-    | 1 => ext.popScope env
-    | 2 => ext.activateScoped env ns
-    | _ => ext.setDelimitsLocal env depth
+  ext.ext.modifyState (asyncMode := .local) env fun s =>
+    let stateStack := ops.foldl (init := s.stateStack) fun stack (op, ns, depth) =>
+      match stack with
+      | [] => []
+      | top :: rest =>
+        match op with
+        | 0 => { top with delimitsLocal := true } :: stack
+        | 1 => if rest.isEmpty then stack else rest
+        | 2 =>
+          if top.activeScopes.contains ns then stack
+          else
+            let state := match s.scopedEntries.map.find? ns with
+              | some entries => entries.foldl ext.descr.addEntry top.state
+              | none => top.state
+            { top with state, activeScopes := top.activeScopes.insert ns } :: rest
+        | _ => nonDelimiting depth stack
+    { s with stateStack }
+where
+  nonDelimiting : Nat → List (ScopedEnvExtension.State EnvExtensionState) → List (ScopedEnvExtension.State EnvExtensionState)
+    | 0, stack => stack
+    | _, [] => []
+    | n + 1, top :: rest => { top with delimitsLocal := false } :: nonDelimiting n rest
 
 /-- Parser-category membership in the environment of a pre-parsed declaration. -/
 def parserCategoryContains (env : Environment) (category kind : Name) : Bool :=
@@ -2934,6 +2928,18 @@ unsafe def reducibilityEntries (env : Environment) (n : Name) (status : String) 
   if scope.isAnonymous && (env.getModuleIdxFor? n).isNone then
     return #[recordEntry reducibilityCoreExt.name (n, status)]
   return #[recordEntry reducibilityExtraExt.ext.name (scopedEntry scope (n, status))]
+
+/-- Install a prepared reducibility status in the current local scope. -/
+unsafe def addLocalReducibilityEntry (env : Environment) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let #[r] := entries | throw <| IO.userError "expected one reducibility entry"
+  let entry : Name × ReducibilityStatus ←
+    if r.ext == reducibilityCoreExt.name then
+      pure (unsafeCast r.entry)
+    else do
+      let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry (Name × ReducibilityStatus))
+        | throw <| IO.userError "unexpected namespace on a local reducibility entry"
+      pure e
+  return (reducibilityExtraExt.addLocalEntry env entry, reducibilityExtraExt.ext.toEnvExtension.idx)
 
 /-- Declaration `n` in a tag extension: `meta` (0), `noncomputable` (1), an auxiliary recursor (2), a constructor
 eliminator (3, `sparseCasesOnExt`), matcher-like (4), `defeq` (5) or `backward_defeq` (6). -/

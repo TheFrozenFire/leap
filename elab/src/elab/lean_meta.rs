@@ -3471,14 +3471,6 @@ impl<C: Core> Elab<C> {
         Some(done.and_then(|()| self.commit_aux_since(before)))
     }
 
-    /// Whether a dependency or the module declares a command elaborator for the kind of `stx`.
-    pub(super) fn has_lean_meta_user_command(&mut self, stx: &crate::parse::stx::Stx) -> bool {
-        let Some(k) = stx.node_kind() else { return false };
-        let Some(mut meta) = Meta::enter(self) else { return false };
-        let key = NameKey(syntax::lean_name(&mut meta.rt.host, k));
-        !meta.imported(Table::Commands, key).is_empty()
-    }
-
     /// Lean's `elabCommandUsing` with the command elaborators a dependency or the module declares for the kind of
     /// `stx`, which come before Lean's own (the native elaborator's) in `commandElabAttribute`'s entries: `None`
     /// when there are none or all of them decline (`unsupportedSyntax`).
