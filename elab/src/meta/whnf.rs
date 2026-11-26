@@ -1598,6 +1598,31 @@ mod tests {
     }
 
     #[test]
+    fn k_like_recursor_reduction_raises_the_error_inferring_its_major_raises() {
+        // Lean's `toCtorWhenK` infers the major premise's type: a major of no type fails the reduction, as it does.
+        let (mut m, _) = nat_variable();
+        let induct = m.n("Unit'");
+        let ctor = m.n("Unit'.mk");
+        let rec = m.n("Unit'.rec");
+        let ty = m.st.prop();
+        let minor = m.st.bvar(0);
+        let inner = m.st.lam(Name::ANON, BI::Default, ty, minor);
+        let rhs = m.st.lam(Name::ANON, BI::Default, ty, inner);
+        m.env.push(crate::env::Const {
+            name: rec, lparams: vec![], ty, unsafe_: false,
+            kind: Kind::Rec { all: vec![induct], nparams: 0, nindices: 0, nmotives: 1, nminors: 1,
+                rules: vec![crate::env::RecRule { ctor, nfields: 0, rhs }], k: true },
+        });
+        let undeclared = m.n("undeclared");
+        let major = m.st.cnst(undeclared, &[]);
+        let branch_name = m.n("branch");
+        let branch = m.st.cnst(branch_name, &[]);
+        let rec = m.st.cnst(rec, &[]);
+        let call = m.st.apps(rec, &[ty, branch, major]);
+        assert!(m.whnf_core(call).is_err());
+    }
+
+    #[test]
     fn smart_unfolding_reduces_only_marked_matches_and_stops_at_the_selected_alt() {
         let (mut m, x) = nat_variable();
         let bad = mark(&mut m, "sunfoldMatch", x);

@@ -913,7 +913,7 @@ impl<C: Core> Elab<C> {
             return Ok(h1);
         }
         let ty = self.m.infer(h2)?;
-        let ty = self.whnf_d(ty);
+        let ty = self.whnf_d(ty)?;
         let Some((alpha, a, b)) = self.eq_args(ty) else {
             return self.throw_msg(crate::md!["AppBuilder for `Eq.rec`, equality proof expected", MsgData::indent_expr(h2)]);
         };
