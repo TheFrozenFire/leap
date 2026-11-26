@@ -1783,8 +1783,6 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
                 fixed.push(State(bx(*n)));
             } else if let crate::meta::LeanThrow::CalcEndpoint { right } = lean {
                 fixed.push(State(bx(usize::from(*right))));
-            } else if let crate::meta::LeanThrow::ShowDefEq { many } = lean {
-                fixed.push(State(bx(usize::from(*many))));
             } else if let crate::meta::LeanThrow::LValUnusableParameter { allow_named, coerced, .. } = lean {
                 fixed.push(State(bx(usize::from(*allow_named))));
                 fixed.push(State(bx(usize::from(*coerced))));

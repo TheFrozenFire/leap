@@ -279,8 +279,6 @@ pub enum LeanThrow {
     RewriteEquations(Name, bool),
     IntroAnnotation,
     SubstInvalidEq,
-    ChangeDefEq,
-    ShowDefEq { many: bool },
     MutualCodomain,
     /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
     ResolveLVal,
@@ -411,8 +409,6 @@ impl LeanThrow {
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
-            LeanThrow::ChangeDefEq => "Leap.throwChangeDefEq",
-            LeanThrow::ShowDefEq { .. } => "Leap.throwShowDefEq",
         }
     }
 }

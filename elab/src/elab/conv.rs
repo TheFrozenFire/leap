@@ -289,7 +289,7 @@ impl<C: Core> Elab<C> {
                 let g = me.main_goal(goals)?;
                 let (lhs, _) = me.conv_sides(g)?;
                 let mark = me.m.num_mvars() as u32;
-                let lhs = me.elab_change(&stx.arg(1), lhs, crate::meta::LeanThrow::ChangeDefEq)?;
+                let lhs = me.elab_change(&stx.arg(1), lhs, super::tactic_basic::ChangeError::Change)?;
                 let pending = me.fresh_term_mvars(lhs, mark);
                 me.log_unassigned_and_abort(&pending)?;
                 me.conv_change_lhs(lhs, goals)
