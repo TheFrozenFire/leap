@@ -1471,3 +1471,11 @@ fn eta_arguments_take_fresh_names() {
 fn tactic_steps_are_traced() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_elab_step_trace.lean"))]);
 }
+
+/// A constructor's unassigned metavariables become fields (`extraCtorParams`), the constructor's own parameters
+/// excepted: a field whose type is such a parameter's metavariable keeps it, and the declaration reports what it could
+/// not synthesize.
+#[test]
+fn extra_ctor_params_except_ctor_params() {
+    check_project(&[("CompPoly", include_str!("fixtures/ctor_param_mvar_field.lean"))]);
+}
