@@ -1337,10 +1337,13 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, 
             h.elab_held().m.st().mdata(kv, x)
         }
         tags::PROJ => {
+            let index = f(1);
+            let Some(index) = index.is_scalar().then(|| index.unbox()).and_then(|i| u32::try_from(i).ok()) else {
+                return trap("projection index exceeds 32 bits");
+            };
             let s = native_name(h, f(0).raw());
-            let i = f(1);
             let y = to_expr_go(h, f(2), memo)?;
-            h.elab_held().m.st().mk(E::Proj(s, i.unbox() as u32, y))
+            h.elab_held().m.st().mk(E::Proj(s, index, y))
         }
         _ => return trap(format!("an object with tag {t} as a term")),
     };

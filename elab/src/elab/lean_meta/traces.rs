@@ -48,6 +48,28 @@ pub(super) fn retain_frame_traces<C: Core>(rt: &mut Rt<MetaHost<C>>, traces: O) 
     result
 }
 
+/// Traces from a declaration elaborator belong to the calling command's trace state.
+pub(super) fn with_command_traces<C: Core, T>(
+    rt: &mut Rt<MetaHost<C>>, state: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T,
+) -> lean_rt::interp::R<T> {
+    let outer = std::mem::take(&mut rt.elab().traces);
+    let outer_floor = std::mem::replace(&mut rt.elab().trace_floor, 0);
+    let result = f(rt);
+    rt.elab().trace_floor = outer_floor;
+    if let Some(traces) = std::mem::replace(&mut rt.elab().traces, outer).0 {
+        if !traces.entries.is_empty() {
+            let entries = env::State(lean_rt::prims::array::mk_array(
+                &traces.entries.into_iter().map(env::State::into_object).collect::<Vec<_>>(),
+            ));
+            let state = unsafe { cell_val(state) };
+            let append = fun(rt, "Leap.appendNativeCommandTraces");
+            let out = rt.call_borrowing(append, &[unsafe { *state } as u64, entries.0 as u64])?;
+            dec(unsafe { std::ptr::replace(state, out as O) });
+        }
+    }
+    Ok(result)
+}
+
 #[derive(Default)]
 struct Captured {
     entries: Vec<env::State>,
@@ -110,6 +132,7 @@ pub(in crate::elab) enum Part<'a> {
     Default(Expr, &'a [Name]),
     Exception(&'a crate::meta::Ex),
     Syntaxes(&'a [Syntax]),
+    Goal(u32),
 }
 
 impl Part<'_> {
@@ -169,6 +192,10 @@ impl Part<'_> {
                 (15, ex)
             }
             Self::Syntaxes(ss) => (16, arr(&ss.iter().map(|s| syntax::to_lean(host, s)).collect::<Vec<_>>())),
+            Self::Goal(g) => {
+                let mvar = rt.elab().m.st().mvar(g);
+                (17, handles::expr(&mut rt.host, mvar).into_raw())
+            }
         };
         Ok(syntax::mk(tag, &[field]))
     }
@@ -327,6 +354,7 @@ impl<C: Core> Elab<C> {
                 },
                 Part::Values(vs) => roots.extend(vs.values()),
                 Part::Defaults(ds) => roots.extend(ds.iter().map(|d| d.2)),
+                Part::Goal(g) => roots.push(self.m.st().mvar(*g)),
                 _ => {}
             }
         }

@@ -184,6 +184,11 @@ fn section_instances_check_with_kernel() {
     check_project(&[("CompPoly", include_str!("fixtures/section_instance_kernel_check.lean"))]);
 }
 
+#[test]
+fn kernel_rejects_projection_indices_wider_than_u32() {
+    check_project(&[("CompPoly", include_str!("fixtures/wide_projection_index.lean"))]);
+}
+
 /// A fresh `MetaM` names its metavariables from its own context's counters, as stock's does (`#eval`, `run_meta`).
 #[test]
 fn fresh_contexts_name_metavariables_from_their_counters() {
@@ -530,6 +535,13 @@ fn realizations_replay_their_constants_and_records() {
     check_project(&[("CompPoly", include_str!("fixtures/realization_replay.lean"))]);
 }
 
+/// An equation getter can return a previously declared theorem. Using it on a proof branch
+/// leaves the theorem visible from other branches.
+#[test]
+fn registered_equation_remains_visible_after_async_proof() {
+    check_project(&[("CompPoly", include_str!("fixtures/registered_equation_visibility.lean"))]);
+}
+
 /// Natively realized equation lemmas are visible to Lean code's `contains` and `find?` where Lean's `realizeConst`
 /// makes them visible: not after the command that realized them left its environment, and once Lean code asks.
 #[test]
@@ -641,7 +653,7 @@ fn incompatible_module_is_stood_in() {
     let root = row("CompPoly");
     assert_eq!((&root["status"], &root["onStandIns"]), (&"built".into(), &true.into()), "{root}");
     let imports = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &leap_elab::artifact::of_hex(root["artifact"].as_str().unwrap()).unwrap()).unwrap();
-    assert_eq!(imports.header.manifest.iter().find(|i| i.module == "CompPoly.Data.Classes.LawfulBEq").map(|i| (i.hash, i.stand_in)), Some((hash, true)));
+    assert_eq!(imports.manifest().unwrap().iter().find(|i| i.module == "CompPoly.Data.Classes.LawfulBEq").map(|i| (i.hash, i.stand_in)), Some((hash, true)));
 }
 
 /// A project module that imports only Lean sees Lean's notations alone, as stock does, though modules of its project
@@ -1107,6 +1119,19 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// `suppress_compilation`'s local command elaborator of declarations, a dependency's, elaborates the module's
+/// declarations as stock does: a declaration named `A.b` inside namespace `A`, each `def` noncomputable, and the local
+/// attributes Lean's `elabDeclaration` gives in force.
+#[test]
+fn suppress_compilation_elaborates_declarations() {
+    check_project(&[("CompPoly", include_str!("fixtures/suppress_compilation.lean"))]);
+}
+
+#[test]
+fn direct_declaration_uses_the_callers_command_state() {
+    check_project(&[("CompPoly", include_str!("fixtures/forwarded_declaration.lean"))]);
+}
+
 /// A synchronous `addDecl` of a decidability instance applied to its arguments in the wrong order is refused, as
 /// stock refuses it, for a concrete instance and for an instance hypothesis over a relation; in order, it is accepted.
 /// Lean code's synchronous `addDecl` of `Nat.decLt` with its arguments swapped, at a `Π` type and at `DecidableRel`,
@@ -1175,6 +1200,18 @@ fn convert_ignores_instance_failures_in_lean_elaborators() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_ignored_instance_failure.lean"))]);
 }
 
+/// The instance check after a `CoeFun` answer compares beta-reduced argument types, as Lean's `checkApp` does.
+#[test]
+fn instance_check_compares_beta_reduced_argument_types() {
+    check_project(&[("CompPoly", include_str!("fixtures/coe_fun_dependent_outer_mvar.lean"))]);
+}
+
+/// `simp` refuses a rewrite whose proof keeps an assignable universe metavariable.
+#[test]
+fn simp_refuses_rewrites_leaving_universe_metavariables() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_level_mvar_rewrite.lean"))]);
+}
+
 /// A structure named `A.B` elaborates inside namespace `A` through its last attribute: `mk_iff` names its theorem
 /// there.
 #[test]
@@ -1226,4 +1263,49 @@ fn fun_info_at_level_metavariables() {
 #[test]
 fn split_ifs_does_not_reuse_then_branch_results() {
     check_project(&[("CompPoly", include_str!("fixtures/split_ifs_branch_cache.lean"))]);
+}
+
+/// `convert` makes the instance it could not synthesize a new goal when its function is an overloaded name.
+#[test]
+fn convert_collects_instance_goals_of_an_overloaded_function() {
+    check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
+}
+
+/// A namespaced instance's selection range is its whole `declId`, universe parameters included.
+#[test]
+fn namespaced_instance_selection_covers_universes() {
+    check_project(&[("CompPoly", include_str!("fixtures/instance_universe_selection.lean"))]);
+}
+
+/// Lean code's `addDecl` exports a private declaration as is under `backward.privateInPublic`: a private definition's
+/// `simps` lemma is visible to public declarations.
+#[test]
+fn private_in_public_lean_add_decl() {
+    check_project(&[("CompPoly", include_str!("fixtures/private_in_public_simps.lean"))]);
+}
+
+/// A term postpones when its expected type's reducible weak head normal form is a metavariable application.
+#[test]
+fn postpone_at_reducible_mvar_head() {
+    check_project(&[("CompPoly", include_str!("fixtures/postpone_reducible_mvar_head.lean"))]);
+}
+
+/// A metavariable Lean's `elimMVarDeps` declared keeps its `numScopeArgs`, so the engine's constant approximation of
+/// an application of it to arguments that differ (`isDefEqMVarSelf`) applies after more abstractions.
+#[test]
+fn lean_mvar_decl_keeps_scope_args() {
+    check_project(&[("CompPoly", include_str!("fixtures/qq_match_scope_args.lean"))]);
+}
+
+/// `dsimp` visits the goal's target with its assigned metavariables uninstantiated, so it rewrites the binder domain
+/// of a lambda assigned to an applied metavariable before the lambda's body.
+#[test]
+fn dsimp_visits_assigned_metavariable_lambdas() {
+    check_project(&[("CompPoly", include_str!("fixtures/dsimp_binder_domain_backward_rfl.lean"))]);
+}
+
+/// A `simp` argument that fails to elaborate is dropped with the messages its elaboration logged.
+#[test]
+fn failed_simp_argument_drops_its_messages() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_arg_failure_restores_messages.lean"))]);
 }

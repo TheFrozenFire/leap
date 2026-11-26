@@ -55,61 +55,94 @@ impl<C: Core> Elab<C> {
 
     /// A declaration whose `declId` is a bare identifier (as a quotation `$id` puts it, which `expandDeclId` accepts)
     /// with the identifier in a `declId` node.
-    fn with_decl_id_node(&mut self, c: &Syntax) -> Syntax {
+    pub(super) fn with_decl_id_node(&mut self, c: &Syntax) -> Syntax {
         let d = c.arg(1);
-        let kinds = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.inductive, self.k.class_inductive, self.k.coinductive, self.k.structure];
-        if c.kind() != self.k.declaration || !kinds.contains(&d.kind()) || !d.arg(1).is_ident() {
+        let kinds = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.axiom, self.k.inductive,
+            self.k.class_inductive, self.k.coinductive, self.k.structure];
+        let instance = d.kind() == self.k.instance;
+        let id = if instance { d.arg(3).arg(0) } else { d.arg(1) };
+        if c.kind() != self.k.declaration || !(instance || kinds.contains(&d.kind())) || !id.is_ident() {
             return c.clone();
         }
         let decl_id = self.m.st().names.of("Lean.Parser.Command.declId");
-        let id = Syntax::node(decl_id, vec![d.arg(1), Syntax::node(self.k.null, vec![])]);
-        c.set_arg(1, d.set_arg(1, id))
+        let id = Syntax::node(decl_id, vec![id, Syntax::node(self.k.null, vec![])]);
+        let d = if instance { d.set_arg(3, d.arg(3).set_arg(0, id)) } else { d.set_arg(1, id) };
+        c.set_arg(1, d)
+    }
+
+    /// Lean's `getDeclName?`: the `declId` naming the declaration command `cmd` (an instance's optional one) and its
+    /// identifier; none for the other declarations and a nameless instance.
+    fn decl_name_id(&self, cmd: &Syntax) -> Option<(Syntax, Syntax)> {
+        let named = [self.k.abbrev, self.k.definition, self.k.theorem, self.k.opaque, self.k.axiom, self.k.inductive, self.k.class_inductive, self.k.structure];
+        let decl = cmd.arg(1);
+        if cmd.kind() != self.k.declaration {
+            return None;
+        }
+        let id = if decl.kind() == self.k.instance {
+            decl.arg(3).arg(0)
+        } else if named.contains(&decl.kind()) {
+            decl.arg(1)
+        } else {
+            return None;
+        };
+        let ident = if id.ident_name().is_some() { id.clone() } else { id.arg(0) };
+        ident.ident_name().is_some().then_some((id, ident))
+    }
+
+    /// Lean's `setDeclName`: the declaration command `cmd`, whose `declId` `id` holds the identifier `ident`, named
+    /// `name` (`setDeclIdName`).
+    fn set_decl_name(&self, cmd: &Syntax, id: &Syntax, ident: &Syntax, name: Name) -> Syntax {
+        let decl = cmd.arg(1);
+        let mut new_ident = Syntax::ident(name);
+        new_ident.1 = ident.1.clone();
+        let id = if id.ident_name().is_some() { new_ident } else { id.set_arg(0, new_ident) };
+        let decl = if decl.kind() == self.k.instance { decl.set_arg(3, decl.arg(3).set_arg(0, id)) } else { decl.set_arg(1, id) };
+        cmd.set_arg(1, decl)
+    }
+
+    /// Lean's `expandDeclNamespace?`: the declaration command `cmd` named `A.b` as the namespace `A` and `cmd` named
+    /// `b`, its macro scopes kept; none for a declaration without a name or named by one component, and for a
+    /// `_root_` name, whose namespace `ensureValidNamespace` checks.
+    pub(super) fn expand_decl_namespace(&mut self, cmd: &Syntax) -> R<Option<(Name, Syntax)>> {
+        let Some((id, ident)) = self.decl_name_id(cmd) else { return Ok(None) };
+        let name = ident.ident_name().expect("a declaration name");
+        let root = self.m.k().root_prefix;
+        if let Some(rest) = self.m.st().names.strip_prefix(root, name) {
+            self.ensure_valid_namespace(rest)?;
+            return Ok(None);
+        }
+        let (base, scopes) = self.split_macro_scopes(name);
+        let names = &mut self.m.st().names;
+        let ns = names.prefix(base);
+        if ns.is_anon() || names.last_str(base).is_none() {
+            return Ok(None);
+        }
+        let short = names.strip_prefix(ns, base).expect("the name's namespace");
+        let short = self.review(short, scopes);
+        Ok(Some((ns, self.set_decl_name(cmd, &id, &ident, short))))
     }
 
     /// Lean's `expandMutualNamespace`: move a common declaration-name prefix to an enclosing
     /// namespace. Each member keeps the rest of its name and its own macro scopes.
     pub(super) fn expand_mutual_namespace(&mut self, block: &Syntax) -> R<Option<(Name, Syntax)>> {
-        let named = [self.k.abbrev, self.k.definition, self.k.theorem, self.k.opaque, self.k.axiom, self.k.inductive, self.k.class_inductive, self.k.structure];
-        let mut members = Vec::new();
         let mut common = None;
         for cmd in block.arg(1).args() {
-            let decl = cmd.arg(1);
-            let instance = decl.kind() == self.k.instance;
-            if cmd.kind() != self.k.declaration || !(instance || named.contains(&decl.kind())) {
-                return Ok(None);
+            let Some((ns, _)) = self.expand_decl_namespace(cmd)? else { return Ok(None) };
+            let names = &self.m.st_ref().names;
+            let mut shared = common.unwrap_or(ns);
+            while !names.is_prefix_of(shared, ns) {
+                shared = names.prefix(shared);
             }
-            let id = if instance { decl.arg(3).arg(0) } else { decl.arg(1) };
-            let ident = if id.ident_name().is_some() { id.clone() } else { id.arg(0) };
-            let Some(name) = ident.ident_name() else { return Ok(None) };
-            let root = self.m.k().root_prefix;
-            let (base, scopes) = self.split_macro_scopes(name);
-            let names = &mut self.m.st().names;
-            if let Some(rest) = names.strip_prefix(root, name) {
-                for part in names.parts(rest).into_iter().rev() {
-                    match part {
-                        crate::name::Part::Str(s) if names.sym_str(s) == "_root_" => return err(format!("invalid namespace `{}`, `_root_` is a reserved namespace", names.display(rest))),
-                        crate::name::Part::Num(_) => return err(format!("invalid namespace `{}`, it must not contain numeric parts", names.display(rest))),
-                        _ => {}
-                    }
-                }
-                return Ok(None);
-            }
-            let prefix = names.prefix(base);
-            if prefix.is_anon() || names.last_str(base).is_none() { return Ok(None); }
-            let mut shared = common.unwrap_or(prefix);
-            while !names.is_prefix_of(shared, prefix) { shared = names.prefix(shared); }
             common = Some(shared);
-            members.push((cmd.clone(), decl, instance, id, ident, base, scopes));
         }
         let Some(prefix) = common.filter(|n| !n.is_anon()) else { return Ok(None) };
-        let mut commands = Vec::with_capacity(members.len());
-        for (cmd, decl, instance, id, ident, base, scopes) in members {
+        let mut commands = Vec::with_capacity(block.arg(1).nargs());
+        for cmd in block.arg(1).args() {
+            let (id, ident) = self.decl_name_id(cmd).expect("a named declaration");
+            let (base, scopes) = self.split_macro_scopes(ident.ident_name().expect("a declaration name"));
             let short = self.m.st().names.strip_prefix(prefix, base).expect("common namespace prefix");
-            let mut new_ident = Syntax::ident(self.review(short, scopes));
-            new_ident.1 = ident.1;
-            let id = if id.ident_name().is_some() { new_ident } else { id.set_arg(0, new_ident) };
-            let decl = if instance { decl.set_arg(3, decl.arg(3).set_arg(0, id)) } else { decl.set_arg(1, id) };
-            commands.push(cmd.set_arg(1, decl));
+            let short = self.review(short, scopes);
+            commands.push(self.set_decl_name(cmd, &id, &ident, short));
         }
         Ok(Some((prefix, block.set_arg(1, Syntax::node(self.k.null, commands)))))
     }
@@ -289,9 +322,12 @@ impl<C: Core> Elab<C> {
                     me.m.set_lctx(ctx);
                     Some(used)
                 } else { None };
+                let original_lctx = me.m.lctx();
+                let clean = me.m.cleanup_lctx_types(original_lctx, crate::meta::Ctx(0));
+                me.m.set_lctx(clean);
                 let t = me.m.instantiate_mvars(header);
                 let mut xs = Vec::with_capacity(nb);
-                let mut rest = t;
+                let mut rest = if clean == original_lctx { t } else { me.m.fvars_in_context(clean, t) };
                 for _ in 0..nb {
                     let E::Pi(x, bi, d, b) = me.m.st_ref().get(rest) else { unreachable!("the header has a binder per parameter") };
                     let d = me.m.st().instantiate_rev(d, &xs);
@@ -316,6 +352,12 @@ impl<C: Core> Elab<C> {
                 }))))?;
                 let value = me.m.mk_lambda(&xs, body)?;
                 let value = me.m.instantiate_mvars(value);
+                let value = if clean == original_lctx {
+                    value
+                } else {
+                    me.m.set_lctx(original_lctx);
+                    me.m.fvars_in_context(original_lctx, value)
+                };
                 if let Some(used) = &included {
                     me.warn_unused_section_vars(&v.decl, v.name, header, value, &var_ids, used)?;
                 }

@@ -15,17 +15,17 @@ fn overwrite_restores_prior_assignment_and_invalidates_cached_instantiation() {
     let empty = m.save();
     m.set_assignment(id, p);
     assert_eq!(m.instantiate_mvars(mv), p);
-    assert_eq!(m.whnf(mv), p);
+    assert_eq!(m.whnf(mv).unwrap(), p);
     let assigned = m.save();
     let (epoch, undo) = (m.assign_epoch, m.undo_epoch);
     m.set_assignment(id, q);
     assert!(m.assign_epoch > epoch && m.undo_epoch > undo);
     assert_eq!(m.instantiate_mvars(mv), q);
-    assert_eq!(m.whnf(mv), q);
+    assert_eq!(m.whnf(mv).unwrap(), q);
     m.restore(assigned);
     assert_eq!(m.assignment(id), Some(p));
     assert_eq!(m.instantiate_mvars(mv), p);
-    assert_eq!(m.whnf(mv), p);
+    assert_eq!(m.whnf(mv).unwrap(), p);
     m.restore(empty);
     assert_eq!(m.assignment(id), None);
 }
@@ -42,13 +42,13 @@ fn overwrite_snapshot_replay_invalidates_parent_caches() {
     let child = m.snapshot(&base);
     m.goto(&base, &parent);
     assert_eq!(m.instantiate_mvars(mv), q);
-    assert_eq!(m.whnf(mv), q);
+    assert_eq!(m.whnf(mv).unwrap(), q);
     let (epoch, undo) = (m.assign_epoch, m.undo_epoch);
     // The parent is already active: replaying the child does not restore any trail entries first.
     m.goto(&base, &child);
     assert!(m.assign_epoch > epoch && m.undo_epoch > undo);
     assert_eq!(m.instantiate_mvars(mv), r);
-    assert_eq!(m.whnf(mv), r);
+    assert_eq!(m.whnf(mv).unwrap(), r);
     m.restore(base);
     assert_eq!(m.assignment(id), Some(p));
     assert_eq!(m.instantiate_mvars(mv), p);
@@ -384,4 +384,45 @@ fn growth_since_a_saved_state_is_new_metavariables_and_assignments() {
     // Back to before `made`, with no assignment between: the trail stays, the metavariable goes.
     m.restore(before);
     assert!(!m.grew_since(&s, &undone));
+}
+
+/// Going to a branch's snapshot (an overloaded alternative chosen after the restores that tried the others) brings
+/// back its metavariables, as Lean's restored context has them: those it made are no longer undone, while those a
+/// restore inside it undid and those of a later branch stay undone.
+#[test]
+fn goto_a_snapshot_brings_back_its_metavariables() {
+    let (mut m, _, _, _) = setup();
+    let prop = m.st.prop();
+    let new_id = |m: &mut Meta| { let e = m.new_mvar(prop, MKind::Natural); let E::MVar(i) = m.st.get(e) else { unreachable!() }; i };
+    let base = m.save();
+    let first = new_id(&mut m);
+    m.restore(base.clone());
+    let kept = new_id(&mut m);
+    let inner = m.save();
+    let dropped = new_id(&mut m);
+    m.restore(inner);
+    let assigned = new_id(&mut m);
+    m.assign(assigned, prop);
+    let snap = m.snapshot(&base);
+    m.restore(base.clone());
+    let later = new_id(&mut m);
+    m.restore(base.clone());
+    assert!([first, kept, dropped, assigned, later].iter().all(|&i| m.undone.0.contains(i)));
+    m.goto(&base, &snap);
+    assert!(!m.undone.0.contains(kept) && !m.undone.0.contains(assigned) && m.is_assigned(assigned));
+    assert!(m.undone.0.contains(first) && m.undone.0.contains(dropped) && m.undone.0.contains(later));
+}
+
+/// Setting the undone IDs of a span keeps the ranges outside it and joins those that touch it.
+#[test]
+fn undone_span_replaces_only_its_ids() {
+    let mut u = Undone::default();
+    u.undo(2, 4);
+    u.undo(6, 12);
+    u.undo(14, 16);
+    u.set_span(&UndoneSpan { lo: 3, hi: 10, undone: vec![(5, 7)] });
+    assert_eq!(u.0, vec![(2, 3), (5, 7), (10, 12), (14, 16)]);
+    u.set_span(&UndoneSpan { lo: 3, hi: 5, undone: vec![(3, 5)] });
+    assert_eq!(u.0, vec![(2, 7), (10, 12), (14, 16)]);
+    assert_eq!(u.span(4, 11).undone, vec![(4, 7), (10, 11)]);
 }

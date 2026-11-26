@@ -54,6 +54,10 @@ for run in (s/'validate-deps').glob('*'):
     if (re.fullmatch(r'[0-9]{4}-[0-9]{4}-[0-9a-f]{9}', run.name) and str(run) not in pending and guard.is_file()
             and checkpoints.is_dir() and newest(checkpoints) < time.time() - 7 * 86400):
         locks[checkpoints] = (guard,)
+    # A format landing's staged sets (land's deps-sets.sh run, land-KEY) are published with it or abandoned: a week
+    # after its last write the whole run goes.
+    elif run.name.startswith('land-') and guard.is_file() and newest(run) < time.time() - 7 * 86400:
+        locks[run] = (guard,)
 cands += locks.keys()
 # (Its lock files stay: removing one a process holds would let a second take the lock.)
 cands += [Path(r)/f for r, _, fs in os.walk(home/'.cache/leap') for f in fs if not f.endswith('.lock')]
