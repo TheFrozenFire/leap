@@ -35,23 +35,20 @@ struct State {
     next: u32,
 }
 
-impl State {
-    /// A hash of the state that does not depend on the maps' order: two paths reaching a join point in one state check
-    /// its body once.
-    fn key(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        fn sorted<T: Ord + Clone>(it: impl Iterator<Item = T>) -> Vec<T> { let mut v: Vec<T> = it.collect(); v.sort(); v }
-        let mut h = rustc_hash::FxHasher::default();
-        sorted(self.value.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
-        sorted(self.owned.iter().filter(|(_, n)| **n > 0).map(|(a, b)| (*a, *b))).hash(&mut h);
-        sorted(self.from.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
-        sorted(self.field.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
-        sorted(self.known.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
-        sorted(self.free.iter().copied()).hash(&mut h);
-        sorted(self.exclusive.iter().copied()).hash(&mut h);
-        sorted(self.holes.iter().map(|(a, b)| (*a, sorted(b.iter().copied())))).hash(&mut h);
-        h.finish()
-    }
+/// A hash of a projected state (its values numbered in order): equal states hash equal.
+fn key(st: &State) -> u64 {
+    use std::hash::{Hash, Hasher};
+    fn sorted<T: Ord + Clone>(it: impl Iterator<Item = T>) -> Vec<T> { let mut v: Vec<T> = it.collect(); v.sort(); v }
+    let mut h = rustc_hash::FxHasher::default();
+    sorted(st.value.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
+    sorted(st.owned.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
+    sorted(st.from.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
+    sorted(st.field.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
+    sorted(st.known.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
+    sorted(st.free.iter().copied()).hash(&mut h);
+    sorted(st.exclusive.iter().copied()).hash(&mut h);
+    sorted(st.holes.iter().map(|(a, b)| (*a, b.clone()))).hash(&mut h);
+    h.finish()
 }
 
 struct Check<'a> {
@@ -63,6 +60,8 @@ struct Check<'a> {
     depth: u32,
     /// Blocks left to check: paths multiply through `case`s and join points.
     budget: u32,
+    /// The variables each join point's body reads, those of the join points it jumps to included.
+    reads: Vec<FxHashSet<u32>>,
     /// The join points checked, each in the states it was entered in.
     seen: FxHashSet<(u32, u64)>,
 }
@@ -73,6 +72,31 @@ const BUDGET: u32 = 200_000;
 /// Whether a value of type `ty` may be a reference (`isPossibleRef`): `tagged` is always a scalar.
 fn counted(ty: &Ty) -> bool {
     ty.is_obj() && !matches!(ty, Ty::Tagged)
+}
+
+/// The variables `b` reads; `jps` the variables each join point reads.
+fn reads(b: &Block, jps: &[FxHashSet<u32>], out: &mut FxHashSet<u32>) {
+    let args = |ys: &[Arg], out: &mut FxHashSet<u32>| for y in ys { if let Arg::Var(y) = y { out.insert(*y); } };
+    for i in &b.instrs {
+        match i {
+            Instr::VDecl(_, _, e) => match e {
+                Expr::Ctor(_, ys) | Expr::Fap(_, ys) | Expr::Pap(_, ys) => args(ys, out),
+                Expr::Reuse(y, _, _, ys) | Expr::Ap(y, ys) => { out.insert(*y); args(ys, out) }
+                Expr::Reset(_, y) | Expr::Proj(_, y) | Expr::UProj(_, y) | Expr::SProj(_, _, y) | Expr::Unbox(y)
+                | Expr::IsShared(y) | Expr::Box(_, y) => { out.insert(*y); }
+                Expr::Lit(_) => {}
+            },
+            Instr::Set(x, _, a) => { out.insert(*x); args(std::slice::from_ref(a), out) }
+            Instr::SetTag(x, _) | Instr::USet(x, _, _) | Instr::SSet(x, _, _, _, _) | Instr::Inc(x, _, _)
+            | Instr::Dec(x, _, _) | Instr::Del(x) => { out.insert(*x); }
+        }
+    }
+    match &*b.term {
+        Term::Case(_, x, _, alts) => { out.insert(*x); for (_, _, a) in alts { reads(a, jps, out); } }
+        Term::Ret(a) => args(std::slice::from_ref(a), out),
+        Term::Jmp(j, ys) => { args(ys, out); out.extend(jps[*j as usize].iter().copied()); }
+        Term::Unreachable => {}
+    }
 }
 
 fn collect(b: &Block, out: &mut FxHashSet<u32>) {
@@ -98,7 +122,17 @@ pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<P
         for p in &jp.params { if counted(&p.ty) { counted_vars.insert(p.x); } }
         collect(&jp.body, &mut counted_vars);
     }
-    Check { code, counted: counted_vars, shared: FxHashMap::default(), params: callee, name, depth: 0, budget: BUDGET, seen: FxHashSet::default() }
+    let mut jp_reads = vec![FxHashSet::default(); code.jps.len()];
+    loop {
+        let mut changed = false;
+        for (j, jp) in code.jps.iter().enumerate() {
+            let mut r: FxHashSet<u32> = jp.params.iter().map(|p| p.x).collect();
+            reads(&jp.body, &jp_reads, &mut r);
+            if r.len() != jp_reads[j].len() { jp_reads[j] = r; changed = true; }
+        }
+        if !changed { break; }
+    }
+    Check { code, counted: counted_vars, shared: FxHashMap::default(), params: callee, name, depth: 0, budget: BUDGET, reads: jp_reads, seen: FxHashSet::default() }
         .block(&code.body, st)
 }
 
@@ -315,15 +349,67 @@ impl Check<'_> {
                         st.value.insert(p.x, v);
                     }
                 }
-                if !self.seen.insert((*j, st.key())) { return Ok(()); }
+                let st = self.project(st, *j)?;
+                if !self.seen.insert((*j, key(&st))) { return Ok(()); }
                 self.depth += 1;
-                if self.depth > 64 { return Err("join points nest more than 64 deep".into()); }
+                if self.depth > 1024 { return Err("join points nest more than 1024 deep".into()); }
                 let r = self.block(&jp.body, st);
                 self.depth -= 1;
                 r
             }
             Term::Unreachable => Ok(()),
         }
+    }
+
+    /// `st` cut down to what join point `j` reads (its variables, their values and fields, the owners those are
+    /// borrowed from), values other than those variables renumbered in order: two paths that differ in no reference
+    /// the join point can reach enter it in one state. A reference nothing it reads reaches leaks.
+    fn project(&self, st: State, j: u32) -> Result<State, String> {
+        let mut vars: Vec<u32> = self.reads[j as usize].iter().copied().collect();
+        vars.sort();
+        let mut kept: FxHashSet<u32> = vars.iter().copied().collect();
+        let mut fields: Vec<((u32, u32), u32)> = st.field.iter().map(|(k, f)| (*k, *f)).collect();
+        fields.sort();
+        // Values in order of first reach; owners join the kept variables.
+        let mut order: Vec<u32> = Vec::new();
+        let mut reached: FxHashSet<u32> = FxHashSet::default();
+        let mut k = 0;
+        while k < vars.len() {
+            let x = vars[k];
+            k += 1;
+            let mut new = vec![Self::val(&st, x)];
+            new.extend(fields.iter().filter(|((c, _), _)| *c == x).map(|(_, f)| *f));
+            for v in new {
+                if !reached.insert(v) { continue; }
+                order.push(v);
+                if let Some(&p) = st.from.get(&v) && p != u32::MAX && kept.insert(p) { vars.push(p); }
+            }
+        }
+        if let Some(v) = st.owned.iter().filter(|(v, n)| **n > 0 && !reached.contains(v)).map(|(v, _)| *v).min() {
+            return Err(format!("{} still owns a reference at a jump", self.describe(&st, v)));
+        }
+        let mut rename: FxHashMap<u32, u32> = FxHashMap::default();
+        let mut next = self.code.nvars;
+        for &v in &order {
+            if kept.contains(&v) { rename.insert(v, v); } else { rename.insert(v, next); next += 1; }
+        }
+        let r = |v: u32| rename[&v];
+        let mut out = State { next, ..State::default() };
+        for &x in &vars {
+            let v = r(Self::val(&st, x));
+            if v != x { out.value.insert(x, v); }
+            if let Some(&c) = st.known.get(&x) { out.known.insert(x, c); }
+            if st.free.contains(&x) { out.free.insert(x); }
+            if st.exclusive.contains(&x) { out.exclusive.insert(x); }
+            if let Some(h) = st.holes.get(&x) { let mut h = h.clone(); h.sort(); out.holes.insert(x, h); }
+        }
+        for ((c, i), f) in fields { if kept.contains(&c) { out.field.insert((c, i), r(f)); } }
+        for &v in &order {
+            if let Some(&n) = st.owned.get(&v) && n > 0 { out.owned.insert(r(v), n); }
+            if let Some(&p) = st.from.get(&v) { out.from.insert(r(v), p); }
+            if st.free.contains(&v) { out.free.insert(r(v)); }
+        }
+        Ok(out)
     }
 
     fn describe(&self, st: &State, v: u32) -> String {

@@ -1387,7 +1387,7 @@ impl<C: Core> Meta<C> {
         if let Some(limit) = std::env::var("LEAP_CHECK_OWNERSHIP").ok().and_then(|n| n.parse().ok()) {
             let violations = rt.check_ownership(limit);
             eprintln!("[ownership] {} functions with violations", violations.len());
-            for v in violations.iter().take(40) { eprintln!("[ownership] {v}"); }
+            for v in &violations { eprintln!("[ownership] {v}"); }
         }
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
         rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
