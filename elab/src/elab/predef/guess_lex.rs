@@ -494,8 +494,9 @@ impl<C: Core> Elab<C> {
                     let clean = Syntax::node(self.m.n("tacticClean_wf"), vec![Syntax::atom("clean_wf")]);
                     let dec = Syntax::node(self.m.n("tacticDecreasing_tactic"), vec![Syntax::atom("decreasing_tactic")]);
                     let tac = decr.cloned().unwrap_or(dec);
-                    // Under `withoutModifyingState`: what the tactics add to the environment is discarded.
-                    self.without_modifying_env(|me| me.discarding(|me| me.with_aux_name_base(caller, |me| me.run_tactics_on(vec![g], &[&clean, &tac])))).0.is_ok()
+                    // Under `withoutModifyingState`: what the tactics add to the environment is discarded. The tactics
+                    // run under `withoutErrToSorry` and `withoutRecover`, so a failure is the proof's, not logged.
+                    self.without_modifying_env(|me| me.discarding(|me| me.with_aux_name_base(caller, |me| me.without_recover(|me| me.run_tactics_on(vec![g], &[&clean, &tac]))))).0.is_ok()
                 };
                 self.m.restore(s2);
                 if ok {
