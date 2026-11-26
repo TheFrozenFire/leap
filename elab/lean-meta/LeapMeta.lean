@@ -4278,6 +4278,9 @@ private partial def sortRC : FnBody → FnBody
     | .default b => .default (sortRC b))
   | b => b
 
+private def canonParams (params : Array Param) : Array Param :=
+  params.mapIdx fun i param => { param with x := ⟨i + 1⟩ }
+
 end IRCanon
 
 /-- IR declaration `d` with its join points' used parameters ordered by first use, its variables numbered as
@@ -4286,8 +4289,8 @@ def canonIRDecl (d : IR.Decl) : IR.Decl :=
   match d with
   | .fdecl f xs ty b info =>
     match (IR.Decl.fdecl f xs ty (IRCanon.canonBody {} b) info).normalizeIds with
-    | .fdecl f xs ty b info => .fdecl f xs ty (IRCanon.sortRC b) info
+    | .fdecl f xs ty b info => .fdecl f (IRCanon.canonParams xs) ty (IRCanon.sortRC b) info
     | d => d
-  | d => d
+  | .extern f xs ty ext => .extern f (IRCanon.canonParams xs) ty ext
 
 end Leap
