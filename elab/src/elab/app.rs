@@ -1774,15 +1774,14 @@ impl<C: Core> Elab<C> {
         Ok(depends)
     }
 
-    fn has_opt_auto_params(&mut self, t: Expr) -> R<bool> {
+    pub(super) fn has_opt_auto_params(&mut self, t: Expr) -> R<bool> {
         let saved = self.m.lctx();
-        let (xs, _) = self.m.forall_telescope_reducing(t)?;
-        let r = xs.iter().any(|&x| {
+        let result = self.m.forall_telescope_reducing(t).map(|(xs, _)| xs.iter().any(|&x| {
             let d = self.m.fdecl(self.m.fvar_id(x)).ty;
             self.opt_param_default(d).is_some() || self.auto_param(d)
-        });
+        }));
         self.m.set_lctx(saved);
-        Ok(r)
+        result
     }
 
     fn process_explicit(&mut self, s: &mut AppState, x: Name) -> R<bool> {
