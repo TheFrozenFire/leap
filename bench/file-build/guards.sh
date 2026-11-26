@@ -36,14 +36,8 @@ cached() {
 if [ "$clean" = true ] && cached; then
   echo "guard results: $out (same revisions and inputs)"
 else
-  # The Lean-test sample: of the tests the latest finished daily Lean-test run passed, those in the areas that keep
-  # regressing (by name: traces, try?, tasks, delab, #eval, grind, simp, match, deriving, linters), at most 100, spread
-  # evenly over them.
-  runs=$HOME/code/leap-scratch/lean-tests/runs
-  latest=$(ls -d "$runs"/*/finished 2>/dev/null | sort | tail -1)
-  tests=()
-  [ -z "$latest" ] || mapfile -t tests < <(awk '{print $2}' "$(dirname "$latest")/passes.txt" |
-    grep -iE 'trace|try|task|delab|eval|grind|simp|match|deriv|lint' | awk '{a[NR] = $0} END {s = NR > 100 ? NR / 100 : 1; for (i = 1; i <= NR; i += s) print a[int(i)]}')
+  # The Lean-test sample (bench/lean-tests/sample.sh).
+  mapfile -t tests < <("$top/bench/lean-tests/sample.sh")
   # The sample's results on BASE, kept per BASE, shared data and sample for two days.
   refs=$HOME/code/leap-scratch/guard-reference
   mkdir -p "$refs"
