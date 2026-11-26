@@ -2453,7 +2453,7 @@ mod tests {
 
         let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut rt = Rt::new(TestHost);
-        let (sender, result) = crate::tasks::background_work::<TestHost, u32>().unwrap();
+        let (sender, result) = crate::tasks::background_work::<u32>().unwrap();
         let (started, running) = channel();
         let (finish, release) = channel();
         let worker = std::thread::spawn(move || {
@@ -2465,6 +2465,17 @@ mod tests {
         assert_eq!(result.wait(&mut rt).unwrap(), 41);
         worker.join().unwrap();
         while crate::prims::uv::run_once(&mut rt).unwrap() {}
+    }
+
+    #[test]
+    fn a_background_notice_can_arrive_while_another_runtime_polls() {
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
+        let (send, result) = crate::tasks::background_work::<u32>().unwrap();
+        std::thread::spawn(move || send.finish(41)).join().unwrap();
+        let mut other = Rt::new(TestHost);
+        while crate::prims::uv::run_once(&mut other).unwrap() {}
+        let mut rt = Rt::new(TestHost);
+        assert_eq!(result.wait(&mut rt).unwrap(), 41);
     }
 
     #[test]

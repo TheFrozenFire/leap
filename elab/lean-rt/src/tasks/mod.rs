@@ -60,8 +60,8 @@ struct Fiber {
     blocked: bool,
     /// Whether it is in [`Scheduler::runnable`].
     queued: bool,
-    /// Identity of the blocking I/O request this fiber is waiting on, if any.
-    io_request: Option<usize>,
+    /// The event-loop notice of this fiber's background work, if it waits for one.
+    io_request: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     /// What it runs first, taking the runtime.
     start: Option<Box<dyn FnOnce(*mut c_void)>>,
     /// The task whose value this fiber computes, if it is not the original thread.
@@ -508,6 +508,15 @@ fn start_task<H: Host>(rt: &mut Rt<H>, task: Obj) -> bool {
 /// Dispatch dependents of promises published by libuv. A continuation can suspend and dispatch further completions.
 pub(crate) fn run_event_completions<H: Host>(rt: &mut Rt<H>) -> R<bool> {
     let mut dispatched = false;
+    for i in 0..rt.tasks.sched.fibers.len() {
+        if let Some(fiber) = &mut rt.tasks.sched.fibers[i]
+            && fiber.io_request.as_ref().is_some_and(|notice| notice.get())
+        {
+            fiber.io_request = None;
+            wake(rt, i);
+            dispatched = true;
+        }
+    }
     while let Some(task) = rt.tasks.event_completions.pop_front() {
         dispatched = true;
         run_dependents(rt, task.borrow().raw())?;
