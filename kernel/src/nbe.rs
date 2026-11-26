@@ -258,6 +258,8 @@ struct EnvNode {
     presence: u64,
     /// The last pruning of this environment; its presence is the cached mask.
     pruned: EnvId,
+    /// The pruning before the last.
+    pruned_before: EnvId,
 }
 
 #[inline]
@@ -593,6 +595,7 @@ impl Store {
             frame_start: NONE,
             presence: 0,
             pruned: ROOT,
+            pruned_before: ROOT,
         });
         self.lists.push(Box::new([]));
         self.list_ids.insert(Box::new([]), List(0));
@@ -1506,6 +1509,7 @@ impl<'a> Engine<'a> {
             frame_start: NONE,
             presence: (p.presence << 1) | 1,
             pruned: ROOT,
+            pruned_before: ROOT,
         });
         self.s.extended.insert_at(slot, hash, e);
         e
@@ -1533,6 +1537,9 @@ impl<'a> Engine<'a> {
         }
         if node.pruned != ROOT && self.s.envs[node.pruned.0 as usize].presence == m {
             return Ok(node.pruned);
+        }
+        if node.pruned_before != ROOT && self.s.envs[node.pruned_before.0 as usize].presence == m {
+            return Ok(node.pruned_before);
         }
         self.prune(env, m)
     }
@@ -1732,6 +1739,7 @@ impl<'a> Engine<'a> {
             frame_start: start,
             presence: mask,
             pruned: ROOT,
+            pruned_before: ROOT,
         });
         env
     }
@@ -1814,12 +1822,14 @@ impl<'a> Engine<'a> {
                     frame_start: id(start),
                     presence: m,
                     pruned: ROOT,
+                    pruned_before: ROOT,
                 });
                 self.s.frame_ids.insert_at(slot, hash, f);
                 f
             }
         };
         let node = &mut self.s.envs[env.0 as usize];
+        node.pruned_before = node.pruned;
         node.pruned = f;
         Ok(f)
     }
@@ -1879,6 +1889,7 @@ impl<'a> Engine<'a> {
             frame_start: NONE,
             presence: 0,
             pruned: ROOT,
+            pruned_before: ROOT,
         });
         self.s.substs.push(Subst {
             params: d.params.clone().into(),

@@ -711,8 +711,8 @@ impl<C: Core> Elab<C> {
             hty = self.mk_eq(l, r)?;
         }
         let Some((_, a, b)) = self.match_eq(hty) else { return err("injection: equality expected") };
-        // Recognize literals before WHNF can unfold their instance projections.
-        let (Some(ac), Some(bc)) = (self.ctor_app_pub(a), self.ctor_app_pub(b)) else {
+        // `isConstructorApp'?` of each side.
+        let (Some((ac, _)), Some((bc, _))) = (self.ctor_args(a), self.ctor_args(b)) else {
             return err("injection: equality of constructor applications expected");
         };
         let (nparams, nfields) = match self.m.const_kind(ac) {
@@ -746,7 +746,7 @@ impl<C: Core> Elab<C> {
         let mut n = 0;
         for &x in xs.iter().skip(nparams).take(nfields) {
             let t = self.m.infer(x)?;
-            if self.m.is_prop(t) {
+            if self.m.is_prop(t)? {
                 n += 1;
             }
         }
@@ -1103,7 +1103,9 @@ impl<C: Core> Elab<C> {
         }
         // `elabTermForElim`: without `errToSorry` and `heedElabAsElim`.
         let saved = std::mem::replace(&mut self.heed_elab_as_elim, false);
-        let r = self.without_err_to_sorry(|me| me.with_synthesize_as(super::Postpone::Partial, |me| me.elab_term(&term, None, true, false)));
+        // `synthesizeSyntheticMVars (postpone := .no) (ignoreStuckTC := true)`: a stuck instance problem is dropped, its
+        // metavariable abstracted with the others.
+        let r = self.without_err_to_sorry(|me| me.with_synthesize_stuck_tc(super::Postpone::No, true, |me| me.elab_term(&term, None, true, false)));
         self.heed_elab_as_elim = saved;
         let e = self.m.instantiate_mvars(r?);
         let e = self.eta_elim(e);
