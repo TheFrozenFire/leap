@@ -1575,11 +1575,11 @@ impl<C: Core> Elab<C> {
         let (lhs, rhs) = (targs[targs.len() - 2], targs[targs.len() - 1]);
         let num = self.m.st_ref().app_args(lhs).1.len();
         let (f, args) = self.m.st_ref().app_args(e);
-        if args.len() < num {
-            return Ok(None);
-        }
-        let core = self.m.st().apps(f, &args[..num]);
-        let extra: Vec<Expr> = args[num..].to_vec();
+        let (core, extra) = if args.len() > num {
+            (self.m.st().apps(f, &args[..num]), &args[num..])
+        } else {
+            (e, &[][..])
+        };
         if !self.simp_def_eq(&ctx.cfg, lhs, core)? {
             return Ok(None);
         }
@@ -1610,7 +1610,7 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         // `congrArgs` with the extra arguments.
-        self.simp_congr_args(ctx, SRes::new(e_new, Some(proof)), &extra).map(Some)
+        self.simp_congr_args(ctx, SRes::new(e_new, Some(proof)), extra).map(Some)
     }
 
     /// Lean's `congrArgs`: simplify the arguments left over after a congruence theorem applies.
