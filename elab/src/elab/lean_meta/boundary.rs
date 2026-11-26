@@ -978,7 +978,7 @@ pub(super) fn is_def_eq_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let y = entered_try!(rt, a[3] as O, old, to_expr_here(rt, a[1] as O));
     // In the caller's environment: what its Lean code added (reducibility, instances, …) is in force.
     let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
-    let r = match super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y))) {
+    let r = match traced_meta(rt, a[4] as O, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
         Ok(r) => r,
         Err(t) => {
             leave(rt, a[3] as O, old, &[])?;
@@ -1827,10 +1827,6 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
                 fixed.push(State(bx(*n)));
             } else if let crate::meta::LeanThrow::CalcEndpoint { right } = lean {
                 fixed.push(State(bx(usize::from(*right))));
-            } else if let crate::meta::LeanThrow::ShowDefEq { many } = lean {
-                fixed.push(State(bx(usize::from(*many))));
-            } else if let crate::meta::LeanThrow::DefEqAttr { private } = lean {
-                fixed.push(State(bx(usize::from(*private))));
             } else if let crate::meta::LeanThrow::LValUnusableParameter { allow_named, coerced, .. } = lean {
                 fixed.push(State(bx(usize::from(*allow_named))));
                 fixed.push(State(bx(usize::from(*coerced))));
@@ -1960,6 +1956,9 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
         MsgData::InlineExprTrailing(e) => Obj::ctor(19, [expr(&mut rt.host, *e)], 0),
         MsgData::Level(l) => Obj::ctor(20, [super::handles::level(&mut rt.host, *l)], 0),
         MsgData::ExprList(es) => Obj::ctor(21, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
+        MsgData::ExprDiff { before, lhs, between, rhs } => Obj::ctor(22, [
+            Obj::string(before), expr(&mut rt.host, *lhs), Obj::string(between), expr(&mut rt.host, *rhs),
+        ], 0),
     })
 }
 

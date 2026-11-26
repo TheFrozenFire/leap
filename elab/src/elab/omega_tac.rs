@@ -1257,10 +1257,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `omegaImpl`: close `g : False` from the facts, splitting disjunctions. The proof of a contradiction
     /// is over the atoms found when it is found (`atomsCoeffs`, `Coeffs.ofList` of the atom list).
-    fn omega_impl(&mut self, mut st: State, g: u32, depth: u32) -> R<()> {
-        if depth > 32 {
-            return err("omega: too many case splits");
-        }
+    fn omega_impl(&mut self, mut st: State, g: u32) -> R<()> {
         self.goal_type(g);
         self.omega_process(&mut st)?;
         // Elimination works on a copy: disjunctions are split from the problem before it.
@@ -1306,12 +1303,12 @@ impl<C: Core> Elab<C> {
             self.goal_type(g1);
             let n = self.omega_process(&mut st1)?;
             if n > 0 {
-                self.omega_impl(st1, g1, depth + 1)?;
+                self.omega_impl(st1, g1)?;
                 // Each case starts from the state before the split (`OmegaM.withoutModifyingState` restores its
                 // atoms and cache): the second case finds its own atoms, with their facts.
                 let mut st2 = st.clone();
                 st2.facts = vec![h2];
-                return self.omega_impl(st2, g2, depth + 1);
+                return self.omega_impl(st2, g2);
             }
             self.m.restore(s);
         }
@@ -1421,7 +1418,7 @@ impl<C: Core> Elab<C> {
             processed: Vec::new(),
             canon: Default::default(),
         };
-        self.omega_impl(st, g, 0)?;
+        self.omega_impl(st, g)?;
         let proof = self.m.instantiate_mvars(fresh);
         let base = self.aux_name_base;
         let e = self.mk_aux_theorem(ty, proof, base, true)?;

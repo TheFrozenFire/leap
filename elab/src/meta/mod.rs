@@ -54,6 +54,20 @@ pub enum Transparency {
     All,
 }
 
+impl Transparency {
+    /// Lean's `toString` of the `TransparencyMode`.
+    pub fn lean_name(self) -> &'static str {
+        match self {
+            Transparency::None => "none",
+            Transparency::Reducible => "reducible",
+            Transparency::Instances => "instances",
+            Transparency::Implicit => "implicit",
+            Transparency::Default => "default",
+            Transparency::All => "all",
+        }
+    }
+}
+
 /// An error message: its text, and for a message made of terms, its structure in the local context it was made in,
 /// from which Lean code receives the error as Lean raises it, for Lean's pretty printer to render. An exception Lean
 /// code threw keeps its `MessageData` and its reference as thrown; its text is formatted when native code reads it
@@ -211,6 +225,12 @@ impl Msg {
         use std::borrow::Cow;
         match self {
             Msg::Text | Msg::PatternCount { .. } | Msg::DeprecatedArg { .. } | Msg::InvalidNamedArg { .. } | Msg::PatternNamedArgs { .. } => Cow::Borrowed(&[]),
+            Msg::Instance { args, note: Some(InstanceNote::Numeral(_, ty)), .. } => {
+                let mut roots = Vec::with_capacity(args.len() + 1);
+                roots.extend_from_slice(args);
+                roots.push(*ty);
+                Cow::Owned(roots)
+            }
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
             Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
             Msg::Data { data, context } => {
@@ -269,9 +289,6 @@ pub enum LeanThrow {
     RewriteEquations(Name, bool),
     IntroAnnotation,
     SubstInvalidEq,
-    ChangeDefEq,
-    ShowDefEq { many: bool },
-    DefEqAttr { private: bool },
     /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
     ResolveLVal,
     DottedAtomic(Name),
@@ -375,7 +392,6 @@ impl LeanThrow {
             LeanThrow::SimpaMismatch => "Leap.throwSimpaMismatch",
             LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
             LeanThrow::SimpaClose => "Leap.throwSimpaClose",
-            LeanThrow::DefEqAttr { .. } => "Leap.throwDefEqAttr",
             LeanThrow::ResolveLVal => "Leap.throwResolveLVal",
             LeanThrow::DottedAtomic(_) => "Leap.throwDottedAtomic",
             LeanThrow::DottedNoExpectedType(_) => "Leap.throwDottedNoExpectedType",
@@ -399,8 +415,6 @@ impl LeanThrow {
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
-            LeanThrow::ChangeDefEq => "Leap.throwChangeDefEq",
-            LeanThrow::ShowDefEq { .. } => "Leap.throwShowDefEq",
         }
     }
 }

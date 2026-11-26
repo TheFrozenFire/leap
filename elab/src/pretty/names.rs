@@ -63,6 +63,21 @@ pub fn to_string(names: &Names, n: Name) -> String {
     to_string_with_token(names, n, &|_| false)
 }
 
+/// Lean's `Name.toStringWithSep "." true`: each component escaped when it needs to be, a name with macro scopes too, so
+/// that the text reads back as the name.
+pub fn to_string_escaped(names: &Names, n: Name) -> String {
+    let parts = names.parts(n);
+    if parts.is_empty() {
+        return "[anonymous]".into();
+    }
+    let s = |p: &Part| match p {
+        Part::Str(x) => names.sym_str(*x).to_string(),
+        Part::Num(k) => k.to_string(),
+    };
+    let maybe_escape = |x: &str, force: bool| escape_part(x, force).unwrap_or_else(|| x.to_string());
+    go(&parts, &s, &|_| false, true, &maybe_escape)
+}
+
 /// `Name.simpMacroScopes`: a name with macro scopes without them, its trailing numeric components kept.
 pub fn simp_macro_scopes(names: &mut Names, n: Name) -> Name {
     if !names.has_macro_scopes(n) {
