@@ -3089,6 +3089,15 @@ impl<C: Core> Meta<C> {
 }
 
 impl<C: Core> Elab<C> {
+    /// A native realization completed for Lean code adds its constants to the caller's environment together.
+    pub(super) fn bind_native_realization(&mut self, made: &[Name]) {
+        if made.is_empty() { return; }
+        let Some(mut meta) = Meta::enter(self) else { return };
+        if let Some(state) = meta.rt.host.core_state.get() {
+            env::added_constants(&mut meta.rt, made, state);
+        }
+    }
+
     /// A native request found `n` made: the memoized realization that made it is replayed into the Lean environment
     /// the native elaborator works in, as Lean's `realizeConst` replays it into its caller's.
     pub(in crate::elab) fn replay_realization_of(&mut self, n: crate::name::Name) {
@@ -4398,28 +4407,6 @@ impl<C: Core> Elab<C> {
             self.m.opts_mut().set(&key, &value);
             self.scope.options.push((key, value));
         }
-    }
-
-    /// Lean's `getInlineAttribute?` of `n` in the current module's Lean environment (`InlineAttributeKind`'s index):
-    /// the inline attribute an earlier command set, whose mark this command no longer holds.
-    pub(crate) fn lean_inline_attribute(&mut self, n: crate::name::Name) -> R<Option<u8>> {
-        let module = self.module;
-        let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
-        if !file_build() {
-            return Ok(None);
-        }
-        let rt = &mut meta.rt;
-        let r = (|| {
-            let env = env::environment(rt, module)?;
-            let f = rt.find_str("Lean.Compiler.getInlineAttribute?").expect("Lean.Compiler.getInlineAttribute?");
-            let name = syntax::lean_name(&mut rt.host, n);
-            let out = rt.call(f, &[env.argument(rt, f, 0), name as u64])? as O;
-            let kind = if is_scalar(out) { None } else { Some(unbx(unsafe { ctor_get(out, 0) }) as u8) };
-            dec(out);
-            Ok(kind)
-        })();
-        drop(meta);
-        r.map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))
     }
 
     /// Lean's `addDecl` of an inductive block from a dependency's command elaborator: types `(name, type, ctors)` of
