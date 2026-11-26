@@ -20,11 +20,12 @@ pub struct Module {
     pub header: Header,
     pub hash: Hash,
     pub path: PathBuf,
+    pub directory: crate::artifact::Directory,
 }
 
 impl Module {
     pub fn open(&self) -> Artifact {
-        Artifact::map(&self.path, &self.hash).unwrap_or_else(|e| panic!("{}: {e}", self.header.module))
+        Artifact::remap(&self.path, &self.hash, &self.header, &self.directory).unwrap_or_else(|e| panic!("{}: {e}", self.header.module))
     }
 }
 
@@ -40,7 +41,7 @@ impl DependencySet {
             let hash = crate::artifact::of_hex(hash).unwrap_or_else(|e| panic!("{module}: an artifact hash: {e}"));
             let artifact = Artifact::open(&store, &hash).unwrap_or_else(|e| panic!("{module}: {e}"));
             assert_eq!(artifact.header.module, module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(&hash));
-            Module { header: artifact.header, hash, path: artifact.path }
+            Module { directory: artifact.directory().clone(), header: artifact.header, hash, path: artifact.path }
         }).collect();
         DependencySet { dir: dir.to_path_buf(), modules }
     }

@@ -189,6 +189,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     } else { 0 };
     let mut phase = crate::instr::raw();
     let set = super::deps::DependencySet::load(deps_set).within(export);
+    startup_phase("dependency set", &mut phase);
     // A probe builds its module from source, over the set below it.
     let (set, layout) = if crate::tactic_dump::enabled() {
         let set = set.without(&only[0]);
@@ -222,15 +223,17 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let snap = deps.join("snap");
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
     let _cache_lease = deps_snapshot(&set, &snap, export);
+    startup_phase("dependency snapshot", &mut phase);
     // The dependencies' environment is their dependency set's.
     let base = set.key();
     let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout);
+    startup_phase("artifact store", &mut phase);
     let set_data = set.module_data();
+    startup_phase("dependency module data", &mut phase);
     // The meta layer's images of the set's modules the stack built are made from their artifacts.
     let images = set.modules.iter().zip(&set_data).filter(|(m, _)| m.header.origin == crate::artifact::Origin::Built).map(|(m, d)| {
         (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
-            path: m.path.clone(), hash: m.hash,
-            imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
+            path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
             is_module: d.is_module(),
         })
     }).collect();

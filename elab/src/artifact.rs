@@ -149,7 +149,7 @@ pub struct Header {
 /// graph, ties broken by module name): the artifact's manifest, after its header.
 pub type Manifest = Vec<Import>;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Entry {
     section: Section,
     offset: usize,
@@ -278,7 +278,13 @@ pub struct Artifact {
     /// The hash it is named by.
     pub hash: Hash,
     pub header: Header,
-    /// Where the manifest begins and the header and directory end.
+    directory: Directory,
+}
+
+/// Where an artifact's manifest begins, where its header and directory end, and its directory: read once, so that a
+/// reader that keeps it maps the artifact again without reading its header ([`Artifact::remap`]).
+#[derive(Clone, Debug)]
+pub struct Directory {
     manifest_at: usize,
     header_len: usize,
     entries: Vec<Entry>,
@@ -321,16 +327,33 @@ impl Artifact {
         // SAFETY: artifacts are replaced only by rename, never written in place.
         let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| fail(e.to_string()))?;
         let (header, manifest_at, entries, header_len) = Self::read_header(&map).map_err(fail)?;
-        Ok(Artifact { path: path.to_path_buf(), file, map, hash: *hash, header, manifest_at, header_len, entries })
+        Ok(Artifact { path: path.to_path_buf(), file, map, hash: *hash, header, directory: Directory { manifest_at, header_len, entries } })
+    }
+
+    /// Map the artifact at `path`, named by `hash`, whose header and directory an earlier mapping read
+    /// ([`Artifact::directory`]).
+    pub fn remap(path: &Path, hash: &Hash, header: &Header, directory: &Directory) -> Result<Artifact, String> {
+        let fail = |e: String| format!("{}: {e}", path.display());
+        let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
+        // SAFETY: artifacts are replaced only by rename, never written in place.
+        let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| fail(e.to_string()))?;
+        let end = directory.entries.last().map_or(directory.header_len, |e| e.offset + e.len);
+        if map.len() != end { return Err(fail(format!("{} bytes, not the {end} its directory names", map.len()))); }
+        Ok(Artifact { path: path.to_path_buf(), file, map, hash: *hash, header: header.clone(), directory: directory.clone() })
+    }
+
+    /// The artifact's directory, for [`Artifact::remap`].
+    pub fn directory(&self) -> &Directory {
+        &self.directory
     }
 
     /// Check that the header and directory hash to the artifact's name and every section to its directory entry.
     pub fn verify(&self) -> Result<(), String> {
-        let hash = *blake3::hash(&self.map[..self.header_len]).as_bytes();
+        let hash = *blake3::hash(&self.map[..self.directory.header_len]).as_bytes();
         if hash != self.hash {
             return Err(format!("{}: its header hashes to {}", self.path.display(), hex(&hash)));
         }
-        for e in &self.entries {
+        for e in &self.directory.entries {
             if blake3::hash(&self.map[e.offset..e.offset + e.len]).as_bytes() != &e.hash {
                 return Err(format!("{}: {:?} content hash mismatch", self.path.display(), e.section));
             }
@@ -340,7 +363,7 @@ impl Artifact {
 
     /// The artifact's manifest.
     pub fn manifest(&self) -> Result<Manifest, String> {
-        let mut r = R { b: &self.map[..self.header_len], at: self.manifest_at };
+        let mut r = R { b: &self.map[..self.directory.header_len], at: self.directory.manifest_at };
         let n = r.u32()?;
         (0..n).map(|_| {
             let hash = r.hash()?;
@@ -405,7 +428,7 @@ impl Artifact {
     }
 
     fn entry(&self, section: Section) -> Result<&Entry, String> {
-        self.entries.iter().find(|e| e.section == section).ok_or_else(|| format!("{}: no {section:?} section", self.path.display()))
+        self.directory.entries.iter().find(|e| e.section == section).ok_or_else(|| format!("{}: no {section:?} section", self.path.display()))
     }
 
     /// The bytes of `section`.

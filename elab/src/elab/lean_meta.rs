@@ -2595,13 +2595,15 @@ pub(crate) fn install_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str, a
     Ok(())
 }
 
-/// A module of the build's dependency set that the build made: its artifact, and its direct imports (module, public,
-/// import all, meta) and whether it is a module of the module system, as its image's `ModuleData` has them.
+/// A module of the build's dependency set that the build made: its artifact, with the header (its direct imports among
+/// them) and directory the set read of it, and whether it is a module of the module system, as its image's `ModuleData`
+/// has them.
 #[derive(Clone)]
 pub struct DependencyImage {
     pub path: std::path::PathBuf,
     pub hash: [u8; 32],
-    pub imports: Vec<(String, bool, bool, bool)>,
+    pub header: crate::artifact::Header,
+    pub directory: crate::artifact::Directory,
     pub is_module: bool,
 }
 
@@ -2628,10 +2630,10 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
         (Some(d), _) | (None, Some(d)) => d,
         (None, None) => return None,
     };
-    let artifact = crate::artifact::Artifact::map(&d.path, &d.hash).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let artifact = crate::artifact::Artifact::remap(&d.path, &d.hash, &d.header, &d.directory).unwrap_or_else(|e| panic!("{module}: {e}"));
     let (region, _) = map_entries(module, &artifact).unwrap_or_else(|e| panic!("{e}"));
     let arr = lean_rt::prims::array::mk_array;
-    let imports: Vec<O> = d.imports.iter().map(|(m, public, all, meta)| env::import_obj(lean_rt::images::mk_name(m), *all, *public, *meta)).collect();
+    let imports: Vec<O> = d.header.direct.iter().map(|i| env::import_obj(lean_rt::images::mk_name(&i.module), i.all, i.public, i.meta)).collect();
     let imports = arr(&imports);
     mark_persistent(imports);
     let part = |k: usize| {
@@ -2659,8 +2661,7 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
         let data = set.module_data();
         TOOLCHAIN_RENAMES.with(|r| *r.borrow_mut() = data.iter().flat_map(|d| d.renames.iter().cloned()).collect());
         let images = set.modules.iter().zip(&data).map(|(m, d)| (m.header.module.clone(), DependencyImage {
-            path: m.path.clone(), hash: m.hash,
-            imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
+            path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
             is_module: d.is_module(),
         })).collect();
         Some(std::rc::Rc::new(images))
