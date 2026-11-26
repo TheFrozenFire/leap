@@ -341,6 +341,18 @@ fn explicit_terms_expand_macros_without_implicit_lambdas() {
     check_project(&[("CompPoly", include_str!("fixtures/explicit_macro_expansion.lean"))]);
 }
 
+/// The tactic `suffices` puts the new goals of its `from` term before the supposed statement's, as `refine_lift` does.
+#[test]
+fn suffices_puts_its_terms_goals_first() {
+    check_project(&[("CompPoly", include_str!("fixtures/suffices_goal_order.lean"))]);
+}
+
+/// The tactics `if` and `by_cases` elaborate their conditions with `Classical` open.
+#[test]
+fn if_and_by_cases_open_classical() {
+    check_project(&[("CompPoly", include_str!("fixtures/classical_if_condition.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
@@ -1126,4 +1138,11 @@ fn defeq_fails_with_the_type_inference_error() {
 #[test]
 fn macro_declaration_ranges() {
     check_project(&[("CompPoly", include_str!("fixtures/macro_rules_decl_ranges.lean"))]);
+}
+
+/// A local notation naming a section variable, elaborated by Lean tactic code, captures the declaration's section
+/// variable.
+#[test]
+fn section_variable_notation_in_lean_tactic() {
+    check_project(&[("CompPoly", include_str!("fixtures/section_var_notation_lean_tactic.lean"))]);
 }

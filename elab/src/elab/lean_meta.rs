@@ -1084,7 +1084,9 @@ fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: &str) -> Vec<(NameKey, u32)> {
                 c = ctor_get(c, 2);
             }
         }
-        phm::phm_all(ctor_get(table, 1), &mut kvs);
+        let mut entries = Vec::new();
+        phm::phm_all::<Any, Any>(Ref::from_raw(ctor_get(table, 1)).cast(), &mut entries);
+        kvs.extend(entries.into_iter().map(|(k, v)| (k.raw(), v.raw())));
         for (k, mut l) in kvs {
             let key = NameKey(k);
             while !is_scalar(l) {
