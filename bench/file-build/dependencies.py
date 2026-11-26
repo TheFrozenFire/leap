@@ -243,8 +243,8 @@ def main():
         # toolchain part stands in all four, stock's, as Lake builds projects over the toolchain's prebuilt modules.
         libraries = {'toolchain': ['init', 'std', 'lean', 'lake'], 'core': ['init', 'std'], 'lean': ['lean', 'lake']}.get(args.project, [args.project])
         targets = args.modules or [m for package in libraries for m in library_modules(package)
-                                   # The toolchain's libraries, not its executables' main modules (each declares `main`).
-                                   if args.project != 'toolchain' or m.split('.')[0] not in ('LeanExport', 'LakeMain')]
+                                   # Lean core's libraries, not its executables' main modules (each declares `main`).
+                                   if m.split('.')[0] not in ('LeanExport', 'LakeMain')]
         stock = inputs / 'stock'
         stock.mkdir()
         export, meta = stock / 'modules', stock / 'meta'
