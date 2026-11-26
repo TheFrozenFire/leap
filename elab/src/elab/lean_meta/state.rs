@@ -1120,7 +1120,10 @@ pub(super) fn stash_callback<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVer
 fn at_engine_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> (O, usize) {
     let before = rt.host.sync.depth;
     let depth = rt.elab().m.mctx_depth() as usize;
-    if depth_of(m) >= depth { return (m, before); }
+    if depth_of(m) >= depth {
+        rt.host.sync.depth = depth;
+        return (m, before);
+    }
     let c = unsafe {
         let c = copy_ctor(m);
         dec(m);

@@ -543,7 +543,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `constructorApp'?`: the constructor and arguments of `e`, a `Nat` offset `x + k` as
-    /// `Nat.succ (x + (k-1))`, a numeral `n` as `Nat.succ (n-1)` (`litToCtor`), otherwise after `whnf`.
+    /// `Nat.succ (x + (k-1))`, a numeral `n` as `Nat.succ (n-1)` (`litToCtor`), otherwise after `whnf`, where an error
+    /// means none.
     pub(in crate::elab) fn ctor_args(&mut self, e: Expr) -> R<Option<(Name, Vec<Expr>)>> {
         if let Some((base, k)) = self.is_offset(e)? {
             if k == 0 {
@@ -555,8 +556,7 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.constructor_app(e)? {
             return Ok(Some(r));
         }
-        let w = self.m.whnf(e)?;
-        self.constructor_app(w)
+        crate::meta::none_on_error(self.m.whnf(e).and_then(|w| self.constructor_app(w)))
     }
 
     /// Lean's `constructorApp?` with `litToCtor`.
