@@ -253,7 +253,7 @@ impl<C: Core> Elab<C> {
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }
-        self.m.add_aux(d.constant(), d.exported);
+        self.add_preliminary_aux(d.constant(), d.exported);
         self.lean_code_aux(d.name);
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
@@ -264,6 +264,16 @@ impl<C: Core> Elab<C> {
             self.note_aux_registration(AuxRestore::Red(d.name, prev));
         }
         self.aux_decls.push(d);
+    }
+
+    /// Keep the native declaration overlay closed so it can survive a realization snapshot. The pending
+    /// declaration retains its original terms for `addDecl` and its diagnostic.
+    pub(super) fn add_preliminary_aux(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported) {
+        let st = self.m.st_ref();
+        if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e)) {
+            c = self.provisional_malformed_const(&c).0;
+        }
+        self.m.add_aux(c, exported);
     }
 
     /// `f` with the declaration name generator fresh (index 1, the branch indices `parents`), as a scope that sets it

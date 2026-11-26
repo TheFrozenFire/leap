@@ -2101,10 +2101,15 @@ impl<C: Core> Elab<C> {
 
     /// Commit a declaration or a pending auxiliary in dependency order. A realization queued with
     /// local auxiliaries has the same import and namespace behavior as one published immediately.
-    fn publish_decl(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
+    fn publish_decl(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
         let name = c.name;
         self.supersede_hidden_names(&[name])?;
         let branch = self.branch_decls.remove(&name);
+        let refusal = if let Some((message, info)) = self.native_decl_term_refusal(&c)? {
+            let (preliminary, fallback, replacement) = self.provisional_malformed_const(&c);
+            c = preliminary;
+            Some((message, info, fallback, replacement))
+        } else { None };
         if self.branch_realized.contains(&name) {
             self.publish_realized_const(c, exported)?;
         } else {
@@ -2114,6 +2119,17 @@ impl<C: Core> Elab<C> {
         }
         if !branch {
             self.register_name_prefixes(name)?;
+        }
+        if let Some((message, info, fallback, replacement)) = refusal {
+            self.retain_preliminary_decl(name, info, exported)?;
+            if self.in_example {
+                if !self.suppressed_decls.contains(&name) {
+                    let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+                    self.log_at(&reference, super::log::Severity::Error, format!("(kernel) {message}").into())?;
+                }
+            } else {
+                self.m.kernel_refuse(name, message, fallback, replacement);
+            }
         }
         Ok(())
     }

@@ -113,8 +113,8 @@ pub struct PreDef {
 
 impl<C: Core> Elab<C> {
     /// Lean's `ensureNoUnassignedMVarsAtPreDef`: when the errors of `p`'s unassigned metavariables are logged, its value
-    /// becomes `sorry`, and the command aborts if its type still has some. A definition left with metavariables or free
-    /// variables is an error.
+    /// becomes `sorry`, and the command aborts if its type still has some. Metavariables without error info reach
+    /// `addDecl` in file builds.
     fn ensure_no_unassigned_mvars_at_pre_def(&mut self, p: &mut PreDef) -> R<()> {
         let unassigned = |me: &Self, p: &PreDef| me.m.st_ref().ex.has_mvar(p.ty) || me.m.st_ref().ex.has_mvar(p.value);
         if unassigned(self, p) {
@@ -128,7 +128,7 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        if self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_mvar(p.value) {
+        if !self.in_file && (self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_mvar(p.value)) {
             return err(format!("declaration {} has unassigned metavariables", self.m.st_ref().names.display(p.name)));
         }
         if self.m.st_ref().has_fvar(p.ty) || self.m.st_ref().has_fvar(p.value) {
@@ -611,7 +611,9 @@ impl<C: Core> Elab<C> {
             DeclKind::Instance if self.m.is_prop(p.ty)? => AuxKind::Thm,
             DeclKind::Def | DeclKind::Instance => AuxKind::Def(Hints::Regular(self.max_height(p.value) + 1)),
         };
-        let compiled = compile && p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable;
+        let st = self.m.st_ref();
+        let compiled = compile && p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable
+            && !st.ex.has_any_mvar(p.ty) && !st.ex.has_any_mvar(p.value);
         if compiled {
             self.compile_predefinition(&[p.name]);
         }
@@ -621,7 +623,7 @@ impl<C: Core> Elab<C> {
         if p.name == target {
             // The declaration is in Lean's environment from here on: the cliques after it in its block see it, and
             // its height counts for what follows it.
-            self.m.add_aux(decl.constant(), decl.exported);
+            self.add_preliminary_aux(decl.constant(), decl.exported);
             self.fork_on_add(kind, compiled);
             let hints = match kind {
                 AuxKind::Def(h) => {

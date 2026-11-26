@@ -106,6 +106,7 @@ pub struct Conv {
     fvar_prefix: O,
     mvar_prefix: O,
     lmvar_prefix: O,
+    keep_var_names: bool,
     /// The name generator's prefix of the trees' command contexts, which Lean code making metavariables in them
     /// (`ContextInfo.runMetaM`) uses: distinct from the names of the metavariables the context declares.
     ngen_prefix: O,
@@ -215,6 +216,16 @@ fn with_conv<C: Core, T>(rt: &mut Rt<H<C>>, f: impl FnOnce(&mut Conv, &mut Rt<H<
 }
 
 impl Conv {
+    fn new([fvar_prefix, mvar_prefix, lmvar_prefix, ngen_prefix]: [O; 4], env: O, mctx: O, live: bool, keep_var_names: bool) -> Self {
+        Self {
+            fvar_prefix, mvar_prefix, lmvar_prefix, ngen_prefix, env, mctx, live, keep_var_names,
+            exprs: Default::default(), levels: Default::default(), lctxs: Default::default(),
+            stxs: Default::default(), elaborators: Default::default(), lean: Default::default(),
+            mvars: Vec::new(), mvars_seen: Default::default(), lmvars: Vec::new(), lmvars_seen: Default::default(),
+            holes: Vec::new(), insts: Default::default(),
+        }
+    }
+
     fn var(prefix: O, i: u32) -> O {
         inc(prefix);
         lean_rt::name::mk_name_num(prefix, i as usize)
@@ -222,7 +233,7 @@ impl Conv {
 
     /// Every version of a local declaration has the same Lean free-variable ID.
     fn fvar<C: Core>(&self, rt: &mut Rt<H<C>>, i: u32) -> O {
-        if self.live {
+        if self.live || self.keep_var_names {
             return handles::fvar_name(&mut rt.host, i).into_raw();
         }
         Self::var(self.fvar_prefix, rt.elab().m.st_ref().fvar_root(i))
@@ -230,7 +241,7 @@ impl Conv {
 
     /// The conversion's name for metavariable `m`, which its context declares.
     fn mvar<C: Core>(&mut self, rt: &mut Rt<H<C>>, m: u32) -> O {
-        if self.live {
+        if self.live || self.keep_var_names {
             return handles::mvar_name(&mut rt.host, m).into_raw();
         }
         if self.mvars_seen.insert(m) {
@@ -268,10 +279,13 @@ impl Conv {
                 call(rt, ctor[4], &[p as u64])?
             }
             LNode::MVar(m) => {
-                if self.lmvars_seen.insert(m) {
-                    self.lmvars.push(m);
-                }
-                call(rt, ctor[5], &[Self::var(self.lmvar_prefix, m) as u64])?
+                let name = if self.keep_var_names {
+                    handles::lmvar_name(&mut rt.host, m).into_raw()
+                } else {
+                    if self.lmvars_seen.insert(m) { self.lmvars.push(m); }
+                    Self::var(self.lmvar_prefix, m)
+                };
+                call(rt, ctor[5], &[name as u64])?
             }
         };
         inc(o);
@@ -952,6 +966,14 @@ impl Conv {
     }
 }
 
+/// Represent a rejected declaration's preliminary terms as Lean objects that outlive their metavariable context.
+pub(super) fn preliminary_terms<C: Core>(rt: &mut Rt<H<C>>, ty: Expr, value: Option<Expr>) -> R<(env::State, Option<env::State>)> {
+    let mut conv = Conv::new([bx(0); 4], bx(0), bx(0), false, true);
+    let ty = env::State(conv.expr(rt, ty)?);
+    let value = value.map(|e| conv.expr(rt, e).map(env::State)).transpose()?;
+    Ok((ty, value))
+}
+
 /// The native holes of Lean's info tree `t` (borrowed), whose metavariable names are `prefix`'s (`Conv::var`).
 unsafe fn lean_holes(t: O, prefix: O, out: &mut Vec<u32>) {
     unsafe fn children(n: O, prefix: O, out: &mut Vec<u32>) {
@@ -1043,27 +1065,8 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
     let prefix = |s: &str| lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), s), epoch);
     let module = rt.elab().module;
     let env = env::environment(rt, module)?.into_object();
-    let outer = rt.host.info_conv.replace(Box::new(Conv {
-        fvar_prefix: prefix("_leap_info_fvar"),
-        mvar_prefix: prefix("_leap_info_mvar"),
-        lmvar_prefix: prefix("_leap_info_lmvar"),
-        ngen_prefix: prefix("_leap_info_uniq"),
-        exprs: FxHashMap::default(),
-        levels: FxHashMap::default(),
-        lctxs: FxHashMap::default(),
-        stxs: FxHashMap::default(),
-        elaborators: FxHashMap::default(),
-        lean: FxHashMap::default(),
-        mvars: Vec::new(),
-        mvars_seen: Default::default(),
-        lmvars: Vec::new(),
-        lmvars_seen: Default::default(),
-        holes: Vec::new(),
-        insts: FxHashMap::default(),
-        env,
-        mctx,
-        live,
-    }));
+    let prefixes = ["_leap_info_fvar", "_leap_info_mvar", "_leap_info_lmvar", "_leap_info_uniq"].map(prefix);
+    let outer = rt.host.info_conv.replace(Box::new(Conv::new(prefixes, env, mctx, live, false)));
     let r = convert_all(rt, ts, holes).and_then(|ts| if live { Ok(ts) } else { with_conv(rt, |c, rt| c.declare(rt)).map(|()| ts) });
     rt.host.info_conv = outer;
     r

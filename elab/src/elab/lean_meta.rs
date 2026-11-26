@@ -4125,21 +4125,48 @@ impl<C: Core> Elab<C> {
     pub(super) fn provisional_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool)
         -> (crate::env::Const, crate::modules::Exported, crate::kernel::worker::Fallback, Option<crate::env::Const>)
     {
-        use crate::kernel::worker::Fallback;
         let export = self.lean_const_export(&d, exporting, force);
-        let ty = self.m.instantiate_mvars(d.ty);
-        let clean_type = { let st = self.m.st_ref(); !st.has_mvar(ty) && !st.has_fvar(ty) };
+        let mut decl = d.constant();
+        decl.ty = self.m.instantiate_mvars(decl.ty);
+        let (c, fallback, replacement) = self.provisional_malformed_const(&decl);
+        (c, export, fallback, replacement)
+    }
+
+    pub(super) fn provisional_malformed_const(&mut self, d: &crate::env::Const)
+        -> (crate::env::Const, crate::kernel::worker::Fallback, Option<crate::env::Const>)
+    {
+        use crate::env::Kind;
+        use crate::kernel::worker::Fallback;
+        let ty = d.ty;
+        let clean_type = { let st = self.m.st_ref(); !st.ex.has_any_mvar(ty) && !st.has_fvar(ty) };
         if !clean_type {
             let c = self.sorry_axiom(d.name);
-            return (c.clone(), export, Fallback::Sorry, Some(c));
+            return (c.clone(), Fallback::Sorry, Some(c));
         }
         let c = crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
-        if matches!(d.kind, super::decl::AuxKind::Def(_) | super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm) {
-            (c, export, Fallback::AtType, None)
+        if matches!(d.kind, Kind::Def { .. } | Kind::Thm { .. }) {
+            (c, Fallback::AtType, None)
         } else {
             let sorry = self.sorry_axiom(d.name);
-            (c, export, Fallback::Sorry, Some(sorry))
+            (c, Fallback::Sorry, Some(sorry))
         }
+    }
+
+    pub(super) fn native_decl_term_refusal(&mut self, c: &crate::env::Const) -> R<Option<(String, env::State)>> {
+        let st = self.m.st_ref();
+        let Some(term) = std::iter::once(c.ty).chain(c.value()).find(|&e| st.ex.has_any_mvar(e)) else { return Ok(None) };
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
+        let rt = &mut meta.rt;
+        let opts = env::State(options::caller(rt).map_err(crate::meta::Ex::trap)? as O);
+        let text = kernel_exception::decl_term_text(rt, 3, c.name, term, opts.0).map_err(crate::meta::Ex::trap)?;
+        let info = env::preliminary_constant(rt, c).map_err(crate::meta::Ex::trap)?;
+        Ok(Some((text, info)))
+    }
+
+    pub(super) fn retain_preliminary_decl(&mut self, n: Name, info: env::State, exported: crate::modules::Exported) -> R<()> {
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
+        env::retain_preliminary(&mut meta.rt, n, info, exported);
+        Ok(())
     }
 
     /// `axiom name : sorryAx.{1} Prop true`, `addAsAxiom`'s last replacement.
