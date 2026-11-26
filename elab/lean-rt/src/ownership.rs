@@ -225,10 +225,11 @@ impl Check<'_> {
                         self.own(&mut st, *x);
                         st.known.insert(*x, info.cidx);
                     }
-                    Expr::Reuse(y, _, _, ys) => {
+                    Expr::Reuse(y, info, _, ys) => {
                         self.consume(&mut st, *y, "reuse")?;
                         self.consume_args(&mut st, ys, "reuse")?;
                         self.own(&mut st, *x);
+                        st.known.insert(*x, info.cidx);
                     }
                     Expr::Reset(_, y) => { self.consume(&mut st, *y, "reset")?; self.own(&mut st, *x); }
                     Expr::Proj(i, y) => {
@@ -276,7 +277,8 @@ impl Check<'_> {
                     if let Some(h) = st.holes.get_mut(x) { h.retain(|f| f != i); }
                     st.field.remove(&(*x, *i));
                 }
-                Instr::SetTag(x, _) | Instr::USet(x, _, _) | Instr::SSet(x, _, _, _, _) => self.use_(&st, *x, "a write")?,
+                Instr::SetTag(x, t) => { self.use_(&st, *x, "a write")?; st.known.insert(*x, *t); }
+                Instr::USet(x, _, _) | Instr::SSet(x, _, _, _, _) => self.use_(&st, *x, "a write")?,
                 Instr::Inc(x, n, _) => {
                     self.use_(&st, *x, "inc")?;
                     // An `inc` of a scalar does nothing.
