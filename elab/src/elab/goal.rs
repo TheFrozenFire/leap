@@ -590,44 +590,24 @@ impl<C: Core> Elab<C> {
         self.throw_tactic_ex("subst", g, crate::md!["did not find equation for eliminating '", var, "'"])
     }
 
-    /// The tactic-level `subst` let case: zeta-delta the definition and restore its forward
-    /// dependencies. Keep dependent and unused lets as lets when rebuilding the context.
+    /// The let branch of Lean's `evalSubst`. Revert the let with its dependencies, inline its
+    /// value in the target, and reintroduce the dependencies with their original aliases.
     pub(super) fn subst_let(&mut self, g: u32, x: u32) -> R<u32> {
+        let (reverted, g) = self.revert(g, &[x], true)?;
         let target = self.goal_type(g);
-        let value = self.m.fdecl(x).val.expect("subst_let: let declaration expected");
-        let lctx = self.m.lctx();
-        let vars = self.collect_forward_deps(&[x], true);
-        let rest = &vars[1..];
-        let target = self.m.elim_mvar_deps(&vars, target)?;
-        let mut ty = self.m.st().abstract_fvars(target, rest);
-        for (i, &y) in rest.iter().enumerate().rev() {
-            let d = self.m.fdecl(y).clone();
-            let name = self.m.local_name(lctx, y);
-            let t = self.m.elim_mvar_deps(&vars[..i + 1], d.ty)?;
-            let t = self.m.st().abstract_fvars(t, &rest[..i]);
-            ty = if let Some(v) = d.val {
-                let v = self.m.elim_mvar_deps(&vars[..i + 1], v)?;
-                let v = self.m.st().abstract_fvars(v, &rest[..i]);
-                self.m.st().mk(E::Let(name, t, v, ty, d.nondep))
-            } else {
-                self.m.st().pi(name, d.bi, t, ty)
-            };
+        let E::Let(_, _, value, body, _) = self.m.st_ref().get(target) else {
+            unreachable!("reverting a let leaves it as the first binder");
+        };
+        let target = self.m.st().instantiate1(body, value);
+        let g = self.replace_target_def_eq(g, target)?;
+        let dependencies = &reverted[1..];
+        let (locals, g) = self.intro_n(g, dependencies.len(), &[], false, true)?;
+        let lctx = self.m.mdecl(g).lctx;
+        for (id, &base) in locals.into_iter().zip(dependencies) {
+            let user_name = self.m.local_name(lctx, id);
+            self.push_info_leaf(super::info_tree::Info::FVarAlias { user_name, id, base });
         }
-        let ty = self.replace_fvar(ty, x, value);
-        let ctx = self.m.ctx_erase(lctx, &vars);
-        self.m.set_lctx(ctx);
-        let ng = self.new_goal_of(g, ty);
-        self.m.set_lctx(lctx);
-        let mut args = Vec::new();
-        for &y in rest {
-            if self.m.fdecl(y).val.is_none() {
-                args.push(self.m.st().fvar(y));
-            }
-        }
-        let proof = self.m.st().apps(ng, &args);
-        self.m.assign(g, proof);
-        let names: Vec<Name> = rest.iter().map(|&y| self.m.local_name(lctx, y)).collect();
-        Ok(self.intro_n(self.mvar_id(ng), rest.len(), &names, false, true)?.1)
+        Ok(g)
     }
 
     /// Lean's `subst`: an equation, or a variable with an equation for it.
