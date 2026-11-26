@@ -30,16 +30,21 @@ pub(crate) enum Class {
     SplitFailure,
     SplitIf,
     MkIffOfInductiveProp,
+    IsDefEq,
+    IsDefEqFoApprox,
+    IsDefEqOnFailure,
+    IsDefEqTransparency,
 }
 
 impl Class {
-    const ALL: [Self; 25] = [
+    const ALL: [Self; 29] = [
         Self::Synth, Self::Apply, Self::Instances, Self::TryResolve, Self::Answer,
         Self::Resume, Self::UnusedArgs, Self::NewAnswer, Self::Cache, Self::Pending,
         Self::Assign, Self::AssignCheckTypes, Self::AssignBeforeMkLambda, Self::AssignTypeError,
         Self::LevelDefEq, Self::LevelDefEqStuck, Self::ElabStep, Self::ElabStepResult,
         Self::LetToHave, Self::LetToHaveDebug, Self::FixedParams,
         Self::SplitDebug, Self::SplitFailure, Self::SplitIf, Self::MkIffOfInductiveProp,
+        Self::IsDefEq, Self::IsDefEqFoApprox, Self::IsDefEqOnFailure, Self::IsDefEqTransparency,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -69,6 +74,10 @@ impl Class {
             Self::SplitFailure => "split.failure",
             Self::SplitIf => "Meta.Tactic.splitIf",
             Self::MkIffOfInductiveProp => "Meta.MkIffOfInductiveProp",
+            Self::IsDefEq => "Meta.isDefEq",
+            Self::IsDefEqFoApprox => "Meta.isDefEq.foApprox",
+            Self::IsDefEqOnFailure => "Meta.isDefEq.onFailure",
+            Self::IsDefEqTransparency => "Meta.isDefEq.transparency",
         }
     }
 
@@ -79,6 +88,7 @@ impl Class {
             Self::AssignCheckTypes | Self::AssignBeforeMkLambda | Self::AssignTypeError => Some(Self::Assign),
             Self::LevelDefEqStuck => Some(Self::LevelDefEq),
             Self::ElabStepResult => Some(Self::ElabStep),
+            Self::IsDefEqFoApprox | Self::IsDefEqOnFailure | Self::IsDefEqTransparency => Some(Self::IsDefEq),
             _ => None,
         }
     }

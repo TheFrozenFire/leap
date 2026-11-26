@@ -1534,3 +1534,10 @@ fn partial_fixpoint_hint_outside_parameters() {
 fn mk_iff_of_inductive_prop_traces() {
     check_project(&[("CompPoly", include_str!("fixtures/mk_iff_traces.lean"))]);
 }
+
+/// `isExprDefEqAuxImpl`'s `Meta.isDefEq` trace node for each unification, with a metavariable application's
+/// assignability.
+#[test]
+fn is_def_eq_traces() {
+    check_project(&[("Aeneas", include_str!("fixtures/is_def_eq_traces.lean"))]);
+}

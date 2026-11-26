@@ -974,7 +974,7 @@ pub(super) fn is_def_eq_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let y = entered_try!(rt, a[3] as O, old, to_expr_here(rt, a[1] as O));
     // In the caller's environment: what its Lean code added (reducibility, instances, …) is in force.
     let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
-    let r = match super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y))) {
+    let r = match traced_meta(rt, a[4] as O, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
         Ok(r) => r,
         Err(t) => {
             leave(rt, a[3] as O, old, &[])?;
