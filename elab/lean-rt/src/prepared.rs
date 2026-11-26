@@ -318,6 +318,12 @@ impl<H: Host> Rt<H> {
         let Some(mut pending) = self.prepared.as_mut().map(|st| std::mem::take(&mut st.pending)) else { return };
         for (i, new) in pending.drain() {
             let st = self.prepared.as_ref().unwrap();
+            // Processes finishing together merge into one file: each reads, merges and writes it holding its lock, so
+            // that none drops what another added meanwhile.
+            let lock = std::fs::File::create(st.path(i).with_extension("lock")).ok();
+            if let Some(l) = &lock {
+                unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(l), libc::LOCK_EX) };
+            }
             let mut file = st.read(i);
             // A file written for other versions of the images it depends on starts over.
             if file.images.iter().any(|(n, h)| st.by_name.get(n).is_none_or(|&j| st.images[j as usize].hash != *h)) {
@@ -361,6 +367,7 @@ impl<H: Host> Rt<H> {
             {
                 let _ = std::fs::rename(&tmp, &path);
             }
+            drop(lock);
             self.prepared.as_mut().unwrap().files[i as usize] = None;
         }
     }
