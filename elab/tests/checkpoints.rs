@@ -1127,4 +1127,3 @@ fn defeq_fails_with_the_type_inference_error() {
 fn macro_declaration_ranges() {
     check_project(&[("CompPoly", include_str!("fixtures/macro_rules_decl_ranges.lean"))]);
 }
-}
