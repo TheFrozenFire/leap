@@ -1778,14 +1778,25 @@ impl<C: Core> Meta<C> {
             let (v, s) = (ctor_get(r, 0), ctor_get(r, 1));
             // `liftMacroM`'s `setNextMacroScope`: the scopes the expansion took (`withFreshMacroScope`'s, the context's
             // current one, and those it took itself) are taken.
-            crate::elab::hygiene::advance_next_scope(unbx(ctor_get(s, 0)) as u64);
+            if let Err(Trap(message)) = advance_macro_scope(ctor_get(s, 0)) {
+                dec(r);
+                dec(stx);
+                return Err(MacroError { message, at: None });
+            }
             if tag(r) == 0 {
                 // `liftMacroM`'s traces: what the expansion recorded with `Macro.trace`, in its order.
                 let traces = ctor_get(s, 1);
                 if !is_scalar(traces) {
                     inc(traces);
                     let traces = env::State(traces);
-                    let reference = syntax::of_lean(&mut self.rt.host, stx);
+                    let reference = match syntax::of_lean(&mut self.rt.host, stx) {
+                        Ok(reference) => reference,
+                        Err(Trap(message)) => {
+                            dec(r);
+                            dec(stx);
+                            return Err(MacroError { message, at: None });
+                        }
+                    };
                     let lctx = self.rt.elab().m.lctx();
                     let emitted = messages::run_frame(&mut self.rt, &reference, lctx, &[], |rt, spec| {
                         let f = fun(rt, "Leap.macroTraces");
@@ -1807,8 +1818,10 @@ impl<C: Core> Meta<C> {
             let out = if is_scalar(v) {
                 Ok(None)
             } else {
-                let at = syntax::of_lean(&mut self.rt.host, ctor_get(v, 0));
-                Err(MacroError { message: str_ref(ctor_get(v, 1)).to_string(), at: Some(at) })
+                match syntax::of_lean(&mut self.rt.host, ctor_get(v, 0)) {
+                    Ok(at) => Err(MacroError { message: str_ref(ctor_get(v, 1)).to_string(), at: Some(at) }),
+                    Err(Trap(message)) => Err(MacroError { message, at: None }),
+                }
             };
             dec(r);
             dec(stx);
@@ -1897,7 +1910,15 @@ impl<C: Core> Meta<C> {
             }
             let t = ctor_get(o, 0);
             let (env1, tail) = (ctor_get(t, 0), ctor_get(t, 1));
-            let next = ctor_get(tail, 0);
+            let next = match nat::<u64>(ctor_get(tail, 0), "macro scope out of range") {
+                Ok(next) => next,
+                Err(error) => {
+                    dec(r);
+                    scope_frame.restore(rt.elab());
+                    drop(rt, env0)?;
+                    return Err(tr(error));
+                }
+            };
             let (trees, scopes) = (ctor_get(ctor_get(tail, 1), 0), ctor_get(ctor_get(tail, 1), 1));
             // The scopes the command changed are the native elaborator's from now on (a command Lean code runs, or
             // `modifyScope`, opened, closed or changed them).
@@ -1924,7 +1945,7 @@ impl<C: Core> Meta<C> {
             drop(rt, env1)?;
             let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
             let env1 = completed.0;
-            crate::elab::hygiene::advance_next_scope(unbx(next) as u64);
+            crate::elab::hygiene::advance_next_scope(next);
             let recs = match take_up_environment(rt, &env0_root, env1) {
                 Ok(recs) => recs,
                 Err(e) => {
@@ -2075,7 +2096,7 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
         let mut reference = None;
         let kind = match unsafe { tag(p) } {
             0 => {
-                reference = Some(syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) }));
+                reference = Some(syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) })?);
                 let opt = unsafe { Ref::from_raw(ctor_get(p, 2)) };
                 let note = if is_scalar(opt.raw()) {
                     None
@@ -2097,7 +2118,7 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
             }
             2 => {
                 // The `by` block (`tacticCode`).
-                let code = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
+                let code = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) })?;
                 let kind = unsafe { ctor_get(p, 2) };
                 let kind = if is_scalar(kind) {
                     super::tactic::TacticKind::Term
@@ -2111,7 +2132,7 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 crate::elab::SynthKind::Tactic { stx: code, lctx, context, kind, delay_on_mvars }
             }
             _ => {
-                let stx = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
+                let stx = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) })?;
                 let context = term_reader::saved(rt, unsafe { ctor_get(p, 2) })?;
                 crate::elab::SynthKind::Postponed { stx, lctx, context }
             }
@@ -2195,6 +2216,13 @@ pub fn prepare_environment<C: Core>(e: &mut Elab<C>) {
 pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item = u32>) {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
     env::lifetimes::plan(&mut meta.rt, e, targets);
+}
+
+/// Keep the planned import graph shared when build lanes add their own module views.
+pub fn freeze_import_layers() {
+    if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() {
+        env::freeze_import_layers(&mut meta.rt);
+    }
 }
 
 /// With native code and `LEAP_NATIVE_REPORT`, the functions that ran from their IR (`Rt::ran_from_ir`), by why they had
@@ -2788,6 +2816,18 @@ fn file_build() -> bool {
     IMPORTS.with(|i| i.borrow().is_some())
 }
 
+/// Read a Lean Nat at an erased boundary, checking the destination's range.
+fn nat<T: TryFrom<u64>>(o: O, message: &str) -> lean_rt::interp::R<T> {
+    let n: Ref<lean_rt::view::Nat> = unsafe { Ref::from_raw(o).cast() };
+    n.to_machine().ok_or_else(|| Trap(message.into()))
+}
+
+/// Advance the native elaborator's macro scopes to Lean's `nextMacroScope` (borrowed).
+fn advance_macro_scope(next: O) -> lean_rt::interp::R<()> {
+    crate::elab::hygiene::advance_next_scope(nat(next, "macro scope out of range")?);
+    Ok(())
+}
+
 /// A raw result word the caller owns, as an owned value.
 fn owned(r: lean_rt::interp::R<u64>) -> lean_rt::interp::R<Obj> {
     r.map(|o| unsafe { Obj::from_raw(o as O) })
@@ -3049,11 +3089,11 @@ impl<C: Core> Meta<C> {
     fn lean_meta_term_run(&mut self, kind: &str, stx: &Stx, expected: Option<crate::expr::Expr>, fs: &[u32]) -> Option<R<crate::expr::Expr>> {
         // A term the native elaborator elaborates on behalf of Lean code: that run's metavariable contexts wait, and
         // this one takes macro scopes from where the Lean code is.
-        let outer = self.rt.host.sync.suspend();
         let core_state = self.rt.host.core_state.get();
-        if let Some(s) = core_state {
-            frame::take_macro_scope(s);
+        if let Some(s) = core_state && let Err(Trap(message)) = frame::take_macro_scope(s) {
+            return Some(Err(crate::meta::Ex::error(message)));
         }
+        let outer = self.rt.host.sync.suspend();
         // An elaborator that rejects the syntax lets the next one run; an error or a postponement decides.
         let mut out = None;
         let el = self.rt.elab();
@@ -4592,6 +4632,29 @@ impl<C: Core> Elab<C> {
         result
     }
 
+    /// Lean's `getInlineAttribute?` of `n` in the current module's Lean environment (`InlineAttributeKind`'s index):
+    /// the inline attribute an earlier command set, whose mark this command no longer holds.
+    pub(crate) fn lean_inline_attribute(&mut self, n: crate::name::Name) -> R<Option<u8>> {
+        let module = self.module;
+        let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+        if !file_build() {
+            return Ok(None);
+        }
+        let rt = &mut meta.rt;
+        let r = (|| {
+            let env = env::environment(rt, module)?;
+            let f = rt.find_str("Lean.Compiler.getInlineAttribute?").expect("Lean.Compiler.getInlineAttribute?");
+            let name = syntax::lean_name(&mut rt.host, n);
+            let out = owned(rt.call(f, &[env.argument(rt, f, 0), name as u64]))?;
+            let out = out.borrow();
+            if out.is_scalar() { return Ok(None); }
+            let kind = u8::try_from(out.field(0).obj_tag()).map_err(|_| Trap("inline attribute kind out of range".into()))?;
+            Ok(Some(kind))
+        })();
+        drop(meta);
+        r.map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))
+    }
+
     /// `f` in the realization context of an equation of `decl` (`realizeConst`'s callback): the options `decl` was
     /// declared under, then `withEqnOptions decl` over them, whatever options the caller has.
     pub(super) fn with_equation_options<T>(&mut self, decl: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
@@ -4883,7 +4946,7 @@ impl<C: Core> Elab<C> {
             Ok(Some((e, decl))) => {
                 let s = syntax::of_lean(&mut meta.rt.host, e);
                 dec(e);
-                (Some(Ok(s)), decl)
+                (Some(s.map_err(|Trap(message)| crate::meta::Ex::error(message))), decl)
             }
             Ok(None) => (None, None),
             Err(e) => (Some(Err(e.into_ex())), None),
