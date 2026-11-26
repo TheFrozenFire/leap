@@ -235,10 +235,10 @@ impl<'a, T> Ref<'a, StRef<T>> {
     }
 }
 
-impl<T> Obj<StRef<T>> {
-    /// A new cell holding `v` (`ST.Ref.mk`).
-    pub fn new(v: Obj<T>) -> Self {
-        unsafe { Obj::from_raw(alloc_cell(REF, v.into_raw(), bx(0))).cast() }
+impl<H: Host> Rt<H> {
+    /// A new cell holding `v`, in the host's current cell context (`ST.Ref.mk`).
+    pub fn new_ref<T>(&mut self, v: Obj<T>) -> Obj<StRef<T>> {
+        unsafe { Obj::from_raw(crate::prims::sys::cell(self, REF, v.into_raw(), bx(0))).cast() }
     }
 }
 
@@ -254,6 +254,10 @@ impl<T> Obj<IoResult<T>> {
     /// `ok v`.
     pub fn ok(v: Obj<T>) -> Self {
         unsafe { Obj::ctor(0, [v.erase()], 0).cast() }
+    }
+    /// `error e`.
+    pub fn error(e: Obj) -> Self {
+        unsafe { Obj::ctor(1, [e], 0).cast() }
     }
     /// An `error` result, as a result of an action of any value.
     #[inline(always)]
