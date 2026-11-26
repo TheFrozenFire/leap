@@ -378,6 +378,13 @@ fn show_coerces_its_body() {
     check_project(&[("CompPoly", include_str!("fixtures/show_coerced_body.lean"))]);
 }
 
+/// `h ▸ e` takes the equation type's level from its constant's type instantiated with the universe metavariables
+/// the application wrote, which instantiate afterwards without simplification.
+#[test]
+fn subst_level_keeps_its_instantiation() {
+    check_project(&[("CompPoly", include_str!("fixtures/subst_level_unsimplified.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
