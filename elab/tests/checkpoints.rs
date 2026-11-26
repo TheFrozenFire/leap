@@ -1495,3 +1495,9 @@ fn eta_arguments_take_fresh_names() {
 fn partial_fixpoint_hint_outside_parameters() {
     check_project(&[("CompPoly", include_str!("fixtures/partial_fixpoint_hint_context.lean"))]);
 }
+
+/// `norm_cast` changes a hypothesis in place when its new type is definitionally equal.
+#[test]
+fn norm_cast_replaces_defeq_hypotheses_in_place() {
+    check_project(&[("CompPoly", include_str!("fixtures/norm_cast_defeq_hyp_in_place.lean"))]);
+}

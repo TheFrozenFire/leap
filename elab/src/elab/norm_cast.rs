@@ -321,20 +321,40 @@ impl<C: Core> Elab<C> {
         }
         let g = self.main_goal(&mut inner)?;
         let (hyps, _) = self.simp_location_targets(&loc, g)?;
+        // `sub` maps the hypotheses of the goal before to those of the current one, which an in-place replacement
+        // gives new variables.
+        let mut sub = super::goal::FVarSubst::default();
         for x in hyps {
             let g = self.main_goal(&mut inner)?;
             self.enter_goal(g);
+            let xe = self.m.st().fvar(x);
+            let xe = self.fsub_apply(&sub, xe);
+            let x = self.m.fvar_id(xe);
             let xt = self.m.fdecl(x).ty;
             let xt = self.m.instantiate_mvars(xt);
             let r = self.norm_cast_derive(xt)?;
-            // `applySimpResultToLocalDecl` (not `replaceLocalDecl`): the other hypotheses keep their variables.
-            if r.expr != xt {
-                let p = self.get_proof(r)?;
-                let u = self.m.get_level(xt)?;
-                let xe = self.m.st().fvar(x);
-                let hv = self.mk_const_app("Eq.mp", &[u], &[xt, r.expr, p, xe]);
-                let ng = self.replace_hyp_simp_result(g, x, r.expr, hv)?;
-                inner[0] = ng;
+            // `applySimpResultToLocalDecl`: a definitionally equal result replaces the type in place
+            // (`replaceLocalDeclDefEq`), one with a proof is asserted anew and the old hypothesis cleared.
+            match r.proof {
+                None => {
+                    let t = self.m.instantiate_mvars(r.expr);
+                    if t != xt {
+                        let (s2, ng) = self.replace_local_defeq(g, x, t)?;
+                        for v in sub.values_mut() {
+                            *v = self.fsub_apply(&s2, *v);
+                        }
+                        for (k, v) in s2 {
+                            sub.entry(k).or_insert(v);
+                        }
+                        inner[0] = ng;
+                    }
+                }
+                Some(p) => {
+                    let u = self.m.get_level(xt)?;
+                    let hv = self.mk_const_app("Eq.mp", &[u], &[xt, r.expr, p, xe]);
+                    let ng = self.replace_hyp_simp_result(g, x, r.expr, hv)?;
+                    inner[0] = ng;
+                }
             }
         }
         let mut out = Vec::new();
