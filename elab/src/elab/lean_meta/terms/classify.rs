@@ -724,11 +724,13 @@ mod tests {
             }
             let big = lean_rt::prims::num::mk_nat_u64(u64::MAX);
             let mctx = super::super::super::state::initial(rt, &[]).unwrap();
-            let meta_state = unsafe {
-                let state = alloc_ctor(0, 5, 0);
-                for i in 0..5 { ctor_set(state, i, bx(0)); }
-                ctor_set(state, 0, mctx);
-                alloc_cell(REF, state, bx(0))
+            // Lean's default `Meta.State`, of every field Lean's code reads, with the initial metavariable context.
+            let meta_state = {
+                let f = super::super::super::fun(rt, "Lean.Meta.instInhabitedState");
+                let f: lean_rt::typed::Fun<(), Obj<lean::MetaState>> = rt.typed_fn(f);
+                let mut state = rt.call_fn(f, ()).unwrap().into_mut();
+                state.set_mctx(unsafe { Obj::from_raw(mctx).cast() });
+                rt.new_ref(state.into_obj()).into_raw()
             };
             let meta_ctx_fn = rt.find(lean_rt::images::mk_name("Lean.Meta.instInhabitedContext")).unwrap();
             let meta_ctx = rt.call(meta_ctx_fn, &[]).unwrap() as O;

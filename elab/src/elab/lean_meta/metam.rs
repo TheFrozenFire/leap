@@ -75,3 +75,38 @@ pub(super) type MetaFn<A, T> = Fun<<A as With<'static>>::Meta, Obj<IoResult<T>>>
 pub(super) type MetaOwnedFn<A, T> = Fun<<A as With<'static>>::MetaOwned, Obj<IoResult<T>>>;
 /// A `CoreM` function of arguments `A` of value `T`.
 pub(super) type CoreFn<A, T> = Fun<<A as With<'static>>::Core, Obj<IoResult<T>>>;
+
+/// Contexts and states of the shapes Lean's code reads, for running `MetaM` and `CoreM` functions in tests.
+#[cfg(test)]
+pub(super) mod testing {
+    use super::*;
+    use lean_rt::interp::{Host, Rt};
+    use lean_rt::obj::Any;
+    use lean_rt::view::{Array, Opt, Str};
+
+    /// A Core context whose recursion limit is `limit`, with Lean's empty options, its other fields empty.
+    pub(in crate::elab::lean_meta) fn core_context<C: crate::core::Core>(rt: &mut Rt<super::super::MetaHost<C>>, limit: usize) -> Obj<lean::CoreContext> {
+        let empty = super::super::fun(rt, "Lean.Options.empty");
+        let empty: lean_rt::typed::Fun<(), Obj> = rt.typed_fn(empty);
+        let options = rt.call_fn(empty, ()).expect("Lean's empty options");
+        let z = || Obj::scalar(0);
+        let anonymous = Obj::<lean::Name>::anonymous_impl;
+        let traces = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(0), Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil())));
+        let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), z(), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
+            Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::<Opt<Any>>::none(), traces);
+        Obj::<lean::CoreContext>::new(cold, Obj::small(0), z(), false, false)
+    }
+
+    /// An empty persistent hash map.
+    pub(in crate::elab::lean_meta) fn empty_map<K, V>() -> Obj<lean::PhmNode<K, V>> {
+        Obj::<lean::PhmNode<K, V>>::entries(Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<K, V, lean::PhmNode<K, V>>>::null())))
+    }
+
+    /// A cell holding a Core state of environment `env`, its other fields empty.
+    pub(in crate::elab::lean_meta) fn core_state<H: Host>(rt: &mut Rt<H>, env: Obj) -> Obj<StRef<lean::CoreState>> {
+        let z = || Obj::scalar(0);
+        let caches = Obj::<lean::CoreCache>::new(empty_map(), empty_map());
+        let state = Obj::<lean::CoreState>::new(env, Obj::small(0), z(), z(), z(), caches, z(), z(), Obj::<Array<Any>>::array_of(std::iter::empty()));
+        rt.new_ref(state)
+    }
+}

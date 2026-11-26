@@ -3397,6 +3397,10 @@ mod expression_tests {
             let bound = elab.m.st.bvar(0);
             let identity = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, bound);
             let beta = elab.m.st.app(identity, prop);
+            // `whnf` reads the Core state's environment and the Core context's limits.
+            let core_ctx = super::super::metam::testing::core_context(rt, 1000);
+            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+            let core_state = super::super::metam::testing::core_state(rt, env);
             for mode in 0..6 {
                 let keyed = unsafe { ctor_get(context, MCTX_CONFIG) };
                 let set = rt.host.fns.config_set_transparency;
@@ -3407,7 +3411,7 @@ mod expression_tests {
                     let f = super::super::fun(rt, name);
                     for term in [prop, identity, beta] {
                         let term = expr(&mut rt.host, term).into_raw();
-                        let args = [term as u64, ctx as u64, reference as u64, bx(0) as u64, bx(0) as u64, 0];
+                        let args = [term as u64, ctx as u64, reference as u64, core_ctx.borrow().raw() as u64, core_state.borrow().raw() as u64, 0];
                         for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) {
                             if p.ty.is_obj() && !p.borrow { inc(o as O); }
                         }
