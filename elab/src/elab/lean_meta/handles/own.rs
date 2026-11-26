@@ -339,7 +339,7 @@ impl Objects {
                                 for i in 0..closure_fixed(o) { children.push(*closure_args(o).add(i)); }
                                 Shape::Closure
                             }
-                            REF if shared_ref(o) => Shape::Plain,
+                            REF | THUNK if (*o).ref_count() <= 0 => Shape::Plain,
                             PROMISE | REF | THUNK | TASK => {
                                 children.extend([*cell_val(o), *cell_fun(o)]);
                                 // Mutable cells keep their identity, including cycles through environments and

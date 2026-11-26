@@ -771,8 +771,8 @@ pub unsafe fn shared_ref(o: O) -> bool {
     unsafe { (*o).ref_count() <= 0 }
 }
 
-/// The atomic payload of an already published reference.
-unsafe fn ref_payload<'a>(o: O) -> &'a AtomicPtr<Header> {
+/// The atomic payload of a cell that has been published.
+unsafe fn published_cell_value<'a>(o: O) -> &'a AtomicPtr<Header> {
     unsafe { AtomicPtr::from_ptr(cell_val(o)) }
 }
 
@@ -792,7 +792,7 @@ pub unsafe fn read_ref(o: O, take: bool) -> O {
 #[cold]
 unsafe fn read_shared_ref(o: O, take: bool) -> O {
     unsafe {
-        let payload = ref_payload(o);
+        let payload = published_cell_value(o);
         loop {
             // Taking the cell's reference keeps the object alive until we can duplicate it.
             let value = payload.swap(ptr::null_mut(), Ordering::Acquire);
@@ -812,7 +812,7 @@ unsafe fn read_shared_ref(o: O, take: bool) -> O {
 /// Give an empty shared cell its new value. The caller holds the token moved out by `take`.
 pub(crate) unsafe fn put_shared_ref(o: O, value: O) {
     mark_mt(value);
-    let slot = unsafe { ref_payload(o) };
+    let slot = unsafe { published_cell_value(o) };
     assert!(slot.compare_exchange(ptr::null_mut(), value, Ordering::Release, Ordering::Relaxed).is_ok(),
         "put on a shared reference requires taking its old value");
 }
@@ -820,7 +820,7 @@ pub(crate) unsafe fn put_shared_ref(o: O, value: O) {
 /// Replace a full shared cell, transferring its reference to the caller.
 pub(crate) unsafe fn swap_shared_ref(o: O, value: O) -> O {
     mark_mt(value);
-    let slot = unsafe { ref_payload(o) };
+    let slot = unsafe { published_cell_value(o) };
     let mut previous = slot.load(Ordering::Relaxed);
     loop {
         if !previous.is_null() {
@@ -838,6 +838,24 @@ pub(crate) unsafe fn swap_shared_ref(o: O, value: O) -> O {
 #[inline(always)]
 pub unsafe fn cell_fun(o: O) -> *mut O {
     unsafe { (o as *mut u8).add(layout::CELL_FUN as usize) as *mut O }
+}
+
+/// Read a thunk's published value. Once a thunk has a value, it owns it for the remainder of its lifetime.
+pub unsafe fn thunk_value(o: O) -> O {
+    unsafe {
+        if (*o).ref_count() <= 0 { published_cell_value(o).load(Ordering::Acquire) } else { *cell_val(o) }
+    }
+}
+
+/// The closure of a shared thunk. A thread takes it before evaluating the thunk.
+pub(crate) unsafe fn shared_thunk_closure<'a>(o: O) -> &'a AtomicPtr<Header> {
+    unsafe { AtomicPtr::from_ptr(cell_fun(o)) }
+}
+
+/// Publish a shared thunk's computed value.
+pub(crate) unsafe fn publish_thunk_value(o: O, value: O) {
+    mark_mt(value);
+    unsafe { published_cell_value(o).store(value, Ordering::Release); }
 }
 
 /// An external object: a kind and a payload, both chosen by the host (store handles).
@@ -1170,8 +1188,15 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn cell<'r, H: crate::interp::Host>(self, _rt: &'r crate::interp::Rt<H>) -> Ref<'r> where 'a: 'r {
         unsafe {
-            assert!(tag(self.0) != REF || !shared_ref(self.0), "a shared reference requires an owning read");
-            Ref(*cell_val(self.0), std::marker::PhantomData)
+            let value = match tag(self.0) {
+                THUNK => thunk_value(self.0),
+                REF => {
+                    assert!(!shared_ref(self.0), "a shared reference requires an owning read");
+                    *cell_val(self.0)
+                }
+                _ => *cell_val(self.0),
+            };
+            Ref(value, std::marker::PhantomData)
         }
     }
 }
@@ -1328,7 +1353,8 @@ pub unsafe fn sole_reference(o: O) -> bool {
 /// Share `o` and everything it reaches between threads (`lean_mark_mt`): their counts become atomic. The traversal
 /// stops at persistent objects and at objects already shared. The calling thread owns every object it marks, and
 /// publishes `o` to another thread only after marking it, through a release/acquire handoff. Reference cells
-/// synchronize access to their payloads. Promises, unfinished tasks and unforced thunks belong to one scheduler.
+/// synchronize access to their payloads and thunks publish their evaluation once. Promises and unfinished tasks
+/// belong to one scheduler.
 /// An `EXTERNAL_FIELDS` object's carried tag and
 /// fields are a cache its host fills, borrowed from the host's tables, so a shared one carries none: native code asks
 /// the host of the thread it runs on.
@@ -1345,9 +1371,9 @@ pub fn mark_mt(o: O) {
                 continue;
             }
             match (*o).tag {
-                REF => set_cell_context(o, ESCAPED_CONTEXT),
+                REF | THUNK => set_cell_context(o, ESCAPED_CONTEXT),
                 PROMISE => panic!("mark_mt: a promise belongs to its scheduler"),
-                TASK | THUNK if (*cell_val(o)).is_null() => panic!("mark_mt: an unfinished task or unforced thunk cannot be shared between threads"),
+                TASK if (*cell_val(o)).is_null() => panic!("mark_mt: an unfinished task belongs to its scheduler"),
                 EXTERNAL => retire_external_fields(o),
                 _ => {}
             }
@@ -1413,6 +1439,7 @@ pub unsafe fn children(o: O, out: &mut Vec<O>) {
                     }
                 }
                 REF if shared_ref(o) => {}
+                THUNK if (*o).ref_count() <= 0 => out.push(thunk_value(o)),
                 PROMISE | REF | THUNK | TASK => {
                     out.push(*cell_val(o));
                     out.push(*cell_fun(o));
