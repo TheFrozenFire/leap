@@ -179,6 +179,8 @@ impl State {
         borrowed_argument(rt, f, index, self.0)
     }
     pub(super) fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
+    /// The root, owned.
+    pub(super) fn into_obj(self) -> Obj { unsafe { Obj::from_raw(self.into_object()) } }
 }
 
 pub(super) fn borrowed_argument<C: Core>(rt: &Rt<H<C>>, f: u32, index: usize, o: O) -> u64 {
@@ -2547,6 +2549,8 @@ pub(super) struct Constant(pub O);
 impl Constant {
     fn retain(o: O) -> Self { inc(o); Self(o) }
     pub(super) fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
+    /// The constant's `ConstantInfo`, owned.
+    pub(super) fn into_info(self) -> Obj<lean_rt::views::ConstantInfo> { unsafe { Obj::from_raw(self.into_object()).cast() } }
 }
 
 impl Drop for Constant {

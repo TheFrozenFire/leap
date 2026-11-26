@@ -23,7 +23,7 @@ struct InstanceEntry;
 
 impl Value for SimpTheorem {
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O) -> R<bool> {
-        unsafe { super::super::terms::eq(rt, unsafe { Ref::from_raw(ctor_get(a, 2)) }, unsafe { Ref::from_raw(ctor_get(b, 2)) }, false) }
+        unsafe { super::super::terms::eq(rt, unsafe { Ref::from_raw(ctor_get(a, 2)).cast() }, unsafe { Ref::from_raw(ctor_get(b, 2)).cast() }, false) }
     }
 }
 
@@ -35,7 +35,7 @@ impl Value for Simproc {
 
 impl Value for InstanceEntry {
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O) -> R<bool> {
-        unsafe { super::super::terms::eq(rt, unsafe { Ref::from_raw(ctor_get(a, 1)) }, unsafe { Ref::from_raw(ctor_get(b, 1)) }, false) }
+        unsafe { super::super::terms::eq(rt, unsafe { Ref::from_raw(ctor_get(a, 1)).cast() }, unsafe { Ref::from_raw(ctor_get(b, 1)).cast() }, false) }
     }
 }
 
