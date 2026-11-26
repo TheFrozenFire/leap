@@ -3577,12 +3577,12 @@ def recordUsedSyntaxKinds : Command.CommandElab := fun kinds => do
     recordExtraModUseFromDecl id.getId (isMeta := true)
   addTraceAsMessages
 
-/-- Effective equation options in the declaration's environment, including defaults. -/
 /-- Whether Lean registered simproc `n` itself (`isBuiltinSimproc`: `simprocDeclExt`'s builtin declarations, which
 `builtinSimprocDeclsRef` holds once the builtin initializers ran). -/
 def isBuiltinSimproc (n : Name) : IO Bool :=
   return (← Meta.Simp.builtinSimprocDeclsRef.get).keys.contains n
 
+/-- Effective equation options in the declaration's environment, including defaults. -/
 def equationOptions (env : Environment) (decl : Name) : Array (String × String) := Id.run do
   let mut opts : Options := {}
   for (key, value) in (Meta.eqnOptionsExt.find? env decl).getD #[] do
