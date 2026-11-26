@@ -4,8 +4,11 @@
 //! boundary, the Lean entries region at a page boundary so that it maps in place. The artifact's hash is BLAKE3 over
 //! the header and the directory, which name every section's hash: it pins every byte of the artifact and, through the
 //! manifest, its imports' artifacts. Artifacts are named by their hash in a store directory and replaced only by
-//! rename, so a mapped artifact never changes.
-use std::{cell::OnceCell, io::{self, Write}, path::{Path, PathBuf}};
+//! rename, so a mapped artifact never changes. A store's files are checked against their hashes where they enter it
+//! from elsewhere ([`Artifact::verify`]: a dependency set's write, a checkpoint's restore); readers of a store take
+//! its files as named, so a build maps its dependencies' sections without reading them, and the kernel checks its own
+//! section when it imports one.
+use std::{io::{self, Write}, path::{Path, PathBuf}};
 
 const MAGIC: &[u8; 8] = b"leapmod\0";
 /// The layout of the container and of every section's encoding.
@@ -16,16 +19,63 @@ const PAGE: usize = 4096;
 
 pub type Hash = [u8; 32];
 
-/// The toolchain identity every kernel section of the build names: the Lean version the stack implements and the
-/// container's format.
-pub fn toolchain() -> Hash {
+/// What each encoding of an artifact's content writes for its fixtures, as BLAKE3 hashes of the bytes: the container
+/// (header, manifest, directory), the Lean entries region, the constants, the records, the module data and the kernel
+/// section. Each encoding's test (`build::format_fixtures`'s, and the kernel section's beside the kernel worker) writes its
+/// fixtures and fails until its hash here is the bytes'; the fixtures cover every case of their encoding. The hashes
+/// are the artifacts' format: a change that keeps the bytes keeps it, one that changes them makes every dependency set
+/// of the old format unreadable (`bench/remote/artifact-format.py`).
+pub const FORMAT: [(&str, &str); 6] = [
+    ("container", "8e7e48389f46d1891063142a2e108989ff543fe4b6571170cf632527ea85307c"),
+    ("entries", "023cda5b35e25e7810ef29e8dccb2aae370acc5d1692ae97a3f89e8e087a1984"),
+    ("constants", "f5ec1155dbf51fbd815057c1716b3268ee06e1e7e24d904befee9782e41cf331"),
+    ("records", "9f3e7b77b98aa1b32eb62ad58cad0855fae4efe67617c54512daecfa4aabaed1"),
+    ("module", "5384933374ec8314e5b2b49a25beb58ce6e0161ce561664ef6889a219d6776ca"),
+    ("kernel", "389a12c32fa3478993641e9f211e2392efef3d4accb12577918bf8c8fa28f113"),
+];
+
+/// The digest of the artifacts' format: the Lean version the stack implements, the container's version and [`FORMAT`].
+fn format_digest() -> blake3::Hash {
     let mut h = blake3::Hasher::new();
     h.update(b"leap module artifacts");
     h.update(LEAN);
     h.update(&VERSION.to_le_bytes());
-    // The fingerprint of the sources that define the sections' formats (build.rs).
-    h.update(env!("LEAP_ARTIFACT_FORMAT").as_bytes());
-    *h.finalize().as_bytes()
+    for (encoding, bytes) in FORMAT {
+        h.update(encoding.as_bytes());
+        h.update(bytes.as_bytes());
+    }
+    h.finalize()
+}
+
+/// The format's digest ([`format_digest`], which a test checks): what tools without BLAKE3 read of a revision's format
+/// (`bench/remote/artifact-format.py`).
+pub const FORMAT_DIGEST: &str = "e513cb9f1e689d8a8037b158bdb8cf2a167b5feefed557e837794cd3be0bb6e2";
+
+/// A format digest, and the identity the dependency sets of that format carry: the one they were published under
+/// before the format was its fixtures' bytes.
+const BASELINE: (&str, &str) = ("e513cb9f1e689d8a8037b158bdb8cf2a167b5feefed557e837794cd3be0bb6e2", "7da2f06ea6caae95b71c8ef53738bf3a225c3f651b338a928161e3e822b234d5");
+
+/// The toolchain identity every kernel section of the build names and every dependency set records: its format's
+/// digest, or for [`BASELINE`]'s format the identity its sets carry.
+pub fn toolchain() -> Hash {
+    let digest = format_digest();
+    if digest.to_hex().as_str() == BASELINE.0 {
+        return of_hex(BASELINE.1).expect("the baseline identity");
+    }
+    *digest.as_bytes()
+}
+
+#[test]
+fn the_format_digest_is_recorded() {
+    let digest = format_digest().to_hex().to_string();
+    assert_eq!(FORMAT_DIGEST, digest, "FORMAT changed: set FORMAT_DIGEST to {digest}");
+}
+
+/// Check the fixture bytes of `encoding` against [`FORMAT`].
+pub fn assert_format(encoding: &str, bytes: &[u8]) {
+    let recorded = FORMAT.iter().find(|(e, _)| *e == encoding).unwrap_or_else(|| panic!("no format entry {encoding}")).1;
+    let actual = blake3::hash(bytes).to_hex().to_string();
+    assert_eq!(recorded, actual, "the {encoding} encoding writes other bytes for its fixtures: a format change; set its FORMAT entry to {actual}");
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,7 +135,7 @@ pub struct DirectImport {
     pub meta: bool,
 }
 
-/// What an artifact says about its module, before the sections.
+/// What an artifact says about its module, before its manifest and sections.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Header {
     pub module: String,
@@ -93,10 +143,11 @@ pub struct Header {
     /// The identity of the environment of modules the build did not make, which every module of the build imports.
     pub base: Hash,
     pub direct: Vec<DirectImport>,
-    /// The module's import closure among the build's modules, in canonical order: Kahn's topological order of the
-    /// import graph, ties broken by module name.
-    pub manifest: Vec<Import>,
 }
+
+/// The module's import closure among the build's modules, in canonical order (Kahn's topological order of the import
+/// graph, ties broken by module name): the artifact's manifest, after its header.
+pub type Manifest = Vec<Import>;
 
 #[derive(Debug)]
 struct Entry {
@@ -104,7 +155,6 @@ struct Entry {
     offset: usize,
     len: usize,
     hash: Hash,
-    verified: OnceCell<()>,
 }
 
 struct W(Vec<u8>);
@@ -124,8 +174,8 @@ impl W {
     }
 }
 
-/// The header and directory. Payloads can be written from their producer buffers.
-fn directory(header: &Header, sections: &[(Section, &[u8])]) -> (Vec<u8>, Vec<Entry>) {
+/// The header, manifest and directory. Payloads can be written from their producer buffers.
+fn directory(header: &Header, manifest: &[Import], sections: &[(Section, &[u8])]) -> (Vec<u8>, Vec<Entry>) {
     let mut w = W(Vec::new());
     w.bytes(MAGIC);
     w.u32(VERSION);
@@ -139,8 +189,8 @@ fn directory(header: &Header, sections: &[(Section, &[u8])]) -> (Vec<u8>, Vec<En
         w.u32(u32::from(i.public) | u32::from(i.all) << 1 | u32::from(i.meta) << 2);
         w.str(&i.module);
     }
-    w.u32(u32::try_from(header.manifest.len()).expect("import closure length"));
-    for i in &header.manifest {
+    w.u32(u32::try_from(manifest.len()).expect("import closure length"));
+    for i in manifest {
         w.bytes(&i.hash);
         w.u32(u32::from(i.stand_in));
         w.str(&i.module);
@@ -154,7 +204,7 @@ fn directory(header: &Header, sections: &[(Section, &[u8])]) -> (Vec<u8>, Vec<En
     for &(section, bytes) in sections {
         assert!(entries.iter().all(|e: &Entry| e.section != section), "section {section:?} twice");
         offset = offset.next_multiple_of(section.align());
-        entries.push(Entry { section, offset, len: bytes.len(), hash: *blake3::hash(bytes).as_bytes(), verified: OnceCell::new() });
+        entries.push(Entry { section, offset, len: bytes.len(), hash: *blake3::hash(bytes).as_bytes() });
         offset += bytes.len();
     }
     for e in &entries {
@@ -193,10 +243,10 @@ pub fn of_hex(s: &str) -> Result<Hash, String> {
     blake3::Hash::from_hex(s).map(|h| *h.as_bytes()).map_err(|e| format!("artifact hash {s}: {e}"))
 }
 
-/// Store the artifact of `header` with `sections` in `dir` under its hash, which it returns. An artifact of that hash
-/// already there has these bytes and stays.
-pub fn store(dir: &Path, header: &Header, sections: &[(Section, &[u8])]) -> std::io::Result<Hash> {
-    let (header, entries) = directory(header, sections);
+/// Store the artifact of `header` and `manifest` with `sections` in `dir` under its hash, which it returns. An
+/// artifact of that hash already there has these bytes and stays.
+pub fn store(dir: &Path, header: &Header, manifest: &[Import], sections: &[(Section, &[u8])]) -> std::io::Result<Hash> {
+    let (header, entries) = directory(header, manifest, sections);
     let hash = *blake3::hash(&header).as_bytes();
     let path = path(dir, &hash);
     if path.try_exists()? { return Ok(hash); }
@@ -225,8 +275,12 @@ pub struct Artifact {
     pub path: PathBuf,
     pub file: std::fs::File,
     map: memmap2::Mmap,
+    /// The hash it is named by.
     pub hash: Hash,
     pub header: Header,
+    /// Where the manifest begins and the header and directory end.
+    manifest_at: usize,
+    header_len: usize,
     entries: Vec<Entry>,
 }
 
@@ -256,26 +310,49 @@ impl<'a> R<'a> {
 impl Artifact {
     /// Map the artifact with hash `hash` in the store `dir`.
     pub fn open(dir: &Path, hash: &Hash) -> Result<Artifact, String> {
-        let path = path(dir, hash);
-        let a = Self::map(&path)?;
-        if a.hash != *hash {
-            return Err(format!("{}: its header hashes to {}", path.display(), hex(&a.hash)));
-        }
-        Ok(a)
+        Self::map(&path(dir, hash), hash)
     }
 
-    /// Map the artifact at `path`, checking its header and that every section lies in the file.
-    pub fn map(path: &Path) -> Result<Artifact, String> {
+    /// Map the artifact at `path`, named by `hash`, checking that its header parses and that every section lies in the
+    /// file; its bytes are taken as named ([`Artifact::verify`] checks them).
+    pub fn map(path: &Path, hash: &Hash) -> Result<Artifact, String> {
         let fail = |e: String| format!("{}: {e}", path.display());
         let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
         // SAFETY: artifacts are replaced only by rename, never written in place.
         let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| fail(e.to_string()))?;
-        let (header, entries, header_len) = Self::read_header(&map).map_err(fail)?;
-        let hash = *blake3::hash(&map[..header_len]).as_bytes();
-        Ok(Artifact { path: path.to_path_buf(), file, map, hash, header, entries })
+        let (header, manifest_at, entries, header_len) = Self::read_header(&map).map_err(fail)?;
+        Ok(Artifact { path: path.to_path_buf(), file, map, hash: *hash, header, manifest_at, header_len, entries })
     }
 
-    fn read_header(b: &[u8]) -> Result<(Header, Vec<Entry>, usize), String> {
+    /// Check that the header and directory hash to the artifact's name and every section to its directory entry.
+    pub fn verify(&self) -> Result<(), String> {
+        let hash = *blake3::hash(&self.map[..self.header_len]).as_bytes();
+        if hash != self.hash {
+            return Err(format!("{}: its header hashes to {}", self.path.display(), hex(&hash)));
+        }
+        for e in &self.entries {
+            if blake3::hash(&self.map[e.offset..e.offset + e.len]).as_bytes() != &e.hash {
+                return Err(format!("{}: {:?} content hash mismatch", self.path.display(), e.section));
+            }
+        }
+        Ok(())
+    }
+
+    /// The artifact's manifest.
+    pub fn manifest(&self) -> Result<Manifest, String> {
+        let mut r = R { b: &self.map[..self.header_len], at: self.manifest_at };
+        let n = r.u32()?;
+        (0..n).map(|_| {
+            let hash = r.hash()?;
+            let flags = r.u32()?;
+            if flags > 1 { return Err(format!("import flags {flags}")); }
+            Ok(Import { module: r.str()?, hash, stand_in: flags != 0 })
+        }).collect()
+    }
+
+    /// The header, where its manifest begins, the directory and the header's length. The manifest is walked over, not
+    /// read: a module's import closure is large, and a build reads its dependencies' headers alone.
+    fn read_header(b: &[u8]) -> Result<(Header, usize, Vec<Entry>, usize), String> {
         let mut r = R { b, at: 0 };
         if r.take(8)? != MAGIC { return Err("not a module artifact".into()); }
         let version = r.u32()?;
@@ -297,13 +374,12 @@ impl Artifact {
             if flags > 7 { return Err(format!("direct import flags {flags}")); }
             direct.push(DirectImport { module: r.str()?, public: flags & 1 != 0, all: flags & 2 != 0, meta: flags & 4 != 0 });
         }
-        let n = r.u32()?;
-        let mut manifest = Vec::new();
-        for _ in 0..n {
-            let hash = r.hash()?;
-            let flags = r.u32()?;
-            if flags > 1 { return Err(format!("import flags {flags}")); }
-            manifest.push(Import { module: r.str()?, hash, stand_in: flags != 0 });
+        let manifest_at = r.at;
+        for _ in 0..r.u32()? {
+            r.take(36)?;
+            let n = r.u32()? as usize;
+            r.take(n)?;
+            r.take(r.at.next_multiple_of(8) - r.at)?;
         }
         let n = r.u32()?;
         r.u32()?;
@@ -321,24 +397,15 @@ impl Artifact {
             }
             if entries.iter().any(|e| e.section == section) { return Err(format!("section {section:?} twice")); }
             end = offset + len;
-            entries.push(Entry { section, offset, len, hash, verified: OnceCell::new() });
+            entries.push(Entry { section, offset, len, hash });
         }
         if r.at != header_len { return Err(format!("header of {} bytes, not {header_len}", r.at)); }
         if end != b.len() { return Err("trailing module artifact bytes".into()); }
-        Ok((Header { module, origin, base, direct, manifest }, entries, header_len))
+        Ok((Header { module, origin, base, direct }, manifest_at, entries, header_len))
     }
 
     fn entry(&self, section: Section) -> Result<&Entry, String> {
-        let entry = self.entries.iter().find(|e| e.section == section)
-            .ok_or_else(|| format!("{}: no {section:?} section", self.path.display()))?;
-        if entry.verified.get().is_none() {
-            let digest = blake3::hash(&self.map[entry.offset..entry.offset + entry.len]);
-            if digest.as_bytes() != &entry.hash {
-                return Err(format!("{}: {section:?} content hash mismatch", self.path.display()));
-            }
-            let _ = entry.verified.set(());
-        }
-        Ok(entry)
+        self.entries.iter().find(|e| e.section == section).ok_or_else(|| format!("{}: no {section:?} section", self.path.display()))
     }
 
     /// The bytes of `section`.
@@ -384,8 +451,8 @@ pub fn canonical_order(closure: &[usize], imports: &dyn Fn(usize) -> Vec<usize>,
 mod tests {
     use super::*;
 
-    fn encode(header: &Header, sections: &[(Section, &[u8])]) -> (Vec<u8>, Hash) {
-        let (header, entries) = directory(header, sections);
+    fn encode(header: &Header, manifest: &[Import], sections: &[(Section, &[u8])]) -> (Vec<u8>, Hash) {
+        let (header, entries) = directory(header, manifest, sections);
         let mut bytes = Vec::new();
         write_image(&mut bytes, &header, &entries, sections).unwrap();
         (bytes, *blake3::hash(&header).as_bytes())
@@ -395,9 +462,11 @@ mod tests {
         Header { module: "A.B".into(), origin: Origin::Built, base: [7; 32],
             // One module imported twice, as `public import A` and `import all A`: both occurrences stay, in order.
             direct: vec![DirectImport { module: "A".into(), public: true, all: false, meta: false },
-                DirectImport { module: "A".into(), public: false, all: true, meta: true }],
-            manifest: vec![Import { module: "A".into(), hash: [1; 32], stand_in: false },
-                Import { module: "Z.Y".into(), hash: [2; 32], stand_in: true }] }
+                DirectImport { module: "A".into(), public: false, all: true, meta: true }] }
+    }
+
+    fn manifest() -> Manifest {
+        vec![Import { module: "A".into(), hash: [1; 32], stand_in: false }, Import { module: "Z.Y".into(), hash: [2; 32], stand_in: true }]
     }
 
     #[test]
@@ -405,10 +474,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("leap-artifact-test-{}", std::process::id()));
         let region = vec![3u8; 5000];
         let sections: [(Section, &[u8]); 3] = [(Section::Constants, b"consts"), (Section::Entries, &region), (Section::Records, b"")];
-        let hash = store(&dir, &header(), &sections).unwrap();
-        assert_eq!(store(&dir, &header(), &sections).unwrap(), hash);
+        let hash = store(&dir, &header(), &manifest(), &sections).unwrap();
+        assert_eq!(store(&dir, &header(), &manifest(), &sections).unwrap(), hash);
         let a = Artifact::open(&dir, &hash).unwrap();
+        a.verify().unwrap();
         assert_eq!(a.header, header());
+        assert_eq!(a.manifest().unwrap(), manifest());
         assert_eq!(a.section(Section::Constants).unwrap(), b"consts");
         assert_eq!(a.section(Section::Entries).unwrap(), &region[..]);
         assert_eq!(a.section(Section::Records).unwrap(), b"");
@@ -419,18 +490,18 @@ mod tests {
 
     #[test]
     fn the_hash_covers_every_section_and_import() {
-        let (_, h) = encode(&header(), &[(Section::Constants, b"x")]);
-        let (_, other_section) = encode(&header(), &[(Section::Constants, b"y")]);
-        let mut h2 = header();
-        h2.manifest[1].hash = [3; 32];
-        let (_, other_import) = encode(&h2, &[(Section::Constants, b"x")]);
+        let (_, h) = encode(&header(), &manifest(), &[(Section::Constants, b"x")]);
+        let (_, other_section) = encode(&header(), &manifest(), &[(Section::Constants, b"y")]);
+        let mut m2 = manifest();
+        m2[1].hash = [3; 32];
+        let (_, other_import) = encode(&header(), &m2, &[(Section::Constants, b"x")]);
         assert_ne!(h, other_section);
         assert_ne!(h, other_import);
     }
 
     #[test]
     fn truncated_or_foreign_files_are_refused() {
-        let (bytes, _) = encode(&header(), &[(Section::Constants, b"consts")]);
+        let (bytes, _) = encode(&header(), &manifest(), &[(Section::Constants, b"consts")]);
         for cut in [0, 7, 20, bytes.len() - 1] {
             assert!(Artifact::read_header(&bytes[..cut]).is_err(), "cut at {cut}");
         }
@@ -440,16 +511,16 @@ mod tests {
     }
 
     #[test]
-    fn a_section_whose_bytes_do_not_match_its_digest_is_refused() {
+    fn verification_refuses_a_section_whose_bytes_do_not_match_its_digest() {
         let dir = std::env::temp_dir().join(format!("leap-artifact-corrupt-{}", std::process::id()));
         let sections: [(Section, &[u8]); 1] = [(Section::Entries, b"entries")];
-        let hash = store(&dir, &header(), &sections).unwrap();
+        let hash = store(&dir, &header(), &manifest(), &sections).unwrap();
         let path = path(&dir, &hash);
         let mut bytes = std::fs::read(&path).unwrap();
         *bytes.last_mut().unwrap() ^= 1;
         std::fs::write(&path, bytes).unwrap();
         let artifact = Artifact::open(&dir, &hash).unwrap();
-        assert!(artifact.place(Section::Entries).is_err());
+        assert!(artifact.verify().is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
