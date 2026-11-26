@@ -1298,3 +1298,10 @@ fn lean_mvar_decl_keeps_scope_args() {
 fn dsimp_visits_assigned_metavariable_lambdas() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_binder_domain_backward_rfl.lean"))]);
 }
+
+/// A function's parameter dependencies take its result type unreduced: simp realizes no `congr_simp` theorem for an
+/// abbreviation whose result type mentions its instance argument.
+#[test]
+fn congr_simp_result_dependencies_use_the_unreduced_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/congr_simp_result_type_unreduced.lean"))]);
+}
