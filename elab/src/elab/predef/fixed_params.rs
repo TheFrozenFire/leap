@@ -4,7 +4,7 @@ use super::super::Elab;
 use super::PreDef;
 use crate::core::Core;
 use crate::expr::{E, Expr};
-use crate::elab::lean_meta::traces::Part;
+use crate::meta::{msg_data::MsgData, trace::Class};
 use crate::meta::{R, err};
 
 /// The analysis state (Lean's `FixedParams.Info`): `graph[callee][arg]` is `None` once the parameter is known to
@@ -244,23 +244,23 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             r?;
         }
-        if self.m.opts().trace_fixed_params {
+        if self.m.opts().trace_meta.enabled(Class::FixedParams) {
             // `getFixedParams:{info.format.indentD}`.
             let text = format!("getFixedParams:\n  {}", info.format().replace('\n', "\n  "));
-            self.capture_trace("Elab.definition.fixedParams", &[Part::Text(&text)])?;
+            self.m.trace_data(Class::FixedParams, text.into());
+            self.retain_meta_traces()?;
         }
         Ok(info)
     }
 
-    /// `getFixedParams`' trace of the argument `arg` of the call `e` found varying, with the reason's parts.
-    fn trace_not_fixed(&mut self, callee: usize, arg: usize, e: Expr, reason: Vec<Part<'_>>) -> R<()> {
-        if !self.m.opts().trace_fixed_params {
-            return Ok(());
+    /// `getFixedParams`' trace of a varying argument with the recursive call's local context.
+    fn trace_not_fixed(&mut self, callee: usize, arg: usize, e: Expr, reason: impl FnOnce() -> MsgData) -> R<()> {
+        if self.m.opts().trace_meta.enabled(Class::FixedParams) {
+            let head = format!("getFixedParams: notFixed {callee} {arg}:\nIn ");
+            self.m.trace_data(Class::FixedParams, crate::md![head, e, "\n", reason()]);
+            self.retain_meta_traces()?;
         }
-        let head = format!("getFixedParams: notFixed {callee} {arg}:\nIn ");
-        let mut parts = vec![Part::Text(&head), Part::Expr(e), Part::Text("\n")];
-        parts.extend(reason);
-        self.capture_trace("Elab.definition.fixedParams", &parts)
+        Ok(())
     }
 
     /// The pre-order visit of `getFixedParamsInfo`'s `Meta.transform` (constant heads skipped).
@@ -287,8 +287,7 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 if arg_idx >= args.len() {
-                    let reason = format!("too few arguments for {arg_idx}");
-                    self.trace_not_fixed(callee, arg_idx, e, vec![Part::Text(&reason)])?;
+                    self.trace_not_fixed(callee, arg_idx, e, || format!("too few arguments for {arg_idx}").into())?;
                     info.set_varying(callee, arg_idx);
                     continue;
                 }
@@ -296,7 +295,7 @@ impl<C: Core> Elab<C> {
                 if let Some(param_idx) = info.caller_param(callee, arg_idx, caller) {
                     let param = params[param_idx];
                     if !self.is_def_eq_fixed(param, arg)? {
-                        self.trace_not_fixed(callee, arg_idx, e, vec![Part::Expr(param), Part::Text(" =/= "), Part::Expr(arg)])?;
+                        self.trace_not_fixed(callee, arg_idx, e, || crate::md![param, " =/= ", arg])?;
                         info.set_varying(callee, arg_idx);
                     }
                 } else {
@@ -308,7 +307,7 @@ impl<C: Core> Elab<C> {
                         }
                     }
                     if !any {
-                        self.trace_not_fixed(callee, arg_idx, e, vec![Part::Expr(arg), Part::Text(" not matched")])?;
+                        self.trace_not_fixed(callee, arg_idx, e, || crate::md![arg, " not matched"])?;
                         info.set_varying(callee, arg_idx);
                     }
                 }

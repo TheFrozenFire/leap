@@ -2178,19 +2178,27 @@ impl<C: Core> Elab<C> {
             let body = self.m.st().instantiate_rev(cur, &xs);
             let body_ty = self.m.infer(body)?;
             let u = self.m.get_level(body_ty)?;
-            let fixed: Vec<bool> = xs.iter().map(|&x| self.has_fvar_occ(body_ty, x)).collect();
-            // `zetaUnused` eliminates transitively unused `have`s in one pass.
-            let mut used = vec![true; xs.len()];
+            let indices: FxHashMap<u32, usize> = xs.iter().enumerate().map(|(i, &x)| (self.m.fvar_id(x), i)).collect();
+            let deps = |me: &mut Self, e| me.fvars_of(e).into_iter().filter_map(|x| indices.get(&x).copied());
+            let mut fixed = vec![false; xs.len()];
+            for i in deps(self, body_ty) {
+                fixed[i] = true;
+            }
+            let mut used = vec![!ctx.cfg.zeta_unused; xs.len()];
             if ctx.cfg.zeta_unused {
-                used = xs.iter().map(|&x| self.has_fvar_occ(body, x)).collect();
-                for i in (0..xs.len()).rev() {
-                    if used[i] {
-                        let (_, t, v, _) = decls[i];
-                        for j in 0..i {
-                            if self.has_fvar_occ(t, xs[j]) || self.has_fvar_occ(v, xs[j]) {
-                                used[j] = true;
-                            }
-                        }
+                for i in deps(self, body) {
+                    used[i] = true;
+                }
+            }
+            // `computeFixedUsed`: the type of the result depends on the values of its fixed binders too.
+            // Propagate both sets through each binder's type and value, back through the telescope.
+            for i in (0..xs.len()).rev() {
+                let (is_fixed, track_used) = (fixed[i], ctx.cfg.zeta_unused && used[i]);
+                if is_fixed || track_used {
+                    let (_, t, v, _) = decls[i];
+                    for j in deps(self, t).chain(deps(self, v)) {
+                        fixed[j] |= is_fixed;
+                        used[j] |= track_used;
                     }
                 }
             }
@@ -2207,11 +2215,6 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         r
-    }
-
-    fn has_fvar_occ(&mut self, e: Expr, x: Expr) -> bool {
-        let id = self.m.fvar_id(x);
-        self.depends_on(e, id)
     }
 
     /// `simpHaveTelescopeAux` from `have` `i` on: terms over the locals of the earlier `have`s.
@@ -3125,8 +3128,7 @@ impl<C: Core> Elab<C> {
         if !self.simp_theorem_traces(ctx)?.discharge {
             return self.synth_arg(ctx, x, ty);
         }
-        let (on, caller_set) = ctx.caller_zeta.clone().unwrap_or_else(|| self.m.zeta_delta_config());
-        let set = if on { Default::default() } else if ctx.unfold_fvars.is_empty() { caller_set } else { ctx.unfold_fvars.clone() };
+        let (on, set) = self.caller_zeta(ctx);
         let found = self.m.with_zeta_delta(on, set, |m| match m.synth_instance(ty) {
             Ok(v) => Ok(v),
             Err(crate::meta::Ex::Stuck) => Ok(None),
@@ -3151,11 +3153,18 @@ impl<C: Core> Elab<C> {
         }
         Ok(false)
     }
-    /// `synthesizeInstance` in the caller's `zetaDelta`, with the run's let variables as its `zetaDeltaSet`
-    /// (`withTrackingZetaDeltaSet`). A rewrite outside `simp`'s and `dsimp`'s entries runs in the caller's.
-    fn synth_arg(&mut self, ctx: &SimpCtx, x: Expr, ty: Expr) -> R<bool> {
+    /// The caller's `zetaDelta`, with the run's let variables as its `zetaDeltaSet` (`withTrackingZetaDeltaSet`):
+    /// what Lean's simp runs in outside the steps it gives its own configuration (`withSimpMetaConfig`), instance
+    /// synthesis and simprocs among them. A rewrite outside `simp`'s and `dsimp`'s entries runs in the caller's.
+    fn caller_zeta(&mut self, ctx: &SimpCtx) -> (bool, FxHashSet<u32>) {
         let (on, caller_set) = ctx.caller_zeta.clone().unwrap_or_else(|| self.m.zeta_delta_config());
         let set = if on { Default::default() } else if ctx.unfold_fvars.is_empty() { caller_set } else { ctx.unfold_fvars.clone() };
+        (on, set)
+    }
+
+    /// `synthesizeInstance` in the caller's `zetaDelta` (`caller_zeta`).
+    fn synth_arg(&mut self, ctx: &SimpCtx, x: Expr, ty: Expr) -> R<bool> {
+        let (on, set) = self.caller_zeta(ctx);
         self.m.with_zeta_delta(on, set, |m| match m.synth_instance(ty) {
             Ok(Some(v)) => m.with_transparency(T::Instances, |m| m.is_def_eq(x, v)),
             Ok(None) | Err(crate::meta::Ex::Stuck) => Ok(false),
@@ -3831,7 +3840,11 @@ impl<C: Core> Elab<C> {
     /// declName post)`).
     fn native_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
         let outer = self.simproc_fired.take();
+        // Lean's simprocs run in the caller's `zetaDelta` (`caller_zeta`).
+        let (on, set) = self.caller_zeta(ctx);
+        let zeta = self.m.enter_zeta_delta(on, set);
         let r = self.simproc(ctx, e, post);
+        self.m.exit_zeta_delta(zeta);
         let fired = self.simproc_fired.replace(outer);
         let r = r?;
         if r.is_some()
@@ -3845,7 +3858,8 @@ impl<C: Core> Elab<C> {
 
     /// The Lean simprocs of `ctx` whose keys match `e` or a prefix of it, in discrimination tree order, up to the
     /// first that applies (Lean's `simprocCore`); one matching a prefix runs on it, and the result takes the
-    /// remaining arguments again (`SimprocEntry.try`, `Step.addExtraArgs`).
+    /// remaining arguments again (`SimprocEntry.try`, `Step.addExtraArgs`). Simprocs run in the caller's
+    /// `zetaDelta` (`caller_zeta`).
     fn lean_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
         // `userPreSimprocs`/`userPostSimprocs`: none run with `simprocs` off.
         if ctx.lean_simprocs.is_empty() || !self.m.opts().simprocs {
@@ -3855,7 +3869,11 @@ impl<C: Core> Elab<C> {
         for (i, extra) in found {
             let h = ctx.lean_simprocs[i as usize].clone();
             let (p, rest) = self.peel(e, extra);
-            let s = self.lean_meta_simproc(&h, ctx, p)?;
+            let (on, set) = self.caller_zeta(ctx);
+            let zeta = self.m.enter_zeta_delta(on, set);
+            let s = self.lean_meta_simproc(&h, ctx, p);
+            self.m.exit_zeta_delta(zeta);
+            let s = s?;
             let add = |me: &mut Self, r: SRes| -> R<SRes> { rest.iter().try_fold(r, |r, &a| me.congr_fun_res(r, a)) };
             if !matches!(s, Step::Continue(None)) {
                 self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name: h.name, post, inv: false });
@@ -3892,7 +3910,11 @@ impl<C: Core> Elab<C> {
             }
             let (p, rest) = self.peel(e, extra);
             let add = |me: &mut Self, r: SRes| SRes::same(me.m.st().apps(r.expr, &rest));
-            let s = self.lean_meta_dsimproc(&h, ctx, p)?;
+            let (on, set) = self.caller_zeta(ctx);
+            let zeta = self.m.enter_zeta_delta(on, set);
+            let s = self.lean_meta_dsimproc(&h, ctx, p);
+            self.m.exit_zeta_delta(zeta);
+            let s = s?;
             if !matches!(s, Step::Continue(None)) {
                 self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name: h.name, post, inv: false });
             }

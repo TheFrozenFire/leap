@@ -179,6 +179,7 @@ impl<C: Core> Elab<C> {
             clique.push(PreDef {
                 ref_: d.clone(),
                 kind: DeclKind::Def,
+                example: false,
                 lparams: lparams.clone(),
                 modifiers: Modifiers {
                     compute_kind: self.decl_compute_kind(&mods, DeclKind::Def),

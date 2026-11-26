@@ -366,15 +366,43 @@ fn if_and_by_cases_open_classical() {
     check_project(&[("CompPoly", include_str!("fixtures/classical_if_condition.lean"))]);
 }
 
+/// Simprocs run in the caller's `zetaDelta`: Mathlib's `field` simproc sees through a let variable.
+#[test]
+fn simprocs_run_in_the_callers_zeta_delta() {
+    check_project(&[("CompPoly", include_str!("fixtures/simproc_caller_zeta_delta.lean"))]);
+}
+
+/// `show T from e` coerces its body to the expected type, inside its `have`.
+#[test]
+fn show_coerces_its_body() {
+    check_project(&[("CompPoly", include_str!("fixtures/show_coerced_body.lean"))]);
+}
+
+/// Expected type propagation instantiates the function type before the next explicit argument: a function argument
+/// keeps the beta redex of an earlier argument substituted into its expected type's unfolding.
+#[test]
+fn fun_argument_keeps_beta_redex() {
+    check_project(&[("CompPoly", include_str!("fixtures/fun_arg_beta_redex.lean"))]);
+}
+
+/// `h ▸ e` takes the equation type's level from its constant's type instantiated with the universe metavariables
+/// the application wrote, which instantiate afterwards without simplification.
+#[test]
+fn subst_level_keeps_its_instantiation() {
+    check_project(&[("CompPoly", include_str!("fixtures/subst_level_unsimplified.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
 fn structure_handlers_take_their_command_records() {
-    // The module fails, so it is no reference of its own: it is compared with the pinned project's.
-    let project = fixture_on_stock(&[("CompPoly", include_str!("fixtures/structure_handler_records.lean"))], &["CompPoly"]);
+    // The module fails, so it is no reference of its own: it is compared with the pinned project's module of its name,
+    // one whose imports are in the project's dependency set.
+    let module = "CompPoly.Data.Classes.LawfulBEq";
+    let project = fixture_on_stock(&[(module, include_str!("fixtures/structure_handler_records.lean"))], &[module]);
     let out = project.0.join("out");
-    let stderr = run_build(&project, &out, "CompPoly", &[]);
-    let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
+    let stderr = run_build(&project, &out, module, &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == module).unwrap_or_else(|| panic!("{stderr}"));
     assert_eq!(row["status"], "failed", "{row}\n{stderr}");
     let reason = row["reason"].as_str().unwrap();
     assert!(reason.starts_with("Type mismatch") && !reason.contains("meta layer"), "{reason}");
@@ -402,6 +430,12 @@ fn simproc_set_additions_take_up_logged_simprocs() {
 #[test]
 fn example_lean_code_with_a_sparse_match_compiles() {
     check_project(&[("CompPoly", include_str!("fixtures/example_sparse_cases.lean"))]);
+}
+
+/// An `example`'s Lean attributes see `_example`: `to_additive` translates it.
+#[test]
+fn example_lean_attribute_sees_the_example() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_lean_attribute.lean"))]);
 }
 
 #[test]
@@ -1030,6 +1064,7 @@ fn build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, 
     let mut command = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
     command.arg("build")
         .arg(&project.0)
+        .arg(scratch.join(format!("deps/{}", project.1)))
         .arg(project.0.join("export"))
         .arg(project.0.join("meta"))
         .arg(project.0.join("parse.jsonl"))
@@ -1131,6 +1166,13 @@ fn inline_proofs_compare_free() {
 #[test]
 fn convert_resumes_postponed_coe() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_postponed_coe.lean"))]);
+}
+
+/// `convert`'s `ignoreTCFailures` reaches the native elaboration inside a Lean elaborator its term calls: Mathlib's
+/// `Finset` set builder leaves an instance no search finds to unification.
+#[test]
+fn convert_ignores_instance_failures_in_lean_elaborators() {
+    check_project(&[("CompPoly", include_str!("fixtures/convert_ignored_instance_failure.lean"))]);
 }
 
 /// A structure named `A.B` elaborates inside namespace `A` through its last attribute: `mk_iff` names its theorem

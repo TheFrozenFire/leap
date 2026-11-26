@@ -81,6 +81,9 @@ pub(super) struct MessageLog {
     /// The snapshot tasks logged so far; `None` when there are none or, in a native call from Lean code, when they
     /// are the caller's still.
     pub(super) snapshot_tasks: Option<LeanSnapshotTasks>,
+    /// Whether the log a task's log started from had errors: they count for `has_errors`, and the task doesn't
+    /// report them again (`wrapAsyncAsSnapshot`'s `markAllReported`).
+    pub(super) reported_errors: bool,
 }
 
 #[derive(Default, Clone)]
@@ -91,7 +94,7 @@ struct Entries {
 
 impl MessageLog {
     pub fn len(&self) -> usize { self.entries.as_ref().map_or(0, |log| log.items.len()) }
-    pub(super) fn has_errors(&self) -> bool { self.entries.as_ref().is_some_and(|log| log.errors != 0) }
+    pub(super) fn has_errors(&self) -> bool { self.reported_errors || self.entries.as_ref().is_some_and(|log| log.errors != 0) }
 
     pub fn push(&mut self, message: Message) { self.push_shared(Rc::new(message)); }
 
@@ -305,6 +308,34 @@ impl<C: Core> Elab<C> {
             self.refusal_fallback(&r, name, consts, i);
         }
         Ok(messages)
+    }
+
+    /// The kernel's refusals of the declarations a command Lean code runs added (those of `effects.consts` from `from`
+    /// on), now: Lean code that reads the command's snapshot tasks (`#guard_msgs`' `.get`) waits for `addDeclCore`'s
+    /// checking task, whose kernel error is the command's message. Each is logged at its declaration (not after a
+    /// parse error, whose log discards it) and replaced in the command's constants as at the module's kernel mark.
+    pub(crate) fn report_command_kernel_refusals(&mut self, from: usize) -> R<()> {
+        let names: Vec<crate::name::Name> = self.effects.consts.get(from..).unwrap_or_default().iter().map(|c| c.name).collect();
+        if names.is_empty() {
+            return Ok(());
+        }
+        let refusals = self.m.kernel_refusals_of(&names)?;
+        for r in refusals {
+            let name = r.name(self.m.st());
+            if !self.suppressed_decls.contains(&name) {
+                let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+                match &r.report {
+                    Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep)?,
+                    None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?,
+                }
+            }
+            let mut consts = std::mem::take(&mut self.effects.consts);
+            if let Some(i) = consts.iter().position(|c| c.name == name) {
+                self.refusal_fallback(&r, name, &mut consts, i);
+            }
+            self.effects.consts = consts;
+        }
+        Ok(())
     }
 
     /// The refused declaration `consts[i]` replaced as the kernel's refusal `r` says (`addAsAxiom`, `sorry`, dropped).
