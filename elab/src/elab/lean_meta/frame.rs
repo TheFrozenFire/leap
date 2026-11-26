@@ -73,6 +73,8 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         (k, k + 1)
     };
     rt.host.runs += 1;
+    let lmvars = rt.elab().m.num_lmvars() as u32;
+    rt.host.run_lmvar_counts.push(lmvars);
     let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
     let config_key = rt.elab().m.meta_config_key();
     let decl_name = {
