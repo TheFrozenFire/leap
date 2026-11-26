@@ -1464,7 +1464,6 @@ fn ctor_eq_reads_literals_of_a_reduced_type() {
 fn realization_messages_at_caller_reference() {
     check_project(&[("Aeneas", include_str!("fixtures/realization_message_reference.lean"))]);
 }
-}
 
 /// An eta argument for a left-out explicit parameter has a fresh name: a named argument's value refers to the outer
 /// local of the parameter's name.
