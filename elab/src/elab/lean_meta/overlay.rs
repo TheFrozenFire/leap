@@ -91,7 +91,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     let out = rt.call_borrowing(f, &[env0.0 as u64, env as u64, names as u64, recent.0 as u64, held.0 as u64, bx(0) as u64]);
     dec(names);
     let out = State(super::env::est_value(rt, out? as O, "Leap.envOverlay")?);
-    let records = decode_records(rt, out.0)?;
+    let records = decode_records(rt, out.0, "Leap.envOverlay")?;
     let instances = if changed.iter().any(|(name, _, _)| name == super::instances::EXTENSION) {
         super::instances::view_change(rt, env0.0, env)?.map(Rc::new)
     } else {
@@ -112,12 +112,37 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     Ok(a)
 }
 
-fn decode_records<C: Core>(rt: &mut Rt<H<C>>, records: O) -> R<Vec<crate::record::Record>> {
+fn decode_records<C: Core>(rt: &mut Rt<H<C>>, records: O, f: &str) -> R<Vec<crate::record::Record>> {
     (0..unsafe { array_size(records) }).map(|i| {
         let names = &mut rt.elab().m.st().names;
         crate::record::Record::from_json(names, &crate::json::J::parse(unsafe { str_ref(array_get(records, i)) }))
-            .map_err(|e| lean_rt::interp::Trap(format!("Leap.envOverlay: {e}")))
+            .map_err(|e| lean_rt::interp::Trap(format!("{f}: {e}")))
     }).collect()
+}
+
+/// Take up the local simp entries Lean code added in `env` beyond `env0` (both borrowed; `Leap.localSimpRecords`): the
+/// native elaborator's local simp entries of the scope the command leaves, those it already holds (its own, which it
+/// gave Lean's state too) aside.
+pub(super) fn take_up_local_simp<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<()> {
+    let f = rt.find_str("Leap.localSimpRecords").expect("Leap.localSimpRecords");
+    let out = rt.call_borrowing(f, &[env0 as u64, env as u64, bx(0) as u64]);
+    let out = State(super::env::est_value(rt, out? as O, "Leap.localSimpRecords")?);
+    let records = decode_records(rt, out.0, "Leap.localSimpRecords")?;
+    let e = rt.elab();
+    let depth = e.scope.simp_depth;
+    for r in records {
+        use crate::record::Record;
+        let held = match r {
+            Record::SimpThm { set, thm: Some(origin), inv, .. } => e.m.simp_set(set).is_some_and(|v| v.has_lemma(origin, inv)),
+            Record::SimpUnfold { set, unfold, .. } => e.m.simp_set(set).is_some_and(|v| v.unfolds(unfold)),
+            Record::SimpUnfoldThms { set, unfold, .. } => e.m.simp_set(set).is_some_and(|v| v.unfold_thms(unfold).is_some()),
+            _ => false,
+        };
+        if !held {
+            e.m.add_local_simp_entry(&r, depth);
+        }
+    }
+    Ok(())
 }
 
 fn decode_names<C: Core>(rt: &mut Rt<H<C>>, names: O) -> Vec<crate::name::Name> {
