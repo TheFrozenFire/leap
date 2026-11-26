@@ -957,6 +957,8 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
                 }, crate::record::MODULE_LAYER);
             }
         }
+        // So does a local simp attribute: its entries are the native elaborator's local ones of the current scope.
+        overlay::take_up_local_simp(rt, env0, env1).map_err(tr)?;
         carried.extend(replayed.into_iter().map(|(_, idx)| idx));
         env::carry(rt, env1, &carried).map_err(tr)?;
         Ok(lean_records(&out))
@@ -1886,11 +1888,7 @@ impl<C: Core> Meta<C> {
                     return Err(e);
                 }
             };
-            // The local simp entries the command's Lean code added (an attribute applied `local`), which no module
-            // record carries.
-            let local = overlay::take_up_local_simp(rt, env0, env1).map_err(tr);
             dec(r);
-            local?;
             Ok(Some(recs))
         }
     }
