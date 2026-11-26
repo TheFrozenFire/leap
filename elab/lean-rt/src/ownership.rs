@@ -25,6 +25,8 @@ struct State {
     /// field and its projection. A `set` fills one; consuming the cell fills the rest from their projections (the
     /// writes Lean drops as setting a field to itself).
     holes: FxHashMap<u32, Vec<(u32, u32)>>,
+    /// The cells the path knows exclusive: a projection of one takes its field's reference.
+    exclusive: FxHashSet<u32>,
 }
 
 struct Check<'a> {
@@ -136,7 +138,16 @@ impl Check<'_> {
                             self.own(&mut st, *x);
                         }
                         Expr::Reset(_, y) => { self.consume(&mut st, *y, "reset")?; self.own(&mut st, *x); }
-                        Expr::Proj(i, y) => { self.use_(&st, *y, "proj")?; st.from.insert(*x, *y); self.field.insert(*x, *i); }
+                        Expr::Proj(i, y) => {
+                            self.use_(&st, *y, "proj")?;
+                            self.field.insert(*x, *i);
+                            if st.exclusive.contains(y) {
+                                *st.owned.entry(*x).or_default() += 1;
+                                st.holes.entry(*y).or_default().push((*i, *x));
+                            } else {
+                                st.from.insert(*x, *y);
+                            }
+                        }
                         Expr::UProj(_, y) | Expr::SProj(_, _, y) | Expr::Unbox(y) => self.use_(&st, *y, "a read")?,
                         Expr::IsShared(y) => { self.use_(&st, *y, "isShared")?; self.shared.insert(*x, *y); }
                         Expr::Fap(_, ys) if ys.is_empty() => { self.persistent.insert(*x); st.from.insert(*x, u32::MAX); }
@@ -181,7 +192,8 @@ impl Check<'_> {
                     if self.objects.contains(x) { *st.owned.entry(*x).or_default() += n; }
                 }
                 Instr::Dec(x, n, _) => for _ in 0..*n.max(&1) { self.consume(&mut st, *x, "dec")?; },
-                Instr::Del(x) => self.consume(&mut st, *x, "del")?,
+                // `del` frees an exclusive cell without its fields, whose references moved to its projections.
+                Instr::Del(x) => { st.holes.remove(x); st.exclusive.remove(x); self.consume(&mut st, *x, "del")?; }
             }
         }
         match &*b.term {
@@ -204,6 +216,7 @@ impl Check<'_> {
                             if let Some(&i) = self.field.get(&v) { holes.push((i, v)); }
                         }
                         st.holes.insert(y, holes);
+                        st.exclusive.insert(y);
                     }
                     self.block(a, st)?;
                 }
@@ -226,6 +239,7 @@ impl Check<'_> {
                     } else {
                         // The cell moves into the join point with its holes.
                         if let Some(h) = st.holes.remove(y) { st.holes.insert(p.x, h); }
+                        if st.exclusive.remove(y) { st.exclusive.insert(p.x); }
                         self.consume(&mut st, *y, "a join point argument")?;
                         st.owned.insert(p.x, 1);
                     }
