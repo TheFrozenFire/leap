@@ -1683,6 +1683,14 @@ def rewriteConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover 
     let config ← run.run { elaborator := ``Tactic.evalRewriteSeq, recover } |>.run' { goals }
     return (config.transparency, config.offsetCnstrs, config.occs)
 
+/-- Evaluate constructor's generated configuration elaborator in the calling tactic context. -/
+def constructorFirst (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out Bool) :=
+  runFrame s do
+    let run := Tactic.elabConstructorConfig cfg
+    let config ← run.run { elaborator := ``Tactic.evalConstructor, recover } |>.run' { goals }
+    return config.first
+
 def omegaConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
     IO (Out (Bool × Bool × Bool × Bool)) :=
   runFrame s do
