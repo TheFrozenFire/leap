@@ -143,6 +143,17 @@ impl<C: Core> Elab<C> {
         Ok(Syntax::node(self.k.app, vec![Syntax::ident(ap), Syntax::node(self.k.null, vec![ty.clone(), c])]))
     }
 
+    /// Lean's `ensureAtomicBinderName`.
+    fn ensure_atomic_binder_name(&mut self, v: &BinderView) -> R<()> {
+        let names = &self.m.st_ref().names;
+        let n = names.erase_macro_scopes(v.id);
+        if names.prefix(n).is_anon() {
+            return Ok(());
+        }
+        let msg = format!("invalid binder name `{}`, it must be atomic", names.display(n));
+        self.with_ref(&v.stx, |_| err(msg))
+    }
+
     /// Lean's `elabBinders`: `k` on the binders' variables, pushed on the local context (see `elab_binders_ex_then`).
     pub fn elab_binders_then<T>(&mut self, bs: &[Syntax], k: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
         self.elab_binders_ex_then(bs, |me, xs| k(me, xs.into_iter().map(|(_, x)| x).collect()))
@@ -163,6 +174,7 @@ impl<C: Core> Elab<C> {
         for b in bs {
             let mut declared = None;
             for v in self.binder_views(b)? {
+                self.ensure_atomic_binder_name(&v)?;
                 let ty = self.binder_type(&v.ty, &v.tactic, &mut declared)?;
                 let t = self.elab_type(&ty)?;
                 self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
@@ -273,6 +285,7 @@ impl<C: Core> Elab<C> {
             let mut exp = expected;
             let mut xs = Vec::new();
             for v in views {
+                self.ensure_atomic_binder_name(&v)?;
                 let t = self.elab_type(&v.ty)?;
                 self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
                 self.register_binder_error(t, &v);

@@ -747,7 +747,16 @@ impl<C: Core> Elab<C> {
                 if self.m.st().ex.lbr(abst) == 0 {
                     abst = self.m.kabstract(et, lhs, &Occurrences::All)?;
                     if self.m.st().ex.lbr(abst) == 0 {
-                        return err("invalid `▸` notation, the expected type does not mention either side of the equality");
+                        use crate::meta::msg_data::MsgData;
+                        return self.throw_msg(MsgData::Compose(vec![
+                            "invalid `▸` notation, expected result type of cast is ".into(),
+                            MsgData::indent_expr(et),
+                            "\nhowever, the equality ".into(),
+                            MsgData::indent_expr(heq),
+                            "\nof type ".into(),
+                            MsgData::indent_expr(heq_type),
+                            "\ndoes not contain the expected result type on either the left or the right hand side".into(),
+                        ]));
                     }
                     heq = self.mk_eq_symm(heq)?;
                     std::mem::swap(&mut lhs, &mut rhs);
@@ -812,7 +821,15 @@ impl<C: Core> Elab<C> {
                 if self.m.st().ex.lbr(abst) == 0 {
                     abst = self.m.kabstract(hty, rhs, &Occurrences::All)?;
                     if self.m.st().ex.lbr(abst) == 0 {
-                        return err("invalid `▸` notation, the equality is not mentioned in the type");
+                        use crate::meta::msg_data::MsgData;
+                        return self.throw_msg(MsgData::Compose(vec![
+                            "invalid `▸` notation, the equality".into(),
+                            MsgData::indent_expr(heq),
+                            "\nhas type ".into(),
+                            MsgData::indent_expr(heq_type),
+                            "\nbut neither side of the equality is mentioned in the type".into(),
+                            MsgData::indent_expr(hty),
+                        ]));
                     }
                     heq = self.mk_eq_symm(heq)?;
                     std::mem::swap(&mut lhs, &mut rhs);
