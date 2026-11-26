@@ -43,16 +43,27 @@ impl<C: Core> Elab<C> {
 
     /// `f` logging into the message log of a snapshot task the command started, which `report_task_logs` reports
     /// after the command's own messages; outside a command, into the log itself. The snapshot tasks `f` starts are the
-    /// task's own, reported after its messages, and those Lean code started before it come before it.
+    /// task's own, reported after its messages, and those Lean code started before it come before it. The traces `f`
+    /// records are the task's too: they become messages at its end, after its others (`wrapAsyncAsSnapshot`'s
+    /// `addTraceAsMessages`).
     pub(crate) fn in_task_log<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         if self.commands_running == 0 {
             return f(self);
         }
         self.take_lean_snapshot_tasks();
+        self.retain_meta_traces()?;
         let outer = self.messages.clone();
-        self.isolate_messages()?;
+        self.isolate_task_messages()?;
+        let outer_traces = std::mem::take(&mut self.traces);
         let nested = self.task_logs.len();
         let r = f(self);
+        let flushed = self.retain_meta_traces().and_then(|()| {
+            let reference = self.get_ref().clone();
+            let traces = std::mem::take(&mut self.traces);
+            self.flush_traces(&reference, traces)
+        });
+        self.traces = outer_traces;
+        let r = r.and_then(|v| flushed.map(|()| v));
         let task = std::mem::replace(&mut self.messages, outer);
         let children = self.task_logs.split_off(nested);
         self.task_logs.push(task);
@@ -67,7 +78,7 @@ impl<C: Core> Elab<C> {
         self.take_lean_snapshot_tasks();
         for mut log in self.task_logs.split_off(start) {
             let tasks = log.snapshot_tasks.take();
-            self.append_messages(log)?;
+            self.append_task_messages(log)?;
             if let Some(tasks) = tasks {
                 self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error)?;
             }

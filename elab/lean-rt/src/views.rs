@@ -3458,6 +3458,175 @@ impl Obj<CoreColdContext> {
     pub fn into_mut(self) -> CoreColdContextMut { CoreColdContextMut(self.unshared_obj()) }
 }
 
+/// `Lean.TransformStep`
+pub enum TransformStep {}
+
+/// A `Lean.TransformStep` by its constructor.
+pub enum TransformStepView<'a> {
+    Done(TransformStepDone<'a>),
+    Visit(TransformStepVisit<'a>),
+    Continue(TransformStepContinue<'a>),
+}
+
+impl<'a> Clone for TransformStepView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TransformStepView<'a> {}
+
+/// A `Lean.TransformStep.done`.
+pub struct TransformStepDone<'a>(Ref<'a, TransformStep>);
+
+impl<'a> Clone for TransformStepDone<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TransformStepDone<'a> {}
+
+impl<'a> TransformStepDone<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, TransformStep> { self.0 }
+    /// `e : Lean.Expr`
+    #[inline(always)]
+    pub fn e(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(0, 1, 0) } }
+}
+
+/// A `Lean.TransformStep.visit`.
+pub struct TransformStepVisit<'a>(Ref<'a, TransformStep>);
+
+impl<'a> Clone for TransformStepVisit<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TransformStepVisit<'a> {}
+
+impl<'a> TransformStepVisit<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, TransformStep> { self.0 }
+    /// `e : Lean.Expr`
+    #[inline(always)]
+    pub fn e(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(1, 1, 0) } }
+}
+
+/// A `Lean.TransformStep.continue`.
+pub struct TransformStepContinue<'a>(Ref<'a, TransformStep>);
+
+impl<'a> Clone for TransformStepContinue<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TransformStepContinue<'a> {}
+
+impl<'a> TransformStepContinue<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, TransformStep> { self.0 }
+    /// `e : optParam (Option Lean.Expr) Option.none`
+    #[inline(always)]
+    pub fn e(self) -> Ref<'a, Opt<Expr>> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+impl<'a> Ref<'a, TransformStep> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> TransformStepView<'a> {
+        match self.obj_tag() {
+            0 => TransformStepView::Done(TransformStepDone(self)),
+            1 => TransformStepView::Visit(TransformStepVisit(self)),
+            2 => TransformStepView::Continue(TransformStepContinue(self)),
+            t => unreachable!("a Lean.TransformStep of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<TransformStep> {
+    /// `Lean.TransformStep.done`
+    pub fn done(e: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<1>(0, [e.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.TransformStep.visit`
+    pub fn visit(e: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<1>(1, [e.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.TransformStep.continue`
+    pub fn continue_(e: Obj<Opt<Expr>>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [e.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.TransformStep`, owned and exclusive, by its constructor.
+pub enum TransformStepMut {
+    Done(TransformStepDoneMut),
+    Visit(TransformStepVisitMut),
+    Continue(TransformStepContinueMut),
+}
+
+/// A `Lean.TransformStep.done`, owned and exclusive: its fields are taken and set in place.
+pub struct TransformStepDoneMut(Obj<TransformStep>);
+
+impl TransformStepDoneMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TransformStep> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TransformStep> { self.0 }
+    /// `e : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_e(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_e(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.TransformStep.visit`, owned and exclusive: its fields are taken and set in place.
+pub struct TransformStepVisitMut(Obj<TransformStep>);
+
+impl TransformStepVisitMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TransformStep> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TransformStep> { self.0 }
+    /// `e : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_e(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_e(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.TransformStep.continue`, owned and exclusive: its fields are taken and set in place.
+pub struct TransformStepContinueMut(Obj<TransformStep>);
+
+impl TransformStepContinueMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TransformStep> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TransformStep> { self.0 }
+    /// `e : optParam (Option Lean.Expr) Option.none`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_e(&mut self) -> Obj<Opt<Expr>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_e(&mut self, v: Obj<Opt<Expr>>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<TransformStep> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TransformStepMut {
+        match self.borrow().obj_tag() {
+            0 => TransformStepMut::Done(TransformStepDoneMut(self.unshared_obj())),
+            1 => TransformStepMut::Visit(TransformStepVisitMut(self.unshared_obj())),
+            2 => TransformStepMut::Continue(TransformStepContinueMut(self.unshared_obj())),
+            t => unreachable!("a Lean.TransformStep of constructor index {t}"),
+        }
+    }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -3533,4 +3702,7 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Meta.State.mk", cidx: 0, size: 5, usize: 0, ssize: 0 },
     Layout { name: "Lean.Core.Context.mk", cidx: 0, size: 3, usize: 0, ssize: 2 },
     Layout { name: "Lean.Core.Context.Cold.mk", cidx: 0, size: 12, usize: 0, ssize: 0 },
+    Layout { name: "Lean.TransformStep.done", cidx: 0, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.TransformStep.visit", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.TransformStep.continue", cidx: 2, size: 1, usize: 0, ssize: 0 },
 ];
