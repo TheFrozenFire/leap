@@ -789,7 +789,7 @@ impl<C: Core> Elab<C> {
         }, |_, _| err("beta_reduce failed"))
     }
 
-    /// `by_cases h : p`: `open Classical in refine (dite p (fun h => ?pos) (fun h => ?neg))`.
+    /// `by_cases h : p`: `open Classical in refine (dite p (fun h => ?pos) (fun h => ?neg))` (`classical_cases`).
     pub(super) fn tac_by_cases(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
@@ -804,10 +804,7 @@ impl<C: Core> Elab<C> {
                 i.ident_name().unwrap_or_else(|| self.m.n("h"))
             }
         };
-        let p = self.with_synthesize(|el| el.elab_type(&stx.arg(2)))?;
-        let p = self.m.instantiate_mvars(p);
-        let tags = (self.m.n("pos"), self.m.n("neg"));
-        let (gp, gn) = self.by_cases_core(g, p, name, tags)?;
+        let (gp, gn) = self.classical_cases(g, &stx.arg(2), name)?;
         goals.splice(0..1, [gp, gn]);
         Ok(())
     }
@@ -897,10 +894,7 @@ impl<C: Core> Elab<C> {
                 self.inaccessible(h)
             }
         };
-        let p = self.with_synthesize(|el| el.elab_type(&stx.arg(a)))?;
-        let p = self.m.instantiate_mvars(p);
-        let tags = (self.m.n("pos"), self.m.n("neg"));
-        let (gp, gn) = self.by_cases_core(g, p, name, tags)?;
+        let (gp, gn) = self.classical_cases(g, &stx.arg(a), name)?;
         let mut out = Vec::new();
         for (sg, branch) in [(gp, stx.arg(a + 2)), (gn, stx.arg(a + 4))] {
             if branch.kind() == self.k.hole || branch.kind() == self.k.synthetic_hole {
@@ -916,6 +910,18 @@ impl<C: Core> Elab<C> {
         }
         goals.splice(0..1, out);
         Ok(())
+    }
+
+    /// `open Classical in refine (dite c (fun name => ?pos) (fun name => ?neg))`, as `by_cases` and the tactic `if`
+    /// expand: the condition `c` and its `Decidable` instance elaborated with `Classical`'s scoped instances.
+    fn classical_cases(&mut self, g: u32, c: &Syntax, name: Name) -> R<(u32, u32)> {
+        let classical = Syntax::node(self.k.open_simple, vec![Syntax::node(self.k.null, vec![Syntax::ident(self.m.n("Classical"))])]);
+        self.with_open(&classical, |me| {
+            let p = me.with_synthesize(|el| el.elab_type(c))?;
+            let p = me.m.instantiate_mvars(p);
+            let tags = (me.m.n("pos"), me.m.n("neg"));
+            me.by_cases_core(g, p, name, tags)
+        })
     }
 
     /// The goals `name : p ⊢ target` and `name : ¬p ⊢ target` of goal `g`, by `dite p` at `p`'s
