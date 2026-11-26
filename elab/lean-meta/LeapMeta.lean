@@ -7,6 +7,7 @@ import all Lean.Elab.App
 import all Lean.Meta.Tactic.Apply
 import all Lean.Environment
 import all Lean.CoreM
+import all Lean.ExtraModUses
 import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
 import Lean.Elab.DeprecatedSyntax
@@ -1659,6 +1660,11 @@ def termChecksDeprecation (ctx : Term.Context) : Bool :=
 def isDeprecatedSyntax (env : Environment) (kind : SyntaxNodeKind) : Bool :=
   (deprecatedSyntaxExt.getState env).contains kind
 
+/-- `liftMacroM`'s traces of an expansion's `Macro.State.traceMsgs` (newest first): each as `trace` adds it. -/
+def macroTraces (s : FrameSpec) (msgs : List (Name × String)) : IO (Out Unit) :=
+  runFrame s do
+    msgs.reverse.forM fun (cls, msg) => trace cls fun _ => msg
+
 def checkTacticSyntaxDeprecation (s : FrameSpec) : IO (Out Unit) :=
   runFrame s do
     let ctx ← readThe Term.Context
@@ -2324,6 +2330,13 @@ def attributeKind (env : Environment) (n : Name) : IO Nat := do
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
   return (getAttributeImpl env n).toOption.map (·.ref)
 
+/-- The declaration that registers attribute `n` when a regular `initialize` does (`elabAttr` records it as a
+dependency; `builtin_initialize` attributes are skipped). -/
+def regularAttributeRef (env : Environment) (n : Name) : Option Name := do
+  let impl ← (getAttributeImpl env n).toOption
+  guard (regularInitAttr.getParam? env impl.ref).isSome
+  return impl.ref
+
 /-- Validate attribute use in the private environment, independently of the handler's visibility. -/
 def attributeUseError (env : Environment) (name : Name) : Option String := Id.run do
   let .ok impl := getAttributeImpl env name
@@ -2705,7 +2718,7 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name]
+      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -2842,6 +2855,20 @@ unsafe def declRangeEntries (n : Name) (range selection : Array Nat) : IO (Array
 /-- The alias `a` of `t` (`export`). -/
 unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
   return #[recordEntry aliasExtension.name ((a, t) : AliasEntry)]
+
+/-- The additional import dependency on `module` (`extraModUses`). -/
+unsafe def extraModUseEntries (module : Name) (isExported isMeta : Bool) : IO (Array RecordEntry) :=
+  return #[recordEntry extraModUses.name ({ module, isExported, isMeta } : ExtraModUse)]
+
+/-- The `extraModUses` entries `recordExtraModUseFromDecl declName isMeta` makes in `env` under `isExporting`, as module
+name, exported and meta flags: none for a declaration of the current module. -/
+def extraModUsesOfDecl (env : Environment) (declName : Name) (isMeta isExporting : Bool) : Array (Name × Bool × Bool) := Id.run do
+  let some mod := env.getModuleIdxFor? declName |>.bind (env.header.modules[·]?) | return #[]
+  let isMeta := isMeta && !isMarkedMeta env declName
+  let mut out := #[(mod.module, isExporting, isMeta)]
+  for modIdx in (indirectModUseExt.getState (asyncMode := .local) env)[declName]?.getD #[] do
+    out := out.push (env.header.modules[modIdx]!.module, isExporting, false)
+  return out
 
 /-- The structural predefinition, recursion argument and fixed parameters used by smart unfolding and equations. -/
 unsafe def structuralEqnEntries (n : Name) (levelParams : Array Name) (type value : Expr) (recArgPos : Nat)
@@ -3047,7 +3074,7 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, declRangeExt.name] ++
+      Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -3190,6 +3217,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
     out := out ++ (← persistentRecords aliasExtension.name fun es => return es.toArray.map fun entry =>
       let (a, t) : AliasEntry := unsafeCast entry
       (record [("alias", nameToJson a), ("target", nameToJson t)], #[⟨aliasExtension.name, entry⟩]))
+  if changed.contains extraModUses.name then
+    out := out ++ (← persistentRecords extraModUses.name fun es => return es.toArray.map fun entry =>
+      let e : ExtraModUse := unsafeCast entry
+      (record [("extraModUse", nameToJson e.module), ("exported", e.isExported), ("meta", e.isMeta)],
+        #[⟨extraModUses.name, entry⟩]))
   if changed.contains instanceExtension.ext.name then
     out := out ++ (← scopedRecords instanceExtension fun es => do
       let mut rs := #[]
@@ -3781,7 +3813,8 @@ inductive CompileErrors where
 /-- The inline attributes `inlines` (kinds numbered as `InlineAttributeKind`; an attribute application runs the
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
 implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group with its error policy. -/
-def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × CompileErrors)) : CoreM Unit := do
+def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × CompileErrors × Syntax)) : CoreM Unit := do
   for (n, k, attr) in inlines do
     let kind : Compiler.InlineAttributeKind := match k with
       | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
@@ -3793,22 +3826,24 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
   for (n, i) in impls do
     Lean.setImplementedBy n i
-  for (names, errors) in groups do
+  for (names, errors, ref) in groups do
     let logErrors ← match errors with
       | .report => pure true
       | .ignore => pure false
       | .metaOnly => do
         let env ← getEnv
         pure (names.any (isMarkedMeta env))
-    compileDecls names (logErrors := logErrors)
+    -- At the reference Lean compiles the group at (a definition's `preDef.ref`).
+    withRef ref <| compileDecls names (logErrors := logErrors)
 
-def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × CompileErrors)) : Command.CommandElab := fun _ =>
+def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
   Command.liftCoreM <| compileDeclarations inlines impls groups
 
 /-- Synchronous compilation in a recursive recovery attempt. A compilation error
 returns the discarded command result to the caller so it can restore the attempt. -/
 def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors)) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     try compileDeclarations inlines impls groups
     catch _ => throwUnsupportedSyntax
@@ -3852,6 +3887,12 @@ the first time. -/
 def forwardedParserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) :
     Command.CommandElab :=
   fun _ => parserEntriesCore false entries
+
+/-- The option Lean's C++ interpreter registers at startup (`initialize_ir_interpreter`'s `register_bool_option`),
+which no Lean initializer declares. -/
+initialize Lean.registerOption `interpreter.prefer_native {
+    name := `interpreter.prefer_native, declName := .anonymous, defValue := .ofBool true,
+    descr := "(interpreter) whether to use precompiled code where available" }
 
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
