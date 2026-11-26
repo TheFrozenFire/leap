@@ -857,7 +857,9 @@ structure FrameSpec where
   /-- The macro scope the frame's code runs in and the next fresh one. -/
   currMacroScope : Nat
   nextMacroScope : Nat
+  /-- The frame's `NameGenerator`: Lean's `_uniq`, from a first index of the frame's own. -/
   namePrefix : Name
+  ngenIdx : Nat
   ref : Syntax
   lctx : LocalContext
   localInstances : LocalInstances
@@ -931,8 +933,8 @@ def scopeParts (base : Options) (s : Command.Scope) : IO
 
 /-- `FrameSpec`'s constructor, which the native elaborator calls. -/
 def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
-    (openDecls : List OpenDecl) (currMacroScope nextMacroScope : Nat) (namePrefix : Name) (ref : Syntax) (lctx : LocalContext)
-    (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
+    (openDecls : List OpenDecl) (currMacroScope nextMacroScope : Nat) (namePrefix : Name) (ngenIdx : Nat) (ref : Syntax)
+    (lctx : LocalContext) (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varDecls : Array Syntax) (varUIds : Array Name)
     (macroStack : MacroStack) (fixedTermElabs : Array Term.FixedTermElabRef) (scopeHeader : String) (includedVars omittedVars : List Name)
@@ -940,7 +942,7 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (postponed : Array Meta.PostponedEntry)
     (mayPostpone errToSorry heedElabAsElim saveRecAppSyntax inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated
       ignoreTCFailures holesAsSyntheticOpaque : Bool) : FrameSpec :=
-  { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, currMacroScope, nextMacroScope, namePrefix, ref, lctx, localInstances,
+  { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, currMacroScope, nextMacroScope, namePrefix, ngenIdx, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, saveRecAppSyntax, inPattern,
     isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed, checkDeprecated,
     ignoreTCFailures, holesAsSyntheticOpaque }
@@ -993,7 +995,7 @@ def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
   let auxDeclNGen ← auxDeclNGen
   let st : Core.State := {
     env := s.env, messages := ← currentMessages, snapshotTasks := ← currentSnapshotTasks,
-    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
+    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix, idx := s.ngenIdx }, auxDeclNGen }
   return st
 
 /-- `Meta.ConfigWithKey` of a configuration's key. -/
@@ -2135,7 +2137,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     snapshotTasks := ← currentSnapshotTasks
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
       s.isNoncomputableSection s.isPublic s.isMetaSection s.expose :: s.outerScopes
-    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix }, auxDeclNGen := ← auxDeclNGen }
+    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix, idx := s.ngenIdx }, auxDeclNGen := ← auxDeclNGen }
   return (ctx, st)
 
 unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a == ptrAddrUnsafe b
@@ -2427,6 +2429,20 @@ def importedConstantMap (moduleData : Array ModuleData) : Std.HashMap Name Const
         if let some cinfoPrev := cinfoPrev? then
           if Lean.subsumesInfo map cinfo cinfoPrev then
             map := map.insert cname cinfo
+  return map
+
+/-- `finalizeImport`'s `const2ModIdx`: each module's constants of `moduleData` in turn, then the auxiliary declarations
+its IR has (`extraConstNames`, `extra` at the module's position), the first module of a name keeping it, into a map
+made with room for all of them. -/
+def importedConst2ModIdx (moduleData : Array ModuleData) (extra : Array (Array Name)) : Std.HashMap Name ModuleIdx := Id.run do
+  let numPrivateConsts := moduleData.foldl (init := 0) fun n data => n + data.constants.size
+  let numExtraConsts := extra.foldl (init := 0) fun n names => n + names.size
+  let mut map : Std.HashMap Name ModuleIdx := Std.HashMap.emptyWithCapacity (capacity := numPrivateConsts + numExtraConsts)
+  for h : modIdx in [:moduleData.size] do
+    for cname in moduleData[modIdx].constNames do
+      map := map.insertIfNew cname modIdx
+    for cname in extra[modIdx]?.getD #[] do
+      map := map.insertIfNew cname modIdx
   return map
 
 /-- The empty collection of constants of `Environment.asyncConstsMap` at one level. -/

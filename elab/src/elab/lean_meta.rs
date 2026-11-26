@@ -786,8 +786,9 @@ thread_local! {
     static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
     /// The toolchain our stack built ([`toolchain_set`]), once read.
     static TOOLCHAIN: std::cell::OnceCell<Option<std::rc::Rc<FxHashMap<String, DependencyImage>>>> = const { std::cell::OnceCell::new() };
-    /// Its modules' renames of stock's auxiliary declarations to their own ([`toolchain_set`]), stock's first.
-    static TOOLCHAIN_RENAMES: std::cell::RefCell<Vec<(serde_json::Value, serde_json::Value)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Its modules' renames of stock's auxiliary declarations to their own ([`toolchain_set`]): the module, stock's
+    /// name and ours.
+    static TOOLCHAIN_RENAMES: std::cell::RefCell<Vec<(String, serde_json::Value, serde_json::Value)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The modules the build's dependency set built, by module, whose images are made from their artifacts
     /// ([`artifact_image`]).
     static DEPENDENCY_IMAGES: std::cell::RefCell<rustc_hash::FxHashMap<String, DependencyImage>> = std::cell::RefCell::new(Default::default());
@@ -1359,7 +1360,7 @@ impl<C: Core> Meta<C> {
             }
         };
         let (mut rt, mut im) = load_rt::<C>(&path, names);
-        alias_stock_names(&mut rt);
+        alias_stock_names(&mut rt, &path);
         // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
         // closure's modules (`lean-native`), and the interpreter's prepared code for the rest.
         let cache = cache_dir();
@@ -2685,7 +2686,8 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
         let dir = std::env::var_os("LEAP_TOOLCHAIN")?;
         let set = crate::build::deps::DependencySet::load(std::path::Path::new(&dir));
         let data = set.module_data();
-        TOOLCHAIN_RENAMES.with(|r| *r.borrow_mut() = data.iter().flat_map(|d| d.renames.iter().cloned()).collect());
+        TOOLCHAIN_RENAMES.with(|r| *r.borrow_mut() = set.modules.iter().zip(&data)
+            .flat_map(|(m, d)| d.renames.iter().map(|(s, o)| (m.header.module.clone(), s.clone(), o.clone()))).collect());
         let images = set.modules.iter().zip(&data).map(|(m, d)| (m.header.module.clone(), DependencyImage {
             path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
             is_module: d.is_module(),
@@ -2696,19 +2698,46 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
 
 /// Code compiled against stock's toolchain (a stock build of LeapMeta, a stand-in) calls stock's names of the auxiliary
 /// declarations our toolchain names otherwise: with our stack's toolchain, each stock name its modules rename that names
-/// no function of its own runs ours.
-fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+/// no function of its own runs ours, when the two have one calling convention: stock's IR declaration (its module's
+/// `.ir` of stock's toolchain on `path`) and ours take the same parameter types, borrowed alike, and return the same
+/// type. A pair that differs stays unaliased (a call of the stock name is a missing function), and the load says so.
+fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
     if toolchain_set().is_none() { return; }
+    let pairs = TOOLCHAIN_RENAMES.with(|r| r.borrow().clone());
+    if pairs.is_empty() { return; }
+    let stock = path.split(':').find(|d| std::path::Path::new(d).join("Init.olean").exists())
+        .unwrap_or_else(|| panic!("LEAP_LEAN_PATH {path} has no stock toolchain, whose IR checks the renamed names' calling conventions"));
+    let mut modules: Vec<&str> = pairs.iter().map(|(m, _, _)| m.as_str()).collect();
+    modules.sort_unstable();
+    modules.dedup();
+    let roots: Vec<O> = modules.iter().map(|m| mk_name(m)).collect();
+    let stock_images = Images::imported(vec![stock.into()], &roots, &mut |_| None).unwrap_or_else(|e| panic!("stock's toolchain IR: {e}"));
+    let mut heads: FxHashMap<String, (Vec<(lean_rt::ir::Ty, bool)>, lean_rt::ir::Ty)> = FxHashMap::default();
+    for m in &stock_images.modules {
+        let Some(decls) = Images::entries(m.ir.root, "Lean.IR.declMapExt") else { continue };
+        for k in 0..unsafe { array_size(decls) } {
+            let h = unsafe { lean_rt::ir::decode_head(array_get(decls, k)) };
+            heads.insert(name_string(h.name), (h.params.iter().map(|p| (p.ty, p.borrow)).collect(), h.ret));
+        }
+    }
+    let mut differing = Vec::new();
     fn name(v: &serde_json::Value) -> O {
         v.as_array().expect("a name").iter().fold(lean_rt::obj::bx(0), |n, c| match c {
             serde_json::Value::String(s) => lean_rt::name::mk_name_str(n, s),
             c => lean_rt::name::mk_name_num(n, c.as_u64().expect("a name component") as usize),
         })
     }
-    let pairs = TOOLCHAIN_RENAMES.with(|r| r.borrow().clone());
-    for (stock, ours) in &pairs {
-        let (f, g) = (rt.fun_id(name(stock)), rt.fun_id(name(ours)));
-        rt.export(f, g);
+    for (_, stock, ours) in &pairs {
+        let (s, o) = (name(stock), name(ours));
+        let Some(theirs) = heads.get(&name_string(s)) else { continue };
+        let (f, g) = (rt.fun_id(s), rt.fun_id(o));
+        let same = rt.fns[g as usize].head.as_ref().is_some_and(|h| {
+            h.ret == theirs.1 && h.params.len() == theirs.0.len() && h.params.iter().zip(&theirs.0).all(|(p, (ty, borrow))| p.ty == *ty && p.borrow == *borrow)
+        });
+        if same { rt.export(f, g); } else { differing.push(name_string(s)); }
+    }
+    if !differing.is_empty() {
+        eprintln!("[toolchain] {} stock names not run as ours, their calling conventions differing: {}", differing.len(), differing.iter().take(10).cloned().collect::<Vec<_>>().join(" "));
     }
 }
 
