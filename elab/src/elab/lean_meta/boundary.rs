@@ -2188,10 +2188,12 @@ fn elaborate_forwarded<C: Core>(
             let reference = super::syntax::of_lean(&mut rt.host, unsafe { ctor_get(context.0, 0) })?;
             let state = a[2] as O;
             let reader = unsafe { ctor_get(context.0, 1) };
-            let scope = nat(unsafe { ctor_get(reader, 0) })? as u64;
+            let scope: u64 = nat(unsafe { ctor_get(reader, 0) })?;
+            let current: u64 = nat(unsafe { ctor_get(reader, 1) })?;
+            let limit: u64 = nat(unsafe { ctor_get(*cell_val(state), 5) })?;
             let depth = crate::core::RecursionDepth {
-                current: u32::try_from(nat(unsafe { ctor_get(reader, 1) })?).unwrap_or(u32::MAX),
-                limit: Some(u32::try_from(nat(unsafe { ctor_get(*cell_val(state), 5) })?).unwrap_or(u32::MAX)),
+                current: u32::try_from(current).unwrap_or(u32::MAX),
+                limit: Some(u32::try_from(limit).unwrap_or(u32::MAX)),
             };
             let el = rt.elab();
             let saved = (el.aux_name_base, el.aux_name_idx, std::mem::take(&mut el.aux_name_parents));
