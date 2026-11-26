@@ -1160,18 +1160,18 @@ fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -
 /// the version, and the assignments of those it declares without one.
 /// `MVarId` and `LMVarId` keys: the name, hashed as their derived `Hashable` (`mixHash 0 (hash name)`).
 struct IdKeys;
-impl super::phm::Keys for IdKeys {
+impl super::phm::Keys<Any> for IdKeys {
     type Error = std::convert::Infallible;
-    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(lean_rt::name::mix_hash(0, unsafe { lean_rt::name::name_hash(Ref::from_raw(key)) })) }
-    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
+    fn hash(&mut self, key: Ref) -> Result<u64, Self::Error> { Ok(lean_rt::name::mix_hash(0, lean_rt::name::name_hash(key))) }
+    fn equal(&mut self, a: Ref, b: Ref) -> Result<bool, Self::Error> { Ok(lean_rt::name::name_eq(a, b)) }
 }
 
 /// `Name` keys (`userNames`).
 struct NameKeys;
-impl super::phm::Keys for NameKeys {
+impl super::phm::Keys<Any> for NameKeys {
     type Error = std::convert::Infallible;
-    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(Ref::from_raw(key)) }) }
-    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
+    fn hash(&mut self, key: Ref) -> Result<u64, Self::Error> { Ok(lean_rt::name::name_hash(key)) }
+    fn equal(&mut self, a: Ref, b: Ref) -> Result<bool, Self::Error> { Ok(lean_rt::name::name_eq(a, b)) }
 }
 
 /// `m` (owned), unshared.
@@ -1186,11 +1186,11 @@ unsafe fn exclusive(m: O) -> O {
 }
 
 /// `PersistentHashMap.insert` into field `field` of `m` (exclusive): `key` and `value` owned.
-unsafe fn insert_field<K: super::phm::Keys<Error = std::convert::Infallible>>(m: O, field: usize, mut keys: K, key: O, value: O) {
+unsafe fn insert_field<K: super::phm::Keys<Any, Error = std::convert::Infallible>>(m: O, field: usize, mut keys: K, key: O, value: O) {
     unsafe {
-        let hash = keys.hash(key).unwrap();
+        let hash = keys.hash(Ref::from_raw(key)).unwrap();
         let map = ctor_get(m, field);
-        let Ok(map) = super::phm::phm_insert(&mut keys, map, hash, 1, key, value);
+        let Ok(map) = super::phm::phm_insert::<Any, Any, _>(&mut keys, Obj::from_raw(map).cast(), hash, 1, Obj::from_raw(key), Obj::from_raw(value)).map(Obj::into_raw);
         ctor_set(m, field, map);
     }
 }
@@ -1338,7 +1338,9 @@ fn add_captured_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate:
 /// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value);
 /// `removed` when `old` has keys `new` lacks.
 unsafe fn phm_added(old: O, new: O, out: &mut Vec<(O, O, Option<O>)>, removed: &mut bool) {
-    unsafe { super::phm::phm_diff(Some(old), new, &|x, y| lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(y)), out, removed) };
+    let mut changes = Vec::new();
+    unsafe { super::phm::phm_diff::<Any, Any>(Some(Ref::from_raw(old).cast()), Ref::from_raw(new).cast(), &|x, y| lean_rt::name::name_eq(x, y), &mut changes, removed) };
+    out.extend(changes.into_iter().map(|(k, v, o)| (k.raw(), v.raw(), o.map(Ref::raw))));
 }
 
 /// Whether declaration `new`, of a name the engine knows, declares a metavariable anew rather than updating the
@@ -1599,7 +1601,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                     engine.redeclare_lmvar(j, lean_depth as u32);
                 }
                 // The native caller may have assigned this universe since Lean captured the declaration.
-                let binding = super::phm::id_value(unsafe { ctor_get(m, mctx::LASSIGNMENT) }, k)?;
+                let binding = super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(m, mctx::LASSIGNMENT)).cast() }, unsafe { Ref::from_raw(k).cast() }).map(Ref::raw);
                 let value = binding.map(|v| super::handles::to_level(&mut rt.host, unsafe { Ref::from_raw(v) })).transpose()?;
                 rt.elab().m.set_level_assignment(j, value);
                 rt.host.sync.level_indices.set(j, index);

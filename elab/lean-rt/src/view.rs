@@ -107,6 +107,60 @@ impl<'a, T> Ref<'a, T> {
     }
 }
 
+impl<T> Obj<T> {
+    /// The same object as an untyped handle, in place.
+    #[inline(always)]
+    fn untyped(&mut self) -> &mut Obj {
+        // `Obj<T>` is `repr(transparent)` over the object pointer for every `T`.
+        unsafe { &mut *(self as *mut Obj<T> as *mut Obj) }
+    }
+    /// The constructor itself when exclusive, else a copy sharing its fields.
+    #[inline(always)]
+    pub(crate) fn unshared_obj(self) -> Obj<T> {
+        unsafe { self.erase().unshared().cast() }
+    }
+    /// Object field `i` of an exclusive constructor, a boxed 0 left in its place.
+    #[inline(always)]
+    pub(crate) unsafe fn take_field(&mut self, i: usize) -> Obj {
+        self.untyped().take(i)
+    }
+    /// Replace object field `i` of an exclusive constructor, releasing the old value.
+    #[inline(always)]
+    pub(crate) unsafe fn set_field(&mut self, i: usize, v: Obj) {
+        self.untyped().set(i, v)
+    }
+    /// Write `USize` word `i` of an exclusive constructor.
+    #[inline(always)]
+    pub(crate) unsafe fn set_usize_at(&mut self, i: usize, v: usize) {
+        self.untyped().set_usize_field(i, v)
+    }
+    /// Write the scalar at byte `off` past the first `n` words of an exclusive constructor.
+    #[inline(always)]
+    pub(crate) unsafe fn set_scalar_at<S: Copy>(&mut self, n: usize, off: usize, v: S) {
+        self.untyped().set_scalar_field(n, off, v)
+    }
+}
+
+impl<T> Obj<Array<T>> {
+    /// Element `i` of the array, made exclusive, a boxed 0 left in its place.
+    pub fn take(&mut self, i: usize) -> Obj<T> {
+        assert!(i < self.borrow().len(), "an element of the array");
+        let a = std::mem::replace(self.untyped(), Obj::scalar(0));
+        let mut a = unsafe { Obj::from_raw(crate::prims::array::exclusive(a.into_raw(), 0)) };
+        let v = a.array_take(i);
+        *self.untyped() = a;
+        unsafe { v.cast() }
+    }
+    /// Replace element `i` of the array, made exclusive.
+    pub fn put(&mut self, i: usize, v: Obj<T>) {
+        assert!(i < self.borrow().len(), "an element of the array");
+        let a = std::mem::replace(self.untyped(), Obj::scalar(0));
+        let mut a = unsafe { Obj::from_raw(crate::prims::array::exclusive(a.into_raw(), 0)) };
+        a.array_set(i, v.erase());
+        *self.untyped() = a;
+    }
+}
+
 impl<'a, T> Ref<'a, Array<T>> {
     #[inline(always)]
     pub fn len(self) -> usize {

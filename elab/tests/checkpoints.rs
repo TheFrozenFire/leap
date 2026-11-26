@@ -197,6 +197,19 @@ fn restored_states_bring_back_their_pending_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
 }
 
+/// A custom unassigned-metavariable error is Lean's `MessageData`, formatted with the metavariables assigned since.
+#[test]
+fn custom_mvar_errors_show_later_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/custom_mvar_error_context.lean"))]);
+}
+
+/// The info trees of a command Lean code elaborates are read in their contexts' metavariable contexts once the
+/// declaration has ended.
+#[test]
+fn frozen_info_trees_keep_their_contexts_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/frozen_info_context.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]
@@ -347,6 +360,24 @@ fn suffices_puts_its_terms_goals_first() {
     check_project(&[("CompPoly", include_str!("fixtures/suffices_goal_order.lean"))]);
 }
 
+/// The tactics `if` and `by_cases` elaborate their conditions with `Classical` open.
+#[test]
+fn if_and_by_cases_open_classical() {
+    check_project(&[("CompPoly", include_str!("fixtures/classical_if_condition.lean"))]);
+}
+
+/// Simprocs run in the caller's `zetaDelta`: Mathlib's `field` simproc sees through a let variable.
+#[test]
+fn simprocs_run_in_the_callers_zeta_delta() {
+    check_project(&[("CompPoly", include_str!("fixtures/simproc_caller_zeta_delta.lean"))]);
+}
+
+/// `show T from e` coerces its body to the expected type, inside its `have`.
+#[test]
+fn show_coerces_its_body() {
+    check_project(&[("CompPoly", include_str!("fixtures/show_coerced_body.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
@@ -376,6 +407,13 @@ fn simproc_set_additions_take_up_logged_simprocs() {
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/simproc_set_producer.lean")),
         ("CompPoly", include_str!("fixtures/simproc_set_importer.lean")),
     ]);
+}
+
+/// Lean code in an `example` that matches with a fallback (`let some x := e | alt`) compiles, sparse `casesOn`
+/// auxiliary of the `example`'s private name included.
+#[test]
+fn example_lean_code_with_a_sparse_match_compiles() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_sparse_cases.lean"))]);
 }
 
 #[test]
@@ -1139,4 +1177,10 @@ fn macro_declaration_ranges() {
 #[test]
 fn section_variable_notation_in_lean_tactic() {
     check_project(&[("CompPoly", include_str!("fixtures/section_var_notation_lean_tactic.lean"))]);
+}
+
+/// A mutual block's non-recursive first declaration is added before the cliques after it are, as `addNonRec` adds it.
+#[test]
+fn mutual_non_recursive_first_declaration_is_visible_to_later_cliques() {
+    check_project(&[("CompPoly", include_str!("fixtures/mutual_nonrec_first.lean"))]);
 }
