@@ -136,7 +136,7 @@ impl<C: Core> Elab<C> {
         self.with_example_env(|me| {
             let vars = me.scope.vars.clone();
             let r = me.elab_declaration(&c, &vars);
-            me.file_declaration_add(std::slice::from_ref(&c), &[name], r).map(|()| me.log_goals_accomplished_fork())
+            me.file_declaration_add(std::slice::from_ref(&c), &[name], &[true], r).map(|()| me.log_goals_accomplished_fork())
         })
     }
 
