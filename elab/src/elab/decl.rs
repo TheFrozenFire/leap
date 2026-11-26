@@ -1528,7 +1528,7 @@ impl<C: Core> Elab<C> {
                     me.with_incremental_body(val, |me| me.with_body_info(&body_stx, |me| {
                         // An exposed body is elaborated in the public scope, which looks constants up as importers
                         // see them: a definition whose body is not exposed does not unfold.
-                        let view = if me.module_file && me.exporting() { me.m.enter_view(true) } else { None };
+                        let view = if me.module_file && me.exporting() { me.m.enter_public_view() } else { None };
                         let v = (|| {
                             let v = me.elab_ensuring(&body_stx, Some(ty))?;
                             me.synthesize(Postpone::No)?;

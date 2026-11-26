@@ -33,9 +33,23 @@ impl Meta {
         if self.exported_lookup {
             return self.modules.as_ref().expect("a module's exported view").as_public(self.visible_constants.as_ref(), i, c);
         }
-        match &self.visible_constants {
+        let seen = match &self.visible_constants {
             None => Some(c),
             Some(v) => self.module_seen(v, i, c),
+        };
+        if self.view == super::View::Public && seen.is_some_and(|c| matches!(c.kind, Kind::Def { .. })) {
+            return self.public_scope_seen(i, seen);
+        }
+        seen
+    }
+    /// A definition in the native public scope: its axiom when its module exports it as one. Out of line, as
+    /// `module_seen`.
+    #[inline(never)]
+    fn public_scope_seen<'a>(&'a self, i: usize, seen: Option<&'a crate::env::Const>) -> Option<&'a crate::env::Const> {
+        let modules = self.modules.as_ref().expect("a module's public scope");
+        match modules.hidden_body_axiom(self.visible_constants.as_ref(), i, seen?) {
+            Some(axiom) => Some(axiom),
+            None => seen,
         }
     }
     /// Out of line, so that `find` stays small where every caller inlines it.

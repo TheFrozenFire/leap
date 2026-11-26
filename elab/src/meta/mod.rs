@@ -1344,9 +1344,19 @@ pub struct ViewState {
 /// run on caches of their own.
 type ViewStamp = (u64, usize, u64, u64, u64, u64, [bool; 6]);
 
-/// The view `Meta::enter_view` left: its flags.
+/// How the engine sees the environment's constants: as the declaration does, as importers of the module do
+/// (Lean's exported environment, for Lean code run in the public scope), or as the declaration does but with each
+/// definition whose body is not exposed seen as its axiom (the native elaboration of an exposed body).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum View {
+    Declaration,
+    Exported,
+    Public,
+}
+
+/// The view `Meta::enter_view` left, and its `exporting`.
 pub struct ViewSaved {
-    exported_lookup: bool,
+    view: View,
     exporting: bool,
 }
 
@@ -1356,14 +1366,14 @@ pub struct ViewSaved {
 pub type BranchView = std::rc::Rc<rustc_hash::FxHashMap<Name, Option<u32>>>;
 
 pub struct Meta {
-    /// Use the module's exported constant view for a scoped comparison.
+    /// The view in force.
+    view: View,
+    /// Look constants up in the module's exported view (`view` is `View::Exported`).
     exported_lookup: bool,
-    /// The exported view's reduction state while the declaration's view is in force, with the stamp it was valid
-    /// at: a later switch to the exported view takes it up when the stamp still holds.
-    exported_view: Option<(ViewStamp, Box<ViewState>)>,
-    /// The declaration view's reduction state and replay log while the exported view is in force, the state with
-    /// the stamp it was valid at, as `exported_view`.
-    declaration_view: Option<(ViewStamp, Box<ViewState>)>,
+    /// Each view's reduction state while another is in force, with the stamp it was valid at: a later switch to the
+    /// view takes it up when the stamp still holds.
+    stashed_views: [Option<(ViewStamp, Box<ViewState>)>; 3],
+    /// The declaration view's replay log while another view is in force.
     declaration_qlog: Option<Box<crate::qlog::QLog>>,
     /// Counts the resets of the reduction caches that no other part of `ViewStamp` shows.
     pub(crate) view_epoch: u64,
@@ -1592,7 +1602,7 @@ pub struct FindRevision {
     index: usize,
     generation: u64,
     aux: u64,
-    exported: bool,
+    view: View,
 }
 
 /// Looked-up constants and their prefixes, shared by cached results of the declaration.
@@ -1628,8 +1638,8 @@ impl Meta {
     fn with_known(st: Store, env: Env, info: Info, k: crate::known::Known) -> Meta {
         let mut m = Meta {
             exported_lookup: false,
-            exported_view: None,
-            declaration_view: None,
+            view: View::Declaration,
+            stashed_views: [None, None, None],
             declaration_qlog: None,
             view_epoch: 0,
             st,
@@ -1804,8 +1814,7 @@ impl Meta {
         crate::shared::clear_map(&mut self.dq.fun_info);
         self.caches.clear();
         self.view_epoch += 1;
-        self.exported_view = None;
-        self.declaration_view = None;
+        self.stashed_views = [None, None, None];
         self.zeta_delta = true;
         self.zeta_delta_set.clear();
         self.zeta_stash = [None, None];
@@ -1877,8 +1886,7 @@ impl Meta {
     /// the constants it looked up, which `find` extends, and [`FindRevision`].
     pub fn find_revision(&self) -> (&Found, FindRevision) {
         let generation = self.environment_generation - self.branch_view_changes;
-        (&self.found, FindRevision { index: self.env.revision(), generation, aux: self.aux.revision(),
-            exported: self.exported_lookup })
+        (&self.found, FindRevision { index: self.env.revision(), generation, aux: self.aux.revision(), view: self.view })
     }
     /// `find` of an auxiliary declaration of the current declaration; out of line, so that `find` stays small where
     /// every caller inlines it.
@@ -2733,6 +2741,12 @@ impl Meta {
             let _ = p.branch.set(Branch { base, entries });
         }
     }
+    /// `restore` on the way out of a checkpoint failing with `e`. Lean's `try … catch` does not run its handler for a
+    /// runtime exception, so the message log is not restored: refused exponents keep their warnings.
+    pub fn restore_after(&mut self, s: Saved, e: &Ex) {
+        let exponents = if e.is_runtime() { None } else { s.exponents };
+        self.restore(Saved { exponents, ..s });
+    }
     /// Undo what happened since `s` was saved, the metavariables made since included (`undone`).
     pub fn restore(&mut self, s: Saved) {
         self.undone.0.undo(s.mvars, self.mvars.len() as u32);
@@ -3278,46 +3292,54 @@ impl Meta {
     /// Look constants up in the module's exported view (`exported`, Lean's `isExporting` environment of a `module`
     /// file) or in the declaration's until `leave_view`, with `exporting` set to match.
     pub fn enter_view(&mut self, exported: bool) -> Option<ViewSaved> {
-        if self.exported_lookup == exported || exported && !self.is_export_module() {
+        let view = if exported { View::Exported } else { View::Declaration };
+        if self.view == view || exported && !self.is_export_module() {
             return None;
         }
-        let saved = ViewSaved { exported_lookup: self.exported_lookup, exporting: self.exporting };
-        self.switch_view(exported);
+        let saved = ViewSaved { view: self.view, exporting: self.exporting };
+        self.switch_view(view);
         self.exporting = exported;
         Some(saved)
     }
 
-    /// Go back to the view `enter_view` left.
+    /// Elaborate natively in a `module` file's public scope until `leave_view`: a definition whose body is not
+    /// exposed is seen as its axiom.
+    pub fn enter_public_view(&mut self) -> Option<ViewSaved> {
+        if self.view == View::Public || !self.is_export_module() {
+            return None;
+        }
+        let saved = ViewSaved { view: self.view, exporting: self.exporting };
+        self.switch_view(View::Public);
+        Some(saved)
+    }
+
+    /// Go back to the view `enter_view` or `enter_public_view` left.
     pub fn leave_view(&mut self, saved: Option<ViewSaved>) {
         let Some(saved) = saved else { return };
-        self.switch_view(saved.exported_lookup);
+        self.switch_view(saved.view);
         self.exporting = saved.exporting;
     }
 
-    /// Put the module's exported view in force when `exported` and the current module is a `module` file, and the
-    /// declaration's otherwise. Each view has its own
-    /// reduction state, kept while the other is in force and taken up again while what it depends on stays
-    /// (`ViewStamp`); the replay log stays with the declaration's view.
-    fn switch_view(&mut self, exported: bool) {
-        let exported = exported && self.is_export_module();
-        if self.exported_lookup == exported {
+    /// Put `view` in force. Each view has its own reduction state, kept while another is in force and taken up
+    /// again while what it depends on stays (`ViewStamp`); the replay log stays with the declaration's view.
+    fn switch_view(&mut self, view: View) {
+        if self.view == view {
             return;
         }
         let stamp = self.view_stamp();
-        let stashed = if exported { self.exported_view.take() } else { self.declaration_view.take() };
-        let state = match stashed {
+        let state = match self.stashed_views[view as usize].take() {
             Some((at, state)) if at == stamp => state,
             _ => Box::new(self.fresh_view_state()),
         };
         let left = self.swap_view_state(state);
-        if exported {
-            self.declaration_view = Some((stamp, left));
+        self.stashed_views[self.view as usize] = Some((stamp, left));
+        if self.view == View::Declaration {
             self.declaration_qlog = self.qlog.take();
-        } else {
-            self.exported_view = Some((stamp, left));
+        } else if view == View::Declaration {
             self.qlog = self.declaration_qlog.take();
         }
-        self.exported_lookup = exported;
+        self.view = view;
+        self.exported_lookup = view == View::Exported;
     }
 
     fn view_stamp(&self) -> ViewStamp {
@@ -3424,7 +3446,7 @@ impl Meta {
                 Ok(false)
             }
             Err(e) => {
-                self.restore(s);
+                self.restore_after(s, &e);
                 Err(e)
             }
         }
@@ -3432,8 +3454,8 @@ impl Meta {
     pub fn try_or_restore<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let s = self.save();
         let r = f(self);
-        if r.is_err() {
-            self.restore(s);
+        if let Err(e) = &r {
+            self.restore_after(s, e);
         }
         r
     }
