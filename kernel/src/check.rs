@@ -520,7 +520,7 @@ mod tests {
         assert!(checker.is_prop(overapplied).is_err());
     }
     #[test]
-    fn recursor_can_discard_the_fields_of_a_proof_only_structure() {
+    fn and_recursor_can_discard_its_proof_fields() {
         let mut t = Terms::new();
         let mut env = Environment::new();
         let prop = t.node(Node::Sort(0));
@@ -532,9 +532,9 @@ mod tests {
         let p = t.constant(p, &[]);
         let q = axiom(&mut env, "Q", prop);
         let q = t.constant(q, &[]);
-        let both = env.name("Both");
-        let ctor = env.name("Both.mk");
-        let rec = env.name("Both.rec");
+        let both = env.name("And");
+        let ctor = env.name("And.intro");
+        let rec = env.name("And.rec");
         let both_expr = t.constant(both, &[]);
         env.insert(Decl {
             name: both,
