@@ -407,7 +407,7 @@ impl<C: Core> Elab<C> {
             return self.tac_apply_rfl(goals);
         }
         if k == kk.tactic_constructor {
-            return self.tac_constructor(goals);
+            return self.tac_constructor(stx, goals);
         }
         if k == kk.tactic_assumption {
             return self.tac_assumption(goals);
@@ -1807,17 +1807,17 @@ impl<C: Core> Elab<C> {
             }
             return out;
         }
-        let mut stack = vec![d.arg(0)];
-        while let Some(s) = stack.pop() {
-            if let Some(n) = s.ident_name() {
-                return vec![n];
-            }
-            stack.extend(s.args().iter().rev().cloned());
-            if s.kind() == self.k.hole {
-                break;
-            }
+        // `getLetIdVars` of the declaration's `letId`: its identifier, none for `_`, `this` for a hygiene-info one.
+        let id = d.arg(0);
+        let id = if id.kind() == self.k.let_id { id.arg(0) } else { id };
+        if id.kind() == self.k.hygiene_info {
+            // `HygieneInfo.mkIdent`: `this` with the hygiene info's macro scopes.
+            let this = self.m.n("this");
+            let Some(n) = id.arg(0).ident_name() else { return vec![this] };
+            let (_, scopes) = self.split_macro_scopes(n);
+            return vec![self.review(this, scopes)];
         }
-        vec![self.m.n("this")]
+        id.ident_name().into_iter().collect()
     }
 
     /// The given name, or an inaccessible one for none or `_` (Lean's `mkAuxNameImp`).
@@ -1955,28 +1955,58 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `constructor` (`MVarId.constructor`): apply the first constructor of the target's inductive type (the target
-    /// in whnf, `getType'`) that applies.
-    fn tac_constructor(&mut self, goals: &mut Goals) -> R<()> {
+    /// Lean's `evalConstructorCore`: report ambiguity unless the user requests the first match.
+    fn tac_constructor(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let first = self.constructor_first(&stx.arg(1), goals)?;
         let g = self.main_goal(goals)?;
-        let t = self.enter_goal(g);
-        let t = self.m.instantiate_mvars(t);
+        let decl = self.m.mdecl(g);
+        let (lctx, t) = (decl.lctx, decl.ty);
+        self.m.set_lctx(lctx);
         let t = self.m.whnf(t)?;
+        let t = self.m.instantiate_mvars(t);
         let f = self.m.st_ref().app_fn(t);
-        let E::Const(ind, us) = self.m.st_ref().get(f) else { return err("constructor: target is not an inductive type") };
-        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(ind).cloned() else {
-            return err("constructor: target is not an inductive type");
+        let not_inductive = "target is not an inductive datatype";
+        let E::Const(ind, us) = self.m.st_ref().get(f) else {
+            return self.throw_tactic_ex("constructor", g, not_inductive.into());
         };
+        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(ind).cloned() else {
+            return self.throw_tactic_ex("constructor", g, not_inductive.into());
+        };
+
+        // `constructorCore` probes each application without retaining its assignments, then applies the first match.
+        let initial = self.save_elab();
+        let mut matching = Vec::new();
         for c in ctors {
-            let s = self.m.save();
             let e = self.m.st().cnst_l(c, us);
-            if let Ok(new) = self.apply_core(g, e) {
-                goals.splice(0..1, new);
-                return Ok(());
+            let applies = self.discarding(|me| me.apply_core(g, e).is_ok());
+            self.restore_elab(&initial);
+            if applies {
+                matching.push(c);
+                if first {
+                    break;
+                }
             }
-            self.m.restore(s);
         }
-        err("constructor: no constructor applies")
+        let Some((&selected, others)) = matching.split_first() else {
+            return self.throw_tactic_ex("constructor", g, "no applicable constructor found".into());
+        };
+        let e = self.m.st().cnst_l(selected, us);
+        let new = self.apply_core(g, e)?;
+        if !others.is_empty() {
+            let alternatives = MsgData::and_list(others.iter().map(|&c| crate::md!["`", MsgData::ConstName(c), "`"]).collect());
+            let matches = if others.len() == 1 { "matches" } else { "match" };
+            let message = self.msg(crate::md![
+                "Tactic `constructor` applied constructor `", MsgData::ConstName(selected), "`, but ",
+                alternatives, " also ", matches, " the goal.",
+            ]);
+            let suggestion = crate::meta::HintSuggestion::at_reference("constructor!").without_diff();
+            let message = self.with_message_hint(message, stx.arg(0),
+                "Use `constructor!` to apply the first matching constructor without this warning:".into(), vec![suggestion]);
+            self.log_at(stx, super::log::Severity::Warning, message)?;
+        }
+        self.synthesize(Postpone::No)?;
+        goals.splice(0..1, new);
+        Ok(())
     }
 
     /// Validate the replacement in the focused initial state, then log the warning in the current state.
