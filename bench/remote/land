@@ -24,7 +24,7 @@ cd "$(git rev-parse --show-toplevel)"
 dirty=$(git status --porcelain)
 [ -z "$dirty" ] || { echo "land: commit or remove these first:"; echo "$dirty"; exit 1; } >&2
 # What frees a worker's VM for a landing (WORKER-RULES.md, 'Your VM').
-free_disk="on a large VM, delete ~/code/leap-scratch/{term-elab,snap,ml-check,deps,pgo} unless your own work reads them (jobs don't re-sync them), and leftovers: ~/code/leap-scratch/build-cache, ~/leap-cache/{startup,guard-target,term-index}, /tmp/leap-* and /tmp/land-base.*"
+free_disk="on a large VM, delete ~/code/leap-scratch/{term-elab,snap,deps,pgo} unless your own work reads them (jobs don't re-sync them), and leftovers: ~/code/leap-scratch/build-cache, ~/leap-cache/{startup,guard-target,term-index}, /tmp/leap-* and /tmp/land-base.*"
 sources='\.(rs|lean)$|(^|/)(Cargo\.(toml|lock)|build\.rs|lakefile\.(lean|toml)|lake-manifest\.json|lean-toolchain)$'
 # merge: merge origin/main into HEAD. A merge that fails leaves the checkout as it was: one that stopped on conflicts
 # is aborted, and tracked files changed since land began (land's checkout is clean then) stop it before merging.
