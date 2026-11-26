@@ -3883,6 +3883,12 @@ def forwardedParserEntriesCommand (entries : Array (Nat × Name × Parser.Parser
     Command.CommandElab :=
   fun _ => parserEntriesCore false entries
 
+/-- The option Lean's C++ interpreter registers at startup (`initialize_ir_interpreter`'s `register_bool_option`),
+which no Lean initializer declares. -/
+initialize Lean.registerOption `interpreter.prefer_native {
+    name := `interpreter.prefer_native, declName := .anonymous, defValue := .ofBool true,
+    descr := "(interpreter) whether to use precompiled code where available" }
+
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
 

@@ -2170,10 +2170,15 @@ impl<H: Host> Rt<H> {
         self.call(f, args)
     }
 
-    /// `lean_apply_n`: apply closure `c` (consumed) to owned arguments.
+    /// `lean_apply_n`: apply closure `c` (consumed) to owned arguments. A scalar `c` is an erased proof, which applied
+    /// to anything is itself.
     pub fn apply(&mut self, c: O, args: &[O]) -> R<O> {
         unsafe {
-            if is_scalar(c) || tag(c) != CLOSURE {
+            if is_scalar(c) {
+                for &a in args { dec(a); }
+                return Ok(c);
+            }
+            if tag(c) != CLOSURE {
                 return trap("application of a value that is not a closure");
             }
             let arity = closure_arity(c);
