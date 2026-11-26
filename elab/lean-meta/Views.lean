@@ -232,7 +232,8 @@ def mutator (c : VCtor) (ty : String) (mt : String) (tps : String) : String := I
   let info := c.layout.ctorInfo
   let n := info.size + info.usize
   let mut out := s!"/// A `{c.name}`, owned and exclusive: its fields are taken and set in place.\npub struct {ty}(Obj<{mt}>);\n\n"
-  out := out ++ s!"impl<{tps}> {ty} \{\n    /// The value, borrowed.\n    #[inline(always)]\n    pub fn get(&self) -> Ref<'_, {mt}> \{ self.0.borrow() }\n    #[inline(always)]\n    pub fn into_obj(self) -> Obj<{mt}> \{ self.0 }\n"
+  let generics := if tps.isEmpty then "" else s!"<{tps}>"
+  out := out ++ s!"impl{generics} {ty} \{\n    /// The value, borrowed.\n    #[inline(always)]\n    pub fn get(&self) -> Ref<'_, {mt}> \{ self.0.borrow() }\n    #[inline(always)]\n    pub fn into_obj(self) -> Obj<{mt}> \{ self.0 }\n"
   for f in c.fields do
     out := out ++ match f with
       | .obj name l m i =>
