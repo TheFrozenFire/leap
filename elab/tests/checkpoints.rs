@@ -1346,6 +1346,7 @@ fn offset_check_leaves_the_right_side_alone() {
 #[test]
 fn tactics_start_on_the_unsolved_goals() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
+}
 
 /// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
 #[test]
@@ -1369,4 +1370,28 @@ fn tactic_if_tags_its_branches_as_refine() {
 #[test]
 fn replace_clears_the_hypothesis_it_shadows() {
     check_project(&[("CompPoly", include_str!("fixtures/replace_clears_this.lean"))]);
+}
+
+/// A source with CRLF line endings parses as its LF form.
+#[test]
+fn crlf_sources_parse_as_lf() {
+    check_project(&[("CompPoly", include_str!("fixtures/crlf_source.lean"))]);
+}
+
+/// `interpreter.prefer_native` is a known option.
+#[test]
+fn interpreter_prefer_native_is_an_option() {
+    check_project(&[("CompPoly", include_str!("fixtures/interpreter_prefer_native_option.lean"))]);
+}
+
+/// `decide +kernel` gets the kernel's verdict on its lemma within the tactic.
+#[test]
+fn decide_kernel_checks_its_lemma_in_the_tactic() {
+    check_project(&[("CompPoly", include_str!("fixtures/decide_kernel_verdict.lean"))]);
+}
+
+/// `Meta.check`'s application type mismatch prints in the local context it was thrown in.
+#[test]
+fn check_app_type_mismatch_in_its_context() {
+    check_project(&[("CompPoly", include_str!("fixtures/check_app_type_mismatch_context.lean"))]);
 }
