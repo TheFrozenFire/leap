@@ -297,11 +297,15 @@ if [ -n "${REMOTE_VM:-}" ]; then
   { printf '%s\n' "$top"; printf '%s' "${claims:+$claims$'\n'}"; [ -z "${REMOTE_SHARED_WRITER:-}" ] || echo /home/agent/code/leap-scratch; } |
     vm_ssh "$id" "cat > $J/keep"
 fi
-# The directory the job reads besides its checkout and the shared data (REMOTE_INPUT: a dependency set another job
-# made), at the same path on the VM; its files keep their times, so copy-back leaves them alone.
+# The directories the job reads besides its checkout and the shared data (REMOTE_INPUT, separated by colons: a
+# dependency set another job made, a guard's references), each at the same path on the VM; their files keep their
+# times, so copy-back leaves them alone.
 if [ -n "${REMOTE_INPUT:-}" ]; then
-  vm_ssh "$id" "mkdir -p '$REMOTE_INPUT'"
-  vm_rsync "$id" -aH --delete "$REMOTE_INPUT/" "$id:$REMOTE_INPUT/"
+  IFS=: read -ra inputs <<< "$REMOTE_INPUT"
+  for input in "${inputs[@]}"; do
+    vm_ssh "$id" "mkdir -p '$input'"
+    vm_rsync "$id" -aH --delete "$input/" "$id:$input/"
+  done
 fi
 if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
   mkdir -p "$REMOTE_DEPS_CHECKPOINT"
