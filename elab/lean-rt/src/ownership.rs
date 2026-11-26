@@ -177,8 +177,11 @@ impl Check<'_> {
                     Expr::Reset(_, y) => { self.consume(&mut st, *y, "reset")?; self.own(&mut st, *x); }
                     Expr::Proj(i, y) => {
                         self.use_(&st, *y, "proj")?;
-                        let f = Self::field_value(&mut st, *y, *i);
-                        st.value.insert(*x, f);
+                        // A scalar field holds no reference.
+                        if self.counted.contains(x) {
+                            let f = Self::field_value(&mut st, *y, *i);
+                            st.value.insert(*x, f);
+                        }
                     }
                     Expr::UProj(_, y) | Expr::SProj(_, _, y) | Expr::Unbox(y) => self.use_(&st, *y, "a read")?,
                     Expr::IsShared(y) => { self.use_(&st, *y, "isShared")?; self.shared.insert(*x, *y); }
