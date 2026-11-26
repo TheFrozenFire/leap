@@ -3,7 +3,8 @@ import Lake.Load.Workspace
 
 open Lean Lake
 
-/-- Resolve each build target's effective options in the same workspace Lake uses to build it. -/
+/-- Resolve each build target's effective options in the same workspace Lake uses to build it, and whether Lake
+precompiles it. -/
 unsafe def main (args : List String) : IO Unit := do
   let [targets, installPath] := args | throw <| IO.userError "expected the build module list and toolchain prefix"
   let sysroot := System.FilePath.mk installPath
@@ -40,5 +41,7 @@ unsafe def main (args : List String) : IO Unit := do
         ("frontend", frontend.contains (key.replacePrefix `weak .anonymous))]
     rows := rows.push (name, Json.mkObj [
       ("settings", Json.arr entries),
-      ("package", toJson mod.pkg.id?)])
+      ("package", toJson mod.pkg.id?),
+      -- Lake compiles and loads the module natively (`precompileModules` on its library or package).
+      ("precompile", toJson mod.shouldPrecompile)])
   IO.println (Json.mkObj rows.toList).compress
