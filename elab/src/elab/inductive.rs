@@ -1555,7 +1555,7 @@ impl<C: Core> Elab<C> {
                 let overrides = &field.param_overrides;
                 if overrides.iter().any(|&(p, _)| p >= np) { return err(failure(el, "too many structure parameter overrides")); }
                 let d = el.m.consume_type_annotations(d);
-                let is_prop = el.m.is_prop(d);
+                let is_prop = el.m.is_prop(d)?;
                 if predicate && !is_prop {
                     let names = &el.m.st_ref().names;
                     let header = format!("failed to generate projection `{}` for the 'Prop'-valued type `{}`, field must be a proof, but it has type",
@@ -1625,7 +1625,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.st().beta(ty, &args);
             let ty = self.reduce_field_projs(ty, ancestors);
             let ty = self.eta_struct_reduce(ty, ancestors)?;
-            let is_prop = self.m.is_prop(ty);
+            let is_prop = self.m.is_prop(ty)?;
             let mut ty = self.m.mk_forall(&[source], ty)?;
             let instance = class && self.m.info().classes.contains_key(&parent);
             if instance {

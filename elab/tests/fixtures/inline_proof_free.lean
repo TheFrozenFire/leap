@@ -5,5 +5,5 @@ module
 recursive call, which `abstractNestedProofs` leaves in place. -/
 
 def inlineProofDown : (n : Nat) → {m : Nat // m ≤ n}
-  | n + 1 => ⟨(inlineProofDown n).1, Nat.le_succ_of_le (inlineProofDown n).2⟩
+  | n + 1 => ⟨(inlineProofDown n).1, by have := (inlineProofDown n).2; omega⟩
   | 0 => ⟨0, Nat.le_refl 0⟩

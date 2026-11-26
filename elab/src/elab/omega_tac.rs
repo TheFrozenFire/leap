@@ -404,7 +404,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `canon` (`Meta.Canonicalizer`, at instances transparency): an earlier term with `e`'s key that is
     /// definitionally equal to it, the latest first, or `e`, recorded under its key.
     fn omega_canon(&mut self, canon: &std::cell::RefCell<rustc_hash::FxHashMap<u64, Vec<Expr>>>, e: Expr) -> R<Expr> {
-        let k = self.canon_key(e);
+        let k = self.canon_key(e)?;
         let es = canon.borrow().get(&k).cloned().unwrap_or_default();
         for e2 in es {
             let s = self.m.save();
@@ -420,13 +420,13 @@ impl<C: Core> Elab<C> {
     /// `Canonicalizer.mkKey`: a key equal for terms equal but for universe levels, binder names and types, `let`
     /// types, projections' structures, and the arguments of an application that are implicit or proofs (by the
     /// function's `FunInfo`).
-    fn canon_key(&mut self, e: Expr) -> u64 {
+    fn canon_key(&mut self, e: Expr) -> R<u64> {
         self.canon_key_go(&mut rustc_hash::FxHashMap::default(), e)
     }
 
-    fn canon_key_go(&mut self, cache: &mut rustc_hash::FxHashMap<Expr, u64>, e: Expr) -> u64 {
+    fn canon_key_go(&mut self, cache: &mut rustc_hash::FxHashMap<Expr, u64>, e: Expr) -> R<u64> {
         let cacheable = !self.m.st_ref().ex.has_any_mvar(e);
-        if cacheable && let Some(&key) = cache.get(&e) { return key }
+        if cacheable && let Some(&key) = cache.get(&e) { return Ok(key) }
 
         use std::hash::{Hash, Hasher};
         let mix = |a: u64, b: u64| lean_rt::name::mix_hash(a, b);
@@ -440,9 +440,9 @@ impl<C: Core> Elab<C> {
             E::Const(n, _) => leaf((1u8, n)),
             E::MVar(_) => {
                 let e2 = self.m.instantiate_mvars(e);
-                if e2 == e { leaf((0u8, e)) } else { self.canon_key_go(cache, e2) }
+                if e2 == e { leaf((0u8, e)) } else { self.canon_key_go(cache, e2)? }
             }
-            E::MData(_, a) => self.canon_key_go(cache, a),
+            E::MData(_, a) => self.canon_key_go(cache, a)?,
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
                 if matches!(self.m.st_ref().get(f), E::MVar(_)) {
@@ -454,32 +454,32 @@ impl<C: Core> Elab<C> {
                 let info: Vec<(bool, bool)> = if self.m.st_ref().ex.lbr(f) > 0 {
                     Vec::new()
                 } else {
-                    self.m.fun_info(f, args.len()).iter().map(|p| (p.bi == BI::Default, p.is_prop)).collect()
+                    self.m.fun_info(f, args.len())?.iter().map(|p| (p.bi == BI::Default, p.is_prop)).collect()
                 };
-                let mut k = self.canon_key_go(cache, f);
+                let mut k = self.canon_key_go(cache, f)?;
                 for (i, &a) in args.iter().enumerate() {
                     match info.get(i) {
                         Some(&(explicit, prop)) if !explicit || prop => {}
-                        _ => k = mix(k, self.canon_key_go(cache, a)),
+                        _ => k = mix(k, self.canon_key_go(cache, a)?),
                     }
                 }
                 k
             }
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                let (a, b) = (self.canon_key_go(cache, t), self.canon_key_go(cache, b));
+                let (a, b) = (self.canon_key_go(cache, t)?, self.canon_key_go(cache, b)?);
                 mix(a, b)
             }
             E::Let(_, _, v, b, _) => {
-                let (a, b) = (self.canon_key_go(cache, v), self.canon_key_go(cache, b));
+                let (a, b) = (self.canon_key_go(cache, v)?, self.canon_key_go(cache, b)?);
                 mix(a, b)
             }
             E::Proj(_, i, s) => {
-                let k = self.canon_key_go(cache, s);
+                let k = self.canon_key_go(cache, s)?;
                 mix(i as u64, k)
             }
         };
         if cacheable { cache.insert(e, key); }
-        key
+        Ok(key)
     }
 
     /// Lean's `analyzeAtom`: the facts a new atom brings.
@@ -933,7 +933,7 @@ impl<C: Core> Elab<C> {
     fn push_not(&mut self, h: Expr, p: Expr) -> R<Option<Expr>> {
         let p = self.m.whnf_r(p);
         if let E::Pi(_, _, t, b) = self.m.st_ref().get(p) {
-            if self.m.is_prop(t) && self.m.st_ref().ex.lbr(b) == 0 && self.m.is_prop(b) {
+            if self.m.is_prop(t)? && self.m.st_ref().ex.lbr(b) == 0 && self.m.is_prop(b)? {
                 let d = self.classical(t);
                 return Ok(Some(self.oapp_l("Decidable.and_not_of_not_imp", &[], &[t, b, d, h])));
             }
@@ -1007,7 +1007,7 @@ impl<C: Core> Elab<C> {
             eprintln!("omega fact: {}", self.show(t));
         }
         if let E::Pi(_, _, x, y) = self.m.st_ref().get(t) {
-            if self.m.st_ref().ex.lbr(y) == 0 && self.m.is_prop(x) && self.m.is_prop(y) {
+            if self.m.st_ref().ex.lbr(y) == 0 && self.m.is_prop(x)? && self.m.is_prop(y)? {
                 let d = self.classical(x);
                 let h2 = self.oapp_l("Decidable.not_or_of_imp", &[], &[x, y, d, h]);
                 return self.omega_add_fact(st, h2, depth + 1);
@@ -1348,7 +1348,7 @@ impl<C: Core> Elab<C> {
         let ty = self.goal_type(g);
         if self.trace_omega {
             let t = self.m.instantiate_mvars(ty);
-            eprintln!("omega goal: {} (prop {})", self.show(t), self.m.is_prop(t));
+            eprintln!("omega goal: {} (prop {})", self.show(t), self.m.is_prop(t)?);
         }
         let ty = self.m.whnf_r(ty);
         if self.m.st_ref().is_const_of(ty, self.m.k().false_) {
@@ -1365,7 +1365,7 @@ impl<C: Core> Elab<C> {
             let (_, g2) = r?;
             return self.false_or_by_contra(g2);
         }
-        if self.m.is_prop(ty) {
+        if self.m.is_prop(ty)? {
             let dec = self.mk_const_app("Decidable", &[], &[ty]);
             let (c, args) = match self.m.synth_instance(dec)? {
                 Some(inst) => ("Decidable.byContradiction", vec![ty, inst]),
