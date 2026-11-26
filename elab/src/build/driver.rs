@@ -1151,22 +1151,28 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     }
     let first = meta.env.len();
     // Reserved names stock's constants mention and our build of the modules before did not realize, realized as Lean
-    // realizes them on demand: a sparse `casesOn`'s `else_eq`.
+    // realizes them on demand: a sparse `casesOn`'s `else_eq`, right after the stand-in's own sparse `casesOn`.
     let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
+    let mut after_own = rustc_hash::FxHashSet::default();
     for n in mentioned(&cx.e.m.st, &consts) {
         let names = &cx.e.m.st.names;
         if own.contains(&n) || cx.e.m.loaded_copy(n).is_some() || names.last_str(n) != Some("else_eq") {
             continue;
         }
         let s = names.prefix(n);
-        if cx.e.m.info.sparse_cases_on.contains_key(&s) {
-            let c = cx.e.sparse_cases_on_eq_decl(s).map_err(|e| format!("{e:?}"))?;
-            cx.e.m.add_const(c, Exported::AsIs);
+        if !cx.e.m.info.sparse_cases_on.contains_key(&s) {
+            continue;
         }
+        if own.contains(&s) {
+            after_own.insert(s);
+            continue;
+        }
+        let c = cx.e.sparse_cases_on_eq_decl(s).map_err(|e| format!("{e:?}"))?;
+        cx.e.m.add_const(c, Exported::AsIs);
     }
-    let meta = &mut cx.e.m;
     let mut adopted = Vec::new();
     for c in consts {
+        let meta = &mut cx.e.m;
         let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
         // A realization the module's environment has can also belong to the stand-in, as Lean's import merges them.
         if let Some(i) = meta.loaded_copy(c.name)
@@ -1178,8 +1184,14 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
             adopted.push(c);
             continue;
         }
+        let name = c.name;
         meta.add_const(c, f);
+        if after_own.contains(&name) {
+            let eq = cx.e.sparse_cases_on_eq_decl(name).map_err(|e| format!("{e:?}"))?;
+            cx.e.m.add_const(eq, Exported::AsIs);
+        }
     }
+    let meta = &mut cx.e.m;
     meta.entries_changed();
     // A recursive unsafe block may refer to safe declarations exported between its members.
     // Install the safe part in export order before the kernel checks those blocks.
