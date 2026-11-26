@@ -386,6 +386,7 @@ impl<C: Core> Elab<C> {
     fn clear_command_work(&mut self) {
         self.compile_queue.clear();
         self.after_compile.clear();
+        self.after_compile_ranges.clear();
         self.class_def_checks.clear();
         self.after_compile_parsers.clear();
         self.inline_marks.clear();
@@ -416,6 +417,7 @@ impl<C: Core> Elab<C> {
     /// (an `example`'s, before `withoutModifyingEnv` drops it): compile, then the parser entries and attributes that
     /// apply after compilation (`AttributeApplicationTime.afterCompilation`), and the class definition checks.
     pub(super) fn after_compilation(&mut self) -> R<()> {
+        let ranges = std::mem::take(&mut self.after_compile_ranges);
         self.lean_meta_compile()?;
         let parsers = std::mem::take(&mut self.after_compile_parsers);
         self.lean_meta_parser_entries(&parsers)?;
@@ -449,6 +451,9 @@ impl<C: Core> Elab<C> {
         }
         for (decl, reference) in std::mem::take(&mut self.class_def_checks) {
             self.with_ref(&reference, |me| me.check_class_definition(decl))?;
+        }
+        for (decl, source, input) in ranges {
+            self.add_builtin_declaration_ranges(decl, &source, input);
         }
         Ok(())
     }
@@ -757,7 +762,7 @@ impl<C: Core> Elab<C> {
             });
             let r = r.and_then(|()| me.def_deriving(c, name)).map(|()| {
                 // elabMutualDef records the full source range after finishElab and deriving.
-                me.add_builtin_declaration_ranges(name, source, input);
+                me.after_compile_ranges.push((name, source.clone(), input));
                 me.log_goals_accomplished_fork();
             });
             // The inner `elabCommand` of `expandNamespacedDeclaration` ends inside namespace `A`: its traces become
@@ -878,7 +883,7 @@ impl<C: Core> Elab<C> {
                 }
                 for ((source, &name), &example) in sources.iter().zip(&names).zip(examples) {
                     if !example {
-                        me.add_builtin_declaration_ranges(name, source, DeclarationInput::Command);
+                        me.after_compile_ranges.push((name, source.clone(), DeclarationInput::Command));
                     }
                 }
                 me.log_goals_accomplished_fork();
