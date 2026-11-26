@@ -329,6 +329,8 @@ pub trait Core: 'static {
     fn instantiate_mvar_decl_mvars(&mut self, m: u32);
     /// Declare metavariable `m` anew (`Meta::redeclare_mvar`).
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name);
+    /// Set `m`'s `MetavarDecl.numScopeArgs` (`Meta::set_num_scope_args`).
+    fn set_num_scope_args(&mut self, m: u32, n: u32);
     /// Declare universe metavariable `m` anew at `depth` (`Meta::redeclare_lmvar`).
     fn redeclare_lmvar(&mut self, m: u32, depth: u32);
     /// The depth universe metavariable `m` is declared at.
@@ -1112,6 +1114,9 @@ impl Core for Meta {
     }
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         Meta::redeclare_mvar(self, m, ty, lctx, kind, depth, user_name)
+    }
+    fn set_num_scope_args(&mut self, m: u32, n: u32) {
+        Meta::set_num_scope_args(self, m, n)
     }
     fn redeclare_lmvar(&mut self, m: u32, depth: u32) {
         Meta::redeclare_lmvar(self, m, depth)
