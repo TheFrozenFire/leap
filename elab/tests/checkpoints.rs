@@ -1320,6 +1320,13 @@ fn dsimp_visits_assigned_metavariable_lambdas() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_binder_domain_backward_rfl.lean"))]);
 }
 
+/// A function's parameter dependencies take its result type unreduced: simp realizes no `congr_simp` theorem for an
+/// abbreviation whose result type mentions its instance argument.
+#[test]
+fn congr_simp_result_dependencies_use_the_unreduced_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/congr_simp_result_type_unreduced.lean"))]);
+}
+
 /// A `simp` argument that fails to elaborate is dropped with the messages its elaboration logged.
 #[test]
 fn failed_simp_argument_drops_its_messages() {
@@ -1346,6 +1353,7 @@ fn offset_check_leaves_the_right_side_alone() {
 #[test]
 fn tactics_start_on_the_unsolved_goals() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
+}
 
 /// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
 #[test]
