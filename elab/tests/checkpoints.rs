@@ -189,6 +189,11 @@ fn section_instances_check_with_kernel() {
     check_project(&[("CompPoly", include_str!("fixtures/section_instance_kernel_check.lean"))]);
 }
 
+#[test]
+fn kernel_rejects_projection_indices_wider_than_u32() {
+    check_project(&[("CompPoly", include_str!("fixtures/wide_projection_index.lean"))]);
+}
+
 /// A fresh `MetaM` names its metavariables from its own context's counters, as stock's does (`#eval`, `run_meta`).
 #[test]
 fn fresh_contexts_name_metavariables_from_their_counters() {
@@ -535,6 +540,13 @@ fn realizations_replay_their_constants_and_records() {
     check_project(&[("CompPoly", include_str!("fixtures/realization_replay.lean"))]);
 }
 
+/// An equation getter can return a previously declared theorem. Using it on a proof branch
+/// leaves the theorem visible from other branches.
+#[test]
+fn registered_equation_remains_visible_after_async_proof() {
+    check_project(&[("CompPoly", include_str!("fixtures/registered_equation_visibility.lean"))]);
+}
+
 /// Natively realized equation lemmas are visible to Lean code's `contains` and `find?` where Lean's `realizeConst`
 /// makes them visible: not after the command that realized them left its environment, and once Lean code asks.
 #[test]
@@ -646,7 +658,7 @@ fn incompatible_module_is_stood_in() {
     let root = row("CompPoly");
     assert_eq!((&root["status"], &root["onStandIns"]), (&"built".into(), &true.into()), "{root}");
     let imports = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &leap_elab::artifact::of_hex(root["artifact"].as_str().unwrap()).unwrap()).unwrap();
-    assert_eq!(imports.header.manifest.iter().find(|i| i.module == "CompPoly.Data.Classes.LawfulBEq").map(|i| (i.hash, i.stand_in)), Some((hash, true)));
+    assert_eq!(imports.manifest().unwrap().iter().find(|i| i.module == "CompPoly.Data.Classes.LawfulBEq").map(|i| (i.hash, i.stand_in)), Some((hash, true)));
 }
 
 /// A project module that imports only Lean sees Lean's notations alone, as stock does, though modules of its project
@@ -1112,14 +1124,12 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
-/// A dependency's command elaborator of declarations, given locally, elaborates a declaration named `A.b` inside
-/// namespace `A`, as `expandNamespacedDeclaration` expands it before command elaborators run.
+/// `suppress_compilation`'s local command elaborator of declarations, a dependency's, elaborates the module's
+/// declarations as stock does: a declaration named `A.b` inside namespace `A`, each `def` noncomputable, and the local
+/// attributes Lean's `elabDeclaration` gives in force.
 #[test]
-fn namespaced_declaration_reaches_user_elaborator_in_its_namespace() {
-    check_project(&[
-        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/namespaced_declaration_elab.lean")),
-        ("CompPoly", include_str!("fixtures/namespaced_declaration_user_elab.lean")),
-    ]);
+fn suppress_compilation_elaborates_declarations() {
+    check_project(&[("CompPoly", include_str!("fixtures/suppress_compilation.lean"))]);
 }
 
 /// A synchronous `addDecl` of a decidability instance applied to its arguments in the wrong order is refused, as
@@ -1261,6 +1271,12 @@ fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
 }
 
+/// A namespaced instance's selection range is its whole `declId`, universe parameters included.
+#[test]
+fn namespaced_instance_selection_covers_universes() {
+    check_project(&[("CompPoly", include_str!("fixtures/instance_universe_selection.lean"))]);
+}
+
 /// Lean code's `addDecl` exports a private declaration as is under `backward.privateInPublic`: a private definition's
 /// `simps` lemma is visible to public declarations.
 #[test]
@@ -1272,4 +1288,18 @@ fn private_in_public_lean_add_decl() {
 #[test]
 fn postpone_at_reducible_mvar_head() {
     check_project(&[("CompPoly", include_str!("fixtures/postpone_reducible_mvar_head.lean"))]);
+}
+
+/// A metavariable Lean's `elimMVarDeps` declared keeps its `numScopeArgs`, so the engine's constant approximation of
+/// an application of it to arguments that differ (`isDefEqMVarSelf`) applies after more abstractions.
+#[test]
+fn lean_mvar_decl_keeps_scope_args() {
+    check_project(&[("CompPoly", include_str!("fixtures/qq_match_scope_args.lean"))]);
+}
+
+/// `dsimp` visits the goal's target with its assigned metavariables uninstantiated, so it rewrites the binder domain
+/// of a lambda assigned to an applied metavariable before the lambda's body.
+#[test]
+fn dsimp_visits_assigned_metavariable_lambdas() {
+    check_project(&[("CompPoly", include_str!("fixtures/dsimp_binder_domain_backward_rfl.lean"))]);
 }

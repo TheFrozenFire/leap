@@ -92,6 +92,8 @@ pub trait Core: 'static {
     /// The kernel's verdicts on the declarations `names` now: the pending declarations submitted, the checks waited
     /// for (`BuildKernel::finish`), and the refusals of `names` taken (the others stay for the module's kernel mark).
     fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>>;
+    /// The checked view of a rejected declaration, including when the kernel has no replacement.
+    fn checked_kernel_replacement(&mut self, n: Name) -> R<Option<Option<Const>>>;
     /// See `BuildKernel::refuse`: a declaration the elaborator refuses before the kernel sees it.
     fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>);
     /// See `Meta::loaded_copy`.
@@ -329,6 +331,8 @@ pub trait Core: 'static {
     fn instantiate_mvar_decl_mvars(&mut self, m: u32);
     /// Declare metavariable `m` anew (`Meta::redeclare_mvar`).
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name);
+    /// Set `m`'s `MetavarDecl.numScopeArgs` (`Meta::set_num_scope_args`).
+    fn set_num_scope_args(&mut self, m: u32, n: u32);
     /// Declare universe metavariable `m` anew at `depth` (`Meta::redeclare_lmvar`).
     fn redeclare_lmvar(&mut self, m: u32, depth: u32);
     /// The depth universe metavariable `m` is declared at.
@@ -362,6 +366,9 @@ pub trait Core: 'static {
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
     fn mctx_depth(&self) -> u32;
+    /// Identity of the innermost native metavariable depth scope, if any.
+    fn native_mctx_scope(&self) -> Option<u64>;
+    fn has_native_mctx_scope(&self, scope: u64) -> bool;
     /// Enter `withIncRecDepth`: one level deeper, or the `maxRecDepth` error at the limit.
     fn inc_rec_depth(&mut self) -> crate::meta::R<()>;
     /// Leave a level `inc_rec_depth` entered.
@@ -657,8 +664,23 @@ impl Core for Meta {
         kernel.finish().map_err(crate::meta::Ex::error)?;
         Ok(kernel.take_refusals_of(&self.st, names))
     }
+    fn checked_kernel_replacement(&mut self, n: Name) -> R<Option<Option<Const>>> {
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(None) };
+        if self.kernel_pending.contains(&n) {
+            let pending = self.kernel_pending.iter().map(|&n| {
+                self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+            }).collect::<R<Vec<_>>>()?;
+            kernel.submit(&self.st, &self.env, &pending).map_err(crate::meta::Ex::error)?;
+            self.kernel_pending.clear();
+        }
+        kernel.checked_replacement(&mut self.st, &self.env, n).map_err(crate::meta::Ex::error)
+    }
     fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>) {
         if let Some(kernel) = &mut self.kernel {
+            let replacement = replacement.map(|mut c| {
+                c.ty = self.st.persist(c.ty).expect("the persistent segment is full");
+                c
+            });
             kernel.refuse(n, message, fallback, replacement);
         }
     }
@@ -1113,6 +1135,9 @@ impl Core for Meta {
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         Meta::redeclare_mvar(self, m, ty, lctx, kind, depth, user_name)
     }
+    fn set_num_scope_args(&mut self, m: u32, n: u32) {
+        Meta::set_num_scope_args(self, m, n)
+    }
     fn redeclare_lmvar(&mut self, m: u32, depth: u32) {
         Meta::redeclare_lmvar(self, m, depth)
     }
@@ -1192,6 +1217,12 @@ impl Core for Meta {
     }
     fn mctx_depth(&self) -> u32 {
         self.depth
+    }
+    fn native_mctx_scope(&self) -> Option<u64> {
+        self.native_mctx_scopes.last().copied()
+    }
+    fn has_native_mctx_scope(&self, scope: u64) -> bool {
+        self.native_mctx_scopes.contains(&scope)
     }
     fn inc_rec_depth(&mut self) -> crate::meta::R<()> {
         self.recursion_depth.enter(self.opts.max_rec_depth)

@@ -231,7 +231,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
             path: m.path.clone(), hash: m.hash,
             imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
-            is_module: d.visibility["module"].as_bool().expect("a module's visibility header"),
+            is_module: d.is_module(),
         })
     }).collect();
     crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], images);
@@ -1006,7 +1006,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     // Lean code declared the name again). The kernel has the module's constants already.
     for n in std::mem::take(&mut cx.e.refused_consts) {
         let Some(c) = consts.iter().rev().find(|c| c.name == n) else { continue };
-        if cx.e.m.env.get(n).is_some_and(|e| std::mem::discriminant(&e.kind) != std::mem::discriminant(&c.kind)) {
+        if cx.e.m.env.get(n).is_some_and(|e| e.ty != c.ty || e.lparams != c.lparams || e.value() != c.value()
+            || e.unsafe_ != c.unsafe_ || std::mem::discriminant(&e.kind) != std::mem::discriminant(&c.kind))
+        {
             cx.e.m.install_checked_const(c.clone());
         }
     }
@@ -1560,7 +1562,7 @@ fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts
     let header = cx.artifacts.header(k, origin);
     let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, jsonl.as_bytes()), (Section::Module, &data[..]), (Section::Kernel, &kernel.1[..])];
     if let Some(region) = region { sections.push((Section::Entries, &region.bytes)); }
-    let hash = crate::artifact::store(&cx.artifacts.dir, &header, &sections).map_err(|e| format!("storing the artifact: {e}"))?;
+    let hash = crate::artifact::store(&cx.artifacts.dir, &header, &cx.artifacts.manifest(k), &sections).map_err(|e| format!("storing the artifact: {e}"))?;
     cx.artifacts.set(k, hash, origin);
     cx.artifacts.set_kernel(k, kernel.0);
     crate::artifact::Artifact::open(&cx.artifacts.dir, &hash)

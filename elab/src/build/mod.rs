@@ -7,8 +7,10 @@ pub(crate) mod cache;
 mod checkpoint;
 pub mod driver;
 pub mod equiv;
+#[cfg(test)]
+mod format_fixtures;
 pub mod layout;
-mod module_data;
+pub(crate) mod module_data;
 pub(crate) mod memory;
 mod options;
 pub(crate) mod recovery;
