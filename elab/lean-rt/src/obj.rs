@@ -12,22 +12,27 @@ use crate::layout;
 
 #[repr(C)]
 pub struct Header {
-    pub(crate) rc: AtomicI32,
+    pub(crate) rc: i32,
     pub cs_sz: u16,
     pub other: u8,
     pub tag: u8,
 }
 
-impl Header {
-    /// The signed reference count. A negative count belongs to an object shared by threads.
-    #[inline(always)]
-    pub fn ref_count(&self) -> i32 {
-        self.rc.load(Ordering::Relaxed)
-    }
-}
-
 /// A Lean value: an object pointer or a boxed scalar.
 pub type O = *mut Header;
+
+/// The atomic view of a live object's reference count. A plain write requires that its thread
+/// owns the object or has released its last reference.
+#[inline(always)]
+unsafe fn atomic_count<'a>(o: O) -> &'a AtomicI32 {
+    unsafe { AtomicI32::from_ptr(&raw mut (*o).rc) }
+}
+
+/// The signed reference count of a live heap object. A negative count belongs to a shared object.
+#[inline(always)]
+pub unsafe fn ref_count(o: O) -> i32 {
+    unsafe { atomic_count(o).load(Ordering::Relaxed) }
+}
 
 pub const MAX_CTOR_TAG: u8 = 243;
 pub const PROMISE: u8 = 244;
@@ -77,7 +82,7 @@ pub fn watch(o: O, what: &str) {
     {
         let w = WATCH.load(std::sync::atomic::Ordering::Relaxed);
         if w != 0 && o as usize == w {
-            let rc = if is_scalar(o) { 0 } else { unsafe { (*o).ref_count() } };
+            let rc = if is_scalar(o) { 0 } else { unsafe { ref_count(o) } };
             let fr = unsafe { WATCH_FRAMES.map(|f| f()).unwrap_or_default() };
             eprintln!("[watch] {what} rc {rc} tag {} in {fr}", unsafe { (*o).tag });
         }
@@ -94,7 +99,7 @@ const POISON: i32 = -0x5eadbeef;
 #[cfg(feature = "rc-check")]
 #[inline(always)]
 pub fn is_freed(o: O) -> bool {
-    !is_scalar(o) && !o.is_null() && unsafe { (*o).ref_count() == POISON }
+    !is_scalar(o) && !o.is_null() && unsafe { ref_count(o) == POISON }
 }
 
 /// Under `rc-check`: that `o` (an object) is live.
@@ -156,7 +161,7 @@ pub fn obj_tag(o: O) -> usize {
 }
 #[inline(always)]
 pub unsafe fn is_persistent(o: O) -> bool {
-    unsafe { (*o).ref_count() == 0 }
+    unsafe { ref_count(o) == 0 }
 }
 
 // Allocation.
@@ -519,7 +524,7 @@ unsafe fn raw_free(o: O, sz: usize) {
     #[cfg(feature = "rc-check")]
     unsafe {
         let _ = sz;
-        (*o).rc.store(POISON, Ordering::Relaxed);
+        (*o).rc = POISON;
     }
     #[cfg(not(feature = "rc-check"))]
     unsafe {
@@ -545,7 +550,7 @@ fn align8(n: usize) -> usize {
 }
 unsafe fn init(o: O, tag: u8, other: u8, cs_sz: u16) {
     unsafe {
-        (&raw mut (*o).rc).write(AtomicI32::new(1));
+        (*o).rc = 1;
         (*o).tag = tag;
         (*o).other = other;
         (*o).cs_sz = cs_sz;
@@ -561,7 +566,7 @@ pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
 /// A persistent constructor for process-lifetime, context-independent caches. Fields consume their values as in `alloc_ctor`.
 pub unsafe fn alloc_cached_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     let sz = align8(8 + 8 * num_objs + scalar_sz);
-    unsafe { let o = permanent_alloc(sz); init_ctor(o, tag, num_objs, sz); (*o).rc.store(0, Ordering::Relaxed); o }
+    unsafe { let o = permanent_alloc(sz); init_ctor(o, tag, num_objs, sz); (*o).rc = 0; o }
 }
 
 #[inline(always)]
@@ -613,11 +618,14 @@ pub unsafe fn ctor_scalar(o: O, n: usize, off: usize) -> *mut u8 {
 #[inline]
 pub fn empty_array_literal() -> O {
     #[repr(C)]
-    struct EmptyArray { header: Header, size: usize, capacity: usize }
+    struct EmptyArray { header: std::cell::UnsafeCell<Header>, size: usize, capacity: usize }
+    // SAFETY: the persistent array never changes. Its count must be addressable as atomic storage.
+    unsafe impl Sync for EmptyArray {}
     static EMPTY: EmptyArray = EmptyArray {
-        header: Header { rc: AtomicI32::new(0), cs_sz: 0, other: 0, tag: ARRAY }, size: 0, capacity: 0,
+        header: std::cell::UnsafeCell::new(Header { rc: 0, cs_sz: 0, other: 0, tag: ARRAY }),
+        size: 0, capacity: 0,
     };
-    (&raw const EMPTY).cast::<Header>().cast_mut()
+    EMPTY.header.get()
 }
 
 pub unsafe fn alloc_array(size: usize, cap: usize) -> O {
@@ -693,7 +701,7 @@ pub fn mk_cached_string(s: &str) -> O {
         let cap = s.len() + 1;
         let o = permanent_alloc(32 + cap);
         init_string(o, s.as_bytes(), cap, s.chars().count());
-        (*o).rc.store(0, Ordering::Relaxed);
+        (*o).rc = 0;
         o
     }
 }
@@ -789,7 +797,7 @@ pub unsafe fn cell_val(o: O) -> *mut O {
 /// Persistent references also communicate between threads, even though their count does not change.
 #[inline(always)]
 pub unsafe fn shared_ref(o: O) -> bool {
-    unsafe { (*o).ref_count() <= 0 }
+    unsafe { ref_count(o) <= 0 }
 }
 
 /// The atomic payload of a cell that has been published.
@@ -864,7 +872,7 @@ pub unsafe fn cell_fun(o: O) -> *mut O {
 /// Read a thunk's published value. Once a thunk has a value, it owns it for the remainder of its lifetime.
 pub unsafe fn thunk_value(o: O) -> O {
     unsafe {
-        if (*o).ref_count() <= 0 { published_cell_value(o).load(Ordering::Acquire) } else { *cell_val(o) }
+        if ref_count(o) <= 0 { published_cell_value(o).load(Ordering::Acquire) } else { *cell_val(o) }
     }
 }
 
@@ -1311,9 +1319,10 @@ pub fn inc_n(o: O, n: u32) {
 #[inline(always)]
 unsafe fn increase_count(o: O, n: u32) {
     unsafe {
-        let count = (*o).ref_count();
+        let count = ref_count(o);
         if count > 0 {
-            (*o).rc.store(count + n as i32, Ordering::Relaxed);
+            // A positive count is owned by this thread.
+            (*o).rc = count + n as i32;
         } else if count < 0 {
             mt_inc(o, n);
         }
@@ -1337,9 +1346,10 @@ pub fn dec(o: O) {
 #[inline(always)]
 unsafe fn release_ref(o: O) -> bool {
     unsafe {
-        let count = (*o).ref_count();
+        let count = ref_count(o);
         if count <= 0 { return count < 0 && mt_release(o); }
-        (*o).rc.store(count - 1, Ordering::Relaxed);
+        // A positive count is owned by this thread.
+        (*o).rc = count - 1;
         count == 1
     }
 }
@@ -1348,26 +1358,26 @@ unsafe fn release_ref(o: O) -> bool {
 /// it keep their registers.
 #[inline(always)]
 fn mt_inc(o: O, n: u32) {
-    unsafe { (*o).rc.fetch_sub(n as i32, Ordering::Relaxed); }
+    unsafe { atomic_count(o).fetch_sub(n as i32, Ordering::Relaxed); }
 }
 
 /// Release one edge to an object shared between threads: the last one frees it, on whichever thread releases it.
 #[inline(always)]
 fn mt_release(o: O) -> bool {
-    unsafe { (*o).rc.fetch_add(1, Ordering::AcqRel) == -1 }
+    unsafe { atomic_count(o).fetch_add(1, Ordering::AcqRel) == -1 }
 }
 
 /// Whether `o` (an object) is shared between threads.
 #[inline(always)]
 pub unsafe fn is_mt(o: O) -> bool {
-    unsafe { (*o).ref_count() < 0 }
+    unsafe { ref_count(o) < 0 }
 }
 
 /// Whether one reference keeps `o` (an object), the caller's: a cache that holds one may release `o` as unused. The
 /// count is read atomically, since another thread may be changing a shared object's.
 #[inline(always)]
 pub unsafe fn sole_reference(o: O) -> bool {
-    let rc = unsafe { (*o).rc.load(Ordering::Acquire) };
+    let rc = unsafe { atomic_count(o).load(Ordering::Acquire) };
     rc == 1 || rc == -1
 }
 
@@ -1380,14 +1390,14 @@ pub unsafe fn sole_reference(o: O) -> bool {
 /// fields are a cache its host fills, borrowed from the host's tables, so a shared one carries none: native code asks
 /// the host of the thread it runs on.
 pub fn mark_mt(o: O) {
-    if is_scalar(o) || o.is_null() || unsafe { (*o).ref_count() <= 0 } { return; }
+    if is_scalar(o) || o.is_null() || unsafe { ref_count(o) <= 0 } { return; }
     let mut todo = vec![o];
     while let Some(o) = todo.pop() {
         if is_scalar(o) || o.is_null() {
             continue;
         }
         unsafe {
-            let count = (*o).ref_count();
+            let count = ref_count(o);
             if count <= 0 {
                 continue;
             }
@@ -1399,24 +1409,24 @@ pub fn mark_mt(o: O) {
                 _ => {}
             }
             children(o, &mut todo);
-            (*o).rc.store(-count, Ordering::Relaxed);
+            (*o).rc = -count;
         }
     }
 }
 /// `lean_is_exclusive`: the only reference, so that it may be updated in place.
 #[inline(always)]
 pub unsafe fn is_exclusive(o: O) -> bool {
-    unsafe { (*o).ref_count() == 1 }
+    unsafe { ref_count(o) == 1 }
 }
 /// `isShared`: more than one reference (persistent objects count as shared).
 #[inline(always)]
 pub unsafe fn is_shared(o: O) -> bool {
-    unsafe { (*o).ref_count() != 1 }
+    unsafe { ref_count(o) != 1 }
 }
 /// Make `o` and everything it reaches persistent (cached constants). An object shared between threads keeps its
 /// atomic count, which other threads may be changing, and stays alive instead through one reference never released.
 pub fn mark_persistent(o: O) {
-    if is_scalar(o) || o.is_null() || unsafe { (*o).ref_count() == 0 } { return; }
+    if is_scalar(o) || o.is_null() || unsafe { ref_count(o) == 0 } { return; }
     let mut todo = vec![o];
     while let Some(o) = todo.pop() {
         // A thunk not forced yet holds a null value.
@@ -1424,7 +1434,7 @@ pub fn mark_persistent(o: O) {
             continue;
         }
         unsafe {
-            let count = (*o).ref_count();
+            let count = ref_count(o);
             if count == 0 {
                 continue;
             }
@@ -1433,7 +1443,7 @@ pub fn mark_persistent(o: O) {
                 continue;
             }
             children(o, &mut todo);
-            (*o).rc.store(0, Ordering::Relaxed);
+            (*o).rc = 0;
         }
     }
 }
@@ -1460,7 +1470,7 @@ pub unsafe fn children(o: O, out: &mut Vec<O>) {
                     }
                 }
                 REF if shared_ref(o) => {}
-                THUNK if (*o).ref_count() <= 0 => out.push(thunk_value(o)),
+                THUNK if ref_count(o) <= 0 => out.push(thunk_value(o)),
                 PROMISE | REF | THUNK | TASK => {
                     out.push(*cell_val(o));
                     out.push(*cell_fun(o));
@@ -1666,7 +1676,7 @@ mod tests {
             ctor_set(direct, 0, shared);
             ctor_set(direct, 1, bx(3));
             dec(direct);
-            assert_eq!((*shared).ref_count(), 1);
+            assert_eq!(ref_count(shared), 1);
             // One whose fields die with it: all three cells go back to their free lists.
             let parent = alloc_ctor(0, 2, 0);
             ctor_set(parent, 0, shared);
@@ -1711,11 +1721,11 @@ mod tests {
                         };
                         dec(parent);
                         if keep_child {
-                            assert_eq!((*child).ref_count(), 1);
-                            assert_eq!((*witness).ref_count(), 2);
+                            assert_eq!(ref_count(child), 1);
+                            assert_eq!(ref_count(witness), 2);
                             dec(child);
                         }
-                        assert_eq!((*witness).ref_count(), 1);
+                        assert_eq!(ref_count(witness), 1);
                         dec(witness);
                     }
                 }
@@ -1770,8 +1780,8 @@ mod tests {
                 unsafe {
                     assert!(name_eq_raw(cached, ordinary));
                     assert_eq!(name_hash_raw(cached), name_hash_raw(ordinary));
-                    assert_eq!((*cached).ref_count(), 0);
-                    assert_eq!((*ctor_get(cached, 1)).ref_count(), 0);
+                    assert_eq!(ref_count(cached), 0);
+                    assert_eq!(ref_count(ctor_get(cached, 1)), 0);
                     assert_eq!(str_bytes(ctor_get(cached, 1)), text.as_bytes());
                     assert_eq!(tag(ctor_get(cached, 1)), STRING);
                 }
@@ -1793,9 +1803,9 @@ mod tests {
             assert!(reserved >= live && live > 8192 * 32);
             for (i, cached) in saved.into_iter().enumerate() {
                 unsafe {
-                    assert_eq!((*cached).ref_count(), 0);
+                    assert_eq!(ref_count(cached), 0);
                     assert_eq!(unbx(ctor_get(cached, 1)), i);
-                    assert_eq!((*ctor_get(cached, 0)).ref_count(), 0);
+                    assert_eq!(ref_count(ctor_get(cached, 0)), 0);
                 }
             }
         }).join().unwrap();
@@ -1948,7 +1958,7 @@ mod tests {
             let below = alloc_ctor(0, 0, 8);
             let shared = alloc_ctor(0, 1, 0);
             ctor_set(shared, 0, below);
-            (*shared).rc.store(-1, std::sync::atomic::Ordering::Relaxed);
+            (*shared).rc = -1;
             let plain = alloc_ctor(0, 0, 8);
             inc(plain);
             let root = alloc_ctor(0, 3, 0);
@@ -1956,14 +1966,14 @@ mod tests {
             ctor_set(root, 1, shared);
             ctor_set(root, 2, plain);
             mark_mt(root);
-            assert_eq!(((*root).ref_count(), (*plain).ref_count(), (*persistent).ref_count(), (*shared).ref_count(), (*below).ref_count()), (-1, -2, 0, -1, 1));
+            assert_eq!((ref_count(root), ref_count(plain), ref_count(persistent), ref_count(shared), ref_count(below)), (-1, -2, 0, -1, 1));
             assert!(is_mt(root) && is_shared(root) && !is_exclusive(root));
             inc(root);
-            assert_eq!((*root).ref_count(), -2);
+            assert_eq!(ref_count(root), -2);
             dec(root);
-            assert_eq!((*root).ref_count(), -1);
+            assert_eq!(ref_count(root), -1);
             dec(plain);
-            assert_eq!((*plain).ref_count(), -1);
+            assert_eq!(ref_count(plain), -1);
             // The last release frees the graph; `below` goes with `shared`.
             dec(root);
         }
@@ -2009,7 +2019,7 @@ mod tests {
             });
             if persistent {
                 // This fixture owns the cell, and its other reader has left.
-                unsafe { (*reference).rc.store(1, Ordering::Relaxed); }
+                unsafe { (*reference).rc = 1; }
             }
             dec(reference);
         }
@@ -2032,7 +2042,7 @@ mod tests {
             let shared = alloc_ctor(0, 0, 8);
             mark_mt(shared);
             mark_persistent(shared);
-            assert_eq!((*shared).ref_count(), -2);
+            assert_eq!(ref_count(shared), -2);
         }
     }
 
@@ -2103,7 +2113,7 @@ mod tests {
                 })
             }).collect();
             for w in workers { w.join().unwrap(); }
-            assert_eq!((*root).ref_count(), -1);
+            assert_eq!(ref_count(root), -1);
             assert_eq!(FINALIZED.load(std::sync::atomic::Ordering::SeqCst), 0);
             let last = Shared(root);
             std::thread::spawn(move || { let last = last; dec(last.0) }).join().unwrap();

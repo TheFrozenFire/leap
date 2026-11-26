@@ -138,7 +138,7 @@ crate::prim! {
 }
 pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
     unsafe {
-        if (*t).ref_count() <= 0 { return force_shared_thunk(rt, t); }
+        if ref_count(t) <= 0 { return force_shared_thunk(rt, t); }
         let v = *cell_val(t);
         if !v.is_null() {
             return Ok(v);

@@ -840,7 +840,7 @@ impl Exts {
         self.find_memo.clear();
         for (_, (_, o)) in self.consts.drain() { dec(o); }
         // A view only the table holds is out of Lean code's reach.
-        self.async_views.retain(|v| unsafe { (*v.0).ref_count() } > 1);
+        self.async_views.retain(|v| unsafe { ref_count(v.0) } > 1);
         loop {
             self.collect_versions();
             let collected = self.realizations.collect();
@@ -2869,16 +2869,16 @@ impl Found {
         if slot.get() == name as usize {
             return true;
         }
-        let found = if unsafe { (*name).ref_count() } == 0 { self.persistent.contains(&(name as usize)) } else { self.built.contains(&NameKey(name)) };
+        let found = if unsafe { ref_count(name) } == 0 { self.persistent.contains(&(name as usize)) } else { self.built.contains(&NameKey(name)) };
         // A built name equal to a retained one is another object: only the retained ones' addresses stay valid.
-        if found && (unsafe { (*name).ref_count() } == 0 || self.built.get(&NameKey(name)).is_some_and(|k| k.0 == name)) {
+        if found && (unsafe { ref_count(name) } == 0 || self.built.get(&NameKey(name)).is_some_and(|k| k.0 == name)) {
             slot.set(name as usize);
         }
         found
     }
     /// Note `name` (borrowed) found.
     pub(super) fn insert(&mut self, name: O) {
-        if unsafe { (*name).ref_count() } == 0 {
+        if unsafe { ref_count(name) } == 0 {
             self.persistent.insert(name as usize);
             self.recent.slot(name).set(name as usize);
         } else if !self.built.contains(&NameKey(name)) {

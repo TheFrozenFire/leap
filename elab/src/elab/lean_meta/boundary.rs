@@ -3478,11 +3478,11 @@ mod expression_tests {
             for (name, query) in [("search_yes", find_in::<Native> as Prim<H<Native>>), ("search_found", find_ext_in::<Native>)] {
                 let function = rt.fun_id(lean_rt::images::mk_name(name));
                 let predicate = unsafe { alloc_closure(function as usize, 1, 0) };
-                let before = unsafe { (*input).ref_count() };
+                let before = unsafe { ref_count(input) };
                 let result = query(rt, &[predicate as u64, input as u64]).unwrap() as O;
                 assert_eq!(unsafe { ctor_get(result, 0) }, input);
                 dec(result);
-                assert_eq!(unsafe { (*input).ref_count() }, before);
+                assert_eq!(unsafe { ref_count(input) }, before);
                 dec(predicate);
             }
             dec(input);
@@ -3663,13 +3663,13 @@ mod expression_tests {
                         inc(module);
                         let expected = rt.call_ir(f, &args).unwrap() as O;
                         lean_rt::obj::set_heartbeats(now);
-                        let references = (*ctx).ref_count();
+                        let references = ref_count(ctx);
                         let actual = check_system(rt, &args).unwrap() as O;
                         assert_eq!(tag(expected), tag(actual), "cancel {cancel}, init {init}, max {max}, now {now}");
                         if tag(expected) == 0 { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); }
                         else { assert_eq!(obj_tag(ctor_get(expected, 0)), obj_tag(ctor_get(actual, 0))); }
                         dec(actual);
-                        assert_eq!((*ctx).ref_count(), references, "checkSystem retained its caller's context");
+                        assert_eq!(ref_count(ctx), references, "checkSystem retained its caller's context");
                         dec(expected);
                     }
                     ctor_set(cold, 10, bx(0)); dec(value); dec(tk);
