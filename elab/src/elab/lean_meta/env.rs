@@ -6368,7 +6368,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             }
         } else {
             let kind = x.kind;
-            rt.elab().push_aux_decl(x, None, None);
+            rt.elab().queue_aux_decl(x);
             rt.elab().fork_on_add(kind, true);
         }
         bindings.push((name, owns_installation));
