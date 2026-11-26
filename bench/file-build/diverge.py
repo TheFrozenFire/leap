@@ -25,6 +25,21 @@ PROJECTS = {'comppoly': SCRATCH / 'projects/CompPoly',
             **{('mathlib-source' if p == 'mathlib' else p): root for p, root in PACKAGES.items()}}
 
 
+def dependency_set(project, metadata, out):
+    """The dependency set a tactic dump of a module of `project` builds over: the published set below the project's
+    own modules (bench/file-build.md); for Lean core's Init and Std, the empty set with the environment's builtin
+    entries (`metadata`'s head.jsonl)."""
+    if project in ('init', 'std'):
+        deps = out / 'deps'
+        subprocess.run([str(ROOT / 'elab/target/release/leap-elab'), 'deps-empty', str(metadata / 'head.jsonl'), str(deps)], check=True)
+        return deps
+    if project in ('lean', 'lake'):
+        return SCRATCH / 'deps/core'
+    if project in PROJECTS and project not in ('comppoly', 'compstark', 'aeneas'):
+        return SCRATCH / 'deps/lean'
+    return SCRATCH / f'deps/{project}'
+
+
 def read_rows(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
@@ -455,7 +470,7 @@ def run(args):
         native = out / 'native'
         parser_args = ['--parser-bootstrap', str(envdir / 'modules')] if args.project in CORE_PACKAGES else []
         with (out / 'native.log').open('w') as log:
-            result = subprocess.run([str(binary), 'tactic-dump', str(checkout), str(modules),
+            result = subprocess.run([str(binary), 'tactic-dump', str(checkout), str(dependency_set(args.project, metadata, out)), str(modules),
                                      str(metadata), str(out / 'environment/parse.jsonl'),
                                      str(native), args.module, str(command['start']), str(command['end']), *parser_args, *args.trace],
                                     cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)

@@ -872,7 +872,7 @@ impl Exts {
     }
 }
 
-fn mk(tag: u8, fields: &[O], scalars: usize) -> O {
+pub(super) fn mk(tag: u8, fields: &[O], scalars: usize) -> O {
     unsafe {
         let o = alloc_ctor(tag, fields.len(), scalars);
         for (i, f) in fields.iter().enumerate() {
@@ -1124,7 +1124,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
 }
 
 /// Lean's `Import`.
-fn import_obj(module: O, all: bool, exported: bool, meta: bool) -> O {
+pub(super) fn import_obj(module: O, all: bool, exported: bool, meta: bool) -> O {
     let o = mk(0, &[module], 3);
     unsafe {
         *ctor_scalar(o, 1, 0) = all as u8;
@@ -3296,10 +3296,25 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     if rt.host.exts.extra_owners.is_empty() {
         import_work(rt, |rt| {
             for i in (0..rt.host.im.modules.len()).rev() {
-                if super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules[i].name)) {
+                let module = lean_rt::name::name_string(rt.host.im.modules[i].name);
+                if super::is_build_module(&module) {
                     continue;
                 }
-                let names = unsafe { ctor_get(rt.host.im.modules[i].ir.root, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
+                let ir = rt.host.im.modules[i].ir.root;
+                if super::artifact_ir(&module) {
+                    // An artifact's IR has no `extraConstNames`: its declarations without a constant of the
+                    // environment are the compiler's auxiliaries.
+                    let Some(decls) = lean_rt::images::Images::entries(ir, "Lean.IR.declMapExt") else { continue };
+                    for k in 0..unsafe { array_size(decls) } {
+                        let n = unsafe { ctor_get(array_get(decls, k), 0) };
+                        let native = native_name(&mut rt.host, n);
+                        if rt.elab().m.env().index_of(native).is_none() {
+                            rt.host.exts.extra_owners.insert(NameKey(n), i);
+                        }
+                    }
+                    continue;
+                }
+                let names = unsafe { ctor_get(ir, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
                 for k in 0..unsafe { array_size(names) } {
                     rt.host.exts.extra_owners.insert(NameKey(unsafe { array_get(names, k) }), i);
                 }
@@ -4884,9 +4899,17 @@ pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>>
     Ok(builds.into_iter().map(|n| lean_rt::name::name_string(lean_name(&mut rt.host, n))).collect())
 }
 
+/// Install a module built on our stack, from the entries region of its artifact (the mapped result of `module_export`,
+/// of content hash `content`), for its importers: this process's own or a lane's. A region this process compacted
+/// without mutable cells (`immutable`) is registered as an exported image.
+pub fn install_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, region: lean_rt::region::Region, content: [u8; 32], immutable: bool) {
+    if immutable { rt.host.hs.register_export(region); }
+    add_module_entries(rt, module, region.root, content);
+}
+
 /// Take what build module `module` exports (the mapped result of `module_export`, of content hash `content`) for its
 /// importers.
-pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, content: [u8; 32]) {
+fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, content: [u8; 32]) {
     rt.host.exts.module_entries_content.insert(module.to_string(), content);
     super::drop_records(module);
     forget_record_entries(rt);
@@ -5668,8 +5691,8 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<bool> {
     Ok(some)
 }
 /// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`Leap.runModuleInits`,
-/// each `[init]` declaration at most once in the process): stock's modules ran theirs when the runtime started, as their native
-/// code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
+/// each `[init]` declaration at most once in the process): the images, stock's modules and those of our dependency set,
+/// ran theirs when the runtime started, as their native code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
