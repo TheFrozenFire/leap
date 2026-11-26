@@ -1107,14 +1107,12 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
-/// A dependency's command elaborator of declarations, given locally, elaborates a declaration named `A.b` inside
-/// namespace `A`, as `expandNamespacedDeclaration` expands it before command elaborators run.
+/// `suppress_compilation`'s local command elaborator of declarations, a dependency's, elaborates the module's
+/// declarations as stock does: a declaration named `A.b` inside namespace `A`, each `def` noncomputable, and the local
+/// attributes Lean's `elabDeclaration` gives in force.
 #[test]
-fn namespaced_declaration_reaches_user_elaborator_in_its_namespace() {
-    check_project(&[
-        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/namespaced_declaration_elab.lean")),
-        ("CompPoly", include_str!("fixtures/namespaced_declaration_user_elab.lean")),
-    ]);
+fn suppress_compilation_elaborates_declarations() {
+    check_project(&[("CompPoly", include_str!("fixtures/suppress_compilation.lean"))]);
 }
 
 /// A synchronous `addDecl` of a decidability instance applied to its arguments in the wrong order is refused, as

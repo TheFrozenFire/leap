@@ -3418,6 +3418,35 @@ unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent 
         out := out.push (simpRecord attr Json.null (.toUnfoldThms n thms))
   return out
 
+/-- The records of the entries Lean code added to the simp sets of `env` beyond `env₀` as local ones
+(`ScopedEnvExtension.addLocalEntry`, an attribute applied `local`): what the innermost scope's state has beyond `env₀`'s
+that the module entries `env` added (`newEntries`) do not hold. -/
+unsafe def localSimpRecords (env₀ env : Environment) : IO (Array String) := do
+  let mut out := #[]
+  for (attr, ext) in ← simpSets do
+    let s₀ := ext.getState env₀
+    let s := ext.getState env
+    if ptrAddrUnsafe s == ptrAddrUnsafe s₀ then continue
+    let entries := (ext.ext.getState env).newEntries
+    let module := (entries.take (entries.length - (ext.ext.getState env₀).newEntries.length)).map
+      fun | .global e | .scoped _ e => e
+    let isModule (e : SimpEntry) : Bool := module.any fun m => match m, e with
+      | .thm t, .thm u => t.origin == u.origin
+      | .toUnfold n, .toUnfold n' => n == n'
+      | .toUnfoldThms n _, .toUnfoldThms n' _ => n == n'
+      | _, _ => false
+    let mut added := (simpTreeAdded s₀.lemmaNames s₀.pre s.pre (simpTreeAdded s₀.lemmaNames s₀.post s.post #[])).map .thm
+    for n in s.toUnfold.toList do
+      unless s₀.toUnfold.contains n || s.toUnfoldThms.contains n do
+        added := added.push (.toUnfold n)
+    for (n, thms) in s.toUnfoldThms.toList do
+      unless s₀.toUnfoldThms.contains n do
+        added := added.push (.toUnfoldThms n thms)
+    for e in added do
+      unless isModule e do
+        out := out.push (simpRecord attr Json.null e)
+  return out
+
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
 def sourceText : String := include_str "LeapMeta.lean"
 
