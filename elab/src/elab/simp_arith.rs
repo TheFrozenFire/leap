@@ -189,7 +189,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn simp_arith_core(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<Step>> {
-        let visit = |r: Option<(Expr, Expr)>| r.map(|(r, h)| Step::Visit(SRes { expr: r, proof: Some(h) }));
+        let visit = |r: Option<(Expr, Expr)>| r.map(|(r, h)| Step::Visit(SRes::new(r, Some(h))));
         if self.is_linear_cnstr(e) {
             if let Some(r) = self.simp_nat_cnstr(e)? {
                 return Ok(visit(Some(r)));
@@ -201,7 +201,7 @@ impl<C: Core> Elab<C> {
         }
         if let Some(ty) = self.linear_term_type(e) {
             if ctx.parent.is_some_and(|p| self.linear_term_type(p).is_some() || self.is_linear_cnstr(p) || self.is_dvd_cnstr(p)) {
-                return Ok(None);
+                return Ok(Some(Step::Continue(Some(SRes { cache: false, ..SRes::same(e) }))));
             }
             if self.is_const_named(ty, "Nat") {
                 return Ok(visit(self.simp_nat_expr(e)?));

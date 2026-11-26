@@ -1079,13 +1079,13 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta:
     rt.elab().simp_catching_runtime(&mut m.ctx, e)
 }
 
-/// A `Simp.Result` (cached).
+/// A `Simp.Result`.
 fn lean_result<C: Core>(rt: &mut Rt<H<C>>, res: SRes) -> O {
     unsafe {
         let ro = alloc_ctor(0, 2, 1);
         ctor_set(ro, 0, expr(&mut rt.host, res.expr).into_raw());
         ctor_set(ro, 1, opt(res.proof.map(|p| expr(&mut rt.host, p).into_raw())));
-        *ctor_scalar(ro, 2, 0) = 1;
+        *ctor_scalar(ro, 2, 0) = res.cache as u8;
         ro
     }
 }
@@ -1507,7 +1507,8 @@ impl<C: Core> Elab<C> {
                         let ex = to_expr(&mut rt.host, Ref::from_raw(o).field(0))?;
                         let p = ctor_get(o, 1);
                         let proof = if is_scalar(p) { None } else { Some(to_expr(&mut rt.host, Ref::from_raw(p).field(0))?) };
-                        Ok(SRes { expr: ex, proof })
+                        // `SimprocEntry.try` applies `Result.addExtraArgs`, which makes a cacheable result.
+                        Ok(SRes::new(ex, proof))
                     };
                     Ok(match tag(r) {
                         0 => Step::Done(res(ctor_get(r, 0), rt)?),
