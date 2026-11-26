@@ -1779,6 +1779,24 @@ impl<C: Core> Meta<C> {
             // current one, and those it took itself) are taken.
             crate::elab::hygiene::advance_next_scope(unbx(ctor_get(s, 0)) as u64);
             if tag(r) == 0 {
+                // `liftMacroM`'s traces: what the expansion recorded with `Macro.trace`, in its order.
+                let traces = ctor_get(s, 1);
+                if !is_scalar(traces) {
+                    inc(traces);
+                    let traces = env::State(traces);
+                    let reference = syntax::of_lean(&mut self.rt.host, stx);
+                    let lctx = self.rt.elab().m.lctx();
+                    let emitted = messages::run_frame(&mut self.rt, &reference, lctx, &[], |rt, spec| {
+                        let f = fun(rt, "Leap.macroTraces");
+                        rt.call_borrowing(f, &[spec as u64, traces.0 as u64, bx(0) as u64])
+                    });
+                    if let Err(e) = emitted {
+                        let message = self.rt.elab().ex_text(&e);
+                        dec(r);
+                        dec(stx);
+                        return Err(MacroError { message, at: None });
+                    }
+                }
                 inc(v);
                 dec(r);
                 dec(stx);
