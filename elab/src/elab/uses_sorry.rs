@@ -52,9 +52,9 @@ impl<C: Core> Elab<C> {
         }
         self.take_lean_snapshot_tasks();
         self.retain_meta_traces()?;
-        let outer_traces = std::mem::take(&mut self.traces);
         let outer = self.messages.clone();
         self.isolate_task_messages()?;
+        let outer_traces = std::mem::take(&mut self.traces);
         let nested = self.task_logs.len();
         let r = f(self);
         let flushed = self.retain_meta_traces().and_then(|()| {
