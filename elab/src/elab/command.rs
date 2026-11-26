@@ -363,6 +363,13 @@ impl<C: Core> Elab<C> {
             self.report_reduction_diagnostics()?;
             self.reset();
         }
+        self.after_compilation()
+    }
+
+    /// What Lean does once a declaration is added and its attributes applied, inside the environment it was added to
+    /// (an `example`'s, before `withoutModifyingEnv` drops it): compile, then the parser entries and attributes that
+    /// apply after compilation (`AttributeApplicationTime.afterCompilation`), and the class definition checks.
+    pub(super) fn after_compilation(&mut self) -> R<()> {
         self.lean_meta_compile()?;
         let parsers = std::mem::take(&mut self.after_compile_parsers);
         self.lean_meta_parser_entries(&parsers)?;
@@ -1013,7 +1020,8 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
-        if c.arg(1).kind() == self.k.definition && self.m.opts().warn_class_def_reducibility {
+        // `elabMutualDef`'s check of `header.kind == .def`: an `example`, elaborated as a definition, is not one.
+        if c.arg(1).kind() == self.k.definition && !self.in_example && self.m.opts().warn_class_def_reducibility {
             self.class_def_checks.push((name, c.arg(1)));
         }
         self.publish_pending_entries();
