@@ -553,5 +553,13 @@ mod tests {
         drop(source);
         drop(appended);
         assert_eq!(count(), 1);
+
+        let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let empty = Obj::<Array<Any>>::array_of(std::iter::empty());
+        let original = array.borrow().raw();
+        let unchanged = array.extend_from(empty.borrow());
+        assert_eq!(unchanged.borrow().raw(), original);
+        drop(unchanged);
+        assert_eq!(count(), 1);
     }
 }
