@@ -1215,9 +1215,6 @@ def throwRewriteEquations (decl : Name) (hint : Bool) : MetaM Unit := do
 def throwRwaTypeMismatch (hyp actual target : Expr) : MetaM Unit := do
   throwError "Type mismatch: The rewritten hypothesis{indentExpr hyp}\n{← Meta.mkHasTypeButIsExpectedMsg actual target}"
 
-def throwLocationFVar (e : Expr) : MetaM Unit :=
-  throwError "Unexpected term `{e}`; expected single reference to variable"
-
 /-- The error raised by the final type check of a native `simpa using`. -/
 def throwSimpaMismatch (term target actual h : Expr) : MetaM Unit :=
   Term.throwTypeMismatchError target actual h
