@@ -593,19 +593,38 @@ fn expr_kind(v: ExprView) -> usize {
 }
 /// `name::cmp`: component-wise from the root, a numeral before a string, a prefix first.
 fn name_cmp(a: Ref<lean::Name>, b: Ref<lean::Name>) -> std::cmp::Ordering {
-    use lean_rt::name::{Comp, components};
+    use lean_rt::views::NameView;
     use std::cmp::Ordering;
-    let (x, y) = unsafe { (components(a.raw()), components(b.raw())) };
-    for (p, q) in x.iter().zip(&y) {
-        let c = match (p, q) {
-            (Comp::Num(m), Comp::Num(n)) => m.cmp(n),
-            (Comp::Str(s), Comp::Str(t)) => s.as_bytes().cmp(t.as_bytes()),
-            (Comp::Num(_), Comp::Str(_)) => Ordering::Less,
-            (Comp::Str(_), Comp::Num(_)) => Ordering::Greater,
-        };
-        if c.is_ne() {
-            return c;
+
+    fn components(mut name: Ref<lean::Name>) -> smallvec::SmallVec<[NameView<'_>; 8]> {
+        let mut components = smallvec::SmallVec::new();
+        loop {
+            let view = name.view();
+            name = match view {
+                NameView::Anonymous => return components,
+                NameView::Str(s) => s.pre(),
+                NameView::Num(n) => n.pre(),
+            };
+            components.push(view);
         }
+    }
+
+    let (x, y) = (components(a), components(b));
+    for (p, q) in x.iter().rev().zip(y.iter().rev()) {
+        let order = match (*p, *q) {
+            (NameView::Num(m), NameView::Num(n)) => {
+                let (m, n) = (m.i(), n.i());
+                match (m.small(), n.small()) {
+                    (Some(m), Some(n)) => m.cmp(&n),
+                    _ => m.big().cmp(&n.big()),
+                }
+            }
+            (NameView::Str(s), NameView::Str(t)) => s.str().bytes().cmp(t.str().bytes()),
+            (NameView::Num(_), NameView::Str(_)) => Ordering::Less,
+            (NameView::Str(_), NameView::Num(_)) => Ordering::Greater,
+            _ => unreachable!("components of a non-anonymous name"),
+        };
+        if order.is_ne() { return order; }
     }
     x.len().cmp(&y.len())
 }
@@ -949,6 +968,17 @@ mod tests {
     use lean_rt::interp::{Kind, Own};
 
     #[test]
+    fn name_order_compares_large_numerals() {
+        let prefix = Obj::<lean::Name>::of_str("A.B");
+        let big = Obj::<Nat>::of_big(u64::MAX.into());
+        let bigger = Obj::<Nat>::of_big(big.borrow().big() + 1);
+        let left = Obj::<lean::Name>::num(prefix.clone(), big);
+        let right = Obj::<lean::Name>::num(prefix, bigger);
+        assert!(name_cmp(left.borrow(), right.borrow()).is_lt());
+        assert!(name_cmp(right.borrow(), left.borrow()).is_gt());
+    }
+
+    #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn replacement_preserves_unchanged_expression_nodes() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
@@ -1032,7 +1062,7 @@ mod tests {
         drop(e);
         let found = result.borrow().get().expect("a found term");
         let ExprView::Fvar(v) = found.view(&mut rt).unwrap() else { panic!("a free variable") };
-        assert_eq!(lean_rt::name::name_string(v.fvar_id(&mut rt).unwrap().raw()), "unregistered");
+        assert_eq!(v.fvar_id(&mut rt).unwrap().to_string(), "unregistered");
     }
 
     #[test]
