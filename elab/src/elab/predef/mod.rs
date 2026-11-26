@@ -617,8 +617,10 @@ impl<C: Core> Elab<C> {
         let decl = AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all: all.clone() };
         self.warn_if_uses_sorry(&p.ref_, &[&decl.constant()])?;
         if p.name == target {
+            // The declaration is in Lean's environment from here on: the cliques after it in its block see it, and
+            // its height counts for what follows it.
+            self.m.add_aux(decl.constant(), decl.exported);
             self.fork_on_add(kind, compiled);
-            // The declaration is in Lean's environment from here on: its height counts for what follows it.
             let hints = match kind {
                 AuxKind::Def(h) => {
                     if let Hints::Regular(k) = h {
@@ -708,13 +710,8 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved);
             let q = PreDef { kind: DeclKind::Opaque, value: value?, ..p.clone() };
-            let unsafe_ = q.modifiers.unsafe_;
             // `addNonRec` under `withRef preDef.ref`.
             if let Some(e) = self.with_ref(&p.ref_, |me| me.add_non_rec(q, target, all.clone(), true, false, false))? {
-                // `addNonRec` adds the declaration to the environment at once; the command's own one is published
-                // when it ends, so the compilation of `addAndCompilePartialRec` finds it meanwhile.
-                let c = Const { name: p.name, lparams: e.lparams.clone(), ty: e.ty, kind: Kind::Opaque { value: e.value, all: e.all.clone() }, unsafe_ };
-                self.m.add_aux(c, e.exported);
                 out = Some(e);
             }
         }
