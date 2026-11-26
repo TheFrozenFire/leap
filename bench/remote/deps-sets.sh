@@ -18,7 +18,7 @@ if [ -e "$out/format-key" ] && [ "$(cat "$out/format-key")" != "$key" ]; then
   exit 1
 fi
 printf '%s\n' "$key" > "$out/format-key"
-tree=$(mktemp -d /tmp/deps-sets.XXXXXX)
+tree=$(mktemp -d -t deps-sets.XXXXXX)
 git -C "$HOME/code/leap" worktree add -q --detach "$tree" "$sha"
 trap 'git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
 printf '%s\n' "$sha" >> "$out/revisions"
