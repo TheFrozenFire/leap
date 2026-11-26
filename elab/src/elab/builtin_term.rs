@@ -57,11 +57,11 @@ impl<C: Core> Elab<C> {
                     && term.kind() == self.k.fun_ && lambda.kind() == self.k.basic_fun
                     && lambda.arg(1).nargs() == 0
                 {
-                    return self.lean_builtin_term("Leap.evalTermElabFunction", &stx.to_stx(), expected);
+                    return self.lean_builtin_term("Leap.evalTermElabFunction", stx, expected);
                 }
             }
         }
-        self.lean_builtin_term("Leap.evalTermElabSequence", &stx.to_stx(), expected)
+        self.lean_builtin_term("Leap.evalTermElabSequence", stx, expected)
     }
 
     /// Lean's `elabCheckedNamedError`: validate the name and elaborate the expanded logging call.
