@@ -24,6 +24,7 @@ pub struct Environment {
     rank: std::rc::Rc<[u32]>,
     trie: super::discr::Trie,
     visible: Option<ModuleSet>,
+    visible_constants: Option<ModuleSet>,
     loaded: Option<ModuleSet>,
     hidden: Vec<Name>,
     hidden_instances: rustc_hash::FxHashSet<Name>,
@@ -209,7 +210,10 @@ impl Meta {
         let xcands = self.xcands.environment(info.instances.len());
         Environment {
             exporting: self.exporting,
-            revision: self.env.revision(), constants: self.env.len(),
+            // The environment after import has the constant index as the imports left it.
+            revision: if imported { self.import_revision.0 } else { self.env.revision() },
+            constants: if imported { self.import_revision.1 } else { self.env.len() },
+            visible_constants: self.visible_constants.clone(),
             xcache: self.xcache.environment(), xcands, local, info, modules: self.modules.clone(),
             wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank: self.import_rank.clone(), trie, visible, loaded,
             hidden: if imported { Vec::new() } else { self.hidden_names().collect() },
@@ -242,6 +246,8 @@ impl Meta {
         }
         inner.exporting = env.exporting;
         inner.visible = env.visible.clone();
+        inner.visible_constants = env.visible_constants.clone();
+        inner.import_revision = self.import_revision;
         inner.loaded = env.loaded.clone();
         inner.set_hidden_names(&env.hidden);
         inner.hidden_instances = env.hidden_instances.clone();

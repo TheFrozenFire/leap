@@ -118,6 +118,15 @@ fn retried_declaration_replaces_the_refused_one() {
     check_project(&[("CompPoly", include_str!("fixtures/retried_add_decl.lean"))]);
 }
 
+/// Lean code's declarations in the environment right after import (`Environment.importEnv?`, a value of its own) are
+/// that environment's: replaying the module's constants into it gives them back there, and the module's environment
+/// stays as it was. An inductive type Lean code adds, drops with its environment and adds again is the type of the
+/// name, recursors included.
+#[test]
+fn import_env_takes_declarations_of_its_own() {
+    check_project(&[("CompPoly", include_str!("fixtures/import_env_replay.lean"))]);
+}
+
 /// An attribute's handler that adds a declaration under `Elab.async := false` gets the kernel's refusal as an exception
 /// at once, and the corrected declaration it adds next under the same name is the constant of the name, for importers
 /// too.
