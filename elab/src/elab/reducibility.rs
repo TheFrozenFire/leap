@@ -10,18 +10,15 @@ impl<C: Core> Elab<C> {
         if !from_unary {
             return f(self);
         }
-        let outer = self.m.opts().allow_unsafe_reducibility;
         let options = self.scope.options.clone();
-        self.m.opts_mut().allow_unsafe_reducibility = true;
         self.scope.options.push(("allowUnsafeReducibility".into(), "true".into()));
         let result = f(self);
         self.scope.options = options;
-        self.m.opts_mut().allow_unsafe_reducibility = outer;
         result
     }
 
     pub(super) fn validate_reducibility_attr(&mut self, decl: Name, status: Red, kind: AttrKind, attr: &str) -> R<()> {
-        if self.m.opts().allow_unsafe_reducibility {
+        if self.scope_option("allowUnsafeReducibility").as_deref() == Some("true") {
             return Ok(());
         }
         self.with_exporting(false, |me| me.validate_reducibility_change(decl, status, kind, attr))
