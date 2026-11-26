@@ -403,25 +403,23 @@ impl<C: Core> Elab<C> {
             // `addDecl`'s `registerNamePrefixes`.
             self.register_name_prefixes(name)?;
         }
-        // Each compiled as its `meta def` command is elaborated, with its declaration ranges.
+        // Each compiled as its `meta def` command is elaborated.
         let parsers: Vec<Name> = out.parser.iter().filter_map(|(e, _)| match e {
             crate::parse::state::Entry::Parser { decl, .. } => Some(*decl),
             _ => None,
         }).collect();
-        for (name, range, selection) in &out.ranges {
-            self.add_declaration_ranges(*name, range, selection);
-        }
+        let mut ranges = out.ranges;
         for name in out.metas {
             self.mark_meta(name);
             self.compile_later(&[name]);
             let r = &self.syntax_ranges;
-            let ranges = match &r.category {
+            let declaration_range = match &r.category {
                 Some((decl, range, selection)) if *decl == name => Some((range.clone(), selection.clone())),
                 _ if parsers.contains(&name) => r.parser.clone(),
                 _ => r.other.clone(),
             };
-            if let Some((range, selection)) = ranges {
-                self.add_declaration_ranges(name, &range, &selection);
+            if let Some((range, selection)) = declaration_range {
+                ranges.push((name, range, selection));
             }
         }
         let previous = std::mem::replace(&mut self.decl_attrs, true);
@@ -473,6 +471,15 @@ impl<C: Core> Elab<C> {
             let layer = self.m.local_entry_layer();
             self.effects.parser.push(ParserEffect::Register(e, k, layer));
         }
+        // The generated parser definition publishes its range after the parser attribute.
+        let mut other_ranges = Vec::new();
+        for (name, range, selection) in ranges {
+            if parsers.contains(&name) {
+                self.after_compile.push(crate::elab::AfterCompilation::DeclarationRange(name, range, selection));
+            } else {
+                other_ranges.push((name, range, selection));
+            }
+        }
         // `@[macro k] decl`; a local one is not in the module's records.
         for (kind, m) in out.native_macros {
             self.add_native_macro(kind, m);
@@ -494,6 +501,9 @@ impl<C: Core> Elab<C> {
         for (c, decl, kind) in out.unexpanders {
             let inst = self.attr_instance("app_unexpander", c, kind);
             self.defer_attribute(decl, &inst);
+        }
+        for (name, range, selection) in other_ranges {
+            self.after_compile.push(crate::elab::AfterCompilation::DeclarationRange(name, range, selection));
         }
         // What the command made stays, after the errors Lean logs, each at its syntax.
         for e in out.errors {

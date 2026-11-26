@@ -427,6 +427,10 @@ impl<C: Core> Elab<C> {
                     self.publish_pending_entries();
                     continue;
                 }
+                AfterCompilation::DeclarationRange(decl, range, selection) => {
+                    self.add_declaration_ranges(decl, &range, &selection);
+                    continue;
+                }
             };
             let idx = match &last {
                 Some((b, p, i)) if *b == ctx.aux_name_base && *p == ctx.aux_name_parents => (*i).max(ctx.aux_name_idx),
