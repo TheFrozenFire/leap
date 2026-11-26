@@ -407,6 +407,13 @@ fn subst_level_keeps_its_instantiation() {
     check_project(&[("CompPoly", include_str!("fixtures/subst_level_unsimplified.lean"))]);
 }
 
+/// A macro of a module with no recorded use records one, which drops the instance cache: the body synthesizes an
+/// instance the header did again.
+#[test]
+fn extra_mod_use_drops_instance_cache() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_use_cache.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
