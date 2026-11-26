@@ -1384,6 +1384,11 @@ impl<C: Core> Meta<C> {
             }
         }
         rt.open_prepared(cache.join("prepared"), prepared);
+        if std::env::var_os("LEAP_CHECK_OWNERSHIP").is_some() {
+            let violations = rt.check_ownership();
+            eprintln!("[ownership] {} functions with violations", violations.len());
+            for v in violations.iter().take(40) { eprintln!("[ownership] {v}"); }
+        }
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
         rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
         rt.host.commands = keyed_entries(&mut rt, &mut im, "Lean.Elab.Command.commandElabAttribute");
