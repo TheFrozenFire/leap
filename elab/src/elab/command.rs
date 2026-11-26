@@ -386,6 +386,7 @@ impl<C: Core> Elab<C> {
     fn clear_command_work(&mut self) {
         self.compile_queue.clear();
         self.after_compile.clear();
+        self.after_compile_ranges.clear();
         self.class_def_checks.clear();
         self.after_compile_parsers.clear();
         self.inline_marks.clear();
@@ -416,6 +417,7 @@ impl<C: Core> Elab<C> {
     /// (an `example`'s, before `withoutModifyingEnv` drops it): compile, then the parser entries and attributes that
     /// apply after compilation (`AttributeApplicationTime.afterCompilation`), and the class definition checks.
     pub(super) fn after_compilation(&mut self) -> R<()> {
+        let ranges = std::mem::take(&mut self.after_compile_ranges);
         self.lean_meta_compile()?;
         let parsers = std::mem::take(&mut self.after_compile_parsers);
         self.lean_meta_parser_entries(&parsers)?;
@@ -449,6 +451,9 @@ impl<C: Core> Elab<C> {
         }
         for (decl, reference) in std::mem::take(&mut self.class_def_checks) {
             self.with_ref(&reference, |me| me.check_class_definition(decl))?;
+        }
+        for (decl, source, input) in ranges {
+            self.add_builtin_declaration_ranges(decl, &source, input);
         }
         Ok(())
     }
@@ -659,6 +664,10 @@ impl<C: Core> Elab<C> {
         self.module_macros = Default::default();
         self.command_aux_name_idx = 1;
         self.module_aux_lemmas.clear();
+        self.extra_mod_uses_of.clear();
+        self.lean_handlers.clear();
+        self.macro_candidates_of.clear();
+        self.native_tactic_unhandled = false;
         self.effects = CommandEffects::default();
     }
 
@@ -737,7 +746,6 @@ impl<C: Core> Elab<C> {
         self.reset();
         self.hide_existing_file_targets(&[name]);
         self.decl_name = name;
-        self.add_builtin_declaration_ranges(name, source, input);
         self.set_exporting(!private);
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
@@ -756,7 +764,11 @@ impl<C: Core> Elab<C> {
                 }
                 me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
             });
-            let r = r.and_then(|()| me.def_deriving(c, name)).map(|()| me.log_goals_accomplished_fork());
+            let r = r.and_then(|()| me.def_deriving(c, name)).map(|()| {
+                // elabMutualDef records the full source range after finishElab and deriving.
+                me.after_compile_ranges.push((name, source.clone(), input));
+                me.log_goals_accomplished_fork();
+            });
             // The inner `elabCommand` of `expandNamespacedDeclaration` ends inside namespace `A`: its traces become
             // messages there (`addTraceAsMessages`), in that naming context.
             let r = if scope.is_some() { let flushed = me.add_traces_as_messages(source); r.and(flushed) } else { r };
@@ -858,9 +870,6 @@ impl<C: Core> Elab<C> {
             }
             me.reset();
             me.hide_existing_file_targets(&names);
-            for (c, &n) in sources.iter().zip(&names) {
-                me.add_builtin_declaration_ranges(n, c, DeclarationInput::Command);
-            }
             let mut views = Vec::new();
             for (i, d) in cmds.iter().enumerate() {
                 views.push(me.mutual_view(d, names[i], privates[i], examples[i])?);
@@ -875,6 +884,11 @@ impl<C: Core> Elab<C> {
                 me.file_declaration_add(&cmds, &names, examples, r)?;
                 for (i, d) in cmds.iter().enumerate() {
                     me.def_deriving(d, names[i])?;
+                }
+                for ((source, &name), &example) in sources.iter().zip(&names).zip(examples) {
+                    if !example {
+                        me.after_compile_ranges.push((name, source.clone(), DeclarationInput::Command));
+                    }
                 }
                 me.log_goals_accomplished_fork();
                 Ok(())
@@ -2119,6 +2133,7 @@ impl<C: Core> Elab<C> {
             if me.in_file {
                 me.check_attribute_use(name)?;
             }
+            me.record_attribute_use(name)?;
             Ok(instance)
         })
     }

@@ -321,6 +321,10 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
                 nat(info.num_fixed), objs(perms), objs(rev_deps)];
             call(rt, "Leap.structuralEqnEntries", None, args, true)?
         }
+        Record::ExtraModUse { module, exported, meta } => {
+            let args = vec![nm(rt, *module), A::B(*exported), A::B(*meta)];
+            call(rt, "Leap.extraModUseEntries", None, args, true)?
+        }
         Record::DeclRanges { name, range, selection } => {
             let args = vec![nm(rt, *name), nats(range), nats(selection)];
             call(rt, "Leap.declRangeEntries", None, args, true)?

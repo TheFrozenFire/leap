@@ -20,11 +20,12 @@ pub struct Module {
     pub header: Header,
     pub hash: Hash,
     pub path: PathBuf,
+    pub directory: crate::artifact::Directory,
 }
 
 impl Module {
     pub fn open(&self) -> Artifact {
-        Artifact::map(&self.path, &self.hash).unwrap_or_else(|e| panic!("{}: {e}", self.header.module))
+        Artifact::remap(&self.path, &self.hash, &self.header, &self.directory).unwrap_or_else(|e| panic!("{}: {e}", self.header.module))
     }
 }
 
@@ -40,7 +41,7 @@ impl DependencySet {
             let hash = crate::artifact::of_hex(hash).unwrap_or_else(|e| panic!("{module}: an artifact hash: {e}"));
             let artifact = Artifact::open(&store, &hash).unwrap_or_else(|e| panic!("{module}: {e}"));
             assert_eq!(artifact.header.module, module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(&hash));
-            Module { header: artifact.header, hash, path: artifact.path }
+            Module { directory: artifact.directory().clone(), header: artifact.header, hash, path: artifact.path }
         }).collect();
         DependencySet { dir: dir.to_path_buf(), modules }
     }
@@ -226,14 +227,14 @@ pub fn empty(head: &Path, set: &Path) {
 
 /// The part of a set module's data ([`ModuleData`]) a build reads at startup: its auxiliary renaming, its recursion
 /// metadata and whether it is a module of the module system. The rest of its JSON is skipped, not built.
-#[derive(serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct SetModuleData {
     pub(crate) renames: Vec<(serde_json::Value, serde_json::Value)>,
     pub(crate) recursion: serde_json::Value,
     visibility: SetVisibility,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct SetVisibility {
     module: bool,
 }
