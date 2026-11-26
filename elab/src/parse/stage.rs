@@ -27,13 +27,14 @@ use std::rc::Rc;
 
 pub fn main(args: &[String]) {
     let p = |i: usize| Path::new(&args[i]);
-    let (project, export, meta, stock, out) = (p(0), p(1), p(2), p(3), p(4));
+    let (project, set, export, stock, out) = (p(0), p(1), p(2), p(3), p(4));
     std::fs::create_dir_all(out).expect("create OUT");
-    let layout = Layout::new(export, project);
+    let set = crate::build::deps::DependencySet::load(set).within(export);
+    let layout = Layout::new(&set, export, project);
     let deps = out.join("deps");
-    let (dexport, dmeta, _) = layout.deps_dirs(export, meta, &deps);
+    std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let snap = deps.join("snap");
-    let _cache_lease = crate::build::driver::deps_snapshot(&dexport, &dmeta, &snap, export);
+    let _cache_lease = crate::build::driver::deps_snapshot(&set, &snap, export);
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     let mut modules = crate::modules::Modules::load(&snap, &mut m.st.names, &m.env);
     for k in layout.deps..layout.names.len() {
@@ -44,6 +45,7 @@ pub fn main(args: &[String]) {
     }
     m.modules = Some(modules);
     let mut pexport = Export::load(stock.join("export.jsonl").to_str().expect("a path in UTF-8"), &mut m.st.names);
+    pexport.builtin = set.renaming(&mut m.st.names).apply(std::mem::take(&mut pexport.builtin));
     for k in layout.deps..layout.names.len() {
         pexport.remove(&layout.names[k]);
     }

@@ -487,10 +487,14 @@ impl QLog {
             self.n_mvars += 1;
         }
         while self.n_lmvars < m.lmvars.len() {
+            let d = m.lmvars[self.n_lmvars];
+            self.name(m, d.order.lean_name);
             let o = &mut self.out;
             o.b(T_LMVAR);
             o.u(self.n_lmvars as u64);
-            o.u(m.lmvars[self.n_lmvars].depth as u64);
+            o.u(d.depth as u64);
+            o.u(d.order.created_after as u64);
+            o.u(d.order.lean_name.0 as u64);
             self.n_lmvars += 1;
         }
         let mut dm = std::mem::take(&mut m.dirty_m);
@@ -879,7 +883,7 @@ enum Change {
     FVar(usize, FVarDecl),
     Ctx(usize, CtxNode),
     MVar(usize, MVarDecl),
-    LMVar(usize, u32),
+    LMVar(usize, LMVarDecl),
     Assign(u32, Option<Expr>),
     LAssign(u32, Option<Level>),
     Delayed(u32, Option<Delayed>),
@@ -1355,7 +1359,10 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
         }
         T_LMVAR => {
             let i = d.u() as usize;
-            Some(Change::LMVar(i, d.u32()))
+            let depth = d.u32();
+            let created_after = d.u32();
+            let lean_name = ids.name(d.u32());
+            Some(Change::LMVar(i, LMVarDecl { depth, order: crate::meta::LMVarOrder { created_after, lean_name } }))
         }
         T_ASSIGN => {
             let i = d.u32();
@@ -1454,8 +1461,8 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
             m.dassign.remove(&(i as u32));
             lens.2 = lens.2.max(i + 1);
         }
-        Change::LMVar(i, depth) => {
-            put(&mut m.lmvars, i, LMVarDecl { depth });
+        Change::LMVar(i, decl) => {
+            put(&mut m.lmvars, i, decl);
             if i >= m.lassign.len() {
                 m.lassign.resize(i + 1, None);
             }
