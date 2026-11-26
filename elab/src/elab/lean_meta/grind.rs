@@ -366,7 +366,7 @@ fn annotation_of<C: Core, const KIND: u8>(rt: &mut Rt<H<C>>, mut head: Ref<lean:
         head = app.fn_(rt)?;
     }
     let ExprView::Const(constant) = head.view(rt)? else { return Ok(false); };
-    Ok(congruence::named(constant.decl_name(rt)?.erase(), &[name, b"Grind", b"Lean"]))
+    Ok(congruence::named(constant.decl_name(rt)?, &[name, b"Grind", b"Lean"]))
 }
 
 lean_rt::prim! {

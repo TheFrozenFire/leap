@@ -137,8 +137,8 @@ impl<C: Core> Printer<'_, C> {
         Ok(!has_loose_bvar(self.rt, body, 0)?)
     }
 
-    fn bound_name(&self, idx: usize) -> Option<Ref<'_, lean::Name>> {
-        self.bound.iter().rev().nth(idx).and_then(|n| n.as_ref()).map(Obj::borrow)
+    fn bound_name(bound: &[Option<Obj<lean::Name>>], idx: usize) -> Option<Ref<'_, lean::Name>> {
+        bound.iter().rev().nth(idx).and_then(|n| n.as_ref()).map(Obj::borrow)
     }
 
     /// pick_unused_name on the body as it would look after opening the surrounding binders.
@@ -154,7 +154,7 @@ impl<C: Core> Printer<'_, C> {
                 ExprView::Fvar(v) => { used.insert(NameKey(v.fvar_id(rt)?)); }
                 ExprView::Bvar(b) => {
                     if let Some(i) = b.de_bruijn_index(rt)?.small() && i >= depth {
-                        used.extend(self.bound_name(i - depth).map(NameKey));
+                        used.extend(Self::bound_name(&self.bound, i - depth).map(NameKey));
                     }
                 }
                 ExprView::App(a) => todo.extend([(a.fn_(rt)?, depth), (a.arg(rt)?, depth)]),
