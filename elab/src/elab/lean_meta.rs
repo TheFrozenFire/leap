@@ -2468,11 +2468,11 @@ fn toolchain_images(path: &str) -> Vec<(String, std::path::PathBuf)> {
     let dir_of = |root: &str| path.split(':').map(std::path::Path::new).find(|d| d.join(root).with_extension("olean").exists())
         .unwrap_or_else(|| panic!("no {root}.olean on LEAP_LEAN_PATH {path}"));
     let mut found: Vec<(String, std::path::PathBuf)> = Vec::new();
-    // Our stack's toolchain is its set's, but for LeapMeta, on the path.
+    // Our stack's toolchain is its set's, LeapMeta included once the set has it (the leapmeta part), else on the path.
     let dirs = match toolchain_set() {
         Some(set) => {
             found.extend(set.iter().filter(|(n, _)| toolchain_module(n)).map(|(n, d)| (n.clone(), d.path.clone())));
-            vec![dir_of("LeapMeta")]
+            if set.contains_key("LeapMeta") { vec![] } else { vec![dir_of("LeapMeta")] }
         }
         None => vec![dir_of("Init"), dir_of("LeapMeta")],
     };
