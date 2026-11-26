@@ -1172,3 +1172,9 @@ fn macro_declaration_ranges() {
 fn section_variable_notation_in_lean_tactic() {
     check_project(&[("CompPoly", include_str!("fixtures/section_var_notation_lean_tactic.lean"))]);
 }
+
+/// A mutual block's non-recursive first declaration is added before the cliques after it are, as `addNonRec` adds it.
+#[test]
+fn mutual_non_recursive_first_declaration_is_visible_to_later_cliques() {
+    check_project(&[("CompPoly", include_str!("fixtures/mutual_nonrec_first.lean"))]);
+}
