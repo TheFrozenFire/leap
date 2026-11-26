@@ -363,6 +363,7 @@ impl<C: Core> Elab<C> {
                     declaration: v.decl.clone(),
                     name: v.name,
                     kind: v.kind,
+                    example: v.example,
                     header: headers[i].0,
                     value: values[i],
                     fun_local: Some(fun_locals[i]),
@@ -415,6 +416,7 @@ impl<C: Core> Elab<C> {
             preds.push(PreDef {
                 ref_: self.pre_def_ref(&v.decl),
                 kind: v.kind,
+                example: v.example,
                 lparams: Vec::new(),
                 modifiers: v.modifiers.clone(),
                 name: v.name,

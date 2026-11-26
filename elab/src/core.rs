@@ -277,7 +277,7 @@ pub trait Core: 'static {
     /// A metavariable without a declaration, `name` in Lean's errors.
     fn undeclared_mvar(&mut self, name: Name) -> Expr;
     /// A universe metavariable without a declaration (never assignable until one comes).
-    fn undeclared_lmvar(&mut self) -> Level;
+    fn undeclared_lmvar(&mut self, order: crate::meta::LMVarOrder) -> Level;
     /// The context `c` extended by the existing fvar `x` under the user name `name`.
     fn ctx_push(&mut self, c: Ctx, x: u32, name: Name) -> Ctx;
     /// The fvars of `c` with their user names in it, oldest first.
@@ -320,6 +320,7 @@ pub trait Core: 'static {
     fn synthetic_hole(&mut self, name: Name, expected: Option<Expr>) -> R<Expr>;
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
+    fn new_lean_lmvar(&mut self, order: crate::meta::LMVarOrder) -> Level;
     fn mdecl(&self, m: u32) -> &MVarDecl;
     fn instantiate_mvar_decl_mvars(&mut self, m: u32);
     /// Declare metavariable `m` anew (`Meta::redeclare_mvar`).
@@ -1048,8 +1049,8 @@ impl Core for Meta {
     fn undeclared_mvar(&mut self, name: Name) -> Expr {
         Meta::undeclared_mvar(self, name)
     }
-    fn undeclared_lmvar(&mut self) -> Level {
-        Meta::undeclared_lmvar(self)
+    fn undeclared_lmvar(&mut self, order: crate::meta::LMVarOrder) -> Level {
+        Meta::undeclared_lmvar(self, order)
     }
     fn ctx_push(&mut self, c: Ctx, x: u32, name: Name) -> Ctx {
         Meta::push_named(self, c, x, name)
@@ -1089,6 +1090,9 @@ impl Core for Meta {
     }
     fn new_lmvar(&mut self) -> Level {
         Meta::new_lmvar(self)
+    }
+    fn new_lean_lmvar(&mut self, order: crate::meta::LMVarOrder) -> Level {
+        Meta::new_lean_lmvar(self, order)
     }
     fn mdecl(&self, m: u32) -> &MVarDecl {
         Meta::mdecl(self, m)
