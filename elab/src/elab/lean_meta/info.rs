@@ -158,7 +158,7 @@ impl FrozenContexts {
         // A context only this set holds is in no tree any more (a persistent one, rc 0, lives on): release those once
         // the set doubles.
         if self.owned.len() >= self.live_after_sweep.saturating_mul(2).max(64) {
-            self.owned.retain(|&o| unsafe { (*(o as O)).rc != 1 } || { dec(o as O); false });
+            self.owned.retain(|&o| unsafe { ref_count(o as O) != 1 } || { dec(o as O); false });
             self.live_after_sweep = self.owned.len();
         }
         if self.owned.insert(m as usize) {
@@ -999,8 +999,10 @@ unsafe fn lean_holes(t: O, prefix: O, out: &mut Vec<u32>) {
             }
             _ => {
                 let n = ctor_get(t, 0);
-                if !is_scalar(n) && tag(n) == 2 && ctor_get(n, 0) == prefix && is_scalar(ctor_get(n, 1)) {
-                    out.push(unbx(ctor_get(n, 1)) as u32);
+                if !is_scalar(n) && tag(n) == 2 && ctor_get(n, 0) == prefix
+                    && let Ok(index) = super::nat(ctor_get(n, 1), "hole index out of range")
+                {
+                    out.push(index);
                 }
             }
         }

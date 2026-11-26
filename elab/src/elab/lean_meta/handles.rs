@@ -936,6 +936,12 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, i: usize, k: usize, 
     if k == super::env::K_CONSTS && i == 1 {
         return super::env::module_constant_map(rt, o.raw());
     }
+    // `Environment.const2ModIdx` (a `Std.HashMap`, its `Raw` at run time: `size` and `buckets`), materialized.
+    if k == super::env::K_MODULES {
+        let map = super::env::imported_const2modidx(rt)?;
+        let field = unsafe { ctor_get(map, i) };
+        return Ok(field);
+    }
     // A collection of `Environment.asyncConstsMap`, materialized.
     if k == super::env::K_ASYNC_CONSTS {
         return super::env::async_consts_field(rt, o.raw(), i);
@@ -1262,11 +1268,11 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, 
     let t = o.tag() as usize;
     let e = match t {
         tags::BVAR => {
-            let i = f(0);
-            if !i.is_scalar() {
-                return trap("bound variable index out of range");
-            }
-            h.elab_held().m.st().bvar(i.unbox() as u32)
+            let index: Ref<lean_rt::view::Nat> = unsafe { f(0).cast() };
+            let Some(i) = index.to_machine::<u32>().filter(|&i| i < super::boundary::MAX_BVAR_RANGE) else {
+                return trap("too many bound variables");
+            };
+            h.elab_held().m.st().bvar(i)
         }
         tags::FVAR => match h.hs.fvar_of.get(&NameKey(f(0).raw())) {
             Some(&x) => h.elab_held().m.st().fvar(x),
@@ -1368,7 +1374,7 @@ fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
             2 => KVal::Name(native_name(h, v.field(0).raw())),
             3 => KVal::Nat(lean_rt::prims::num::big(v.field(0).raw()).to_biguint().unwrap()),
             4 => KVal::Int(lean_rt::prims::num::int_big(v.field(0).raw())),
-            5 => KVal::Syntax(super::syntax::metadata_syntax(h, v.field(0).raw()).into()),
+            5 => KVal::Syntax(super::syntax::metadata_syntax(h, v.field(0).raw())?.into()),
             t => return trap(format!("unknown DataValue tag {t}")),
         };
         es.push((native_name(h, k.raw()), val));
@@ -1452,13 +1458,14 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
     })
 }
 
-/// The order of a universe metavariable Lean code named `lean_name`: one a Lean run named `_leap_uniq.R.…` comes
-/// after the engine's metavariables made before run `R` started; another one after all of them.
+/// The order of a universe metavariable Lean code named `lean_name`: one Lean run `R` named `_uniq.N…`, with `N` in
+/// its range of indices (`frame::RUN_NAMES`), comes after the engine's metavariables made before the run started;
+/// another one after all of them.
 pub(super) fn lmvar_order<C: Core>(h: &mut MetaHost<C>, lean_name: crate::name::Name) -> crate::meta::LMVarOrder {
     let names = &h.elab_held().m.st_ref().names;
     let parts = names.parts(lean_name);
     let run = match parts.as_slice() {
-        [crate::name::Part::Str(root), crate::name::Part::Num(r), ..] if names.sym_str(*root) == "_leap_uniq" => Some(*r as usize),
+        [crate::name::Part::Str(root), crate::name::Part::Num(n), ..] if names.sym_str(*root) == "_uniq" => Some(*n as usize / super::frame::RUN_NAMES),
         _ => None,
     };
     let created_after = match run.and_then(|r| r.checked_sub(1)).and_then(|r| h.run_lmvar_counts.get(r)) {
@@ -1522,17 +1529,17 @@ mod tests {
         outer.retain_variable_name(unsafe { Ref::from_raw(name) });
         outer.mvar_name.insert(1, name);
         outer.mvar_of.insert(NameKey(name), 1);
-        assert_eq!(unsafe { (*name).rc }, 2);
+        assert_eq!(unsafe { ref_count(name) }, 2);
         let mut isolated = Handles::default();
         outer.swap_context(&mut isolated);
         outer.end_declaration();
-        assert_eq!(unsafe { (*name).rc }, 2);
+        assert_eq!(unsafe { ref_count(name) }, 2);
         assert_eq!(isolated.mvar_name[&1], name);
         isolated.end_declaration();
-        assert_eq!(unsafe { (*name).rc }, 1);
+        assert_eq!(unsafe { ref_count(name) }, 1);
         outer.retain_variable_name(unsafe { Ref::from_raw(name) });
         drop(outer);
-        assert_eq!(unsafe { (*name).rc }, 1);
+        assert_eq!(unsafe { ref_count(name) }, 1);
         assert_eq!(lean_rt::name::name_string(name), "a_local_name");
         dec(name);
     }
@@ -1628,7 +1635,7 @@ mod tests {
             inc(value);
             h.lits.insert(1, unsafe { Obj::from_raw(value) });
         }
-        assert_eq!(unsafe { (*value).rc }, 1);
+        assert_eq!(unsafe { ref_count(value) }, 1);
         assert_eq!(unsafe { ctor_get(value, 0) }, bx(42));
         dec(value);
     }
@@ -1652,7 +1659,7 @@ mod tests {
             let first = literal(h, term, E::Nat(42));
             let second = literal(h, term, E::Nat(42));
             assert!(first.borrow().same(second.borrow()));
-            assert_eq!(unsafe { (*first.borrow().raw()).rc }, 3);
+            assert_eq!(unsafe { ref_count(first.borrow().raw()) }, 3);
             h.hs.collect_lasting();
             assert_eq!(first.borrow().field(0).raw(), bx(42));
             drop((first, second));
@@ -1662,7 +1669,7 @@ mod tests {
             let first = levels(h, us);
             let second = levels(h, us);
             assert!(first.borrow().same(second.borrow()));
-            assert_eq!(unsafe { (*first.borrow().raw()).rc }, 3);
+            assert_eq!(unsafe { ref_count(first.borrow().raw()) }, 3);
             h.hs.collect_lasting();
             assert!(h.hs.lists[&us.0].borrow().same(first.borrow()));
             drop((first, second));
@@ -1684,9 +1691,9 @@ mod tests {
             h.hs.retain_variable_name(unsafe { Ref::from_raw(name) });
             h.hs.mvar_name.insert(42, name);
             let goals = super::super::lean_goals(h, &[42]);
-            assert_eq!(unsafe { (*name).rc }, 3);
+            assert_eq!(unsafe { ref_count(name) }, 3);
             h.hs.end_declaration();
-            assert_eq!(unsafe { (*name).rc }, 2);
+            assert_eq!(unsafe { ref_count(name) }, 2);
             dec(name);
             assert_eq!(lean_rt::name::name_string(unsafe { ctor_get(goals, 0) }), "imported_goal");
             dec(goals);
@@ -1705,7 +1712,7 @@ mod tests {
         h.collect_lasting();
         assert!(!h.lasting.contains_key(&1));
         assert_eq!(h.lasting[&2], child);
-        assert_eq!(unsafe { (*child).rc }, 2);
+        assert_eq!(unsafe { ref_count(child) }, 2);
         let next = lasting(&mut h, K_EXPR, 3);
         assert_eq!(unsafe { external_data(next) }, slot);
         dec(next); dec(child);
@@ -1742,7 +1749,7 @@ mod tests {
         dec(first);
         h.collect_lasting();
         assert_eq!(h.lasting[&1], second);
-        assert_eq!(unsafe { (*second).rc }, 2);
+        assert_eq!(unsafe { ref_count(second) }, 2);
         dec(second);
         h.collect_lasting();
         assert!(h.lasting.is_empty());
@@ -1788,8 +1795,8 @@ mod tests {
             h.collect_conversions();
             assert_eq!(h.conv_held.iter().map(|o| o.borrow().raw()).collect::<Vec<_>>(), vec![leaf, live]);
             assert!(!h.conv.contains_key(&(dead as usize)));
-            assert_eq!((*leaf).rc, 2);
-            assert_eq!((*live).rc, 2);
+            assert_eq!(ref_count(leaf), 2);
+            assert_eq!(ref_count(live), 2);
             dec(live);
             h.collect_conversions();
             assert!(h.conv.is_empty());
@@ -1826,9 +1833,9 @@ mod tests {
                 assert_eq!(to_expr(h, Ref::from_raw(root)).unwrap(), expected);
                 assert_eq!(h.hs.conv.len(), 1);
                 assert_eq!(h.hs.conv[&(leaf as usize)], expected_leaf);
-                assert_eq!((*root).rc, 1);
-                assert_eq!((*branch).rc, 1);
-                assert_eq!((*leaf).rc, 3);
+                assert_eq!(ref_count(root), 1);
+                assert_eq!(ref_count(branch), 1);
+                assert_eq!(ref_count(leaf), 3);
                 inc(root);
                 assert_eq!(to_expr(h, Ref::from_raw(root)).unwrap(), expected);
                 assert_eq!(h.hs.conv.len(), 2);
@@ -1911,7 +1918,7 @@ mod tests {
         h.collect_unused();
         assert!(!h.local.contains_key(&1));
         assert_eq!(h.local[&2], child);
-        assert_eq!(unsafe { (*child).rc }, 2);
+        assert_eq!(unsafe { ref_count(child) }, 2);
         let next = local(&mut h, K_EXPR, 3);
         assert_eq!(unsafe { external_data(next) }, i);
         dec(next); dec(child);
@@ -1946,7 +1953,7 @@ mod tests {
         let handle = local(&mut h, K_EXPR, 1);
         h.end_declaration();
         assert!(live(unsafe { Ref::from_raw(handle) }).is_err());
-        assert_eq!(unsafe { (*handle).rc }, 1);
+        assert_eq!(unsafe { ref_count(handle) }, 1);
         dec(handle);
     }
 

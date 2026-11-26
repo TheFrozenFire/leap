@@ -2968,7 +2968,7 @@ impl<'a> Engine<'a> {
         // it is reduced: the result is the same (eta holds for structures),
         // and a major premise without a weak head normal form needs none.
         if !self.view().is_constructor(major) {
-            major = self.structure_eta(induct, major)?;
+            major = self.structure_eta(induct, major, rules.len() == 1)?;
         }
         major = self.whnf(major)?;
         let mut string_major = false;
@@ -3076,9 +3076,41 @@ impl<'a> Engine<'a> {
         })
     }
 
-    /// A structure's major premise as its constructor applied to projections,
-    /// when the structure is not a proposition or has only proof fields.
-    fn structure_eta(&mut self, induct: Name, major: V) -> Result<V> {
+    /// Whether the term-storage level `l` over the universe parameters `params` is positive at
+    /// every valuation once each parameter is replaced by the corresponding level of `levels`:
+    /// `positive` of the substituted level, decided without building it. A list of another
+    /// length substitutes nothing, so it decides `l` itself.
+    fn positive_instance(&self, l: Level, params: &[Name], levels: List) -> bool {
+        let args = self.view().levels(levels).to_vec();
+        if params.len() != args.len() {
+            return self.t.positive(l);
+        }
+        self.positive_under(l, params, &args)
+    }
+
+    /// `positive_instance` below a node of the term-storage level.
+    fn positive_under(&self, l: Level, params: &[Name], args: &[Level]) -> bool {
+        match self.t.u.levels[l as usize] {
+            Univ::Zero => false,
+            Univ::Succ(_) => true,
+            Univ::Max(a, b) => self.positive_under(a, params, args) || self.positive_under(b, params, args),
+            Univ::IMax(_, b) => self.positive_under(b, params, args),
+            Univ::Param(p) => {
+                let mut i = 0;
+                while i < params.len() {
+                    if params[i] == p {
+                        return self.s.u.positive(args[i]);
+                    }
+                    i += 1;
+                }
+                false
+            }
+        }
+    }
+
+    /// A structure's major premise as its constructor applied to projections.
+    /// For propositions, this expansion requires the two proof slots of `And`.
+    fn structure_eta(&mut self, induct: Name, major: V, single_rule: bool) -> Result<V> {
         let Val::Neutral(_, major_spine) = self.view().val(major) else {
             return Ok(major);
         };
@@ -3100,29 +3132,45 @@ impl<'a> Engine<'a> {
             return Ok(major);
         }
         let is_prop = self.is_prop_type(ty)?;
-        if is_prop && !self.proof_only_structure(induct, ls, sp)? {
-            return Ok(major);
-        }
+        let declaration = self.view().decl(induct)?;
         let Kind::Inductive {
             params,
             ref ctors,
             result,
             ..
-        } = self.view().decl(induct)?.kind
+        } = declaration.kind
         else {
             return Ok(major);
         };
-        // A parent whose installed result level is identically zero is a proposition at every
-        // instance, so a data expansion also needs that stored level to be not identically zero.
+        // A data expansion needs the instance's result level to be positive, as con-leche's
+        // eta needs a never-zero result sort: a level that can be zero can be a proposition.
+        // A stored level that is identically zero is zero at every instance.
         if !is_prop && self.t.level_eq(result, 0) {
             return Ok(major);
         }
+        if !is_prop && !self.t.positive(result) && !self.positive_instance(result, &declaration.params, ls) {
+            return Ok(major);
+        }
         let ctor = ctors[0];
-        let Kind::Constructor { fields, .. } = self.view().decl(ctor)?.kind else {
+        let constructor = self.view().decl(ctor)?;
+        let Kind::Constructor { fields, params: ctor_params, induct: parent } = constructor.kind else {
             return Ok(major);
         };
         let type_args = self.view().args(sp);
         if type_args.len() < params {
+            return Ok(major);
+        }
+        if is_prop
+            && (!single_rule
+                || self.env.name_map.get("And") != Some(&induct)
+                || !self.t.level_eq(result, 0)
+                || parent != induct
+                || fields != 2
+                || ctor_params != params
+                || type_args.len() != params
+                || self.view().levels(ls).len() != constructor.params.len()
+                || !self.proof_only_structure(induct, ls, sp)?)
+        {
             return Ok(major);
         }
         let c = self.constant(ctor, ls);
@@ -4823,6 +4871,28 @@ impl<'a> Engine<'a> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn native_gcd_and_pow_on_two_zeros() {
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        input.read(include_bytes!("nat_reference/v4.35.0.ndjson").as_slice(), None).unwrap();
+        let mut engine = Engine::new(
+            std::mem::take(&mut input.t), None, None, &input.env, Store::default(), vec![], false, false,
+        );
+        let zero = engine.nat(BigUint::zero());
+        for (name, expected) in [("Nat.gcd", 0u32), ("Nat.pow", 1u32)] {
+            let name = input.env.name_map[name];
+            let function = engine.named(name, &[]);
+            let left = engine.neutral_apply(function, zero);
+            let application = engine.neutral_apply(left, zero);
+            let Val::Neutral(_, spine) = engine.view().val(application) else { unreachable!() };
+            let Ok(Some(result)) = engine.native_arithmetic(name, spine, true) else {
+                panic!("expected a native arithmetic result");
+            };
+            let Val::Nat(index) = engine.view().val(result) else { unreachable!() };
+            assert_eq!(engine.s.nats[index as usize].as_ref(), &BigUint::from(expected));
+        }
+    }
+
     fn string_iota_is_stuck(ctor_params: usize, positive: bool, k: bool, supported: bool) -> bool {
         use crate::parse::Input;
         use std::num::NonZeroUsize;
@@ -5536,7 +5606,7 @@ mod tests {
         let b = ck.local(ty, None, None);
         let convertible = ck.defeq(a, b).unwrap();
         let major = ck.en.eval_term(a).unwrap();
-        let expanded = ck.en.structure_eta(n, major).ok().unwrap() != major;
+        let expanded = ck.en.structure_eta(n, major, true).ok().unwrap() != major;
         input.t = ck.into_parts().0;
         (expanded, convertible)
     }
@@ -5657,6 +5727,66 @@ mod tests {
         let field = ck.en.project(proved, ex, 0).ok().unwrap();
         let expected = ck.en.eval_term(proof).unwrap();
         assert_eq!(field, expected);
+    }
+
+    /// The instance positivity test agrees with positivity of the substituted level built in the
+    /// store, on every term level two rounds of `succ`, `max` and `imax` build from zero, one and two
+    /// parameters, at instance arguments
+    /// that include zero, and on argument lists of the wrong length.
+    #[test]
+    fn positive_instance_agrees_with_the_substituted_level() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let (u, v, w) = (env.name("u"), env.name("v"), env.name("w"));
+        let zero = t.level(Univ::Zero);
+        let one = t.level(Univ::Succ(zero));
+        let mut levels = vec![zero, one, t.level(Univ::Param(u)), t.level(Univ::Param(v))];
+        for _ in 0..2 {
+            let previous = levels.clone();
+            for &a in &previous {
+                levels.push(t.level(Univ::Succ(a)));
+                for &b in &previous {
+                    levels.push(t.level(Univ::Max(a, b)));
+                    levels.push(t.level(Univ::IMax(a, b)));
+                }
+            }
+            levels.sort_unstable();
+            levels.dedup();
+        }
+        let mut ck = crate::check::Checker::new(t, &env, Store::default(), vec![]);
+        let store = &mut ck.en.s.u;
+        let zero = store.level(Univ::Zero);
+        let one = store.level(Univ::Succ(zero));
+        let param = store.level(Univ::Param(w));
+        let args = [
+            zero,
+            one,
+            param,
+            store.level(Univ::Succ(param)),
+            store.level(Univ::Max(param, zero)),
+            store.level(Univ::IMax(param, zero)),
+            store.level(Univ::IMax(zero, one)),
+        ];
+        let params = [u, v];
+        let mut compared = 0;
+        for &l in &levels {
+            let imported = ck.en.import_level(l);
+            let single = ck.en.list(&[args[0]]);
+            assert_eq!(ck.en.positive_instance(l, &params, single), ck.en.s.u.positive(imported));
+            for &a in &args {
+                for &b in &args {
+                    let substituted = ck.en.s.u.subst_level(imported, &params, &[a, b]);
+                    let list = ck.en.list(&[a, b]);
+                    assert_eq!(
+                        ck.en.positive_instance(l, &params, list),
+                        ck.en.s.u.positive(substituted),
+                        "level {l} at {a}, {b}"
+                    );
+                    compared += 1;
+                }
+            }
+        }
+        assert!(compared > 100_000);
     }
 
     /// Whether a checked projection of field 0 of a local of type `n` succeeds.

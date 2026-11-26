@@ -55,13 +55,13 @@ pub(super) fn collect<C: Core>(rt: &mut Rt<MetaHost<C>>, reduction: O) -> lean_r
             (0..array_size(array)).map(|i| {
                 let p = array_get(array, i);
                 let name = syntax::native_name(&mut rt.host, ctor_get(p, 0));
-                (name, lean_rt::prims::num::nat_u64(ctor_get(p, 1)))
-            }).collect::<Vec<_>>()
+                Ok((name, super::nat::<u64>(ctor_get(p, 1), "diagnostic count out of range")?))
+            }).collect::<lean_rt::interp::R<Vec<_>>>()
         };
-        let unfolded = decode(rt, 0);
-        let axioms = decode(rt, 1);
-        let heuristics = decode(rt, 2);
-        let instances = decode(rt, 3);
+        let unfolded = decode(rt, 0)?;
+        let axioms = decode(rt, 1)?;
+        let heuristics = decode(rt, 2)?;
+        let instances = decode(rt, 3)?;
         let failures = ctor_get(events, 4);
         let mut pending = Vec::with_capacity(array_size(failures));
         for i in 0..array_size(failures) {

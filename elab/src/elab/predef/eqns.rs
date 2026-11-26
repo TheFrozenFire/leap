@@ -519,7 +519,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getEqnsFor?`: `c.eq_1`, `c.eq_2`, …, the ones in the environment or realized.
     pub fn eqns_for(&mut self, c: Name) -> R<Option<Vec<Name>>> {
-        let r = self.in_empty_lctx(|me| me.eqns_for_core(c))?;
+        let r = self.in_empty_lctx(|me| me.with_eqn_options(c, |me| me.eqns_for_core(c)))?;
         if let Some(eqs) = &r {
             self.register_eqn_thms(c, eqs);
         }
@@ -539,7 +539,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(eq1).is_some() {
             let start = self.realizes(eq1).then(|| self.realization_start());
             if start.is_some() {
-                self.with_equation_options(c, |me| me.eqn_realization_value(|me| me.eqn_statements(c)))?;
+                self.eqn_realization_value(|me| me.eqn_statements(c))?;
             }
             let mut eqs = vec![eq1];
             loop {
@@ -559,7 +559,7 @@ impl<C: Core> Elab<C> {
         if let Some(thms) = self.m.info().eqns.get(&c) {
             return Ok(Some(thms.clone()));
         }
-        self.with_equation_options(c, |me| me.generate_eqns(c))
+        self.generate_eqns(c)
     }
 
     /// Lean's default registered getter, run with the definition's equation options.
@@ -591,26 +591,26 @@ impl<C: Core> Elab<C> {
         if !self.m.opts().nonrecursive_eqns && !self.is_recursive_definition(c) {
             // `mkSimpleEqThm`'s `realizeConst`.
             self.check_realization_owner(c)?;
-            self.simple_equation(c, eq1)?;
+            self.with_equation_options(c, |me| me.simple_equation(c, eq1))?;
             return Ok(Some(vec![eq1]));
         }
-        // `getEqnsFor?`'s `mkEqns` under `withEqnOptions`, in the realization context of `c`: its declaration's options.
-        self.with_equation_options(c, |me| me.without_tactic_hygiene(|me| {
-            let types = me.eqn_realization_value(|me| me.eqn_statements_core(c))?;
-            let mut names = Vec::new();
-            for (i, ty) in types.into_iter().enumerate() {
-                // `mkEqns`'s `realizeConst` of each equation.
-                me.check_realization_owner(c)?;
-                let n = me.eq_like_name(c, &format!("eq_{}", i + 1));
+        // `mkEqns`: the statements under the options `getEqnsFor?` runs with, the caller's under `withEqnOptions`; each
+        // equation's proof in its `realizeConst`, under `c`'s declaration options.
+        let types = self.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)))?;
+        let mut names = Vec::new();
+        for (i, ty) in types.into_iter().enumerate() {
+            self.check_realization_owner(c)?;
+            let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
+            self.with_equation_options(c, |me| me.without_tactic_hygiene(|me| {
                 let value = me.eqn_realization_value(|me| {
                     me.in_equation_view(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)))
                 })?;
                 let (ty, value) = me.finish_eqn_proof(ty, value)?;
-                me.publish_equation(c, n, lparams.clone(), ty, value)?;
-                names.push(n);
-            }
-            Ok(Some(names))
-        }))
+                me.publish_equation(c, n, lparams.clone(), ty, value)
+            }))?;
+            names.push(n);
+        }
+        Ok(Some(names))
     }
 
     /// Lean's `mkEqnProof`: introduce the binders and try reflexivity, then unfold the

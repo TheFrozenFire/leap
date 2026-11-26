@@ -13,7 +13,8 @@ cwd=$(pwd -P)
 top=$(git -C "$cwd" rev-parse --show-toplevel)
 # The build before CMD: the release build CMD runs (default; elab/Cargo.toml's development profile, the binary at
 # elab/target/release), with REMOTE_BUILD=measure the build whose speed is measured (the `measure` profile, fat LTO,
-# at elab/target/measure), or with REMOTE_BUILD=check only the check that the tree compiles (cargo check, lean-meta's
+# at elab/target/measure), or with REMOTE_BUILD=check only the check that the tree compiles (cargo check of every
+# target, the tests included, and lean-meta's
 # lake build), which `land` runs, on a host slot (role `check`: it reads no shared data).
 case ${REMOTE_BUILD:-release} in
   release) cargo='cargo build --release -q' bin=target/release/leap-elab ;;
@@ -25,7 +26,8 @@ esac
 # memory takes a whole VM: REMOTE_EXCLUSIVE=1 a `worker` (16 GB), REMOTE_TYPE=xlarge a `worker-xl` (32 GB). With
 # REMOTE_VM=ID the job runs on the caller's own VM ID instead, outside the pool (a compile check still on a host slot). A run of
 # diverge.py, which holds its slot for an hour or more, takes a `worker` too: light jobs then do not queue behind it. The
-# dependency validation's mathlib part (`deps-part.sh OUT mathlib`) takes the `deps` VM, kept for it.
+# dependency validation's back-to-back parts (`deps-part.sh OUT mathlib|compstark-deps ...`) take the `deps` VM, kept
+# for them.
 case $top in
   "$HOME"/kp-wt/*) role=kernel ;;
   *) case ${REMOTE_BUILD:-release}/${REMOTE_TYPE:-}/${REMOTE_EXCLUSIVE:-} in
@@ -39,7 +41,7 @@ esac
 if [ "$role" = shared ]; then
   for a in "$@"; do case $a in diverge.py | */diverge.py) role=worker ;; esac; done
 fi
-if [ "$role" = worker-xl ] && [ $# = 3 ] && [ "${1##*/}" = deps-part.sh ] && [ "$3" = mathlib ]; then
+if [ "$role" = worker-xl ] && [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && { [ "$3" = mathlib ] || [ "$3" = compstark-deps ]; }; then
   role=deps
 fi
 sha=$(git -C "$top" rev-parse HEAD)
@@ -162,7 +164,7 @@ if is_host "$id"; then
     python3 "$REMOTE_DIR/check-fresh.py" "$top" "$target/sources.json" ||
       { say "could not hash $top's sources for the check"; exit 1; }
     host_run "$id" bash -c '
-      cd "$1/elab" && CARGO_TARGET_DIR="$2" CARGO_INCREMENTAL=0 cargo check -q &&
+      cd "$1/elab" && CARGO_TARGET_DIR="$2" CARGO_INCREMENTAL=0 cargo check -q --all-targets &&
         cd lean-meta && lake build -q
     ' _ "$top" "$target" > "$build" 2>&1 ||
       { cat "$build" >&2; exit 1; }

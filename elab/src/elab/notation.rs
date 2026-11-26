@@ -230,7 +230,10 @@ impl<C: Core> Elab<C> {
                 };
                 cs.retain(|&c| me.exists(c));
                 match cs[..] {
-                    [c] => Ok(me.name_to_expr(c)),
+                    [c] => {
+                        me.record_extra_mod_use_from_decl(c, false)?;
+                        Ok(me.name_to_expr(c))
+                    }
                     [] => me.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n)))),
                     _ => err(format!("ambiguous identifier {}", me.m.st().names.display(n))),
                 }
@@ -263,15 +266,9 @@ impl<C: Core> Elab<C> {
             return err("`do←` may only appear as the last argument of a function application inside an enclosing `do` block, optionally inside a `fun` binder");
         }
         if k == kk.term_open {
-            let saved = self.scope.clone();
-            let r = (|| {
-                self.process_open(&stx.arg(1))?;
-                self.scope.sync(&mut self.m);
-                self.elab_term(&stx.arg(3), expected, true, true)
-            })();
-            self.scope = saved;
-            self.scope.sync(&mut self.m);
-            return r;
+            return self.with_open(&stx.arg(1), |me| {
+                me.with_save_info_context(|me| me.elab_term(&stx.arg(3), expected, true, true))
+            });
         }
         if k == kk.term_clear {
             return self.elab_clear(stx, expected);
@@ -578,13 +575,18 @@ impl<C: Core> Elab<C> {
     /// `(e)` and `(e : T)`, a `·` function of `e` when it has `·`s for the parenthesis' hygiene info.
     fn elab_paren_or_ascription(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let info = self.hygiene_info_of(&stx.arg(0));
-        let e = self.expand_cdot(&stx.arg(1), info)?.unwrap_or_else(|| stx.arg(1));
+        let cdot = self.expand_cdot(&stx.arg(1), info)?;
+        // `expandParen` and, for a `·` function, `expandTypeAscription` are macros: their expansion is on the macro
+        // stack while it elaborates.
         if stx.kind() == self.k.paren {
-            return self.elab_term(&e, expected, true, true);
+            let e = cdot.unwrap_or_else(|| stx.arg(1));
+            return self.with_macro_stack_entry(stx, &e, |me| me.elab_term(&e, expected, true, true));
         }
+        let Some(e) = cdot else { return self.elab_type_ascription(stx, expected) };
         let mut args = stx.args().to_vec();
         args[1] = e;
-        self.elab_type_ascription(&Syntax::node(stx.kind(), args), expected)
+        let expansion = Syntax::node(stx.kind(), args);
+        self.with_macro_stack_entry(stx, &expansion, |me| me.elab_type_ascription(&expansion, expected))
     }
 
     /// The name of the `hygieneInfo` in `stx` (`hygienicLParen`'s or a `·`'s second argument).
@@ -847,7 +849,7 @@ impl<C: Core> Elab<C> {
     /// `isSubstCandidate`: `lhs` a local that `rhs` does not depend on.
     fn is_subst_candidate(&mut self, lhs: Expr, rhs: Expr) -> bool {
         match self.m.st_ref().get(lhs) {
-            E::FVar(x) => !self.depends_on(rhs, x),
+            E::FVar(x) => !self.expr_depends_on(rhs, x),
             _ => false,
         }
     }
@@ -980,7 +982,10 @@ impl<C: Core> Elab<C> {
         };
         // The wrapper can expose its body only when the source and target types agree in the exported environment.
         let exposed = self.m.is_def_eq_exported(ty, et).unwrap_or(false);
-        let inst = self.wrap_instance(inst, et, exposed)?;
+        // `isMeta`: the declaration being elaborated is marked `meta`.
+        let decl = self.decl_name;
+        let is_meta = decl != Name::ANON && self.is_marked_meta(decl)?;
+        let inst = self.wrap_instance(inst, et, is_meta, exposed)?;
         self.ensure_has_type(Some(et), inst)
     }
 

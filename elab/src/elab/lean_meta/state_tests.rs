@@ -35,18 +35,18 @@ fn context_maps_release_each_owned_reference_at_declaration_end() {
     assert_eq!(sync.converted_prefix(&[slot]), Some((1, Ctx(1))));
     assert_eq!(sync.converted_prefix(&[slot, slot]), Some((1, Ctx(1))));
     assert_eq!(sync.converted_prefix(&[bx(0), slot]), None);
-    assert_eq!(unsafe { (*lctx).rc }, 2);
+    assert_eq!(unsafe { ref_count(lctx) }, 2);
     sync.cache_context(lctx, Ctx(2));
-    assert_eq!(unsafe { (*lctx).rc }, 2);
+    assert_eq!(unsafe { ref_count(lctx) }, 2);
     assert_eq!(sync.ctx_of[&(lctx as usize)], Ctx(2));
     inc(lctx);
     sync.lctx_of.insert(2, lctx);
     sync.end_declaration();
-    assert_eq!(unsafe { (*lctx).rc }, 1);
+    assert_eq!(unsafe { ref_count(lctx) }, 1);
     assert!(sync.ctx_of.is_empty());
     assert_eq!(sync.converted_prefix(&[slot]), None);
     sync.end_declaration();
-    assert_eq!(unsafe { (*lctx).rc }, 1);
+    assert_eq!(unsafe { ref_count(lctx) }, 1);
     dec(lctx);
 }
 
@@ -357,7 +357,7 @@ fn declaration_indices_survive_partial_and_nested_projections() {
             let id = rt.host.hs.lmvar_name[&(index as u32)];
             let level_decl = super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(ctx, mctx::LDECLS)).cast() }, unsafe { Ref::from_raw(id).cast() }).unwrap().raw();
             unsafe {
-                assert_eq!(depth_of(ctx), 1);
+                assert_eq!(meta_depth(ctx, mctx::DEPTH).unwrap(), 1);
                 assert_eq!(unbx(ctor_get(expr_decl, 3)), index);
                 assert_eq!(unbx(ctor_get(level_decl, 0)), index);
                 assert_eq!(unbx(ctor_get(expr_decl, 6)), index);
