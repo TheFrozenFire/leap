@@ -2,7 +2,7 @@
 //! their terms, and the snapshot that maps it from disk.
 use crate::expr::{self, Base, Expr, Exprs, Info, KVal, Node};
 use crate::level::{LNode, Level, LevelStore, Levels};
-use crate::name::{Name, Names};
+use crate::name::{MapPrefix, MapVec, Name, Names};
 use num_bigint::BigUint;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -334,14 +334,83 @@ impl FromIterator<Const> for LocalConstants {
     }
 }
 
-/// The declaration data of one environment boundary. Name resolution supplies positions from
-/// that environment's constant index.
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+struct ConstantRevision {
+    parent: usize,
+    depth: usize,
+    name: Name,
+    old: u32,
+    value: u32,
+    padding: u32,
+}
+
+enum IndexBase {
+    File(std::fs::File),
+    Constants(usize),
+}
+
+/// Declaration records and name visibility at one environment boundary.
 pub(crate) struct PublishedConstants {
     imported: Arc<ImportedConstants>,
     local: ConstantPrefix,
+    base: Arc<IndexBase>,
+    revisions: MapPrefix<ConstantRevision>,
+    revision: usize,
+}
+
+/// The reader's name index replays the writer's changes from the same initial snapshot.
+pub(crate) struct ConstantReader {
+    base: Arc<IndexBase>,
+    index: MapVec<u32>,
+    revisions: MapPrefix<ConstantRevision>,
+    revision: usize,
+}
+
+impl ConstantReader {
+    pub(crate) fn select(&mut self, view: &PublishedConstants) {
+        assert!(Arc::ptr_eq(&self.base, &view.base), "a constant reader belongs to one environment");
+        if view.revisions.as_slice().len() > self.revisions.as_slice().len() {
+            self.revisions = view.revisions.clone();
+        }
+        let walk = constant_walk(self.revisions.as_slice(), self.revision, view.revision);
+        for &(name, value, _) in walk.steps.iter() {
+            Self::write(&mut self.index, name, value);
+        }
+        self.revision = view.revision;
+    }
+
+    pub(crate) fn find(&self, name: Name) -> Option<usize> {
+        let position = *self.index.as_slice().get(name.0 as usize)?;
+        (position != u32::MAX).then_some(position as usize)
+    }
+
+    fn write(index: &mut MapVec<u32>, name: Name, value: u32) {
+        let position = name.0 as usize;
+        while index.len() <= position { index.push(u32::MAX); }
+        index.set(position, value);
+    }
 }
 
 impl PublishedConstants {
+    pub(crate) fn reader(&self) -> ConstantReader {
+        let index = match self.base.as_ref() {
+            IndexBase::File(file) => MapVec::from_file(file),
+            IndexBase::Constants(count) => {
+                let mut index = MapVec::default();
+                for position in 0..*count {
+                    ConstantReader::write(&mut index, self.local.at(position).name, position as u32);
+                }
+                index
+            }
+        };
+        let mut reader = ConstantReader {
+            base: self.base.clone(), index, revisions: self.revisions.clone(), revision: 0,
+        };
+        reader.select(self);
+        reader
+    }
+
     pub(crate) fn at(&self, index: usize) -> Option<&Const> {
         let imported = self.imported.starts.len();
         if index < imported { return Some(self.imported.get(index)); }
@@ -355,11 +424,12 @@ pub struct Env {
     consts: LocalConstants,
     /// The constant of each name id, `u32::MAX` for names without one: the snapshot's, mapped, then those
     /// [`Env::push`] adds.
-    index: crate::name::MapVec<u32>,
+    index: MapVec<u32>,
+    index_base: Arc<IndexBase>,
     /// The functions defined by well-founded recursion, outside the constant index.
     pub wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, WfEqnInfo>>,
     pub structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, StructuralEqnInfo>>,
-    revisions: Vec<(usize, usize, Name, u32, u32)>,
+    revisions: MapVec<ConstantRevision>,
     revision: usize,
     /// The latest walk [`Env::enter`] took, which the next entry with the same revisions takes again.
     last_walk: Option<Walk>,
@@ -383,7 +453,9 @@ impl Env {
             }
             index.set(c.name.0 as usize, i as u32);
         }
-        Env { imported: Arc::default(), consts: consts.into_iter().collect(), index, wf: Default::default(), structural: Default::default(), revisions: Vec::new(), revision: 0, last_walk: None, repeated }
+        let index_base = Arc::new(IndexBase::Constants(consts.len()));
+        Env { imported: Arc::default(), consts: consts.into_iter().collect(), index, index_base, wf: Default::default(),
+            structural: Default::default(), revisions: MapVec::default(), revision: 0, last_walk: None, repeated }
     }
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
@@ -452,7 +524,10 @@ impl Env {
         }
     }
     pub(crate) fn publish(&self) -> PublishedConstants {
-        PublishedConstants { imported: self.imported.clone(), local: self.consts.0.clone() }
+        // SAFETY: the journal only appends. Selecting a branch changes the current index and cursor.
+        let revisions = unsafe { self.revisions.publish() };
+        PublishedConstants { imported: self.imported.clone(), local: self.consts.0.clone(),
+            base: self.index_base.clone(), revisions, revision: self.revision }
     }
 
     /// The constants from the `i`-th on, in the order they were added.
@@ -466,8 +541,9 @@ impl Env {
     }
     fn revise(&mut self, n: Name, value: u32) {
         let old = self.index[n.0 as usize];
-        let depth = if self.revision == 0 { 1 } else { self.revisions[self.revision - 1].1 + 1 };
-        self.revisions.push((self.revision, depth, n, old, value));
+        let parent = self.revision;
+        let depth = constant_depth(self.revisions.as_slice(), parent) + 1;
+        self.revisions.push(ConstantRevision { parent, depth, name: n, old, value, padding: 0 });
         self.revision = self.revisions.len();
         self.index.set(n.0 as usize, value);
     }
@@ -476,20 +552,20 @@ impl Env {
     /// Select an earlier branch, retaining both branches for declaration-time realization environments.
     pub(crate) fn select(&mut self, mut target: usize) {
         let mut forward = Vec::new();
-        let depth = |revs: &[(usize, usize, Name, u32, u32)], v: usize| if v == 0 { 0 } else { revs[v - 1].1 };
+        let revisions = self.revisions.as_slice();
         while self.revision != target {
-            if depth(&self.revisions, self.revision) >= depth(&self.revisions, target) {
-                let (parent, _, n, old, _) = self.revisions[self.revision - 1];
-                self.index.set(n.0 as usize, old);
+            if constant_depth(revisions, self.revision) >= constant_depth(revisions, target) {
+                let ConstantRevision { parent, name, old, .. } = revisions[self.revision - 1];
+                self.index.set(name.0 as usize, old);
                 self.revision = parent;
             } else {
                 forward.push(target);
-                target = self.revisions[target - 1].0;
+                target = revisions[target - 1].parent;
             }
         }
         for v in forward.into_iter().rev() {
-            let (_, _, n, _, value) = self.revisions[v - 1];
-            self.index.set(n.0 as usize, value);
+            let ConstantRevision { name, value, .. } = revisions[v - 1];
+            self.index.set(name.0 as usize, value);
             self.revision = v;
         }
     }
@@ -519,24 +595,8 @@ impl Env {
         self.revision = walk.from;
     }
     /// The writes `select(target)` makes from the current revision.
-    fn walk(&self, mut target: usize) -> Walk {
-        let (from, to) = (self.revision, target);
-        let depth = |v: usize| if v == 0 { 0 } else { self.revisions[v - 1].1 };
-        let (mut back, mut forward) = (Vec::new(), Vec::new());
-        let mut at = self.revision;
-        while at != target {
-            if depth(at) >= depth(target) {
-                let (parent, _, n, old, value) = self.revisions[at - 1];
-                back.push((n, old, value));
-                at = parent;
-            } else {
-                let (parent, _, n, old, value) = self.revisions[target - 1];
-                forward.push((n, value, old));
-                target = parent;
-            }
-        }
-        back.extend(forward.into_iter().rev());
-        Walk { from, to, steps: back.into() }
+    fn walk(&self, target: usize) -> Walk {
+        constant_walk(self.revisions.as_slice(), self.revision, target)
     }
     #[inline]
     pub fn get(&self, n: Name) -> Option<&Const> {
@@ -553,6 +613,28 @@ impl Env {
         let i = *self.index.as_slice().get(n.0 as usize)?;
         (i != u32::MAX).then_some(i as usize)
     }
+}
+
+fn constant_depth(revisions: &[ConstantRevision], revision: usize) -> usize {
+    if revision == 0 { 0 } else { revisions[revision - 1].depth }
+}
+
+fn constant_walk(revisions: &[ConstantRevision], from: usize, to: usize) -> Walk {
+    let (mut at, mut target) = (from, to);
+    let (mut back, mut forward) = (Vec::new(), Vec::new());
+    while at != target {
+        if constant_depth(revisions, at) >= constant_depth(revisions, target) {
+            let ConstantRevision { parent, name, old, value, .. } = revisions[at - 1];
+            back.push((name, old, value));
+            at = parent;
+        } else {
+            let ConstantRevision { parent, name, old, value, .. } = revisions[target - 1];
+            forward.push((name, value, old));
+            target = parent;
+        }
+    }
+    back.extend(forward.into_iter().rev());
+    Walk { from, to, steps: back.into() }
 }
 
 // Snapshot format: little-endian u32 streams.
@@ -1049,7 +1131,13 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     // that may be there.
     ex.base_limits = [env_names, lv.len() as u32, lv.list_len() as u32, ex.bignats.len() as u32, ex.strs.len() as u32];
     let stamp = u64::from_le_bytes(std::fs::read(dir.join("stamp.bin")).expect("stamp.bin").try_into().expect("stamp"));
-    let env = Env { imported: Arc::new(ImportedConstants::read(const_records(dir))), consts: LocalConstants::default(), index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0, last_walk: None, repeated: Default::default() };
+    let index_path = dir.join("const_index.bin");
+    let index_file = std::fs::File::open(&index_path).unwrap_or_else(|e| panic!("{}: {e}", index_path.display()));
+    let index = MapVec::from_file(&index_file);
+    let env = Env { imported: Arc::new(ImportedConstants::read(const_records(dir))), consts: LocalConstants::default(),
+        index, index_base: Arc::new(IndexBase::File(index_file)), wf: read_wf(dir).expect("wf.bin").into(),
+        structural: read_structural(dir).expect("structural.bin").into(), revisions: MapVec::default(),
+        revision: 0, last_walk: None, repeated: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
 
@@ -1200,6 +1288,33 @@ pub fn strip_unexported_mdata(st: &mut Store, e: Expr) -> Expr {
 #[cfg(test)]
 mod structural_source_tests {
     use super::*;
+
+    #[test]
+    fn published_constant_index_switches_between_branches() {
+        let declaration = |id| Const {
+            name: Name(id), lparams: Vec::new(), ty: Expr(0), kind: Kind::Axiom, unsafe_: false,
+        };
+        let mut env = Env::new(vec![declaration(1)]);
+        let first = env.push(declaration(2));
+        let one = env.publish();
+        env.select(0);
+        let second = env.push(declaration(2));
+        let third = env.push(declaration(3));
+        let two = env.publish();
+        drop(env);
+        std::thread::spawn(move || {
+            let mut reader = one.reader();
+            assert_eq!(reader.find(Name(1)), Some(0));
+            assert_eq!(reader.find(Name(2)), Some(first));
+            assert_eq!(reader.find(Name(3)), None);
+            reader.select(&two);
+            assert_eq!(reader.find(Name(2)), Some(second));
+            assert_eq!(reader.find(Name(3)), Some(third));
+            reader.select(&one);
+            assert_eq!(reader.find(Name(2)), Some(first));
+            assert_eq!(reader.find(Name(3)), None);
+        }).join().unwrap();
+    }
 
     #[test]
     fn published_constants_hold_their_prefix_across_growth() {

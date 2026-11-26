@@ -84,13 +84,14 @@ impl<T: bytemuck::Pod> Drop for MapAllocation<T> {
     }
 }
 
-struct MapPrefix<T: bytemuck::Pod> {
+#[derive(Clone)]
+pub(crate) struct MapPrefix<T: bytemuck::Pod> {
     mapping: Arc<MapAllocation<T>>,
     len: usize,
 }
 
 impl<T: bytemuck::Pod> MapPrefix<T> {
-    fn as_slice(&self) -> &[T] {
+    pub(crate) fn as_slice(&self) -> &[T] {
         // SAFETY: publication requires the writer to leave the prefix initialized and immutable.
         unsafe { std::slice::from_raw_parts(self.mapping.0, self.len) }
     }
@@ -110,17 +111,21 @@ impl<T: bytemuck::Pod> MapVec<T> {
     }
     /// The values of the file at `path`, then room for more.
     pub(crate) fn of_file(path: &Path) -> MapVec<T> {
+        let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        Self::from_file(&file)
+    }
+
+    pub(crate) fn from_file(file: &std::fs::File) -> MapVec<T> {
         let ptr = Self::reserve();
-        let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let bytes = f.metadata().expect("snapshot file").len() as usize;
-        assert!(bytes % size_of::<T>() == 0 && bytes / size_of::<T>() <= MAPVEC_CAP, "{}: bad length", path.display());
+        let bytes = file.metadata().expect("snapshot file").len() as usize;
+        assert!(bytes % size_of::<T>() == 0 && bytes / size_of::<T>() <= MAPVEC_CAP, "bad mapped array length");
         if bytes > 0 {
             // SAFETY: replaces the start of the reservation by a private copy-on-write mapping of the file, which
             // is only ever replaced (`env::replace`), never modified in place.
             let p = unsafe {
-                libc::mmap(ptr as *mut libc::c_void, bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_FIXED, std::os::fd::AsRawFd::as_raw_fd(&f), 0)
+                libc::mmap(ptr as *mut libc::c_void, bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_FIXED, std::os::fd::AsRawFd::as_raw_fd(file), 0)
             };
-            assert!(p == ptr as *mut libc::c_void, "mapping {}", path.display());
+            assert!(p == ptr as *mut libc::c_void, "mapping a snapshot array");
         }
         MapVec { mapping: Arc::new(MapAllocation(ptr)), ptr, len: bytes / size_of::<T>() }
     }
@@ -146,7 +151,7 @@ impl<T: bytemuck::Pod> MapVec<T> {
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
     /// Publish a prefix only for an array whose initialized cells are never overwritten.
-    unsafe fn publish(&self) -> MapPrefix<T> {
+    pub(crate) unsafe fn publish(&self) -> MapPrefix<T> {
         MapPrefix { mapping: self.mapping.clone(), len: self.len }
     }
 
