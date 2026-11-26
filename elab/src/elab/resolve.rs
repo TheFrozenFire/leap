@@ -5,12 +5,23 @@ use crate::expr::Expr;
 use crate::level::Level;
 use crate::meta::{R, err};
 use crate::name::{Name, Part};
-use crate::syntax::Pre;
+use crate::syntax::{Pre, Syntax};
 
 impl<C: Core> Elab<C> {
     /// Lean's `containsDeclOrReserved`: a constant, or a reserved name its action can realize.
     pub fn exists(&mut self, n: Name) -> bool {
-        self.m.find(n).is_some() || self.reserved_name(n).is_some()
+        self.has_constant(n) || self.reserved_name(n).is_some()
+    }
+
+    /// `env.contains`: in an exporting scope of a `module` file, the public environment, without privately imported
+    /// modules (`Environment.setExporting`). Private names are `isInaccessiblePrivateName`'s
+    /// (`backward.privateInPublic`).
+    pub(super) fn has_constant(&self, n: Name) -> bool {
+        if self.module_file && self.exporting() && !self.m.st_ref().names.is_private(n) {
+            self.m.contains_public(n)
+        } else {
+            self.m.find(n).is_some()
+        }
     }
     /// Lean's `checkPrivateInPublic` after resolving a private name in an exporting scope.
     fn warn_private_in_public(&mut self, name: Name) -> R<()> {
@@ -284,6 +295,29 @@ impl<C: Core> Elab<C> {
         Ok(self.m.st().cnst(c, &us))
     }
 
+    /// Lean's `resolveId?`: resolve a bare identifier without field notation.
+    pub(super) fn resolve_id(&mut self, id: &Syntax, kind: &str, with_info: bool) -> R<Option<Expr>> {
+        self.with_ref(id, |me| {
+            let Some(name) = id.ident_name() else { return err("identifier expected") };
+            let candidates = me.resolve_name_cands(name, id.pre(), &[]).unwrap_or_default();
+            let exact: Vec<_> = candidates.into_iter().filter_map(|(e, projs, _)| projs.is_empty().then_some(e)).collect();
+            match exact.as_slice() {
+                [] => Ok(None),
+                [e] => {
+                    if with_info {
+                        me.add_term_info(id, *e, None, None, super::info_tree::Elaborator::Anonymous, false);
+                    }
+                    me.check_term_deprecation(id, *e, None, true)?;
+                    Ok(Some(*e))
+                }
+                _ => me.throw_msg(crate::md![
+                    "ambiguous ", kind, ", use fully qualified name, possible interpretations ",
+                    crate::meta::msg_data::MsgData::ExprList(exact),
+                ]),
+            }
+        })
+    }
+
     /// `resolveName`: the candidate heads of an identifier, with trailing fields.
     pub fn resolve_name(&mut self, n: Name, pre: &[Pre], explicit: &[Level]) -> R<Vec<(Expr, Vec<Name>)>> {
         let cands = self.resolve_name_cands(n, pre, explicit)?;
@@ -458,7 +492,7 @@ impl<C: Core> GlobalNames for Elab<C> {
         self.exists(n)
     }
     fn has_decl(&self, n: Name) -> bool {
-        self.m.find(n).is_some()
+        self.has_constant(n)
     }
     fn is_protected(&self, n: Name) -> bool {
         self.m.info().protected.contains(&n)

@@ -1,5 +1,7 @@
 //! `lean-rt stats LEAN_PATH MODULE...`: load the IR of the modules' import closure and count it.
 //! `lean-rt dump LEAN_PATH MODULE... -- NAME...`: print the IR of the named declarations.
+//! `lean-rt own LEAN_PATH MODULE... -- NAME...`: check the ownership discipline of the named declarations (all
+//! without names), print the violations.
 use lean_rt::images::{Images, mk_name};
 use lean_rt::ir::*;
 use lean_rt::name::name_string;
@@ -41,7 +43,7 @@ fn main() {
         let split = rest.iter().position(|a| a == "--").unwrap();
         let roots: Vec<O> = rest[..split].iter().map(|m| mk_name(m)).collect();
         let t = std::time::Instant::now();
-        let images = lean_rt::images::Images::imported(search, &roots).unwrap_or_else(|e| panic!("{e}"));
+        let images = lean_rt::images::Images::imported(search, &roots, &mut |_| None).unwrap_or_else(|e| panic!("{e}"));
         let (mut rt, _im) = lean_rt::load::load(NoHost, images, |_| {}).unwrap_or_else(|e| panic!("{e}"));
         eprintln!("loaded {} functions in {:?}", rt.fns.len(), t.elapsed());
         rt.trace = std::env::var("LEAN_RT_TRACE").is_ok();
@@ -133,7 +135,7 @@ fn main() {
                 }
             }
             if let Term::Case(_, _, _, alts) = &*b.term {
-                for (_, a) in alts {
+                for (_, _, a) in alts {
                     count(a, c, s);
                 }
             }
@@ -150,6 +152,39 @@ fn main() {
             }
         }
         eprintln!("decoded {n} bodies, {instrs} instructions, {structs} struct/union values in {:?}", t.elapsed());
+    }
+    if args[1] == "own" {
+        struct Names(Vec<String>, std::collections::HashMap<String, u32>);
+        impl Resolve for Names {
+            fn fun(&mut self, name: O) -> u32 {
+                let n = name_string(name);
+                if let Some(&i) = self.1.get(&n) { return i; }
+                self.0.push(n.clone());
+                self.1.insert(n, self.0.len() as u32 - 1);
+                self.0.len() as u32 - 1
+            }
+        }
+        let mut all: Vec<&String> = rest[split + 1..].iter().collect();
+        if all.is_empty() {
+            all = by_name.iter().filter(|(_, d)| unsafe { tag(**d) } == 0).map(|(n, _)| n).collect();
+            all.sort();
+        }
+        let (mut bad, mut partly, t) = (0, 0, std::time::Instant::now());
+        for n in &all {
+            let Some(&d) = by_name.get(*n) else { println!("{n}: no IR"); continue };
+            let h = unsafe { decode_head(d) };
+            if h.ext.is_some() || lean_rt::ownership::exempt(n) { continue; }
+            let mut names = Names(Vec::new(), Default::default());
+            let c = unsafe { decode_code(&h, &mut names) };
+            let params = |g: u32| by_name.get(&names.0[g as usize]).map(|&d| unsafe { decode_head(d) }.params);
+            let name = |g: u32| names.0[g as usize].clone();
+            match lean_rt::ownership::check(&c, &h.params, &params, &name) {
+                Ok(true) => if all.len() <= 100 { println!("{n}: ok") },
+                Ok(false) => { partly += 1; println!("{n}: partly checked: its paths exceed the budget") }
+                Err(e) => { bad += 1; println!("{n}: {e}") }
+            }
+        }
+        eprintln!("{bad} of {} declarations with violations, {partly} partly checked, in {:?}", all.len(), t.elapsed());
     }
     if args[1] == "dump" {
         for n in &rest[split + 1..] {
