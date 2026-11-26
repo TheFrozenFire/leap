@@ -334,8 +334,7 @@ impl<C: Core> Elab<C> {
         if let Some(made) = &replayed {
             self.replayed.extend(made.iter().copied());
         }
-        self.module_matchers.truncate(matchers);
-        self.module_aux_lemmas.truncate(aux_lemmas);
+        self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
         self.suppress_tactic_hygiene = suppressed;
         self.set_exporting(exporting);
         if fresh {
@@ -1529,8 +1528,7 @@ impl<C: Core> Elab<C> {
             let (body, branch_idx) = body;
             let branch = fork.then_some(branch_idx);
             if fork {
-                this.module_aux_lemmas.truncate(aux_lemmas);
-                this.module_matchers.truncate(matchers);
+                this.truncate_module_lists(this.aux_decls.len(), aux_lemmas, matchers);
             }
             this.m.set_lctx(saved);
             let header = this.m.instantiate_mvars(header);
