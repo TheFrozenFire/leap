@@ -118,6 +118,10 @@ pub trait Host {
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>>;
     /// `getParserAliasInfo`, `None` for a name that is no alias.
     fn alias(&self, n: Name) -> Option<AliasInfo>;
+    /// Whether declarations are elaborated in the exporting view; sets it to `exporting`, giving the previous one.
+    fn set_exporting(&mut self, exporting: bool) -> bool;
+    /// Lean's `recordExtraModUseFromDecl decl isMeta` under the current exporting view.
+    fn record_extra_mod_use_from_decl(&mut self, decl: Name, is_meta: bool) -> R<()>;
     /// The quotation precheck of a notation's right-hand side `qrhs` (section variables allowed for a `local`
     /// notation), its error logged.
     fn precheck_notation(&mut self, qrhs: &Stx, local: bool) -> R<()>;
