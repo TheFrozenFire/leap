@@ -1325,6 +1325,12 @@ fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
 }
 
+/// `omega` splits disjunctions as deep as they nest.
+#[test]
+fn omega_splits_without_a_depth_bound() {
+    check_project(&[("CompPoly", include_str!("fixtures/omega_deep_case_splits.lean"))]);
+}
+
 /// `norm_cast` changes a hypothesis in place when its new type is definitionally equal.
 #[test]
 fn norm_cast_replaces_defeq_hypotheses_in_place() {
@@ -1551,4 +1557,17 @@ fn guess_lex_tactic_goal_is_cleaned_up() {
 #[test]
 fn partial_fixpoint_hint_outside_parameters() {
     check_project(&[("CompPoly", include_str!("fixtures/partial_fixpoint_hint_context.lean"))]);
+}
+
+/// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
+#[test]
+fn mk_iff_of_inductive_prop_traces() {
+    check_project(&[("CompPoly", include_str!("fixtures/mk_iff_traces.lean"))]);
+}
+
+/// `isExprDefEqAuxImpl`'s `Meta.isDefEq` trace node for each unification, with a metavariable application's
+/// assignability.
+#[test]
+fn is_def_eq_traces() {
+    check_project(&[("Aeneas", include_str!("fixtures/is_def_eq_traces.lean"))]);
 }

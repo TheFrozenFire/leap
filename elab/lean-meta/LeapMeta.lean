@@ -4354,32 +4354,66 @@ private def usesExpr (acc : Uses) : IR.Expr → Uses
   | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => useVar acc x
   | .lit _ => acc
 
-/-- The variables used by the body, in first-use order. The first pass excludes the
-reference-count operations whose positions in an increment or decrement run may vary. -/
-private partial def usesBody (includeRC : Bool) (acc : Uses) : FnBody → Uses
-  | .vdecl _ _ e b => usesBody includeRC (usesExpr acc e) b
-  | .jdecl _ _ v b => usesBody includeRC (usesBody includeRC acc v) b
-  | .set x _ y b => usesBody includeRC (useArg (useVar acc x) y) b
-  | .setTag x _ b | .del x b => usesBody includeRC (useVar acc x) b
-  | .inc x _ _ _ b | .dec x _ _ _ b =>
-    usesBody includeRC (if includeRC then useVar acc x else acc) b
-  | .uset x _ y b | .sset x _ _ y _ b => usesBody includeRC (useVar (useVar acc x) y) b
+/-- The variables used by the body outside increment and decrement instructions,
+in first-use order. -/
+private partial def usesBody (acc : Uses) : FnBody → Uses
+  | .vdecl _ _ e b => usesBody (usesExpr acc e) b
+  | .jdecl _ _ v b => usesBody (usesBody acc v) b
+  | .set x _ y b => usesBody (useArg (useVar acc x) y) b
+  | .setTag x _ b | .del x b => usesBody (useVar acc x) b
+  | .inc _ _ _ _ b | .dec _ _ _ _ b => usesBody acc b
+  | .uset x _ y b | .sset x _ _ y _ b => usesBody (useVar (useVar acc x) y) b
   | .case _ x _ cs => cs.foldl (init := useVar acc x) fun acc c => match c with
-    | .ctor _ b | .default b => usesBody includeRC acc b
+    | .ctor _ b | .default b => usesBody acc b
   | .ret a => useArg acc a
   | .jmp _ ys => ys.foldl useArg acc
   | .unreachable => acc
 
-/-- Put a join point's parameters in first-use order. An increment or decrement must
-not determine the order of parameters also used by other instructions. -/
+private abbrev RCUses := Std.HashMap Nat (List (Nat × Nat × Bool × Bool))
+
+/-- Record the runs of consecutive increments or decrements that use each parameter,
+including the operation's count and flags. The run index is independent of the order
+of the operations within the run. -/
+private partial def rcUses (track : Nat → Bool) (b : FnBody) (previous : Option Bool := none) :
+    StateM (Nat × RCUses) Unit := do
+  match b with
+  | .inc x n c p b => visit true x n c p b
+  | .dec x n c p b => visit false x n c p b
+  | .jdecl _ _ v b =>
+    rcUses track v
+    rcUses track b
+  | .case _ _ _ alts => alts.forM fun alt => rcUses track alt.body
+  | b => unless b.isTerminal do rcUses track b.body
+where
+  visit (increment : Bool) (x : VarId) (n : Nat) (c p : Bool) (next : FnBody) : StateM (Nat × RCUses) Unit := do
+    let (run, uses) ← get
+    let run := if previous == some increment then run else run + 1
+    let uses := if track x.idx then uses.insert x.idx ((run, n, c, p) :: (uses[x.idx]?.getD [])) else uses
+    set (run, uses)
+    rcUses track next (some increment)
+
+section
+attribute [local instance] lexOrd
+
+/-- Order the parameters by their first use outside reference counting. A parameter
+used solely for reference counting is ordered by its type and its uses in the runs. -/
 private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
-  let uses := usesBody false {} v
-  let allUses := if xs.all (fun p => uses.contains p.x.idx) then uses else usesBody true {} v
-  let order := fun i =>
-    let x := xs[i]!.x.idx
-    (uses[x]?).getD (uses.size + allUses[x]!)
-  let used := (Array.range xs.size).filter fun i => allUses.contains xs[i]!.x.idx
-  used.qsort fun i j => order i < order j
+  let uses := usesBody {} v
+  let indices := Array.range xs.size
+  if xs.all (fun p => uses.contains p.x.idx) then
+    indices.qsort fun i j => uses[xs[i]!.x.idx]! < uses[xs[j]!.x.idx]!
+  else
+    let rcParams : Std.HashSet Nat := xs.foldl (init := {}) fun acc p =>
+      if uses.contains p.x.idx then acc else acc.insert p.x.idx
+    let refs := ((rcUses rcParams.contains v).run (0, {})).2.2
+    let used := indices.filter fun i => uses.contains xs[i]!.x.idx || refs.contains xs[i]!.x.idx
+    let keys := xs.map fun p =>
+      match uses[p.x.idx]? with
+      | some first => (first, 0, false, [])
+      | none => (uses.size, p.ty.ctorIdx, p.borrow, refs[p.x.idx]?.getD [])
+    used.qsort fun i j => compare keys[i]! keys[j]! == .lt
+
+end
 
 /-- `b` with each join point's used parameters in `paramOrder` of its canonical body, the jumps to it passing those
 alike (`perms`: the orders of the join points in scope). -/
