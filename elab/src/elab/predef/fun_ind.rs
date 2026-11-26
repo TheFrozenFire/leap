@@ -893,7 +893,7 @@ impl<C: Core> Elab<C> {
             }
             if d.val.is_some() {
                 self.m.set_lctx(lctx);
-                if self.m.is_prop(d.ty) {
+                if self.m.is_prop(d.ty)? {
                     let s = self.m.save();
                     match self.clear_value(g, x) {
                         Ok(g2) => return Ok(Some(g2)),

@@ -47,6 +47,7 @@ mod overlay;
 pub mod parser;
 mod phm;
 mod postponed;
+pub mod precompiled;
 mod records;
 mod scopes;
 mod simp;
@@ -1369,7 +1370,7 @@ impl<C: Core> Meta<C> {
             let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules.iter().zip(&prepared).map(|(m, p)| {
                 (NameKey(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
             }).collect();
-            let mut image = |n: O| images.get(&NameKey(n)).map(|p| lean_rt::native::Image { hash: p.hash, begin: p.begin });
+            let mut image = |n: O| images.get(&NameKey(n)).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
             let before = lean_rt::native::resident();
             let loaded = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code: {e}"));
             if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
@@ -1378,6 +1379,14 @@ impl<C: Core> Meta<C> {
             }
             rt.host.native_lib = Some(lib);
             rt.host.native_stale = loaded.stale;
+            for m in &im.modules {
+                let module = name_string(m.name);
+                if !precompiled::stock_precompiled(&m.path, &module) { continue; }
+                if let (Some(decls), Some(im)) = (lean_rt::images::Images::entries(m.ir.root, "Lean.IR.declMapExt"), images.get(&NameKey(m.name))) {
+                    let content = im.hash;
+                    precompiled::install(&mut rt, &module, m.name, decls, content);
+                }
+            }
         }
         rt.open_prepared(cache.join("prepared"), prepared);
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
@@ -2393,29 +2402,31 @@ fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, root: O) -> 
         .map_err(|e| format!("meta layer: compacting the module's entries: {e}"))
 }
 
-/// Map the entries region of `artifact`, the artifact of `module`.
-fn map_entries(module: &str, artifact: &crate::artifact::Artifact) -> Result<lean_rt::region::Region, String> {
+/// Map the entries region of `artifact`, the artifact of `module`: the region and its content hash.
+fn map_entries(module: &str, artifact: &crate::artifact::Artifact) -> Result<(lean_rt::region::Region, [u8; 32]), String> {
     let (offset, len, hash) = artifact.place(crate::artifact::Section::Entries)?;
-    lean_rt::region::map_section(&artifact.path, &artifact.file, offset, len, &hash)
-        .map_err(|e| format!("{module}: mapping its entries: {e}"))
+    let region = lean_rt::region::map_section(&artifact.path, &artifact.file, offset, len, &hash)
+        .map_err(|e| format!("{module}: mapping its entries: {e}"))?;
+    Ok((region, hash))
 }
 
 /// Install the entries of the module this process just built, from its artifact, for the modules after it; `immutable`
 /// when the region holds no mutable cells ([`lean_rt::region::Compacted`]).
 pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact, immutable: bool) -> Result<(), String> {
     let mut meta = Meta::enter(e).ok_or("a file build without the meta layer")?;
-    let region = map_entries(module, artifact)?;
+    let (region, content) = map_entries(module, artifact)?;
     let rt = &mut meta.rt;
+    let root = region.root;
     if immutable { rt.host.hs.register_export(region); }
-    env::add_module_entries(rt, module, region.root);
+    env::add_module_entries(rt, module, root, content);
     Ok(())
 }
 
 /// Install another process's module from its artifact as an import.
 pub(crate) fn restore_module_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
-    let region = map_entries(module, artifact)?;
-    env::add_module_entries(&mut meta.rt, module, region.root);
+    let (region, content) = map_entries(module, artifact)?;
+    env::add_module_entries(&mut meta.rt, module, region.root, content);
     Ok(())
 }
 
@@ -2558,7 +2569,7 @@ pub fn native_env(args: &[String]) {
 /// Install the entries of a stand-in this process just installed, from its artifact.
 pub(crate) fn install_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
     let mut meta = Meta::enter(e).ok_or("a file build without the meta layer")?;
-    let region = map_entries(module, artifact)?;
+    let (region, _) = map_entries(module, artifact)?;
     env::add_stand_in_entries(&mut meta.rt, module, region.root);
     Ok(())
 }
@@ -4237,7 +4248,19 @@ impl<C: Core> Elab<C> {
             }
             k
         };
-        let named: Vec<crate::name::Name> = types.iter().flat_map(|(t, _, cs)| std::iter::once(*t).chain(cs.iter().map(|(c, _)| *c))).collect();
+        // The names the block declares: its types, constructors and recursors, the nested auxiliary ones (`rec_i`) as
+        // many as a block of the name this branch hides has.
+        let mut named: Vec<crate::name::Name> = types.iter().flat_map(|(t, _, cs)| std::iter::once(*t).chain(cs.iter().map(|(c, _)| *c))).collect();
+        for (t, _, _) in &types {
+            named.push(self.m.st().names.str(*t, "rec"));
+        }
+        if let Some(&(first, _, _)) = types.first() {
+            for i in 1.. {
+                let aux = self.m.st().names.str(first, &format!("rec_{i}"));
+                if !self.m.branch_hides(aux) { break; }
+                named.push(aux);
+            }
+        }
         self.supersede_hidden_names(&named)?;
         let st = self.m.st_ref();
         if types.iter().any(|(_, t, cs)| std::iter::once(t).chain(cs.iter().map(|(_, c)| c)).any(|&e| st.has_fvar(e) || st.has_mvar(e))) {

@@ -348,3 +348,40 @@ fn restores_undo_the_metavariables_made_since() {
     m.restore(saved);
     assert!(m.undone.0.contains(d) && !m.undone.0.contains(c) && m.undone.0.contains(a));
 }
+
+/// A state grew since a saved one when it only made metavariables and assigned some anew; undoing, assigning one of
+/// the saved state's again or renaming one is not growing, nor is a restore that undid one of its metavariables
+/// without going below its trail.
+#[test]
+fn growth_since_a_saved_state_is_new_metavariables_and_assignments() {
+    let (mut m, _, _, _) = setup();
+    let prop = m.st.prop();
+    let new_id = |m: &mut Meta| { let e = m.new_mvar(prop, MKind::Natural); let E::MVar(i) = m.st.get(e) else { unreachable!() }; i };
+    let before = m.save();
+    let made = new_id(&mut m);
+    let s = m.save();
+    let undone = m.undone_below(&s);
+    assert!(m.grew_since(&s, &undone));
+    let a = new_id(&mut m);
+    m.assign(made, prop);
+    m.assign(a, prop);
+    assert!(m.grew_since(&s, &undone));
+    let fresh = m.st.names.of("fresh");
+    m.set_mvar_user_name(a, fresh);
+    assert!(m.grew_since(&s, &undone));
+    let t = m.save();
+    let renamed = m.st.names.of("renamed");
+    m.set_mvar_user_name(made, renamed);
+    assert!(!m.grew_since(&s, &undone));
+    m.restore(t.clone());
+    let other = m.st.sort(crate::level::Level(0));
+    m.reassign_pub(made, other);
+    assert!(!m.grew_since(&s, &undone));
+    m.restore(t);
+    assert!(m.grew_since(&s, &undone));
+    m.restore(s.clone());
+    assert!(m.grew_since(&s, &undone));
+    // Back to before `made`, with no assignment between: the trail stays, the metavariable goes.
+    m.restore(before);
+    assert!(!m.grew_since(&s, &undone));
+}

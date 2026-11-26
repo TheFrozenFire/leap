@@ -254,7 +254,7 @@ impl<C: Core> Elab<C> {
                 for &field in fields {
                     let ty = me.m.fdecl(me.m.fvar_id(field)).ty;
                     let ty = me.m.instantiate_mvars(ty);
-                    if !me.m.is_prop(ty) || me.fvars_of(ty).iter().any(|id| inds.iter().any(|&i| me.m.fvar_id(i) == *id)) {
+                    if !me.m.is_prop(ty)? || me.fvars_of(ty).iter().any(|id| inds.iter().any(|&i| me.m.fvar_id(i) == *id)) {
                         return Ok(false);
                     }
                 }
