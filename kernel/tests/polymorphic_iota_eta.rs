@@ -15,14 +15,14 @@ fn constant(input: &mut Input, name: Name, levels: &[u32]) -> Expr {
 /// definition `fun (h : Poly.{v}) (P : T → Type) (p : P t0) => p` at type
 /// `(h : Poly.{v}) → (P : T → Type) → P t0 → P (Poly.rec.{1, v} (fun _ => T) t0 h)`, which
 /// holds by conversion only if ι reduces the recursor at the variable `h` by η-expanding it.
-/// `v` is the universe parameter `u` itself, or `1` when `at_one` is set.
-fn recursor_at_variable(at_one: bool) -> Result<()> {
+/// `v` is the level that `instance` builds from the parameter `u` and `1`.
+fn recursor_at_variable(instance: fn(&mut Input, u32, u32) -> u32) -> Result<()> {
     let mut input = Input::new(NonZeroUsize::MIN);
     let u = input.str_name(0, "u");
     let parameter = input.level(Univ::Param(u));
     let zero = input.level(Univ::Zero);
     let one = input.level(Univ::Succ(zero));
-    let instance = if at_one { one } else { parameter };
+    let instance = instance(&mut input, parameter, one);
     let sort = input.node(Node::Sort(parameter));
     let type0 = input.node(Node::Sort(one));
     let name = input.str_name(0, "Poly");
@@ -87,7 +87,7 @@ fn recursor_at_variable(at_one: bool) -> Result<()> {
 /// the recursor stays stuck. Stock Lean expands it and accepts the definition.
 #[test]
 fn recursor_at_a_variable_major_needs_a_never_zero_instance() {
-    let error = recursor_at_variable(false).unwrap_err();
+    let error = recursor_at_variable(|_, parameter, _| parameter).unwrap_err();
     assert!(
         matches!(error.exception(), leap_kernel::error::KernelException::DeclTypeMismatch { .. }),
         "{error}"
@@ -97,5 +97,11 @@ fn recursor_at_a_variable_major_needs_a_never_zero_instance() {
 /// `Poly.{1}` is data, so its variable is η-expanded and the recursor reduces.
 #[test]
 fn recursor_at_a_variable_major_of_a_data_instance_reduces() {
-    recursor_at_variable(true).unwrap();
+    recursor_at_variable(|_, _, one| one).unwrap();
+}
+
+/// `Poly.{u+1}` is data at every instance, so its variable is η-expanded and the recursor reduces.
+#[test]
+fn recursor_at_a_variable_major_of_a_successor_instance_reduces() {
+    recursor_at_variable(|input, parameter, _| input.level(Univ::Succ(parameter))).unwrap();
 }
