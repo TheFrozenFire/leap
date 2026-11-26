@@ -8,7 +8,7 @@
 # whose bench/remote scripts the workers run, to origin/main. Every ten minutes it keeps the host's disk above 350 GB
 # free (host-disk.sh), warns when the plan's compute runs low (budget_warn), updates the progress dashboard
 # (dashboard/collect.py, which also follows the kernel-proof branch) and measures stock's baselines again when stale
-# (stock_baselines); every minute it keeps the pool's VMs' lifetimes long (pool_keepalive) and stops those no lease held for 30 minutes
+# (stock_baselines) and writes the day's Boat spend per VM and role (spend); every minute it keeps the pool's VMs' lifetimes long (pool_keepalive) and stops those no lease held for 30 minutes
 # (pool_stop_idle; a lease resumes one). Runs as the user service
 # validate-watch.
 # stock_baselines: stock's baselines whose stored measurement is stale (its key differs: the guards, the project's pins,
@@ -39,12 +39,20 @@ stock_baselines() {
   fi
 }
 
+# spend: today's Boat spend table (spend.py), and in the first three hours of a UTC day yesterday's again, while Boat's
+# wallet total for it settles.
+spend() {
+  local repo=$HOME/code/leap
+  python3 -B "$repo/bench/remote/spend.py" > /dev/null || true
+  [ "$(date -u +%H)" -ge 3 ] || python3 -B "$repo/bench/remote/spend.py" "$(date -ud yesterday +%F)" > /dev/null || true
+}
+
 main() {
   local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err mismatch why inputs_said= yield yield_said=
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
-    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; }
+    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; }
     pool_keepalive
     pool_stop_idle
     git -C "$repo" fetch -q origin || true
