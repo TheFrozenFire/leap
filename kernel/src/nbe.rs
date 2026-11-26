@@ -3112,6 +3112,10 @@ impl<'a> Engine<'a> {
         };
         // A data expansion needs the instance's result level to be positive, as con-leche's
         // eta needs a never-zero result sort: a level that can be zero can be a proposition.
+        // A stored level that is identically zero is zero at every instance.
+        if !is_prop && self.t.level_eq(result, 0) {
+            return Ok(major);
+        }
         if !is_prop && !self.t.positive(result) {
             let root = self.subst_root(induct, ls)?;
             let result = self.import_level(result);
