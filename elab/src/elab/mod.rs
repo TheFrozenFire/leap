@@ -172,6 +172,15 @@ pub struct LocalAttrs {
     ext_erasures: LocalEntries<(Name, bool)>,
 }
 
+/// Definitions `compileDecls` compiles once the command has added them, with what it reports of their errors, at the
+/// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from.
+#[derive(Clone)]
+struct CompileGroup {
+    names: Vec<Name>,
+    errors: CompileErrors,
+    reference: Syntax,
+}
+
 /// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.
 #[derive(Clone, Copy, Debug)]
 #[repr(u8)]
@@ -481,7 +490,7 @@ pub struct Elab<C: Core> {
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: ModuleList<decl::AuxDecl>,
     /// Declaration groups and their compiler diagnostic policies, in elaboration order.
-    compile_queue: Vec<(Vec<Name>, CompileErrors)>,
+    compile_queue: Vec<CompileGroup>,
     /// The declaration's `afterCompilation` attributes, in source order.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
     /// Definition ranges to publish after the declaration's compilation and attributes.
@@ -919,6 +928,7 @@ impl<C: Core> Elab<C> {
         // A command Lean code has the engine elaborate keeps the engine's terms: the Lean code holds some.
         if forwarded {
             self.m.reset_settings();
+            lean_meta::reset_forwarded_indices(self);
         } else {
             self.m.reset();
             self.reset_generation += 1;
@@ -1701,9 +1711,10 @@ impl<C: Core> Elab<C> {
         if let Ok(e) = r {
             self.m.trace_data(Class::ElabStepResult, MsgData::Expr(e));
         }
+        // `ToMessageData (Option Expr)`: an absent expected type is `<not-available>`.
         let expected = match expected {
             Some(t) => MsgData::Expr(t),
-            None => MsgData::Text("none".into()),
+            None => MsgData::Text("<not-available>".into()),
         };
         let header = crate::md!["expected type: ", expected, ", term\n", MsgData::Syntax(stx.clone())];
         self.m.trace_close(Class::ElabStep, from, header, r.is_ok());
