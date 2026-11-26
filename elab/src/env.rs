@@ -269,7 +269,7 @@ impl ImportedConstants {
 
 impl Drop for ImportedConstants {
     fn drop(&mut self) {
-        for slot in &mut self.decoded {
+        for slot in self.decoded.iter_mut() {
             let ptr = *slot.get_mut();
             if !ptr.is_null() {
                 // SAFETY: the cache owns every published allocation and its final owner is releasing it.
