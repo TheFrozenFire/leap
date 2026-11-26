@@ -1628,22 +1628,30 @@ impl<C: Core> Meta<C> {
 
     /// Expand `stx` (a Lean `Syntax`, consumed) with the first macro of its kind that applies: `Ok(None)` when none
     /// does.
-    fn expand(&mut self, stx: O) -> Result<Option<O>, MacroError> {
+    /// `expandMacroImpl?`: the expansion of `stx` by the latest macro of its kind that does not reject it, with the
+    /// macro's declaration when it is not builtin (the one `liftMacroM` records, `expandedMacroDecls`).
+    fn expand(&mut self, stx: O) -> Result<Option<(O, Option<crate::name::Name>)>, MacroError> {
         if is_scalar(stx) || unsafe { tag(stx) } != 1 {
             dec(stx);
             return Ok(None);
         }
         let kind = NameKey(unsafe { ctor_get(stx, 1) });
         let table = std::mem::take(&mut self.rt.host.macros);
-        let fns: Vec<(u32, bool)> = self.applicable(Table::Macros, &table, kind).into_iter().map(|f| (f, self.is_core(&table, kind, f))).collect();
+        let fns: Vec<(u32, bool, bool)> = self.applicable(Table::Macros, &table, kind).into_iter()
+            .map(|f| (f, self.is_core(&table, kind, f), table.get(&kind).into_iter().flatten().any(|e| e.0 == f && e.2 == usize::MAX)))
+            .collect();
         self.rt.host.macros = table;
         // Lean's own macros run interpreted are reported as its core tactics are.
         let label = format!("macro {}", name_string(kind.0));
-        for (f, core) in fns {
+        for (f, core, builtin) in fns {
             inc(stx);
             if let Some(e) = self.core_run(core, &label, |me| me.expand_one(f, stx))? {
                 dec(stx);
-                return Ok(Some(e));
+                let decl = (!builtin).then(|| {
+                    let decl = self.rt.name_of(f);
+                    self.rt.elab().m.n(&decl)
+                });
+                return Ok(Some((e, decl)));
             }
         }
         dec(stx);
@@ -2595,13 +2603,15 @@ pub(crate) fn install_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str, a
     Ok(())
 }
 
-/// A module of the build's dependency set that the build made: its artifact, and its direct imports (module, public,
-/// import all, meta) and whether it is a module of the module system, as its image's `ModuleData` has them.
+/// A module of the build's dependency set that the build made: its artifact, with the header (its direct imports among
+/// them) and directory the set read of it, and whether it is a module of the module system, as its image's `ModuleData`
+/// has them.
 #[derive(Clone)]
 pub struct DependencyImage {
     pub path: std::path::PathBuf,
     pub hash: [u8; 32],
-    pub imports: Vec<(String, bool, bool, bool)>,
+    pub header: crate::artifact::Header,
+    pub directory: crate::artifact::Directory,
     pub is_module: bool,
 }
 
@@ -2628,10 +2638,10 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
         (Some(d), _) | (None, Some(d)) => d,
         (None, None) => return None,
     };
-    let artifact = crate::artifact::Artifact::map(&d.path, &d.hash).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let artifact = crate::artifact::Artifact::remap(&d.path, &d.hash, &d.header, &d.directory).unwrap_or_else(|e| panic!("{module}: {e}"));
     let (region, _) = map_entries(module, &artifact).unwrap_or_else(|e| panic!("{e}"));
     let arr = lean_rt::prims::array::mk_array;
-    let imports: Vec<O> = d.imports.iter().map(|(m, public, all, meta)| env::import_obj(lean_rt::images::mk_name(m), *all, *public, *meta)).collect();
+    let imports: Vec<O> = d.header.direct.iter().map(|i| env::import_obj(lean_rt::images::mk_name(&i.module), i.all, i.public, i.meta)).collect();
     let imports = arr(&imports);
     mark_persistent(imports);
     let part = |k: usize| {
@@ -2659,8 +2669,7 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
         let data = set.module_data();
         TOOLCHAIN_RENAMES.with(|r| *r.borrow_mut() = data.iter().flat_map(|d| d.renames.iter().cloned()).collect());
         let images = set.modules.iter().zip(&data).map(|(m, d)| (m.header.module.clone(), DependencyImage {
-            path: m.path.clone(), hash: m.hash,
-            imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
+            path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
             is_module: d.is_module(),
         })).collect();
         Some(std::rc::Rc::new(images))
@@ -2759,6 +2768,11 @@ pub fn preload<C: Core>() {
 /// declarations' terms stay until the command Lean code runs in ends.
 pub fn in_forwarded_command<C: Core>() -> bool {
     Meta::<C>::enter_alone().is_some_and(|m| m.rt.host.forward_depth > 0)
+}
+
+pub(super) fn reset_forwarded_indices<C: Core>(elab: &mut Elab<C>) {
+    let mut meta = Meta::enter(elab).expect("a forwarded command's meta layer");
+    state::replace_projection_counters(&mut meta.rt, (0, 0));
 }
 
 pub fn forget_terms<C: Core>() {
@@ -2919,17 +2933,21 @@ pub fn end_declaration<C: Core>() {
     }
 }
 
-fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[(Vec<Name>, super::CompileErrors)],
+fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::CompileGroup],
     inlines: &[(Name, u8, bool)], impls: &[(Name, Name)],
 ) -> [O; 3] {
-    let arr: Vec<O> = groups.iter().map(|(g, errors)| {
-        let g: Vec<O> = g.iter().map(|&n| syntax::lean_name(&mut rt.host, n)).collect();
+    let arr: Vec<O> = groups.iter().map(|group| {
+        let g: Vec<O> = group.names.iter().map(|&n| syntax::lean_name(&mut rt.host, n)).collect();
         let g = lean_rt::prims::array::mk_array(&g);
+        let reference = syntax::to_lean(&mut rt.host, &group.reference);
         unsafe {
-            let pair = alloc_ctor(0, 2, 0);
-            ctor_set(pair, 0, g);
-            ctor_set(pair, 1, bx(*errors as usize));
-            pair
+            let rest = alloc_ctor(0, 2, 0);
+            ctor_set(rest, 0, bx(group.errors as usize));
+            ctor_set(rest, 1, reference);
+            let triple = alloc_ctor(0, 2, 0);
+            ctor_set(triple, 0, g);
+            ctor_set(triple, 1, rest);
+            triple
         }
     }).collect();
     let arr = lean_rt::prims::array::mk_array(&arr);
@@ -3119,7 +3137,7 @@ impl<C: Core> Elab<C> {
         let mut groups = std::mem::replace(&mut self.compile_queue, rest);
         // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
         // attempt added and then rolled back is not).
-        groups.retain(|(g, _)| g.iter().all(|&n| self.m.env().get(n).is_some()));
+        groups.retain(|group| group.names.iter().all(|&n| self.m.env().get(n).is_some()));
         let mut inlines = std::mem::take(&mut self.inline_marks);
         inlines.retain(|&(n, _, _)| self.m.env().get(n).is_some());
         let mut impls = std::mem::take(&mut self.implemented_by);
@@ -3129,7 +3147,8 @@ impl<C: Core> Elab<C> {
 
     /// Compile a published declaration group before elaborating its dependents.
     pub(super) fn compile_published(&mut self, names: &[Name]) -> R<()> {
-        self.compile_batch(&[(names.to_vec(), super::CompileErrors::Report)], &[], &[], false)
+        let group = super::CompileGroup { names: names.to_vec(), errors: super::CompileErrors::Report, reference: self.reference.clone() };
+        self.compile_batch(&[group], &[], &[], false)
     }
 
     /// Compile the executable part of recursive recovery within its synchronous attempt.
@@ -3139,7 +3158,7 @@ impl<C: Core> Elab<C> {
         self.compile_batch(&groups, &[], &[], true)
     }
 
-    fn compile_batch(&mut self, groups: &[(Vec<Name>, super::CompileErrors)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+    fn compile_batch(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
         // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own.
@@ -3157,7 +3176,7 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn lean_meta_compile_go(&mut self, groups: &[(Vec<Name>, super::CompileErrors)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+    fn lean_meta_compile_go(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
             return Ok(());
         }
@@ -3804,6 +3823,14 @@ impl<C: Core> Elab<C> {
         result
     }
 
+    pub(super) fn constructor_first(&mut self, cfg: &Stx, goals: &[u32]) -> R<bool> {
+        if cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0 {
+            return Ok(false);
+        }
+        let value = self.eval_tactic_config(cfg, goals, "Leap.constructorFirst")?;
+        Ok(unbx(value.0) != 0)
+    }
+
     pub(super) fn omega_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::omega_tac::OmegaConfig> {
         use super::omega_tac::OmegaConfig;
         if cfg.nargs() == 0 || (cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0) {
@@ -4306,6 +4333,110 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `recordExtraModUseFromDecl decl isMeta` under the current exporting view: the module declaring `decl`
+    /// (none of the current module), as a `meta` dependency when `is_meta` and `decl` is not itself `meta`, and the
+    /// modules `indirectModUseExt` gives for `decl`, each recorded when new to the module.
+    pub(in crate::elab) fn record_extra_mod_use_from_decl(&mut self, decl: crate::name::Name, is_meta: bool) -> R<()> {
+        let entries = self.extra_mod_uses_entries(decl, is_meta)?;
+        for &(module, exported, meta) in entries.iter() {
+            self.record_extra_mod_use_core(module, exported, meta);
+        }
+        Ok(())
+    }
+
+    /// The handler Lean's `expandEval` runs for a tactic of kind `kind` whose declaration it records: the latest
+    /// macro of the kind (`true`), else its latest tactic elaborator when that is not builtin (`false`).
+    pub(in crate::elab) fn lean_tactic_handler(&mut self, kind: crate::name::Name) -> R<Option<(crate::name::Name, bool)>> {
+        let key = (self.module, kind, self.active_namespaces_hash(), true);
+        if let Some(&h) = self.lean_handlers.get(&key) { return Ok(h); }
+        let h = self.lean_tactic_handler_uncached(kind)?;
+        self.lean_handlers.insert(key, h);
+        Ok(h)
+    }
+
+    fn active_namespaces_hash(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        for n in self.scope.active.iter() { n.hash(&mut h); }
+        h.finish()
+    }
+
+    fn lean_tactic_handler_uncached(&mut self, kind: crate::name::Name) -> R<Option<(crate::name::Name, bool)>> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+        let key = NameKey(syntax::lean_name(&mut meta.rt.host, kind));
+        let macros = std::mem::take(&mut meta.rt.host.macros);
+        let m = meta.applicable(Table::Macros, &macros, key).into_iter().next();
+        meta.rt.host.macros = macros;
+        let found = match m {
+            Some(f) => Some((f, true)),
+            None => {
+                let tactics = std::mem::take(&mut meta.rt.host.tactics);
+                let t = meta.applicable(Table::Tactics, &tactics, key).into_iter().next()
+                    .filter(|&f| !tactics.get(&key).into_iter().flatten().any(|e| e.0 == f && e.2 == usize::MAX));
+                meta.rt.host.tactics = tactics;
+                t.map(|f| (f, false))
+            }
+        };
+        let found = found.map(|(f, is_macro)| (meta.rt.name_of(f), is_macro));
+        drop(meta);
+        Ok(found.map(|(decl, is_macro)| (self.m.n(&decl), is_macro)))
+    }
+
+    /// The entries `recordExtraModUseFromDecl decl isMeta` makes under the current exporting view, memoized.
+    fn extra_mod_uses_entries(&mut self, decl: crate::name::Name, is_meta: bool) -> R<std::rc::Rc<[(crate::name::Name, bool, bool)]>> {
+        let key = (self.module, decl, is_meta, self.exporting());
+        if let Some(es) = self.extra_mod_uses_of.get(&key) {
+            return Ok(es.clone());
+        }
+        let es: std::rc::Rc<[_]> = self.extra_mod_uses_of_decl(decl, is_meta, key.3)?.into();
+        self.extra_mod_uses_of.insert(key, es.clone());
+        Ok(es)
+    }
+
+    /// Whether `record_extra_mod_use_from_decl decl is_meta` would add an entry the module does not have.
+    pub(in crate::elab) fn adds_extra_mod_uses(&mut self, decl: crate::name::Name, is_meta: bool) -> R<bool> {
+        let entries = self.extra_mod_uses_entries(decl, is_meta)?;
+        Ok(entries.iter().any(|&(m, x, meta)| !self.m.has_extra_mod_use(m, x, meta)))
+    }
+
+    /// Lean's `recordExtraModUse module isMeta` under the current exporting view: none for the current module.
+    pub(in crate::elab) fn record_extra_mod_use(&mut self, module: crate::name::Name, is_meta: bool) {
+        if module != self.module {
+            let exported = self.exporting();
+            self.record_extra_mod_use_core(module, exported, is_meta);
+        }
+    }
+
+    /// `recordExtraModUseCore`: the entry, when new to the module's `extraModUses`, added (Lean's `modifyEnv`).
+    pub(in crate::elab) fn record_extra_mod_use_core(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
+        if self.m.has_extra_mod_use(module, exported, meta) {
+            return;
+        }
+        let rec = crate::record::Record::ExtraModUse { module, exported, meta };
+        self.m.add_entry(&rec);
+        self.effects.entries.push(rec);
+    }
+
+    fn extra_mod_uses_of_decl(&mut self, decl: crate::name::Name, is_meta: bool, exporting: bool) -> R<Vec<(crate::name::Name, bool, bool)>> {
+        let module = self.module;
+        let Some(mut meta) = Meta::enter(self) else { return Ok(Vec::new()) };
+        let rt = &mut meta.rt;
+        let result = env::environment(rt, module).and_then(|env| {
+            let f = fun(rt, "Leap.extraModUsesOfDecl");
+            let name = syntax::lean_name(&mut rt.host, decl);
+            let out = rt.call(f, &[env.argument(rt, f, 0), name as u64, is_meta as u64, exporting as u64])? as O;
+            let entries = (0..unsafe { array_size(out) }).map(|i| unsafe {
+                let e = array_get(out, i);
+                let flags = ctor_get(e, 1);
+                (syntax::native_name(&mut rt.host, ctor_get(e, 0)), unbx(ctor_get(flags, 0)) != 0, unbx(ctor_get(flags, 1)) != 0)
+            }).collect();
+            unsafe { dec(out) };
+            Ok(entries)
+        });
+        drop(meta);
+        result.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
     /// `isMarkedMeta` for the native command's declarations and imported declarations.
     pub(super) fn is_marked_meta(&mut self, n: crate::name::Name) -> R<bool> {
         if self.marked_meta.contains(&n) { return Ok(true); }
@@ -4344,10 +4475,11 @@ impl<C: Core> Elab<C> {
             .map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
-    /// Options saved by the owner of a realization, read from the current environment.
-    pub(super) fn with_equation_options<T>(&mut self, decl: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    /// `eqnOptionsExt`'s entries for `decl` in the current module's Lean environment: the equation-affecting options
+    /// it was declared under that differ from their defaults.
+    fn saved_equation_options(&mut self, decl: Name) -> R<Vec<(String, String)>> {
         let module = self.module;
-        let Some(mut meta) = Meta::enter(self).filter(|_| file_build()) else { return f(self) };
+        let Some(mut meta) = Meta::enter(self).filter(|_| file_build()) else { return Ok(Vec::new()) };
         let rt = &mut meta.rt;
         let entries = (|| {
             let environment = env::environment(rt, module)?;
@@ -4360,23 +4492,52 @@ impl<C: Core> Elab<C> {
             }).collect::<Vec<_>>() })
         })();
         drop(meta);
-        let entries = entries.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?;
+        entries.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
+    /// Lean's `withEqnOptions decl`: `f` under the current options with `eqnAffectingOptions` reset to their defaults
+    /// and then set to the values saved for `decl`. `getEqnsFor?` runs so, and `mkEqns` makes the equations' statements
+    /// there, under the caller's other options.
+    pub(super) fn with_eqn_options<T>(&mut self, decl: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let entries = self.saved_equation_options(decl)?;
         let opts = *self.m.opts();
         let outer_scope = self.scope.options.clone();
-        // The realization context's options, those its owner was declared under, and then the saved equation options
-        // over them (`withEqnOptions`), whatever options the caller has.
-        if let Some((declared, scope)) = self.declaration_options.get(&decl).cloned() {
-            *self.m.opts_mut() = declared;
-            self.scope.options = scope;
-        }
-        for (key, value) in entries {
-            self.m.opts_mut().set(&key, &value);
-            self.scope.options.push((key, value));
-        }
+        self.set_eqn_options(entries);
         let result = f(self);
         self.scope.options = outer_scope;
         *self.m.opts_mut() = opts;
         result
+    }
+
+    /// `f` in the realization context of an equation of `decl` (`realizeConst`'s callback): the options `decl` was
+    /// declared under, then `withEqnOptions decl` over them, whatever options the caller has.
+    pub(super) fn with_equation_options<T>(&mut self, decl: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let entries = self.saved_equation_options(decl)?;
+        let opts = *self.m.opts();
+        let outer_scope = self.scope.options.clone();
+        if let Some((declared, scope)) = self.declaration_options.get(&decl).cloned() {
+            *self.m.opts_mut() = declared;
+            self.scope.options = scope;
+        }
+        self.set_eqn_options(entries);
+        let result = f(self);
+        self.scope.options = outer_scope;
+        *self.m.opts_mut() = opts;
+        result
+    }
+
+    /// `withEqnOptions`'s change of the options: `eqnAffectingOptions` at their defaults, then `saved` over them.
+    fn set_eqn_options(&mut self, saved: Vec<(String, String)>) {
+        const DEFAULTS: [(&str, &str); 3] = [
+            ("backward.eqns.nonrecursive", "true"),
+            ("backward.eqns.deepRecursiveSplit", "true"),
+            ("backward.defeqAttrib.useBackward", "false"),
+        ];
+        let defaults = DEFAULTS.iter().map(|&(k, v)| (k.to_owned(), v.to_owned()));
+        for (key, value) in defaults.chain(saved) {
+            self.m.opts_mut().set(&key, &value);
+            self.scope.options.push((key, value));
+        }
     }
 
     /// Lean's `addDecl` of an inductive block from a dependency's command elaborator: types `(name, type, ctors)` of
@@ -4524,11 +4685,102 @@ impl<C: Core> Elab<C> {
             return None;
         }
         Some(match self.core_macro(stx)? {
-            Ok(Some(x)) => Some(Ok(x.with_quotation_info(stx.synth_info()))),
+            Ok(Some(x)) => match self.record_term_macro(stx) {
+                Ok(()) => Some(Ok(x.with_quotation_info(stx.synth_info()))),
+                Err(e) => Some(Err(e)),
+            },
             Ok(None) => None,
             Err(e @ crate::meta::Ex::Error(_)) => Some(Err(e)),
             Err(_) => Some(crate::meta::err("core macro")),
         })
+    }
+
+    /// `liftMacroM`'s record of the macro `elabTermAux` expands the term `stx` with, before any elaborator of its kind,
+    /// where the native elaborator takes the term itself: the latest macro of the kind that does not reject it
+    /// (`expandMacroImpl?`), none when that one is builtin or one throws. The macros are tried on a copy of the
+    /// quotation state, only when one of them would record a dependency new to the module.
+    pub(in crate::elab) fn record_term_macro(&mut self, stx: &Stx) -> R<()> {
+        if !matches!(&*stx.0, crate::syntax::Node::Node(..)) {
+            return Ok(());
+        }
+        let candidates = self.macro_candidates(stx.kind());
+        let mut new = false;
+        for &(_, builtin, decl) in candidates.iter() {
+            if !builtin && self.adds_extra_mod_uses(decl, true)? {
+                new = true;
+                break;
+            }
+        }
+        if !new {
+            return Ok(());
+        }
+        let applied = self.without_modifying_quot(|me| me.first_expanding_macro(stx, &candidates));
+        match applied {
+            Some((false, decl)) => self.record_extra_mod_use_from_decl(decl, true),
+            _ => Ok(()),
+        }
+    }
+
+    /// The macros of `kind` that apply in the current scope, the latest first: their functions, whether builtin, and
+    /// their declarations.
+    pub(in crate::elab) fn macro_candidates(&mut self, kind: crate::name::Name) -> std::rc::Rc<[(u32, bool, crate::name::Name)]> {
+        let key = (self.module, kind, self.active_namespaces_hash());
+        if let Some(c) = self.macro_candidates_of.get(&key) {
+            return c.clone();
+        }
+        let found: Vec<(u32, bool, String)> = match Meta::enter(self) {
+            None => Vec::new(),
+            Some(mut meta) => {
+                let k = NameKey(syntax::lean_name(&mut meta.rt.host, kind));
+                let table = std::mem::take(&mut meta.rt.host.macros);
+                let fs = meta.applicable(Table::Macros, &table, k);
+                let found = fs.into_iter().map(|f| {
+                    let builtin = table.get(&k).into_iter().flatten().any(|e| e.0 == f && e.2 == usize::MAX);
+                    (f, builtin, meta.rt.name_of(f))
+                }).collect();
+                meta.rt.host.macros = table;
+                found
+            }
+        };
+        let c: std::rc::Rc<[_]> = found.into_iter().map(|(f, b, d)| (f, b, self.m.n(&d))).collect::<Vec<_>>().into();
+        self.macro_candidates_of.insert(key, c.clone());
+        c
+    }
+
+    /// `expandEval`'s record of the macro of tactic kind `kind` declared in `module`, for a native evaluation of the
+    /// alternative that macro expands to, as it is about to run.
+    pub(in crate::elab) fn record_macro_alternative(&mut self, kind: crate::name::Name, module: &str) -> R<()> {
+        let module = self.m.n(module);
+        let candidates = self.macro_candidates(kind);
+        for &(_, _, decl) in candidates.iter() {
+            if self.extra_mod_uses_entries(decl, false)?.first().is_some_and(|e| e.0 == module) {
+                return self.record_extra_mod_use_from_decl(decl, true);
+            }
+        }
+        Ok(())
+    }
+
+    /// The first of `candidates` whose expansion of `stx` succeeds, with whether it is builtin; none when all reject
+    /// it or one throws.
+    fn first_expanding_macro(&mut self, stx: &Stx, candidates: &[(u32, bool, crate::name::Name)]) -> Option<(bool, crate::name::Name)> {
+        let mut meta = Meta::enter(self)?;
+        let lstx = syntax::to_lean(&mut meta.rt.host, stx);
+        let mut found = None;
+        for &(f, builtin, decl) in candidates {
+            inc(lstx);
+            match meta.expand_one(f, lstx) {
+                Ok(Some(e)) => {
+                    dec(e);
+                    found = Some((builtin, decl));
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => break,
+            }
+        }
+        dec(lstx);
+        drop(meta);
+        found
     }
 
     /// The expansion by the imported macros run by the meta layer.
@@ -4544,16 +4796,22 @@ impl<C: Core> Elab<C> {
             return None;
         }
         let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-        let out = match meta.expand(lstx) {
-            Ok(Some(e)) => {
+        let (out, decl) = match meta.expand(lstx) {
+            Ok(Some((e, decl))) => {
                 let s = syntax::of_lean(&mut meta.rt.host, e);
                 dec(e);
-                Some(Ok(s))
+                (Some(Ok(s)), decl)
             }
-            Ok(None) => None,
-            Err(e) => Some(Err(e.into_ex())),
+            Ok(None) => (None, None),
+            Err(e) => (Some(Err(e.into_ex())), None),
         };
         drop(meta);
+        // `liftMacroM` records the macro it expanded with.
+        if let Some(decl) = decl
+            && let Err(e) = self.record_extra_mod_use_from_decl(decl, true)
+        {
+            return Some(Err(e));
+        }
         out
     }
 
@@ -4610,6 +4868,27 @@ impl<C: Core> Elab<C> {
         result.map_err(|Trap(t)| crate::meta::Ex::error(t))
     }
 
+    /// `elabAttr`'s record of the declaration registering attribute `name` with a regular `initialize`.
+    pub(super) fn record_attribute_use(&mut self, name: crate::name::Name) -> R<()> {
+        let module = self.module;
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let result = env::environment(rt, module).and_then(|env| {
+            let name = syntax::lean_name(&mut rt.host, name);
+            let f = fun(rt, "Leap.regularAttributeRef");
+            let out = rt.call_borrowing(f, &[env.0 as u64, name as u64])? as O;
+            let r = if out == bx(0) { None } else { Some(syntax::native_name(&mut rt.host, unsafe { ctor_get(out, 0) })) };
+            dec(out);
+            Ok(r)
+        });
+        drop(meta);
+        match result {
+            Ok(Some(decl)) => self.record_extra_mod_use_from_decl(decl, true),
+            Ok(None) => Ok(()),
+            Err(Trap(e)) => err(e),
+        }
+    }
+
     pub(super) fn check_attribute_use(&mut self, name: crate::name::Name) -> R<()> {
         let module = self.module;
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
@@ -4648,10 +4927,9 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    pub(super) fn lean_fixed_term(&mut self, stx: &Stx, expected: Option<crate::expr::Expr>) -> R<crate::expr::Expr> {
-        let mut meta = Meta::enter(self).expect("interpreted fixed elaborator belongs to the active Lean runtime");
-        let name = "Lean.Elab.Term.elabFixedTermElab";
-        let f = meta.rt.find_str(name).expect("Lean.Elab.Term.elabFixedTermElab");
+    pub(super) fn lean_builtin_term(&mut self, name: &str, stx: &Stx, expected: Option<crate::expr::Expr>) -> R<crate::expr::Expr> {
+        let Some(mut meta) = Meta::enter(self) else { return Err(crate::meta::Ex::UnsupportedSyntax) };
+        let f = meta.rt.find_str(name).ok_or_else(|| crate::meta::Ex::error(format!("missing term elaborator {name}")))?;
         meta.lean_meta_term_go(name, stx, expected, &[f])
     }
 
@@ -4789,7 +5067,7 @@ fn m_expand_macro<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::inte
     dec(a[1] as O);
     let r = meta.expand(a[0] as O).map_err(|e| Trap(e.message))?;
     let opt = match r {
-        Some(e) => unsafe {
+        Some((e, _)) => unsafe {
             let o = alloc_ctor(1, 1, 0);
             ctor_set(o, 0, e);
             o

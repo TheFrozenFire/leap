@@ -659,6 +659,10 @@ impl<C: Core> Elab<C> {
         self.module_macros = Default::default();
         self.command_aux_name_idx = 1;
         self.module_aux_lemmas.clear();
+        self.extra_mod_uses_of.clear();
+        self.lean_handlers.clear();
+        self.macro_candidates_of.clear();
+        self.native_tactic_unhandled = false;
         self.effects = CommandEffects::default();
     }
 
@@ -2119,6 +2123,7 @@ impl<C: Core> Elab<C> {
             if me.in_file {
                 me.check_attribute_use(name)?;
             }
+            me.record_attribute_use(name)?;
             Ok(instance)
         })
     }

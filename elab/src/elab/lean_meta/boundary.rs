@@ -223,7 +223,7 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     if !super::file_build() { return Ok(Ok(())); }
     // A Lean caller can compile code using these constants before the command ends.
     let e = rt.elab();
-    let groups: Vec<_> = e.compile_queue.extract_if(.., |(group, _)| group.iter().all(|n| names.contains(n))).collect();
+    let groups: Vec<_> = e.compile_queue.extract_if(.., |group| group.names.iter().all(|n| names.contains(n))).collect();
     let inlines: Vec<_> = e.inline_marks.extract_if(.., |(n, _, _)| names.contains(n)).collect();
     let impls: Vec<_> = e.implemented_by.extract_if(.., |(n, _)| names.contains(n)).collect();
     if groups.is_empty() && inlines.is_empty() && impls.is_empty() { return Ok(Ok(())); }
@@ -2036,6 +2036,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], entry: CommandEntry) -
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
     // terms: `Elab::reset` defers to the command the Lean code runs in).
     let outer = rt.host.sync.suspend();
+    let outer_indices = state::replace_projection_counters(rt, (0, 0));
     let command = std::mem::replace(&mut rt.host.command, false);
     // The caller's `suppressElabErrors` (`Command.Context`) is the command's.
     let outer_suppress = std::mem::replace(&mut rt.elab().suppress_elab_errors, suppress);
@@ -2050,6 +2051,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], entry: CommandEntry) -
     rt.host.forward_depth = forward_depth;
     rt.host.command = command;
     rt.elab().suppress_elab_errors = outer_suppress;
+    state::replace_projection_counters(rt, outer_indices);
     rt.host.sync.resume(outer);
     // The parser entries of the command: also those of a command Lean code runs this one in.
     let entries = std::mem::replace(&mut rt.host.forwarded_parser_entries, outer_parser_entries);
@@ -3588,11 +3590,11 @@ mod expression_tests {
             for (name, query) in [("search_yes", find_in::<Native> as Prim<H<Native>>), ("search_found", find_ext_in::<Native>)] {
                 let function = rt.fun_id(lean_rt::images::mk_name(name));
                 let predicate = unsafe { alloc_closure(function as usize, 1, 0) };
-                let before = unsafe { (*input).rc };
+                let before = unsafe { ref_count(input) };
                 let result = query(rt, &[predicate as u64, input as u64]).unwrap() as O;
                 assert_eq!(unsafe { ctor_get(result, 0) }, input);
                 dec(result);
-                assert_eq!(unsafe { (*input).rc }, before);
+                assert_eq!(unsafe { ref_count(input) }, before);
                 dec(predicate);
             }
             dec(input);
@@ -3773,13 +3775,13 @@ mod expression_tests {
                         inc(module);
                         let expected = rt.call_ir(f, &args).unwrap() as O;
                         lean_rt::obj::set_heartbeats(now);
-                        let references = (*ctx).rc;
+                        let references = ref_count(ctx);
                         let actual = check_system(rt, &args).unwrap() as O;
                         assert_eq!(tag(expected), tag(actual), "cancel {cancel}, init {init}, max {max}, now {now}");
                         if tag(expected) == 0 { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); }
                         else { assert_eq!(obj_tag(ctor_get(expected, 0)), obj_tag(ctor_get(actual, 0))); }
                         dec(actual);
-                        assert_eq!((*ctx).rc, references, "checkSystem retained its caller's context");
+                        assert_eq!(ref_count(ctx), references, "checkSystem retained its caller's context");
                         dec(expected);
                     }
                     ctor_set(cold, 10, bx(0)); dec(value); dec(tk);

@@ -48,7 +48,7 @@ fn congr_view<C: Core>(rt: &mut Rt<H<C>>, state: env::State) -> R<CongrView> {
     type CongrEntries = Array<Prod<LeanName, List<Any>>>;
 
     // Persistent values belong to their image, so this cache can retain only reference-counted states.
-    let cacheable = !is_scalar(state.0) && unsafe { (*state.0).rc != 0 };
+    let cacheable = !is_scalar(state.0) && unsafe { !is_persistent(state.0) };
     if cacheable && let Some((source, view)) = &rt.host.simp_congr_cache && source.0 == state.0 {
         return Ok(view.clone());
     }
@@ -726,7 +726,7 @@ fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: O, env
 fn cached_simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, sp_bases: &[(O, env::State)]) -> Result<Rc<SimprocsOf>, String> {
     // A reference-counted state, held by the cache, keeps its address while the entry lives; a persistent one can be
     // reclaimed with its environment, so it is converted on each call.
-    let cached = unsafe { (*sp).rc != 0 };
+    let cached = unsafe { ref_count(sp) != 0 };
     // Equal wrappers share their immutable trees. The source reference keeps those trees alive; the default-set
     // interpretation is recomputed under the current environment's registry.
     let default = default_simprocs(sp, sp_bases);
@@ -1121,7 +1121,10 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta:
     installed?;
     let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) })
         .map_err(|e| crate::meta::Ex::error(format!("meta layer: {}", e.0)))?;
-    rt.elab().simp_catching_runtime(&mut m.ctx, e)
+    let r = rt.elab().simp_catching_runtime(&mut m.ctx, e)?;
+    // `mainCore`'s `recordSimpUses`.
+    rt.elab().record_simp_uses(&m.ctx)?;
+    Ok(r)
 }
 
 /// A `Simp.Result`.

@@ -425,6 +425,22 @@ mod tests {
         }
     }
     #[test]
+    fn pinned_arithmetic_packages_use_only_theorem_opaque_entries() {
+        for source in REFERENCES {
+            let mut document = crate::json::Document::default();
+            let mut theorems = 0;
+            for (line_number, line) in source.lines().enumerate() {
+                if let crate::ingest::Record::Other(fields) =
+                    crate::ingest::decode(&mut document, line).unwrap()
+                {
+                    assert!(fields.get("opaque").is_none(), "opaque at line {}", line_number + 1);
+                    theorems += usize::from(fields.get("thm").is_some());
+                }
+            }
+            assert!(theorems > 0);
+        }
+    }
+    #[test]
     fn shift_left_authorizes_without_certificate_support() {
         for source in REFERENCES {
             let mut reference = Reference::load(source);

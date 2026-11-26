@@ -96,6 +96,11 @@ fn evaluated_command_actions_elaborate_in_the_restored_environment() {
     check_project(&[("CompPoly", include_str!("fixtures/eval_generated_commands.lean"))]);
 }
 
+#[test]
+fn by_elab_runs_bracketed_and_indented_sequences() {
+    check_project(&[("Aeneas", include_str!("fixtures/by_elab.lean"))]);
+}
+
 /// Lean tactic code that realizes a definition's equations natively, restores the state from before it and uses them
 /// natively again finds the realization.
 #[test]
@@ -193,6 +198,11 @@ fn kernel_rejects_projection_indices_wider_than_u32() {
 #[test]
 fn fresh_contexts_name_metavariables_from_their_counters() {
     check_project(&[("CompPoly", include_str!("fixtures/fresh_context_names.lean"))]);
+}
+
+#[test]
+fn forwarded_declarations_have_fresh_metavariable_counters() {
+    check_project(&[("CompPoly", include_str!("fixtures/forwarded_declaration_indices.lean"))]);
 }
 
 /// Restoring a saved state brings back its pending synthetic metavariables when the metavariable context is unchanged
@@ -400,6 +410,13 @@ fn fun_argument_keeps_beta_redex() {
 #[test]
 fn subst_level_keeps_its_instantiation() {
     check_project(&[("CompPoly", include_str!("fixtures/subst_level_unsimplified.lean"))]);
+}
+
+/// A macro of a module with no recorded use records one, which drops the instance cache: the body synthesizes an
+/// instance the header did again.
+#[test]
+fn extra_mod_use_drops_instance_cache() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_use_cache.lean"))]);
 }
 
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
@@ -1124,6 +1141,12 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// Compiled code that applies an erased proof gets the erased value back.
+#[test]
+fn erased_proof_application() {
+    check_project(&[("CompPoly", include_str!("fixtures/erased_proof_application.lean"))]);
+}
+
 /// `suppress_compilation`'s local command elaborator of declarations, a dependency's, elaborates the module's
 /// declarations as stock does: a declaration named `A.b` inside namespace `A`, each `def` noncomputable, and the local
 /// attributes Lean's `elabDeclaration` gives in force.
@@ -1315,6 +1338,13 @@ fn dsimp_visits_assigned_metavariable_lambdas() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_binder_domain_backward_rfl.lean"))]);
 }
 
+/// A function's parameter dependencies take its result type unreduced: simp realizes no `congr_simp` theorem for an
+/// abbreviation whose result type mentions its instance argument.
+#[test]
+fn congr_simp_result_dependencies_use_the_unreduced_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/congr_simp_result_type_unreduced.lean"))]);
+}
+
 /// A `simp` argument that fails to elaborate is dropped with the messages its elaboration logged.
 #[test]
 fn failed_simp_argument_drops_its_messages() {
@@ -1341,4 +1371,59 @@ fn offset_check_leaves_the_right_side_alone() {
 #[test]
 fn tactics_start_on_the_unsolved_goals() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
+}
+
+/// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
+#[test]
+fn compile_errors_at_the_declaration_reference() {
+    check_project(&[("CompPoly", include_str!("fixtures/compile_error_reference.lean"))]);
+}
+
+/// An `Elab.step` trace prints a missing expected type as `<not-available>`.
+#[test]
+fn elab_step_trace_prints_missing_expected_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/elab_step_trace_no_expected_type.lean"))]);
+}
+
+/// The tactic `if` tags its branch goals as its expansion's `refine` does.
+#[test]
+fn tactic_if_tags_its_branches_as_refine() {
+    check_project(&[("CompPoly", include_str!("fixtures/tactic_if_branch_tags.lean"))]);
+}
+
+/// An anonymous `replace` clears the `this` it shadows.
+#[test]
+fn replace_clears_the_hypothesis_it_shadows() {
+    check_project(&[("CompPoly", include_str!("fixtures/replace_clears_this.lean"))]);
+}
+
+/// Equation statements are made under the options of the caller that first asks for them, with only the equation
+/// options reset (`withEqnOptions`); their proofs under the definition's options.
+#[test]
+fn eqn_statements_use_caller_options() {
+    check_project(&[("CompPoly", include_str!("fixtures/eqn_statement_caller_options.lean"))]);
+}
+
+/// A source with CRLF line endings parses as its LF form.
+#[test]
+fn crlf_sources_parse_as_lf() {
+    check_project(&[("CompPoly", include_str!("fixtures/crlf_source.lean"))]);
+}
+
+/// `interpreter.prefer_native` is a known option.
+#[test]
+fn interpreter_prefer_native_is_an_option() {
+    check_project(&[("CompPoly", include_str!("fixtures/interpreter_prefer_native_option.lean"))]);
+}
+
+/// `decide +kernel` gets the kernel's verdict on its lemma within the tactic.
+#[test]
+fn decide_kernel_checks_its_lemma_in_the_tactic() {
+    check_project(&[("CompPoly", include_str!("fixtures/decide_kernel_verdict.lean"))]);
+}
+
+/// `Meta.check`'s application type mismatch prints in the local context it was thrown in.
+#[test]
+fn check_app_type_mismatch_in_its_context() {
+    check_project(&[("CompPoly", include_str!("fixtures/check_app_type_mismatch_context.lean"))]);
 }

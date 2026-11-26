@@ -553,7 +553,7 @@ impl<C: Core> Sync<C> {
 
 /// Whether Lean code holds the context `obj` besides the version's reference.
 fn held(obj: O) -> bool {
-    !is_scalar(obj) && unsafe { (*obj).rc != 1 }
+    !is_scalar(obj) && unsafe { ref_count(obj) != 1 }
 }
 
 fn kind_byte(k: MKind) -> u64 {
@@ -1027,6 +1027,14 @@ fn projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, usize) {
     };
     let sync = &mut rt.host.sync;
     (sync.expr_indices.reserve_base(exprs), sync.level_indices.reserve_base(levels))
+}
+
+/// Finish numbering the retained declarations, then switch the counters without changing their indices.
+pub(super) fn replace_projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>, counters: (usize, usize)) -> (usize, usize) {
+    let previous = projection_counters(rt);
+    rt.host.sync.expr_indices.next = counters.0;
+    rt.host.sync.level_indices.next = counters.1;
+    previous
 }
 
 /// An empty projection at the native depth, with the next indices available to Lean.
