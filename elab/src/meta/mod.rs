@@ -272,7 +272,6 @@ pub enum LeanThrow {
     SubstInvalidEq,
     ChangeDefEq,
     ShowDefEq { many: bool },
-    MutualCodomain,
     DefEqAttr { private: bool },
     /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
     ResolveLVal,
@@ -388,7 +387,6 @@ impl LeanThrow {
             LeanThrow::SimpaMismatch => "Leap.throwSimpaMismatch",
             LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
             LeanThrow::SimpaClose => "Leap.throwSimpaClose",
-            LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
             LeanThrow::DefEqAttr { .. } => "Leap.throwDefEqAttr",
             LeanThrow::ResolveLVal => "Leap.throwResolveLVal",
             LeanThrow::DottedAtomic(_) => "Leap.throwDottedAtomic",
