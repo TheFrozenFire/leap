@@ -3553,6 +3553,7 @@ inductive StructureTracePart where
   | defaultVal (e : Expr) (deps : Array Name)
   | exception (ex : Exception)
   | stxs (ss : Array Syntax)
+  | goal (e : Expr)
 
 private def StructureTracePart.message : StructureTracePart → TermElabM MessageData
   | .text s => return m!"{s}"
@@ -3582,6 +3583,7 @@ private def StructureTracePart.message : StructureTracePart → TermElabM Messag
     let deps : NameSet := deps.foldl (init := {}) fun s n => s.insert n
     return inlineExpr e ++ (if deps.isEmpty then m!"" else m!"(depends on fields {deps.toArray})")
   | .exception ex => return ex.toMessageData
+  | .goal e => return .ofGoal e.mvarId!
 
 /-- Result, time counters and children of a native execution of a traced action. -/
 structure NativeTraceNode where
@@ -3864,7 +3866,8 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (backward.isDefEq.lazyWhnfCore.get opts), toString (backward.isDefEq.lazyProjDelta.get opts),
   toString (backward.isDefEq.implicitBump.get opts), toString (backward.isDefEq.throwOnStuckAfterApp.get opts),
   toString (backward.isDefEq.respectTransparency.instanceSearchTypes.get opts),
-  toString (backward.whnf.reducibleClassField.get opts), toString (backward.synthInstance.canonInstances.get opts)]
+  toString (backward.whnf.reducibleClassField.get opts), toString (backward.synthInstance.canonInstances.get opts),
+  toString (Lean.Meta.simp.rfl.checkTransparency.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]
