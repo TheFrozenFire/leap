@@ -822,12 +822,11 @@ impl<C: Core> Elab<C> {
         };
         let mut t = self.wrap_auto_params(t, 0, &auto_params);
         self.structure_trace(&[TracePart::Text("constructor type before reductions:"), TracePart::Indent(t)])?;
-        if !members.ancestors.is_empty() {
-            // `mkCtor` puts the entire constructor type in field normal form once every parent is known.
-            let ancestors: Vec<_> = members.ancestors.iter().map(|p| p.s).collect();
-            t = self.reduce_field_projs(t, &ancestors);
-            t = self.eta_struct_reduce(t, &ancestors)?;
-        }
+        // `mkCtor` puts the entire constructor type in field normal form once every parent is known, which also
+        // head-beta-reduces its binder types when the structure has no parents.
+        let ancestors: Vec<_> = members.ancestors.iter().map(|p| p.s).collect();
+        t = self.reduce_field_projs(t, &ancestors);
+        t = self.eta_struct_reduce(t, &ancestors)?;
         self.structure_trace(&[TracePart::Text("constructor type after reductions:"), TracePart::Indent(t)])?;
         if self.m.opts().trace_structure {
             let full = self.m.mk_forall(struct_params, t)?;
@@ -1736,7 +1735,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `reduceFieldProjs`: applications of projection functions of the structures `ancestors` to their
-    /// constructors reduced to the field, bottom-up, each result visited again.
+    /// constructors reduced to the field, bottom-up, each result visited again. As `Meta.transform` rebuilds binders
+    /// with `mkLambdaFVars`/`mkForallFVars`, whose `mkBinding` head-beta-reduces each binder type, lambda and forall
+    /// binder types come out head-beta-reduced (a `let`'s type does not: `mkLetFVars` keeps it).
     pub(super) fn reduce_field_projs(&mut self, e: Expr, ancestors: &[Name]) -> Expr {
         self.reduce_parent_projs(e, ProjectionParents::Constructors(ancestors))
     }
@@ -1764,11 +1765,13 @@ impl<C: Core> Elab<C> {
             }
             E::Lam(x, bi, t, b) => {
                 let t = self.reduce_field_projs_go(t, ancestors, cache);
+                let t = self.m.st().head_beta(t);
                 let b = self.reduce_field_projs_go(b, ancestors, cache);
                 self.m.st().lam(x, bi, t, b)
             }
             E::Pi(x, bi, t, b) => {
                 let t = self.reduce_field_projs_go(t, ancestors, cache);
+                let t = self.m.st().head_beta(t);
                 let b = self.reduce_field_projs_go(b, ancestors, cache);
                 self.m.st().pi(x, bi, t, b)
             }
