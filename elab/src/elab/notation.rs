@@ -84,7 +84,6 @@ impl<C: Core> Elab<C> {
         if stx.is_ident()
             || k == kk.app
             || k == kk.proj
-            || k == kk.explicit
             || k == kk.dot_ident
             || k == kk.explicit_univ
             || k == kk.choice
@@ -96,12 +95,6 @@ impl<C: Core> Elab<C> {
             // Lean's `elabPipeProj`, under `universeConstraintsCheckpoint`.
             if k == kk.pipe_proj {
                 return self.universe_constraints_checkpoint(|me| me.elab_atom(stx, expected));
-            }
-            if k == kk.explicit && !stx.arg(1).is_ident() && stx.arg(1).kind() != kk.explicit_univ && stx.arg(1).kind() != kk.proj {
-                let term = stx.arg(1);
-                // Lean's `elabExplicit` strips the parentheses of `@(term)` before disabling implicit lambdas.
-                let term = if term.kind() == kk.paren { term.arg(1) } else { term };
-                return self.elab_term(&term, expected, true, false);
             }
             return self.elab_atom(stx, expected);
         }
@@ -128,7 +121,13 @@ impl<C: Core> Elab<C> {
             return self.elab_dispatch(stx, expected);
         }
         if k == kk.explicit {
-            return self.elab_term(&stx.arg(1), expected, true, false);
+            if self.explicit_app_head(stx).is_some() {
+                return self.elab_atom(stx, expected);
+            }
+            // Lean's `elabExplicit` strips parentheses before disabling implicit lambdas.
+            let term = stx.arg(1);
+            let term = if term.kind() == kk.paren { term.arg(1) } else { term };
+            return self.elab_term(&term, expected, true, false);
         }
         if k == kk.hole {
             return self.elab_hole(stx, expected);
