@@ -1044,3 +1044,13 @@ fn inline_proofs_compare_free() {
     let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
     assert_eq!(row["compatible"], true, "{row}\n{stderr}");
 }
+
+/// A double-quoted name in an exported declaration resolves outside the exporting scope, as stock's does: it may name
+/// a constant the module only meta-imports.
+#[test]
+fn quoted_names_resolve_outside_the_exporting_scope() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/quoted_name_meta_import_producer.lean")),
+        ("CompPoly", include_str!("fixtures/quoted_name_meta_import.lean")),
+    ]);
+}
