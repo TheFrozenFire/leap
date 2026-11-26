@@ -446,6 +446,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             Status::Failed { stage: "stand-in", command: None, line: None, kind: None,
                 reason: row["reason"].as_str().unwrap_or("using checked stock stand-in").into() }
         } else if toolchain {
+            // The stand-in sees the module's view, as after a build of it.
+            enter_module(&mut cx, m);
             Status::Failed { stage: "stand-in", command: None, line: None, kind: None, reason: "a module of the toolchain: stock's".into() }
         } else {
             recovery.enter(m, Phase::Build);
@@ -1151,7 +1153,8 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     }
     let first = meta.env.len();
     // Reserved names stock's constants mention and our build of the modules before did not realize, realized as Lean
-    // realizes them on demand: a sparse `casesOn`'s `else_eq`, right after the stand-in's own sparse `casesOn`.
+    // realizes them on demand: a sparse `casesOn`'s `else_eq` (and the `casesOn`, when no import has it), right after the
+    // stand-in's own sparse `casesOn`.
     let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
     let mut after_own = rustc_hash::FxHashSet::default();
     for n in mentioned(&cx.e.m.st, &consts) {
@@ -1166,6 +1169,12 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
         if own.contains(&s) {
             after_own.insert(s);
             continue;
+        }
+        // The sparse `casesOn` itself, when no import declares it: stock realized it where a module first needed it.
+        if cx.e.m.find(s).is_none() {
+            let si = cx.e.m.info.sparse_cases_on[&s].clone();
+            let c = cx.e.sparse_cases_on_decl(s, si.ind, &si.ctors).map_err(|e| format!("{e:?}"))?;
+            cx.e.m.add_const(c, Exported::AsIs);
         }
         let c = cx.e.sparse_cases_on_eq_decl(s).map_err(|e| format!("{e:?}"))?;
         cx.e.m.add_const(c, Exported::AsIs);
