@@ -37,7 +37,7 @@ impl<C: Core> Elab<C> {
         }
         let Some(k) = self.m.find(t).cloned() else { return err("unknown inductive type") };
         let Kind::Induct { ctors, .. } = &k.kind else { return Ok(()) };
-        if k.unsafe_ || self.is_inductive_predicate_name(t) {
+        if k.unsafe_ || self.is_inductive_predicate_name(t)? {
             return Ok(());
         }
         for c in ctors.clone() {
@@ -72,7 +72,7 @@ impl<C: Core> Elab<C> {
         let mut params = Vec::new();
         let mut t = ty;
         for _ in 0..nparams {
-            let tw = self.m.whnf(t);
+            let tw = self.m.whnf(t)?;
             let E::Pi(x, bi, d, b) = self.m.st_ref().get(tw) else { return err("constructor type") };
             let v = self.m.push_local(x, d, None, bi, false);
             params.push(v);
@@ -84,7 +84,7 @@ impl<C: Core> Elab<C> {
         let mut fresh = Vec::new();
         let mut t = rest;
         for &a1 in &args1 {
-            let tw = self.m.whnf(t);
+            let tw = self.m.whnf(t)?;
             let E::Pi(x, _, d, b) = self.m.st_ref().get(tw) else { return err("unexpected constructor type") };
             if self.occurs_or_in_type(a1, result) {
                 args2.push(a1);
@@ -191,14 +191,14 @@ impl<C: Core> Elab<C> {
         fixed.extend(&s.args1);
         fixed.extend(&s.args2);
         for a in fixed {
-            let tw = self.m.whnf(t);
+            let tw = self.m.whnf(t)?;
             let E::Pi(_, _, _, b) = self.m.st_ref().get(tw) else { return err("injectivity: noConfusion's type") };
             e = self.m.st().app(e, a);
             t = self.m.st().instantiate1(b, a);
         }
         // The equations: the constructor one is `h`, the others (indices, equal here) by reflexivity.
         loop {
-            let tw = self.m.whnf(t);
+            let tw = self.m.whnf(t)?;
             let E::Pi(_, _, d, b) = self.m.st_ref().get(tw) else { return err("injectivity: noConfusion's type") };
             if !self.m.st_ref().has_loose_bvar(b, 0) && !self.is_eq_like(d) {
                 break;
@@ -214,7 +214,7 @@ impl<C: Core> Elab<C> {
             e = self.m.st().app(e, a);
             t = self.m.st().instantiate1(b, a);
         }
-        let tw = self.m.whnf(t);
+        let tw = self.m.whnf(t)?;
         let E::Pi(_, _, kty, _) = self.m.st_ref().get(tw) else { return err("injectivity: noConfusion's continuation") };
         // `k`: from the field equations to the conjunction.
         let saved = self.m.lctx();
@@ -242,12 +242,12 @@ impl<C: Core> Elab<C> {
     /// equation).
     fn heq_of_eq_if(&mut self, d: Expr, h: Expr, ht: Expr) -> R<Option<Expr>> {
         let (eq, heq) = (self.m.n("Eq"), self.m.n("HEq"));
-        let ht = self.m.whnf(ht);
+        let ht = self.m.whnf(ht)?;
         let (f, args) = self.m.st().app_args(ht);
         if self.m.st_ref().const_name(f) != Some(eq) || args.len() != 3 {
             return Ok(None);
         }
-        let dw = self.m.whnf(d);
+        let dw = self.m.whnf(d)?;
         let (g, _) = self.m.st().app_args(dw);
         if self.m.st_ref().const_name(g) != Some(heq) {
             return Ok(None);

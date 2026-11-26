@@ -231,7 +231,7 @@ impl<C: Core> Elab<C> {
                     && self.m.info().matchers.contains_key(&c)
                     && match stop {
                         MatcherStop::Only(m) => m == c,
-                        MatcherStop::Reducing => matches!(self.m.reduce_matcher(e), crate::meta::whnf::Matcher::Reduced(_)),
+                        MatcherStop::Reducing => matches!(self.m.reduce_matcher(e)?, crate::meta::whnf::Matcher::Reduced(_)),
                         MatcherStop::None => false,
                     }
                 {
@@ -278,14 +278,14 @@ impl<C: Core> Elab<C> {
     fn arrow_at(&mut self, f: Expr, args: &[Expr]) -> R<bool> {
         let app = self.m.st().apps(f, args);
         let t = self.m.infer(app)?;
-        let t = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t));
+        let t = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t))?;
         Ok(matches!(self.m.st_ref().get(t), E::Pi(_, _, _, b) if self.m.st_ref().ex.lbr(b) == 0))
     }
 
     /// `mkCongrSimpCore?`'s `mk?`: the theorem's statement and proof.
     pub(super) fn mk_congr_simp(&mut self, f: Expr, backs: &[Vec<usize>], kinds: &[Kind], subsingleton_rhs: BI) -> R<Option<(Expr, Expr)>> {
         let ft = self.m.infer(f)?;
-        let (lhss, _) = self.forall_bounded_clean(ft, kinds.len());
+        let (lhss, _) = self.forall_bounded_clean(ft, kinds.len())?;
         if lhss.len() != kinds.len() {
             return Ok(None);
         }
@@ -399,7 +399,7 @@ impl<C: Core> Elab<C> {
 
     fn congr_simp_proof_go(&mut self, ty: Expr, kinds: &[Kind], i: usize) -> R<Expr> {
         if i == kinds.len() {
-            let Some((alpha, lhs, _)) = self.match_eq(ty) else { return crate::meta::err("congr_simp: an equation expected") };
+            let Some((alpha, lhs, _)) = self.match_eq(ty)? else { return crate::meta::err("congr_simp: an equation expected") };
             let u = self.m.get_level(alpha)?;
             return Ok(self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]));
         }

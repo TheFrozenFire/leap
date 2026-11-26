@@ -233,7 +233,7 @@ impl<C: Core> Elab<C> {
             return self.throw_msg(crate::md!["Failed to eliminate ", old, " from:", crate::meta::msg_data::MsgData::Indent(e2)]);
         }
         let t = self.m.infer(e2)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         if let Some(call) = self.is_rec_call(rc, t) {
             let ih = self.mk_expected_type_hint(e2, t)?;
             st.borrow_mut().ihs.push(ih);
@@ -266,7 +266,7 @@ impl<C: Core> Elab<C> {
                 &mut |me, _, alt_type, _, alt| {
                     me.scoped(|me| {
                         let (old2, alt) = me.lambda_telescope1(alt)?;
-                        let (new2, _) = me.forall_bounded(alt_type, 1);
+                        let (new2, _) = me.forall_bounded(alt_type, 1)?;
                         let new2 = new2[0];
                         let ihs = me.m_exec(st, |me| me.fold_and_collect(st, old2, new2, rc, alt))?;
                         let ih = me.pprod_mk(Level(0), &ihs)?;
@@ -451,8 +451,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `Meta.mkEqMPR` (`Eq.mpr h e`).
     fn mk_eq_mpr(&mut self, h: Expr, e: Expr) -> R<Expr> {
         let ht = self.m.infer(h)?;
-        let Some((t, a, b)) = self.match_eq(ht) else { return err("mkEqMPR: equality expected") };
-        let t = self.whnf_d(t);
+        let Some((t, a, b)) = self.match_eq(ht)? else { return err("mkEqMPR: equality expected") };
+        let t = self.whnf_d(t)?;
         let E::Sort(u) = self.m.st_ref().get(t) else { return err("mkEqMPR: equality of types expected") };
         Ok(self.mk_const_app("Eq.mpr", &[u], &[a, b, h, e]))
     }
@@ -481,10 +481,10 @@ impl<C: Core> Elab<C> {
         }
         let ht = self.m.infer(h);
         let ht = at(self, "congrArg proof", ht)?;
-        let Some((_, a, b)) = self.match_eq(ht) else { return err("mkCongrArg: equality expected") };
+        let Some((_, a, b)) = self.match_eq(ht)? else { return err("mkCongrArg: equality expected") };
         let ft = self.m.infer(f);
         let ft = at(self, "congrArg function", ft)?;
-        let ft = self.whnf_d(ft);
+        let ft = self.whnf_d(ft)?;
         let E::Pi(_, _, alpha, beta) = self.m.st_ref().get(ft) else { return err("mkCongrArg: function expected") };
         if self.m.st_ref().has_loose_bvar(beta, 0) {
             return err("mkCongrArg: non-dependent function expected");
@@ -503,8 +503,8 @@ impl<C: Core> Elab<C> {
             return self.mk_eq_refl(fa);
         }
         let ht = self.m.infer(h)?;
-        let Some((rho, f, g)) = self.match_eq(ht) else { return err("mkCongrFun: equality expected") };
-        let rho = self.whnf_d(rho);
+        let Some((rho, f, g)) = self.match_eq(ht)? else { return err("mkCongrFun: equality expected") };
+        let rho = self.whnf_d(rho)?;
         let E::Pi(n, _, alpha, beta) = self.m.st_ref().get(rho) else { return err("mkCongrFun: function equality expected") };
         let u = self.m.get_level(alpha)?;
         let ba = self.m.st().instantiate1(beta, a);
@@ -533,8 +533,8 @@ impl<C: Core> Elab<C> {
             (Some(h1), Some(h2)) => {
                 let t1 = self.m.infer(h1)?;
                 let t2 = self.m.infer(h2)?;
-                let (Some((rho, f, g)), Some((alpha, a, b))) = (self.match_eq(t1), self.match_eq(t2)) else { return err("mkCongr: equalities expected") };
-                let rho = self.whnf_d(rho);
+                let (Some((rho, f, g)), Some((alpha, a, b))) = (self.match_eq(t1)?, self.match_eq(t2)?) else { return err("mkCongr: equalities expected") };
+                let rho = self.whnf_d(rho)?;
                 let E::Pi(_, _, _, beta) = self.m.st_ref().get(rho) else { return err("mkCongr: function equality expected") };
                 let beta = self.m.st().lower_loose(beta, 0, 1);
                 let u = self.m.get_level(alpha)?;
@@ -569,11 +569,11 @@ impl<C: Core> Elab<C> {
     fn mk_funext_fi(&mut self, h: Expr) -> R<Expr> {
         let t = self.m.infer(h)?;
         self.scoped(|me| {
-            let t = me.m.whnf_forall(t);
+            let t = me.m.whnf_forall(t)?;
             let E::Pi(n, bi, alpha, body) = me.m.st_ref().get(t) else { return err("funext: function expected") };
             let x = me.m.push_local(n, alpha, None, bi, false);
             let body = me.m.st().instantiate1(body, x);
-            let Some((beta, lhs, rhs)) = me.match_eq(body) else { return err("funext: equality expected") };
+            let Some((beta, lhs, rhs)) = me.match_eq(body)? else { return err("funext: equality expected") };
             let u = me.m.get_level(alpha)?;
             let v = me.m.get_level(beta)?;
             let betal = me.m.mk_lambda(&[x], beta)?;
@@ -673,7 +673,7 @@ impl<C: Core> Elab<C> {
             let shown = format!("unfolding equation {} : {} applied to {}", self.m.st_ref().names.display(thm), { let t = self.m.find(thm).unwrap().ty; self.show(t) }, self.show(h));
             let t = self.m.infer(h);
             let t = at(self, &shown, t)?;
-            let Some((_, _, rhs)) = self.match_eq(t) else { return self.throw_msg(crate::md!["Not an equality: `", h, "`"]) };
+            let Some((_, _, rhs)) = self.match_eq(t)? else { return self.throw_msg(crate::md!["Not an equality: `", h, "`"]) };
             return Ok(Rewrite { expr: rhs, proof: Some(h) });
         }
         Ok(Rewrite { expr: e, proof: None })
@@ -777,7 +777,7 @@ impl<C: Core> Elab<C> {
                         me.m_branch(st, |me| {
                             me.scoped(|me| {
                                 let (old2, alt) = me.lambda_telescope1(alt)?;
-                                let (new2, goal2) = me.forall_bounded(exp_alt_type, 1);
+                                let (new2, goal2) = me.forall_bounded(exp_alt_type, 1)?;
                                 let Some(&new2) = new2.first() else { return err("buildInductionBody: alternative type is not a function") };
                                 let mut to_erase2 = to_erase.to_vec();
                                 to_erase2.extend([old2, new2]);
@@ -857,7 +857,7 @@ impl<C: Core> Elab<C> {
         // Constant applications taking `old_ih` (the `_f` helpers of structural recursion), unfolded.
         if matches!(self.m.st_ref().get(f), E::Const(..))
             && args.contains(&old)
-            && let Some(e2) = self.m.with_transparency(Transparency::All, |m| m.unfold_definition(e))
+            && let Some(e2) = self.m.with_transparency(Transparency::All, |m| m.unfold_definition(e))?
         {
             return self.build_induction_body(st, to_erase, to_clear, goal, old, new, rc, e2);
         }
@@ -1092,7 +1092,7 @@ impl<C: Core> Elab<C> {
                 let hd = me.m.st_ref().const_name(bf).map(|n| me.m.st_ref().names.display(n));
                 if (hd.as_deref() == Some("WellFounded.fix") && bargs.len() == 5) || (hd.as_deref() == Some("WellFounded.Nat.fix") && bargs.len() == 4) {
                     let t = me.m.infer(body)?;
-                    let (xs, _) = me.forall_bounded(t, 1);
+                    let (xs, _) = me.forall_bounded(t, 1)?;
                     if xs.len() != 1 {
                         return err("functional induction: Failed to eta-expand");
                     }
@@ -1153,7 +1153,7 @@ impl<C: Core> Elab<C> {
             };
             let e1t = me.m.infer(e1);
             let e1t = at(me, "fix type", e1t)?;
-            let e1t = me.m.whnf_forall(e1t);
+            let e1t = me.m.whnf_forall(e1t)?;
             let E::Pi(_, _, dom, _) = me.m.st_ref().get(e1t) else { return err("functional induction: unexpected fix type") };
             let body2 = me.scoped(|me| {
                 let (xs, goal) = me.m.forall_telescope(dom);
@@ -1273,7 +1273,7 @@ impl<C: Core> Elab<C> {
             xs.iter().position(|&x| x == motive).ok_or_else(|| crate::meta::Ex::Error("could not find motive".into()))
         })?;
         let value = self.scoped(|me| {
-            let (params, ty) = me.forall_bounded(ci.ty, motive_pos);
+            let (params, ty) = me.forall_bounded(ci.ty, motive_pos)?;
             let c = me.cnst(unary, &us);
             let value = me.m.st().apps(c, &params);
             // `curryParam`: the unpacked motives as locals, combined into the packed one.
@@ -1524,7 +1524,7 @@ impl<C: Core> Elab<C> {
             let motive_tys = me.infer_argument_types_n(nm, aux)?;
             let mut num_targetss = Vec::new();
             for &t in &motive_tys {
-                let n = me.scoped(|me| Ok(me.m.forall_telescope_reducing(t).0.len()))?;
+                let n = me.scoped(|me| Ok(me.m.forall_telescope_reducing(t)?.0.len()))?;
                 num_targetss.push(n);
             }
             let mut rec_arg_infos = Vec::new();
@@ -1564,7 +1564,7 @@ impl<C: Core> Elab<C> {
             for (i, c) in infos.iter().enumerate() {
                 let ft = me.fixed_instantiate_forall(&perms.perms[i], c.ty, &xs)?;
                 let t = me.scoped(|me| {
-                    let (zs, rt) = me.forall_bounded(ft, perms.perms[i].len() - xs.len());
+                    let (zs, rt) = me.forall_bounded(ft, perms.perms[i].len() - xs.len())?;
                     let prop = me.m.st().prop();
                     if unfolding {
                         let r = me.local_named("r", rt);
@@ -1666,7 +1666,7 @@ impl<C: Core> Elab<C> {
                     let arity = me.scoped(|me| Ok(me.lambda_telescope(v).0.len()))?;
                     let ft = me.fixed_instantiate_forall(&perms.perms[idx], c.ty, &xs)?;
                     let a = me.scoped(|me| {
-                        let (zs, _) = me.forall_bounded(ft, arity);
+                        let (zs, _) = me.forall_bounded(ft, arity)?;
                         let (im, rest) = super::structural::pick_indices_major(&rec_arg_infos[idx], &zs, dummy);
                         let ind_idx = positions.iter().position(|p| p.contains(&idx)).expect("invalid positions");
                         let pos = positions[ind_idx].clone();
@@ -1777,7 +1777,7 @@ impl<C: Core> Elab<C> {
         let eqt = self.m.find(eqn).unwrap().ty;
         let value = self.scoped(|me| {
             let (xs, body) = me.m.forall_telescope(eqt);
-            let Some((_, _, rhs)) = me.match_eq(body) else { return err("unfold theorem is not an equality") };
+            let Some((_, _, rhs)) = me.match_eq(body)? else { return err("unfold theorem is not an equality") };
             me.m.mk_lambda(&xs, rhs)
         })?;
         let target_mask = self.refined_arguments(value)?;
@@ -1805,7 +1805,7 @@ impl<C: Core> Elab<C> {
             me.m.set_lctx(lctx);
             let motive = me.local_named("motive", motive_type);
             let e = me.scoped(|me| {
-                let (targets2, _) = me.forall_bounded(motive_type, targets.len());
+                let (targets2, _) = me.forall_bounded(motive_type, targets.len())?;
                 let (mut pi, mut ti) = (0, 0);
                 let mut args = Vec::new();
                 for &m in &target_mask {

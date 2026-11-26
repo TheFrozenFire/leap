@@ -994,84 +994,84 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getOfNatValue? e ``Int`.
-    fn int_of_nat_value(&mut self, e: Expr) -> Option<BigInt> {
+    fn int_of_nat_value(&mut self, e: Expr) -> R<Option<BigInt>> {
         let (h, args) = self.int_head(e);
         if h != "OfNat.ofNat" || args.len() != 3 {
-            return None;
+            return Ok(None);
         }
-        let ty = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(args[0]));
+        let ty = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(args[0]))?;
         let head = self.m.st_ref().app_fn(ty);
         if !self.is_const_named(head, "Int") {
-            return None;
+            return Ok(None);
         }
         let n = self.m.st().strip_mdata(args[1]);
-        match self.m.st_ref().get(n) {
+        Ok(match self.m.st_ref().get(n) {
             E::Nat(k) => Some(BigInt::from(k)),
             E::BigNat(i) => Some(BigInt::from(self.m.st_ref().ex.bignats[i as usize].clone())),
             _ => None,
-        }
+        })
     }
 
     /// Lean's `getIntValue?`: `OfNat.ofNat Int n _`, or its `Neg.neg`.
-    fn lin_int_value(&mut self, e: Expr) -> Option<BigInt> {
-        if let Some(n) = self.int_of_nat_value(e) {
-            return Some(n);
+    fn lin_int_value(&mut self, e: Expr) -> R<Option<BigInt>> {
+        if let Some(n) = self.int_of_nat_value(e)? {
+            return Ok(Some(n));
         }
         let (h, args) = self.int_head(e);
         if h != "Neg.neg" || args.len() != 3 {
-            return None;
+            return Ok(None);
         }
-        self.int_of_nat_value(args[2]).map(|n| -n)
+        Ok(self.int_of_nat_value(args[2])?.map(|n| -n))
     }
 
     /// `Int`'s `ToLinear.toLinearExpr`.
-    fn int_to_linear(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> IExpr {
+    fn int_to_linear(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> R<IExpr> {
         match self.m.st_ref().get(e) {
             E::MData(_, x) => return self.int_to_linear(x, atoms),
             E::App(..) | E::MVar(_) => {}
-            _ => return self.int_var(e, atoms),
+            _ => return Ok(self.int_var(e, atoms)),
         }
         let (h, args) = self.int_head(e);
-        let bin = |me: &mut Self, a: Expr, b: Expr, atoms: &mut Vec<Expr>| {
-            let a = me.int_to_linear(a, atoms);
-            (Box::new(a), Box::new(me.int_to_linear(b, atoms)))
+        let bin = |me: &mut Self, a: Expr, b: Expr, atoms: &mut Vec<Expr>| -> R<(Box<IExpr>, Box<IExpr>)> {
+            let a = me.int_to_linear(a, atoms)?;
+            Ok((Box::new(a), Box::new(me.int_to_linear(b, atoms)?)))
         };
-        match (h.as_str(), args.len()) {
-            ("OfNat.ofNat", 3) => match self.lin_int_value(e) {
+        Ok(match (h.as_str(), args.len()) {
+            ("OfNat.ofNat", 3) => match self.lin_int_value(e)? {
                 Some(n) => IExpr::Num(n),
                 None => self.int_var(e, atoms),
             },
-            ("Int.neg", 1) => IExpr::Neg(Box::new(self.int_to_linear(args[0], atoms))),
-            ("Neg.neg", 3) if self.is_int_inst(args[1], IntInst::Neg) => IExpr::Neg(Box::new(self.int_to_linear(args[2], atoms))),
+            ("Int.neg", 1) => IExpr::Neg(Box::new(self.int_to_linear(args[0], atoms)?)),
+            ("Neg.neg", 3) if self.is_int_inst(args[1], IntInst::Neg) => IExpr::Neg(Box::new(self.int_to_linear(args[2], atoms)?)),
             ("Int.add", 2) => {
-                let (a, b) = bin(self, args[0], args[1], atoms);
+                let (a, b) = bin(self, args[0], args[1], atoms)?;
                 IExpr::Add(a, b)
             }
             ("Add.add", 4) if self.is_int_inst(args[1], IntInst::Add) => {
-                let (a, b) = bin(self, args[2], args[3], atoms);
+                let (a, b) = bin(self, args[2], args[3], atoms)?;
                 IExpr::Add(a, b)
             }
             ("HAdd.hAdd", 6) if self.is_int_inst(args[3], IntInst::HAdd) => {
-                let (a, b) = bin(self, args[4], args[5], atoms);
+                let (a, b) = bin(self, args[4], args[5], atoms)?;
                 IExpr::Add(a, b)
             }
             ("Int.sub", 2) => {
-                let (a, b) = bin(self, args[0], args[1], atoms);
+                let (a, b) = bin(self, args[0], args[1], atoms)?;
                 IExpr::Sub(a, b)
             }
             ("Sub.sub", 4) if self.is_int_inst(args[1], IntInst::Sub) => {
-                let (a, b) = bin(self, args[2], args[3], atoms);
+                let (a, b) = bin(self, args[2], args[3], atoms)?;
                 IExpr::Sub(a, b)
             }
             ("HSub.hSub", 6) if self.is_int_inst(args[3], IntInst::HSub) => {
-                let (a, b) = bin(self, args[4], args[5], atoms);
+                let (a, b) = bin(self, args[4], args[5], atoms)?;
                 IExpr::Sub(a, b)
             }
-            ("Int.mul", 2) => self.int_linear_mul(e, args[0], args[1], atoms),
-            ("Mul.mul", 4) if self.is_int_inst(args[1], IntInst::Mul) => self.int_linear_mul(e, args[2], args[3], atoms),
-            ("HMul.hMul", 6) if self.is_int_inst(args[3], IntInst::HMul) => self.int_linear_mul(e, args[4], args[5], atoms),
+            ("Int.mul", 2) => self.int_linear_mul(e, args[0], args[1], atoms)?,
+            ("Mul.mul", 4) if self.is_int_inst(args[1], IntInst::Mul) => self.int_linear_mul(e, args[2], args[3], atoms)?,
+            ("HMul.hMul", 6) if self.is_int_inst(args[3], IntInst::HMul) => self.int_linear_mul(e, args[4], args[5], atoms)?,
             _ => self.int_var(e, atoms),
-        }
+        })
     }
 
     fn int_var(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> IExpr {
@@ -1081,36 +1081,36 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn int_linear_mul(&mut self, e: Expr, a: Expr, b: Expr, atoms: &mut Vec<Expr>) -> IExpr {
-        if let Some(k) = self.lin_int_value(a) {
-            return IExpr::MulL(k, Box::new(self.int_to_linear(b, atoms)));
+    fn int_linear_mul(&mut self, e: Expr, a: Expr, b: Expr, atoms: &mut Vec<Expr>) -> R<IExpr> {
+        if let Some(k) = self.lin_int_value(a)? {
+            return Ok(IExpr::MulL(k, Box::new(self.int_to_linear(b, atoms)?)));
         }
-        if let Some(k) = self.lin_int_value(b) {
-            return IExpr::MulR(Box::new(self.int_to_linear(a, atoms)), k);
+        if let Some(k) = self.lin_int_value(b)? {
+            return Ok(IExpr::MulR(Box::new(self.int_to_linear(a, atoms)?), k));
         }
-        self.int_var(e, atoms)
+        Ok(self.int_var(e, atoms))
     }
 
     /// `Int`'s `ToLinear.eqCnstr?`: `a = b` over `Int`, unless it relates two atoms or an atom and a numeral.
-    fn int_eq_cnstr(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> Option<(IExpr, IExpr)> {
+    fn int_eq_cnstr(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> R<Option<(IExpr, IExpr)>> {
         let (h, args) = self.int_head(e);
         if h != "Eq" || args.len() != 3 {
-            return None;
+            return Ok(None);
         }
         let ty = self.cleanup_annotations(args[0]);
         if !self.is_const_named(ty, "Int") {
-            return None;
+            return Ok(None);
         }
-        let a = self.int_to_linear(args[1], atoms);
-        let b = self.int_to_linear(args[2], atoms);
-        match (&a, &b) {
+        let a = self.int_to_linear(args[1], atoms)?;
+        let b = self.int_to_linear(args[2], atoms)?;
+        Ok(match (&a, &b) {
             (IExpr::Var(_), IExpr::Var(_)) | (IExpr::Var(_), IExpr::Num(_)) | (IExpr::Num(_), IExpr::Var(_)) => None,
             _ => Some((a, b)),
-        }
+        })
     }
 
     /// `Int`'s `ToLinear.leCnstr?`: `a ≤ b` (`a < b` as `a + 1 ≤ b`) over `Int`.
-    fn int_le_cnstr(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> Option<(IExpr, IExpr)> {
+    fn int_le_cnstr(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> R<Option<(IExpr, IExpr)>> {
         let (h, args) = self.int_head(e);
         let inc = |a: IExpr| IExpr::Add(Box::new(a), Box::new(IExpr::Num(BigInt::one())));
         let (a, b, lt) = match (h.as_str(), args.len()) {
@@ -1120,21 +1120,21 @@ impl<C: Core> Elab<C> {
             ("LT.lt", 4) if self.is_int_inst(args[1], IntInst::Lt) => (args[2], args[3], true),
             ("GE.ge", 4) if self.is_int_inst(args[1], IntInst::Le) => (args[3], args[2], false),
             ("GT.gt", 4) if self.is_int_inst(args[1], IntInst::Lt) => (args[3], args[2], true),
-            _ => return None,
+            _ => return Ok(None),
         };
-        let a = self.int_to_linear(a, atoms);
-        let b = self.int_to_linear(b, atoms);
-        Some((if lt { inc(a) } else { a }, b))
+        let a = self.int_to_linear(a, atoms)?;
+        let b = self.int_to_linear(b, atoms)?;
+        Ok(Some((if lt { inc(a) } else { a }, b)))
     }
 
     /// `Int`'s `ToLinear.dvdCnstr?`: `k ∣ b` over `Int` with a numeral `k`.
-    fn int_dvd_cnstr(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> Option<(BigInt, IExpr)> {
+    fn int_dvd_cnstr(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> R<Option<(BigInt, IExpr)>> {
         let (h, args) = self.int_head(e);
         if h != "Dvd.dvd" || args.len() != 4 || !self.is_int_inst(args[1], IntInst::Dvd) {
-            return None;
+            return Ok(None);
         }
-        let k = self.lin_int_value(args[2])?;
-        Some((k, self.int_to_linear(args[3], atoms)))
+        let k = crate::or_none!(self.lin_int_value(args[2])?);
+        Ok(Some((k, self.int_to_linear(args[3], atoms)?)))
     }
 
     /// The atoms in decreasing `Expr.lt` order (`sortExprs (lt := false)`), `es` renumbered accordingly; unsorted
@@ -1257,7 +1257,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `Int.simpEq?`.
     fn simp_int_eq(&mut self, e: Expr) -> R<Option<(Expr, Expr)>> {
         let mut atoms = Vec::new();
-        let Some((mut a, mut b)) = self.int_eq_cnstr(e, &mut atoms) else { return Ok(None) };
+        let Some((mut a, mut b)) = self.int_eq_cnstr(e, &mut atoms)? else { return Ok(None) };
         let atoms = self.int_sort(atoms, &mut [&mut a, &mut b]);
         let (da, db) = (self.iexpr_denote(&atoms, &a), self.iexpr_denote(&atoms, &b));
         let e = self.mk_int_eq(da, db);
@@ -1319,7 +1319,7 @@ impl<C: Core> Elab<C> {
         let head = self.m.st_ref().app_fn(e);
         let check_if_modified = check_if_modified && self.is_const_named(head, "LE.le");
         let mut atoms = Vec::new();
-        let Some((mut a, mut b)) = self.int_le_cnstr(e, &mut atoms) else { return Ok(None) };
+        let Some((mut a, mut b)) = self.int_le_cnstr(e, &mut atoms)? else { return Ok(None) };
         let atoms = self.int_sort(atoms, &mut [&mut a, &mut b]);
         let (da, db) = (self.iexpr_denote(&atoms, &a), self.iexpr_denote(&atoms, &b));
         let e = self.mk_int_le(da, db);
@@ -1393,7 +1393,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `Int.simpDvd?`.
     fn simp_int_dvd(&mut self, e: Expr) -> R<Option<(Expr, Expr)>> {
         let mut atoms = Vec::new();
-        let Some((d, mut le)) = self.int_dvd_cnstr(e, &mut atoms) else { return Ok(None) };
+        let Some((d, mut le)) = self.int_dvd_cnstr(e, &mut atoms)? else { return Ok(None) };
         let atoms = self.int_sort(atoms, &mut [&mut le]);
         if d.is_zero() {
             return Ok(None);
@@ -1427,7 +1427,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `Int.simpExpr?`.
     fn simp_int_expr(&mut self, input: Expr) -> R<Option<(Expr, Expr)>> {
         let mut atoms = Vec::new();
-        let mut e = self.int_to_linear(input, &mut atoms);
+        let mut e = self.int_to_linear(input, &mut atoms)?;
         let atoms = self.int_sort(atoms, &mut [&mut e]);
         let p = e.norm();
         if p.to_expr() == e {
