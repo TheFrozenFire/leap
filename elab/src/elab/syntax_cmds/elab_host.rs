@@ -466,8 +466,8 @@ impl<C: Core> Elab<C> {
         }
         // Otherwise Lean's parser extension takes up a parser and the node kinds it adds once the parser's
         // declaration is compiled: the parser attribute applies after compilation, and adds them.
-        if !registered {
-            self.after_compile_parsers.extend(entries);
+        if !registered && !entries.is_empty() {
+            self.after_compile.push(crate::elab::AfterCompilation::ParserEntries(entries));
         }
         for (e, k) in out.parser {
             let layer = self.m.local_entry_layer();
