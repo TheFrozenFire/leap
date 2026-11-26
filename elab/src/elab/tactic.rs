@@ -2560,7 +2560,7 @@ impl<C: Core> Elab<C> {
         let target = self.enter_goal(g);
         let (t_new, prf, new) = self.with_synthesize(|el| el.elab_rewrite(g, target, rule, symm, cfg))?;
         let new = self.finish_rewrite_goals(new)?;
-        self.replace_target_eq(g, target, t_new, prf, new, goals)
+        self.replace_target_eq(g, t_new, prf, new, goals)
     }
 
     /// Lean's `replaceTargetEq`'s value: `Eq.mpr target t_new (id (target = t_new) prf) ng`, the proof under
@@ -2573,8 +2573,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `replaceTargetEq` on the main goal `g`: `Eq.mpr prf ?g'` with `prf : target = t_new`,
-    /// then the goals `new`.
-    pub(super) fn replace_target_eq(&mut self, g: u32, target: Expr, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
+    /// then the goals `new`. The target is the goal's type as stored (`getType`), its assigned metavariables
+    /// uninstantiated, and so are its level and the equation's.
+    pub(super) fn replace_target_eq(&mut self, g: u32, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
+        let target = self.m.mdecl(g).ty;
         let ng = self.new_goal_of(g, t_new);
         let v = self.eq_mpr_hinted(target, t_new, prf, ng)?;
         self.m.assign(g, v);

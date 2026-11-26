@@ -2,26 +2,51 @@
 use lean_rt::{name::NameKey, obj::*};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// Symbol references occupy specific fields of Lean.Compiler.IR.Basic. Names assembled by the
-/// program as data are compared as data.
+mod name_constants;
+use name_constants::{Constants, may_construct_name};
+
+/// Symbol references occupy specific fields of Lean.Compiler.IR.Basic.
 #[derive(Clone, Copy)]
-enum Role { Data, Decl, Body, Expr, Alts, Alt, DeclInfo, SymbolOption, Symbol, InitEntry }
+enum Role {
+    Data, Decl, Body, Expr, Alts, Alt, DeclInfo, SymbolOption, Symbol, InitEntry,
+    CtorInfo, Params, Param, Types, Type, Literal,
+}
 
 impl Role {
     fn field(self, tag: u8, index: usize, arity: usize) -> Self {
         match (self, tag, index) {
             (Self::Decl, _, 0) => Self::Symbol,
+            (Self::Decl, _, 1) => Self::Params,
+            (Self::Decl, _, 2) => Self::Type,
             (Self::Decl, 0, 3) => Self::Body,
             (Self::Decl, 0, 4) => Self::DeclInfo,
             (Self::DeclInfo, _, 0) => Self::SymbolOption,
             (Self::SymbolOption, 1, 0) => Self::Symbol,
+            (Self::Body, 0, 1) | (Self::Body, 5, 4) | (Self::Body, 9, 2) => Self::Type,
             (Self::Body, 0, 2) => Self::Expr,
+            (Self::Body, 1, 1) => Self::Params,
             (Self::Body, 1, 2) => Self::Body,
+            (Self::Body, 9, 0) => Self::Symbol,
             (Self::Body, 9, 3) => Self::Alts,
             (Self::Body, 0..=8, i) if i + 1 == arity => Self::Body,
+            (Self::Expr, 0, 0) | (Self::Expr, 2, 1) | (Self::Alt, 0, 0) => Self::CtorInfo,
             (Self::Expr, 6 | 7, 0) => Self::Symbol,
+            (Self::Expr, 9, 0) | (Self::Param, 0, 1) => Self::Type,
+            (Self::Expr, 11, 0) => Self::Literal,
+            (Self::Type, 10, 0) => Self::SymbolOption,
+            (Self::Type, 11, 0) | (Self::CtorInfo, 0, 0) => Self::Symbol,
+            (Self::Type, 10 | 11, 1) => Self::Types,
             (Self::Alt, 0, 1) | (Self::Alt, 1, 0) => Self::Body,
             (Self::InitEntry, _, 0 | 1) => Self::Symbol,
+            _ => Self::Data,
+        }
+    }
+
+    fn item(self) -> Self {
+        match self {
+            Self::Alts => Self::Alt,
+            Self::Params => Self::Param,
+            Self::Types => Self::Type,
             _ => Self::Data,
         }
     }
@@ -30,7 +55,7 @@ impl Role {
 /// Compare the code including scalar fields, which carry borrow and reference-count flags.
 /// Only successful comparisons of plain data are memoized.
 fn objects(
-    a: O, b: O, role: Role, equal_data: &mut FxHashSet<(usize, usize)>,
+    a: O, b: O, role: Role, name_literal: bool, equal_data: &mut FxHashSet<(usize, usize)>,
     symbol: &mut impl FnMut(NameKey, NameKey) -> bool,
 ) -> bool {
     if matches!(role, Role::Symbol) {
@@ -53,15 +78,16 @@ fn objects(
             // Ignore allocator padding outside the smaller allocation.
             let bytes = ((*a).cs_sz as usize).min((*b).cs_sz as usize) - 8 - 8 * n;
             let scalars = |o| std::slice::from_raw_parts(ctor_scalar(o, n, 0) as *const u8, bytes);
-            scalars(a) == scalars(b) && (0..n).all(|i| {
-                objects(ctor_get(a, i), ctor_get(b, i), role.field(t, i, n), equal_data, symbol)
-            })
+            scalars(a) == scalars(b) && (name_literal && matches!(role, Role::Literal)
+                || (0..n).all(|i| {
+                    objects(ctor_get(a, i), ctor_get(b, i), role.field(t, i, n), name_literal, equal_data, symbol)
+                }))
         } else {
             match t {
                 ARRAY => {
-                    let item = if matches!(role, Role::Alts) { Role::Alt } else { Role::Data };
+                    let item = role.item();
                     array_size(a) == array_size(b) && (0..array_size(a)).all(|i| {
-                        objects(array_get(a, i), array_get(b, i), item, equal_data, symbol)
+                        objects(array_get(a, i), array_get(b, i), item, name_literal, equal_data, symbol)
                     })
                 }
                 STRING => str_bytes(a) == str_bytes(b),
@@ -79,7 +105,7 @@ fn objects(
 }
 
 pub(super) fn same(a: O, b: O) -> bool {
-    objects(a, b, Role::Data, &mut FxHashSet::default(), &mut |_, _| unreachable!())
+    objects(a, b, Role::Data, false, &mut FxHashSet::default(), &mut |_, _| unreachable!())
 }
 
 /// Compilation adds suffixes such as _redArg and _boxed to declarations. An imported
@@ -104,7 +130,7 @@ pub(super) fn same_import(mut ours: NameKey, mut stock: NameKey, map: &FxHashMap
 }
 
 pub(super) fn same_init(a: O, b: O, mut symbol: impl FnMut(NameKey, NameKey) -> bool) -> bool {
-    objects(a, b, Role::InitEntry, &mut FxHashSet::default(), &mut symbol)
+    objects(a, b, Role::InitEntry, false, &mut FxHashSet::default(), &mut symbol)
 }
 
 pub(super) fn decl_name(d: O) -> NameKey {
@@ -135,7 +161,7 @@ pub(super) enum Side { Ours, Stock }
 /// candidates before considering permutations of disconnected functions.
 fn shape(d: O) -> u64 {
     use std::hash::{Hash, Hasher};
-    fn visit(o: O, role: Role, hash: &mut impl Hasher) {
+    fn visit(o: O, role: Role, name_literal: bool, hash: &mut impl Hasher) {
         if matches!(role, Role::Symbol) { return; }
         is_scalar(o).hash(hash);
         if is_scalar(o) {
@@ -148,28 +174,33 @@ fn shape(d: O) -> u64 {
             if t <= MAX_CTOR_TAG {
                 let n = ctor_num_objs(o);
                 n.hash(hash);
-                for i in 0..n { visit(ctor_get(o, i), role.field(t, i, n), hash); }
+                if !name_literal || !matches!(role, Role::Literal) {
+                    for i in 0..n { visit(ctor_get(o, i), role.field(t, i, n), name_literal, hash); }
+                }
             } else if t == ARRAY {
-                let item = if matches!(role, Role::Alts) { Role::Alt } else { Role::Data };
+                let item = role.item();
                 let n = array_size(o);
                 n.hash(hash);
-                for i in 0..n { visit(array_get(o, i), item, hash); }
+                for i in 0..n { visit(array_get(o, i), item, name_literal, hash); }
             } else if t == STRING {
                 str_bytes(o).hash(hash);
             }
         }
     }
     let mut hash = rustc_hash::FxHasher::default();
-    visit(d, Role::Decl, &mut hash);
+    visit(d, Role::Decl, may_construct_name(d), &mut hash);
     hash.finish()
 }
 
 struct Match<'a, Code, Global> {
     ours: &'a Symbols,
     stock: &'a Symbols,
+    ours_constants: Constants<'a>,
+    stock_constants: Constants<'a>,
     forward: Vec<Option<usize>>,
     reverse: Vec<Option<usize>>,
     pairs: Vec<(usize, usize)>,
+    names_in_code: Vec<(usize, usize, usize)>,
     code: Code,
     global: Global,
 }
@@ -207,19 +238,40 @@ where
             self.forward[a] = Some(b);
             self.reverse[b] = Some(a);
             self.pairs.push((a, b));
-            let equal = objects(x, y, Role::Decl, &mut FxHashSet::default(), &mut |x, y| {
-                match (self.ours.find(x), self.stock.find(y)) {
-                    (Some(a), Some(b)) => { pending.push((a, b)); true }
-                    (None, None) => (self.global)(x, y),
-                    _ => false,
+            let mut equal = |name_literal| {
+                objects(x, y, Role::Decl, name_literal, &mut FxHashSet::default(), &mut |x, y| {
+                    match (self.ours.find(x), self.stock.find(y)) {
+                        (Some(a), Some(b)) => { pending.push((a, b)); true }
+                        (None, None) => (self.global)(x, y),
+                        _ => false,
+                    }
+                })
+            };
+            let ours_name = self.ours_constants.name(a);
+            let stock_name = self.stock_constants.name(b);
+            let target = |name: &Option<name_constants::NameValue>| name.as_ref().and_then(|n| n.declaration);
+            match (target(&ours_name), target(&stock_name)) {
+                (Some(x), Some(y)) => {
+                    if !equal(true) { return false; }
+                    // The Name can check a symbol pairing but cannot itself introduce one.
+                    self.names_in_code.push((self.pairs.len(), x, y));
                 }
-            });
-            if !equal { return false; }
+                (None, None) => {
+                    if let (Some(x), Some(y)) = (&ours_name, &stock_name) {
+                        if !lean_rt::name::name_eq(x.value.borrow(), y.value.borrow()) { return false; }
+                    }
+                    if !equal(false) { return false; }
+                }
+                _ => return false,
+            }
         }
-        true
+        self.names_in_code.iter().all(|&(_, a, b)| {
+            self.forward[a].is_none_or(|i| i == b) && self.reverse[b].is_none_or(|i| i == a)
+        })
     }
 
     fn restore(&mut self, checkpoint: usize) {
+        self.names_in_code.truncate(self.names_in_code.partition_point(|&(len, _, _)| len <= checkpoint));
         for (a, b) in self.pairs.drain(checkpoint..) {
             self.forward[a] = None;
             self.reverse[b] = None;
@@ -259,7 +311,9 @@ pub(super) fn bijection(
     if ours.decls.len() != stock.decls.len() { return None; }
     let mut m = Match {
         ours, stock, forward: vec![None; ours.decls.len()], reverse: vec![None; stock.decls.len()],
-        pairs: Vec::new(), global, code,
+        ours_constants: Constants::new(ours),
+        stock_constants: Constants::new(stock),
+        pairs: Vec::new(), names_in_code: Vec::new(), global, code,
     };
     for (a, b) in roots.iter().copied().chain(ours.decls.iter().zip(&ours.aux).filter_map(|(&d, &aux)| {
         (!aux).then(|| { let name = decl_name(d); (name, name) })
@@ -318,9 +372,31 @@ mod tests {
         decl(name(n), Obj::ctor(6, [target, Obj::array(std::iter::empty())], 0))
     }
 
+    fn name_constant(n: &str, prefix: &str, suffix: usize, rc: Option<usize>) -> Obj {
+        let var = |i| Obj::ctor(0, [Obj::scalar(i)], 0);
+        let app = |f, args: [Obj; 2]| Obj::ctor(6, [name(f), Obj::array(args.into_iter())], 0);
+        let store = |i, ty, expr, body| Obj::ctor(0, [Obj::scalar(i), Obj::scalar(ty), expr, body], 0);
+        let lit = |kind, value| Obj::ctor(11, [Obj::ctor(kind, [value], 0)], 0);
+        let mut body = store(3, 8, app("Lean.Name.num._override", [var(1), var(2)]), Obj::ctor(10, [var(3)], 0));
+        if let Some(count) = rc {
+            body = Obj::ctor(6, [Obj::scalar(1), Obj::scalar(count), body], 2);
+        }
+        body = store(2, 12, lit(0, Obj::scalar(suffix)), body);
+        body = store(1, 8, app("Lean.Name.str._override", [var(4), var(0)]), body);
+        let anonymous = Obj::ctor(0, [name("Lean.Name.anonymous._impl"), Obj::scalar(0), Obj::scalar(0), Obj::scalar(0), Obj::scalar(0)], 0);
+        body = store(4, 12, Obj::ctor(0, [anonymous, Obj::array(std::iter::empty())], 0), body);
+        body = store(0, 7, lit(1, Obj::string(prefix)), body);
+        Obj::ctor(0, [name(n), Obj::array(std::iter::empty()), Obj::scalar(8), body, Obj::ctor(0, [Obj::scalar(0)], 0)], 0)
+    }
+
+    fn numeric_name(prefix: &str, suffix: usize) -> Obj {
+        unsafe { Obj::from_raw(lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), prefix), suffix)) }
+    }
+
     fn compare(a: &[Obj], b: &[Obj]) -> Option<Vec<(String, String)>> {
         let symbols = |ds: &[Obj]| Symbols::new(ds.iter().map(|d| d.borrow().raw()).collect(), |n| {
-            name_string(n.0).contains("._closed_")
+            let name = name_string(n.0);
+            name.contains("._closed_") || name.starts_with("_aux_")
         });
         let (a, b) = (symbols(a), symbols(b));
         bijection(&a, &b, |side, i| match side { Side::Ours => a.decls[i], Side::Stock => b.decls[i] }, |a, b| a == b, &[], |_| true)
@@ -352,6 +428,29 @@ mod tests {
     }
 
     #[test]
+    fn ir_renamed_inductive_constructor() {
+        let make = |ctor: &str, index: usize| {
+            let info = Obj::ctor(0, [name(ctor), Obj::scalar(index), Obj::scalar(0), Obj::scalar(0), Obj::scalar(0)], 0);
+            decl(name("f"), Obj::ctor(0, [info, Obj::array(std::iter::empty())], 0))
+        };
+        let old_ctor = "Packet._hyg.1.mk";
+        let new_ctor = "Packet._hyg.2.mk";
+        let stock = make(old_ctor, 0);
+        let ours = make(new_ctor, 0);
+        let changed_tag = make(new_ctor, 1);
+        let wrong_ctor = make("Packet._hyg.2.other", 0);
+        let old_packet = name("Packet._hyg.1");
+        let new_packet = name("Packet._hyg.2");
+        let aliases = FxHashMap::from_iter([(NameKey(old_packet.borrow().raw()), NameKey(new_packet.borrow().raw()))]);
+        let equal = |other: &Obj| {
+            objects(other.borrow().raw(), stock.borrow().raw(), Role::Decl, false, &mut FxHashSet::default(), &mut |a, b| same_import(a, b, &aliases))
+        };
+        assert!(equal(&ours));
+        assert!(!equal(&changed_tag));
+        assert!(!equal(&wrong_ctor));
+    }
+
+    #[test]
     fn ir_two_stock_symbols_cannot_share_a_target() {
         let a = name("f._closed_1");
         let b = name("f._closed_2");
@@ -360,5 +459,63 @@ mod tests {
         let b = name("f._closed_4");
         let ours = [call("f", a.clone()), call("g", a.clone()), constant(a, 4), constant(b, 4)];
         assert!(compare(&ours, &stock).is_none());
+    }
+
+    #[test]
+    fn ir_constructed_name_uses_the_existing_pair() {
+        let old = numeric_name("_aux_stock", 9);
+        let new = numeric_name("_aux_ours", 5);
+        let stock = [call("invoke", old.clone()), constant(old, 4), name_constant("readName", "_aux_stock", 9, Some(1))];
+        let ours = [call("invoke", new.clone()), constant(new, 4), name_constant("readName", "_aux_ours", 5, Some(1))];
+        assert_eq!(compare(&ours, &stock), Some(vec![("_aux_ours.5".into(), "_aux_stock.9".into())]));
+        assert_eq!(compare(&stock, &ours), Some(vec![("_aux_stock.9".into(), "_aux_ours.5".into())]));
+
+        // A name for a different paired symbol cannot change that pairing.
+        let mut stock = Vec::from(stock);
+        let mut ours = Vec::from(ours);
+        stock.push(constant(numeric_name("_aux_other", 1), 7));
+        ours.push(constant(numeric_name("_aux_other", 2), 7));
+        ours[2] = name_constant("readName", "_aux_other", 2, Some(1));
+        assert!(compare(&ours, &stock).is_none());
+
+        ours[2] = name_constant("readName", "_aux_ours", 5, Some(2));
+        assert!(compare(&ours, &stock).is_none());
+    }
+
+    #[test]
+    fn ir_unchanged_name_cannot_refer_to_a_renamed_symbol() {
+        let a = numeric_name("_aux_name", 1);
+        let b = numeric_name("_aux_name", 2);
+        let get_name = name_constant("readName", "_aux_name", 1, None);
+        let stock = [call("invoke", a.clone()), constant(a.clone(), 4), constant(b.clone(), 7), get_name.clone()];
+        let ours = [call("invoke", b.clone()), constant(a, 7), constant(b, 4), get_name];
+        assert!(compare(&ours, &stock).is_none());
+    }
+
+    #[test]
+    fn ir_constructed_name_in_disconnected_helper() {
+        let old = numeric_name("_aux_stock", 9);
+        let new = numeric_name("_aux_ours", 5);
+        let stock = [call("invoke", old.clone()), constant(old, 4), name_constant("f._closed_1", "_aux_stock", 9, None)];
+        let ours = [call("invoke", new.clone()), constant(new, 4), name_constant("f._closed_3", "_aux_ours", 5, None)];
+        assert_eq!(compare(&ours, &stock), Some(vec![
+            ("_aux_ours.5".into(), "_aux_stock.9".into()),
+            ("f._closed_3".into(), "f._closed_1".into()),
+        ]));
+    }
+
+    #[test]
+    fn ir_keeps_unpaired_names_and_other_literals_exact() {
+        let old = [name_constant("readName", "_aux_stock", 9, None)];
+        let new = [name_constant("readName", "_aux_ours", 5, None)];
+        assert!(compare(&new, &old).is_none());
+
+        // The printed forms match, but the dotted string is a single component.
+        let old = [old[0].clone(), constant(name("_aux_stock.9"), 1)];
+        let new = [new[0].clone(), constant(name("_aux_ours.5"), 1)];
+        assert!(compare(&new, &old).is_none());
+
+        let str_constant = |text| decl(name("readString"), Obj::ctor(11, [Obj::ctor(1, [Obj::string(text)], 0)], 0));
+        assert!(compare(&[str_constant("_aux_ours.5")], &[str_constant("_aux_stock.9")]).is_none());
     }
 }
