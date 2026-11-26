@@ -322,15 +322,8 @@ pub struct MetaHost<C: Core> {
 }
 
 
-/// Keep the elements of `v` from `at` on that `keep` accepts.
-fn retain_from<T>(v: &mut Vec<T>, at: usize, keep: impl Fn(&T) -> bool) {
-    let tail: Vec<T> = v.drain(at..).filter(|x| keep(x)).collect();
-    v.extend(tail);
-}
-
-/// What a task began with ([`Host::task_begin`]): the lengths of the auxiliary declarations, lemmas and matchers, the
-/// name generator's index and parents, and the heartbeats it replaced.
-type TaskMark = (usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>);
+/// A task's marks on the module lists, the name generator's index and parents, and the heartbeats it replaced.
+type TaskMark = (super::TaskEntryMark, usize, Vec<usize>, Option<crate::meta::Heartbeats>);
 
 /// What a suspended Lean task keeps for its next switch: what it holds of the layer and the elaborator, and its
 /// context.
@@ -571,13 +564,15 @@ impl<C: Core> Host for MetaHost<C> {
     fn task_begin(rt: &mut Rt<Self>, isolated: bool) {
         let e = rt.elab();
         let hb = isolated.then(|| e.m.enter_task_heartbeats());
-        let mark = (e.aux_decls.len(), e.module_aux_lemmas.len(), e.module_matchers.len(), e.aux_name_idx, e.aux_name_parents.clone(), hb);
+        let mark = (e.mark_task_entries(), e.aux_name_idx, e.aux_name_parents.clone(), hb);
         e.aux_name_parents.push(e.aux_name_idx);
         e.aux_name_idx = 1;
         rt.host.tasks.push(mark);
     }
     fn task_end(rt: &mut Rt<Self>) {
-        let (decls, lemmas, matchers, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
+        let (mark, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
+        let [decls, lemmas, matchers] = mark.positions();
+        drop(mark);
         let made: Vec<crate::name::Name> = {
             let e = rt.elab();
             let decls = e.aux_decls[decls..].iter().map(|d| d.name);
@@ -589,10 +584,10 @@ impl<C: Core> Host for MetaHost<C> {
         if let Some(hb) = hb { e.m.leave_task_heartbeats(hb); }
         // A realization is the module's whichever branch made it (`dropped_constants`).
         let realized = std::mem::take(&mut e.realized_consts);
-        retain_from(&mut e.aux_decls, decls, |d| lean.contains(&d.name) || realized.contains(&d.name));
+        e.aux_decls.extract_from(decls, |d| !lean.contains(&d.name) && !realized.contains(&d.name)).for_each(drop);
         e.realized_consts = realized;
-        retain_from(&mut e.module_aux_lemmas, lemmas, |l| lean.contains(&l.name));
-        retain_from(&mut e.module_matchers, matchers, |m| lean.contains(&m.name));
+        e.module_aux_lemmas.extract_from(lemmas, |l| !lean.contains(&l.name)).for_each(drop);
+        e.module_matchers.extract_from(matchers, |m| !lean.contains(&m.name)).for_each(drop);
         e.aux_name_idx = idx + 1;
         e.aux_name_parents = parents;
     }
@@ -2237,9 +2232,9 @@ fn forget_dropped<C: Core>(rt: &mut Rt<MetaHost<C>>, dropped: Vec<Name>) -> Resu
     for n in dropped {
         let e = rt.elab();
         e.effects.consts.retain(|c| c.name != n);
-        e.aux_decls.retain(|a| a.name != n);
-        e.module_aux_lemmas.retain(|a| a.name != n);
-        e.module_matchers.retain(|a| a.name != n);
+        e.aux_decls.extract_from(0, |a| a.name == n).for_each(drop);
+        e.module_aux_lemmas.extract_from(0, |a| a.name == n).for_each(drop);
+        e.module_matchers.extract_from(0, |a| a.name == n).for_each(drop);
         e.unregister_name_prefixes(n);
     }
     Ok(())
