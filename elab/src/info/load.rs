@@ -83,6 +83,7 @@ impl Info {
             Added::Red(n, r) => {
                 self.red.insert(n, r);
             }
+            Added::ScopedRed { name, status, scope } => self.red.add_extra(Some(scope), name, status),
             Added::DefaultInstance { class, inst, prio } => self.default_instances.entry(class).or_default().push((inst, prio)),
             Added::CustomEliminator { induction, types, elim } => {
                 self.custom_eliminators.insert((induction, types), elim);
@@ -217,17 +218,12 @@ impl Info {
         };
         match r {
             Record::Reducibility { name, status, scope } => {
-                let red = match status.as_str() {
-                    "reducible" => Red::Reducible,
-                    "irreducible" => Red::Irreducible,
-                    "implicitReducible" => Red::ImplicitReducible,
-                    "instanceReducible" => Red::InstanceReducible,
-                    _ => Red::Semireducible,
+                let status = Red::from_record(status);
+                let added = match scope {
+                    Some(scope) => Added::ScopedRed { name: *name, status, scope: *scope },
+                    None => Added::Red(*name, status),
                 };
-                // Only global reducibility; scoped entries are rare.
-                if scope.is_none() {
-                    self.added.push((module, Added::Red(*name, red)));
-                }
+                self.added.push((module, added));
             }
             Record::SimpThm { set, thm, proof, inv, keys: ks, priority, post, perm, rfl, scope, .. } => {
                 let (Some(origin), Some(proof)) = (*thm, *proof) else { return };

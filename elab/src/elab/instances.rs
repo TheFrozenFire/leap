@@ -628,8 +628,7 @@ impl<C: Core> Elab<C> {
 
     fn check_instance_reducibility(&mut self, decl: Name) -> R<()> {
         use crate::{env::Kind, info::Red};
-        let status = self.scope.local_red.iter().rev().find(|(n, _)| *n == decl)
-            .map_or_else(|| self.m.info().red(decl), |(_, r)| *r);
+        let status = self.m.info().red(decl);
         if status != Red::Semireducible { return Ok(()); }
         let name = self.m.st_ref().names.display(decl);
         let definition = self.m.find(decl).is_some_and(|c| matches!(c.kind, Kind::Def { .. }));

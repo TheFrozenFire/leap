@@ -2879,6 +2879,18 @@ unsafe def reducibilityEntries (env : Environment) (n : Name) (status : String) 
     return #[recordEntry reducibilityCoreExt.name (n, status)]
   return #[recordEntry reducibilityExtraExt.ext.name (scopedEntry scope (n, status))]
 
+/-- Install a prepared reducibility status in the current local scope. -/
+unsafe def addLocalReducibilityEntry (env : Environment) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let #[r] := entries | throw <| IO.userError "expected one reducibility entry"
+  let entry : Name × ReducibilityStatus ←
+    if r.ext == reducibilityCoreExt.name then
+      pure (unsafeCast r.entry)
+    else do
+      let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry (Name × ReducibilityStatus))
+        | throw <| IO.userError "unexpected namespace on a local reducibility entry"
+      pure e
+  return (reducibilityExtraExt.addLocalEntry env entry, reducibilityExtraExt.ext.toEnvExtension.idx)
+
 /-- Declaration `n` in a tag extension: `meta` (0), `noncomputable` (1), an auxiliary recursor (2), a constructor
 eliminator (3, `sparseCasesOnExt`), matcher-like (4), `defeq` (5) or `backward_defeq` (6). -/
 unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=

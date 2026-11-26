@@ -417,6 +417,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
         self.m.set_unification_hint_scope(self.scope.unification_hint_scope.shared());
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
         // `elabCommand` runs every command, a macro's expansion and each command of a sequence too, under
         // `withFreshMacroScope`: the command's quotations take that scope.
         let k = self.fresh_macro_scope();
@@ -502,6 +503,7 @@ impl<C: Core> Elab<C> {
             });
             self.end_scopes(None)?;
             self.scope.add_local_attrs(r?);
+            self.m.set_reducibility_scope(self.scope.red_scope.shared());
             return Ok(());
         }
         // Lean's `expandNamespacedDeclaration` expands a declaration named `A.b` before any command elaborator runs:
@@ -2221,7 +2223,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its
     /// elaboration data records queued for the end of the command. Code generation hints leave no record;
-    /// reducibility is a record when global and the scope's when `local` or `scoped`; an attribute without a record
+    /// reducibility is a record when global or scoped and a local entry when `local`; an attribute without a record
     /// kind (`implemented_by`, `extern`, …) is an error naming it.
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         // `applyAttributesCore` runs each handler in the visibility of its signature.
@@ -2347,13 +2349,17 @@ impl<C: Core> Elab<C> {
             }
             _ => return self.other_attr(decl, inst, &name),
         };
+        use super::instances::AttrKind;
         self.ensure_attr_no_args(&inst.arg(1))?;
-        self.validate_reducibility_attr(decl, red, super::instances::AttrKind::of(&inst.arg(0)), &name)?;
-        if local {
-            self.scope.local_red.push((decl, red), self.m.local_entry_layer());
+        let kind = AttrKind::of(&inst.arg(0));
+        self.validate_reducibility_attr(decl, red, kind, &name)?;
+        let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
+        let rec = crate::record::Record::Reducibility { name: decl, status: status.into(), scope };
+        if kind == AttrKind::Local {
+            self.lean_meta_local_entry(&rec, "Leap.addLocalReducibilityEntry")?;
+            self.scope_reducibility(decl, red);
         } else {
             // In force at once (`setReducibilityStatus`), for the attributes after it.
-            let rec = crate::record::Record::Reducibility { name: decl, status: status.into(), scope: None };
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
@@ -3027,6 +3033,7 @@ impl<C: Core> Elab<C> {
             let layer = self.m.local_entry_layer();
             self.scope_effect(ParserEffect::PopScope(layer));
         }
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
         Ok(())
     }
 

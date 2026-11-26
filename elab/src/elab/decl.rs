@@ -784,7 +784,7 @@ impl<C: Core> Elab<C> {
             };
             if local {
                 for &n in targets.iter().flatten() {
-                    self.scope.local_red.push((n, red), self.m.local_entry_layer());
+                    self.scope_reducibility(n, red);
                 }
             }
         }
@@ -1099,17 +1099,6 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// Activate scoped instances and local attributes for the declaration.
-    pub(super) fn apply_scope_attrs(&mut self) -> Vec<(Name, Red)> {
-        let mut undo = Vec::new();
-        for &(n, r) in self.scope.local_red.clone().iter() {
-            let old = self.m.info().red(n);
-            undo.push((n, old));
-            self.m.info_mut().red.insert(n, r);
-        }
-        undo
-    }
-
     /// Elaborate a declaration of the corpus.
     pub fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var]) -> R<Elaborated> {
         self.decl_short = Name::ANON;
@@ -1173,7 +1162,7 @@ impl<C: Core> Elab<C> {
         if !self.in_example {
             self.mark_defeq_syntax(&val, &mut attrs);
         }
-        let undo = self.apply_scope_attrs();
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
         let termination = self.termination_hints(&val)?;
         let modifiers = super::predef::Modifiers {
             compute_kind: self.decl_compute_kind(&mods, kind),
@@ -1195,9 +1184,6 @@ impl<C: Core> Elab<C> {
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
         if abbrev {
             self.set_inline_attr(self.decl_name, 0);
-        }
-        for (n, r) in undo {
-            self.m.info_mut().red.insert(n, r);
         }
         r
     }

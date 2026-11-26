@@ -198,6 +198,7 @@ pub trait Core: 'static {
     /// erased instances.
     fn set_instance_scope(&mut self, scope: &crate::info::InstanceScope);
     fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes);
+    fn set_reducibility_scope(&mut self, scope: &crate::info::RedScope);
 
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
     /// `records` and the scoped extension views, until `exit_entries` brings the engine's back.
@@ -880,6 +881,11 @@ impl Core for Meta {
             self.unification_hint_scope.clone_from(hints);
             self.environment_generation += 1;
             self.unification_hints_changed();
+        }
+    }
+    fn set_reducibility_scope(&mut self, scope: &crate::info::RedScope) {
+        if self.info.red.set_scope(scope) {
+            self.reducibility_view_changed();
         }
     }
     fn enter_entries(&mut self, records: &[crate::record::Record], instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
