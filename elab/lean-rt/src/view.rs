@@ -351,6 +351,24 @@ impl<A, B> Obj<Prod<A, B>> {
 }
 
 impl<T> Obj<Array<T>> {
+    /// Append borrowed elements, reserving room for the whole source before copying.
+    pub fn extend_from(self, values: Ref<'_, Array<T>>) -> Self {
+        let n = values.len();
+        let source = unsafe { array_data(values.raw()) };
+        let array = unsafe { crate::prims::array::exclusive(self.into_raw(), n) };
+        unsafe {
+            let offset = array_size(array);
+            let target = array_data(array).add(offset);
+            for i in 0..n {
+                let value = *source.add(i);
+                inc(value);
+                *target.add(i) = value;
+            }
+            set_array_size(array, offset + n);
+            Obj::from_raw(array).cast()
+        }
+    }
+
     pub fn array_of(items: impl ExactSizeIterator<Item = Obj<T>>) -> Self {
         unsafe { Obj::array(items.map(Obj::erase)).cast() }
     }
@@ -486,4 +504,53 @@ pub fn check_layout(info: &crate::ir::CtorInfo) {
     assert!((info.cidx, info.size, info.usize, info.ssize) == (l.cidx, l.size, l.usize, l.ssize),
         "the IR builds {name} as constructor {} with {} object fields, {} USize fields and {} scalar bytes; the host reads it as constructor {} with {}, {} and {}",
         info.cidx, info.size, info.usize, info.ssize, l.cidx, l.size, l.usize, l.ssize);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn array_extend_from_preserves_aliases_capacity_and_element_counts() {
+        let child = Obj::ctor::<0>(0, [], 0);
+        let item = child.borrow().raw();
+        let count = || unsafe { (*item).rc };
+
+        let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let source = array.clone();
+        let original = source.borrow().raw();
+        let appended = array.extend_from(source.borrow());
+        assert_ne!(appended.borrow().raw(), original);
+        assert_eq!(source.borrow().len(), 1);
+        assert_eq!(appended.borrow().len(), 2);
+        assert!(appended.borrow().iter().all(|value| value.raw() == item));
+        assert_eq!(count(), 4);
+        drop(source);
+        drop(appended);
+        assert_eq!(count(), 1);
+
+        let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let held = array.clone();
+        let source = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let appended = array.extend_from(source.borrow());
+        assert_ne!(appended.borrow().raw(), held.borrow().raw());
+        assert_eq!(held.borrow().len(), 1);
+        assert_eq!(appended.borrow().len(), 2);
+        assert_eq!(count(), 5);
+        drop(held);
+        drop(source);
+        drop(appended);
+        assert_eq!(count(), 1);
+
+        let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter()).push(child.clone());
+        let original = array.borrow().raw();
+        let source = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let appended = array.extend_from(source.borrow());
+        assert_eq!(appended.borrow().raw(), original);
+        assert_eq!(appended.borrow().len(), 3);
+        assert_eq!(count(), 5);
+        drop(source);
+        drop(appended);
+        assert_eq!(count(), 1);
+    }
 }
