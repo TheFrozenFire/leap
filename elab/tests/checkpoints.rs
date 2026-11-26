@@ -1453,3 +1453,9 @@ fn macro_trace_messages_are_traced() {
 fn eta_arguments_take_fresh_names() {
     check_project(&[("CompPoly", include_str!("fixtures/eta_arg_fresh_name.lean"))]);
 }
+
+/// A `partial_fixpoint` monotonicity term is elaborated without the definition's parameters in context.
+#[test]
+fn partial_fixpoint_hint_outside_parameters() {
+    check_project(&[("CompPoly", include_str!("fixtures/partial_fixpoint_hint_context.lean"))]);
+}

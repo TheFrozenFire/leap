@@ -1463,6 +1463,9 @@ impl<C: Core> Elab<C> {
         } else { None };
         // Body.
         let saved = self.m.lctx();
+        // The header's binders: the values are elaborated in a telescope of their own, and the pre-definitions are
+        // added outside it (`elabMutualDef`), so a goal they report does not show them.
+        let header_ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         if let Some(used) = &used_for_thm {
             let erase: Vec<u32> = var_ids.iter().copied().filter(|x| !used.contains(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &erase);
@@ -1570,7 +1573,8 @@ impl<C: Core> Elab<C> {
             if fork {
                 this.truncate_module_lists(this.aux_decls.len(), aux_lemmas, matchers);
             }
-            this.m.set_lctx(saved);
+            let outer = this.m.ctx_erase(saved, &header_ids);
+            this.m.set_lctx(outer);
             let header = this.m.instantiate_mvars(header);
             let value = match body {
                 Ok(body) => {
