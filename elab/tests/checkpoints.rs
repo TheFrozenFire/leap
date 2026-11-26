@@ -1319,3 +1319,10 @@ fn by_cases_refines_with_implicit_lambda() {
 fn offset_check_leaves_the_right_side_alone() {
     check_project(&[("CompPoly", include_str!("fixtures/offset_stuck_instance.lean"))]);
 }
+
+/// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
+/// goals left.
+#[test]
+fn tactics_start_on_the_unsolved_goals() {
+    check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
+}
