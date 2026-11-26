@@ -70,6 +70,7 @@ pub(super) struct Fns {
     check_system: super::metam::CoreFn<(Obj<lean_rt::view::Str>,), Any>,
     head_beta: Fun<(Obj<lean::Expr>,), Obj<lean::Expr>>,
     normalize_level: Fun<(Ref<'static, lean::Level>,), Obj<lean::Level>>,
+    append_index_after: Fun<(Obj<lean::Name>, Obj<Nat>), Obj<lean::Name>>,
 }
 
 impl Fns {
@@ -91,6 +92,7 @@ impl Fns {
             check_system: typed(rt, "Lean.Core.checkSystem"),
             head_beta: typed(rt, "Lean.Expr.headBeta"),
             normalize_level: typed(rt, "Lean.Level.normalize"),
+            append_index_after: typed(rt, "Lean.Name.appendIndexAfter"),
             level_updates: levels::Updates {
                 max: typed(rt, "Lean.mkLevelMax'"),
                 simp_max: typed(rt, "Lean.simpLevelMax'"),

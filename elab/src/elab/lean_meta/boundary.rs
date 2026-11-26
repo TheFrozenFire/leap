@@ -2735,7 +2735,7 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Expr.dbgToString (e : @&)`.
-    pub(super) fn dbg_to_string[C: Core](rt: H<C>, e: Ref) -> Obj {
+    pub(super) fn dbg_to_string[C: Core](rt: H<C>, e: Ref<lean_rt::views::Expr>) -> Obj<lean_rt::view::Str> {
         terms::debug::to_string(rt, e)
     }
 }
