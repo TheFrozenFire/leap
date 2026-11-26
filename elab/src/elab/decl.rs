@@ -1867,11 +1867,24 @@ impl<C: Core> Elab<C> {
         self.rebind(order, terms, infer_names)
     }
 
+    /// The metavariables `add_auto_bound` makes binders of for the auto-bound implicits `autos`.
+    pub(super) fn auto_bound_mvars(&mut self, autos: &[Expr]) -> rustc_hash::FxHashSet<u32> {
+        let mut seen = rustc_hash::FxHashSet::default();
+        for &a in autos {
+            let t = self.m.fdecl(self.m.fvar_id(a)).ty;
+            self.unassigned_binders(t, &mut seen, &mut Vec::new());
+        }
+        seen
+    }
+
     /// `extraCtorParams`: the unassigned metavariables of `t` (those of their types first) as binders before `xs`,
-    /// with `terms` substituted (`rebind`).
-    pub(super) fn bind_unassigned_before(&mut self, t: Expr, xs: Vec<Expr>, terms: &mut [Expr]) -> Vec<Expr> {
+    /// with `terms` substituted (`rebind`). Those of `except`, the constructor's own parameters, are left out, their
+    /// types unexplored (`collectUnassignedMVars`'s `except`): binders after these, they stay metavariables in the
+    /// types of the binders before them.
+    pub(super) fn bind_unassigned_before(&mut self, t: Expr, xs: Vec<Expr>, except: rustc_hash::FxHashSet<u32>, terms: &mut [Expr]) -> Vec<Expr> {
         let mut order = Vec::new();
-        self.unassigned_binders(t, &mut rustc_hash::FxHashSet::default(), &mut order);
+        let mut seen = except;
+        self.unassigned_binders(t, &mut seen, &mut order);
         order.extend(xs.into_iter().map(Binder::FVar));
         self.rebind(order, terms, false).expect("binders without inferred names")
     }
