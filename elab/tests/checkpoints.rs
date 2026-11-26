@@ -1068,3 +1068,10 @@ fn inline_proofs_compare_free() {
 fn defeq_fails_with_the_type_inference_error() {
     check_project(&[("CompPoly", include_str!("fixtures/defeq_infer_error.lean"))]);
 }
+
+/// The declaration ranges of the macros `macro_rules`, `macro`, `notation` and `infixl` declare: a `macro_rules`'s and
+/// a `macro`'s start at their keyword, past their documentation and modifiers; a notation's cover the whole command.
+#[test]
+fn macro_declaration_ranges() {
+    check_project(&[("CompPoly", include_str!("fixtures/macro_rules_decl_ranges.lean"))]);
+}
