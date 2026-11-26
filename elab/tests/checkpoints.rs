@@ -1353,4 +1353,27 @@ fn offset_check_leaves_the_right_side_alone() {
 #[test]
 fn tactics_start_on_the_unsolved_goals() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
+
+/// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
+#[test]
+fn compile_errors_at_the_declaration_reference() {
+    check_project(&[("CompPoly", include_str!("fixtures/compile_error_reference.lean"))]);
+}
+
+/// An `Elab.step` trace prints a missing expected type as `<not-available>`.
+#[test]
+fn elab_step_trace_prints_missing_expected_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/elab_step_trace_no_expected_type.lean"))]);
+}
+
+/// The tactic `if` tags its branch goals as its expansion's `refine` does.
+#[test]
+fn tactic_if_tags_its_branches_as_refine() {
+    check_project(&[("CompPoly", include_str!("fixtures/tactic_if_branch_tags.lean"))]);
+}
+
+/// An anonymous `replace` clears the `this` it shadows.
+#[test]
+fn replace_clears_the_hypothesis_it_shadows() {
+    check_project(&[("CompPoly", include_str!("fixtures/replace_clears_this.lean"))]);
 }
