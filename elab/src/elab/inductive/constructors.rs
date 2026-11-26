@@ -3,6 +3,7 @@ use super::IndView;
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::expr::{BI, E, Expr};
+use crate::meta::msg_data::MsgData;
 use crate::meta::{ErrMsg, Ex, LeanThrow, Msg, R, err};
 use crate::name::Name;
 use crate::record::{Record, Tag};
@@ -120,10 +121,11 @@ impl<C: Core> Elab<C> {
             }
             if args.len() < params.len() {
                 let expected = self.m.st().apps(head, params);
-                let text = format!("Missing parameter(s) in occurrence of inductive type: In the expression\n  {}\nfound\n  {}\nbut expected all parameters to be specified:\n  {}\n\nNote: All occurrences of an inductive type in the types of its constructors must specify its fixed parameters. Only indices can be omitted in a partial application of the type constructor.",
-                    self.show(parent), self.show(e), self.show(expected));
-                let msg = Msg::Throw { lean: LeanThrow::InductiveParamMissing, args: vec![parent, e, expected] };
-                return Err(Ex::Error(self.structured_message(text, msg)));
+                return self.throw_named("lean.inductiveParamMissing", crate::md![
+                    "Missing parameter(s) in occurrence of inductive type: In the expression", MsgData::indent_d(parent),
+                    "\nfound", MsgData::Indent(e), "\nbut expected all parameters to be specified:", MsgData::Indent(expected),
+                    MsgData::note("All occurrences of an inductive type in the types of its constructors must specify its fixed parameters. Only indices can be omitted in a partial application of the type constructor."),
+                ]);
             }
             self.m.st().apps(head, &args)
         } else {

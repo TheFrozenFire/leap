@@ -289,7 +289,6 @@ pub enum LeanThrow {
     AssumptionFailed,
     UnassignedLevels(LevelErrorSite),
     InductiveParamMismatch,
-    InductiveParamMissing,
     UnknownConstant(Name),
     /// `addLValArg`'s `throwUnusableParameter`: the parameter's user name, whether named arguments were allowed,
     /// whether the function was coerced (the arguments: the function, the function before coercion, the parameter's
@@ -376,7 +375,6 @@ impl LeanThrow {
             LeanThrow::TypeMismatch(_) => "Leap.throwTypeMismatch",
             LeanThrow::DecideFailed => "Leap.throwDecideFailed",
             LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
-            LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
             LeanThrow::DeclarationValueLevel(_) => "Leap.throwDeclarationValueLevel",
             LeanThrow::InductiveTypeLevel(_) => "Leap.throwInductiveTypeLevel",
             LeanThrow::InductiveFieldLevel(_) => "Leap.throwInductiveFieldLevel",

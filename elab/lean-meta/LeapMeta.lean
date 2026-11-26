@@ -288,10 +288,6 @@ def throwInductiveParamMismatch (e arg param : Expr) : MetaM Unit := do
   let msg := m!"Mismatched inductive type parameter in{indentExpr e}\nThe provided argument{indentExpr arg}\nis not definitionally equal to the expected parameter{indentExpr param}"
   throwNamedError lean.inductiveParamMismatch (msg ++ .note m!"The value of parameter `{param}` must be fixed throughout the inductive declaration. Consider making this parameter an index if it must vary.")
 
-def throwInductiveParamMissing (parent e expected : Expr) : MetaM Unit := do
-  let msg := m!"Missing parameter(s) in occurrence of inductive type: In the expression{indentExpr parent}\nfound{indentExpr e}\nbut expected all parameters to be specified:{indentExpr expected}"
-  throwNamedError lean.inductiveParamMissing (msg ++ .note m!"All occurrences of an inductive type in the types of its constructors must specify its fixed parameters. Only indices can be omitted in a partial application of the type constructor.")
-
 private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit := do
   throwError "{msg}{indentExpr (← Term.exposeLevelMVars e)}"
 
