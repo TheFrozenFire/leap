@@ -1050,3 +1050,10 @@ fn inline_proofs_compare_free() {
 fn macro_rules_ranges_start_at_the_keyword() {
     check_project(&[("CompPoly", include_str!("fixtures/macro_rules_ranges.lean"))]);
 }
+
+/// `convert` resumes the term elaborators it postponed: `(↑)` in a named argument elaborates once a later argument
+/// assigns its domain.
+#[test]
+fn convert_resumes_postponed_coe() {
+    check_project(&[("CompPoly", include_str!("fixtures/convert_postponed_coe.lean"))]);
+}
