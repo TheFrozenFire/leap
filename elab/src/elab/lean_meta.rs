@@ -330,9 +330,9 @@ fn retain_from<T>(v: &mut Vec<T>, at: usize, keep: impl Fn(&T) -> bool) {
     v.extend(tail);
 }
 
-/// What a task began with ([`Host::task_begin`]): the lengths of the auxiliary declarations, lemmas and matchers, the
-/// name generator's index and parents, and the heartbeats it replaced.
-type TaskMark = (usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>);
+/// What a task began with ([`Host::task_begin`]) besides the lengths of the module lists (`Elab::task_marks`): the name
+/// generator's index and parents, and the heartbeats it replaced.
+type TaskMark = (usize, Vec<usize>, Option<crate::meta::Heartbeats>);
 
 /// What a suspended Lean task keeps for its next switch: what it holds of the layer and the elaborator, and its
 /// context.
@@ -573,13 +573,15 @@ impl<C: Core> Host for MetaHost<C> {
     fn task_begin(rt: &mut Rt<Self>, isolated: bool) {
         let e = rt.elab();
         let hb = isolated.then(|| e.m.enter_task_heartbeats());
-        let mark = (e.aux_decls.len(), e.module_aux_lemmas.len(), e.module_matchers.len(), e.aux_name_idx, e.aux_name_parents.clone(), hb);
+        e.task_marks.push([e.aux_decls.len(), e.module_aux_lemmas.len(), e.module_matchers.len()]);
+        let mark = (e.aux_name_idx, e.aux_name_parents.clone(), hb);
         e.aux_name_parents.push(e.aux_name_idx);
         e.aux_name_idx = 1;
         rt.host.tasks.push(mark);
     }
     fn task_end(rt: &mut Rt<Self>) {
-        let (decls, lemmas, matchers, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
+        let (idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
+        let [decls, lemmas, matchers] = rt.elab().task_marks.pop().expect("a task began");
         let made: Vec<crate::name::Name> = {
             let e = rt.elab();
             let decls = e.aux_decls[decls..].iter().map(|d| d.name);

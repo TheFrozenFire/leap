@@ -501,6 +501,9 @@ pub struct Elab<C: Core> {
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: Vec<matcher::ModuleMatcher>,
+    /// For each Lean task running, innermost last, how many auxiliary declarations, auxiliary lemmas and module
+    /// matchers there were before it ([`Elab::truncate_module_lists`] lowers them with a rollback).
+    pub(crate) task_marks: Vec<[usize; 3]>,
     /// The equation theorems registered for their definitions by `getEqnsFor?` in the module's environment, each
     /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
     pub(in crate::elab) eqn_thm_owner: im::HashMap<Name, Name>,
@@ -628,6 +631,18 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
+    /// Roll the auxiliary declarations, auxiliary lemmas and module matchers back to these lengths. A running task's
+    /// entries begin where the rollback leaves them, when it goes below where they began.
+    pub(crate) fn truncate_module_lists(&mut self, aux_decls: usize, aux_lemmas: usize, matchers: usize) {
+        self.aux_decls.truncate(aux_decls);
+        self.module_aux_lemmas.truncate(aux_lemmas);
+        self.module_matchers.truncate(matchers);
+        let lens = [self.aux_decls.len(), self.module_aux_lemmas.len(), self.module_matchers.len()];
+        for mark in &mut self.task_marks {
+            for (m, len) in mark.iter_mut().zip(lens) { *m = (*m).min(len); }
+        }
+    }
+
     /// `withNewMCtxDepth`: nested assignments and postponed universe constraints are local
     /// to the computation. Returned terms must have their local metavariables instantiated.
     fn with_new_mctx_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -791,6 +806,7 @@ impl<C: Core> Elab<C> {
             marked_meta: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
+            task_marks: Vec::new(),
             eqn_thm_owner: Default::default(),
             module_macros: LocalEntries::default(),
             macro_seq: 0,
