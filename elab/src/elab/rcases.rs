@@ -426,16 +426,25 @@ impl<C: Core> Elab<C> {
         let ty = (stx.arg(2).nargs() > 0).then(|| stx.arg(2).arg(1));
         let pats = self.expand_rintro_patterns(stx.arg(1).args(), ty.as_ref())?;
         let g = self.main_goal_pub(goals)?;
-        let mut cur = vec![g];
-        for p in pats {
-            let mut next = Vec::new();
-            for g in cur {
-                next.extend(self.rintro_one(g, p.clone())?);
-            }
-            cur = next;
-        }
-        goals.splice(0..1, cur);
+        let gs = self.rintro(g, &pats)?;
+        goals.splice(0..1, gs);
         Ok(())
+    }
+
+    /// Lean's `RCases.rintro`: the patterns introduced in turn on each goal, in one `withSynthesize`, whose final
+    /// synthesis also settles the postponed universe constraints.
+    pub(super) fn rintro(&mut self, g: u32, pats: &[Pat]) -> R<Goals> {
+        self.with_synthesize(|me| {
+            let mut cur = vec![g];
+            for p in pats {
+                let mut next = Vec::new();
+                for g in cur {
+                    next.extend(me.rintro_one(g, p.clone())?);
+                }
+                cur = next;
+            }
+            Ok(cur)
+        })
     }
 
     /// Lean's `expandRIntroPats`: flatten grouped binders, applying the nearest enclosing type to each pattern.

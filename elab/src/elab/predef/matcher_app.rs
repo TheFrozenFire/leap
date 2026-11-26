@@ -246,7 +246,7 @@ impl<C: Core> Elab<C> {
             let mut add_heq: Vec<Option<bool>> = Vec::new();
             let mut discr_eqs = Vec::new();
             for ((&arg, &d), &di) in args.iter().zip(&discrs).zip(&a.discr_eqs) {
-                if add_equalities && !di && !self.m.is_proof(arg) {
+                if add_equalities && !di && !self.m.is_proof(arg)? {
                     let heq = self.mk_eq_heq(d, arg)?;
                     let is_heq = self.m.st_ref().const_name(self.m.st_ref().app_fn(heq)) == Some(self.m.n("HEq"));
                     body = self.mk_arrow(heq, body)?;

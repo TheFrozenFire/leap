@@ -214,25 +214,27 @@ impl<C: Core> Elab<C> {
             return Ok(self.name_to_expr(n));
         }
         if k == kk.double_quoted_name {
-            // `realizeGlobalConstNoOverload`.
+            // `realizeGlobalConstNoOverload`, `withoutExporting`: a quoted name may name what an exported body cannot.
             let id = stx.arg(2);
             let n = id.ident_name().unwrap_or(Name::ANON);
             let pres: Vec<Name> = id.pre().iter().filter_map(|p| match p {
                 crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
                 _ => None,
             }).collect();
-            let mut cs: Vec<Name> = if pres.is_empty() {
-                self.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?
-                    .into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
-            } else {
-                pres
-            };
-            cs.retain(|&c| self.exists(c));
-            return match cs[..] {
-                [c] => Ok(self.name_to_expr(c)),
-                [] => self.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n)))),
-                _ => err(format!("ambiguous identifier {}", self.m.st().names.display(n))),
-            };
+            return self.with_exporting(false, |me| {
+                let mut cs: Vec<Name> = if pres.is_empty() {
+                    me.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?
+                        .into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
+                } else {
+                    pres
+                };
+                cs.retain(|&c| me.exists(c));
+                match cs[..] {
+                    [c] => Ok(me.name_to_expr(c)),
+                    [] => me.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n)))),
+                    _ => err(format!("ambiguous identifier {}", me.m.st().names.display(n))),
+                }
+            });
         }
         if k == self.k.state_ref_t {
             // `elabStateRefT`: `StateRefT' ω σ m` for a fresh `ω` and a pending `STWorld ω m` instance.
@@ -304,28 +306,23 @@ impl<C: Core> Elab<C> {
             return self.elab_dep_arrow(stx);
         }
         if k == kk.let_ {
-            return self.elab_let(stx, expected, false, false);
+            return self.elab_let(stx, expected, super::binders::LetConfig::default());
         }
         if k == kk.let_delayed {
-            return self.elab_let(stx, expected, false, true);
+            return self.elab_let(stx, expected, super::binders::LetConfig { postpone_value: true, ..Default::default() });
         }
         if k == kk.have_ {
-            return self.elab_let(stx, expected, true, false);
+            return self.elab_let(stx, expected, super::binders::LetConfig { nondep: true, ..Default::default() });
         }
         if k == kk.let_fun {
             if self.default_on_linter_enabled("linter.deprecated")? {
                 let linter = self.m.n("linter.deprecated");
                 self.log_lint(linter, &stx.arg(0), "`let_fun` has been deprecated in favor of `have`".into())?;
             }
-            return self.elab_let(stx, expected, true, false);
+            return self.elab_let(stx, expected, super::binders::LetConfig { nondep: true, ..Default::default() });
         }
         if k == kk.let_i || k == kk.have_i {
-            let e = self.elab_let(stx, expected, k == self.k.have_i, false)?;
-            // `letI`/`haveI` inline their value.
-            if let E::Let(_, _, v, b, _) = self.m.st().get(e) {
-                return Ok(self.m.st().instantiate1(b, v));
-            }
-            return Ok(e);
+            return self.elab_let(stx, expected, super::binders::LetConfig { zeta: true, nondep: k == kk.have_i, ..Default::default() });
         }
         if k == kk.show {
             return self.elab_show(stx, expected);
@@ -497,10 +494,11 @@ impl<C: Core> Elab<C> {
     /// `Ex::UnsupportedSyntax`): a macro the command's expansion did not reach (syntax Lean code elaborates),
     /// expanded (`expandMacroImpl?`, its error propagating) and its expansion elaborated; else Lean's elaborators of
     /// the kind in `elabUsingElabFns`, recovered under `errToSorry` (`elabUsingElabFnsAux`); else its error for a
-    /// kind without elaborators, which `errToSorry` does not turn into `sorry`. `saved` is the state to postpone from.
-    pub(super) fn elab_term_without_builtin(&mut self, stx: &Syntax, expected: Option<Expr>, saved: Option<&super::app::ElabSaved<C>>) -> R<Expr> {
+    /// kind without elaborators, which `errToSorry` does not turn into `sorry`. `saved` is the state to postpone from;
+    /// the expansion is elaborated with the term's `catch_postpone` and `implicit_lambda`, as `elabTermAux` passes them.
+    pub(super) fn elab_term_without_builtin(&mut self, stx: &Syntax, expected: Option<Expr>, saved: Option<&super::app::ElabSaved<C>>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         match self.lean_meta_expand_macro(stx) {
-            Some(Ok(x)) => return self.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, true, true)),
+            Some(Ok(x)) => return self.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda)),
             Some(Err(e)) => return Err(e),
             None => {}
         }
@@ -750,7 +748,16 @@ impl<C: Core> Elab<C> {
                 if self.m.st().ex.lbr(abst) == 0 {
                     abst = self.m.kabstract(et, lhs, &Occurrences::All)?;
                     if self.m.st().ex.lbr(abst) == 0 {
-                        return err("invalid `▸` notation, the expected type does not mention either side of the equality");
+                        use crate::meta::msg_data::MsgData;
+                        return self.throw_msg(MsgData::Compose(vec![
+                            "invalid `▸` notation, expected result type of cast is ".into(),
+                            MsgData::indent_expr(et),
+                            "\nhowever, the equality ".into(),
+                            MsgData::indent_expr(heq),
+                            "\nof type ".into(),
+                            MsgData::indent_expr(heq_type),
+                            "\ndoes not contain the expected result type on either the left or the right hand side".into(),
+                        ]));
                     }
                     heq = self.mk_eq_symm(heq)?;
                     std::mem::swap(&mut lhs, &mut rhs);
@@ -815,7 +822,15 @@ impl<C: Core> Elab<C> {
                 if self.m.st().ex.lbr(abst) == 0 {
                     abst = self.m.kabstract(hty, rhs, &Occurrences::All)?;
                     if self.m.st().ex.lbr(abst) == 0 {
-                        return err("invalid `▸` notation, the equality is not mentioned in the type");
+                        use crate::meta::msg_data::MsgData;
+                        return self.throw_msg(MsgData::Compose(vec![
+                            "invalid `▸` notation, the equality".into(),
+                            MsgData::indent_expr(heq),
+                            "\nhas type ".into(),
+                            MsgData::indent_expr(heq_type),
+                            "\nbut neither side of the equality is mentioned in the type".into(),
+                            MsgData::indent_expr(hty),
+                        ]));
                     }
                     heq = self.mk_eq_symm(heq)?;
                     std::mem::swap(&mut lhs, &mut rhs);

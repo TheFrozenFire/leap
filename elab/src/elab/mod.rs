@@ -993,16 +993,14 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Assign a synthetic opaque metavariable, unless `v` mentions it.
+    /// `if (← occursCheck mvarId v) then mvarId.assign v`: a synthetic metavariable's solution, which replaces an
+    /// assignment unification made meanwhile (where synthetic opaque metavariables were assignable), unless `v`
+    /// mentions it.
     fn assign_checked(&mut self, id: u32, v: Expr) -> bool {
-        if self.m.is_assigned(id) {
-            return true;
-        }
-        let v = self.m.instantiate_mvars(v);
-        if self.m.collect_mvars(v).contains(&id) {
+        if self.m.occurs_mvar(id, v) {
             return false;
         }
-        self.m.assign(id, v);
+        self.m.set_assignment(id, v);
         true
     }
 
@@ -1145,19 +1143,24 @@ impl<C: Core> Elab<C> {
             return Err(self.m.limit_error("elaborator"));
         }
         let Some(k) = self.synth.get(&id).cloned() else { return Ok(true) };
-        if self.m.is_assigned(id) && !matches!(k, SynthKind::TypeClass { .. }) {
-            return Ok(true);
-        }
         match k {
             SynthKind::TypeClass { note } => {
+                // `synthesizePendingInstMVar`: a failure is logged, and the problem is done.
                 let reference = self.synth_refs.get(&id).cloned().unwrap_or_else(Syntax::missing);
-                self.with_ref(&reference, |me| {
+                let result = self.with_ref(&reference, |me| {
                     let saved = me.m.lctx();
                     me.m.set_lctx(me.m.mdecl(id).lctx);
                     let result = me.synth_inst_core_with_note(id, note.as_ref());
                     me.m.set_lctx(saved);
                     result
-                })
+                });
+                match result {
+                    Err(ex @ Ex::Error(_)) => {
+                        self.log_exception(&ex)?;
+                        Ok(true)
+                    }
+                    r => r,
+                }
             },
             SynthKind::Coe { e, expected, .. } => {
                 let lctx = self.m.mdecl(id).lctx;
@@ -1181,6 +1184,9 @@ impl<C: Core> Elab<C> {
                 }
             }
             SynthKind::Tactic { stx, lctx, context, kind, delay_on_mvars } => {
+                if self.m.is_assigned(id) {
+                    return Ok(true);
+                }
                 if !self.run_tactics {
                     return Ok(false);
                 }
@@ -1662,8 +1668,26 @@ impl<C: Core> Elab<C> {
         self.with_inc_rec_depth(|me| me.elab_term_at_depth(stx, expected, catch_postpone, implicit_lambda))
     }
 
-    /// `elabTermAux` under its `withIncRecDepth`.
+    /// `elabTermAux` under its `withIncRecDepth`, in its `Elab.step` trace node.
     fn elab_term_at_depth(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
+        use crate::meta::{msg_data::MsgData, trace::Class};
+        let Some(from) = self.m.trace_open(Class::ElabStep) else {
+            return self.elab_term_step(stx, expected, catch_postpone, implicit_lambda);
+        };
+        let r = self.elab_term_step(stx, expected, catch_postpone, implicit_lambda);
+        if let Ok(e) = r {
+            self.m.trace_data(Class::ElabStepResult, MsgData::Expr(e));
+        }
+        let expected = match expected {
+            Some(t) => MsgData::Expr(t),
+            None => MsgData::Text("none".into()),
+        };
+        let header = crate::md!["expected type: ", expected, ", term\n", MsgData::Syntax(stx.clone())];
+        self.m.trace_close(Class::ElabStep, from, header, r.is_ok());
+        r
+    }
+
+    fn elab_term_step(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         self.elab_term_scopes(stx);
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
@@ -1746,7 +1770,7 @@ impl<C: Core> Elab<C> {
             }
         });
         let r = match r {
-            Err(Ex::UnsupportedSyntax) => self.elab_term_without_builtin(stx, expected, s.as_ref()),
+            Err(Ex::UnsupportedSyntax) => self.elab_term_without_builtin(stx, expected, s.as_ref(), catch_postpone, implicit_lambda),
             r => r,
         };
         self.depth -= 1;
@@ -2230,6 +2254,11 @@ impl<C: Core> Elab<C> {
         let f = self.m.st().cnst(f, &[u, v]);
         let r = self.m.st().apps(f, &[a, g, inst, e]);
         let r = self.expand_coe(r);
+        let t = self.m.infer(r)?;
+        let t = self.m.whnf(t);
+        if !matches!(self.m.st().get(t), E::Pi(..)) {
+            return self.throw_coe_result_mismatch(e, r, inst, "function", "CoeFun");
+        }
         Ok(Some(r))
     }
 
@@ -2253,7 +2282,26 @@ impl<C: Core> Elab<C> {
         let f = self.n("CoeSort.coe");
         let f = self.m.st().cnst(f, &[u, v]);
         let r = self.m.st().apps(f, &[a, b, inst, e]);
-        Ok(Some(self.expand_coe(r)))
+        let r = self.expand_coe(r);
+        let t = self.m.infer(r)?;
+        let t = self.m.whnf(t);
+        if !matches!(self.m.st().get(t), E::Sort(_)) {
+            return self.throw_coe_result_mismatch(e, r, inst, "type", "CoeSort");
+        }
+        Ok(Some(r))
+    }
+
+    /// `coerceToFunction?`/`coerceToSort?`'s error when the expanded coercion `r` of `e` is still not a `what`.
+    fn throw_coe_result_mismatch<T>(&mut self, e: Expr, r: Expr, inst: Expr, what: &str, class: &str) -> R<T> {
+        use crate::meta::msg_data::MsgData;
+        self.throw_msg(MsgData::Compose(vec![
+            "Failed to coerce".into(),
+            MsgData::indent_expr(e),
+            format!("\nto a {what}: After applying `{class}.coe`, result is still not a {what}").into(),
+            MsgData::indent_expr(r),
+            MsgData::Hint(format!("This is often due to incorrect `{class}` instances; the synthesized instance was")),
+            MsgData::indent_expr(inst),
+        ]))
     }
 
     /// `expandCoe`: unfold `@[coe_decl]` definitions (at instances transparency).

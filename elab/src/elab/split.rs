@@ -24,11 +24,12 @@ impl<C: Core> Elab<C> {
         (self.m.st().names.str(tag, "isTrue"), self.m.st().names.str(tag, "isFalse"))
     }
 
-    pub(super) fn find_ite_cond(&mut self, e: Expr) -> Option<Expr> {
-        match self.find_split_kind(e, false, &[])? {
-            Split::If { cond, .. } => Some(cond),
-            Split::Match(_) => unreachable!(),
-        }
+    pub(super) fn find_ite_cond(&mut self, e: Expr) -> R<Option<Expr>> {
+        Ok(match self.find_split_kind(e, false, &[])? {
+            Some(Split::If { cond, .. }) => Some(cond),
+            Some(Split::Match(_)) => unreachable!(),
+            None => None,
+        })
     }
 
     /// `split (at h)?`.
@@ -49,14 +50,14 @@ impl<C: Core> Elab<C> {
             }
             // `at *` (`Location.wildcard`): the first non-dependent propositional hypothesis that splits, else
             // the target.
-            super::location::Location::Wildcard => self.split_wildcard_hyp(g),
+            super::location::Location::Wildcard => self.split_wildcard_hyp(g)?,
             _ => return err("split: one hypothesis or the target expected"),
         };
         let gs = if let Some(n) = hyp {
             let (x, _) = self.resolve_local(n).unwrap();
             let x = self.m.fvar_id(x);
             let ty = self.m.fdecl(x).ty;
-            match self.find_split(ty) {
+            match self.find_split(ty)? {
                 Some(Split::If { cond, inst }) => self.split_if_at(g, Some(n), cond, inst, false)?,
                 Some(Split::Match(m)) => {
                     let (xs, g2) = self.revert(g, &[x], true)?;
@@ -86,7 +87,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn split_target_with(&mut self, g: u32, use_new_semantics: bool) -> R<Option<Goals>> {
         let target = self.goal_type(g);
         let mut excluded = Vec::new();
-        while let Some(candidate) = self.find_split_kind(target, true, &excluded) {
+        while let Some(candidate) = self.find_split_kind(target, true, &excluded)? {
             match candidate {
                 Split::If { cond, inst } => return self.split_if_at(g, None, cond, inst, use_new_semantics).map(Some),
                 Split::Match(m) => {
@@ -126,39 +127,39 @@ impl<C: Core> Elab<C> {
 
     /// The hypothesis `split at *` splits: the first of `getNondepPropHyps` with an `if` or a `match` to split,
     /// named by its user name.
-    fn split_wildcard_hyp(&mut self, g: u32) -> Option<crate::name::Name> {
-        for x in self.nondep_prop_hyps(g) {
+    fn split_wildcard_hyp(&mut self, g: u32) -> R<Option<crate::name::Name>> {
+        for x in self.nondep_prop_hyps(g)? {
             let n = self.m.local_name(self.m.mdecl(g).lctx, x);
             let t = self.m.fdecl(x).ty;
             let t = self.m.instantiate_mvars(t);
-            if self.find_split(t).is_some() && self.resolve_local(n).is_some_and(|(e, _)| self.m.fvar_id(e) == x) {
-                return Some(n);
+            if self.find_split(t)?.is_some() && self.resolve_local(n).is_some_and(|(e, _)| self.m.fvar_id(e) == x) {
+                return Ok(Some(n));
             }
         }
-        None
+        Ok(None)
     }
 
     /// Lean's `findSplit?` prefers a split inside the condition of a candidate conditional.
-    pub(super) fn find_split(&mut self, e: Expr) -> Option<Split> {
+    pub(super) fn find_split(&mut self, e: Expr) -> R<Option<Split>> {
         self.find_split_kind(e, true, &[])
     }
 
-    fn find_split_kind(&mut self, e: Expr, matchers: bool, excluded: &[Expr]) -> Option<Split> {
+    fn find_split_kind(&mut self, e: Expr, matchers: bool, excluded: &[Expr]) -> R<Option<Split>> {
         let e = self.m.instantiate_mvars(e);
-        match self.split_candidate(e, matchers, excluded, &mut Default::default())? {
-            candidate @ Split::If { cond, .. } => self.find_split_kind(cond, matchers, excluded).or(Some(candidate)),
-            found => Some(found),
-        }
+        Ok(match self.split_candidate(e, matchers, excluded, &mut Default::default())? {
+            Some(candidate @ Split::If { cond, .. }) => self.find_split_kind(cond, matchers, excluded)?.or(Some(candidate)),
+            found => found,
+        })
     }
 
-    fn split_candidate(&mut self, e: Expr, matchers: bool, excluded: &[Expr], seen: &mut rustc_hash::FxHashSet<Expr>) -> Option<Split> {
+    fn split_candidate(&mut self, e: Expr, matchers: bool, excluded: &[Expr], seen: &mut rustc_hash::FxHashSet<Expr>) -> R<Option<Split>> {
         if !seen.insert(e) {
-            return None;
+            return Ok(None);
         }
         let (f, args) = self.m.st_ref().app_args(e);
         if let Some(c) = self.m.st_ref().const_name(f) {
             if (c == self.m.k().ite || c == self.m.k().dite) && args.len() >= 5 && self.m.st_ref().ex.lbr(args[1]) == 0 {
-                return Some(Split::If { cond: args[1], inst: args[2] });
+                return Ok(Some(Split::If { cond: args[1], inst: args[2] }));
             }
             if matchers && let Some(mi) = self.m.info().matchers.get(&c) {
                 let start = mi.num_params as usize + 1;
@@ -167,32 +168,35 @@ impl<C: Core> Elab<C> {
                 if args.len() >= arity && args[start..end].iter().all(|&d| self.m.st_ref().ex.lbr(d) == 0) {
                     let app = self.m.st().apps(f, &args[..arity]);
                     if !excluded.iter().any(|&other| self.alpha_eq(app, other)) {
-                        return Some(Split::Match(app));
+                        return Ok(Some(Split::Match(app)));
                     }
                 }
             }
         }
-        if self.m.st_ref().ex.lbr(e) == 0 && self.m.is_proof(e) {
-            return None;
+        if self.m.st_ref().ex.lbr(e) == 0 && self.m.is_proof(e)? {
+            return Ok(None);
         }
         let mut visit = |me: &mut Self, x| me.split_candidate(x, matchers, excluded, seen);
         match self.m.st_ref().get(e) {
             E::App(..) => {
                 // FindSplitImpl.visitApp? searches explicit, non-proof arguments before the head.
-                let info = (self.m.st_ref().ex.lbr(f) == 0).then(|| self.m.fun_info(f, args.len()));
+                let info = if self.m.st_ref().ex.lbr(f) == 0 { Some(self.m.fun_info(f, args.len())?) } else { None };
                 for (i, arg) in args.into_iter().enumerate() {
                     if info.as_ref().and_then(|ps| ps.get(i)).is_some_and(|p| !p.bi.is_explicit() || p.is_prop) {
                         continue;
                     }
-                    if let Some(found) = visit(self, arg) {
-                        return Some(found);
+                    if let Some(found) = visit(self, arg)? {
+                        return Ok(Some(found));
                     }
                 }
                 visit(self, f)
             }
-            E::Pi(_, _, t, b) | E::Let(_, _, t, b, _) => visit(self, t).or_else(|| visit(self, b)),
+            E::Pi(_, _, t, b) | E::Let(_, _, t, b, _) => match visit(self, t)? {
+                Some(found) => Ok(Some(found)),
+                None => visit(self, b),
+            },
             E::Lam(_, _, _, b) | E::Proj(_, _, b) | E::MData(_, b) => visit(self, b),
-            _ => None,
+            _ => Ok(None),
         }
     }
 

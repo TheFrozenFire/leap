@@ -1088,9 +1088,9 @@ impl Meta {
                     continue;
                 }
                 let r = m.dt_reduce(e, was_root);
-                let infos = m.fun_info(m.st.app_fn(r), nargs as usize);
+                let infos = m.fun_info(m.st.app_fn(r), nargs as usize)?;
                 for (i, a) in (0..nargs as usize).rev().zip(args) {
-                    let ign = m.dt_ignore_arg(a, infos.get(i).map(|p| p.bi));
+                    let ign = m.dt_ignore_arg(a, infos.get(i).map(|p| p.bi))?;
                     todo.push((a, ign));
                 }
             }
@@ -1122,19 +1122,19 @@ impl Meta {
 
     /// Lean's `DiscrTree.ignoreArg`: instance arguments, implicit arguments that are not types,
     /// and proofs.
-    fn dt_ignore_arg(&mut self, a: Expr, bi: Option<crate::expr::BI>) -> bool {
+    fn dt_ignore_arg(&mut self, a: Expr, bi: Option<crate::expr::BI>) -> R<bool> {
         use crate::expr::BI;
         match bi {
-            Some(BI::Inst) => true,
-            Some(BI::Implicit | BI::StrictImplicit) => !self.is_type(a),
+            Some(BI::Inst) => Ok(true),
+            Some(BI::Implicit | BI::StrictImplicit) => Ok(!self.is_type(a)?),
             _ => self.dt_ignore(a),
         }
     }
 
-    fn dt_ignore(&mut self, e: Expr) -> bool {
+    fn dt_ignore(&mut self, e: Expr) -> R<bool> {
         let e2 = self.instantiate_mvars(e);
         if matches!(self.st.get(e2), E::MVar(_)) {
-            return false;
+            return Ok(false);
         }
         self.is_proof(e2)
     }

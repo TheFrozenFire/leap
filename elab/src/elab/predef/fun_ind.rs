@@ -893,7 +893,7 @@ impl<C: Core> Elab<C> {
             }
             if d.val.is_some() {
                 self.m.set_lctx(lctx);
-                if self.m.is_prop(d.ty) {
+                if self.m.is_prop(d.ty)? {
                     let s = self.m.save();
                     match self.clear_value(g, x) {
                         Ok(g2) => return Ok(Some(g2)),
@@ -1029,7 +1029,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(value)?;
         let t = self.m.instantiate_mvars(t);
         let t = self.elim_type_annotations(t);
-        let t = self.let_to_have(t)?;
+        let t = self.m.let_to_have(t)?;
         let mut used = Vec::new();
         self.collect_lparams_pub(t, &mut used);
         let mask: Vec<bool> = fn_lparams.iter().map(|p| used.contains(p)).collect();
@@ -1243,7 +1243,7 @@ impl<C: Core> Elab<C> {
                 me.m.mk_lambda(&xs, v)
             })?;
             let t = self.m.infer(value)?;
-            let t = self.let_to_have(t)?;
+            let t = self.m.let_to_have(t)?;
             self.add_realized_const(name, Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
         }
         Ok(())
@@ -1302,7 +1302,7 @@ impl<C: Core> Elab<C> {
         })?;
         let t = self.m.infer(value)?;
         let t = self.elim_opt_param(t);
-        let t = self.let_to_have(t)?;
+        let t = self.m.let_to_have(t)?;
         self.add_realized_const(decl_names[0], Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
         if decl_names.len() == 1 {
             let unary_info = self.fun_ind_infos.get(&unary).cloned().ok_or_else(|| crate::meta::Ex::Error("unary induction principle has no argument metadata".into()))?;
