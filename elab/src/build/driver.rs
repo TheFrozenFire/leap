@@ -451,8 +451,6 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             Status::Failed { stage: "stand-in", command: None, line: None, kind: None,
                 reason: row["reason"].as_str().unwrap_or("using checked stock stand-in").into() }
         } else if toolchain {
-            // The stand-in sees the module's view, as after a build of it.
-            enter_module(&mut cx, m);
             Status::Failed { stage: "stand-in", command: None, line: None, kind: None, reason: "a module of the toolchain: stock's".into() }
         } else {
             recovery.enter(m, Phase::Build);
@@ -1116,6 +1114,8 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     use crate::modules::Exported;
     // Stock's records, not those of the failed build (whose auxiliary constants the stand-in does not have).
     crate::elab::lean_meta::drop_records(m);
+    // The module's view, whether or not a build of it entered it first (a toolchain module, a fault replayed).
+    enter_module(cx, m);
     let meta = &mut cx.e.m;
     let partial: Vec<crate::name::Name> = meta.env.since(start).map(|c| c.name).collect();
     for n in partial {
