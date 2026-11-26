@@ -279,7 +279,9 @@ impl Check<'_> {
                 Instr::SetTag(x, _) | Instr::USet(x, _, _) | Instr::SSet(x, _, _, _, _) => self.use_(&st, *x, "a write")?,
                 Instr::Inc(x, n, _) => {
                     self.use_(&st, *x, "inc")?;
-                    if self.counted.contains(x) { *st.owned.entry(Self::val(&st, *x)).or_default() += n; }
+                    // An `inc` of a scalar does nothing.
+                    let v = Self::val(&st, *x);
+                    if self.counted.contains(x) && !st.free.contains(x) && !st.free.contains(&v) { *st.owned.entry(v).or_default() += n; }
                 }
                 Instr::Dec(x, n, _) => for _ in 0..*n.max(&1) { self.consume(&mut st, *x, "dec")?; },
                 Instr::Del(x) => {
@@ -304,6 +306,7 @@ impl Check<'_> {
                         st.exclusive.insert(y);
                         let read: Vec<(u32, u32)> = st.field.iter().filter(|((c, _), _)| *c == y).map(|((_, i), f)| (*i, *f)).collect();
                         for (i, f) in read {
+                            if st.free.contains(&f) { continue; }
                             *st.owned.entry(f).or_default() += 1;
                             st.holes.entry(y).or_default().push(i);
                         }
@@ -386,7 +389,8 @@ impl Check<'_> {
             }
         }
         if let Some(v) = st.owned.iter().filter(|(v, n)| **n > 0 && !reached.contains(v)).map(|(v, _)| *v).min() {
-            return Err(format!("{} still owns a reference at a jump", self.describe(&st, v)));
+            let ps: Vec<String> = self.code.jps[j as usize].params.iter().map(|p| format!("x_{}", p.x)).collect();
+            return Err(format!("{} still owns a reference at a jump to the join point ({})", self.describe(&st, v), ps.join(" ")));
         }
         let mut rename: FxHashMap<u32, u32> = FxHashMap::default();
         let mut next = self.code.nvars;
