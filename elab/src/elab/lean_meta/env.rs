@@ -73,7 +73,7 @@ mod compiler;
 mod epochs;
 pub(super) mod lifetimes;
 mod maps;
-pub(super) use realize::{cell_context, owned as retain_value, published as publish_value, retain_cell_value};
+pub(super) use realize::{K_MODULES, cell_context, owned as retain_value, published as publish_value, retain_cell_value};
 
 pub(super) use async_consts::{K_ASYNC_CONSTS, view_field as async_consts_field};
 
@@ -624,6 +624,8 @@ pub struct Exts {
     module_constant_map: Option<(u32, usize, usize, State)>,
     /// The imported constants of the last module asked as a `Std.HashMap` (`SMap.map₁`).
     imported_constant_map: Option<(u32, State)>,
+    /// `Environment.const2ModIdx` of a module's imports, materialized (`imported_const2modidx`).
+    imported_const2modidx: Option<(u32, State)>,
     /// The views of `Environment.asyncConstsMap`'s collections Lean code can reach (`async_consts`).
     async_views: Vec<State>,
     /// The private and public collection of `asyncConstsMap` materialized last.
@@ -3343,32 +3345,75 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     if rt.host.exts.extra_owners.is_empty() {
         import_work(rt, |rt| {
             for i in (0..rt.host.im.modules.len()).rev() {
-                let module = lean_rt::name::name_string(rt.host.im.modules[i].name);
-                if super::is_build_module(&module) {
+                if super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules[i].name)) {
                     continue;
                 }
-                let ir = rt.host.im.modules[i].ir.root;
-                if super::artifact_ir(&module) {
-                    // An artifact's IR has no `extraConstNames`: its declarations without a constant of the
-                    // environment are the compiler's auxiliaries.
-                    let Some(decls) = lean_rt::images::Images::entries(ir, "Lean.IR.declMapExt") else { continue };
-                    for k in 0..unsafe { array_size(decls) } {
-                        let n = unsafe { ctor_get(array_get(decls, k), 0) };
-                        let native = native_name(&mut rt.host, n);
-                        if rt.elab().m.env().index_of(native).is_none() {
-                            rt.host.exts.extra_owners.insert(NameKey(n), i);
-                        }
-                    }
-                    continue;
-                }
-                let names = unsafe { ctor_get(ir, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
-                for k in 0..unsafe { array_size(names) } {
-                    rt.host.exts.extra_owners.insert(NameKey(unsafe { array_get(names, k) }), i);
+                for n in image_extra_names(rt, i) {
+                    rt.host.exts.extra_owners.insert(NameKey(n), i);
                 }
             }
         });
     }
     rt.host.exts.extra_owners.get(&NameKey(n)).copied()
+}
+
+/// The auxiliary declarations of the compiler image `i`'s IR has (`ModuleData.extraConstNames`), in order, borrowed. An
+/// artifact's IR has no `extraConstNames`: its declarations without a constant of the environment are those.
+fn image_extra_names<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> Vec<O> {
+    let ir = rt.host.im.modules[i].ir.root;
+    if super::artifact_ir(&lean_rt::name::name_string(rt.host.im.modules[i].name)) {
+        let Some(decls) = lean_rt::images::Images::entries(ir, "Lean.IR.declMapExt") else { return Vec::new() };
+        return auxiliary_ir_names(rt, decls);
+    }
+    let names = unsafe { ctor_get(ir, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
+    (0..unsafe { array_size(names) }).map(|k| unsafe { array_get(names, k) }).collect()
+}
+
+/// The names of the IR declarations `decls` (`declMapExt` entries, borrowed) without a constant of the environment, in
+/// order, borrowed.
+fn auxiliary_ir_names<C: Core>(rt: &mut Rt<H<C>>, decls: O) -> Vec<O> {
+    (0..unsafe { array_size(decls) }).map(|k| unsafe { ctor_get(array_get(decls, k), 0) })
+        .filter(|&n| {
+            let native = native_name(&mut rt.host, n);
+            rt.elab().m.env().index_of(native).is_none()
+        })
+        .collect()
+}
+
+/// `Environment.const2ModIdx` of module `module`'s imports (owned by the cache), as Lean's `finalizeImport` builds it,
+/// for Lean code that reads the map itself rather than asking it about a name (`modules_contains`).
+pub(super) fn imported_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
+    let module = rt.elab().module;
+    if let Some((m, map)) = &rt.host.exts.imported_const2modidx && *m == module.0 {
+        return Ok(map.0);
+    }
+    let map = import_work(rt, |rt| -> R<State> {
+        let header = header(rt, module)?;
+        // `EnvironmentHeader.moduleData`, its seventh field.
+        let data = unsafe { ctor_get(header.0, 6) };
+        // Each module's `extraConstNames`, at its position.
+        let srcs: Vec<Src> = imported(rt, module)?.srcs.iter().map(|s| s.0).collect();
+        let extra: Vec<O> = srcs.into_iter().map(|src| {
+            let names = match src {
+                Src::Image(i) => image_extra_names(rt, i as usize),
+                Src::Build(m) => {
+                    let m = rt.elab().m.st_ref().names.display(m).to_string();
+                    match rt.host.exts.module_ir_entries.get(&m).and_then(|es| es.get("Lean.IR.declMapExt")).copied() {
+                        Some(decls) => auxiliary_ir_names(rt, decls),
+                        None => Vec::new(),
+                    }
+                }
+            };
+            for &n in &names { inc(n); }
+            lean_rt::prims::array::mk_array(&names)
+        }).collect();
+        let extra = State(lean_rt::prims::array::mk_array(&extra));
+        let f = rt.find_str("Leap.importedConst2ModIdx").expect("Leap.importedConst2ModIdx");
+        Ok(State(rt.call_borrowing(f, &[data as u64, extra.0 as u64])? as O))
+    })?;
+    let o = map.0;
+    rt.host.exts.imported_const2modidx = Some((module.0, map));
+    Ok(o)
 }
 
 /// Build the indexed public/private views of an extension from its immutable sparse directory.

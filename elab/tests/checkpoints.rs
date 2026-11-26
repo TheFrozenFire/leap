@@ -1136,6 +1136,12 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
+#[test]
+fn const2modidx_reads_as_a_map() {
+    check_project(&[("CompPoly", include_str!("fixtures/const2modidx_keys.lean"))]);
+}
+
 /// Compiled code that applies an erased proof gets the erased value back.
 #[test]
 fn erased_proof_application() {
@@ -1451,6 +1457,13 @@ fn macro_trace_messages_are_traced() {
 #[test]
 fn ctor_eq_reads_literals_of_a_reduced_type() {
     check_project(&[("CompPoly", include_str!("fixtures/ctor_eq_literal_reduced_type.lean"))]);
+}
+
+/// A realization Lean code asks for reports its messages at the caller's reference.
+#[test]
+fn realization_messages_at_caller_reference() {
+    check_project(&[("Aeneas", include_str!("fixtures/realization_message_reference.lean"))]);
+}
 }
 
 /// An eta argument for a left-out explicit parameter has a fresh name: a named argument's value refers to the outer

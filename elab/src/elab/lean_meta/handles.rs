@@ -936,6 +936,12 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, i: usize, k: usize, 
     if k == super::env::K_CONSTS && i == 1 {
         return super::env::module_constant_map(rt, o.raw());
     }
+    // `Environment.const2ModIdx` (a `Std.HashMap`, its `Raw` at run time: `size` and `buckets`), materialized.
+    if k == super::env::K_MODULES {
+        let map = super::env::imported_const2modidx(rt)?;
+        let field = unsafe { ctor_get(map, i) };
+        return Ok(field);
+    }
     // A collection of `Environment.asyncConstsMap`, materialized.
     if k == super::env::K_ASYNC_CONSTS {
         return super::env::async_consts_field(rt, o.raw(), i);
@@ -1452,13 +1458,14 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
     })
 }
 
-/// The order of a universe metavariable Lean code named `lean_name`: one a Lean run named `_leap_uniq.R.…` comes
-/// after the engine's metavariables made before run `R` started; another one after all of them.
+/// The order of a universe metavariable Lean code named `lean_name`: one Lean run `R` named `_uniq.N…`, with `N` in
+/// its range of indices (`frame::RUN_NAMES`), comes after the engine's metavariables made before the run started;
+/// another one after all of them.
 pub(super) fn lmvar_order<C: Core>(h: &mut MetaHost<C>, lean_name: crate::name::Name) -> crate::meta::LMVarOrder {
     let names = &h.elab_held().m.st_ref().names;
     let parts = names.parts(lean_name);
     let run = match parts.as_slice() {
-        [crate::name::Part::Str(root), crate::name::Part::Num(r), ..] if names.sym_str(*root) == "_leap_uniq" => Some(*r as usize),
+        [crate::name::Part::Str(root), crate::name::Part::Num(n), ..] if names.sym_str(*root) == "_uniq" => Some(*n as usize / super::frame::RUN_NAMES),
         _ => None,
     };
     let created_after = match run.and_then(|r| r.checked_sub(1)).and_then(|r| h.run_lmvar_counts.get(r)) {
