@@ -1,11 +1,14 @@
 use super::Known;
 use crate::{
-    env::{Decl, Environment},
+    env::{Decl, Environment, Kind},
     term::*,
 };
 use std::sync::Arc;
 
 const BINDINGS: usize = 10;
+/// The nodes and levels a `String.ofList` body may span. Lean's spans a few
+/// dozen; the bound keeps a shared body from being walked as a large tree.
+const SHAPE_BUDGET: u32 = 4096;
 
 pub(super) fn supported(t: &Terms, env: &Environment, known: Known) -> bool {
     let bindings = [
@@ -21,7 +24,83 @@ pub(super) fn supported(t: &Terms, env: &Environment, known: Known) -> bool {
         known.nat_succ,
     ]
     .map(|name| name.and_then(|n| env.decls.get(&n)));
-    matches_schema(t, bindings.map(|d| d.map(Arc::as_ref)))
+    let decls = bindings.map(|d| d.map(Arc::as_ref));
+    if !matches_schema(t, decls) {
+        return false;
+    }
+    match decls[1] {
+        Some(of_list) => of_list_shape(t, env, of_list),
+        None => false,
+    }
+}
+
+/// `String.ofList` is `fun data => C a₁ … aₖ` for a constructor `C`, its body
+/// built only from `data`, constants at levels without parameters and
+/// applications: one unfolding of an application stops at `C`.
+fn of_list_shape(t: &Terms, env: &Environment, of_list: &Decl) -> bool {
+    let Kind::Definition { value, .. } = of_list.kind else {
+        return false;
+    };
+    let Node::Lam(_, body) = t.nodes[value as usize] else {
+        return false;
+    };
+    let mut head = body;
+    while let Node::App(f, _) = t.nodes[head as usize] {
+        head = f;
+    }
+    let Node::Const(c, _) = &t.nodes[head as usize] else {
+        return false;
+    };
+    let Some(constructor) = env.decls.get(c) else {
+        return false;
+    };
+    if !matches!(constructor.kind, Kind::Constructor { .. }) {
+        return false;
+    }
+    let mut budget = SHAPE_BUDGET;
+    ground(t, body, &mut budget)
+}
+
+/// Built only from bound variable 0, constants at levels without parameters
+/// and applications, within `budget` nodes and levels.
+fn ground(t: &Terms, e: Expr, budget: &mut u32) -> bool {
+    if *budget == 0 {
+        return false;
+    }
+    *budget -= 1;
+    match &t.nodes[e as usize] {
+        Node::Bound(0) => true,
+        Node::Const(_, ls) => {
+            let ls: &[Level] = ls.as_ref();
+            let mut i = 0;
+            while i < ls.len() {
+                if !closed_level(t, ls[i], budget) {
+                    return false;
+                }
+                i += 1;
+            }
+            true
+        }
+        Node::App(f, a) => {
+            let (f, a) = (*f, *a);
+            ground(t, f, budget) && ground(t, a, budget)
+        }
+        _ => false,
+    }
+}
+
+/// A level without universe parameters, within `budget` nodes and levels.
+fn closed_level(t: &Terms, l: Level, budget: &mut u32) -> bool {
+    if *budget == 0 {
+        return false;
+    }
+    *budget -= 1;
+    match t.u.levels[l as usize] {
+        Univ::Zero => true,
+        Univ::Param(_) => false,
+        Univ::Succ(a) => closed_level(t, a, budget),
+        Univ::Max(a, b) | Univ::IMax(a, b) => closed_level(t, a, budget) && closed_level(t, b, budget),
+    }
 }
 
 fn matches_schema(t: &Terms, bindings: [Option<&Decl>; BINDINGS]) -> bool {
@@ -155,7 +234,10 @@ impl Syntax<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse::Input;
+    use crate::{
+        env::{Hints, copy_on_write},
+        parse::Input,
+    };
     use std::num::NonZeroUsize;
 
     fn input() -> Input {
@@ -209,6 +291,83 @@ mod tests {
     #[test]
     fn of_list_requires_its_stored_type() {
         declines_signature("String.ofList");
+    }
+
+    /// Replace `String.ofList`'s value by `fun data => body`, with `body`
+    /// built from the `List Char` domain.
+    fn of_list_with(i: &mut Input, body: impl FnOnce(&mut Input) -> Expr) {
+        let n = i.env.name("String.ofList");
+        let mut d = i.env.get(n).unwrap().clone();
+        let Node::Pi(list_ty, _) = i.t.nodes[d.ty as usize] else {
+            unreachable!()
+        };
+        let body = body(i);
+        let value = i.t.node(Node::Lam(list_ty, body));
+        d.kind = Kind::Definition {
+            value,
+            hints: Hints::Abbrev,
+        };
+        copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
+    }
+
+    #[test]
+    fn of_list_requires_a_constructor_headed_ground_body() {
+        let i = input();
+        assert!(supported(&i.t, &i.env, Known::new(&i.env)));
+        let mut i = input();
+        let zero = i.t.constant(i.env.name("Nat.zero"), &[]);
+        let cons = i.t.constant(i.env.name("List.cons"), &[0]);
+        let char_ = i.t.constant(i.env.name("Char"), &[]);
+        let of_nat = i.t.constant(i.env.name("Char.ofNat"), &[]);
+        of_list_with(&mut i, |i| {
+            let data = i.t.node(Node::Bound(0));
+            let c = i.t.app(of_nat, zero);
+            i.t.apps(cons, &[char_, c, data])
+        });
+        assert!(supported(&i.t, &i.env, Known::new(&i.env)), "a ground constructor spine over the list");
+        let shapeless: [fn(&mut Input) -> Expr; 6] = [
+            // A literal, as before the shape check.
+            |i| i.t.node(Node::Nat(Arc::new(num_bigint::BigUint::from(0u32)))),
+            // Headed by an inductive type rather than a constructor.
+            |i| i.t.constant(i.env.name("Nat"), &[]),
+            // Headed by a definition.
+            |i| {
+                let of_nat = i.t.constant(i.env.name("Char.ofNat"), &[]);
+                let zero = i.t.constant(i.env.name("Nat.zero"), &[]);
+                i.t.app(of_nat, zero)
+            },
+            // An argument reading a variable other than the bound list.
+            |i| {
+                let succ = i.t.constant(i.env.name("Nat.succ"), &[]);
+                let outer = i.t.node(Node::Bound(1));
+                i.t.app(succ, outer)
+            },
+            // An argument that is not an application of constants.
+            |i| {
+                let succ = i.t.constant(i.env.name("Nat.succ"), &[]);
+                let sort = i.t.node(Node::Sort(0));
+                i.t.app(succ, sort)
+            },
+            // A constant at a universe parameter.
+            |i| {
+                let u = i.env.name("u");
+                let param = i.t.level(Univ::Param(u));
+                let nil = i.t.constant(i.env.name("List.nil"), &[param]);
+                let char_ = i.t.constant(i.env.name("Char"), &[]);
+                i.t.app(nil, char_)
+            },
+        ];
+        for (k, body) in shapeless.into_iter().enumerate() {
+            let mut i = input();
+            of_list_with(&mut i, body);
+            assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "shapeless body {k}");
+        }
+        let mut i = input();
+        let n = i.env.name("String.ofList");
+        let mut d = i.env.get(n).unwrap().clone();
+        d.kind = Kind::Opaque;
+        copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "an opaque String.ofList");
     }
 
     #[test]
