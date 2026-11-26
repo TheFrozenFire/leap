@@ -924,18 +924,21 @@ impl<C: Core> Elab<C> {
     /// The goals `name : p ⊢ target` and `name : ¬p ⊢ target` of goal `g`, by `dite p` at `p`'s
     /// `Decidable` instance, else `Classical.propDecidable`.
     pub(super) fn by_cases_core(&mut self, g: u32, p: Expr, name: Name, tags: (Name, Name)) -> R<(u32, u32)> {
-        self.goal_type(g);
+        let target = self.goal_type(g);
         let dec = self.mk_const_app("Decidable", &[], &[p]);
         let inst = match self.m.synth_instance(dec)? {
             Some(i) => i,
             None => self.mk_const_app("Classical.propDecidable", &[], &[p]),
         };
-        self.by_cases_dec(g, p, inst, name, tags)
+        // `refine`'s `dite`: unifying its `Sort ?u` with the target's type assigns `?u` the normalized level.
+        let u = self.m.get_level(target)?;
+        let u = self.m.normalize_level(u);
+        self.by_cases_dec(g, p, inst, u, name, tags)
     }
 
-    pub(super) fn by_cases_dec(&mut self, g: u32, p: Expr, inst: Expr, name: Name, tags: (Name, Name)) -> R<(u32, u32)> {
+    /// Lean's `MVarId.byCasesDec` at the `dite` universe `u`.
+    pub(super) fn by_cases_dec(&mut self, g: u32, p: Expr, inst: Expr, u: crate::level::Level, name: Name, tags: (Name, Name)) -> R<(u32, u32)> {
         let target = self.goal_type(g);
-        let u = self.m.get_level(target)?;
         let lctx = self.m.lctx();
         let branch = |me: &mut Self, ty: Expr, tag: Name| -> R<(Expr, u32)> {
             let h = me.m.push_local(name, ty, None, BI::Default, false);

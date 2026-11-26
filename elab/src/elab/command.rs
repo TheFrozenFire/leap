@@ -983,10 +983,17 @@ impl<C: Core> Elab<C> {
         let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
         let id = if decl_id.is_ident() { decl_id.ident_name() } else { decl_id.arg(0).ident_name() };
         let namespaced = id.is_some_and(|n| self.expands_decl_namespace(n));
-        let selection = match (namespaced, decl_id.head_info()) {
-            (false, _) => selection,
-            (true, Some(info)) => Syntax::with_info(crate::syntax::Node::Atom("".into()), info),
-            (true, None) => Syntax::missing(),
+        let selection = if namespaced {
+            // `setDeclIdName`: the identifier replaced by one with the `declId`'s head information. An instance's
+            // selection is the whole `declId` (its universe parameters included), another declaration's the
+            // identifier.
+            let id = match decl_id.head_info() {
+                Some(info) => Syntax::with_info(crate::syntax::Node::Atom("".into()), info),
+                None => Syntax::missing(),
+            };
+            if d.kind() == self.k.instance && !decl_id.is_ident() { decl_id.set_arg(0, id) } else { id }
+        } else {
+            selection
         };
         self.add_declaration_ranges(decl, c, &selection);
     }
@@ -2316,6 +2323,15 @@ impl<C: Core> Elab<C> {
             }
             // Lean's `elabAsElim` tag attribute.
             "elab_as_elim" => {
+                self.ensure_attr_no_args(&inst.arg(1))?;
+                super::instances::AttrKind::of(&inst.arg(0)).require_global(&name)?;
+                if self.m.module_of(decl).is_some() {
+                    return self.throw_msg(crate::md![
+                        "Cannot add attribute `[elab_as_elim]` to declaration `",
+                        crate::meta::msg_data::MsgData::ConstName(decl), "` because it is in an imported module",
+                    ]);
+                }
+                self.validate_elab_as_elim(decl)?;
                 let rec = crate::record::Record::Tag(crate::record::Tag::ElabAsElim, decl);
                 self.pend_entry(rec);
                 return Ok(());
