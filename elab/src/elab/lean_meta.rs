@@ -2924,17 +2924,21 @@ pub fn end_declaration<C: Core>() {
     }
 }
 
-fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[(Vec<Name>, super::CompileErrors)],
+fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::CompileGroup],
     inlines: &[(Name, u8, bool)], impls: &[(Name, Name)],
 ) -> [O; 3] {
-    let arr: Vec<O> = groups.iter().map(|(g, errors)| {
-        let g: Vec<O> = g.iter().map(|&n| syntax::lean_name(&mut rt.host, n)).collect();
+    let arr: Vec<O> = groups.iter().map(|group| {
+        let g: Vec<O> = group.names.iter().map(|&n| syntax::lean_name(&mut rt.host, n)).collect();
         let g = lean_rt::prims::array::mk_array(&g);
+        let reference = syntax::to_lean(&mut rt.host, &group.reference);
         unsafe {
-            let pair = alloc_ctor(0, 2, 0);
-            ctor_set(pair, 0, g);
-            ctor_set(pair, 1, bx(*errors as usize));
-            pair
+            let rest = alloc_ctor(0, 2, 0);
+            ctor_set(rest, 0, bx(group.errors as usize));
+            ctor_set(rest, 1, reference);
+            let triple = alloc_ctor(0, 2, 0);
+            ctor_set(triple, 0, g);
+            ctor_set(triple, 1, rest);
+            triple
         }
     }).collect();
     let arr = lean_rt::prims::array::mk_array(&arr);
@@ -3124,7 +3128,7 @@ impl<C: Core> Elab<C> {
         let mut groups = std::mem::replace(&mut self.compile_queue, rest);
         // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
         // attempt added and then rolled back is not).
-        groups.retain(|(g, _)| g.iter().all(|&n| self.m.env().get(n).is_some()));
+        groups.retain(|group| group.names.iter().all(|&n| self.m.env().get(n).is_some()));
         let mut inlines = std::mem::take(&mut self.inline_marks);
         inlines.retain(|&(n, _, _)| self.m.env().get(n).is_some());
         let mut impls = std::mem::take(&mut self.implemented_by);
@@ -3134,7 +3138,8 @@ impl<C: Core> Elab<C> {
 
     /// Compile a published declaration group before elaborating its dependents.
     pub(super) fn compile_published(&mut self, names: &[Name]) -> R<()> {
-        self.compile_batch(&[(names.to_vec(), super::CompileErrors::Report)], &[], &[], false)
+        let group = super::CompileGroup { names: names.to_vec(), errors: super::CompileErrors::Report, reference: self.reference.clone() };
+        self.compile_batch(&[group], &[], &[], false)
     }
 
     /// Compile the executable part of recursive recovery within its synchronous attempt.
@@ -3144,7 +3149,7 @@ impl<C: Core> Elab<C> {
         self.compile_batch(&groups, &[], &[], true)
     }
 
-    fn compile_batch(&mut self, groups: &[(Vec<Name>, super::CompileErrors)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+    fn compile_batch(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
         // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own.
@@ -3162,7 +3167,7 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn lean_meta_compile_go(&mut self, groups: &[(Vec<Name>, super::CompileErrors)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+    fn lean_meta_compile_go(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
             return Ok(());
         }
@@ -4349,10 +4354,11 @@ impl<C: Core> Elab<C> {
             .map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
-    /// Options saved by the owner of a realization, read from the current environment.
-    pub(super) fn with_equation_options<T>(&mut self, decl: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    /// `eqnOptionsExt`'s entries for `decl` in the current module's Lean environment: the equation-affecting options
+    /// it was declared under that differ from their defaults.
+    fn saved_equation_options(&mut self, decl: Name) -> R<Vec<(String, String)>> {
         let module = self.module;
-        let Some(mut meta) = Meta::enter(self).filter(|_| file_build()) else { return f(self) };
+        let Some(mut meta) = Meta::enter(self).filter(|_| file_build()) else { return Ok(Vec::new()) };
         let rt = &mut meta.rt;
         let entries = (|| {
             let environment = env::environment(rt, module)?;
@@ -4365,23 +4371,52 @@ impl<C: Core> Elab<C> {
             }).collect::<Vec<_>>() })
         })();
         drop(meta);
-        let entries = entries.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?;
+        entries.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
+    /// Lean's `withEqnOptions decl`: `f` under the current options with `eqnAffectingOptions` reset to their defaults
+    /// and then set to the values saved for `decl`. `getEqnsFor?` runs so, and `mkEqns` makes the equations' statements
+    /// there, under the caller's other options.
+    pub(super) fn with_eqn_options<T>(&mut self, decl: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let entries = self.saved_equation_options(decl)?;
         let opts = *self.m.opts();
         let outer_scope = self.scope.options.clone();
-        // The realization context's options, those its owner was declared under, and then the saved equation options
-        // over them (`withEqnOptions`), whatever options the caller has.
-        if let Some((declared, scope)) = self.declaration_options.get(&decl).cloned() {
-            *self.m.opts_mut() = declared;
-            self.scope.options = scope;
-        }
-        for (key, value) in entries {
-            self.m.opts_mut().set(&key, &value);
-            self.scope.options.push((key, value));
-        }
+        self.set_eqn_options(entries);
         let result = f(self);
         self.scope.options = outer_scope;
         *self.m.opts_mut() = opts;
         result
+    }
+
+    /// `f` in the realization context of an equation of `decl` (`realizeConst`'s callback): the options `decl` was
+    /// declared under, then `withEqnOptions decl` over them, whatever options the caller has.
+    pub(super) fn with_equation_options<T>(&mut self, decl: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let entries = self.saved_equation_options(decl)?;
+        let opts = *self.m.opts();
+        let outer_scope = self.scope.options.clone();
+        if let Some((declared, scope)) = self.declaration_options.get(&decl).cloned() {
+            *self.m.opts_mut() = declared;
+            self.scope.options = scope;
+        }
+        self.set_eqn_options(entries);
+        let result = f(self);
+        self.scope.options = outer_scope;
+        *self.m.opts_mut() = opts;
+        result
+    }
+
+    /// `withEqnOptions`'s change of the options: `eqnAffectingOptions` at their defaults, then `saved` over them.
+    fn set_eqn_options(&mut self, saved: Vec<(String, String)>) {
+        const DEFAULTS: [(&str, &str); 3] = [
+            ("backward.eqns.nonrecursive", "true"),
+            ("backward.eqns.deepRecursiveSplit", "true"),
+            ("backward.defeqAttrib.useBackward", "false"),
+        ];
+        let defaults = DEFAULTS.iter().map(|&(k, v)| (k.to_owned(), v.to_owned()));
+        for (key, value) in defaults.chain(saved) {
+            self.m.opts_mut().set(&key, &value);
+            self.scope.options.push((key, value));
+        }
     }
 
     /// Lean's `addDecl` of an inductive block from a dependency's command elaborator: types `(name, type, ctors)` of

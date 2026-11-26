@@ -1755,10 +1755,10 @@ impl<C: Core> Elab<C> {
             let mut doms = Vec::new();
             let mut out = Vec::new();
             while xs.len() < n {
-                if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                    t = self.m.whnf(t)?;
-                }
-                let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { break };
+                // `forallBoundedTelescope`: the type reduced only to expose a further binder; without one, the
+                // result type is the unreduced one.
+                let pi = if matches!(self.m.st_ref().get(t), E::Pi(..)) { t } else { self.m.whnf(t)? };
+                let E::Pi(x, bi, d, b) = self.m.st_ref().get(pi) else { break };
                 let is_prop = self.m.is_prop(d)?;
                 let is_dec = {
                     // Lean's `isDecInst` opens all binders: predicate and relation decisions

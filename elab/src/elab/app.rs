@@ -151,7 +151,7 @@ pub(super) struct EnvForward {
     aux_restore: Vec<super::decl::AuxRestore>,
     matchers: Vec<super::matcher::ModuleMatcher>,
     entries: Vec<crate::record::Record>,
-    compile_queue: Vec<(Vec<Name>, CompileErrors)>,
+    compile_queue: Vec<super::CompileGroup>,
     inline_marks: Vec<(Name, u8, bool)>,
     implemented_by: Vec<(Name, Name)>,
     effects: (Vec<crate::env::Const>, super::command::TaggedEntries, Vec<super::command::ParserEffect>, Vec<(super::command::HandlerCommand, super::command::HandlerScope)>),
