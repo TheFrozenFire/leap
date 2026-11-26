@@ -7,7 +7,10 @@ with the metavariables its earlier calls made. A simproc that discharges through
 simprocs again inside its own call, and the discharge succeeds. The discharge simplifies in the run's state: what it
 caches, the run finds (stock's `dischargeDefault?` is `simp` in the run's `SimpM`), so a term the discharge
 simplified is not simplified again, and the metavariables the simprocs it calls made are in the context the
-discharging simproc continues with, and the run's later calls. -/
+discharging simproc continues with, and the run's later calls. The same holds for a `simp` run that Lean code makes
+(`simpGoal`, as Mathlib's `norm_num` does). A rewrite attempt runs in a deeper metavariable context depth and puts
+back the context from before it (`withNewMCtxDepth`): a simproc that the attempt's discharge calls sees the
+metavariables of the calls before the attempt, and the calls after it see none of the attempt's. -/
 
 set_option linter.unusedSimpArgs false
 
@@ -84,3 +87,79 @@ info: wrap 6 after 1 calls
 #guard_msgs in
 example : wrap (wrap 6) = 6 := by
   simp only [↓dischargeCount, showWrap]
+
+/-- `simpGoal` from Lean code with the simprocs `names` alone (`dischargeCount` before, the others after). -/
+meta def simpWith (names : List Name) : Elab.Tactic.TacticM Unit := do
+  let ctx ← Simp.mkContext (simpTheorems := #[{}]) (congrTheorems := ← getSimpCongrTheorems)
+  let mut s : Simprocs := {}
+  for n in names do s ← s.add n (post := n != ``dischargeCount)
+  let (r, _) ← simpGoal (← Elab.Tactic.getMainGoal) ctx #[s]
+  Elab.Tactic.replaceMainGoal (r.map (·.2) |>.toList)
+
+/--
+info: wrap 7 after 0 calls
+---
+info: wrap 8 after 1 calls
+-/
+#guard_msgs in
+example : wrap 7 + wrap 8 = 7 + 8 := by
+  run_tac simpWith [``showWrap]
+  rfl
+
+/--
+info: wrap 9 after 0 calls
+---
+info: discharged wrap 9 = 9: false, then 1 made
+---
+info: wrap 9 after 1 calls
+-/
+#guard_msgs in
+example : wrap (wrap 9) = 9 := by
+  run_tac simpWith [``dischargeCount, ``showWrap]
+  rfl
+
+theorem wrapHundred (n : Nat) (_ : wrap n = 100) : wrap n = n := rfl
+
+/-- `simpGoal` from Lean code with `wrapHundred` and the simprocs `names`. -/
+meta def simpWithHundred (names : List Name) : Elab.Tactic.TacticM Unit := do
+  let thms ← ({} : SimpTheorems).addConst ``wrapHundred
+  let ctx ← Simp.mkContext (simpTheorems := #[thms]) (congrTheorems := ← getSimpCongrTheorems)
+  let mut s : Simprocs := {}
+  for n in names do s ← s.add n (post := true)
+  let (r, _) ← simpGoal (← Elab.Tactic.getMainGoal) ctx #[s]
+  Elab.Tactic.replaceMainGoal (r.map (·.2) |>.toList)
+
+/--
+info: wrap 10 after 0 calls
+---
+info: wrap 10 after 0 calls
+---
+info: wrap 10 after 0 calls
+---
+info: wrap 11 after 1 calls
+---
+info: wrap 11 after 1 calls
+---
+info: wrap 11 after 1 calls
+-/
+#guard_msgs in
+example : wrap 10 + wrap 11 = 10 + 11 := by
+  simp only [wrapHundred, showWrap]
+
+/--
+info: wrap 12 after 0 calls
+---
+info: wrap 12 after 0 calls
+---
+info: wrap 12 after 0 calls
+---
+info: wrap 13 after 1 calls
+---
+info: wrap 13 after 1 calls
+---
+info: wrap 13 after 1 calls
+-/
+#guard_msgs in
+example : wrap 12 + wrap 13 = 12 + 13 := by
+  run_tac simpWithHundred [``showWrap]
+  rfl
