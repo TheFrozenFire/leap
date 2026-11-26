@@ -173,6 +173,7 @@ impl<C: Core> Elab<C> {
                 declaration: crate::syntax::Syntax::missing(),
                 name: decl,
                 kind: crate::elab::decl::DeclKind::Def,
+                example: false,
                 header: ty,
                 value: x,
                 fun_local: None,

@@ -99,6 +99,8 @@ impl TerminationHints {
 pub struct PreDef {
     pub ref_: Syntax,
     pub kind: DeclKind,
+    /// Whether this declaration itself is an `example`.
+    pub example: bool,
     pub lparams: Vec<Name>,
     pub modifiers: Modifiers,
     pub name: Name,
@@ -580,7 +582,7 @@ impl<C: Core> Elab<C> {
         let mut p = p;
         p.value = self.abstract_nested_proofs_pre_def(&p, cache_proofs)?;
         self.let_to_have_type(&mut p)?;
-        if cleanup_value && self.m.opts().cleanup_let_to_have && !self.in_example && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty)? {
+        if cleanup_value && self.m.opts().cleanup_let_to_have && !p.example && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty)? {
             p.value = self.m.let_to_have(p.value)?;
         }
         self.add_decl_non_rec_core(p, target, all, compile)
@@ -588,7 +590,7 @@ impl<C: Core> Elab<C> {
 
     /// `letToHaveType`: under `cleanup.letToHave`, the type's non-dependent `let`s as `have`s, except for an example.
     fn let_to_have_type(&mut self, p: &mut PreDef) -> R<()> {
-        if self.m.opts().cleanup_let_to_have && !self.in_example {
+        if self.m.opts().cleanup_let_to_have && !p.example {
             p.ty = self.m.let_to_have(p.ty)?;
         }
         Ok(())
