@@ -682,17 +682,21 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             }
         }
     }
-    // `zetaDeltaSet`: `let` variables to unfold.
+    // The caller's `zetaDeltaSet` and the let variables unfolded when it prepared the context.
     let mut zd = Vec::new();
     unsafe { tree_keys(ctor_get(lctx_ctx, 2), &mut zd) };
     for x in zd {
         match rt.host.hs.fvar_of.get(&NameKey(x)) {
             Some(&id) => {
                 ctx.unfold_fvars.insert(id);
+                ctx.zeta_delta_args.push(id);
             }
             None => return unmapped("an unknown zetaDelta variable"),
         }
     }
+    let mut used = Vec::new();
+    unsafe { tree_keys(ctor_get(lctx_ctx, 3), &mut used) };
+    ctx.init_used_zeta_delta.extend(used.into_iter().filter_map(|x| rt.host.hs.fvar_of.get(&NameKey(x)).copied()));
     ctx.congr_view = Some(congr_view(rt, env::State::retain(unsafe { ctor_get(lctx_ctx, 7) })).map_err(tr)?);
     // Simprocs: the default set turns the native ones on; the Lean ones the native simp does not run are called
     // back.
