@@ -1,70 +1,67 @@
 //! Hashing and equality for the congruence table, in the E-graph named by its key type.
 use super::*;
 use lean_rt::name::mix_hash;
-use terms::{field, tag_of};
+use lean_rt::views::NameView;
 
-const CONST: usize = 4;
-const APP: usize = 5;
-const FORALL: usize = 7;
+type Term<'a> = Ref<'a, lean::Expr>;
 
 enum Pattern<'a> {
-    Forall(Ref<'a>, Ref<'a>),
-    Proof(Ref<'a>),
-    Decidable(Ref<'a>),
-    Eq(Ref<'a>, Ref<'a>),
+    Forall(Term<'a>, Term<'a>),
+    Proof(Term<'a>),
+    Decidable(Term<'a>),
+    Eq(Term<'a>, Term<'a>),
     Other,
 }
 
 /// Components in innermost-first order, as stored in Lean names.
-pub(super) fn named(mut name: Ref, parts: &[&[u8]]) -> bool {
+pub(super) fn named(mut name: Ref<lean::Name>, parts: &[&[u8]]) -> bool {
     for part in parts {
-        if name.is_scalar() || name.tag() != 1 || name.field(1).bytes() != *part { return false; }
-        name = name.field(0);
+        let NameView::Str(component) = name.view() else { return false; };
+        if component.str().bytes() != *part { return false; }
+        name = component.pre();
     }
-    name.same(Ref::scalar(0))
+    matches!(name.view(), NameView::Anonymous)
 }
 
 /// `e` with its annotations removed (`cleanupAnnotations`), borrowed from `e`.
-fn cleanup<'a, C: Core>(rt: &mut Rt<H<C>>, e: Ref<'a>) -> R<Ref<'a>> {
-    rt.cleanup_annotations_borrowed(e.raw()).map(|o| unsafe { Ref::from_raw(o) })
+fn cleanup<'a, C: Core>(rt: &mut Rt<H<C>>, e: Term<'a>) -> R<Term<'a>> {
+    rt.cleanup_annotations_borrowed(e.raw()).map(|o| unsafe { Ref::from_raw(o).cast() })
 }
 
-fn pattern<'a, C: Core>(rt: &mut Rt<H<C>>, expr: Ref<'a>) -> R<Pattern<'a>> {
-    if tag_of(rt, expr)? == FORALL {
-        return Ok(Pattern::Forall(field(rt, expr, 1)?, field(rt, expr, 2)?));
+fn pattern<'a, C: Core>(rt: &mut Rt<H<C>>, expr: Term<'a>) -> R<Pattern<'a>> {
+    if let ExprView::ForallE(v) = expr.view(rt)? {
+        return Ok(Pattern::Forall(v.binder_type(rt)?, v.body(rt)?));
     }
     let mut cursor = cleanup(rt, expr)?;
-    let mut args = [Ref::scalar(0); 3];
-    let mut n = 0;
-    while tag_of(rt, cursor)? == APP {
-        if n == args.len() { return Ok(Pattern::Other); }
-        args[n] = field(rt, cursor, 1)?;
-        let f = field(rt, cursor, 0)?;
+    let mut args = smallvec::SmallVec::<[Term<'_>; 3]>::new();
+    while let ExprView::App(app) = cursor.view(rt)? {
+        if args.len() == 3 { return Ok(Pattern::Other); }
+        args.push(app.arg(rt)?);
+        let f = app.fn_(rt)?;
         cursor = cleanup(rt, f)?;
-        n += 1;
     }
-    if tag_of(rt, cursor)? != CONST { return Ok(Pattern::Other); }
-    let name = field(rt, cursor, 0)?;
-    if n == 3 && named(name, &[b"Eq"]) { return Ok(Pattern::Eq(args[1], args[0])); }
-    if n == 2 {
-        if named(name, &[b"nestedProof", b"Grind", b"Lean"]) { return Ok(Pattern::Proof(args[1])); }
-        if named(name, &[b"nestedDecidable", b"Grind", b"Lean"]) { return Ok(Pattern::Decidable(args[1])); }
+    let ExprView::Const(v) = cursor.view(rt)? else { return Ok(Pattern::Other); };
+    let name = v.decl_name(rt)?;
+    match args.as_slice() {
+        &[rhs, lhs, _] if named(name, &[b"Eq"]) => Ok(Pattern::Eq(lhs, rhs)),
+        &[_, ty] if named(name, &[b"nestedProof", b"Grind", b"Lean"]) => Ok(Pattern::Proof(ty)),
+        &[_, ty] if named(name, &[b"nestedDecidable", b"Grind", b"Lean"]) => Ok(Pattern::Decidable(ty)),
+        _ => Ok(Pattern::Other),
     }
-    Ok(Pattern::Other)
 }
 
-fn fun_cc(map: Ref, expr: Ref) -> bool {
+fn fun_cc(map: Ref, expr: Term) -> bool {
     nodes::entry(map.raw(), expr.raw()).is_some_and(|n| unsafe { *ctor_scalar(n, 12, 5) != 0 })
 }
 
 lean_rt::prim! {
-    fn congr_hash[C: Core](rt: H<C>, map: Ref, expr: Obj) -> u64 {
+    fn congr_hash[C: Core](rt: H<C>, map: Ref, expr: Obj<lean::Expr>) -> u64 {
         congr_hash_of(rt, map, expr.borrow())
     }
 }
 
-fn congr_hash_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, expr: Ref) -> R<u64> {
-    let hash = |e: Ref| nodes::root_hash(map.raw(), e.raw());
+fn congr_hash_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, expr: Term) -> R<u64> {
+    let hash = |e: Term| nodes::root_hash(map.raw(), e.raw());
     Ok(match pattern(rt, expr)? {
         Pattern::Forall(domain, body) => mix_hash(hash(domain), hash(body)),
         Pattern::Proof(p) => hash(p),
@@ -73,47 +70,48 @@ fn congr_hash_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, expr: Ref) -> R<u64> {
             let (l, r) = (hash(lhs), hash(rhs));
             mix_hash(l.min(r), l.max(r))
         }
-        Pattern::Other if tag_of(rt, expr)? == APP => {
-            let mut f = field(rt, expr, 0)?;
-            let mut h = hash(field(rt, expr, 1)?);
+        Pattern::Other => {
+            let ExprView::App(app) = expr.view(rt)? else { return Ok(hash(expr)); };
+            let mut f = app.fn_(rt)?;
+            let mut h = hash(app.arg(rt)?);
             if fun_cc(map, expr) { return Ok(mix_hash(hash(f), h)); }
-            while tag_of(rt, f)? == APP {
-                h = mix_hash(h, hash(field(rt, f, 1)?));
-                f = field(rt, f, 0)?;
+            while let ExprView::App(app) = f.view(rt)? {
+                h = mix_hash(h, hash(app.arg(rt)?));
+                f = app.fn_(rt)?;
             }
             mix_hash(h, hash(f))
         }
-        Pattern::Other => hash(expr),
     })
 }
 
 lean_rt::prim! {
-    fn congr_eq[C: Core](rt: H<C>, map: Ref, lhs: Obj, rhs: Obj) -> bool {
+    fn congr_eq[C: Core](rt: H<C>, map: Ref, lhs: Obj<lean::Expr>, rhs: Obj<lean::Expr>) -> bool {
         congr_eq_of(rt, map, lhs.borrow(), rhs.borrow())
     }
 }
 
-fn congr_eq_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, lhs: Ref, rhs: Ref) -> R<bool> {
-    let same = |l: Ref, r: Ref| nodes::equal_roots(map.raw(), l.raw(), r.raw());
+fn congr_eq_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, lhs: Term, rhs: Term) -> R<bool> {
+    let same = |l: Term, r: Term| nodes::equal_roots(map.raw(), l.raw(), r.raw());
     let equal = match pattern(rt, lhs)? {
-        Pattern::Forall(d, b) => tag_of(rt, rhs)? == FORALL && same(d, field(rt, rhs, 1)?) && same(b, field(rt, rhs, 2)?),
+        Pattern::Forall(d, b) => match rhs.view(rt)? {
+            ExprView::ForallE(v) => same(d, v.binder_type(rt)?) && same(b, v.body(rt)?),
+            _ => false,
+        },
         Pattern::Eq(l, r) => matches!(pattern(rt, rhs)?, Pattern::Eq(a, b) if same(l, a) && same(r, b) || same(l, b) && same(r, a)),
         Pattern::Proof(p) => matches!(pattern(rt, rhs)?, Pattern::Proof(q) if same(p, q)),
         Pattern::Decidable(p) => matches!(pattern(rt, rhs)?, Pattern::Decidable(q) if same(p, q)),
         Pattern::Other => {
-            if tag_of(rt, lhs)? != APP || tag_of(rt, rhs)? != APP { return Ok(false); }
+            let (ExprView::App(mut l), ExprView::App(mut r)) = (lhs.view(rt)?, rhs.view(rt)?) else { return Ok(false); };
             let higher_order = fun_cc(map, lhs);
             if higher_order != fun_cc(map, rhs) { return Ok(false); }
-            let (mut l, mut r) = (lhs, rhs);
             loop {
-                if !same(field(rt, l, 1)?, field(rt, r, 1)?) { break false; }
-                l = field(rt, l, 0)?;
-                r = field(rt, r, 0)?;
-                if higher_order { break same(l, r); }
-                match (tag_of(rt, l)? == APP, tag_of(rt, r)? == APP) {
-                    (true, true) => (),
-                    (false, false) => break same(l, r),
-                    _ => break false,
+                if !same(l.arg(rt)?, r.arg(rt)?) { break false; }
+                let (lf, rf) = (l.fn_(rt)?, r.fn_(rt)?);
+                if higher_order { break same(lf, rf); }
+                match (lf.view(rt)?, rf.view(rt)?) {
+                    (ExprView::App(x), ExprView::App(y)) => { l = x; r = y; }
+                    (ExprView::App(_), _) | (_, ExprView::App(_)) => break false,
+                    _ => break same(lf, rf),
                 }
             }
         }
@@ -133,6 +131,7 @@ mod tests {
     use boundary::frame::Owned;
 
     type Native = crate::meta::Meta;
+    use super::super::super::handles::tags::{APP, CONST, FORALL};
 
     fn apply(rt: &mut Rt<H<Native>>, mut head: O, args: &[O], terms: &mut Vec<Owned>) -> O {
         for arg in args {
@@ -202,11 +201,11 @@ mod tests {
             let map = Owned(map);
             for (i, lhs) in expressions.iter().enumerate() {
                 let args = [map.0 as u64, lhs.0 as u64];
-                assert_eq!(congr_hash_of(rt, unsafe { Ref::from_raw(map.0) }, unsafe { Ref::from_raw(lhs.0) }).unwrap(), rt.call_borrowing(hash, &args).unwrap(), "hash {i}");
+                assert_eq!(congr_hash_of(rt, unsafe { Ref::from_raw(map.0) }, unsafe { Ref::from_raw(lhs.0).cast() }).unwrap(), rt.call_borrowing(hash, &args).unwrap(), "hash {i}");
                 for (j, rhs) in expressions.iter().enumerate() {
                     let args = [map.0 as u64, lhs.0 as u64, rhs.0 as u64];
                     let r = |o: O| unsafe { Ref::from_raw(o) };
-                    assert_eq!(congr_eq_of(rt, r(map.0), r(lhs.0), r(rhs.0)).unwrap() as u64, rt.call_borrowing(equal, &args).unwrap(), "congruence {i} {j}");
+                    assert_eq!(congr_eq_of(rt, r(map.0), r(lhs.0).cast(), r(rhs.0).cast()).unwrap() as u64, rt.call_borrowing(equal, &args).unwrap(), "congruence {i} {j}");
                 }
             }
         }).unwrap().join().unwrap();

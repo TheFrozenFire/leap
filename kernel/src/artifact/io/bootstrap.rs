@@ -1,4 +1,4 @@
-//! Registry accompanying the mapped stores of a stock bootstrap image.
+//! Registry accompanying the mapped stores of a dependency replay image.
 
 use super::super::{Digest, Input, Installed, InstalledRows, Provenance, Reader, Writer, index32};
 use crate::check::Result;
@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 const MAGIC: &[u8] = b"leap-stock-bootstrap";
+const IDENTITY_WIDTH: usize = 4 + 32 + 1;
 
 pub(crate) fn encode_bootstrap_registry(
     input: &Input,
@@ -26,15 +27,16 @@ pub(crate) fn encode_bootstrap_registry(
     writer.count(sections.len())?;
     for &(module, hash) in sections {
         let installed = &input.views.artifacts[&module];
-        if installed.provenance != Provenance::StockBootstrap {
-            return Err("kernel bootstrap image requires StockBootstrap sections".into());
-        }
         if installed.hash != hash || installed.toolchain != toolchain {
             return Err("kernel bootstrap image section identity mismatch".into());
         }
         writer.u32(module);
         writer.bytes.extend_from_slice(&hash);
-        writer.byte(2);
+        writer.byte(match installed.provenance {
+            Provenance::Source => 0,
+            Provenance::StandIn => 1,
+            Provenance::StockBootstrap => 2,
+        });
     }
     for &(module, _) in sections {
         let installed = &input.views.artifacts[&module];
@@ -96,19 +98,22 @@ pub(crate) fn decode_bootstrap_registry(
     if reader.bytes(MAGIC.len())? != MAGIC || reader.bytes(32)? != toolchain {
         return Err("kernel bootstrap image format or toolchain mismatch".into());
     }
-    if reader.count(37)? != sections.len() {
+    let count = reader.count(IDENTITY_WIDTH)?;
+    if count != sections.len() {
         return Err("kernel bootstrap image section count mismatch".into());
     }
+    let mut identities = Reader::new(reader.bytes(count * IDENTITY_WIDTH)?);
     for &(module, hash) in sections {
-        if reader.u32()? != module || reader.bytes(32)? != hash {
+        if identities.u32()? != module || identities.bytes(32)? != hash {
             return Err("kernel bootstrap image section identity mismatch".into());
         }
-        if reader.byte()? != 2 {
-            return Err("kernel bootstrap image requires StockBootstrap sections".into());
-        }
-    }
-    for &(module, hash) in sections {
-        let installed = read_module(input, image, &mut reader, module, hash, toolchain)?;
+        let provenance = match identities.byte()? {
+            0 => Provenance::Source,
+            1 => Provenance::StandIn,
+            2 => Provenance::StockBootstrap,
+            _ => return Err("invalid kernel bootstrap image section provenance".into()),
+        };
+        let installed = read_module(input, image, &mut reader, module, hash, toolchain, provenance)?;
         input.views.artifacts.insert(module, Arc::new(installed));
     }
     if !input.bootstrap_layout_matches(sections) {
@@ -124,6 +129,7 @@ fn read_module(
     module: u32,
     hash: Digest,
     toolchain: Digest,
+    provenance: Provenance,
 ) -> Result<Installed> {
     let name: Arc<str> = Arc::from(reader.text()?);
     let count = reader.count(4)?;
@@ -159,7 +165,7 @@ fn read_module(
         name,
         hash,
         toolchain,
-        provenance: Provenance::StockBootstrap,
+        provenance,
         direct,
         rows: InstalledRows::Mapped(MappedArtifactRows {
             data: image.section(BOOTSTRAP),

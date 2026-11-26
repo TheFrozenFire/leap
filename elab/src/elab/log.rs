@@ -81,6 +81,9 @@ pub(super) struct MessageLog {
     /// The snapshot tasks logged so far; `None` when there are none or, in a native call from Lean code, when they
     /// are the caller's still.
     pub(super) snapshot_tasks: Option<LeanSnapshotTasks>,
+    /// Whether the log a task's log started from had errors: they count for `has_errors`, and the task doesn't
+    /// report them again (`wrapAsyncAsSnapshot`'s `markAllReported`).
+    pub(super) reported_errors: bool,
 }
 
 #[derive(Default, Clone)]
@@ -91,7 +94,7 @@ struct Entries {
 
 impl MessageLog {
     pub fn len(&self) -> usize { self.entries.as_ref().map_or(0, |log| log.items.len()) }
-    pub(super) fn has_errors(&self) -> bool { self.entries.as_ref().is_some_and(|log| log.errors != 0) }
+    pub(super) fn has_errors(&self) -> bool { self.reported_errors || self.entries.as_ref().is_some_and(|log| log.errors != 0) }
 
     pub fn push(&mut self, message: Message) { self.push_shared(Rc::new(message)); }
 
@@ -290,7 +293,6 @@ impl<C: Core> Elab<C> {
                 }
                 continue;
             }
-            messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
             let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
             let outer = std::mem::take(&mut self.messages);
             let logged = match &r.report {
@@ -298,39 +300,61 @@ impl<C: Core> Elab<C> {
                 None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into()),
             };
             self.render_message_texts();
-            let lines = Self::module_lines(&std::mem::replace(&mut self.messages, outer));
+            let kernel_messages = std::mem::replace(&mut self.messages, outer);
             logged?;
-            self.module_messages.insert_at_kernel_mark(lines);
+            // `Lean.logAt` suppresses an error whose terms contain synthetic sorry. Its checked fallback
+            // still goes into the module, even when no error reaches the log.
+            if kernel_messages.iter().any(|m| m.severity == Severity::Error) || r.fallback == crate::kernel::worker::Fallback::None {
+                messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
+            }
+            self.module_messages.insert_at_kernel_mark(Self::module_lines(&kernel_messages));
             let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
             self.refusal_fallback(&r, name, consts, i);
         }
         Ok(messages)
     }
 
+    /// The kernel's refusals of the declarations a command Lean code runs added (those of `effects.consts` from `from`
+    /// on), now: Lean code that reads the command's snapshot tasks (`#guard_msgs`' `.get`) waits for `addDeclCore`'s
+    /// checking task, whose kernel error is the command's message. Each is logged at its declaration (not after a
+    /// parse error, whose log discards it) and replaced in the command's constants as at the module's kernel mark.
+    pub(crate) fn report_command_kernel_refusals(&mut self, from: usize) -> R<()> {
+        let names: Vec<crate::name::Name> = self.effects.consts.get(from..).unwrap_or_default().iter().map(|c| c.name).collect();
+        if names.is_empty() {
+            return Ok(());
+        }
+        let refusals = self.m.kernel_refusals_of(&names)?;
+        for r in refusals {
+            let name = r.name(self.m.st());
+            if !self.suppressed_decls.contains(&name) {
+                let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+                match &r.report {
+                    Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep)?,
+                    None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?,
+                }
+            }
+            let mut consts = std::mem::take(&mut self.effects.consts);
+            if let Some(i) = consts.iter().position(|c| c.name == name) {
+                self.refusal_fallback(&r, name, &mut consts, i);
+            }
+            self.effects.consts = consts;
+        }
+        Ok(())
+    }
+
     /// The refused declaration `consts[i]` replaced as the kernel's refusal `r` says (`addAsAxiom`, `sorry`, dropped).
     fn refusal_fallback(&mut self, r: &crate::kernel::worker::Refusal, name: crate::name::Name, consts: &mut Vec<crate::env::Const>, i: usize) {
-        use crate::kernel::worker::Fallback;
-        {
-            match r.fallback {
-                Fallback::AtType => {
-                    let c = &mut consts[i];
-                    c.kind = crate::env::Kind::Axiom;
-                    c.unsafe_ = false;
-                }
-                Fallback::Sorry => {
-                    let st = self.m.st();
-                    let sorry = st.names.of("sorryAx");
-                    let one = st.lv.succ(crate::level::LevelStore::ZERO);
-                    let f = st.cnst(sorry, &[one]);
-                    let prop = st.prop();
-                    let tt = st.names.of("Bool.true");
-                    let tt = st.cnst(tt, &[]);
-                    let ty = st.apps(f, &[prop, tt]);
-                    let ty = st.persist(ty).expect("the persistent segment is full");
-                    consts[i] = crate::env::Const { name, lparams: Vec::new(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
-                }
-                Fallback::None => drop(consts.remove(i)),
+        debug_assert_eq!(consts[i].name, name);
+        let st = self.m.st();
+        if let Some(mut c) = r.fallback.replacement(st, &consts[i]) {
+            c.ty = st.persist(c.ty).expect("the persistent segment is full");
+            if self.m.env().get(name).is_some() {
+                self.m.kernel_holds(c.clone());
+                self.refused_consts.push(name);
             }
+            consts[i] = c;
+        } else {
+            consts.remove(i);
         }
     }
 

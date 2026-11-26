@@ -85,15 +85,18 @@ pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: O, value: O) -> R<()> {
     }
     Ok(())
 }
+/// Replace a cell's value, transferring its previous reference to the caller.
+pub(crate) fn swap_ref<H: Host>(rt: &mut Rt<H>, reference: O, value: Obj) -> R<Obj> {
+    let value = stored(rt, reference, value.into_raw())?;
+    unsafe {
+        let previous = std::mem::replace(&mut *cell_val(reference), value);
+        o(previous)
+    }
+}
+
 crate::prim! {
     pub(crate) fn ref_swap(rt, _s: Erased, _t: Erased, r: Ref, v: Obj, _w: Erased) -> Obj {
-        let value = stored(rt, r.raw(), v.into_raw())?;
-        unsafe {
-            let p = cell_val(r.raw());
-            let old = *p;
-            *p = value;
-            o(old)
-        }
+        swap_ref(rt, r.raw(), v)
     }
 }
 crate::prim! {

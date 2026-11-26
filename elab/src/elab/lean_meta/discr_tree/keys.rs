@@ -47,17 +47,16 @@ pub(super) fn key_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let literal = Held(rt.call_borrowing(numeral, &[e as u64])? as O);
             if !is_scalar(literal.0) { return Ok(result(2, &[ctor_get(literal.0, 0)], &[])); }
         }
-        let mut head = e;
+        let mut head = Ref::from_raw(e).cast::<lean::Expr>();
         let mut args = Vec::new();
-        while terms::tag_of(rt, unsafe { Ref::from_raw(head) })? == 5 {
-            args.push(terms::field(rt, unsafe { Ref::from_raw(head) }, 1)?.raw());
-            head = terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw();
+        while let ExprView::App(app) = head.view(rt)? {
+            args.push(app.arg(rt)?.raw());
+            head = app.fn_(rt)?;
         }
-        let kind = terms::tag_of(rt, unsafe { Ref::from_raw(head) })?;
-        match kind {
-            9 => Ok(result(2, &[terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw()], &[])),
-            4 => {
-                let name = terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw();
+        match head.view(rt)? {
+            ExprView::Lit(lit) => Ok(result(2, &[lit.field0(rt)?.raw()], &[])),
+            ExprView::Const(constant) => {
+                let name = constant.decl_name(rt)?.raw();
                 let config = ctor_get(ctor_get(a[3] as O, 0), 0);
                 if *ctor_scalar(config, 0, 4) != 0 && (super::super::handles::expr_flags(rt, unsafe { Ref::from_raw(e) })? >> 41) & 1 != 0 {
                     let env = ctor_get(*cell_val(a[6] as O), 0);
@@ -78,25 +77,25 @@ pub(super) fn key_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 }
                 Ok(result(4, &[name, bx(args.len())], &args))
             }
-            1 => Ok(result(3, &[terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw(), bx(args.len())], &args)),
-            2 => {
+            ExprView::Fvar(v) => Ok(result(3, &[v.fvar_id(rt)?.raw(), bx(args.len())], &args)),
+            ExprView::Mvar(v) => {
                 if a[1] != 0 { return Ok(result(1, &[], &[])); }
                 let config = ctor_get(ctor_get(a[3] as O, 0), 0);
                 if *ctor_scalar(config, 0, 4) != 0 { return Ok(result(0, &[], &[])); }
                 let mut call = [0; 6];
-                call[0] = terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw() as u64;
+                call[0] = v.mvar_id(rt)?.raw() as u64;
                 call[1..].copy_from_slice(&a[3..]);
                 let answer = Held(rt.call_borrowing(read_only, &call)? as O);
                 if tag(answer.0) != 0 { return Ok(answer.result()); }
                 Ok(result(if ctor_get(answer.0, 0) == bx(1) { 1 } else { 0 }, &[], &[]))
             }
-            11 => {
+            ExprView::Proj(proj) => {
                 let mut extra = Vec::with_capacity(args.len() + 1);
-                extra.push(terms::field(rt, unsafe { Ref::from_raw(head) }, 2)?.raw());
+                extra.push(proj.struct_(rt)?.raw());
                 extra.extend_from_slice(&args);
-                Ok(result(6, &[terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw(), terms::field(rt, unsafe { Ref::from_raw(head) }, 1)?.raw(), bx(args.len())], &extra))
+                Ok(result(6, &[proj.type_name(rt)?.raw(), proj.idx(rt)?.raw(), bx(args.len())], &extra))
             }
-            7 => Ok(result(5, &[], &[terms::field(rt, unsafe { Ref::from_raw(head) }, 1)?.raw()])),
+            ExprView::ForallE(binder) => Ok(result(5, &[], &[binder.binder_type(rt)?.raw()])),
             _ => Ok(result(1, &[], &[])),
         }
     }

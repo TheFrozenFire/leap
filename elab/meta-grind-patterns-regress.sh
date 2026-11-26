@@ -33,7 +33,7 @@ LINKS
 export LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean"
 timeout 300 systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH \
   -E LEAP_TRACE_META_CLASSES=grind.ematch.instance "$bin" build "$out/source" \
-  "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
+  "$corpus/../deps/comppoly" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
   "$s/parse/stock/comppoly/export.jsonl" "$out/build" CompPoly.Multivariate.Unlawful > "$out/run.log" 2>&1
 python3 - "$out" "$here/meta-grind-patterns-regress" <<'PY'
 import json, sys

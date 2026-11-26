@@ -4,7 +4,7 @@ use super::wire::{Reader, Row, SELF_SLOT, Writer, index32};
 use crate::check::Result;
 use crate::env::NameKey;
 use crate::parse::Input;
-use crate::term::{Expr, Level, NAT_LITERAL_NAMES, Name, Node, STRING_LITERAL_NAMES, Univ, universe_args};
+use crate::term::{Expr, Level, Name, Node, Univ, universe_args};
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -560,10 +560,8 @@ pub(super) fn read_terms(
     rows: &mut Rows,
     declaration_blocks: &[u32],
     declaration_arities: &[usize],
-) -> Result<Vec<Needs>> {
+) -> Result<(Vec<Needs>, Needs)> {
     let mut needs = Vec::new();
-    // Every literal row of the table, reachable from a declaration root or
-    // not, requires its support package, since later artifacts can share it.
     let mut literals = Needs::default();
     let count = reader.count(1)?;
     let mut i = 0;
@@ -636,10 +634,5 @@ pub(super) fn read_terms(
         needs.push(required);
         i += 1;
     }
-    if literals.string {
-        input.literal_dependencies(&STRING_LITERAL_NAMES)?;
-    } else if literals.nat {
-        input.literal_dependencies(&NAT_LITERAL_NAMES)?;
-    }
-    Ok(needs)
+    Ok((needs, literals))
 }

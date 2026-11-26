@@ -487,10 +487,14 @@ impl QLog {
             self.n_mvars += 1;
         }
         while self.n_lmvars < m.lmvars.len() {
+            let d = m.lmvars[self.n_lmvars];
+            self.name(m, d.order.lean_name);
             let o = &mut self.out;
             o.b(T_LMVAR);
             o.u(self.n_lmvars as u64);
-            o.u(m.lmvars[self.n_lmvars].depth as u64);
+            o.u(d.depth as u64);
+            o.u(d.order.created_after as u64);
+            o.u(d.order.lean_name.0 as u64);
             self.n_lmvars += 1;
         }
         let mut dm = std::mem::take(&mut m.dirty_m);
@@ -763,13 +767,13 @@ impl Meta {
         self.q_end(Answer::Bool(&r));
         Some(r)
     }
-    pub fn q_whnf(&mut self, e: Expr) -> Option<Expr> {
+    pub fn q_whnf(&mut self, e: Expr) -> Option<R<Expr>> {
         if !self.qlog_armed() {
             return None;
         }
         self.q_begin(Q_WHNF, &[e]);
         let r = self.whnf(e);
-        self.q_end(Answer::Expr(r));
+        self.q_end(Answer::RExpr(&r));
         Some(r)
     }
     pub fn q_infer(&mut self, e: Expr) -> Option<R<Expr>> {
@@ -879,7 +883,7 @@ enum Change {
     FVar(usize, FVarDecl),
     Ctx(usize, CtxNode),
     MVar(usize, MVarDecl),
-    LMVar(usize, u32),
+    LMVar(usize, LMVarDecl),
     Assign(u32, Option<Expr>),
     LAssign(u32, Option<Level>),
     Delayed(u32, Option<Delayed>),
@@ -1355,7 +1359,10 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
         }
         T_LMVAR => {
             let i = d.u() as usize;
-            Some(Change::LMVar(i, d.u32()))
+            let depth = d.u32();
+            let created_after = d.u32();
+            let lean_name = ids.name(d.u32());
+            Some(Change::LMVar(i, LMVarDecl { depth, order: crate::meta::LMVarOrder { created_after, lean_name } }))
         }
         T_ASSIGN => {
             let i = d.u32();
@@ -1454,8 +1461,8 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
             m.dassign.remove(&(i as u32));
             lens.2 = lens.2.max(i + 1);
         }
-        Change::LMVar(i, depth) => {
-            put(&mut m.lmvars, i, LMVarDecl { depth });
+        Change::LMVar(i, decl) => {
+            put(&mut m.lmvars, i, decl);
             if i >= m.lassign.len() {
                 m.lassign.resize(i + 1, None);
             }
@@ -1487,6 +1494,7 @@ fn run_query(c: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
     m.opts.set_defeq_options_key(q.opts);
     m.opts.canon_instances = q.cfg & (1 << 32) == 0;
     m.depth = q.depth;
+    m.native_mctx_scopes.clear();
     m.allow_level_assign = q.allow_level_assign;
     m.lctx = q.lctx;
     m.synth.pending_depth = q.pending_depth;
@@ -1501,7 +1509,10 @@ fn run_query(c: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
             Ok(b) => Res::Bool(b),
             Err(x) => Res::Err(err_tag(&x)),
         },
-        Q_WHNF => Res::Expr(Core::whnf(c, q.ins[0])),
+        Q_WHNF => match Core::whnf(c, q.ins[0]) {
+            Ok(e) => Res::Expr(e),
+            Err(x) => Res::Err(err_tag(&x)),
+        },
         Q_INFER => match Core::infer(c, q.ins[0]) {
             Ok(e) => Res::Expr(e),
             Err(x) => Res::Err(err_tag(&x)),

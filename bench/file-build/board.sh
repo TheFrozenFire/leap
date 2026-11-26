@@ -22,7 +22,7 @@ projects=${*:-comppoly compstark aeneas}
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 for p in $projects; do
   export LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$elab/lean-meta/.lake/build/lib/lean"
-  "$elab/target/release/leap-elab" build "${checkout[$p]}" \
+  "$elab/target/release/leap-elab" build "${checkout[$p]}" "$s/deps/$p" \
     "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$out/$p" > "$out/$p.log" 2>&1 || echo "build failed: $p (see $out/$p.log)"
 done

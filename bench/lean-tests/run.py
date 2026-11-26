@@ -426,7 +426,8 @@ def build_shard(work, targets, checkpoints, results):
         oom = oom_kills() if checkpoints else None
         with logfile.open('w') as log:
             status = run_build(
-                [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(inputs / 'modules'),
+                # The tests import Lean core alone: the published set of Lean core's Init, Std, Lean and Lake.
+                [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'), str(inputs / 'modules'),
                  str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), q], log)
         exhausted = False
         if checkpoints:

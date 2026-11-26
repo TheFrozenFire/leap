@@ -11,13 +11,13 @@ use rustc_hash::FxHashMap;
 
 /// The `ParametricAttribute` entries `(declName, value)` of extension `ext` in the private part of each
 /// module's `.olean` (which holds those of the other parts too).
-fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(O, O)>, region::Error> {
+fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::Error> {
     let mut v = Vec::new();
-    for &(_, [_, es]) in im.extension_entries(ext)? {
+    for &(i, [_, es]) in im.extension_entries(ext)? {
         if !es.is_null() {
             for k in 0..unsafe { array_size(es) } {
                 let p = unsafe { array_get(es, k) };
-                v.push(unsafe { (ctor_get(p, 0), ctor_get(p, 1)) });
+                v.push(unsafe { (i, ctor_get(p, 0), ctor_get(p, 1)) });
             }
         }
     }
@@ -46,7 +46,7 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
     rt.refuse_signature_errors();
     rt.link_reduced();
     let mut exports: FxHashMap<String, O> = FxHashMap::default();
-    for (decl, sym) in parametric(&mut im, "Lean.exportAttr")? {
+    for (_, decl, sym) in parametric(&mut im, "Lean.exportAttr")? {
         exports.insert(name_string(sym), decl);
     }
     for f in 0..rt.fns.len() {
@@ -63,7 +63,7 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
         }
     }
     for ext in ["Lean.builtinInitAttr", "Lean.regularInitAttr"] {
-        for (decl, init) in parametric(&mut im, ext)? {
+        for (_, decl, init) in parametric(&mut im, ext)? {
             let Some(d) = rt.find(decl) else { continue };
             if is_scalar(init) {
                 rt.init_order.push(d);

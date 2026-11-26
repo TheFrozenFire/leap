@@ -386,7 +386,7 @@ impl Meta {
             if !matches!(self.st.get(ft), E::Pi(..)) {
                 ft = self.st.instantiate_rev(ft, &hs[start..]);
                 start = hs.len();
-                let t2 = self.whnf(ft);
+                let t2 = self.whnf(ft)?;
                 if !matches!(self.st.get(t2), E::Pi(..)) {
                     break;
                 }
@@ -395,7 +395,7 @@ impl Meta {
             let E::Pi(x, bi, d, b) = self.st.get(ft) else { break };
             let d = self.st.instantiate_rev(d, &hs[start..]);
             let dep_ho = !ho.is_empty() && ho.iter().any(|&h| self.mentions_fvar(d, h));
-            let class = self.is_class(d);
+            let class = self.is_class(d)?;
             let is_inst = class.is_some() && !bi.is_explicit();
             let is_prop = self.is_prop(d)?;
             let h = self.push_local_raw(x, d, None, bi);
@@ -414,7 +414,7 @@ impl Meta {
                         && let Some(idx) = fvars.iter().position(|&z| z == y)
                     {
                         let at = self.infer(a)?;
-                        let at = self.whnf(at);
+                        let at = self.whnf(at)?;
                         if matches!(self.st.get(at), E::Pi(..)) {
                             out[idx].ho_out = true;
                             ho.push(y);
@@ -512,7 +512,7 @@ impl Meta {
     }
 
     fn try_synth_pending(&mut self, e: Expr) -> R<bool> {
-        match self.get_stuck_mvar(e) {
+        match self.get_stuck_mvar(e)? {
             Some(m) => self.synth_pending(m),
             None => Ok(false),
         }
@@ -639,7 +639,7 @@ impl Meta {
                     if !self.defeq(xt, ds2[i])? {
                         return Ok(false);
                     }
-                    if self.is_class(xt).is_some() {
+                    if self.is_class(xt)?.is_some() {
                         self.fvars[id as usize].inst = true;
                         let mut c = base;
                         for &y in fvars.iter() {
@@ -950,7 +950,7 @@ impl Meta {
                     return Err(CA::OutOfScope);
                 }
             }
-            E::MVar(n) => self.ca_mvar(m, lctx, fvars, hcl, n)?,
+            E::MVar(n) => self.ca_mvar(m, lctx, fvars, hcl, n, cache)?,
             E::App(..) => match self.ca_app(m, lctx, fvars, hcl, e, cache) {
                 Ok(r) => r,
                 Err(CA::Fail) | Err(CA::OutOfScope) if self.st.is_head_beta_target(e) => {
@@ -964,14 +964,15 @@ impl Meta {
         cache.insert(e, r);
         Ok(r)
     }
-    fn ca_mvar(&mut self, m: u32, lctx: super::Ctx, fvars: &[u32], hcl: bool, n: u32) -> Result<Expr, CA> {
+    /// Lean's `checkMVar`. `cache` is the run's (`CheckAssignmentM`'s state), shared by the checks of an assigned
+    /// metavariable's value and of a restricted one's type.
+    fn ca_mvar(&mut self, m: u32, lctx: super::Ctx, fvars: &[u32], hcl: bool, n: u32, cache: &mut FxHashMap<Expr, Expr>) -> Result<Expr, CA> {
         let e = self.st.mvar(n);
         if n == m {
             return Err(CA::Fail);
         }
         if let Some(v) = self.assignment(n) {
-            let mut c = FxHashMap::default();
-            return self.ca_check(m, lctx, fvars, hcl, v, &mut c);
+            return self.ca_check(m, lctx, fvars, hcl, v, cache);
         }
         if hcl {
             return Err(CA::Fail);
@@ -1010,8 +1011,7 @@ impl Meta {
         }
         let new_lctx = self.ctx_erase(nl, &erase);
         let nt = self.mvars[n as usize].ty;
-        let mut c = FxHashMap::default();
-        let nt = self.ca_check(m, lctx, fvars, hcl, nt, &mut c)?;
+        let nt = self.ca_check(m, lctx, fvars, hcl, nt, cache)?;
         let nm = self.new_mvar_in(nt, new_lctx, MKind::Natural, Name::ANON);
         let nsa = self.mvars[n as usize].num_scope_args;
         if let E::MVar(k) = self.st.get(nm) {
@@ -1075,8 +1075,9 @@ impl Meta {
                 return Err(CA::OutOfScope);
             }
             let et = self.infer(e).map_err(CA::Ex)?;
-            let mut c = FxHashMap::default();
-            let mt = self.ca_check(m, lctx, fvars, hcl, et, &mut c)?;
+            // Lean's `check eType` runs in the same `CheckAssignmentM`: its cache already maps an out-of-scope
+            // application this check restricted to a constant function, which the type may mention.
+            let mt = self.ca_check(m, lctx, fvars, hcl, et, cache)?;
             let nm = self.new_mvar_in(mt, lctx, MKind::Natural, Name::ANON);
             if self.assign_to_const_fun(f2, args.len(), nm).map_err(CA::Ex)? {
                 return Ok(nm);
@@ -1095,7 +1096,7 @@ impl Meta {
         let mt = self.mvars[m as usize].ty;
         let saved = self.lctx;
         let r = (|| {
-            let xs = self.forall_bounded(mt, nargs);
+            let xs = self.forall_bounded(mt, nargs)?;
             if xs.len() != nargs {
                 return Ok(false);
             }
@@ -1107,11 +1108,11 @@ impl Meta {
         r
     }
     /// Introduce up to `n` binders of `t` (whnf-ing as needed) as locals.
-    pub fn forall_bounded(&mut self, mut t: Expr, n: usize) -> Vec<Expr> {
+    pub fn forall_bounded(&mut self, mut t: Expr, n: usize) -> R<Vec<Expr>> {
         let mut xs = Vec::new();
         while xs.len() < n {
             if !matches!(self.st.get(t), E::Pi(..)) {
-                let t2 = self.whnf(t);
+                let t2 = self.whnf(t)?;
                 if !matches!(self.st.get(t2), E::Pi(..)) {
                     break;
                 }
@@ -1122,7 +1123,7 @@ impl Meta {
             xs.push(h);
             t = self.st.instantiate1(b, h);
         }
-        xs
+        Ok(xs)
     }
 
     fn fo_approx_aux(&mut self, mvar: Expr, args: &[Expr], v: Expr) -> R<bool> {
@@ -1151,7 +1152,7 @@ impl Meta {
             if self.checkpoint_defeq(true, |me| me.fo_approx_aux(mvar, args, v))? {
                 return Ok(true);
             }
-            match self.unfold_definition(v) {
+            match self.unfold_definition(v)? {
                 Some(v2) => v = v2,
                 None => return Ok(false),
             }
@@ -1162,7 +1163,7 @@ impl Meta {
         let mt = self.mvars[m as usize].ty;
         let saved = self.lctx;
         let r = (|| {
-            let xs = self.forall_bounded(mt, nargs);
+            let xs = self.forall_bounded(mt, nargs)?;
             if xs.len() != nargs {
                 return Ok(false);
             }
@@ -1190,7 +1191,7 @@ impl Meta {
         let r = (|| {
             let t = self.instantiate_forall(mt, &args[..prefix])?;
             let suffix = args.len() - prefix;
-            let ys = self.forall_bounded(t, suffix);
+            let ys = self.forall_bounded(t, suffix)?;
             if ys.len() != suffix {
                 return self.assign_const(mvar, args.len(), v);
             }
@@ -1226,7 +1227,7 @@ impl Meta {
     pub fn instantiate_forall(&mut self, mut t: Expr, args: &[Expr]) -> R<Expr> {
         for &a in args {
             if !matches!(self.st.get(t), E::Pi(..)) {
-                t = self.whnf(t);
+                t = self.whnf(t)?;
             }
             let E::Pi(_, _, _, b) = self.st.get(t) else { return Err(Ex::Error("function expected".into())) };
             t = self.st.instantiate1(b, a);
@@ -1257,13 +1258,15 @@ impl Meta {
                         Some(ty) => ty,
                         None => self.infer(f)?,
                     };
-                    let fty = self.whnf(fty);
+                    let fty = self.whnf(fty)?;
                     let E::Pi(_, _, d, b) = self.st.get(fty) else { return Err(Ex::Error("function expected".into())) };
                     let at = self.infer(a)?;
                     if !self.is_def_eq(d, at)? {
                         return Err(Ex::Error("application type mismatch".into()));
                     }
-                    ft = Some(self.st.instantiate1(b, a));
+                    // `checkApp` infers each partial application's type, which `instantiateBetaRevRange` beta-reduces
+                    // where an argument lands at an application's head.
+                    ft = Some(self.instantiate_beta_rev(b, &[a]));
                 }
                 Ok(())
             }
@@ -1280,7 +1283,7 @@ impl Meta {
                 self.check_go(x, seen)?;
                 // `checkProj`: no data out of a proof.
                 let xt = self.infer(x)?;
-                let xt = self.whnf(xt);
+                let xt = self.whnf(xt)?;
                 let pt = self.infer(e)?;
                 if self.is_prop(xt)? && !self.is_prop(pt)? {
                     return Err(Ex::Error("invalid projection".into()));
@@ -1504,7 +1507,7 @@ impl Meta {
         if self.process_assignment(mvar_app, v)? {
             return Ok(true);
         }
-        let v2 = self.whnf(v);
+        let v2 = self.whnf(v)?;
         if v2 != v {
             if self.st.expr_eqv(mvar_app, v2) {
                 return Ok(true);
@@ -1723,8 +1726,8 @@ impl Meta {
             LB::False => return Ok(false),
             LB::Undef => {}
         }
-        let t2 = self.whnf_core_defeq(t);
-        let s2 = self.whnf_core_defeq(s);
+        let t2 = self.whnf_core_defeq(t)?;
+        let s2 = self.whnf_core_defeq(s)?;
         if t2 != t || s2 != s {
             return self.defeq(t2, s2);
         }
@@ -1782,7 +1785,7 @@ impl Meta {
 
     /// Lean's `whnfCoreAtDefEq`: whnfCore with `proj := .yesWithDeltaI`, every projection's structure reduced at most at
     /// instances transparency.
-    fn whnf_core_defeq(&mut self, e: Expr) -> Expr {
+    fn whnf_core_defeq(&mut self, e: Expr) -> R<Expr> {
         if !self.opts.lazy_whnf_core {
             return self.whnf_core(e);
         }
@@ -1807,8 +1810,8 @@ impl Meta {
         if self.defeq_proj(t, s)? {
             return Ok(true);
         }
-        let t2 = self.whnf_core(t);
-        let s2 = self.whnf_core(s);
+        let t2 = self.whnf_core(t)?;
+        let s2 = self.whnf_core(s)?;
         if t2 != t || s2 != s {
             return self.defeq(t2, s2);
         }
@@ -1857,7 +1860,7 @@ impl Meta {
     fn defeq_eta(&mut self, a: Expr, b: Expr) -> R<LB> {
         if matches!(self.st.get(a), E::Lam(..)) && !matches!(self.st.get(b), E::Lam(..)) {
             let bt = self.infer(b)?;
-            let bt = self.whnf_d(bt);
+            let bt = self.whnf_d(bt)?;
             if let E::Pi(n, bi, d, _) = self.st.get(bt) {
                 let b1 = self.st.lift_loose(b, 0, 1);
                 let v0 = self.st.bvar(0);
@@ -1873,8 +1876,8 @@ impl Meta {
         if self.st.has_fvar(s) || self.st.has_mvar(s) || self.st.has_fvar(t) || self.st.has_mvar(t) {
             return Ok(LB::Undef);
         }
-        let s2 = self.nat_bin_pub(s);
-        let t2 = self.nat_bin_pub(t);
+        let s2 = self.nat_bin_pub(s)?;
+        let t2 = self.nat_bin_pub(t)?;
         match (s2, t2) {
             (Some(a), Some(b)) => Ok(lb(self.defeq(a, b)?)),
             (Some(a), None) => Ok(lb(self.defeq(a, t)?)),
@@ -1994,8 +1997,8 @@ impl Meta {
             let nat = me.st.cnst(nat, &[]);
             Ok(me.new_depth(|me| me.defeq(ty, nat)).unwrap_or(false))
         };
-        let so = self.is_nat_offset(s);
-        let to = self.is_nat_offset(t);
+        let so = self.is_nat_offset(s)?;
+        let to = self.is_nat_offset(t)?;
         match (so, to) {
             (Some((s1, k1)), Some((t1, k2))) => {
                 let (a, b) = if k1 == k2 {
@@ -2137,19 +2140,19 @@ impl Meta {
                 if self.is_levels_defeq(&us, &vs)? {
                     return Ok(LB::True);
                 }
-                let (Some(t2), Some(s2)) = (self.unfold_definition(t), self.unfold_definition(s)) else { return Ok(LB::Undef) };
+                let (Some(t2), Some(s2)) = (self.unfold_definition(t)?, self.unfold_definition(s)?) else { return Ok(LB::Undef) };
                 Ok(lb(self.defeq(t2, s2)?))
             }
             (E::App(..), E::App(..)) => {
                 if self.try_heuristic(t, s)? {
                     return Ok(LB::True);
                 }
-                match self.unfold_definition(t) {
-                    None => match self.unfold_definition(s) {
+                match self.unfold_definition(t)? {
+                    None => match self.unfold_definition(s)? {
                         None => Ok(LB::Undef),
                         Some(s2) => Ok(lb(self.defeq(t, s2)?)),
                     },
-                    Some(t2) => match self.unfold_definition(s) {
+                    Some(t2) => match self.unfold_definition(s)? {
                         None => Ok(lb(self.defeq(t2, s)?)),
                         Some(s2) => Ok(lb(self.defeq(t2, s2)?)),
                     },
@@ -2167,8 +2170,8 @@ impl Meta {
     }
 
     fn unfold_comparing_heads(&mut self, t: Expr, s: Expr) -> R<LB> {
-        match self.unfold_definition(t) {
-            None => match self.unfold_definition(s) {
+        match self.unfold_definition(t)? {
+            None => match self.unfold_definition(s)? {
                 None => Ok(LB::Undef),
                 Some(s2) => Ok(lb(self.defeq(t, s2)?)),
             },
@@ -2176,7 +2179,7 @@ impl Meta {
                 if self.same_head(t2, s) {
                     return Ok(lb(self.defeq(t2, s)?));
                 }
-                match self.unfold_definition(s) {
+                match self.unfold_definition(s)? {
                     None => Ok(lb(self.defeq(t2, s)?)),
                     Some(s2) => {
                         if self.same_head(t, s2) {
@@ -2193,13 +2196,13 @@ impl Meta {
     fn unfold_defeq(&mut self, th: Hints, sh: Hints, t: Expr, s: Expr) -> R<LB> {
         if !self.st.has_mvar(t) && !self.st.has_mvar(s) {
             if Self::hints_lt(th, sh) {
-                return match self.unfold_definition(t) {
+                return match self.unfold_definition(t)? {
                     Some(t2) => Ok(lb(self.defeq(t2, s)?)),
                     None => self.unfold_comparing_heads(t, s),
                 };
             }
             if Self::hints_lt(sh, th) {
-                return match self.unfold_definition(s) {
+                return match self.unfold_definition(s)? {
                     Some(s2) => Ok(lb(self.defeq(t, s2)?)),
                     None => self.unfold_comparing_heads(t, s),
                 };
@@ -2215,13 +2218,13 @@ impl Meta {
         let tr = self.info.red(tc) == crate::info::Red::Reducible;
         let sr = self.info.red(sc) == crate::info::Red::Reducible;
         if tr && !sr {
-            return match self.unfold_definition(t) {
+            return match self.unfold_definition(t)? {
                 Some(t2) => Ok(lb(self.defeq(t2, s)?)),
                 None => self.unfold_defeq(th, sh, t, s),
             };
         }
         if !tr && sr {
-            return match self.unfold_definition(s) {
+            return match self.unfold_definition(s)? {
                 Some(s2) => Ok(lb(self.defeq(t, s2)?)),
                 None => self.unfold_defeq(th, sh, t, s),
             };
@@ -2229,35 +2232,35 @@ impl Meta {
         self.unfold_defeq(th, sh, t, s)
     }
 
-    fn packed_instance_of(&mut self, c: Name, e: Expr, target: Name) -> Option<Expr> {
-        let p = *self.info.projections.get(&c)?;
+    fn packed_instance_of(&mut self, c: Name, e: Expr, target: Name) -> R<Option<Expr>> {
+        let p = *crate::or_none!(self.info.projections.get(&c));
         if !p.from_class {
-            return None;
+            return Ok(None);
         }
-        let e = self.unfold_definition(e)?;
-        let e = self.whnf_core(e);
+        let e = crate::or_none!(self.unfold_definition(e)?);
+        let e = self.whnf_core(e)?;
         if self.st.head_const(e) == Some(target) {
-            return Some(e);
+            return Ok(Some(e));
         }
-        let c2 = self.st.head_const(e)?;
+        let c2 = crate::or_none!(self.st.head_const(e));
         self.packed_instance_of(c2, e, target)
     }
 
     fn unfold_non_proj(&mut self, tc: Name, th: Hints, sc: Name, sh: Hints, t: Expr, s: Expr) -> R<LB> {
-        if let Some(t2) = self.packed_instance_of(tc, t, sc) {
+        if let Some(t2) = self.packed_instance_of(tc, t, sc)? {
             return Ok(lb(self.defeq(t2, s)?));
         }
-        if let Some(s2) = self.packed_instance_of(sc, s, tc) {
+        if let Some(s2) = self.packed_instance_of(sc, s, tc)? {
             return Ok(lb(self.defeq(t, s2)?));
         }
         let tp = self.info.projections.contains_key(&tc);
         let sp = self.info.projections.contains_key(&sc);
         match (tp, sp) {
-            (true, false) => match self.unfold_definition(s) {
+            (true, false) => match self.unfold_definition(s)? {
                 Some(s2) => Ok(lb(self.defeq(t, s2)?)),
                 None => self.unfold_defeq(th, sh, t, s),
             },
-            (false, true) => match self.unfold_definition(t) {
+            (false, true) => match self.unfold_definition(t)? {
                 Some(t2) => Ok(lb(self.defeq(t2, s)?)),
                 None => self.unfold_defeq(th, sh, t, s),
             },
@@ -2273,11 +2276,11 @@ impl Meta {
         }
         match (ti, si) {
             (None, None) => Ok(LB::Undef),
-            (Some(_), None) => match self.unfold_definition(t) {
+            (Some(_), None) => match self.unfold_definition(t)? {
                 Some(t2) => Ok(lb(self.defeq(t2, s)?)),
                 None => Ok(LB::Undef),
             },
-            (None, Some(_)) => match self.unfold_definition(s) {
+            (None, Some(_)) => match self.unfold_definition(s)? {
                 Some(s2) => Ok(lb(self.defeq(t, s2)?)),
                 None => Ok(LB::Undef),
             },
@@ -2295,8 +2298,8 @@ impl Meta {
         let ti = self.delta_candidate(t);
         let si = self.delta_candidate(s);
         let k = |me: &mut Self, t: Expr, s: Expr| -> R<Step> {
-            let t = me.whnf_core(t);
-            let s = me.whnf_core(s);
+            let t = me.whnf_core(t)?;
+            let s = me.whnf_core(s)?;
             Ok(match me.quick(t, s)? {
                 LB::True => Step::Eq,
                 LB::False => Step::Diff(t, s),
@@ -2304,12 +2307,12 @@ impl Meta {
             })
         };
         let both = |me: &mut Self, t: Expr, s: Expr| -> R<Step> {
-            match me.unfold_definition(t) {
-                None => match me.unfold_definition(s) {
+            match me.unfold_definition(t)? {
+                None => match me.unfold_definition(s)? {
                     None => Ok(Step::Unknown),
                     Some(s2) => k(me, t, s2),
                 },
-                Some(t2) => match me.unfold_definition(s) {
+                Some(t2) => match me.unfold_definition(s)? {
                     None => k(me, t2, s),
                     Some(s2) => k(me, t2, s2),
                 },
@@ -2317,22 +2320,22 @@ impl Meta {
         };
         match (ti, si) {
             (None, None) => Ok(Step::Unknown),
-            (Some(_), None) => match self.unfold_definition(t) {
+            (Some(_), None) => match self.unfold_definition(t)? {
                 Some(t2) => k(self, t2, s),
                 None => Ok(Step::Unknown),
             },
-            (None, Some(_)) => match self.unfold_definition(s) {
+            (None, Some(_)) => match self.unfold_definition(s)? {
                 Some(s2) => k(self, t, s2),
                 None => Ok(Step::Unknown),
             },
             (Some((tc, th)), Some((sc, sh))) => {
                 if Self::hints_lt(th, sh) {
-                    match self.unfold_definition(t) {
+                    match self.unfold_definition(t)? {
                         Some(t2) => k(self, t2, s),
                         None => Ok(Step::Unknown),
                     }
                 } else if Self::hints_lt(sh, th) {
-                    match self.unfold_definition(s) {
+                    match self.unfold_definition(s)? {
                         Some(s2) => k(self, t, s2),
                         None => Ok(Step::Unknown),
                     }
@@ -2346,8 +2349,8 @@ impl Meta {
     }
 
     fn proj_delta(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {
-        let mut t = self.whnf_core(t);
-        let mut s = self.whnf_core(s);
+        let mut t = self.whnf_core(t)?;
+        let mut s = self.whnf_core(s)?;
         if self.quick(t, s)? == LB::True {
             return Ok(true);
         }
@@ -2365,7 +2368,7 @@ impl Meta {
         }
     }
     fn try_reduce_projs(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {
-        match (self.project_core(t, i), self.project_core(s, i)) {
+        match (self.project_core(t, i)?, self.project_core(s, i)?) {
             (Some(x), Some(y)) => self.defeq(x, y),
             _ => self.defeq(t, s),
         }
@@ -2400,13 +2403,13 @@ impl Meta {
             return Ok(false);
         }
         let xt = self.infer(x)?;
-        let xt = self.whnf(xt);
+        let xt = self.whnf(xt)?;
         let (xf, xargs) = self.st.app_args(xt);
         let E::Const(c, us) = self.st.get(xf) else { return Ok(false) };
         if c != sn {
             return Ok(false);
         }
-        let x = self.whnf(x);
+        let x = self.whnf(x)?;
         let f = self.st.app_fn(x);
         if !matches!(self.st.get(f), E::MVar(_)) || !self.mvar_assignable(f) {
             return Ok(false);
@@ -2473,7 +2476,7 @@ impl Meta {
 
     fn unit_like(&mut self, t: Expr, s: Expr) -> R<bool> {
         let tt = self.infer(t)?;
-        let tt = self.whnf(tt);
+        let tt = self.whnf(tt)?;
         let f = self.st.app_fn(tt);
         let E::Const(c, _) = self.st.get(f) else { return Ok(false) };
         let Some((_, _, nf)) = self.is_structure_like(c) else { return Ok(false) };
@@ -2489,11 +2492,11 @@ impl Meta {
         let of_list = self.k.string_of_list;
         let is_str = |me: &Self, e: Expr| matches!(me.st.get(e), E::Str(_));
         if is_str(self, t) && self.st.head_const(s) == Some(of_list) {
-            let t2 = self.to_ctor_if_lit(t);
+            let t2 = self.to_ctor_if_lit(t)?;
             return Ok(lb(self.defeq(t2, s)?));
         }
         if self.st.head_const(t) == Some(of_list) && is_str(self, s) {
-            let s2 = self.to_ctor_if_lit(s);
+            let s2 = self.to_ctor_if_lit(s)?;
             return Ok(lb(self.defeq(t, s2)?));
         }
         Ok(LB::Undef)
@@ -2501,8 +2504,8 @@ impl Meta {
 
     fn late_special(&mut self, t: Expr, s: Expr) -> R<LB> {
         if matches!(self.transparency, T::Instances | T::Implicit) {
-            let t2 = self.unfold_proj_inst(t);
-            let s2 = self.unfold_proj_inst(s);
+            let t2 = self.unfold_proj_inst(t)?;
+            let s2 = self.unfold_proj_inst(s)?;
             if t2.is_some() || s2.is_some() {
                 return Ok(lb(self.defeq(t2.unwrap_or(t), s2.unwrap_or(s))?));
             }
@@ -2515,7 +2518,7 @@ impl Meta {
     }
 
     fn unstuck(&mut self, e: Expr) -> R<Option<Expr>> {
-        if let Some(m) = self.get_stuck_mvar(e) {
+        if let Some(m) = self.get_stuck_mvar(e)? {
             if self.synth_pending(m)? {
                 return Ok(Some(self.instantiate_mvars(e)));
             }
@@ -2573,7 +2576,7 @@ impl Meta {
         Ok(false)
     }
 
-    pub fn nat_bin_pub(&mut self, e: Expr) -> Option<Expr> {
+    pub fn nat_bin_pub(&mut self, e: Expr) -> R<Option<Expr>> {
         self.reduce_nat(e)
     }
 
@@ -2657,6 +2660,42 @@ mod tests {
         assert!(m.process_assignment2(original, redex).unwrap());
         let E::MVar(id) = m.st.get(f) else { unreachable!() };
         assert!(!m.is_assigned(id));
+    }
+
+    #[test]
+    fn out_of_scope_application_types_reuse_the_checks_constant_functions() {
+        // `?β := P (?φ i) (?ts i)` with `i` out of `?β`'s scope and `?ts : (j : ι) → C (?φ j)`: `?φ i` becomes a constant
+        // function's fresh metavariable, and the type `C (?φ i)` of `?ts i` is checked with that same result.
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let one = m.st.lv.succ(Level(0));
+        let ty = m.st.sort(one);
+        let ty_to_ty = m.st.pi(Name::ANON, BI::Default, ty, ty);
+        let c_name = m.n("C");
+        m.env.push(Const { name: c_name, ty: ty_to_ty, lparams: vec![], kind: Kind::Axiom, unsafe_: false });
+        let c = m.st.cnst(c_name, &[]);
+        let c_b0 = { let b0 = m.st.bvar(0); m.st.app(c, b0) };
+        let p_ty = m.st.pi(Name::ANON, BI::Default, c_b0, ty);
+        let p_ty = m.st.pi(Name::ANON, BI::Default, ty, p_ty);
+        let p_name = m.n("P");
+        m.env.push(Const { name: p_name, ty: p_ty, lparams: vec![], kind: Kind::Axiom, unsafe_: false });
+        let p = m.st.cnst(p_name, &[]);
+        let iota_name = m.n("ι");
+        let iota = m.push_local(iota_name, ty, None, BI::Default, false);
+        let beta = m.new_mvar(ty, MKind::Natural);
+        let i_name = m.n("i");
+        let i = m.push_local(i_name, iota, None, BI::Default, false);
+        let phi_ty = m.st.pi(Name::ANON, BI::Default, iota, ty);
+        let phi = m.new_mvar(phi_ty, MKind::Natural);
+        let phi_b0 = { let b0 = m.st.bvar(0); m.st.app(phi, b0) };
+        let ts_body = m.st.app(c, phi_b0);
+        let ts_ty = m.st.pi(Name::ANON, BI::Default, iota, ts_body);
+        let ts = m.new_mvar(ts_ty, MKind::Natural);
+        let phi_i = m.st.app(phi, i);
+        let ts_i = m.st.app(ts, i);
+        let value = m.st.apps(p, &[phi_i, ts_i]);
+        assert!(m.is_def_eq(beta, value).unwrap());
+        let assigned = m.instantiate_mvars(beta);
+        assert!(!m.st.has_fvar(assigned));
     }
 
     #[test]

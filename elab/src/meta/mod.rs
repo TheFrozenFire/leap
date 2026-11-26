@@ -269,7 +269,6 @@ pub enum LeanThrow {
     RewriteNoOccurrence,
     RewriteDependent,
     RewriteNoLocation,
-    LocationFVar,
     RwaTypeMismatch,
     RewriteEquations(Name, bool),
     IntroAnnotation,
@@ -290,11 +289,6 @@ pub enum LeanThrow {
     AssumptionFailed,
     UnassignedLevels(LevelErrorSite),
     InductiveParamMismatch,
-    InductiveParamMissing,
-    ProjectedFieldType { field: Name, parent: Name },
-    InheritedFieldType { field: Name, parent: Name },
-    ParentTypeMismatch,
-    InferredFieldType(Name),
     UnknownConstant(Name),
     /// `addLValArg`'s `throwUnusableParameter`: the parameter's user name, whether named arguments were allowed,
     /// whether the function was coerced (the arguments: the function, the function before coercion, the parameter's
@@ -340,9 +334,8 @@ impl LeanThrow {
             Self::DottedAtomic(n) | Self::DottedNoExpectedType(n) | Self::DottedInvalidType(n) | Self::DottedPrivate(n) => smallvec::smallvec![n],
             Self::DottedUnknown { ident, full } => smallvec::smallvec![ident, full],
             Self::UnknownIdentifier { ident, hint, .. } => smallvec::smallvec![ident, hint],
-            Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
+            Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
             Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
-            Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
             Self::LValUnusableParameter { user_name, .. } => smallvec::smallvec![user_name],
             Self::LValNoParameter { base, .. } => smallvec::smallvec![base],
             _ => smallvec::SmallVec::new(),
@@ -373,10 +366,6 @@ impl LeanThrow {
                 LevelErrorSite::Field(_) => "Leap.throwFieldLevel",
                 LevelErrorSite::FieldDefault(_) => "Leap.throwFieldDefaultLevel",
             },
-            LeanThrow::ProjectedFieldType { .. } => "Leap.throwProjectedFieldType",
-            LeanThrow::InheritedFieldType { .. } => "Leap.throwInheritedFieldType",
-            LeanThrow::ParentTypeMismatch => "Leap.throwParentTypeMismatch",
-            LeanThrow::InferredFieldType(_) => "Leap.throwInferredFieldType",
             LeanThrow::UnknownConstant(_) => "Leap.throwUnknownConstInTerm",
             LeanThrow::LValUnusableParameter { .. } => "Leap.throwLValUnusableParameter",
             LeanThrow::LValNoParameter { .. } => "Leap.throwLValNoParameter",
@@ -386,7 +375,6 @@ impl LeanThrow {
             LeanThrow::TypeMismatch(_) => "Leap.throwTypeMismatch",
             LeanThrow::DecideFailed => "Leap.throwDecideFailed",
             LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
-            LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
             LeanThrow::DeclarationValueLevel(_) => "Leap.throwDeclarationValueLevel",
             LeanThrow::InductiveTypeLevel(_) => "Leap.throwInductiveTypeLevel",
             LeanThrow::InductiveFieldLevel(_) => "Leap.throwInductiveFieldLevel",
@@ -415,7 +403,6 @@ impl LeanThrow {
             LeanThrow::RewriteDependent => "Leap.throwRewriteDependent",
             LeanThrow::RewriteNoLocation => "Leap.throwRewriteNoLocation",
             LeanThrow::RwaTypeMismatch => "Leap.throwRwaTypeMismatch",
-            LeanThrow::LocationFVar => "Leap.throwLocationFVar",
             LeanThrow::RewriteEquations(..) => "Leap.throwRewriteEquations",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
@@ -757,9 +744,18 @@ pub struct Opts {
     pub skip_assigned_instances: bool,
     /// `tactic.hygienic`
     pub tactic_hygienic: bool,
+    /// `debug.terminalTacticsAsSorry`
+    pub terminal_tactics_as_sorry: bool,
     pub legacy_do: bool,
     /// `tactic.simp.trace`
     pub simp_trace: bool,
+    /// `simp.rfl.checkTransparency`
+    pub simp_rfl_check_transparency: bool,
+    /// `warning.simp.varHead` and `warning.simp.otherHead`.
+    pub warn_simp_var_head: bool,
+    pub warn_simp_other_head: bool,
+    /// `backward.split`
+    pub(crate) backward_split: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
     /// `warn.sorry`
@@ -777,8 +773,6 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `showInferredTerminationBy`
     pub show_inferred_termination_by: bool,
-    /// `trace.Elab.definition.fixedParams`
-    pub trace_fixed_params: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
     /// `maxUniverseOffset`
@@ -851,8 +845,13 @@ impl Default for Opts {
             synth_max_size: 128,
             hygiene: true,
             tactic_hygienic: true,
+            terminal_tactics_as_sorry: false,
             legacy_do: false,
             simp_trace: false,
+            simp_rfl_check_transparency: false,
+            warn_simp_var_head: true,
+            warn_simp_other_head: true,
+            backward_split: true,
             skip_assigned_instances: true,
             cleanup_let_to_have: true,
             warn_sorry: true,
@@ -865,7 +864,6 @@ impl Default for Opts {
             deep_recursive_split: true,
             defeq_use_backward: false,
             show_inferred_termination_by: false,
-            trace_fixed_params: false,
             max_rec_depth: 512,
             max_universe_offset: 32,
             inductive_auto_promote_indices: true,
@@ -944,6 +942,7 @@ impl Opts {
             "backward.synthInstance.canonInstances" => self.canon_instances = on,
             "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
             "backward.dsimp.instances" => self.dsimp_instances = on,
+            "backward.split" => self.backward_split = on,
             "exponentiation.threshold" => self.exponentiation_threshold = value.parse().unwrap_or(u64::MAX),
             "autoImplicit" => self.auto_implicit = on,
             "autoLift" => self.auto_lift = on,
@@ -959,8 +958,12 @@ impl Opts {
             "hygiene" => self.hygiene = on,
             "tactic.skipAssignedInstances" => self.skip_assigned_instances = on,
             "tactic.hygienic" => self.tactic_hygienic = on,
+            "debug.terminalTacticsAsSorry" => self.terminal_tactics_as_sorry = on,
             "backward.do.legacy" => self.legacy_do = on,
             "tactic.simp.trace" => self.simp_trace = on,
+            "simp.rfl.checkTransparency" => self.simp_rfl_check_transparency = on,
+            "warning.simp.varHead" => self.warn_simp_var_head = on,
+            "warning.simp.otherHead" => self.warn_simp_other_head = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
             "synthInstance.checkSynthOrder" => self.check_synth_order = on,
@@ -986,7 +989,6 @@ impl Opts {
             "trace.Elab.structInst" => self.trace_struct_inst = on,
             "trace.Elab.structInst.modifyOp" => self.trace_modify_op = on,
             "trace.Elab.definition.body" => self.trace_definition_body = on,
-            "trace.Elab.definition.fixedParams" => self.trace_fixed_params = on,
             "trace.Elab.structure" => self.trace_structure = on,
             "trace.Elab.command" => self.trace_elab_command = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
@@ -1040,6 +1042,31 @@ pub struct Delayed {
 #[derive(Clone, Copy, Debug)]
 pub struct LMVarDecl {
     pub depth: u32,
+    pub order: LMVarOrder,
+}
+
+/// Where a universe metavariable stands in the order of Lean's metavariable names, which `Level.normLt` sorts them by:
+/// Lean names each `_uniq.N` as it creates it. The engine's `i`-th one is `(i, anonymous)`; one Lean code created is
+/// `(b, n)`, with `b` the engine's count when the Lean run that made it started and `n` its Lean name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LMVarOrder {
+    pub created_after: u32,
+    pub lean_name: Name,
+}
+
+/// Universe metavariable `a` before `b` in [`LMVarOrder`]'s order, a total one: the engine's count before, the engine's
+/// metavariables before Lean code's, Lean names by `Name.lt`.
+pub(crate) fn lmvar_lt(names: &crate::name::Names, lmvars: &[LMVarDecl], a: u32, b: u32) -> bool {
+    let (x, y) = (lmvars[a as usize].order, lmvars[b as usize].order);
+    if x.created_after != y.created_after {
+        return x.created_after < y.created_after;
+    }
+    match (x.lean_name == Name::ANON, y.lean_name == Name::ANON) {
+        (true, false) => true,
+        (false, true) => false,
+        (false, false) if x.lean_name != y.lean_name => crate::level::name_lt(names, x.lean_name, y.lean_name),
+        _ => a < b,
+    }
 }
 
 enum Undo {
@@ -1088,6 +1115,17 @@ pub struct Snap {
     depth: u32,
     parent: Option<Rc<Snap>>,
     postponed: Vec<Postponed>,
+    /// Which of the metavariables and universe metavariables made since the base were undone when the snapshot was
+    /// taken: the others belong to its state, which `goto` brings back with them (Lean's restored context has them).
+    undone: (UndoneSpan, UndoneSpan),
+}
+
+/// The undone IDs among `lo..hi`.
+#[derive(Clone, Debug, Default)]
+struct UndoneSpan {
+    lo: u32,
+    hi: u32,
+    undone: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -1162,6 +1200,30 @@ impl Undone {
             self.0.pop();
         }
     }
+    /// The undone IDs among `lo..hi`.
+    fn span(&self, lo: u32, hi: u32) -> UndoneSpan {
+        let i = self.0.partition_point(|&(_, e)| e <= lo);
+        let undone = self.0[i..].iter().take_while(|&&(s, _)| s < hi).map(|&(s, e)| (s.max(lo), e.min(hi))).collect();
+        UndoneSpan { lo, hi, undone }
+    }
+    /// The IDs among `span.lo..span.hi` are undone exactly as `span` has them.
+    fn set_span(&mut self, span: &UndoneSpan) {
+        let (lo, hi) = (span.lo, span.hi);
+        if lo >= hi { return; }
+        // The ranges that meet or touch `lo..hi`: their parts outside it stay, the span replaces the rest.
+        let i = self.0.partition_point(|&(_, e)| e < lo);
+        let j = i + self.0[i..].iter().take_while(|&&(s, _)| s <= hi).count();
+        let mut pieces: Vec<(u32, u32)> = Vec::with_capacity(span.undone.len() + 2);
+        let outside_before = (i < j && self.0[i].0 < lo).then(|| (self.0[i].0, lo));
+        let outside_after = (i < j && self.0[j - 1].1 > hi).then(|| (hi, self.0[j - 1].1));
+        for (s, e) in outside_before.into_iter().chain(span.undone.iter().copied()).chain(outside_after) {
+            match pieces.last_mut() {
+                Some(last) if last.1 >= s => last.1 = last.1.max(e),
+                _ => pieces.push((s, e)),
+            }
+        }
+        self.0.splice(i..j, pieces);
+    }
     /// The ranges below `n`.
     fn below(&self, n: u32) -> Vec<(u32, u32)> {
         self.0.iter().filter(|&&(s, _)| s < n).map(|&(s, e)| (s, e.min(n))).collect()
@@ -1181,6 +1243,7 @@ pub struct UndoneBelow(Vec<(u32, u32)>, Vec<(u32, u32)>);
 pub struct DepthScope {
     saved: Saved,
     allow_level_assign: bool,
+    id: u64,
 }
 
 /// The engine's settings of the running Lean task, which each task has of its own as a thread of its own has in stock
@@ -1190,6 +1253,7 @@ pub struct DepthScope {
 pub struct TaskRegisters {
     lctx: Ctx,
     depth: u32,
+    native_mctx_scopes: Vec<u64>,
     allow_level_assign: bool,
     transparency: Transparency,
     eta_struct: bool,
@@ -1337,6 +1401,9 @@ pub struct Meta {
     diagnostic_versions: diagnostic_state::Versions,
     pub postponed: Vec<Postponed>,
     pub depth: u32,
+    /// Native depth scopes, with distinct identities even when no assignments separate sibling scopes.
+    pub(crate) native_mctx_scopes: Vec<u64>,
+    next_native_mctx_scope: u64,
     pub allow_level_assign: bool,
     pub transparency: Transparency,
     /// Lean's `Meta.Config.etaStruct` as `.all` (on) or `.none` (off): structure eta in `whnf_core`'s recursor
@@ -1587,6 +1654,8 @@ impl Meta {
             diagnostic_versions: Default::default(),
             postponed: Vec::new(),
             depth: 0,
+            native_mctx_scopes: Vec::new(),
+            next_native_mctx_scope: 0,
             allow_level_assign: false,
             transparency: Transparency::Default,
             eta_struct: true,
@@ -1716,6 +1785,7 @@ impl Meta {
         self.undo_floors.push((self.undo_epoch, 0));
         crate::shared::clear_vec(&mut self.postponed);
         self.depth = 0;
+        self.native_mctx_scopes.clear();
         self.allow_level_assign = false;
         self.transparency = Transparency::Default;
         self.cfg = defeq::Cfg::default();
@@ -1744,6 +1814,7 @@ impl Meta {
         self.lctx = Ctx(0);
         crate::shared::clear_vec(&mut self.postponed);
         self.depth = 0;
+        self.native_mctx_scopes.clear();
         self.allow_level_assign = false;
         self.transparency = Transparency::Default;
         self.cfg = defeq::Cfg::default();
@@ -1945,15 +2016,20 @@ impl Meta {
         self.push_local_kind(name, ty, val, BI::Default, nondep, LocalKind::ImplDetail)
     }
     fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
-        let inst = kind == LocalKind::Default && self.is_class(ty).is_some();
+        let inst = kind == LocalKind::Default && self.local_instance_class(ty);
         self.push_decl(name, ty, val, bi, nondep, kind, inst)
     }
     /// Add a local Lean code declared to the current context: a local instance when its type is a class, as Lean's
     /// `withLocalDecl`, `withLetDecl` and `intro` make it whatever its kind, except a recursive declaration's own
     /// local, which `withAuxDecl` binds as no local instance.
     pub fn push_lean_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
-        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
         self.push_decl(name, ty, val, bi, nondep, kind, inst)
+    }
+    /// Whether a local of type `ty` is a local instance: its type a class (`withNewFVar`'s `isClass?`). Binding
+    /// a local cannot fail here, so a type whose class `isClass?` cannot decide binds no local instance.
+    fn local_instance_class(&mut self, ty: Expr) -> bool {
+        matches!(self.is_class(ty), Ok(Some(_)))
     }
     /// Whether a local of kind `kind` Lean code declared can be a local instance (`push_lean_local`).
     fn lean_local_instance(kind: LocalKind) -> bool {
@@ -1978,7 +2054,7 @@ impl Meta {
     /// context (a local instance as `push_lean_local` decides).
     pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) {
         debug_assert_eq!(self.fvars[x as usize].home, UNDECLARED);
-        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
         self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind };
         let c = self.push_node(self.lctx, x);
         self.fvars[x as usize].home = c;
@@ -2106,9 +2182,36 @@ impl Meta {
     /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
     /// including its membership in the metavariable's local instances.
     fn instantiate_lctx_mvars(&mut self, ctx: Ctx) -> (Ctx, FxHashMap<u32, u32>) {
-        let mut nodes = Vec::with_capacity(self.ctx_len(ctx) as usize);
+        self.map_lctx_suffix(ctx, Ctx(0), |me, prefix, ty, val| {
+            (me.instantiate_mvars_in(prefix, ty), val.map(|v| me.instantiate_mvars_in(prefix, v)))
+        })
+    }
+
+    /// Strip binder annotations from the context after `base`, retaining the original declarations in other contexts.
+    pub(crate) fn cleanup_lctx_types(&mut self, ctx: Ctx, base: Ctx) -> Ctx {
+        let mut first = ctx;
+        let mut current = ctx;
+        while current != base {
+            let node = self.ctx_nodes[current.0 as usize];
+            let ty = self.fvars[node.fvar as usize].ty;
+            if self.cleanup_annotations(ty) != ty {
+                first = node.prev;
+            }
+            current = node.prev;
+        }
+        if first == ctx {
+            return ctx;
+        }
+        self.map_lctx_suffix(ctx, first, |me, _, ty, val| (me.cleanup_annotations(ty), val)).0
+    }
+
+    fn map_lctx_suffix(
+        &mut self, ctx: Ctx, base: Ctx,
+        mut f: impl FnMut(&mut Self, Ctx, Expr, Option<Expr>) -> (Expr, Option<Expr>),
+    ) -> (Ctx, FxHashMap<u32, u32>) {
+        let mut nodes = Vec::with_capacity((self.ctx_len(ctx) - self.ctx_len(base)) as usize);
         let mut prefix = ctx;
-        while prefix.0 != 0 {
+        while prefix != base {
             nodes.push(prefix);
             prefix = self.ctx_nodes[prefix.0 as usize].prev;
         }
@@ -2116,12 +2219,9 @@ impl Meta {
         for original in nodes.into_iter().rev() {
             let node = self.ctx_nodes[original.0 as usize];
             let decl = self.fvars[node.fvar as usize].clone();
-            let ty = self.instantiate_mvars_in(prefix, decl.ty);
+            let (ty, val) = f(self, prefix, decl.ty, decl.val);
             let ty = self.st.remap_fvars(ty, &changed);
-            let val = decl.val.map(|v| {
-                let v = self.instantiate_mvars_in(prefix, v);
-                self.st.remap_fvars(v, &changed)
-            });
+            let val = val.map(|v| self.st.remap_fvars(v, &changed));
             if prefix == node.prev && ty == decl.ty && val == decl.val {
                 prefix = original;
                 continue;
@@ -2328,15 +2428,22 @@ impl Meta {
     }
     /// A universe metavariable without a declaration: at no depth, so never assignable, until the declaration comes
     /// (`redeclare_lmvar`).
-    pub fn undeclared_lmvar(&mut self) -> Level {
+    pub fn undeclared_lmvar(&mut self, order: LMVarOrder) -> Level {
         let id = self.lmvars.len() as u32;
-        self.lmvars.push(LMVarDecl { depth: u32::MAX });
+        self.lmvars.push(LMVarDecl { depth: u32::MAX, order });
+        self.lassign.push(None);
+        self.st.lv.mvar(id)
+    }
+    /// A universe metavariable Lean code made, at the current depth.
+    pub fn new_lean_lmvar(&mut self, order: LMVarOrder) -> Level {
+        let id = self.lmvars.len() as u32;
+        self.lmvars.push(LMVarDecl { depth: self.depth, order });
         self.lassign.push(None);
         self.st.lv.mvar(id)
     }
     pub fn new_lmvar(&mut self) -> Level {
         let id = self.lmvars.len() as u32;
-        self.lmvars.push(LMVarDecl { depth: self.depth });
+        self.lmvars.push(LMVarDecl { depth: self.depth, order: LMVarOrder { created_after: id, lean_name: Name::ANON } });
         self.lassign.push(None);
         self.st.lv.mvar(id)
     }
@@ -2464,6 +2571,18 @@ impl Meta {
                 self.user_names.insert(user_name, m);
             }
         }
+        self.trail.push(Undo::Redeclare(m, Box::new(old)));
+        self.assign_epoch += 1;
+        self.undo_epoch += 1;
+        self.mark_m(m);
+    }
+    /// Set `m`'s `MetavarDecl.numScopeArgs`, as a declaration Lean made carries it.
+    pub fn set_num_scope_args(&mut self, m: u32, n: u32) {
+        if self.mvars[m as usize].num_scope_args == n {
+            return;
+        }
+        let old = self.mvars[m as usize].clone();
+        self.mvars[m as usize].num_scope_args = n;
         self.trail.push(Undo::Redeclare(m, Box::new(old)));
         self.assign_epoch += 1;
         self.undo_epoch += 1;
@@ -2738,6 +2857,7 @@ impl Meta {
         TaskRegisters {
             lctx: self.lctx,
             depth: self.depth,
+            native_mctx_scopes: Vec::new(),
             allow_level_assign: self.allow_level_assign,
             transparency: self.transparency,
             eta_struct: self.eta_struct,
@@ -2768,7 +2888,7 @@ impl Meta {
     pub fn swap_task_registers(&mut self, r: &mut TaskRegisters) {
         use std::mem::swap;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut r.$f);)* } }
-        fields!(lctx, depth, allow_level_assign, transparency, eta_struct, smart_unfolding, zeta_delta, zeta_delta_set,
+        fields!(lctx, depth, native_mctx_scopes, allow_level_assign, transparency, eta_struct, smart_unfolding, zeta_delta, zeta_delta_set,
             zeta_stash, zeta_tracked, whnf_let_mvar, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
             mvars_to_abstract, cfg, opts, hb, defeq_depth, recursion_depth, qdepth, track, exporting);
         swap(&mut self.synth.pending_depth, &mut r.synth_pending_depth);
@@ -2804,7 +2924,7 @@ impl Meta {
             if self.trail.len() == *end && self.postponed.is_empty() && parent.postponed.is_empty()
                 && self.user_names.ptr_eq(&parent.user_names)
             {
-                return (**parent).clone();
+                return Snap { undone: self.undone_spans(base), ..(**parent).clone() };
             }
             return Snap {
                 user_names: self.user_names.clone(),
@@ -2812,9 +2932,21 @@ impl Meta {
                 depth: parent.depth + 1,
                 parent: Some(parent.clone()),
                 postponed: self.postponed.clone(),
+                undone: self.undone_spans(base),
             };
         }
-        Snap { user_names: self.user_names.clone(), entries: Rc::new(self.snap_entries(base.trail)), depth: 0, parent: None, postponed: self.postponed.clone() }
+        Snap {
+            user_names: self.user_names.clone(),
+            entries: Rc::new(self.snap_entries(base.trail)),
+            depth: 0,
+            parent: None,
+            postponed: self.postponed.clone(),
+            undone: self.undone_spans(base),
+        }
+    }
+    /// Which metavariables and universe metavariables made since `base` are undone now.
+    fn undone_spans(&self, base: &Saved) -> (UndoneSpan, UndoneSpan) {
+        (self.undone.0.span(base.mvars, self.mvars.len() as u32), self.undone.1.span(base.lmvars, self.lmvars.len() as u32))
     }
     /// Return to the state `base` extended by `snap`.
     pub fn goto(&mut self, base: &Saved, snap: &Snap) {
@@ -2849,6 +2981,8 @@ impl Meta {
         }
         self.postponed = snap.postponed.clone();
         self.user_names = snap.user_names.clone();
+        self.undone.0.set_span(&snap.undone.0);
+        self.undone.1.set_span(&snap.undone.1);
     }
     fn replay(&mut self, e: &SnapEntry) {
         match e {
@@ -2938,7 +3072,9 @@ impl Meta {
     }
     pub fn normalize_level(&mut self, l: Level) -> Level {
         let l = self.instantiate_level(l);
-        self.st.lv.normalize(&self.st.names, l)
+        let lmvars = &self.lmvars;
+        let names = &self.st.names;
+        self.st.lv.normalize(names, &|a, b| lmvar_lt(names, lmvars, a, b), l)
     }
 
     pub fn fresh_name(&mut self, base: &str) -> Name {
@@ -3215,12 +3351,16 @@ impl Meta {
         let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.take_postponed(), undo: self.undo_epoch,
             mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32, exponents: None };
         let allow_level_assign = std::mem::replace(&mut self.allow_level_assign, false);
+        self.next_native_mctx_scope += 1;
+        let id = self.next_native_mctx_scope;
+        self.native_mctx_scopes.push(id);
         self.depth += 1;
-        DepthScope { saved, allow_level_assign }
+        DepthScope { saved, allow_level_assign, id }
     }
 
     /// Leave the scope: its assignments are undone, its metavariables stay made (`withNewMCtxDepth`).
     pub fn exit_depth_scope(&mut self, scope: DepthScope) {
+        assert_eq!(self.native_mctx_scopes.pop(), Some(scope.id));
         self.depth -= 1;
         self.allow_level_assign = scope.allow_level_assign;
         self.go_to_trail(scope.saved);
@@ -3322,5 +3462,25 @@ mod find_tests {
         let found = m.find_revision().0.clone();
         m.reset();
         assert!(!Rc::ptr_eq(&found, m.find_revision().0));
+    }
+}
+
+#[cfg(test)]
+mod depth_scope_tests {
+    use super::*;
+
+    #[test]
+    fn declaration_resets_drop_native_depth_scopes() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let _scope = m.enter_depth_scope();
+        assert_eq!(m.native_mctx_scopes.len(), 1);
+        m.reset_settings();
+        assert_eq!(m.depth, 0);
+        assert!(m.native_mctx_scopes.is_empty());
+
+        let _scope = m.enter_depth_scope();
+        m.reset();
+        assert_eq!(m.depth, 0);
+        assert!(m.native_mctx_scopes.is_empty());
     }
 }

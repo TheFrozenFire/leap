@@ -136,7 +136,7 @@ impl<C: Core> Elab<C> {
         self.with_example_env(|me| {
             let vars = me.scope.vars.clone();
             let r = me.elab_declaration(&c, &vars);
-            me.file_declaration_add(std::slice::from_ref(&c), &[name], r).map(|()| me.log_goals_accomplished_fork())
+            me.file_declaration_add(std::slice::from_ref(&c), &[name], &[true], r).map(|()| me.log_goals_accomplished_fork())
         })
     }
 
@@ -185,7 +185,7 @@ impl<C: Core> Elab<C> {
         // Outside the header and body, on the command's name generator, whose forks outlast the environment.
         let outer = std::mem::replace(&mut self.in_example, true);
         let r = self.with_command_aux_names(f);
-        let r = r.and_then(|()| self.lean_meta_compile());
+        let r = r.and_then(|()| self.after_compilation());
         let made: Vec<Name> = self.effects.consts.iter().map(|c| c.name).chain(self.aux_decls.iter().map(|d| d.name)).collect();
         let r = r.and(branch.map_or(Ok(()), |epoch| self.retire_discarded(&made, epoch)));
         self.freeze_info_trees();
