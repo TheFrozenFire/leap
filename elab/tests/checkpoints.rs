@@ -366,6 +366,18 @@ fn if_and_by_cases_open_classical() {
     check_project(&[("CompPoly", include_str!("fixtures/classical_if_condition.lean"))]);
 }
 
+/// Simprocs run in the caller's `zetaDelta`: Mathlib's `field` simproc sees through a let variable.
+#[test]
+fn simprocs_run_in_the_callers_zeta_delta() {
+    check_project(&[("CompPoly", include_str!("fixtures/simproc_caller_zeta_delta.lean"))]);
+}
+
+/// `show T from e` coerces its body to the expected type, inside its `have`.
+#[test]
+fn show_coerces_its_body() {
+    check_project(&[("CompPoly", include_str!("fixtures/show_coerced_body.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
@@ -402,6 +414,12 @@ fn simproc_set_additions_take_up_logged_simprocs() {
 #[test]
 fn example_lean_code_with_a_sparse_match_compiles() {
     check_project(&[("CompPoly", include_str!("fixtures/example_sparse_cases.lean"))]);
+}
+
+/// An `example`'s Lean attributes see `_example`: `to_additive` translates it.
+#[test]
+fn example_lean_attribute_sees_the_example() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_lean_attribute.lean"))]);
 }
 
 #[test]
@@ -1165,4 +1183,10 @@ fn macro_declaration_ranges() {
 #[test]
 fn section_variable_notation_in_lean_tactic() {
     check_project(&[("CompPoly", include_str!("fixtures/section_var_notation_lean_tactic.lean"))]);
+}
+
+/// A mutual block's non-recursive first declaration is added before the cliques after it are, as `addNonRec` adds it.
+#[test]
+fn mutual_non_recursive_first_declaration_is_visible_to_later_cliques() {
+    check_project(&[("CompPoly", include_str!("fixtures/mutual_nonrec_first.lean"))]);
 }
