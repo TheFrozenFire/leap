@@ -222,15 +222,15 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `whnfHeadPred e pred` with `pred` "`x` occurs".
-    fn whnf_head_occurs(&mut self, mut e: Expr, x: Expr) -> Expr {
+    fn whnf_head_occurs(&mut self, mut e: Expr, x: Expr) -> R<Expr> {
         loop {
-            e = self.m.whnf_core(e);
+            e = self.m.whnf_core(e)?;
             if !self.uses_fvar_or_term(e, x) {
-                return e;
+                return Ok(e);
             }
-            match self.m.unfold_definition(e) {
+            match self.m.unfold_definition(e)? {
                 Some(e2) => e = e2,
-                None => return e,
+                None => return Ok(e),
             }
         }
     }
@@ -259,12 +259,12 @@ impl<C: Core> Elab<C> {
                 let value = self.m.st().instantiate_lparams(value, &lps, &us);
                 self.m.st().apps(value, &vargs)
             }
-            None => match self.m.unfold_definition(v) {
+            None => match self.m.unfold_definition(v)? {
                 Some(v) => v,
                 None => return err(format!("failed to unfold '{}'", self.m.st_ref().names.display(cf))),
             },
         };
-        let v = self.whnf_head_occurs(v, ctor_term);
+        let v = self.whnf_head_occurs(v, ctor_term)?;
         if !self.uses_fvar_or_term(v, ctor_term) {
             return Ok(v);
         }

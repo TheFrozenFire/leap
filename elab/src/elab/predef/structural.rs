@@ -137,7 +137,7 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         for &mt in &motives[g.all.len()..] {
             let saved = self.m.lctx();
-            let (xs, _) = self.m.forall_telescope_reducing(mt);
+            let (xs, _) = self.m.forall_telescope_reducing(mt)?;
             let r = (|| {
                 let (last, init) = xs.split_last().ok_or_else(|| crate::meta::Ex::Error("nestedTypeFormers: motive without arguments".into()))?;
                 let t = self.m.infer(*last)?;
@@ -279,7 +279,7 @@ impl<C: Core> Elab<C> {
         if d.val.is_some() {
             return err("it is a let-binding");
         }
-        let xt = self.whnf_d(d.ty);
+        let xt = self.whnf_d(d.ty)?;
         let (f, args) = self.m.st_ref().app_args(xt);
         let E::Const(ind, us) = self.m.st_ref().get(f) else { return err("its type is not an inductive") };
         let Some(Const { kind: Kind::Induct { nparams, all, nnested, .. }, .. }) = self.m.find(ind) else { return err("its type is not an inductive") };
@@ -390,7 +390,7 @@ impl<C: Core> Elab<C> {
             for (k, &ntf) in nested.iter().enumerate() {
                 let ind_idx = g.all.len() + k;
                 let xt = self.m.infer(x)?;
-                let xt = self.whnf_d(xt);
+                let xt = self.whnf_d(xt)?;
                 let (ms, ty) = self.forall_meta_telescope(ntf);
                 if !self.is_def_eq_guarded(ty, xt) {
                     continue;
@@ -622,7 +622,7 @@ impl<C: Core> Elab<C> {
         };
         let num_type_formers = all.len() + nnested as usize;
         let positions: Positions = (0..num_type_formers).map(|y| (0..infos.len()).filter(|&i| infos[i].ind_idx == y).collect()).collect();
-        if self.is_inductive_predicate(ind_ty) {
+        if self.is_inductive_predicate(ind_ty)? {
             return self.elim_mutual_recursion_ind_pred(preds, perms, xs, infos, &values, &positions, nindices);
         }
         let mut motives = Vec::new();
@@ -697,12 +697,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `isInductivePredicate` on the type of an inductive.
-    pub(super) fn is_inductive_predicate(&mut self, ind_ty: Expr) -> bool {
+    pub(super) fn is_inductive_predicate(&mut self, ind_ty: Expr) -> R<bool> {
         let saved = self.m.lctx();
-        let (_, t) = self.m.forall_telescope_reducing(ind_ty);
-        let t = self.whnf_d(t);
+        let (_, t) = self.m.forall_telescope_reducing(ind_ty)?;
+        let t = self.whnf_d(t)?;
         self.m.set_lctx(saved);
-        matches!(self.m.st_ref().get(t), E::Sort(l) if l == Level(0))
+        Ok(matches!(self.m.st_ref().get(t), E::Sort(l) if l == Level(0)))
     }
 
     /// Lean's `mkBRecOnMotive`.
@@ -756,7 +756,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(brecon)?;
         let saved = self.m.lctx();
         let r = (|| {
-            let (_, rest) = self.forall_bounded(t, info.indices_pos.len() + 1);
+            let (_, rest) = self.forall_bounded(t, info.indices_pos.len() + 1)?;
             self.arrow_domains_n(positions.len(), rest)
         })();
         self.m.set_lctx(saved);
@@ -779,7 +779,7 @@ impl<C: Core> Elab<C> {
             let dummy = self.dummy();
             let (major, other) = pick_indices_major(info, &xs, dummy);
             let f_type = self.instantiate_forall(f_type, &major)?;
-            let (below, _) = self.forall_bounded(f_type, 1);
+            let (below, _) = self.forall_bounded(f_type, 1)?;
             let below = below[0];
             let body = self.replace_rec_apps(infos, positions, below, body)?;
             let mut bs = major;
@@ -874,7 +874,7 @@ impl<C: Core> Elab<C> {
             let dummy = self.dummy();
             let (major, other) = pick_indices_major(info, &xs, dummy);
             let f_type = self.instantiate_forall(f_type, &major)?;
-            let (below, _) = self.forall_bounded(f_type, 1);
+            let (below, _) = self.forall_bounded(f_type, 1)?;
             let below = below[0];
             let bty = self.m.infer(below)?;
             let below_name = {
@@ -980,7 +980,7 @@ impl<C: Core> Elab<C> {
         let Some(&rec_arg) = args.get(info.rec_arg_pos) else {
             return self.throw_msg(crate::md!["insufficient number of parameters at recursive application ", MsgData::Indent(e)]);
         };
-        let rec_arg = self.m.whnf_core(rec_arg);
+        let rec_arg = self.m.whnf_core(rec_arg)?;
         let fail = |me: &mut Self| me.throw_msg(crate::md!["failed to eliminate recursive application", MsgData::indent_expr(e)]);
         let (h, rargs) = self.m.st_ref().app_args(rec_arg);
         let rargs = rargs.to_vec();
@@ -1229,7 +1229,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `searchPProd`: `k` on the first component of the `PProd`/`And` nest `e` (with `F` its projection)
     /// where it succeeds.
     fn search_pprod(&mut self, e: Expr, f: Expr, k: &mut dyn FnMut(&mut Self, Expr, Expr) -> R<Expr>) -> R<Expr> {
-        let w = self.m.whnf(e);
+        let w = self.m.whnf(e)?;
         let (h, args) = self.m.st_ref().app_args(w);
         let hn = self.m.st_ref().const_name(h);
         let pprod = self.m.n("PProd");
@@ -1263,7 +1263,7 @@ impl<C: Core> Elab<C> {
         self.search_pprod(below_dict, f, &mut |me, below_dict, f| {
             let saved = me.m.lctx();
             let r = (|| {
-                let (xs, below_dict) = me.m.forall_telescope_reducing(below_dict);
+                let (xs, below_dict) = me.m.forall_telescope_reducing(below_dict)?;
                 let arg = me.zeta_reduce(arg);
                 let (_, arg_args) = me.m.st_ref().app_args(arg);
                 if arg_args.len() < xs.len() {

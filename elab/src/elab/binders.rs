@@ -182,7 +182,7 @@ impl<C: Core> Elab<C> {
                 // `elabBinderViews`' `checkBinderAnnotations`: an instance-implicit binder's type is a class, a valid
                 // local instance.
                 if v.bi == BI::Inst && self.scope_option("checkBinderAnnotations").as_deref() != Some("false") {
-                    if self.m.is_class(t).is_none() {
+                    if self.m.is_class(t)?.is_none() {
                         return self.with_ref(&ty, |me| me.throw_msg(crate::md![
                             "invalid binder annotation, type is not a class instance",
                             crate::meta::msg_data::MsgData::indent_expr(t),
@@ -206,7 +206,7 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let mut ty = ty;
             loop {
-                let w = self.m.whnf(ty);
+                let w = self.m.whnf(ty)?;
                 let E::Pi(n, bi, d, b) = self.m.st_ref().get(w) else { return Ok(()) };
                 if bi != BI::Inst && !self.m.st_ref().has_loose_bvar(b, 0) {
                     return self.throw_msg(crate::md![
@@ -336,7 +336,7 @@ impl<C: Core> Elab<C> {
                 if let Some(et) = exp {
                     // Unfold the expected type before substituting its assigned metavariables.
                     // An assignment may become a beta-redex at an application exposed by unfolding.
-                    let et = self.m.whnf_forall(et);
+                    let et = self.m.whnf_forall(et)?;
                     if let E::Pi(_, _, d, b2) = self.m.st().get(et) {
                         let d = self.cleanup_annotations(d);
                         let _ = self.m.is_def_eq(t, d)?;
@@ -500,8 +500,19 @@ impl<C: Core> Elab<C> {
                     let val = me.m.new_mvar(ty, crate::meta::MKind::Natural);
                     return Ok((ty, val));
                 }
-                let val = me.elab_ensuring(&val_stx, Some(ty))?;
-                let val = me.m.mk_lambda(&xs, val)?;
+                let original = me.m.lctx();
+                let clean = me.m.cleanup_lctx_types(original, saved);
+                let (body_ty, body_binders) = if clean == original {
+                    (ty, std::borrow::Cow::Borrowed(xs.as_slice()))
+                } else {
+                    let ty = me.m.fvars_in_context(clean, ty);
+                    let binders = xs.iter().map(|&x| me.m.fvars_in_context(clean, x)).collect();
+                    (ty, std::borrow::Cow::Owned(binders))
+                };
+                me.m.set_lctx(clean);
+                let val = me.elab_ensuring(&val_stx, Some(body_ty)).and_then(|val| me.m.mk_lambda(&body_binders, val));
+                me.m.set_lctx(original);
+                let val = val?;
                 let ty = me.m.mk_forall(&xs, ty)?;
                 Ok((ty, val))
             });
@@ -552,7 +563,7 @@ impl<C: Core> Elab<C> {
                 let mut t = ty;
                 let mut xs = Vec::new();
                 for _ in 0..binders.len() {
-                    let tw = self.m.whnf(t);
+                    let tw = self.m.whnf(t)?;
                     let E::Pi(n, bi, d, b) = self.m.st().get(tw) else { return err("let_delayed: binder expected") };
                     let d = self.cleanup_annotations(d);
                     let x = self.m.push_local(n, d, None, bi, false);
