@@ -14,6 +14,7 @@ thread_local! {
     static BACKGROUND: Cell<u64> = const { Cell::new(0) };
     static BACKGROUND_CPU: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
     static UNCHARGED: Cell<u64> = const { Cell::new(0) };
+    static TOOLS: Cell<u64> = const { Cell::new(0) };
     static CYCLES_THREADS: Cell<i32> = const { Cell::new(-2) };
     static BACKGROUND_CYCLES: Cell<u64> = const { Cell::new(0) };
 }
@@ -30,7 +31,7 @@ pub fn after_fork() {
         if fd.get() >= 0 { unsafe { libc::close(fd.get()); } }
         fd.set(-2);
     }
-    for total in [&EXCLUDED, &BACKGROUND, &UNCHARGED, &BACKGROUND_CYCLES] { total.set(0); }
+    for total in [&EXCLUDED, &BACKGROUND, &UNCHARGED, &TOOLS, &BACKGROUND_CYCLES] { total.set(0); }
     EXCLUDING.set(0);
     BACKGROUND_CPU.set([0; 2]);
 }
@@ -157,20 +158,30 @@ pub fn background_cpu_times() -> [u64; 2] { BACKGROUND_CPU.get() }
 
 pub fn set_background_cpu_times(value: [u64; 2]) { BACKGROUND_CPU.set(value); }
 
-/// Instructions reported by the build's checker process, which the thread counter does not inherit.
+/// Instructions reported by the build's checker process, which the thread counter does not inherit: its latest total.
 pub fn background() -> u64 { BACKGROUND.get() }
 
 pub fn set_background(value: u64) { BACKGROUND.set(value); }
 
-/// The build thread, its checker threads, and its separate kernel process, without [`uncharged`] spans.
-pub fn count_with_workers() -> u64 { count_with_threads() + background() - UNCHARGED.get() }
+/// Instructions of the native compiler's tools this thread ran (opt, llc, the linker): processes of their own, which
+/// the thread counter does not inherit. A total of its own, so that the checker process's reports, each its latest
+/// total, do not replace it.
+pub fn tools() -> u64 { TOOLS.get() }
+
+pub fn add_tools(value: u64) { TOOLS.set(TOOLS.get() + value); }
+
+/// The build thread, its checker threads, its separate kernel process and the native compiler's tools, without
+/// [`uncharged`] spans.
+pub fn count_with_workers() -> u64 { count_with_threads() + background() + tools() - UNCHARGED.get() }
 
 /// Run `f` without charging its instructions to [`count_with_workers`]: work a machine does once per content and
-/// keeps (native code compiled for a module), which a build does or skips depending on what is cached.
+/// keeps (native code compiled for a module), which a build does or skips depending on what is cached. The span is
+/// measured with the counter [`count_with_workers`] subtracts it from: another counter, time-shared differently, could
+/// measure more than this one grew by.
 pub fn uncharged<T>(f: impl FnOnce() -> T) -> T {
-    let a = raw();
+    let a = count_with_threads();
     let r = f();
-    UNCHARGED.set(UNCHARGED.get() + (raw() - a));
+    UNCHARGED.set(UNCHARGED.get() + (count_with_threads() - a));
     r
 }
 

@@ -3110,10 +3110,19 @@ impl<'a> Engine<'a> {
         else {
             return Ok(major);
         };
-        // A parent whose installed result level is identically zero is a proposition at every
-        // instance, so a data expansion also needs that stored level to be not identically zero.
+        // A data expansion needs the instance's result level to be positive, as con-leche's
+        // eta needs a never-zero result sort: a level that can be zero can be a proposition.
+        // A stored level that is identically zero is zero at every instance.
         if !is_prop && self.t.level_eq(result, 0) {
             return Ok(major);
+        }
+        if !is_prop && !self.t.positive(result) {
+            let root = self.subst_root(induct, ls)?;
+            let result = self.import_level(result);
+            let level = self.subst_level(root, result);
+            if !self.s.u.positive(level) {
+                return Ok(major);
+            }
         }
         let ctor = ctors[0];
         let constructor = self.view().decl(ctor)?;
