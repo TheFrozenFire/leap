@@ -474,6 +474,14 @@ fn lean_config(cfg: &SimpCfg) -> O {
 }
 
 impl<C: Core> Elab<C> {
+    pub(crate) fn lean_simp_fvar_name(&mut self, x: u32) -> Name {
+        let local_name = self.m.local_name(self.m.lctx(), x);
+        let Some(mut meta) = super::Meta::enter(self) else { return local_name };
+        let host = &mut meta.rt.host;
+        let name = super::handles::fvar_name(host, x);
+        super::syntax::native_name(host, name.borrow().raw())
+    }
+
     pub(in crate::elab) fn elab_simp_config(
         &mut self, stx: &crate::syntax::Syntax, goals: &[u32], kind: crate::elab::simp_args::SimpKind,
     ) -> crate::meta::R<(SimpCfg, Option<LeanSimpOptions>)> {
@@ -1074,8 +1082,8 @@ fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 6] {
     [mk_array(&used), used_counts, tried_counts, mk_array(&congr), bad_key_entries(rt, &st.diag, |rt, o| lean_origin(rt, &m.term_origins.0, o)), bx(m.ctx.steps as usize)]
 }
 
-/// The native simp of `e` (borrowed) with the theorems `m` adds.
-fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
+/// Reindex the theorems of the caller's already constructed simp context.
+fn install_mapped_theorems<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped) -> crate::meta::R<()> {
     let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0).into());
     let mut decls = Vec::new();
     let mut aux = Vec::new();
@@ -1102,17 +1110,28 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta:
         rt.elab().apply_simp_entry(&mut m.ctx, crate::elab::simp_args::SimpEntry::Thm(thm));
     }
     m.ctx.erased.extend(m.erased.iter().copied());
-    let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) }).map_err(tr)?;
+    Ok(())
+}
+
+/// The native simp of `e` (borrowed) with the theorems `m` adds.
+fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
+    // The linter checks theorem construction, which the caller has already done.
+    let check_rfl = std::mem::replace(&mut rt.elab().m.opts_mut().simp_rfl_check_transparency, false);
+    let installed = install_mapped_theorems(rt, m);
+    rt.elab().m.opts_mut().simp_rfl_check_transparency = check_rfl;
+    installed?;
+    let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) })
+        .map_err(|e| crate::meta::Ex::error(format!("meta layer: {}", e.0)))?;
     rt.elab().simp_catching_runtime(&mut m.ctx, e)
 }
 
-/// A `Simp.Result` (cached).
+/// A `Simp.Result`.
 fn lean_result<C: Core>(rt: &mut Rt<H<C>>, res: SRes) -> O {
     unsafe {
         let ro = alloc_ctor(0, 2, 1);
         ctor_set(ro, 0, expr(&mut rt.host, res.expr).into_raw());
         ctor_set(ro, 1, opt(res.proof.map(|p| expr(&mut rt.host, p).into_raw())));
-        *ctor_scalar(ro, 2, 0) = 1;
+        *ctor_scalar(ro, 2, 0) = res.cache as u8;
         ro
     }
 }
@@ -1539,7 +1558,8 @@ impl<C: Core> Elab<C> {
                         let ex = to_expr(&mut rt.host, Ref::from_raw(o).field(0))?;
                         let p = ctor_get(o, 1);
                         let proof = if is_scalar(p) { None } else { Some(to_expr(&mut rt.host, Ref::from_raw(p).field(0))?) };
-                        Ok(SRes { expr: ex, proof })
+                        // `SimprocEntry.try` applies `Result.addExtraArgs`, which makes a cacheable result.
+                        Ok(SRes::new(ex, proof))
                     };
                     Ok(match tag(r) {
                         0 => Step::Done(res(ctor_get(r, 0), rt)?),
