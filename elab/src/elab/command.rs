@@ -692,7 +692,6 @@ impl<C: Core> Elab<C> {
         self.reset();
         self.hide_existing_file_targets(&[name]);
         self.decl_name = name;
-        self.add_builtin_declaration_ranges(name, source);
         self.set_exporting(!private);
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
@@ -711,7 +710,11 @@ impl<C: Core> Elab<C> {
                 }
                 me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
             });
-            let r = r.and_then(|()| me.def_deriving(c, name)).map(|()| me.log_goals_accomplished_fork());
+            let r = r.and_then(|()| me.def_deriving(c, name)).map(|()| {
+                // elabMutualDef records the full source range after finishElab and deriving.
+                me.add_builtin_declaration_ranges(name, source);
+                me.log_goals_accomplished_fork();
+            });
             // The inner `elabCommand` of `expandNamespacedDeclaration` ends inside namespace `A`: its traces become
             // messages there (`addTraceAsMessages`), in that naming context.
             let r = if scope.is_some() { let flushed = me.add_traces_as_messages(source); r.and(flushed) } else { r };
@@ -813,9 +816,6 @@ impl<C: Core> Elab<C> {
             }
             me.reset();
             me.hide_existing_file_targets(&names);
-            for (c, &n) in sources.iter().zip(&names) {
-                me.add_builtin_declaration_ranges(n, c);
-            }
             let mut views = Vec::new();
             for (i, d) in cmds.iter().enumerate() {
                 views.push(me.mutual_view(d, names[i], privates[i], examples[i])?);
@@ -830,6 +830,11 @@ impl<C: Core> Elab<C> {
                 me.file_declaration_add(&cmds, &names, examples, r)?;
                 for (i, d) in cmds.iter().enumerate() {
                     me.def_deriving(d, names[i])?;
+                }
+                for ((source, &name), &example) in sources.iter().zip(&names).zip(examples) {
+                    if !example {
+                        me.add_builtin_declaration_ranges(name, source);
+                    }
                 }
                 me.log_goals_accomplished_fork();
                 Ok(())
