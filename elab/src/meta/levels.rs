@@ -319,12 +319,11 @@ mod tests {
 
     #[test]
     fn normalization_orders_lean_made_metavariables_by_their_names() {
-        // Lean code made `?u` (`_leap_uniq.1.3`) before `?v` (`_leap_uniq.1.5`), but the engine declared `?v` first.
+        // Lean code made `?u` (`_uniq.3`) before `?v` (`_uniq.5`), but the engine declared `?v` first.
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
         let names = &mut m.st.names;
-        let run = names.of("_leap_uniq");
-        let run = names.num(run, 1);
-        let (u_name, v_name) = (names.num(run, 3), names.num(run, 5));
+        let uniq = names.of("_uniq");
+        let (u_name, v_name) = (names.num(uniq, 3), names.num(uniq, 5));
         let v = m.new_lean_lmvar(crate::meta::LMVarOrder { created_after: 0, lean_name: v_name });
         let u = m.new_lean_lmvar(crate::meta::LMVarOrder { created_after: 0, lean_name: u_name });
         let (u1, v1) = (m.st.lv.succ(u), m.st.lv.succ(v));
