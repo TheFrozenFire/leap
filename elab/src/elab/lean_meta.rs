@@ -782,6 +782,8 @@ thread_local! {
     static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
     /// The toolchain our stack built ([`toolchain_set`]), once read.
     static TOOLCHAIN: std::cell::OnceCell<Option<std::rc::Rc<FxHashMap<String, DependencyImage>>>> = const { std::cell::OnceCell::new() };
+    /// Its modules' renames of stock's auxiliary declarations to their own ([`toolchain_set`]), stock's first.
+    static TOOLCHAIN_RENAMES: std::cell::RefCell<Vec<(serde_json::Value, serde_json::Value)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The modules the build's dependency set built, by module, whose images are made from their artifacts
     /// ([`artifact_image`]).
     static DEPENDENCY_IMAGES: std::cell::RefCell<rustc_hash::FxHashMap<String, DependencyImage>> = std::cell::RefCell::new(Default::default());
@@ -1350,6 +1352,7 @@ impl<C: Core> Meta<C> {
             }
         };
         let (mut rt, mut im) = load_rt::<C>(&path, names);
+        alias_stock_names(&mut rt);
         // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
         // closure's modules (`lean-native`), and the interpreter's prepared code for the rest.
         let cache = cache_dir();
@@ -2632,6 +2635,7 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
         let dir = std::env::var_os("LEAP_TOOLCHAIN")?;
         let set = crate::build::deps::DependencySet::load(std::path::Path::new(&dir));
         let data = set.module_data();
+        TOOLCHAIN_RENAMES.with(|r| *r.borrow_mut() = data.iter().flat_map(|d| d.renames.iter().cloned()).collect());
         let images = set.modules.iter().zip(&data).map(|(m, d)| (m.header.module.clone(), DependencyImage {
             path: m.path.clone(), hash: m.hash,
             imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
@@ -2639,6 +2643,24 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
         })).collect();
         Some(std::rc::Rc::new(images))
     }).clone())
+}
+
+/// Code compiled against stock's toolchain (a stock build of LeapMeta, a stand-in) calls stock's names of the auxiliary
+/// declarations our toolchain names otherwise: with our stack's toolchain, each stock name its modules rename that names
+/// no function of its own runs ours.
+fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    if toolchain_set().is_none() { return; }
+    fn name(v: &serde_json::Value) -> O {
+        v.as_array().expect("a name").iter().fold(lean_rt::obj::bx(0), |n, c| match c {
+            serde_json::Value::String(s) => lean_rt::name::mk_name_str(n, s),
+            c => lean_rt::name::mk_name_num(n, c.as_u64().expect("a name component") as usize),
+        })
+    }
+    let pairs = TOOLCHAIN_RENAMES.with(|r| r.borrow().clone());
+    for (stock, ours) in &pairs {
+        let (f, g) = (rt.fun_id(name(stock)), rt.fun_id(name(ours)));
+        rt.export(f, g);
+    }
 }
 
 /// Whether `module`'s image takes its IR from its artifact ([`artifact_image`]).
