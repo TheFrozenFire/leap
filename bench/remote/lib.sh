@@ -563,6 +563,15 @@ lease() {
         priority_waiting "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")"; then
         continue
       fi
+      # An ordinary lease leaves a VM of several roles to a priority lease waiting for any of them (the daily Lean tests'
+      # shards over the daily dependency parts on the lanes' xlarge).
+      if [ -z "$mark" ] && [[ $id != host-* ]]; then
+        local other waiting=
+        for other in $(awk -v id="$id" '$1 == id {for (i = 2; i <= NF; i++) print $i; exit}' "$R/pool.tsv"); do
+          [ "$other" = "$role" ] || ! priority_waiting "$other" || waiting=1
+        done
+        [ -z "$waiting" ] || continue
+      fi
       # A host slot runs in the caller's checkout itself.
       if ! is_host "$id"; then
         mkdir -p "$R/lock/checkout"
