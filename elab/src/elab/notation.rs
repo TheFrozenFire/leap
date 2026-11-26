@@ -783,7 +783,7 @@ impl<C: Core> Elab<C> {
                             (h0, true)
                         } else {
                             let hs_symm = self.mk_eq_symm(heq)?;
-                            (self.mk_eq_rec(motive, h0, hs_symm, alpha, rhs, lhs)?, false)
+                            (self.mk_eq_rec(motive, h0, hs_symm)?, false)
                         }
                     }
                     Err(ex) => return Err(ex),
@@ -813,7 +813,7 @@ impl<C: Core> Elab<C> {
                     }
                     return err("invalid `▸` notation, failed to compute motive for the substitution");
                 }
-                self.mk_eq_rec(motive, h, heq, alpha, lhs, rhs)
+                self.mk_eq_rec(motive, h, heq)
             }
             None => {
                 let h = self.elab(&stx.arg(2), None)?;
@@ -839,7 +839,7 @@ impl<C: Core> Elab<C> {
                 if !self.m.is_type_correct(motive) {
                     return err("invalid `▸` notation, failed to compute motive for the substitution");
                 }
-                self.mk_eq_rec(motive, h, heq, alpha, lhs, rhs)
+                self.mk_eq_rec(motive, h, heq)
             }
         }
     }
@@ -905,13 +905,34 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn mk_eq_rec(&mut self, motive: Expr, h: Expr, heq: Expr, alpha: Expr, lhs: Expr, rhs: Expr) -> R<Expr> {
-        let ht = self.m.infer(h)?;
-        let u = self.m.get_level(ht)?;
-        let v = self.m.get_level(alpha)?;
-        let c = self.n("Eq.rec");
-        let c = self.m.st().cnst(c, &[u, v]);
-        Ok(self.m.st().apps(c, &[alpha, lhs, motive, h, rhs, heq]))
+    /// Lean's `mkEqRec motive h1 h2`: the equation's type, sides and level from `h2`'s own type (its metavariables
+    /// as written), the motive's level from its type.
+    fn mk_eq_rec(&mut self, motive: Expr, h1: Expr, h2: Expr) -> R<Expr> {
+        let refl = self.m.n("Eq.refl");
+        if self.m.st_ref().head_const(h2) == Some(refl) {
+            return Ok(h1);
+        }
+        let ty = self.m.infer(h2)?;
+        let ty = self.whnf_d(ty);
+        let Some((alpha, a, b)) = self.eq_args(ty) else {
+            return self.throw_msg(crate::md!["AppBuilder for `Eq.rec`, equality proof expected", MsgData::indent_expr(h2)]);
+        };
+        let u2 = self.m.get_level(alpha)?;
+        let mt = self.m.infer(motive)?;
+        let u1 = match self.m.st_ref().get(mt) {
+            E::Pi(_, _, _, b) => match self.m.st_ref().get(b) {
+                E::Pi(_, _, _, s) => match self.m.st_ref().get(s) {
+                    E::Sort(l) => Some(l),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(u1) = u1 else {
+            return self.throw_msg(crate::md!["AppBuilder for `Eq.rec`, invalid motive", MsgData::indent_expr(motive)]);
+        };
+        Ok(self.mk_const_app("Eq.rec", &[u1, u2], &[alpha, a, motive, h1, b, h2]))
     }
 
     /// `inferInstanceAs T`: `T` unified with the (metavariable-free) expected type, its

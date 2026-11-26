@@ -89,6 +89,9 @@ pub trait Core: 'static {
     fn find_revision(&self) -> (&crate::meta::Found, crate::meta::FindRevision);
     /// Whether a constant named `n` is in the current module's import closure or the module itself.
     fn sees_name(&self, n: Name) -> bool;
+    /// The kernel's verdicts on the declarations `names` now: the pending declarations submitted, the checks waited
+    /// for (`BuildKernel::finish`), and the refusals of `names` taken (the others stay for the module's kernel mark).
+    fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>>;
     /// See `BuildKernel::refuse`: a declaration the elaborator refuses before the kernel sees it.
     fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>);
     /// See `Meta::loaded_copy`.
@@ -637,6 +640,18 @@ impl Core for Meta {
     }
     fn sees_name(&self, n: Name) -> bool {
         Meta::sees_name(self, n)
+    }
+    fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>> {
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(Vec::new()) };
+        if !self.kernel_pending.is_empty() {
+            let pending = self.kernel_pending.iter().map(|&n| {
+                self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+            }).collect::<R<Vec<_>>>()?;
+            kernel.submit(&self.st, &self.env, &pending).map_err(crate::meta::Ex::error)?;
+            self.kernel_pending.clear();
+        }
+        kernel.finish().map_err(crate::meta::Ex::error)?;
+        Ok(kernel.take_refusals_of(&self.st, names))
     }
     fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>) {
         if let Some(kernel) = &mut self.kernel {
