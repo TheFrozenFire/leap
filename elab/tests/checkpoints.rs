@@ -1559,6 +1559,12 @@ fn partial_fixpoint_hint_outside_parameters() {
     check_project(&[("CompPoly", include_str!("fixtures/partial_fixpoint_hint_context.lean"))]);
 }
 
+/// The native elaborator's info trees name their universe metavariables `_uniq.n`, as Lean's name generator does.
+#[test]
+fn info_tree_variables_take_uniq_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/info_tree_uniq_names.lean"))]);
+}
+
 /// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
 #[test]
 fn mk_iff_of_inductive_prop_traces() {
