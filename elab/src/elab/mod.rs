@@ -1618,9 +1618,11 @@ impl<C: Core> Elab<C> {
     // Elaboration entry points.
 
     /// Postpone if `e` (instantiated) is a metavariable.
+    /// Lean's `tryPostponeIfMVar`: postpone when `e`'s reducible weak head normal form is a metavariable application
+    /// (`isMVarApp`), as `ToType X` is while its concrete category instance is pending.
     pub fn try_postpone_if_mvar(&mut self, e: Expr) -> R<()> {
         if self.may_postpone {
-            let e = self.m.instantiate_mvars(e);
+            let e = self.m.whnf_r(e)?;
             if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(e)), E::MVar(_)) {
                 return Err(Ex::Postpone);
             }
