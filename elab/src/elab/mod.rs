@@ -1668,8 +1668,26 @@ impl<C: Core> Elab<C> {
         self.with_inc_rec_depth(|me| me.elab_term_at_depth(stx, expected, catch_postpone, implicit_lambda))
     }
 
-    /// `elabTermAux` under its `withIncRecDepth`.
+    /// `elabTermAux` under its `withIncRecDepth`, in its `Elab.step` trace node.
     fn elab_term_at_depth(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
+        use crate::meta::{msg_data::MsgData, trace::Class};
+        let Some(from) = self.m.trace_open(Class::ElabStep) else {
+            return self.elab_term_step(stx, expected, catch_postpone, implicit_lambda);
+        };
+        let r = self.elab_term_step(stx, expected, catch_postpone, implicit_lambda);
+        if let Ok(e) = r {
+            self.m.trace_data(Class::ElabStepResult, MsgData::Expr(e));
+        }
+        let expected = match expected {
+            Some(t) => MsgData::Expr(t),
+            None => MsgData::Text("none".into()),
+        };
+        let header = crate::md!["expected type: ", expected, ", term\n", MsgData::Syntax(stx.clone())];
+        self.m.trace_close(Class::ElabStep, from, header, r.is_ok());
+        r
+    }
+
+    fn elab_term_step(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         self.elab_term_scopes(stx);
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {

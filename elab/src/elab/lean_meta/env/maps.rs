@@ -25,7 +25,7 @@ unsafe fn imported(map: O, key: O, hash: u64) -> Option<O> {
 unsafe fn local(map: O, key: O, hash: u64) -> Option<O> {
     unsafe {
         let key = Ref::from_raw(key);
-        super::super::phm::phm_find(Ref::from_raw(map), hash, |other| Ok::<_, std::convert::Infallible>(name_eq(key, other)))
+        super::super::phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(map).cast() }, hash, |other| Ok::<_, std::convert::Infallible>(name_eq(key, other)))
             .unwrap().map(|(_, value)| value.raw())
     }
 }
