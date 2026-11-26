@@ -169,14 +169,16 @@ impl TermHints {
     }
 
     /// Rewind visits removed nodes newest first, including unhinted imports.
-    fn pop(&mut self, tag: u32, id: u32) {
-        if self.heads.get(&tag) == Some(&id) {
-            if let Some(&older) = self.previous.get(&id) {
-                self.heads.insert(tag, older);
-                self.previous.remove(&id);
-            } else {
-                self.heads.remove(&tag);
-            }
+    /// Whether every hint removal took effect.
+    fn pop(&mut self, tag: u32, id: u32) -> bool {
+        if self.heads.get(&tag) != Some(&id) {
+            return true;
+        }
+        if let Some(&older) = self.previous.get(&id) {
+            self.heads.insert(tag, older);
+            self.previous.remove(&id)
+        } else {
+            self.heads.remove(&tag)
         }
     }
 
@@ -507,7 +509,9 @@ impl Storage {
         while let Some(node) = removed.pop() {
             let hash = crate::verified_node_eq::fingerprint(&node);
             let id = (length + removed.len()) as u32;
-            self.hints.pop(hash as u32, id);
+            if !self.hints.pop(hash as u32, id) {
+                return false;
+            }
         }
         true
     }
