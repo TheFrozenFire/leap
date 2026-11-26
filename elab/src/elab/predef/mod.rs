@@ -571,6 +571,7 @@ impl<C: Core> Elab<C> {
                 self.note_aux_registration(super::decl::AuxRestore::Red(p.name, prev));
             }
         }
+        group.from_unary = true;
         Ok(out)
     }
 

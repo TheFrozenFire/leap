@@ -67,6 +67,7 @@ pub mod omega_tac;
 pub mod predef;
 pub mod rcases;
 mod recover;
+mod reducibility;
 pub mod resolve;
 pub mod simp;
 mod simpa;

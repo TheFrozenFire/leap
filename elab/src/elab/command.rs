@@ -885,18 +885,21 @@ impl<C: Core> Elab<C> {
             let cliques = el.groups.len();
             let mut compiled = 0;
             for (i, group) in el.groups.into_iter().enumerate() {
-                self.begin_predef_group(&group)?;
-                for (name, attrs) in &group.members {
-                    if let Some((cmd, example)) = source(*name) {
-                        self.decl_modifiers(cmd, *name, example)?;
+                self.with_unary_reducibility(group.from_unary, |me| {
+                    me.begin_predef_group(&group)?;
+                    for (name, attrs) in &group.members {
+                        if let Some((cmd, example)) = source(*name) {
+                            me.decl_modifiers(cmd, *name, example)?;
+                        }
+                        me.apply_decl_attrs_at(*name, attrs, false)?;
+                        if source(*name).is_some_and(|(cmd, _)| cmd.arg(1).kind() == me.k.abbrev) {
+                            let rec = crate::record::Record::Reducibility { name: *name, status: "reducible".into(), scope: None };
+                            me.m.add_entry(&rec);
+                            me.effects.entries.push(rec);
+                        }
                     }
-                    self.apply_decl_attrs_at(*name, attrs, false)?;
-                    if source(*name).is_some_and(|(cmd, _)| cmd.arg(1).kind() == self.k.abbrev) {
-                        let rec = crate::record::Record::Reducibility { name: *name, status: "reducible".into(), scope: None };
-                        self.m.add_entry(&rec);
-                        self.effects.entries.push(rec);
-                    }
-                }
+                    Ok(())
+                })?;
                 self.finish_predef_realizations(&group.realizations)?;
                 // `addAndCompileNonRec` compiles a clique before the next one's attributes apply, and before its
                 // docstrings (`addPreDefDocs`), whose Verso code may run it; the command's last is otherwise compiled when
@@ -2289,6 +2292,8 @@ impl<C: Core> Elab<C> {
             }
             _ => return self.other_attr(decl, inst, &name),
         };
+        self.ensure_attr_no_args(&inst.arg(1))?;
+        self.validate_reducibility_attr(decl, red, super::instances::AttrKind::of(&inst.arg(0)), &name)?;
         if local {
             self.scope.local_red.push((decl, red), self.m.local_entry_layer());
         } else {

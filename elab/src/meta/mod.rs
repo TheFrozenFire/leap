@@ -776,6 +776,8 @@ pub struct Opts {
     pub check_synth_order: bool,
     pub trace_synth_order: bool,
     pub warn_class_def_reducibility: bool,
+    /// `allowUnsafeReducibility`
+    pub allow_unsafe_reducibility: bool,
     /// `backward.privateInPublic`
     pub private_in_public: bool,
     /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
@@ -869,6 +871,7 @@ impl Default for Opts {
             check_synth_order: true,
             trace_synth_order: false,
             warn_class_def_reducibility: true,
+            allow_unsafe_reducibility: false,
             private_in_public: false,
             nonrecursive_eqns: true,
             deep_recursive_split: true,
@@ -978,6 +981,7 @@ impl Opts {
             "synthInstance.checkSynthOrder" => self.check_synth_order = on,
             "trace.Meta.synthOrder" => self.trace_synth_order = on,
             "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
+            "allowUnsafeReducibility" => self.allow_unsafe_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
             "backward.eqns.nonrecursive" => self.nonrecursive_eqns = on,
             "showInferredTerminationBy" => self.show_inferred_termination_by = on,
