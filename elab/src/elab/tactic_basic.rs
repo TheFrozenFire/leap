@@ -20,6 +20,14 @@ enum GuardKind {
     Alpha,
 }
 
+/// The options read by Lean's `evalDecideCore`.
+#[derive(Default)]
+pub(super) struct DecideConfig {
+    pub(super) kernel: bool,
+    pub(super) native: bool,
+    pub(super) revert: bool,
+}
+
 impl<C: Core> Elab<C> {
     fn ident_list(&mut self, stx: &Syntax) -> Vec<Name> {
         stx.args().iter().map(|a| {
@@ -966,68 +974,65 @@ impl<C: Core> Elab<C> {
         Ok((gp, gn))
     }
 
-    /// `decide` with its kernel and revert options (Lean's `evalDecideCore`): a closed target `p` by
-    /// `of_decide_eq_true (rfl : decide p = true)`, once `decide p` reduces to `true` at default
-    /// transparency; with `+kernel`, the kernel alone checks the reduction, of the proof as an auxiliary lemma.
+    /// Lean's `evalDecideCore`.
     pub(super) fn tac_decide(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let mut kernel = false;
-        let mut revert = false;
-        for item in stx.arg(1).arg(0).args() {
-            let it = item.arg(0);
-            let enabled = if it.kind() == self.k.pos_config_item {
-                true
-            } else if it.kind() == self.k.neg_config_item {
-                false
-            } else if it.kind() == self.k.val_config_item {
-                match it.arg(3).ident_name().map(|n| {
-                    let n = self.m.st().names.erase_macro_scopes(n);
-                    self.m.st_ref().names.display(n)
-                }).as_deref() {
-                    Some("true" | "Bool.true") => true,
-                    Some("false" | "Bool.false") => false,
-                    _ => return err("decide: boolean configuration value expected"),
-                }
-            } else {
-                return err("decide: configuration not supported");
-            };
-            match it.arg(1).ident_name().map(|n| {
-                let n = self.m.st().names.erase_macro_scopes(n);
-                self.m.st_ref().names.display(n)
-            }).as_deref() {
-                Some("kernel") => kernel = enabled,
-                Some("revert") => revert = enabled,
-                _ => return err("decide: configuration not supported"),
-            }
-        }
-        if revert {
+        let native = stx.kind() == self.k.tactic_native_decide;
+        let tactic = if native { "native_decide" } else { "decide" };
+        let mut config = self.decide_config(&stx.arg(1), goals, native)?;
+        config.native |= native;
+        if config.revert {
             let g = self.main_goal_pub(goals)?;
-            let mut g = self.mvar_cleanup(g)?;
-            let mut locals = Vec::new();
-            for x in self.m.ctx_fvars(self.m.mdecl(g).lctx) {
-                if self.aux_rec_name(x).is_some() {
-                    g = self.clear(g, x)?;
-                } else {
-                    locals.push(x);
-                }
-            }
-            goals[0] = self.revert(g, &locals, false)?.1;
+            let g = self.mvar_cleanup(g)?;
+            let locals = self.m.ctx_fvars(self.m.mdecl(g).lctx);
+            goals[0] = self.revert_clearing_aux(g, &locals, false)?.1;
         }
-        self.decide_core(kernel, goals)
+        self.decide_core(tactic, config, goals)
     }
 
-    fn decide_core(&mut self, kernel: bool, goals: &mut Goals) -> R<()> {
+    fn decide_core(&mut self, tactic: &str, config: DecideConfig, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let p = self.goal_type(g);
+        if config.kernel && config.native {
+            return self.throw_msg(format!("Tactic `{tactic}` failed: Cannot simultaneously set both `+kernel` and `+native`").into());
+        }
         let p = if self.m.st_ref().has_fvar(p) { self.zeta_reduce(p) } else { p };
         if self.m.st_ref().has_mvar(p) {
-            return err("decide: expected type must not contain metavariables");
+            return self.throw_msg(crate::md![
+                "Expected type must not contain metavariables", MsgData::indent_expr(p),
+            ]);
         }
         if self.m.st_ref().has_fvar(p) {
-            return err("decide: expected type must not contain free variables");
+            return self.throw_msg(crate::md![
+                "Expected type must not contain free variables", MsgData::indent_expr(p),
+                MsgData::Hint("Use the `+revert` option to automatically clean up and revert free variables".into()),
+            ]);
         }
+        let mark = self.m.num_mvars() as u32;
         let dec = self.mk_const_app("Decidable", &[], &[p]);
-        let Some(inst) = self.m.synth_instance(dec)? else { return err("decide: failed to synthesize Decidable") };
+        let Some(inst) = self.m.synth_instance(dec)? else {
+            return Err(self.inst_error(crate::meta::InstanceFailure::Missing, vec![dec], None));
+        };
         let d = self.mk_const_app("Decidable.decide", &[], &[p, inst]);
+        let value = if config.native {
+            let name = self.m.n(tactic);
+            let proof = self.native_decide_proof(name, p, d)?;
+            self.mk_const_app("of_decide_eq_true", &[], &[p, inst, proof])
+        } else {
+            self.decide_proof(g, config.kernel, p, inst, d)?
+        };
+        let unassigned = self.fresh_term_mvars(value, mark);
+        self.log_unassigned_and_abort(&unassigned)?;
+        if !self.m.checked_assign(g, value)? {
+            return self.throw_tactic_ex(tactic, g, crate::md![
+                "attempting to close the goal using", MsgData::indent_expr(value),
+                "\nthis is often due to an occurs-check failure",
+            ]);
+        }
+        goals.remove(0);
+        Ok(())
+    }
+
+    fn decide_proof(&mut self, g: u32, kernel: bool, p: Expr, inst: Expr, d: Expr) -> R<Expr> {
         let tru = self.mk_const_app("Bool.true", &[], &[]);
         if !kernel {
             let t = if self.m.transparency() == T::All { T::All } else { T::Default };
@@ -1066,9 +1071,7 @@ impl<C: Core> Elab<C> {
             let us: Vec<crate::level::Level> = lps.iter().map(|&l| self.m.st().lv.param(l)).collect();
             v = self.m.st().cnst(n, &us);
         }
-        self.m.assign(g, v);
-        goals.remove(0);
-        Ok(())
+        Ok(v)
     }
 
     /// `doKernel`'s error when the kernel refuses the lemma: the kernel's exception when the elaborator reduces the
@@ -1175,7 +1178,7 @@ impl<C: Core> Elab<C> {
         }
         let true_intro = self.m.n("True.intro");
         let alts: [fn(&mut Self, &mut Goals) -> R<()>; 4] = [
-            |me, gs| me.decide_core(false, gs),
+            |me, gs| me.decide_core("decide", DecideConfig::default(), gs),
             |me, gs| me.tac_contradiction(gs),
             |me, gs| me.tac_rfl(gs),
             |me, gs| me.tac_assumption_pub(gs),

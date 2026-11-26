@@ -3822,6 +3822,38 @@ impl<C: Core> Elab<C> {
         Ok(unbx(value.0) != 0)
     }
 
+    pub(super) fn decide_config(&mut self, cfg: &Stx, goals: &[u32], native: bool) -> R<super::tactic_basic::DecideConfig> {
+        use super::tactic_basic::DecideConfig;
+        if cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0 {
+            return Ok(DecideConfig::default());
+        }
+        let elaborator = if native { "Leap.nativeDecideConfig" } else { "Leap.decideConfig" };
+        let value = self.eval_tactic_config(cfg, goals, elaborator)?;
+        Ok(unsafe {
+            let rest = ctor_get(value.0, 1);
+            DecideConfig {
+                kernel: unbx(ctor_get(value.0, 0)) != 0,
+                native: unbx(ctor_get(rest, 0)) != 0,
+                revert: unbx(ctor_get(rest, 1)) != 0,
+            }
+        })
+    }
+
+    pub(super) fn native_decide_proof(&mut self, name: Name, target: crate::expr::Expr, dec: crate::expr::Expr) -> R<crate::expr::Expr> {
+        let reference = self.get_ref().clone();
+        let lctx = self.m.lctx();
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("native decision requires the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let value = messages::run_frame(rt, &reference, lctx, &[target, dec], |rt, spec| {
+            let f = fun(rt, "Leap.nativeDecideProof");
+            let name = env::State(syntax::lean_name(&mut rt.host, name));
+            let target = handles::expr(&mut rt.host, target);
+            let dec = handles::expr(&mut rt.host, dec);
+            rt.call_borrowing(f, &[spec as u64, name.0 as u64, target.borrow().raw() as u64, dec.borrow().raw() as u64, bx(0) as u64])
+        })?;
+        handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(value.0) }).map_err(crate::meta::Ex::trap)
+    }
+
     pub(super) fn omega_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::omega_tac::OmegaConfig> {
         use super::omega_tac::OmegaConfig;
         if cfg.nargs() == 0 || (cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0) {

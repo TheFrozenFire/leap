@@ -1695,6 +1695,24 @@ def constructorFirst (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recov
     let config ← run.run { elaborator := ``Tactic.evalConstructor, recover } |>.run' { goals }
     return config.first
 
+private def decideConfigCore (elaborator : Name) (s : FrameSpec) (cfg : Syntax)
+    (goals : List MVarId) (recover : Bool) : IO (Out (Bool × Bool × Bool)) :=
+  runFrame s do
+    let run := Tactic.elabDecideConfig cfg
+    let config ← run.run { elaborator, recover } |>.run' { goals }
+    return (config.kernel, config.native, config.revert)
+
+def decideConfig := decideConfigCore ``Tactic.evalDecide
+
+def nativeDecideConfig := decideConfigCore ``Tactic.evalNativeDecide
+
+def nativeDecideProof (s : FrameSpec) (tacticName : Name) (target dec : Expr) : IO (Out Expr) :=
+  runFrame s do
+    match ← Meta.nativeEqTrue tacticName dec (axiomDeclRange? := s.ref) with
+    | .success proof => return proof
+    | .notTrue =>
+      throwError "Tactic `{tacticName}` evaluated that the proposition{indentExpr target}\nis false"
+
 def omegaConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
     IO (Out (Bool × Bool × Bool × Bool)) :=
   runFrame s do

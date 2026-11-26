@@ -678,7 +678,7 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_show || k == kk.tactic_show_mathlib {
             return self.tac_show(&stx.arg(1), goals);
         }
-        if k == kk.tactic_decide {
+        if k == kk.tactic_decide || k == kk.tactic_native_decide {
             return self.tac_decide(stx, goals);
         }
         if k == kk.tactic_get_elem {
