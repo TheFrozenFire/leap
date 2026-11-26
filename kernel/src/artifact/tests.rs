@@ -1119,16 +1119,51 @@ fn mapped_dependency_image_retains_mixed_section_provenance() {
 }
 
 #[test]
+fn bootstrap_replay_resolves_literal_support_from_earlier_blocks() {
+    let module = module(1, "StringLiterals", &[]);
+    let mut producer = input();
+    producer.name_native_module(module.index, module.name).unwrap();
+    let fragment = include_bytes!("../../verification/counterexamples/string-ordinary.ndjson");
+    let section = commit_stock_fixture(&mut producer, &module, fragment).unwrap();
+
+    let mut reader = input();
+    reader.name_native_module(module.index, module.name).unwrap();
+    assert_eq!(
+        reader.import_module_artifact(&module, &section.bytes, section.hash).unwrap(),
+        Provenance::StockBootstrap,
+    );
+    let literal = reader.env.get(reader.env.name_map["literal1"]).unwrap();
+    let Kind::Definition { value, .. } = literal.kind else {
+        panic!("the literal declaration is a definition");
+    };
+    assert!(matches!(&reader.t.nodes[value as usize], Node::Str(s) if s.as_str() == "abc"));
+}
+
+#[test]
 fn a_term_table_literal_requires_its_support_package_even_when_no_root_reaches_it() {
+    let module = module(1, "MissingLiteralSupport", &[]);
+    let mut section = Writer::default();
+    manifest::write(
+        &mut section,
+        module.name,
+        &module.toolchain,
+        Provenance::Source,
+        &[],
+        &[],
+    )
+    .unwrap();
+    section.count(0).unwrap(); // names
+    section.count(0).unwrap(); // levels
+    section.count(0).unwrap(); // declaration blocks
+    section.count(1).unwrap(); // terms
+    section.byte(9);
+    section.blob(b"orphan").unwrap();
+
     let mut reader_input = input();
-    let mut table = Writer { bytes: Vec::new() };
-    table.count(1).unwrap();
-    table.byte(9);
-    table.blob(b"orphan").unwrap();
-    let mut reader = Reader::new(&table.bytes);
-    let mut rows = arena::Rows::default();
-    let error = arena::read_terms(&mut reader_input, &mut reader, &[], &mut rows, &[], &[])
-        .map(|_| ())
+    reader_input.name_native_module(module.index, module.name).unwrap();
+    let error = reader_input
+        .import_module_artifact(&module, &section.bytes, section_hash(&section.bytes))
         .unwrap_err();
     assert!(error.to_string().contains("missing literal support"), "{error}");
+    assert!(!reader_input.views.artifacts.contains_key(&module.index));
 }
