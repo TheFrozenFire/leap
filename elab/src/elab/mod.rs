@@ -173,12 +173,14 @@ pub struct LocalAttrs {
 }
 
 /// Definitions `compileDecls` compiles once the command has added them, with what it reports of their errors, at the
-/// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from.
+/// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from. A
+/// realization's (`realizeConst`'s) compiles in the environment of the constant it was realized for.
 #[derive(Clone)]
 struct CompileGroup {
     names: Vec<Name>,
     errors: CompileErrors,
     reference: Syntax,
+    realized_for: Option<Name>,
 }
 
 /// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.

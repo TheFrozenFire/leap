@@ -3810,11 +3810,38 @@ inductive CompileErrors where
   | ignore
   | metaOnly
 
+/-- The module whose declarations `closedTermsBefore` holds, and for each of its compiled declarations the closed-term
+cache (`closedTermCacheExt`) before Lean compiled it: the cache of the environment `enableRealizationsForConst` saved
+for it, which Lean saves before it compiles the declaration (`mkMatcherAuxDefinition`). -/
+initialize closedTermsBefore : IO.Ref (Name × NameMap ClosedTermCache) ← IO.mkRef (.anonymous, {})
+
+/-- `compileDecls names` of a realization for `forConst`, as `realizeConst` compiles it: in the closed-term cache of
+`forConst`'s environment (the imports' for an imported constant, which have none of the module's), the closed terms it
+adds then replayed into the current one (`closedTermCacheExt`'s `replay?`). -/
+def compileRealization (forConst : Name) (names : Array Name) (logErrors : Bool) (cache : NameMap ClosedTermCache) :
+    CoreM Unit := do
+  let saved ← if ((← getEnv).getModuleIdxFor? forConst).isSome then pure {} else
+    match cache.find? forConst with
+    | some saved => pure saved
+    | none => throwError "a realization's compilation for the module's `{forConst}`, which the module has not compiled"
+  let current := closedTermCacheExt.getState (← getEnv)
+  modifyEnv (closedTermCacheExt.setState · saved)
+  try
+    compileDecls names (logErrors := logErrors)
+  finally
+    let after := closedTermCacheExt.getState (← getEnv)
+    let newExprs := after.revExprs.take (after.revExprs.length - saved.revExprs.length)
+    let replayed := newExprs.foldl (init := current) fun s e =>
+      let c := after.map.find! e
+      { s with map := s.map.insert e c, constNames := s.constNames.insert c, revExprs := e :: s.revExprs }
+    modifyEnv (closedTermCacheExt.setState · replayed)
+
 /-- The inline attributes `inlines` (kinds numbered as `InlineAttributeKind`; an attribute application runs the
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
-implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group with its error policy. -/
+implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group with its error policy, a realization's as `realizeConst` compiles it
+(`compileRealization`). -/
 def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors × Syntax)) : CoreM Unit := do
+    (groups : Array (Array Name × CompileErrors × Syntax × Option Name)) : CoreM Unit := do
   for (n, k, attr) in inlines do
     let kind : Compiler.InlineAttributeKind := match k with
       | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
@@ -3826,24 +3853,32 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
   for (n, i) in impls do
     Lean.setImplementedBy n i
-  for (names, errors, ref) in groups do
+  let module := (← getEnv).mainModule
+  let (owner, cache) ← closedTermsBefore.get
+  let mut cache := if owner == module then cache else {}
+  for (names, errors, ref, realizedFor?) in groups do
     let logErrors ← match errors with
       | .report => pure true
       | .ignore => pure false
       | .metaOnly => do
         let env ← getEnv
         pure (names.any (isMarkedMeta env))
+    let before := closedTermCacheExt.getState (← getEnv)
+    cache := names.foldl (init := cache) fun c n => c.insert n before
+    closedTermsBefore.set (module, cache)
     -- At the reference Lean compiles the group at (a definition's `preDef.ref`).
-    withRef ref <| compileDecls names (logErrors := logErrors)
+    withRef ref <| match realizedFor? with
+      | none => compileDecls names (logErrors := logErrors)
+      | some forConst => compileRealization forConst names logErrors cache
 
 def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × CompileErrors × Syntax × Option Name)) : Command.CommandElab := fun _ =>
   Command.liftCoreM <| compileDeclarations inlines impls groups
 
 /-- Synchronous compilation in a recursive recovery attempt. A compilation error
 returns the discarded command result to the caller so it can restore the attempt. -/
 def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors × Syntax)) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × CompileErrors × Syntax × Option Name)) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     try compileDeclarations inlines impls groups
     catch _ => throwUnsupportedSyntax
