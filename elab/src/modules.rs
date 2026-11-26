@@ -1141,10 +1141,6 @@ impl Modules {
             }
         }
     }
-    /// The modules other than its owner that have constant `i` too (Lean's import merges their copies).
-    pub fn adopters(&self, i: usize) -> impl Iterator<Item = u32> + '_ {
-        self.adopted.get(&(i as u32)).into_iter().flatten().map(|&(m, _)| m)
-    }
     /// Remove module `m`'s adopted view of constant `i`, preserving the other owners' views.
     pub(crate) fn remove_adoption(&mut self, m: u32, i: usize) -> bool {
         let key = i as u32;

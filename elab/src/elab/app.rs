@@ -332,13 +332,11 @@ impl<C: Core> Elab<C> {
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
             self.branch_decls.remove(&d.name);
         }
-        self.aux_decls.truncate(s.aux_decls);
-        self.module_aux_lemmas.truncate(s.aux_lemmas);
+        self.truncate_module_lists(s.aux_decls, s.aux_lemmas, s.matchers);
         while self.aux_restore.len() > s.aux_restore {
             let r = self.aux_restore.pop().expect("an entry past the saved length");
             self.undo_aux(r);
         }
-        self.module_matchers.truncate(s.matchers);
         self.eqn_thm_owner = s.eqn_thm_owner.clone();
         self.new_entries.truncate(s.entries);
         self.compile_queue.truncate(s.compiled_groups);
