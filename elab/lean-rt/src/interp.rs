@@ -2618,6 +2618,51 @@ mod tests {
     }
 
     #[test]
+    fn shared_thunk_publishes_one_success_after_an_evaluation_trap() {
+        use std::sync::{Barrier, atomic::{AtomicUsize, Ordering}};
+        static EVALUATIONS: AtomicUsize = AtomicUsize::new(0);
+
+        fn evaluate(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {
+            if EVALUATIONS.fetch_add(1, Ordering::Relaxed) == 0 { return trap("thunk evaluation"); }
+            Ok(mk_string("evaluated") as u64)
+        }
+        fn runtime() -> (Rt<TestHost>, u32) {
+            let mut rt = Rt::new(TestHost);
+            rt.prim("shared_thunk_fixture", evaluate, Own::Decl);
+            let f = named(&mut rt, "shared_thunk_fixture");
+            rt.fns[f as usize].head = Some(DeclHead {
+                name: rt.fns[f as usize].name,
+                params: vec![Param { x: 0, borrow: false, ty: Ty::Object }],
+                ret: Ty::Object, ext: None, body: bx(0),
+            }.into());
+            (rt, f)
+        }
+        let (mut rt, f) = runtime();
+        let thunk = unsafe { alloc_cell(THUNK, std::ptr::null_mut(), alloc_closure(f as usize, 1, 0)) };
+        mark_mt(thunk);
+        let address = thunk as usize;
+        let barrier = Barrier::new(2);
+        std::thread::scope(|scope| {
+            let run = || {
+                let (mut rt, entry) = runtime();
+                assert_eq!(f, entry);
+                barrier.wait();
+                crate::prims::sys::thunk_force(&mut rt, address as O)
+                    .map(|value| unsafe { str_ref(value) == "evaluated" })
+            };
+            let first = scope.spawn(run);
+            let second = scope.spawn(run);
+            let results = [first.join().unwrap(), second.join().unwrap()];
+            assert_eq!(results.iter().filter(|r| matches!(r, Ok(true))).count(), 1);
+            assert_eq!(results.iter().filter_map(|r| r.as_ref().err()).next().unwrap().0, "thunk evaluation");
+        });
+        let result = crate::prims::sys::thunk_force(&mut rt, thunk).unwrap();
+        assert_eq!(unsafe { str_ref(result) }, "evaluated");
+        assert_eq!(EVALUATIONS.load(Ordering::Relaxed), 2);
+        dec(thunk);
+    }
+
+    #[test]
     fn reference_reads_and_takes_preserve_cell_ownership() {
         for trace in [false, true] {
             for take in [false, true] {

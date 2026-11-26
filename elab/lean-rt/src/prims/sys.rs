@@ -138,6 +138,7 @@ crate::prim! {
 }
 pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
     unsafe {
+        if (*t).ref_count() <= 0 { return force_shared_thunk(rt, t); }
         let v = *cell_val(t);
         if !v.is_null() {
             return Ok(v);
@@ -146,11 +147,37 @@ pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
         *cell_fun(t) = bx(0);
         let v = rt.apply(f, &[bx(0)])?;
         let v = stored(rt, t, v)?;
-        if is_persistent(t) {
-            mark_persistent(v);
-        }
         *cell_val(t) = v;
         Ok(v)
+    }
+}
+
+#[cold]
+fn force_shared_thunk<H: Host>(rt: &mut Rt<H>, thunk: O) -> R<O> {
+    use std::sync::atomic::Ordering::{Acquire, Release};
+    let closure = unsafe { shared_thunk_closure(thunk) };
+    loop {
+        let value = unsafe { thunk_value(thunk) };
+        if !value.is_null() { return Ok(value); }
+        let function = closure.swap(std::ptr::null_mut(), Acquire);
+        if function.is_null() {
+            std::thread::yield_now();
+            continue;
+        }
+        // The application consumes its reference to the closure. Keep one to restore on a runtime trap.
+        inc(function);
+        let result = rt.apply(function, &[bx(0)]).and_then(|value| retain_stored(rt, value, bx(0)));
+        match result {
+            Ok(value) => {
+                unsafe { publish_thunk_value(thunk, value); }
+                dec(function);
+                return Ok(value);
+            }
+            Err(error) => {
+                closure.store(function, Release);
+                return Err(error);
+            }
+        }
     }
 }
 crate::prim! {

@@ -288,6 +288,8 @@ impl Compactor {
                             let value = read_ref(o, false);
                             ref_values.insert(o as usize, Replacement(value));
                             value
+                        } else if t == THUNK {
+                            thunk_value(o)
                         } else {
                             *cell_val(o)
                         };
@@ -396,7 +398,11 @@ impl Compactor {
                     }
                     THUNK | TASK | REF => {
                         header(&mut out, if t == REF { 16 } else { 24 }, 0);
-                        let value = ref_values.get(&(o as usize)).map_or_else(|| *cell_val(o), |v| v.0);
+                        let value = match t {
+                            REF => ref_values.get(&(o as usize)).map_or_else(|| *cell_val(o), |v| v.0),
+                            THUNK => thunk_value(o),
+                            _ => *cell_val(o),
+                        };
                         put(&mut out, off + 8, ptr(value));
                     }
                     _ => unreachable!("sized above"),
