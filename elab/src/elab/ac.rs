@@ -114,7 +114,7 @@ impl<C: Core> Elab<C> {
         }
         let Some(pc) = self.ac_pre_context(op)? else { return Ok(done) };
         let (proof, tgt) = self.ac_norm_proof(&pc, l, r)?;
-        Ok(Step::Done(SRes { expr: tgt, proof: Some(proof) }))
+        Ok(Step::Done(SRes::new(tgt, Some(proof))))
     }
 
     /// `bin op l r`: an application of a function to two arguments.
