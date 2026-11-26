@@ -1318,6 +1318,18 @@ fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
 }
 
+/// `norm_cast` changes a hypothesis in place when its new type is definitionally equal.
+#[test]
+fn norm_cast_replaces_defeq_hypotheses_in_place() {
+    check_project(&[("CompPoly", include_str!("fixtures/norm_cast_defeq_hyp_in_place.lean"))]);
+}
+
+/// `exact` elaborates against the goal's type with its metavariables uninstantiated.
+#[test]
+fn exact_elaborates_against_the_raw_goal_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/exact_raw_goal_type.lean"))]);
+}
+
 /// `convert` orders holes by creation even when an intervening Lean frame projects the earlier holes.
 #[test]
 fn convert_orders_holes_by_creation() {
@@ -1493,6 +1505,26 @@ fn realization_messages_at_caller_reference() {
 #[test]
 fn eta_arguments_take_fresh_names() {
     check_project(&[("CompPoly", include_str!("fixtures/eta_arg_fresh_name.lean"))]);
+}
+
+/// `evalTactic`'s `Elab.step` trace node for each tactic step.
+#[test]
+fn tactic_steps_are_traced() {
+    check_project(&[("CompPoly", include_str!("fixtures/tactic_elab_step_trace.lean"))]);
+}
+
+/// A constructor's unassigned metavariables become fields (`extraCtorParams`), the constructor's own parameters
+/// excepted: a field whose type is such a parameter's metavariable keeps it, and the declaration reports what it could
+/// not synthesize.
+#[test]
+fn extra_ctor_params_except_ctor_params() {
+    check_project(&[("CompPoly", include_str!("fixtures/ctor_param_mvar_field.lean"))]);
+}
+
+/// `match`'s `withToClear` keeps a generalized variable the alternative's type may depend on through a metavariable.
+#[test]
+fn match_keeps_variables_the_type_may_depend_on() {
+    check_project(&[("CompPoly", include_str!("fixtures/match_keeps_generalized_var.lean"))]);
 }
 
 /// `deprecated_syntax`'s warning at each elaboration step of a deprecated kind, in terms, tactics and commands: at the

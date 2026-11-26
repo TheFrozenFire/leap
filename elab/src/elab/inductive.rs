@@ -396,10 +396,11 @@ impl<C: Core> Elab<C> {
                 self.set_exporting(exporting);
                 let ((xs, t), cautos) = result?;
                 let mut t = t;
+                let ctor_mvars = self.auto_bound_mvars(&cautos);
                 let xs = self.add_auto_bound(cautos, xs, std::slice::from_mut(&mut t))?;
                 // `extraCtorParams`: the type's unassigned metavariables become the first fields.
                 let t0 = t;
-                let xs = self.bind_unassigned_before(t0, xs, std::slice::from_mut(&mut t));
+                let xs = self.bind_unassigned_before(t0, xs, ctor_mvars, std::slice::from_mut(&mut t));
                 let t = self.m.instantiate_mvars(t);
                 let cty = self.m.mk_forall(&xs, t)?;
                 let cty = self.reorder_ctor_args(cty, ind)?;
