@@ -1129,6 +1129,12 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// Compiled code that applies an erased proof gets the erased value back.
+#[test]
+fn erased_proof_application() {
+    check_project(&[("CompPoly", include_str!("fixtures/erased_proof_application.lean"))]);
+}
+
 /// `suppress_compilation`'s local command elaborator of declarations, a dependency's, elaborates the module's
 /// declarations as stock does: a declaration named `A.b` inside namespace `A`, each `def` noncomputable, and the local
 /// attributes Lean's `elabDeclaration` gives in force.
