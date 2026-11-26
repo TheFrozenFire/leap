@@ -1590,3 +1590,10 @@ fn mk_iff_of_inductive_prop_traces() {
 fn is_def_eq_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/is_def_eq_traces.lean"))]);
 }
+
+/// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only
+/// component included: its instances are found.
+#[test]
+fn key_names_read_back() {
+    check_project(&[("Aeneas", include_str!("fixtures/key_name_escapes.lean"))]);
+}

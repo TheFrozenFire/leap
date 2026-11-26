@@ -559,6 +559,8 @@ pub trait Core: 'static {
     fn is_proof(&mut self, e: Expr) -> R<bool>;
     /// Field `i` of a constructor application.
     fn project_core(&mut self, e: Expr, i: u32) -> R<Option<Expr>>;
+    /// Reduce a projection by bringing its major premise to weak head normal form.
+    fn project(&mut self, e: Expr, i: u32) -> R<Option<Expr>>;
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name>;
     /// The values of the patterns in `trie` that `e` is an instance of (`getMatchWithExtra`), with the
     /// number of trailing arguments of `e` left out.
@@ -1657,6 +1659,9 @@ impl Core for Meta {
     }
     fn project_core(&mut self, e: Expr, i: u32) -> R<Option<Expr>> {
         Meta::project_core(self, e, i)
+    }
+    fn project(&mut self, e: Expr, i: u32) -> R<Option<Expr>> {
+        Meta::project(self, e, i)
     }
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name> {
         Meta::is_constructor_app(self, e)
