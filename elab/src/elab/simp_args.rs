@@ -257,7 +257,10 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        // `resolveExt`.
+        // `resolveExt`: `getSimpExtension?` records the simp set's extension as a `meta` dependency.
+        if let Some(ext) = self.lean_simp_extension_name(plain)? {
+            self.record_extra_mod_use_from_decl(ext, true)?;
+        }
         if self.m.simp_set(plain).is_some() || self.lean_meta_simp_ext_registered(plain)? {
             return Ok(ResolveSimpId::Ext(plain));
         }

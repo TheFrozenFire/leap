@@ -1523,6 +1523,20 @@ impl<C: Core> Elab<C> {
         engine::<C, _>(r)
     }
 
+    /// The extension's name of simp set `n` (Lean's `getSimpExtension?`), when one is registered.
+    pub(crate) fn lean_simp_extension_name(&mut self, n: Name) -> crate::meta::R<Option<Name>> {
+        let Some(mut meta) = super::Meta::enter(self) else { return Ok(None) };
+        let rt = &mut meta.rt;
+        let r = (|| -> R<Option<Name>> {
+            let f = rt.find_str("Leap.simpExtensionName?").expect("Leap.simpExtensionName?");
+            let ln = super::syntax::lean_name(&mut rt.host, n);
+            let o = super::env::call_io(rt, f, &[ln as u64, bx(0) as u64], "a simp set's extension")?;
+            Ok(if is_scalar(o) { None } else { Some(native_name(&mut rt.host, unsafe { ctor_get(o, 0) })) })
+        })();
+        drop(meta);
+        r.map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
     /// Whether `n` is a simproc (Lean's `Simp.isSimproc`): a declaration with simproc keys, of the module or an
     /// imported one, or a builtin simproc.
     pub(crate) fn lean_meta_is_simproc(&mut self, n: Name) -> crate::meta::R<bool> {

@@ -3577,6 +3577,10 @@ def recordUsedSyntaxKinds : Command.CommandElab := fun kinds => do
     recordExtraModUseFromDecl id.getId (isMeta := true)
   addTraceAsMessages
 
+/-- The name of the extension of simp set `n` (`getSimpExtension?`'s `ext.ext.name`), the declaration its use records. -/
+def simpExtensionName? (n : Name) : IO (Option Name) :=
+  return (← simpExtensionMapRef.get)[n]?.map (·.ext.name)
+
 /-- Whether Lean registered simproc `n` itself (`isBuiltinSimproc`: `simprocDeclExt`'s builtin declarations, which
 `builtinSimprocDeclsRef` holds once the builtin initializers ran). -/
 def isBuiltinSimproc (n : Name) : IO Bool :=
