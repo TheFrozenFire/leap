@@ -113,7 +113,7 @@ impl<C: Core> Elab<C> {
         };
         let num_patterns = |n: usize| format!("{n} {}", if n == 1 { "pattern" } else { "patterns" });
         let saved = self.m.lctx();
-        let (xs, body) = self.m.forall_telescope_reducing(expected);
+        let (xs, body) = self.m.forall_telescope_reducing(expected)?;
         let head = self.m.st().app_fn(body);
         let max_discrs = (!matches!(self.m.st().get(head), E::MVar(_))).then_some(xs.len());
         self.m.set_lctx(saved);
@@ -315,7 +315,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn elab_no_fun(&mut self, _stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let expected_ty = self.wait_expected_type(expected)?;
         let lctx = self.m.lctx();
-        let (xs, _) = self.m.forall_telescope_reducing(expected_ty);
+        let (xs, _) = self.m.forall_telescope_reducing(expected_ty)?;
         self.m.set_lctx(lctx);
         let binders: Vec<Syntax> = xs.iter().map(|_| Syntax::ident(self.macro_scoped("a"))).collect();
         let mut sep = Vec::new();
@@ -403,7 +403,7 @@ impl<C: Core> Elab<C> {
         let mut t = match_type;
         let mut xs = Vec::new();
         for _ in 0..num_discrs {
-            t = self.whnf_forall_pub(t);
+            t = self.whnf_forall_pub(t)?;
             let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("match: unexpected match type") };
             let x = self.m.push_local(n, d, None, bi, false);
             xs.push(x);
@@ -515,7 +515,7 @@ impl<C: Core> Elab<C> {
             let mut discrs = Vec::new();
             let mut is_dep = false;
             for d in discr_stxs {
-                t = self.m.whnf(t);
+                t = self.m.whnf(t)?;
                 let E::Pi(_, _, dom, b) = self.m.st_ref().get(t) else {
                     return err(format!("Invalid motive provided to match-expression: Function type with arity {} expected", discr_stxs.len()));
                 };
@@ -707,7 +707,7 @@ impl<C: Core> Elab<C> {
     fn index_to_include(&mut self, discr: Expr, path: &[usize]) -> R<Option<Expr>> {
         let mut e = self.m.infer(discr)?;
         for &i in path {
-            e = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(e));
+            e = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(e))?;
             let args = self.m.st_ref().app_args(e).1;
             let Some(&a) = args.get(i) else { return Ok(None) };
             e = a;
@@ -792,7 +792,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `eraseIndices`: the inductive type `ty` with its indices fresh metavariables (and its parameters'
     /// indices erased too).
     fn erase_indices(&mut self, ty: Expr) -> R<Expr> {
-        let w = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(ty));
+        let w = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(ty))?;
         let (f, args) = self.m.st_ref().app_args(w);
         let args = args.to_vec();
         let Some(c) = self.m.st_ref().const_name(f) else { return Ok(ty) };
@@ -807,7 +807,7 @@ impl<C: Core> Elab<C> {
         let mut t = rt;
         let mut idx = Vec::new();
         for _ in np..args.len() {
-            t = self.whnf_forall_pub(t);
+            t = self.whnf_forall_pub(t)?;
             let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { break };
             let mv = self.m.new_mvar(d, crate::meta::MKind::Natural);
             idx.push(mv);
@@ -837,8 +837,8 @@ impl<C: Core> Elab<C> {
     }
 
     fn refine_go_type(&mut self, t: Expr, d: Expr) -> R<Option<Vec<usize>>> {
-        let t = self.m.whnf(t);
-        let d = self.m.whnf(d);
+        let t = self.m.whnf(t)?;
+        let d = self.m.whnf(d)?;
         if !self.refine_compatible_apps(t, d)? {
             return Ok(None);
         }
@@ -859,8 +859,8 @@ impl<C: Core> Elab<C> {
     }
 
     fn refine_go_index(&mut self, t: Expr, d: Expr) -> R<Option<Vec<usize>>> {
-        let t = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t));
-        let d = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(d));
+        let t = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t))?;
+        let d = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(d))?;
         if matches!(self.m.st_ref().get(t), E::FVar(_)) || matches!(self.m.st_ref().get(d), E::FVar(_)) {
             return Ok(Some(Vec::new()));
         }
@@ -900,7 +900,7 @@ impl<C: Core> Elab<C> {
             let mut t = match_type;
             let mut ds = Vec::new();
             for _ in 0..discrs.len() {
-                t = self.whnf_forall_pub(t);
+                t = self.whnf_forall_pub(t)?;
                 let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("match: unexpected match type") };
                 let x = self.m.push_local(n, d, None, bi, false);
                 ds.push(x);
@@ -969,7 +969,7 @@ impl<C: Core> Elab<C> {
                     if !self.check_term(a)? {
                         return Ok(false);
                     }
-                    ft = self.whnf_forall_pub(ft);
+                    ft = self.whnf_forall_pub(ft)?;
                     let E::Pi(_, _, d, b) = self.m.st_ref().get(ft) else { return Ok(false) };
                     let at = self.m.infer(a)?;
                     if !self.m.is_def_eq(d, at)? {
@@ -1173,7 +1173,7 @@ impl<C: Core> Elab<C> {
         let mut mt = match_type;
         let mut out = Vec::with_capacity(num_discrs);
         for (idx, p) in stxs.iter().enumerate() {
-            mt = self.m.whnf(mt);
+            mt = self.m.whnf(mt)?;
             let E::Pi(_, _, d, b) = self.m.st_ref().get(mt) else {
                 return err(format!("Failed to elaborate match expression: Inferred {idx} discriminants, but more were found"));
             };
@@ -1426,7 +1426,7 @@ impl<C: Core> Elab<C> {
                     let mut param = None;
                     for j in 0..=i {
                         if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                            t = self.m.whnf(t);
+                            t = self.m.whnf(t)?;
                         }
                         let E::Pi(x, _, _, b) = self.m.st_ref().get(t) else { break };
                         if j == i {
@@ -1583,7 +1583,7 @@ impl<C: Core> Elab<C> {
             let (f, _) = self.m.st_ref().app_args(e);
             return Ok(self.m.st().apps(f, &[args[0], x, p, h]));
         }
-        if self.is_match_value(e) {
+        if self.is_match_value(e)? {
             return Ok(e);
         }
         if let E::FVar(_) = self.m.st_ref().get(e) {
@@ -1601,7 +1601,7 @@ impl<C: Core> Elab<C> {
             }
             return self.throw_msg(crate::md!["Invalid pattern", MsgData::Indent(e)]);
         }
-        let e2 = self.whnf_preserving_pattern_refs(e);
+        let e2 = self.whnf_preserving_pattern_refs(e)?;
         if e2 != e {
             return self.dep_normalize(st, e2, user_name);
         }
@@ -1627,10 +1627,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Keep references on surviving subterms when reduction exposes a match pattern.
-    fn whnf_preserving_pattern_refs(&mut self, e: Expr) -> Expr {
-        let whnf = self.m.whnf(e);
+    fn whnf_preserving_pattern_refs(&mut self, e: Expr) -> R<Expr> {
+        let whnf = self.m.whnf(e)?;
         if whnf == e || self.m.st_ref().ex.flags(e) & crate::expr::F_MDATA == 0 || self.m.is_constructor_app(whnf).is_some() {
-            return whnf;
+            return Ok(whnf);
         }
         let key = self.m.k().pattern_ref;
         let mut refs = rustc_hash::FxHashMap::default();
@@ -1643,15 +1643,15 @@ impl<C: Core> Elab<C> {
             }
             None
         });
-        if refs.is_empty() { return whnf; }
-        self.m.st().replace(whnf, &mut |st, x, _| {
+        if refs.is_empty() { return Ok(whnf); }
+        Ok(self.m.st().replace(whnf, &mut |st, x, _| {
             if let E::MData(kv, _) = st.get(x)
                 && matches!(st.kv_get(kv, key), Some(crate::expr::KVal::Syntax(_)))
             {
                 return Some(x);
             }
             refs.get(&x).copied()
-        })
+        }))
     }
 
     fn dep_add_var(&mut self, st: &mut DepElim, e: Expr) {
@@ -1762,8 +1762,8 @@ impl<C: Core> Elab<C> {
                 _ => err("Unexpected occurrence of auxiliary declaration 'namedPattern'"),
             };
         }
-        if self.is_match_value(e) {
-            return Ok(Pattern::Val(self.norm_lit_value(e)));
+        if self.is_match_value(e)? {
+            return Ok(Pattern::Val(self.norm_lit_value(e)?));
         }
         if let E::FVar(x) = self.m.st_ref().get(e) {
             return Ok(Pattern::Var(x));

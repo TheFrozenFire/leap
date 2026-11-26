@@ -84,11 +84,11 @@ main() {
     runs=$(grep -lxF "$head" "$v"/*/revision 2>/dev/null | wc -l)
     boards=$(for r in $(grep -lxF "$head" "$v"/*/revision 2>/dev/null); do [ -e "$(dirname "$r")/passes.txt" ] && echo x; done | wc -l)
     # Keep the generation alive until the lane pins it. Checks must precede creation of a run.
-    # The validation VMs also serve the other lanes' shared, worker and worker-xl jobs (the daily Lean tests, the
-    # dependency run's parts), only between validations: a validation does not start while one of theirs waits as a
-    # priority lease (an ordinary one becomes one after an hour).
+    # The validation VMs serve the other lanes' shared, worker and worker-xl jobs (the daily Lean tests, the dependency
+    # run's parts) between validations, and a waiting validation's leases go ahead of theirs; only a bisection
+    # (validate-bisect-SHORT, which leases its probes one after another) goes ahead of the next validation, whole.
     yield=
-    for role in shared worker worker-xl; do ! priority_waiting "$role" || yield=$role; done
+    ! systemctl --user list-units --state=active --plain --no-legend 'validate-bisect-*' | grep -q . || yield=bisection
     if [ -n "$yield" ]; then
       [ "$yield_said" = "$yield" ] || echo "not starting a validation while a $yield job waits for a VM"
       yield_said=$yield

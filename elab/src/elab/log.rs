@@ -293,7 +293,6 @@ impl<C: Core> Elab<C> {
                 }
                 continue;
             }
-            messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
             let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
             let outer = std::mem::take(&mut self.messages);
             let logged = match &r.report {
@@ -301,9 +300,14 @@ impl<C: Core> Elab<C> {
                 None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into()),
             };
             self.render_message_texts();
-            let lines = Self::module_lines(&std::mem::replace(&mut self.messages, outer));
+            let kernel_messages = std::mem::replace(&mut self.messages, outer);
             logged?;
-            self.module_messages.insert_at_kernel_mark(lines);
+            // `Lean.logAt` suppresses an error whose terms contain synthetic sorry. Its checked fallback
+            // still goes into the module, even when no error reaches the log.
+            if kernel_messages.iter().any(|m| m.severity == Severity::Error) || r.fallback == crate::kernel::worker::Fallback::None {
+                messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
+            }
+            self.module_messages.insert_at_kernel_mark(Self::module_lines(&kernel_messages));
             let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
             self.refusal_fallback(&r, name, consts, i);
         }
@@ -340,28 +344,17 @@ impl<C: Core> Elab<C> {
 
     /// The refused declaration `consts[i]` replaced as the kernel's refusal `r` says (`addAsAxiom`, `sorry`, dropped).
     fn refusal_fallback(&mut self, r: &crate::kernel::worker::Refusal, name: crate::name::Name, consts: &mut Vec<crate::env::Const>, i: usize) {
-        use crate::kernel::worker::Fallback;
-        {
-            match r.fallback {
-                Fallback::AtType => {
-                    let c = &mut consts[i];
-                    c.kind = crate::env::Kind::Axiom;
-                    c.unsafe_ = false;
-                }
-                Fallback::Sorry => {
-                    let st = self.m.st();
-                    let sorry = st.names.of("sorryAx");
-                    let one = st.lv.succ(crate::level::LevelStore::ZERO);
-                    let f = st.cnst(sorry, &[one]);
-                    let prop = st.prop();
-                    let tt = st.names.of("Bool.true");
-                    let tt = st.cnst(tt, &[]);
-                    let ty = st.apps(f, &[prop, tt]);
-                    let ty = st.persist(ty).expect("the persistent segment is full");
-                    consts[i] = crate::env::Const { name, lparams: Vec::new(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
-                }
-                Fallback::None => drop(consts.remove(i)),
+        debug_assert_eq!(consts[i].name, name);
+        let st = self.m.st();
+        if let Some(mut c) = r.fallback.replacement(st, &consts[i]) {
+            c.ty = st.persist(c.ty).expect("the persistent segment is full");
+            if self.m.env().get(name).is_some() {
+                self.m.kernel_holds(c.clone());
+                self.refused_consts.push(name);
             }
+            consts[i] = c;
+        } else {
+            consts.remove(i);
         }
     }
 
