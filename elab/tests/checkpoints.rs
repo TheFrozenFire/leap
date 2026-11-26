@@ -69,6 +69,14 @@ fn instance_reducibility_is_visible_from_header_onward() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_header_reducibility.lean"))]);
 }
 
+#[test]
+fn scoped_reducibility_is_exported_and_ends_with_its_scope() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/scoped_reducibility_producer.lean")),
+        ("CompPoly", include_str!("fixtures/scoped_reducibility_consumer.lean")),
+    ]);
+}
+
 /// Lean code that restores earlier environments thousands of times sees the declarations it kept and none it dropped.
 #[test]
 fn backtracking_lean_code_sees_what_it_kept() {
@@ -1461,6 +1469,12 @@ fn check_app_type_mismatch_in_its_context() {
 #[test]
 fn macro_trace_messages_are_traced() {
     check_project(&[("Aeneas", include_str!("fixtures/macro_trace_messages.lean"))]);
+}
+
+/// `reduceCtorEq` reads literals of a type that reduces to `Int` as `Int` constructors.
+#[test]
+fn ctor_eq_reads_literals_of_a_reduced_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/ctor_eq_literal_reduced_type.lean"))]);
 }
 
 /// A realization Lean code asks for reports its messages at the caller's reference.

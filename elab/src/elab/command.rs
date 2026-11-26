@@ -455,6 +455,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_command_core(&mut self, stx: &Stx, syntax: &Syntax) -> R<()> {
         self.m.set_unification_hint_scope(self.scope.unification_hint_scope.shared());
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
         // `elabCommand` runs every command, a macro's expansion and each command of a sequence too, under
         // `withFreshMacroScope`: the command's quotations take that scope.
         let k = self.fresh_macro_scope();
@@ -545,6 +546,7 @@ impl<C: Core> Elab<C> {
             });
             self.end_scopes(None)?;
             self.scope.add_local_attrs(r?);
+            self.m.set_reducibility_scope(self.scope.red_scope.shared());
             return Ok(());
         }
         // `expandNamespacedDeclaration` runs before the command elaborators for a declaration.
@@ -964,18 +966,18 @@ impl<C: Core> Elab<C> {
             let cliques = el.groups.len();
             let mut compiled = 0;
             for (i, group) in el.groups.into_iter().enumerate() {
-                self.begin_predef_group(&group)?;
-                for (name, attrs) in &group.members {
-                    if let Some((cmd, example)) = source(*name) {
-                        self.decl_modifiers(cmd, *name, example)?;
+                self.apply_predef_group_attrs(&group, |me, name, attrs| {
+                    if let Some((cmd, example)) = source(name) {
+                        me.decl_modifiers(cmd, name, example)?;
                     }
-                    self.apply_decl_attrs_at(*name, attrs, false)?;
-                    if source(*name).is_some_and(|(cmd, _)| cmd.arg(1).kind() == self.k.abbrev) {
-                        let rec = crate::record::Record::Reducibility { name: *name, status: "reducible".into(), scope: None };
-                        self.m.add_entry(&rec);
-                        self.effects.entries.push(rec);
+                    me.apply_decl_attrs_at(name, attrs, false)?;
+                    if source(name).is_some_and(|(cmd, _)| cmd.arg(1).kind() == me.k.abbrev) {
+                        let rec = crate::record::Record::Reducibility { name, status: "reducible".into(), scope: None };
+                        me.m.add_entry(&rec);
+                        me.effects.entries.push(rec);
                     }
-                }
+                    Ok(())
+                })?;
                 self.finish_predef_realizations(&group.realizations)?;
                 // `addAndCompileNonRec` compiles a clique before the next one's attributes apply, and before its
                 // docstrings (`addPreDefDocs`), whose Verso code may run it; the command's last is otherwise compiled when
@@ -1612,8 +1614,20 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Publish a predefinition clique's recursive tags and apply its after-type-checking attributes.
+    pub(super) fn apply_predef_group_attrs(&mut self, group: &super::decl::PreDefGroup,
+        mut apply: impl FnMut(&mut Self, Name, &[Syntax]) -> R<()>) -> R<()> {
+        self.with_unary_reducibility(group.from_unary, |me| {
+            me.begin_predef_group(group)?;
+            for (name, attrs) in &group.members {
+                apply(me, *name, attrs)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Publish `recExt` before a declaration's attributes or realization environment can observe it.
-    pub(super) fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
+    fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
         if !group.recursive { return Ok(()); }
         for name in group.packed.into_iter().chain(group.members.iter().map(|(n, _)| *n)) {
             let record = crate::record::Record::Tag(crate::record::Tag::Recursive, name);
@@ -2211,7 +2225,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its
     /// elaboration data records queued for the end of the command. Code generation hints leave no record;
-    /// reducibility is a record when global and the scope's when `local` or `scoped`; an attribute without a record
+    /// reducibility is a record when global or scoped and a local entry when `local`; an attribute without a record
     /// kind (`implemented_by`, `extern`, …) is an error naming it.
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         // `applyAttributesCore` runs each handler in the visibility of its signature.
@@ -2346,11 +2360,17 @@ impl<C: Core> Elab<C> {
             }
             _ => return self.other_attr(decl, inst, &name),
         };
-        if local {
-            self.scope.local_red.push((decl, red), self.m.local_entry_layer());
+        use super::instances::AttrKind;
+        self.ensure_attr_no_args(&inst.arg(1))?;
+        let kind = AttrKind::of(&inst.arg(0));
+        self.validate_reducibility_attr(decl, red, kind, &name)?;
+        let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
+        let rec = crate::record::Record::Reducibility { name: decl, status: status.into(), scope };
+        if kind == AttrKind::Local {
+            self.lean_meta_local_entry(&rec, "Leap.addLocalReducibilityEntry")?;
+            self.scope_reducibility(decl, red);
         } else {
             // In force at once (`setReducibilityStatus`), for the attributes after it.
-            let rec = crate::record::Record::Reducibility { name: decl, status: status.into(), scope: None };
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
@@ -3024,6 +3044,7 @@ impl<C: Core> Elab<C> {
             let layer = self.m.local_entry_layer();
             self.scope_effect(ParserEffect::PopScope(layer));
         }
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
         Ok(())
     }
 

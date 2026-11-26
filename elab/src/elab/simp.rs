@@ -299,6 +299,9 @@ pub struct SimpCtx {
     pub unfold: FxHashSet<Name>,
     /// `let` variables to unfold (`addLetDeclToUnfold`).
     pub unfold_fvars: FxHashSet<u32>,
+    /// The local let arguments, in the caller's `zetaDeltaSet` order, and those used to build its simp context.
+    pub(crate) zeta_delta_args: Vec<u32>,
+    pub(crate) init_used_zeta_delta: FxHashSet<u32>,
     /// The caller's `zetaDelta` and `zetaDeltaSet` where the run's first `simp` or `dsimp` started. Lean's `withSimpContext` keeps the caller's
     /// configuration, which simp's own (`withSimpMetaConfig`) replaces only for its reductions and unifications.
     pub caller_zeta: Option<(bool, FxHashSet<u32>)>,
@@ -413,6 +416,8 @@ impl SimpCtx {
             lemma_names: FxHashSet::default(),
             unfold: FxHashSet::default(),
             unfold_fvars: FxHashSet::default(),
+            zeta_delta_args: Vec::new(),
+            init_used_zeta_delta: FxHashSet::default(),
             caller_zeta: None,
             local: Vec::new(),
             local_pre: Trie::new(),
@@ -665,8 +670,22 @@ impl<C: Core> Elab<C> {
     pub(crate) fn simp_catching_runtime(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         // `SimpM.run`'s `setLctxInitIndices`.
         ctx.lctx_init = self.m.ctx_len(self.m.lctx()) as usize;
+        let tracking = (!ctx.zeta_delta_args.is_empty()).then(|| self.m.enter_zeta_tracking());
+        let result = self.simp(ctx, e);
+        if let Some(tracking) = tracking {
+            let used = self.m.exit_zeta_tracking(tracking);
+            if result.is_ok() {
+                use super::simp_stats::Origin;
+                // `updateUsedSimpsWithZetaDelta` appends argument-construction uses before uses within the run.
+                for set in [&ctx.init_used_zeta_delta, &used] {
+                    for var in ctx.zeta_delta_args.iter().copied().filter(|x| set.contains(x)) {
+                        ctx.stats.used.insert(Origin::Fvar(var));
+                    }
+                }
+            }
+        }
         // `withCatchingRuntimeEx`: a failure reports the diagnostics; a runtime one is nested in a `simp` error.
-        match self.simp(ctx, e) {
+        match result {
             Err(ex) if ctx.cfg.catch_runtime && !crate::stack::exceeded() => {
                 self.report_simp_diag(&ctx.stats.diag)?;
                 match &ex {
@@ -3022,6 +3041,12 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let t = self.m.infer(h)?;
             let t = self.m.instantiate_mvars(t);
+            if !self.m.is_prop(t)? {
+                return self.throw_msg(crate::md![
+                    "Invalid simp theorem: Expected a proposition, but found",
+                    crate::meta::msg_data::MsgData::Indent(t),
+                ]);
+            }
             let mut out = Vec::new();
             self.preprocess_go(h, t, inv, global, &mut out)?;
             Ok(out)
@@ -3105,9 +3130,6 @@ impl<C: Core> Elab<C> {
                 return self.preprocess_go(r, args[1], inv, global, out);
             }
             _ => {
-                if !self.m.is_prop(t)? {
-                    return Ok(());
-                }
                 if inv {
                     return self.throw_msg(crate::md![
                         "Invalid `←` modifier: Cannot be applied to a rule that rewrites to `True`",
@@ -4712,7 +4734,12 @@ impl<C: Core> Elab<C> {
             Ok(Some((keys, perm)))
         })();
         self.m.exit_depth();
-        self.m.restore(s);
+        // `mkSimpTheoremKeys`'s depth scope preserves the zeta-delta reductions observed during indexing.
+        if r.is_ok() {
+            self.m.restore_preserving_zeta(s);
+        } else {
+            self.m.restore(s);
+        }
         r
     }
 
