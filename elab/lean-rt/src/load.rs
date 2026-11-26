@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 
 /// The `ParametricAttribute` entries `(declName, value)` of extension `ext` in the private part of each
 /// module's `.olean` (which holds those of the other parts too).
-fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::Error> {
+fn parametric(im: &Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::Error> {
     let mut v = Vec::new();
     for &(i, [_, es]) in im.extension_entries(ext)? {
         if !es.is_null() {
@@ -26,7 +26,7 @@ fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::
 
 /// Build the interpreter for these imported images. `setup` registers the host's overrides. The initializers
 /// (`[builtin_init]`, then `[init]`, each in import order) are listed in `init_order`, for [`Rt::run_inits`].
-pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
+pub fn load<H: Host>(host: H, im: Images, setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
     let mut rt = Rt::new(host);
     crate::prims::register(&mut rt);
     setup(&mut rt);
@@ -46,7 +46,7 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
     rt.refuse_signature_errors();
     rt.link_reduced();
     let mut exports: FxHashMap<String, O> = FxHashMap::default();
-    for (_, decl, sym) in parametric(&mut im, "Lean.exportAttr")? {
+    for (_, decl, sym) in parametric(&im, "Lean.exportAttr")? {
         exports.insert(name_string(sym), decl);
     }
     for f in 0..rt.fns.len() {
@@ -63,7 +63,7 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
         }
     }
     for ext in ["Lean.builtinInitAttr", "Lean.regularInitAttr"] {
-        for (_, decl, init) in parametric(&mut im, ext)? {
+        for (_, decl, init) in parametric(&im, ext)? {
             let Some(d) = rt.find(decl) else { continue };
             if is_scalar(init) {
                 rt.init_order.push(d);

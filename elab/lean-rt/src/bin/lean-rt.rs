@@ -77,9 +77,8 @@ fn main() {
     let rest = &args[3..];
     let split = rest.iter().position(|a| a == "--").unwrap_or(rest.len());
     let roots: Vec<O> = rest[..split].iter().map(|m| mk_name(m)).collect();
-    let mut im = Images::new(search);
     let t = std::time::Instant::now();
-    im.load(&roots, &mut |_| None).unwrap_or_else(|e| panic!("{e}"));
+    let im = Images::imported(search, &roots, &mut |_| None).unwrap_or_else(|e| panic!("{e}"));
     let mut decls = 0;
     let mut externs = 0;
     let mut by_name = std::collections::HashMap::new();

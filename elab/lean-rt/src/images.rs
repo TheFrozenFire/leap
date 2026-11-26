@@ -98,7 +98,10 @@ impl Images {
     /// The images of `roots` and their imports, a module `provided` gives taken from it.
     pub fn imported(search: Vec<PathBuf>, roots: &[O], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<Self, region::Error> {
         let mut images = Self::new(search);
-        images.load(roots, provided)?;
+        let modules = images.read_imports(roots, provided)?;
+        let mapped = Arc::get_mut(&mut images.mapped).expect("unpublished images");
+        *mapped.generation.get_mut() += modules.len();
+        mapped.modules = modules;
         Ok(images)
     }
 
@@ -178,8 +181,7 @@ impl Images {
 
     /// Load the IR of `roots` and everything they import, in import order (dependencies first), a module `provided`
     /// gives taken from it.
-    pub fn load(&mut self, roots: &[O], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<(), region::Error> {
-        self.registration_cache = None;
+    fn read_imports(&self, roots: &[O], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<Vec<Module>, region::Error> {
         let mut modules = Vec::new();
         let mut seen = rustc_hash::FxHashSet::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
@@ -226,11 +228,7 @@ impl Images {
                 modules.push(Module { name: n, ir, ir_sig, olean, path });
             }
         }
-        let images = Arc::get_mut(&mut self.mapped).expect("loading the imports before sharing images");
-        images.entries = OnceLock::new();
-        *images.generation.get_mut() += modules.len();
-        images.modules.extend(modules);
-        Ok(())
+        Ok(modules)
     }
 
     /// The entries of extension `ext` in module `m`'s image root (`ModuleData.entries`).
