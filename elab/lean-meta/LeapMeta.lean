@@ -288,10 +288,6 @@ def throwInductiveParamMismatch (e arg param : Expr) : MetaM Unit := do
   let msg := m!"Mismatched inductive type parameter in{indentExpr e}\nThe provided argument{indentExpr arg}\nis not definitionally equal to the expected parameter{indentExpr param}"
   throwNamedError lean.inductiveParamMismatch (msg ++ .note m!"The value of parameter `{param}` must be fixed throughout the inductive declaration. Consider making this parameter an index if it must vary.")
 
-def throwInductiveParamMissing (parent e expected : Expr) : MetaM Unit := do
-  let msg := m!"Missing parameter(s) in occurrence of inductive type: In the expression{indentExpr parent}\nfound{indentExpr e}\nbut expected all parameters to be specified:{indentExpr expected}"
-  throwNamedError lean.inductiveParamMissing (msg ++ .note m!"All occurrences of an inductive type in the types of its constructors must specify its fixed parameters. Only indices can be omitted in a partial application of the type constructor.")
-
 private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit := do
   throwError "{msg}{indentExpr (← Term.exposeLevelMVars e)}"
 
@@ -1215,9 +1211,6 @@ def throwRewriteEquations (decl : Name) (hint : Bool) : MetaM Unit := do
 def throwRwaTypeMismatch (hyp actual target : Expr) : MetaM Unit := do
   throwError "Type mismatch: The rewritten hypothesis{indentExpr hyp}\n{← Meta.mkHasTypeButIsExpectedMsg actual target}"
 
-def throwLocationFVar (e : Expr) : MetaM Unit :=
-  throwError "Unexpected term `{e}`; expected single reference to variable"
-
 /-- The error raised by the final type check of a native `simpa using`. -/
 def throwSimpaMismatch (term target actual h : Expr) : MetaM Unit :=
   Term.throwTypeMismatchError target actual h
@@ -1519,18 +1512,6 @@ def throwMutualCodomain (first lhs other rhs : Expr) : MetaM Unit := do
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
     (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
-
-def throwProjectedFieldType (field parent : Name) (actual expected : Expr) : MetaM Unit := do
-  throwError m!"type of field `{field}` from structure `{.ofConstName parent}` " ++ (← mkHasTypeButIsExpectedMsg actual expected)
-
-def throwInheritedFieldType (field parent : Name) (actual expected : Expr) : MetaM Unit := do
-  throwError m!"Field type mismatch: Field `{field}` from parent `{.ofConstName parent}` " ++ (← mkHasTypeButIsExpectedMsg actual expected)
-
-def throwParentTypeMismatch (actual expected : Expr) : MetaM Unit := do
-  throwError m!"Parent type mismatch: {← mkHasTypeButIsExpectedMsg actual expected}"
-
-def throwInferredFieldType (field : Name) (actual expected : Expr) : MetaM Unit := do
-  throwError m!"field `{field}` inferred from a parent class " ++ (← mkHasTypeButIsExpectedMsg actual expected)
 
 def throwAssumptionFailed (goal : Expr) : MetaM Unit := do
   goal.mvarId!.checkNotAssigned `assumption
@@ -1998,6 +1979,12 @@ def simpCallbackEnv (config : Simp.Config) (userConfig : Options) (full : Option
   | .ok (sctx, metaCtx, thms, base) =>
     return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef, thms, base)
   | .error e => return .error (← e.toMessageData.toString)
+
+def simpCongrTheoremsIn (env : Environment) : SimpCongrTheorems :=
+  congrExtension.getState env
+
+def simpCongrEntries (theorems : SimpCongrTheorems) : Array (Name × List SimpCongrTheorem) :=
+  theorems.lemmas.fold (fun entries name lemmas => entries.push (name, lemmas)) #[]
 
 /-- The exception `throwError msg` raises. -/
 def mkError (msg : String) : Exception :=
@@ -3882,6 +3869,7 @@ def insertRealizationContext (m : NameMap α) (n : Name) (ctx : α) : NameMap α
 
 /-- The option values used by native primitives in a realization's fresh meta state. -/
 def realizationNativeOptions (opts : Options) : Array String := #[
+  toString (Lean.Meta.debug.terminalTacticsAsSorry.get opts),
   toString (backward.isDefEq.respectTransparency.get opts),
   toString (backward.isDefEq.respectTransparency.types.get opts),
   toString (maxSynthPendingDepth.get opts), toString (autoImplicit.get opts),

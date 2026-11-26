@@ -1396,6 +1396,11 @@ impl<C: Core> Elab<C> {
     /// `omega`.
     pub(super) fn tac_omega(&mut self, goals: &mut Goals, config: OmegaConfig) -> R<()> {
         let g = self.main_goal_pub(goals)?;
+        if self.m.opts().terminal_tactics_as_sorry {
+            self.admit_goal(g, true)?;
+            goals.remove(0);
+            return Ok(());
+        }
         self.enter_goal(g);
         let main = self.false_or_by_contra(g)?;
         // Lean's `omegaTactic`: in the goal's context (`withContext`), its hypotheses (`getLocalHyps`), the problem
