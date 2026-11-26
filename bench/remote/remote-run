@@ -257,7 +257,7 @@ cd '$top/elab' && { $cargo && (cd lean-meta && lake build -q) && { [ ! -e native
 echo \$? > $B/status.tmp && mv $B/status.tmp $B/status
 EOF
   trap 'before_command="cancelled before running the command"; vm_ssh "$id" "kill -- -\$(cat $B/pgid)" 2>/dev/null || true; exit 130' INT TERM HUP
-  vm_ssh "$id" "setsid nohup bash $B/build.sh > $B/out 2> $B/err < /dev/null &"
+  vm_ssh "$id" "nohup $(job_scope build) bash $B/build.sh > $B/out 2> $B/err < /dev/null &"
   build=0
   python3 "$REMOTE_DIR/follow.py" "$R/ssh/$id" "$id" "$B" >&2 || build=$?
   [ "$build" != 254 ] || lost build
@@ -314,12 +314,24 @@ if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
   vm_ssh "$id" "mkdir -p $J/checkpoints"
   vm_rsync "$id" -az --include='/[0-9]*/***' --include='/artifacts/' --include='/artifacts/*.leap' --exclude='*' "$REMOTE_DEPS_CHECKPOINT/" "$id:$J/checkpoints/"
 fi
+# On an own VM that several workers share (serial-vms.txt), their jobs run one at a time, so that two memory-heavy
+# builds do not meet at the VM's memory cap; the job's log says when it waits for the other one.
+if [ -n "${REMOTE_VM:-}" ] && grep -qx "$REMOTE_VM" "$R/serial-vms.txt" 2> /dev/null; then
+  vm_ssh "$id" "touch $J/serial"
+fi
 vm_ssh "$id" "cat > $J/wrap.sh" <<'EOF'
 J=$1
 echo $$ > $J/pgid
+: > $J/out
+: > $J/err
+if [ -e $J/serial ]; then
+  exec 8> /home/agent/.remote-jobs/serial.lock
+  flock -n 8 || { echo "remote-run: another worker's job runs on this VM, which runs one at a time; waiting for it" >> $J/err; flock 8
+    echo "remote-run: the other job ended; starting" >> $J/err; }
+fi
 touch $J/marker
 oom=$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)
-/usr/bin/time -o $J/peak -f %M bash $J/job.sh > $J/out 2> $J/err < /dev/null
+/usr/bin/time -o $J/peak -f %M bash $J/job.sh >> $J/out 2>> $J/err < /dev/null 8>&-
 status=$?
 [ "$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)" = "$oom" ] || touch $J/oom
 skip=()
@@ -348,7 +360,7 @@ echo $status > $J/status.tmp && mv $J/status.tmp $J/status
 EOF
 # Stopping remote-run stops the job.
 trap 'before_command="cancelled before running the command"; vm_ssh "$id" "kill -- -\$(cat $J/pgid)" 2>/dev/null || true; exit 130' INT TERM HUP
-vm_ssh "$id" "setsid nohup bash $J/wrap.sh $J > /dev/null 2>&1 < /dev/null &"
+vm_ssh "$id" "nohup $(job_scope job) bash $J/wrap.sh $J > /dev/null 2>&1 < /dev/null &"
 ran=1
 status=0
 python3 "$REMOTE_DIR/follow.py" "$R/ssh/$id" "$id" "$J" || status=$?
