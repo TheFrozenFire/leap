@@ -4296,8 +4296,10 @@ where
 section
 attribute [local instance] lexOrd
 
-/-- Order the parameters by their first use outside reference counting. A parameter
-used solely for reference counting is ordered by its type and its uses in the runs. -/
+/-- Order parameters by their first use outside reference counting. `JoinPointContextExtender`
+adds parameters in the iteration order of a map keyed by `FVarId`, so the order follows the
+hashes of fresh compiler names. A parameter used solely for reference counting is ordered
+by its type and its uses in the runs. -/
 private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
   let uses := usesBody {} v
   let indices := Array.range xs.size
