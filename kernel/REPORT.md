@@ -88,6 +88,8 @@ The checker bounds its evaluation depth by a fixed limit (`DEPTH_LIMIT` in `src/
 
 The checker checks every declaration it is given: Lean's `debug.skipKernelTC` option has no counterpart, so Lean 4.35's `tests/elab/kernelProjSname.lean`, which installs a declaration unchecked under that option, does not carry over.
 
+Projections out of indexed families are refused, also for one-constructor inductives that are not structures. Lean's elaborator emits such projections in Lean 4.35's `tests/elab/inductive_rec_proj.lean` (`f2_1`, `f2_2`, `f3_1`, `f3_2`), which Lean's kernel accepts and this checker rejects; Lean intends to remove them (lean4#14977).
+
 The suite passes all 830 cases. The unit tests (44) cover the JSON reader, the ingest fast path against the general reader, the hash table, the pinned arithmetic references, and finite-model checks of inference and conversion.
 
 On the suite without the slices, sokonanoda (revision `9a021b6`, with the Arena's flags) passes 714 of 828. It accepts 81 inputs that must be rejected: 58 con-leche fixtures, among them recursors with a K flag their inductive does not admit, swapped or missing recursor rules and large elimination from a nested Prop inductive, and 23 soundness witnesses, mostly counterfeit or redefined axioms and `False`, which its all-axioms mode admits. It exits with an internal error on 12 inputs, among them forged Nat and String literal packages.
