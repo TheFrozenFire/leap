@@ -1,8 +1,8 @@
 //! Native code for the build's modules that Lake precompiles (`precompileModules` on their library or package), as
 //! stock compiles them to shared libraries and loads them into their importers. A module's library is compiled from its
-//! IR declarations and kept by the code they compile to (`lean_native::module_code`): the first process that imports
-//! the module builds it, its compile charged to that process's work as stock's build pays it, and every importer loads
-//! it. A dependency's module that Lake precompiled (stock's shared library for it beside its olean) gets its native code
+//! IR declarations (`lean_native::module_code`) and kept by the content of the module's entries and the toolchain's
+//! library (which the binary, its compiler and the functions it replaces key): the first process that imports the
+//! module builds it, its compile charged to that process's work as stock's build pays it, and every importer loads it. A dependency's module that Lake precompiled (stock's shared library for it beside its olean) gets its native code
 //! the same way in the processes that import it. No other module gets native code beyond the toolchain's library.
 use super::{MetaHost, NativeMode, cache_dir, native_mode};
 use crate::core::Core;
@@ -26,8 +26,8 @@ pub fn set_precompiled(modules: impl IntoIterator<Item = String>) {
 
 /// Give the runtime the native code of build module `module`, of IR declarations `decls` (an array, borrowed), when
 /// Lake precompiles it.
-pub(super) fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: O, decls: O) {
-    if PRECOMPILED.with(|p| p.borrow().contains(module)) { install(rt, module, name, decls); }
+pub(super) fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: O, decls: O, content: [u8; 32]) {
+    if PRECOMPILED.with(|p| p.borrow().contains(module)) { install(rt, module, name, decls, content); }
 }
 
 /// Whether Lake precompiled the module `module` whose olean is at `olean` (with or without its extension): stock's
@@ -38,21 +38,25 @@ pub(super) fn stock_precompiled(olean: &std::path::Path, module: &str) -> bool {
     std::fs::read_dir(dir).is_ok_and(|entries| entries.flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.ends_with(&suffix))))
 }
 
-/// Give the runtime the native code of module `module`, of IR declarations `decls` (an array, borrowed): once per
-/// process, building its library first when no process has.
-pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: O, decls: O) {
-    if native_mode() == NativeMode::Off || rt.host.native_lib.is_none() || LOADED.with(|l| l.borrow().contains(module)) { return; }
+/// Give the runtime the native code of module `module`, of IR declarations `decls` (an array, borrowed) in entries of
+/// content hash `content`: once per process, building its library first when no process has.
+pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: O, decls: O, content: [u8; 32]) {
+    let Some(toolchain) = rt.host.native_lib.clone() else { return };
+    if native_mode() == NativeMode::Off || LOADED.with(|l| l.borrow().contains(module)) { return; }
     LOADED.with(|l| l.borrow_mut().insert(module.to_string()));
-    let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|i| unsafe { array_get(decls, i) }).collect();
-    let indirect = rt.not_from_ir().into_iter().collect();
-    let code = lean_native::module_code(name, &decls, indirect);
+    let mut key = blake3::Hasher::new();
+    key.update(toolchain.file_name().expect("the toolchain library's file").as_encoded_bytes());
+    key.update(module.as_bytes());
+    key.update(&content);
     let dir = cache_dir().join("native");
-    let lib = dir.join("precompiled").join(format!("{}.so", code.key));
+    let lib = dir.join("precompiled").join(format!("{}.so", lean_rt::native::hex(&key.finalize().as_bytes()[..16])));
     if !lean_native::used(&lib) {
-        std::fs::create_dir_all(lib.parent().expect("the precompiled libraries' directory"))
-            .unwrap_or_else(|e| panic!("{}: {e}", lib.display()));
         // The compile's own instructions are this thread's; its tools' (opt, llc, the linker) are charged with them.
         let (tree, own) = (crate::instr::ProcessTree::start(), crate::instr::raw());
+        let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|i| unsafe { array_get(decls, i) }).collect();
+        let code = lean_native::module_code(name, &decls, rt.not_from_ir().into_iter().collect());
+        std::fs::create_dir_all(lib.parent().expect("the precompiled libraries' directory"))
+            .unwrap_or_else(|e| panic!("{}: {e}", lib.display()));
         lean_native::build_module(&code, &dir, &lib).unwrap_or_else(|e| panic!("native code for {module}: {e}"));
         let tools = tree.count().unwrap_or(0).saturating_sub(crate::instr::raw() - own);
         crate::instr::set_background(crate::instr::background() + tools);
