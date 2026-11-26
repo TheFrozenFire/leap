@@ -2094,6 +2094,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
                         }
                         el.with_ref(&stx.to_syntax(), |el| el.log_exception(&ex))?;
                     }
+                    el.report_command_kernel_refusals(consts0)?;
                     Ok(None)
                 })
             })
