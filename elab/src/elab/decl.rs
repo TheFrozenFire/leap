@@ -1261,7 +1261,7 @@ impl<C: Core> Elab<C> {
 
     /// `f` with the body `val`'s `by` block, if it is one without `where` declarations, run incrementally (Lean's
     /// `mkTacTask` of `getBodyTerm?`).
-    pub(super) fn with_incremental_body<T>(&mut self, val: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    fn with_incremental_body<T>(&mut self, val: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let by = (val.kind() == self.k.decl_val_simple && val.arg(3).nargs() == 0 && val.arg(1).kind() == self.k.by_tactic).then(|| val.arg(1));
         let saved = std::mem::replace(&mut self.incremental_by, by);
         let r = f(self);
@@ -1359,7 +1359,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `declValToTerm`: the body, `declValEqns` as `@fun x₁ … xₙ => match x₁, …, xₙ with alts`; an
     /// `opaque` without one is `default_or_ofNonempty%` (`mkDefViewOfOpaque`).
-    pub(super) fn decl_value_term(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool, header: Expr) -> R<Syntax> {
+    fn decl_value_term(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool, header: Expr) -> R<Syntax> {
         Ok(if kind == DeclKind::Opaque && val.is_missing() {
             let unsafe_ = if unsafe_ { vec![Syntax::atom("unsafe")] } else { Vec::new() };
             Syntax::node(self.k.default_or_of_nonempty, vec![Syntax::atom("default_or_ofNonempty%"), Syntax::node(self.k.null, unsafe_)])
@@ -1373,6 +1373,21 @@ impl<C: Core> Elab<C> {
         } else {
             return err("unsupported declaration body");
         })
+    }
+
+    /// The body elaboration of Lean's `elabFunValues`, with the header's parameters in scope.
+    pub(super) fn elab_fun_value(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool, header: Expr, ty: Expr) -> R<Expr> {
+        let ty = self.m.instantiate_mvars(ty);
+        let body = self.decl_value_term(kind, val, unsafe_, header)?;
+        if kind == DeclKind::Theorem && self.m.opts().proof_as_sorry && self.m.find(self.m.k().sorry_ax).is_some() {
+            return self.mk_sorry(ty, false);
+        }
+        // Retain the instantiated body for consumers of the info tree.
+        self.with_incremental_body(val, |me| me.with_body_info(&body, |me| {
+            let value = me.elab_ensuring(&body, Some(ty))?;
+            me.synthesize(Postpone::No)?;
+            Ok(me.m.instantiate_mvars(value))
+        }))
     }
 
     fn elab_decl_core(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
@@ -1551,15 +1566,7 @@ impl<C: Core> Elab<C> {
                     me.m.begin_heartbeats();
                 }
                 let r = me.with_reuse_context(val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
-                    let ty = me.m.instantiate_mvars(ty);
-                    // `declValToTerm`, as the value is elaborated (its scopes after the header's).
-                    let body_stx = me.decl_value_term(kind, val, unsafe_, header)?;
-                    // The body, instantiated, in the info trees for the unused variables linter (`mkBodyInfo`).
-                    me.with_incremental_body(val, |me| me.with_body_info(&body_stx, |me| {
-                        let v = me.elab_ensuring(&body_stx, Some(ty))?;
-                        me.synthesize(Postpone::No)?;
-                        Ok(me.m.instantiate_mvars(v))
-                    }))
+                    me.elab_fun_value(kind, val, unsafe_, header, ty)
                 }));
                 (me.async_branch, me.async_proof) = saved;
                 (r, me.aux_name_idx)
