@@ -828,7 +828,7 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (_, l) = handles::handle_id(&mut rt.host, Ref::from_raw(o))?;
+                let (_, l) = handles::handle_id(Ref::from_raw(o))?;
                 let l = rt.elab().m.instantiate_level(Level(l));
                 self.level(rt, l)?
             } else {
@@ -872,7 +872,7 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (_, e) = handles::handle_id(&mut rt.host, Ref::from_raw(o))?;
+                let (_, e) = handles::handle_id(Ref::from_raw(o))?;
                 self.term(rt, Expr(e))?
             } else {
                 let ctor = rt.host.hs.expr_ctor;

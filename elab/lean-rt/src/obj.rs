@@ -795,7 +795,7 @@ pub unsafe fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
 #[inline(always)]
 pub unsafe fn set_external_field(o: O, i: usize, v: O) {
     unsafe {
-        if (*o).other == EXTERNAL_FIELDS && i < EXTERNAL_FIELD_COUNT && (*o).rc >= 0 {
+        if (*o).other == EXTERNAL_FIELDS && i < EXTERNAL_FIELD_COUNT && !is_mt(o) {
             *((o as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = v as usize;
         }
     }
@@ -1241,7 +1241,7 @@ fn mt_release(o: O) -> bool {
 /// Whether `o` (an object) is shared between threads.
 #[inline(always)]
 pub unsafe fn is_mt(o: O) -> bool {
-    unsafe { (*o).rc < 0 }
+    unsafe { mt_count(o).load(std::sync::atomic::Ordering::Relaxed) < 0 }
 }
 
 /// Whether one reference keeps `o` (an object), the caller's: a cache that holds one may release `o` as unused. The

@@ -860,7 +860,7 @@ pub(super) fn bi_byte(b: BI) -> u64 {
 }
 
 /// The engine term or universe level a live handle `o` stands for: `(kind, id)`.
-pub(super) fn handle_id<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<(usize, u32)> {
+pub(super) fn handle_id(o: Ref) -> R<(usize, u32)> {
     let (k, _) = live(o)?;
     Ok((k, unsafe { handle_store_id(o.raw()) }))
 }
