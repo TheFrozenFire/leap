@@ -68,13 +68,16 @@ EOF
 }
 build "$tree" > "$out/build.log" 2>&1 || exit 3
 
-# Measure the reference's requested guard closures and full projects on this VM.
+# Measure the reference's requested guard closures and full projects on this VM, once per VM, generation and CPU
+# model (cache): a probe of the reference itself leaves its measurements there.
 reference=/home/agent/validate/probe-reference
 base_tree=/home/agent/validate/probe-base
-if [ -n "$performance_base" ] && [ "$performance_base" != "$sha" ]; then
+if [ -n "$performance_base" ]; then
   key=$(cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$REMOTE_DIR/probe.sh" | sha256sum | cut -d' ' -f1)
   cpu=$(vm_ssh "$id" "grep -m1 '^model name' /proc/cpuinfo" | sha256sum | cut -d' ' -f1)
   cache=$reference/$performance_base-$SHARED_PINNED-$cpu-$key
+fi
+if [ -n "$performance_base" ] && [ "$performance_base" != "$sha" ]; then
   need=false
   for part in ${measurements//,/ }; do
     if ! vm_ssh "$id" "test -s $cache/$(result_dir "$part")/status.jsonl"; then need=true; fi
@@ -148,7 +151,9 @@ done
 if [ -n "$performance_base" ] && [ "$performance_base" = "$sha" ]; then
   for part in ${measurements//,/ }; do
     dest=$(result_dir "$part")
-    vm_ssh "$id" "mkdir -p $vout/reference/$dest; cp $vout/$dest/{status.jsonl,memory.json,memory-samples.jsonl,trace.jsonl} $vout/reference/$dest/" || true
+    vm_ssh "$id" "mkdir -p $vout/reference/$dest; cp $vout/$dest/{status.jsonl,memory.json,memory-samples.jsonl,trace.jsonl} $vout/reference/$dest/ &&
+      { [ -s $cache/$dest/status.jsonl ] || { mkdir -p $cache/$dest && cp $vout/$dest/{memory.json,memory-samples.jsonl,trace.jsonl} $cache/$dest/ &&
+        cp $vout/$dest/status.jsonl $cache/$dest/status.tmp && mv $cache/$dest/status.tmp $cache/$dest/status.jsonl; }; }" || true
   done
 fi
 native_objects_put "$id" /home/agent/validate/.native-marker-probe

@@ -324,12 +324,13 @@ lease_up() {
     exec {LEASE_FD}>&-
     lease_key_release
     [ -z "${REMOTE_VM:-}" ] || { say "$LEASED (REMOTE_VM) did not come up"; return 1; }
+    lease_log release "$LEASED" "$LEASE_SLOT"
     if ! boat_answers; then
       say "the Boat API does not answer; waiting two minutes"
       sleep 120
     else
       vm_failed "$LEASED" "did not come up for a lease"
-      LEASE_AVOID+=" $LEASED"
+      LEASE_AVOID+=" $LEASED@$(date +%s)"
       sleep 60
     fi
   done
@@ -636,10 +637,11 @@ lease() {
     local hosts
     hosts=$(pool "$role" | grep '^host-' || true)
     ids="$hosts $home $(homes "$role" | grep -vx "$home" | grep -v '^host-' || true)"
-    # A job run again after its VM lost it (remote-run's REMOTE_LOST), and a lease whose VMs did not come up (lease_up's
-    # LEASE_AVOID), avoid those VMs while the role has others.
-    local avoid others
-    avoid=$(printf '%s\n' ${REMOTE_LOST:-} ${LEASE_AVOID:-})
+    # A job run again after its VM lost it (remote-run's REMOTE_LOST) avoids that VM while the role has others, and a
+    # lease whose VM did not come up (lease_up's LEASE_AVOID, ID@TIME) for the next ten minutes: a setup that failed
+    # once (a dropped connection) mostly succeeds the next time, and the role's other VMs may all be busy for an hour.
+    local avoid others a
+    avoid=$(printf '%s\n' ${REMOTE_LOST:-}; for a in ${LEASE_AVOID:-}; do [ $(( $(date +%s) - ${a#*@} )) -ge 600 ] || echo "${a%@*}"; done)
     others=$(tr ' ' '\n' <<< "$ids" | grep -v '^$' | grep -vxF "$avoid" | tr '\n' ' ' || true)
     [ -z "$avoid" ] || [ -z "${others// }" ] || ids=$others
     # A VM stopped while idle comes after the running ones: it is resumed only when they are all leased.

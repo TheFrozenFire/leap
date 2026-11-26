@@ -191,7 +191,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `dependsOn` for a local given as a term.
     pub(super) fn depends_on_local(&mut self, e: Expr, x: Expr) -> bool {
         let i = self.m.fvar_id(x);
-        self.depends_on(e, i)
+        self.expr_depends_on(e, i)
     }
 
     /// Lean's `whnfD`: `whnf` at default transparency.
