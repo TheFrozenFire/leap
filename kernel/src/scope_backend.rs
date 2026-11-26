@@ -169,16 +169,16 @@ impl TermHints {
     }
 
     /// Rewind visits removed nodes newest first, including unhinted imports.
-    /// Whether every hint removal took effect.
+    /// A removed key must disappear from the visible hint map.
     fn pop(&mut self, tag: u32, id: u32) -> bool {
         if self.heads.get(&tag) != Some(&id) {
             return true;
         }
         if let Some(&older) = self.previous.get(&id) {
             self.heads.insert(tag, older);
-            self.previous.remove(&id)
+            self.previous.remove_exact(&id)
         } else {
-            self.heads.remove(&tag)
+            self.heads.remove_exact(&tag)
         }
     }
 
@@ -520,6 +520,31 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rewind_hint_removal_rejects_an_exposed_base_entry() {
+        let mut hints = TermHints::default();
+        hints.insert(42, 1);
+        let frozen = hints.fork();
+        hints.insert(42, 2);
+
+        assert!(hints.pop(42, 2));
+        assert!(!hints.pop(42, 1));
+        assert_eq!(frozen.heads.get(&42), Some(&1));
+    }
+
+    #[test]
+    fn rewind_hint_removal_clears_an_owned_base_and_tail_binding() {
+        let mut hints = TermHints::default();
+        hints.insert(42, 1);
+        let frozen = hints.fork();
+        hints.insert(42, 2);
+        drop(frozen);
+
+        assert!(hints.pop(42, 2));
+        assert!(hints.pop(42, 1));
+        assert!(hints.heads.get(&42).is_none());
+    }
 
     #[test]
     fn compact_metadata_preserves_large_bounds_and_conservative_masks() {

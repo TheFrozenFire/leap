@@ -2647,17 +2647,30 @@ fn set_computed_fields_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return ex_error(rt, e);
     }
     let arr = a[0] as O;
+    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+    let get_inline = rt.find_str("Lean.Compiler.getInlineAttribute?").expect("Lean.Compiler.getInlineAttribute?");
     let mut blocks = Vec::new();
+    let mut inlines = rustc_hash::FxHashMap::default();
     for i in 0..unsafe { array_size(arr) } {
         let pair = unsafe { array_get(arr, i) };
         let ind = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(pair, 0) });
         let fs = unsafe { ctor_get(pair, 1) };
-        let fields = (0..unsafe { array_size(fs) }).map(|k| super::syntax::native_name(&mut rt.host, unsafe { array_get(fs, k) })).collect();
+        let mut fields = Vec::with_capacity(unsafe { array_size(fs) });
+        for k in 0..unsafe { array_size(fs) } {
+            let name = unsafe { array_get(fs, k) };
+            let field = super::syntax::native_name(&mut rt.host, name);
+            // The fields' definitions can already have attributes in this Lean command's environment.
+            let inline = entered_try!(rt, a[2] as O, old, rt.call_borrowing(get_inline, &[env as u64, name as u64])) as O;
+            if !is_scalar(inline) {
+                inlines.insert(field, unbx(unsafe { ctor_get(inline, 0) }) as u8);
+            }
+            dec(inline);
+            fields.push(field);
+        }
         blocks.push((ind, fields));
     }
-    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
     let before = rt.elab().effects.consts.len();
-    let r = entered_try!(rt, a[2] as O, old, for_core_state(rt, a[4] as O, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks)))).and_then(|r| r));
+    let r = entered_try!(rt, a[2] as O, old, for_core_state(rt, a[4] as O, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks, &inlines)))).and_then(|r| r));
     let names: Vec<crate::name::Name> = rt.elab().effects.consts[before..].iter().map(|c| c.name).collect();
     super::env::added_constants(rt, &names, a[4] as O);
     if let Err(e) = engine_err(rt, r) {
