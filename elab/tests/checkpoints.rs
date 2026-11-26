@@ -1268,3 +1268,10 @@ fn private_in_public_lean_add_decl() {
 fn postpone_at_reducible_mvar_head() {
     check_project(&[("CompPoly", include_str!("fixtures/postpone_reducible_mvar_head.lean"))]);
 }
+
+/// `dsimp` visits the goal's target with its assigned metavariables uninstantiated, so it rewrites the binder domain
+/// of a lambda assigned to an applied metavariable before the lambda's body.
+#[test]
+fn dsimp_visits_assigned_metavariable_lambdas() {
+    check_project(&[("CompPoly", include_str!("fixtures/dsimp_binder_domain_backward_rfl.lean"))]);
+}
