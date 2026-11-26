@@ -842,7 +842,7 @@ pub enum LiteralMut {
 /// A `Lean.Literal.natVal`, owned and exclusive: its fields are taken and set in place.
 pub struct LiteralNatValMut(Obj<Literal>);
 
-impl<> LiteralNatValMut {
+impl LiteralNatValMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, Literal> { self.0.borrow() }
@@ -858,7 +858,7 @@ impl<> LiteralNatValMut {
 /// A `Lean.Literal.strVal`, owned and exclusive: its fields are taken and set in place.
 pub struct LiteralStrValMut(Obj<Literal>);
 
-impl<> LiteralStrValMut {
+impl LiteralStrValMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, Literal> { self.0.borrow() }
@@ -917,7 +917,7 @@ impl Obj<ConstantVal> {
 /// A `Lean.ConstantVal.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct ConstantValMut(Obj<ConstantVal>);
 
-impl<> ConstantValMut {
+impl ConstantValMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, ConstantVal> { self.0.borrow() }
@@ -1187,7 +1187,7 @@ pub enum ConstantInfoMut {
 /// A `Lean.ConstantInfo.axiomInfo`, owned and exclusive: its fields are taken and set in place.
 pub struct ConstantInfoAxiomInfoMut(Obj<ConstantInfo>);
 
-impl<> ConstantInfoAxiomInfoMut {
+impl ConstantInfoAxiomInfoMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
@@ -1203,7 +1203,7 @@ impl<> ConstantInfoAxiomInfoMut {
 /// A `Lean.ConstantInfo.defnInfo`, owned and exclusive: its fields are taken and set in place.
 pub struct ConstantInfoDefnInfoMut(Obj<ConstantInfo>);
 
-impl<> ConstantInfoDefnInfoMut {
+impl ConstantInfoDefnInfoMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
@@ -1219,7 +1219,7 @@ impl<> ConstantInfoDefnInfoMut {
 /// A `Lean.ConstantInfo.thmInfo`, owned and exclusive: its fields are taken and set in place.
 pub struct ConstantInfoThmInfoMut(Obj<ConstantInfo>);
 
-impl<> ConstantInfoThmInfoMut {
+impl ConstantInfoThmInfoMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
@@ -1235,7 +1235,7 @@ impl<> ConstantInfoThmInfoMut {
 /// A `Lean.ConstantInfo.opaqueInfo`, owned and exclusive: its fields are taken and set in place.
 pub struct ConstantInfoOpaqueInfoMut(Obj<ConstantInfo>);
 
-impl<> ConstantInfoOpaqueInfoMut {
+impl ConstantInfoOpaqueInfoMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
@@ -1251,7 +1251,7 @@ impl<> ConstantInfoOpaqueInfoMut {
 /// A `Lean.ConstantInfo.quotInfo`, owned and exclusive: its fields are taken and set in place.
 pub struct ConstantInfoQuotInfoMut(Obj<ConstantInfo>);
 
-impl<> ConstantInfoQuotInfoMut {
+impl ConstantInfoQuotInfoMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
@@ -1267,7 +1267,7 @@ impl<> ConstantInfoQuotInfoMut {
 /// A `Lean.ConstantInfo.inductInfo`, owned and exclusive: its fields are taken and set in place.
 pub struct ConstantInfoInductInfoMut(Obj<ConstantInfo>);
 
-impl<> ConstantInfoInductInfoMut {
+impl ConstantInfoInductInfoMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
@@ -1283,7 +1283,7 @@ impl<> ConstantInfoInductInfoMut {
 /// A `Lean.ConstantInfo.ctorInfo`, owned and exclusive: its fields are taken and set in place.
 pub struct ConstantInfoCtorInfoMut(Obj<ConstantInfo>);
 
-impl<> ConstantInfoCtorInfoMut {
+impl ConstantInfoCtorInfoMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
@@ -1299,7 +1299,7 @@ impl<> ConstantInfoCtorInfoMut {
 /// A `Lean.ConstantInfo.recInfo`, owned and exclusive: its fields are taken and set in place.
 pub struct ConstantInfoRecInfoMut(Obj<ConstantInfo>);
 
-impl<> ConstantInfoRecInfoMut {
+impl ConstantInfoRecInfoMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, ConstantInfo> { self.0.borrow() }
@@ -1373,7 +1373,7 @@ impl Obj<CoreState> {
 /// A `Lean.Core.State.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct CoreStateMut(Obj<CoreState>);
 
-impl<> CoreStateMut {
+impl CoreStateMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, CoreState> { self.0.borrow() }
@@ -1454,7 +1454,7 @@ impl Obj<CoreCache> {
 /// A `Lean.Core.Cache.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct CoreCacheMut(Obj<CoreCache>);
 
-impl<> CoreCacheMut {
+impl CoreCacheMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, CoreCache> { self.0.borrow() }
@@ -2277,7 +2277,7 @@ pub enum DataValueMut {
 /// A `Lean.DataValue.ofString`, owned and exclusive: its fields are taken and set in place.
 pub struct DataValueOfStringMut(Obj<DataValue>);
 
-impl<> DataValueOfStringMut {
+impl DataValueOfStringMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, DataValue> { self.0.borrow() }
@@ -2293,7 +2293,7 @@ impl<> DataValueOfStringMut {
 /// A `Lean.DataValue.ofBool`, owned and exclusive: its fields are taken and set in place.
 pub struct DataValueOfBoolMut(Obj<DataValue>);
 
-impl<> DataValueOfBoolMut {
+impl DataValueOfBoolMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, DataValue> { self.0.borrow() }
@@ -2306,7 +2306,7 @@ impl<> DataValueOfBoolMut {
 /// A `Lean.DataValue.ofName`, owned and exclusive: its fields are taken and set in place.
 pub struct DataValueOfNameMut(Obj<DataValue>);
 
-impl<> DataValueOfNameMut {
+impl DataValueOfNameMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, DataValue> { self.0.borrow() }
@@ -2322,7 +2322,7 @@ impl<> DataValueOfNameMut {
 /// A `Lean.DataValue.ofNat`, owned and exclusive: its fields are taken and set in place.
 pub struct DataValueOfNatMut(Obj<DataValue>);
 
-impl<> DataValueOfNatMut {
+impl DataValueOfNatMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, DataValue> { self.0.borrow() }
@@ -2338,7 +2338,7 @@ impl<> DataValueOfNatMut {
 /// A `Lean.DataValue.ofInt`, owned and exclusive: its fields are taken and set in place.
 pub struct DataValueOfIntMut(Obj<DataValue>);
 
-impl<> DataValueOfIntMut {
+impl DataValueOfIntMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, DataValue> { self.0.borrow() }
@@ -2354,7 +2354,7 @@ impl<> DataValueOfIntMut {
 /// A `Lean.DataValue.ofSyntax`, owned and exclusive: its fields are taken and set in place.
 pub struct DataValueOfSyntaxMut(Obj<DataValue>);
 
-impl<> DataValueOfSyntaxMut {
+impl DataValueOfSyntaxMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, DataValue> { self.0.borrow() }
@@ -2405,7 +2405,7 @@ impl Obj<DelayedMetavarAssignment> {
 /// A `Lean.DelayedMetavarAssignment.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct DelayedMetavarAssignmentMut(Obj<DelayedMetavarAssignment>);
 
-impl<> DelayedMetavarAssignmentMut {
+impl DelayedMetavarAssignmentMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, DelayedMetavarAssignment> { self.0.borrow() }
@@ -2478,7 +2478,7 @@ impl Obj<MetavarContext> {
 /// A `Lean.MetavarContext.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct MetavarContextMut(Obj<MetavarContext>);
 
-impl<> MetavarContextMut {
+impl MetavarContextMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, MetavarContext> { self.0.borrow() }
@@ -2570,7 +2570,7 @@ impl Obj<AxiomVal> {
 /// A `Lean.AxiomVal.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct AxiomValMut(Obj<AxiomVal>);
 
-impl<> AxiomValMut {
+impl AxiomValMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, AxiomVal> { self.0.borrow() }
@@ -2623,7 +2623,7 @@ impl Obj<DefinitionVal> {
 /// A `Lean.DefinitionVal.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct DefinitionValMut(Obj<DefinitionVal>);
 
-impl<> DefinitionValMut {
+impl DefinitionValMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, DefinitionVal> { self.0.borrow() }
@@ -2684,7 +2684,7 @@ impl Obj<TheoremVal> {
 /// A `Lean.TheoremVal.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct TheoremValMut(Obj<TheoremVal>);
 
-impl<> TheoremValMut {
+impl TheoremValMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, TheoremVal> { self.0.borrow() }
@@ -2742,7 +2742,7 @@ impl Obj<OpaqueVal> {
 /// A `Lean.OpaqueVal.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct OpaqueValMut(Obj<OpaqueVal>);
 
-impl<> OpaqueValMut {
+impl OpaqueValMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, OpaqueVal> { self.0.borrow() }
@@ -2796,7 +2796,7 @@ impl Obj<QuotVal> {
 /// A `Lean.QuotVal.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct QuotValMut(Obj<QuotVal>);
 
-impl<> QuotValMut {
+impl QuotValMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, QuotVal> { self.0.borrow() }
@@ -2863,7 +2863,7 @@ impl Obj<InductiveVal> {
 /// A `Lean.InductiveVal.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct InductiveValMut(Obj<InductiveVal>);
 
-impl<> InductiveValMut {
+impl InductiveValMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, InductiveVal> { self.0.borrow() }
@@ -2948,7 +2948,7 @@ impl Obj<ConstructorVal> {
 /// A `Lean.ConstructorVal.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct ConstructorValMut(Obj<ConstructorVal>);
 
-impl<> ConstructorValMut {
+impl ConstructorValMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, ConstructorVal> { self.0.borrow() }
@@ -3034,7 +3034,7 @@ impl Obj<RecursorVal> {
 /// A `Lean.RecursorVal.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct RecursorValMut(Obj<RecursorVal>);
 
-impl<> RecursorValMut {
+impl RecursorValMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, RecursorVal> { self.0.borrow() }
@@ -3140,7 +3140,7 @@ impl Obj<MetaContext> {
 /// A `Lean.Meta.Context.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct MetaContextMut(Obj<MetaContext>);
 
-impl<> MetaContextMut {
+impl MetaContextMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, MetaContext> { self.0.borrow() }
@@ -3228,7 +3228,7 @@ impl Obj<MetaState> {
 /// A `Lean.Meta.State.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct MetaStateMut(Obj<MetaState>);
 
-impl<> MetaStateMut {
+impl MetaStateMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, MetaState> { self.0.borrow() }
@@ -3300,7 +3300,7 @@ impl Obj<CoreContext> {
 /// A `Lean.Core.Context.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct CoreContextMut(Obj<CoreContext>);
 
-impl<> CoreContextMut {
+impl CoreContextMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, CoreContext> { self.0.borrow() }
@@ -3385,7 +3385,7 @@ impl Obj<CoreColdContext> {
 /// A `Lean.Core.Context.Cold.mk`, owned and exclusive: its fields are taken and set in place.
 pub struct CoreColdContextMut(Obj<CoreColdContext>);
 
-impl<> CoreColdContextMut {
+impl CoreColdContextMut {
     /// The value, borrowed.
     #[inline(always)]
     pub fn get(&self) -> Ref<'_, CoreColdContext> { self.0.borrow() }
