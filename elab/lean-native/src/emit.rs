@@ -9,7 +9,11 @@
 //! (`lean_rt::native::SLOT_WORDS` words a callee), which the loader points at the callee's native code or at the
 //! slot's stub into the runtime. LLVM inlines only the
 //! runtime's fast paths: reference counting, constructor field access, `case` tags, and the common case of `Nat`,
-//! fixed-width and `Array` primitives; everything else is a call into the runtime.
+//! fixed-width and `Array` primitives; everything else is a call into the runtime. Reference counts follow lean-rt's
+//! object header: a positive count is the owning thread's, zero marks a persistent object, and a negative one an
+//! object shared across threads (its count negated), which inc changes atomically, as stock's `lean_inc_ref` does, and
+//! which dec leaves to the runtime's release, as for a last reference. Every read of a count is an atomic (monotonic) load,
+//! since another thread may change a shared one; writes of a positive count stay plain, the owning thread's alone.
 use lean_rt::ir::*;
 use lean_rt::name::{NameKey, name_string};
 use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
@@ -279,6 +283,15 @@ impl Fun<'_> {
         }
         let w = self.t();
         self.line(&format!("{w} = zext {ty} {v} to i64"));
+        w
+    }
+    /// The reference count of object `o`, zero-extended: an atomic load, as another thread may change a shared count.
+    fn load_rc(&mut self, o: &str) -> String {
+        let p = self.at(o, layout::RC);
+        let v = self.t();
+        self.line(&format!("{v} = load atomic i32, ptr {p} monotonic, align 4"));
+        let w = self.t();
+        self.line(&format!("{w} = zext i32 {v} to i64"));
         w
     }
     fn store(&mut self, ty: &str, o: &str, off: u64, v: &str) {
@@ -984,7 +997,7 @@ impl Fun<'_> {
                 r
             }
             Form::Push => {
-                let rc = self.load("i32", &vs[1], layout::RC);
+                let rc = self.load_rc(&vs[1]);
                 let e = self.t();
                 self.line(&format!("{e} = icmp eq i64 {rc}, 1"));
                 let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
@@ -1003,7 +1016,7 @@ impl Fun<'_> {
                     self.begin(&ok);
                 }
                 let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
-                let rc = self.load("i32", &vs[1], layout::RC);
+                let rc = self.load_rc(&vs[1]);
                 let e = self.t();
                 self.line(&format!("{e} = icmp eq i64 {rc}, 1"));
                 let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
@@ -1281,7 +1294,7 @@ impl Fun<'_> {
             Expr::Reset(n, y) => {
                 let o = self.rd(*y);
                 self.live(&o);
-                let rc = self.load("i32", &o, layout::RC);
+                let rc = self.load_rc(&o);
                 let c = self.t();
                 self.line(&format!("{c} = icmp eq i64 {rc}, 1"));
                 let (excl, shared, done) = (self.l(), self.l(), self.l());
@@ -1440,7 +1453,7 @@ impl Fun<'_> {
             Expr::IsShared(y) => {
                 let o = self.rd(*y);
                 self.live(&o);
-                let rc = self.load("i32", &o, layout::RC);
+                let rc = self.load_rc(&o);
                 let c = self.t();
                 self.line(&format!("{c} = icmp ne i64 {rc}, 1"));
                 let r = self.t();
@@ -1564,12 +1577,18 @@ define internal void @lean_inc(i64 %o, i32 %n) alwaysinline {
   br i1 %c, label %done, label %obj
 obj:
   %p = inttoptr i64 %o to ptr
-  %rc = load i32, ptr %p
+  %rc = load atomic i32, ptr %p monotonic, align 4
   %live = icmp sgt i32 %rc, 0
-  br i1 %live, label %bump, label %done
+  br i1 %live, label %bump, label %shared, !prof !2
 bump:
   %rc1 = add i32 %rc, %n
   store i32 %rc1, ptr %p
+  br label %done
+shared:
+  %mt = icmp slt i32 %rc, 0
+  br i1 %mt, label %atomic, label %done, !prof !0
+atomic:
+  %old = atomicrmw sub ptr %p, i32 %n monotonic
   br label %done
 done:
   ret void
@@ -1581,7 +1600,7 @@ define internal void @lean_dec(ptr %ctx, i64 %o) alwaysinline {
   br i1 %c, label %done, label %obj
 obj:
   %p = inttoptr i64 %o to ptr
-  %rc = load i32, ptr %p
+  %rc = load atomic i32, ptr %p monotonic, align 4
   %many = icmp sgt i32 %rc, 1
   br i1 %many, label %drop, label %last
 drop:
@@ -1590,7 +1609,10 @@ drop:
   br label %done
 last:
   %one = icmp eq i32 %rc, 1
-  br i1 %one, label %free, label %done
+  br i1 %one, label %free, label %shared
+shared:
+  %mt = icmp slt i32 %rc, 0
+  br i1 %mt, label %free, label %done, !prof !0
 free:
   %fp = getelementptr i8, ptr %ctx, i64 FREE_OFF
   %f = load ptr, ptr %fp
