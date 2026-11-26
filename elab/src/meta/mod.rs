@@ -1116,6 +1116,17 @@ pub struct Snap {
     depth: u32,
     parent: Option<Rc<Snap>>,
     postponed: Vec<Postponed>,
+    /// Which of the metavariables and universe metavariables made since the base were undone when the snapshot was
+    /// taken: the others belong to its state, which `goto` brings back with them (Lean's restored context has them).
+    undone: (UndoneSpan, UndoneSpan),
+}
+
+/// The undone IDs among `lo..hi`.
+#[derive(Clone, Debug, Default)]
+struct UndoneSpan {
+    lo: u32,
+    hi: u32,
+    undone: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -1189,6 +1200,30 @@ impl Undone {
             if last.0 < from { last.1 = from; break; }
             self.0.pop();
         }
+    }
+    /// The undone IDs among `lo..hi`.
+    fn span(&self, lo: u32, hi: u32) -> UndoneSpan {
+        let i = self.0.partition_point(|&(_, e)| e <= lo);
+        let undone = self.0[i..].iter().take_while(|&&(s, _)| s < hi).map(|&(s, e)| (s.max(lo), e.min(hi))).collect();
+        UndoneSpan { lo, hi, undone }
+    }
+    /// The IDs among `span.lo..span.hi` are undone exactly as `span` has them.
+    fn set_span(&mut self, span: &UndoneSpan) {
+        let (lo, hi) = (span.lo, span.hi);
+        if lo >= hi { return; }
+        // The ranges that meet or touch `lo..hi`: their parts outside it stay, the span replaces the rest.
+        let i = self.0.partition_point(|&(_, e)| e < lo);
+        let j = i + self.0[i..].iter().take_while(|&&(s, _)| s <= hi).count();
+        let mut pieces: Vec<(u32, u32)> = Vec::with_capacity(span.undone.len() + 2);
+        let outside_before = (i < j && self.0[i].0 < lo).then(|| (self.0[i].0, lo));
+        let outside_after = (i < j && self.0[j - 1].1 > hi).then(|| (hi, self.0[j - 1].1));
+        for (s, e) in outside_before.into_iter().chain(span.undone.iter().copied()).chain(outside_after) {
+            match pieces.last_mut() {
+                Some(last) if last.1 >= s => last.1 = last.1.max(e),
+                _ => pieces.push((s, e)),
+            }
+        }
+        self.0.splice(i..j, pieces);
     }
     /// The ranges below `n`.
     fn below(&self, n: u32) -> Vec<(u32, u32)> {
@@ -2839,7 +2874,7 @@ impl Meta {
             if self.trail.len() == *end && self.postponed.is_empty() && parent.postponed.is_empty()
                 && self.user_names.ptr_eq(&parent.user_names)
             {
-                return (**parent).clone();
+                return Snap { undone: self.undone_spans(base), ..(**parent).clone() };
             }
             return Snap {
                 user_names: self.user_names.clone(),
@@ -2847,9 +2882,21 @@ impl Meta {
                 depth: parent.depth + 1,
                 parent: Some(parent.clone()),
                 postponed: self.postponed.clone(),
+                undone: self.undone_spans(base),
             };
         }
-        Snap { user_names: self.user_names.clone(), entries: Rc::new(self.snap_entries(base.trail)), depth: 0, parent: None, postponed: self.postponed.clone() }
+        Snap {
+            user_names: self.user_names.clone(),
+            entries: Rc::new(self.snap_entries(base.trail)),
+            depth: 0,
+            parent: None,
+            postponed: self.postponed.clone(),
+            undone: self.undone_spans(base),
+        }
+    }
+    /// Which metavariables and universe metavariables made since `base` are undone now.
+    fn undone_spans(&self, base: &Saved) -> (UndoneSpan, UndoneSpan) {
+        (self.undone.0.span(base.mvars, self.mvars.len() as u32), self.undone.1.span(base.lmvars, self.lmvars.len() as u32))
     }
     /// Return to the state `base` extended by `snap`.
     pub fn goto(&mut self, base: &Saved, snap: &Snap) {
@@ -2884,6 +2931,8 @@ impl Meta {
         }
         self.postponed = snap.postponed.clone();
         self.user_names = snap.user_names.clone();
+        self.undone.0.set_span(&snap.undone.0);
+        self.undone.1.set_span(&snap.undone.1);
     }
     fn replay(&mut self, e: &SnapEntry) {
         match e {
