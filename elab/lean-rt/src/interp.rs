@@ -2617,6 +2617,11 @@ mod tests {
                     assert_eq!(*cell_val(cell), if take { std::ptr::null_mut() } else { value });
                     assert_eq!((*value).ref_count(), if take { 1 } else { 2 });
                 }
+                if take {
+                    let put = crate::prims::sys::ref_put::<TestHost>();
+                    (put.imp)(&mut rt, &[0, 0, cell as u64, bx(41) as u64, 0]).unwrap();
+                    assert_eq!(unsafe { *cell_val(cell) }, bx(41));
+                }
                 dec(result); dec(cell);
             }
         }
