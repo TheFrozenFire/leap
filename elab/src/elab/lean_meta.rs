@@ -2761,6 +2761,11 @@ pub fn in_forwarded_command<C: Core>() -> bool {
     Meta::<C>::enter_alone().is_some_and(|m| m.rt.host.forward_depth > 0)
 }
 
+pub(super) fn reset_forwarded_indices<C: Core>(elab: &mut Elab<C>) {
+    let mut meta = Meta::enter(elab).expect("a forwarded command's meta layer");
+    state::replace_projection_counters(&mut meta.rt, (0, 0));
+}
+
 pub fn forget_terms<C: Core>() {
     if in_forwarded_command::<C>() {
         return;
@@ -3804,6 +3809,14 @@ impl<C: Core> Elab<C> {
         result
     }
 
+    pub(super) fn constructor_first(&mut self, cfg: &Stx, goals: &[u32]) -> R<bool> {
+        if cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0 {
+            return Ok(false);
+        }
+        let value = self.eval_tactic_config(cfg, goals, "Leap.constructorFirst")?;
+        Ok(unbx(value.0) != 0)
+    }
+
     pub(super) fn omega_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::omega_tac::OmegaConfig> {
         use super::omega_tac::OmegaConfig;
         if cfg.nargs() == 0 || (cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0) {
@@ -4648,10 +4661,9 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    pub(super) fn lean_fixed_term(&mut self, stx: &Stx, expected: Option<crate::expr::Expr>) -> R<crate::expr::Expr> {
-        let mut meta = Meta::enter(self).expect("interpreted fixed elaborator belongs to the active Lean runtime");
-        let name = "Lean.Elab.Term.elabFixedTermElab";
-        let f = meta.rt.find_str(name).expect("Lean.Elab.Term.elabFixedTermElab");
+    pub(super) fn lean_builtin_term(&mut self, name: &str, stx: &Stx, expected: Option<crate::expr::Expr>) -> R<crate::expr::Expr> {
+        let Some(mut meta) = Meta::enter(self) else { return Err(crate::meta::Ex::UnsupportedSyntax) };
+        let f = meta.rt.find_str(name).ok_or_else(|| crate::meta::Ex::error(format!("missing term elaborator {name}")))?;
         meta.lean_meta_term_go(name, stx, expected, &[f])
     }
 
