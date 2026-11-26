@@ -551,8 +551,39 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Isolate the log of a snapshot task, as `wrapAsyncAsSnapshot` starts one: from the log so far with its messages
+    /// reported, whose errors count for `has_errors` and which the task doesn't report again.
+    pub(in crate::elab) fn isolate_task_messages(&mut self) -> R<()> {
+        let mut log = MessageLog::default();
+        log.reported_errors = has_errors(self)?;
+        if Meta::<C>::loaded() && let Some(mut meta) = Meta::enter(self)
+            && meta.reentered() && meta.rt.host.message_scope.is_some()
+        {
+            let rt = &mut meta.rt;
+            let marked = (|| {
+                let original = current(rt)?;
+                let mark = fun(rt, "Lean.MessageLog.markAllReported");
+                rt.call_borrowing(mark, &[original.0 as u64])
+            })().map_err(|Trap(t)| crate::meta::Ex::error(t))?;
+            log.lean = Some(LeanMessageLog(env::State(marked as O)));
+            log.snapshot_tasks = Some(LeanSnapshotTasks(env::State(lean_rt::prims::array::mk_array(&[]))));
+        }
+        self.messages = log;
+        Ok(())
+    }
+
+    /// Append the messages a snapshot task logged ([`Self::isolate_task_messages`]) to the caller's log: those it
+    /// didn't start with.
+    pub(in crate::elab) fn append_task_messages(&mut self, task: MessageLog) -> R<()> {
+        self.append_with(task, "Leap.appendTaskLog")
+    }
+
     /// Append the messages of an isolated log to the restored caller's log.
     pub(in crate::elab) fn append_messages(&mut self, branch: MessageLog) -> R<()> {
+        self.append_with(branch, "Lean.MessageLog.append")
+    }
+
+    fn append_with(&mut self, branch: MessageLog, append: &str) -> R<()> {
         if branch.len() == 0 {
             return Ok(());
         }
@@ -561,7 +592,7 @@ impl<C: Core> Elab<C> {
             let rt = &mut meta.rt;
             let appended = (|| {
                 let original = current(rt)?;
-                let append = fun(rt, "Lean.MessageLog.append");
+                let append = fun(rt, append);
                 let merged = env::State(rt.call_borrowing(append, &[original.0 as u64, log.0.0 as u64])? as O);
                 install(rt, merged.0)
             })();
