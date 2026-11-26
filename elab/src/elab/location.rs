@@ -50,7 +50,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `getNondepPropHyps` of goal `g`: the propositions without a visible value that no later
     /// declaration's type or visible value and not the target mention. Implementation details take no
     /// part, and a `have`'s value is not visible (`LocalDecl.value?` without `allowNondep`).
-    pub(super) fn nondep_prop_hyps(&mut self, g: u32) -> Vec<u32> {
+    pub(super) fn nondep_prop_hyps(&mut self, g: u32) -> R<Vec<u32>> {
         let target = self.goal_type(g);
         let locals = self.local_hyps();
         let mut candidates = rustc_hash::FxHashSet::default();
@@ -66,19 +66,19 @@ impl<C: Core> Elab<C> {
             remove_deps(self, ty, &mut candidates);
             if let Some(value) = value {
                 remove_deps(self, value, &mut candidates);
-            } else if self.m.is_prop(ty) {
+            } else if self.m.is_prop(ty)? {
                 candidates.insert(self.m.st_ref().fvar_root(x));
             }
         }
         remove_deps(self, target, &mut candidates);
-        locals.into_iter().filter(|&x| candidates.contains(&self.m.st_ref().fvar_root(x))).collect()
+        Ok(locals.into_iter().filter(|&x| candidates.contains(&self.m.st_ref().fvar_root(x))).collect())
     }
 
     /// The hypotheses and target for tactics that transform a selection in one operation (simpGoal).
     pub(super) fn simp_location_targets(&mut self, loc: &Location, g: u32) -> R<(Vec<u32>, bool)> {
         self.enter_goal(g);
         match loc {
-            Location::Wildcard => Ok((self.nondep_prop_hyps(g), true)),
+            Location::Wildcard => Ok((self.nondep_prop_hyps(g)?, true)),
             Location::Targets(hyps, target) => Ok((hyps.iter().map(|h| self.location_fvar(h)).collect::<R<_>>()?, *target)),
         }
     }

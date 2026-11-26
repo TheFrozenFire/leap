@@ -33,7 +33,7 @@ mod tests {
                 random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 random >> 32
             };
-            let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+            let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
                 is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
             for m in 0..16u32 {
                 let mut imports = Vec::new();
@@ -84,7 +84,7 @@ mod tests {
         for (name, ty) in [(class, sort), (global, ty), (local, ty)] {
             m.env.push(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
         }
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let dependency = modules.add_module(m.st.names.of("Dependency"), &[], true);
         let current = m.st.names.of("Current");
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn stand_in_retains_unaffected_closures_across_bitset_growth() {
         let mut st = Store::empty();
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let dependency = modules.add_module(st.names.of("Dependency"), &[], true);
         let source = modules.add_module(st.names.of("Source"), &[(dependency, true, true, false)], true);
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn effective_imports_follow_lean_import_rules() {
         let mut st = Store::empty();
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let dep = modules.add_module(st.names.of("Dep"), &[], true);
         let lib = modules.add_module(st.names.of("Lib"), &[(dep, false, false, false)], true);
@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn a_module_reached_again_passes_on_its_own_import_flags() {
         let mut st = Store::empty();
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let dep = modules.add_module(st.names.of("Dep"), &[], true);
         let mid = modules.add_module(st.names.of("Mid"), &[(dep, true, false, false)], true);
@@ -296,8 +296,24 @@ mod tests {
     }
 
     #[test]
+    fn import_order_and_rank_follow_the_modules_import_loads() {
+        let mut st = Store::empty();
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        let dep = modules.add_module(st.names.of("Dep"), &[], true);
+        let lib = modules.add_module(st.names.of("Lib"), &[(dep, false, false, false)], true);
+        let other = modules.add_module(st.names.of("Other"), &[(dep, true, false, false)], true);
+        let main = modules.add_module(st.names.of("Main"), &[(lib, true, false, false), (other, true, false, false)], true);
+        // `Lib`'s private import loads nothing: `Dep` is loaded through `Other`, after `Lib`.
+        let rank = modules.import_rank(main);
+        assert_eq!([lib, dep, other, main].map(|m| rank[m as usize]), [0, 1, 2, 3]);
+        let order: Vec<_> = modules.import_order(main, &modules.visible(main)).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(order, [lib, dep, other, main].map(|m| modules.name(m)));
+    }
+
+    #[test]
     fn access_levels_survive_word_boundaries_and_removal_of_the_root() {
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(),
             names: vec![].into(), by_name: Default::default(), imports: vec![].into(), is_module: vec![].into(),
             of_const: vec![].into(), form: vec![].into(), axioms: Default::default(), adopted: Default::default() };
         for m in 0..96 { modules.add_module(Name(m + 1), &[], true); }
@@ -320,7 +336,7 @@ mod tests {
     fn import_layers_match_record_replay_with_private_upgrades_and_replacements() {
         use crate::info::{Info, ALWAYS};
         let mut st = Store::empty();
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let a = modules.add_module(st.names.of("A"), &[], true);
         let mut chain = a;
@@ -434,7 +450,7 @@ mod tests {
         let all_origin = st.names.of("AllOrigin");
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
             kind: Kind::Thm { value: st.prop(), all: crate::env::Block::Alone }, unsafe_: false };
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let a = modules.add_module(origin, &[], true);
         let b = modules.add_module(realizing, &[(a, true, false, false)], true);
@@ -466,7 +482,7 @@ mod tests {
         let dependency_name = m.st.names.of("Dependency");
         let current_name = m.st.names.of("Current");
         let legacy_name = m.st.names.of("Legacy");
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(),
             names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(),
             axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
@@ -515,7 +531,7 @@ mod tests {
         let mut st = Store::empty();
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
             kind: Kind::Thm { value: st.prop(), all: crate::env::Block::Alone }, unsafe_: false };
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);
         let realizing = modules.add_module(st.names.of("Realizing"), &[], true);
@@ -542,7 +558,7 @@ mod tests {
         let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
         let origin = meta.st.names.of("Origin");
         let current = meta.st.names.of("Current");
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(),
             by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(), of_const: vec![].into(),
             form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let origin_index = modules.add_module(origin, &[], true);
@@ -585,7 +601,7 @@ mod tests {
         let mut meta = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
         let first = meta.st.names.of("First");
         let second = meta.st.names.of("Second");
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(),
             by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(),
             of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         modules.add_module(first, &[], true);
@@ -616,7 +632,7 @@ mod tests {
         let first = meta.st.names.of("First");
         let middle = meta.st.names.of("Middle");
         let current = meta.st.names.of("Current");
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(),
             by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(),
             of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let f = modules.add_module(first, &[], true);
@@ -644,7 +660,7 @@ mod tests {
         let ty = st.cnst(nat, &[]);
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty,
             kind: Kind::Def { value: st.nat_lit(0), hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);
         let realizing = modules.add_module(st.names.of("Realizing"), &[], true);
@@ -680,7 +696,7 @@ mod tests {
         use crate::meta::Meta;
         let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
         let current = meta.st.names.of("Current");
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(),
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), by_module: Default::default(), names: vec![].into(),
             by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(), of_const: vec![].into(),
             form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         modules.add_module(current, &[], true);
@@ -888,6 +904,8 @@ pub struct Modules {
     /// The module the current declarations are of (`Meta::enter_module`).
     pub current: Option<u32>,
     closures: std::rc::Rc<std::cell::RefCell<im::HashMap<(u32, ImportAccess, bool), ModuleSet, rustc_hash::FxBuildHasher>>>,
+    /// Each module's `header_modules`, computed once.
+    headers: std::rc::Rc<std::cell::RefCell<im::HashMap<u32, std::rc::Rc<[u32]>, rustc_hash::FxBuildHasher>>>,
     names: crate::shared::Shared<Vec<Name>>,
     by_name: crate::shared::Shared<FxHashMap<Name, u32>>,
     imports: crate::shared::Shared<Vec<crate::shared::Shared<Vec<Import>>>>,
@@ -948,7 +966,7 @@ impl Modules {
                 let by_name = saved.names.iter().enumerate().map(|(i, &n)| (n, i as u32)).collect();
                 let axioms = Axioms::from_indices(saved.axioms);
                 let by_module = Self::index_constants(saved.of_const.iter().copied());
-                Modules { current: None, closures: Default::default(), names: saved.names, by_name, imports: saved.imports,
+                Modules { current: None, closures: Default::default(), headers: Default::default(), names: saved.names, by_name, imports: saved.imports,
                     is_module: saved.is_module, of_const: saved.of_const, by_module, form: saved.form, axioms, adopted: saved.adopted }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -1022,7 +1040,7 @@ impl Modules {
         }
         assert_eq!(is_module.len(), imports.len(), "visibility.jsonl and imports.txt of different exports");
         let by_module = Self::index_constants(of_const.iter().copied());
-        Modules { current: None, closures: Default::default(), names: module_names.into(), by_name, imports: imports.into(), is_module: is_module.into(), of_const: of_const.into(), by_module, form: form.into(), axioms: Axioms::from_indices(deferred_axioms), adopted: adopted.into() }
+        Modules { current: None, closures: Default::default(), headers: Default::default(), names: module_names.into(), by_name, imports: imports.into(), is_module: is_module.into(), of_const: of_const.into(), by_module, form: form.into(), axioms: Axioms::from_indices(deferred_axioms), adopted: adopted.into() }
     }
     fn index_constants(owners: impl Iterator<Item = u32>) -> im::HashMap<u32, crate::shared::AppendVec<u32>, rustc_hash::FxBuildHasher> {
         let mut by_module = FxHashMap::<u32, Vec<u32>>::default();
@@ -1038,6 +1056,7 @@ impl Modules {
     /// all, meta), and whether it is a `module` file. Its index is returned.
     pub fn add_module(&mut self, name: Name, imports: &[(u32, bool, bool, bool)], is_module: bool) -> u32 {
         std::rc::Rc::make_mut(&mut self.closures);
+        std::rc::Rc::make_mut(&mut self.headers);
         let m = self.imports.len() as u32;
         assert!(self.by_name.insert(name, m).is_none(), "a second module of one name");
         self.names.push(name);
@@ -1049,6 +1068,7 @@ impl Modules {
     /// on: `m`'s constants and entries stay `m`'s, and no importer sees them. Its index is returned.
     pub fn stand_in(&mut self, m: u32) -> u32 {
         std::rc::Rc::make_mut(&mut self.closures).get_mut().retain(|_, closure| !closure.contains(m));
+        std::rc::Rc::make_mut(&mut self.headers).get_mut().retain(|_, order| !order.contains(&m));
         let n = self.imports.len() as u32;
         let name = self.names[m as usize];
         self.names.push(name);
@@ -1225,45 +1245,28 @@ impl Modules {
             .map(|m| (self.names[m as usize], v.private(m) || !self.is_module[m as usize]))
             .collect()
     }
-    /// The modules of `v` in the order Lean's `importModules` gives module `m`'s environment (`header.moduleNames`):
-    /// depth first along each module's imports in order, a module after its imports, `m` last.
-    pub fn import_order(&self, m: u32, v: &ModuleSet) -> Vec<(Name, bool)> {
-        let mut seen = vec![false; self.imports.len()];
-        let mut order = Vec::new();
-        let mut stack = vec![(m, 0usize)];
-        seen[m as usize] = true;
-        while let Some((x, k)) = stack.pop() {
-            if let Some(i) = self.imports[x as usize].get(k) {
-                stack.push((x, k + 1));
-                if !seen[i.module as usize] {
-                    seen[i.module as usize] = true;
-                    stack.push((i.module, 0));
-                }
-            } else {
-                order.push(x);
-            }
+    /// The modules module `m`'s environment has, in the order Lean's import adds them and their entries
+    /// (`importModulesCore`'s `header.modules`, `effective_imports`), `m` last.
+    pub fn header_modules(&self, m: u32) -> std::rc::Rc<[u32]> {
+        if let Some(order) = self.headers.borrow().get(&m) {
+            return order.clone();
         }
-        order.into_iter().filter(|&x| v.contains(x)).map(|x| (self.names[x as usize], v.private(x) || !self.is_module[x as usize])).collect()
+        let mut order: Vec<u32> = self.effective_imports(m).iter().map(|e| e.module).collect();
+        order.push(m);
+        let order: std::rc::Rc<[u32]> = order.into();
+        self.headers.borrow_mut().insert(m, order.clone());
+        order
     }
-    /// The position of each module in module `m`'s import order (`import_order`), `u32::MAX` for one `m` does not
-    /// import.
+    /// The modules of `v` in module `m`'s `header_modules` order, each with whether `v` sees its private part.
+    pub fn import_order(&self, m: u32, v: &ModuleSet) -> Vec<(Name, bool)> {
+        self.header_modules(m).iter().filter(|&&x| v.contains(x)).map(|&x| (self.names[x as usize], v.private(x) || !self.is_module[x as usize])).collect()
+    }
+    /// The position of each module in module `m`'s `header_modules` order, `u32::MAX` for a module `m`'s import does
+    /// not load.
     pub fn import_rank(&self, m: u32) -> Vec<u32> {
         let mut rank = vec![u32::MAX; self.imports.len()];
-        let mut next = 0;
-        let mut stack = vec![(m, 0usize)];
-        let mut seen = vec![false; self.imports.len()];
-        seen[m as usize] = true;
-        while let Some((x, k)) = stack.pop() {
-            if let Some(i) = self.imports[x as usize].get(k) {
-                stack.push((x, k + 1));
-                if !seen[i.module as usize] {
-                    seen[i.module as usize] = true;
-                    stack.push((i.module, 0));
-                }
-            } else {
-                rank[x as usize] = next;
-                next += 1;
-            }
+        for (k, &x) in self.header_modules(m).iter().enumerate() {
+            rank[x as usize] = k as u32;
         }
         rank
     }

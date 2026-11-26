@@ -538,6 +538,8 @@ pub struct Exts {
     module_idx_memo: Option<ModuleIdxMemo>,
     /// The current view's IR extension states (`irBaseExts`), by module and extension index.
     ir_states: FxHashMap<(u32, usize), State>,
+    /// The current module's sources of its IR extension states (`ir_sources`), with the owners revision they hold for.
+    ir_sources: Option<std::rc::Rc<IrSources>>,
     server_states: FxHashMap<(Name, usize, OLeanLevel), State>,
     /// Immutable image entries by physical `ModuleData` root, shared between module views.
     server_images: FxHashMap<usize, FxHashMap<String, O>>,
@@ -660,6 +662,9 @@ pub struct Exts {
     module_entries: FxHashMap<String, [FxHashMap<String, O>; 3]>,
     /// The entries each build module's `.ir` holds, by extension name.
     module_ir_entries: FxHashMap<String, FxHashMap<String, O>>,
+    /// The content hash of each build module's entries (its artifact's section), which its precompiled library is kept
+    /// by.
+    module_entries_content: FxHashMap<String, [u8; 32]>,
     /// The import layer of the dependencies and the current module's imports among the build's modules, for
     /// extensions without records.
     entries_layer: usize,
@@ -695,8 +700,9 @@ pub struct Exts {
     /// Changes of `retired`, which the views made from it follow.
     retired_revision: usize,
     /// Extension states with the retired records an epoch sees (`retired_view`), by extension index and epoch: the
-    /// module state they were made from, the `retired` revision, and the state.
-    retired_views: FxHashMap<(usize, usize), (usize, usize, State)>,
+    /// module state they were made from (held, so that it is the same state while the entry lasts), the `retired`
+    /// revision, and the state.
+    retired_views: FxHashMap<(usize, usize), (State, usize, State)>,
     /// The constants of discarded native branches (an `example`'s) by name, each with the branch's constants epoch and
     /// its private and public forms: the environments that saw the branch keep them (`retire_discarded`).
     discarded: FxHashMap<u32, Vec<(usize, [Option<State>; 2])>>,
@@ -1296,6 +1302,12 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     unsafe { *ctor_scalar(d, 5, 0) = is_module as u8 };
     let d = State(d);
     rt.host.exts.build_data.insert((m.0, private), d.clone());
+    // A module Lake precompiles runs from its native code in its importers.
+    if let (Some(decls), Some(&content)) = (module_ir_entries(rt, &text, "Lean.IR.declMapExt"), rt.host.exts.module_entries_content.get(&text)) {
+        let n = lean_name(&mut rt.host, m);
+        super::precompiled::load(rt, &text, n, decls, content);
+        dec(n);
+    }
     Ok(d)
 }
 
@@ -2482,13 +2494,13 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
     let Some(&(p, _)) = rt.host.exts.applied.get(&i) else { return Ok(s) };
     let exts = &rt.host.exts;
     let revision = exts.retired_revision;
-    if let Some((from, made, view)) = exts.retired_views.get(&(i, seen)) && *from == s.0 as usize && *made == revision {
+    if let Some((from, made, view)) = exts.retired_views.get(&(i, seen)) && from.0 == s.0 && *made == revision {
         return Ok(view.clone());
     }
     let mut visible: Vec<std::rc::Rc<super::Logged>> = exts.retired.iter()
         .filter(|r| r.epochs.iter().any(|&e| exts.sees_epoch(seen, e))).map(|r| r.record.clone()).collect();
     if visible.is_empty() {
-        rt.host.exts.retired_views.insert((i, seen), (s.0 as usize, revision, s.clone()));
+        rt.host.exts.retired_views.insert((i, seen), (s.clone(), revision, s.clone()));
         return Ok(s);
     }
     visible.sort_by_key(|r| r.id);
@@ -2513,7 +2525,7 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
         inc(imported);
         State(mk(0, &[imported, st], 0))
     };
-    rt.host.exts.retired_views.insert((i, seen), (s.0 as usize, revision, view.clone()));
+    rt.host.exts.retired_views.insert((i, seen), (s.clone(), revision, view.clone()));
     Ok(view)
 }
 
@@ -4859,8 +4871,10 @@ pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>>
     Ok(builds.into_iter().map(|n| lean_rt::name::name_string(lean_name(&mut rt.host, n))).collect())
 }
 
-/// Take what build module `module` exports (the mapped result of `module_export`) for its importers.
-pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
+/// Take what build module `module` exports (the mapped result of `module_export`, of content hash `content`) for its
+/// importers.
+pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, content: [u8; 32]) {
+    rt.host.exts.module_entries_content.insert(module.to_string(), content);
     super::drop_records(module);
     forget_record_entries(rt);
     index_module_entries(rt, module, root);
@@ -4925,7 +4939,6 @@ fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<St
     rt.host.exts.owners_revision += 1;
 }
 
-/// The value of an `IO` result (consumed), or a trap with its error.
 /// Run the Lean function `f` of an `IO` (`EStateM`) type on `args`: its value (owned), or its `IO.Error` as a trap
 /// naming `what`. Host code reads a Lean IO function's result only through this, never the result's fields.
 pub(super) fn call_io<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &str) -> R<O> {
@@ -4933,6 +4946,7 @@ pub(super) fn call_io<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &s
     est_value(rt, out, what)
 }
 
+/// The value of an `IO` result (consumed), or a trap with its error.
 pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> {
     unsafe {
         if tag(out) != 0 {
@@ -4968,6 +4982,50 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     }
     let Some(p) = persistent_ext(rt, i)? else { return trap("IR extension state of an extension that is not persistent") };
     let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+    let sources = ir_sources(rt, module)?;
+    let mut build = FxHashMap::default();
+    for (m, text, source) in &sources.build {
+        let es = match source {
+            BuildIr::Exported => module_entries(rt, *m, false, &name),
+            BuildIr::Data => module_entries(rt, *m, true, &name),
+            BuildIr::Ir => module_ir_entries(rt, text, &name).unwrap_or_else(empty_array_literal),
+        };
+        build.insert(text.clone(), es);
+    }
+    let image_table = image_entry_table(rt, i, &name)?;
+    let ir_images = &sources.ir_images;
+    let present: Vec<usize> = match ir_images {
+        Some(images) => image_table.present().iter().copied().chain(images.iter().copied()).collect(),
+        None => (0..rt.host.im.modules.len()).collect(),
+    };
+    let entries = lean_entries(rt, module, i, EntrySource::Ir, &name, &present, |rt, m| {
+        Ok(if ir_images.as_ref().is_none_or(|images| images.contains(&m)) { ir_entries(rt, m, &name) } else { image_table.get(m, false) })
+    }, &build)?;
+    let s = imported_extension_state(rt, ext, State(entries))?;
+    let object = s.0;
+    rt.host.exts.ir_states.insert((module.0, i), s);
+    Ok(object)
+}
+
+/// Where a build module's entries of an IR extension state come from (`ImportedModule.irData?`): its exported data,
+/// its private data (a file that is not a `module`, which has no `.ir`), or its `.ir`.
+enum BuildIr { Exported, Data, Ir }
+
+/// What module `module`'s IR extension states take from its header, the same for every extension: each build module
+/// it imports with where its entries come from, and the images whose IR it imports (none when every module's is).
+pub(super) struct IrSources {
+    module: Name,
+    owners_revision: usize,
+    build: Vec<(ModuleId, String, BuildIr)>,
+    ir_images: Option<FxHashSet<usize>>,
+}
+
+fn ir_sources<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<std::rc::Rc<IrSources>> {
+    if let Some(s) = &rt.host.exts.ir_sources
+        && s.module == module && s.owners_revision == rt.host.exts.owners_revision
+    {
+        return Ok(s.clone());
+    }
     // `ImportedModule.irData?`: a module's `.ir` when the import needs its IR (reached through a `meta` import,
     // imported with `import all`, or imported by a file that is not a `module`, which imports at the private level),
     // else its exported data; a file that is not a `module` has no `.ir` and gives its data. Lean's `mkIRData` makes
@@ -4980,38 +5038,23 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let needs_ir = |text: &str| ir_modules.as_ref().is_none_or(|s| s.contains(text));
     // Every build module the module imports, its IR alone included: a module reached through a private import of a
     // `meta import`ed module has no data in the importer's view, only the IR its header names.
-    let mut build = FxHashMap::default();
+    let mut build = Vec::new();
     for (src, _) in imported(rt, module)?.srcs.clone() {
         let Src::Build(n) = src else { continue };
         let text = rt.elab().m.st_ref().names.display(n).to_string();
         let m = rt.host.exts.intern_module(&text);
         let is_module = rt.elab().m.module_imports(n).is_some_and(|(is_module, _)| is_module);
-        let es = if !needs_ir(&text) {
-            module_entries(rt, m, false, &name)
-        } else if !is_module {
-            module_entries(rt, m, true, &name)
-        } else {
-            module_ir_entries(rt, &text, &name).unwrap_or_else(empty_array_literal)
-        };
-        build.insert(text, es);
+        let source = if !needs_ir(&text) { BuildIr::Exported } else if !is_module { BuildIr::Data } else { BuildIr::Ir };
+        build.push((m, text, source));
     }
-    let image_table = image_entry_table(rt, i, &name)?;
     // The images whose IR the module imports, and those that can have entries: theirs, and those of the data.
-    let ir_images: Option<FxHashSet<usize>> = ir_modules.as_ref().map(|texts| {
+    let ir_images = ir_modules.as_ref().map(|texts| {
         let indices = module_indices(rt);
         texts.iter().filter_map(|text| indices.get(text).copied()).collect()
     });
-    let present: Vec<usize> = match &ir_images {
-        Some(images) => image_table.present().iter().copied().chain(images.iter().copied()).collect(),
-        None => (0..rt.host.im.modules.len()).collect(),
-    };
-    let entries = lean_entries(rt, module, i, EntrySource::Ir, &name, &present, |rt, m| {
-        Ok(if ir_images.as_ref().is_none_or(|images| images.contains(&m)) { ir_entries(rt, m, &name) } else { image_table.get(m, false) })
-    }, &build)?;
-    let s = imported_extension_state(rt, ext, State(entries))?;
-    let object = s.0;
-    rt.host.exts.ir_states.insert((module.0, i), s);
-    Ok(object)
+    let sources = std::rc::Rc::new(IrSources { module, owners_revision: rt.host.exts.owners_revision, build, ir_images });
+    rt.host.exts.ir_sources = Some(sources.clone());
+    Ok(sources)
 }
 
 /// Lean's `setImportedEntries` leaves the extension's initial state intact and installs the

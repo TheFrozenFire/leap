@@ -149,6 +149,12 @@ impl<C: Core> Elab<C> {
 
     /// A user-visible message: Lean's `MessageData` `data` in the current local context, which Lean renders.
     pub(crate) fn msg(&mut self, data: crate::meta::msg_data::MsgData) -> MessageData {
+        self.msg_about(data, Vec::new())
+    }
+
+    /// `msg` with the declarations of the metavariables `context` in the message's metavariable context, as a
+    /// message made under their `withContext` has them.
+    pub(crate) fn msg_about(&mut self, data: crate::meta::msg_data::MsgData, context: Vec<u32>) -> MessageData {
         data.for_each_captured(&mut |msg| { self.error_text(msg); });
         let m = &self.m;
         let mut text = String::new();
@@ -158,7 +164,7 @@ impl<C: Core> Elab<C> {
         let kept = data.has_tag(&mut |n| {
             matches!(names.display(n).to_string().as_str(), "Elab.synthPlaceholder" | "Tactic.unsolvedGoals" | "lean.inductionWithNoAlts._namedError" | "trace")
         });
-        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data) }).keep_on_partial_syntax(kept)
+        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data), context }).keep_on_partial_syntax(kept)
     }
 
     /// `throwError data`.
@@ -273,10 +279,17 @@ impl<C: Core> Elab<C> {
     /// replacement `addAsAxiom` gave it (a safe axiom at its type, `axiom n : sorryAx.{1} Prop true`, or none).
     /// Elaboration keeps the declaration, as Lean's main environment keeps its preliminary constant.
     pub(crate) fn report_kernel_refusals(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<Vec<String>> {
-        use crate::kernel::worker::Fallback;
         let mut messages = Vec::with_capacity(refusals.len());
         for r in refusals {
             let name = r.name(self.m.st());
+            let suppressed = self.suppressed_decls.contains(&name);
+            if suppressed {
+                // Lean's kernel error went to a log that discards it; the declaration still falls back.
+                if let Some(i) = consts.iter().position(|c| c.name == name) {
+                    self.refusal_fallback(&r, name, consts, i);
+                }
+                continue;
+            }
             messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
             let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
             let outer = std::mem::take(&mut self.messages);
@@ -289,6 +302,15 @@ impl<C: Core> Elab<C> {
             logged?;
             self.module_messages.insert_at_kernel_mark(lines);
             let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
+            self.refusal_fallback(&r, name, consts, i);
+        }
+        Ok(messages)
+    }
+
+    /// The refused declaration `consts[i]` replaced as the kernel's refusal `r` says (`addAsAxiom`, `sorry`, dropped).
+    fn refusal_fallback(&mut self, r: &crate::kernel::worker::Refusal, name: crate::name::Name, consts: &mut Vec<crate::env::Const>, i: usize) {
+        use crate::kernel::worker::Fallback;
+        {
             match r.fallback {
                 Fallback::AtType => {
                     let c = &mut consts[i];
@@ -310,7 +332,6 @@ impl<C: Core> Elab<C> {
                 Fallback::None => drop(consts.remove(i)),
             }
         }
-        Ok(messages)
     }
 
     /// A batch of declarations went to the kernel: its refusals' messages follow the messages logged so far.
@@ -322,6 +343,9 @@ impl<C: Core> Elab<C> {
     pub(super) fn note_added(&mut self, n: crate::name::Name) {
         let reference = self.get_ref().clone();
         self.decl_refs.insert(n, reference);
+        if self.suppress_elab_errors {
+            self.suppressed_decls.insert(n);
+        }
     }
 
     /// What Lean code writes to the process's standard output or error while the module elaborates: `lean` prints it

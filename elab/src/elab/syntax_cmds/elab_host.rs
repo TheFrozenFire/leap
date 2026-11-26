@@ -369,6 +369,10 @@ impl<C: Core> Elab<C> {
     }
 
     fn apply_out(&mut self, out: Out) -> crate::meta::R<()> {
+        // `elabDeclareSyntaxCat` registers the category (`registerParserCategory`) before it elaborates anything.
+        let (categories, entries): (Vec<_>, Vec<_>) =
+            out.parser.iter().cloned().partition(|(e, _)| matches!(e, crate::parse::state::Entry::Category { .. }));
+        self.lean_meta_parser_entries(&categories)?;
         // Parser declaration attributes may inspect whether the declaration already exists.
         let mut after_attrs = Vec::new();
         for (decl, attrs) in out.attrs {
@@ -427,10 +431,19 @@ impl<C: Core> Elab<C> {
         });
         self.decl_attrs = previous;
         publication?;
+        // `declareSyntaxCatQuotParser` elaborates the category's quotation parser, compiled and registered, before the
+        // category's definition, which `addPreDefDocs` documents once it is compiled.
+        let registered = !categories.is_empty();
+        if registered {
+            self.compile_queued(self.compile_queue.len())?;
+            self.lean_meta_parser_entries(&entries)?;
+        }
         // The doc comments, as the elaboration of the definitions the command expands to adds them.
         for (decl, doc) in out.docs {
             let doc = self.command_syntax(&doc)?;
-            self.add_markdown_doc_comment(decl, doc)?;
+            // A syntax declaration's comment documents no parameters.
+            let binders = Syntax::node(self.k.null, Vec::new());
+            self.add_doc_comment(decl, doc, binders)?;
         }
         // The declarations' other attributes after type checking, before the parser attributes (applied after
         // compilation) register the parsers and their kinds.
@@ -444,11 +457,11 @@ impl<C: Core> Elab<C> {
                 }
             })?;
         }
-        // Lean's parser extension takes them up for the rest of the command's Lean code: a parser once its
-        // declaration is compiled (the parser attributes apply after compilation), the others at once.
-        let (parsers, now): (Vec<_>, Vec<_>) = out.parser.iter().cloned().partition(|(e, _)| matches!(e, crate::parse::state::Entry::Parser { .. }));
-        self.lean_meta_parser_entries(&now)?;
-        self.after_compile_parsers.extend(parsers);
+        // Otherwise Lean's parser extension takes up a parser and the node kinds it adds once the parser's
+        // declaration is compiled: the parser attribute applies after compilation, and adds them.
+        if !registered {
+            self.after_compile_parsers.extend(entries);
+        }
         for (e, k) in out.parser {
             let layer = self.m.local_entry_layer();
             self.effects.parser.push(ParserEffect::Register(e, k, layer));

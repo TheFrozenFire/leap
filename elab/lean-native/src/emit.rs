@@ -1601,8 +1601,16 @@ done:
 }
 "#;
 
-/// The LLVM IR of a module, `decls` its IR declarations, `name` and `image_hash` its identity, `image` where its IR
-/// image is mapped and its size, `symbol` its descriptor's symbol.
+/// What a module's code is compiled from: its IR image (where it is mapped and its size), whose declarations and
+/// literal objects the code refers to by offset, or the declarations of a module the host built, which the code names.
+#[derive(Clone, Copy)]
+pub enum Source {
+    Image(usize, usize),
+    Declarations,
+}
+
+/// The LLVM IR of a module, `decls` its IR declarations, `name` and `image_hash` its identity, `source` what they are
+/// read from, `symbol` its descriptor's symbol.
 /// Where a module's functions go in the library: whether each function marks that it ran (a profiling build, for the
 /// runtime's report of the functions that ran), and the functions that ran in profiled workloads, placed together
 /// (`lean_hot`) so that a run's code fills few pages.
@@ -1635,7 +1643,10 @@ pub fn exported(modules: &[(Vec<O>, (usize, usize))], indirect: &FxHashSet<Strin
     declared.into_iter().filter(|(n, (count, _))| *count == 1 && !indirect.contains(n)).map(|(n, (_, arity))| (n, arity)).collect()
 }
 
-pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls: &[O], symbol: &str, layout: &Layout) -> String {
+pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], symbol: &str, layout: &Layout) -> String {
+    // A module compiled from its declarations has no image: every declaration given is the module's, and literals are
+    // made from their bytes.
+    let image = match source { Source::Image(begin, size) => (begin, size), Source::Declarations => (0, 0) };
     let mut slots = Slots::default();
     let mut codes = Vec::new();
     for (i, &d) in decls.iter().enumerate() {
@@ -1674,7 +1685,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     // Calls of the module's own functions that the runtime runs from their IR are direct, so that LLVM can inline
     // them: a function gets native code only from its module's image, so a caller's code is installed only with its
     // callee's. A name the module declares twice stays a call through the table.
-    let in_image = |d: O| (d as usize).checked_sub(image.0).is_some_and(|o| o < image.1);
+    let in_image = |d: O| matches!(source, Source::Declarations) || (d as usize).checked_sub(image.0).is_some_and(|o| o < image.1);
     let mut declared: FxHashMap<String, usize> = FxHashMap::default();
     for (head, _, _, decl) in &codes {
         if in_image(decls[*decl]) {
@@ -1712,8 +1723,12 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     let mut funs = Vec::new();
     let mut seen = FxHashSet::default();
     for (head, code, me, decl) in &codes {
-        // Native code is installed for functions of the module's image only.
-        let Some(off) = (decls[*decl] as usize).checked_sub(image.0).filter(|&o| o < image.1) else { continue };
+        // Native code is installed for functions of the module's image only, or by name for a module compiled from its
+        // declarations.
+        let off = match source {
+            Source::Image(..) => match (decls[*decl] as usize).checked_sub(image.0).filter(|&o| o < image.1) { Some(o) => o, None => continue },
+            Source::Declarations => 0,
+        };
         let fi = funs.len();
         let fname = name_string(head.name);
         let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else { "" };
@@ -1765,7 +1780,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         let loads: Vec<String> = (0..nparams).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
         let _ = writeln!(out, "define internal i64 {}(ptr %ctx, ptr %args){section} {{\n{}\n  %r = call tailcc i64 {sym}(ptr %ctx{}{})\n  ret i64 %r\n}}\n", symbol_of(&sym_name, "#entry"),
             loads.join("\n"), if params.is_empty() { "" } else { ", " }, params.join(", "));
-        funs.push((sym_name, sym, off, head.params.len()));
+        funs.push((sym_name, sym, off, head.params.len(), head.name));
     }
     // Stubs: a slot's callee through the runtime.
     for (k, s) in slots.slots.iter().enumerate() {
@@ -1800,10 +1815,16 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     // Arrays of self-relative offsets (`lean_rt::native::rel`): the offset of a field is its target's address minus its own.
     let rel = |target: &str, at: String| format!("i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64))");
     let nf = funs.len();
-    let fty = "{ i64, i64, i64, i64 }";
-    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, sym, decl, nparams))| {
+    if matches!(source, Source::Declarations) {
+        for (i, f) in funs.iter().enumerate() {
+            cstr(&mut out, &format!("fun.name.{i}"), &encode_name(f.4), "lean_load");
+        }
+    }
+    let fty = "{ i64, i64, i64, i64, i64 }";
+    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, sym, decl, nparams, _))| {
         let at = |f: u32| format!("getelementptr ([{nf} x {fty}], ptr @funs, i64 0, i64 {i}, i32 {f})");
-        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams} }}", rel(sym, at(1)), rel(&symbol_of(n, "#entry"), at(2)))
+        let fname = match source { Source::Image(..) => "i64 0".to_string(), Source::Declarations => rel(&format!("@fun.name.{i}"), at(4)) };
+        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams}, {fname} }}", rel(sym, at(1)), rel(&symbol_of(n, "#entry"), at(2)))
     }).collect();
     let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_load\"", fun_entries.join(", "));
     let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {
