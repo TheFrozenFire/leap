@@ -298,7 +298,7 @@ impl super::phm::Keys for ExprKeys {
 fn parent_insert<C: Core>(rt: &mut Rt<H<C>>, parents: O, parent: O) -> R<O> {
     let mut cursor = parents;
     while !is_scalar(cursor) {
-        if terms::eq(rt, unsafe { Ref::from_raw(parent) }, unsafe { Ref::from_raw(unsafe { ctor_get(cursor, 0) }) }, false)? {
+        if terms::eq(rt, unsafe { Ref::from_raw(parent).cast() }, unsafe { Ref::from_raw(unsafe { ctor_get(cursor, 0) }).cast() }, false)? {
             inc(parents);
             return Ok(parents);
         }
@@ -329,7 +329,7 @@ lean_rt::prim! {
         let state = ctor_get(goal, 0);
         let map = ctor_get(state, 3);
         let hash = (root as usize >> 3) as u64;
-        let parents = super::phm::phm_find(Ref::from_raw(map), hash, |other| Ok::<_, lean_rt::interp::Trap>(root == other.raw()))?.map_or(bx(0), |(_, value)| value.raw());
+        let parents = super::phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(map).cast() }, hash, |other| Ok::<_, lean_rt::interp::Trap>(root == other.raw()))?.map_or(bx(0), |(_, value)| value.raw());
         let parents = match parent_insert(rt, parents, parent.borrow().raw()) {
             Ok(value) => value,
             Err(err) => { dec(found); return Err(err); }
