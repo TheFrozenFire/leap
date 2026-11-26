@@ -757,6 +757,8 @@ pub struct Opts {
     pub skip_assigned_instances: bool,
     /// `tactic.hygienic`
     pub tactic_hygienic: bool,
+    /// `debug.terminalTacticsAsSorry`
+    pub terminal_tactics_as_sorry: bool,
     pub legacy_do: bool,
     /// `tactic.simp.trace`
     pub simp_trace: bool,
@@ -852,6 +854,7 @@ impl Default for Opts {
             synth_max_size: 128,
             hygiene: true,
             tactic_hygienic: true,
+            terminal_tactics_as_sorry: false,
             legacy_do: false,
             simp_trace: false,
             warn_simp_var_head: true,
@@ -961,6 +964,7 @@ impl Opts {
             "hygiene" => self.hygiene = on,
             "tactic.skipAssignedInstances" => self.skip_assigned_instances = on,
             "tactic.hygienic" => self.tactic_hygienic = on,
+            "debug.terminalTacticsAsSorry" => self.terminal_tactics_as_sorry = on,
             "backward.do.legacy" => self.legacy_do = on,
             "tactic.simp.trace" => self.simp_trace = on,
             "warning.simp.varHead" => self.warn_simp_var_head = on,

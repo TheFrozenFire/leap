@@ -3851,6 +3851,7 @@ def insertRealizationContext (m : NameMap α) (n : Name) (ctx : α) : NameMap α
 
 /-- The option values used by native primitives in a realization's fresh meta state. -/
 def realizationNativeOptions (opts : Options) : Array String := #[
+  toString (Lean.Meta.debug.terminalTacticsAsSorry.get opts),
   toString (backward.isDefEq.respectTransparency.get opts),
   toString (backward.isDefEq.respectTransparency.types.get opts),
   toString (maxSynthPendingDepth.get opts), toString (autoImplicit.get opts),
