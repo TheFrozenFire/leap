@@ -706,12 +706,12 @@ mod tests {
         let ty = meta.st.prop();
         meta.add_const(Const { name: foo, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
         let class = meta.st.cnst(foo, &[]);
-        assert_eq!(meta.is_class(class), None);
+        assert_eq!(meta.is_class(class).unwrap(), None);
         let before = meta.environment_checkpoint();
         meta.add_entry(&crate::record::Record::Class { name: foo, out_params: vec![], out_level_params: vec![] });
-        assert_eq!(meta.is_class(class), Some(foo));
+        assert_eq!(meta.is_class(class).unwrap(), Some(foo));
         meta.restore_environment(&before);
-        assert_eq!(meta.is_class(class), None);
+        assert_eq!(meta.is_class(class).unwrap(), None);
     }
 }
 

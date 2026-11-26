@@ -1107,6 +1107,16 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// A dependency's command elaborator of declarations, given locally, elaborates a declaration named `A.b` inside
+/// namespace `A`, as `expandNamespacedDeclaration` expands it before command elaborators run.
+#[test]
+fn namespaced_declaration_reaches_user_elaborator_in_its_namespace() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/namespaced_declaration_elab.lean")),
+        ("CompPoly", include_str!("fixtures/namespaced_declaration_user_elab.lean")),
+    ]);
+}
+
 /// A synchronous `addDecl` of a decidability instance applied to its arguments in the wrong order is refused, as
 /// stock refuses it, for a concrete instance and for an instance hypothesis over a relation; in order, it is accepted.
 /// Lean code's synchronous `addDecl` of `Nat.decLt` with its arguments swapped, at a `Π` type and at `DecidableRel`,
@@ -1175,6 +1185,12 @@ fn convert_ignores_instance_failures_in_lean_elaborators() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_ignored_instance_failure.lean"))]);
 }
 
+/// `simp` refuses a rewrite whose proof keeps an assignable universe metavariable.
+#[test]
+fn simp_refuses_rewrites_leaving_universe_metavariables() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_level_mvar_rewrite.lean"))]);
+}
+
 /// A structure named `A.B` elaborates inside namespace `A` through its last attribute: `mk_iff` names its theorem
 /// there.
 #[test]
@@ -1232,4 +1248,17 @@ fn split_ifs_does_not_reuse_then_branch_results() {
 #[test]
 fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
+}
+
+/// Lean code's `addDecl` exports a private declaration as is under `backward.privateInPublic`: a private definition's
+/// `simps` lemma is visible to public declarations.
+#[test]
+fn private_in_public_lean_add_decl() {
+    check_project(&[("CompPoly", include_str!("fixtures/private_in_public_simps.lean"))]);
+}
+
+/// A term postpones when its expected type's reducible weak head normal form is a metavariable application.
+#[test]
+fn postpone_at_reducible_mvar_head() {
+    check_project(&[("CompPoly", include_str!("fixtures/postpone_reducible_mvar_head.lean"))]);
 }

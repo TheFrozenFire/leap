@@ -73,8 +73,8 @@ impl<C: Core> Elab<C> {
 
     /// `classifyType`.
     fn classify_type(&mut self, ty: Expr) -> R<Label> {
-        let (_, t) = self.m.forall_telescope_reducing(ty);
-        let t = self.m.whnf(t);
+        let (_, t) = self.m.forall_telescope_reducing(ty)?;
+        let t = self.m.whnf(t)?;
         let (eq, iff) = (self.m.n("Eq"), self.m.n("Iff"));
         let (f, args) = self.m.st_ref().app_args(t);
         let head = self.m.st_ref().const_name(f);

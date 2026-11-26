@@ -87,7 +87,7 @@ impl<C: Core> Elab<C> {
         goals[0] = ng;
         // `MVarId.refl`.
         let t = self.goal_type(ng);
-        let t = self.m.whnf_r(t);
+        let t = self.m.whnf_r(t)?;
         let (f, args) = self.m.st_ref().app_args(t);
         if !self.m.st_ref().is_const_of(f, self.m.k().eq) || args.len() != 3 {
             return err("ac_rfl: equality expected");
@@ -114,7 +114,7 @@ impl<C: Core> Elab<C> {
         }
         let Some(pc) = self.ac_pre_context(op)? else { return Ok(done) };
         let (proof, tgt) = self.ac_norm_proof(&pc, l, r)?;
-        Ok(Step::Done(SRes { expr: tgt, proof: Some(proof) }))
+        Ok(Step::Done(SRes::new(tgt, Some(proof))))
     }
 
     /// `bin op l r`: an application of a function to two arguments.
@@ -138,7 +138,7 @@ impl<C: Core> Elab<C> {
     /// `preContext`: the operator's `Associative`, `Commutative` and `IdempotentOp` instances.
     fn ac_pre_context(&mut self, op: Expr) -> R<Option<PreContext>> {
         let t = self.m.infer(op)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let E::Pi(_, _, alpha, _) = self.m.st_ref().get(t) else { return Ok(None) };
         if self.m.st_ref().ex.lbr(alpha) > 0 {
             return Ok(None);

@@ -422,7 +422,7 @@ impl<C: Core> Elab<C> {
         for p in perm {
             match p {
                 Some(k) => {
-                    let (ys, t2) = self.forall_bounded_clean(t, 1);
+                    let (ys, t2) = self.forall_bounded_clean(t, 1)?;
                     if ys.len() != 1 {
                         return err("FixedParamPerm.forallTelescope: not a function type");
                     }
@@ -433,7 +433,7 @@ impl<C: Core> Elab<C> {
                     if xs.iter().all(|x| x.is_some()) {
                         break;
                     }
-                    let w = self.m.whnf(t);
+                    let w = self.m.whnf(t)?;
                     let E::Pi(_, _, _, b) = self.m.st_ref().get(w) else { return err("FixedParamPerm.forallTelescope: not a function type") };
                     // The body may mention the varying parameter only if a later fixed parameter's type does,
                     // which the analysis rules out.
@@ -469,7 +469,7 @@ impl<C: Core> Elab<C> {
                 }
                 let saved = self.m.lctx();
                 let r = (|| {
-                    let (ys, body) = if lambda { self.lambda_bounded(e, 1) } else { self.forall_bounded(e, 1) };
+                    let (ys, body) = if lambda { self.lambda_bounded(e, 1) } else { self.forall_bounded(e, 1)? };
                     if ys.len() != 1 {
                         return err("FixedParamPerm.instantiate: too few binders");
                     }
