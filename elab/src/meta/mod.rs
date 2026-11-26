@@ -1157,6 +1157,10 @@ impl Undone {
             self.0.pop();
         }
     }
+    /// The ranges below `n`.
+    fn below(&self, n: u32) -> Vec<(u32, u32)> {
+        self.0.iter().filter(|&&(s, _)| s < n).map(|&(s, e)| (s, e.min(n))).collect()
+    }
     /// Whether ID `id` was undone.
     pub fn contains(&self, id: u32) -> bool {
         if self.0.last().is_none_or(|&(_, e)| e <= id) { return false; }
@@ -1164,6 +1168,10 @@ impl Undone {
         self.0.get(i).is_some_and(|&(s, _)| s <= id)
     }
 }
+
+/// The undone metavariable and universe metavariable IDs among those a saved state had (`Meta::undone_below`).
+#[derive(Clone, PartialEq, Debug)]
+pub struct UndoneBelow(Vec<(u32, u32)>, Vec<(u32, u32)>);
 
 pub struct DepthScope {
     saved: Saved,
@@ -2513,6 +2521,24 @@ impl Meta {
             Undo::LAssign(m, _) | Undo::LReassign(m, _) => Some(m),
             _ => None,
         }).collect())
+    }
+    /// The undone IDs among the metavariables and universe metavariables of `s`, for `grew_since`.
+    pub fn undone_below(&self, s: &Saved) -> UndoneBelow {
+        UndoneBelow(self.undone.0.below(s.mvars), self.undone.1.below(s.lmvars))
+    }
+    /// Whether the state extends `s` by new metavariables and new assignments alone: the trail kept `s`, none of the
+    /// metavariables of `s` was undone since (`undone`, what `undone_below` gave at `s`), and the trail since assigns
+    /// those only anew, without assigning one again, redeclaring, renaming or changing the kind of one.
+    pub fn grew_since(&self, s: &Saved, undone: &UndoneBelow) -> bool {
+        if s.trail > self.trail.len() || self.floor_since(s) != s.trail || self.undone_below(s) != *undone {
+            return false;
+        }
+        self.trail[s.trail..].iter().all(|u| match *u {
+            Undo::Assign(_) | Undo::Zeta(_) | Undo::Delayed(_, None) | Undo::LAssign(_, None) => true,
+            Undo::SetAssignment(m, _) | Undo::Delayed(m, Some(_)) | Undo::Kind(m, _) | Undo::UserName(m, _)
+            | Undo::Reassign(m, _) | Undo::Redeclare(m, _) => m >= s.mvars,
+            Undo::LAssign(m, Some(_)) | Undo::LReassign(m, _) | Undo::LRedeclare(m, _) => m >= s.lmvars,
+        })
     }
     /// The lowest point the trail went down to since `s` was saved.
     fn floor_since(&self, s: &Saved) -> usize {
