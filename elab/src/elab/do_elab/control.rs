@@ -363,10 +363,10 @@ impl<C: Core> Elab<C> {
         let ty = self.m.instantiate_mvars(ty);
         let ty = self.whnf_d(ty)?;
         let E::App(_, alpha) = self.m.st_ref().get(ty) else {
-            return self.reject_forwarder(head, "its return type ", Some(ty), " is not of the form `m α`");
+            return self.reject_forwarder(head, crate::md!["its return type `", ty, "` is not of the form `m α`"]);
         };
         let E::MVar(alpha) = self.m.st_ref().get(alpha) else {
-            return self.reject_forwarder(head, "its return type pins `α` to a concrete type", None, "");
+            return self.reject_forwarder(head, "its return type pins `α` to a concrete type".into());
         };
         let outer = self.m.lctx();
         let result = (|| {
@@ -375,11 +375,11 @@ impl<C: Core> Elab<C> {
             let body = self.m.instantiate_mvars(body);
             let body = self.whnf_d(body)?;
             if !self.m.is_def_eq(ty, body)? {
-                return self.reject_forwarder(head, "the forwarded body's `α` differs from the wrapper's return `α`", None, "");
+                return self.reject_forwarder(head, "the forwarded body's `α` differs from the wrapper's return `α`".into());
             }
             for input in inputs {
                 if let Some(ty) = self.forward_input_type(input, alpha)? {
-                    return self.reject_forwarder(head, "`α` appears in the forwarded body's input type ", Some(ty), "");
+                    return self.reject_forwarder(head, crate::md!["`α` appears in the forwarded body's input type `", ty, "`"]);
                 }
             }
             self.m.set_lctx(outer);
@@ -390,7 +390,7 @@ impl<C: Core> Elab<C> {
                 if self.m.fdecl(self.m.fvar_id(param)).bi != BI::Default { continue; }
                 let arg = self.m.instantiate_mvars(arg);
                 if arg != slot && let Some(ty) = self.forward_input_type(arg, alpha)? {
-                    return self.reject_forwarder(head, "`α` appears in an applied explicit argument of type ", Some(ty), "");
+                    return self.reject_forwarder(head, crate::md!["`α` appears in an applied explicit argument of type `", ty, "`"]);
                 }
             }
             Ok(())
@@ -405,12 +405,11 @@ impl<C: Core> Elab<C> {
         Ok(self.m.st_ref().expr_mvars([instantiated]).contains(&alpha).then_some(ty))
     }
 
-    fn reject_forwarder(&mut self, head: &Syntax, prefix: &'static str, ty: Option<Expr>, suffix: &'static str) -> R<()> {
-        let wrapper = head.text(&self.m.st_ref().names);
-        let arg = ty.map(|ty| format!("`{}`", self.show(ty))).unwrap_or_default();
-        let text = format!("`{wrapper}` is not a valid `do←` wrapper: {prefix}{arg}{suffix}. The wrapper must have type `(… → m α) → m α` for some `α` that is universally quantified in the wrapper's signature and does not appear elsewhere.");
-        let msg = crate::meta::Msg::ForwardHint { head: head.clone(), prefix, ty, suffix };
-        Err(crate::meta::Ex::Error(self.structured_message(text, msg)))
+    fn reject_forwarder(&mut self, head: &Syntax, reason: crate::meta::msg_data::MsgData) -> R<()> {
+        self.throw_msg(crate::md![
+            "`", crate::meta::msg_data::MsgData::Syntax(head.clone()), "` is not a valid `do←` wrapper: ", reason,
+            ". The wrapper must have type `(… → m α) → m α` for some `α` that is universally quantified in the wrapper's signature and does not appear elsewhere.",
+        ])
     }
 
     /// `elabDoTry`.

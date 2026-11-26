@@ -3335,7 +3335,7 @@ pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
 /// borrowed).
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usize> {
     let owners: Vec<String> = rt.host.exts.build_ir_owners.get(&NameKey(n))?.iter().map(|&m| rt.host.exts.module_name(m).to_string()).collect();
-    let owners: Vec<Name> = owners.iter().map(|m| rt.elab().m.st().names.of(m)).collect();
+    let owners: Vec<Name> = owners.iter().map(|m| crate::meta::discr::parse_name(&mut rt.elab().m.st().names, m)).collect();
     let header = &rt.host.exts.headers[&module.0];
     owners.iter().filter_map(|m| header.by_native_module.get(m).copied()).min()
 }
@@ -4568,12 +4568,16 @@ fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     if seen == n {
         return Ok(s);
     }
+    let pending = pending_scope_ops(&rt.host.exts.scope_log[seen..]);
     rt.host.exts.scope_seen.insert(i, n);
+    if pending.is_empty() {
+        return Ok(s);
+    }
     let r = rt.call(rt.host.fns.scoped_exts_ref, &[])? as O;
     let exts = unsafe { *cell_val(r) };
     let Some(ext) = (0..unsafe { array_size(exts) }).map(|k| unsafe { array_get(exts, k) })
         .find(|&e| ext_idx(unsafe { ctor_get(ctor_get(e, 1), 0) }) == i) else { return Ok(s) };
-    let ops: Vec<O> = rt.host.exts.scope_log[seen..].to_vec().into_iter().map(|op| {
+    let ops: Vec<O> = pending.into_iter().map(|op| {
         let (code, ns, depth) = match op {
             ScopeOp::Push => (0, Name::ANON, 0),
             ScopeOp::Pop => (1, Name::ANON, 0),
@@ -4593,6 +4597,33 @@ fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let s = install_state(rt, i, State::retain(s), "scope")?;
     dec(env1);
     Ok(s)
+}
+
+/// An extension only needs a scope it observed or one still open. In a suffix it has not read,
+/// a push and its matching pop cancel unless a delimiter change inside reached an enclosing scope.
+fn pending_scope_ops(ops: &[ScopeOp]) -> smallvec::SmallVec<[ScopeOp; 8]> {
+    let mut needed = smallvec::SmallVec::new();
+    let mut opened = smallvec::SmallVec::<[Option<usize>; 8]>::new();
+    for &op in ops {
+        match op {
+            ScopeOp::Push => opened.push(Some(needed.len())),
+            ScopeOp::Pop => {
+                if let Some(Some(start)) = opened.pop() {
+                    needed.truncate(start);
+                    continue;
+                }
+            }
+            ScopeOp::DelimitsLocal(depth) => {
+                // Every affected scope above the deepest one encloses only part of this change.
+                for start in opened.iter_mut().rev().take(depth.saturating_sub(1)) {
+                    *start = None;
+                }
+            }
+            ScopeOp::Activate(_) => {}
+        }
+        needed.push(op);
+    }
+    needed
 }
 
 /// A scope change of [`scope_op`].
