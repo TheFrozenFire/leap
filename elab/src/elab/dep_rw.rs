@@ -86,7 +86,7 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let (e_new, prf, new) = self.with_synthesize(|el| el.dep_rewrite(target, rule, symm, cast_mode))?;
-        self.replace_target_eq(g, target, e_new, prf, new, goals)?;
+        self.replace_target_eq(g, e_new, prf, new, goals)?;
         let g = self.main_goal(goals)?;
         let t = self.goal_type(g);
         let t2 = self.cleanup_casts(t)?;
