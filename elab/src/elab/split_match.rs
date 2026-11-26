@@ -3,18 +3,54 @@
 //! rewritten by its equation (or reduced).
 use super::Elab;
 use super::goal::FVarSubst;
+use super::lean_meta::traces::Part as TracePart;
+use crate::meta::trace::Class as TraceClass;
 use super::simp::{SimpCfg, SimpCtx, UnfoldPre};
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{R, err};
+use crate::meta::{Ex, R, msg_data::MsgData};
 use crate::name::Name;
+
+pub(super) enum SplitMatchError {
+    DiscrGeneralization,
+    Elaboration(Ex),
+}
+
+impl From<Ex> for SplitMatchError {
+    fn from(ex: Ex) -> Self { Self::Elaboration(ex) }
+}
 
 impl<C: Core> Elab<C> {
     /// Lean's `splitMatch`: the goal `g` split on the matcher application `e`.
     pub(super) fn split_match(&mut self, g: u32, e: Expr) -> R<Goals> {
+        match self.split_match_core(g, e) {
+            Ok(goals) => Ok(goals),
+            Err(SplitMatchError::DiscrGeneralization) => self.throw_msg(Self::split_discr_error(e)),
+            Err(SplitMatchError::Elaboration(ex)) => Err(ex),
+        }
+    }
+
+    pub(super) fn split_discr_error(e: Expr) -> MsgData {
+        crate::md![
+            "`split` tactic failed to generalize discriminant(s) at", MsgData::indent_expr(e),
+            "\nresulting expression was not type correct\npossible solution: generalize discriminant(s) manually before using `split`",
+        ]
+    }
+
+    fn split_internal_error(&mut self, msg: MsgData) -> Ex {
+        Ex::Error(self.msg(crate::md![msg, MsgData::note(
+            "This error typically occurs when the `split` tactic's internal functions have been used in a new metaprogram"
+        )]))
+    }
+
+    pub(super) fn split_match_core(&mut self, g: u32, e: Expr) -> Result<Goals, SplitMatchError> {
         self.goal_type(g);
-        let Some(app) = self.match_matcher_app(e, false) else { return err("split: match application expected") };
+        let Some(app) = self.match_matcher_app(e, false) else {
+            return Err(self.split_internal_error(crate::md![
+                "Internal error in `split` tactic: Match application expected", MsgData::indent_expr(e),
+            ]).into());
+        };
         let eqns = self.match_eqns(app.matcher_name)?;
         let gs = self.apply_match_splitter(g, app.matcher_name, &app.matcher_levels, &app.params, &app.discrs)?;
         let arity = app.params.len() + 1 + app.discrs.len() + app.alts.len();
@@ -26,22 +62,53 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `applyMatchSplitter`.
-    fn apply_match_splitter(&mut self, g: u32, matcher: Name, us: &[crate::level::Level], params: &[Expr], discrs: &[Expr]) -> R<Goals> {
-        let Some(info) = self.m.info().matchers.get(&matcher).cloned() else { return err("split: not a matcher") };
+    fn apply_match_splitter(&mut self, g: u32, matcher: Name, us: &[crate::level::Level], params: &[Expr], discrs: &[Expr]) -> Result<Goals, SplitMatchError> {
+        let Some(info) = self.m.info().matchers.get(&matcher).cloned() else {
+            return Err(self.split_internal_error(crate::md![
+                "Internal error in `split` tactic: `", MsgData::Name(matcher),
+                "` is not an auxiliary declaration used to encode `match`-expressions",
+            ]).into());
+        };
         let eqns = self.match_eqns(matcher)?;
         self.goal_type(g);
         let splitter_pre = self.m.st().cnst(eqns.splitter, us);
         let splitter_pre = self.m.st().apps(splitter_pre, params);
         let t = self.m.infer(splitter_pre)?;
         let t = self.m.whnf_forall(t);
-        let E::Pi(_, _, motive_type, _) = self.m.st_ref().get(t) else { return err("split: the splitter takes no motive") };
+        let E::Pi(_, _, motive_type, _) = self.m.st_ref().get(t) else {
+            return Err(Ex::error("split: the splitter takes no motive").into());
+        };
+        let debug = self.m.opts().trace_meta.enabled(TraceClass::SplitDebug);
+        if debug {
+            self.capture_trace("split.debug", &[TracePart::Text("applyMatchSplitter\n"), TracePart::Goal(g)])?;
+        }
         let (discrs, g) = self.generalize_match_prop_discrs(g, discrs)?;
+        if debug {
+            self.capture_trace("split.debug", &[TracePart::Text("after generalizeMatchPropDiscrs\n"), TracePart::Goal(g)])?;
+        }
         let (discr_ids, discr_eqs, g) = self.generalize_match_discrs(g, matcher, motive_type, &discrs)?;
+        if debug {
+            self.capture_trace("split.debug", &[TracePart::Text("after generalizeMatchDiscrs\n"), TracePart::Goal(g)])?;
+        }
         self.goal_type(g);
         let targets: Vec<Expr> = discr_ids.iter().map(|&x| self.m.st().fvar(x)).collect();
         let g = self.generalize_targets_eq(g, motive_type, &targets)?;
+        if debug {
+            self.goal_type(g);
+            let mut parts = vec![TracePart::Text("discrEqs after generalizeTargetsEq: [")];
+            for (i, x) in discr_eqs.iter().enumerate() {
+                if i > 0 { parts.push(TracePart::Text(", ")); }
+                parts.push(TracePart::Expr(self.m.st().fvar(*x)));
+            }
+            parts.push(TracePart::Text("]"));
+            self.capture_trace("split.debug", &parts)?;
+            self.capture_trace("split.debug", &[TracePart::Text("after generalize\n"), TracePart::Goal(g)])?;
+        }
         let num_eqs = discrs.len();
         let (new_ids, g) = self.intro_n(g, discrs.len(), &[], false, false)?;
+        if debug {
+            self.capture_trace("split.debug", &[TracePart::Text("after introN\n"), TracePart::Goal(g)])?;
+        }
         let discrs_new: Vec<Expr> = new_ids.iter().map(|&x| self.m.st().fvar(x)).collect();
         let mvar_type = self.goal_type(g);
         let elim_univ = self.m.get_level(mvar_type)?;
@@ -50,7 +117,10 @@ impl<C: Core> Elab<C> {
             Some(p) => us[p as usize] = elim_univ,
             None => {
                 if elim_univ != crate::level::LevelStore::ZERO {
-                    return err("`split` tactic failed to split a match-expression: the splitter can only eliminate into `Prop`");
+                    return Err(Ex::Error(self.msg(crate::md![
+                        "`split` tactic failed to split a match-expression: The splitter auxiliary theorem `",
+                        MsgData::ConstName(eqns.splitter), "` can only eliminate into `Prop`",
+                    ])).into());
                 }
             }
         }
@@ -60,18 +130,31 @@ impl<C: Core> Elab<C> {
         let splitter = self.m.st().app(splitter, motive);
         let splitter = self.m.st().apps(splitter, &discrs_new);
         self.m.check(splitter)?;
+        if debug {
+            self.capture_trace("split.debug", &[TracePart::Text("after check splitter")])?;
+        }
         let gs = self.apply_n(g, splitter, eqns.eqn_names.len(), true)?;
         let num_discr_eqs = info.discr_hnames.iter().filter(|h| h.is_some()).count();
         let mut out = Vec::new();
         for (i, g) in gs.into_iter().enumerate() {
             let ai = &eqns.splitter_info.alt_infos[i];
             let g = if ai.has_unit_thunk {
+                if debug {
+                    let message = format!("introducing unit param for alt {i}");
+                    self.capture_trace("split.debug", &[TracePart::Text(&message)])?;
+                }
                 let (xs, g) = self.intro_n(g, 1, &[], false, false)?;
                 self.try_clear(g, xs[0])
             } else {
                 self.intro_n(g, (ai.num_fields + ai.num_overlaps) as usize, &[], false, false)?.1
             };
+            if debug {
+                self.capture_trace("split.debug", &[TracePart::Text("before unifyEqs\n"), TracePart::Goal(g)])?;
+            }
             if let Some((g, fsub)) = self.unify_eqs(num_discr_eqs + num_eqs, g, FVarSubst::default(), None)? {
+                if debug {
+                    self.capture_trace("split.debug", &[TracePart::Text("after unifyEqs\n"), TracePart::Goal(g)])?;
+                }
                 out.push(self.subst_discr_eqs(g, fsub, &discr_eqs)?);
             }
         }
@@ -97,16 +180,19 @@ impl<C: Core> Elab<C> {
     /// Lean's `generalizeMatchDiscrs`: each discriminant a variable, the target's `match`es on the discriminants
     /// made `match`es on fresh variables `x` with equations `discr = x` (an alternative's own equation `discr =
     /// pattern` then `x = pattern`, its uses `h.trans h'`); the new variables, the equations, and the goal.
-    fn generalize_match_discrs(&mut self, g: u32, matcher: Name, motive_type: Expr, discrs: &[Expr]) -> R<(Vec<u32>, Vec<u32>, u32)> {
+    fn generalize_match_discrs(&mut self, g: u32, matcher: Name, motive_type: Expr, discrs: &[Expr]) -> Result<(Vec<u32>, Vec<u32>, u32), SplitMatchError> {
         if discrs.iter().all(|&d| matches!(self.m.st_ref().get(d), E::FVar(_))) {
+            if self.m.opts().trace_meta.enabled(TraceClass::SplitDebug) {
+                self.capture_trace("split.debug", &[TracePart::Text("no need to generalize discriminants, all are fvars")])?;
+            }
             return Ok((discrs.iter().map(|&d| self.m.fvar_id(d)).collect(), Vec::new(), g));
         }
-        let Some(info) = self.m.info().matchers.get(&matcher).cloned() else { return err("split: not a matcher") };
+        let info = self.m.info().matchers.get(&matcher).cloned().expect("known matcher");
         let num_discr_eqs = info.discr_hnames.iter().filter(|h| h.is_some()).count();
         let arity = info.num_params as usize + 1 + info.num_discrs as usize + info.alt_num_params.len();
         let target = self.goal_type(g);
         let saved = self.m.lctx();
-        let r = (|| {
+        let r = (|| -> Result<_, SplitMatchError> {
             let (discr_vars, _) = self.m.forall_telescope(motive_type);
             // `withEqs`.
             let mut eqs = Vec::new();
@@ -124,13 +210,19 @@ impl<C: Core> Elab<C> {
             let mut found = false;
             let new_target = self.split_new_target(target, matcher, arity, discrs, &discr_vars, &eqs, &info, num_discr_eqs, &mut found)?;
             if !found {
-                return err("Internal error in `split` tactic: Failed to find match-expression discriminants");
+                return Err(self.split_internal_error("Internal error in `split` tactic: Failed to find match-expression discriminants".into()).into());
             }
             let mut bs = discr_vars.clone();
             bs.extend(eqs.iter().copied());
             let t = self.m.mk_forall(&bs, new_target)?;
-            if self.m.check(t).is_err() {
-                return err("`split` tactic failed to generalize discriminant(s): resulting expression was not type correct; possible solution: generalize discriminant(s) manually before using `split`");
+            if let Err(ex) = self.m.check(t) {
+                if self.m.opts().trace_meta.enabled(TraceClass::SplitDebug) {
+                    self.capture_trace("split.debug", &[
+                        TracePart::Text("targetNew not type correct:"), TracePart::Indent(t),
+                        TracePart::Text("\n"), TracePart::Exception(&ex),
+                    ])?;
+                }
+                return Err(SplitMatchError::DiscrGeneralization);
             }
             Ok((t, rfls))
         })();
@@ -141,6 +233,9 @@ impl<C: Core> Elab<C> {
         let v = self.m.st().apps(v, &rfls);
         self.m.assign(g, v);
         let ng = self.mvar_id(ng);
+        if self.m.opts().trace_meta.enabled(TraceClass::SplitDebug) {
+            self.capture_trace("split.debug", &[TracePart::Text("targetNew:\n"), TracePart::Goal(ng)])?;
+        }
         let (discrs2, ng) = self.intro_n(ng, discrs.len(), &[], false, true)?;
         let (eqs2, ng) = self.intro_n(ng, discrs.len(), &[], false, true)?;
         Ok((discrs2, eqs2, ng))
@@ -151,7 +246,7 @@ impl<C: Core> Elab<C> {
     fn split_new_target(&mut self, e: Expr, matcher: Name, arity: usize, discrs: &[Expr], vars: &[Expr], eqs: &[Expr], info: &crate::info::MatcherInfo, num_discr_eqs: usize, found: &mut bool) -> R<Expr> {
         let (f, args) = self.m.st_ref().app_args(e);
         let args = args.to_vec();
-        if self.m.st_ref().const_name(f) == Some(matcher) && args.len() == arity {
+        if self.m.st_ref().const_name(f) == Some(matcher) && args.len() >= arity {
             let np = info.num_params as usize + 1;
             let nd = info.num_discrs as usize;
             // `matcherDiscr == discr`: `Expr.eqv`, up to binder names.
@@ -159,7 +254,7 @@ impl<C: Core> Elab<C> {
                 *found = true;
                 let mut new_args = args.clone();
                 new_args[np..np + nd].copy_from_slice(vars);
-                for (i, &alt) in args[np + nd..].iter().enumerate() {
+                for (i, &alt) in args[np + nd..arity].iter().enumerate() {
                     let alt_num_params = info.alt_num_params[i] as usize;
                     let saved = self.m.lctx();
                     let r = (|| {
@@ -171,8 +266,11 @@ impl<C: Core> Elab<C> {
                             b = body;
                         }
                         let body = self.m.st().instantiate_rev(b, &xs);
-                        if xs.len() < alt_num_params || xs.len() < num_discr_eqs {
-                            return err("Internal error in `split` tactic: Encountered an unexpected `match` expression alternative");
+                        if xs.len() < alt_num_params || alt_num_params < num_discr_eqs {
+                            return self.throw_msg(crate::md![
+                                "Internal error in `split` tactic: Encountered an unexpected `match` expression alternative",
+                                MsgData::note("This error typically occurs when the `match` expression has been constructed using metaprogramming."),
+                            ]);
                         }
                         let inner = self.split_new_target(body, matcher, arity, discrs, vars, eqs, info, num_discr_eqs, found)?;
                         let body = self.m.mk_lambda(&xs[alt_num_params..], inner)?;
@@ -194,13 +292,17 @@ impl<C: Core> Elab<C> {
                             let (af, aa) = self.m.st_ref().app_args(hd.ty);
                             let (ea, aa) = (ea.to_vec(), aa.to_vec());
                             let heq = self.m.n("HEq");
-                            let is_heq = self.m.st_ref().const_name(ef) == Some(heq) && self.m.st_ref().const_name(af) == Some(heq);
+                            let eq_name = self.m.n("Eq");
+                            let (ef, af) = (self.m.st_ref().const_name(ef), self.m.st_ref().const_name(af));
+                            let is_heq = ef == Some(heq) && af == Some(heq) && ea.len() == 4 && aa.len() == 4;
                             let new_ty = if is_heq {
                                 self.mk_heq_of(ea[2], ea[3], aa[2], aa[3])?
-                            } else if ea.len() == 3 && aa.len() == 3 {
+                            } else if ef == Some(eq_name) && af == Some(eq_name) && ea.len() == 3 && aa.len() == 3 {
                                 self.mk_eq(ea[2], aa[2])?
                             } else {
-                                return err("Internal error in `split` tactic: Encountered unexpected auxiliary equalities created to generalize `match`-expression discriminant");
+                                return Err(self.split_internal_error(
+                                    "Internal error in `split` tactic: Encountered unexpected auxiliary equalities created to generalize `match`-expression discriminant".into()
+                                ));
                             };
                             let hn = self.m.push_local(hd.name, new_ty, None, BI::Default, false);
                             let tr = if is_heq {
@@ -219,7 +321,17 @@ impl<C: Core> Elab<C> {
                     self.m.set_lctx(saved);
                     new_args[np + nd + i] = r?;
                 }
+                // An over-applied match occurs at the head of an application. Transform its extra arguments too.
+                for arg in &mut new_args[arity..] {
+                    *arg = self.split_new_target(*arg, matcher, arity, discrs, vars, eqs, info, num_discr_eqs, found)?;
+                }
                 return Ok(self.m.st().apps(f, &new_args));
+            } else if self.m.opts().trace_meta.enabled(TraceClass::SplitDebug)
+                && let Some((&app_discr, &discr)) = args[np..np + nd].iter().zip(discrs).find(|&(&a, &d)| !self.alpha_eq(a, d))
+            {
+                self.capture_trace("split.debug", &[
+                    TracePart::Text("discr mismatch "), TracePart::Expr(app_discr), TracePart::Text(" != "), TracePart::Expr(discr),
+                ])?;
             }
         }
         Ok(match self.m.st_ref().get(e) {
