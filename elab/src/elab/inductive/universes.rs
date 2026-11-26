@@ -3,6 +3,7 @@ use super::{Constructor, IndView, StructureState};
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::expr::Expr;
+use crate::lean_map::{LeanHash, LeanMap};
 use crate::level::{LNode, Level, LevelStore};
 use crate::meta::msg_data::MsgData;
 use crate::meta::{Ex, LeanThrow, R, err};
@@ -190,7 +191,7 @@ impl<C: Core> Elab<C> {
             return invalid(self, "The resulting universe contains a level metavariable but is not in a form suitable for inference");
         };
         let k = k as i64;
-        let mut acc = Vec::new();
+        let mut acc = LeanMap::default();
         for c in ctors.iter().flatten() {
             self.with_ctor_fields(c.ty, promoted, |me, fields| {
                 for &field in fields {
@@ -203,12 +204,13 @@ impl<C: Core> Elab<C> {
                 Ok(())
             })?;
         }
-        if k == 0 { push_min(&mut acc, LevelStore::ZERO, -1); }
-        acc.retain(|&(l, off)| {
+        if k == 0 { self.push_min(&mut acc, LevelStore::ZERO, -1); }
+        // The constraints not already satisfied, in the `LevelMap`'s order.
+        let acc: Vec<(Level, i64)> = acc.iter().map(|(l, &off)| (l.level, off)).filter(|&(l, off)| {
             let st = self.m.st();
             let ideal = st.lv.add_offset(l, (k - off).max(0) as u64);
             !st.lv.geq(&st.names, u, ideal)
-        });
+        }).collect();
         let mut inferred = LevelStore::ZERO;
         for &(l, off) in &acc {
             let lifted = self.m.st().lv.add_offset(l, (-off).max(0) as u64);
@@ -417,21 +419,29 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// `AccLevelState.push`: the constraint `l ≤ ?r + off`, the least offset kept for `l`.
+    fn push_min(&self, acc: &mut LeanMap<LevelKey, i64>, l: Level, off: i64) {
+        let st = self.m.st_ref();
+        let key = LevelKey { level: l, hash: st.lv.lean_hash(&st.names, l) };
+        let off = acc.get(&key).map_or(off, |&o| o.min(off));
+        acc.insert(key, off);
+    }
+
     /// Lean's `accLevel`: the constraints `u ≤ ?r + off` gives, `max` and `imax` taken apart.
-    fn acc_level(&mut self, u: Level, r: u32, off: i64, type_lmvars: &[u32], acc: &mut Vec<(Level, i64)>, field: Expr) -> R<()> {
+    fn acc_level(&mut self, u: Level, r: u32, off: i64, type_lmvars: &[u32], acc: &mut LeanMap<LevelKey, i64>, field: Expr) -> R<()> {
         match self.m.st_ref().lv.get(u) {
             LNode::Max(a, b) | LNode::IMax(a, b) => {
                 self.acc_level(a, r, off, type_lmvars, acc, field)?;
                 self.acc_level(b, r, off, type_lmvars, acc, field)
             }
             LNode::Param(_) => {
-                push_min(acc, u, off);
+                self.push_min(acc, u, off);
                 Ok(())
             }
             LNode::Succ(a) => self.acc_level(a, r, off - 1, type_lmvars, acc, field),
             LNode::Zero => {
                 if off < 0 {
-                    push_min(acc, LevelStore::ZERO, off);
+                    self.push_min(acc, LevelStore::ZERO, off);
                 }
                 Ok(())
             }
@@ -445,9 +455,9 @@ impl<C: Core> Elab<C> {
                         ]);
                     }
                 } else if type_lmvars.contains(&i) {
-                    push_min(acc, u, off);
+                    self.push_min(acc, u, off);
                 } else if off < 0 {
-                    push_min(acc, LevelStore::ZERO, off);
+                    self.push_min(acc, LevelStore::ZERO, off);
                 }
                 Ok(())
             }
@@ -456,11 +466,16 @@ impl<C: Core> Elab<C> {
 
 }
 
-/// A constraint recorded at its lowest offset (Lean's `AccLevelState.push`).
-fn push_min(acc: &mut Vec<(Level, i64)>, l: Level, off: i64) {
-    match acc.iter_mut().find(|(m, _)| *m == l) {
-        Some(e) => e.1 = e.1.min(off),
-        None => acc.push((l, off)),
+/// A `LevelMap` key: the level with its Lean hash.
+#[derive(PartialEq, Eq)]
+struct LevelKey {
+    level: Level,
+    hash: u64,
+}
+
+impl LeanHash for LevelKey {
+    fn lean_hash(&self) -> u64 {
+        self.hash
     }
 }
 

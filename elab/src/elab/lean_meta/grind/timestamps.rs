@@ -35,7 +35,7 @@ lean_rt::prim! {
                     return rt.call_borrowing(get_node, &[*cell_val(goal_ref) as u64, parent as u64, meta[0], meta[1], meta[2], meta[3], bx(0) as u64])
                         .map(|o| Obj::from_raw(o as O));
                 };
-                if !terms::nat_lt(unsafe { Ref::from_raw(ctor_get(node, NODE_TIME)) }, unsafe { Ref::from_raw(time) }) { continue; }
+                if !unsafe { Ref::from_raw(ctor_get(node, NODE_TIME)).cast::<lean_rt::view::Nat>() }.lt(unsafe { Ref::from_raw(time).cast() }) { continue; }
                 if !writable {
                     let goal = unique(*cell_val(goal_ref));
                     *cell_val(goal_ref) = goal;

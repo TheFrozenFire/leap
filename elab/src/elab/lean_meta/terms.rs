@@ -3,15 +3,18 @@
 //! with Lean's constructors (`Lean.Expr.app._override`, ...), so their `data` is Lean's; subterms may be
 //! handles, read through the same views as the interpreter's `case` and `proj`.
 use crate::elab::lean_meta::lend::Lend as _;
-use super::{MetaHost, owned};
-use super::handles::{expr, expr_data, known_expr, sproj};
+use super::MetaHost;
+use super::handles::term as expr;
 use crate::core::Core;
 use lean_rt::interp::{Host, R, Rt};
-use lean_rt::name::name_eq;
 use lean_rt::obj::*;
+use lean_rt::typed::Fun;
+use lean_rt::view::{List, Nat, Opt};
+use lean_rt::views::{self as lean, DataValueView, ExprView, LevelView, LiteralView};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod levels;
+mod raw;
 pub(super) mod constructors;
 mod queries;
 mod trees;
@@ -37,6 +40,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 }
 
 type H<C> = MetaHost<C>;
+/// A Lean term, borrowed.
+type E<'a> = Ref<'a, lean::Expr>;
 
 const BVAR: usize = 0;
 const FVAR: usize = 1;
@@ -50,6 +55,51 @@ const LET: usize = 8;
 const MDATA: usize = 10;
 const PROJ: usize = 11;
 
+/// The Lean functions the term primitives call, resolved and checked against their declarations at load.
+pub(super) struct Fns {
+    bvar: Fun<(Obj<Nat>,), Obj<lean::Expr>>,
+    mdata: Fun<(Obj<lean::KVMap>, Obj<lean::Expr>), Obj<lean::Expr>>,
+    proj: Fun<(Obj<lean::Name>, Obj<Nat>, Obj<lean::Expr>), Obj<lean::Expr>>,
+    level_data: Fun<(Ref<'static, lean::Level>,), u64>,
+    kvmap_eqv: Fun<(Ref<'static, lean::KVMap>, Ref<'static, lean::KVMap>), bool>,
+    assigned: Fun<(Ref<'static, lean::MetavarContext>, Ref<'static, lean::MVarId>), Obj<Opt<lean::Expr>>>,
+    delayed: Fun<(Ref<'static, lean::MetavarContext>, Ref<'static, lean::MVarId>), Obj<Opt<lean::DelayedMetavarAssignment>>>,
+    reducibility_status: Fun<(Obj, Obj<lean::Name>), u8>,
+    projection_info: Fun<(Obj, Obj<lean::Name>), Obj<Opt<Any>>>,
+    level_updates: levels::Updates,
+}
+
+impl Fns {
+    pub(super) fn resolve<C: Core>(rt: &mut Rt<H<C>>) -> Fns {
+        fn typed<C: Core, A: lean_rt::typed::Args, T: lean_rt::typed::Param>(rt: &mut Rt<H<C>>, n: &str) -> Fun<A, T> {
+            let f = super::fun(rt, n);
+            rt.typed_fn(f)
+        }
+        Fns {
+            bvar: typed(rt, "Lean.Expr.bvar._override"),
+            mdata: typed(rt, "Lean.Expr.mdata._override"),
+            proj: typed(rt, "Lean.Expr.proj._override"),
+            level_data: typed(rt, "Lean.Level.data._override"),
+            kvmap_eqv: typed(rt, "Lean.KVMap.eqv"),
+            assigned: typed(rt, "Lean.MetavarContext.getExprAssignmentCore?"),
+            delayed: typed(rt, "Lean.MetavarContext.getDelayedMVarAssignmentCore?"),
+            reducibility_status: typed(rt, "Lean.getReducibilityStatusCore"),
+            projection_info: typed(rt, "Lean.Environment.getProjectionFnInfo?"),
+            level_updates: levels::Updates {
+                max: typed(rt, "Lean.mkLevelMax'"),
+                simp_max: typed(rt, "Lean.simpLevelMax'"),
+                imax: typed(rt, "Lean.mkLevelIMax'"),
+                simp_imax: typed(rt, "Lean.simpLevelIMax'"),
+            },
+        }
+    }
+}
+
+/// The term primitives' Lean functions (resolved when the layer loads).
+fn fns<C: Core>(rt: &Rt<H<C>>) -> &Fns {
+    rt.host.term_fns.as_ref().expect("the meta layer's term functions are resolved at load")
+}
+
 /// The constructor index of a boxed scalar, an object or a handle (the interpreter's `case`).
 pub fn tag_of<H: Host>(rt: &mut Rt<H>, o: Ref) -> R<usize> {
     if o.is_scalar() { return Ok(o.unbox()); }
@@ -59,119 +109,121 @@ pub fn tag_of<H: Host>(rt: &mut Rt<H>, o: Ref) -> R<usize> {
 pub fn field<'a, H: Host>(rt: &mut Rt<H>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
     if o.is_external() { H::ext_proj(rt, o.raw(), i).map(|f| unsafe { Ref::from_raw(f) }) } else { Ok(o.field(i)) }
 }
-fn binder_byte<C: Core>(rt: &mut Rt<H<C>>, o: Ref, n: usize) -> R<u64> {
-    if o.is_external() { sproj(rt, o, n, 8) } else { Ok(o.scalar_field::<u8>(n, 8) as u64) }
+
+/// Lean's `Expr.data` of a term, a handle or one of Lean's objects.
+fn expr_data<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
+    super::handles::expr_data(rt, e.erase())
+}
+/// The term's variable flags and loose bound variable range, in `Expr.data`'s layout without its hash.
+fn expr_flags<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
+    super::handles::expr_flags(rt, e.erase())
+}
+/// The engine's term for `e`, when it has a variable for each `e` mentions.
+fn known_expr<C: Core>(h: &mut MetaHost<C>, e: E) -> R<Option<crate::expr::Expr>> {
+    super::handles::known_expr(h, e.erase())
+}
+fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
+    Ok((expr_flags(rt, o)? >> 40) & 1 == 1)
+}
+fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
+    Ok((expr_flags(rt, o)? >> 41) & 1 == 1)
 }
 
-fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: Ref) -> R<bool> {
-    Ok((super::handles::expr_flags(rt, o)? >> 40) & 1 == 1)
+/// `Expr.bvar i`.
+pub fn mk_bvar<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Obj<lean::Expr>> {
+    let f = fns(rt).bvar;
+    rt.call_fn(f, (Obj::small(i),))
 }
-fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: Ref) -> R<bool> {
-    Ok((super::handles::expr_flags(rt, o)? >> 41) & 1 == 1)
+/// `Expr.mdata d e`.
+fn mk_mdata<C: Core>(rt: &mut Rt<H<C>>, d: Obj<lean::KVMap>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
+    let f = fns(rt).mdata;
+    rt.call_fn(f, (d, e))
 }
+/// `Expr.proj s i e`.
+fn mk_proj<C: Core>(rt: &mut Rt<H<C>>, s: Obj<lean::Name>, i: Obj<Nat>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
+    let f = fns(rt).proj;
+    rt.call_fn(f, (s, i, e))
+}
+use constructors::{mk_app, mk_binding, mk_let, mk_mvar};
+pub(super) use queries::expr_eq;
 
-/// Lean's constructor of tag `t` on the owned `fields`, then the scalar arguments `scalars`.
-fn build<C: Core>(rt: &mut Rt<H<C>>, t: usize, fields: impl IntoIterator<Item = Obj>, scalars: &[u64]) -> R<Obj> {
-    let f = rt.host.hs.expr_ctor[t];
-    let args: smallvec::SmallVec<[u64; 6]> = fields.into_iter().map(|o| o.into_raw() as u64).chain(scalars.iter().copied()).collect();
-    owned(rt.call(f, &args))
-}
-pub fn mk_bvar<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Obj> {
-    build(rt, BVAR, [Obj::scalar(i)], &[])
-}
-
-/// The Lean closure `f` applied to `args` (`Rt::apply`, all consumed).
-fn apply_closure<H: Host>(rt: &mut Rt<H>, f: Obj, args: impl IntoIterator<Item = Obj>) -> R<Obj> {
-    let args: smallvec::SmallVec<[O; 2]> = args.into_iter().map(Obj::into_raw).collect();
-    owned(rt.apply(f.into_raw(), &args).map(|o| o as u64))
-}
-
-/// An override's owned result, as the IR takes it.
-fn done(r: Obj) -> R<u64> {
-    Ok(r.into_raw() as u64)
-}
-
-/// `EST.Out.ok v` (`v` consumed).
-fn io_ok(v: Obj) -> Obj {
-    unsafe { Obj::from_raw(lean_rt::prims::sys::io_ok(v.into_raw())) }
-}
-
-/// Run the IR of `f` on an override's argument words `args`, which the override borrows: the IR's owned parameters
-/// get references of their own.
-fn original<H: Host>(rt: &mut Rt<H>, f: u32, args: &[u64]) -> R<u64> {
-    let params = &rt.fns[f as usize].head.as_ref().expect("IR signature").params;
-    let words: smallvec::SmallVec<[u64; 12]> = args.iter().enumerate().map(|(i, &w)| match params.get(i) {
-        Some(p) if p.ty.is_obj() && !p.borrow => unsafe { lean_rt::typed::arg(args, i) }.to_owned().into_raw() as u64,
-        _ => w,
-    }).collect();
-    rt.call_ir(f, &words)
+/// `EST.Out.ok v`.
+fn io_ok<T>(v: Obj<T>) -> Obj<lean_rt::view::IoResult<T>> {
+    Obj::ok(v)
 }
 
 /// A replacement callback: a subterm and its binder depth, and the replacement or `None` to visit its children.
-type Replace<'f, C> = dyn FnMut(&mut Rt<H<C>>, Ref, u32) -> R<Option<Obj>> + 'f;
+type Replace<'f, C> = dyn FnMut(&mut Rt<H<C>>, E, u32) -> R<Option<Obj<lean::Expr>>> + 'f;
 
 /// `replace`: the term with `f`'s replacements, `f` seeing each subterm and its binder depth.
-fn replace<C: Core>(rt: &mut Rt<H<C>>, e: Ref, f: &mut Replace<C>) -> R<Obj> {
-    let mut cache: FxHashMap<(usize, u32), Obj> = FxHashMap::default();
+fn replace<C: Core>(rt: &mut Rt<H<C>>, e: E, f: &mut Replace<C>) -> R<Obj<lean::Expr>> {
+    let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
     go(rt, e, 0, f, &mut cache)
 }
 
-fn go<C: Core>(rt: &mut Rt<H<C>>, e: Ref, off: u32, f: &mut Replace<C>, cache: &mut FxHashMap<(usize, u32), Obj>) -> R<Obj> {
+fn go<C: Core>(rt: &mut Rt<H<C>>, e: E, off: u32, f: &mut Replace<C>, cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>) -> R<Obj<lean::Expr>> {
     let shared = e.is_shared();
     if shared && let Some(r) = cache.get(&(e.addr(), off)) {
         return Ok(r.clone());
     }
     let r = match f(rt, e, off)? {
         Some(r) => r,
-        None => {
-            let t = tag_of(rt, e)?;
-            let own = |rt: &mut Rt<H<C>>, i: usize| -> R<Obj> { Ok(field(rt, e, i)?.to_owned()) };
-            match t {
-                APP => {
-                    let (x, y) = (field(rt, e, 0)?, field(rt, e, 1)?);
-                    let a = go(rt, x, off, f, cache)?;
-                    let b = go(rt, y, off, f, cache)?;
-                    if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
-                    else { build(rt, APP, [a, b], &[])? }
-                }
-                LAM | FORALL => {
-                    let (x, y) = (field(rt, e, 1)?, field(rt, e, 2)?);
-                    let ty = go(rt, x, off, f, cache)?;
-                    let b = go(rt, y, off + 1, f, cache)?;
-                    if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-                    else {
-                        let n = own(rt, 0)?;
-                        let bi = binder_byte(rt, e, 3)?;
-                        build(rt, t, [n, ty, b], &[bi])?
-                    }
-                }
-                LET => {
-                    let (x, y, z) = (field(rt, e, 1)?, field(rt, e, 2)?, field(rt, e, 3)?);
-                    let ty = go(rt, x, off, f, cache)?;
-                    let v = go(rt, y, off, f, cache)?;
-                    let b = go(rt, z, off + 1, f, cache)?;
-                    if ty.borrow().same(x) && v.borrow().same(y) && b.borrow().same(z) { drop((ty, v, b)); e.to_owned() }
-                    else {
-                        let n = own(rt, 0)?;
-                        let nd = binder_byte(rt, e, 4)?;
-                        build(rt, LET, [n, ty, v, b], &[nd])?
-                    }
-                }
-                MDATA => {
-                    let old = field(rt, e, 1)?;
-                    let x = go(rt, old, off, f, cache)?;
-                    if x.borrow().same(old) { drop(x); e.to_owned() }
-                    else { let d = own(rt, 0)?; build(rt, MDATA, [d, x], &[])? }
-                }
-                PROJ => {
-                    let old = field(rt, e, 2)?;
-                    let x = go(rt, old, off, f, cache)?;
-                    if x.borrow().same(old) { drop(x); e.to_owned() }
-                    else { let s = own(rt, 0)?; let i = own(rt, 1)?; build(rt, PROJ, [s, i, x], &[])? }
-                }
-                _ => e.to_owned(),
+        None => match e.view(rt)? {
+            ExprView::App(v) => {
+                let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
+                let a = go(rt, x, off, f, cache)?;
+                let b = go(rt, y, off, f, cache)?;
+                if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
+                else { mk_app(rt, a, b)? }
             }
-        }
+            ExprView::Lam(v) => {
+                let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+                let ty = go(rt, x, off, f, cache)?;
+                let b = go(rt, y, off + 1, f, cache)?;
+                if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
+                else {
+                    let n = v.binder_name(rt)?.to_owned();
+                    let bi = v.binder_info(rt)?;
+                    mk_binding(rt, LAM, n, ty, b, bi)?
+                }
+            }
+            ExprView::ForallE(v) => {
+                let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+                let ty = go(rt, x, off, f, cache)?;
+                let b = go(rt, y, off + 1, f, cache)?;
+                if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
+                else {
+                    let n = v.binder_name(rt)?.to_owned();
+                    let bi = v.binder_info(rt)?;
+                    mk_binding(rt, FORALL, n, ty, b, bi)?
+                }
+            }
+            ExprView::LetE(v) => {
+                let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
+                let ty = go(rt, x, off, f, cache)?;
+                let val = go(rt, y, off, f, cache)?;
+                let b = go(rt, z, off + 1, f, cache)?;
+                if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
+                else {
+                    let n = v.decl_name(rt)?.to_owned();
+                    let nd = v.nondep(rt)?;
+                    mk_let(rt, n, ty, val, b, nd)?
+                }
+            }
+            ExprView::Mdata(v) => {
+                let old = v.expr(rt)?;
+                let x = go(rt, old, off, f, cache)?;
+                if x.borrow().same(old) { drop(x); e.to_owned() }
+                else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
+            }
+            ExprView::Proj(v) => {
+                let old = v.struct_(rt)?;
+                let x = go(rt, old, off, f, cache)?;
+                if x.borrow().same(old) { drop(x); e.to_owned() }
+                else { let s = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, s, i, x)? }
+            }
+            _ => e.to_owned(),
+        },
     };
     if shared {
         cache.insert((e.addr(), off), r.clone());
@@ -179,41 +231,46 @@ fn go<C: Core>(rt: &mut Rt<H<C>>, e: Ref, off: u32, f: &mut Replace<C>, cache: &
     Ok(r)
 }
 
-fn keep(e: Ref) -> R<Option<Obj>> {
+fn keep(e: E) -> R<Option<Obj<lean::Expr>>> {
     Ok(Some(e.to_owned()))
 }
 
 
 /// `f a₁ … aₙ`.
-fn apply<C: Core>(rt: &mut Rt<H<C>>, mut f: Obj, args: &[Ref]) -> R<Obj> {
+fn apply<C: Core>(rt: &mut Rt<H<C>>, mut f: Obj<lean::Expr>, args: &[E]) -> R<Obj<lean::Expr>> {
     for &a in args {
-        f = build(rt, APP, [f, a.to_owned()], &[])?;
+        f = mk_app(rt, f, a.to_owned())?;
     }
     Ok(f)
 }
 
+/// The identity of a free variable or metavariable: its kind and id.
+fn variable<'a, C: Core>(rt: &mut Rt<H<C>>, e: E<'a>) -> R<Option<(usize, Ref<'a, lean::Name>)>> {
+    Ok(match e.view(rt)? {
+        ExprView::Fvar(v) => Some((FVAR, v.fvar_id(rt)?)),
+        ExprView::Mvar(v) => Some((MVAR, v.mvar_id(rt)?)),
+        _ => None,
+    })
+}
 
 /// `abstract e xs`: occurrences of the free variables or metavariables `xs[i]` become loose bound variables,
 /// `xs[n - 1]` the innermost.
-pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: Ref, xs: &[Ref]) -> R<Obj> {
+pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: E, xs: &[E]) -> R<Obj<lean::Expr>> {
     if !has_fvar(rt, e)? && !has_mvar(rt, e)? {
         return Ok(e.to_owned());
     }
     let mut keys = Vec::new();
     for &x in xs {
-        let t = tag_of(rt, x)?;
-        keys.push((t, if t == FVAR || t == MVAR { field(rt, x, 0)? } else { Ref::scalar(0) }));
+        keys.push(variable(rt, x)?);
     }
     let n = xs.len();
     replace(rt, e, &mut |rt, m, off| {
         if !has_fvar(rt, m)? && !has_mvar(rt, m)? {
             return keep(m);
         }
-        let t = tag_of(rt, m)?;
-        if t == FVAR || t == MVAR {
-            let id = field(rt, m, 0)?;
+        if let Some((t, id)) = variable(rt, m)? {
             for i in (0..n).rev() {
-                if keys[i].0 == t && name_eq(keys[i].1, id) {
+                if keys[i].is_some_and(|(k, x)| k == t && lean_rt::name::name_eq(x.erase(), id.erase())) {
                     return Ok(Some(mk_bvar(rt, off as usize + n - i - 1)?));
                 }
             }
@@ -223,20 +280,24 @@ pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: Ref, xs: &[Ref]) -> R<Obj> {
 }
 
 
-/// The tag and fields of a level (scalar `zero`, handle or Lean's object).
-fn level_view<'a, C: Core>(rt: &mut Rt<H<C>>, l: Ref<'a>) -> R<(usize, smallvec::SmallVec<[Ref<'a>; 2]>)> {
-    if l.is_scalar() {
-        return Ok((0, smallvec::SmallVec::new()));
-    }
-    let t = tag_of(rt, l)?;
-    let n = [0, 1, 2, 2, 1, 1][t];
-    let mut v = smallvec::SmallVec::new();
-    for i in 0..n {
-        v.push(field(rt, l, i)?);
-    }
-    Ok((t, v))
+/// The constructor index and fields of a level (scalar `zero`, handle or Lean's object): its level fields, or the
+/// name of a parameter or metavariable.
+enum LevelFields<'a> {
+    Levels(smallvec::SmallVec<[Ref<'a, lean::Level>; 2]>),
+    Name(Ref<'a, lean::Name>),
 }
-pub fn level_eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref) -> R<bool> {
+
+fn level_view<'a, C: Core>(rt: &mut Rt<H<C>>, l: Ref<'a, lean::Level>) -> R<(usize, LevelFields<'a>)> {
+    Ok(match l.view(rt)? {
+        LevelView::Zero => (0, LevelFields::Levels(smallvec::SmallVec::new())),
+        LevelView::Succ(v) => (1, LevelFields::Levels([v.field0(rt)?].into_iter().collect())),
+        LevelView::Max(v) => (2, LevelFields::Levels([v.field0(rt)?, v.field1(rt)?].into_iter().collect())),
+        LevelView::Imax(v) => (3, LevelFields::Levels([v.field0(rt)?, v.field1(rt)?].into_iter().collect())),
+        LevelView::Param(v) => (4, LevelFields::Name(v.field0(rt)?)),
+        LevelView::Mvar(v) => (5, LevelFields::Name(v.field0(rt)?)),
+    })
+}
+pub fn level_eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<lean::Level>, b: Ref<lean::Level>) -> R<bool> {
     if a.same(b) {
         return Ok(true);
     }
@@ -245,35 +306,41 @@ pub fn level_eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref) -> R<bool> {
     if ta != tb {
         return Ok(false);
     }
-    if ta >= 4 {
-        return Ok(name_eq(fa[0], fb[0]));
-    }
-    for (x, y) in fa.into_iter().zip(fb) {
-        if !level_eq(rt, x, y)? {
-            return Ok(false);
+    match (fa, fb) {
+        (LevelFields::Name(x), LevelFields::Name(y)) => Ok(lean_rt::name::name_eq(x.erase(), y.erase())),
+        (LevelFields::Levels(xs), LevelFields::Levels(ys)) => {
+            for (x, y) in xs.into_iter().zip(ys) {
+                if !level_eq(rt, x, y)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         }
+        _ => unreachable!("levels of one constructor"),
     }
-    Ok(true)
 }
-fn levels_eq<C: Core>(rt: &mut Rt<H<C>>, mut a: Ref, mut b: Ref) -> R<bool> {
+fn levels_eq<C: Core>(rt: &mut Rt<H<C>>, mut a: Ref<List<lean::Level>>, mut b: Ref<List<lean::Level>>) -> R<bool> {
     loop {
-        match (a.is_scalar(), b.is_scalar()) {
-            (true, true) => return Ok(true),
-            (false, false) => {}
+        match (a.uncons(), b.uncons()) {
+            (None, None) => return Ok(true),
+            (Some((x, xs)), Some((y, ys))) => {
+                if !level_eq(rt, x, y)? {
+                    return Ok(false);
+                }
+                (a, b) = (xs, ys);
+            }
             _ => return Ok(false),
         }
-        if !level_eq(rt, a.field(0), b.field(0))? {
-            return Ok(false);
-        }
-        a = a.field(1);
-        b = b.field(1);
     }
+}
+
+fn name_eq(x: Ref<lean::Name>, y: Ref<lean::Name>) -> bool {
+    lean_rt::name::name_eq(x.erase(), y.erase())
 }
 
 /// Structural equality of terms on Lean objects: `Expr.equal` with `binders`, `Expr.eqv` (binder names and
 /// infos ignored) without.
-pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref, binders: bool) -> R<bool> {
-    let names_eq = |x: Ref, y: Ref| name_eq(x, y);
+pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
     let mut todo = vec![(a, b)];
     while let Some((a, b)) = todo.pop() {
         if a.same(b) {
@@ -282,58 +349,67 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref, binders: bool) -> R<bool> 
         if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
             return Ok(false);
         }
-        let (ta, tb) = (tag_of(rt, a)?, tag_of(rt, b)?);
-        if ta != tb {
-            return Ok(false);
-        }
-        let f = |rt: &mut Rt<H<C>>, o, i: usize| field(rt, o, i);
-        match ta {
-            BVAR | 9 => {
-                let (x, y) = (f(rt, a, 0)?, f(rt, b, 0)?);
-                let same = if ta == BVAR { x.same(y) } else { lit_eq(x, y) };
-                if !same {
+        match (a.view(rt)?, b.view(rt)?) {
+            (ExprView::Bvar(x), ExprView::Bvar(y)) => {
+                if !x.de_bruijn_index(rt)?.same(y.de_bruijn_index(rt)?) {
                     return Ok(false);
                 }
             }
-            FVAR | MVAR => {
-                if !names_eq(f(rt, a, 0)?, f(rt, b, 0)?) {
+            (ExprView::Lit(x), ExprView::Lit(y)) => {
+                if !lit_eq(x.field0(rt)?, y.field0(rt)?) {
                     return Ok(false);
                 }
             }
-            3 => {
-                let (x, y) = (f(rt, a, 0)?, f(rt, b, 0)?);
+            (ExprView::Fvar(x), ExprView::Fvar(y)) => {
+                if !name_eq(x.fvar_id(rt)?, y.fvar_id(rt)?) {
+                    return Ok(false);
+                }
+            }
+            (ExprView::Mvar(x), ExprView::Mvar(y)) => {
+                if !name_eq(x.mvar_id(rt)?, y.mvar_id(rt)?) {
+                    return Ok(false);
+                }
+            }
+            (ExprView::Sort(x), ExprView::Sort(y)) => {
+                let (x, y) = (x.u(rt)?, y.u(rt)?);
                 if !level_eq(rt, x, y)? {
                     return Ok(false);
                 }
             }
-            4 => {
-                if !names_eq(f(rt, a, 0)?, f(rt, b, 0)?) {
+            (ExprView::Const(x), ExprView::Const(y)) => {
+                if !name_eq(x.decl_name(rt)?, y.decl_name(rt)?) {
                     return Ok(false);
                 }
-                let (x, y) = (f(rt, a, 1)?, f(rt, b, 1)?);
-                if !levels_eq(rt, x, y)? {
+                let (us, vs) = (x.us(rt)?, y.us(rt)?);
+                if !levels_eq(rt, us, vs)? {
                     return Ok(false);
                 }
             }
-            APP => todo.extend([(f(rt, a, 0)?, f(rt, b, 0)?), (f(rt, a, 1)?, f(rt, b, 1)?)]),
-            LAM | FORALL => {
-                if binders && (!names_eq(f(rt, a, 0)?, f(rt, b, 0)?) || binder_byte(rt, a, 3)? != binder_byte(rt, b, 3)?) {
+            (ExprView::App(x), ExprView::App(y)) => todo.extend([(x.fn_(rt)?, y.fn_(rt)?), (x.arg(rt)?, y.arg(rt)?)]),
+            (ExprView::Lam(x), ExprView::Lam(y)) => {
+                if binders && (!name_eq(x.binder_name(rt)?, y.binder_name(rt)?) || x.binder_info(rt)? != y.binder_info(rt)?) {
                     return Ok(false);
                 }
-                todo.extend([(f(rt, a, 1)?, f(rt, b, 1)?), (f(rt, a, 2)?, f(rt, b, 2)?)]);
+                todo.extend([(x.binder_type(rt)?, y.binder_type(rt)?), (x.body(rt)?, y.body(rt)?)]);
             }
-            LET => {
-                if binder_byte(rt, a, 4)? != binder_byte(rt, b, 4)? || (binders && !names_eq(f(rt, a, 0)?, f(rt, b, 0)?)) {
+            (ExprView::ForallE(x), ExprView::ForallE(y)) => {
+                if binders && (!name_eq(x.binder_name(rt)?, y.binder_name(rt)?) || x.binder_info(rt)? != y.binder_info(rt)?) {
                     return Ok(false);
                 }
-                todo.extend([(f(rt, a, 1)?, f(rt, b, 1)?), (f(rt, a, 2)?, f(rt, b, 2)?), (f(rt, a, 3)?, f(rt, b, 3)?)]);
+                todo.extend([(x.binder_type(rt)?, y.binder_type(rt)?), (x.body(rt)?, y.body(rt)?)]);
             }
-            MDATA => todo.push((f(rt, a, 1)?, f(rt, b, 1)?)),
-            PROJ => {
-                if !names_eq(f(rt, a, 0)?, f(rt, b, 0)?) || !f(rt, a, 1)?.same(f(rt, b, 1)?) {
+            (ExprView::LetE(x), ExprView::LetE(y)) => {
+                if x.nondep(rt)? != y.nondep(rt)? || (binders && !name_eq(x.decl_name(rt)?, y.decl_name(rt)?)) {
                     return Ok(false);
                 }
-                todo.push((f(rt, a, 2)?, f(rt, b, 2)?));
+                todo.extend([(x.type_(rt)?, y.type_(rt)?), (x.value(rt)?, y.value(rt)?), (x.body(rt)?, y.body(rt)?)]);
+            }
+            (ExprView::Mdata(x), ExprView::Mdata(y)) => todo.push((x.expr(rt)?, y.expr(rt)?)),
+            (ExprView::Proj(x), ExprView::Proj(y)) => {
+                if !name_eq(x.type_name(rt)?, y.type_name(rt)?) || !x.idx(rt)?.same(y.idx(rt)?) {
+                    return Ok(false);
+                }
+                todo.push((x.struct_(rt)?, y.struct_(rt)?));
             }
             _ => return Ok(false),
         }
@@ -342,65 +418,63 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref, binders: bool) -> R<bool> 
 }
 
 /// Equality of `Literal`s: `natVal` (small or big) or `strVal`.
-fn lit_eq(x: Ref, y: Ref) -> bool {
-    if x.tag() != y.tag() {
-        return false;
-    }
-    let (a, b) = (x.field(0), y.field(0));
-    if x.tag() == 0 {
-        lean_rt::prims::num::big(a.raw()) == lean_rt::prims::num::big(b.raw())
-    } else {
-        a.bytes() == b.bytes()
+fn lit_eq(x: Ref<lean::Literal>, y: Ref<lean::Literal>) -> bool {
+    match (x.view(), y.view()) {
+        (LiteralView::NatVal(a), LiteralView::NatVal(b)) => a.val().big() == b.val().big(),
+        (LiteralView::StrVal(a), LiteralView::StrVal(b)) => a.val().bytes() == b.val().bytes(),
+        _ => false,
     }
 }
 
 
 /// `findImpl?` and `findExtImpl?` on Lean objects, including variables outside the engine's context.
 /// The extended predicate returns `FindStep` and skips partial applications, as Lean's `for_each_fn<false>`.
-pub fn find<H: Host>(rt: &mut Rt<H>, e: Ref, p: Ref, extended: bool) -> R<Obj> {
+pub fn find<H: Host>(rt: &mut Rt<H>, e: E, p: Ref, extended: bool) -> R<Obj<Opt<lean::Expr>>> {
     let mut seen = FxHashSet::default();
     let mut todo = vec![e];
     while let Some(x) = todo.pop() {
-        let t = tag_of(rt, x)?;
-        if !matches!(t, CONST | BVAR | SORT) && x.is_shared() && !seen.insert(x.addr()) {
+        let v = x.view(rt)?;
+        if !matches!(v, ExprView::Const(_) | ExprView::Bvar(_) | ExprView::Sort(_)) && x.is_shared() && !seen.insert(x.addr()) {
             continue;
         }
-        let step = apply_closure(rt, p.to_owned(), [x.to_owned()])?.borrow().unbox();
+        let step = rt.apply_obj::<Obj<Nat>>(p.to_owned(), [x.to_owned().erase()])?.borrow().unbox();
         if if extended { step == 0 } else { step != 0 } {
-            return Ok(Obj::ctor(1, [x.to_owned()], 0));
+            return Ok(Obj::some(x.to_owned()));
         }
         if extended && step == 2 {
             continue;
         }
-        match t {
-            APP => {
-                todo.push(field(rt, x, 1)?);
-                let mut f = field(rt, x, 0)?;
+        match v {
+            ExprView::App(a) => {
+                todo.push(a.arg(rt)?);
+                let mut f = a.fn_(rt)?;
                 if extended {
-                    while tag_of(rt, f)? == APP {
-                        todo.push(field(rt, f, 1)?);
-                        f = field(rt, f, 0)?;
+                    while let ExprView::App(g) = f.view(rt)? {
+                        todo.push(g.arg(rt)?);
+                        f = g.fn_(rt)?;
                     }
                 }
                 todo.push(f);
             }
-            LAM | FORALL => todo.extend([field(rt, x, 2)?, field(rt, x, 1)?]),
-            LET => todo.extend([field(rt, x, 3)?, field(rt, x, 2)?, field(rt, x, 1)?]),
-            PROJ => todo.push(field(rt, x, 2)?),
-            MDATA => todo.push(field(rt, x, 1)?),
+            ExprView::Lam(b) => todo.extend([b.body(rt)?, b.binder_type(rt)?]),
+            ExprView::ForallE(b) => todo.extend([b.body(rt)?, b.binder_type(rt)?]),
+            ExprView::LetE(l) => todo.extend([l.body(rt)?, l.value(rt)?, l.type_(rt)?]),
+            ExprView::Proj(p) => todo.push(p.struct_(rt)?),
+            ExprView::Mdata(m) => todo.push(m.expr(rt)?),
             _ => {}
         }
     }
-    Ok(Obj::scalar(0))
+    Ok(Obj::none())
 }
 
 /// `Expr.lt` (`hash` false) and `Expr.quickLt` (`hash` true): `is_lt` of Lean's `library/expr_lt.cpp`, a total
 /// order on terms by kind, then (with `hash`) hash, then structure; names by `name::cmp`.
-pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref, hash: bool) -> R<bool> {
+pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, hash: bool) -> R<bool> {
     if a.same(b) {
         return Ok(false);
     }
-    let (ta, tb) = (tag_of(rt, a)?, tag_of(rt, b)?);
+    let (va, vb) = (a.view(rt)?, b.view(rt)?);
+    let (ta, tb) = (expr_kind(va), expr_kind(vb));
     if ta != tb {
         return Ok(ta < tb);
     }
@@ -413,12 +487,11 @@ pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref, hash: bool) -> R<bool> {
     if eq(rt, a, b, false)? {
         return Ok(false);
     }
-    let f = |rt: &mut Rt<H<C>>, o, i: usize| field(rt, o, i);
-    // The first of the fields `is` on which the terms differ decides.
+    // The first of the fields on which the terms differ decides.
     macro_rules! first_diff {
-        ($($i:expr),*) => {{
+        ($(($x:expr, $y:expr)),*) => {{
             $(
-                let (x, y) = (f(rt, a, $i)?, f(rt, b, $i)?);
+                let (x, y) = ($x, $y);
                 if !eq(rt, x, y, false)? {
                     return lt(rt, x, y, hash);
                 }
@@ -426,66 +499,81 @@ pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref, hash: bool) -> R<bool> {
             Ok(false)
         }};
     }
-    match ta {
-        BVAR => Ok(nat_lt(f(rt, a, 0)?, f(rt, b, 0)?)),
-        FVAR | MVAR => Ok(name_cmp(f(rt, a, 0)?, f(rt, b, 0)?).is_lt()),
-        3 => {
-            let (x, y) = (f(rt, a, 0)?, f(rt, b, 0)?);
+    match (va, vb) {
+        (ExprView::Bvar(x), ExprView::Bvar(y)) => Ok(x.de_bruijn_index(rt)?.lt(y.de_bruijn_index(rt)?)),
+        (ExprView::Fvar(x), ExprView::Fvar(y)) => Ok(name_cmp(x.fvar_id(rt)?, y.fvar_id(rt)?).is_lt()),
+        (ExprView::Mvar(x), ExprView::Mvar(y)) => Ok(name_cmp(x.mvar_id(rt)?, y.mvar_id(rt)?).is_lt()),
+        (ExprView::Sort(x), ExprView::Sort(y)) => {
+            let (x, y) = (x.u(rt)?, y.u(rt)?);
             level_lt(rt, x, y, hash)
         }
-        4 => {
-            let c = name_cmp(f(rt, a, 0)?, f(rt, b, 0)?);
+        (ExprView::Const(x), ExprView::Const(y)) => {
+            let c = name_cmp(x.decl_name(rt)?, y.decl_name(rt)?);
             if c.is_ne() {
                 return Ok(c.is_lt());
             }
-            let (x, y) = (f(rt, a, 1)?, f(rt, b, 1)?);
+            let (x, y) = (x.us(rt)?, y.us(rt)?);
             levels_lt(rt, x, y, hash)
         }
-        APP => first_diff!(0, 1),
-        LAM | FORALL => first_diff!(1, 2),
-        LET => {
-            let (x, y) = (binder_byte(rt, a, 4)?, binder_byte(rt, b, 4)?);
-            if x != y {
-                return Ok(x < y);
+        (ExprView::App(x), ExprView::App(y)) => first_diff!((x.fn_(rt)?, y.fn_(rt)?), (x.arg(rt)?, y.arg(rt)?)),
+        (ExprView::Lam(x), ExprView::Lam(y)) => first_diff!((x.binder_type(rt)?, y.binder_type(rt)?), (x.body(rt)?, y.body(rt)?)),
+        (ExprView::ForallE(x), ExprView::ForallE(y)) => first_diff!((x.binder_type(rt)?, y.binder_type(rt)?), (x.body(rt)?, y.body(rt)?)),
+        (ExprView::LetE(x), ExprView::LetE(y)) => {
+            let (p, q) = (x.nondep(rt)?, y.nondep(rt)?);
+            if p != q {
+                return Ok(p < q);
             }
-            first_diff!(1, 2, 3)
+            first_diff!((x.type_(rt)?, y.type_(rt)?), (x.value(rt)?, y.value(rt)?), (x.body(rt)?, y.body(rt)?))
         }
-        MDATA => {
-            let (x, y) = (f(rt, a, 1)?, f(rt, b, 1)?);
-            if !eq(rt, x, y, false)? {
-                return lt(rt, x, y, hash);
+        (ExprView::Mdata(x), ExprView::Mdata(y)) => {
+            let (p, q) = (x.expr(rt)?, y.expr(rt)?);
+            if !eq(rt, p, q, false)? {
+                return lt(rt, p, q, hash);
             }
-            Ok(kvmap_lt(f(rt, a, 0)?, f(rt, b, 0)?))
+            Ok(kvmap_lt(x.data(rt)?, y.data(rt)?))
         }
-        PROJ => {
-            let (x, y) = (f(rt, a, 2)?, f(rt, b, 2)?);
-            if !eq(rt, x, y, false)? {
-                return lt(rt, x, y, hash);
+        (ExprView::Proj(x), ExprView::Proj(y)) => {
+            let (p, q) = (x.struct_(rt)?, y.struct_(rt)?);
+            if !eq(rt, p, q, false)? {
+                return lt(rt, p, q, hash);
             }
-            let c = name_cmp(f(rt, a, 0)?, f(rt, b, 0)?);
+            let c = name_cmp(x.type_name(rt)?, y.type_name(rt)?);
             if c.is_ne() {
                 return Ok(c.is_lt());
             }
-            Ok(nat_lt(f(rt, a, 1)?, f(rt, b, 1)?))
+            Ok(x.idx(rt)?.lt(y.idx(rt)?))
         }
         // Literals: `natVal` before `strVal`, then by value.
-        _ => {
-            let (x, y) = (f(rt, a, 0)?, f(rt, b, 0)?);
-            Ok(if x.tag() != y.tag() {
-                x.tag() < y.tag()
-            } else if x.tag() == 0 {
-                nat_lt(x.field(0), y.field(0))
-            } else {
-                x.field(0).bytes() < y.field(0).bytes()
+        (ExprView::Lit(x), ExprView::Lit(y)) => {
+            Ok(match (x.field0(rt)?.view(), y.field0(rt)?.view()) {
+                (LiteralView::NatVal(m), LiteralView::NatVal(n)) => m.val().lt(n.val()),
+                (LiteralView::StrVal(s), LiteralView::StrVal(t)) => s.val().bytes() < t.val().bytes(),
+                (LiteralView::NatVal(_), LiteralView::StrVal(_)) => true,
+                (LiteralView::StrVal(_), LiteralView::NatVal(_)) => false,
             })
         }
+        _ => unreachable!("terms of one constructor"),
     }
 }
-pub(super) fn nat_lt(x: Ref, y: Ref) -> bool {
-    if x.is_scalar() && y.is_scalar() { x.unbox() < y.unbox() } else { lean_rt::prims::num::big(x.raw()) < lean_rt::prims::num::big(y.raw()) }
+/// A term's constructor index.
+fn expr_kind(v: ExprView) -> usize {
+    match v {
+        ExprView::Bvar(_) => BVAR,
+        ExprView::Fvar(_) => FVAR,
+        ExprView::Mvar(_) => MVAR,
+        ExprView::Sort(_) => SORT,
+        ExprView::Const(_) => CONST,
+        ExprView::App(_) => APP,
+        ExprView::Lam(_) => LAM,
+        ExprView::ForallE(_) => FORALL,
+        ExprView::LetE(_) => LET,
+        ExprView::Lit(_) => 9,
+        ExprView::Mdata(_) => MDATA,
+        ExprView::Proj(_) => PROJ,
+    }
 }
 /// `name::cmp`: component-wise from the root, a numeral before a string, a prefix first.
-fn name_cmp(a: Ref, b: Ref) -> std::cmp::Ordering {
+fn name_cmp(a: Ref<lean::Name>, b: Ref<lean::Name>) -> std::cmp::Ordering {
     use lean_rt::name::{Comp, components};
     use std::cmp::Ordering;
     let (x, y) = unsafe { (components(a.raw()), components(b.raw())) };
@@ -503,17 +591,21 @@ fn name_cmp(a: Ref, b: Ref) -> std::cmp::Ordering {
     x.len().cmp(&y.len())
 }
 /// A level's data word (`Level.data`): hash in the low 32 bits, depth from bit 40.
-fn level_data_of<C: Core>(rt: &mut Rt<H<C>>, l: Ref) -> R<u64> {
-    if l.is_scalar() {
-        Ok(rt.call(rt.host.hs.level_data_fn, &[bx(0) as u64])?)
-    } else if l.is_external() {
-        super::handles::level_data(rt, l)
-    } else {
-        Ok(l.scalar_field::<u64>(l.num_objs(), 0))
-    }
+fn level_data_of<C: Core>(rt: &mut Rt<H<C>>, l: Ref<lean::Level>) -> R<u64> {
+    Ok(match l.view(rt)? {
+        LevelView::Zero => {
+            let f = fns(rt).level_data;
+            rt.call_fn(f, (l,))?
+        }
+        LevelView::Succ(v) => v.data(rt)?,
+        LevelView::Max(v) => v.data(rt)?,
+        LevelView::Imax(v) => v.data(rt)?,
+        LevelView::Param(v) => v.data(rt)?,
+        LevelView::Mvar(v) => v.data(rt)?,
+    })
 }
 /// `is_lt` on levels (`kernel/level.cpp`): by depth, kind, (with `hash`) hash, then structure.
-fn level_lt<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref, hash: bool) -> R<bool> {
+fn level_lt<C: Core>(rt: &mut Rt<H<C>>, a: Ref<lean::Level>, b: Ref<lean::Level>, hash: bool) -> R<bool> {
     if a.same(b) {
         return Ok(false);
     }
@@ -532,80 +624,82 @@ fn level_lt<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref, hash: bool) -> R<bool> {
     if level_eq(rt, a, b)? {
         return Ok(false);
     }
-    if ta >= 4 {
-        return Ok(name_cmp(fa[0], fb[0]).is_lt());
-    }
-    for (x, y) in fa.into_iter().zip(fb) {
-        if !level_eq(rt, x, y)? {
-            return level_lt(rt, x, y, hash);
+    match (fa, fb) {
+        (LevelFields::Name(x), LevelFields::Name(y)) => Ok(name_cmp(x, y).is_lt()),
+        (LevelFields::Levels(xs), LevelFields::Levels(ys)) => {
+            for (x, y) in xs.into_iter().zip(ys) {
+                if !level_eq(rt, x, y)? {
+                    return level_lt(rt, x, y, hash);
+                }
+            }
+            Ok(false)
         }
+        _ => unreachable!("levels of one constructor"),
     }
-    Ok(false)
 }
-fn levels_lt<C: Core>(rt: &mut Rt<H<C>>, mut a: Ref, mut b: Ref, hash: bool) -> R<bool> {
+fn levels_lt<C: Core>(rt: &mut Rt<H<C>>, mut a: Ref<List<lean::Level>>, mut b: Ref<List<lean::Level>>, hash: bool) -> R<bool> {
     loop {
-        if a.is_scalar() {
-            return Ok(!b.is_scalar());
-        }
-        if b.is_scalar() {
-            return Ok(false);
-        }
-        let (x, y) = (a.field(0), b.field(0));
+        let Some((x, xs)) = a.uncons() else { return Ok(b.uncons().is_some()) };
+        let Some((y, ys)) = b.uncons() else { return Ok(false) };
         if !level_eq(rt, x, y)? {
             return level_lt(rt, x, y, hash);
         }
-        a = a.field(1);
-        b = b.field(1);
+        (a, b) = (xs, ys);
     }
 }
 /// `kvmap`'s `<`: entries in order, each by key, then value (`data_value`'s `<`: by kind, then string, `Bool`,
 /// name or `Nat` value; `Int` and `Syntax` values compare equal).
-fn kvmap_lt(mut a: Ref, mut b: Ref) -> bool {
-    while !a.is_scalar() && !b.is_scalar() {
+fn kvmap_lt(mut a: Ref<lean::KVMap>, mut b: Ref<lean::KVMap>) -> bool {
+    loop {
+        let (Some((p, ps)), Some((q, qs))) = (a.uncons(), b.uncons()) else { break };
         if a.same(b) {
             return false;
         }
-        let (p, q) = (a.field(0), b.field(0));
-        let c = name_cmp(p.field(0), q.field(0));
+        let c = name_cmp(p.fst(), q.fst());
         if c.is_ne() {
             return c.is_lt();
         }
-        let (v, w) = (p.field(1), q.field(1));
-        let (lt, gt) = if v.tag() != w.tag() {
-            (v.tag() < w.tag(), v.tag() > w.tag())
-        } else {
-            match v.tag() {
-                0 => (v.field(0).bytes() < w.field(0).bytes(), v.field(0).bytes() > w.field(0).bytes()),
-                1 => {
-                    let (x, y) = (v.scalar_field::<u8>(0, 0), w.scalar_field::<u8>(0, 0));
-                    (x < y, x > y)
-                }
-                2 => {
-                    let c = name_cmp(v.field(0), w.field(0));
-                    (c.is_lt(), c.is_gt())
-                }
-                3 => (nat_lt(v.field(0), w.field(0)), nat_lt(w.field(0), v.field(0))),
-                _ => (false, false),
+        let (v, w) = (p.snd(), q.snd());
+        let (lt, gt) = match (v.view(), w.view()) {
+            (DataValueView::OfString(x), DataValueView::OfString(y)) => (x.v().bytes() < y.v().bytes(), x.v().bytes() > y.v().bytes()),
+            (DataValueView::OfBool(x), DataValueView::OfBool(y)) => (x.v() < y.v(), x.v() > y.v()),
+            (DataValueView::OfName(x), DataValueView::OfName(y)) => {
+                let c = name_cmp(x.v(), y.v());
+                (c.is_lt(), c.is_gt())
             }
+            (DataValueView::OfNat(x), DataValueView::OfNat(y)) => (x.v().lt(y.v()), y.v().lt(x.v())),
+            _ if v.obj_tag() != w.obj_tag() => (v.obj_tag() < w.obj_tag(), v.obj_tag() > w.obj_tag()),
+            _ => (false, false),
         };
         if lt || gt {
             return lt;
         }
-        a = a.field(1);
-        b = b.field(1);
+        (a, b) = (ps, qs);
     }
-    a.is_scalar() && !b.is_scalar()
+    a.uncons().is_none() && b.uncons().is_some()
 }
 
 
-fn range<C: Core>(rt: &mut Rt<H<C>>, o: Ref) -> R<u32> {
-    super::handles::expr_range(rt, o)
+fn range<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<u32> {
+    super::handles::expr_range(rt, o.erase())
+}
+
+/// The application spine of `e`: its head and arguments, in order.
+fn spine<'a, C: Core>(rt: &mut Rt<H<C>>, e: E<'a>) -> R<(E<'a>, Vec<E<'a>>)> {
+    let mut args = Vec::new();
+    let mut h = e;
+    while let ExprView::App(a) = h.view(rt)? {
+        args.push(a.arg(rt)?);
+        h = a.fn_(rt)?;
+    }
+    args.reverse();
+    Ok((h, args))
 }
 
 /// `instantiateMVars e`: each largest subterm with metavariables that the engine knows instantiated by the engine.
-pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: Ref) -> R<Obj> {
+pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>> {
     replace(rt, e, &mut |rt, m, _| {
-        if (super::handles::expr_flags(rt, m)? >> 41) & 3 == 0 {
+        if (expr_flags(rt, m)? >> 41) & 3 == 0 {
             return keep(m);
         }
         if let Some(x) = known_expr(&mut rt.host, m)? {
@@ -614,16 +708,11 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: Ref) -> R<Obj> {
         }
         // An application of a metavariable the engine assigned, over terms of Lean code's own: the value applied to
         // the instantiated arguments, beta-reduced (`instantiateMVars`' `betaRev`).
-        if tag_of(rt, m)? != APP {
+        if !matches!(m.view(rt)?, ExprView::App(_)) {
             return Ok(None);
         }
-        let mut args = Vec::new();
-        let mut h = m;
-        while tag_of(rt, h)? == APP {
-            args.push(field(rt, h, 1)?);
-            h = field(rt, h, 0)?;
-        }
-        if tag_of(rt, h)? != MVAR {
+        let (h, args) = spine(rt, m)?;
+        if !matches!(h.view(rt)?, ExprView::Mvar(_)) {
             return Ok(None);
         }
         let Some(x) = known_expr(&mut rt.host, h)? else { return Ok(None) };
@@ -632,16 +721,23 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: Ref) -> R<Obj> {
             return Ok(None);
         }
         let head = expr(&mut rt.host, r);
-        args.reverse();
-        let args = args.iter().map(|&a| instantiate_mvars(rt, a)).collect::<R<Vec<Obj>>>()?;
-        let args: Vec<Ref> = args.iter().map(Obj::borrow).collect();
+        let args = args.iter().map(|&a| instantiate_mvars(rt, a)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
+        let args: Vec<E> = args.iter().map(Obj::borrow).collect();
         beta(rt, head.borrow(), &args).map(Some)
     })
 }
 
 
+/// The index of a loose bound variable, `None` for another term or an index beyond `u32`.
+fn bvar_index<C: Core>(rt: &mut Rt<H<C>>, m: E) -> R<Option<u32>> {
+    Ok(match m.view(rt)? {
+        ExprView::Bvar(v) => Some(v.de_bruijn_index(rt)?.unbox() as u32),
+        _ => None,
+    })
+}
+
 /// `liftLooseBVars e s d`: loose bound variables `≥ s` raised by `d`.
-pub fn lift<C: Core>(rt: &mut Rt<H<C>>, e: Ref, s: u32, d: u32) -> R<Obj> {
+pub fn lift<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, d: u32) -> R<Obj<lean::Expr>> {
     if d == 0 || s >= range(rt, e)? {
         return Ok(e.to_owned());
     }
@@ -650,8 +746,7 @@ pub fn lift<C: Core>(rt: &mut Rt<H<C>>, e: Ref, s: u32, d: u32) -> R<Obj> {
         if s1 >= range(rt, m)? {
             return keep(m);
         }
-        if tag_of(rt, m)? == BVAR {
-            let i = field(rt, m, 0)?.unbox() as u32;
+        if let Some(i) = bvar_index(rt, m)? {
             return Ok(Some(mk_bvar(rt, (i + d) as usize)?));
         }
         Ok(None)
@@ -659,7 +754,7 @@ pub fn lift<C: Core>(rt: &mut Rt<H<C>>, e: Ref, s: u32, d: u32) -> R<Obj> {
 }
 
 /// `lowerLooseBVars e s d`: loose bound variables `≥ s` lowered by `d`.
-pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: Ref, s: u32, d: u32) -> R<Obj> {
+pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, d: u32) -> R<Obj<lean::Expr>> {
     if d == 0 || s >= range(rt, e)? {
         return Ok(e.to_owned());
     }
@@ -668,8 +763,7 @@ pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: Ref, s: u32, d: u32) -> R<Obj> {
         if s1 >= range(rt, m)? {
             return keep(m);
         }
-        if tag_of(rt, m)? == BVAR {
-            let i = field(rt, m, 0)?.unbox() as u32;
+        if let Some(i) = bvar_index(rt, m)? {
             return Ok(Some(mk_bvar(rt, (i - d) as usize)?));
         }
         Ok(None)
@@ -678,7 +772,7 @@ pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: Ref, s: u32, d: u32) -> R<Obj> {
 
 /// `instantiate e s subst`: a loose bound variable `s + i` becomes `subst[i]` (or `subst[n - 1 - i]` when
 /// `rev`), lifted under binders; those beyond are lowered by `n`.
-pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: Ref, s: u32, subst: &[Ref], rev: bool) -> R<Obj> {
+pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, subst: &[E], rev: bool) -> R<Obj<lean::Expr>> {
     let n = subst.len() as u32;
     if n == 0 || s >= range(rt, e)? {
         return Ok(e.to_owned());
@@ -688,23 +782,20 @@ pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: Ref, s: u32, subst: &[Ref], re
         if s1 >= range(rt, m)? {
             return keep(m);
         }
-        if tag_of(rt, m)? == BVAR {
-            let i = field(rt, m, 0)?.unbox() as u32;
-            if i >= s1 {
-                if i < s1 + n {
-                    let k = (i - s1) as usize;
-                    let v = if rev { subst[n as usize - 1 - k] } else { subst[k] };
-                    return Ok(Some(lift(rt, v, 0, off)?));
-                }
-                return Ok(Some(mk_bvar(rt, (i - n) as usize)?));
+        if let Some(i) = bvar_index(rt, m)? && i >= s1 {
+            if i < s1 + n {
+                let k = (i - s1) as usize;
+                let v = if rev { subst[n as usize - 1 - k] } else { subst[k] };
+                return Ok(Some(lift(rt, v, 0, off)?));
             }
+            return Ok(Some(mk_bvar(rt, (i - n) as usize)?));
         }
         Ok(None)
     })
 }
 
 /// `hasLooseBVar e i`.
-pub fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, e: Ref, i: u32) -> R<bool> {
+pub fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, e: E, i: u32) -> R<bool> {
     if i >= range(rt, e)? { return Ok(false); }
     let mut seen = rustc_hash::FxHashSet::default();
     let mut todo = vec![(e, 0u32)];
@@ -712,13 +803,14 @@ pub fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, e: Ref, i: u32) -> R<bool> {
         if !seen.insert((m.addr(), off)) || i + off >= range(rt, m)? {
             continue;
         }
-        match tag_of(rt, m)? {
-            BVAR => if field(rt, m, 0)?.unbox() as u32 == i + off { return Ok(true); },
-            APP => { let x = field(rt, m, 0)?; let y = field(rt, m, 1)?; todo.extend([(x, off), (y, off)]) },
-            LAM | FORALL => { let x = field(rt, m, 1)?; let y = field(rt, m, 2)?; todo.extend([(x, off), (y, off + 1)]) },
-            LET => { let x = field(rt, m, 1)?; let y = field(rt, m, 2)?; let z = field(rt, m, 3)?; todo.extend([(x, off), (y, off), (z, off + 1)]) },
-            MDATA => { let x = field(rt, m, 1)?; todo.push((x, off)) },
-            PROJ => { let x = field(rt, m, 2)?; todo.push((x, off)) },
+        match m.view(rt)? {
+            ExprView::Bvar(v) => if v.de_bruijn_index(rt)?.unbox() as u32 == i + off { return Ok(true); },
+            ExprView::App(v) => { let x = v.fn_(rt)?; let y = v.arg(rt)?; todo.extend([(x, off), (y, off)]) },
+            ExprView::Lam(v) => { let x = v.binder_type(rt)?; let y = v.body(rt)?; todo.extend([(x, off), (y, off + 1)]) },
+            ExprView::ForallE(v) => { let x = v.binder_type(rt)?; let y = v.body(rt)?; todo.extend([(x, off), (y, off + 1)]) },
+            ExprView::LetE(v) => { let x = v.type_(rt)?; let y = v.value(rt)?; let z = v.body(rt)?; todo.extend([(x, off), (y, off), (z, off + 1)]) },
+            ExprView::Mdata(v) => { let x = v.expr(rt)?; todo.push((x, off)) },
+            ExprView::Proj(v) => { let x = v.struct_(rt)?; todo.push((x, off)) },
             _ => {}
         }
     }
@@ -726,13 +818,10 @@ pub fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, e: Ref, i: u32) -> R<bool> {
 }
 
 /// `replaceImpl f? e` on Lean objects: `f?` (a Lean closure) gives replacements, top-down.
-pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: Ref, f: Ref) -> R<Obj> {
+pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: E, f: Ref) -> R<Obj<lean::Expr>> {
     replace(rt, e, &mut |rt, m, _| {
-        let r = apply_closure(rt, f.to_owned(), [m.to_owned()])?;
-        if r.borrow().is_scalar() {
-            return Ok(None);
-        }
-        Ok(Some(r.borrow().field(0).to_owned()))
+        let r = rt.apply_obj::<Obj<Opt<lean::Expr>>>(f.to_owned(), [m.to_owned().erase()])?;
+        Ok(r.borrow().get().map(Ref::to_owned))
     })
 }
 
@@ -741,83 +830,98 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: Ref, f: Ref) -> R<Obj> {
 /// metavariable `mctx` assigns replaced by its value applied to the arguments (beta-reduced), and of a delayed-assigned
 /// one whose pending metavariable is assigned by that value with its locals the arguments, as Lean's
 /// `instantiateMVars` does.
-pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref, e: Ref) -> R<Obj> {
+pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
     let e = instantiate_mvars(rt, e)?;
     instantiate_lean_assigned(rt, mctx, e.borrow())
 }
 
 
-fn instantiate_lean_assigned<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref, e: Ref) -> R<Obj> {
-    let [assigned, delayed] = rt.host.fns.assignment_helpers;
+fn instantiate_lean_assigned<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
+    let (assigned, delayed) = (fns(rt).assigned, fns(rt).delayed);
     replace(rt, e, &mut |rt, m, _| {
         if !has_mvar(rt, m)? {
             return keep(m);
         }
-        let t = tag_of(rt, m)?;
-        if t != MVAR && t != APP {
+        if !matches!(m.view(rt)?, ExprView::Mvar(_) | ExprView::App(_)) {
             return Ok(None);
         }
-        let mut args = Vec::new();
-        let mut h = m;
-        while tag_of(rt, h)? == APP {
-            args.push(field(rt, h, 1)?);
-            h = field(rt, h, 0)?;
-        }
-        args.reverse();
-        if tag_of(rt, h)? != MVAR {
-            return Ok(None);
-        }
-        let name = field(rt, h, 0)?;
-        let v = owned(rt.call_borrowing(assigned, &[mctx.raw() as u64, name.raw() as u64]))?;
-        if !v.borrow().is_scalar() {
-            let value = instantiate_mvars_in(rt, mctx, v.borrow().field(0));
-            drop(v);
-            let value = value?;
-            let args = args.iter().map(|&a| instantiate_mvars_in(rt, mctx, a)).collect::<R<Vec<Obj>>>()?;
-            let args: Vec<Ref> = args.iter().map(Obj::borrow).collect();
+        let (h, args) = spine(rt, m)?;
+        let ExprView::Mvar(v) = h.view(rt)? else { return Ok(None) };
+        let name = v.mvar_id(rt)?;
+        let assignment = rt.call_fn(assigned, (mctx, name))?;
+        if let Some(value) = assignment.borrow().get() {
+            let value = instantiate_mvars_in(rt, mctx, value)?;
+            drop(assignment);
+            let args = args.iter().map(|&a| instantiate_mvars_in(rt, mctx, a)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
+            let args: Vec<E> = args.iter().map(Obj::borrow).collect();
             return beta(rt, value.borrow(), &args).map(Some);
         }
-        let d = owned(rt.call_borrowing(delayed, &[mctx.raw() as u64, name.raw() as u64]))?;
-        if d.borrow().is_scalar() {
-            return Ok(None);
-        }
-        // `DelayedMetavarAssignment { fvars, mvarIdPending }`.
-        let a = d.borrow().field(0);
-        let (fvars, pending) = (a.field(0), a.field(1));
-        let n = fvars.array_size();
+        let d = rt.call_fn(delayed, (mctx, name))?;
+        let Some(a) = d.borrow().get() else { return Ok(None) };
+        let (fvars, pending) = (a.fvars(), a.mvar_id_pending());
+        let n = fvars.len();
         if args.len() < n {
             return Ok(None);
         }
-        let pending = build(rt, MVAR, [pending.to_owned()], &[])?;
+        let pending = mk_mvar(pending.to_owned());
         let value = instantiate_mvars_in(rt, mctx, pending.borrow());
         drop(pending);
         let value = value?;
         if has_mvar(rt, value.borrow())? {
             return Ok(None);
         }
-        let xs: Vec<Ref> = (0..n).map(|i| fvars.array_get(i)).collect();
+        let xs: Vec<E> = fvars.iter().collect();
         let body = abstract_(rt, value.borrow(), &xs);
         drop(xs);
         drop(value);
         drop(d);
         let body = body?;
-        let args = args.iter().map(|&a| instantiate_mvars_in(rt, mctx, a)).collect::<R<Vec<Obj>>>()?;
-        let args: Vec<Ref> = args.iter().map(Obj::borrow).collect();
+        let args = args.iter().map(|&a| instantiate_mvars_in(rt, mctx, a)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
+        let args: Vec<E> = args.iter().map(Obj::borrow).collect();
         let r = instantiate(rt, body.borrow(), 0, &args[..n], true)?;
         apply(rt, r, &args[n..]).map(Some)
     })
 }
 
 /// `f args` with the leading lambdas of `f` applied (Lean's `betaRev`).
-fn beta<C: Core>(rt: &mut Rt<H<C>>, f: Ref, args: &[Ref]) -> R<Obj> {
+fn beta<C: Core>(rt: &mut Rt<H<C>>, f: E, args: &[E]) -> R<Obj<lean::Expr>> {
     let mut body = f;
     let mut k = 0;
-    while k < args.len() && tag_of(rt, body)? == LAM {
-        body = field(rt, body, 2)?;
+    while k < args.len() && let ExprView::Lam(v) = body.view(rt)? {
+        body = v.body(rt)?;
         k += 1;
     }
     let r = instantiate(rt, body, 0, &args[..k], true)?;
     apply(rt, r, &args[k..])
+}
+
+/// Running a host replacement and the Lean code it replaces on the same arguments.
+#[cfg(test)]
+pub(super) mod testing {
+    use lean_rt::interp::{Kind, R, Rt};
+    use lean_rt::typed::{Args, Fun, Param};
+
+    /// `f` on `args` by Lean's code, with `f` and the functions `ir` running their IR rather than the host's
+    /// replacements.
+    pub(crate) fn lean<H: lean_rt::interp::Host, A: Args, T: Param>(rt: &mut Rt<H>, f: Fun<A, T>, ir: &[u32], args: A) -> R<T> {
+        let mut saved = Vec::new();
+        for &g in std::iter::once(&f.id()).chain(ir) {
+            let kind = std::mem::replace(&mut rt.fns[g as usize].kind, Kind::Ir);
+            saved.push((g, kind, std::mem::replace(&mut rt.fns[g as usize].host, false)));
+        }
+        let r = rt.call_fn(f, args);
+        for (g, kind, host) in saved {
+            rt.fns[g as usize].kind = kind;
+            rt.fns[g as usize].host = host;
+        }
+        r
+    }
+
+    /// [`lean`]'s result, then the host's on the same arguments.
+    pub(crate) fn lean_and_host<H: lean_rt::interp::Host, A: Args + Clone, T: Param>(rt: &mut Rt<H>, f: Fun<A, T>, ir: &[u32], args: A) -> R<(T, T)> {
+        let expected = lean(rt, f, ir, args.clone())?;
+        Ok((expected, rt.call_fn(f, args)?))
+    }
 }
 
 #[cfg(test)]
@@ -833,21 +937,17 @@ mod tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
-            let name = lean_rt::images::mk_name("replace.unassigned");
-            let var = build(rt, MVAR, [unsafe { Obj::from_raw(name) }], &[]).unwrap();
-            let ty = build(rt, SORT, [Obj::scalar(0)], &[]).unwrap();
+            let name = Obj::<lean::Name>::of_str("replace.unassigned");
+            let var = mk_mvar(name);
+            let ty = constructors::mk_sort(rt, Obj::<lean::Level>::zero_impl()).unwrap();
             let mut nodes = vec![var.clone(), ty.clone()];
-            let zero = || Obj::scalar(0);
-            for (kind, fields, scalars) in [
-                (APP, vec![var.clone(), var.clone()], vec![]),
-                (LAM, vec![zero(), ty.clone(), var.clone()], vec![1]),
-                (FORALL, vec![zero(), ty.clone(), var.clone()], vec![2]),
-                (LET, vec![zero(), ty.clone(), var.clone(), var.clone()], vec![0]),
-                (MDATA, vec![zero(), var.clone()], vec![]),
-                (PROJ, vec![zero(), Obj::scalar(1), var.clone()], vec![]),
-            ] {
-                nodes.push(build(rt, kind, fields, &scalars).unwrap());
-            }
+            let anonymous = Obj::<lean::Name>::anonymous_impl;
+            nodes.push(mk_app(rt, var.clone(), var.clone()).unwrap());
+            nodes.push(mk_binding(rt, LAM, anonymous(), ty.clone(), var.clone(), 1).unwrap());
+            nodes.push(mk_binding(rt, FORALL, anonymous(), ty.clone(), var.clone(), 2).unwrap());
+            nodes.push(mk_let(rt, anonymous(), ty.clone(), var.clone(), var.clone(), false).unwrap());
+            nodes.push(mk_mdata(rt, Obj::list_of(std::iter::empty()), var.clone()).unwrap());
+            nodes.push(mk_proj(rt, anonymous(), Obj::small(1), var.clone()).unwrap());
             for node in &nodes {
                 for shared in [false, true] {
                     let extra = shared.then(|| node.clone());
@@ -859,11 +959,12 @@ mod tests {
         }).unwrap().join().unwrap();
     }
 
+    /// A host whose predicate closure finds `target` and prunes below `skip`, recording the terms it visits.
     struct FindHost {
-        target: O,
-        skip: O,
+        target: usize,
+        skip: usize,
         extended: bool,
-        visited: Vec<O>,
+        visited: Vec<usize>,
     }
 
     impl Host for FindHost {
@@ -872,86 +973,75 @@ mod tests {
         fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
     }
 
-    fn predicate(rt: &mut Rt<FindHost>, args: &[u64]) -> R<u64> {
-        let x = args[0] as O;
-        rt.host.visited.push(x);
-        let step = if rt.host.extended {
-            if x == rt.host.target { 0 } else if x == rt.host.skip { 2 } else { 1 }
-        } else {
-            usize::from(x == rt.host.target)
-        };
-        dec(x);
-        Ok(bx(step) as u64)
+    lean_rt::prim! {
+        fn predicate[](rt: FindHost, x: Obj<lean::Expr>) -> Obj<Nat> {
+            let x = x.borrow().addr();
+            rt.host.visited.push(x);
+            let step = if rt.host.extended {
+                if x == rt.host.target { 0 } else if x == rt.host.skip { 2 } else { 1 }
+            } else {
+                usize::from(x == rt.host.target)
+            };
+            Ok(Obj::small(step))
+        }
     }
 
-    fn setup(target: O) -> (Rt<FindHost>, O) {
-        let mut rt = Rt::new(FindHost { target, skip: std::ptr::null_mut(), extended: false, visited: Vec::new() });
+    fn setup(target: Ref<lean::Expr>) -> (Rt<FindHost>, Obj) {
+        let mut rt = Rt::new(FindHost { target: target.addr(), skip: 0, extended: false, visited: Vec::new() });
         let f = rt.fun_id(lean_rt::name::mk_name_str(bx(0), "findPredicate"));
-        rt.fns[f as usize].kind = Kind::Prim(predicate, Own::Decl);
-        let p = unsafe { alloc_closure(f as usize, 1, 0) };
+        let typed = predicate();
+        rt.fns[f as usize].kind = Kind::Prim(typed.imp, Own::Decl);
+        let p = Obj::closure(f, 1);
         (rt, p)
     }
 
     // Expression constructors with owned fields; find only reads their tag and object fields.
-    fn node(t: usize, fields: &[O]) -> O {
-        unsafe {
-            let e = alloc_ctor(t as u8, fields.len(), 8);
-            for (i, &f) in fields.iter().enumerate() {
-                ctor_set(e, i, f);
-            }
-            e
-        }
+    fn var(s: &str) -> Obj<lean::Expr> {
+        Obj::<lean::Expr>::fvar_impl(0, Obj::<lean::Name>::of_str(s))
     }
 
-    fn var(s: &str) -> O {
-        node(FVAR, &[lean_rt::name::mk_name_str(bx(0), s)])
+    fn app(f: Obj<lean::Expr>, a: Obj<lean::Expr>) -> Obj<lean::Expr> {
+        Obj::<lean::Expr>::app_impl(0, f, a)
     }
 
     #[test]
     fn find_keeps_unregistered_variable_result_alive() {
         let x = var("unregistered");
-        let e = node(APP, &[var("f"), x]);
-        let (mut rt, p) = setup(x);
-        let result = find(&mut rt, unsafe { Ref::from_raw(e) }, unsafe { Ref::from_raw(p) }, false).unwrap();
-        dec(e);
-        let found = result.borrow().field(0);
-        assert_eq!(result.borrow().tag(), 1);
-        assert_eq!(found.tag() as usize, FVAR);
-        assert_eq!(lean_rt::name::name_string(found.field(0).raw()), "unregistered");
-        drop(result);
-        dec(p);
+        let (mut rt, p) = setup(x.borrow());
+        let e = app(var("f"), x);
+        let result = find(&mut rt, e.borrow(), p.borrow(), false).unwrap();
+        drop(e);
+        let found = result.borrow().get().expect("a found term");
+        let ExprView::Fvar(v) = found.view(&mut rt).unwrap() else { panic!("a free variable") };
+        assert_eq!(lean_rt::name::name_string(v.fvar_id(&mut rt).unwrap().raw()), "unregistered");
     }
 
     #[test]
     fn find_ext_skips_partial_applications_and_prunes() {
         let (f, a, b) = (var("f"), var("a"), var("b"));
-        let partial = node(APP, &[f, a]);
-        let e = node(APP, &[partial, b]);
-        let (mut rt, p) = setup(partial);
-        let r = |o: O| unsafe { Ref::from_raw(o) };
-        let result = find(&mut rt, r(e), r(p), false).unwrap();
-        assert!(!result.borrow().is_scalar());
+        let (fa, aa, ba) = (f.borrow().addr(), a.borrow().addr(), b.borrow().addr());
+        let partial = app(f, a);
+        let pa = partial.borrow().addr();
+        let (mut rt, p) = setup(partial.borrow());
+        let e = app(partial.clone(), b);
+        let result = find(&mut rt, e.borrow(), p.borrow(), false).unwrap();
+        assert!(result.borrow().get().is_some());
         drop(result);
         rt.host.extended = true;
         rt.host.visited.clear();
-        assert_eq!(find(&mut rt, r(e), r(p), true).unwrap().into_raw(), bx(0));
-        assert_eq!(rt.host.visited, [e, f, a, b]);
+        assert!(find(&mut rt, e.borrow(), p.borrow(), true).unwrap().borrow().get().is_none());
+        assert_eq!(rt.host.visited, [e.borrow().addr(), fa, aa, ba]);
         // The same application in argument position is visited and can prune its children.
-        inc(partial);
         let g = var("g");
-        let outer = node(APP, &[g, partial]);
-        rt.host.target = a;
-        rt.host.skip = partial;
+        let ga = g.borrow().addr();
+        let outer = app(g, partial);
+        rt.host.target = aa;
+        rt.host.skip = pa;
         rt.host.visited.clear();
-        assert_eq!(find(&mut rt, r(outer), r(p), true).unwrap().into_raw(), bx(0));
-        assert_eq!(rt.host.visited, [outer, g, partial]);
-        rt.host.skip = std::ptr::null_mut();
-        let result = find(&mut rt, r(outer), r(p), true).unwrap();
-        assert_eq!(result.borrow().field(0).raw(), a);
-        drop(result);
-        dec(outer);
-        dec(e);
-        dec(p);
+        assert!(find(&mut rt, outer.borrow(), p.borrow(), true).unwrap().borrow().get().is_none());
+        assert_eq!(rt.host.visited, [outer.borrow().addr(), ga, pa]);
+        rt.host.skip = 0;
+        let result = find(&mut rt, outer.borrow(), p.borrow(), true).unwrap();
+        assert_eq!(result.borrow().get().expect("a found term").addr(), aa);
     }
 }
-

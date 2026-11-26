@@ -106,7 +106,7 @@ impl MapKey for DiscrKey {
 /// The borrowed trie at a discrimination key in a persistent root map.
 pub(in crate::elab::lean_meta) fn find(root: O, key: O) -> Option<O> {
     unsafe {
-        super::super::super::phm::phm_find(Ref::from_raw(root), DiscrKey::hash(key), |other| {
+        super::super::super::phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(root).cast() }, DiscrKey::hash(key), |other| {
             Ok::<_, std::convert::Infallible>(DiscrKey::eq(key, other.raw()))
         }).unwrap().map(|(_, value)| value.raw())
     }
