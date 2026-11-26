@@ -993,16 +993,14 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Assign a synthetic opaque metavariable, unless `v` mentions it.
+    /// `if (← occursCheck mvarId v) then mvarId.assign v`: a synthetic metavariable's solution, which replaces an
+    /// assignment unification made meanwhile (where synthetic opaque metavariables were assignable), unless `v`
+    /// mentions it.
     fn assign_checked(&mut self, id: u32, v: Expr) -> bool {
-        if self.m.is_assigned(id) {
-            return true;
-        }
-        let v = self.m.instantiate_mvars(v);
-        if self.m.collect_mvars(v).contains(&id) {
+        if self.m.occurs_mvar(id, v) {
             return false;
         }
-        self.m.assign(id, v);
+        self.m.set_assignment(id, v);
         true
     }
 
@@ -1145,9 +1143,6 @@ impl<C: Core> Elab<C> {
             return Err(self.m.limit_error("elaborator"));
         }
         let Some(k) = self.synth.get(&id).cloned() else { return Ok(true) };
-        if self.m.is_assigned(id) && !matches!(k, SynthKind::TypeClass { .. }) {
-            return Ok(true);
-        }
         match k {
             SynthKind::TypeClass { note } => {
                 let reference = self.synth_refs.get(&id).cloned().unwrap_or_else(Syntax::missing);
@@ -1181,6 +1176,9 @@ impl<C: Core> Elab<C> {
                 }
             }
             SynthKind::Tactic { stx, lctx, context, kind, delay_on_mvars } => {
+                if self.m.is_assigned(id) {
+                    return Ok(true);
+                }
                 if !self.run_tactics {
                     return Ok(false);
                 }
