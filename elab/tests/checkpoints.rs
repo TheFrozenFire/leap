@@ -1110,3 +1110,10 @@ fn macro_declaration_ranges() {
 fn example_lean_attribute_sees_the_example() {
     check_project(&[("CompPoly", include_str!("fixtures/example_lean_attribute.lean"))]);
 }
+
+/// A local notation naming a section variable, elaborated by Lean tactic code, captures the declaration's section
+/// variable.
+#[test]
+fn section_variable_notation_in_lean_tactic() {
+    check_project(&[("CompPoly", include_str!("fixtures/section_var_notation_lean_tactic.lean"))]);
+}
