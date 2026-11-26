@@ -1001,11 +1001,11 @@ mod tests {
         unsafe {
             assert_eq!([array_get(actual, 0), array_get(actual, 1), array_get(actual, 2)], [a, a, b]);
             assert_eq!([array_get(original, 0), array_get(original, 1), array_get(original, 2)], [a, b, a]);
-            assert_eq!((*a).ref_count(), 4);
-            assert_eq!((*b).ref_count(), 2);
+            assert_eq!(ref_count(a), 4);
+            assert_eq!(ref_count(b), 2);
         }
         dec(actual);
-        unsafe { assert_eq!((*a).ref_count(), 2); assert_eq!((*b).ref_count(), 1); }
+        unsafe { assert_eq!(ref_count(a), 2); assert_eq!(ref_count(b), 1); }
         dec(original);
     }
 }
