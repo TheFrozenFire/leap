@@ -213,6 +213,12 @@ impl Msg {
         match self {
             Msg::Text | Msg::PatternCount { .. } | Msg::DeprecatedArg { .. } | Msg::InvalidNamedArg { .. } | Msg::PatternNamedArgs { .. } => Cow::Borrowed(&[]),
             Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
+            Msg::Instance { args, note: Some(InstanceNote::Numeral(_, ty)), .. } => {
+                let mut roots = Vec::with_capacity(args.len() + 1);
+                roots.extend_from_slice(args);
+                roots.push(*ty);
+                Cow::Owned(roots)
+            }
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
             Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
             Msg::Data { data, context } => {
