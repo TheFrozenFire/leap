@@ -135,7 +135,7 @@ impl<C: Core> Elab<C> {
             let mut hyps = Vec::new();
             for f in fields {
                 let lhs = self.mk_projection(x, f)?;
-                if !self.m.is_proof(lhs) {
+                if !self.m.is_proof(lhs)? {
                     let rhs = self.mk_projection(y, f)?;
                     hyps.push((f, self.mk_eq_heq(lhs, rhs)?));
                 }
@@ -278,7 +278,7 @@ impl<C: Core> Elab<C> {
             }
         }
         for (&h, &id) in hyps.iter().zip(&hyp_ids) {
-            if !self.m.is_proof(h) {
+            if !self.m.is_proof(h)? {
                 return self.throw_msg(crate::md![
                     "Argument `", h, "` is not a proof, but all arguments after `", x, "` and `", y, "` must be proofs",
                 ]);

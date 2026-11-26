@@ -208,7 +208,7 @@ impl<C: Core> Elab<C> {
             for &id in &locals {
                 if used.contains(&id) { continue; }
                 let ty = self.m.instantiate_mvars(self.m.fdecl(id).ty);
-                if !self.m.is_prop(ty) || !self.fvars_of(ty).iter().any(|x| used.contains(x)) {
+                if !self.m.is_prop(ty)? || !self.fvars_of(ty).iter().any(|x| used.contains(x)) {
                     continue;
                 }
                 if let Some((_, lhs, rhs)) = self.match_eq(ty)

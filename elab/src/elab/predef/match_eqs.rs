@@ -506,7 +506,7 @@ impl<C: Core> Elab<C> {
                 let mut new = Vec::new();
                 for (&x, &y) in aa[np..].iter().zip(&ba[np..]) {
                     let xt = self.m.infer(x)?;
-                    if self.m.is_prop(xt) {
+                    if self.m.is_prop(xt)? {
                         continue;
                     }
                     new.push(self.mk_eq_heq(x, y)?);

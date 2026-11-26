@@ -704,7 +704,7 @@ impl<C: Core> Elab<C> {
         let mut t = p;
         for (&f1, &f2) in fields1.iter().zip(&fields2).rev() {
             let ft = self.m.fdecl(self.m.fvar_id(f1)).ty;
-            if self.m.is_prop(ft) {
+            if self.m.is_prop(ft)? {
                 continue;
             }
             let n = self.m.fdecl(self.m.fvar_id(f1)).name;
