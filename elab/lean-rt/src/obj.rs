@@ -74,8 +74,6 @@ pub unsafe fn tag(o: O) -> u8 {
 /// deterministic there, since nothing is freed).
 #[cfg(feature = "rc-check")]
 pub static WATCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-#[cfg(feature = "rc-check")]
-pub static mut WATCH_FRAMES: Option<fn() -> String> = None;
 #[inline(always)]
 pub fn watch(o: O, what: &str) {
     #[cfg(feature = "rc-check")]
@@ -83,7 +81,7 @@ pub fn watch(o: O, what: &str) {
         let w = WATCH.load(std::sync::atomic::Ordering::Relaxed);
         if w != 0 && o as usize == w {
             let rc = if is_scalar(o) { 0 } else { unsafe { ref_count(o) } };
-            let fr = unsafe { WATCH_FRAMES.map(|f| f()).unwrap_or_default() };
+            let fr = crate::segv::frames();
             eprintln!("[watch] {what} rc {rc} tag {} in {fr}", unsafe { (*o).tag });
         }
     }

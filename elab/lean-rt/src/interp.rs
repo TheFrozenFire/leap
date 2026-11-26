@@ -2282,11 +2282,8 @@ impl<H: Host> Rt<H> {
             rt.frames.iter().rev().take(12).map(|&f| rt.name_of(f)).collect::<Vec<_>>().join(" < ")
         }
         #[cfg(feature = "rc-check")]
-        unsafe {
-            WATCH_FRAMES = Some(crate::segv::frames);
-            if let Ok(w) = std::env::var("LEAN_RT_WATCH") {
-                WATCH.store(usize::from_str_radix(w.trim_start_matches("0x"), 16).unwrap(), std::sync::atomic::Ordering::Relaxed);
-            }
+        if let Ok(w) = std::env::var("LEAN_RT_WATCH") {
+            WATCH.store(usize::from_str_radix(w.trim_start_matches("0x"), 16).unwrap(), std::sync::atomic::Ordering::Relaxed);
         }
         crate::segv::install(self as *const Self as *const (), names::<H>);
     }
