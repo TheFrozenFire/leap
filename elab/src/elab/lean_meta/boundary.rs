@@ -16,6 +16,7 @@ use lean_rt::interp::Prim;
 use lean_rt::typed::{Erased, Typed, arg};
 use lean_rt::obj::*;
 use lean_rt::prims::sys::io_ok;
+use lean_rt::views::{self as lean, ExprView};
 
 type H<C> = MetaHost<C>;
 
@@ -622,7 +623,8 @@ fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, 
 /// Weak-head normalization returns binders, sorts and literals with their original
 /// subterms. Lean code can index those subterms by pointer after hash-consing them.
 fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<Option<O>> {
-    if matches!(terms::tag_of(rt, unsafe { Ref::from_raw(e) })?, tags::SORT | tags::LAM | tags::FORALL | tags::LIT) {
+    let term = unsafe { Ref::from_raw(e).cast::<lean::Expr>() };
+    if matches!(term.view(rt)?, ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_)) {
         inc(e);
         Ok(Some(e))
     } else {
@@ -742,16 +744,14 @@ fn whnf_easy_cases_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (k, meta_ctx, ms_ref) = (a[1] as O, a[2] as O, a[3] as O);
     let mut e = a[0] as O;
     loop {
-        match terms::tag_of(rt, unsafe { Ref::from_raw(e) })? {
-            // Bound variables, sorts, binders and literals.
-            0 | 3 | 6 | 7 | 9 => { inc(e); return ok(e); }
-            10 => e = terms::field(rt, unsafe { Ref::from_raw(e) }, 1)?.raw(),
-            1 => {
-                let id = terms::field(rt, unsafe { Ref::from_raw(e) }, 0)?.raw();
+        match unsafe { Ref::from_raw(e).cast::<lean::Expr>() }.view(rt)? {
+            ExprView::Bvar(_) | ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) => { inc(e); return ok(e); }
+            ExprView::Mdata(v) => e = v.expr(rt)?.raw(),
+            ExprView::Fvar(v) => {
+                let id = v.fvar_id(rt)?.raw();
                 let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
                 let Some(decl) = local_decl(lctx, id)? else {
-                    let fv = terms::field(rt, unsafe { Ref::from_raw(e) }, 0)?.raw();
-                    return lean_throw(rt, "Leap.throwUnknownFVarId", &[fv as u64], &a[4..6]);
+                    return lean_throw(rt, "Leap.throwUnknownFVarId", &[id as u64], &a[4..6]);
                 };
                 // `LocalDecl.ldecl` with `nondep := false`; its kind after `nondep`.
                 if unsafe { tag(decl) } != 1 || unsafe { *ctor_scalar(decl, 5, 0) } != 0 {
@@ -770,9 +770,9 @@ fn whnf_easy_cases_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 }
                 e = unsafe { ctor_get(decl, 4) };
             }
-            2 => {
+            ExprView::Mvar(v) => {
                 let mctx = unsafe { ctor_get(*cell_val(ms_ref), 0) };
-                let name = terms::field(rt, unsafe { Ref::from_raw(e) }, 0)?.raw();
+                let name = v.mvar_id(rt)?.raw();
                 let v = rt.call_borrowing(rt.host.fns.assignment_helpers[0], &[mctx as u64, name as u64])? as O;
                 if is_scalar(v) {
                     inc(e);
@@ -858,29 +858,33 @@ pub(super) fn infer_type_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // inferFVarType and inferMVarType return the actual declaration type. Its subterms may
     // be hash-consed in the caller's state (for example, in grind's E-graph).
     let e = a[0] as O;
-    let tag = terms::tag_of(rt, unsafe { Ref::from_raw(e) })?;
-    if tag == tags::CONST {
-        let name = terms::field(rt, unsafe { Ref::from_raw(e) }, 0)?.raw();
-        let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
-        if !super::env::has_current_type_binding(rt, env, name) {
-            let levels = terms::field(rt, unsafe { Ref::from_raw(e) }, 1)?.raw();
-            return infer_const_type_in(rt, &[name as u64, levels as u64, a[1], a[2], a[3], a[4], a[5]]);
-        }
-    }
-    if matches!(tag, tags::FVAR | tags::MVAR) {
-        let id = terms::field(rt, unsafe { Ref::from_raw(e) }, 0)?.raw();
-        let ty = unsafe {
-            if tag == tags::FVAR {
-                local_decl(ctor_get(a[1] as O, MCTX_LCTX), id)?.map(|d| ctor_get(d, 3))
-            } else {
-                let mctx = ctor_get(*cell_val(a[2] as O), 0);
-                super::phm::id_value::<Any>(Ref::from_raw(ctor_get(mctx, state::mctx::DECLS)).cast(), Ref::from_raw(id).cast()).map(|d| ctor_get(d.raw(), 2))
+    let term = unsafe { Ref::from_raw(e).cast::<lean::Expr>() };
+    let ty = match term.view(rt)? {
+        ExprView::Const(v) => {
+            let name = v.decl_name(rt)?.raw();
+            let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+            if !super::env::has_current_type_binding(rt, env, name) {
+                let levels = v.us(rt)?.raw();
+                return infer_const_type_in(rt, &[name as u64, levels as u64, a[1], a[2], a[3], a[4], a[5]]);
             }
-        };
-        if let Some(ty) = ty {
-            inc(ty);
-            return ok(ty);
+            None
         }
+        ExprView::Fvar(v) => {
+            let id = v.fvar_id(rt)?.raw();
+            unsafe { local_decl(ctor_get(a[1] as O, MCTX_LCTX), id)?.map(|d| ctor_get(d, 3)) }
+        }
+        ExprView::Mvar(v) => {
+            let id = v.mvar_id(rt)?;
+            unsafe {
+                let mctx = ctor_get(*cell_val(a[2] as O), 0);
+                super::phm::id_value::<Any>(Ref::from_raw(ctor_get(mctx, state::mctx::DECLS)).cast(), id).map(|d| ctor_get(d.raw(), 2))
+            }
+        }
+        _ => None,
+    };
+    if let Some(ty) = ty {
+        inc(ty);
+        return ok(ty);
     }
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     // A variable no context declares (grind's `introNext` takes the level of a type that mentions the hypothesis
@@ -3324,7 +3328,7 @@ mod expression_tests {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
             fn predicate<const EXTENDED: bool>(rt: &mut Rt<H<Native>>, a: &[u64]) -> R<u64> {
-                let found = terms::tag_of(rt, unsafe { arg(a, 0) })? == 1;
+                let found = matches!(unsafe { arg(a, 0).cast::<lean::Expr>() }.view(rt)?, ExprView::Fvar(_));
                 Ok(bx(if EXTENDED { usize::from(!found) } else { usize::from(found) }) as u64)
             }
             super::super::set_imports(&["Lean".into()]);
@@ -3582,7 +3586,8 @@ mod expression_tests {
             for e in locals {
                 let e = expr(&mut rt.host, e).into_raw();
                 let app = rt.call_borrowing(rt.host.hs.expr_ctor[5], &[e as u64, e as u64]).unwrap() as O;
-                let id = terms::field(rt, unsafe { Ref::from_raw(e) }, 0).unwrap().raw();
+                let ExprView::Fvar(var) = unsafe { Ref::from_raw(e).cast::<lean::Expr>() }.view(rt).unwrap() else { unreachable!("the local") };
+                let id = var.fvar_id(rt).unwrap().raw();
                 let Some(decl) = local_decl(lctx, id).unwrap() else { panic!("local lookup"); };
                 assert_eq!(unsafe { ctor_get(decl, 1) }, id);
                 for (f, input, handler) in [(get_type, id, fvar_type::<Native> as Prim<H<Native>>)] {
