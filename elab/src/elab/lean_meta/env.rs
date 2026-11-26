@@ -5695,7 +5695,10 @@ pub(super) fn eval_const_at<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> 
     rt.host.eval_envs.push(env);
     let r = eval_const_in(rt, env, n);
     rt.host.eval_envs.pop();
-    r
+    Ok(match r {
+        Ok(value) => value,
+        Err(error) => mk(0, &[mk_string(&error.0)], 0) as u64,
+    })
 }
 
 lean_rt::prim! {
@@ -5790,6 +5793,14 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<()> {
     Ok(())
 }
 fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
+    let get_sorry_dep = super::fun(rt, "Lean.IR.getSorryDep");
+    let dep = rt.call(get_sorry_dep, &[borrowed_argument(rt, get_sorry_dep, 0, env), borrowed_argument(rt, get_sorry_dep, 1, n)])? as O;
+    if !is_scalar(dep) {
+        let culprit = lean_rt::name::name_string(unsafe { ctor_get(dep, 0) });
+        dec(dep);
+        let msg = format!("cannot evaluate code because '{culprit}' uses 'sorry' and/or contains errors");
+        return Ok(mk(0, &[mk_string(&msg)], 0) as u64);
+    }
     load_reachable(rt, env, n)?;
     let f = rt.fun_id(n);
     if rt.fns[f as usize].head.is_none() {

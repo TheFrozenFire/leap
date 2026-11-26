@@ -57,6 +57,19 @@ fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
 }
 
 #[test]
+fn runtime_pointer_sharing_references_floats_and_eval_errors() {
+    for (module, source) in [
+        ("CompPoly", include_str!("fixtures/runtime_sharecommon_state.lean")),
+        ("Aeneas", include_str!("fixtures/runtime_sharecommon_mpz.lean")),
+        ("CompPoly", include_str!("fixtures/runtime_st_ref_identity.lean")),
+        ("CompPoly", include_str!("fixtures/runtime_float_nan_bits.lean")),
+        ("Aeneas", include_str!("fixtures/runtime_eval_const_sorry.lean")),
+    ] {
+        check_project(&[(module, source)]);
+    }
+}
+
+#[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
     check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
 }
