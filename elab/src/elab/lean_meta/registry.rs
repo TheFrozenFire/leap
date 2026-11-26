@@ -65,7 +65,7 @@ fn take<C: Core>(rt: &mut Rt<MetaHost<C>>, registration: &LeanRegistration) -> R
             let info = info.0;
             let (id, reference, kind) = unsafe { (ctor_get(info, 0), ctor_get(info, 1), ctor_get(info, 2)) };
             let Some(id) = known_mvar(rt, id, false) else { return Ok(None) };
-            let reference = syntax::of_lean(&mut rt.host, reference);
+            let reference = syntax::of_lean(&mut rt.host, reference)?;
             // `MVarErrorKind`: `implicitArg lctx app`, `hole` (a scalar), `custom msgData`.
             let kind = if is_scalar(kind) {
                 Kind::Hole
@@ -87,7 +87,7 @@ fn take<C: Core>(rt: &mut Rt<MetaHost<C>>, registration: &LeanRegistration) -> R
             let (lctx, e, reference, data) = unsafe { (ctor_get(info, 0), ctor_get(info, 1), ctor_get(info, 2), ctor_get(info, 3)) };
             let ctx = state::to_ctx(rt, lctx)?;
             let e = super::boundary::to_expr_here(rt, e)?;
-            let reference = syntax::of_lean(&mut rt.host, reference);
+            let reference = syntax::of_lean(&mut rt.host, reference)?;
             let data = if is_scalar(data) { None } else { Some(std::rc::Rc::new(lean_message(rt, unsafe { ctor_get(data, 0) })?)) };
             Taken::Level(ctx, e, reference, data)
         }

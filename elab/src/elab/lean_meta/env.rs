@@ -12,7 +12,7 @@ use crate::modules::Exported;
 use crate::name::Name;
 use crate::record::RecordLayer;
 use lean_rt::images::Images;
-use lean_rt::interp::{Own, Prim, R, Rt, trap};
+use lean_rt::interp::{Own, Prim, R, Rt, Trap, trap};
 use lean_rt::typed::{Erased, Typed};
 use lean_rt::name::NameKey;
 use lean_rt::obj::*;
@@ -106,7 +106,7 @@ struct ModuleNames {
     images: Vec<Option<usize>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum ImportSource {
     Image(usize, bool),
     /// A build module's exported entries (`Exts::module_entries`).
@@ -115,23 +115,54 @@ enum ImportSource {
 
 #[derive(Default)]
 struct ImportLayers {
+    /// Import edges planned before the lanes fork; they remain shared and read-only in each lane.
     edges: FxHashMap<(usize, ImportSource), usize>,
     nodes: Vec<(usize, ImportSource)>,
     project: Vec<bool>,
+    frozen: bool,
+    /// Import views created by one lane after the fork.
+    lane_edges: FxHashMap<(usize, ImportSource), usize>,
+    lane_nodes: Vec<(usize, ImportSource)>,
+    lane_project: Vec<bool>,
 }
 
 impl ImportLayers {
-    fn extend(&mut self, parent: usize, source: ImportSource) -> usize {
-        let next = self.nodes.len() + 1;
-        let project = self.is_project(parent) || !matches!(source, ImportSource::Image(..));
-        *self.edges.entry((parent, source)).or_insert_with(|| {
-            self.nodes.push((parent, source));
-            self.project.push(project);
-            next
-        })
+    fn freeze(&mut self) {
+        assert!(self.lane_edges.is_empty() && self.lane_nodes.is_empty() && self.lane_project.is_empty());
+        self.frozen = true;
     }
-    fn node(&self, layer: usize) -> &(usize, ImportSource) { &self.nodes[layer - 1] }
-    fn is_project(&self, layer: usize) -> bool { layer != 0 && self.project[layer - 1] }
+
+    fn extend(&mut self, parent: usize, source: ImportSource) -> usize {
+        let edge = (parent, source);
+        if !self.frozen {
+            let next = self.nodes.len() + 1;
+            let project = self.is_project(parent) || !matches!(source, ImportSource::Image(..));
+            return *self.edges.entry(edge).or_insert_with(|| {
+                self.nodes.push(edge);
+                self.project.push(project);
+                next
+            });
+        }
+        if let Some(&layer) = self.edges.get(&edge).or_else(|| self.lane_edges.get(&edge)) { return layer; }
+        let next = self.nodes.len() + self.lane_nodes.len() + 1;
+        let project = self.is_project(parent) || !matches!(source, ImportSource::Image(..));
+        self.lane_edges.insert(edge, next);
+        self.lane_nodes.push(edge);
+        self.lane_project.push(project);
+        next
+    }
+    fn node(&self, layer: usize) -> &(usize, ImportSource) {
+        if layer <= self.nodes.len() { &self.nodes[layer - 1] } else { &self.lane_nodes[layer - self.nodes.len() - 1] }
+    }
+    fn is_project(&self, layer: usize) -> bool {
+        if layer == 0 { false }
+        else if layer <= self.project.len() { self.project[layer - 1] }
+        else { self.lane_project[layer - self.project.len() - 1] }
+    }
+}
+
+pub(super) fn freeze_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.host.exts.imports.freeze();
 }
 
 /// The accumulator of `ScopedEnvExtension.addImportedFn`, before `finalizeImport` runs. Keeping the raw
@@ -5736,7 +5767,9 @@ fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_>, args: Re
     }
     let returns_status = super::fun(rt, "Leap.mainReturnsUInt32");
     if rt.call(returns_status, &[borrowed_argument(rt, returns_status, 0, env.raw())])? != 0 {
-        Ok(result.borrow().field(0).unbox() as u32)
+        let status = result.borrow().field(0);
+        status.is_scalar().then(|| status.unbox()).and_then(|s| u32::try_from(s).ok())
+            .ok_or_else(|| Trap("main returned an invalid UInt32".into()))
     } else {
         Ok(0)
     }
@@ -5944,7 +5977,7 @@ fn run_init_in<C: Core>(rt: &mut Rt<H<C>>, env: O, decl: O, init: O) -> R<u64> {
 /// `addDecl` of an `inductDecl lparams nparams types isUnsafe` (`a` as `add_decl` takes them) from a command
 /// elaborator: the kernel declares the block, whose types, constructors and recursors are the module's constants.
 /// An `inductDecl` (borrowed): its universe parameters, parameter count, types with their constructors, and whether
-/// it is unsafe; `None` when the parameter count is not a small number.
+/// it is unsafe; `None` when the parameter count is outside the kernel index range.
 type InductDecl = (Vec<Name>, u32, Vec<(Name, crate::expr::Expr, Vec<(Name, crate::expr::Expr)>)>, bool);
 
 fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Option<InductDecl>> {
@@ -5957,11 +5990,9 @@ fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Option<InductDecl>> {
         v
     };
     let lparams: Vec<Name> = list(unsafe { ctor_get(d, 0) }).into_iter().map(|n| native_name(&mut rt.host, n)).collect();
-    let nparams = unsafe { ctor_get(d, 1) };
-    if !is_scalar(nparams) {
+    let Ok(nparams) = super::nat(unsafe { ctor_get(d, 1) }, "inductive parameter count out of range") else {
         return Ok(None);
-    }
-    let nparams = unbx(nparams) as u32;
+    };
     let unsafe_ = unsafe { *ctor_scalar(d, 3, 0) } != 0;
     let mut types = Vec::new();
     for t in list(unsafe { ctor_get(d, 2) }) {
@@ -6047,7 +6078,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64
         }
         6 => match decode_inductive(rt, d)? {
             Some((lparams, nparams, types, unsafe_)) => rt.elab().add_lean_inductive(lparams, nparams, types, unsafe_),
-            None => Err(crate::meta::Ex::error("an inductive type's parameter count")),
+            None => Err(crate::meta::Ex::error("invalid inductive datatype, number of parameters is too big")),
         },
         _ => Err(crate::meta::Ex::error("the quotient")),
     };
@@ -6083,7 +6114,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
     }
     let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, a[0] as O)? else {
-        return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type's parameter count");
+        return super::boundary::meta_error(rt, "invalid inductive datatype, number of parameters is too big");
     };
     if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, a[3] as O)? {
         return super::boundary::ex_error(rt, e);

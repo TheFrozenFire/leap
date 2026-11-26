@@ -474,17 +474,19 @@ impl<H: crate::interp::Host> crate::interp::Rt<H> {
         let head = self.fns[f as usize].head.take().unwrap();
         let mut res = Res(self, Vec::new());
         let code = unsafe { decode_code(&head, &mut res) };
+        let decoded = std::mem::take(&mut res.1);
+        // Back in its slot before the host resolves callees, which may run Lean code that calls `f`.
+        self.fns[f as usize].head = Some(head);
         // The callees' declarations, as calling them adds them: their parameters' borrow flags.
-        for g in std::mem::take(&mut res.1) {
+        for g in decoded {
             if self.fns[g as usize].head.is_none() {
                 let _ = H::resolve(self, g);
             }
         }
-        // `f`'s own head is out of its slot while it is checked.
-        let params = |g: u32| if g == f { Some(head.params.clone()) } else { self.fns[g as usize].head.as_ref().map(|h| h.params.clone()) };
+        let own = self.fns[f as usize].head.as_ref().unwrap().params.clone();
+        let params = |g: u32| self.fns[g as usize].head.as_ref().map(|h| h.params.clone());
         let callee = |g: u32| crate::name::name_string(self.fns[g as usize].name);
-        let r = check(&code, &head.params, &params, &callee);
-        self.fns[f as usize].head = Some(head);
+        let r = check(&code, &own, &params, &callee);
         if let Err(e) = r {
             eprintln!("ownership: {name}: {e}");
             std::process::abort();
