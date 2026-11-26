@@ -2984,17 +2984,19 @@ lean_rt::prim! {
         }
         let env = env.borrow().raw();
         let name = name.borrow().raw();
-        if !rt.host.exts.preliminary_consts.is_empty() {
-            let n = native_name(&mut rt.host, name);
-            let checked = in_environments_view(rt, |rt| realize::with_environment(rt, env, |rt| {
-                let m = &rt.elab().m;
-                let Some(i) = m.env().index_of(n) else { return Ok(None) };
-                if !rt.host.exts.preliminary_consts.contains_key(&i) || hidden(rt, env, n) { return Ok(None); }
-                let c = rt.elab().m.find(n).cloned();
-                Ok(c.map(|c| encode_constant_info(&mut rt.host, &c)))
-            }))?;
-            if let Some(checked) = checked { return Ok(unsafe { Obj::from_raw(some(checked)) }); }
-        }
+        let n = native_name(&mut rt.host, name);
+        let checked = in_environments_view(rt, |rt| realize::with_environment(rt, env, |rt| {
+            if hidden(rt, env, n) || rt.elab().m.find(n).is_none() { return Ok(None); }
+            let replacement = rt.elab().m.checked_kernel_replacement(n).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))?;
+            if let Some(c) = replacement {
+                return Ok(Some(c.map_or_else(|| bx(0), |c| some(encode_constant_info(&mut rt.host, &c)))));
+            }
+            let Some(i) = rt.elab().m.env().index_of(n) else { return Ok(None) };
+            if !rt.host.exts.preliminary_consts.contains_key(&i) { return Ok(None); }
+            let c = rt.elab().m.find(n).unwrap().clone();
+            Ok(Some(some(encode_constant_info(&mut rt.host, &c))))
+        }))?;
+        if let Some(checked) = checked { return Ok(unsafe { Obj::from_raw(checked) }); }
         Ok(unsafe { Obj::from_raw(find_constant(rt, env, name)?) })
     }
 }
