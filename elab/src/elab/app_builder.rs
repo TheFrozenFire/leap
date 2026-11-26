@@ -59,7 +59,7 @@ impl<C: Core> Elab<C> {
             let mut insts = Vec::new();
             for &x in xs {
                 if !matches!(me.m.st_ref().get(ty), E::Pi(..)) {
-                    ty = me.whnf_d(ty);
+                    ty = me.whnf_d(ty)?;
                 }
                 let E::Pi(n, bi, dom, body) = me.m.st_ref().get(ty) else {
                     return me.throw_msg(crate::md![
@@ -111,7 +111,7 @@ impl<C: Core> Elab<C> {
         let mut i = 0;
         while i < xs.len() {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                let w = self.whnf_d(t);
+                let w = self.whnf_d(t)?;
                 if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
                     return self.throw_msg(crate::md![
                         "AppBuilder for `mkAppM`, too many explicit arguments provided to", MsgData::indent_expr(f),
