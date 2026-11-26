@@ -1158,6 +1158,13 @@ fn convert_resumes_postponed_coe() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_postponed_coe.lean"))]);
 }
 
+/// `convert`'s `ignoreTCFailures` reaches the native elaboration inside a Lean elaborator its term calls: Mathlib's
+/// `Finset` set builder leaves an instance no search finds to unification.
+#[test]
+fn convert_ignores_instance_failures_in_lean_elaborators() {
+    check_project(&[("CompPoly", include_str!("fixtures/convert_ignored_instance_failure.lean"))]);
+}
+
 /// A structure named `A.B` elaborates inside namespace `A` through its last attribute: `mk_iff` names its theorem
 /// there.
 #[test]
