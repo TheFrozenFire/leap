@@ -184,6 +184,11 @@ fn section_instances_check_with_kernel() {
     check_project(&[("CompPoly", include_str!("fixtures/section_instance_kernel_check.lean"))]);
 }
 
+#[test]
+fn kernel_rejects_projection_indices_wider_than_u32() {
+    check_project(&[("CompPoly", include_str!("fixtures/wide_projection_index.lean"))]);
+}
+
 /// A fresh `MetaM` names its metavariables from its own context's counters, as stock's does (`#eval`, `run_meta`).
 #[test]
 fn fresh_contexts_name_metavariables_from_their_counters() {
@@ -1183,6 +1188,12 @@ fn convert_ignores_instance_failures_in_lean_elaborators() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_ignored_instance_failure.lean"))]);
 }
 
+/// The instance check after a `CoeFun` answer compares beta-reduced argument types, as Lean's `checkApp` does.
+#[test]
+fn instance_check_compares_beta_reduced_argument_types() {
+    check_project(&[("CompPoly", include_str!("fixtures/coe_fun_dependent_outer_mvar.lean"))]);
+}
+
 /// `simp` refuses a rewrite whose proof keeps an assignable universe metavariable.
 #[test]
 fn simp_refuses_rewrites_leaving_universe_metavariables() {
@@ -1259,4 +1270,11 @@ fn private_in_public_lean_add_decl() {
 #[test]
 fn postpone_at_reducible_mvar_head() {
     check_project(&[("CompPoly", include_str!("fixtures/postpone_reducible_mvar_head.lean"))]);
+}
+
+/// A metavariable Lean's `elimMVarDeps` declared keeps its `numScopeArgs`, so the engine's constant approximation of
+/// an application of it to arguments that differ (`isDefEqMVarSelf`) applies after more abstractions.
+#[test]
+fn lean_mvar_decl_keeps_scope_args() {
+    check_project(&[("CompPoly", include_str!("fixtures/qq_match_scope_args.lean"))]);
 }
