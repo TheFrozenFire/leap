@@ -99,7 +99,8 @@ fn closed_level(t: &Terms, l: Level, budget: &mut u32) -> bool {
         Univ::Zero => true,
         Univ::Param(_) => false,
         Univ::Succ(a) => closed_level(t, a, budget),
-        Univ::Max(a, b) | Univ::IMax(a, b) => closed_level(t, a, budget) && closed_level(t, b, budget),
+        Univ::Max(a, b) => closed_level(t, a, budget) && closed_level(t, b, budget),
+        Univ::IMax(a, b) => closed_level(t, a, budget) && closed_level(t, b, budget),
     }
 }
 
