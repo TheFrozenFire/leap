@@ -255,8 +255,8 @@ impl<C: Core> Elab<C> {
         let id = null(self, vec![y.clone()]);
         let decl = Syntax::node(self.k.let_id_decl, vec![id, null(self, vec![]), null(self, vec![]), Syntax::atom(":="), d.clone()]);
         let decl = Syntax::node(self.k.let_decl, vec![decl]);
-        let stx = Syntax::node(self.k.let_, vec![Syntax::atom("let"), null(self, vec![]), decl, Syntax::atom(";"), rhs.clone()]);
-        self.elab_let(&stx, expected, false, false)
+        let stx = Syntax::node(self.k.let_, vec![Syntax::atom("let"), self.empty_let_config(), decl, Syntax::atom(";"), rhs.clone()]);
+        self.elab_let(&stx, expected, super::binders::LetConfig::default())
     }
 
     /// Lean's `waitExpectedType`.
@@ -1465,27 +1465,23 @@ impl<C: Core> Elab<C> {
         self.erase_inaccessible(e)
     }
 
+    /// `eraseInaccessibleAnnotations`: every subterm's (`Core.transform`), `let`s and projections included.
     fn erase_inaccessible(&mut self, e: Expr) -> Expr {
-        match self.m.st_ref().get(e) {
-            E::MData(_, x) if self.inaccessible_of(e).is_some() => self.erase_inaccessible(x),
-            E::App(f, a) => {
-                let (f2, a2) = (self.erase_inaccessible(f), self.erase_inaccessible(a));
-                if (f2, a2) == (f, a) { e } else { self.m.st().app(f2, a2) }
-            }
-            E::Lam(n, bi, t, b) => {
-                let (t2, b2) = (self.erase_inaccessible(t), self.erase_inaccessible(b));
-                if (t2, b2) == (t, b) { e } else { self.m.st().lam(n, bi, t2, b2) }
-            }
-            E::Pi(n, bi, t, b) => {
-                let (t2, b2) = (self.erase_inaccessible(t), self.erase_inaccessible(b));
-                if (t2, b2) == (t, b) { e } else { self.m.st().pi(n, bi, t2, b2) }
-            }
-            E::MData(kv, x) => {
-                let x2 = self.erase_inaccessible(x);
-                if x2 == x { e } else { self.m.st().mk(E::MData(kv, x2)) }
-            }
-            _ => e,
+        let key = self.m.n("_inaccessible");
+        fn erase(st: &mut crate::env::Store, key: Name, e: Expr) -> Expr {
+            if st.ex.flags(e) & crate::expr::F_MDATA == 0 { return e; }
+            st.replace(e, &mut |st, e, _| {
+                if st.ex.flags(e) & crate::expr::F_MDATA == 0 {
+                    return Some(e);
+                }
+                match st.get(e) {
+                    E::MData(kv, b) if matches!(st.kv_entries(kv), [(k, crate::expr::KVal::Bool(true))] if *k == key) =>
+                        Some(erase(st, key, b)),
+                    _ => None,
+                }
+            })
         }
+        erase(self.m.st(), key, e)
     }
 
     /// `Match.isNamedPattern?`: `namedPattern α x p h`.
