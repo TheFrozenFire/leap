@@ -195,7 +195,7 @@ impl<C: Core> Elab<C> {
         self.let_recs_to_lift.clear();
         self.target_height = None;
         let user_univs = self.scope.univs.clone();
-        let undo = self.apply_scope_attrs();
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         for v in views.iter() {
             self.mark_compute_kind(v.name, v.modifiers.compute_kind);
@@ -211,9 +211,6 @@ impl<C: Core> Elab<C> {
             if v.kind == DeclKind::Abbrev {
                 self.set_inline(v.name, 0);
             }
-        }
-        for (n, r) in undo {
-            self.m.info_mut().red.insert(n, r);
         }
         r
     }

@@ -1730,7 +1730,6 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
     let lean = match msg {
         Msg::Text => "Leap.throwText",
         Msg::Instance { kind, .. } => kind.function(),
-        Msg::ForwardHint { .. } => "Leap.throwForwardHint",
         Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
         Msg::DeprecatedArg { .. } => "Leap.throwDeprecatedArg",
         Msg::InvalidNamedArg { .. } => "Leap.throwInvalidNamedArg",
@@ -1758,10 +1757,6 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
             };
             args.push(State(extra));
             args
-        }
-        Msg::ForwardHint { head, prefix, ty, suffix } => {
-            let arg = ty.map_or(bx(0), |e| super::env::some(expr(&mut rt.host, e).into_raw()));
-            vec![State(super::syntax::to_lean(&mut rt.host, head)), State(mk_string(prefix)), State(arg), State(mk_string(suffix))]
         }
         Msg::PatternCount { expected, patterns } => {
             let pats = patterns.iter().map(|p| super::syntax::to_lean(&mut rt.host, p)).collect::<Vec<_>>();
@@ -2772,15 +2767,8 @@ fn matcher_info_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 lean_rt::prim! {
-    /// `getReducibilityStatusCore (env) (declName)`: Lean's, but for a local attribute of the current scope
-    /// (`attribute [local reducible] n`), which Lean keeps in `reducibilityExtraExt`'s state and the engine in the scope.
+    /// Memoize `getReducibilityStatusCore (env) (declName)` in the caller's environment.
     fn reducibility_status[C: Core](rt: H<C>, env: Obj, name: Obj) -> u8 {
-        if !rt.elab().scope.local_red.is_empty() {
-            let n = super::syntax::native_name(&mut rt.host, name.borrow().raw());
-            if let Some(&(_, r)) = rt.elab().scope.local_red.iter().rev().find(|(m, _)| *m == n) {
-                return Ok(r as u8);
-            }
-        }
         rt.host.reducibility.at(env.borrow().raw());
         if let Some(&value) = rt.host.reducibility.values.get(&lean_rt::name::NameKey(name.borrow().raw())) {
             return Ok(value as u8);
@@ -3818,17 +3806,17 @@ mod expression_tests {
             let info = mk(&[ax], 0);
             let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
             let env = env_root.0;
-            inc(env);
-            let state = unsafe { alloc_cell(REF, mk(&[env], 0), bx(0)) };
             let cfg = mk(&[], 16);
             let f_name = lean_rt::images::mk_name("Lean.Meta.canUnfoldDefault");
             let f = rt.find(f_name).unwrap();
             dec(f_name);
             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
             rt.fns[f as usize].host = false;
+            let set = rt.find_str("_private.Lean.ReducibilityAttrs.0.Lean.setReducibilityStatusCore").unwrap();
             for status in [crate::info::Red::Reducible, crate::info::Red::Semireducible, crate::info::Red::Irreducible,
                 crate::info::Red::ImplicitReducible, crate::info::Red::InstanceReducible] {
-                rt.elab().scope.local_red = crate::elab::local_entries::LocalEntries::of_module(vec![(n, status)]);
+                let env = rt.call_borrowing(set, &[env as u64, name as u64, status as u64, 1, bx(0) as u64]).unwrap() as O;
+                let state = unsafe { alloc_cell(REF, mk(&[env], 0), bx(0)) };
                 for mode in 0..6 {
                     unsafe { *ctor_scalar(cfg, 0, 9) = mode; }
                     let args = [cfg as u64, info as u64, bx(0) as u64, state as u64, bx(0) as u64];
@@ -3840,8 +3828,9 @@ mod expression_tests {
                     }
                     dec(actual); dec(expected);
                 }
+                dec(state);
             }
-            dec(info); dec(cfg); dec(state);
+            dec(info); dec(cfg);
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }

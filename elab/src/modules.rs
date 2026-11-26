@@ -985,7 +985,7 @@ impl Modules {
     /// Dependency axiom views are made only as the modules read them.
     fn read(dir: &Path, names: &mut Names, env: &Env) -> Modules {
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
-        let module_names: Vec<Name> = read("modules.txt").lines().map(|m| names.of(m)).collect();
+        let module_names: Vec<Name> = read("modules.txt").lines().map(|m| crate::meta::discr::parse_name(names, m)).collect();
         let by_name = module_names.iter().enumerate().map(|(i, &m)| (m, i as u32)).collect();
         let imports: Vec<crate::shared::Shared<Vec<Import>>> = read("imports.txt")
             .lines()

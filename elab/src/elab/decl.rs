@@ -87,6 +87,8 @@ pub struct PreDefGroup {
     pub recursive: bool,
     /// The separate packed fixed point, when the source definitions wrap one.
     pub packed: Option<Name>,
+    /// `addPreDefsFromUnary` applies after-type-checking attributes with `allowUnsafeReducibility`.
+    pub from_unary: bool,
     /// The length of the compile queue once the clique is added: the definitions compiled before the next clique's
     /// attributes apply (`addAndCompileNonRec` compiles each clique as it adds it).
     pub compile_end: usize,
@@ -786,7 +788,7 @@ impl<C: Core> Elab<C> {
             };
             if local {
                 for &n in targets.iter().flatten() {
-                    self.scope.local_red.push((n, red), self.m.local_entry_layer());
+                    self.scope_reducibility(n, red);
                 }
             }
         }
@@ -1101,17 +1103,6 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// Activate scoped instances and local attributes for the declaration.
-    pub(super) fn apply_scope_attrs(&mut self) -> Vec<(Name, Red)> {
-        let mut undo = Vec::new();
-        for &(n, r) in self.scope.local_red.clone().iter() {
-            let old = self.m.info().red(n);
-            undo.push((n, old));
-            self.m.info_mut().red.insert(n, r);
-        }
-        undo
-    }
-
     /// Elaborate a declaration of the corpus.
     pub(crate) fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var]) -> R<Elaborated> {
         self.decl_short = Name::ANON;
@@ -1160,7 +1151,7 @@ impl<C: Core> Elab<C> {
         if !self.in_example {
             self.mark_defeq_syntax(&val, &mut attrs);
         }
-        let undo = self.apply_scope_attrs();
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
         let termination = self.termination_hints(&val)?;
         let modifiers = super::predef::Modifiers {
             compute_kind: self.decl_compute_kind(&mods, kind),
@@ -1182,9 +1173,6 @@ impl<C: Core> Elab<C> {
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
         if abbrev {
             self.set_inline_attr(self.decl_name, 0);
-        }
-        for (n, r) in undo {
-            self.m.info_mut().red.insert(n, r);
         }
         r
     }
@@ -1442,6 +1430,9 @@ impl<C: Core> Elab<C> {
         } else { None };
         // Body.
         let saved = self.m.lctx();
+        // The header's binders: the values are elaborated in a telescope of their own, and the pre-definitions are
+        // added outside it (`elabMutualDef`), so a goal they report does not show them.
+        let header_ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         if let Some(used) = &used_for_thm {
             let erase: Vec<u32> = var_ids.iter().copied().filter(|x| !used.contains(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &erase);
@@ -1549,7 +1540,8 @@ impl<C: Core> Elab<C> {
             if fork {
                 this.truncate_module_lists(this.aux_decls.len(), aux_lemmas, matchers);
             }
-            this.m.set_lctx(saved);
+            let outer = this.m.ctx_erase(saved, &header_ids);
+            this.m.set_lctx(outer);
             let header = this.m.instantiate_mvars(header);
             let value = match body {
                 Ok(body) => {
@@ -1768,7 +1760,14 @@ impl<C: Core> Elab<C> {
     /// Compile `names` once the command has added its constants, at the current reference, as Lean compiles them.
     pub(in crate::elab) fn queue_compile(&mut self, names: Vec<Name>, errors: super::CompileErrors) {
         let reference = self.reference.clone();
-        self.compile_queue.push(super::CompileGroup { names, errors, reference });
+        self.compile_queue.push(super::CompileGroup { names, errors, reference, realized_for: None });
+    }
+
+    /// `queue_compile` of the constants a realization for `for_const` made (`realizeConst` compiles them in the
+    /// environment `enableRealizationsForConst` saved for it).
+    pub(in crate::elab) fn queue_realization_compile(&mut self, names: Vec<Name>, errors: super::CompileErrors, for_const: Name) {
+        let reference = self.reference.clone();
+        self.compile_queue.push(super::CompileGroup { names, errors, reference, realized_for: Some(for_const) });
     }
 
     /// The forks of the declaration name generator when a declaration of `kind` is added under `Elab.async`:
