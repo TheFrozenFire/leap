@@ -73,7 +73,7 @@ mod compiler;
 mod epochs;
 pub(super) mod lifetimes;
 mod maps;
-pub(super) use realize::{cell_context, owned as retain_value, published as publish_value, retain_cell_value};
+pub(super) use realize::{K_MODULES, cell_context, owned as retain_value, published as publish_value, retain_cell_value};
 
 pub(super) use async_consts::{K_ASYNC_CONSTS, view_field as async_consts_field};
 
@@ -624,6 +624,8 @@ pub struct Exts {
     module_constant_map: Option<(u32, usize, usize, State)>,
     /// The imported constants of the last module asked as a `Std.HashMap` (`SMap.map₁`).
     imported_constant_map: Option<(u32, State)>,
+    /// `Environment.const2ModIdx` of a module's imports, materialized (`imported_const2modidx`).
+    imported_const2modidx: Option<(u32, State)>,
     /// The views of `Environment.asyncConstsMap`'s collections Lean code can reach (`async_consts`).
     async_views: Vec<State>,
     /// The private and public collection of `asyncConstsMap` materialized last.
@@ -3333,7 +3335,7 @@ pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
 /// borrowed).
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usize> {
     let owners: Vec<String> = rt.host.exts.build_ir_owners.get(&NameKey(n))?.iter().map(|&m| rt.host.exts.module_name(m).to_string()).collect();
-    let owners: Vec<Name> = owners.iter().map(|m| rt.elab().m.st().names.of(m)).collect();
+    let owners: Vec<Name> = owners.iter().map(|m| crate::meta::discr::parse_name(&mut rt.elab().m.st().names, m)).collect();
     let header = &rt.host.exts.headers[&module.0];
     owners.iter().filter_map(|m| header.by_native_module.get(m).copied()).min()
 }
@@ -3343,32 +3345,75 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     if rt.host.exts.extra_owners.is_empty() {
         import_work(rt, |rt| {
             for i in (0..rt.host.im.modules.len()).rev() {
-                let module = lean_rt::name::name_string(rt.host.im.modules[i].name);
-                if super::is_build_module(&module) {
+                if super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules[i].name)) {
                     continue;
                 }
-                let ir = rt.host.im.modules[i].ir.root;
-                if super::artifact_ir(&module) {
-                    // An artifact's IR has no `extraConstNames`: its declarations without a constant of the
-                    // environment are the compiler's auxiliaries.
-                    let Some(decls) = lean_rt::images::Images::entries(ir, "Lean.IR.declMapExt") else { continue };
-                    for k in 0..unsafe { array_size(decls) } {
-                        let n = unsafe { ctor_get(array_get(decls, k), 0) };
-                        let native = native_name(&mut rt.host, n);
-                        if rt.elab().m.env().index_of(native).is_none() {
-                            rt.host.exts.extra_owners.insert(NameKey(n), i);
-                        }
-                    }
-                    continue;
-                }
-                let names = unsafe { ctor_get(ir, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
-                for k in 0..unsafe { array_size(names) } {
-                    rt.host.exts.extra_owners.insert(NameKey(unsafe { array_get(names, k) }), i);
+                for n in image_extra_names(rt, i) {
+                    rt.host.exts.extra_owners.insert(NameKey(n), i);
                 }
             }
         });
     }
     rt.host.exts.extra_owners.get(&NameKey(n)).copied()
+}
+
+/// The auxiliary declarations of the compiler image `i`'s IR has (`ModuleData.extraConstNames`), in order, borrowed. An
+/// artifact's IR has no `extraConstNames`: its declarations without a constant of the environment are those.
+fn image_extra_names<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> Vec<O> {
+    let ir = rt.host.im.modules[i].ir.root;
+    if super::artifact_ir(&lean_rt::name::name_string(rt.host.im.modules[i].name)) {
+        let Some(decls) = lean_rt::images::Images::entries(ir, "Lean.IR.declMapExt") else { return Vec::new() };
+        return auxiliary_ir_names(rt, decls);
+    }
+    let names = unsafe { ctor_get(ir, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
+    (0..unsafe { array_size(names) }).map(|k| unsafe { array_get(names, k) }).collect()
+}
+
+/// The names of the IR declarations `decls` (`declMapExt` entries, borrowed) without a constant of the environment, in
+/// order, borrowed.
+fn auxiliary_ir_names<C: Core>(rt: &mut Rt<H<C>>, decls: O) -> Vec<O> {
+    (0..unsafe { array_size(decls) }).map(|k| unsafe { ctor_get(array_get(decls, k), 0) })
+        .filter(|&n| {
+            let native = native_name(&mut rt.host, n);
+            rt.elab().m.env().index_of(native).is_none()
+        })
+        .collect()
+}
+
+/// `Environment.const2ModIdx` of module `module`'s imports (owned by the cache), as Lean's `finalizeImport` builds it,
+/// for Lean code that reads the map itself rather than asking it about a name (`modules_contains`).
+pub(super) fn imported_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
+    let module = rt.elab().module;
+    if let Some((m, map)) = &rt.host.exts.imported_const2modidx && *m == module.0 {
+        return Ok(map.0);
+    }
+    let map = import_work(rt, |rt| -> R<State> {
+        let header = header(rt, module)?;
+        // `EnvironmentHeader.moduleData`, its seventh field.
+        let data = unsafe { ctor_get(header.0, 6) };
+        // Each module's `extraConstNames`, at its position.
+        let srcs: Vec<Src> = imported(rt, module)?.srcs.iter().map(|s| s.0).collect();
+        let extra: Vec<O> = srcs.into_iter().map(|src| {
+            let names = match src {
+                Src::Image(i) => image_extra_names(rt, i as usize),
+                Src::Build(m) => {
+                    let m = rt.elab().m.st_ref().names.display(m).to_string();
+                    match rt.host.exts.module_ir_entries.get(&m).and_then(|es| es.get("Lean.IR.declMapExt")).copied() {
+                        Some(decls) => auxiliary_ir_names(rt, decls),
+                        None => Vec::new(),
+                    }
+                }
+            };
+            for &n in &names { inc(n); }
+            lean_rt::prims::array::mk_array(&names)
+        }).collect();
+        let extra = State(lean_rt::prims::array::mk_array(&extra));
+        let f = rt.find_str("Leap.importedConst2ModIdx").expect("Leap.importedConst2ModIdx");
+        Ok(State(rt.call_borrowing(f, &[data as u64, extra.0 as u64])? as O))
+    })?;
+    let o = map.0;
+    rt.host.exts.imported_const2modidx = Some((module.0, map));
+    Ok(o)
 }
 
 /// Build the indexed public/private views of an extension from its immutable sparse directory.
@@ -4523,12 +4568,16 @@ fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     if seen == n {
         return Ok(s);
     }
+    let pending = pending_scope_ops(&rt.host.exts.scope_log[seen..]);
     rt.host.exts.scope_seen.insert(i, n);
+    if pending.is_empty() {
+        return Ok(s);
+    }
     let r = rt.call(rt.host.fns.scoped_exts_ref, &[])? as O;
     let exts = unsafe { *cell_val(r) };
     let Some(ext) = (0..unsafe { array_size(exts) }).map(|k| unsafe { array_get(exts, k) })
         .find(|&e| ext_idx(unsafe { ctor_get(ctor_get(e, 1), 0) }) == i) else { return Ok(s) };
-    let ops: Vec<O> = rt.host.exts.scope_log[seen..].to_vec().into_iter().map(|op| {
+    let ops: Vec<O> = pending.into_iter().map(|op| {
         let (code, ns, depth) = match op {
             ScopeOp::Push => (0, Name::ANON, 0),
             ScopeOp::Pop => (1, Name::ANON, 0),
@@ -4548,6 +4597,33 @@ fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let s = install_state(rt, i, State::retain(s), "scope")?;
     dec(env1);
     Ok(s)
+}
+
+/// An extension only needs a scope it observed or one still open. In a suffix it has not read,
+/// a push and its matching pop cancel unless a delimiter change inside reached an enclosing scope.
+fn pending_scope_ops(ops: &[ScopeOp]) -> smallvec::SmallVec<[ScopeOp; 8]> {
+    let mut needed = smallvec::SmallVec::new();
+    let mut opened = smallvec::SmallVec::<[Option<usize>; 8]>::new();
+    for &op in ops {
+        match op {
+            ScopeOp::Push => opened.push(Some(needed.len())),
+            ScopeOp::Pop => {
+                if let Some(Some(start)) = opened.pop() {
+                    needed.truncate(start);
+                    continue;
+                }
+            }
+            ScopeOp::DelimitsLocal(depth) => {
+                // Every affected scope above the deepest one encloses only part of this change.
+                for start in opened.iter_mut().rev().take(depth.saturating_sub(1)) {
+                    *start = None;
+                }
+            }
+            ScopeOp::Activate(_) => {}
+        }
+        needed.push(op);
+    }
+    needed
 }
 
 /// A scope change of [`scope_op`].
@@ -6290,7 +6366,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             }
         } else {
             let kind = x.kind;
-            rt.elab().push_aux_decl(x, None, None);
+            rt.elab().queue_aux_decl(x);
             rt.elab().fork_on_add(kind, true);
         }
         bindings.push((name, owns_installation));
