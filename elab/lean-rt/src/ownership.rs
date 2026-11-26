@@ -81,8 +81,8 @@ impl Check<'_> {
     }
 
     fn valid(&self, st: &State, x: u32) -> bool {
-        if st.free.contains(&x) { return true; }
         let mut v = Self::val(st, x);
+        if st.free.contains(&x) || st.free.contains(&v) { return true; }
         for _ in 0..1024 {
             if st.owned.get(&v).is_some_and(|&n| n > 0) { return true; }
             match st.from.get(&v) {
@@ -104,7 +104,7 @@ impl Check<'_> {
         let v = Self::val(st, x);
         match st.owned.get_mut(&v) {
             Some(n) if *n > 0 => { *n -= 1; Ok(()) }
-            _ if st.free.contains(&x) => Ok(()),
+            _ if st.free.contains(&x) || st.free.contains(&v) => Ok(()),
             _ => Err(format!("{what} consumes x_{x}, which owns no reference")),
         }
     }
