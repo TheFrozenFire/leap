@@ -288,7 +288,13 @@ impl BuildKernel {
     /// `replacement` wherever the kernel checks it again.
     pub fn hold(&mut self, env: &Env, n: Name, replacement: Const) {
         match self {
-            Self::Background(w) => { w.kept.held.insert(env.index_of(n).expect("an installed constant"), replacement); }
+            Self::Background(w) => {
+                let i = env.index_of(n).expect("an installed constant");
+                w.kept.held.insert(i, replacement);
+                if w.kept.fallbacks.contains_key(&i) && w.kept.confirmed.contains(&Confirmed::At(i)) {
+                    w.kept.confirm_in_layer(n, Confirmed::Held(i));
+                }
+            }
             #[cfg(test)]
             Self::Local(_) => {}
         }
@@ -330,6 +336,19 @@ impl BuildKernel {
             #[cfg(test)]
             Self::Local(_) => Vec::new(),
         }
+    }
+
+    /// The checked environment's replacement for a declaration, including when it has no replacement.
+    /// The absence of an outer result leaves the ordinary declaration visible.
+    pub fn checked_replacement(&mut self, st: &mut Store, env: &Env, n: Name) -> Result<Option<Option<Const>>, String> {
+        let Self::Background(w) = self else { return Ok(None) };
+        w.finish()?;
+        w.kept.resolve(env);
+        let Some((i, c)) = env.get_indexed(n) else { return Ok(None) };
+        if let Some(fallback) = w.kept.fallbacks.get(&i) {
+            return Ok(Some(fallback.replacement(st, c)));
+        }
+        Ok(w.kept.held.get(&i).filter(|_| w.kept.confirmed.contains(&Confirmed::Held(i))).cloned().map(Some))
     }
 
     /// Lean's `Kernel.whnf` or `Kernel.isDefEq` (`Kernel::query`): the auxiliary declarations `aux` in a transaction
@@ -570,24 +589,19 @@ impl Worker {
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
         self.kept.resolve(env);
-        let forms = self.kernel_forms(env, cs);
-        let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
-        // A declaration the elaborator refused is the refusal it recorded, and the kernel checks its replacement.
-        let mut replacements = Vec::new();
-        let mut kept_cs = Vec::with_capacity(cs.len());
-        for &c in &cs {
-            match self.refused_before.remove(&c.name) {
-                Some((message, fallback, replacement)) => {
-                    self.refused.push(Refusal { name: name(st, c.name), message, report: None, fallback });
-                    match replacement {
-                        Some(r) => replacements.push(r),
-                        None => kept_cs.push(c),
+        let mut forms = self.kernel_forms(env, cs);
+        for (&c, form) in cs.iter().zip(&mut forms) {
+            if let Some((message, fallback, replacement)) = self.refused_before.remove(&c.name) {
+                self.refused.push(Refusal { name: name(st, c.name), message, report: None, fallback });
+                if let Some(replacement) = replacement {
+                    if let Some(i) = env.index_of(c.name) {
+                        self.kept.held.insert(i, replacement.clone());
                     }
+                    *form = Some(replacement);
                 }
-                None => kept_cs.push(c),
             }
         }
-        let cs: Vec<&Const> = kept_cs.into_iter().chain(replacements.iter()).collect();
+        let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
         let cs = self.kept.unchecked(&cs, env);
         if cs.is_empty() { return Ok(()) }
         self.request(&Request::Check(Writer::transport(st, &cs)));
@@ -633,8 +647,16 @@ impl Worker {
         let mut layer = Layer { names: Vec::with_capacity(names.len()), keys: Vec::new() };
         for (n, k, wire) in names {
             layer.names.push(n);
-            if let Some(k) = k && !refused.iter().any(|r| r.fallback == Fallback::None && r.name == wire) && self.kept.confirm(k) {
-                layer.keys.push(k);
+            if let Some(k) = k {
+                let fallback = refused.iter().find(|r| r.name == wire).map(|r| r.fallback);
+                if let Some(fallback) = fallback
+                    && let Confirmed::At(i) | Confirmed::Held(i) = k
+                {
+                    self.kept.fallbacks.insert(i, fallback);
+                }
+                if fallback == Some(Fallback::None) || self.kept.confirm(k) {
+                    layer.keys.push(k);
+                }
             }
         }
         self.kept.tentative.push(layer);
@@ -653,6 +675,8 @@ struct Kept {
     /// The axioms the kernel holds for installations of the module's environment, by their positions
     /// (`BuildKernel::hold`).
     held: rustc_hash::FxHashMap<usize, Const>,
+    /// The fallback actually installed by the worker for a refused declaration, by installation position.
+    fallbacks: FxHashMap<usize, Fallback>,
     /// What was confirmed since the module started, which a module rollback discards.
     module: Option<Vec<Confirmed>>,
     /// The open tentative layers, oldest first.
@@ -714,6 +738,7 @@ impl Kept {
         assert!(self.module.is_none());
         self.module = Some(Vec::new());
         self.held.clear();
+        self.fallbacks.clear();
     }
     fn commit_module(&mut self) {
         self.module.take().expect("active module");
@@ -721,6 +746,7 @@ impl Kept {
     fn rollback_module(&mut self) {
         for k in self.module.take().expect("active module") { self.confirmed.remove(&k); }
         self.unresolved.clear();
+        self.fallbacks.clear();
     }
     /// A batch the worker installed as a tentative layer: what the environment has is confirmed by position, the
     /// rest once it is published.
@@ -743,7 +769,10 @@ impl Kept {
         let layers: Vec<Layer> = self.tentative.drain(depth..).collect();
         let keys: FxHashSet<Confirmed> = layers.iter().flat_map(|l| l.keys.iter().copied()).collect();
         let names: Vec<Name> = layers.into_iter().flat_map(|l| l.names).collect();
-        for k in &keys { self.confirmed.remove(k); }
+        for k in &keys {
+            self.confirmed.remove(k);
+            if let Confirmed::At(i) | Confirmed::Held(i) = k { self.fallbacks.remove(i); }
+        }
         if let Some(module) = &mut self.module { module.retain(|k| !keys.contains(k)); }
         self.unresolved.retain(|(n, _)| !names.contains(n));
         names
@@ -957,6 +986,26 @@ pub enum Fallback {
     None,
 }
 
+impl Fallback {
+    /// `addAsAxiom`'s checked replacement, with the refused declaration's name.
+    pub fn replacement(self, st: &mut Store, c: &Const) -> Option<Const> {
+        let (ty, lparams) = match self {
+            Self::AtType => (c.ty, c.lparams.clone()),
+            Self::Sorry => {
+                let sorry = st.names.of("sorryAx");
+                let one = st.lv.succ(crate::level::LevelStore::ZERO);
+                let f = st.cnst(sorry, &[one]);
+                let prop = st.prop();
+                let tt = st.names.of("Bool.true");
+                let tt = st.cnst(tt, &[]);
+                (st.apps(f, &[prop, tt]), Vec::new())
+            }
+            Self::None => return None,
+        };
+        Some(Const { name: c.name, lparams, ty, kind: Kind::Axiom, unsafe_: false })
+    }
+}
+
 /// Lean's `addDeclCore` checking a batch of asynchronously added declarations: the batch at once, and when the kernel
 /// refuses it, one declaration (or inductive block) at a time, a refused single declaration replaced as `addAsAxiom`
 /// does while the rest of the batch is checked against the environment with the replacement. A refused inductive
@@ -973,18 +1022,11 @@ fn check_recovering(kernel: &mut Kernel, st: &mut Store, cs: &[&Const]) -> Resul
             return Err(message);
         }
         let at_type = matches!(c.kind, Kind::Def { .. } | Kind::Thm { .. })
-            .then(|| Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Axiom, unsafe_: false });
+            .then(|| Fallback::AtType.replacement(st, c).unwrap());
         let fallback = if let Some(a) = at_type && attempt(kernel, st, &[&a])?.is_ok() {
             Fallback::AtType
         } else {
-            let sorry = st.names.of("sorryAx");
-            let one = st.lv.succ(crate::level::LevelStore::ZERO);
-            let f = st.cnst(sorry, &[one]);
-            let prop = st.prop();
-            let tt = st.names.of("Bool.true");
-            let tt = st.cnst(tt, &[]);
-            let ty = st.apps(f, &[prop, tt]);
-            let a = Const { name: c.name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false };
+            let a = Fallback::Sorry.replacement(st, c).unwrap();
             if attempt(kernel, st, &[&a])?.is_ok() { Fallback::Sorry } else { Fallback::None }
         };
         refused.push(Refusal { name: name(st, c.name), message, report, fallback });

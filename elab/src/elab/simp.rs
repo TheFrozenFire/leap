@@ -5298,9 +5298,13 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `dsimpGoal` on the main goal's target: closed when it becomes `True` or an equation
     /// whose sides are defeq at reducible transparency, else replaced. Whether the goal changed.
+    /// The target is taken as stored, its assigned metavariables uninstantiated: an applied one's head reduces to its
+    /// value after `dsimp` visits it, so a lambda assigned to it has its binder domain visited before its body.
     fn dsimp_target(&mut self, ctx: &mut SimpCtx, goals: &mut Vec<u32>) -> R<bool> {
         let g = goals[0];
-        let t = self.goal_type(g);
+        let d = self.m.mdecl(g);
+        let (t, lctx) = (d.ty, d.lctx);
+        self.m.set_lctx(lctx);
         let t2 = self.dsimp(ctx, t)?;
         if self.is_true(t2) {
             let v = self.mk_const_app("True.intro", &[], &[]);
