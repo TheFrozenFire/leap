@@ -9,6 +9,7 @@
 use super::Elab;
 use super::congr_simp::SimpCongrTheorem;
 use super::lean_meta::traces::Part as TracePart;
+use crate::meta::trace::Class as TraceClass;
 use crate::syntax::Syntax;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -3302,7 +3303,7 @@ impl<C: Core> Elab<C> {
                 Ok(self.mk_of_eq_true(proof).ok())
             } else { Ok(None) };
         }
-        if let Some((hs, true_)) = ctx.split_disch.clone() {
+        if let Some((hs, use_true)) = &ctx.split_disch {
             // `SplitIf.discharge?`: a hypothesis of the type, or `¬¬a` by one of type `a`; `True` for `split_ifs`.
             let prop = self.m.instantiate_mvars(ty);
             let (nf, na) = self.m.st_ref().app_args(prop);
@@ -3313,8 +3314,18 @@ impl<C: Core> Elab<C> {
                     let (f2, a2) = self.m.st_ref().app_args(inner);
                     (self.m.st_ref().const_name(f2) == Some(not) && a2.len() == 1).then(|| a2[0])
                 });
+            if self.m.opts().trace_meta.enabled(TraceClass::SplitIf) {
+                let arg = not_not.map_or(TracePart::Text("<not-available>"), TracePart::Expr);
+                self.capture_trace("Meta.Tactic.splitIf", &[
+                    TracePart::Text("discharge? "), TracePart::Expr(prop), TracePart::Text(", "), arg,
+                ])?;
+            }
             for &x in hs.iter().rev() {
-                let xt = self.m.fdecl(x).ty;
+                let decl = self.m.fdecl(x);
+                if matches!(decl.kind, crate::meta::LocalKind::AuxDecl(_)) {
+                    continue;
+                }
+                let xt = decl.ty;
                 if self.m.is_def_eq(prop, xt)? {
                     return Ok(Some(self.m.st().fvar(x)));
                 }
@@ -3325,7 +3336,7 @@ impl<C: Core> Elab<C> {
                     return Ok(Some(self.mk_const_app("not_not_intro", &[], &[a, xe])));
                 }
             }
-            if true_ && self.is_true(prop) {
+            if *use_true && self.is_true(prop) {
                 return Ok(Some(self.mk_const_app("True.intro", &[], &[])));
             }
             return Ok(None);
@@ -4356,6 +4367,11 @@ impl<C: Core> Elab<C> {
                 LocalProof::Const(n) => self.m.info().defeq.contains(&n),
                 _ => false,
             };
+            if let LocalProof::Const(n) = proof
+                && rfl && self.m.opts().simp_rfl_check_transparency
+            {
+                self.check_const_simp_rfl(c, n)?;
+            }
             out.push(LocalThm { proof, post, perm: *perm, rfl, backward_rfl: false, origin: origin.clone(), keys: keys.clone(), prio });
         }
         Ok(out)
@@ -4549,9 +4565,73 @@ impl<C: Core> Elab<C> {
             let ty = self.m.infer(p)?;
             let rfl = self.is_rfl_proof(ty, p, false);
             let backward_rfl = self.is_rfl_proof(ty, p, true);
+            if rfl && self.m.opts().simp_rfl_check_transparency {
+                let name = match origin {
+                    super::simp_stats::Origin::Decl { name, .. }
+                    | super::simp_stats::Origin::Stx { id: name, .. }
+                    | super::simp_stats::Origin::Other(name) => name,
+                    super::simp_stats::Origin::Fvar(x) => self.lean_simp_fvar_name(x),
+                };
+                self.check_simp_rfl(name, ty, ctx.cfg, ctx.index_zeta_set.clone())?;
+            }
             out.push(LocalThm { proof: LocalProof::Term(p, ps), post, perm, rfl, backward_rfl, origin: origin.clone(), keys, prio });
         }
         Ok(out)
+    }
+
+    pub(super) fn check_const_simp_rfl(&mut self, origin: Name, proof: Name) -> R<()> {
+        let ty = self.m.find(proof).expect("the simp theorem").ty;
+        let cfg = SimpCfg { proj: false, ..SimpCfg::global_index() };
+        if origin == proof {
+            self.with_exporting(false, |me| me.check_simp_rfl(origin, ty, cfg, FxHashSet::default()))
+        } else {
+            self.check_simp_rfl(origin, ty, cfg, FxHashSet::default())
+        }
+    }
+
+    /// `mkSimpTheoremCore` checks tagged reflexivity lemmas at implicit transparency with projection reduction.
+    fn check_simp_rfl(&mut self, origin: Name, ty: Expr, cfg: SimpCfg, zeta_set: FxHashSet<u32>) -> R<()> {
+        use crate::meta::msg_data::MsgData;
+
+        let lctx = self.m.lctx();
+        let zeta = self.m.enter_zeta_delta(cfg.zeta_delta, zeta_set);
+        let result = self.with_simp_reductions(cfg, false, |me| {
+            let ty = me.m.instantiate_mvars(ty);
+            let (_, conclusion) = me.m.forall_telescope_reducing(ty);
+            let (head, args) = me.m.st_ref().app_args(conclusion);
+            let name = me.m.st_ref().const_name(head);
+            let eq = me.m.k().eq;
+            let iff = me.m.n("Iff");
+            let (lhs, rhs) = match args.as_slice() {
+                [_, lhs, rhs] if name == Some(eq) => (*lhs, *rhs),
+                [lhs, rhs] if name == Some(iff) => (*lhs, *rhs),
+                _ => {
+                    let msg = me.msg(crate::md![
+                        "'", MsgData::Name(origin), "' is a 'rfl' simp theorem, unexpected resulting type",
+                        MsgData::indent_expr(conclusion),
+                    ]);
+                    let reference = me.get_ref().clone();
+                    return me.log_at(&reference, super::log::Severity::Warning, msg);
+                }
+            };
+            me.m.cfg_mut().proj_none = false;
+            if me.m.with_transparency(T::Implicit, |m| m.is_def_eq(lhs, rhs))? {
+                return Ok(());
+            }
+            let msg = me.msg(crate::md![
+                "`", MsgData::Name(origin), "` is a `[defeq]` simp theorem, but its left-hand side",
+                MsgData::indent_expr(lhs),
+                "\nis not definitionally equal to the right-hand side",
+                MsgData::indent_expr(rhs),
+                "\nat `.implicit` transparency. Possible solutions:\n1- use `(rfl)` as the proof\n\
+                 2- mark constants occurring in the lhs and rhs as `[implicit_reducible]`",
+            ]);
+            let reference = me.get_ref().clone();
+            me.log_at(&reference, super::log::Severity::Warning, msg)
+        });
+        self.m.exit_zeta_delta(zeta);
+        self.m.set_lctx(lctx);
+        result
     }
 
     /// The discrimination tree path of an equation's left side under its index configuration and unfolded lets.
