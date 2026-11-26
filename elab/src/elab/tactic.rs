@@ -305,18 +305,25 @@ impl<C: Core> Elab<C> {
         [kk.null, kk.tactic_seq, kk.tactic_seq1, kk.tactic_seq_bracketed, kk.tactic_paren, kk.tactic_cdot, kk.tactic_focus, kk.tactic_next, kk.tactic_classical, kk.tactic_induction, kk.tactic_cases].contains(&k)
     }
 
+    /// Lean's `withTacticInfoContext`: its `getUnsolvedGoals` drops the solved goals from the list before the tactic
+    /// runs, and with info trees on, `mkTacticInfo`'s does after it, whether or not it succeeded.
     pub(super) fn with_tactic_info<T>(
         &mut self, stx: &Syntax, kind: Name, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<T>,
     ) -> R<T> {
-        if stx.is_missing() || !self.info.enabled {
+        if stx.is_missing() {
             return f(self, goals);
         }
-        let before = self.unsolved_goals(goals);
+        self.prune(goals);
+        if !self.info.enabled {
+            return f(self, goals);
+        }
+        let before = goals.clone();
         let dump_before = crate::tactic_dump::selected(stx).then(|| crate::tactic_dump::goals(self, &before));
         let elaborator = super::info_tree::Elaborator::TacticKind(kind);
         self.push_info_frame();
         let r = f(self, goals);
-        let after = self.unsolved_goals(goals);
+        self.prune(goals);
+        let after = goals.clone();
         let children = self.pop_info_frame();
         let dump = dump_before.map(|before| (before, crate::tactic_dump::goals(self, &after)));
         let info = super::info_tree::Info::Tactic { elaborator, stx: stx.clone(), goals_before: before, goals_after: after };
@@ -326,11 +333,6 @@ impl<C: Core> Elab<C> {
         }
         self.info.trees.push(super::info_tree::Tree::Node(info, children));
         r
-    }
-
-    /// `getUnsolvedGoals`.
-    fn unsolved_goals(&self, goals: &Goals) -> Vec<u32> {
-        goals.iter().copied().filter(|&g| !self.m.is_assigned(g)).collect()
     }
 
     fn eval_tactic_core(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
@@ -405,7 +407,7 @@ impl<C: Core> Elab<C> {
             return self.tac_apply_rfl(goals);
         }
         if k == kk.tactic_constructor {
-            return self.tac_constructor(goals);
+            return self.tac_constructor(stx, goals);
         }
         if k == kk.tactic_assumption {
             return self.tac_assumption(goals);
@@ -1953,28 +1955,58 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `constructor` (`MVarId.constructor`): apply the first constructor of the target's inductive type (the target
-    /// in whnf, `getType'`) that applies.
-    fn tac_constructor(&mut self, goals: &mut Goals) -> R<()> {
+    /// Lean's `evalConstructorCore`: report ambiguity unless the user requests the first match.
+    fn tac_constructor(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let first = self.constructor_first(&stx.arg(1), goals)?;
         let g = self.main_goal(goals)?;
-        let t = self.enter_goal(g);
-        let t = self.m.instantiate_mvars(t);
+        let decl = self.m.mdecl(g);
+        let (lctx, t) = (decl.lctx, decl.ty);
+        self.m.set_lctx(lctx);
         let t = self.m.whnf(t)?;
+        let t = self.m.instantiate_mvars(t);
         let f = self.m.st_ref().app_fn(t);
-        let E::Const(ind, us) = self.m.st_ref().get(f) else { return err("constructor: target is not an inductive type") };
-        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(ind).cloned() else {
-            return err("constructor: target is not an inductive type");
+        let not_inductive = "target is not an inductive datatype";
+        let E::Const(ind, us) = self.m.st_ref().get(f) else {
+            return self.throw_tactic_ex("constructor", g, not_inductive.into());
         };
+        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(ind).cloned() else {
+            return self.throw_tactic_ex("constructor", g, not_inductive.into());
+        };
+
+        // `constructorCore` probes each application without retaining its assignments, then applies the first match.
+        let initial = self.save_elab();
+        let mut matching = Vec::new();
         for c in ctors {
-            let s = self.m.save();
             let e = self.m.st().cnst_l(c, us);
-            if let Ok(new) = self.apply_core(g, e) {
-                goals.splice(0..1, new);
-                return Ok(());
+            let applies = self.discarding(|me| me.apply_core(g, e).is_ok());
+            self.restore_elab(&initial);
+            if applies {
+                matching.push(c);
+                if first {
+                    break;
+                }
             }
-            self.m.restore(s);
         }
-        err("constructor: no constructor applies")
+        let Some((&selected, others)) = matching.split_first() else {
+            return self.throw_tactic_ex("constructor", g, "no applicable constructor found".into());
+        };
+        let e = self.m.st().cnst_l(selected, us);
+        let new = self.apply_core(g, e)?;
+        if !others.is_empty() {
+            let alternatives = MsgData::and_list(others.iter().map(|&c| crate::md!["`", MsgData::ConstName(c), "`"]).collect());
+            let matches = if others.len() == 1 { "matches" } else { "match" };
+            let message = self.msg(crate::md![
+                "Tactic `constructor` applied constructor `", MsgData::ConstName(selected), "`, but ",
+                alternatives, " also ", matches, " the goal.",
+            ]);
+            let suggestion = crate::meta::HintSuggestion::at_reference("constructor!").without_diff();
+            let message = self.with_message_hint(message, stx.arg(0),
+                "Use `constructor!` to apply the first matching constructor without this warning:".into(), vec![suggestion]);
+            self.log_at(stx, super::log::Severity::Warning, message)?;
+        }
+        self.synthesize(Postpone::No)?;
+        goals.splice(0..1, new);
+        Ok(())
     }
 
     /// Validate the replacement in the focused initial state, then log the warning in the current state.

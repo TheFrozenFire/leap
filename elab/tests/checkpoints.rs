@@ -96,6 +96,11 @@ fn evaluated_command_actions_elaborate_in_the_restored_environment() {
     check_project(&[("CompPoly", include_str!("fixtures/eval_generated_commands.lean"))]);
 }
 
+#[test]
+fn by_elab_runs_bracketed_and_indented_sequences() {
+    check_project(&[("Aeneas", include_str!("fixtures/by_elab.lean"))]);
+}
+
 /// Lean tactic code that realizes a definition's equations natively, restores the state from before it and uses them
 /// natively again finds the realization.
 #[test]
@@ -193,6 +198,11 @@ fn kernel_rejects_projection_indices_wider_than_u32() {
 #[test]
 fn fresh_contexts_name_metavariables_from_their_counters() {
     check_project(&[("CompPoly", include_str!("fixtures/fresh_context_names.lean"))]);
+}
+
+#[test]
+fn forwarded_declarations_have_fresh_metavariable_counters() {
+    check_project(&[("CompPoly", include_str!("fixtures/forwarded_declaration_indices.lean"))]);
 }
 
 /// Restoring a saved state brings back its pending synthetic metavariables when the metavariable context is unchanged
@@ -1319,4 +1329,26 @@ fn dsimp_visits_assigned_metavariable_lambdas() {
 #[test]
 fn failed_simp_argument_drops_its_messages() {
     check_project(&[("CompPoly", include_str!("fixtures/simp_arg_failure_restores_messages.lean"))]);
+}
+
+/// `by_cases` and the tactic `if` elaborate as `refine if h : c then ?pos else ?neg`, which introduces the target's
+/// instance-implicit binders first; the tactic `if` solves its tactic branches with `case`.
+#[test]
+fn by_cases_refines_with_implicit_lambda() {
+    check_project(&[("CompPoly", include_str!("fixtures/by_cases_implicit_lambda.lean"))]);
+}
+
+/// `isDefEq`'s offset check looks at the right side only when the left is an offset or a numeral: the instance check
+/// of an `Add.add` whose instance waits on the search's own instance problem would throw `isDefEqStuck` there, and
+/// type class resolution then report the problem stuck.
+#[test]
+fn offset_check_leaves_the_right_side_alone() {
+    check_project(&[("CompPoly", include_str!("fixtures/offset_stuck_instance.lean"))]);
+}
+
+/// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
+/// goals left.
+#[test]
+fn tactics_start_on_the_unsolved_goals() {
+    check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
 }

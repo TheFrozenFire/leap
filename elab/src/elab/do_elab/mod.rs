@@ -178,7 +178,7 @@ impl<C: Core> Elab<C> {
         if let Some(offset) = i.checked_sub(self.term_reader.fixed.interpreted_len()) {
             self.run_native_fixed(self.term_reader.fixed.native_ids()[offset], expected)
         } else {
-            self.lean_fixed_term(stx, expected)
+            self.lean_builtin_term("Lean.Elab.Term.elabFixedTermElab", stx, expected)
         }
     }
 

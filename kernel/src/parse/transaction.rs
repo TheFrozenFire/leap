@@ -140,6 +140,35 @@ mod tests {
     }
 
     #[test]
+    fn failed_checkpoint_after_flush_preserves_the_checked_prefix() {
+        let mut i = input();
+        let name = i.env.name("CheckedPrefix");
+        let one = i.t.succ(0);
+        let ty = i.t.node(Node::Sort(one));
+        let prop = i.t.node(Node::Sort(0));
+        i.declare(definition(name, ty, prop)).unwrap();
+        assert_eq!(i.jobs.len(), 1);
+        let prefix = (i.t.checkpoint(), i.env.names.len(), i.count);
+        let shared = Arc::clone(&i.env.decls);
+
+        let error = i.checkpoint().err().expect("shared declaration map");
+        assert_eq!(error.to_string(), "checkpoint requires exclusive environment maps");
+        assert!(i.jobs.is_empty() && i.pending.is_empty());
+        assert!(i.transaction.is_none());
+        assert!(!i.transaction_failed);
+        assert!(Arc::ptr_eq(&shared, &i.env.decls));
+        assert_eq!((i.t.checkpoint(), i.env.names.len(), i.count), prefix);
+        drop(shared);
+
+        let checkpoint = i.checkpoint().unwrap();
+        let next = i.env.name("UsesCheckedPrefix");
+        let previous = i.t.constant(name, &[]);
+        i.declare(definition(next, ty, previous)).unwrap();
+        i.commit_checkpoint(&checkpoint).unwrap();
+        assert!(i.env.get(next).is_ok());
+    }
+
+    #[test]
     fn rollback_removes_partial_inductives_and_generated_recursors() {
         let mut i = input();
         let one = i.t.succ(0);
