@@ -3016,10 +3016,21 @@ fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::Compile
         let g: Vec<O> = group.names.iter().map(|&n| syntax::lean_name(&mut rt.host, n)).collect();
         let g = lean_rt::prims::array::mk_array(&g);
         let reference = syntax::to_lean(&mut rt.host, &group.reference);
+        let realized_for = match group.realized_for {
+            None => bx(0),
+            Some(n) => unsafe {
+                let some = alloc_ctor(1, 1, 0);
+                ctor_set(some, 0, syntax::lean_name(&mut rt.host, n));
+                some
+            },
+        };
         unsafe {
+            let last = alloc_ctor(0, 2, 0);
+            ctor_set(last, 0, reference);
+            ctor_set(last, 1, realized_for);
             let rest = alloc_ctor(0, 2, 0);
             ctor_set(rest, 0, bx(group.errors as usize));
-            ctor_set(rest, 1, reference);
+            ctor_set(rest, 1, last);
             let triple = alloc_ctor(0, 2, 0);
             ctor_set(triple, 0, g);
             ctor_set(triple, 1, rest);
@@ -3223,7 +3234,7 @@ impl<C: Core> Elab<C> {
 
     /// Compile a published declaration group before elaborating its dependents.
     pub(super) fn compile_published(&mut self, names: &[Name]) -> R<()> {
-        let group = super::CompileGroup { names: names.to_vec(), errors: super::CompileErrors::Report, reference: self.reference.clone() };
+        let group = super::CompileGroup { names: names.to_vec(), errors: super::CompileErrors::Report, reference: self.reference.clone(), realized_for: None };
         self.compile_batch(&[group], &[], &[], false)
     }
 
@@ -3487,14 +3498,6 @@ impl<C: Core> Elab<C> {
             Err(e) => Err(e),
         };
         Some(done.and_then(|()| self.commit_aux_since(before)))
-    }
-
-    /// Whether a dependency or the module declares a command elaborator for the kind of `stx`.
-    pub(super) fn has_lean_meta_user_command(&mut self, stx: &crate::parse::stx::Stx) -> bool {
-        let Some(k) = stx.node_kind() else { return false };
-        let Some(mut meta) = Meta::enter(self) else { return false };
-        let key = NameKey(syntax::lean_name(&mut meta.rt.host, k));
-        !meta.imported(Table::Commands, key).is_empty()
     }
 
     /// Lean's `elabCommandUsing` with the command elaborators a dependency or the module declares for the kind of

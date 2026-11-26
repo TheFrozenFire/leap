@@ -15,10 +15,14 @@ pub struct Module {
     /// `.olean`, `.olean.server`, `.olean.private`, once loaded.
     olean: OnceLock<[Region; 3]>,
     pub path: PathBuf,
+    /// For a module whose `.olean` parts are provided and whose IR is the search path's, the image built with that IR:
+    /// its private `.olean` part (or, outside the module system, the IR's own `.olean`), once loaded.
+    ir_olean: OnceLock<Region>,
+    ir_provided: bool,
 }
 
 // SAFETY: names are made persistent at import, region mappings live for the process, and
-// the only mutable field publishes each module's mapped parts once.
+// the mutable fields publish each module's mapped parts once.
 unsafe impl Send for Module {}
 unsafe impl Sync for Module {}
 
@@ -91,6 +95,7 @@ impl Images {
         let _mapping = self.mapped.mapping.lock().unwrap();
         ranges.extend(self.modules().iter().flat_map(|module| {
             std::iter::once(module.ir).chain(module.ir_sig).chain(module.mapped_olean().into_iter().flatten())
+                .chain(module.ir_olean.get().copied())
         }).map(|region| (region.begin, region.begin + region.size)));
         self.generation()
     }
@@ -135,6 +140,36 @@ impl Images {
 
     pub fn extension_entries(&self, ext: &str) -> Result<&[(usize, [O; 2])], region::Error> {
         Ok(self.entry_directory()?.get(ext).map_or(&[], Vec::as_slice))
+    }
+
+    /// The entries of extension `ext` in each module's image built with the IR the runtime loads, in module order:
+    /// its private `.olean` part, but for a module whose `.olean` parts are provided and whose IR is the search path's,
+    /// that IR's own image. The loader reads its initializers and exports from them, so that their names are the
+    /// loaded IR's, while elaboration reads the provided parts.
+    pub fn ir_extension_entries(&self, ext: &str) -> Result<Vec<(usize, O)>, region::Error> {
+        let mut out = Vec::new();
+        for i in 0..self.modules().len() {
+            let module = &self.modules()[i];
+            let root = if module.ir_provided {
+                self.olean(i)?[2].root
+            } else if module.ir_sig.is_none() {
+                module.ir.root
+            } else {
+                if module.ir_olean.get().is_none() {
+                    let _mapping = self.mapped.mapping.lock().unwrap();
+                    if module.ir_olean.get().is_none() {
+                        let image = module_parts(&module.path)?[2];
+                        self.mapped.generation.fetch_add(1, Ordering::Relaxed);
+                        module.ir_olean.set(image).expect("the first IR image mapping of a module");
+                    }
+                }
+                module.ir_olean.get().expect("loaded above").root
+            };
+            if let Some(es) = Self::entries(root, ext) {
+                out.push((i, es));
+            }
+        }
+        Ok(out)
     }
 
     pub fn index_entries(entries: O) -> FxHashMap<String, O> {
@@ -185,7 +220,7 @@ impl Images {
         let mut modules = Vec::new();
         let mut seen = rustc_hash::FxHashSet::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
-        type Image = (Region, Option<Region>, PathBuf, Option<[Region; 3]>);
+        type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], bool)>);
         let mut stack: Vec<(O, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
         while let Some((n, img, next)) = stack.pop() {
             let (ir, ir_sig, path, olean) = match img {
@@ -211,7 +246,7 @@ impl Images {
                             }
                         }
                     };
-                    (ir, ir_sig, path, given.map(|p| p.olean))
+                    (ir, ir_sig, path, given.map(|p| (p.olean, p.ir.is_some())))
                 }
             };
             let imports = unsafe { ctor_get(ir.root, module_data::IMPORTS) };
@@ -224,8 +259,9 @@ impl Images {
                 stack.push((m, None, 0));
             } else {
                 mark_persistent(n);
-                let olean = olean.map_or_else(OnceLock::new, OnceLock::from);
-                modules.push(Module { name: n, ir, ir_sig, olean, path });
+                let ir_provided = olean.is_none_or(|(_, provided)| provided);
+                let olean = olean.map(|(parts, _)| parts).map_or_else(OnceLock::new, OnceLock::from);
+                modules.push(Module { name: n, ir, ir_sig, olean, path, ir_olean: OnceLock::new(), ir_provided });
             }
         }
         Ok(modules)
