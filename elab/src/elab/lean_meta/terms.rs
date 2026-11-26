@@ -67,6 +67,9 @@ pub(super) struct Fns {
     reducibility_status: Fun<(Obj, Obj<lean::Name>), u8>,
     projection_info: Fun<(Obj, Obj<lean::Name>), Obj<Opt<Any>>>,
     level_updates: levels::Updates,
+    check_system: super::metam::CoreFn<(Obj<lean_rt::view::Str>,), Any>,
+    head_beta: Fun<(Obj<lean::Expr>,), Obj<lean::Expr>>,
+    normalize_level: Fun<(Ref<'static, lean::Level>,), Obj<lean::Level>>,
 }
 
 impl Fns {
@@ -85,6 +88,9 @@ impl Fns {
             delayed: typed(rt, "Lean.MetavarContext.getDelayedMVarAssignmentCore?"),
             reducibility_status: typed(rt, "Lean.getReducibilityStatusCore"),
             projection_info: typed(rt, "Lean.Environment.getProjectionFnInfo?"),
+            check_system: typed(rt, "Lean.Core.checkSystem"),
+            head_beta: typed(rt, "Lean.Expr.headBeta"),
+            normalize_level: typed(rt, "Lean.Level.normalize"),
             level_updates: levels::Updates {
                 max: typed(rt, "Lean.mkLevelMax'"),
                 simp_max: typed(rt, "Lean.simpLevelMax'"),

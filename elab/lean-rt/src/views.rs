@@ -2103,7 +2103,7 @@ pub enum CoreContext {}
 impl<'a> Ref<'a, CoreContext> {
     /// `to_cold : Lean.Core.Context.Cold`
     #[inline(always)]
-    pub fn to_cold(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 3, 0) } }
+    pub fn to_cold(self) -> Ref<'a, CoreColdContext> { unsafe { self.obj_field(0, 3, 0) } }
     /// `curr_rec_depth : Nat`
     #[inline(always)]
     pub fn curr_rec_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 1) } }
@@ -2120,10 +2120,60 @@ impl<'a> Ref<'a, CoreContext> {
 
 impl Obj<CoreContext> {
     /// `Lean.Core.Context.mk`
-    pub fn new(to_cold: Obj<Any>, curr_rec_depth: Obj<Nat>, ref_: Obj<Any>, diag: bool, suppress_elab_errors: bool) -> Self {
+    pub fn new(to_cold: Obj<CoreColdContext>, curr_rec_depth: Obj<Nat>, ref_: Obj<Any>, diag: bool, suppress_elab_errors: bool) -> Self {
         let mut o = Obj::ctor::<3>(0, [to_cold.erase(), curr_rec_depth.erase(), ref_.erase()], 2);
         o.set_scalar_field(3, 0, diag);
         o.set_scalar_field(3, 1, suppress_elab_errors);
+        unsafe { o.cast() }
+    }
+}
+
+/// `Lean.Core.Context.Cold`
+pub enum CoreColdContext {}
+
+impl<'a> Ref<'a, CoreColdContext> {
+    /// `file_name : String`
+    #[inline(always)]
+    pub fn file_name(self) -> Ref<'a, Str> { unsafe { self.obj_field(0, 12, 0) } }
+    /// `file_map : Lean.FileMap`
+    #[inline(always)]
+    pub fn file_map(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 12, 1) } }
+    /// `options : Lean.Options`
+    #[inline(always)]
+    pub fn options(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 12, 2) } }
+    /// `max_rec_depth : Nat`
+    #[inline(always)]
+    pub fn max_rec_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 3) } }
+    /// `curr_namespace : Lean.Name`
+    #[inline(always)]
+    pub fn curr_namespace(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 12, 4) } }
+    /// `open_decls : List Lean.OpenDecl`
+    #[inline(always)]
+    pub fn open_decls(self) -> Ref<'a, List<Any>> { unsafe { self.obj_field(0, 12, 5) } }
+    /// `init_heartbeats : Nat`
+    #[inline(always)]
+    pub fn init_heartbeats(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 6) } }
+    /// `max_heartbeats : Nat`
+    #[inline(always)]
+    pub fn max_heartbeats(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 7) } }
+    /// `quot_context : Lean.Name`
+    #[inline(always)]
+    pub fn quot_context(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 12, 8) } }
+    /// `curr_macro_scope : Lean.MacroScope`
+    #[inline(always)]
+    pub fn curr_macro_scope(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 9) } }
+    /// `cancel_tk : Option IO.CancelToken`
+    #[inline(always)]
+    pub fn cancel_tk(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 12, 10) } }
+    /// `inherited_trace_options : Std.HashSet Lean.Name`
+    #[inline(always)]
+    pub fn inherited_trace_options(self) -> Ref<'a, HashMapRaw<Name, Any>> { unsafe { self.obj_field(0, 12, 11) } }
+}
+
+impl Obj<CoreColdContext> {
+    /// `Lean.Core.Context.Cold.mk`
+    pub fn new(file_name: Obj<Str>, file_map: Obj<Any>, options: Obj<Any>, max_rec_depth: Obj<Nat>, curr_namespace: Obj<Name>, open_decls: Obj<List<Any>>, init_heartbeats: Obj<Nat>, max_heartbeats: Obj<Nat>, quot_context: Obj<Name>, curr_macro_scope: Obj<Nat>, cancel_tk: Obj<Opt<Any>>, inherited_trace_options: Obj<HashMapRaw<Name, Any>>) -> Self {
+        let mut o = Obj::ctor::<12>(0, [file_name.erase(), file_map.erase(), options.erase(), max_rec_depth.erase(), curr_namespace.erase(), open_decls.erase(), init_heartbeats.erase(), max_heartbeats.erase(), quot_context.erase(), curr_macro_scope.erase(), cancel_tk.erase(), inherited_trace_options.erase()], 0);
         unsafe { o.cast() }
     }
 }
@@ -2202,4 +2252,5 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Meta.Context.mk", cidx: 0, size: 7, usize: 0, ssize: 4 },
     Layout { name: "Lean.Meta.State.mk", cidx: 0, size: 5, usize: 0, ssize: 0 },
     Layout { name: "Lean.Core.Context.mk", cidx: 0, size: 3, usize: 0, ssize: 2 },
+    Layout { name: "Lean.Core.Context.Cold.mk", cidx: 0, size: 12, usize: 0, ssize: 0 },
 ];
