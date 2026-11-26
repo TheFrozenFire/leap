@@ -2355,16 +2355,31 @@ def attributeUseError (env : Environment) (name : Name) : Option String := Id.ru
 def attributeApplicationTime (env : Environment) (n : Name) : IO AttributeApplicationTime :=
   return (getAttributeImpl env n).toOption.map (·.applicationTime) |>.getD .afterTypeChecking
 
-/-- `env` after the scope operations `ops` on scoped extension `ext`, in order: `pushScope` (0), `popScope` (1),
-`activateScoped ns` (2) or `setDelimitsLocal depth` (3), as Lean's `section`, `namespace`, `end`, `open` and `in`
-make them. -/
+/-- Apply pending scope operations to a scoped extension's stack in one environment update. -/
 def scopeOps (env : Environment) (ext : ScopedEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState)
     (ops : Array (Nat × Name × Nat)) : Environment :=
-  ops.foldl (init := env) fun env (op, ns, depth) => match op with
-    | 0 => ext.pushScope env
-    | 1 => ext.popScope env
-    | 2 => ext.activateScoped env ns
-    | _ => ext.setDelimitsLocal env depth
+  ext.ext.modifyState (asyncMode := .local) env fun s =>
+    let stateStack := ops.foldl (init := s.stateStack) fun stack (op, ns, depth) =>
+      match stack with
+      | [] => []
+      | top :: rest =>
+        match op with
+        | 0 => { top with delimitsLocal := true } :: stack
+        | 1 => if rest.isEmpty then stack else rest
+        | 2 =>
+          if top.activeScopes.contains ns then stack
+          else
+            let state := match s.scopedEntries.map.find? ns with
+              | some entries => entries.foldl ext.descr.addEntry top.state
+              | none => top.state
+            { top with state, activeScopes := top.activeScopes.insert ns } :: rest
+        | _ => nonDelimiting depth stack
+    { s with stateStack }
+where
+  nonDelimiting : Nat → List (ScopedEnvExtension.State EnvExtensionState) → List (ScopedEnvExtension.State EnvExtensionState)
+    | 0, stack => stack
+    | _, [] => []
+    | n + 1, top :: rest => { top with delimitsLocal := false } :: nonDelimiting n rest
 
 /-- Parser-category membership in the environment of a pre-parsed declaration. -/
 def parserCategoryContains (env : Environment) (category kind : Name) : Bool :=
@@ -2414,6 +2429,20 @@ def importedConstantMap (moduleData : Array ModuleData) : Std.HashMap Name Const
         if let some cinfoPrev := cinfoPrev? then
           if Lean.subsumesInfo map cinfo cinfoPrev then
             map := map.insert cname cinfo
+  return map
+
+/-- `finalizeImport`'s `const2ModIdx`: each module's constants of `moduleData` in turn, then the auxiliary declarations
+its IR has (`extraConstNames`, `extra` at the module's position), the first module of a name keeping it, into a map
+made with room for all of them. -/
+def importedConst2ModIdx (moduleData : Array ModuleData) (extra : Array (Array Name)) : Std.HashMap Name ModuleIdx := Id.run do
+  let numPrivateConsts := moduleData.foldl (init := 0) fun n data => n + data.constants.size
+  let numExtraConsts := extra.foldl (init := 0) fun n names => n + names.size
+  let mut map : Std.HashMap Name ModuleIdx := Std.HashMap.emptyWithCapacity (capacity := numPrivateConsts + numExtraConsts)
+  for h : modIdx in [:moduleData.size] do
+    for cname in moduleData[modIdx].constNames do
+      map := map.insertIfNew cname modIdx
+    for cname in extra[modIdx]?.getD #[] do
+      map := map.insertIfNew cname modIdx
   return map
 
 /-- The empty collection of constants of `Environment.asyncConstsMap` at one level. -/

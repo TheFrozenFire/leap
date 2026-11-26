@@ -936,6 +936,12 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, i: usize, k: usize, 
     if k == super::env::K_CONSTS && i == 1 {
         return super::env::module_constant_map(rt, o.raw());
     }
+    // `Environment.const2ModIdx` (a `Std.HashMap`, its `Raw` at run time: `size` and `buckets`), materialized.
+    if k == super::env::K_MODULES {
+        let map = super::env::imported_const2modidx(rt)?;
+        let field = unsafe { ctor_get(map, i) };
+        return Ok(field);
+    }
     // A collection of `Environment.asyncConstsMap`, materialized.
     if k == super::env::K_ASYNC_CONSTS {
         return super::env::async_consts_field(rt, o.raw(), i);
