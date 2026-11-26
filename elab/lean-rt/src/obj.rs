@@ -888,6 +888,18 @@ pub(crate) unsafe fn mpz_to_u64(o: O) -> Option<u64> {
     }
 }
 
+/// The low 64 bits of a nonnegative big number's value.
+#[cold]
+pub(crate) unsafe fn mpz_low_u64(o: O) -> u64 {
+    unsafe {
+        let p = o.cast::<u8>();
+        if (*o).other == MPZ_OURS {
+            return (*p.add(8).cast::<BigInt>()).iter_u64_digits().next().unwrap_or(0);
+        }
+        if *p.add(12).cast::<i32>() == 0 { 0 } else { *p.add(24).cast::<u64>() }
+    }
+}
+
 /// The value of a big number, from either layout.
 pub unsafe fn mpz_value(o: O) -> BigInt {
     unsafe {

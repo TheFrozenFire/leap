@@ -251,9 +251,8 @@ const OUT_DIAGNOSTICS: usize = 8;
 const OUT_TRACES: usize = 9;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
-pub(super) fn take_macro_scope(state: O) {
-    let next = unsafe { unbx(ctor_get(*cell_val(state), 1)) };
-    crate::elab::hygiene::advance_next_scope(next as u64);
+pub(super) fn take_macro_scope(state: O) -> R<()> {
+    super::advance_macro_scope(unsafe { ctor_get(*cell_val(state), 1) })
 }
 
 pub(super) fn give_macro_scope(state: O) {
@@ -285,7 +284,7 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O,
     let owned_out = Owned(out);
     let ran = |result| Ran { out: owned_out, result };
     unsafe {
-        crate::elab::hygiene::advance_next_scope(unbx(ctor_get(out, 3)) as u64);
+        super::advance_macro_scope(ctor_get(out, 3))?;
         super::env::frame_ended(rt, ctor_get(out, OUT_ENV));
         // What the frame added and dropped with its environment (`withoutModifyingEnv`, as `nativeEqTrue` does with
         // its auxiliary definition) leaves now, before a later kernel request makes it part of the module.
@@ -322,7 +321,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex>
         let f = rt.host.fns.exception_info;
         let r = rt.call_borrowing(f, &[ex as u64, bx(0) as u64])? as O;
         let info = Owned(super::env::est_value(rt, r, "an exception")?);
-        let k = unbx(ctor_get(info.0, 0));
+        let k = super::nat::<u8>(ctor_get(info.0, 0), "exception kind out of range")?;
         let text = || str_ref(ctor_get(info.0, 1)).to_string();
         Ok(match k {
             // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).

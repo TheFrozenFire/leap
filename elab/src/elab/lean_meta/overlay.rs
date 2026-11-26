@@ -138,11 +138,11 @@ pub(super) fn hint_scope_views<C: Core>(
 ) -> R<Vec<(usize, crate::info::UnificationHintView)>> {
     let f = rt.find_str("Leap.unificationHintScopeViews").expect("Leap.unificationHintScopeViews");
     let views = State(rt.call_borrowing(f, &[base as u64, env as u64])? as O);
-    Ok((0..unsafe { array_size(views.0) }).map(|i| {
+    (0..unsafe { array_size(views.0) }).map(|i| {
         let pair = unsafe { array_get(views.0, i) };
-        let depth = unsafe { unbx(ctor_get(pair, 0)) };
-        (depth, decode_hint_view(rt, unsafe { ctor_get(pair, 1) }))
-    }).collect())
+        let depth = super::nat(unsafe { ctor_get(pair, 0) }, "unification hint scope depth out of range")?;
+        Ok((depth, decode_hint_view(rt, unsafe { ctor_get(pair, 1) })))
+    }).collect()
 }
 
 fn decode_hint_view<C: Core>(rt: &mut Rt<H<C>>, pair: O) -> crate::info::UnificationHintView {

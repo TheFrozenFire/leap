@@ -926,7 +926,7 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O, x: u32, d: O) -> R<bool> {
 pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::meta::projection::DiagnosticContext) -> R<O> {
     let mut m = unsafe { exclusive(empty_context(rt)?) };
     unsafe { ctor_set(m, mctx::DEPTH, bx(ctx.depth as usize)); }
-    let (mut counter, mut lcounter) = unsafe { (unbx(ctor_get(m, mctx::MVAR_COUNTER)), unbx(ctor_get(m, mctx::LMVAR_COUNTER))) };
+    let (mut counter, mut lcounter) = (meta_index(m, mctx::MVAR_COUNTER)?, meta_index(m, mctx::LMVAR_COUNTER)?);
     for &(i, depth, value) in &ctx.levels {
         let id = super::handles::lmvar_name(&mut rt.host, i);
         let index = rt.host.sync.level_indices.declare(i, &mut lcounter);
@@ -969,7 +969,7 @@ fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     let depth = rt.elab().m.mctx_depth() as usize;
     let m = with_counters(empty, exprs, levels);
     unsafe {
-        if unbx(ctor_get(m, mctx::DEPTH)) == depth { return Ok(m); }
+        if nat_is(ctor_get(m, mctx::DEPTH), depth) { return Ok(m); }
         let m = exclusive(m);
         ctor_set(m, mctx::DEPTH, bx(depth));
         Ok(m)
@@ -1055,10 +1055,11 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     }
     let CallbackFrame { mut versions, depth, .. } = frame;
     let last = versions[1].obj;
+    let (exprs, levels) = (meta_index(last, mctx::MVAR_COUNTER)?, meta_index(last, mctx::LMVAR_COUNTER)?);
     let base = unsafe {
         let empty = rt.host.sync.f.mctx_empty as O;
         inc(empty);
-        let b = exclusive(with_counters(empty, unbx(ctor_get(last, mctx::MVAR_COUNTER)), unbx(ctor_get(last, mctx::LMVAR_COUNTER))));
+        let b = exclusive(with_counters(empty, exprs, levels));
         ctor_set(b, mctx::DEPTH, bx(depth));
         b
     };
@@ -1135,7 +1136,7 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
 pub(super) fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     // Each saved base has an identity of its own, even at depth zero with both counters zero.
     let m = unsafe { exclusive(empty_context(rt)?) };
-    let depth = depth_of(m);
+    let depth = meta_depth(m, mctx::DEPTH)? as usize;
     rt.host.sync.depth = depth;
     let n = rt.elab().m.num_mvars();
     let point = rt.elab().m.point();
@@ -1224,8 +1225,8 @@ fn add_level_decl(m: O, id: O, depth: u32, index: usize) -> O {
 /// declaration fields, borrowing only the metavariable ID.
 /// `MetavarDecl.numScopeArgs` of Lean declaration `d`: how many arguments of the metavariable's applications come
 /// from `elimMVarDeps`, which `isDefEqMVarSelf`'s constant approximation needs.
-fn num_scope_args(d: O) -> u32 {
-    unbx(unsafe { ctor_get(d, 5) }) as u32
+fn num_scope_args(d: O) -> R<u32> {
+    super::nat(unsafe { ctor_get(d, 5) }, "metavariable scope argument count out of range")
 }
 
 fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize, depth: u32, index: usize) -> O {
@@ -1386,8 +1387,9 @@ fn to_expr_moved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ctx, o: O, moved: &FxHa
     }))
 }
 
-fn depth_of(m: O) -> usize {
-    unbx(unsafe { ctor_get(m, mctx::DEPTH) })
+/// Whether the Lean `Nat` `o` (borrowed) is `n`.
+fn nat_is(o: O, n: usize) -> bool {
+    unsafe { Ref::from_raw(o).cast::<lean_rt::view::Nat>() }.small() == Some(n)
 }
 
 fn meta_depth(decl: O, field: usize) -> R<u32> {
@@ -1684,7 +1686,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             if (ctx, ty, user_name, kind, mdepth) != (md.lctx, md.ty, md.user_name, md.kind, md.depth) {
                 rt.elab().m.redeclare_mvar(j, ty, ctx, kind, mdepth, user_name);
             }
-            rt.elab().m.set_num_scope_args(j, num_scope_args(d));
+            rt.elab().m.set_num_scope_args(j, num_scope_args(d)?);
             continue;
         }
         // Declared in place: a metavariable Lean's terms mentioned before its declaration reached the engine, one
@@ -1700,7 +1702,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
             rt.elab().m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
-            rt.elab().m.set_num_scope_args(j, num_scope_args(d));
+            rt.elab().m.set_num_scope_args(j, num_scope_args(d)?);
             rt.host.sync.expr_indices.set(j, lean_index);
             open.insert(j);
             declared.insert(j);
@@ -1727,7 +1729,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             if (old.lctx, old.kind, old.depth, old.user_name) != (c, kind, mdepth, user_name) || m.instantiate_mvars(old.ty) != m.instantiate_mvars(ty) {
                 m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
             }
-            m.set_num_scope_args(j, num_scope_args(d));
+            m.set_num_scope_args(j, num_scope_args(d)?);
             // A redeclaration can carry a fresh, equal name; the mapping outlives its context.
             rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(k) });
             rt.host.hs.mvar_of.insert(NameKey(k), j);
@@ -1753,7 +1755,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             crate::expr::E::MVar(j) => j,
             _ => unreachable!(),
         };
-        rt.elab().m.set_num_scope_args(idx, num_scope_args(d));
+        rt.elab().m.set_num_scope_args(idx, num_scope_args(d)?);
         rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(k) });
         rt.host.hs.mvar_name.insert(idx, k);
         rt.host.sync.expr_indices.set(idx, lean_index);
@@ -1854,7 +1856,7 @@ fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: O) {
 /// `m` (consumed) with the counters `exprs` and `levels`.
 fn with_counters(m: O, exprs: usize, levels: usize) -> O {
     unsafe {
-        if unbx(ctor_get(m, mctx::MVAR_COUNTER)) == exprs && unbx(ctor_get(m, mctx::LMVAR_COUNTER)) == levels {
+        if nat_is(ctor_get(m, mctx::MVAR_COUNTER), exprs) && nat_is(ctor_get(m, mctx::LMVAR_COUNTER), levels) {
             return m;
         }
         let m = exclusive(m);
@@ -1875,10 +1877,8 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<
         m
     } else {
         let last = sync.versions.last().expect("synchronized context").obj;
-        let (counter, lcounter) = unsafe {
-            (unbx(ctor_get(m, mctx::MVAR_COUNTER)).max(unbx(ctor_get(last, mctx::MVAR_COUNTER))),
-                unbx(ctor_get(m, mctx::LMVAR_COUNTER)).max(unbx(ctor_get(last, mctx::LMVAR_COUNTER))))
-        };
+        let counter = meta_index(m, mctx::MVAR_COUNTER)?.max(meta_index(last, mctx::MVAR_COUNTER)?);
+        let lcounter = meta_index(m, mctx::LMVAR_COUNTER)?.max(meta_index(last, mctx::LMVAR_COUNTER)?);
         let (el, sync) = rt.host.elab_and_sync();
         with_counters(m, sync.expr_indices.reserve_step(exprs, counter, |i| el.m.undone_mvar(i)),
             sync.level_indices.reserve_step(levels, lcounter, |i| el.m.undone_lmvar(i)))
@@ -1971,7 +1971,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     }
     let f = rt.host.sync.f;
     let mut m = m;
-    let (mut counter, mut lcounter) = unsafe { (unbx(ctor_get(m, mctx::MVAR_COUNTER)), unbx(ctor_get(m, mctx::LMVAR_COUNTER))) };
+    let (mut counter, mut lcounter) = (meta_index(m, mctx::MVAR_COUNTER)?, meta_index(m, mctx::LMVAR_COUNTER)?);
     for &i in &decls {
         let index = rt.host.sync.expr_indices.declare(i, &mut counter);
         m = add_decl(rt, m, i, index)?;

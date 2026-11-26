@@ -53,9 +53,9 @@ impl<C: Core> Elab<C> {
         let transparency = self.m.transparency();
         let mut meta = Meta::enter(self).ok_or_else(|| Ex::error("do element handler requires the Lean runtime"))?;
         let rt = &mut meta.rt;
-        let versions = rt.host.sync.suspend();
         let core_state = rt.host.core_state.get();
-        if let Some(cell) = core_state { frame::take_macro_scope(cell); }
+        if let Some(cell) = core_state { frame::take_macro_scope(cell).map_err(|Trap(s)| Ex::error(s))?; }
+        let versions = rt.host.sync.suspend();
         let trap = |Trap(s)| Ex::error(s);
         let result = (|| {
             let stx = syntax::to_lean(&mut rt.host, reference);

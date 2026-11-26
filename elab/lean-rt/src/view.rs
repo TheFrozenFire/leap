@@ -244,7 +244,17 @@ impl<'a> Ref<'a, Nat> {
         self.is_scalar().then(|| unbx(self.raw()))
     }
 
-    /// Convert to a machine integer if the entire natural number fits.
+    /// The number modulo 2^64, as `UInt64.ofNat` and `USize.ofNat` (on 64-bit targets) take it; narrower wrapping
+    /// conversions (`UInt32.ofNat`, …) truncate this.
+    #[inline]
+    pub fn to_u64_wrapping(self) -> u64 {
+        match self.small() {
+            Some(value) => value as u64,
+            None => unsafe { mpz_low_u64(self.raw()) },
+        }
+    }
+
+    /// The number as a machine integer when the entire number fits, as index and size uses take it.
     #[inline]
     pub fn to_machine<T: TryFrom<u64>>(self) -> Option<T> {
         let value = match self.small() {
@@ -292,6 +302,12 @@ mod nat_tests {
         let more_than_u64 = Obj::of_big(BigInt::from(u64::MAX) + 1u32);
         assert_eq!(more_than_u64.borrow().to_machine::<u64>(), None);
         assert_eq!(more_than_u64.borrow().to_machine::<usize>(), None);
+        assert_eq!(more_than_u64.borrow().to_u64_wrapping(), 0);
+
+        let wide = Obj::of_big((BigInt::from(7u32) << 64u32) + 5u32);
+        assert_eq!(wide.borrow().to_u64_wrapping(), 5);
+        assert_eq!(max_word.borrow().to_u64_wrapping(), u64::MAX);
+        assert_eq!(Obj::<Nat>::small(42).borrow().to_u64_wrapping(), 42);
     }
 }
 

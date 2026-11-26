@@ -1747,7 +1747,11 @@ impl<C: Core> Meta<C> {
             let (v, s) = (ctor_get(r, 0), ctor_get(r, 1));
             // `liftMacroM`'s `setNextMacroScope`: the scopes the expansion took (`withFreshMacroScope`'s, the context's
             // current one, and those it took itself) are taken.
-            crate::elab::hygiene::advance_next_scope(unbx(ctor_get(s, 0)) as u64);
+            if let Err(Trap(message)) = advance_macro_scope(ctor_get(s, 0)) {
+                dec(r);
+                dec(stx);
+                return Err(MacroError { message, at: None });
+            }
             if tag(r) == 0 {
                 inc(v);
                 dec(r);
@@ -1846,7 +1850,15 @@ impl<C: Core> Meta<C> {
             }
             let t = ctor_get(o, 0);
             let (env1, tail) = (ctor_get(t, 0), ctor_get(t, 1));
-            let next = ctor_get(tail, 0);
+            let next = match nat::<u64>(ctor_get(tail, 0), "macro scope out of range") {
+                Ok(next) => next,
+                Err(error) => {
+                    dec(r);
+                    scope_frame.restore(rt.elab());
+                    drop(rt, env0)?;
+                    return Err(tr(error));
+                }
+            };
             let (trees, scopes) = (ctor_get(ctor_get(tail, 1), 0), ctor_get(ctor_get(tail, 1), 1));
             // The scopes the command changed are the native elaborator's from now on (a command Lean code runs, or
             // `modifyScope`, opened, closed or changed them).
@@ -1873,7 +1885,7 @@ impl<C: Core> Meta<C> {
             drop(rt, env1)?;
             let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
             let env1 = completed.0;
-            crate::elab::hygiene::advance_next_scope(unbx(next) as u64);
+            crate::elab::hygiene::advance_next_scope(next);
             let recs = match take_up_environment(rt, &env0_root, env1) {
                 Ok(recs) => recs,
                 Err(e) => {
@@ -2659,6 +2671,12 @@ fn nat<T: TryFrom<u64>>(o: O, message: &str) -> lean_rt::interp::R<T> {
     n.to_machine().ok_or_else(|| Trap(message.into()))
 }
 
+/// Advance the native elaborator's macro scopes to Lean's `nextMacroScope` (borrowed).
+fn advance_macro_scope(next: O) -> lean_rt::interp::R<()> {
+    crate::elab::hygiene::advance_next_scope(nat(next, "macro scope out of range")?);
+    Ok(())
+}
+
 /// A raw result word the caller owns, as an owned value.
 fn owned(r: lean_rt::interp::R<u64>) -> lean_rt::interp::R<Obj> {
     r.map(|o| unsafe { Obj::from_raw(o as O) })
@@ -2900,11 +2918,11 @@ impl<C: Core> Meta<C> {
     fn lean_meta_term_run(&mut self, kind: &str, stx: &Stx, expected: Option<crate::expr::Expr>, fs: &[u32]) -> Option<R<crate::expr::Expr>> {
         // A term the native elaborator elaborates on behalf of Lean code: that run's metavariable contexts wait, and
         // this one takes macro scopes from where the Lean code is.
-        let outer = self.rt.host.sync.suspend();
         let core_state = self.rt.host.core_state.get();
-        if let Some(s) = core_state {
-            frame::take_macro_scope(s);
+        if let Some(s) = core_state && let Err(Trap(message)) = frame::take_macro_scope(s) {
+            return Some(Err(Ex::error(message)));
         }
+        let outer = self.rt.host.sync.suspend();
         // An elaborator that rejects the syntax lets the next one run; an error or a postponement decides.
         let mut out = None;
         let el = self.rt.elab();

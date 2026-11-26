@@ -2005,8 +2005,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let s_ref = a[2] as O;
     let stx = super::parser::decode_stx(&mut rt.host, a[0] as O)?;
     // `Command.State`: env, messages, scopes, usedQuotCtxts, nextMacroScope, ….
-    let next = unbx(unsafe { ctor_get(*cell_val(s_ref), 4) });
-    crate::elab::hygiene::advance_next_scope(next as u64);
+    super::advance_macro_scope(unsafe { ctor_get(*cell_val(s_ref), 4) })?;
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
     // terms: `Elab::reset` defers to the command the Lean code runs in).
     let outer = rt.host.sync.suspend();
@@ -2305,7 +2304,7 @@ fn elab_do_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 fn run_fixed_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let id = unbx(a[0] as O);
+    let id = nat(a[0] as O)?;
     run_term_callback(rt, a, |rt, expected| Ok(rt.elab().run_native_fixed(id, expected)))
 }
 
@@ -3147,8 +3146,9 @@ lean_rt::prim! {
         let args = [id.borrow().raw() as u64, arg.borrow().raw() as u64, tctx.raw() as u64,
             tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64,
             csref.raw() as u64, bx(0) as u64];
+        let id = nat(id.borrow().raw())?;
         owned(run_term_callback(rt, &args, |rt, arg| {
-            super::do_handlers::run_native_action(rt, id.borrow().unbox(), reader, arg)
+            super::do_handlers::run_native_action(rt, id, reader, arg)
         }))
     }
 }
