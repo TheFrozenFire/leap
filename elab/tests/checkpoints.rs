@@ -330,6 +330,16 @@ fn two_simprocs_in_one_command() {
     check_project(&[("CompPoly", include_str!("fixtures/two_simprocs_one_command.lean"))]);
 }
 
+/// One command adding several simprocs to a simproc set Lean code registered in an import: each addition's frame takes
+/// up the records the earlier ones logged, which hold the simprocs themselves (`SimprocEntry`), not their olean entries.
+#[test]
+fn simproc_set_additions_take_up_logged_simprocs() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/simproc_set_producer.lean")),
+        ("CompPoly", include_str!("fixtures/simproc_set_importer.lean")),
+    ]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
@@ -1057,4 +1067,11 @@ fn inline_proofs_compare_free() {
 #[test]
 fn defeq_fails_with_the_type_inference_error() {
     check_project(&[("CompPoly", include_str!("fixtures/defeq_infer_error.lean"))]);
+}
+
+/// The declaration ranges of the macros `macro_rules`, `macro`, `notation` and `infixl` declare: a `macro_rules`'s and
+/// a `macro`'s start at their keyword, past their documentation and modifiers; a notation's cover the whole command.
+#[test]
+fn macro_declaration_ranges() {
+    check_project(&[("CompPoly", include_str!("fixtures/macro_rules_decl_ranges.lean"))]);
 }
