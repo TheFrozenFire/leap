@@ -1160,6 +1160,13 @@ fn const2modidx_reads_as_a_map() {
     check_project(&[("CompPoly", include_str!("fixtures/const2modidx_keys.lean"))]);
 }
 
+/// The splitter of a matcher Lean code made and compiled (a linear `BEq`'s `match_on_same_ctor`) compiles in that
+/// matcher's realization environment.
+#[test]
+fn linear_beq_splitter_compiles() {
+    check_project(&[("CompPoly", include_str!("fixtures/linear_beq_splitter.lean"))]);
+}
+
 /// Compiled code that applies an erased proof gets the erased value back.
 #[test]
 fn erased_proof_application() {
@@ -1550,6 +1557,12 @@ fn guess_lex_tactic_goal_is_cleaned_up() {
 #[test]
 fn partial_fixpoint_hint_outside_parameters() {
     check_project(&[("CompPoly", include_str!("fixtures/partial_fixpoint_hint_context.lean"))]);
+}
+
+/// The native elaborator's info trees name their universe metavariables `_uniq.n`, as Lean's name generator does.
+#[test]
+fn info_tree_variables_take_uniq_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/info_tree_uniq_names.lean"))]);
 }
 
 /// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
