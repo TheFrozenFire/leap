@@ -4406,9 +4406,9 @@ private def permuteJumpPreparation (ops : Array JumpPreparation) (before after :
     match op with
     | .cast c => casts := casts.push c
     | .refcount _ =>
-      result := (result ++ (sortJumpCasts before after casts).map .cast).push op
+      result := (result ++ (sortJumpCasts before after casts).map JumpPreparation.cast).push op
       casts := #[]
-  return result ++ (sortJumpCasts before after casts).map .cast
+  return result ++ (sortJumpCasts before after casts).map JumpPreparation.cast
 
 /-- `b` with each join point's used parameters in `paramOrder` of its canonical body, the jumps to it passing those
 alike (`perms`: the orders of the join points in scope). -/
