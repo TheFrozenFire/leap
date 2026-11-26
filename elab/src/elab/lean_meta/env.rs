@@ -2627,6 +2627,11 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
     Ok(lookup_entry(rt, env, name)?.0)
 }
 
+/// Look up a constant in the caller's environment, retaining its typed view.
+pub(super) fn lookup_constant_info<C: Core>(rt: &mut Rt<H<C>>, env: Ref, name: Ref<lean_rt::views::Name>) -> R<Option<Obj<lean_rt::views::ConstantInfo>>> {
+    Ok(lookup_constant(rt, env.raw(), name.raw())?.map(Constant::into_info))
+}
+
 /// `lookup_constant`, with the slot of the `FindMemo` entry that holds the constant now, if one does.
 fn lookup_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<Constant>, Option<usize>)> {
     in_environments_view(rt, |rt| environment_entry(rt, env, name))

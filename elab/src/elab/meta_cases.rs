@@ -934,7 +934,7 @@ impl<C: Core> Elab<C> {
     /// The module's sparse `casesOn` of `ind` with arms for `ctors`: one whose minor premises, but the last, end
     /// in the motive applied to those constructors.
     fn find_sparse_cases_on(&mut self, ind: Name, ctors: &[Name]) -> R<Option<Name>> {
-        for entry in self.module_matchers.clone() {
+        for entry in self.module_matchers.to_vec() {
             let n = entry.name;
             let names = &self.m.st_ref().names;
             if names.is_private(n) != (self.module_file && !self.exporting()) {
