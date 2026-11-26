@@ -740,6 +740,7 @@ fn with_synthesis_scope<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         assert_eq!(scope.owner, owner);
         let e = rt.elab();
         let mut new = std::mem::replace(&mut e.pending, saved);
+        new.retain(|id| !scope.saved.contains(id));
         rt.host.term_states.scope_pending(owner, &mut new);
         let e = rt.elab();
         e.pending.extend(new);
