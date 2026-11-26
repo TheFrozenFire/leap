@@ -110,6 +110,13 @@ if python3 -B "$remote/artifact-format.py" changed "$checked" HEAD; then
 fi
 guard
 (cd elab && "$remote/remote-run" cargo test --release --lib --bins > "$tests_log" 2>&1) || tests_regressions || exit 1
+# The final step, one landing at a time on the host (land.lock): the merge of a main that moved since, its compile check
+# and the push, so that no other landing's push moves main under the check.
+exec 7>> "$HOME/code/leap-scratch/remote/land.lock"
+if ! flock -n 7; then
+  echo "land: another landing is pushing; waiting for it" >&2
+  flock 7
+fi
 while ! git push -q origin HEAD:main 2> "$err"; do
   git fetch -q origin
   git merge-base --is-ancestor origin/main HEAD && { cat "$err"; echo "land: the push was rejected, not because main moved" >&2; exit 1; } >&2
@@ -123,6 +130,7 @@ while ! git push -q origin HEAD:main 2> "$err"; do
   fi
 done
 echo "land: $(git rev-parse --short HEAD) is on main" >&2
+exec 7>&-
 # A landing that changes the module exports' format (export-format.py) or the sources of the snapshot's types
 # (snap-schema.py's files) leaves the shared data unreadable to the landed elaborator: it is regenerated with it now,
 # everything the changed fingerprint covers (a full export, which rebuilds the snapshots too, or the snapshots whole),
