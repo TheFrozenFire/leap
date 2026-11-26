@@ -2567,6 +2567,18 @@ impl Meta {
         self.undo_epoch += 1;
         self.mark_m(m);
     }
+    /// Set `m`'s `MetavarDecl.numScopeArgs`, as a declaration Lean made carries it.
+    pub fn set_num_scope_args(&mut self, m: u32, n: u32) {
+        if self.mvars[m as usize].num_scope_args == n {
+            return;
+        }
+        let old = self.mvars[m as usize].clone();
+        self.mvars[m as usize].num_scope_args = n;
+        self.trail.push(Undo::Redeclare(m, Box::new(old)));
+        self.assign_epoch += 1;
+        self.undo_epoch += 1;
+        self.mark_m(m);
+    }
     pub fn is_assignable(&self, m: u32) -> bool {
         self.mvars[m as usize].depth == self.depth
     }
