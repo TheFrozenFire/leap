@@ -1305,3 +1305,9 @@ fn lean_mvar_decl_keeps_scope_args() {
 fn dsimp_visits_assigned_metavariable_lambdas() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_binder_domain_backward_rfl.lean"))]);
 }
+
+/// A `simp` argument that fails to elaborate is dropped with the messages its elaboration logged.
+#[test]
+fn failed_simp_argument_drops_its_messages() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_arg_failure_restores_messages.lean"))]);
+}
