@@ -267,7 +267,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         order.iter().map(|&k| k as u32));
     startup_phase("module visibility", &mut phase);
     let first_export_name = m.st.names.len();
-    let plan = bincode::serialize(&(&layout.names, &layout.imports, layout.deps, set.key())).expect("parser module plan");
+    let boot_key = parser_bootstrap.map(|dir| super::cache::dependencies(&[dir]));
+    let plan = bincode::serialize(&(&layout.names, &layout.imports, layout.deps, set.key(), &boot_key)).expect("parser module plan");
     let export_key = super::cache::parser_plan(parse, &plan);
     let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
     let mut pexport = crate::parse::cache::load_export(&plan_cache, &mut m.st.names).unwrap_or_else(|| {
@@ -275,8 +276,11 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         // are their artifacts'.
         let mut export = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
         // Stock's builtin state names stock's auxiliary initializers, which the set's built modules declare as their own.
-        let pairs: Vec<_> = set_renamed.iter().map(|(&a, &b)| (a, b)).collect();
-        export.builtin = super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(std::mem::take(&mut export.builtin));
+        // A parser bootstrap is stock's environment, which the builtin parsers are read from under stock's names.
+        if parser_bootstrap.is_none() {
+            let pairs: Vec<_> = set_renamed.iter().map(|(&a, &b)| (a, b)).collect();
+            export.builtin = super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(std::mem::take(&mut export.builtin));
+        }
         for (name, module) in set.parser_modules(&mut m.st.names) {
             export.add(name, module);
         }
@@ -317,7 +321,6 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     }
     drop(set_data);
     let parser_boot = parser_bootstrap.map(|dir| load_parser_bootstrap(dir, &mut e.m.st.names));
-    let boot_key = parser_bootstrap.map(|dir| super::cache::dependencies(&[dir]));
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     startup_phase("Lean runtime load", &mut phase);
