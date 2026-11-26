@@ -46,37 +46,33 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let (env, ext, name) = (a[0] as O, a[1] as O, a[2] as O);
     if !engine_environment(env) { return rt.fallback(original); }
     check_env(env)?;
-    // A `.sync` extension's state is read from the checked environment, whose version the answer depends on too.
-    let mode = unsafe { ctor_get(ctor_get(ext, 0), 2) };
-    let checked = if is_scalar(mode) && unbx(mode) == 0 {
-        let checked = checked_exts(rt, env)?;
-        let version = exts_version(checked)?;
-        dec(checked);
-        version
-    } else { 0 };
-    kept_query(rt, env, 5 + sig as u8, ext, name, 0, checked, true, |rt| {
-        let ext = unsafe { ctor_get(ext, 0) };
-        let exported = exts_version(env_exts(env)?)?;
+    let kind = 5 + sig as u8;
+    let env_ext = unsafe { ctor_get(ext, 0) };
+    // Imported entries belong to the base of the environment and are ready even when its checked
+    // branch has work pending.
+    let imported = kept_query(rt, env, kind, ext, name, 0, 0, true, |rt| {
         if let Some(module) = lean_module_idx(rt, name)? {
-            let ir = ir_state(rt, ext)?;
+            let ir = ir_state(rt, env_ext)?;
             if let Some(entry) = module_entry(rt, ir, module, name, sig) {
                 inc(entry); return Ok(some(entry) as u64);
             }
-            let imported = state(rt, ext, exported)?;
+            let exported = exts_version(env_exts(env)?)?;
+            let imported = state(rt, env_ext, exported)?;
             if let Some(entry) = module_entry(rt, imported.0, module, name, sig) {
                 inc(entry); return Ok(some(entry) as u64);
             }
         }
-        // `getState` uses the extension's async mode, unlike `getModuleEntries`.
-        let mode = unsafe { ctor_get(ext, 2) };
-        if !is_scalar(mode) { return rt.fallback(original); }
-        let version = if unbx(mode) == 0 {
-            let checked = checked_exts(rt, env)?;
-            let version = exts_version(checked)?;
-            dec(checked);
-            version
-        } else { exported };
-        let state = state(rt, ext, version)?;
+        Ok(bx(0) as u64)
+    })?;
+    if !is_scalar(imported as O) { return Ok(imported); }
+
+    let mode = unsafe { ctor_get(env_ext, 2) };
+    if !is_scalar(mode) { return realize::with_environment(rt, env, |rt| rt.fallback(original)); }
+    let sync = unbx(mode) == 0;
+    let checked = if sync { exts_version(State(checked_exts(rt, env)?).0)? } else { 0 };
+    kept_query(rt, env, kind, ext, name, 1, checked, true, |rt| {
+        let version = if sync { checked } else { exts_version(env_exts(env)?)? };
+        let state = state(rt, env_ext, version)?;
         let local = unsafe { ctor_get(state.0, 1) };
         let name = unsafe { Ref::from_raw(name) };
         let entry = super::super::phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(local).cast() }, lean_rt::name::name_hash(name), |other| {
@@ -208,6 +204,20 @@ mod tests {
                     dec(actual); dec(expected);
                 };
                 for &(name, _) in &names { check(rt, env, name); }
+                // A successful imported lookup does not need the checked task to be resolved.
+                let pending = State(lean_rt::tasks::new_promise(rt));
+                let with_pending = unsafe {
+                    let task = *cell_val(pending.0);
+                    inc(task);
+                    let branch = copy_ctor(env);
+                    dec(ctor_get(branch, 2)); ctor_set(branch, 2, task);
+                    State(branch)
+                };
+                let ready = lookup(rt, &[with_pending.0 as u64, ext as u64, names[0].0 as u64], sig).unwrap() as O;
+                assert!(!is_scalar(ready));
+                assert!(!lean_rt::tasks::promise_resolved(pending.0));
+                dec(ready);
+                drop(with_pending);
                 // Add a local entry into a new environment branch; the original stays absent.
                 let entry = names[0].1.unwrap();
                 // The payload is a PHashMap. Build the local binding directly using Lean's insertion.
