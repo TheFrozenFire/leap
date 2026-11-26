@@ -237,6 +237,11 @@ def snapshotMessages (tasks : Array (SnapshotTask SnapshotTree)) : BaseIO (Array
   return (SnapshotTree.mk { diagnostics := .empty } tasks).getAll.foldl
     (fun msgs snap => msgs ++ snap.diagnostics.msgLog.unreported.toArray) #[]
 
+/-- `log` with what a snapshot task logged into `task`, which started from `log`'s messages reported
+(`wrapAsyncAsSnapshot`'s `markAllReported`): its unreported messages. -/
+def appendTaskLog (log task : MessageLog) : MessageLog :=
+  { log with unreported := log.unreported ++ task.unreported, loggedKinds := log.loggedKinds.merge task.loggedKinds }
+
 /-- The log with message `i` of `reportedPlusUnreported` replaced by `m`. -/
 def setMessage (log : MessageLog) (i : Nat) (m : Message) : MessageLog :=
   if i < log.reported.size then { log with reported := log.reported.set i m }
