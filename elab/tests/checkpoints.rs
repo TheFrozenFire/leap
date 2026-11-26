@@ -1428,3 +1428,9 @@ fn check_app_type_mismatch_in_its_context() {
 fn macro_trace_messages_are_traced() {
     check_project(&[("Aeneas", include_str!("fixtures/macro_trace_messages.lean"))]);
 }
+
+/// A realization Lean code asks for reports its messages at the caller's reference.
+#[test]
+fn realization_messages_at_caller_reference() {
+    check_project(&[("Aeneas", include_str!("fixtures/realization_message_reference.lean"))]);
+}
