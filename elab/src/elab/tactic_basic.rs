@@ -938,7 +938,13 @@ impl<C: Core> Elab<C> {
     /// `open Classical in refine if h : c then pos else neg`, as `by_cases` (at `?pos` and `?neg`) and the tactic `if`
     /// expand: the goals `refine` leaves.
     fn classical_cases(&mut self, g: u32, c: &Syntax, h: Syntax, pos: Syntax, neg: Syntax) -> R<Goals> {
-        let classical = Syntax::node(self.k.open_simple, vec![Syntax::node(self.k.null, vec![Syntax::ident(self.m.n("Classical"))])]);
+        // The macros' `Classical`, as their quotation makes it: hygienic and preresolved to the root namespace, so a
+        // namespace `Classical` inside the current one does not take its place.
+        let n = self.m.n("Classical");
+        let scope = self.fresh_macro_scope();
+        let scoped = self.add_scope(n, scope);
+        let id = Syntax::of_node(crate::syntax::Node::Ident(scoped, vec![crate::syntax::Pre::Namespace(n)]));
+        let classical = Syntax::node(self.k.open_simple, vec![Syntax::node(self.k.null, vec![id])]);
         let term = self.ds_dep_if(h, c.clone(), pos, neg);
         self.with_open(&classical, |me| {
             let mut new = vec![g];

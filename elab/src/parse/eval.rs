@@ -1329,7 +1329,13 @@ impl Interp for Rt<'_, '_> {
         // `resolveNamespaceUsingScope?`: the innermost enclosing namespace in which `id` is a namespace.
         let mut cur = self.src.ns().current();
         loop {
-            let n = self.src.names_mut().append(cur, id);
+            // At the root, `_root_.x` is `x` (`replacePrefix rootNamespace .anonymous`).
+            let n = if cur.is_anon() {
+                let root = self.src.names_mut().of("_root_");
+                self.src.names_mut().strip_prefix(root, id).unwrap_or(id)
+            } else {
+                self.src.names_mut().append(cur, id)
+            };
             if self.src.ns().is_namespace(n) {
                 out.push(n);
                 break;

@@ -2968,7 +2968,7 @@ impl<'a> Engine<'a> {
         // it is reduced: the result is the same (eta holds for structures),
         // and a major premise without a weak head normal form needs none.
         if !self.view().is_constructor(major) {
-            major = self.structure_eta(induct, major)?;
+            major = self.structure_eta(induct, major, rules.len() == 1)?;
         }
         major = self.whnf(major)?;
         let mut string_major = false;
@@ -3076,9 +3076,9 @@ impl<'a> Engine<'a> {
         })
     }
 
-    /// A structure's major premise as its constructor applied to projections,
-    /// when the structure is not a proposition or has only proof fields.
-    fn structure_eta(&mut self, induct: Name, major: V) -> Result<V> {
+    /// A structure's major premise as its constructor applied to projections.
+    /// For propositions, this expansion requires the two proof slots of `And`.
+    fn structure_eta(&mut self, induct: Name, major: V, single_rule: bool) -> Result<V> {
         let Val::Neutral(_, major_spine) = self.view().val(major) else {
             return Ok(major);
         };
@@ -3100,29 +3100,50 @@ impl<'a> Engine<'a> {
             return Ok(major);
         }
         let is_prop = self.is_prop_type(ty)?;
-        if is_prop && !self.proof_only_structure(induct, ls, sp)? {
-            return Ok(major);
-        }
+        let declaration = self.view().decl(induct)?;
         let Kind::Inductive {
             params,
             ref ctors,
             result,
             ..
-        } = self.view().decl(induct)?.kind
+        } = declaration.kind
         else {
             return Ok(major);
         };
-        // A parent whose installed result level is identically zero is a proposition at every
-        // instance, so a data expansion also needs that stored level to be not identically zero.
+        // A data expansion needs the instance's result level to be positive, as con-leche's
+        // eta needs a never-zero result sort: a level that can be zero can be a proposition.
+        // A stored level that is identically zero is zero at every instance.
         if !is_prop && self.t.level_eq(result, 0) {
             return Ok(major);
         }
+        if !is_prop && !self.t.positive(result) {
+            let root = self.subst_root(induct, ls)?;
+            let result = self.import_level(result);
+            let level = self.subst_level(root, result);
+            if !self.s.u.positive(level) {
+                return Ok(major);
+            }
+        }
         let ctor = ctors[0];
-        let Kind::Constructor { fields, .. } = self.view().decl(ctor)?.kind else {
+        let constructor = self.view().decl(ctor)?;
+        let Kind::Constructor { fields, params: ctor_params, induct: parent } = constructor.kind else {
             return Ok(major);
         };
         let type_args = self.view().args(sp);
         if type_args.len() < params {
+            return Ok(major);
+        }
+        if is_prop
+            && (!single_rule
+                || self.env.name_map.get("And") != Some(&induct)
+                || !self.t.level_eq(result, 0)
+                || parent != induct
+                || fields != 2
+                || ctor_params != params
+                || type_args.len() != params
+                || self.view().levels(ls).len() != constructor.params.len()
+                || !self.proof_only_structure(induct, ls, sp)?)
+        {
             return Ok(major);
         }
         let c = self.constant(ctor, ls);
@@ -5558,7 +5579,7 @@ mod tests {
         let b = ck.local(ty, None, None);
         let convertible = ck.defeq(a, b).unwrap();
         let major = ck.en.eval_term(a).unwrap();
-        let expanded = ck.en.structure_eta(n, major).ok().unwrap() != major;
+        let expanded = ck.en.structure_eta(n, major, true).ok().unwrap() != major;
         input.t = ck.into_parts().0;
         (expanded, convertible)
     }
