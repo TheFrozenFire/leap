@@ -203,6 +203,10 @@ impl Info {
         self.instances.len() > instances
     }
     fn record(&mut self, names: &mut Names, v: &J, module: u32) {
+        // An imported module's `extraModUses` entries are dropped on import (`addImportedFn _ := {}`).
+        if v.get("extraModUse").is_some() {
+            return;
+        }
         let r = Record::from_json(names, v).unwrap_or_else(|e| panic!("elaboration data: {e}"));
         self.apply_record(names, &r, module, None);
     }
