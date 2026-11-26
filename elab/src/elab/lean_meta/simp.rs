@@ -63,14 +63,18 @@ pub struct LeanThms {
 }
 
 /// A `SimpM` and `MetaM` context: methods, `Simp.Context`, `Simp.State` reference, `Meta.Context`, `Meta.State`
-/// reference, `Core.Context`, `Core.State` reference (references held), and the number of synchronized versions
-/// at entry.
-
+/// reference, `Core.Context`, `Core.State` reference (references held). Its callbacks' metavariable contexts are a
+/// run of the synchronization (`state::run_entered`), by its address (`SimpEnv::id`).
 struct SimpEnv {
     objs: [O; 7],
-    versions: usize,
     /// Pin the entry checkpoint while callbacks refer to its version index.
     mctx: O,
+}
+
+impl SimpEnv {
+    fn id(self: &Rc<Self>) -> usize {
+        Rc::as_ptr(self) as usize
+    }
 }
 
 impl Drop for SimpEnv {
@@ -871,7 +875,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = boundary::enter(rt, a[4] as O, a[5] as O, a[6] as O, a[7] as O)?;
     let mctx = rt.host.sync.versions.last().expect("simp's entry state").obj;
     inc(mctx);
-    let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len(), mctx });
+    let senv = Rc::new(SimpEnv { objs, mctx });
     let t0 = crate::instr::count();
     let mapped = map(rt, a, &senv, cfg);
     rt.host.simp_counts.mapping += crate::instr::count() - t0;
@@ -883,6 +887,8 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             return main_ir(rt, a, why);
         }
     };
+    let run = senv.id();
+    state::run_entered(rt, run);
     let t = crate::instr::count();
     m.ctx.steps = nat_value(unsafe { ctor_get(a[2] as O, 4) })
         .and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
@@ -895,12 +901,10 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let t_simp = crate::instr::count();
     let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
     drop(m);
-    // Lean's metavariable context from the version synchronized at entry and what the engine added since.
-    let n = senv.versions;
+    // Lean's metavariable context from the run's last callback's (else the entry one) and what the engine added
+    // since: stock's callbacks run in the caller's `MetaM`.
     drop(senv);
-    state::truncate(rt, n);
-    let v0 = rt.host.sync.versions[n - 1].obj;
-    inc(v0);
+    let v0 = state::run_left(rt, run);
     let r = match r {
         Ok(r) => r,
         Err(err) => {
@@ -1184,8 +1188,10 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         dec(ex);
         let entry = rt.host.sync.versions.last().expect("the callback's entry state").obj;
         inc(entry);
-        let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len(), mctx: entry });
+        let senv = Rc::new(SimpEnv { objs, mctx: entry });
+        state::run_entered(rt, senv.id());
         let result = callback_in(rt, f, &senv, ctx, root);
+        state::run_dropped(rt, senv.id());
         super::messages::finish_core(rt, initial_messages, objs[6])?;
         result
     })();
@@ -1309,51 +1315,51 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
     let depth = unsafe { (*ctx).discharge_depth };
     let t0 = crate::instr::count();
     let [methods, sctx, sref, meta_ctx, ms_ref, core_ctx, cs_ref] = e.objs;
-    state::truncate(rt, e.versions);
-    let v0 = rt.host.sync.versions[e.versions - 1].obj;
     let root_only = [root];
     let mut roots = std::borrow::Cow::Borrowed(root_only.as_slice());
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     let postponed = rt.elab().m.postponed_levels().to_vec();
     super::postponed::write_state(rt, ms_ref, &postponed, core_ctx, meta_ctx)?;
-    inc(v0);
-    let mctx = state::hand_over(rt, v0, &roots)?;
+    let (mctx, checkpoint) = state::run_callback_context(rt, e.id(), &roots)?;
     set_mctx(ms_ref, mctx);
     let c = rt.elab().m.lctx();
-    let lctx = state::lean_lctx(rt, c)?;
-    let insts = state::lean_insts(rt, c)?;
-    let meta_ctx2 = unsafe {
-        let m = copy_ctor(meta_ctx);
-        dec(ctor_get(m, 2));
-        dec(ctor_get(m, 3));
-        inc(lctx);
-        inc(insts);
-        ctor_set(m, 2, lctx);
-        ctor_set(m, 3, insts);
-        m
-    };
-    let sctx2 = unsafe {
-        let s = copy_ctor(sctx);
-        *(ctor_scalar(s, 10, 4) as *mut u32) = depth;
-        *ctor_scalar(s, 10, 8) = (*ctx).in_dsimp.into();
-        s
-    };
-    let arg = expr(&mut rt.host, root).into_raw();
-    let core_ctx = boundary::core_at_depth(core_ctx, rt.elab().m.recursion_depth().current);
-    for o in [f, methods, sref, ms_ref, cs_ref] {
-        inc(o);
-    }
-    let t1 = crate::instr::count();
-    rt.host.simp_runs.push(ActiveRun { methods, ctx });
-    let r = rt.apply(f, &[arg, methods, sctx2, sref, meta_ctx2, ms_ref, core_ctx, cs_ref, bx(0)]);
-    rt.host.simp_runs.pop();
-    let r = r?;
-    let t2 = crate::instr::count();
-    let st = unsafe { *cell_val(ms_ref) };
-    let synced = state::sync(rt, unsafe { ctor_get(st, 0) });
+    let result = (|| -> R<_> {
+        let lctx = state::lean_lctx(rt, c)?;
+        let insts = state::lean_insts(rt, c)?;
+        let meta_ctx2 = unsafe {
+            let m = copy_ctor(meta_ctx);
+            dec(ctor_get(m, 2));
+            dec(ctor_get(m, 3));
+            inc(lctx);
+            inc(insts);
+            ctor_set(m, 2, lctx);
+            ctor_set(m, 3, insts);
+            m
+        };
+        let sctx2 = unsafe {
+            let s = copy_ctor(sctx);
+            *(ctor_scalar(s, 10, 4) as *mut u32) = depth;
+            *ctor_scalar(s, 10, 8) = (*ctx).in_dsimp.into();
+            s
+        };
+        let arg = expr(&mut rt.host, root).into_raw();
+        let core_ctx = boundary::core_at_depth(core_ctx, rt.elab().m.recursion_depth().current);
+        for o in [f, methods, sref, ms_ref, cs_ref] {
+            inc(o);
+        }
+        let t1 = crate::instr::count();
+        rt.host.simp_runs.push(ActiveRun { methods, ctx });
+        let r = rt.apply(f, &[arg, methods, sctx2, sref, meta_ctx2, ms_ref, core_ctx, cs_ref, bx(0)]);
+        rt.host.simp_runs.pop();
+        let r = unsafe { Obj::from_raw(r?) };
+        let t2 = crate::instr::count();
+        let st = unsafe { *cell_val(ms_ref) };
+        state::sync(rt, unsafe { ctor_get(st, 0) })?;
+        Ok((r, t1, t2))
+    })();
     rt.elab().m.set_lctx(c);
-    let r = unsafe { Obj::from_raw(r) };
-    synced?;
+    state::run_callback_left(rt, e.id(), checkpoint, result.is_ok());
+    let (r, t1, t2) = result?;
     let postponed = super::postponed::read_state(rt, ms_ref)?;
     rt.elab().m.replace_postponed_levels(postponed);
     let cb = &mut rt.host.simp_counts.callbacks;
@@ -1577,20 +1583,38 @@ fn active_run<C: Core>(rt: &Rt<H<C>>, methods: O) -> Option<*mut SimpCtx> {
 fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roots: impl Fn(&T) -> Vec<Expr>,
     f: impl FnOnce(&mut Elab<C>, &mut SimpCtx, Expr) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
     let old = boundary::enter(rt, a[4] as O, a[5] as O, a[6] as O, a[7] as O)?;
-    let n = rt.host.sync.versions.len();
-    // The entry checkpoint, pinned while the run adds versions after it.
-    let v0 = rt.host.sync.versions[n - 1].obj;
-    inc(v0);
-    let base = state::continue_caller_in_callbacks(rt);
+    // The step's callbacks continue the caller's context: a run's callbacks through the run's callback context, a
+    // native simp tactic's through its callback frames. The caller then goes on from what they left of it.
+    enum Callers {
+        Run(usize),
+        Frames(usize, O, u64),
+    }
+    let callers = match unsafe { (*ctx).lean_env.as_ref().map(|e| e.0.id()) } {
+        Some(run) => {
+            state::run_entered(rt, run);
+            Callers::Run(run)
+        }
+        None => {
+            let n = rt.host.sync.versions.len();
+            // The entry checkpoint, pinned while the step adds versions after it.
+            let v0 = rt.host.sync.versions[n - 1].obj;
+            inc(v0);
+            Callers::Frames(n, v0, state::continue_caller_in_callbacks(rt))
+        }
+    };
     let r = match to_expr(&mut rt.host, unsafe { Ref::from_raw(a[0] as O) }) {
         Ok(e) => f(rt.elab(), unsafe { &mut *ctx }, e),
         Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0).into())),
     };
-    state::truncate(rt, n);
-    // The caller continues what the step's callbacks left of its context, else its context at the call.
-    let m = match state::callback_context_after(rt, base, v0) {
-        Some(m) => { dec(v0); m }
-        None => v0,
+    let m = match callers {
+        Callers::Run(run) => state::run_left(rt, run),
+        Callers::Frames(n, v0, caller) => {
+            state::truncate(rt, n);
+            match state::callback_context_after(rt, caller) {
+                Some(m) => { dec(v0); m }
+                None => v0,
+            }
+        }
     };
     let rs = r.as_ref().map(&roots).unwrap_or_default();
     boundary::leave_from(rt, a[5] as O, old, &rs, m)?;

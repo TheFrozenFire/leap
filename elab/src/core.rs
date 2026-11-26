@@ -354,6 +354,9 @@ pub trait Core: 'static {
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
     fn mctx_depth(&self) -> u32;
+    /// Identity of the innermost native metavariable depth scope, if any.
+    fn native_mctx_scope(&self) -> Option<u64>;
+    fn has_native_mctx_scope(&self, scope: u64) -> bool;
     /// Enter `withIncRecDepth`: one level deeper, or the `maxRecDepth` error at the limit.
     fn inc_rec_depth(&mut self) -> crate::meta::R<()>;
     /// Leave a level `inc_rec_depth` entered.
@@ -1163,6 +1166,12 @@ impl Core for Meta {
     }
     fn mctx_depth(&self) -> u32 {
         self.depth
+    }
+    fn native_mctx_scope(&self) -> Option<u64> {
+        self.native_mctx_scopes.last().copied()
+    }
+    fn has_native_mctx_scope(&self, scope: u64) -> bool {
+        self.native_mctx_scopes.contains(&scope)
     }
     fn inc_rec_depth(&mut self) -> crate::meta::R<()> {
         self.recursion_depth.enter(self.opts.max_rec_depth)

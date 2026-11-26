@@ -774,7 +774,22 @@ fn callback_frames_continue_while_the_engine_grew() {
         assert!(!has(rt, c4, mctx::DECLS, b), "a frame of its own declares what its roots reach");
         assert!(has(rt, c4, mctx::EASSIGNMENT, a));
         stash_callback(rt, outer);
-        for o in [c1, c2, c3, c4] { dec(o); }
+        let scope = elab.m.enter_depth_scope();
+        let temporary = elab.m.new_mvar(ty, MKind::Natural);
+        let temporary_id = id_of(&mut elab, temporary);
+        let outer = rt.host.sync.suspend();
+        let inner = callback_context(rt, &[temporary]).unwrap();
+        assert!(has(rt, inner, mctx::DECLS, temporary_id));
+        stash_callback(rt, outer);
+        elab.m.exit_depth_scope(scope);
+        let sibling = elab.m.enter_depth_scope();
+        let outer = rt.host.sync.suspend();
+        let next = callback_context(rt, &[first]).unwrap();
+        assert!(!has(rt, next, mctx::DECLS, temporary_id), "sibling depth scopes do not share declarations");
+        assert!(has(rt, next, mctx::EASSIGNMENT, a));
+        stash_callback(rt, outer);
+        elab.m.exit_depth_scope(sibling);
+        for o in [c1, c2, c3, c4, inner, next] { dec(o); }
         rt.host.sync.end_declaration();
         rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
