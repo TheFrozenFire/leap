@@ -53,6 +53,7 @@ mod records;
 mod scopes;
 mod simp;
 pub use simp::{LeanDisch, LeanEnv, LeanSimpOptions, LeanSimproc, LeanThms};
+pub(crate) use simp::CongrView;
 pub use env::ScopeOp;
 mod state;
 mod tactic_dispatch;
@@ -241,6 +242,8 @@ pub struct MetaHost<C: Core> {
     simp_runs: Vec<simp::ActiveRun>,
     /// Native simproc tables by their immutable roots and their default-set interpretation. Source states are held.
     simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (lean_rt::obj::O, std::rc::Rc<simp::SimprocsOf>)>,
+    /// The last immutable `SimpCongrTheorems` state seen across the Lean boundary.
+    simp_congr_cache: Option<(env::State, simp::CongrView)>,
     grind_simprocs: grind::Simprocs,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
@@ -1272,6 +1275,7 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         simp_counts: simp::Counts::default(),
         simp_runs: Vec::new(),
         simprocs_cache: Default::default(),
+        simp_congr_cache: None,
         grind_simprocs: grind::Simprocs::default(),
         sync_instr: 0,
         core_state: Default::default(),

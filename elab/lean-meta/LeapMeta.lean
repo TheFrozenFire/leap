@@ -1999,6 +1999,12 @@ def simpCallbackEnv (config : Simp.Config) (userConfig : Options) (full : Option
     return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef, thms, base)
   | .error e => return .error (← e.toMessageData.toString)
 
+def simpCongrTheoremsIn (env : Environment) : SimpCongrTheorems :=
+  congrExtension.getState env
+
+def simpCongrEntries (theorems : SimpCongrTheorems) : Array (Name × List SimpCongrTheorem) :=
+  theorems.lemmas.fold (fun entries name lemmas => entries.push (name, lemmas)) #[]
+
 /-- The exception `throwError msg` raises. -/
 def mkError (msg : String) : Exception :=
   .error .missing (MessageData.ofFormat (.text msg))

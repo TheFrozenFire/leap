@@ -41,6 +41,36 @@ type H<C> = MetaHost<C>;
 
 pub(super) mod trie;
 
+pub(crate) type CongrView = Rc<FxHashMap<Name, Rc<[crate::info::CongrThm]>>>;
+
+fn congr_view<C: Core>(rt: &mut Rt<H<C>>, state: env::State) -> R<CongrView> {
+    use lean_rt::{view::{Array, List, Nat, Prod}, views::Name as LeanName};
+    type CongrEntries = Array<Prod<LeanName, List<Any>>>;
+
+    if let Some((source, view)) = &rt.host.simp_congr_cache && source.0 == state.0 {
+        return Ok(view.clone());
+    }
+    let f = super::fun(rt, "Leap.simpCongrEntries");
+    let entries = env::State(rt.call_borrowing(f, &[state.0 as u64])? as O);
+    let entries: Ref<'_, CongrEntries> = unsafe { Ref::from_raw(entries.0).cast() };
+    let to_u32 = |n: Ref<'_, Nat>| nat_value(n.raw()).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
+    let mut view = FxHashMap::default();
+    for pair in entries.iter() {
+        let head = native_name(&mut rt.host, pair.fst().raw());
+        let theorems: Vec<_> = pair.snd().iter().map(|thm| {
+            // `SimpCongrTheorem`: theorem name, function name, hypothesis positions and priority.
+            let name: Ref<'_, LeanName> = unsafe { thm.obj_field(0, 4, 0) };
+            let hyps: Ref<'_, Array<Nat>> = unsafe { thm.obj_field(0, 4, 2) };
+            let prio: Ref<'_, Nat> = unsafe { thm.obj_field(0, 4, 3) };
+            crate::info::CongrThm { name: native_name(&mut rt.host, name.raw()), hyps: hyps.iter().map(to_u32).collect(), prio: to_u32(prio) }
+        }).collect();
+        view.insert(head, Rc::from(theorems));
+    }
+    let view = Rc::new(view);
+    rt.host.simp_congr_cache = Some((state, view.clone()));
+    Ok(view)
+}
+
 /// A Lean function a native simp run calls (a closure, one reference held). It runs in the run's `LeanEnv`, or, for
 /// a native simp tactic's run, in a context made for each call with the run's configuration.
 pub struct LeanFn {
@@ -539,6 +569,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         return unmapped("methods over different simprocs");
     }
     let mut ctx = SimpCtx::new(Vec::new(), cfg);
+    ctx.congr_view = Some(congr_view(rt, env::State::retain(unsafe { ctor_get(lctx_ctx, 7) })).map_err(tr)?);
     // The native simprocs run only as the simprocs array has them: all with the default set, else the ones listed.
     ctx.simprocs = false;
     ctx.discharge_depth = unsafe { *(ctor_scalar(lctx_ctx, 10, 4) as *const u32) };
@@ -1405,6 +1436,11 @@ impl<C: Core> Elab<C> {
             let module = rt.elab().module;
             let env_root = env::environment(rt, module)?;
             let env = env_root.0;
+            if ctx.user_congr {
+                let f = super::fun(rt, "Leap.simpCongrTheoremsIn");
+                let state = env::State(rt.call_borrowing(f, &[env as u64])? as O);
+                ctx.congr_view = Some(congr_view(rt, state)?);
+            }
             let opts = super::options::caller(rt)?;
             let names = |rt: &mut Rt<H<C>>, ns: &[Name]| -> O {
                 let ns: Vec<O> = ns.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();

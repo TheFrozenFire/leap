@@ -354,6 +354,8 @@ pub struct SimpCtx {
     pub wf_param: bool,
     /// Whether the `@[congr]` theorems apply (Lean's `Simp.Context.congrTheorems`, empty in `WF.preprocess`).
     pub user_congr: bool,
+    /// The selected congruence extension view, including local and activated scoped entries.
+    pub(crate) congr_view: Option<super::lean_meta::CongrView>,
     pub(crate) discharge_depth: u32,
     /// The reader's mode while `dsimp` visits a term, including in its Lean callbacks.
     pub(super) in_dsimp: bool,
@@ -436,6 +438,7 @@ impl SimpCtx {
             lean_simproc_post: Trie::new(),
             wf_param: false,
             user_congr: true,
+            congr_view: None,
             discharge_depth: 0,
             in_dsimp: false,
             cache: SimpCache::default(),
@@ -1527,9 +1530,13 @@ impl<C: Core> Elab<C> {
     fn user_congr(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<SRes>> {
         let f = self.m.st_ref().app_fn(e);
         let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
-        let Some(thms) = self.m.info().congr_thms.get(&c).cloned() else { return Ok(None) };
-        for t in thms {
-            let r = self.with_new_mctx_depth(|me| me.with_parent(ctx, e, |me, ctx| me.try_simp_congr(ctx, e, &t)))?;
+        let thms = match &ctx.congr_view {
+            Some(view) => view.get(&c).cloned(),
+            None => self.m.info().congr_thms.get(&c).map(|thms| std::rc::Rc::<[_]>::from(thms.clone())),
+        };
+        let Some(thms) = thms else { return Ok(None) };
+        for t in thms.iter() {
+            let r = self.with_new_mctx_depth(|me| me.with_parent(ctx, e, |me, ctx| me.try_simp_congr(ctx, e, t)))?;
             if r.is_some() {
                 return Ok(r);
             }
@@ -1547,8 +1554,9 @@ impl<C: Core> Elab<C> {
         self.record_congr_theorem(ctx, t.name);
         let thm = self.const_fresh(t.name);
         let ty = self.m.infer(thm)?;
-        let n = self.expected_num_args(ty).0;
-        let (xs, bis, ty) = self.meta_telescope(ty, n);
+        let hint = self.m.n("binderNameHint");
+        let has_binder_name_hint = self.mentions_any(ty, &[hint]);
+        let (xs, bis, ty) = self.meta_telescope(ty, usize::MAX);
         if t.hyps.iter().any(|&i| i as usize >= xs.len()) {
             return Ok(None);
         }
@@ -1574,9 +1582,11 @@ impl<C: Core> Elab<C> {
             let h = xs[i as usize];
             let ht = self.m.infer(h)?;
             let ht = self.m.instantiate_mvars(ht);
+            let ht = if has_binder_name_hint { self.resolve_binder_name_hint(ht) } else { ht };
             match self.process_congr_hyp(ctx, h, ht) {
                 Ok(true) => modified = true,
                 Ok(false) => {}
+                Err(ex) if ex.is_runtime() => return Err(ex),
                 Err(_) => return Ok(None),
             }
         }
@@ -1594,12 +1604,36 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         // `congrArgs` with the extra arguments.
-        let mut r = SRes { expr: e_new, proof: Some(proof) };
-        for a in extra {
-            let ra = self.simp(ctx, a)?;
-            r = self.congr_app(r, ra)?;
+        self.simp_congr_args(ctx, SRes { expr: e_new, proof: Some(proof) }, &extra).map(Some)
+    }
+
+    /// Lean's `congrArgs`: simplify the arguments left over after a congruence theorem applies.
+    fn simp_congr_args(&mut self, ctx: &mut SimpCtx, mut r: SRes, args: &[Expr]) -> R<SRes> {
+        if args.is_empty() {
+            return Ok(r);
         }
-        Ok(Some(r))
+        let infos = self.param_deps(r.expr, args.len())?;
+        for (i, &arg) in args.iter().enumerate() {
+            let info = infos.get(i);
+            if info.is_some_and(|p| p.inst) && (!ctx.cfg.instances || ctx.cfg.ground) {
+                r = self.congr_fun_res(r, arg)?;
+                continue;
+            }
+            let mut independent = info.is_some_and(|p| !p.fwd);
+            if !independent {
+                let ty = self.m.infer(r.expr)?;
+                let ty = self.m.with_transparency(T::Default, |m| m.whnf(ty));
+                independent = matches!(self.m.st_ref().get(ty), E::Pi(_, _, _, b) if !self.m.st_ref().has_loose_bvar(b, 0));
+            }
+            r = if independent {
+                let result = self.simp(ctx, arg)?;
+                self.congr_app(r, result)?
+            } else {
+                let arg = self.dsimp(ctx, arg)?;
+                self.congr_fun_res(r, arg)?
+            };
+        }
+        Ok(r)
     }
 
     /// Lean's `processCongrHypothesis`: for `h : ∀ xs, lhs = ?m zs`, `lhs` simplified, `?m` assigned
