@@ -1304,3 +1304,10 @@ fn dsimp_visits_assigned_metavariable_lambdas() {
 fn failed_simp_argument_drops_its_messages() {
     check_project(&[("CompPoly", include_str!("fixtures/simp_arg_failure_restores_messages.lean"))]);
 }
+
+/// Equation statements are made under the options of the caller that first asks for them, with only the equation
+/// options reset (`withEqnOptions`); their proofs under the definition's options.
+#[test]
+fn eqn_statements_use_caller_options() {
+    check_project(&[("CompPoly", include_str!("fixtures/eqn_statement_caller_options.lean"))]);
+}
