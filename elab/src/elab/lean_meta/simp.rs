@@ -48,7 +48,7 @@ fn congr_view<C: Core>(rt: &mut Rt<H<C>>, state: env::State) -> R<CongrView> {
     type CongrEntries = Array<Prod<LeanName, List<Any>>>;
 
     // Persistent values belong to their image, so this cache can retain only reference-counted states.
-    let cacheable = !is_scalar(state.0) && unsafe { (*state.0).rc != 0 };
+    let cacheable = !is_scalar(state.0) && unsafe { !is_persistent(state.0) };
     if cacheable && let Some((source, view)) = &rt.host.simp_congr_cache && source.0 == state.0 {
         return Ok(view.clone());
     }
