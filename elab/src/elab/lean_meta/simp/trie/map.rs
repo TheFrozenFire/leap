@@ -112,6 +112,10 @@ pub(in crate::elab::lean_meta) fn find(root: O, key: O) -> Option<O> {
     }
 }
 
+pub(in crate::elab::lean_meta) fn find_typed<'a, T>(root: Ref<'a, lean_rt::views::DiscrTree<T>>, key: Ref<lean_rt::views::DiscrKey>) -> Option<Ref<'a, lean_rt::views::DiscrTrie<T>>> {
+    find(root.raw(), key.raw()).map(|node| unsafe { Ref::from_raw(node).cast() })
+}
+
 struct NameKey;
 impl MapKey for NameKey {
     fn eq(a: O, b: O) -> bool { unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) } }

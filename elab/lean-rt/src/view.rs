@@ -351,6 +351,10 @@ impl<A, B> Obj<Prod<A, B>> {
 }
 
 impl<T> Obj<Array<T>> {
+    pub fn empty_with_capacity(capacity: usize) -> Self {
+        unsafe { Obj::from_raw(alloc_array(0, capacity)).cast() }
+    }
+
     /// Append borrowed elements, reserving room for the whole source before copying.
     pub fn extend_from(self, values: Ref<'_, Array<T>>) -> Self {
         let n = values.len();
