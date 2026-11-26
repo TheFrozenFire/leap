@@ -304,28 +304,23 @@ impl<C: Core> Elab<C> {
             return self.elab_dep_arrow(stx);
         }
         if k == kk.let_ {
-            return self.elab_let(stx, expected, false, false);
+            return self.elab_let(stx, expected, super::binders::LetConfig::default());
         }
         if k == kk.let_delayed {
-            return self.elab_let(stx, expected, false, true);
+            return self.elab_let(stx, expected, super::binders::LetConfig { postpone_value: true, ..Default::default() });
         }
         if k == kk.have_ {
-            return self.elab_let(stx, expected, true, false);
+            return self.elab_let(stx, expected, super::binders::LetConfig { nondep: true, ..Default::default() });
         }
         if k == kk.let_fun {
             if self.default_on_linter_enabled("linter.deprecated")? {
                 let linter = self.m.n("linter.deprecated");
                 self.log_lint(linter, &stx.arg(0), "`let_fun` has been deprecated in favor of `have`".into())?;
             }
-            return self.elab_let(stx, expected, true, false);
+            return self.elab_let(stx, expected, super::binders::LetConfig { nondep: true, ..Default::default() });
         }
         if k == kk.let_i || k == kk.have_i {
-            let e = self.elab_let(stx, expected, k == self.k.have_i, false)?;
-            // `letI`/`haveI` inline their value.
-            if let E::Let(_, _, v, b, _) = self.m.st().get(e) {
-                return Ok(self.m.st().instantiate1(b, v));
-            }
-            return Ok(e);
+            return self.elab_let(stx, expected, super::binders::LetConfig { zeta: true, nondep: k == kk.have_i, ..Default::default() });
         }
         if k == kk.show {
             return self.elab_show(stx, expected);
@@ -750,7 +745,16 @@ impl<C: Core> Elab<C> {
                 if self.m.st().ex.lbr(abst) == 0 {
                     abst = self.m.kabstract(et, lhs, &Occurrences::All)?;
                     if self.m.st().ex.lbr(abst) == 0 {
-                        return err("invalid `▸` notation, the expected type does not mention either side of the equality");
+                        use crate::meta::msg_data::MsgData;
+                        return self.throw_msg(MsgData::Compose(vec![
+                            "invalid `▸` notation, expected result type of cast is ".into(),
+                            MsgData::indent_expr(et),
+                            "\nhowever, the equality ".into(),
+                            MsgData::indent_expr(heq),
+                            "\nof type ".into(),
+                            MsgData::indent_expr(heq_type),
+                            "\ndoes not contain the expected result type on either the left or the right hand side".into(),
+                        ]));
                     }
                     heq = self.mk_eq_symm(heq)?;
                     std::mem::swap(&mut lhs, &mut rhs);
@@ -815,7 +819,15 @@ impl<C: Core> Elab<C> {
                 if self.m.st().ex.lbr(abst) == 0 {
                     abst = self.m.kabstract(hty, rhs, &Occurrences::All)?;
                     if self.m.st().ex.lbr(abst) == 0 {
-                        return err("invalid `▸` notation, the equality is not mentioned in the type");
+                        use crate::meta::msg_data::MsgData;
+                        return self.throw_msg(MsgData::Compose(vec![
+                            "invalid `▸` notation, the equality".into(),
+                            MsgData::indent_expr(heq),
+                            "\nhas type ".into(),
+                            MsgData::indent_expr(heq_type),
+                            "\nbut neither side of the equality is mentioned in the type".into(),
+                            MsgData::indent_expr(hty),
+                        ]));
                     }
                     heq = self.mk_eq_symm(heq)?;
                     std::mem::swap(&mut lhs, &mut rhs);

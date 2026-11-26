@@ -88,7 +88,7 @@ impl<C: Core> Elab<C> {
                 }
                 let mut out = Vec::new();
                 let mut used = 0;
-                for g2 in self.rintro_one(g, p.clone())? {
+                for g2 in self.rintro(g, std::slice::from_ref(p))? {
                     let (n, gs) = self.ext_intros(g2, rest, depth)?;
                     used = used.max(n);
                     out.extend(gs);

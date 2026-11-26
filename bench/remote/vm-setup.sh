@@ -27,7 +27,9 @@ if [ ! -x $H/.elan/bin/elan ]; then
   curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
 fi
 [ -d $H/.elan/toolchains/leanprover--lean4---v4.35.0 ] || $H/.elan/bin/elan toolchain install leanprover/lean4:v4.35.0
-# The default for a Lean process run outside a directory with a lean-toolchain file (one Lake spawns, say).
+# The default for a Lean process run outside a directory with a lean-toolchain file (one Lake spawns, say). A full disk
+# can leave elan's settings empty, which elan then refuses to read; it writes them anew when they are missing.
+[ -s $H/.elan/settings.toml ] || rm -f $H/.elan/settings.toml
 $H/.elan/bin/elan default leanprover/lean4:v4.35.0 > /dev/null 2>&1
 # elan's proxies (lake, lean, ...) are hard links to elan, which a Boat disk restore can lose; elan runs as any of them
 # through a symlink too.
@@ -73,18 +75,12 @@ export PATH=$H/.local/remote-bin:$H/.elan/bin:$H/.cargo/bin:/usr/local/bin:/usr/
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
 SH
 # A worker's own VM (OWN=1, remote-run's REMOTE_VM; marked by $H/.worker-vm) keeps its disk as the worker keeps it,
-# whatever setup runs on it, a pool lease's taken before the VM went to the worker included.
+# whatever setup runs on it, a pool lease's taken before the VM went to the worker included: it gets Mathlib's builds
+# below and none of the trims after them.
 [ "${OWN:-0}" != 1 ] || touch $H/.worker-vm
-[ ! -e $H/.worker-vm ] || exit 0
-# Disk, so that the shared data fits a `large` VM's 147 GB: the kernel's base files of older kernel ABIs untouched for
-# a day (the gate rebuilds a missing one) and file-build cache entries untouched for two days.
 (
   set +e
   s=$H/code/leap-scratch
-  find $s -name '*.kernelbase' -type f -delete 2>/dev/null || true
-  find $s -name '*.kernelbase-*' -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn |
-    awk -v old=$(( $(date +%s) - 86400 )) '{p = $2; sub(/\.kernelbase-[^\/]*$/, "", p); if (seen[p]++ && $1 < old) print $2}' | xargs -r rm -f
-  find $s/build-cache -mindepth 2 -maxdepth 2 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null || true
   # The builds of Mathlib and its dependencies, which shared.filter leaves out (CACHED_PACKAGES): fetched with Mathlib's cache into
   # ml-check (Mathlib's checkout) when missing (a disk restore can lose hard-linked files), and linked from the three
   # projects' packages at the same revisions, so that the disk holds one copy (a symbolic link survives a restore); a
@@ -116,6 +112,17 @@ for p in json.load(open(f'{project}/lake-manifest.json'))['packages']:
 PY
     [ -e "$s/$d/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean" ] || (cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
   done
+) || true
+[ ! -e $H/.worker-vm ] || exit 0
+# Disk, so that the shared data fits a `large` VM's 147 GB: the kernel's base files of older kernel ABIs untouched for
+# a day (the gate rebuilds a missing one) and file-build cache entries untouched for two days.
+(
+  set +e
+  s=$H/code/leap-scratch
+  find $s -name '*.kernelbase' -type f -delete 2>/dev/null || true
+  find $s -name '*.kernelbase-*' -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn |
+    awk -v old=$(( $(date +%s) - 86400 )) '{p = $2; sub(/\.kernelbase-[^\/]*$/, "", p); if (seen[p]++ && $1 < old) print $2}' | xargs -r rm -f
+  find $s/build-cache -mindepth 2 -maxdepth 2 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null || true
 ) || true
 # Disk: a job needs room (FLOOR, lib.sh's lease_min_gb: a validation lane's builds and parts take about 25 GB, a
 # shared VM's slot less). Below 45 GB free, what is made again when missing goes, least recently used first, until
