@@ -1346,6 +1346,7 @@ fn offset_check_leaves_the_right_side_alone() {
 #[test]
 fn tactics_start_on_the_unsolved_goals() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
+}
 
 /// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
 #[test]
