@@ -2,7 +2,7 @@
 use super::*;
 use std::rc::{Rc, Weak};
 
-pub(super) const K_MODULES: usize = 15;
+pub(in crate::elab::lean_meta) const K_MODULES: usize = 15;
 const SCOPE_BITS: usize = 32;
 const EPOCH_MASK: usize = (1 << SCOPE_BITS) - 1;
 pub(super) const FROZEN: usize = 1 << 63;
