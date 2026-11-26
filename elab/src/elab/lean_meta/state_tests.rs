@@ -800,6 +800,22 @@ fn callback_frames_continue_while_the_engine_grew() {
         assert_eq!(resumed, entry, "the run keeps its entry context through version collection");
         dec(resumed);
 
+        run_entered(rt, 1);
+        let scope = elab.m.enter_depth_scope();
+        let (first_context, checkpoint) = run_callback_context(rt, 1, &[first]).unwrap();
+        let made = elab.m.new_mvar(ty, MKind::Natural);
+        let changed = hand_over(rt, first_context, &[made]).unwrap();
+        dec(changed);
+        run_callback_left(rt, 1, checkpoint, true);
+        assert_eq!(rt.host.sync.depth, 0);
+        let (continued, checkpoint) = run_callback_context(rt, 1, &[first]).unwrap();
+        assert_eq!(rt.host.sync.depth, elab.m.mctx_depth() as usize,
+            "continuing a callback's context at its current depth synchronizes the engine depth");
+        dec(continued);
+        run_callback_left(rt, 1, checkpoint, true);
+        dec(run_left(rt, 1));
+        elab.m.exit_depth_scope(scope);
+
         rt.host.sync.end_declaration();
         rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
