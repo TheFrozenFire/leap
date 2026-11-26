@@ -32,3 +32,18 @@ restored. -/
 run_cmd do
   for i in [0:4] do
     elabCommand (← `(#eval $(Lean.quote i) + 1))
+
+run_cmd do
+  let start ← getEnv
+  let value := mkIdent `branchValue
+  let proof := mkIdent `branchProof
+  let restored := mkIdent `restoredBranchProof
+  elabCommand (← `(@[expose] def $value:ident : Nat := 1))
+  elabCommand (← `(theorem $proof:ident : $value = 1 := rfl))
+  let first ← getEnv
+  setEnv start
+  elabCommand (← `(def $value:ident : Bool := true))
+  setEnv first
+  elabCommand (← `(theorem $restored:ident : $value = 1 := $proof))
+
+example : branchValue = 1 := restoredBranchProof

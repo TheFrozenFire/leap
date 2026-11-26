@@ -9,6 +9,7 @@ pub(super) struct Entry {
     pub(super) constant: Const,
     pub(super) exported: Exported,
     axiom: OnceCell<Box<Const>>,
+    pub(super) revision: u64,
 }
 
 impl Entry {
@@ -49,12 +50,13 @@ impl AuxDecls {
     }
 
     pub fn push(&mut self, constant: Const, exported: Exported) {
-        self.push_entry(Entry { constant, exported, axiom: OnceCell::new() });
+        self.push_entry(Entry { constant, exported, axiom: OnceCell::new(), revision: 0 });
     }
-    pub(super) fn push_entry(&mut self, entry: Entry) {
+    pub(super) fn push_entry(&mut self, mut entry: Entry) {
+        self.revision += 1;
+        entry.revision = self.revision;
         self.by_name.insert(entry.constant.name, self.declarations.len());
         Rc::make_mut(&mut self.declarations).push(entry);
-        self.revision += 1;
     }
     /// Restore the branch to its first `len` declarations. Snapshots handed to realizations retain their own prefix.
     pub fn truncate(&mut self, len: usize) {
@@ -126,7 +128,7 @@ impl AuxDecls {
                 _ => {}
             }
             self.frozen.by_name.insert(constant.name, self.frozen.declarations.len());
-            self.frozen.declarations.push_back(Entry { constant, exported: c.exported, axiom: OnceCell::new() });
+            self.frozen.declarations.push_back(Entry { constant, exported: c.exported, axiom: OnceCell::new(), revision: 0 });
         }
         self.frozen.clone()
     }
