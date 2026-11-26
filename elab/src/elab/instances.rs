@@ -684,7 +684,22 @@ impl<C: Core> Elab<C> {
     pub(super) fn key_string(&self, k: crate::meta::discr::Key) -> R<String> {
         use crate::meta::discr::Key;
         let names = &self.m.st_ref().names;
-        let name = |n: Name| crate::pretty::names::to_string(names, n);
+        let name = |n: Name| {
+            if !names.has_macro_scopes(n) {
+                return crate::pretty::names::to_string(names, n);
+            }
+            names.parts(n).into_iter().map(|p| match p {
+                crate::name::Part::Num(k) => k.to_string(),
+                crate::name::Part::Str(s) => {
+                    let s = names.sym_str(s);
+                    if s.is_empty() || s.contains('.') || s.bytes().all(|b| b.is_ascii_digit()) {
+                        format!("«{s}»")
+                    } else {
+                        s.to_owned()
+                    }
+                }
+            }).collect::<Vec<_>>().join(".")
+        };
         Ok(match k {
             Key::Const(n, a) => format!("const:{}:{a}", name(n)),
             Key::FVar(..) => "fvar".into(),
