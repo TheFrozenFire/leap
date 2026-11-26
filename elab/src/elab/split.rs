@@ -216,7 +216,9 @@ impl<C: Core> Elab<C> {
         if self.m.opts().trace_meta.enabled(TraceClass::SplitIf) {
             self.capture_trace("Meta.Tactic.splitIf", &[TracePart::Text("splitting on "), TracePart::Expr(inst)])?;
         }
-        let (gp, gn) = self.by_cases_dec(g, cond, inst, h, tags)?;
+        let target = self.goal_type(g);
+        let u = self.m.get_level(target)?;
+        let (gp, gn) = self.by_cases_dec(g, cond, inst, u, h, tags)?;
         let new_gp = self.simp_if_goal(gp, hyp, false, use_new_semantics)?;
         let new_gn = self.simp_if_goal(gn, hyp, false, use_new_semantics)?;
         if new_gp == gp && new_gn == gn {
