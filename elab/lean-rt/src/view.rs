@@ -291,7 +291,9 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// Replace the cell's value, taking ownership of the reference the cell held.
     #[inline(always)]
     pub fn swap<H: Host>(self, rt: &mut Rt<H>, value: Obj<T>) -> R<Obj<T>> {
-        crate::prims::sys::swap_ref(rt, self.raw(), value.erase()).map(|v| unsafe { v.cast() })
+        let cell = self.raw();
+        assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
+        crate::prims::sys::swap_ref(rt, cell, value.erase()).map(|v| unsafe { v.cast() })
     }
 }
 
