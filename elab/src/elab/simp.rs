@@ -9,6 +9,7 @@
 use super::Elab;
 use super::congr_simp::SimpCongrTheorem;
 use super::lean_meta::traces::Part as TracePart;
+use crate::meta::trace::Class as TraceClass;
 use crate::syntax::Syntax;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -3284,7 +3285,7 @@ impl<C: Core> Elab<C> {
                 Ok(self.mk_of_eq_true(proof).ok())
             } else { Ok(None) };
         }
-        if let Some((hs, true_)) = ctx.split_disch.clone() {
+        if let Some((hs, use_true)) = &ctx.split_disch {
             // `SplitIf.discharge?`: a hypothesis of the type, or `¬¬a` by one of type `a`; `True` for `split_ifs`.
             let prop = self.m.instantiate_mvars(ty);
             let (nf, na) = self.m.st_ref().app_args(prop);
@@ -3295,8 +3296,18 @@ impl<C: Core> Elab<C> {
                     let (f2, a2) = self.m.st_ref().app_args(inner);
                     (self.m.st_ref().const_name(f2) == Some(not) && a2.len() == 1).then(|| a2[0])
                 });
+            if self.m.opts().trace_meta.enabled(TraceClass::SplitIf) {
+                let arg = not_not.map_or(TracePart::Text("<not-available>"), TracePart::Expr);
+                self.capture_trace("Meta.Tactic.splitIf", &[
+                    TracePart::Text("discharge? "), TracePart::Expr(prop), TracePart::Text(", "), arg,
+                ])?;
+            }
             for &x in hs.iter().rev() {
-                let xt = self.m.fdecl(x).ty;
+                let decl = self.m.fdecl(x);
+                if matches!(decl.kind, crate::meta::LocalKind::AuxDecl(_)) {
+                    continue;
+                }
+                let xt = decl.ty;
                 if self.m.is_def_eq(prop, xt)? {
                     return Ok(Some(self.m.st().fvar(x)));
                 }
@@ -3307,7 +3318,7 @@ impl<C: Core> Elab<C> {
                     return Ok(Some(self.mk_const_app("not_not_intro", &[], &[a, xe])));
                 }
             }
-            if true_ && self.is_true(prop) {
+            if *use_true && self.is_true(prop) {
                 return Ok(Some(self.mk_const_app("True.intro", &[], &[])));
             }
             return Ok(None);

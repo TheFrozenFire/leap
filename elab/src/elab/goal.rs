@@ -78,7 +78,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `exprDependsOn` includes a free variable an unassigned metavariable could capture.
-    fn expr_depends_on(&mut self, e: Expr, x: u32) -> bool {
+    pub(super) fn expr_depends_on(&mut self, e: Expr, x: u32) -> bool {
         self.fvar_dependency(e, x, true)
     }
 

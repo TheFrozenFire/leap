@@ -760,6 +760,8 @@ pub struct Opts {
     pub legacy_do: bool,
     /// `tactic.simp.trace`
     pub simp_trace: bool,
+    /// `backward.split`
+    pub(crate) backward_split: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
     /// `warn.sorry`
@@ -853,6 +855,7 @@ impl Default for Opts {
             tactic_hygienic: true,
             legacy_do: false,
             simp_trace: false,
+            backward_split: true,
             skip_assigned_instances: true,
             cleanup_let_to_have: true,
             warn_sorry: true,
@@ -944,6 +947,7 @@ impl Opts {
             "backward.synthInstance.canonInstances" => self.canon_instances = on,
             "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
             "backward.dsimp.instances" => self.dsimp_instances = on,
+            "backward.split" => self.backward_split = on,
             "exponentiation.threshold" => self.exponentiation_threshold = value.parse().unwrap_or(u64::MAX),
             "autoImplicit" => self.auto_implicit = on,
             "autoLift" => self.auto_lift = on,

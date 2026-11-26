@@ -3541,6 +3541,7 @@ inductive StructureTracePart where
   | defaultVal (e : Expr) (deps : Array Name)
   | exception (ex : Exception)
   | stxs (ss : Array Syntax)
+  | goal (e : Expr)
 
 private def StructureTracePart.message : StructureTracePart → TermElabM MessageData
   | .text s => return m!"{s}"
@@ -3570,6 +3571,7 @@ private def StructureTracePart.message : StructureTracePart → TermElabM Messag
     let deps : NameSet := deps.foldl (init := {}) fun s n => s.insert n
     return inlineExpr e ++ (if deps.isEmpty then m!"" else m!"(depends on fields {deps.toArray})")
   | .exception ex => return ex.toMessageData
+  | .goal e => return .ofGoal e.mvarId!
 
 /-- Result, time counters and children of a native execution of a traced action. -/
 structure NativeTraceNode where
