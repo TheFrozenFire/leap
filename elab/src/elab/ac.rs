@@ -305,6 +305,28 @@ impl<C: Core> Elab<C> {
     pub(super) fn ac_expr_lt_pub(&mut self, a: Expr, b: Expr) -> bool {
         self.ac_expr_lt(a, b)
     }
+    /// The structural equality `is_lt` decides with (`expr ==`): two terms of the store can be equal with distinct
+    /// ids, as a level the persisted store holds and one made since are.
+    fn ac_struct_eq(&self, a: Expr, b: Expr) -> bool {
+        if a == b {
+            return true;
+        }
+        let st = self.m.st_ref();
+        match (st.get(a), st.get(b)) {
+            (E::App(f, x), E::App(g, y)) => self.ac_struct_eq(f, g) && self.ac_struct_eq(x, y),
+            (E::Const(c, us), E::Const(d, vs)) => c == d && st.lv.same_levels(us, vs),
+            (E::Sort(u), E::Sort(v)) => st.lv.same_level(u, v),
+            (E::Lam(_, i, t, x), E::Lam(_, j, s, y)) | (E::Pi(_, i, t, x), E::Pi(_, j, s, y)) => {
+                i == j && self.ac_struct_eq(t, s) && self.ac_struct_eq(x, y)
+            }
+            (E::Let(_, t, v, x, n), E::Let(_, s, w, y, m)) => {
+                n == m && self.ac_struct_eq(t, s) && self.ac_struct_eq(v, w) && self.ac_struct_eq(x, y)
+            }
+            (E::MData(k, x), E::MData(l, y)) => k == l && self.ac_struct_eq(x, y),
+            (E::Proj(s1, i, x), E::Proj(s2, j, y)) => s1 == s2 && i == j && self.ac_struct_eq(x, y),
+            (x, y) => st.same_leaf(x, y),
+        }
+    }
     /// `is_lt` on level lists (`kernel/level.cpp`): the first differing level's order, a prefix first.
     fn ac_levels_lt(&self, a: crate::level::Levels, b: crate::level::Levels) -> bool {
         let lv = &self.m.st_ref().lv;
@@ -392,14 +414,14 @@ impl<C: Core> Elab<C> {
             (E::Nat(_), _) => true,
             (_, E::Nat(_)) => false,
             (E::Const(c, us), E::Const(d, vs)) => if c != d { names(self, c, d) } else { self.ac_levels_lt(us, vs) },
-            (E::App(f, x), E::App(g, y)) => if f != g { self.ac_expr_lt(f, g) } else { self.ac_expr_lt(x, y) },
+            (E::App(f, x), E::App(g, y)) => if !self.ac_struct_eq(f, g) { self.ac_expr_lt(f, g) } else { self.ac_expr_lt(x, y) },
             (E::Lam(_, _, d1, b1), E::Lam(_, _, d2, b2)) | (E::Pi(_, _, d1, b1), E::Pi(_, _, d2, b2)) => {
-                if d1 != d2 { self.ac_expr_lt(d1, d2) } else { self.ac_expr_lt(b1, b2) }
+                if !self.ac_struct_eq(d1, d2) { self.ac_expr_lt(d1, d2) } else { self.ac_expr_lt(b1, b2) }
             }
             (E::Let(_, t1, v1, b1, _), E::Let(_, t2, v2, b2, _)) => {
-                if t1 != t2 {
+                if !self.ac_struct_eq(t1, t2) {
                     self.ac_expr_lt(t1, t2)
-                } else if v1 != v2 {
+                } else if !self.ac_struct_eq(v1, v2) {
                     self.ac_expr_lt(v1, v2)
                 } else {
                     self.ac_expr_lt(b1, b2)
@@ -407,12 +429,12 @@ impl<C: Core> Elab<C> {
             }
             (E::MData(_, x), E::MData(_, y)) => self.ac_expr_lt(x, y),
             (E::Proj(s, i, x), E::Proj(t, j, y)) => {
-                if s != t {
-                    names(self, s, t)
-                } else if i != j {
-                    i < j
-                } else {
+                if !self.ac_struct_eq(x, y) {
                     self.ac_expr_lt(x, y)
+                } else if s != t {
+                    names(self, s, t)
+                } else {
+                    i < j
                 }
             }
             _ => false,
