@@ -535,6 +535,16 @@ priority_waiting() {
   return $found
 }
 
+# writer_waiting ID: whether a shared-data regeneration's lease (shared-write's REMOTE_SHARED_WRITER) waits for a role
+# VM ID serves.
+writer_waiting() {
+  local role
+  for role in $(awk -v id="$1" '$1 == id {for (i = 2; i <= NF; i++) print $i; exit}' "$R/pool.tsv"); do
+    priority_waiting "writer-$role" && return 0
+  done
+  return 1
+}
+
 # A priority lease may reserve a host slot shared with its role.
 priority_waiting_for_slot() {
   local role
@@ -588,11 +598,19 @@ lease() {
   [ -z "${REMOTE_VM:-}" ] || [ "$role" = check ] || { lease_own "$key"; return; }
   # A priority lease (REMOTE_PRIORITY=1, for jobs others wait on, such as shared-data regeneration) marks itself as
   # waiting; ordinary leases of the role hold back while a live one waits, and one that has waited an hour becomes a
-  # priority lease itself, so that a steady stream of priority jobs cannot hold it back for ever.
+  # priority lease itself, so that a steady stream of priority jobs cannot hold it back for ever. A regeneration's
+  # lease (REMOTE_SHARED_WRITER) goes ahead of every other lease, priority ones included: every regeneration and every
+  # reader of the next generation waits on it, and it is short. While one waits, no other lease takes a VM serving its
+  # role (writer_waiting); a lease holds its VM until its job ends, so a running validation lane is not interrupted.
+  local writer=
   if [ -n "${REMOTE_PRIORITY:-}" ]; then
     mkdir -p "$R/priority"
     mark=$R/priority/$role.$$
     touch "$mark"
+  fi
+  if [ -n "${REMOTE_SHARED_WRITER:-}" ]; then
+    writer=$R/priority/writer-$role.$$
+    touch "$writer"
   fi
   while :; do
     if [ -z "$mark" ] && [ $((SECONDS - since)) -ge 3600 ]; then
@@ -631,6 +649,9 @@ lease() {
       if [[ $id == host-* ]] && [ -z "$mark" ] && priority_waiting_for_slot "$id"; then
         continue
       fi
+      if [ -z "$writer" ] && [[ $id != host-* ]] && writer_waiting "$id"; then
+        continue
+      fi
       # A VM serving ROLE besides its own role (a validation xlarge serving worker-xl jobs) is kept for its own role's
       # priority leases while one waits.
       if [ "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")" != "$role" ] && [[ $id != host-* ]] &&
@@ -660,7 +681,7 @@ lease() {
           # A VM taken out of the pool between reading the pool and taking its lock is not leased.
           if pool "$role" | grep -qx "$id"; then
             LEASED=$id LEASE_SLOT=$slot
-            [ -z "$mark" ] || rm -f "$mark"
+            rm -f ${mark:+"$mark"} ${writer:+"$writer"}
             is_host "$id" || lease_log lease "$id" "$slot" "$role" "$key"
             return 0
           fi

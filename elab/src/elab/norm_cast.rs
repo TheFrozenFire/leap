@@ -370,7 +370,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `applySimpResultToTarget`.
     fn nc_apply_target(&mut self, g: u32, t: Expr, r: SRes, goals: &mut Goals) -> R<()> {
         match r.proof {
-            Some(p) => self.replace_target_eq(g, t, r.expr, p, Vec::new(), goals),
+            Some(p) => self.replace_target_eq(g, r.expr, p, Vec::new(), goals),
             None if r.expr == t => Ok(()),
             None => {
                 let ng = self.new_goal_of(g, r.expr);

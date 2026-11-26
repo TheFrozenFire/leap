@@ -24,6 +24,7 @@ pub mod congr_simp;
 pub mod conv;
 pub mod decl;
 pub mod deriving;
+mod deprecated_syntax;
 mod deriving_stx;
 pub mod do_elab;
 pub mod dep_rw;
@@ -432,6 +433,9 @@ pub struct Elab<C: Core> {
     pub may_postpone: bool,
     pub(super) err_to_sorry: bool,
     pub(super) check_deprecated: bool,
+    /// `deprecatedSyntaxExt` of the module's environment: each deprecated syntax kind with its deprecation text, read
+    /// at the first syntax step after the module begins and after each `deprecated_syntax` command.
+    pub(super) deprecated_syntax: Option<rustc_hash::FxHashMap<Name, Option<std::rc::Rc<str>>>>,
     pub(super) tactic_recover: bool,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
@@ -807,6 +811,7 @@ impl<C: Core> Elab<C> {
             may_postpone: true,
             err_to_sorry: true,
             check_deprecated: true,
+            deprecated_syntax: None,
             tactic_recover: true,
             heed_elab_as_elim: true,
             run_tactics: false,
@@ -1746,6 +1751,9 @@ impl<C: Core> Elab<C> {
 
     fn elab_term_step(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         self.elab_term_scopes(stx);
+        if self.check_deprecated {
+            self.check_deprecated_syntax(stx)?;
+        }
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
             let el = info_tree::Elaborator::Anonymous;
