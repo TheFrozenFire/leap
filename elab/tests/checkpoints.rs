@@ -378,6 +378,12 @@ fn simproc_set_additions_take_up_logged_simprocs() {
     ]);
 }
 
+/// An `example`'s Lean attributes see `_example`: `to_additive` translates it.
+#[test]
+fn example_lean_attribute_sees_the_example() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_lean_attribute.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[

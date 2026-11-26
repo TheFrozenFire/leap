@@ -363,6 +363,13 @@ impl<C: Core> Elab<C> {
             self.report_reduction_diagnostics()?;
             self.reset();
         }
+        self.after_compilation()
+    }
+
+    /// What Lean does once a declaration is added and its attributes applied, inside the environment it was added to
+    /// (an `example`'s, before `withoutModifyingEnv` drops it): compile, then the parser entries and attributes that
+    /// apply after compilation (`AttributeApplicationTime.afterCompilation`), and the class definition checks.
+    pub(super) fn after_compilation(&mut self) -> R<()> {
         self.lean_meta_compile()?;
         let parsers = std::mem::take(&mut self.after_compile_parsers);
         self.lean_meta_parser_entries(&parsers)?;
