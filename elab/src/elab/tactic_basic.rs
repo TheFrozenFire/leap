@@ -27,19 +27,9 @@ impl<C: Core> Elab<C> {
         }).collect()
     }
 
-    /// Lean's `getFVarIds`: each term elaborated as `apply` elaborates it (`elabTermForApply`, without postponing or
-    /// error recovery), a local variable of the main goal's context.
+    /// Lean's `getFVarIds`: elaborate each reference in the main goal's context.
     fn local_ids(&mut self, stx: &Syntax) -> R<Vec<u32>> {
-        let mut out = Vec::new();
-        for id in stx.args() {
-            let e = self.with_ref(id, |me| me.without_recover(|me| me.elab_term_for_apply(id, super::Postpone::No)))?;
-            let e = self.m.instantiate_mvars(e);
-            if !matches!(self.m.st_ref().get(e), E::FVar(_)) {
-                return self.with_ref(id, |me| me.throw_msg(crate::md!["Unexpected term `", e, "`; expected single reference to variable"]));
-            }
-            out.push(self.m.fvar_id(e));
-        }
-        Ok(out)
+        stx.args().iter().map(|id| self.location_fvar(id)).collect()
     }
 
     /// `intros xs*` (all binders, inaccessible, when no names are given).

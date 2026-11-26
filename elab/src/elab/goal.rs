@@ -574,11 +574,7 @@ impl<C: Core> Elab<C> {
         if self.m.fdecl(x).val.is_some() {
             return self.throw_tactic_ex("subst", g, crate::md!["variable '", var, "' is a let-declaration"]);
         }
-        for y in self.m.ctx_fvars(self.m.lctx()) {
-            // An auxiliary declaration (a recursive reference to the declaration being defined) is no equation.
-            if self.m.fdecl(y).is_implementation_detail() {
-                continue;
-            }
+        for y in self.local_hyps() {
             let t = self.m.fdecl(y).ty;
             let Some((_, lhs, rhs)) = self.match_eq(t) else { continue };
             let lhs = self.m.instantiate_mvars(lhs);
