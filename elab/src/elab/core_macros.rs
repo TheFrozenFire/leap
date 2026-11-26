@@ -113,6 +113,20 @@ impl<C: Core> Elab<C> {
             self.fresh_macro_scope();
             return Some(self.paren_macro(stx));
         }
+        if k == self.k.assumption_term {
+            let sc = self.fresh_macro_scope();
+            let [open, ty, close] = stx.args() else { return Some(Ok(None)); };
+            if open.atom_val() != Some("‹") || close.atom_val() != Some("›") {
+                return Some(Ok(None));
+            }
+            let tactic = self.ds_tac_assumption();
+            let value = self.ds_by(vec![tactic]);
+            let lparen = self.hygienic_lparen_in(sc);
+            let ty = Syntax::node(self.k.null, vec![ty.clone()]);
+            return Some(Ok(Some(Syntax::node(self.k.type_ascription, vec![
+                lparen, value, Syntax::atom(":"), ty, Syntax::atom(")"),
+            ]))));
+        }
         if k == self.k.do_if {
             self.fresh_macro_scope();
             return Some(Ok(self.do_if_macro(stx)));
