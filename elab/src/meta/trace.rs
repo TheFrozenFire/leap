@@ -19,13 +19,16 @@ pub(crate) enum Class {
     AssignCheckTypes,
     AssignBeforeMkLambda,
     AssignTypeError,
+    LevelDefEq,
+    LevelDefEqStuck,
 }
 
 impl Class {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 16] = [
         Self::Synth, Self::Apply, Self::Instances, Self::TryResolve, Self::Answer,
         Self::Resume, Self::UnusedArgs, Self::NewAnswer, Self::Cache, Self::Pending,
         Self::Assign, Self::AssignCheckTypes, Self::AssignBeforeMkLambda, Self::AssignTypeError,
+        Self::LevelDefEq, Self::LevelDefEqStuck,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -44,6 +47,8 @@ impl Class {
             Self::AssignCheckTypes => "Meta.isDefEq.assign.checkTypes",
             Self::AssignBeforeMkLambda => "Meta.isDefEq.assign.beforeMkLambda",
             Self::AssignTypeError => "Meta.isDefEq.assign.typeError",
+            Self::LevelDefEq => "Meta.isLevelDefEq",
+            Self::LevelDefEqStuck => "Meta.isLevelDefEq.stuck",
         }
     }
 
@@ -52,6 +57,7 @@ impl Class {
         match self {
             Self::Apply | Self::Instances | Self::TryResolve | Self::Answer | Self::Resume => Some(Self::Synth),
             Self::AssignCheckTypes | Self::AssignBeforeMkLambda | Self::AssignTypeError => Some(Self::Assign),
+            Self::LevelDefEqStuck => Some(Self::LevelDefEq),
             _ => None,
         }
     }
@@ -59,8 +65,8 @@ impl Class {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Options {
-    specified: u16,
-    enabled: u16,
+    specified: u32,
+    enabled: u32,
 }
 
 impl Options {
