@@ -656,10 +656,14 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `isBuiltinSimproc`: a simproc Lean registers itself.
-    fn is_builtin_simproc(&self, c: Name) -> bool {
-        self.m.info().simprocs.iter().any(|s| s.name == c && s.module == crate::info::ALWAYS)
-            || super::method_specs::BUILTIN_SIMPROC_DECLS.contains(&self.m.st_ref().names.display(c).as_str())
+    /// Lean's `isBuiltinSimproc`: a simproc Lean registers itself, a `builtin_simproc_decl` among them.
+    fn is_builtin_simproc(&mut self, c: Name) -> bool {
+        if let Some(&b) = self.builtin_simprocs.get(&c) {
+            return b;
+        }
+        let b = self.lean_builtin_simproc(c);
+        self.builtin_simprocs.insert(c, b);
+        b
     }
 
     pub(crate) fn simp_catching_runtime(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {

@@ -1058,6 +1058,9 @@ pub struct Info {
     /// The additional import dependencies each module recorded (Lean's `extraModUses`, whose state a module starts
     /// empty): the module that recorded it, the dependency's module, whether exported and whether `meta`.
     pub extra_mod_uses: crate::shared::Shared<FxHashSet<(u32, Name, bool, bool)>>,
+    /// The attributes each module gave declarations of other modules (Lean's `indirectModUseExt` entries): the
+    /// module, the declaration and the attribute.
+    pub indirect_mod_uses: crate::shared::Shared<FxHashSet<(u32, Name, String)>>,
     /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
     /// eliminator by whether it is for `induction` and the head constants of the targets' types,
     /// later entries replacing earlier ones. Scoped entries are left out.
