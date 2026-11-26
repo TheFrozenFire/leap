@@ -1,6 +1,7 @@
 //! The compatibility check of a file build (bench/file-build.md): a module's output from our stack against stock's
 //! export of the same module, under the contract. Both are read into one store. Names users can write in source and
-//! all types match stock exactly; definition bodies match up to a renaming of auxiliary declarations; a theorem's
+//! all types match stock exactly; definition bodies match up to a renaming of auxiliary declarations and up to their
+//! binder names (alpha-equivalence, as Lean's `Expr` equality and the kernel compare); a theorem's
 //! proof is anything the kernel accepts. An auxiliary declaration is one whose name is internal (`Name.isInternal`: a
 //! component starting with `_`), names a matcher or private `unsafe` term helper (or a declaration nested under one),
 //! or carries macro scopes. Such names compare up to one injective renaming per module, and one present on one side
@@ -113,6 +114,9 @@ struct Renaming<'a, 'p> {
     inv: FxHashMap<Name, Name>,
     /// The renaming of the declaration being compared's binder names with macro scopes.
     binders: FxHashMap<Name, Name>,
+    /// Whether a definition's value is being compared, whose binder names do not count (a type's do: named arguments
+    /// refer to them).
+    in_value: bool,
     binders_inv: FxHashMap<Name, Name>,
     /// The pairs of terms found equal in the declaration being compared.
     seen: FxHashSet<(Expr, Expr)>,
@@ -217,7 +221,7 @@ impl<'a, 'p> Renaming<'a, 'p> {
         r.difference(x, y).is_none()
     }
     fn new(st: &'a Store, stock: &'a FxHashMap<Name, &'a Const>, consts: &'a [FxHashMap<Name, &'a Const>; 2], aux_thms: &'a [FxHashSet<Name>; 2], env: ModuleEnv<'p>) -> Self {
-        Renaming { st, stock, consts, aux_thms, map: FxHashMap::default(), inv: FxHashMap::default(), binders: FxHashMap::default(), binders_inv: FxHashMap::default(), seen: FxHashSet::default(), trail: Vec::new(), env, freed: Vec::new() }
+        Renaming { st, stock, consts, aux_thms, map: FxHashMap::default(), inv: FxHashMap::default(), binders: FxHashMap::default(), binders_inv: FxHashMap::default(), in_value: false, seen: FxHashSet::default(), trail: Vec::new(), env, freed: Vec::new() }
     }
     /// The auxiliary theorem `e` applies, if any.
     fn aux_proof(&self, e: Expr, side: usize) -> Option<Name> {
@@ -229,6 +233,9 @@ impl<'a, 'p> Renaming<'a, 'p> {
     }
     /// Binder names: equal, or both with macro scopes and paired by the declaration's renaming.
     fn binder(&mut self, a: Name, b: Name) -> bool {
+        if self.in_value {
+            return true;
+        }
         let names = &self.st.names;
         if !(names.has_macro_scopes(a) && names.has_macro_scopes(b)) {
             return a == b;
@@ -268,6 +275,14 @@ impl<'a, 'p> Renaming<'a, 'p> {
     /// proof compares free, stock's in its place included: where the terms around it agree, stock's is a proof of the
     /// same proposition.
     fn terms(&mut self, a: Expr, b: Expr, body: Option<Name>) -> bool {
+        // A declaration's type is compared before its value, so the pairs `seen` holds from the value, compared
+        // without binder names, never stand in for a type's.
+        let outer = std::mem::replace(&mut self.in_value, body.is_some());
+        let r = self.terms_in(a, b, body);
+        self.in_value = outer;
+        r
+    }
+    fn terms_in(&mut self, a: Expr, b: Expr, body: Option<Name>) -> bool {
         let body = body.filter(|_| self.env.is_some());
         let mut visits: Vec<Visit> = Vec::new();
         let mut todo = vec![(a, b, usize::MAX, None)];
@@ -1148,7 +1163,10 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
             match (&a.kind,&b.kind) {
                 (Kind::Def {value:x,..},Kind::Def {value:y,..}) | (Kind::Opaque {value:x,..},Kind::Opaque {value:y,..})=> {
                     path[0]="value".into();
-                    locate_term(&mut rn,*x,*y,corpus,&local,&mut path)
+                    rn.in_value=true;
+                    let found=locate_term(&mut rn,*x,*y,corpus,&local,&mut path);
+                    rn.in_value=false;
+                    found
                 },
                 _=>None,
             }
@@ -1604,5 +1622,26 @@ mod diagnostic_tests {
         let wrong = [def(&mut st, values[3], Regular(5))];
         assert_eq!(declarations(&st, &stock, &wrong, Some(&mut env)).differ, vec![(stock[0].name, "reducibility hints")]);
         assert_eq!(declarations(&st, &stock, &lower, None).differ, vec![(stock[0].name, "value")]);
+    }
+
+    /// A definition's value compares up to its binder names (alpha-equivalence); its type does not, since named
+    /// arguments refer to them.
+    #[test]
+    fn values_compare_up_to_binder_names_types_do_not() {
+        use crate::env::Hints::Regular;
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let [a, i] = ["a", "i"].map(|n| st.names.of(n));
+        let body = st.bvar(0);
+        // `fun (a : Prop) => a` against `fun (i : Prop) => i`, and the types `(a : Prop) → Prop` against `(i : Prop) → Prop`.
+        let [lam_a, lam_i] = [a, i].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
+        let [pi_a, pi_i] = [a, i].map(|n| st.pi(n, crate::expr::BI::Default, prop, prop));
+        let def = |st: &mut Store, ty, value| {
+            let name = st.names.of("f");
+            Const { name, lparams: vec![], ty, kind: Kind::Def { value, hints: Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false }
+        };
+        let [stock, renamed_value, renamed_type] = [(pi_a, lam_a), (pi_a, lam_i), (pi_i, lam_a)].map(|(t, v)| [def(&mut st, t, v)]);
+        assert!(declarations(&st, &stock, &renamed_value, None).first_difference(&st.names).is_none());
+        assert_eq!(declarations(&st, &stock, &renamed_type, None).differ, vec![(stock[0].name, "type")]);
     }
 }
