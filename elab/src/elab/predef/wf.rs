@@ -331,7 +331,8 @@ impl<C: Core> Elab<C> {
             let val = self.process_sum_cases_on(x, f, val, &mut |me, x, f, val| {
                 me.process_psigma_cases_on(x, f, val, &mut |me, f, val| me.wf_replace_rec_apps(p.name, prefix.len(), f, val))
             })?;
-            let val = self.solve_decreasing_goals(fun_names, ap, decr, val)?;
+            // `solveDecreasingGoals` is entering proofs (`withoutExporting`).
+            let val = self.with_exporting(false, |me| me.solve_decreasing_goals(fun_names, ap, decr, val))?;
             let inner = self.m.mk_lambda(&[x, f], val)?;
             let body = self.m.st().app(wf_fix, inner);
             self.m.mk_lambda(prefix, body)
@@ -742,7 +743,8 @@ impl<C: Core> Elab<C> {
             let E::Pi(_, _, arg_type, _) = self.m.st_ref().get(t) else { return err("wfRecursion: expected unary function type") };
             let measures = match measures.into_iter().collect::<Option<Vec<_>>>() {
                 Some(m) => m,
-                None => self.guess_lex(preds, &processed, &perms, &ap)?,
+                // Generating a proof (`withoutExporting`).
+                None => self.with_exporting(false, |me| me.guess_lex(preds, &processed, &perms, &ap))?,
             };
             // `elabWFRel` and its continuation under `withDeclName` of the unary function: `mkFix` in an environment
             // that is discarded (`withoutModifyingEnv'`), the constants its tactics made unfolded (`unfoldDeclsFrom`).
@@ -751,9 +753,17 @@ impl<C: Core> Elab<C> {
                 me.fork_on_add_axioms(1);
                 let (v, made) = me.without_modifying_env(|me| {
                     let value = me.mk_fix(&processed, &fixed, &ap, rel, &names, &decr)?;
-                    Ok(me.erase_rec_app_syntax(value))
+                    Ok((me.erase_rec_app_syntax(value), me.m.extra_mod_uses()))
                 });
-                Ok((v?, made))
+                // `withoutModifyingEnv'`'s `setEnv`, then `copyExtraModUses`: the dependencies the discarded
+                // environment's tactics recorded are kept, both `modifyEnv`s in `MetaM`.
+                me.m.meta_env_modified();
+                let (v, recorded) = v?;
+                me.m.meta_env_modified();
+                for (module, exported, meta) in recorded {
+                    me.record_extra_mod_use_core(module, exported, meta);
+                }
+                Ok((v, made))
             })?;
             Ok(self.unfold_decls_from(v, &made))
         })();

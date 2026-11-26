@@ -7,7 +7,8 @@ use std::rc::Rc;
 enum Handler {
     Module(Rc<NativeMacro>),
     Macro(u32, bool),
-    Tactic(u32, bool),
+    /// A tactic elaborator: its function, whether Lean's own, whether builtin.
+    Tactic(u32, bool, bool),
 }
 
 struct TacticFailure<S> {
@@ -94,7 +95,8 @@ impl<C: Core> Meta<C> {
         for f in self.applicable(Table::Tactics, &table, key) {
             let decl = self.rt.name_of(f);
             let name = self.rt.elab().m.n(&decl);
-            local_entries.push((name, Handler::Tactic(f, self.is_core(&table, key, f))));
+            let builtin = table.get(&key).into_iter().flatten().any(|e| e.0 == f && e.2 == usize::MAX);
+            local_entries.push((name, Handler::Tactic(f, self.is_core(&table, key, f), builtin)));
         }
         self.rt.host.tactics = table;
         if local_entries.is_empty() { return None; }
@@ -154,7 +156,14 @@ impl<C: Core> Meta<C> {
     /// escape the search independently of ordinary errors from Lean handlers.
     fn run_entry(&mut self, kind: &str, decl: Name, h: Handler, stx: &Stx, goals: &mut Goals) -> R<Option<R<()>>> {
         let expansion = match h {
-            Handler::Tactic(f, core) => return self.tactic_handler(kind, f, core, stx, goals),
+            Handler::Tactic(f, core, builtin) => {
+                let r = self.tactic_handler(kind, f, core, stx, goals)?;
+                // `expandEval` records a tactic elaborator that is not builtin once it succeeded.
+                if !builtin && matches!(r, Some(Ok(()))) {
+                    self.rt.elab().record_extra_mod_use_from_decl(decl, true)?;
+                }
+                return Ok(r);
+            }
             Handler::Module(m) => Ok(self.rt.elab().expand_module_macro(&m, stx)),
             Handler::Macro(f, core) => match self.rt.elab().native_macro(decl) {
                 Some(native) => native(self.rt.elab(), stx),
@@ -174,7 +183,11 @@ impl<C: Core> Meta<C> {
             }
         };
         Ok(match expansion {
-            Ok(Some(s)) => Some(self.rt.elab().with_macro_expansion_info(stx, &s, |me| me.eval_tactic(&s, goals))),
+            Ok(Some(s)) => {
+                // `expandEval` records the macro once it expanded, before running the expansion.
+                self.rt.elab().record_extra_mod_use_from_decl(decl, true)?;
+                Some(self.rt.elab().with_macro_expansion_info(stx, &s, |me| me.eval_tactic(&s, goals)))
+            }
             Ok(None) => None,
             Err(e) => Some(Err(e)),
         })

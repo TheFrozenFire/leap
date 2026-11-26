@@ -189,6 +189,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     } else { 0 };
     let mut phase = crate::instr::raw();
     let set = super::deps::DependencySet::load(deps_set).within(export);
+    startup_phase("dependency set", &mut phase);
     // A probe builds its module from source, over the set below it.
     let (set, layout) = if crate::tactic_dump::enabled() {
         let set = set.without(&only[0]);
@@ -222,15 +223,19 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let snap = deps.join("snap");
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
     let _cache_lease = deps_snapshot(&set, &snap, export);
+    startup_phase("dependency snapshot", &mut phase);
     // The dependencies' environment is their dependency set's.
     let base = set.key();
     let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout);
-    let set_data = set.module_data();
+    startup_phase("artifact store", &mut phase);
+    let set_data: Vec<super::deps::SetModuleData> = serde_json::from_slice(&std::fs::read(snap.join(SET_DATA)).expect("the set's module data"))
+        .expect("the set's module data");
+    assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
+    startup_phase("dependency module data", &mut phase);
     // The meta layer's images of the set's modules the stack built are made from their artifacts.
     let images = set.modules.iter().zip(&set_data).filter(|(m, _)| m.header.origin == crate::artifact::Origin::Built).map(|(m, d)| {
         (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
-            path: m.path.clone(), hash: m.hash,
-            imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
+            path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
             is_module: d.is_module(),
         })
     }).collect();
@@ -667,6 +672,10 @@ fn profile_command(module: &str, line: usize, entering: bool) {
 /// The dependency set's snapshot in the build cache, keyed by the set, linked at `snap`. It is made from the set's
 /// view ([`super::deps::DependencySet::view`]), written beside it in the cache's staging directory and dropped once
 /// the snapshot holds it.
+/// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
+/// in the set's order.
+const SET_DATA: &str = "set-data.json";
+
 pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, source: &Path) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
     let key = super::cache::dependency_set(&set.key());
@@ -683,6 +692,8 @@ pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, sourc
         startup_phase("cache metadata ingest", &mut phase);
         let stamp = crate::env::save(temp, &st, &env, env_names, &export, &modules, &table, &dups).expect("save the dependencies' snapshot");
         info.save(temp, stamp).expect("save the dependencies' elaboration data");
+        // What a build takes of the set's modules' data at startup, read once here (`SET_DATA`).
+        std::fs::write(temp.join(SET_DATA), serde_json::to_vec(&set.module_data()).expect("the set's module data")).expect("write the set's module data");
         std::fs::remove_dir_all(&view).expect("drop the dependency view");
         startup_phase("cache snapshot write", &mut phase);
     }).expect("prepare dependency snapshot");
