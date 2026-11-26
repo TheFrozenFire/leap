@@ -357,7 +357,7 @@ fn declaration_indices_survive_partial_and_nested_projections() {
             let id = rt.host.hs.lmvar_name[&(index as u32)];
             let level_decl = super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(ctx, mctx::LDECLS)).cast() }, unsafe { Ref::from_raw(id).cast() }).unwrap().raw();
             unsafe {
-                assert_eq!(depth_of(ctx), 1);
+                assert_eq!(meta_depth(ctx, mctx::DEPTH).unwrap(), 1);
                 assert_eq!(unbx(ctor_get(expr_decl, 3)), index);
                 assert_eq!(unbx(ctor_get(level_decl, 0)), index);
                 assert_eq!(unbx(ctor_get(expr_decl, 6)), index);

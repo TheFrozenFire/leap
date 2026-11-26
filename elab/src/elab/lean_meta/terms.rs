@@ -6,7 +6,7 @@ use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
 use super::handles::term as expr;
 use crate::core::Core;
-use lean_rt::interp::{Host, R, Rt};
+use lean_rt::interp::{Host, R, Rt, Trap};
 use lean_rt::obj::*;
 use lean_rt::typed::Fun;
 use lean_rt::view::{List, Nat, Opt};
@@ -456,7 +456,7 @@ pub fn find<H: Host>(rt: &mut Rt<H>, e: E, p: Ref, extended: bool) -> R<Obj<Opt<
         if !matches!(v, ExprView::Const(_) | ExprView::Bvar(_) | ExprView::Sort(_)) && x.is_shared() && !seen.insert(x.addr()) {
             continue;
         }
-        let step = rt.apply_obj::<Obj<Nat>>(p.to_owned(), [x.to_owned().erase()])?.borrow().unbox();
+        let step = rt.apply_obj::<Obj>(p.to_owned(), [x.to_owned().erase()])?.borrow().obj_tag();
         if if extended { step == 0 } else { step != 0 } {
             return Ok(Obj::some(x.to_owned()));
         }
@@ -769,7 +769,7 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
 /// The index of a loose bound variable, `None` for another term or an index beyond `u32`.
 fn bvar_index<C: Core>(rt: &mut Rt<H<C>>, m: E) -> R<Option<u32>> {
     Ok(match m.view(rt)? {
-        ExprView::Bvar(v) => Some(v.de_bruijn_index(rt)?.unbox() as u32),
+        ExprView::Bvar(v) => v.de_bruijn_index(rt)?.to_machine(),
         _ => None,
     })
 }
@@ -780,12 +780,13 @@ pub fn lift<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, d: u32) -> R<Obj<lean::Exp
         return Ok(e.to_owned());
     }
     replace(rt, e, &mut |rt, m, off| {
-        let s1 = s + off;
+        let Some(s1) = s.checked_add(off) else { return keep(m) };
         if s1 >= range(rt, m)? {
             return keep(m);
         }
         if let Some(i) = bvar_index(rt, m)? {
-            return Ok(Some(mk_bvar(rt, (i + d) as usize)?));
+            let index = i.checked_add(d).ok_or_else(|| Trap("too many bound variables".into()))?;
+            return Ok(Some(mk_bvar(rt, index as usize)?));
         }
         Ok(None)
     })
@@ -793,11 +794,11 @@ pub fn lift<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, d: u32) -> R<Obj<lean::Exp
 
 /// `lowerLooseBVars e s d`: loose bound variables `≥ s` lowered by `d`.
 pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, d: u32) -> R<Obj<lean::Expr>> {
-    if d == 0 || s >= range(rt, e)? {
+    if d == 0 || d > s || s >= range(rt, e)? {
         return Ok(e.to_owned());
     }
     replace(rt, e, &mut |rt, m, off| {
-        let s1 = s + off;
+        let Some(s1) = s.checked_add(off) else { return keep(m) };
         if s1 >= range(rt, m)? {
             return keep(m);
         }
@@ -811,22 +812,22 @@ pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, d: u32) -> R<Obj<lean::Ex
 /// `instantiate e s subst`: a loose bound variable `s + i` becomes `subst[i]` (or `subst[n - 1 - i]` when
 /// `rev`), lifted under binders; those beyond are lowered by `n`.
 pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, subst: &[E], rev: bool) -> R<Obj<lean::Expr>> {
-    let n = subst.len() as u32;
+    let n = subst.len();
     if n == 0 || s >= range(rt, e)? {
         return Ok(e.to_owned());
     }
     replace(rt, e, &mut |rt, m, off| {
-        let s1 = s + off;
+        let Some(s1) = s.checked_add(off) else { return keep(m) };
         if s1 >= range(rt, m)? {
             return keep(m);
         }
         if let Some(i) = bvar_index(rt, m)? && i >= s1 {
-            if i < s1 + n {
-                let k = (i - s1) as usize;
-                let v = if rev { subst[n as usize - 1 - k] } else { subst[k] };
+            let k = (i - s1) as usize;
+            if k < n {
+                let v = if rev { subst[n - 1 - k] } else { subst[k] };
                 return Ok(Some(lift(rt, v, 0, off)?));
             }
-            return Ok(Some(mk_bvar(rt, (i - n) as usize)?));
+            return Ok(Some(mk_bvar(rt, i as usize - n)?));
         }
         Ok(None)
     })
@@ -838,11 +839,12 @@ pub fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, e: E, i: u32) -> R<bool> {
     let mut seen = rustc_hash::FxHashSet::default();
     let mut todo = vec![(e, 0u32)];
     while let Some((m, off)) = todo.pop() {
-        if !seen.insert((m.addr(), off)) || i + off >= range(rt, m)? {
+        let Some(target) = i.checked_add(off) else { continue };
+        if !seen.insert((m.addr(), off)) || target >= range(rt, m)? {
             continue;
         }
         match m.view(rt)? {
-            ExprView::Bvar(v) => if v.de_bruijn_index(rt)?.unbox() as u32 == i + off { return Ok(true); },
+            ExprView::Bvar(v) => if v.de_bruijn_index(rt)?.to_machine() == Some(target) { return Ok(true); },
             ExprView::App(v) => { let x = v.fn_(rt)?; let y = v.arg(rt)?; todo.extend([(x, off), (y, off)]) },
             ExprView::Lam(v) => { let x = v.binder_type(rt)?; let y = v.body(rt)?; todo.extend([(x, off), (y, off + 1)]) },
             ExprView::ForallE(v) => { let x = v.binder_type(rt)?; let y = v.body(rt)?; todo.extend([(x, off), (y, off + 1)]) },
