@@ -669,6 +669,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
     // back.
     take_simprocs(rt, &mut ctx, simprocs, env)?;
     ctx.lean_env = Some(LeanEnv(senv.clone()));
+    ctx.lean_well_behaved_discharge = unsafe { *ctor_scalar(methods, 5, 0) != 0 };
     let disch = unsafe { ctor_get(methods, 4) };
     if closure_of(rt, disch, 0).as_deref() != Some("Lean.Meta.Simp.dischargeDefault?._boxed") {
         inc(disch);
