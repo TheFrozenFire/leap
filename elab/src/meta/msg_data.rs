@@ -68,6 +68,17 @@ impl From<Expr> for MsgData {
     }
 }
 
+/// The value of an `Option`, else `Ok(None)` from the enclosing function, which returns `R<Option<_>>`.
+#[macro_export]
+macro_rules! or_none {
+    ($e:expr) => {
+        match $e {
+            Some(v) => v,
+            None => return Ok(None),
+        }
+    };
+}
+
 /// `m!"…"`: the parts composed in order, each converted with `MsgData::from`.
 #[macro_export]
 macro_rules! md {

@@ -1,5 +1,6 @@
 //! Universe level unification (Lean's `LevelDefEq.lean`).
 use super::{Meta, R};
+use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -167,6 +168,39 @@ impl Meta {
             return false;
         }
         true
+    }
+    /// Lean's `hasAssignableMVar`: `e` mentions a metavariable this depth can assign, a universe one included.
+    pub fn has_assignable_mvar(&self, e: Expr) -> bool {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            if !self.st.ex.has_any_mvar(e) || !seen.insert(e) {
+                continue;
+            }
+            match self.st.get(e) {
+                E::Const(_, us) => {
+                    if self.st.lv.list_get(us).iter().any(|&l| self.has_assignable_lmvar(l)) {
+                        return true;
+                    }
+                }
+                E::Sort(l) => {
+                    if self.has_assignable_lmvar(l) {
+                        return true;
+                    }
+                }
+                E::MVar(m) => {
+                    if self.is_assignable(m) {
+                        return true;
+                    }
+                }
+                E::App(f, a) => todo.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                E::MData(_, x) | E::Proj(_, _, x) => todo.push(x),
+                _ => {}
+            }
+        }
+        false
     }
     fn has_assignable_lmvar(&self, l: Level) -> bool {
         if !self.st.lv.has_mvar(l) {
