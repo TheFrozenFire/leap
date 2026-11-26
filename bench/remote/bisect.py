@@ -33,7 +33,7 @@ def git(*a):
     return subprocess.run(['git', '-C', str(repo), *a], capture_output=True, text=True, check=True).stdout.strip()
 
 
-# (An rc-check, rc-check-interp or interp item's report follows it, indented.)
+# (An rc-check, rc-check-interp, heap-check or interp item's report follows it, indented.)
 items = [l for l in (out / 'newly-failing.txt').read_text().splitlines() if l and not l[0].isspace()]
 previous = out.parent / (out / 'previous').read_text().strip()
 prev = (previous / 'revision').read_text().strip()
@@ -125,7 +125,7 @@ def spec(group):
             parts.add('term')
         elif kind == 'verification':
             parts.add(f'verification-{rest.split(" ", 1)[0]}')
-        elif kind in ('rc-check', 'rc-check-interp', 'interp'):
+        elif kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp'):
             parts.add(kind)
         elif kind in PROJECT_METRIC:
             full.add(rest)
