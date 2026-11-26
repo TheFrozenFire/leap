@@ -593,7 +593,11 @@ sync_shared() {
   # A VM's copy is of a generation through a filter: a checkout whose shared.filter names other roots syncs again.
   synced="$gen $(sha256sum < "$REMOTE_DIR/shared.filter" | cut -c1-16) $(shared_roots "$id" | paste -sd,)"
   if [ "$gen" = live ]; then src=$HOME/code/leap-scratch; else
-    [ "$(cat "$R/shared/$id" 2>/dev/null)" != "$synced" ] || return 0
+    # Synced, unless one of the VM's roots went since (a worker freeing its disk).
+    if [ "$(cat "$R/shared/$id" 2>/dev/null)" = "$synced" ] &&
+      vm_ssh "$id" "cd /home/agent/code/leap-scratch && for e in $(shared_roots "$id" | tr '\n' ' '); do [ -e \$e ] || exit 1; done"; then
+      return 0
+    fi
     src=$GENERATIONS/$gen
   fi
   say "syncing shared data (generation $gen) to $id"

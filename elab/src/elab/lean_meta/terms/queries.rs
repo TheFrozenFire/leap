@@ -719,11 +719,11 @@ mod tests {
                 let cached = |rt: &Rt<H<Native>>, state: &Obj<StRef<lean::CoreState>>| {
                     let mut out = Vec::new();
                     let map = state.borrow().get(rt).cache().inst_level_type();
-                    unsafe { super::super::super::phm::phm_all(map.raw(), &mut out) };
-                    out
+                    super::super::super::phm::phm_all(map, &mut out);
+                    out.len()
                 };
                 let (a, e) = (cached(rt, &actual_state), cached(rt, &expected_state));
-                assert_eq!(a.len(), 1); assert_eq!(e.len(), 1);
+                assert_eq!(a, 1); assert_eq!(e, 1);
             }
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
