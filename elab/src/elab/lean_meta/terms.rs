@@ -71,6 +71,7 @@ pub(super) struct Fns {
     head_beta: Fun<(Obj<lean::Expr>,), Obj<lean::Expr>>,
     normalize_level: Fun<(Ref<'static, lean::Level>,), Obj<lean::Level>>,
     append_index_after: Fun<(Obj<lean::Name>, Obj<Nat>), Obj<lean::Name>>,
+    transform_visit: transform::Visit,
 }
 
 impl Fns {
@@ -93,6 +94,7 @@ impl Fns {
             head_beta: typed(rt, "Lean.Expr.headBeta"),
             normalize_level: typed(rt, "Lean.Level.normalize"),
             append_index_after: typed(rt, "Lean.Name.appendIndexAfter"),
+            transform_visit: transform::Visit::resolve(rt),
             level_updates: levels::Updates {
                 max: typed(rt, "Lean.mkLevelMax'"),
                 simp_max: typed(rt, "Lean.simpLevelMax'"),
