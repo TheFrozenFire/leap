@@ -255,11 +255,13 @@ pub fn small_object_reserved() -> usize { FREE.with(|f| unsafe { let f = &*f.get
 pub fn small_object_memory() -> (usize, usize) {
     FREE.with(|f| unsafe {
         let f = &*f.get();
+        let chunk_size = CHUNK_LAYOUT.load(Ordering::Relaxed) & !1;
         let mut unused = f.tails + (f.end as usize - f.next as usize) + f.chunks.len() * CHUNK_HEADER;
         for (class, &head) in f.heads.iter().enumerate() {
             let mut cell = head;
             while !cell.is_null() {
-                unused += class * 8;
+                let chunk = (cell as usize & !(chunk_size - 1)) as *const Chunk;
+                if (*chunk).owner == f.owner { unused += class * 8; }
                 cell = *(cell as *const *mut u8);
             }
         }
@@ -2011,6 +2013,17 @@ mod tests {
             }
             dec(reference);
         }
+    }
+
+    #[test]
+    fn a_foreign_free_cell_is_not_subtracted_from_the_receivers_reservation() {
+        let value = mk_string("freed on another thread");
+        mark_mt(value);
+        let address = value as usize;
+        std::thread::spawn(move || {
+            dec(address as O);
+            assert_eq!(small_object_memory(), (0, 0));
+        }).join().unwrap();
     }
 
     #[test]
