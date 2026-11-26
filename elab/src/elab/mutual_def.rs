@@ -89,15 +89,22 @@ impl<C: Core> Elab<C> {
         ident.ident_name().is_some().then_some((id, ident))
     }
 
-    /// Lean's `setDeclName`: the declaration command `cmd`, whose `declId` `id` holds the identifier `ident`, named
-    /// `name` (`setDeclIdName`).
-    fn set_decl_name(&self, cmd: &Syntax, id: &Syntax, ident: &Syntax, name: Name) -> Syntax {
+    /// Lean's `setDeclName`: the declaration command `cmd`, with its `declId` `id` named `name`.
+    fn set_decl_name(&self, cmd: &Syntax, id: &Syntax, name: Name) -> Syntax {
         let decl = cmd.arg(1);
         let mut new_ident = Syntax::ident(name);
-        new_ident.1 = ident.1.clone();
+        new_ident.1 = id.head_info().unwrap_or(crate::syntax::Info::None);
         let id = if id.ident_name().is_some() { new_ident } else { id.set_arg(0, new_ident) };
         let decl = if decl.kind() == self.k.instance { decl.set_arg(3, decl.arg(3).set_arg(0, id)) } else { decl.set_arg(1, id) };
         cmd.set_arg(1, decl)
+    }
+
+    /// The namespace prefix `expandDeclNamespace?` strips from a declaration's name.
+    pub(super) fn decl_namespace(&self, name: Name) -> Option<Name> {
+        let names = &self.m.st_ref().names;
+        let base = names.erase_macro_scopes(name);
+        let ns = names.prefix(base);
+        (!ns.is_anon() && names.root(base) != self.m.k().root_prefix && names.last_str(base).is_some()).then_some(ns)
     }
 
     /// Lean's `expandDeclNamespace?`: the declaration command `cmd` named `A.b` as the namespace `A` and `cmd` named
@@ -111,15 +118,11 @@ impl<C: Core> Elab<C> {
             self.ensure_valid_namespace(rest)?;
             return Ok(None);
         }
+        let Some(ns) = self.decl_namespace(name) else { return Ok(None) };
         let (base, scopes) = self.split_macro_scopes(name);
-        let names = &mut self.m.st().names;
-        let ns = names.prefix(base);
-        if ns.is_anon() || names.last_str(base).is_none() {
-            return Ok(None);
-        }
-        let short = names.strip_prefix(ns, base).expect("the name's namespace");
+        let short = self.m.st().names.strip_prefix(ns, base).expect("the name's namespace");
         let short = self.review(short, scopes);
-        Ok(Some((ns, self.set_decl_name(cmd, &id, &ident, short))))
+        Ok(Some((ns, self.set_decl_name(cmd, &id, short))))
     }
 
     /// Lean's `expandMutualNamespace`: move a common declaration-name prefix to an enclosing
@@ -142,7 +145,7 @@ impl<C: Core> Elab<C> {
             let (base, scopes) = self.split_macro_scopes(ident.ident_name().expect("a declaration name"));
             let short = self.m.st().names.strip_prefix(prefix, base).expect("common namespace prefix");
             let short = self.review(short, scopes);
-            commands.push(self.set_decl_name(cmd, &id, &ident, short));
+            commands.push(self.set_decl_name(cmd, &id, short));
         }
         Ok(Some((prefix, block.set_arg(1, Syntax::node(self.k.null, commands)))))
     }
@@ -166,7 +169,7 @@ impl<C: Core> Elab<C> {
         // `instance attrKind prio? declId? sig val`.
         let (decl_id, sig, val) = if kind == DeclKind::Instance { (d.arg(3).arg(0), d.arg(4), d.arg(5)) } else { (d.arg(1), d.arg(2), d.arg(3)) };
         let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
-        let short = self.short_decl_name(&decl_id, id, false, mods.arg(3).has_atom("protected"))?;
+        let short = self.short_decl_name(&decl_id, id, mods.arg(3).has_atom("protected"))?;
         let header_ref = self.header_ref(&d);
         self.check_not_section_var(&header_ref, short)?;
         let mut attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
@@ -192,7 +195,7 @@ impl<C: Core> Elab<C> {
         self.let_recs_to_lift.clear();
         self.target_height = None;
         let user_univs = self.scope.univs.clone();
-        let undo = self.apply_scope_attrs();
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         for v in views.iter() {
             self.mark_compute_kind(v.name, v.modifiers.compute_kind);
@@ -208,9 +211,6 @@ impl<C: Core> Elab<C> {
             if v.kind == DeclKind::Abbrev {
                 self.set_inline(v.name, 0);
             }
-        }
-        for (n, r) in undo {
-            self.m.info_mut().red.insert(n, r);
         }
         r
     }

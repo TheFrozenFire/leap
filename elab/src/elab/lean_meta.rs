@@ -786,8 +786,9 @@ thread_local! {
     static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
     /// The toolchain our stack built ([`toolchain_set`]), once read.
     static TOOLCHAIN: std::cell::OnceCell<Option<std::rc::Rc<FxHashMap<String, DependencyImage>>>> = const { std::cell::OnceCell::new() };
-    /// Its modules' renames of stock's auxiliary declarations to their own ([`toolchain_set`]), stock's first.
-    static TOOLCHAIN_RENAMES: std::cell::RefCell<Vec<(serde_json::Value, serde_json::Value)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Its modules' renames of stock's auxiliary declarations to their own ([`toolchain_set`]): the module, stock's
+    /// name and ours.
+    static TOOLCHAIN_RENAMES: std::cell::RefCell<Vec<(String, serde_json::Value, serde_json::Value)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The modules the build's dependency set built, by module, whose images are made from their artifacts
     /// ([`artifact_image`]).
     static DEPENDENCY_IMAGES: std::cell::RefCell<rustc_hash::FxHashMap<String, DependencyImage>> = std::cell::RefCell::new(Default::default());
@@ -1359,7 +1360,7 @@ impl<C: Core> Meta<C> {
             }
         };
         let (mut rt, mut im) = load_rt::<C>(&path, names);
-        alias_stock_names(&mut rt);
+        alias_stock_names(&mut rt, &path);
         // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
         // closure's modules (`lean-native`), and the interpreter's prepared code for the rest.
         let cache = cache_dir();
@@ -2383,6 +2384,7 @@ const NO_LAKE_SETTINGS: &str = r#"{"settings":[],"package":null}"#;
 /// them (`options::prepare_import`).
 pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: Option<&str>) -> Result<(), String> {
     let module = e.module;
+    e.deprecated_syntax = None;
     let settings = settings.unwrap_or(NO_LAKE_SETTINGS);
     let Some(mut meta) = Meta::enter(e) else {
         return Err("a file build's options require the module option registry".into());
@@ -2685,7 +2687,8 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
         let dir = std::env::var_os("LEAP_TOOLCHAIN")?;
         let set = crate::build::deps::DependencySet::load(std::path::Path::new(&dir));
         let data = set.module_data();
-        TOOLCHAIN_RENAMES.with(|r| *r.borrow_mut() = data.iter().flat_map(|d| d.renames.iter().cloned()).collect());
+        TOOLCHAIN_RENAMES.with(|r| *r.borrow_mut() = set.modules.iter().zip(&data)
+            .flat_map(|(m, d)| d.renames.iter().map(|(s, o)| (m.header.module.clone(), s.clone(), o.clone()))).collect());
         let images = set.modules.iter().zip(&data).map(|(m, d)| (m.header.module.clone(), DependencyImage {
             path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
             is_module: d.is_module(),
@@ -2696,19 +2699,46 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
 
 /// Code compiled against stock's toolchain (a stock build of LeapMeta, a stand-in) calls stock's names of the auxiliary
 /// declarations our toolchain names otherwise: with our stack's toolchain, each stock name its modules rename that names
-/// no function of its own runs ours.
-fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+/// no function of its own runs ours, when the two have one calling convention: stock's IR declaration (its module's
+/// `.ir` of stock's toolchain on `path`) and ours take the same parameter types, borrowed alike, and return the same
+/// type. A pair that differs stays unaliased (a call of the stock name is a missing function), and the load says so.
+fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
     if toolchain_set().is_none() { return; }
+    let pairs = TOOLCHAIN_RENAMES.with(|r| r.borrow().clone());
+    if pairs.is_empty() { return; }
+    let stock = path.split(':').find(|d| std::path::Path::new(d).join("Init.olean").exists())
+        .unwrap_or_else(|| panic!("LEAP_LEAN_PATH {path} has no stock toolchain, whose IR checks the renamed names' calling conventions"));
+    let mut modules: Vec<&str> = pairs.iter().map(|(m, _, _)| m.as_str()).collect();
+    modules.sort_unstable();
+    modules.dedup();
+    let roots: Vec<O> = modules.iter().map(|m| mk_name(m)).collect();
+    let stock_images = Images::imported(vec![stock.into()], &roots, &mut |_| None).unwrap_or_else(|e| panic!("stock's toolchain IR: {e}"));
+    let mut heads: FxHashMap<String, (Vec<(lean_rt::ir::Ty, bool)>, lean_rt::ir::Ty)> = FxHashMap::default();
+    for m in &stock_images.modules {
+        let Some(decls) = Images::entries(m.ir.root, "Lean.IR.declMapExt") else { continue };
+        for k in 0..unsafe { array_size(decls) } {
+            let h = unsafe { lean_rt::ir::decode_head(array_get(decls, k)) };
+            heads.insert(name_string(h.name), (h.params.iter().map(|p| (p.ty, p.borrow)).collect(), h.ret));
+        }
+    }
+    let mut differing = Vec::new();
     fn name(v: &serde_json::Value) -> O {
         v.as_array().expect("a name").iter().fold(lean_rt::obj::bx(0), |n, c| match c {
             serde_json::Value::String(s) => lean_rt::name::mk_name_str(n, s),
             c => lean_rt::name::mk_name_num(n, c.as_u64().expect("a name component") as usize),
         })
     }
-    let pairs = TOOLCHAIN_RENAMES.with(|r| r.borrow().clone());
-    for (stock, ours) in &pairs {
-        let (f, g) = (rt.fun_id(name(stock)), rt.fun_id(name(ours)));
-        rt.export(f, g);
+    for (_, stock, ours) in &pairs {
+        let (s, o) = (name(stock), name(ours));
+        let Some(theirs) = heads.get(&name_string(s)) else { continue };
+        let (f, g) = (rt.fun_id(s), rt.fun_id(o));
+        let same = rt.fns[g as usize].head.as_ref().is_some_and(|h| {
+            h.ret == theirs.1 && h.params.len() == theirs.0.len() && h.params.iter().zip(&theirs.0).all(|(p, (ty, borrow))| p.ty == *ty && p.borrow == *borrow)
+        });
+        if same { rt.export(f, g); } else { differing.push(name_string(s)); }
+    }
+    if !differing.is_empty() {
+        eprintln!("[toolchain] {} stock names not run as ours, their calling conventions differing: {}", differing.len(), differing.iter().take(10).cloned().collect::<Vec<_>>().join(" "));
     }
 }
 
@@ -2958,10 +2988,21 @@ fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::Compile
         let g: Vec<O> = group.names.iter().map(|&n| syntax::lean_name(&mut rt.host, n)).collect();
         let g = lean_rt::prims::array::mk_array(&g);
         let reference = syntax::to_lean(&mut rt.host, &group.reference);
+        let realized_for = match group.realized_for {
+            None => bx(0),
+            Some(n) => unsafe {
+                let some = alloc_ctor(1, 1, 0);
+                ctor_set(some, 0, syntax::lean_name(&mut rt.host, n));
+                some
+            },
+        };
         unsafe {
+            let last = alloc_ctor(0, 2, 0);
+            ctor_set(last, 0, reference);
+            ctor_set(last, 1, realized_for);
             let rest = alloc_ctor(0, 2, 0);
             ctor_set(rest, 0, bx(group.errors as usize));
-            ctor_set(rest, 1, reference);
+            ctor_set(rest, 1, last);
             let triple = alloc_ctor(0, 2, 0);
             ctor_set(triple, 0, g);
             ctor_set(triple, 1, rest);
@@ -3165,7 +3206,7 @@ impl<C: Core> Elab<C> {
 
     /// Compile a published declaration group before elaborating its dependents.
     pub(super) fn compile_published(&mut self, names: &[Name]) -> R<()> {
-        let group = super::CompileGroup { names: names.to_vec(), errors: super::CompileErrors::Report, reference: self.reference.clone() };
+        let group = super::CompileGroup { names: names.to_vec(), errors: super::CompileErrors::Report, reference: self.reference.clone(), realized_for: None };
         self.compile_batch(&[group], &[], &[], false)
     }
 
@@ -3429,14 +3470,6 @@ impl<C: Core> Elab<C> {
             Err(e) => Err(e),
         };
         Some(done.and_then(|()| self.commit_aux_since(before)))
-    }
-
-    /// Whether a dependency or the module declares a command elaborator for the kind of `stx`.
-    pub(super) fn has_lean_meta_user_command(&mut self, stx: &crate::parse::stx::Stx) -> bool {
-        let Some(k) = stx.node_kind() else { return false };
-        let Some(mut meta) = Meta::enter(self) else { return false };
-        let key = NameKey(syntax::lean_name(&mut meta.rt.host, k));
-        !meta.imported(Table::Commands, key).is_empty()
     }
 
     /// Lean's `elabCommandUsing` with the command elaborators a dependency or the module declares for the kind of

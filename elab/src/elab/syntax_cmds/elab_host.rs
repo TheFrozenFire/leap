@@ -323,7 +323,7 @@ impl<C: Core> Elab<C> {
                 let named = super::arg(stx, 5);
                 let selection = if !named.args().is_empty() {
                     let id = super::arg(&super::arg(&named, 0), 3).to_syntax();
-                    if id.ident_name().is_some_and(|n| self.expands_decl_namespace(n)) { range.clone() } else { id }
+                    if id.ident_name().and_then(|n| self.decl_namespace(n)).is_some() { range.clone() } else { id }
                 } else if matches!(kind.as_str(), "Lean.Parser.Command.syntax" | "Lean.Parser.Command.elab") {
                     super::arg(stx, 3).to_syntax()
                 } else {
@@ -334,7 +334,7 @@ impl<C: Core> Elab<C> {
             }
             "Lean.Parser.Command.syntaxAbbrev" => {
                 let id = super::arg(stx, 3);
-                let selection = if super::ident(&id).is_some_and(|n| self.expands_decl_namespace(n)) { stx.clone() } else { id };
+                let selection = if super::ident(&id).and_then(|n| self.decl_namespace(n)).is_some() { stx.clone() } else { id };
                 SyntaxRanges { other: Some((stx.to_syntax(), selection.to_syntax())), ..Default::default() }
             }
             "Lean.Parser.Command.elab_rules" | "Lean.Parser.Command.mixfix" => SyntaxRanges { other: both(), ..Default::default() },
@@ -432,10 +432,7 @@ impl<C: Core> Elab<C> {
         }
         let previous = std::mem::replace(&mut self.decl_attrs, true);
         let publication = out.groups.into_iter().try_for_each(|group| {
-            self.begin_predef_group(&group)?;
-            for (name, attrs) in &group.members {
-                self.apply_decl_attrs_at(*name, attrs, false)?;
-            }
+            self.apply_predef_group_attrs(&group, |me, name, attrs| me.apply_decl_attrs_at(name, attrs, false))?;
             self.finish_predef_realizations(&group.realizations)?;
             for (name, attrs) in &group.members {
                 self.apply_decl_attrs_at(*name, attrs, true)?;

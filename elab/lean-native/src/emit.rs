@@ -11,8 +11,9 @@
 //! runtime's fast paths: reference counting, constructor field access, `case` tags, and the common case of `Nat`,
 //! fixed-width and `Array` primitives; everything else is a call into the runtime. Reference counts follow lean-rt's
 //! object header: a positive count is the owning thread's, zero marks a persistent object, and a negative one an
-//! object shared across threads (its count negated), which inc and dec change atomically as stock's `lean_inc_ref` and
-//! `lean_dec_ref` do. Every count read is an atomic monotonic load, since another thread may change a shared count;
+//! object shared across threads (its count negated), which inc changes atomically, as stock's `lean_inc_ref` does, and
+//! dec leaves to the runtime's release, which frees it on its last reference. Every count read is an atomic monotonic
+//! load, since another thread may change a shared count;
 //! writes of a positive count stay plain, the owning thread's alone.
 use lean_rt::ir::*;
 use lean_rt::name::{NameKey, name_string};
@@ -1612,11 +1613,7 @@ last:
   br i1 %one, label %free, label %shared
 shared:
   %mt = icmp slt i32 %rc, 0
-  br i1 %mt, label %atomic, label %done
-atomic:
-  %old = atomicrmw add ptr %p, i32 1 acq_rel
-  %gone = icmp eq i32 %old, -1
-  br i1 %gone, label %free, label %done
+  br i1 %mt, label %free, label %done, !prof !0
 free:
   %fp = getelementptr i8, ptr %ctx, i64 FREE_OFF
   %f = load ptr, ptr %fp
