@@ -1,7 +1,7 @@
 //! Lean's expression debug printer (library/print.cpp). Free variables and metavariables print
 //! with the names in the input term. Printing needs neither declarations nor assignments.
 use super::*;
-use lean_rt::name::NameKey;
+
 use lean_rt::view::Str;
 use lean_rt::views::NameView;
 use std::fmt::Write;
@@ -150,11 +150,11 @@ impl<C: Core> Printer<'_, C> {
             if !seen.insert((e.addr(), depth)) { continue; }
             let rt = &mut *self.rt;
             match e.view(rt)? {
-                ExprView::Const(c) => { used.insert(NameKey(root(c.decl_name(rt)?).raw())); }
-                ExprView::Fvar(v) => { used.insert(NameKey(v.fvar_id(rt)?.raw())); }
+                ExprView::Const(c) => { used.insert(NameKey(root(c.decl_name(rt)?))); }
+                ExprView::Fvar(v) => { used.insert(NameKey(v.fvar_id(rt)?)); }
                 ExprView::Bvar(b) => {
                     if let Some(i) = b.de_bruijn_index(rt)?.small() && i >= depth {
-                        used.extend(self.bound_name(i - depth).map(|n| NameKey(n.raw())));
+                        used.extend(self.bound_name(i - depth).map(NameKey));
                     }
                 }
                 ExprView::App(a) => todo.extend([(a.fn_(rt)?, depth), (a.arg(rt)?, depth)]),
@@ -170,7 +170,7 @@ impl<C: Core> Printer<'_, C> {
         let mut chosen = base.clone();
         let append = fns(self.rt).append_index_after;
         for i in 1.. {
-            if !used.contains(&NameKey(chosen.borrow().raw())) { break; }
+            if !used.contains(&NameKey(chosen.borrow())) { break; }
             chosen = self.rt.call_fn(append, (base.clone(), Obj::small(i)))?;
         }
         Ok(chosen)

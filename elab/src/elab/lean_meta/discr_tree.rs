@@ -1,7 +1,7 @@
 //! Discrimination-tree root reduction, with Lean's normalization and unfolding callbacks.
 use super::{MetaHost, owned, terms};
 use crate::core::Core;
-use lean_rt::{interp::{R, Rt}, obj::*, typed::Erased};
+use lean_rt::{interp::{R, Rt}, obj::*, typed::Erased, views::{self as lean, ExprView}};
 
 type H<C> = MetaHost<C>;
 
@@ -176,9 +176,9 @@ fn reduce_step_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 return Ok(lean_rt::prims::sys::io_ok(e.0) as u64);
             }
             let next = ctor_get(option, 0);
-            let mut head = next;
-            while terms::tag_of(rt, unsafe { Ref::from_raw(head) })? == 5 { head = terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw(); }
-            if !matches!(terms::tag_of(rt, unsafe { Ref::from_raw(head) })?, 1 | 4 | 7 | 9 | 11) {
+            let mut head = Ref::from_raw(next).cast::<lean::Expr>();
+            while let ExprView::App(app) = head.view(rt)? { head = app.fn_(rt)?; }
+            if !matches!(head.view(rt)?, ExprView::Fvar(_) | ExprView::Const(_) | ExprView::ForallE(_) | ExprView::Lit(_) | ExprView::Proj(_)) {
                 inc(e.0);
                 return Ok(lean_rt::prims::sys::io_ok(e.0) as u64);
             }
@@ -196,7 +196,7 @@ fn reduce_root_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         unsafe {
             if tag(reduced.0) != 0 { return Ok(reduced.result()); }
             let value = ctor_get(reduced.0, 0);
-            if terms::tag_of(rt, unsafe { Ref::from_raw(value) })? != 6 { return Ok(reduced.result()); }
+            if !matches!(Ref::from_raw(value).cast::<lean::Expr>().view(rt)?, ExprView::Lam(_)) { return Ok(reduced.result()); }
             let eta = Held(rt.call_borrowing(rt.host.fns.discr_tree[3], &[value as u64])? as O);
             if is_scalar(eta.0) { return Ok(reduced.result()); }
             e = Held::borrowed(ctor_get(eta.0, 0));

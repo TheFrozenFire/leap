@@ -14,7 +14,6 @@ use lean_rt::views::{self as lean, DataValueView, ExprView, LevelView, LiteralVi
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod levels;
-mod raw;
 pub(super) mod constructors;
 mod queries;
 mod trees;
@@ -42,6 +41,20 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 type H<C> = MetaHost<C>;
 /// A Lean term, borrowed.
 type E<'a> = Ref<'a, lean::Expr>;
+
+/// A Lean name, compared structurally and borrowed from the term or scope that owns it.
+#[derive(Clone, Copy)]
+struct NameKey<'a>(Ref<'a, lean::Name>);
+
+impl std::hash::Hash for NameKey<'_> {
+    fn hash<S: std::hash::Hasher>(&self, state: &mut S) { state.write_u64(self.0.hash()); }
+}
+
+impl PartialEq for NameKey<'_> {
+    fn eq(&self, other: &Self) -> bool { self.0.eq(other.0) }
+}
+
+impl Eq for NameKey<'_> {}
 
 const BVAR: usize = 0;
 const FVAR: usize = 1;
@@ -72,6 +85,9 @@ pub(super) struct Fns {
     normalize_level: Fun<(Ref<'static, lean::Level>,), Obj<lean::Level>>,
     append_index_after: Fun<(Obj<lean::Name>, Obj<Nat>), Obj<lean::Name>>,
     transform_visit: transform::Visit,
+    sharing: sharing::Functions,
+    mark: mark::Functions,
+    classify: classify::Functions,
 }
 
 impl Fns {
@@ -95,6 +111,9 @@ impl Fns {
             normalize_level: typed(rt, "Lean.Level.normalize"),
             append_index_after: typed(rt, "Lean.Name.appendIndexAfter"),
             transform_visit: transform::Visit::resolve(rt),
+            sharing: sharing::Functions::resolve(rt),
+            mark: mark::Functions::resolve(rt),
+            classify: classify::Functions::resolve(rt),
             level_updates: levels::Updates {
                 max: typed(rt, "Lean.mkLevelMax'"),
                 simp_max: typed(rt, "Lean.simpLevelMax'"),
@@ -108,16 +127,6 @@ impl Fns {
 /// The term primitives' Lean functions (resolved when the layer loads).
 fn fns<C: Core>(rt: &Rt<H<C>>) -> &Fns {
     rt.host.term_fns.as_ref().expect("the meta layer's term functions are resolved at load")
-}
-
-/// The constructor index of a boxed scalar, an object or a handle (the interpreter's `case`).
-pub fn tag_of<H: Host>(rt: &mut Rt<H>, o: Ref) -> R<usize> {
-    if o.is_scalar() { return Ok(o.unbox()); }
-    if o.is_external() { H::ext_tag(rt, o.raw()) } else { Ok(o.tag() as usize) }
-}
-/// Field `i` of a constructor or a handle (the interpreter's `proj`), borrowed as long as `o`.
-pub fn field<'a, H: Host>(rt: &mut Rt<H>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
-    if o.is_external() { H::ext_proj(rt, o.raw(), i).map(|f| unsafe { Ref::from_raw(f) }) } else { Ok(o.field(i)) }
 }
 
 /// Lean's `Expr.data` of a term, a handle or one of Lean's objects.
@@ -159,7 +168,7 @@ pub(super) use queries::expr_eq;
 
 /// `EST.Out.ok v`.
 fn io_ok<T>(v: Obj<T>) -> Obj<lean_rt::view::IoResult<T>> {
-    Obj::ok(v)
+    Obj::<lean_rt::view::IoResult<T>>::ok(v)
 }
 
 /// A replacement callback: a subterm and its binder depth, and the replacement or `None` to visit its children.

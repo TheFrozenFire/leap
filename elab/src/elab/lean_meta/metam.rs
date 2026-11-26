@@ -97,6 +97,16 @@ pub(super) mod testing {
         Obj::<lean::CoreContext>::new(cold, Obj::small(0), z(), false, false)
     }
 
+    /// A state cell with Lean's default fields and the engine's initial metavariable context.
+    pub(in crate::elab::lean_meta) fn meta_state<C: crate::core::Core>(rt: &mut Rt<super::super::MetaHost<C>>) -> Obj<StRef<lean::MetaState>> {
+        let context = super::super::state::initial(rt, &[]).expect("the initial metavariable context");
+        let f = super::super::fun(rt, "Lean.Meta.instInhabitedState");
+        let f: Fun<(), Obj<lean::MetaState>> = rt.typed_fn(f);
+        let mut state = rt.call_fn(f, ()).expect("Lean's default Meta state").into_mut();
+        state.set_mctx(unsafe { Obj::from_raw(context).cast() });
+        rt.new_ref(state.into_obj())
+    }
+
     /// An empty persistent hash map.
     pub(in crate::elab::lean_meta) fn empty_map<K, V>() -> Obj<lean::PhmNode<K, V>> {
         Obj::<lean::PhmNode<K, V>>::entries(Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<K, V, lean::PhmNode<K, V>>>::null())))
@@ -106,7 +116,7 @@ pub(super) mod testing {
     pub(in crate::elab::lean_meta) fn core_state<H: Host>(rt: &mut Rt<H>, env: Obj) -> Obj<StRef<lean::CoreState>> {
         let z = || Obj::scalar(0);
         let caches = Obj::<lean::CoreCache>::new(empty_map(), empty_map());
-        let state = Obj::<lean::CoreState>::new(env, Obj::small(0), z(), z(), z(), caches, z(), z(), Obj::<Array<Any>>::array_of(std::iter::empty()));
+        let state = Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, z(), z(), Obj::<Array<Any>>::array_of(std::iter::empty()));
         rt.new_ref(state)
     }
 }
