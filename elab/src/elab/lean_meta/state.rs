@@ -2044,7 +2044,12 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<
     } else {
         None
     };
-    if let Some(new) = new && let Err(e) = record_now(rt, new) { dec(new); return Err(e); }
+    let r = if let Some(new) = new {
+        if let Err(e) = record_now(rt, new) { dec(new); return Err(e); }
+        new
+    } else {
+        r
+    };
     if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
     Ok(r)
 }
