@@ -7,6 +7,7 @@
 //! and every kind stays unsupported.
 mod boundary;
 mod cbv;
+mod compiler_worker;
 mod diagnostics;
 mod do_handlers;
 mod env;

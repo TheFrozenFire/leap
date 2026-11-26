@@ -104,12 +104,23 @@ mod tests {
             let expected = extension_names(&mut main.rt).unwrap();
             assert!(!expected.is_empty());
             let modules = imports.modules().as_ptr() as usize;
-            let names = Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(move || {
-                let mut worker = Layer::from_images(&path, imports);
-                assert_eq!(worker.rt.host.im.modules().as_ptr() as usize, modules);
-                extension_names(&mut worker.rt).unwrap()
-            }).unwrap().join().unwrap();
-            assert_eq!(names, expected);
+            let worker = super::super::super::compiler_worker::CompilerWorker::start(&mut main.rt).unwrap();
+            let (started, running) = std::sync::mpsc::channel();
+            let (finish, release) = std::sync::mpsc::channel();
+            let task = worker.submit(&mut main.rt, move |rt| {
+                assert_eq!(rt.host.im.modules().as_ptr() as usize, modules);
+                started.send(()).unwrap();
+                release.recv().unwrap();
+                extension_names(rt)
+            }, move |_, actual| {
+                assert_eq!(actual, expected);
+                Ok(Obj::scalar(actual.len()))
+            }).unwrap();
+            running.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+            finish.send(()).unwrap();
+            let get = main.rt.find_str("Task.get").unwrap();
+            let count = main.rt.call_borrowing(get, &[bx(0) as u64, task.borrow().raw() as u64]).unwrap();
+            assert_ne!(count as O, bx(0));
         }).unwrap().join().unwrap();
     }
 
