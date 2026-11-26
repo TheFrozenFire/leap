@@ -8,6 +8,7 @@ use crate::meta::{R, err};
 use crate::env::Kind;
 use crate::expr::{BI, E, Expr};
 use crate::meta::MKind;
+use crate::meta::msg_data::MsgData;
 use crate::name::Name;
 use crate::syntax::Syntax;
 use rustc_hash::FxHashSet;
@@ -53,8 +54,10 @@ impl<C: Core> Elab<C> {
         }
         let saved = self.m.lctx();
         let r = (|| {
+            let generic = self.const_fresh(c);
+            let generic_type = self.m.infer(generic)?;
+            let info = self.elim_info(generic_type)?;
             let ft = self.m.infer(f)?;
-            let info = self.elim_info(ft)?;
             let (xs, _) = self.m.forall_telescope_reducing(ft);
             let mut args: &[Arg] = args;
             let mut named: Vec<Name> = named.iter().map(|n| n.name).collect();
@@ -89,16 +92,21 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let (xs, ty) = self.m.forall_telescope_reducing(elim_type);
             let (motive, margs) = self.m.st().app_args(ty);
-            let E::FVar(mv) = self.m.st().get(motive) else { return err("unexpected eliminator resulting type") };
-            if margs.is_empty() {
-                return err("unexpected eliminator resulting type");
-            }
+            let mv = match self.m.st().get(motive) {
+                E::FVar(mv) if !margs.is_empty() => mv,
+                _ => return self.throw_msg(crate::md!["unexpected eliminator resulting type", MsgData::Indent(ty)]),
+            };
             let mt = self.m.fdecl(mv).ty;
             let (ps, res) = self.m.forall_telescope_reducing(mt);
-            if ps.len() != margs.len() || !matches!(self.m.st().get(res), E::Sort(_)) {
-                return err("unexpected motive type");
+            if ps.len() != margs.len() {
+                return self.throw_msg(crate::md!["unexpected number of arguments at motive type", MsgData::Indent(mt)]);
             }
-            let Some(motive_pos) = xs.iter().position(|&x| x == motive) else { return err("unexpected eliminator type") };
+            if !matches!(self.m.st().get(res), E::Sort(_)) {
+                return self.throw_msg(crate::md!["motive result type must be a sort", MsgData::Indent(mt)]);
+            }
+            let Some(motive_pos) = xs.iter().position(|&x| x == motive) else {
+                return self.throw_msg(crate::md!["unexpected eliminator type", MsgData::Indent(elim_type)]);
+            };
             let mut set: FxHashSet<u32> = FxHashSet::default();
             for &a in &margs {
                 self.collect_fvars(a, &mut set);
@@ -127,6 +135,18 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         r
+    }
+
+    /// Validate `elab_as_elim` before adding its tag to the environment.
+    pub(super) fn validate_elab_as_elim(&mut self, decl: Name) -> R<()> {
+        self.with_new_mctx_depth(|me| {
+            let f = me.const_fresh(decl);
+            let ty = me.m.infer(f)?;
+            if me.has_opt_auto_params(ty) {
+                return err("`[elab_as_elim]` attribute cannot be used in declarations containing optional and auto parameters");
+            }
+            me.elim_info(ty).map(drop)
+        })
     }
 
     pub(super) fn collect_fvars(&self, e: Expr, out: &mut FxHashSet<u32>) {
@@ -184,21 +204,21 @@ impl<C: Core> Elab<C> {
             let E::Pi(x, bi, d, b) = self.m.st().get(ft) else { break };
             let v = if s.idx == info.motive_pos {
                 let v = match self.elim_next_arg(&mut s, x, bi) {
-                    Ok(Some(a)) => self.elim_arg(a, d)?,
+                    Ok(Some(a)) => self.elim_arg(s.f, a, d)?,
                     _ => self.elim_implicit_arg(&mut s, d, bi),
                 };
                 s.motive = Some(v);
                 v
             } else if info.majors_pos.contains(&s.idx) {
                 match self.elim_next_arg(&mut s, x, bi) {
-                    Ok(Some(a)) => self.elim_arg(a, d)?,
+                    Ok(Some(a)) => self.elim_arg(s.f, a, d)?,
                     Err(()) => break,
                     Ok(None) => self.elim_implicit_arg(&mut s, d, bi),
                 }
             } else {
                 match self.elim_next_arg(&mut s, x, bi) {
                     Ok(Some(Arg::Stx(stx))) => self.postpone_elab_pub(&stx, Some(d))?,
-                    Ok(Some(Arg::Expr(v))) => self.ensure_has_type(Some(d), v)?,
+                    Ok(Some(a @ Arg::Expr(_))) => self.elim_arg(s.f, a, d)?,
                     Err(()) => break,
                     Ok(None) => self.elim_implicit_arg(&mut s, d, bi),
                 }
@@ -224,12 +244,13 @@ impl<C: Core> Elab<C> {
         Ok(None)
     }
 
-    fn elim_arg(&mut self, a: Arg, d: Expr) -> R<Expr> {
-        let v = match a {
-            Arg::Expr(v) => v,
-            Arg::Stx(stx) => self.elab(&stx, Some(d))?,
+    fn elim_arg(&mut self, f: Expr, a: Arg, d: Expr) -> R<Expr> {
+        let (v, reference) = match a {
+            Arg::Expr(v) => (v, self.get_ref().clone()),
+            Arg::Stx(stx) => (self.elab(&stx, Some(d))?, stx),
         };
-        self.ensure_has_type(Some(d), v)
+        let r = self.with_ref(&reference, |me| me.ensure_has_type_of(Some(d), v, Some(f)));
+        self.recover_ensuring(&reference, r, Some(d))
     }
 
     fn elim_implicit_arg(&mut self, s: &mut ElimState, d: Expr, bi: BI) -> Expr {
@@ -243,7 +264,15 @@ impl<C: Core> Elab<C> {
 
     fn elim_finalize(&mut self, s: ElimState, et: Expr) -> R<Expr> {
         if !s.named.is_empty() {
-            return err("failed to elaborate eliminator, unused named arguments");
+            let mut parts = vec!["failed to elaborate eliminator, unused named arguments: [".into()];
+            for (i, arg) in s.named.iter().enumerate() {
+                if i != 0 {
+                    parts.push(", ".into());
+                }
+                parts.push(MsgData::Name(arg.name));
+            }
+            parts.push("]".into());
+            return self.throw_msg(MsgData::Compose(parts));
         }
         let Some(motive) = s.motive else { return err("failed to elaborate eliminator, insufficient number of arguments") };
         let saved = self.m.lctx();
@@ -252,42 +281,49 @@ impl<C: Core> Elab<C> {
             let mut expected = et;
             let mut f = s.f;
             if !xs.is_empty() {
+                let insufficient = |me: &mut Self, expected| me.throw_msg(crate::md![
+                    "failed to elaborate eliminator, insufficient number of arguments, expected type:", MsgData::Indent(expected),
+                ]);
                 // Under-application: specialize the expected type to the remaining binders.
                 for &x in &xs {
                     let w = self.m.whnf(expected);
-                    let E::Pi(_, _, t, b) = self.m.st().get(w) else { return err("failed to elaborate eliminator, insufficient number of arguments") };
+                    let E::Pi(_, _, t, b) = self.m.st().get(w) else { return insufficient(self, expected) };
                     let xt = self.m.infer(x)?;
                     if !self.m.full_approx_def_eq(t, xt)? {
-                        return err("failed to elaborate eliminator, insufficient number of arguments");
+                        return insufficient(self, expected);
                     }
                     expected = self.m.st().instantiate1(b, x);
                 }
             } else {
                 // Over-application: generalize the extra arguments in the expected type (`revertArgs`).
-                let mut vals = Vec::new();
-                for a in &s.args {
-                    vals.push(match a {
+                let mut vals = Vec::with_capacity(s.args.len());
+                for a in s.args.iter().rev() {
+                    let v = match a {
                         Arg::Expr(v) => *v,
                         Arg::Stx(stx) => self.elab(stx, None)?,
-                    });
-                }
-                for &v in vals.iter().rev() {
+                    };
                     let v = self.m.instantiate_mvars(v);
+                    vals.push(v);
                     let body = self.m.kabstract(expected, v, &Occurrences::All)?;
                     let vt = self.m.infer(v)?;
                     let vt = self.m.instantiate_mvars(vt);
+                    let vt = self.drop_unused_lets(vt);
                     let x = self.fresh_binder_name();
                     expected = self.m.st().pi(x, BI::Default, vt, body);
                 }
+                vals.reverse();
                 f = self.m.st().apps(f, &vals);
                 if !self.m.is_type_correct(expected) {
-                    return err("failed to elaborate eliminator, after generalizing over-applied arguments, expected type is type incorrect");
+                    return self.throw_msg(crate::md![
+                        "failed to elaborate eliminator, after generalizing over-applied arguments, expected type is type incorrect:",
+                        MsgData::Indent(expected),
+                    ]);
                 }
             }
             let result = self.m.st().apps(f, &xs);
             let (head, discrs) = self.m.st().app_args(fbody);
             if head != motive {
-                return err("eliminator target type is not an application of the motive");
+                return err("Internal error, eliminator target type isn't an application of the motive");
             }
             // `mkMotive`
             let mut mval = expected;
@@ -296,14 +332,15 @@ impl<C: Core> Elab<C> {
                 let body = self.m.kabstract(mval, d, &Occurrences::All)?;
                 let dt = self.m.infer(d)?;
                 let dt = self.m.instantiate_mvars(dt);
+                let dt = self.drop_unused_lets(dt);
                 let x = self.fresh_binder_name();
                 mval = self.m.st().lam(x, BI::Default, dt, body);
             }
             if !self.m.is_type_correct(mval) {
-                return err("failed to elaborate eliminator, motive is not type correct");
+                return self.throw_msg(crate::md!["failed to elaborate eliminator, motive is not type correct:", MsgData::indent_d(mval)]);
             }
             if !self.m.is_def_eq(motive, mval)? {
-                return err("failed to elaborate eliminator, invalid motive");
+                return self.throw_msg(crate::md!["failed to elaborate eliminator, invalid motive", MsgData::Indent(mval)]);
             }
             self.synth_app_inst_mvars(&s.inst_mvars, result)?;
             let result = self.m.instantiate_mvars(result);

@@ -2258,6 +2258,15 @@ impl<C: Core> Elab<C> {
             }
             // Lean's `elabAsElim` tag attribute.
             "elab_as_elim" => {
+                self.ensure_attr_no_args(&inst.arg(1))?;
+                super::instances::AttrKind::of(&inst.arg(0)).require_global(&name)?;
+                if self.m.module_of(decl).is_some() {
+                    return self.throw_msg(crate::md![
+                        "Cannot add attribute `[elab_as_elim]` to declaration `",
+                        crate::meta::msg_data::MsgData::ConstName(decl), "` because it is in an imported module",
+                    ]);
+                }
+                self.validate_elab_as_elim(decl)?;
                 let rec = crate::record::Record::Tag(crate::record::Tag::ElabAsElim, decl);
                 self.pend_entry(rec);
                 return Ok(());

@@ -1774,7 +1774,7 @@ impl<C: Core> Elab<C> {
         depends
     }
 
-    fn has_opt_auto_params(&mut self, t: Expr) -> bool {
+    pub(super) fn has_opt_auto_params(&mut self, t: Expr) -> bool {
         let saved = self.m.lctx();
         let (xs, _) = self.m.forall_telescope_reducing(t);
         let r = xs.iter().any(|&x| {
