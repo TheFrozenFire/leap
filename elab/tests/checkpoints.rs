@@ -118,6 +118,15 @@ fn retried_declaration_replaces_the_refused_one() {
     check_project(&[("CompPoly", include_str!("fixtures/retried_add_decl.lean"))]);
 }
 
+/// Lean code's declarations in the environment right after import (`Environment.importEnv?`, a value of its own) are
+/// that environment's: replaying the module's constants into it gives them back there, and the module's environment
+/// stays as it was. An inductive type Lean code adds, drops with its environment and adds again is the type of the
+/// name, recursors included.
+#[test]
+fn import_env_takes_declarations_of_its_own() {
+    check_project(&[("CompPoly", include_str!("fixtures/import_env_replay.lean"))]);
+}
+
 /// An attribute's handler that adds a declaration under `Elab.async := false` gets the kernel's refusal as an exception
 /// at once, and the corrected declaration it adds next under the same name is the constant of the name, for importers
 /// too.
@@ -213,6 +222,13 @@ fn sibling_branch_states_keep_their_assignments() {
 #[test]
 fn aux_decls_reach_lean_code_with_their_full_names() {
     check_project(&[("CompPoly", include_str!("fixtures/aesop_struct_default.lean"))]);
+}
+
+/// A simproc that one native `simp` run calls several times sees the metavariables its earlier calls made, as in
+/// stock's one `MetaM`, also when one discharges through the run's methods and the run calls simprocs inside it.
+#[test]
+fn simproc_callbacks_continue_the_run_metavariable_context() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/simproc_callback_frames.lean"))]);
 }
 
 /// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
@@ -321,6 +337,16 @@ fn structure_handlers_take_their_command_records() {
 #[test]
 fn two_simprocs_in_one_command() {
     check_project(&[("CompPoly", include_str!("fixtures/two_simprocs_one_command.lean"))]);
+}
+
+/// One command adding several simprocs to a simproc set Lean code registered in an import: each addition's frame takes
+/// up the records the earlier ones logged, which hold the simprocs themselves (`SimprocEntry`), not their olean entries.
+#[test]
+fn simproc_set_additions_take_up_logged_simprocs() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/simproc_set_producer.lean")),
+        ("CompPoly", include_str!("fixtures/simproc_set_importer.lean")),
+    ]);
 }
 
 #[test]
@@ -1050,4 +1076,11 @@ fn inline_proofs_compare_free() {
 #[test]
 fn defeq_fails_with_the_type_inference_error() {
     check_project(&[("CompPoly", include_str!("fixtures/defeq_infer_error.lean"))]);
+}
+
+/// The declaration ranges of the macros `macro_rules`, `macro`, `notation` and `infixl` declare: a `macro_rules`'s and
+/// a `macro`'s start at their keyword, past their documentation and modifiers; a notation's cover the whole command.
+#[test]
+fn macro_declaration_ranges() {
+    check_project(&[("CompPoly", include_str!("fixtures/macro_rules_decl_ranges.lean"))]);
 }
