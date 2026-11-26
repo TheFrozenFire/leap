@@ -1,66 +1,47 @@
-//! The ownership discipline of Lean's IR (`Lean.IR.ExplicitRC`, `ExpandResetReuse`), checked on a decoded function:
-//! every reference a variable of an object type owns is consumed exactly once on every path (by `dec`, `del`, a `ret`,
-//! an owned argument of a call, a field of a constructor or closure, a `set`, a `reset`), a borrowed one never; a
-//! value read through `proj` is borrowed from its parent, usable while the parent holds a reference, owned only by an
-//! `inc`. A global constant (a call without arguments) is persistent: borrowed for good, consumed without a reference.
-//! Where `isShared y` is false, y is exclusive and its projections own the references its fields held (expanded
-//! reset/reuse). In an alternative for a constructor without fields, the scrutinee is a scalar and holds none. Every
-//! executor of the IR (the interpreter, native code) trusts these counts, so a violation is a use after
-//! free, a double free or a leak.
+//! The ownership discipline of Lean's IR (`Lean.Compiler.LCNF.ExplicitRC`, `ExpandResetReuse`), checked on a decoded
+//! function: every reference a value of a type that may be a reference holds is consumed exactly once on every path
+//! (by `dec`, `del`, a `ret`, an owned argument of a call, a field of a constructor or closure, a `set`, a `reset`), a
+//! borrowed one never. References are counted by value: a variable, or every projection of one field of one cell (they
+//! are the same object). A projection is borrowed from its cell, usable while the cell is, owned only through `inc`s.
+//! A global constant (a call without arguments) is persistent: borrowed for good, consumed without a reference, and the
+//! borrowing getters' results (`Array.getInternalBorrowed`, `get!InternalBorrowed`, `ugetBorrowed`) are borrowed from
+//! their array. Where `isShared y` is false, y is exclusive: each of its fields' references belongs to the field's
+//! value, its projections (expanded reset/reuse); a `set` refills a field, `del` frees the cell without its fields, and
+//! passing the cell on refills the fields not set from their values (the self-sets Lean drops). In an alternative for a
+//! constructor without fields, and for an erased join point argument, the value is a scalar and holds no reference.
+//! Every executor of the IR (the interpreter, native code) trusts these counts, so a violation is a use after free, a
+//! double free or a leak.
 use crate::ir::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// A path's references: what each variable of an object type owns, and what a borrowed variable borrows from.
+/// A path's references.
 #[derive(Clone, Default)]
 struct State {
+    /// The value each variable denotes (itself unless it is a projection or an alias).
+    value: FxHashMap<u32, u32>,
+    /// The references each value owns.
     owned: FxHashMap<u32, u32>,
-    /// A projection's parent; `u32::MAX` for a borrowed parameter, which outlives the function.
+    /// A borrowed value's owner (a variable); `u32::MAX` for one borrowed for good (a borrowed parameter, a constant).
     from: FxHashMap<u32, u32>,
-    /// The constructor (or value) a `case` on the path chose, by variable, carried into join points: the
-    /// alternatives the path cannot take are not checked.
+    /// The value of each field of a cell read so far.
+    field: FxHashMap<(u32, u32), u32>,
+    /// The constructor (or value) a `case` on the path chose, carried into join points.
     known: FxHashMap<u32, u32>,
-    /// Scalars by the alternative the path took (a constructor without fields): consumed for free.
+    /// Scalars (by the alternative the path took, or an erased argument) and constants: consumed for free.
     free: FxHashSet<u32>,
-    /// An exclusive cell's fields whose references moved to their projections (expanded reset/reuse), by cell: the
-    /// field and its projection. A `set` fills one; consuming the cell fills the rest from their projections (the
-    /// writes Lean drops as setting a field to itself).
-    holes: FxHashMap<u32, Vec<(u32, u32)>>,
-    /// The cells the path knows exclusive: a projection of one takes its field's reference.
+    /// The cells the path knows exclusive, and the fields of each whose reference its value took.
     exclusive: FxHashSet<u32>,
+    holes: FxHashMap<u32, Vec<u32>>,
+    next: u32,
 }
 
 struct Check<'a> {
     code: &'a Code,
-    objects: FxHashSet<u32>,
-    /// The global constants' variables.
-    persistent: FxHashSet<u32>,
-    /// `isShared` results: the variable each tests.
+    counted: FxHashSet<u32>,
     shared: FxHashMap<u32, u32>,
-    /// The field each projection reads.
-    field: FxHashMap<u32, u32>,
-    /// A callee's name, for the calls whose result is borrowed from an argument.
-    name: &'a dyn Fn(u32) -> String,
-    /// The parameters of a callee (by function id), when it has a declaration.
     params: &'a dyn Fn(u32) -> Option<Vec<Param>>,
+    name: &'a dyn Fn(u32) -> String,
     depth: u32,
-}
-
-/// Check `code`, of parameters `params`; `callee` gives a called function's parameters.
-pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<Param>>, name: &dyn Fn(u32) -> String) -> Result<(), String> {
-    let mut objects = FxHashSet::default();
-    let mut st = State::default();
-    for p in params {
-        if !counted(&p.ty) { continue; }
-        objects.insert(p.x);
-        if p.borrow { st.from.insert(p.x, u32::MAX); } else { st.owned.insert(p.x, 1); }
-    }
-    collect_objects(&code.body, &mut objects);
-    for jp in &code.jps {
-        for p in &jp.params { if counted(&p.ty) { objects.insert(p.x); } }
-        collect_objects(&jp.body, &mut objects);
-    }
-    Check { code, objects, persistent: FxHashSet::default(), shared: FxHashMap::default(), field: FxHashMap::default(), name, params: callee, depth: 0 }
-        .block(&code.body, st)
 }
 
 /// Whether a value of type `ty` may be a reference (`isPossibleRef`): `tagged` is always a scalar.
@@ -68,23 +49,45 @@ fn counted(ty: &Ty) -> bool {
     ty.is_obj() && !matches!(ty, Ty::Tagged)
 }
 
-fn collect_objects(b: &Block, objects: &mut FxHashSet<u32>) {
+fn collect(b: &Block, out: &mut FxHashSet<u32>) {
     for i in &b.instrs {
-        if let Instr::VDecl(x, ty, _) = i && counted(ty) { objects.insert(*x); }
+        if let Instr::VDecl(x, ty, _) = i && counted(ty) { out.insert(*x); }
     }
     if let Term::Case(_, _, _, alts) = &*b.term {
-        for (_, _, a) in alts { collect_objects(a, objects); }
+        for (_, _, a) in alts { collect(a, out); }
     }
 }
 
+/// Check `code`, of parameters `params`; `callee` gives a called function's parameters, `name` its name.
+pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<Param>>, name: &dyn Fn(u32) -> String) -> Result<(), String> {
+    let mut counted_vars = FxHashSet::default();
+    let mut st = State { next: code.nvars, ..State::default() };
+    for p in params {
+        if !counted(&p.ty) { continue; }
+        counted_vars.insert(p.x);
+        if p.borrow { st.from.insert(p.x, u32::MAX); } else { st.owned.insert(p.x, 1); }
+    }
+    collect(&code.body, &mut counted_vars);
+    for jp in &code.jps {
+        for p in &jp.params { if counted(&p.ty) { counted_vars.insert(p.x); } }
+        collect(&jp.body, &mut counted_vars);
+    }
+    Check { code, counted: counted_vars, shared: FxHashMap::default(), params: callee, name, depth: 0 }.block(&code.body, st)
+}
+
 impl Check<'_> {
+    fn val(st: &State, x: u32) -> u32 {
+        st.value.get(&x).copied().unwrap_or(x)
+    }
+
     fn valid(&self, st: &State, x: u32) -> bool {
-        let mut x = x;
+        if st.free.contains(&x) { return true; }
+        let mut v = Self::val(st, x);
         for _ in 0..1024 {
-            if st.owned.get(&x).is_some_and(|&n| n > 0) { return true; }
-            match st.from.get(&x) {
+            if st.owned.get(&v).is_some_and(|&n| n > 0) { return true; }
+            match st.from.get(&v) {
                 Some(&u32::MAX) => return true,
-                Some(&p) => x = p,
+                Some(&p) => v = Self::val(st, p),
                 None => return false,
             }
         }
@@ -92,23 +95,31 @@ impl Check<'_> {
     }
 
     fn use_(&self, st: &State, x: u32, what: &str) -> Result<(), String> {
-        if !self.objects.contains(&x) || self.valid(st, x) { return Ok(()); }
+        if !self.counted.contains(&x) || self.valid(st, x) { return Ok(()); }
         Err(format!("{what} reads x_{x}, which holds no reference"))
     }
 
-    fn consume(&self, st: &mut State, x: u32, what: &str) -> Result<(), String> {
-        if !self.objects.contains(&x) { return Ok(()); }
-        match st.owned.get_mut(&x) {
-            Some(n) if *n > 0 => *n -= 1,
-            _ if self.persistent.contains(&x) || st.free.contains(&x) => {}
-            _ => return Err(format!("{what} consumes x_{x}, which owns no reference")),
+    /// Take one reference of `x`'s value.
+    fn take(&self, st: &mut State, x: u32, what: &str) -> Result<(), String> {
+        let v = Self::val(st, x);
+        match st.owned.get_mut(&v) {
+            Some(n) if *n > 0 => { *n -= 1; Ok(()) }
+            _ if st.free.contains(&x) => Ok(()),
+            _ => Err(format!("{what} consumes x_{x}, which owns no reference")),
         }
-        // A cell passed on holds its fields: those not set again hold their projections' references.
+    }
+
+    fn consume(&self, st: &mut State, x: u32, what: &str) -> Result<(), String> {
+        if !self.counted.contains(&x) { return Ok(()); }
+        self.take(st, x, what)?;
+        // A cell passed on holds its fields: those not set again take a reference of their value.
         if let Some(holes) = st.holes.remove(&x) {
-            for (i, p) in holes {
-                match st.owned.get_mut(&p) {
+            st.exclusive.remove(&x);
+            for i in holes {
+                let f = st.field[&(x, i)];
+                match st.owned.get_mut(&f) {
                     Some(n) if *n > 0 => *n -= 1,
-                    _ => return Err(format!("{what} consumes x_{x}, whose field {i} lost its reference (x_{p})")),
+                    _ => return Err(format!("{what} consumes x_{x}, whose field {i} lost its reference")),
                 }
             }
         }
@@ -123,77 +134,88 @@ impl Check<'_> {
     }
 
     fn own(&self, st: &mut State, x: u32) {
-        if self.objects.contains(&x) { *st.owned.entry(x).or_default() += 1; }
+        if self.counted.contains(&x) { *st.owned.entry(x).or_default() += 1; }
+    }
+
+    /// The value of field `i` of cell `y`, made on its first read: borrowed from the cell, or owning the field's
+    /// reference when the cell is exclusive.
+    fn field_value(st: &mut State, y: u32, i: u32) -> u32 {
+        if let Some(&f) = st.field.get(&(y, i)) { return f; }
+        let f = st.next;
+        st.next += 1;
+        st.field.insert((y, i), f);
+        st.from.insert(f, y);
+        if st.exclusive.contains(&y) {
+            *st.owned.entry(f).or_default() += 1;
+            st.holes.entry(y).or_default().push(i);
+        }
+        f
     }
 
     fn block(&mut self, b: &Block, mut st: State) -> Result<(), String> {
         for i in &b.instrs {
             match i {
-                Instr::VDecl(x, _, e) => {
-                    match e {
-                        Expr::Ctor(_, ys) => { self.consume_args(&mut st, ys, "a constructor")?; self.own(&mut st, *x); }
-                        Expr::Reuse(y, _, _, ys) => {
-                            self.consume(&mut st, *y, "reuse")?;
-                            self.consume_args(&mut st, ys, "reuse")?;
-                            self.own(&mut st, *x);
-                        }
-                        Expr::Reset(_, y) => { self.consume(&mut st, *y, "reset")?; self.own(&mut st, *x); }
-                        Expr::Proj(i, y) => {
-                            self.use_(&st, *y, "proj")?;
-                            self.field.insert(*x, *i);
-                            if st.exclusive.contains(y) {
-                                *st.owned.entry(*x).or_default() += 1;
-                                st.holes.entry(*y).or_default().push((*i, *x));
-                            } else {
-                                st.from.insert(*x, *y);
-                            }
-                        }
-                        Expr::UProj(_, y) | Expr::SProj(_, _, y) | Expr::Unbox(y) => self.use_(&st, *y, "a read")?,
-                        Expr::IsShared(y) => { self.use_(&st, *y, "isShared")?; self.shared.insert(*x, *y); }
-                        Expr::Fap(_, ys) if ys.is_empty() => { self.persistent.insert(*x); st.from.insert(*x, u32::MAX); }
-                        Expr::Fap(f, ys) => {
-                            // `Lean.Compiler.LCNF.ExplicitRC`'s borrowing getters: the result is borrowed from the array.
-                            let from = match (self.name)(*f).as_str() {
-                                "Array.getInternalBorrowed" | "Array.ugetBorrowed" => Some(1),
-                                "Array.get!InternalBorrowed" => Some(2),
-                                _ => None,
-                            };
-                            let ps = (self.params)(*f);
-                            for (k, a) in ys.iter().enumerate() {
-                                let Arg::Var(y) = a else { continue };
-                                if ps.as_ref().and_then(|ps| ps.get(k)).is_some_and(|p| p.borrow) {
-                                    self.use_(&st, *y, "a borrowed argument")?;
-                                } else {
-                                    self.consume(&mut st, *y, "an owned argument")?;
-                                }
-                            }
-                            match from.and_then(|k| match ys.get(k) { Some(Arg::Var(a)) => Some(*a), _ => None }) {
-                                Some(a) => { st.from.insert(*x, a); }
-                                None => self.own(&mut st, *x),
-                            }
-                        }
-                        Expr::Pap(_, ys) => { self.consume_args(&mut st, ys, "a closure")?; self.own(&mut st, *x); }
-                        Expr::Ap(c, ys) => {
-                            self.consume(&mut st, *c, "an applied closure")?;
-                            self.consume_args(&mut st, ys, "a closure's argument")?;
-                            self.own(&mut st, *x);
-                        }
-                        Expr::Box(_, _) | Expr::Lit(_) => self.own(&mut st, *x),
+                Instr::VDecl(x, _, e) => match e {
+                    Expr::Ctor(_, ys) => { self.consume_args(&mut st, ys, "a constructor")?; self.own(&mut st, *x); }
+                    Expr::Reuse(y, _, _, ys) => {
+                        self.consume(&mut st, *y, "reuse")?;
+                        self.consume_args(&mut st, ys, "reuse")?;
+                        self.own(&mut st, *x);
                     }
-                }
+                    Expr::Reset(_, y) => { self.consume(&mut st, *y, "reset")?; self.own(&mut st, *x); }
+                    Expr::Proj(i, y) => {
+                        self.use_(&st, *y, "proj")?;
+                        let f = Self::field_value(&mut st, *y, *i);
+                        st.value.insert(*x, f);
+                    }
+                    Expr::UProj(_, y) | Expr::SProj(_, _, y) | Expr::Unbox(y) => self.use_(&st, *y, "a read")?,
+                    Expr::IsShared(y) => { self.use_(&st, *y, "isShared")?; self.shared.insert(*x, *y); }
+                    Expr::Fap(_, ys) if ys.is_empty() => { st.from.insert(*x, u32::MAX); st.free.insert(*x); }
+                    Expr::Fap(f, ys) => {
+                        let from = match (self.name)(*f).as_str() {
+                            "Array.getInternalBorrowed" | "Array.ugetBorrowed" => Some(1),
+                            "Array.get!InternalBorrowed" => Some(2),
+                            _ => None,
+                        };
+                        let ps = (self.params)(*f);
+                        for (k, a) in ys.iter().enumerate() {
+                            let Arg::Var(y) = a else { continue };
+                            if ps.as_ref().and_then(|ps| ps.get(k)).is_some_and(|p| p.borrow) {
+                                self.use_(&st, *y, "a borrowed argument")?;
+                            } else {
+                                self.consume(&mut st, *y, "an owned argument")?;
+                            }
+                        }
+                        match from.and_then(|k| match ys.get(k) { Some(Arg::Var(a)) => Some(*a), _ => None }) {
+                            Some(a) => { st.from.insert(*x, a); }
+                            None => self.own(&mut st, *x),
+                        }
+                    }
+                    Expr::Pap(_, ys) => { self.consume_args(&mut st, ys, "a closure")?; self.own(&mut st, *x); }
+                    Expr::Ap(c, ys) => {
+                        self.consume(&mut st, *c, "an applied closure")?;
+                        self.consume_args(&mut st, ys, "a closure's argument")?;
+                        self.own(&mut st, *x);
+                    }
+                    Expr::Box(_, _) | Expr::Lit(_) => self.own(&mut st, *x),
+                },
                 Instr::Set(x, i, a) => {
                     self.use_(&st, *x, "set")?;
                     if let Arg::Var(y) = a { self.consume(&mut st, *y, "set")?; }
-                    if let Some(h) = st.holes.get_mut(x) { h.retain(|(f, _)| f != i); }
+                    if let Some(h) = st.holes.get_mut(x) { h.retain(|f| f != i); }
+                    st.field.remove(&(*x, *i));
                 }
                 Instr::SetTag(x, _) | Instr::USet(x, _, _) | Instr::SSet(x, _, _, _, _) => self.use_(&st, *x, "a write")?,
                 Instr::Inc(x, n, _) => {
                     self.use_(&st, *x, "inc")?;
-                    if self.objects.contains(x) { *st.owned.entry(*x).or_default() += n; }
+                    if self.counted.contains(x) { *st.owned.entry(Self::val(&st, *x)).or_default() += n; }
                 }
                 Instr::Dec(x, n, _) => for _ in 0..*n.max(&1) { self.consume(&mut st, *x, "dec")?; },
-                // `del` frees an exclusive cell without its fields, whose references moved to its projections.
-                Instr::Del(x) => { st.holes.remove(x); st.exclusive.remove(x); self.consume(&mut st, *x, "del")?; }
+                Instr::Del(x) => {
+                    st.holes.remove(x);
+                    st.exclusive.remove(x);
+                    self.consume(&mut st, *x, "del")?;
+                }
             }
         }
         match &*b.term {
@@ -205,18 +227,15 @@ impl Check<'_> {
                     if taken.is_some_and(|t| t != Some(i)) { continue; }
                     let mut st = st.clone();
                     if let Some(c) = c { st.known.insert(*x, *c); }
-                    if *scalar { st.owned.remove(x); st.free.insert(*x); }
-                    // `false`: the tested variable is exclusive, its projections own what its fields held.
+                    if *scalar { let v = Self::val(&st, *x); st.owned.remove(&v); st.free.insert(*x); }
+                    // `false`: the tested cell is exclusive; the fields read so far own their references.
                     if let (Some(0), Some(&y)) = (c, self.shared.get(x)) {
-                        let fields: Vec<u32> = st.from.iter().filter(|(_, p)| **p == y).map(|(v, _)| *v).collect();
-                        let mut holes = Vec::new();
-                        for v in fields {
-                            st.from.remove(&v);
-                            *st.owned.entry(v).or_default() += 1;
-                            if let Some(&i) = self.field.get(&v) { holes.push((i, v)); }
-                        }
-                        st.holes.insert(y, holes);
                         st.exclusive.insert(y);
+                        let read: Vec<(u32, u32)> = st.field.iter().filter(|((c, _), _)| *c == y).map(|((_, i), f)| (*i, *f)).collect();
+                        for (i, f) in read {
+                            *st.owned.entry(f).or_default() += 1;
+                            st.holes.entry(y).or_default().push(i);
+                        }
                     }
                     self.block(a, st)?;
                 }
@@ -224,23 +243,30 @@ impl Check<'_> {
             }
             Term::Ret(a) => {
                 if let Arg::Var(x) = a { self.consume(&mut st, *x, "ret")?; }
-                self.leaks(&st)
+                match st.owned.iter().filter(|(_, n)| **n > 0).map(|(v, _)| *v).min() {
+                    Some(v) => Err(format!("{} still owns a reference at a return", self.describe(&st, v))),
+                    None => Ok(()),
+                }
             }
             Term::Jmp(j, args) => {
                 let jp = &self.code.jps[*j as usize];
                 for (p, a) in jp.params.iter().zip(args) {
-                    let Arg::Var(y) = a else { continue };
+                    // An erased argument is the scalar `box 0`.
+                    let Arg::Var(y) = a else { st.free.insert(p.x); continue };
                     if let Some(&k) = st.known.get(y) { st.known.insert(p.x, k); }
                     if let Some(&t) = self.shared.get(y) { self.shared.insert(p.x, t); }
                     if !counted(&p.ty) { continue; }
                     if p.borrow {
                         self.use_(&st, *y, "a borrowed join point argument")?;
-                        st.from.insert(p.x, *y);
+                        let v = Self::val(&st, *y);
+                        st.value.insert(p.x, v);
                     } else {
-                        // The cell moves into the join point with its holes.
+                        // The cell moves into the join point with its fields.
                         if let Some(h) = st.holes.remove(y) { st.holes.insert(p.x, h); }
                         if st.exclusive.remove(y) { st.exclusive.insert(p.x); }
-                        self.consume(&mut st, *y, "a join point argument")?;
+                        let moved: Vec<(u32, u32)> = st.field.iter().filter(|((c, _), _)| c == y).map(|((_, i), f)| (*i, *f)).collect();
+                        for (i, f) in moved { st.field.remove(&(*y, i)); st.field.insert((p.x, i), f); }
+                        self.take(&mut st, *y, "a join point argument")?;
                         st.owned.insert(p.x, 1);
                     }
                 }
@@ -254,10 +280,10 @@ impl Check<'_> {
         }
     }
 
-    fn leaks(&self, st: &State) -> Result<(), String> {
-        match st.owned.iter().filter(|(_, n)| **n > 0).map(|(x, _)| *x).min() {
-            Some(x) => Err(format!("x_{x} still owns a reference at a return")),
-            None => Ok(()),
+    fn describe(&self, st: &State, v: u32) -> String {
+        match st.field.iter().find(|(_, f)| **f == v) {
+            Some(((c, i), _)) => format!("field {i} of x_{c}"),
+            None => format!("x_{v}"),
         }
     }
 }
@@ -274,7 +300,10 @@ impl<H: crate::interp::Host> crate::interp::Rt<H> {
         let mut f = 0;
         while f < self.fns.len().min(limit) {
             let fun = &self.fns[f];
-            let checked = matches!(fun.kind, crate::interp::Kind::Ir) && !fun.host && fun.head.as_ref().is_some_and(|h| !h.is_extern());
+            // The borrowing getters' boxed variants return the borrowed element, as the getters do.
+            let getter = matches!(crate::name::name_string(fun.name).strip_suffix("._boxed"),
+                Some("Array.getInternalBorrowed" | "Array.get!InternalBorrowed" | "Array.ugetBorrowed"));
+            let checked = matches!(fun.kind, crate::interp::Kind::Ir) && !fun.host && !getter && fun.head.as_ref().is_some_and(|h| !h.is_extern());
             if checked {
                 let decl = fun.head.as_ref().unwrap().source();
                 let head = unsafe { decode_head(decl) };
