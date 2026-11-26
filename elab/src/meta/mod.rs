@@ -12,6 +12,7 @@ pub mod fvbound;
 pub mod infer;
 pub mod inst;
 pub mod kabstract;
+mod let_to_have;
 pub mod levels;
 pub mod mpool;
 pub(crate) mod projection;
