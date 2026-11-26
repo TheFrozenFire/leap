@@ -553,6 +553,7 @@ impl<C: Core> Elab<C> {
     /// scopes open, no options set, and none of the module's matchers or auxiliary lemmas made yet.
     pub fn new_file(&mut self, module: Name, module_file: bool) {
         self.in_file = true;
+        self.declaration_options.clear();
         self.module = module;
         self.module_file = module_file;
         self.scope = Scope::default();
@@ -808,6 +809,9 @@ impl<C: Core> Elab<C> {
         self.target_height = None;
         let mods = commands[0].arg(0);
         let name = names[0];
+        for &n in names {
+            self.declaration_options.insert(n, (*self.m.opts(), self.scope.options.clone()));
+        }
         let el = el?;
         let ty = crate::env::strip_unexported_mdata(self.m.st(), el.ty);
         let value = crate::env::strip_unexported_mdata(self.m.st(), el.value);
