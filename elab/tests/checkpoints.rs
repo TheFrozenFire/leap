@@ -1428,6 +1428,13 @@ fn offset_check_leaves_the_right_side_alone() {
     check_project(&[("CompPoly", include_str!("fixtures/offset_stuck_instance.lean"))]);
 }
 
+/// An exposed declaration's body is elaborated in the public scope, where a definition whose body is not exposed does
+/// not unfold.
+#[test]
+fn exposed_body_hides_definitions() {
+    check_project(&[("CompPoly", include_str!("fixtures/exposed_body_hides_definitions.lean"))]);
+}
+
 /// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
 /// goals left.
 #[test]
@@ -1570,13 +1577,6 @@ fn guess_lex_tactic_goal_is_cleaned_up() {
 #[test]
 fn partial_fixpoint_hint_outside_parameters() {
     check_project(&[("CompPoly", include_str!("fixtures/partial_fixpoint_hint_context.lean"))]);
-}
-
-/// An exposed declaration's body is elaborated in the public scope, where a definition whose body is not exposed does
-/// not unfold.
-#[test]
-fn exposed_body_hides_definitions() {
-    check_project(&[("CompPoly", include_str!("fixtures/exposed_body_hides_definitions.lean"))]);
 }
 
 /// `#guard_msgs` around an `#eval` that derives the instance it needs restores the scope state the deriving added.
