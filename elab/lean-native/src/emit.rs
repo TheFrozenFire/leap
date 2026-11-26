@@ -1488,7 +1488,7 @@ impl Fun<'_> {
                 // The first alternative in order that covers a tag, as the interpreter picks it.
                 let mut assigned: Vec<(u32, usize)> = Vec::new();
                 let mut default = None;
-                for (i, (c, _)) in alts.iter().enumerate() {
+                for (i, (c, _, _)) in alts.iter().enumerate() {
                     match c {
                         Some(c) if default.is_none() && !assigned.iter().any(|(d, _)| d == c) => assigned.push((*c, i)),
                         None if default.is_none() => default = Some(i),
@@ -1508,7 +1508,7 @@ impl Fun<'_> {
                     self.trap(&msg);
                 }
                 let used: Vec<usize> = assigned.iter().map(|(_, i)| *i).chain(default).collect();
-                for (i, (_, b)) in alts.iter().enumerate() {
+                for (i, (_, _, b)) in alts.iter().enumerate() {
                     if !used.contains(&i) { continue; }
                     self.begin(&labels[i]);
                     self.block(b);
@@ -1670,7 +1670,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
             }
         }
         if let Term::Case(_, _, _, alts) = &*b.term {
-            for (_, b) in alts {
+            for (_, _, b) in alts {
                 arities(b, slots);
             }
         }
