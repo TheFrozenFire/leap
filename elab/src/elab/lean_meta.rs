@@ -4243,7 +4243,19 @@ impl<C: Core> Elab<C> {
             }
             k
         };
-        let named: Vec<crate::name::Name> = types.iter().flat_map(|(t, _, cs)| std::iter::once(*t).chain(cs.iter().map(|(c, _)| *c))).collect();
+        // The names the block declares: its types, constructors and recursors, the nested auxiliary ones (`rec_i`) as
+        // many as a block of the name this branch hides has.
+        let mut named: Vec<crate::name::Name> = types.iter().flat_map(|(t, _, cs)| std::iter::once(*t).chain(cs.iter().map(|(c, _)| *c))).collect();
+        for (t, _, _) in &types {
+            named.push(self.m.st().names.str(*t, "rec"));
+        }
+        if let Some(&(first, _, _)) = types.first() {
+            for i in 1.. {
+                let aux = self.m.st().names.str(first, &format!("rec_{i}"));
+                if !self.m.branch_hides(aux) { break; }
+                named.push(aux);
+            }
+        }
         self.supersede_hidden_names(&named)?;
         let st = self.m.st_ref();
         if types.iter().any(|(_, t, cs)| std::iter::once(t).chain(cs.iter().map(|(_, c)| c)).any(|&e| st.has_fvar(e) || st.has_mvar(e))) {

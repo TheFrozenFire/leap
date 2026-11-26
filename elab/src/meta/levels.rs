@@ -182,11 +182,18 @@ impl Meta {
     /// Lean's `isLevelDefEqAuxImpl`. With `isDefEqStuckEx`, a constraint on a metavariable that cannot be assigned
     /// here is stuck.
     pub fn is_level_defeq(&mut self, lhs: Level, rhs: Level) -> R<bool> {
-        if self.st.lv.same_level(lhs, rhs) {
-            return Ok(true);
-        }
         if let (LNode::Succ(a), LNode::Succ(b)) = (self.st.lv.get(lhs), self.st.lv.get(rhs)) {
             return self.is_level_defeq(a, b);
+        }
+        self.trace_node_before(
+            super::trace::Class::LevelDefEq,
+            |_| Ok(crate::md![super::msg_data::MsgData::Level(lhs), " =?= ", super::msg_data::MsgData::Level(rhs)]),
+            |me| me.is_level_defeq_core(lhs, rhs),
+        )
+    }
+    fn is_level_defeq_core(&mut self, lhs: Level, rhs: Level) -> R<bool> {
+        if self.st.lv.same_level(lhs, rhs) {
+            return Ok(true);
         }
         let (lb, lk) = self.st.lv.offset(lhs);
         let (rb, rk) = self.st.lv.offset(rhs);
@@ -211,6 +218,9 @@ impl Meta {
         if !self.has_assignable_lmvar(lhs) && !self.has_assignable_lmvar(rhs) {
             let is_mvar = |me: &Self, l: Level| matches!(me.st.lv.get(l), LNode::MVar(_));
             if self.cfg.stuck_ex && (is_mvar(self, lhs) || is_mvar(self, rhs)) {
+                self.trace_leaf(super::trace::Class::LevelDefEqStuck, |_| {
+                    crate::md![super::msg_data::MsgData::Level(lhs), " =?= ", super::msg_data::MsgData::Level(rhs)]
+                });
                 return Err(crate::meta::Ex::Stuck);
             }
             return Ok(false);
