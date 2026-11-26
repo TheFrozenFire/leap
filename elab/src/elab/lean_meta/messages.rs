@@ -105,7 +105,7 @@ impl NativeAction {
         let mut lean = false;
         let mut check = |e: &crate::meta::ErrMsg| lean |= e.structure().is_some_and(StructuredMessage::is_lean_data);
         match self {
-            Self::Throw(crate::meta::Msg::Data { data }) => data.for_each_captured(&mut check),
+            Self::Throw(crate::meta::Msg::Data { data, .. }) => data.for_each_captured(&mut check),
             Self::Hint(message, _) => check(message),
             Self::Text(_) | Self::Throw(_) | Self::Ambiguity(_) | Self::Rewrite { .. } => {}
         }
