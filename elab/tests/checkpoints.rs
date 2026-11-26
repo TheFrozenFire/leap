@@ -1609,3 +1609,9 @@ fn key_names_read_back() {
 fn erased_variable_without_ascription() {
     check_project(&[("CompPoly", include_str!("fixtures/erased_unannotated.lean"))]);
 }
+
+/// Lean code's `elabTerm` resolves names in its Core reader's `currNamespace`.
+#[test]
+fn lean_code_elaborates_in_its_namespace() {
+    check_project(&[("Aeneas", include_str!("fixtures/caller_namespace.lean"))]);
+}
