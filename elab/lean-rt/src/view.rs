@@ -429,6 +429,15 @@ impl<T> Obj<Array<T>> {
     pub fn push(self, v: Obj<T>) -> Self {
         unsafe { crate::prims::array::push(self.erase(), v.erase()).cast() }
     }
+    /// `Array.insertIdx`: insert `v` at `i`, moving the suffix right.
+    pub fn insert(self, i: usize, v: Obj<T>) -> Self {
+        unsafe { crate::prims::array::insert_core(self.erase(), i, v.erase()).cast() }
+    }
+    /// `Array.eraseIdx`: remove element `i` and return its owned reference.
+    pub fn remove(self, i: usize) -> (Self, Obj<T>) {
+        let (array, value) = crate::prims::array::remove_core(self.erase(), i);
+        unsafe { (array.cast(), value.cast()) }
+    }
     /// `Array.set!` without its panic: element `i` replaced by `v` (in place when exclusive) when the array has one.
     pub fn set(self, i: usize, v: Obj<T>) -> Self {
         unsafe { crate::prims::array::set_core(self.erase(), i, v.erase()).cast() }
