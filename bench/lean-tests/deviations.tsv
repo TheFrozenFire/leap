@@ -1,0 +1,4 @@
+elab/KyleAlg.lean	DAG sizes measured by pointer identity depend on the runtime's sharing, not on Lean's semantics.
+elab/inductive_rec_proj.lean	Our kernel refuses projections out of indexed families (Gregor's decision, lean4#14977).
+elab/kernelProjSname.lean	Our kernel installs no unchecked declarations, which the test relies on.
+elab/snapshotTree.lean	The language server's incremental snapshot tree, an internal structure of Lean's frontend, not of the language.
