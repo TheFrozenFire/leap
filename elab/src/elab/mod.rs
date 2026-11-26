@@ -493,6 +493,8 @@ pub struct Elab<C: Core> {
     compile_queue: Vec<CompileGroup>,
     /// The declaration's `afterCompilation` attributes, in source order.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
+    /// Definition ranges to publish after the declaration's compilation and attributes.
+    after_compile_ranges: smallvec::SmallVec<[(Name, Syntax, command::DeclarationInput); 1]>,
     /// Declarations whose class reducibility is checked after compilation-time attributes.
     class_def_checks: Vec<(Name, Syntax)>,
     /// The options each of the module's declarations was made under, native and Lean's: its realizations run under
@@ -822,6 +824,7 @@ impl<C: Core> Elab<C> {
             aux_decls: ModuleList::new(&module_marks, ListKind::Declarations),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
+            after_compile_ranges: Default::default(),
             class_def_checks: Vec::new(),
             declaration_options: Default::default(),
             inline_marks: Vec::new(),
