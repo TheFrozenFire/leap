@@ -3736,6 +3736,14 @@ impl<C: Core> Elab<C> {
         result
     }
 
+    pub(super) fn constructor_first(&mut self, cfg: &Stx, goals: &[u32]) -> R<bool> {
+        if cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0 {
+            return Ok(false);
+        }
+        let value = self.eval_tactic_config(cfg, goals, "Leap.constructorFirst")?;
+        Ok(unbx(value.0) != 0)
+    }
+
     pub(super) fn omega_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::omega_tac::OmegaConfig> {
         use super::omega_tac::OmegaConfig;
         if cfg.nargs() == 0 || (cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0) {

@@ -1239,6 +1239,7 @@ pub struct UndoneBelow(Vec<(u32, u32)>, Vec<(u32, u32)>);
 pub struct DepthScope {
     saved: Saved,
     allow_level_assign: bool,
+    id: u64,
 }
 
 /// The engine's settings of the running Lean task, which each task has of its own as a thread of its own has in stock
@@ -1780,6 +1781,7 @@ impl Meta {
         self.undo_floors.push((self.undo_epoch, 0));
         crate::shared::clear_vec(&mut self.postponed);
         self.depth = 0;
+        self.native_mctx_scopes.clear();
         self.allow_level_assign = false;
         self.transparency = Transparency::Default;
         self.cfg = defeq::Cfg::default();
@@ -1808,6 +1810,7 @@ impl Meta {
         self.lctx = Ctx(0);
         crate::shared::clear_vec(&mut self.postponed);
         self.depth = 0;
+        self.native_mctx_scopes.clear();
         self.allow_level_assign = false;
         self.transparency = Transparency::Default;
         self.cfg = defeq::Cfg::default();
@@ -3345,14 +3348,15 @@ impl Meta {
             mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32, exponents: None };
         let allow_level_assign = std::mem::replace(&mut self.allow_level_assign, false);
         self.next_native_mctx_scope += 1;
-        self.native_mctx_scopes.push(self.next_native_mctx_scope);
+        let id = self.next_native_mctx_scope;
+        self.native_mctx_scopes.push(id);
         self.depth += 1;
-        DepthScope { saved, allow_level_assign }
+        DepthScope { saved, allow_level_assign, id }
     }
 
     /// Leave the scope: its assignments are undone, its metavariables stay made (`withNewMCtxDepth`).
     pub fn exit_depth_scope(&mut self, scope: DepthScope) {
-        self.native_mctx_scopes.pop();
+        assert_eq!(self.native_mctx_scopes.pop(), Some(scope.id));
         self.depth -= 1;
         self.allow_level_assign = scope.allow_level_assign;
         self.go_to_trail(scope.saved);
@@ -3454,5 +3458,25 @@ mod find_tests {
         let found = m.find_revision().0.clone();
         m.reset();
         assert!(!Rc::ptr_eq(&found, m.find_revision().0));
+    }
+}
+
+#[cfg(test)]
+mod depth_scope_tests {
+    use super::*;
+
+    #[test]
+    fn declaration_resets_drop_native_depth_scopes() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let _scope = m.enter_depth_scope();
+        assert_eq!(m.native_mctx_scopes.len(), 1);
+        m.reset_settings();
+        assert_eq!(m.depth, 0);
+        assert!(m.native_mctx_scopes.is_empty());
+
+        let _scope = m.enter_depth_scope();
+        m.reset();
+        assert_eq!(m.depth, 0);
+        assert!(m.native_mctx_scopes.is_empty());
     }
 }

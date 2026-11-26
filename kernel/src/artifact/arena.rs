@@ -560,8 +560,9 @@ pub(super) fn read_terms(
     rows: &mut Rows,
     declaration_blocks: &[u32],
     declaration_arities: &[usize],
-) -> Result<Vec<Needs>> {
+) -> Result<(Vec<Needs>, Needs)> {
     let mut needs = Vec::new();
+    let mut literals = Needs::default();
     let count = reader.count(1)?;
     let mut i = 0;
     while i < count {
@@ -614,10 +615,12 @@ pub(super) fn read_terms(
             }
             8 => {
                 required.nat = true;
+                literals.nat = true;
                 Node::Nat(Arc::new(read_nat(reader)?))
             }
             9 => {
                 required.string = true;
+                literals.string = true;
                 Node::Str(Arc::new(reader.text()?.into()))
             }
             _ => return Err("invalid kernel artifact term tag".into()),
@@ -631,5 +634,5 @@ pub(super) fn read_terms(
         needs.push(required);
         i += 1;
     }
-    Ok(needs)
+    Ok((needs, literals))
 }
