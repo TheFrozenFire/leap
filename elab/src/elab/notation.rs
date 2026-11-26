@@ -1049,7 +1049,6 @@ impl<C: Core> Elab<C> {
             Ok(u) => u,
             Err(ex) => {
                 let Some(expected) = expected.filter(|_| !ex.is_runtime()) else { return Err(ex); };
-                use crate::meta::msg_data::MsgData;
                 if self.m.is_prop(expected)? {
                     return self.throw_msg(crate::md![
                         "numerals are data in Lean, but the expected type is a proposition",
