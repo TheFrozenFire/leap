@@ -178,7 +178,7 @@ impl<C: Core> Elab<C> {
         let mut type_new = type_new;
         for i in 0..alts.len() {
             let num = alt_num_params[i];
-            let t = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(type_new));
+            let t = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(type_new))?;
             let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { return err("unexpected type at MatcherApp.addArg") };
             let saved = self.m.lctx();
             let r = (|| {
@@ -187,7 +187,7 @@ impl<C: Core> Elab<C> {
                     return err(format!("unexpected matcher application, alternative must have {num} parameters"));
                 }
                 let d = self.instantiate_forall(d, &xs)?;
-                let (x, _) = self.forall_bounded(d, 1);
+                let (x, _) = self.forall_bounded(d, 1)?;
                 let alt = self.m.mk_lambda(&x, alt_body)?;
                 let r = if refined {
                     true
@@ -310,9 +310,9 @@ impl<C: Core> Elab<C> {
                         let unit = self.cnst(unit, &[]);
                         alt_type = self.instantiate_forall(alt_type, &[unit])?;
                     }
-                    let (ys2, t) = self.forall_bounded(alt_type, sinfo.num_overlaps as usize);
-                    let (ys3, t) = self.forall_bounded(t, num_discr_eqs);
-                    let (ys4, alt_type) = self.forall_bounded(t, extra);
+                    let (ys2, t) = self.forall_bounded(alt_type, sinfo.num_overlaps as usize)?;
+                    let (ys3, t) = self.forall_bounded(t, num_discr_eqs)?;
+                    let (ys4, alt_type) = self.forall_bounded(t, extra)?;
                     let mut alt_params = args.clone();
                     alt_params.extend(ys3.iter().copied());
                     let alt = self.instantiate_lambda(a.alts[i], &alt_params)?;
@@ -354,8 +354,8 @@ impl<C: Core> Elab<C> {
                         names.push(n);
                         l = b;
                     }
-                    let (xs, t) = self.forall_bounded_named(alt_types[i], a.alt_num_params[i], &names);
-                    let (ys4, alt_type) = self.forall_bounded(t, extra);
+                    let (xs, t) = self.forall_bounded_named(alt_types[i], a.alt_num_params[i], &names)?;
+                    let (ys4, alt_type) = self.forall_bounded(t, extra)?;
                     let alt = self.instantiate_lambda(a.alts[i], &xs)?;
                     let fvars = AltFVars { args: xs.clone(), fields: xs.clone(), overlaps: Vec::new(), discr_eqs: Vec::new(), extra_eqs: ys4.clone() };
                     let alt = on_alt(self, i, alt_type, &fvars, alt)?;
@@ -478,7 +478,7 @@ impl<C: Core> Elab<C> {
         for (k, &x) in alt_auxs.iter().enumerate().take(a.alt_num_params.len()) {
             let t = self.m.fdecl(self.m.fvar_id(x)).ty;
             let n = a.alt_num_params[k];
-            let (fvs, body) = self.forall_bounded(t, n);
+            let (fvs, body) = self.forall_bounded(t, n)?;
             if fvs.len() != n {
                 return err("failed to transfer argument through matcher application, alt type must be a telescope");
             }

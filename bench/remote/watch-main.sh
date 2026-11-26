@@ -87,8 +87,11 @@ main() {
     # The validation VMs also serve the other lanes' shared, worker and worker-xl jobs (the daily Lean tests, the
     # dependency run's parts), only between validations: a validation does not start while one of theirs waits as a
     # priority lease (an ordinary one becomes one after an hour).
+    # A bisection (validate-bisect-SHORT) leases its probes one after another: the validation waits for the whole of it,
+    # not only while a probe waits.
     yield=
     for role in shared worker worker-xl; do ! priority_waiting "$role" || yield=$role; done
+    ! systemctl --user list-units --state=active --plain --no-legend 'validate-bisect-*' | grep -q . || yield=bisection
     if [ -n "$yield" ]; then
       [ "$yield_said" = "$yield" ] || echo "not starting a validation while a $yield job waits for a VM"
       yield_said=$yield
