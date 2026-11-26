@@ -24,7 +24,7 @@ pub struct Module {
 
 impl Module {
     pub fn open(&self) -> Artifact {
-        Artifact::map(&self.path).unwrap_or_else(|e| panic!("{}: {e}", self.header.module))
+        Artifact::map(&self.path, &self.hash).unwrap_or_else(|e| panic!("{}: {e}", self.header.module))
     }
 }
 
@@ -186,6 +186,10 @@ impl DependencySet {
         std::fs::write(staging.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
         std::fs::write(staging.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
         DependencySet::load(&staging);
+        // The artifacts enter the set's store here; the base's entered its own.
+        for (module, hash) in modules {
+            Artifact::open(&artifacts, hash).and_then(|a| a.verify()).unwrap_or_else(|e| panic!("{module}: {e}"));
+        }
         std::fs::rename(&staging, dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     }
 }

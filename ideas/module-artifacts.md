@@ -15,6 +15,7 @@ A header, a section directory and the sections. Sections start on 64-byte bounda
 - **Header.** The magic `leapmod`, the format version, the toolchain identity (the Lean version the stack implements, the fingerprint of the elaborator's data schema and the kernel section's format version), the module name, and the module's origin: built from source, or a stand-in. Then the manifest: the module's whole import closure in canonical order (Kahn's topological order, ties broken by module name), each entry the module name and its artifact hash, with each direct import's flags (`private`, `all`, `meta`).
 - **Directory.** For each section, its kind, offset, length and BLAKE3 hash.
 - **Address.** The artifact hash is BLAKE3 over the header and the directory. The directory includes each section's hash, so the artifact hash pins every byte, and through the manifest the artifacts of every import. Two artifacts with one hash are the same module output, built over the same imports.
+- **Checking.** A store's artifacts are checked against their hashes where they enter it from elsewhere (a dependency set's write, a checkpoint's restore from another process's store), and readers take a store's files as named: a build maps its dependencies' sections and reads their headers without hashing them, and skips the manifest, which only a restore compares. The kernel checks its own section's hash when it imports one.
 
 | section | written and read by | content | importing it |
 | --- | --- | --- | --- |
