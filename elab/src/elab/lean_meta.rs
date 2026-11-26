@@ -2661,7 +2661,7 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
         let images = set.modules.iter().zip(&data).map(|(m, d)| (m.header.module.clone(), DependencyImage {
             path: m.path.clone(), hash: m.hash,
             imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
-            is_module: d.visibility["module"].as_bool().expect("a module's visibility header"),
+            is_module: d.is_module(),
         })).collect();
         Some(std::rc::Rc::new(images))
     }).clone())
