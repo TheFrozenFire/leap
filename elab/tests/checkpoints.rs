@@ -1453,3 +1453,9 @@ fn macro_trace_messages_are_traced() {
 fn eta_arguments_take_fresh_names() {
     check_project(&[("CompPoly", include_str!("fixtures/eta_arg_fresh_name.lean"))]);
 }
+
+/// GuessLex's tactic runs on a recursive call's goal after `MVarId.cleanup`.
+#[test]
+fn guess_lex_tactic_goal_is_cleaned_up() {
+    check_project(&[("CompPoly", include_str!("fixtures/guess_lex_cleanup.lean"))]);
+}
