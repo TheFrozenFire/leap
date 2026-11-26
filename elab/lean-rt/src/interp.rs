@@ -2625,6 +2625,18 @@ mod tests {
     }
 
     #[test]
+    fn reference_equality_uses_cell_identity() {
+        let mut rt = Rt::new(TestHost);
+        let left = unsafe { Obj::from_raw(alloc_cell(REF, bx(1), bx(0))) };
+        let right = unsafe { Obj::from_raw(alloc_cell(REF, bx(1), bx(0))) };
+        let equal = crate::prims::sys::ref_ptr_eq::<TestHost>().imp;
+        let left = left.borrow().raw() as u64;
+        let right = right.borrow().raw() as u64;
+        assert_eq!(equal(&mut rt, &[0, 0, left, left, 0]).unwrap(), 1);
+        assert_eq!(equal(&mut rt, &[0, 0, left, right, 0]).unwrap(), 0);
+    }
+
+    #[test]
     fn reference_writes_retain_escaped_values_and_propagate_retention_errors() {
         struct Retaining { calls: usize, fail: bool }
         impl Host for Retaining {

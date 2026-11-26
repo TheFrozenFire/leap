@@ -111,7 +111,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_ptr_eq(rt, _s: Erased, _t: Erased, r1: Ref, r2: Ref, _w: Erased) -> bool {
-        Ok(unsafe { *cell_val(r1.raw()) == *cell_val(r2.raw()) })
+        Ok(r1.same(r2))
     }
 }
 
