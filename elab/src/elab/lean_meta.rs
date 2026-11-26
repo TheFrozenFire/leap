@@ -1788,7 +1788,14 @@ impl<C: Core> Meta<C> {
                 if !is_scalar(traces) {
                     inc(traces);
                     let traces = env::State(traces);
-                    let reference = syntax::of_lean(&mut self.rt.host, stx);
+                    let reference = match syntax::of_lean(&mut self.rt.host, stx) {
+                        Ok(reference) => reference,
+                        Err(Trap(message)) => {
+                            dec(r);
+                            dec(stx);
+                            return Err(MacroError { message, at: None });
+                        }
+                    };
                     let lctx = self.rt.elab().m.lctx();
                     let emitted = messages::run_frame(&mut self.rt, &reference, lctx, &[], |rt, spec| {
                         let f = fun(rt, "Leap.macroTraces");
