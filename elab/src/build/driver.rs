@@ -189,7 +189,15 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     } else { 0 };
     let mut phase = crate::instr::raw();
     let set = super::deps::DependencySet::load(deps_set).within(export);
-    let layout = Layout::new(&set, export, project);
+    // A probe builds its module from source, over the set below it.
+    let (set, layout) = if crate::tactic_dump::enabled() {
+        let set = set.without(&only[0]);
+        let layout = Layout::probe(&set, export, project);
+        (set, layout)
+    } else {
+        let layout = Layout::new(&set, export, project);
+        (set, layout)
+    };
     let selected = layout.closure(only);
     let mut stripe = Stripe::from_env();
     let (order, mut lane) = stripe.as_ref().map_or_else(
@@ -452,6 +460,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
                 reason: row["reason"].as_str().unwrap_or("using checked stock stand-in").into() }
         } else if toolchain {
             Status::Failed { stage: "stand-in", command: None, line: None, kind: None, reason: "a module of the toolchain: stock's".into() }
+        } else if layout.sourceless[k] {
+            Status::Failed { stage: "stand-in", command: None, line: None, kind: None, reason: "a probe's import without source: stock's".into() }
         } else {
             recovery.enter(m, Phase::Build);
             // Messages Lean code logged outside a module's commands are not the module's.
@@ -468,7 +478,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         };
         present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
-        if !crate::tactic_dump::enabled() && matches!(s, Status::Failed { .. } | Status::Incompatible { .. }) {
+        // A probe's own module reports its failure; its imports without source are stock's.
+        if (!crate::tactic_dump::enabled() || layout.sourceless[k]) && matches!(s, Status::Failed { .. } | Status::Incompatible { .. }) {
             let r = if let Some(cause) = failure.and_then(|f| f.stand_in.as_ref()) {
                 Err(format!("{} installing stock stand-in: {}", cause.stage(), cause.reason()))
             } else {
