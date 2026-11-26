@@ -466,7 +466,8 @@ impl<C: Core> Elab<C> {
             self.pend_entry(crate::record::Record::StructuralRec { name: p.name, rec_arg_pos: pos as u32 });
             let su = self.smart_unfolding_pre_def(&p, pos)?;
             group.realizations.extend([SaveOptions(su.name), Enable(su.name)]);
-            self.add_non_rec(su, target, Block::Alone, true, false, false)?;
+            // `addSmartUnfoldingDef`: `addNonRec … (cleanupValue := true)`.
+            self.add_non_rec(su, target, Block::Alone, true, false, true)?;
         }
         group.realizations.extend(names.iter().copied().map(SaveOptions));
         group.realizations.extend(names.into_iter().map(Enable));

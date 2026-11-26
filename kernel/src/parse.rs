@@ -213,6 +213,8 @@ pub struct Input {
     clique: Option<Clique>,
     /// The module views of a file build.
     views: views::ModuleViews,
+    /// Value fingerprints computed so far (`declaration::fingerprint_of`).
+    pub(crate) fingerprints: crate::declaration::Fingerprints,
 }
 /// Definition records sharing an `all` list of several names, which Lean
 /// adds as one unsafe or partial mutual block. Members follow each other
@@ -270,6 +272,7 @@ impl Input {
             string_package: false,
             clique: None,
             views: views::ModuleViews::default(),
+            fingerprints: Default::default(),
         }
     }
     #[inline]
@@ -2000,7 +2003,16 @@ mod tests {
         let list_type = r#"{"ie":1000000000013,"app":{"fn":1000000000012,"arg":1000000000006}}"#;
         let string_decl = string_decl.replace(r#""value":1000000000003"#, r#""value":1000000000013"#);
         generated = generated.replace(list_type, &format!("{list_type}\n{string_decl}"));
-        generated = generated.replace(r#""body":1000000000015"#, r#""body":1000000000009"#);
+        // String.ofList data := List.cons Char (Char.ofNat Nat.zero) data, a constructor-headed spine.
+        let of_list_body = r#"{"ie":1000000000210,"const":{"name":60,"us":[0]}}
+{"ie":1000000000211,"const":{"name":1000000000011,"us":[]}}
+{"ie":1000000000212,"app":{"fn":1000000000211,"arg":1000000000015}}
+{"ie":1000000000213,"app":{"fn":1000000000210,"arg":1000000000006}}
+{"ie":1000000000214,"app":{"fn":1000000000213,"arg":1000000000212}}
+{"ie":1000000000215,"app":{"fn":1000000000214,"arg":1000000000009}}
+"#;
+        generated = generated.replace(r#"{"ie":1000000000016,"#, &format!(r#"{of_list_body}{{"ie":1000000000016,"#));
+        generated = generated.replace(r#""body":1000000000015"#, r#""body":1000000000215"#);
         // The support signatures are exact; the recursor must remain stuck on the literal.
         generated.push_str(r#"{"ie":1000000000200,"const":{"name":63,"us":[2,0]}}
 {"ie":1000000000201,"lam":{"name":0,"type":1000000000013,"body":336,"binderInfo":"default"}}

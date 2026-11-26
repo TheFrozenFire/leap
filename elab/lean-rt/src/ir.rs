@@ -284,13 +284,15 @@ impl<R: Resolve> Dec<'_, R> {
     unsafe fn ctor_info(&mut self, o: O) -> CtorInfo {
         unsafe {
             let name = ctor_get(o, 0);
-            CtorInfo {
+            let info = CtorInfo {
                 name,
                 cidx: nat(ctor_get(o, 1)),
                 size: nat(ctor_get(o, 2)),
                 usize: nat(ctor_get(o, 3)),
                 ssize: nat(ctor_get(o, 4)),
-            }
+            };
+            crate::view::check_layout(&info);
+            info
         }
     }
     unsafe fn expr(&mut self, e: O) -> Expr {

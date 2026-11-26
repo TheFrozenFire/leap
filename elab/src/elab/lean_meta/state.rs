@@ -144,10 +144,18 @@ pub struct Version<P> {
     pub pending: (usize, super::boundary::NativeTermState),
 }
 
-impl<P> Version<P> {
+impl<P: Clone> Version<P> {
     /// Whether the version skips the engine's metavariable `j` (`declared`).
     fn skipped(&self, j: u32) -> bool {
         skipped(self.mvars, &self.declared, j)
+    }
+
+    /// The version with a reference of its own to its context.
+    fn retained(&self) -> Self {
+        inc(self.obj);
+        Version { obj: self.obj, point: self.point.clone(), seq: self.seq, mvars: self.mvars, open: self.open.clone(),
+            lmvars: self.lmvars.clone(), lopen: self.lopen.clone(), llog: self.llog, depth: self.depth,
+            declared: self.declared.clone(), renamed: self.renamed.clone(), pending: self.pending.clone() }
     }
 }
 
@@ -1070,6 +1078,49 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     let old = rt.host.sync.versions.remove(1);
     dec(old.obj);
     Ok(r)
+}
+
+/// A native step that Lean code called (`Simp.Methods.discharge?` from a simproc) runs in its caller's context, the
+/// top version: stock threads one metavariable context through the caller, the step and the Lean callbacks the step
+/// makes. The step's native simp callbacks continue that context, as a callback continues the last one's
+/// (`callback_context`): the caller's frame is made the last callback frame. Returns the caller's frame's base, which
+/// the frames continuing it keep (`callback_context_after`).
+pub(super) fn continue_caller_in_callbacks<C: Core>(rt: &mut Rt<MetaHost<C>>) -> u64 {
+    if let Some(old) = rt.host.sync.callback.take() { old.release(); }
+    let (el, sync) = rt.host.elab_and_sync();
+    let top = sync.versions.last().expect("the caller's frame");
+    let frame = top.point.as_ref().map(|point| {
+        let undone = el.m.undone_below(C::point_saved(point));
+        CallbackFrame { versions: vec![sync.versions[0].retained(), top.retained()], depth: sync.depth, undone }
+    });
+    sync.callback = frame;
+    sync.versions[0].seq
+}
+
+/// After a step that `continue_caller_in_callbacks` started (the caller's frame cut back to its versions at the
+/// call): the last context of the callbacks that continued the caller's, `base` the caller's frame's base, when the
+/// engine still extends it (no restore since went below it), made the caller's frame's top version. The step's
+/// write-back adds to it what the engine did since, so the caller gets what the callbacks' Lean code declared and
+/// assigned and has not dropped itself. `None` when no callback continued the caller's context: the caller's context
+/// at the call is the one to add to.
+pub(super) fn callback_context_after<C: Core>(rt: &mut Rt<MetaHost<C>>, base: u64, caller: O) -> Option<O> {
+    let frame = rt.host.sync.callback.take()?;
+    let top = frame.versions.last().expect("a callback frame's last version");
+    let m = &rt.host.elab_ref().m;
+    let continued = frame.versions[0].seq == base && top.obj != caller && top.depth == m.mctx_depth() as usize
+        && top.point.as_ref().is_some_and(|p| m.grew_since(C::point_saved(p), &frame.undone));
+    if !continued {
+        frame.release();
+        return None;
+    }
+    let CallbackFrame { mut versions, .. } = frame;
+    let last = versions.pop().expect("a callback frame's last version");
+    for v in versions { dec(v.obj); }
+    let m = last.obj;
+    inc(m);
+    rt.host.sync.versions.push(last);
+    rt.host.sync.scanned_revision = None;
+    Some(m)
 }
 
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
