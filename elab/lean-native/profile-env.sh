@@ -31,6 +31,6 @@ for l in open('$S/verif-elab/corpus.jsonl'):
 fi
 case $P in aeneas) src=$S/aeneas-lib/backends/lean;; comppoly) src=$S/projects/CompPoly;; compstark) src=$S/projects/CompStark;; esac
 if [ $# -gt 0 ]; then
-  "$bin" build "$src" "$S/verif-elab/$P-env/modules" "$S/verif-elab/$P-env/meta" "$S/parse/stock/$P/export.jsonl" "$work/build" "$@" > "$work/build.log" 2>&1
+  "$bin" build "$src" "$S/deps/$P" "$S/verif-elab/$P-env/modules" "$S/verif-elab/$P-env/meta" "$S/parse/stock/$P/export.jsonl" "$work/build" "$@" > "$work/build.log" 2>&1
 fi
 echo "$(wc -l < "$LEAP_NATIVE_HOT_OUT") functions ran"

@@ -1610,8 +1610,10 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 continue;
             }
         }
+        let lean_name = super::syntax::native_name(&mut rt.host, k);
+        let order = super::handles::lmvar_order(&mut rt.host, lean_name);
         set_depth(rt, lean_depth);
-        let l = rt.elab().m.new_lmvar();
+        let l = rt.elab().m.new_lean_lmvar(order);
         set_depth(rt, depth);
         let j = match rt.elab().m.st_ref().lv.get(l) {
             crate::level::LNode::MVar(j) => j,
