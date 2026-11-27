@@ -3,20 +3,22 @@
 
 A build trace (`trace.jsonl` in a file build's output directory) lists the build's units of work, one JSON object per
 line: `{"unit", "module", "stage", "instructions", "after": [unit...], "resource": null|name}`, plus optional
-`"perModule": true`. Stages: `startup`, `elaborate`, `check`, `compile`, `write` are units of the dependency graph;
-`restore` records are not units but the cost of installing MODULE in a process that did not build it.
+`"perModule": true`. Stages: `startup`, `elaborate`, `check`, `compile`, `write` and `restore` are units of the dependency
+graph; `kernel-import` records are not units but the cost of installing MODULE's kernel section in a process that did
+not build it.
 
 The span is the makespan in instructions of a deterministic list schedule of the trace on CORES cores: whenever a core
 is free, it runs the ready unit with the longest instruction path to the end of the build (ties by unit name) whose
 resource no running unit holds, on the lowest-numbered free core. A unit occupies one core for its instructions plus
 what its process costs to set up: a lanes build runs each module in a process of its own, forked from the process that
-loaded the dependencies, so an `elaborate` unit also pays the `perModule` startup (a process's own setup) and the
-`restore` records of every module its module imports, directly or not. The span falls to total/CORES when the build
-parallelizes and to its critical path when it serializes.
+loaded the dependencies (the zygote), so an `elaborate` unit also pays the `perModule` startup (a process's own setup)
+and the `kernel-import` records of every module its module imports, directly or not. The zygote installs each module
+the build's others import once, before it forks their processes: those `restore` units hold its resource, `zygote`,
+one at a time. The span falls to total/CORES when the build parallelizes and to its critical path when it serializes.
 
 A span can also weigh units otherwise than by their user instructions, for comparing models of the speed number with
 wall time (validation's full builds against stock's): `weigh` gives a record's weight, or None for one without the data it needs
-(native compiles in child processes, startup, restores), which then counts its instructions scaled by the weighed
+(native compiles in child processes, startup, restores, kernel imports), which then counts its instructions scaled by the weighed
 records' weight per instruction. CPU_TIME weighs by the user and kernel CPU time the trace records per unit.
 
 stock_trace gives stock Lean's trace from its per-module instructions (a baseline.jsonl) on the import graph of the
@@ -47,7 +49,7 @@ class Unit:
 @dataclass
 class Trace:
     units: dict
-    restore: dict
+    kernel_import: dict
     per_module: int
 
 
@@ -65,9 +67,10 @@ def CPU_TIME(r):
 
 
 def in_lanes(t):
-    """T as lanes build it: each lane has its own main thread and kernel worker, so no unit waits for a resource."""
+    """T as lanes build it: each lane has its own main thread and kernel worker, so no unit waits for those resources."""
     for u in t.units.values():
-        u.resource = None
+        if u.resource in ('main', 'kernel'):
+            u.resource = None
     return t
 
 
@@ -82,11 +85,11 @@ def trace(records, weigh=INSTRUCTIONS):
     measured = [(w, r['instructions']) for w, r in zip(weights, records) if w is not None]
     assert measured, 'no record of the trace has what its weight needs'
     scale = sum(w for w, _ in measured) / max(1, sum(n for _, n in measured))
-    units, restore, per_module, charged = {}, {}, 0, set()
+    units, kernel_import, per_module, charged = {}, {}, 0, set()
     for r, w in zip(records, weights):
         w = round(r['instructions'] * scale) if w is None else w
-        if r['stage'] == 'restore':
-            restore[r['module']] = w
+        if r['stage'] == 'kernel-import':
+            kernel_import[r['module']] = w
         elif r.get('perModule'):
             per_module += w
             charged.add(r['unit'])
@@ -98,7 +101,7 @@ def trace(records, weigh=INSTRUCTIONS):
         for a in u.after:
             assert a in units, f'{u.name} is after unknown unit {a}'
             units[a].successors.append(u.name)
-    return Trace(units, restore, per_module)
+    return Trace(units, kernel_import, per_module)
 
 
 def stock_trace(baseline, export, weigh=INSTRUCTIONS):
@@ -156,10 +159,11 @@ def module_imports(t):
 
 
 def setup(t, u, imports):
-    """What unit U's process costs to set up in T: an elaborate unit's process starts and restores its module's imports."""
+    """What unit U's process costs to set up in T: an elaborate unit's process starts and installs the kernel sections of
+    its module's imports."""
     if u.stage != 'elaborate':
         return 0
-    return t.per_module + sum(t.restore.get(m, 0) for m in imports.get(u.module, ()))
+    return t.per_module + sum(t.kernel_import.get(m, 0) for m in imports.get(u.module, ()))
 
 
 def span(t, cores=CORES):
