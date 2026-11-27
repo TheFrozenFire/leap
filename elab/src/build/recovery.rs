@@ -518,8 +518,7 @@ mod lanes {
         let layout = super::super::layout::Layout::new(&super::super::deps::DependencySet::load(p(1)).within(p(2)), p(2), p(0));
         let selected = layout.closure(&targets.only);
         let lane_set = super::Lanes { count: lanes, root: root.clone(), checkpoints, names: layout.names };
-        let code = super::super::driver::build_lanes(p(0), p(1), p(2), p(3), p(4), out, &targets.only, targets.parser_bootstrap,
-            targets.lake_workspace, targets.toolchain, &lane_set);
+        let code = super::super::driver::build_lanes(p(0), p(1), p(2), p(3), p(4), out, &targets, &lane_set);
         let super::Lanes { checkpoints, names, .. } = lane_set;
         // Every lane ended: a module none published (every lane that could build it ended for good) still gets its row.
         super::super::checkpoint::publish_unbuilt(&checkpoints, &names, &selected,
