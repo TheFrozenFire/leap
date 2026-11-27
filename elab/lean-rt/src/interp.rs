@@ -436,6 +436,8 @@ impl<H: Host> std::ops::IndexMut<usize> for Functions<H> {
 
 /// What the interpreter asks of its host: the meaning of external objects (store handles).
 pub trait Host: Sized {
+    /// Whether this runtime is building the toolchain from its bootstrap parsers.
+    fn is_stage0(&self) -> bool { false }
     /// Native context in which newly allocated mutable cells may retain external handles.
     fn cell_context(_: &mut Rt<Self>) -> usize { 0 }
     /// An owned value that can outlive the current native context, from a borrowed value about to replace `previous`
