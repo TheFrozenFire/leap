@@ -212,6 +212,12 @@ fn async_steps_report_after_their_command() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
 }
 
+/// Parallel tactic suggestions can share pending task results through references across runtimes.
+#[test]
+fn parallel_tactic_suggestions_share_pending_tasks() {
+    check_project(&[("CompPoly", include_str!("fixtures/parallel_tactic_pending_tasks.lean"))]);
+}
+
 /// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
 #[test]
 fn nested_command_returns_async_messages_to_lean() {
@@ -320,6 +326,14 @@ fn aesop_branches_keep_only_their_records() {
 #[test]
 fn reset_extra_mod_uses_allows_recording_again() {
     assert_eq!(extra_mod_use_modules(include_str!("fixtures/reset_extra_mod_uses.lean")), ["Init.Data.List.Basic"]);
+}
+
+/// A forwarded declaration gives the module an epoch of its own before `include_str` evaluates a path in a
+/// temporary environment.
+#[test]
+fn evaluated_file_paths_discard_their_records() {
+    let modules = extra_mod_use_modules(include_str!("fixtures/extra_mod_uses_include_str.lean"));
+    assert!(!modules.iter().any(|module| module == "Init.System.FilePath"), "{modules:?}");
 }
 
 fn extra_mod_use_modules(source: &str) -> Vec<String> {
@@ -1615,6 +1629,19 @@ fn infer_type_cache_keeps_transparency() {
     check_project(&[("Aeneas", include_str!("fixtures/infer_type_cache_transparency.lean"))]);
 }
 
+/// Unification's quick check compares terms as Lean's `Expr.eqv` does, up to binder names: one `Meta.isDefEq` node.
+#[test]
+fn defeq_quick_ignores_binder_names() {
+    check_project(&[("Aeneas", include_str!("fixtures/defeq_quick_binder_names.lean"))]);
+}
+
+/// A declaration's body context strips its locals' type annotations under the same FVarIds, so instance answers the
+/// header found are cached for the body, with the header's binder names.
+#[test]
+fn synth_cache_spans_cleaned_locals() {
+    check_project(&[("Aeneas", include_str!("fixtures/synth_cache_cleaned_locals.lean"))]);
+}
+
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
 #[test]
 fn prop_former_inductive_has_no_no_confusion() {
@@ -1943,7 +1970,7 @@ fn extra_mod_uses_of_simproc_nested_simps() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_simproc_nested_simp.lean"))]);
 }
 
-/// `syntax` evaluates its priority in the command's exporting view.
+/// `syntax` evaluates its priority in its exporting view, `macro` and `notation` theirs at the command's.
 #[test]
 fn extra_mod_uses_of_syntax_priorities() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_syntax_prio.lean"))]);
@@ -2007,4 +2034,11 @@ fn macro_stack() {
 #[test]
 fn syntax_command_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/syntax_command_traces.lean"))]);
+}
+
+/// Lean code's `Kernel.check` runs the kernel on the term itself, and a refusal is the kernel's structured exception
+/// (`Kernel.Exception.invalidProj` for an out-of-range projection), as `addDecl`'s is.
+#[test]
+fn kernel_check_exception() {
+    check_project(&[("CompPoly", include_str!("fixtures/kernel_check_exception.lean"))]);
 }

@@ -148,11 +148,12 @@ fn term_quot<H: Host>(h: &mut H, content: Stx) -> Stx {
 /// `mkUnexpander` derives.
 fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
     let attrs = inherit_doc_default(h, &c.rhs, &c.attrs);
+    let prio = if is_none(h, &c.prio) { 1000 } else { eval_num(h, &arg(&arg(&c.prio, 0), 3), "priority")? };
     let parts = c.items.iter().map(|i| syntax_item(h, i)).collect::<R<Vec<_>>>()?;
     let ps = null(h, parts);
     let term = h.st().names.of("term");
     let kind = attr_kind(h, &c.cmd, 2).map_err(|e| out.errors.push(e)).ok();
-    let cmd = SyntaxCmd { doc: c.doc.clone(), attrs, kind, prec: c.prec.clone(), name: c.name.clone(), prio: c.prio.clone(), ps, cat: term };
+    let cmd = SyntaxCmd { doc: c.doc.clone(), attrs, kind, prec: c.prec.clone(), name: c.name.clone(), prio, ps, cat: term };
     let k = elab_syntax(h, &cmd, out)?;
     h.finish_syntax(out)?;
     let vars: Vec<Name> = c.items.iter().filter(|i| kind_is(h, i, "Lean.Parser.Command.identPrec")).filter_map(|i| ident(&arg(i, 0))).collect();
@@ -447,6 +448,8 @@ fn arg_antiquot<H: Host>(h: &mut H, stx: &Stx, id: &Stx) -> R<Stx> {
 /// The `syntax` command of a `macro` or `elab` (`elabMacro`, `elabElab`), elaborated: its node kind, the
 /// patterns of its arguments, and how it is in force.
 fn macro_syntax<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<(Name, Vec<Stx>, Option<Kind>)> {
+    let prio_stx = arg(stx, 6);
+    let prio = if is_none(h, &prio_stx) { 1000 } else { eval_num(h, &arg(&arg(&prio_stx, 0), 3), "priority")? };
     let (mut parts, mut pats) = (Vec::new(), Vec::new());
     for a in arg(stx, 7).args() {
         let a = expand_macros(h, a)?;
@@ -466,7 +469,7 @@ fn macro_syntax<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<(Name, Vec<St
     let cat = ident(&arg(&tail, 1)).ok_or("unsupported syntax")?;
     let kind = attr_kind(h, stx, 2);
     let kind = kind.map_err(|e| out.errors.push(e)).ok();
-    let cmd = SyntaxCmd { doc: arg(stx, 0), attrs: arg(stx, 1), kind, prec: arg(stx, 4), name: arg(stx, 5), prio: arg(stx, 6), ps, cat };
+    let cmd = SyntaxCmd { doc: arg(stx, 0), attrs: arg(stx, 1), kind, prec: arg(stx, 4), name: arg(stx, 5), prio, ps, cat };
     let k = elab_syntax(h, &cmd, out)?;
     h.finish_syntax(out)?;
     Ok((k, pats, kind))

@@ -1317,7 +1317,6 @@ impl<C: Core> Elab<C> {
             MsgData::Syntax(var.clone()), "`."];
         self.with_ref(opt_alts, |me| me.throw_named("lean.inductionWithNoAlts", msg))
     }
-
 }
 
 /// Lean's `MessageData.orList`: `a`, `a or b`, `a, b, or c`.
