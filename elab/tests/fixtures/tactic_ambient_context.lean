@@ -1,4 +1,4 @@
-import Lean.Elab.Tactic
+import Lean.Elab.Tactic.Simp
 
 open Lean Meta Elab Tactic
 
