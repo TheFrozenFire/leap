@@ -1403,9 +1403,8 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
             let m = copy_ctor(meta_ctx);
             dec(ctor_get(m, 2));
             dec(ctor_get(m, 3));
-            inc(lctx);
             inc(insts);
-            ctor_set(m, 2, lctx);
+            ctor_set(m, 2, lctx.into_raw());
             ctor_set(m, 3, insts);
             m
         };

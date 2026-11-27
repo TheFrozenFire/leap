@@ -480,8 +480,7 @@ impl Conv {
     fn local_context<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx, raw: bool) -> R<O> {
         if self.live {
             let l = super::state::lean_lctx(rt, c)?;
-            inc(l);
-            return Ok(l);
+            return Ok(l.into_raw());
         }
         let mut suffix = Vec::new();
         let mut prefix = c;

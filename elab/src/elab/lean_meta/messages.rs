@@ -380,7 +380,7 @@ impl StructuredMessage {
             namespace,
             opens,
             reference,
-            lctx: env::State(env::retain_value(rt, lctx)?),
+            lctx: env::State(env::retain_value(rt, lctx.borrow().raw())?),
             insts: env::State(env::retain_value(rt, insts)?),
             mctx: env::State(env::retain_value(rt, mctx.0)?),
             config: ctx.config,

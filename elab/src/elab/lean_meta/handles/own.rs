@@ -312,7 +312,7 @@ impl Objects {
                                         expr(&mut rt.host, e)
                                     } else {
                                         let l = st.lv.persist(Level(slot.id)).expect("a closed level");
-                                        level(&mut rt.host, l)
+                                        level(&mut rt.host, l).erase()
                                     };
                                     values.insert(State::retain(o), (output.into_raw(), true));
                                     continue;
