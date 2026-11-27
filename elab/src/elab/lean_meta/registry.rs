@@ -8,43 +8,39 @@ use crate::core::Core;
 use crate::elab::Elab;
 use crate::meta::msg_data::MsgData;
 use lean_rt::interp::{R, Rt, trap};
-use lean_rt::obj::*;
+use lean_rt::obj::{Obj, Ref};
+use lean_rt::views::{self as lean, TermLevelMVarErrorInfo, TermMVarErrorInfo, TermMVarErrorKindView};
 
-/// A Lean `MVarErrorInfo`, `(MVarId × Name)` argument name, or `LevelMVarErrorInfo`, as Lean code registered it.
+/// A Lean error registration kept in its typed form until the native registry reads it.
 #[derive(Clone)]
 pub(crate) enum LeanRegistration {
-    MVarError(env::State),
-    ArgName(env::State, env::State),
-    Level(env::State),
+    MVarError(Obj<TermMVarErrorInfo>),
+    ArgName(Obj<lean::MVarId>, Obj<lean::Name>),
+    Level(Obj<TermLevelMVarErrorInfo>),
 }
 
 impl LeanRegistration {
-    pub(super) fn mvar_error<C: Core>(rt: &mut Rt<MetaHost<C>>, info: O) -> R<Self> {
-        Ok(Self::MVarError(env::State(env::retain_value(rt, info)?)))
+    pub(super) fn mvar_error<C: Core>(rt: &mut Rt<MetaHost<C>>, info: Ref<'_, TermMVarErrorInfo>) -> R<Self> {
+        Ok(Self::MVarError(env::retain_value(rt, info)?))
     }
-    pub(super) fn arg_name<C: Core>(rt: &mut Rt<MetaHost<C>>, id: O, name: O) -> R<Self> {
-        Ok(Self::ArgName(env::State(env::retain_value(rt, id)?), env::State(env::retain_value(rt, name)?)))
+    pub(super) fn arg_name<C: Core>(rt: &mut Rt<MetaHost<C>>, id: Ref<'_, lean::MVarId>, name: Ref<'_, lean::Name>) -> R<Self> {
+        Ok(Self::ArgName(env::retain_value(rt, id)?, env::retain_value(rt, name)?))
     }
-    pub(super) fn level<C: Core>(rt: &mut Rt<MetaHost<C>>, info: O) -> R<Self> {
-        Ok(Self::Level(env::State(env::retain_value(rt, info)?)))
+    pub(super) fn level<C: Core>(rt: &mut Rt<MetaHost<C>>, info: Ref<'_, TermLevelMVarErrorInfo>) -> R<Self> {
+        Ok(Self::Level(env::retain_value(rt, info)?))
     }
 }
 
-/// The engine's metavariable of the Lean `MVarId` (an unboxed name) `n`, or of the `LMVarId` `n` when `level`.
-pub(super) fn mvar_of<C: Core>(rt: &mut Rt<MetaHost<C>>, n: O, level: bool) -> R<u32> {
-    match known_mvar(rt, n, level) {
+/// The engine's metavariable of a Lean `MVarId`, or an `LMVarId` when `level`.
+pub(super) fn mvar_of<C: Core>(rt: &mut Rt<MetaHost<C>>, n: Ref<'_, lean::Name>, level: bool) -> R<u32> {
+    match rt.host.hs.known_mvar(n, level) {
         Some(m) => Ok(m),
-        None => trap(format!("unknown metavariable {}", lean_rt::name::name_string(n))),
+        None => trap(format!("unknown metavariable {}", n.to_string())),
     }
-}
-
-fn known_mvar<C: Core>(rt: &Rt<MetaHost<C>>, n: O, level: bool) -> Option<u32> {
-    let of = if level { &rt.host.hs.lmvar_of } else { &rt.host.hs.mvar_of };
-    of.get(&lean_rt::name::NameKey(n)).copied()
 }
 
 /// A Lean `MessageData` as the engine's message data.
-pub(super) fn lean_message<C: Core>(rt: &mut Rt<MetaHost<C>>, data: O) -> R<MsgData> {
+pub(super) fn lean_message<C: Core>(rt: &mut Rt<MetaHost<C>>, data: Ref<'_>) -> R<MsgData> {
     let data = super::StructuredMessage::retained(rt, data)?;
     Ok(MsgData::Captured(crate::meta::ErrMsg::from(String::new()).with_structure(data)))
 }
@@ -62,33 +58,29 @@ fn take<C: Core>(rt: &mut Rt<MetaHost<C>>, registration: &LeanRegistration) -> R
     use crate::elab::mvar_errors::Kind;
     Ok(Some(match registration {
         LeanRegistration::MVarError(info) => {
-            let info = info.0;
-            let (id, reference, kind) = unsafe { (ctor_get(info, 0), ctor_get(info, 1), ctor_get(info, 2)) };
-            let Some(id) = known_mvar(rt, id, false) else { return Ok(None) };
-            let reference = syntax::of_lean(&mut rt.host, reference)?;
-            // `MVarErrorKind`: `implicitArg lctx app`, `hole` (a scalar), `custom msgData`.
-            let kind = if is_scalar(kind) {
-                Kind::Hole
-            } else if unsafe { tag(kind) } == 0 {
-                let ctx = state::to_ctx(rt, unsafe { ctor_get(kind, 0) })?;
-                Kind::ImplicitArg(ctx, super::boundary::to_expr_here(rt, unsafe { ctor_get(kind, 1) })?)
-            } else {
-                Kind::Custom(std::rc::Rc::new(lean_message(rt, unsafe { ctor_get(kind, 0) })?))
+            let info = info.borrow();
+            let Some(id) = rt.host.hs.known_mvar(info.mvar_id(), false) else { return Ok(None) };
+            let reference = syntax::of_lean(&mut rt.host, info.ref_())?;
+            let kind = match info.kind().view() {
+                TermMVarErrorKindView::ImplicitArg(value) => {
+                    let ctx = state::to_ctx(rt, value.lctx())?;
+                    Kind::ImplicitArg(ctx, super::boundary::to_expr_here(rt, value.ctx())?)
+                }
+                TermMVarErrorKindView::Hole => Kind::Hole,
+                TermMVarErrorKindView::Custom(value) => Kind::Custom(std::rc::Rc::new(lean_message(rt, value.msg_data().erase())?)),
             };
             Taken::MVarError(id, reference, kind)
         }
         LeanRegistration::ArgName(id, name) => {
-            let Some(id) = known_mvar(rt, id.0, false) else { return Ok(None) };
-            Taken::ArgName(id, syntax::native_name(&mut rt.host, name.0))
+            let Some(id) = rt.host.hs.known_mvar(id.borrow(), false) else { return Ok(None) };
+            Taken::ArgName(id, syntax::native_name_ref(&mut rt.host, name.borrow()))
         }
         LeanRegistration::Level(info) => {
-            // `LevelMVarErrorInfo`: `lctx`, `expr`, `ref`, `msgData?`.
-            let info = info.0;
-            let (lctx, e, reference, data) = unsafe { (ctor_get(info, 0), ctor_get(info, 1), ctor_get(info, 2), ctor_get(info, 3)) };
-            let ctx = state::to_ctx(rt, lctx)?;
-            let e = super::boundary::to_expr_here(rt, e)?;
-            let reference = syntax::of_lean(&mut rt.host, reference)?;
-            let data = if is_scalar(data) { None } else { Some(std::rc::Rc::new(lean_message(rt, unsafe { ctor_get(data, 0) })?)) };
+            let info = info.borrow();
+            let ctx = state::to_ctx(rt, info.lctx())?;
+            let e = super::boundary::to_expr_here(rt, info.expr())?;
+            let reference = syntax::of_lean(&mut rt.host, info.ref_())?;
+            let data = info.msg_data().get().map(|value| lean_message(rt, value.erase()).map(std::rc::Rc::new)).transpose()?;
             Taken::Level(ctx, e, reference, data)
         }
     }))

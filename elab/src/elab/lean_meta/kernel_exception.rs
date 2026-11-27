@@ -258,6 +258,19 @@ pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>,
     out
 }
 
+/// The kernel's `invalidProj` exception for the Lean projection `proj` in the Lean local context `lctx` (both borrowed):
+/// `Leap.kernelException`, owned.
+pub(super) fn invalid_projection<C: Core>(rt: &mut Rt<H<C>>, lctx: O, proj: O) -> R<O> {
+    let module = rt.elab().module;
+    let env_root = env::environment(rt, module)?;
+    let f = super::fun(rt, "Leap.kernelException");
+    inc(proj);
+    let exprs = env::State(lean_rt::prims::array::mk_array(&[proj]));
+    let names = env::State(lean_rt::prims::array::mk_array(&[]));
+    let msg = env::State(mk_string(""));
+    rt.call_borrowing(f, &[env_root.0 as u64, lctx as u64, bx(10) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64]).map(|o| o as O)
+}
+
 /// The kernel's exception for a declaration `name` whose term `e` has metavariables (`declHasMVars`, `kind` 3) or free
 /// variables (`declHasFVars`, 4): `Leap.kernelException`, owned.
 pub(super) fn decl_term_exception<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr) -> R<O> {

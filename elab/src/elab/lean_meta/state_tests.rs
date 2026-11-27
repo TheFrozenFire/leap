@@ -204,7 +204,7 @@ fn check_binding_context() {
         let ty = expr(&mut rt.host, ty).into_raw();
         contexts.push(call(rt, f.mk_local_decl, &[empty as u64, id as u64, user as u64, ty as u64, 0, 0]).unwrap());
     }
-    to_ctx(rt, contexts[0]).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
     let x = rt.host.hs.fvar_of[&NameKey(id)];
     // The same ID under another user name (`MVarId.rename`) is the same variable, named so in that context only.
     inc(empty);
@@ -212,7 +212,7 @@ fn check_binding_context() {
     let w = lean_rt::images::mk_name("w");
     mark_persistent(w);
     let renamed = call(rt, f.mk_local_decl, &[empty as u64, id as u64, w as u64, ty as u64, 0, 0]).unwrap();
-    let c = to_ctx(rt, renamed).unwrap();
+    let c = to_ctx(rt, unsafe { Ref::from_raw(renamed) }).unwrap();
     let w_native = elab.m.st.names.of("w");
     assert_eq!(elab.m.ctx_named(c), vec![(x, w_native)]);
     assert_eq!(elab.m.ctx_find_name(c, w_native), Some(x));
@@ -220,7 +220,7 @@ fn check_binding_context() {
     assert_eq!(elab.m.fdecl(x).name, x_native);
     dec(renamed);
     // The same ID with another type (`replaceLocalDeclDefEq`) is another declaration in the replaced context.
-    to_ctx(rt, contexts[1]).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(contexts[1]) }).unwrap();
     let y = rt.host.hs.fvar_of[&NameKey(id)];
     assert_ne!(y, x);
     assert_eq!(elab.m.fdecl(y).ty, ty1);
@@ -233,17 +233,17 @@ fn check_binding_context() {
     for binders in [true, false] {
         assert_eq!(super::super::boundary::eq_go(rt, &[left as u64, right as u64], binders).unwrap(), 1);
     }
-    let left_ctx = to_ctx(rt, contexts[0]).unwrap();
-    let right_ctx = to_ctx(rt, contexts[1]).unwrap();
+    let left_ctx = to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
+    let right_ctx = to_ctx(rt, unsafe { Ref::from_raw(contexts[1]) }).unwrap();
     let moved = FxHashMap::default();
     assert_eq!(to_expr_moved(rt, left_ctx, right, &moved).unwrap(), to_expr(&mut rt.host, unsafe { Ref::from_raw(left) }).unwrap());
     assert_eq!(to_expr_moved(rt, right_ctx, left, &moved).unwrap(), to_expr(&mut rt.host, unsafe { Ref::from_raw(right) }).unwrap());
     dec(left);
     dec(right);
     // Each context names its own declaration.
-    to_ctx(rt, contexts[0]).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
     assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], x);
-    to_ctx(rt, contexts[1]).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(contexts[1]) }).unwrap();
     assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], y);
     // Binding in the replaced context abstracts over its domain.
     let fvar = elab.m.st.fvar(y);
@@ -267,11 +267,11 @@ fn check_binding_context() {
         let value = expr(&mut rt.host, value).into_raw();
         lets.push(call(rt, f.mk_let_decl, &[empty as u64, let_id as u64, user as u64, ty as u64, value as u64, 0, 0]).unwrap());
     }
-    to_ctx(rt, lets[0]).unwrap();
-    to_ctx(rt, lets[1]).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(lets[0]) }).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(lets[1]) }).unwrap();
     let v = rt.host.hs.fvar_of[&NameKey(let_id)];
     assert_eq!(elab.m.fdecl(v).val, Some(other));
-    to_ctx(rt, lets[0]).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(lets[0]) }).unwrap();
     for l in contexts.into_iter().chain(lets).chain([empty]) { dec(l); }
     rt.host.sync.end_declaration();
     rt.host.hs.end_declaration();
@@ -548,7 +548,7 @@ fn undeclared_variables_translate_and_are_declared_in_place() {
         let prop = elab.m.st.prop();
         let ty = expr(&mut rt.host, prop).into_raw();
         let l = call(rt, f.mk_local_decl, &[empty as u64, id as u64, user as u64, ty as u64, 0, 0]).unwrap();
-        let c = to_ctx(rt, l).unwrap();
+        let c = to_ctx(rt, unsafe { Ref::from_raw(l) }).unwrap();
         assert_eq!(elab.m.ctx_fvars(c), vec![x]);
         assert_eq!(elab.m.fdecl(x).ty, prop);
         assert_eq!(elab.m.infer(e).ok(), Some(prop));

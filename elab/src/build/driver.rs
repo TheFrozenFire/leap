@@ -695,7 +695,7 @@ fn resident() -> (u64, u64) {
 fn profile_module(module: &str, entering: bool) {
     let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
-    eprintln!("module profile: {}.{:09} {} {module}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
+    eprintln!("module profile: {}.{:09} {} {module} pid {}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" }, std::process::id());
 }
 
 fn profile_command(module: &str, line: usize, entering: bool) {
