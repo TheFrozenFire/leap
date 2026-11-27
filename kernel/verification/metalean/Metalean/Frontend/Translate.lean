@@ -83,7 +83,7 @@ def isIdentityOrder (metaOrder : List Nat) (k : Nat) : Bool :=
 
 def wrapCase {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
     (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
-    (ms : Fin ι.nsorts → Expr ζ ℓ n) (t : Fin ι.nsorts) (c : Fin (ι.nctors t))
+    (ms : ι.SortIdx → Expr ζ ℓ n) (t : Fin ι.nsorts) (c : Fin (ι.nctors t))
     (metaOrder : List Nat) (minor : Expr ζ ℓ n) : Except Failure (Expr ζ ℓ n) := do
   let csig := ι.ctors t c
   if isIdentityOrder metaOrder (csig.nfields + csig.nrecFields) then pure minor else
@@ -112,7 +112,7 @@ def ctorTerm {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
   let csig := ι.ctors s c
   let some (π, πinv) := orderMaps? metaOrder (csig.nfields + csig.nrecFields) | throw .internal
   let fields : Ctx ζ ℓ ι.nparams (ι.nparams + csig.nfields + csig.nrecFields) :=
-    (I.ctors s c).fieldTele η ls fun p => .var p
+    (I.ctors s c).fieldTele I η ls fun p => .var p
   let some fields' := Ctx.permute? (k := csig.nfields + csig.nrecFields) (by omega) π πinv fields
     | throw .internal
   let fieldVar (o : Fin (csig.nfields + csig.nrecFields)) :
@@ -129,7 +129,7 @@ def ctorTerm {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
 
 def leanCaseType {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
     (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
-    (ms : Fin ι.nsorts → Expr ζ ℓ n) (t : Fin ι.nsorts) (c : Fin (ι.nctors t))
+    (ms : ι.SortIdx → Expr ζ ℓ n) (t : Fin ι.nsorts) (c : Fin (ι.nctors t))
     (metaOrder : List Nat) : Except Failure (Expr ζ ℓ n) := do
   let csig := ι.ctors t c
   let some (π, πinv) := orderMaps? metaOrder (csig.nfields + csig.nrecFields) | throw .internal
@@ -153,7 +153,7 @@ def leanCaseType {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductive �
   let some concl := (I.caseType η ls ps ms t c).rename? ρ | throw .internal
   pure (Ctx.pi concl tele)
 
-def leanCaseBinders {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
+def leanCaseBinders {ι : IndSig} (h0 : ι.nnested = 0) (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
     (ls : Fin ι.nlevels → Level ℓ)
     (metaOrders : (t : Fin ι.nsorts) → Fin (ι.nctors t) → List Nat) :
     (count : Nat) → count ≤ Fin.sum ι.nctors →
@@ -161,37 +161,52 @@ def leanCaseBinders {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductiv
   | 0 => fun _ => pure .nil
   | count + 1 => fun hcount => do
     let ⟨t, c⟩ := Fin.decodeSigma ι.nctors ⟨count, by omega⟩
-    let Γ ← leanCaseBinders I η ls metaOrders count (by omega)
+    let Γ ← leanCaseBinders h0 I η ls metaOrders count (by omega)
     let ty ← leanCaseType I η ls
       (fun param => Expr.var (param.castLE (by omega)))
-      (fun t => Expr.var ⟨ι.nparams + t.val, by omega⟩)
+      (fun | .inl t => Expr.var ⟨ι.nparams + t.val, by omega⟩
+           | .inr a => Fin.elim0 (a.cast h0))
       t c (metaOrders t c)
     pure (Γ.snoc ty)
 
-def recrTerm {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
+def recrTerm {ι : IndSig} (h0 : ι.nnested = 0) (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
     (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (metaOrders : (t : Fin ι.nsorts) → Fin (ι.nctors t) → List Nat) :
     Except Failure (Expr ζ ℓ 0) := do
+  have hauxSum : Fin.sum ι.auxNctors = 0 := by
+    cases ι with
+    | mk _ _ _ nnested _ _ _ _ auxNctors _ =>
+      subst h0
+      rfl
+  have hend : ι.nparams + ι.nsorts + Fin.sum ι.nctors + ι.nindices s + 1 = ι.recrEnd (.inl s) := by
+    dsimp [IndSig.recrEnd, IndSig.casesEnd, IndSig.motivesEnd, IndSig.allNindices]
+    omega
   let ps : Fin ι.nparams → Expr ζ ℓ (ι.nparams + ι.nsorts + Fin.sum ι.nctors) :=
     fun param => .var (param.castLE (by omega))
   let is := I.indexTele ls s ps
   let maj : Expr ζ ℓ (ι.nparams + ι.nsorts + Fin.sum ι.nctors + ι.nindices s) :=
     .ind η s ls (fun param => (ps param).wkN (ι.nindices s))
       fun index => .var ⟨ι.nparams + ι.nsorts + Fin.sum ι.nctors + index.val, by omega⟩
-  let cases ← leanCaseBinders I η ls metaOrders (Fin.sum ι.nctors) le_rfl
-  let tele : Ctx ζ ℓ 0 _ :=
-    I.params{ls} ++ I.motiveBinders η ls l ++ cases ++ is |>.snoc maj
-  let psB : Fin ι.nparams → Expr ζ ℓ (ι.recrEnd s) :=
-    fun p => .var (IndSig.RecrBinder.param (s := s) p).resolve
-  let msB : Fin ι.nsorts → Expr ζ ℓ (ι.recrEnd s) :=
-    fun t => .var (IndSig.RecrBinder.motive (s := s) t).resolve
-  let some minsB := Fin.mapM fun t => Fin.mapM fun c =>
+  let motives : Ctx ζ ℓ ι.nparams (ι.nparams + ι.nsorts) :=
+    Ctx.ofTypes fun s₀ => I.motiveType η ls Expr.var l s₀
+  let cases ← leanCaseBinders h0 I η ls metaOrders (Fin.sum ι.nctors) le_rfl
+  let tele : Ctx ζ ℓ 0 (ι.recrEnd (.inl s)) :=
+    (I.params{ls} ++ motives ++ cases ++ is |>.snoc maj).castEnd hend
+  let psB : Fin ι.nparams → Expr ζ ℓ (ι.recrEnd (.inl s)) :=
+    fun p => .var (IndSig.RecrBinder.param (s := .inl s) p).resolve
+  let msB : ι.SortIdx → Expr ζ ℓ (ι.recrEnd (.inl s)) :=
+    fun t => .var (IndSig.RecrBinder.motive (s := .inl s) t).resolve
+  let some minsL := Fin.mapM fun t => Fin.mapM fun c =>
       (wrapCase I η ls psB msB t c (metaOrders t c)
-        (.var (IndSig.RecrBinder.case (s := s) t c).resolve)).toOption
+        (.var (IndSig.RecrBinder.case (s := .inl s) (.inl t) c).resolve)).toOption
     | throw .internal
-  let body : Expr ζ ℓ (ι.recrEnd s) :=
-    .recr η s ls l psB msB minsB (fun i => .var (IndSig.RecrBinder.index i).resolve)
-      (.var (IndSig.RecrBinder.major (ι := ι) (s := s)).resolve)
+  let minsB : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ (ι.recrEnd (.inl s)) :=
+    fun | .inl t => minsL t
+        | .inr a => Fin.elim0 (a.cast h0)
+  let body : Expr ζ ℓ (ι.recrEnd (.inl s)) :=
+    .recr η (.inl s) ls l psB msB minsB
+      (fun i => .var (IndSig.RecrBinder.index (s := .inl s) i).resolve)
+      (.var (IndSig.RecrBinder.major (ι := ι) (s := .inl s)).resolve)
   pure (tele.lam body)
 
 def quotTerm (η : Head ζ .quot) (eqHead : Head ζ (.inductive Eq.sig)) :
@@ -284,6 +299,7 @@ def translateSpecial (leanElim : Bool) (E : Env ζ) (lps : List Name) {n : Nat}
   | .recr pos s orders => do
     let some ⟨.inductive ι, η⟩ := ζ.lookup pos | throw .internal
     let I := (E.get η).block
+    let ⟨h0⟩ ← guardProofOr (ι.nnested = 0) (.decline .nested)
     if hs : s < ι.nsorts then
       let s : Fin ι.nsorts := ⟨s, hs⟩
       let large :=
@@ -299,20 +315,23 @@ def translateSpecial (leanElim : Bool) (E : Env ζ) (lps : List Name) {n : Nat}
       let some metaOrders := Fin.mapM fun t : Fin ι.nsorts =>
           Fin.mapM fun c : Fin (ι.nctors t) => orders[t.val]?.bind (·[c.val]?)
         | throw .internal
-      saturate (ι.recrEnd s) args
+      saturate (ι.recrEnd (.inl s)) args
         (fun a => do
           let ps : Fin ι.nparams → Expr ζ lps.length n :=
-            fun p => a (IndSig.RecrBinder.param (s := s) p).resolve
-          let ms : Fin ι.nsorts → Expr ζ lps.length n :=
-            fun t => a (IndSig.RecrBinder.motive (s := s) t).resolve
-          let some mins := Fin.mapM fun t => Fin.mapM fun c =>
+            fun p => a (IndSig.RecrBinder.param (s := .inl s) p).resolve
+          let ms : ι.SortIdx → Expr ζ lps.length n :=
+            fun t => a (IndSig.RecrBinder.motive (s := .inl s) t).resolve
+          let some minsL := Fin.mapM fun t => Fin.mapM fun c =>
               (wrapCase I η ls ps ms t c (metaOrders t c)
-                (a (IndSig.RecrBinder.case (s := s) t c).resolve)).toOption
+                (a (IndSig.RecrBinder.case (s := .inl s) (.inl t) c).resolve)).toOption
             | throw .internal
-          pure (.recr η s ls l ps ms mins
-            (fun i => a (IndSig.RecrBinder.index i).resolve)
-            (a (IndSig.RecrBinder.major (ι := ι) (s := s)).resolve)))
-        fun _ => recrTerm I η s ls l metaOrders
+          let mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ lps.length n :=
+            fun | .inl t => minsL t
+                | .inr a => Fin.elim0 (a.cast h0)
+          pure (.recr η (.inl s) ls l ps ms mins
+            (fun i => a (IndSig.RecrBinder.index (s := .inl s) i).resolve)
+            (a (IndSig.RecrBinder.major (ι := ι) (s := .inl s)).resolve)))
+        fun _ => recrTerm h0 I η s ls l metaOrders
     else throw .internal
 
 partial def translateWith {n : Nat} (Γ : Ctx ζ lps.length 0 n) (ρ : Scope n)
