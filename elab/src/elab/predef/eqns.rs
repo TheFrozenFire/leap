@@ -120,8 +120,9 @@ impl<C: Core> Elab<C> {
     /// demand by the caller is available through the memo, and its snapshot must be reported on this branch.
     fn unfold_eqn_for_proof(&mut self, owner: Name) -> R<Option<Name>> {
         let name = self.eq_like_name(owner, "eq_def");
-        if self.memoized_realization(name).is_some() {
-            self.replay_native_realization(name, 1)?;
+        if self.memoized_realization(name).is_some() && let Some(decl) = self.m.find(name).cloned() {
+            self.note_replay(name);
+            self.warn_if_realization_uses_sorry(&decl)?;
             Ok(Some(name))
         } else {
             self.unfold_eqn_for(owner, false)
