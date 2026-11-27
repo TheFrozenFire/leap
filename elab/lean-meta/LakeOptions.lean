@@ -1,8 +1,8 @@
 import Lean
 import Lake.Load.Workspace
--- Lake's DSL elaborators are builtin (`builtin_command_elab`): a `lakefile.lean` without Lake's cached configuration
--- elaborates with those this program links and initializes.
-import Lake.DSL
+-- `Lake`, which a `lakefile.lean` imports: the program's images are the ones the lakefile's environment finds its
+-- imports' entries in, and Lake's DSL elaborators are builtin (`builtin_command_elab`), linked and initialized here.
+import Lake
 
 open Lean Lake
 

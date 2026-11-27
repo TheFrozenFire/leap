@@ -1720,8 +1720,11 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     } else { None };
     let recover = unsafe { *ctor_scalar(a[1] as O, 1, 0) != 0 };
     let outer_recover = std::mem::replace(&mut rt.elab().tactic_recover, recover);
-    let r = super::term_reader::with_caller(rt, a[3] as O, a[7] as O, |rt| with_error_recovery(rt, a[3] as O, |rt|
-        super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)))).and_then(|r| r);
+    let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[3] as O).cast() }, unsafe { Ref::from_raw(a[7] as O).cast() }, |rt| with_error_recovery(rt, a[3] as O, |rt|
+        super::options::with_core(rt, a[7] as O, a[8] as O, |e| {
+            let lctx = e.m.lctx();
+            e.with_tactic_context(lctx, |e| e.eval_tactic(&stx, &mut goals))
+        }))).and_then(|r| r);
     if let Some(reference) = outer_ref { rt.elab().reference = reference; }
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O, a[8] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().tactic_recover = outer_recover;
@@ -2452,7 +2455,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let errors0 = rt.elab().mvar_errors.mark();
     let realized0 = realization_marks(rt);
     let let_recs0 = rt.elab().let_recs_to_lift.len();
-    let r = super::term_reader::with_caller(rt, a[4] as O, a[8] as O, |rt|
+    let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[4] as O).cast() }, unsafe { Ref::from_raw(a[8] as O).cast() }, |rt|
         with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
             super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
@@ -2586,7 +2589,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     let trees0 = rt.elab().info.trees.len();
     let errors0 = rt.elab().mvar_errors.mark();
     let realized0 = realization_marks(rt);
-    let r = super::term_reader::with_caller(rt, a[2] as O, a[6] as O, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
+    let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[2] as O).cast() }, unsafe { Ref::from_raw(a[6] as O).cast() }, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
         super::options::with_core_rt(rt, a[6] as O, a[7] as O, |rt| call(rt, expected))))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
     let r = r.and_then(|r| commit_command_aux(rt, a[6] as O, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
@@ -2622,7 +2625,7 @@ fn synthesize_in<C: Core>(
     let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
     dec(out);
     let trees0 = rt.elab().info.trees.len();
-    let r = r.and_then(|()| super::term_reader::with_caller(rt, c[0] as O, c[4] as O, |rt| with_error_recovery(rt, c[0] as O, |rt|
+    let r = r.and_then(|()| super::term_reader::with_caller(rt, unsafe { Ref::from_raw(c[0] as O).cast() }, unsafe { Ref::from_raw(c[4] as O).cast() }, |rt| with_error_recovery(rt, c[0] as O, |rt|
         super::options::with_core(rt, c[4] as O, c[5] as O, run)))).and_then(|r| r);
     let r = r.and_then(|r| commit_command_aux(rt, c[4] as O, c[5] as O).map(|k| r.and_then(|x| k.map(|()| x))));
     rt.elab().ignore_tc_failures = outer_ignore;
@@ -2642,7 +2645,7 @@ fn term_registry_in<C: Core, T>(
 ) -> R<crate::meta::R<T>> {
     let (meta_ctx, ms_ref, core_ctx, cs_ref) = (a[ctx + 2] as O, a[ctx + 3] as O, a[ctx + 4] as O, a[ctx + 5] as O);
     let old = enter_elaborator(rt, meta_ctx, ms_ref, core_ctx, cs_ref)?;
-    let r = super::term_reader::with_caller(rt, a[ctx] as O, core_ctx, |rt|
+    let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[ctx] as O).cast() }, unsafe { Ref::from_raw(core_ctx).cast() }, |rt|
         super::options::with_core_rt(rt, core_ctx, cs_ref, f)).and_then(|r| r);
     let r = entered_try!(rt, ms_ref, old, r);
     leave(rt, ms_ref, old, &[])?;

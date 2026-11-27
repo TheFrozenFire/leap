@@ -161,6 +161,7 @@ pub struct HostFns {
     unfold_queries: [u32; 2],
     discr: Option<discr_tree::Functions>,
     /// Filled when the Lean image loads; the initial host has no resolved function table.
+    term_reader: Option<term_reader::Functions>,
     postponed: Option<postponed::Functions>,
     never_extract_attr: u32,
     no_fallback_attr: u32,
@@ -1556,6 +1557,7 @@ impl<C: Core> Meta<C> {
             extra_mod_uses_of_decl: fun(&mut rt, "Leap.extraModUsesOfDecl"),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             discr: Some(discr_tree::Functions::resolve(&mut rt)),
+            term_reader: Some(term_reader::Functions::resolve(&mut rt)),
             postponed: Some(postponed::Functions::resolve(&mut rt)),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
             no_fallback_attr: fun(&mut rt, "Lean.Elab.Tactic.noFallbackAttr"),
@@ -2131,11 +2133,8 @@ impl<C: Core> Meta<C> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}"));
         let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.elab().m.st().mvar(g)).collect();
-        let g0 = goals.iter().copied().find(|&g| !rt.elab().m.is_assigned(g));
-        let c = match g0 {
-            Some(g) => rt.elab().m.mdecl(g).lctx,
-            None => rt.elab().m.lctx(),
-        };
+        let elab = rt.elab();
+        let c = elab.tactic_lctx.unwrap_or_else(|| elab.m.lctx());
         let epoch0 = rt.host.exts.epoch();
         let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: reference.into_raw(), command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
@@ -2230,13 +2229,13 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                     if unsafe { tag(kind) } == 1 { super::tactic::TacticKind::AutoParam(name) }
                     else { super::tactic::TacticKind::FieldAutoParam(name, syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 1) })) }
                 };
-                let context = term_reader::saved(rt, unsafe { ctor_get(p, 3) })?;
+                let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 3)).cast() })?;
                 let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
                 crate::elab::SynthKind::Tactic { stx: code, lctx, context, kind, delay_on_mvars }
             }
             _ => {
                 let stx = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?;
-                let context = term_reader::saved(rt, unsafe { ctor_get(p, 2) })?;
+                let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 2)).cast() })?;
                 crate::elab::SynthKind::Postponed { stx, lctx, context }
             }
         };
