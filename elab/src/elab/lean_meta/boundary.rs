@@ -1656,10 +1656,19 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = entered_try!(rt, ms_ref, old, super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) }));
     let trees0 = rt.elab().info.trees.len();
+    // `evalTactic`'s `withRef` falls back to the caller's reference when the tactic has no position.
+    let outer_ref = if stx.head_pos().is_none() {
+        let core_ref = super::fun(rt, "Leap.coreReference");
+        let reference = entered_try!(rt, ms_ref, old, rt.call_borrowing(core_ref, &[a[7]]));
+        let reference = super::env::State(reference as O);
+        let reference = entered_try!(rt, ms_ref, old, super::syntax::of_lean(&mut rt.host, reference.0));
+        Some(std::mem::replace(&mut rt.elab().reference, reference))
+    } else { None };
     let recover = unsafe { *ctor_scalar(a[1] as O, 1, 0) != 0 };
     let outer_recover = std::mem::replace(&mut rt.elab().tactic_recover, recover);
     let r = super::term_reader::with_caller(rt, a[3] as O, a[7] as O, |rt| with_error_recovery(rt, a[3] as O, |rt|
         super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)))).and_then(|r| r);
+    if let Some(reference) = outer_ref { rt.elab().reference = reference; }
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O, a[8] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().tactic_recover = outer_recover;
     let r = entered_try!(rt, ms_ref, old, r);

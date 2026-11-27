@@ -1,6 +1,8 @@
-# Lean core's guard modules (guard-run.sh), one per line: Init and Std modules in the areas that keep regressing
-# (equation lemmas, structure instances, deriving, simprocs and simp sets, grind, realized declarations, tactic macros under namespaces), built with
-# their import closure from source on own imports by `dependencies.py core`: about 330 modules.
+# Lean core's guard modules (guard-run.sh), one per line, each built with its import closure from source on own imports.
+# Init and Std modules in the areas that keep regressing (equation lemmas, structure instances, deriving, simprocs and
+# simp sets, grind, realized declarations, tactic macros under namespaces), by `dependencies.py core`: about 330
+# modules. Lean modules whose own build failed in the lean part's boards, those blocking the most modules of the
+# projects' import closures, by `dependencies.py lean` over the core set: about 470 modules of Lean.
 Init.Data.List.TakeDrop
 Init.Data.Array.Lemmas
 Init.Data.Rat.Basic
@@ -13,3 +15,18 @@ Std.Do.WP.SimpLemmas
 Std.Data.ByteSlice
 Init.Internal.Order.Basic
 Std.Internal.Order.Heyting
+Lean.Widget.Types
+Lean.DocString.Types
+Lean.Meta.Basic
+Lean.Compiler.NameMangling
+Lean.PrettyPrinter.Delaborator.Builtins
+Lean.Elab.PatternVar
+Lean.Widget.InteractiveCode
+Lean.Widget.InteractiveDiagnostic
+Lean.Widget.UserWidget
+Lean.Elab.ConfigEval.Instances
+Lean.Meta.Tactic.Simp.BuiltinSimprocs.SInt
+Lean.Server.FileWorker.WidgetRequests
+Lean.Server.Test.Refs
+Lean.Elab.Inductive
+Lean.Meta.LevelDefEq

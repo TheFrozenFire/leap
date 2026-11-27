@@ -2055,7 +2055,7 @@ impl<C: Core> Meta<C> {
 
     /// Run one interpreted tactic elaborator. Unsupported syntax declines this entry; an exception that escapes its
     /// `tryCatch` (a runtime error's) is the error.
-    fn run_tactic(&mut self, f: u32, stx: O, goals: &Goals) -> R<Option<TacticOut>> {
+    fn run_tactic(&mut self, f: u32, stx: Obj, reference: Obj, goals: &Goals) -> R<Option<TacticOut>> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}"));
         let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.elab().m.st().mvar(g)).collect();
@@ -2064,9 +2064,8 @@ impl<C: Core> Meta<C> {
             Some(g) => rt.elab().m.mdecl(g).lctx,
             None => rt.elab().m.lctx(),
         };
-        inc(stx);
         let epoch0 = rt.host.exts.epoch();
-        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
+        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: reference.into_raw(), command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let tac = closure(rt, f).map_err(tr)?;
         let elaborator = rt.name_of(f);
@@ -2077,7 +2076,7 @@ impl<C: Core> Meta<C> {
         let env0 = env::State::retain(unsafe { ctor_get(spec, frame::SPEC_ENV) });
         let roots = rt.host.term_states.roots();
         let recover = rt.elab().tactic_recover as u64;
-        let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, recover, bx(0) as u64]);
+        let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx.into_raw() as u64, gl as u64, recover, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))? as O;
         let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
@@ -2907,6 +2906,7 @@ pub fn forget_terms<C: Core>() {
         }
         m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
+        m.rt.host.frozen_mctxs.forget_tactics();
         m.rt.host.term_states.clear();
         m.rt.host.macro_stacks.clear();
     }
