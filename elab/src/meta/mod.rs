@@ -3403,17 +3403,20 @@ impl Meta {
     }
 
     /// Put `view` in force. Each view has its own reduction state, kept while another is in force and taken up
-    /// again while what it depends on stays (`ViewStamp`); the replay log stays with the declaration's view.
+    /// again while what it depends on stays (`ViewStamp`); the replay log stays with the declaration's view. The
+    /// declaration's view and the public one share the instance synthesis state: synthesis unfolds at `instances`
+    /// transparency, where a definition whose body is not exposed does not unfold in either.
     fn switch_view(&mut self, view: View) {
         if self.view == view {
             return;
         }
+        let shared = matches!((self.view, view), (View::Declaration, View::Public) | (View::Public, View::Declaration));
         let stamp = self.view_stamp();
         let state = match self.stashed_views[view as usize].take() {
             Some((at, state)) if at == stamp => state,
-            _ => Box::new(self.fresh_view_state()),
+            _ => Box::new(self.fresh_view_state(shared)),
         };
-        let left = self.swap_view_state(state);
+        let left = self.swap_view_state(state, !shared);
         self.stashed_views[self.view as usize] = Some((stamp, left));
         if self.view == View::Declaration {
             self.declaration_qlog = self.qlog.take();
@@ -3431,26 +3434,35 @@ impl Meta {
             self.entries_version, settings)
     }
 
-    fn fresh_view_state(&self) -> ViewState {
+    /// A view's reduction state, before any reduction; with `shared`, its synthesis state is a placeholder, the shared
+    /// one staying in force.
+    fn fresh_view_state(&self, shared: bool) -> ViewState {
+        let (xcache, xcands) = if shared {
+            Default::default()
+        } else {
+            (self.xcache.environment(), self.xcands.environment(self.info.instances.len()))
+        };
         ViewState {
             caches: Default::default(), whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo(), dq: Default::default(),
-            zeta_stash: [None, None], synth: Default::default(), xcache: self.xcache.environment(),
-            xcands: self.xcands.environment(self.info.instances.len()),
+            zeta_stash: [None, None], synth: Default::default(), xcache, xcands,
         }
     }
 
     /// Put `state` in force, the caches' tick count and the synthesis depth going on: the state it replaced.
-    fn swap_view_state(&mut self, mut state: Box<ViewState>) -> Box<ViewState> {
+    /// Put `state` in force, its synthesis state with `instances`: the state it replaced.
+    fn swap_view_state(&mut self, mut state: Box<ViewState>, instances: bool) -> Box<ViewState> {
         std::mem::swap(&mut state.caches, &mut self.caches);
         std::mem::swap(&mut state.whnf_memo, &mut self.whnf_memo);
         std::mem::swap(&mut state.infer_memo, &mut self.infer_memo);
         std::mem::swap(&mut state.dq, &mut self.dq);
         std::mem::swap(&mut state.zeta_stash, &mut self.zeta_stash);
-        std::mem::swap(&mut state.synth, &mut self.synth);
-        std::mem::swap(&mut state.xcache, &mut self.xcache);
-        std::mem::swap(&mut state.xcands, &mut self.xcands);
         self.caches.ticks = state.caches.ticks;
-        self.synth.pending_depth = state.synth.pending_depth;
+        if instances {
+            std::mem::swap(&mut state.synth, &mut self.synth);
+            std::mem::swap(&mut state.xcache, &mut self.xcache);
+            std::mem::swap(&mut state.xcands, &mut self.xcands);
+            self.synth.pending_depth = state.synth.pending_depth;
+        }
         state
     }
     /// Record that `whnf` unfolded the let variable `x`, when tracked (`trackZetaDelta`), undone by `restore`.
