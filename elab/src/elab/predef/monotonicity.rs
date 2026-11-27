@@ -76,7 +76,6 @@ impl<C: Core> Elab<C> {
         let mut todo = vec![g];
         while let Some(g) = todo.pop() {
             let saved = self.m.lctx();
-            self.m.set_lctx(self.m.mdecl(g).lctx);
             let new = self.solve_mono_step(g, &fail);
             self.m.set_lctx(saved);
             todo.extend(new?.into_iter().rev());
