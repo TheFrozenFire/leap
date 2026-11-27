@@ -23,6 +23,7 @@ pub const UV_GETADDRINFO: c_int = 8;
 pub const UV_GETNAMEINFO: c_int = 9;
 // `uv_run_mode`.
 pub const UV_RUN_ONCE: c_int = 1;
+pub const UV_RUN_NOWAIT: c_int = 2;
 // `uv_loop_option`.
 pub const UV_LOOP_BLOCK_SIGNAL: c_int = 0;
 pub const UV_METRICS_IDLE_TIME: c_int = 1;
