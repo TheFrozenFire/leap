@@ -1368,10 +1368,12 @@ pub enum View {
     Public,
 }
 
-/// The view `Meta::enter_view` left, and its `exporting`.
+/// The view `Meta::enter_view` or `Meta::enter_public_view` left, its `exporting` and whether it was in a public
+/// scope.
 pub struct ViewSaved {
     view: View,
     exporting: bool,
+    public_scope: bool,
 }
 
 /// How the engine's work for a Lean environment sees constants of the module that environment does not see as the
@@ -1390,6 +1392,9 @@ pub struct BranchState {
 pub struct Meta {
     /// The view in force.
     view: View,
+    /// In the native elaboration of an exposed body (`enter_public_view`): `exporting` decides between the public
+    /// view and the declaration's (`set_exporting`).
+    in_public_scope: bool,
     /// Look constants up in the module's exported view (`view` is `View::Exported`).
     exported_lookup: bool,
     /// Each view's reduction state while another is in force, with the stamp it was valid at: a later switch to the
@@ -1662,6 +1667,7 @@ impl Meta {
         let mut m = Meta {
             exported_lookup: false,
             view: View::Declaration,
+            in_public_scope: false,
             stashed_views: [None, None, None],
             declaration_qlog: None,
             view_epoch: 0,
@@ -3357,20 +3363,23 @@ impl Meta {
         if self.view == view || exported && !self.is_export_module() {
             return None;
         }
-        let saved = ViewSaved { view: self.view, exporting: self.exporting };
+        let saved = ViewSaved { view: self.view, exporting: self.exporting, public_scope: self.in_public_scope };
         self.switch_view(view);
         self.exporting = exported;
+        self.in_public_scope = false;
         Some(saved)
     }
 
-    /// Elaborate natively in a `module` file's public scope until `leave_view`: a definition whose body is not
-    /// exposed is seen as its axiom.
+    /// Elaborate natively in a `module` file's public scope until `leave_view`: while `exporting`, a definition whose
+    /// body is not exposed is seen as its axiom; leaving the exporting context (`withoutExporting`) puts the
+    /// declaration's view back in force until `exporting` is set again (`set_exporting`).
     pub fn enter_public_view(&mut self) -> Option<ViewSaved> {
-        if self.view == View::Public || !self.is_export_module() {
+        if self.in_public_scope || !self.is_export_module() {
             return None;
         }
-        let saved = ViewSaved { view: self.view, exporting: self.exporting };
-        self.switch_view(View::Public);
+        let saved = ViewSaved { view: self.view, exporting: self.exporting, public_scope: self.in_public_scope };
+        self.in_public_scope = true;
+        self.switch_view(if self.exporting { View::Public } else { View::Declaration });
         Some(saved)
     }
 
@@ -3379,6 +3388,16 @@ impl Meta {
         let Some(saved) = saved else { return };
         self.switch_view(saved.view);
         self.exporting = saved.exporting;
+        self.in_public_scope = saved.public_scope;
+    }
+
+    /// Lean's `setExporting`. In a public scope the view follows: the public view while exporting, the
+    /// declaration's otherwise.
+    pub fn set_exporting(&mut self, exporting: bool) {
+        self.exporting = exporting;
+        if self.in_public_scope {
+            self.switch_view(if exporting { View::Public } else { View::Declaration });
+        }
     }
 
     /// Put `view` in force. Each view has its own reduction state, kept while another is in force and taken up

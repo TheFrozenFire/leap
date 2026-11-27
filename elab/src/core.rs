@@ -1707,7 +1707,7 @@ impl Core for Meta {
         self.exporting
     }
     fn set_exporting(&mut self, exporting: bool) {
-        self.exporting = exporting;
+        Meta::set_exporting(self, exporting)
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {
         Meta::visible_entry(self, m, n)
