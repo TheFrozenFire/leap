@@ -254,6 +254,15 @@ enum RewriteArity {
     TryExtra(Name),
 }
 
+struct RewriteCandidate {
+    set: Option<Name>,
+    index: u32,
+    extra: u32,
+    priority: u32,
+    leaf: usize,
+    rank: u32,
+}
+
 /// Lean's `Simp.Cache`, an `SExprMap`: a hash map, and once switched to its second stage (`withPreservedCache`), a
 /// persistent map that takes the new entries and is found first.
 #[derive(Clone)]
@@ -2630,21 +2639,33 @@ impl<C: Core> Elab<C> {
             let tree = SimpMatchTree { mapped, added, local, added_from };
             let found = self.simp_matches(ctx, &tree, e)?;
             if self.trace_simp {
-                let count = found.iter().filter(|(m, _)| matches!(m, SimpMatch::Local(_))).count();
+                let count = found.iter().filter(|((m, _), _)| matches!(m, SimpMatch::Local(_))).count();
                 if count != 0 {
                     eprintln!("  local candidates {} for {}", count, self.show(e));
                 }
             }
-            let view = set.and_then(|set| self.m.simp_set(set));
-            // (the set of a global theorem; the index of the theorem record whose content the entry holds; extra
-            // arguments; priority)
-            let mut cands: Vec<(Option<Name>, u32, u32, u32)> = Vec::new();
-            for (matched, extra) in found {
+            let engine = self.m.engine();
+            let view = set.and_then(|set| engine.simp_set(set));
+            let current = engine.modules.as_ref().and_then(|m| m.current);
+            // Imported entries are registered in the caller's header order, independent of the snapshot's order.
+            let rank = |t: crate::info::SetThm| {
+                if let Some(ns) = t.scope {
+                    return self.scope.active.contains(&ns).then_some(u32::MAX - 1);
+                }
+                if Some(t.module) == current {
+                    return Some(u32::MAX - 1);
+                }
+                Some(engine.import_rank.get(t.module as usize).map_or(0, |&r| r.saturating_add(1)))
+            };
+            let mut cands: Vec<RewriteCandidate> = Vec::new();
+            for ((matched, leaf), extra) in found {
                 match matched {
                     SimpMatch::Set(i) => {
                         let s = view.expect("the set");
-                        if let Some(i) = s.matched(i) {
-                            cands.push((set, i, extra, s.thm(i).prio));
+                        if let Some((index, theorem, rank)) = s.matched(i, rank) {
+                            cands.push(RewriteCandidate {
+                                set, index, extra, priority: theorem.prio, leaf, rank,
+                            });
                         }
                     }
                     SimpMatch::Local(i) => {
@@ -2652,37 +2673,38 @@ impl<C: Core> Elab<C> {
                         // `insertVal` replaces a theorem with the same proof at the same leaf.
                         let same = match (view, l.proof) {
                             (Some(s), LocalProof::Const(p)) => cands.iter().position(|c| {
-                                c.0.is_some() && c.2 == extra && s.thm(c.1).proof == p && s.keys(c.1) == l.keys
+                                c.set.is_some() && c.extra == extra && c.leaf == leaf && s.thm(c.index).proof == p
                             }),
                             _ => None,
                         };
-                        let cand = (None, i, extra, l.prio);
                         match same {
-                            Some(k) => cands[k] = cand,
-                            None => cands.push(cand),
+                            Some(k) => {
+                                cands[k].set = None;
+                                cands[k].index = i;
+                                cands[k].priority = l.prio;
+                            }
+                            None => cands.push(RewriteCandidate {
+                                set: None, index: i, extra, priority: l.prio, leaf, rank: u32::MAX,
+                            }),
                         }
                     }
                 }
             }
-            cands.sort_by(|a, b| b.3.cmp(&a.3));
-            for (set, i, args, _) in cands {
+            // Lean sorts stably by priority after the lookup. Import order changes the order within each leaf.
+            cands.sort_by_key(|c| (std::cmp::Reverse(c.priority), c.extra, c.leaf, c.rank));
+            for RewriteCandidate { set, index: i, extra: args, .. } in cands {
                 let arity = if ctx.cfg.index { RewriteArity::Extra(args) } else { RewriteArity::Root(args) };
                 if let Some(set) = set {
-                    let (origin, inv, proof, perm, rfl, scope, erased) = {
+                    let (origin, inv, proof, perm, rfl, erased) = {
                         let s = self.m.simp_set(set).expect("the set");
                         let t = s.thm(i);
-                        (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope, s.erased(t.origin, t.inv))
+                        (t.origin, t.inv, t.proof, t.perm, t.rfl, s.erased(t.origin, t.inv))
                     };
                     let backward_only = rfl_only && !rfl;
                     let rfl = self.rfl_or_backward(rfl, false, LocalProof::Const(proof));
                     // The call's erasures are the first theorem set's, which holds the base simp set.
                     let erased = erased || (ctx.base == Some(set) && ctx.erased.contains(&super::simp_stats::OriginId::Decl(origin, inv)));
                     if erased || (rfl_only && !rfl) {
-                        continue;
-                    }
-                    if let Some(ns) = scope
-                        && !self.scope.active.contains(&ns)
-                    {
                         continue;
                     }
                     if self.m.find(proof).is_none() {
@@ -4258,8 +4280,8 @@ impl<C: Core> Elab<C> {
                 let c = self.m.n(n);
                 self.add_local_thm(&mut ctx, c, false, false, DEFAULT_PRIO)?;
             }
-        } else {
-            // The scope's `attribute [-simp]` erasures of simprocs.
+        } else if !self.in_file {
+            // Prefix elaboration overlays erasures on the simprocs read from the module environment.
             ctx.erased_simprocs.extend(self.scope.erased_simprocs());
         }
         if ctx.cfg.locals {

@@ -176,6 +176,14 @@ fn import_env_takes_declarations_of_its_own() {
     check_project(&[("CompPoly", include_str!("fixtures/import_env_replay.lean"))]);
 }
 
+/// Lean code's `importModules` is the environment of its imports alone: a constant of the importing module is neither
+/// found nor listed there, its extensions have their initial states without `loadExts` and the imported ones with it,
+/// and an import of the importing module itself is an error.
+#[test]
+fn import_modules_is_the_environment_of_its_imports() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/import_modules_env.lean"))]);
+}
+
 /// An attribute's handler that adds a declaration under `Elab.async := false` gets the kernel's refusal as an exception
 /// at once, and the corrected declaration it adds next under the same name is the constant of the name, for importers
 /// too.
@@ -216,6 +224,11 @@ fn async_steps_report_after_their_command() {
 #[test]
 fn parallel_tactic_suggestions_share_pending_tasks() {
     check_project(&[("CompPoly", include_str!("fixtures/parallel_tactic_pending_tasks.lean"))]);
+}
+
+#[test]
+fn lazy_expression_constant_lasts_across_commands() {
+    check_project(&[("CompPoly", include_str!("fixtures/lazy_expr_constant_lasts.lean"))]);
 }
 
 /// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
@@ -849,6 +862,15 @@ fn messages_print_realized_constants_of_their_environment() {
 #[test]
 fn self_referential_parser_fn_reads() {
     check_project(&[("AeneasMeta", include_str!("fixtures/recursive_parser_fn.lean"))]);
+}
+
+/// An import's initializer supplies the aliases used by native syntax elaboration and parsing.
+#[test]
+fn parser_aliases_registered_by_import_initializers() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/parser_alias_producer.lean")),
+        ("CompPoly", include_str!("fixtures/parser_alias_importer.lean")),
+    ]);
 }
 
 /// The formatter and parenthesizer the parser attribute hooks generate for a parser compile with the `where` helper
@@ -1665,6 +1687,22 @@ fn size_of_aux_lemma_counts_recursion_depth() {
     check_project(&[("CompPoly", include_str!("fixtures/size_of_aux_lemma_rec_depth.lean"))]);
 }
 
+/// `instantiateMVars` and `instantiateLevelMVars` rebuild a level Lean code made with the C++ `mk_max`, which keeps
+/// `max 1 (u+1)`.
+#[test]
+fn instantiate_level_mvars_keeps_cpp_max() {
+    check_project(&[("Aeneas", include_str!("fixtures/instantiate_level_mvars_cpp_max.lean"))]);
+}
+
+/// In the public scope a default instance of a privately imported module is not tried (`getDefaultInstances`).
+#[test]
+fn public_scope_skips_privately_imported_default_instances() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/default_instance_private_producer.lean")),
+        ("CompPoly", include_str!("fixtures/default_instance_private_consumer.lean")),
+    ]);
+}
+
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
 #[test]
 fn prop_former_inductive_has_no_no_confusion() {
@@ -1676,6 +1714,11 @@ fn prop_former_inductive_has_no_no_confusion() {
 #[test]
 fn tactics_start_on_the_unsolved_goals() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
+}
+
+#[test]
+fn fin_cases_names_goals_by_index() {
+    check_project(&[("CompPoly", include_str!("fixtures/fin_cases_tags.lean"))]);
 }
 
 /// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
@@ -1939,6 +1982,12 @@ fn method_specs_non_class() {
     check_project(&[("CompPoly", include_str!("fixtures/method_specs_non_class.lean"))]);
 }
 
+/// Lean tactics read the same scoped simproc erasures as native `simp`.
+#[test]
+fn scoped_simproc_erasure_is_visible_to_lean_tactics() {
+    check_project(&[("CompPoly", include_str!("fixtures/scoped_simproc_erasure.lean"))]);
+}
+
 /// Mathlib's `letI` records the macro of Lean's `letI`, which it evaluates, as an exported dependency in an exposed
 /// definition's body.
 #[test]
@@ -2022,6 +2071,12 @@ fn extra_mod_uses_of_priority_macros() {
 #[test]
 fn extra_mod_uses_of_public_section_variables() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_section_vars.lean"))]);
+}
+
+/// An example elaborates the section variables in the scope's universe names, a `universe` among them.
+#[test]
+fn example_section_variables_take_scope_universes() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_section_universe.lean"))]);
 }
 
 /// The `ext` attribute evaluates `default` as its priority when it has none, which records the macro.

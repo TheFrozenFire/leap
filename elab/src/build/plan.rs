@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
 pub struct Plan {
+    /// The workspace's root package.
+    pub root: Option<String>,
     pub targets: Vec<Target>,
     pub modules: Vec<Module>,
 }

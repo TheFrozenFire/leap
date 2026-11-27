@@ -13,6 +13,21 @@ use std::rc::Rc;
 
 pub type Pid = u32;
 
+/// A Lean parser function named by its declaration or by its entry in the alias registry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum LeanParser {
+    Declaration(Name),
+    Alias(Name),
+}
+
+impl LeanParser {
+    pub fn name(self) -> Name {
+        match self {
+            Self::Declaration(name) | Self::Alias(name) => name,
+        }
+    }
+}
+
 pub const MAX_PREC: u32 = 1024;
 
 /// Lean's `OrElseOnAntiquotBehavior`.
@@ -325,10 +340,10 @@ pub struct Graph {
     pub closures: Vec<V>,
     /// The parser of each declaration read.
     pub decls: FxHashMap<Name, Pid>,
-    /// The parser of each constant parser alias (`register_parser_alias`).
-    pub aliases: FxHashMap<Name, Pid>,
+    /// Registered aliases and their parser if they take no arguments.
+    pub aliases: FxHashMap<Name, Option<Pid>>,
     /// The parsers written in Lean, by declaration and arguments.
-    pub lean_apps: FxHashMap<(Name, Vec<Pid>), Pid>,
+    pub lean_apps: FxHashMap<(LeanParser, Vec<Pid>), Pid>,
     /// The symbols of the symbol parsers as written (the parser matches them trimmed), which the formatter emits.
     pub symbols: FxHashMap<Pid, Written>,
     /// The parser declaration each declaration node stands for.
@@ -1376,16 +1391,19 @@ impl<'a> Engine<'a> {
                         None => self.rt.resolve_parser(id, &c.opened),
                     };
                     match resolved.as_slice() {
-                        [] if self.g.aliases.contains_key(&cat) => {
-                            let p = self.g.aliases[&cat];
-                            self.run(p, c, s);
-                        }
-                        [] => {
-                            let k = self.g_name_parser_of_stack();
-                            *self.unsupported.entry(k).or_default() += 1;
-                            let m = format!("unknown parser {}", self.rt.names().display(id));
-                            return s.mk_unexpected(&m, true);
-                        }
+                        [] => match self.g.aliases.get(&cat) {
+                            Some(Some(p)) => self.run(*p, c, s),
+                            Some(None) => {
+                                let msg = format!("parser alias {}, must not take parameters", self.rt.names().display(id));
+                                return s.mk_unexpected(&msg, true);
+                            }
+                            None => {
+                                let k = self.g_name_parser_of_stack();
+                                *self.unsupported.entry(k).or_default() += 1;
+                                let msg = format!("unknown parser {}", self.rt.names().display(id));
+                                return s.mk_unexpected(&msg, true);
+                            }
+                        },
                         [d] => {
                             let Some(&p) = self.g.decls.get(d) else {
                                 // Read between parses: the driver reads it and parses the command again.

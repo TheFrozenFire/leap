@@ -27,7 +27,6 @@ pub mod deriving;
 mod deprecated_syntax;
 mod deriving_stx;
 pub mod do_elab;
-pub mod dep_rw;
 pub mod elim;
 pub mod eqn_proofs;
 mod match_cond_eq;
@@ -1558,7 +1557,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let r = (|| {
             let Some(c) = self.m.is_class(ty)? else { return Ok(false) };
-            let Some(defs) = self.m.info().default_instances.get(&c).cloned() else { return Ok(false) };
+            let defs = self.m.default_instances(c);
             // Newest first, as the extension keeps them.
             for (inst, p) in defs.into_iter().rev() {
                 if p != prio || self.m.is_hidden(inst) {
