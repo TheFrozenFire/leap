@@ -19,26 +19,28 @@ impl<C: Core> Elab<C> {
             let expected = frame::Owned(expected.map_or(bx(0), |e| {
                 syntax::mk(1, &[handles::expr(&mut rt.host, e).into_raw()])
             }));
-            rt.call_borrowing(f, &[spec as u64, expected.0 as u64, bx(0) as u64])
-        }, |rt, value| handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(value) }))
+            rt.call_borrowing(f, &[spec.raw() as u64, expected.0 as u64, bx(0) as u64])
+                .map(|o| unsafe { Obj::from_raw(o as O) })
+        }, |rt, value| handles::to_expr(&mut rt.host, value))
     }
 
     pub(in crate::elab) fn registered_do_control_info(&mut self, stx: &Syntax) -> R<ControlInfo> {
         self.run_lean_frame(stx, &[], |rt, spec| {
             let f = rt.find_str("Leap.runDoControlInfo").ok_or_else(|| Trap("missing do control info entry point".into()))?;
-            rt.call_borrowing(f, &[spec as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec.raw() as u64, bx(0) as u64])
+                .map(|o| unsafe { Obj::from_raw(o as O) })
         }, |rt, value| unsafe {
-            let reassigns = boundary::objs(ctor_get(value, 1)).iter().map(|&n| syntax::native_name(&mut rt.host, n)).collect();
+            let reassigns = boundary::objs(ctor_get(value.raw(), 1)).iter().map(|&n| syntax::native_name(&mut rt.host, n)).collect();
             Ok(ControlInfo {
                 num_regular_exits: {
-                    let count = ctor_get(value, 0);
+                    let count = ctor_get(value.raw(), 0);
                     if is_scalar(count) { unbx(count).min(2) as u8 } else { 2 }
                 },
                 reassigns,
-                breaks: *ctor_scalar(value, 2, 0) != 0,
-                continues: *ctor_scalar(value, 2, 1) != 0,
-                returns_early: *ctor_scalar(value, 2, 2) != 0,
-                no_fallthrough: *ctor_scalar(value, 2, 3) != 0,
+                breaks: *ctor_scalar(value.raw(), 2, 0) != 0,
+                continues: *ctor_scalar(value.raw(), 2, 1) != 0,
+                returns_early: *ctor_scalar(value.raw(), 2, 2) != 0,
+                no_fallthrough: *ctor_scalar(value.raw(), 2, 3) != 0,
             })
         })
     }
@@ -46,8 +48,8 @@ impl<C: Core> Elab<C> {
     /// Run the Lean entry `run` (given the frame spec) in a frame over the elaborator's local context with `roots`, at
     /// `reference`: its value decoded by `decode`, its exception as the native one.
     pub(in crate::elab) fn run_lean_frame<T>(&mut self, reference: &Syntax, roots: &[Expr],
-        run: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<u64>,
-        decode: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<T>,
+        run: impl FnOnce(&mut Rt<MetaHost<C>>, Ref<'_, lean_rt::views::FrameSpec>) -> RuntimeResult<Obj>,
+        decode: impl FnOnce(&mut Rt<MetaHost<C>>, Ref<'_>) -> RuntimeResult<T>,
     ) -> R<T> {
         let ctx = self.m.lctx();
         let transparency = self.m.transparency();
@@ -60,19 +62,20 @@ impl<C: Core> Elab<C> {
         let result = (|| {
             let stx = syntax::to_lean(&mut rt.host, reference);
             let epoch0 = rt.host.exts.epoch();
-            let spec = frame::Owned(frame::spec(rt, frame::FrameIn { lctx: ctx, roots, ref_stx: stx, command: false }).map_err(trap)?);
+            let spec = frame::spec(rt, frame::FrameIn { lctx: ctx, roots, ref_stx: stx, command: false }).map_err(trap)?;
             let mark = rt.host.term_states.roots();
-            let out = run(rt, spec.0);
+            let out = run(rt, spec.borrow());
             rt.host.term_states.end_roots(mark);
-            let env0 = env::State::retain(unsafe { ctor_get(spec.0, frame::SPEC_ENV) });
-            let ran = frame::finish(rt, &env0, out.map_err(trap)? as O, epoch0).map_err(trap)?;
-            let levels = unsafe { ctor_get(ran.out.0, frame::OUT_LEVEL_NAMES) };
-            let levels = frame::decode_levels(rt, levels);
+            let env0 = env::State::retain(spec.borrow().env().raw());
+            let out: Obj<lean_rt::views::EstOut<Any, Any, lean_rt::views::FrameOut<Any>>> =
+                unsafe { out.map_err(trap)?.cast() };
+            let ran = frame::finish(rt, &env0, out, epoch0).map_err(trap)?;
+            let levels = frame::decode_levels(rt, ran.out.borrow().level_names().raw());
             rt.elab().level_names = levels;
-            register_pending(rt, unsafe { ctor_get(ran.out.0, frame::OUT_PENDING) }).map_err(trap)?;
-            match ran.result {
+            register_pending(rt, ran.out.borrow().pending().raw()).map_err(trap)?;
+            match ran.result() {
                 Ok(value) => decode(rt, value).map_err(trap),
-                Err(ex) => Err(ex),
+                Err(ex) => Err(ex.clone()),
             }
         })();
         let el = rt.elab();
@@ -150,17 +153,18 @@ impl<C: Core> Elab<C> {
             };
             let selected = frame::Owned(selected);
             let builtins = rt.host.do_builtins.as_ref().expect("builtin do elaborators").0;
-            rt.call_borrowing(f, &[spec as u64, reader as u64, builtins as u64, name.0 as u64,
+            rt.call_borrowing(f, &[spec.raw() as u64, reader as u64, builtins as u64, name.0 as u64,
                 ty.borrow().raw() as u64, action as u64, bx(index) as u64, selected.0 as u64,
                 cont.dup as u64, native_builtin as u64, catch_postpone as u64, bx(0) as u64])
+                .map(|o| unsafe { Obj::from_raw(o as O) })
         }, |rt, value| {
-            if is_scalar(value) {
-                return Ok(if unbx(value) == 0 { DoElemResult::Declined } else { DoElemResult::Builtin });
+            if value.is_scalar() {
+                return Ok(if value.unbox() == 0 { DoElemResult::Declined } else { DoElemResult::Builtin });
             }
-            let field = unsafe { ctor_get(value, 0) };
-            match unsafe { tag(value) } {
+            let field = value.field(0);
+            match value.tag() {
                 2 => decode_expr(rt, field).map(DoElemResult::Value),
-                3 => env::retain_value(rt, field).map(|entry| DoElemResult::Postponed(env::State(entry))),
+                3 => env::retain_value(rt, field.raw()).map(|entry| DoElemResult::Postponed(env::State(entry))),
                 _ => unreachable!("invalid registered do elaborator result"),
             }
         })
@@ -171,9 +175,9 @@ impl<C: Core> Elab<C> {
         self.run_do_frame(ctx, &reference, args, |rt, spec, reader| {
             let f = super::fun(rt, function);
             let terms: Vec<_> = args.iter().map(|&e| handles::expr(&mut rt.host, e)).collect();
-            let args: Vec<_> = [spec as u64, reader as u64].into_iter()
+            let args: Vec<_> = [spec.raw() as u64, reader as u64].into_iter()
                 .chain(terms.iter().map(|e| e.borrow().raw() as u64)).chain([bx(0) as u64]).collect();
-            rt.call_borrowing(f, &args)
+            rt.call_borrowing(f, &args).map(|o| unsafe { Obj::from_raw(o as O) })
         }, decode_expr)
     }
 
@@ -193,8 +197,8 @@ impl<C: Core> Elab<C> {
     }
 
     fn run_do_frame<T>(&mut self, ctx: &DoCtx<C>, reference: &Syntax, roots: &[Expr],
-        run: impl FnOnce(&mut Rt<MetaHost<C>>, O, O) -> RuntimeResult<u64>,
-        decode: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<T>,
+        run: impl FnOnce(&mut Rt<MetaHost<C>>, Ref<'_, lean_rt::views::FrameSpec>, O) -> RuntimeResult<Obj>,
+        decode: impl FnOnce(&mut Rt<MetaHost<C>>, Ref<'_>) -> RuntimeResult<T>,
     ) -> R<T> {
         let u = self.m.st().sort(ctx.mi.u);
         let v = self.m.st().sort(ctx.mi.v);
@@ -215,8 +219,8 @@ fn do_elem_overrides_builtin<C: Core>(rt: &mut Rt<MetaHost<C>>, kind: Name) -> R
     rt.call_borrowing(f, &[builtins as u64, env.0 as u64, name.0 as u64]).map(|r| r != 0)
 }
 
-fn decode_expr<C: Core>(rt: &mut Rt<MetaHost<C>>, value: O) -> RuntimeResult<Expr> {
-    handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(value) })
+fn decode_expr<C: Core>(rt: &mut Rt<MetaHost<C>>, value: Ref<'_>) -> RuntimeResult<Expr> {
+    handles::to_expr(&mut rt.host, value)
 }
 
 fn register_action<C: Core>(host: &mut MetaHost<C>, action: DoAction<C>) -> O {
@@ -325,10 +329,10 @@ impl<C: Core> Elab<C> {
         self.run_do_frame(ctx, &reference, value.as_slice(), |rt, spec, reader| {
             let f = super::fun(rt, function);
             let value = value.map(|v| handles::expr(&mut rt.host, v));
-            let mut args = vec![spec as u64, reader as u64, action.borrow().raw() as u64];
+            let mut args = vec![spec.raw() as u64, reader as u64, action.borrow().raw() as u64];
             args.extend(value.iter().map(|e| e.borrow().raw() as u64));
             args.push(bx(0) as u64);
-            rt.call_borrowing(f, &args)
+            rt.call_borrowing(f, &args).map(|o| unsafe { Obj::from_raw(o as O) })
         }, decode_expr)
     }
 }
