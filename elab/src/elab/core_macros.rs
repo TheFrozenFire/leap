@@ -99,17 +99,17 @@ pub(super) fn quote_str(s: &str) -> String {
 impl<C: Core> Elab<C> {
     /// The expansion of `stx` by Lean's own macro of its kind when it is one of the ported ones: `None` when the
     /// kind is not, `Some(None)` when the macro does not apply. The macro's try takes a fresh scope
-    /// (`expandMacroImpl?`); `elabTermAux`'s scopes include the first builtin macro's (`elab_term_scopes`).
+    /// (`expandMacroImpl?`).
     pub(in crate::elab) fn core_macro(&mut self, stx: &Syntax) -> Option<R<Option<Syntax>>> {
         let k = stx.kind();
         if k == self.k.struct_inst {
-            let r = self.struct_inst_macro(stx);
-            if let Ok(Some(_)) = r {
-                self.fresh_macro_scope();
-            }
-            return Some(r);
+            return Some(self.struct_inst_macro(stx));
         }
-        if k == self.k.paren || k == self.k.tuple || k == self.k.type_ascription {
+        if k == self.k.tuple {
+            let scope = self.fresh_macro_scope();
+            return Some(self.tuple_macro(stx, scope).map(Some));
+        }
+        if k == self.k.paren || k == self.k.type_ascription {
             self.fresh_macro_scope();
             return Some(self.paren_macro(stx));
         }
@@ -187,9 +187,10 @@ impl<C: Core> Elab<C> {
     fn dep_if_then_else_macro(&mut self, stx: &Syntax, sc: u64) -> Syntax {
         let dite = self.core_macro_global(sc, "dite");
         let h = stx.arg(1).arg(0);
-        let fun = |me: &Self, b: Syntax| {
+        let fun = |me: &mut Self, b: Syntax| {
             let basic = Syntax::node(me.k.basic_fun, vec![Syntax::node(me.k.null, vec![h.clone()]), Syntax::node(me.k.null, vec![]), Syntax::atom("=>"), b]);
-            Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), basic])
+            let lambda = Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), basic]);
+            me.core_macro_paren(sc, lambda)
         };
         let (t, e) = (fun(self, stx.arg(5)), fun(self, stx.arg(7)));
         self.let_mvar_macro(sc, stx.arg(3), |me, m| me.core_macro_app(dite, vec![m, t, e]))
@@ -220,13 +221,27 @@ impl<C: Core> Elab<C> {
         Ok(Some(Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf])))
     }
 
-    /// Lean's `expandParen`, `expandTuple` and `expandTypeAscription`: `(e)` is `e`, `(a, b)` is `Prod.mk a b`, and
-    /// each is a `·` function when its `·`s are its own (`expandCDot?`); `(e : T)` expands only then.
+    /// Lean's `expandTuple`: `()` becomes `Unit.unit`, or `mkPairs` builds the tuple using `Prod.mk`
+    /// in the macro's scope. The resulting syntax may then become a `·` function.
+    fn tuple_macro(&mut self, stx: &Syntax, scope: u64) -> R<Syntax> {
+        let elements = stx.arg(1);
+        if elements.nargs() == 0 {
+            return Ok(self.core_macro_global(scope, "Unit.unit"));
+        }
+        let mut elems = vec![elements.arg(0)];
+        elems.extend(elements.arg(2).args().iter().filter(|a| a.atom_val().is_none()).cloned());
+        let mk = self.core_macro_global(scope, "Prod.mk");
+        let mut acc = elems.pop().expect("a tuple element");
+        while let Some(e) = elems.pop() {
+            acc = self.core_macro_app(mk.clone(), vec![e, acc]);
+        }
+        let info = self.hygiene_info_of(&stx.arg(0));
+        Ok(self.expand_cdot(&acc, info)?.unwrap_or(acc))
+    }
+
+    /// Lean's `expandParen` and `expandTypeAscription`: a term with its own `·`s becomes a function.
     fn paren_macro(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
         let k = stx.kind();
-        if k == self.k.tuple {
-            return self.expand_tuple(stx).map(Some);
-        }
         let info = self.hygiene_info_of(&stx.arg(0));
         let e = self.expand_cdot(&stx.arg(1), info)?;
         if k == self.k.paren {
@@ -512,7 +527,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// An identifier of a macro's quotation naming the global `full`, with the expansion's scope.
-    fn core_macro_global(&mut self, sc: u64, full: &str) -> Syntax {
+    pub(super) fn core_macro_global(&mut self, sc: u64, full: &str) -> Syntax {
         let n = self.m.st().names.of(full);
         let scoped = self.add_scope(n, sc);
         Syntax::of_node(Node::Ident(scoped, vec![Pre::Decl(n, Vec::new())]))

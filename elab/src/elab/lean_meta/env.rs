@@ -205,6 +205,7 @@ impl std::borrow::Borrow<O> for State {
 }
 
 impl State {
+    pub(super) fn ref_handle(&self) -> Ref<'_> { unsafe { Ref::from_raw(self.0) } }
     pub(super) fn retain(o: O) -> Self { inc(o); Self(o) }
     pub(super) fn reference_value(reference: O) -> Self { Self(unsafe { read_ref(reference, false) }) }
     /// Pass a retained object with the ownership declared by the interpreted function.
@@ -1087,7 +1088,7 @@ pub(super) fn own_diagnostic_environment<C: Core>(
         let previous = rt.host.exts.diagnostic_env.as_ref().map(|base| base.owned.clone());
         let value = match previous {
             Some(previous) => realize::updated_state(rt, current.env.0, previous.0)?.0,
-            None => retain_value(rt, current.env.0)?,
+            None => retain_value(rt, current.env.ref_handle())?.into_raw(),
         };
         let owned = State(value);
         rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current.env), owned: owned.clone(), extensions: None });
@@ -1131,7 +1132,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
     for aux in auxiliary {
         let c = &aux.constant;
         let raw = State(encode_constant_info(&mut rt.host, c));
-        let private = State(retain_value(rt, raw.0)?);
+        let private = State(retain_value(rt, raw.ref_handle())?.into_raw());
         let public = match aux.export {
             Exported::Absent => None,
             Exported::AsIs => Some(private.clone()),
@@ -1139,7 +1140,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
                 let raw = State(encode_constant_info(&mut rt.host, &Const {
                     kind: Kind::Axiom, unsafe_: c.unsafe_ && !matches!(c.kind, Kind::Thm { .. }), ..c.clone()
                 }));
-                Some(State(retain_value(rt, raw.0)?))
+                Some(State(retain_value(rt, raw.ref_handle())?.into_raw()))
             }
         };
         let binding = Binding::new(module, epoch, None);
@@ -2539,18 +2540,16 @@ pub(super) fn settle_record_layers<C: Core>(rt: &mut Rt<H<C>>) -> bool {
     suspended
 }
 
-/// A record that left the module's log, kept for the environments at an epoch that sees one of `epochs`.
+/// A record that left the module's log, kept for environments that see its ownership epoch.
 pub(super) struct Retired {
     record: std::rc::Rc<super::Logged>,
-    epochs: Vec<usize>,
-    binding: Option<usize>,
+    epoch: usize,
+    bound_to_layer: bool,
 }
 
-/// Keep the records `removed`, which left the module's log, for the environments at an epoch that sees one of those
-/// each comes with (none: no environment keeps it), as an environment keeps the constants it saw.
+/// Keep the records `removed` for environments that see the epoch that owns each record.
 fn retire_records(exts: &mut Exts, removed: impl IntoIterator<Item = Retired>) {
     for retired in removed {
-        if retired.epochs.is_empty() { continue; }
         exts.retired.push(retired);
         exts.retired_revision += 1;
     }
@@ -2561,8 +2560,7 @@ fn retire_records(exts: &mut Exts, removed: impl IntoIterator<Item = Retired>) {
 pub(super) fn resume_retired_layers<C: Core>(rt: &mut Rt<H<C>>, selected: &[(RecordLayer, usize, bool)]) -> Vec<std::rc::Rc<super::Logged>> {
     let exts = &mut rt.host.exts;
     let restored: Vec<_> = exts.retired.extract_if(.., |r| {
-        let Some(epoch) = r.binding else { return false };
-        selected.contains(&(r.record.layer, epoch, true))
+        r.bound_to_layer && selected.contains(&(r.record.layer, r.epoch, true))
     }).map(|r| r.record).collect();
     if !restored.is_empty() {
         exts.retired_revision += 1;
@@ -2571,19 +2569,15 @@ pub(super) fn resume_retired_layers<C: Core>(rt: &mut Rt<H<C>>, selected: &[(Rec
     restored
 }
 
-/// The records `removed` of the layers `layers` (each with its epoch) that Lean code dropped going back to environment
-/// `env` (borrowed): the environments at a layer's epoch keep its records, as do those at the epoch a record was taken
-/// at when `env` does not see it (the native work's own frames).
-pub(super) fn retire_dropped<C: Core>(rt: &mut Rt<H<C>>, removed: Vec<std::rc::Rc<super::Logged>>, layers: &[(RecordLayer, usize, bool)], env: O) {
-    let seen = env_epoch(env);
-    let exts = &mut rt.host.exts;
-    let retired: Vec<_> = removed.into_iter().map(|r| {
-        let bound = layers.iter().find(|&&(l, _, visible)| l == r.layer && !visible).map(|&(_, e, _)| e).expect("a dropped layer's record");
-        let mut epochs = vec![bound];
-        if !exts.sees_epoch(seen, r.epoch) { epochs.push(r.epoch); }
-        Retired { record: r, epochs, binding: Some(bound) }
-    }).collect();
-    retire_records(exts, retired);
+/// A callback's records belong to the epoch at which it published its layer to Lean. Environments saved before
+/// that publication see their own state.
+pub(super) fn retire_dropped<C: Core>(rt: &mut Rt<H<C>>, removed: Vec<std::rc::Rc<super::Logged>>, layers: &[(RecordLayer, usize, bool)]) {
+    let retired = removed.into_iter().map(|record| {
+        let epoch = layers.iter().find(|&&(layer, _, visible)| layer == record.layer && !visible)
+            .map(|&(_, epoch, _)| epoch).expect("a dropped layer's record");
+        Retired { record, epoch, bound_to_layer: true }
+    });
+    retire_records(&mut rt.host.exts, retired);
 }
 
 /// A constants epoch of the module after the current one, for native work on a branch of its own.
@@ -2598,10 +2592,8 @@ pub(super) fn enter_branch<C: Core>(rt: &mut Rt<H<C>>) -> usize {
 /// epoch sees that epoch (it was taken before the epoch changed, where no environment tells the branches apart).
 pub(super) fn retire_rolled_back(exts: &mut Exts, removed: Vec<std::rc::Rc<super::Logged>>) {
     let restored = exts.current_epoch;
-    let retired: Vec<_> = removed.into_iter().map(|r| {
-        let epochs = if exts.sees_epoch(restored, r.epoch) { Vec::new() } else { vec![r.epoch] };
-        Retired { record: r, epochs, binding: None }
-    }).collect();
+    let retired: Vec<_> = removed.into_iter().filter(|r| !exts.sees_epoch(restored, r.epoch))
+        .map(|record| Retired { epoch: record.epoch, record, bound_to_layer: false }).collect();
     retire_records(exts, retired);
 }
 
@@ -2617,7 +2609,7 @@ impl Exts {
             !forms.is_empty()
         });
         let before = self.retired.len();
-        self.retired.retain(|r| r.epochs.iter().any(|&e| seen(e)));
+        self.retired.retain(|r| seen(r.epoch));
         if self.retired.len() != before {
             self.retired_revision += 1;
             self.retired_views.clear();
@@ -2638,7 +2630,7 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
         return Ok(view.clone());
     }
     let mut visible: Vec<std::rc::Rc<super::Logged>> = exts.retired.iter()
-        .filter(|r| r.epochs.iter().any(|&e| exts.sees_epoch(seen, e))).map(|r| r.record.clone()).collect();
+        .filter(|r| exts.sees_epoch(seen, r.epoch)).map(|r| r.record.clone()).collect();
     if visible.is_empty() {
         rt.host.exts.retired_views.insert((i, seen), (s.clone(), revision, s.clone()));
         return Ok(s);
@@ -3681,10 +3673,11 @@ lean_rt::prim! {
 
 fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) -> R<u64> {
     check_env(a[0] as O)?;
-    let n = if matches!(op, crate::kernel::Op::Whnf) { 1 } else { 2 };
+    drop(rt.elab().m.take_kernel_report());
+    let n = op.arity();
     let saved = rt.elab().m.lctx();
     let result = (|| {
-        let ctx = super::state::to_ctx(rt, a[1] as O)?;
+        let ctx = super::state::to_ctx(rt, unsafe { Ref::from_raw(a[1] as O) })?;
         rt.elab().m.set_lctx(ctx);
         let terms = (0..n).map(|i| super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(a[2 + i] as O) })).collect::<R<Vec<_>>>()?;
         let terms: Vec<_> = terms.into_iter().map(|e| super::boundary::in_context(rt, e)).collect();
@@ -3694,16 +3687,21 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
     Ok(match result? {
         Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e).into_raw()], 0) as u64,
         Ok(crate::kernel::Answer::IsDefEq(b)) => mk(1, &[bx(usize::from(b))], 0) as u64,
+        Ok(crate::kernel::Answer::Checked) => return trap("kernel query: `Kernel.check` is `kernel_check`"),
         Err(e) => {
+            // The kernel's structured exception of the refusal, as `addDecl`'s (`Kernel.Exception.other` with the
+            // text only when the refusal is the engine's).
             let text = super::messages::ex_text(rt, &e);
-            let ex = super::kernel_exception::exception_object(rt, None, &text)?;
+            let report = rt.elab().m.take_kernel_report();
+            let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
             mk(0, &[ex], 0) as u64
         }
     })
 }
 
 lean_rt::prim! {
-    /// `Kernel.check (env) (lctx) (e)`: full native kernel inference, with a pure `Except` result.
+    /// `Kernel.check (env) (lctx) (e)`: the kernel's full check of `e`, with its type or the kernel's exception as a pure
+    /// `Except` result.
     pub(super) fn kernel_check[C: Core](rt: H<C>, env: Obj, lctx: Obj, e: Obj) -> Obj {
         owned(kernel_check_in(rt, env.borrow().raw(), lctx.borrow().raw(), e.borrow().raw()))
     }
@@ -3711,9 +3709,15 @@ lean_rt::prim! {
 
 fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u64> {
     check_env(env)?;
+    // The kernel refuses a projection index wider than the engine's terms hold, as no structure has that field.
+    if let Some(proj) = super::handles::wide_projection(unsafe { Ref::from_raw(term) }) {
+        let ex = super::kernel_exception::invalid_projection(rt, lctx, proj.raw())?;
+        return Ok(mk(0, &[ex], 0) as u64);
+    }
+    drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
     let result = (|| {
-        let ctx = super::state::to_ctx(rt, lctx)?;
+        let ctx = super::state::to_ctx(rt, unsafe { Ref::from_raw(lctx) })?;
         rt.elab().m.set_lctx(ctx);
         let e = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(term) })?;
         // The term's free variable names, as the local context's declarations (`boundary::in_context`).
@@ -3738,17 +3742,20 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
                 _ => {}
             }
         }
-        rt.elab().m.check_with_kernel(e).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))
+        Ok(rt.elab().m.check_with_kernel(e))
     })();
     rt.elab().m.set_lctx(saved);
     if rt.trace_frames {
         eprintln!("[kernel] check {}", if result.is_ok() { "passed" } else { "rejected" });
     }
-    Ok(match result {
+    Ok(match result? {
         Ok(ty) => mk(1, &[expr(&mut rt.host, ty).into_raw()], 0) as u64,
         Err(e) => {
-            // `Kernel.Exception.other` preserves the native diagnostic without inventing Lean expressions for it.
-            let ex = mk(12, &[mk_string(&e.0)], 0);
+            // The kernel's structured exception of the refusal, as `addDecl`'s (`Kernel.Exception.other` with the
+            // text only when the refusal is the engine's).
+            let text = super::messages::ex_text(rt, &e);
+            let report = rt.elab().m.take_kernel_report();
+            let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
             mk(0, &[ex], 0) as u64
         }
     })
@@ -4161,7 +4168,7 @@ pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env: O) -
     let seen = env_epoch(env_root.0);
     let exts = &rt.host.exts;
     let retired = exts.retired.iter()
-        .filter(|r| r.record.id as usize > since && r.epochs.iter().any(|&e| exts.sees_epoch(seen, e)))
+        .filter(|r| r.record.id as usize > since && exts.sees_epoch(seen, r.epoch))
         .map(|r| r.record.clone());
     let recs: Vec<std::rc::Rc<super::Logged>> = super::records_after(&name, since).into_iter().chain(retired).collect();
     let (mut all, mut held) = (Vec::new(), Vec::new());
@@ -4210,7 +4217,7 @@ fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: O, module: &str, since: usize)
 
 /// A saved journal owns the Lean objects that cannot be reconstructed from a native record.
 pub(super) fn retain_record_entries<C: Core>(rt: &mut Rt<H<C>>, record: &super::Logged, entries: super::frame::Owned) -> R<()> {
-    let lasting = State(realize::owned(rt, entries.0)?);
+    let lasting = State(realize::owned(rt, unsafe { Ref::from_raw(entries.0) })?.into_raw());
     assert!(record.lean_entries.set(lasting).is_ok(), "a journal entry owns one Lean payload");
     Ok(())
 }
@@ -6263,6 +6270,11 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64
     let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
+            let mutual = unsafe { tag(d) } == 5;
+            if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
+                let ex = super::kernel_exception::exception_object(rt, Some(&report), "")?;
+                return Ok(mk(0, &[ex], 0) as u64);
+            }
             // The kernel's check of the declarations' terms.
             if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
                 let ex = super::kernel_exception::decl_term_exception(rt, kind, name, e)?;
@@ -6276,7 +6288,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64
                 let export = super::LeanExport { exporting, force: false, private_in_public: false };
                 let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
                 if check {
-                    elab.m.check_declarations(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>())?;
+                    elab.m.check_declaration_batch(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>(), mutual)?;
                 }
                 for (c, export) in decls {
                     if let Err(e) = elab.publish_lean_const(c, export) {
@@ -6506,6 +6518,34 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Vec<crate::elab::decl::Au
     Ok(aux)
 }
 
+/// A raw mutual declaration has one safety annotation and one list of universe parameters for the block.
+/// Check the headers before encoding the kernel request, whose constants have unique names.
+fn mutual_header_error<C: Core>(elab: &crate::elab::Elab<C>, defs: &[crate::elab::decl::AuxDecl]) -> Option<crate::kernel::report::Report> {
+    use crate::kernel::report::{Exception, Report};
+    let invalid = |text: &str| Some(Report::without_terms(Exception::Other(text.into())));
+    let Some(first) = defs.first() else { return invalid("invalid empty mutual definition") };
+    if !first.unsafe_ && !first.partial {
+        return invalid("invalid mutual definition, declaration is not tagged as unsafe/partial");
+    }
+    let names = &elab.m.st_ref().names;
+    let mut seen = FxHashSet::default();
+    for def in defs {
+        if (def.unsafe_, def.partial) != (first.unsafe_, first.partial) {
+            return invalid("invalid mutual definition, declarations must have the same safety annotation");
+        }
+        if def.lparams != first.lparams {
+            return invalid("invalid mutual definition, declarations must have the same universe level parameters");
+        }
+        if !seen.insert(def.name) {
+            return invalid(&format!("invalid mutual definition, duplicate declaration name '{}'", names.display(def.name)));
+        }
+        if elab.m.sees_name_in_view(def.name) {
+            return Some(Report::already_declared(names, def.name));
+        }
+    }
+    None
+}
+
 fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let d = a[0] as O;
     match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
@@ -6519,6 +6559,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
     }
     let aux = decode_decls(rt, d)?;
+    let mutual = unsafe { tag(d) } == 5;
     // Constants of these names that an environment Lean code went back from has stay for the environments that have
     // them, superseded where these are bound.
     let added: Vec<Name> = aux.iter().map(|x| x.name).collect();
@@ -6567,17 +6608,43 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let private_in_public = super::options::bool_value(opts.0, key.0, 0) != 0;
         let export = super::LeanExport { exporting, force, private_in_public };
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
+        // addDecl rejects an existing name before it starts a singleton's check.
+        if mutual && let [name] = names.as_slice() && rt.elab().m.sees_name_in_view(*name) {
+            let report = crate::kernel::report::Report::already_declared(&rt.elab().m.st_ref().names, *name);
+            return super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0);
+        }
+        let header_error = mutual.then(|| mutual_header_error(rt.elab(), &aux)).flatten();
+        if let Some(report) = &header_error && !async_check {
+            let recovered = match rt.elab().publish_refused_mutual(&names) {
+                Ok(name) => name,
+                Err(e) => return super::boundary::ex_error(rt, e),
+            };
+            if let Some(name) = recovered {
+                added_constants(rt, &[name], state);
+            }
+            return super::kernel_exception::kernel_error(rt, Some(report), "", opts.0);
+        }
         // The kernel refuses a declaration whose terms have metavariables or free variables: now when checking now,
         // else after the command, as `addDeclCore`'s checking task does, the elaborator going on with its preliminary
         // constant and the kernel taking `addAsAxiom`'s replacement.
-        if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
-            if !async_check {
-                return super::kernel_exception::decl_term_error(rt, kind, name, e, opts.0);
+        let term_fault = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e)));
+        if let Some(text) = match (header_error, term_fault) {
+            (Some(report), _) => match report.exception {
+                crate::kernel::report::Exception::Other(text) => Some(text),
+                _ => return super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0),
+            },
+            (None, Some((name, kind, e))) => {
+                if !async_check {
+                    return super::kernel_exception::decl_term_error(rt, kind, name, e, opts.0);
+                }
+                Some(super::kernel_exception::decl_term_text(rt, kind, name, e, opts.0)?)
             }
-            let text = super::kernel_exception::decl_term_text(rt, kind, name, e, opts.0)?;
+            _ => None,
+        } {
             let d = aux.into_iter().next().expect("one declaration checked after its command");
+            let name = d.name;
             let elab = rt.elab();
-            let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export);
+            let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export, mutual);
             if let Err(e) = elab.publish_lean_const(c, export) {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
@@ -6592,9 +6659,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
-                if let Err(e) = elab.m.check_declarations(&batch) {
+                if let Err(e) = elab.m.check_declaration_batch(&batch, mutual) {
                     let report = elab.m.take_kernel_report();
-                    let recovered = elab.publish_refused(decls)?;
+                    let recovered = elab.publish_refused(decls, mutual)?;
                     refused = Some((report, recovered));
                     return Err(e);
                 }
@@ -6619,6 +6686,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
         added_constants(rt, &names, state);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+    }
+    if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
+        let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
+        return super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0);
     }
     // Earlier declarations' realizations are module constants in a file build, retaining their original proofs.
     let mut bindings = Vec::with_capacity(aux.len());

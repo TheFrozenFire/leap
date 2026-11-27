@@ -813,6 +813,12 @@ fn var_name(map: &mut FxHashMap<u32, O>, back: &mut FxHashMap<NameKey, u32>, gen
     o
 }
 impl Handles {
+    /// Probe the metavariable maps. Their keys remain alive in `generated_names` or `variable_names`.
+    pub(super) fn known_mvar(&self, name: Ref<'_, lean_rt::views::Name>, level: bool) -> Option<u32> {
+        let map = if level { &self.lmvar_of } else { &self.mvar_of };
+        map.get(&NameKey(name.raw())).copied()
+    }
+
     /// Whether `name` is the name the engine gave its metavariable `i`.
     pub fn generated_mvar_name(&self, i: u32, name: Ref) -> bool {
         self.generated_names[1].get(&i).is_some_and(|&o| unsafe { lean_rt::name::name_eq(Ref::from_raw(o), name) })
@@ -1266,6 +1272,30 @@ fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
     h.hs.mvar_name.insert(m, id.raw());
     h.hs.mvar_of.insert(NameKey(id.raw()), m);
     e
+}
+
+/// A projection of Lean term `o` (borrowed) whose index does not fit in 32 bits, the width of the engine's
+/// projection indices: no structure has that many fields.
+pub(super) fn wide_projection(o: Ref) -> Option<Ref> {
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut todo = vec![o];
+    while let Some(o) = todo.pop() {
+        if o.is_external() || (o.is_shared() && !seen.insert(o.addr())) { continue }
+        let f = |i| o.field(i);
+        match o.tag() as usize {
+            tags::APP => todo.extend([f(0), f(1)]),
+            tags::LAM | tags::FORALL => todo.extend([f(1), f(2)]),
+            tags::LET => todo.extend([f(1), f(2), f(3)]),
+            tags::MDATA => todo.push(f(1)),
+            tags::PROJ => {
+                let index = f(1);
+                if !index.is_scalar() || u32::try_from(index.unbox()).is_err() { return Some(o) }
+                todo.push(f(2));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, Expr>) -> R<Expr> {

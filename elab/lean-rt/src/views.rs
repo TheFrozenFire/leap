@@ -4799,6 +4799,264 @@ impl Obj<MatchProblem> {
     pub fn into_mut(self) -> MatchProblemMut { MatchProblemMut(self.unshared_obj()) }
 }
 
+/// `Lean.Elab.Term.MVarErrorKind`
+pub enum TermMVarErrorKind {}
+
+/// A `Lean.Elab.Term.MVarErrorKind` by its constructor.
+pub enum TermMVarErrorKindView<'a> {
+    ImplicitArg(TermMVarErrorKindImplicitArg<'a>),
+    Hole,
+    Custom(TermMVarErrorKindCustom<'a>),
+}
+
+impl<'a> Clone for TermMVarErrorKindView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TermMVarErrorKindView<'a> {}
+
+/// A `Lean.Elab.Term.MVarErrorKind.implicitArg`.
+pub struct TermMVarErrorKindImplicitArg<'a>(Ref<'a, TermMVarErrorKind>);
+
+impl<'a> Clone for TermMVarErrorKindImplicitArg<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TermMVarErrorKindImplicitArg<'a> {}
+
+impl<'a> TermMVarErrorKindImplicitArg<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, TermMVarErrorKind> { self.0 }
+    /// `lctx : Lean.LocalContext`
+    #[inline(always)]
+    pub fn lctx(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(0, 2, 0) } }
+    /// `ctx : Lean.Expr`
+    #[inline(always)]
+    pub fn ctx(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(0, 2, 1) } }
+}
+
+/// A `Lean.Elab.Term.MVarErrorKind.custom`.
+pub struct TermMVarErrorKindCustom<'a>(Ref<'a, TermMVarErrorKind>);
+
+impl<'a> Clone for TermMVarErrorKindCustom<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TermMVarErrorKindCustom<'a> {}
+
+impl<'a> TermMVarErrorKindCustom<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, TermMVarErrorKind> { self.0 }
+    /// `msg_data : Lean.MessageData`
+    #[inline(always)]
+    pub fn msg_data(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+impl<'a> Ref<'a, TermMVarErrorKind> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> TermMVarErrorKindView<'a> {
+        match self.obj_tag() {
+            0 => TermMVarErrorKindView::ImplicitArg(TermMVarErrorKindImplicitArg(self)),
+            1 => TermMVarErrorKindView::Hole,
+            2 => TermMVarErrorKindView::Custom(TermMVarErrorKindCustom(self)),
+            t => unreachable!("a Lean.Elab.Term.MVarErrorKind of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<TermMVarErrorKind> {
+    /// `Lean.Elab.Term.MVarErrorKind.implicitArg`
+    pub fn implicit_arg(lctx: Obj<Any>, ctx: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [lctx.erase(), ctx.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Elab.Term.MVarErrorKind.hole`
+    pub fn hole() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `Lean.Elab.Term.MVarErrorKind.custom`
+    pub fn custom(msg_data: Obj<Any>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [msg_data.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.Term.MVarErrorKind`, owned and exclusive, by its constructor.
+pub enum TermMVarErrorKindMut {
+    ImplicitArg(TermMVarErrorKindImplicitArgMut),
+    Hole,
+    Custom(TermMVarErrorKindCustomMut),
+}
+
+/// A `Lean.Elab.Term.MVarErrorKind.implicitArg`, owned and exclusive: its fields are taken and set in place.
+pub struct TermMVarErrorKindImplicitArgMut(Obj<TermMVarErrorKind>);
+
+impl TermMVarErrorKindImplicitArgMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermMVarErrorKind> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermMVarErrorKind> { self.0 }
+    /// `lctx : Lean.LocalContext`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_lctx(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_lctx(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `ctx : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ctx(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_ctx(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Elab.Term.MVarErrorKind.custom`, owned and exclusive: its fields are taken and set in place.
+pub struct TermMVarErrorKindCustomMut(Obj<TermMVarErrorKind>);
+
+impl TermMVarErrorKindCustomMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermMVarErrorKind> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermMVarErrorKind> { self.0 }
+    /// `msg_data : Lean.MessageData`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_msg_data(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_msg_data(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<TermMVarErrorKind> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TermMVarErrorKindMut {
+        match self.borrow().obj_tag() {
+            0 => TermMVarErrorKindMut::ImplicitArg(TermMVarErrorKindImplicitArgMut(self.unshared_obj())),
+            1 => { drop(self); TermMVarErrorKindMut::Hole }
+            2 => TermMVarErrorKindMut::Custom(TermMVarErrorKindCustomMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Elab.Term.MVarErrorKind of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Elab.Term.MVarErrorInfo`
+pub enum TermMVarErrorInfo {}
+
+impl<'a> Ref<'a, TermMVarErrorInfo> {
+    /// `mvar_id : Lean.MVarId`
+    #[inline(always)]
+    pub fn mvar_id(self) -> Ref<'a, MVarId> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `ref_ : Lean.Syntax`
+    #[inline(always)]
+    pub fn ref_(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `kind : Lean.Elab.Term.MVarErrorKind`
+    #[inline(always)]
+    pub fn kind(self) -> Ref<'a, TermMVarErrorKind> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<TermMVarErrorInfo> {
+    /// `Lean.Elab.Term.MVarErrorInfo.mk`
+    pub fn new(mvar_id: Obj<MVarId>, ref_: Obj<Any>, kind: Obj<TermMVarErrorKind>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [mvar_id.erase(), ref_.erase(), kind.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.Term.MVarErrorInfo.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct TermMVarErrorInfoMut(Obj<TermMVarErrorInfo>);
+
+impl TermMVarErrorInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermMVarErrorInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermMVarErrorInfo> { self.0 }
+    /// `mvar_id : Lean.MVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_mvar_id(&mut self) -> Obj<MVarId> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_mvar_id(&mut self, v: Obj<MVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `ref_ : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ref(&mut self) -> Obj<Any> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_ref(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `kind : Lean.Elab.Term.MVarErrorKind`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_kind(&mut self) -> Obj<TermMVarErrorKind> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_kind(&mut self, v: Obj<TermMVarErrorKind>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<TermMVarErrorInfo> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TermMVarErrorInfoMut { TermMVarErrorInfoMut(self.unshared_obj()) }
+}
+
+/// `Lean.Elab.Term.LevelMVarErrorInfo`
+pub enum TermLevelMVarErrorInfo {}
+
+impl<'a> Ref<'a, TermLevelMVarErrorInfo> {
+    /// `lctx : Lean.LocalContext`
+    #[inline(always)]
+    pub fn lctx(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 4, 0) } }
+    /// `expr : Lean.Expr`
+    #[inline(always)]
+    pub fn expr(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 4, 1) } }
+    /// `ref_ : Lean.Syntax`
+    #[inline(always)]
+    pub fn ref_(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 4, 2) } }
+    /// `msg_data : Option Lean.MessageData`
+    #[inline(always)]
+    pub fn msg_data(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 4, 3) } }
+}
+
+impl Obj<TermLevelMVarErrorInfo> {
+    /// `Lean.Elab.Term.LevelMVarErrorInfo.mk`
+    pub fn new(lctx: Obj<Any>, expr: Obj<Expr>, ref_: Obj<Any>, msg_data: Obj<Opt<Any>>) -> Self {
+        let mut o = Obj::ctor::<4>(0, [lctx.erase(), expr.erase(), ref_.erase(), msg_data.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.Term.LevelMVarErrorInfo.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct TermLevelMVarErrorInfoMut(Obj<TermLevelMVarErrorInfo>);
+
+impl TermLevelMVarErrorInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermLevelMVarErrorInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermLevelMVarErrorInfo> { self.0 }
+    /// `lctx : Lean.LocalContext`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_lctx(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_lctx(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `expr : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_expr(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_expr(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `ref_ : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ref(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_ref(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `msg_data : Option Lean.MessageData`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_msg_data(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_msg_data(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+impl Obj<TermLevelMVarErrorInfo> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TermLevelMVarErrorInfoMut { TermLevelMVarErrorInfoMut(self.unshared_obj()) }
+}
+
 /// `Lean.LBool`
 pub enum LBool {}
 
@@ -8602,6 +8860,11 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Meta.Match.Example.val", cidx: 3, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.Match.Example.arrayLit", cidx: 4, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.Match.Problem.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.MVarErrorKind.implicitArg", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.MVarErrorKind.hole", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.MVarErrorKind.custom", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.MVarErrorInfo.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.LevelMVarErrorInfo.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.false", cidx: 0, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.true", cidx: 1, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.undef", cidx: 2, size: 0, usize: 0, ssize: 0 },

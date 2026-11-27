@@ -21,7 +21,7 @@ partial def hasKind (s : Syntax) (kind : Name) : Bool :=
 def localSyntax (s : Syntax) : Bool :=
   [`Lean.Parser.Command.macro_rules, `Lean.Parser.Command.macro, `Lean.Parser.Command.notation,
    `Lean.Parser.Command.mixfix, `Lean.Parser.Command.syntax, `Lean.Parser.Command.elab_rules,
-   `Lean.Parser.Command.elab].contains s.getKind
+   `Lean.Parser.Command.elab, `Mathlib.Notation3.notation3].contains s.getKind
   && hasAtom s "local"
 
 def goals (ctx : ContextInfo) (mctx : MetavarContext) (gs : List MVarId) : IO String := do
@@ -274,7 +274,17 @@ unsafe def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
       `Lean.Parser.Command.public, `Lean.Parser.Command.meta]
     let scopes := if scopeKinds.contains cmd.getKind || localSyntax cmd ||
       (cmd.getKind == `Lean.Parser.Command.attribute && (hasAtom cmd "local" || hasKind cmd `Lean.Parser.Command.eraseAttr)) then
-      scopes.push (Json.arr #[range.start.byteIdx, range.stop.byteIdx]) else scopes
+      scopes.push (Json.arr #[range.start.byteIdx, range.stop.byteIdx])
+    -- A local instance's declaration is in the prefix; the target needs its attribute, which does not survive the
+    -- module boundary: the command stands for `attribute [local instance] N` there.
+    else if cmd.getKind == `Lean.Parser.Command.declaration && hasKind cmd `Lean.Parser.Command.instance &&
+        hasAtom cmd "local" then
+      let ns := state.scopes.head!.currNamespace
+      let instances := (names.map String.toName).filter (Meta.isInstanceCore state.env)
+      instances.foldl (init := scopes) fun scopes n =>
+        let n := if ns.isPrefixOf n then n.replacePrefix ns .anonymous else n
+        scopes.push (Json.arr #[range.start.byteIdx, range.stop.byteIdx, s!"attribute [local instance] {n}"])
+    else scopes
     loop input selector h out mod scopes observer
 
 def jsonName (j : Json) : Except String Name := do

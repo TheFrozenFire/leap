@@ -751,7 +751,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
     }
 
     /// Take the imported constants' process-wide initialized values for another runtime.
@@ -2602,6 +2602,54 @@ mod tests {
         drop(value);
         worker.join().unwrap();
         while crate::prims::uv::run_once(&mut rt).unwrap() {}
+    }
+
+    #[test]
+    fn pending_promise_tasks_cross_runtimes() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
+        let mut owner = Rt::new(TestHost);
+        let promise = unsafe { Obj::from_raw(crate::tasks::new_promise(&mut owner)) };
+        let task = unsafe { PublishedObj::new(Ref::from_raw(*cell_val(promise.borrow().raw())).to_owned()) };
+        let (ready, waiting) = channel();
+        let worker = std::thread::spawn(move || {
+            let mut foreign = Rt::new(TestHost);
+            ready.send(()).unwrap();
+            let task = task.into_obj();
+            let result = (crate::tasks::io_wait().imp)(&mut foreign, &[0, task.into_raw() as u64, 0]).unwrap() as O;
+            let value = unsafe { ctor_get(result, 0) };
+            assert_eq!(value, bx(41));
+            dec(result);
+        });
+        waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        crate::tasks::resolve(&mut owner, promise.borrow().raw(), bx(41)).unwrap();
+        worker.join().unwrap();
+
+        let promise = unsafe { Obj::from_raw(crate::tasks::new_promise(&mut owner)) };
+        let task = unsafe { Ref::from_raw(*cell_val(promise.borrow().raw())).to_owned() };
+        let promise = unsafe { PublishedObj::new(promise) };
+        let worker = std::thread::spawn(move || {
+            let mut foreign = Rt::new(TestHost);
+            let promise = promise.into_obj();
+            std::thread::sleep(Duration::from_millis(20));
+            crate::tasks::resolve(&mut foreign, promise.borrow().raw(), bx(42)).unwrap();
+        });
+        let result = (crate::tasks::io_wait().imp)(&mut owner, &[0, task.into_raw() as u64, 0]).unwrap() as O;
+        assert_eq!(unsafe { ctor_get(result, 0) }, bx(42));
+        dec(result);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn local_unresolved_promise_reports_deadlock() {
+        let mut rt = Rt::new(TestHost);
+        let promise = unsafe { Obj::from_raw(crate::tasks::new_promise(&mut rt)) };
+        let task = unsafe { Ref::from_raw(*cell_val(promise.borrow().raw())).to_owned() };
+        let error = (crate::tasks::io_wait().imp)(&mut rt, &[0, task.into_raw() as u64, 0]).unwrap_err();
+        assert!(error.0.contains("waiting on something no running task"), "{}", error.0);
     }
 
     #[test]

@@ -59,7 +59,7 @@ h3 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
 .tip .row { display: flex; align-items: center; gap: 8px; }
 .tip .row b { font-variant-numeric: tabular-nums; min-width: 56px; }
 .tip .row span:last-child { color: var(--ink-2); }
-.tip .report { max-width: min(300px, 70vw); white-space: normal; overflow-wrap: anywhere; }
+.tip .report { max-width: min(420px, 70vw); white-space: pre-wrap; overflow-wrap: anywhere; }
 .empty { color: var(--muted); font-size: 12.5px; padding: 24px 0; }
 details.more { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 10px 16px; min-width: 0; }
 details.more > summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
@@ -98,6 +98,9 @@ a { color: var(--ink); }
 
   <h2 id="agents">Agents</h2>
   <div class="grid" id="agents-grid"></div>
+
+  <h2 id="spend">Boat spend</h2>
+  <div class="grid" id="spend-grid"></div>
 </main>
 <script>
 'use strict';
@@ -183,6 +186,16 @@ function lineChart(parent, rows, series, opt = {}) {
   }
   const ends = [];
   for (const s of series) {
+    if (s.points) {
+      for (const r of rows) {
+        const v = r.values[s.key];
+        if (v == null) continue;
+        const px = x(r.t), py = y(v);
+        el('svg:path', { d: `M${px},${py-5}l5,5l-5,5l-5,-5Z`, fill: css(s.color),
+          stroke: css('--surface'), 'stroke-width': 1, 'data-series': s.key }, svg);
+      }
+      continue;
+    }
     const segments = [[]];
     for (const r of rows) {
       if (r.report != null) segments.push([]);
@@ -216,7 +229,7 @@ function lineChart(parent, rows, series, opt = {}) {
     const r = rows[i], px = x(r.t);
     cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
     tip.replaceChildren();
-    el('div', { class: 't' }, tip, `${fmtTime(r.t)} · ${r.label}`);
+    el('div', { class: 't' }, tip, r.title ?? `${fmtTime(r.t)} · ${r.label}`);
     for (const s of series) {
       if (r.values[s.key] == null) continue;
       const row = el('div', { class: 'row' }, tip);
@@ -224,7 +237,8 @@ function lineChart(parent, rows, series, opt = {}) {
       el('b', {}, row, value(r.values[s.key]));
       el('span', {}, row, s.name + (r.note && r.note[s.key] ? ` (${r.note[s.key]})` : ''));
     }
-    if (r.report != null) el('div', { class: 'report' }, tip, r.report);
+    const detail = r.report ?? r.detail;
+    if (detail) el('div', { class: 'report' }, tip, detail);
     tip.style.display = 'block';
     const bw = box.clientWidth;
     tip.style.left = (px + 12 + tip.offsetWidth > bw ? Math.max(0, px - 12 - tip.offsetWidth) : px + 12) + 'px';
@@ -286,6 +300,7 @@ const stepsOf = (series, projects) => (DATA.steps || []).filter(s => s.series.in
   .map(s => ({ label: s.label, t: (DATA.validate.find(r => r.run === s.run) || {}).time })).filter(s => s.t).map(s => ({ ...s, t: Date.parse(s.t) }));
 const sum = (r, k) => Object.values(r.packages).reduce((a, x) => a + x[k], 0);
 const CORE = ['init', 'std', 'lean'];
+const mathlibAll = r => r.parts['mathlib-all']?.packages.mathlib;
 
 // The headline series, each [{t, label, v, ...}] over the whole history.
 function series() {
@@ -294,8 +309,10 @@ function series() {
     .map(r => ({ ...at(r), v: PS.reduce((a, s) => a + r.files[s.key].compatible, 0), n: PS.reduce((a, s) => a + r.files[s.key].all, 0) }));
   const core = DATA.e2e.filter(r => CORE.every(k => r.packages[k]))
     .map(r => ({ ...at(r), v: CORE.reduce((a, k) => a + r.packages[k].compatible, 0), n: CORE.reduce((a, k) => a + r.packages[k].total, 0) }));
-  const mathlib = DATA.deps.filter(r => r.parts['mathlib-all'] && r.parts['mathlib-all'].packages.mathlib)
-    .map(r => ({ ...at(r), v: r.parts['mathlib-all'].packages.mathlib[0], n: r.parts['mathlib-all'].packages.mathlib[1] }));
+  const mathlib = DATA.deps.filter(mathlibAll).map(r => {
+    const [v, n] = mathlibAll(r);
+    return { ...at(r), v, n };
+  });
   const ratio = (list, get) => list.map(r => {
     const xs = PS.map(s => get(r, s.key));
     return xs.every(x => x != null && isFinite(x)) ? { ...at(r), v: geomean(xs), per: xs } : null;
@@ -362,9 +379,24 @@ function render() {
     PS, { min: 0, max: 100, value: pct, tick: v => v + '%' });
 
   const coverage = { min: 0, max: 100, value: pct, tick: v => v + '%' };
-  c = card(cov, 'Mathlib', 'Share of modules built on own imports and compatible with stock.');
-  lineChart(c, S.mathlib.map(p => ({ ...p, values: { mathlib: 100 * p.v / p.n }, note: { mathlib: `${fmt(p.v)}/${fmt(p.n)}` } })),
-    [{ key: 'mathlib', name: 'Mathlib', color: '--s4' }], coverage);
+  c = card(cov, 'Mathlib', 'Dependency runs count compatibility on own imports. The per-head check counts compatible builds of its modules.');
+  const mathlibRows = DATA.deps.map(r => {
+    const { mathlib, small } = r.parts;
+    const counts = { all: mathlibAll(r), projects: mathlib && [mathlib.compatible, mathlib.expected],
+      small: small && [small.compatible, small.expected] };
+    const measured = Object.entries(counts).filter(([, pair]) => pair);
+    return { ...at(r), values: Object.fromEntries(measured.map(([key, pair]) => [key, share(pair)])),
+      note: Object.fromEntries(measured.map(([key, pair]) => [key, pair.join('/')])),
+      detail: small && Object.entries(small.packages).map(([name, pair]) => `${name} ${pair.join('/')}`).join('\n') };
+  });
+  for (const r of DATA['mathlib-check'] || []) {
+    mathlibRows.push({ ...at(r), values: { check: share([r.ours, r.total]) }, note: { check: `${r.ours}/${r.total}` },
+      detail: r.culprits });
+  }
+  lineChart(c, mathlibRows, [{ key: 'all', name: 'All Mathlib', color: '--s4' },
+    { key: 'projects', name: 'Projects’ Mathlib', color: '--s1' }, { key: 'check', name: 'Per-head check', color: '--s2' },
+    { key: 'small', name: 'Small packages', color: '--s3' }],
+    { ...coverage, label: 'Mathlib coverage' });
 
   c = card(cov, 'Lean core compatibility', 'Share of each package’s modules built on own imports and matching stock. IR appears for runs with recorded verdicts.', true);
   const coreGrid = el('div', { class: 'grid' }, c);
@@ -451,8 +483,35 @@ function render() {
 
   // Memory.
   const mem = document.getElementById('memory-grid'); mem.replaceChildren();
-  c = card(mem, 'Peak memory, leap ÷ stock', 'Peak PSS of a full project build, leap\'s over stock\'s; lower is leaner.');
-  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.memOf(r, s.key) || null])) })), PS, ratio);
+  c = card(mem, 'Full-project peak PSS, leap ÷ stock', 'By commit time. Lines show single-round validations. Diamonds show three-round medians.', true);
+  const memoryGrid = el('div', { class: 'grid' }, c);
+  const pssSeries = [{ key: 'single', name: 'Single-round', color: '--s1' },
+    { key: 'median', name: 'Three-round median', color: '--s2', points: true }];
+  const pssNote = (ours, stock) => `leap ${fmt(ours, 2)} GiB, stock lake build ${fmt(stock, 2)} GiB`;
+  for (const { key, name } of PS) {
+    const panel = card(memoryGrid, name);
+    const rows = [];
+    for (const r of DATA.validate) {
+      const v = S.memOf(r, key);
+      if (!v) continue;
+      const f = r.files[key];
+      rows.push({ ...at({ ...r, time: r.commitTime || r.time }), values: { single: v },
+        note: { single: pssNote(f.peakPss, f.stockPeakPss) } });
+    }
+    for (const r of DATA['memory-three-round'] || []) {
+      if (r.project !== key) continue;
+      const point = at(r);
+      let row = rows.find(p => p.t === point.t && p.label === point.label);
+      if (!row) {
+        row = { ...point, values: {}, note: {} };
+        rows.push(row);
+      }
+      row.values.median = r.ours / r.stock;
+      row.note.median = pssNote(r.ours, r.stock);
+      row.detail = `${r.note}\nMeasured ${r.measured}\n${r.machine}`;
+    }
+    lineChart(panel, rows, pssSeries, { ...ratio, label: `${name} single-round and three-round peak PSS` });
+  }
   c = card(mem, 'Landing guard closures, leap ÷ stock', 'Peak PSS of the build of each project\'s guard modules with their imports, leap\'s over stock\'s; lower is leaner.');
   const gm = (r, k, f) => r.guards[k] && r.guards[k][`peak${f}`] && r.guards[k][`stockPeak${f}`] ? r.guards[k][`peak${f}`] / r.guards[k][`stockPeak${f}`] : null;
   lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key, 'Pss')])) })), PS, ratio);
@@ -532,6 +591,19 @@ function render() {
       }
     }
   }
+
+  const spend = document.getElementById('spend-grid'); spend.replaceChildren();
+  c = card(spend, 'Daily spend', 'UTC days. Total includes other and unattributed charges.', true);
+  const spendSeries = [{ key: 'worker', name: 'Workers', color: '--s1' }, { key: 'pool', name: 'Pool', color: '--s2' },
+    { key: 'kernel', name: 'Kernel', color: '--s3' }, { key: 'total', name: 'Total', color: '--s4' }];
+  const dollars = v => '$' + fmt(v, 2);
+  const spendRows = (DATA.spend || []).map(r => {
+    const { worker = 0, pool = 0, kernel = 0 } = r.groups;
+    const note = r.hours < 24 ? { total: `${fmt(r.hours, 1)} h so far` } : {};
+    return { t: Date.parse(r.day + 'T12:00:00Z'), title: r.day + ' UTC', values: { worker, pool, kernel, total: r.total }, note };
+  });
+  lineChart(c, spendRows, spendSeries, { min: 0, ref: { value: 65, label: '$65 cap' }, value: dollars,
+    tick: v => '$' + fmt(v), label: 'Daily Boat spend by group' });
 }
 
 function rangeButtons() {

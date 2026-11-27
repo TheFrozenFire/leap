@@ -63,7 +63,7 @@ impl<C: Core> Elab<C> {
         }
         let mut expected = self.ds_hole();
         for &d in domains[..binders.len()].iter().rev() {
-            let t = self.expr_syntax(d);
+            let t = self.expr_to_syntax(d)?;
             expected = self.q_arrow(t, expected);
         }
         Ok(self.q_ascription(f, expected))
@@ -110,7 +110,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(gadget).is_none() {
             return self.with_ref(reference, |_| err("a loop annotation elaborates to a `vcgen` gadget; add `import Std.WP` to use it."));
         }
-        let mut args = vec![self.expr_syntax(g.xs), self.expr_syntax(g.init), self.expr_syntax(g.body)];
+        let mut args = vec![self.expr_to_syntax(g.xs)?, self.expr_to_syntax(g.init)?, self.expr_to_syntax(g.body)?];
         args.extend(annotations);
         let call = self.ds_app(Syntax::ident(gadget), args);
         let ty = self.monad_app(ctx, g.sigma)?;
@@ -150,7 +150,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(name).is_some() {
             self.with_ref(clause, |me| {
                 let xs_ty = me.m.infer(g.xs)?;
-                let args = vec![me.expr_syntax(ctx.mi.m), me.expr_syntax(xs_ty), me.expr_syntax(alpha)];
+                let args = vec![me.expr_to_syntax(ctx.mi.m)?, me.expr_to_syntax(xs_ty)?, me.expr_to_syntax(alpha)?];
                 let app = me.ds_app(Syntax::ident(name), args);
                 let cls = me.elab_type(&app)?;
                 let note = crate::meta::InstanceNote::Text("The `invariant` clause is stated over this class, which says that iterating the container produces its elements without effects.");

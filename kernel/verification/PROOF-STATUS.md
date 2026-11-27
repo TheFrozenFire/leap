@@ -121,7 +121,7 @@ My recommendation: if the proof resumes, start with A's census and D's kernel me
 
 ## Resume state
 
-Every worker has stopped, with WIP pushed. There are no VM jobs, the land slot is empty, and the hourly and 2-hourly coordination schedules are disabled. The lead's log, the ledgers and the handoffs are on the host in `~/kp-coord/`: `LEAD-STATE.md`, `TARGET-FT-CURRENT.md`, `TARGET-M8-CURRENT.md`, `TARGET-Q-CURRENT.md`, `HANDOFF-*.md`, and the advisor briefs and answers (`BRIEF-advisor-*`, `ADVISOR-fable-*`). The working rules are in `kernel/verification/notes/WORKING-MODE.md` on `kernel-proof`.
+Every worker has stopped, with WIP pushed. There are no VM jobs, the land slot is empty, and the hourly and 2-hourly coordination schedules are disabled. The lead's log, the ledgers, the handoffs and the advisor briefs and answers (`LEAD-STATE.md`, `TARGET-*-CURRENT.md`, `HANDOFF-*.md`, `BRIEF-advisor-*`, `ADVISOR-fable-*`) are archived on the host in `~/artifacts/kernel-proof-pause-2026-11-27/`, in `kp-notes.tar.zst`. The same folder has `unpushed-worktree-heads.bundle`, with 10 worktree heads that no branch on origin contains, and `patches/` with uncommitted changes from 7 worktrees. The working rules are in `kernel/verification/notes/WORKING-MODE.md` on `kernel-proof`.
 
 | Worker | Branches at the pause |
 |---|---|

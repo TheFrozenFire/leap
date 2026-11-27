@@ -38,6 +38,15 @@ struct ElabHost<'a, C: Core> {
     view: ParserView,
 }
 
+impl<C: Core> ElabHost<'_, C> {
+    fn quotation_vars_in(&mut self, scope: u64) -> [Name; 3] {
+        ["info", "scp", "quotCtx"].map(|base| {
+            let name = self.e.m.st().names.of(base);
+            self.e.add_scope(name, scope)
+        })
+    }
+}
+
 /// `base._@.module._hyg.k`, Lean's macro-scoped name.
 fn hygienic(names: &mut crate::name::Names, base: &str, module: Name, k: u64) -> Name {
     let b = names.str(Name::ANON, base);
@@ -100,11 +109,8 @@ impl<C: Core> Host for ElabHost<'_, C> {
         self.e.m.opts().hygiene
     }
     fn quot_vars(&mut self) -> [Name; 3] {
-        let k = self.e.fresh_macro_scope();
-        ["info", "scp", "quotCtx"].map(|b| {
-            let b = self.e.m.st().names.of(b);
-            self.e.add_scope(b, k)
-        })
+        let scope = self.e.fresh_macro_scope();
+        self.quotation_vars_in(scope)
     }
     fn is_node_kind(&self, n: Name) -> bool {
         self.view.scope.kinds.contains(&n)
@@ -120,6 +126,9 @@ impl<C: Core> Host for ElabHost<'_, C> {
     }
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
         self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)).map_err(super::Error::from))
+    }
+    fn has_cdot(&self, stx: &Stx) -> bool {
+        self.e.has_cdot(&stx.to_syntax(), None)
     }
     fn expand_cdot(&mut self, e: &Stx, info: Option<Name>) -> R<Option<Stx>> {
         Ok(self.e.expand_cdot(&e.to_syntax(), info)?.map(|s| Stx::of_syntax(&s)))
@@ -283,6 +292,16 @@ impl<C: Core> Elab<C> {
             super::quot::to_syntax(&mut h, stx)
         };
         r.or_else(|e| self.syntax_error(e))
+    }
+
+    /// `stxQuot.expand` uses the scope already reserved by `elabTermAux`.
+    pub(in crate::elab) fn term_quotation(&mut self, stx: &Stx) -> crate::meta::R<Syntax> {
+        let scope = self.command_scope;
+        let result = {
+            let mut host = self.host()?;
+            super::quot::Q::new(&mut host).expand_quotation(stx, |host| host.quotation_vars_in(scope))
+        };
+        result.or_else(|error| self.syntax_error(error))
     }
 
     /// `match_syntax.expand` on a term `match` with quotation patterns, made by the `do` elaborator: its patterns as
@@ -576,11 +595,15 @@ impl<C: Core> Elab<C> {
     }
 
     pub(in crate::elab) fn expand_module_macro(&mut self, m: &super::native_macro::NativeMacro, stx: &crate::syntax::Syntax) -> Option<crate::syntax::Syntax> {
-        let scp = self.fresh_macro_scope();
+        let scope = self.fresh_macro_scope();
+        self.expand_module_macro_at(m, stx, scope)
+    }
+
+    pub(in crate::elab) fn expand_module_macro_at(&mut self, m: &super::native_macro::NativeMacro, stx: &crate::syntax::Syntax, scope: u64) -> Option<crate::syntax::Syntax> {
         for (p, t) in &m.alts {
             let mut binds = Vec::new();
             if super::native_macro::matches(&mut self.m.st().names, p, stx, &mut binds) {
-                return Some(super::native_macro::instantiate(t, &binds, stx.synth_info(), &mut |n| self.add_scope(n, scp)));
+                return Some(super::native_macro::instantiate(t, &binds, stx.synth_info(), &mut |n| self.add_scope(n, scope)));
             }
         }
         None

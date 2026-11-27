@@ -136,6 +136,8 @@ impl<const ALPHA: bool> ShapeKeys<ALPHA> {
                 let kv = *self.metadata_maps.entry(st.kv_entries(kv).into()).or_insert(kv);
                 E::MData(kv, self.key(st, arg))
             }
+            // Lean's synthesis caches key a local by its FVarId, which every declaration for it shares.
+            E::FVar(x) if ALPHA => E::FVar(st.fvar_root(x)),
             node => node,
         };
         let key = *self.expr_nodes.entry(Node::of(shape)).or_insert(e);

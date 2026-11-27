@@ -169,7 +169,13 @@ impl Meta {
         let ty = self.instantiate_mvars(ty);
         let (ty, key_ty, has_outs) = self.tc_preprocess(ty)?;
         let insts = self.ctx_insts(self.lctx);
-        let key = (self.synth.view, insts, self.synth_alpha_key(key_ty), self.synth.pending_depth, self.synth_cache_flags());
+        // The local instances by FVarId, the same for each declaration a context gives one (`cleanupAnnotations`).
+        let (key_insts, own_insts) = if self.st.fvar_alias.is_empty() {
+            (insts, None)
+        } else {
+            (insts.iter().map(|&x| self.st.fvar_root(x)).collect(), Some(insts))
+        };
+        let key = (self.synth.view, key_insts, self.synth_alpha_key(key_ty), self.synth.pending_depth, self.synth_cache_flags());
         if let Some(c) = self.synth.cache.get(&key).cloned() {
             return self.trace_cached(ty, c);
         }
@@ -177,7 +183,7 @@ impl Meta {
         let xk = if self.opts.trace_meta.any_enabled() || self.opts.trace_profiler {
             None
         } else {
-            self.xkey(key_ty, &key.1)
+            self.xkey(key_ty, own_insts.as_deref().unwrap_or(&key.1))
         };
         if let Some(k) = &xk
             && let Some(c) = self.xcache_get(k)
@@ -241,7 +247,9 @@ impl Meta {
     fn use_cached(&mut self, ty: Expr, c: Option<Cached>) -> R<Option<Expr>> {
         match c {
             None => Ok(None),
-            Some(c) => {
+            Some(mut c) => {
+                // An answer found under another declaration of the same FVarIds, in this context's declarations.
+                c.expr = self.fvars_in_context(self.lctx, c.expr);
                 if c.num_mvars == 0 && c.lparams.is_empty() {
                     if self.assign_out_params(ty, c.expr)? { Ok(Some(c.expr)) } else { Ok(None) }
                 } else {
@@ -885,9 +893,10 @@ impl Meta {
         let timeout = self.hb.timeout.take();
         let r = self.tc_main(ty);
         let r = match r {
+            // `throwError "failed to synthesize{indentExpr type}\n{ex.toMessageData}{useDiagnosticMsg}"`.
             Err(Ex::Error(m)) if self.hb.timeout.is_some() || m.native_text().contains("maximum recursion depth") => {
-                Err(Ex::Error(format!("failed to synthesize\n  {}\n{}\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.",
-                    crate::pp::pp(self, ty, 8), m.native_text()).into()))
+                let tail = format!("\n{}\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.", m.native_text());
+                Err(Ex::Error(self.message_from_parts(vec![MsgData::Text("failed to synthesize".into()), MsgData::Indent(ty), MsgData::Text(tail)])))
             }
             r => r,
         };
