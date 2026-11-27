@@ -873,6 +873,24 @@ fn drop_logged(module: &str, dropped: &impl Fn(crate::record::RecordLayer) -> bo
     })
 }
 
+/// Restore the logged records of the layers the selected environment sees again.
+fn resume_logged(module: &str, restored: &[std::rc::Rc<Logged>]) {
+    if restored.is_empty() { return; }
+    RECORDS.with(|r| {
+        let mut records = r.borrow_mut();
+        let log = records.get_mut(module).expect("a module with retained records");
+        for record in restored {
+            if let Err(index) = log.entries.binary_search_by(|r| r.id.cmp(&record.id)) {
+                log.entries.insert(index, record.clone());
+            }
+        }
+        let revision = RECORD_REVISION.get() + 1;
+        RECORD_REVISION.set(revision);
+        log.last = log.entries.last().map_or(0, |r| r.id as usize);
+        log.key = RecordKey { count: log.entries.len(), revision };
+    });
+}
+
 /// Forget the records module `module` took up: when it ends (its importers take what it exports), and when a stand-in
 /// takes stock's in place of those its failed build made.
 pub fn drop_records(module: &str) {
@@ -2081,12 +2099,6 @@ impl<C: Core> Meta<C> {
         Ok(unsafe { str_ref(value.0) }.to_owned())
     }
 
-    fn goals_message(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
-        let roots: Vec<_> = goals.iter().map(|&g| self.rt.elab().m.st().mvar(g)).collect();
-        let lctx = self.rt.elab().m.mdecl(goals[0]).lctx;
-        self.render_string(entry, lctx, &roots, |host| lean_goals(host, goals))
-    }
-
     /// Run one interpreted tactic elaborator. Unsupported syntax declines this entry; an exception that escapes its
     /// `tryCatch` (a runtime error's) is the error.
     fn run_tactic(&mut self, f: u32, stx: Obj, reference: Obj, goals: &Goals) -> R<Option<TacticOut>> {
@@ -2382,7 +2394,7 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// (`layers`), as with the environment that had them.
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
     forget_unseen_constants(rt, epoch0, env)?;
-    layers::drop_unseen(rt, env, layers::Discard::After(epoch0))
+    layers::select_environment(rt, env, layers::Selection::After(epoch0))
 }
 
 /// Native work for Lean code whose Core state reference is `state` (borrowed) begins: the engine sees the module's
@@ -2457,10 +2469,8 @@ fn forget_dropped<C: Core>(rt: &mut Rt<MetaHost<C>>, dropped: Vec<Name>) -> Resu
 }
 
 /// The records of the layers Lean code entered native work in so far are the module's (`Elab::take_effects`).
-pub(crate) fn settle_record_layers<C: Core>() {
-    if let Some(mut meta) = Meta::<C>::enter_alone() {
-        env::settle_record_layers(&mut meta.rt);
-    }
+pub(crate) fn settle_record_layers<C: Core>() -> bool {
+    Meta::<C>::enter_alone().is_some_and(|mut meta| env::settle_record_layers(&mut meta.rt))
 }
 
 /// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`cache_dir`), and with
@@ -3826,7 +3836,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn with_message_hint(
-        &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
+        &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: crate::meta::msg_data::MsgData, suggestions: Vec<crate::meta::HintSuggestion>,
     ) -> crate::meta::ErrMsg {
         let hint = crate::meta::DiagnosticHint { reference, text, suggestions };
         let msg = self.capture_message(msg, |msg| messages::NativeAction::Hint(msg.clone(), hint));
@@ -4073,6 +4083,38 @@ impl<C: Core> Elab<C> {
         Ok(unbx(value.0) != 0)
     }
 
+    pub(super) fn decide_config(&mut self, cfg: &Stx, goals: &[u32], native: bool) -> R<super::tactic_basic::DecideConfig> {
+        use super::tactic_basic::DecideConfig;
+        if cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0 {
+            return Ok(DecideConfig::default());
+        }
+        let elaborator = if native { "Leap.nativeDecideConfig" } else { "Leap.decideConfig" };
+        let value = self.eval_tactic_config(cfg, goals, elaborator)?;
+        Ok(unsafe {
+            let rest = ctor_get(value.0, 1);
+            DecideConfig {
+                kernel: unbx(ctor_get(value.0, 0)) != 0,
+                native: unbx(ctor_get(rest, 0)) != 0,
+                revert: unbx(ctor_get(rest, 1)) != 0,
+            }
+        })
+    }
+
+    pub(super) fn native_decide_proof(&mut self, name: Name, target: crate::expr::Expr, dec: crate::expr::Expr) -> R<crate::expr::Expr> {
+        let reference = self.get_ref().clone();
+        let lctx = self.m.lctx();
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("native decision requires the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let value = messages::run_frame(rt, &reference, lctx, &[target, dec], |rt, spec| {
+            let f = fun(rt, "Leap.nativeDecideProof");
+            let name = env::State(syntax::lean_name(&mut rt.host, name));
+            let target = handles::expr(&mut rt.host, target);
+            let dec = handles::expr(&mut rt.host, dec);
+            rt.call_borrowing(f, &[spec as u64, name.0 as u64, target.borrow().raw() as u64, dec.borrow().raw() as u64, bx(0) as u64])
+        })?;
+        handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(value.0) }).map_err(crate::meta::Ex::trap)
+    }
+
     pub(super) fn omega_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::omega_tac::OmegaConfig> {
         use super::omega_tac::OmegaConfig;
         if cfg.nargs() == 0 || (cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0) {
@@ -4156,15 +4198,23 @@ impl<C: Core> Elab<C> {
         result.map_err(|e| crate::meta::Ex::Error(e.into()))
     }
 
+    /// Render the tactic dump's textual goals with Lean's standard delaborator.
     pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
-        self.render_goals(goals, "Leap.diagnosticGoalsMessage")
+        let lctx = self.m.mdecl(goals[0]).lctx;
+        let roots: Vec<_> = goals.iter().map(|&goal| self.m.st().mvar(goal)).collect();
+        let mut meta = Meta::enter(self).ok_or("goal rendering requires the Lean meta layer")?;
+        meta.render_string("Leap.diagnosticGoalsMessage", lctx, &roots, |host| lean_goals(host, goals))
     }
 
-    pub(super) fn render_goals(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
-        let mut meta = Meta::enter(self).ok_or("goal rendering requires the Lean meta layer")?;
-        let r = meta.goals_message(goals, entry);
-        drop(meta);
-        r
+    /// The exception Lean's synchronous `addDecl` raises for a kernel refusal.
+    pub(super) fn kernel_refusal_exception(&mut self, report: &crate::kernel::report::Report) -> R<crate::meta::Ex> {
+        use crate::meta::Ex;
+
+        let mut meta = Meta::enter(self).ok_or_else(|| Ex::error("kernel exception rendering requires the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let options = env::State(options::caller(rt).map_err(Ex::trap)? as O);
+        let error = env::State(kernel_exception::kernel_error(rt, Some(report), "", options.0).map_err(Ex::trap)? as O);
+        frame::exception(rt, unsafe { ctor_get(error.0, 0) }).map_err(Ex::trap)
     }
 
     pub(super) fn simp_loop_linter_enabled(&mut self) -> R<bool> {

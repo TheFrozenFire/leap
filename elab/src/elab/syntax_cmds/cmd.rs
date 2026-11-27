@@ -258,6 +258,16 @@ fn elab_syntax_exporting<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<
 
 /// `syntax_abbrev` (`elabSyntaxAbbrev`).
 pub fn elab_syntax_abbrev<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
+    // `withExporting (isExporting := vis? matches public, the scope's `isPublic` without one)`.
+    let vis = arg(stx, 1);
+    let exporting = if is_none(h, &vis) { h.scope_public() } else { kind_is(h, &arg(&vis, 0), "Lean.Parser.Command.public") };
+    let outer = h.set_exporting(exporting);
+    let r = elab_syntax_abbrev_exporting(h, stx, out);
+    h.set_exporting(outer);
+    r
+}
+
+fn elab_syntax_abbrev_exporting<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let vis = arg(stx, 1);
     let private = !is_none(h, &vis) && kind_is(h, &arg(&vis, 0), "Lean.Parser.Command.private");
     let id = ident(&arg(stx, 3)).ok_or("unsupported syntax")?;
