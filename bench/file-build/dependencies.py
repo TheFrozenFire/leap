@@ -252,6 +252,9 @@ def main():
     parser.add_argument('modules', nargs='*', help='focused modules; mathlib defaults to the three projects\' union import closure')
     parser.add_argument('--deps', type=Path, help='the dependency set the build imports (a part\'s OUT/set); toolchain and core take none')
     parser.add_argument('--parser-bootstrap', type=Path, help='the bootstrap dependency set for building Lean core')
+    parser.add_argument('--producer', type=Path, default=ROOT / 'elab/target/release/leap-elab',
+                        help='the leap-elab that builds: a refresh of the toolchain set LEAP_TOOLCHAIN names runs the build of the '
+                             'revision that set\'s LeapMeta is of, whose runtime calls that LeapMeta (deps/leap\'s leapmeta-revision)')
     args = parser.parse_intermixed_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -362,10 +365,10 @@ def main():
     if args.deps is None:
         # Lean core's first modules import nothing: the empty set, with the toolchain's builtin entries and parser state.
         deps = inputs / 'deps'
-        run([ROOT / 'elab/target/release/leap-elab', 'deps-empty', inputs / 'meta' / 'head.jsonl', inputs / 'parse.jsonl', deps], env)
+        run([args.producer, 'deps-empty', inputs / 'meta' / 'head.jsonl', inputs / 'parse.jsonl', deps], env)
     else:
         deps = args.deps.resolve()
-    build_cmd = [ROOT / 'elab/target/release/leap-elab', 'build', checkout, deps, inputs / 'modules', inputs / 'meta',
+    build_cmd = [args.producer, 'build', checkout, deps, inputs / 'modules', inputs / 'meta',
                  inputs / 'parse.jsonl', build]
     if parser_bootstrap is not None:
         build_cmd.extend(['--parser-bootstrap', parser_bootstrap])
@@ -411,7 +414,7 @@ def main():
             (out / 'summary.json').write_text(json.dumps(summary) + '\n')
             if summary['complete']:
                 # The dependency set of the parts above this one: its own and this build's modules.
-                run([ROOT / 'elab/target/release/leap-elab', 'deps-set', build, deps, out / 'set'], env)
+                run([args.producer, 'deps-set', build, deps, out / 'set'], env)
             # The shared build owns every module artifact; package columns retain the original rows.
             print(f"Compatible modules built on own imports: {summary['compatibleOnOwnImports']} / {summary['expected']} (including dependencies)", flush=True)
             run([sys.executable, HERE / 'board.py', out / 'packages', SCRATCH / 'baseline-run/out'], env)
