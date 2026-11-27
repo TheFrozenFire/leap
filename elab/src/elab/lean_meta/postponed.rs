@@ -69,7 +69,7 @@ impl<C: Core> super::super::Elab<C> {
             PostponedOrigin::Native { reference, .. } => Ok(reference.clone()),
             PostponedOrigin::Lean { reference, .. } => {
                 let mut meta = Meta::enter(self).expect("a Lean universe constraint has a runtime");
-                syntax::of_lean(&mut meta.rt.host, reference.borrow().raw()).map_err(|e| crate::meta::Ex::error(e.0))
+                syntax::of_lean(&mut meta.rt.host, reference.borrow()).map_err(|e| crate::meta::Ex::error(e.0))
             }
         }
     }

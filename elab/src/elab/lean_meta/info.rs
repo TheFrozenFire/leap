@@ -1525,7 +1525,7 @@ lean_rt::prim! {
         if rt.host.info_conv.is_none() {
             return Ok(a.to_owned());
         }
-        env::retain_value(rt, a.raw()).map(|o| unsafe { Obj::from_raw(o) })
+        env::retain_value(rt, a)
     }
 }
 
