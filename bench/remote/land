@@ -95,18 +95,20 @@ stage=$s/land-stage/$(basename "$PWD")
 # (stage/export, stage/tests) or the rebuilt snapshots (stage/snap). A set of another artifact format is not a
 # refresh's (the previous producer writes its own format): the artifacts worker makes and publishes it first.
 stage() {
-  local head leap
+  local head leap main
   head=$(git rev-parse HEAD)
   rm -rf "$stage"
   mkdir -p "$stage"
   leap=$(python3 -B "$remote/leapmeta-key.py" dir "$head")
+  main=$(python3 -B "$remote/leapmeta-key.py" dir "$checked")
+  [[ $leap =~ ^[0-9a-f]{64}$ && $main =~ ^[0-9a-f]{64}$ ]] || { echo "land: no artifact toolchain set name for ${head:0:12} or main" >&2; exit 1; }
   if [ ! -s "$s/deps/leap/$leap/format" ]; then
     if [ -n "$staged" ]; then
       echo "land: ${head:0:12} changes the module artifacts' format, and leap-refresh.sh cannot carry the artifact toolchain set across formats: have the artifacts worker make and publish deps/leap/$leap for it, then run land again" >&2
       exit 1
     fi
     echo "land: ${head:0:12} reads another artifact toolchain set; refreshing deps/leap/$leap with it" >&2
-    env -u REMOTE_VM REMOTE_EXCLUSIVE=1 "$remote/remote-run" bench/remote/leap-refresh.sh "$stage/leap" "$s/deps/leap/$(python3 -B "$remote/leapmeta-key.py" dir "$checked")" ||
+    env -u REMOTE_VM REMOTE_EXCLUSIVE=1 "$remote/remote-run" bench/remote/leap-refresh.sh "$stage/leap" "$s/deps/leap/$main" ||
       { echo "land: refreshing the artifact toolchain failed (above; $stage/leap); run land again" >&2; exit 1; }
     echo "$leap" > "$stage/leap/name"
   fi

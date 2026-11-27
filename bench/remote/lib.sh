@@ -913,7 +913,7 @@ shared_adopt() {
 shared_validation_check() {
   shared_format_check "$1" || return 1
   local want have set
-  set=$(python3 -B "$REMOTE_DIR/leapmeta-key.py" dir "$1") || return 1
+  set=$(python3 -B "$REMOTE_DIR/leapmeta-key.py" dir "$1") && [[ $set =~ ^[0-9a-f]{64}$ ]] || return 1
   [ -s "$GENERATIONS/$SHARED_PINNED/deps/leap/$set/format" ] ||
     { say "${1:0:12} reads the artifact toolchain deps/leap/$set; generation $SHARED_PINNED has none"; return 1; }
   want=$(python3 -B "$REMOTE_DIR/snap-schema.py" rev "$1") || return 1

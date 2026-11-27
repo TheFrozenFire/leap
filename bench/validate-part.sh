@@ -186,7 +186,9 @@ PY
     rm -rf "$d"
     mkdir -p "$d"
     # The set of this checkout's LeapMeta and artifact format (leapmeta-key.py dir).
-    set=$s/deps/leap/$(python3 -B "$tree/bench/remote/leapmeta-key.py" dir "$(git -C "$tree" rev-parse HEAD)")
+    name=$(python3 -B "$tree/bench/remote/leapmeta-key.py" dir "$(git -C "$tree" rev-parse HEAD)")
+    [[ $name =~ ^[0-9a-f]{64}$ ]]
+    set=$s/deps/leap/$name
     if [ ! -s "$set/format" ]; then
       echo "no published artifact toolchain for this checkout ($set)" > "$d/report"
       exit 0
