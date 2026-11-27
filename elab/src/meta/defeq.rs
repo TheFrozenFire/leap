@@ -2921,9 +2921,40 @@ mod tests {
 
 }
 
-/// Lean's `Expr.eqv`, which `==` on terms is: structural equality up to binder names and binder infos.
+/// Lean's `Expr.eqv`, which `==` on terms is: structural equality up to binder names and binder infos. Most pairs
+/// differ near the root, which a walk of a few nodes settles; a larger one compares shared subterms once.
 fn eqv(st: &crate::env::Store, a: Expr, b: Expr) -> bool {
-    a == b || eqv_go(st, a, b, &mut rustc_hash::FxHashSet::default())
+    if a == b {
+        return true;
+    }
+    let mut budget = 64u32;
+    match eqv_small(st, a, b, &mut budget) {
+        Some(r) => r,
+        None => eqv_go(st, a, b, &mut rustc_hash::FxHashSet::default()),
+    }
+}
+
+/// `eqv` within `budget` nodes, `None` past it.
+fn eqv_small(st: &crate::env::Store, a: Expr, b: Expr, budget: &mut u32) -> Option<bool> {
+    if a == b {
+        return Some(true);
+    }
+    if *budget == 0 {
+        return None;
+    }
+    *budget -= 1;
+    Some(match (st.get(a), st.get(b)) {
+        (E::App(f, x), E::App(g, y)) => eqv_small(st, f, g, budget)? && eqv_small(st, x, y, budget)?,
+        (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => {
+            eqv_small(st, t, u, budget)? && eqv_small(st, x, y, budget)?
+        }
+        (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => {
+            eqv_small(st, t, u, budget)? && eqv_small(st, v, w, budget)? && eqv_small(st, x, y, budget)?
+        }
+        (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && i == j && eqv_small(st, x, y, budget)?,
+        (E::MData(k, x), E::MData(l, y)) => k == l && eqv_small(st, x, y, budget)?,
+        (x, y) => st.same_leaf(x, y),
+    })
 }
 
 /// `eqv` below the first node, each pair of shared subterms compared once.
