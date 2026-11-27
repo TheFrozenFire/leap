@@ -27,16 +27,17 @@ impl<C: Core> Elab<C> {
         };
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
+        let lctx = self.m.lctx();
         if stx.arg(1).nargs() > 0 {
             let Some(n) = stx.arg(1).arg(1).ident_name() else { return err("conv at: hypothesis expected") };
             let Some((x, _)) = self.resolve_local(n) else { return err("conv at: unknown hypothesis") };
             let x = self.m.fvar_id(x);
             let xty = self.m.fdecl(x).ty;
             let xty = self.m.instantiate_mvars(xty);
-            let (t_new, prf) = self.conv_convert(xty, run)?;
+            let (t_new, prf) = self.with_tactic_context(lctx, |me| me.conv_convert(xty, run))?;
             return self.replace_hyp_eq(g, x, t_new, prf, Vec::new(), goals).map(|_| ());
         }
-        let (t_new, prf) = self.conv_convert(target, run)?;
+        let (t_new, prf) = self.with_tactic_context(lctx, |me| me.conv_convert(target, run))?;
         self.replace_target_eq(g, t_new, prf, Vec::new(), goals)?;
         // `try with_reducible rfl`.
         let _ = self.backtracking(goals, |me, gs| me.with_transparency(T::Reducible, |me| me.tac_rfl(gs)));
