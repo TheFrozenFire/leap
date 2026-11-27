@@ -155,7 +155,7 @@ impl<C: Core> crate::elab::Elab<C> {
             let mut list = base.0;
             while out.len() < n && !is_scalar(list) {
                 unsafe {
-                    out.push(syntax::of_lean(&mut meta.rt.host, ctor_get(ctor_get(list, 0), 0))
+                    out.push(syntax::of_lean(&mut meta.rt.host, unsafe { Ref::from_raw(ctor_get(ctor_get(list, 0), 0)) })
                         .map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?);
                     list = ctor_get(list, 1);
                 }

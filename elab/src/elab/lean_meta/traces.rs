@@ -219,7 +219,7 @@ fn meta_entry<C: Core>(
         start.0 as u64, stop.0 as u64, u64::from(event.heartbeats), children.0 as u64,
     ])?;
     let entry = env::State(entry as O);
-    env::retain_value(rt, entry.0).map(env::State)
+    env::retain_value(rt, entry.ref_handle()).map(|value| env::State(value.into_raw()))
 }
 
 pub(super) fn emit_meta<C: Core>(

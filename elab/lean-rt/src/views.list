@@ -43,6 +43,9 @@ Lean.Meta.Match.Pattern as MatchPattern
 Lean.Meta.Match.Alt as MatchAlt
 Lean.Meta.Match.Example as MatchExample
 Lean.Meta.Match.Problem as MatchProblem
+Lean.Elab.Term.MVarErrorKind as TermMVarErrorKind
+Lean.Elab.Term.MVarErrorInfo as TermMVarErrorInfo
+Lean.Elab.Term.LevelMVarErrorInfo as TermLevelMVarErrorInfo
 Lean.LBool
 Lean.NameGenerator
 Lean.Compiler.LCNF.CompilerM.State as CompilerMState

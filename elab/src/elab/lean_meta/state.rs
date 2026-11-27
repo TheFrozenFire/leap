@@ -788,7 +788,8 @@ fn local_kind<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O, d: O) -> R<crate::meta::L
 /// The engine context of a Lean `LocalContext` (borrowed): its variables in Lean's order, those Lean added
 /// becoming the engine's. A context whose declarations extend those of a converted one extends its engine context,
 /// and one that starts with a subsequence of an engine context shares that context's nodes.
-pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
+pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_>) -> R<Ctx> {
+    let l = l.raw();
     if let Some(&c) = rt.host.sync.ctx_of.get(&(l as usize)) {
         name_alternatives(rt, c);
         return Ok(c);
@@ -1885,7 +1886,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         {
             let md = rt.elab().m.mdecl(j).clone();
             let same_ctx = unsafe { ctor_get(old, 1) == ctor_get(d, 1) };
-            let ctx = if same_ctx { md.lctx } else { to_ctx(rt, unsafe { ctor_get(d, 1) })? };
+            let ctx = if same_ctx { md.lctx } else { to_ctx(rt, unsafe { Ref::from_raw(ctor_get(d, 1)) })? };
             let ty = if ctx == md.lctx && unsafe { ctor_get(old, 2) == ctor_get(d, 2) } {
                 md.ty
             } else {
@@ -1909,7 +1910,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             && (old.is_some() || (rt.elab().m.assignment(j).is_none() && rt.elab().m.delayed(j).is_none()))
             && (undeclared || rt.host.hs.generated_mvar_name(j, unsafe { Ref::from_raw(k) }) || rt.host.sync.expr_indices.get(j) == Some(lean_index))
         {
-            let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
+            let c = to_ctx(rt, unsafe { Ref::from_raw(ctor_get(d, 1)) })?;
             let ty = to_expr_moved(rt, c, unsafe { ctor_get(d, 2) }, &moved)?;
             let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
@@ -1932,7 +1933,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             // metavariable (universe metavariables, bare-metavariable types), so the name alone decides.
             rt.host.sync.expr_indices.set(j, lean_index);
             rt.host.hs.retired.remove(&NameKey(k));
-            let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
+            let c = to_ctx(rt, unsafe { Ref::from_raw(ctor_get(d, 1)) })?;
             let ty = to_expr_moved(rt, c, unsafe { ctor_get(d, 2) }, &moved)?;
             let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
@@ -1951,7 +1952,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             declared.insert(j);
             continue;
         }
-        let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
+        let c = to_ctx(rt, unsafe { Ref::from_raw(ctor_get(d, 1)) })?;
         let ty = to_expr_moved(rt, c, unsafe { ctor_get(d, 2) }, &moved)?;
         let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
         let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
@@ -2269,7 +2270,7 @@ mod prefix_tests {
                 for (&d, &x) in decls.iter().zip(&xs) {
                     assert!(unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(d, 1)), fvar_name(&mut rt.host, x).borrow().erase()) });
                 }
-                assert_eq!(to_ctx(rt, l.borrow().raw()).unwrap(), c);
+                assert_eq!(to_ctx(rt, l.borrow()).unwrap(), c);
                 assert_eq!(rt.host.sync.converted.len(), xs.len());
             }
             let mut c = Ctx(0);
@@ -2315,7 +2316,7 @@ mod prefix_tests {
             }
             let slots = |l: O| { let mut s = Vec::new(); unsafe { pa_elems(ctor_get(l, 1), &mut s) }; s };
             assert_eq!(rt.host.sync.converted_prefix(&slots(l)), Some((40, c0)));
-            let c1 = to_ctx(rt, l).unwrap();
+            let c1 = to_ctx(rt, unsafe { Ref::from_raw(l) }).unwrap();
             let ys: Vec<u32> = ids.iter().map(|&id| rt.host.hs.fvar_of[&NameKey(id)]).collect();
             let mut c = c1;
             for &y in ys.iter().rev() {
@@ -2333,7 +2334,7 @@ mod prefix_tests {
             inc(l);
             let l2 = call(rt, f.mk_local_decl, &[l as u64, id as u64, user as u64, ty as u64, 0, 0]).unwrap();
             assert_eq!(rt.host.sync.converted_prefix(&slots(l2)), Some((70, c1)));
-            let c2 = to_ctx(rt, l2).unwrap();
+            let c2 = to_ctx(rt, unsafe { Ref::from_raw(l2) }).unwrap();
             assert_eq!(rt.elab().m.ctx_tail(c2), Some((c1, rt.host.hs.fvar_of[&NameKey(id)])));
             // The same declarations in slots of their own are the same variables, converted from none.
             let mut copy = call(rt, f.lctx_empty, &[]).unwrap();
@@ -2343,7 +2344,7 @@ mod prefix_tests {
                 copy = call(rt, f.mk_local_decl, &[copy as u64, id as u64, user as u64, ty as u64, 0, 0]).unwrap();
             }
             assert_eq!(rt.host.sync.converted_prefix(&slots(copy)), None);
-            let c3 = to_ctx(rt, copy).unwrap();
+            let c3 = to_ctx(rt, unsafe { Ref::from_raw(copy) }).unwrap();
             assert_eq!(rt.elab().m.ctx_fvars(c3), rt.elab().m.ctx_fvars(c2));
             assert_eq!(rt.elab().m.ctx_named(c3), rt.elab().m.ctx_named(c2));
             // A context that renames an earlier declaration keeps the last slot, and only the prefix before it.
@@ -2353,7 +2354,7 @@ mod prefix_tests {
             inc(l2);
             let renamed = call(rt, rename, &[l2 as u64, ids[0] as u64, w as u64]).unwrap();
             assert_eq!(rt.host.sync.converted_prefix(&slots(renamed)), Some((40, c0)));
-            let c4 = to_ctx(rt, renamed).unwrap();
+            let c4 = to_ctx(rt, unsafe { Ref::from_raw(renamed) }).unwrap();
             let named = rt.elab().m.ctx_named(c4);
             assert_eq!(named[40], (ys[0], rt.elab().m.n("w")));
             assert_eq!(rt.elab().m.ctx_fvars(c4), rt.elab().m.ctx_fvars(c2));
