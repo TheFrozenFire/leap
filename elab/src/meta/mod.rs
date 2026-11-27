@@ -1934,6 +1934,23 @@ impl Meta {
 
     // Constants.
 
+    /// Drop provisional declarations. A term naming one can refer to a different binding after the rollback.
+    pub(crate) fn truncate_aux(&mut self, len: usize) {
+        if len == self.aux.len() {
+            return;
+        }
+        self.aux.truncate(len);
+        self.view_epoch += 1;
+        self.caches.clear();
+        self.whnf_memo = empty_whnf_memo();
+        self.infer_memo = empty_infer_memo();
+        self.zeta_stash = [None, None];
+        crate::shared::clear_map(&mut self.dq.transient);
+        crate::shared::clear_map(&mut self.dq.fun_info);
+        self.synth.cache.clear();
+        self.synth.clear_scope_caches();
+    }
+
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
         if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {

@@ -52,7 +52,7 @@ spend() {
 # mathlib_check: the Mathlib check (mathlib-check-lane.py, as user unit mathlib-check; isolated, -I, so that
 # bench/remote's bisect.py does not stand in for the standard library's) of origin/main's head, when none
 # runs and the last one checked another head (heads that come meanwhile are skipped, not queued); while the day's Boat
-# spend runs above $72 a day (spend.py's table), only when the head is two landings or more past the last one checked.
+# spend runs above $62 a day (spend.py's table), only when the head is two landings or more past the last one checked.
 mathlib_check() {
   local repo=$HOME/code/leap s=$HOME/code/leap-scratch head last rate
   systemctl --user is-active -q mathlib-check && return 0
@@ -61,7 +61,7 @@ mathlib_check() {
   [ "$head" != "$last" ] || return 0
   rate=$(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(int(d["total"] / max(d["hours"], 1) * 24))' \
     "$s/spend/$(date -u +%F).json" 2> /dev/null || echo 0)
-  if [ -n "$last" ] && [ "$rate" -gt 72 ] && [ "$(git -C "$repo" rev-list --first-parent --count "$last..$head")" -lt 2 ]; then
+  if [ -n "$last" ] && [ "$rate" -gt 62 ] && [ "$(git -C "$repo" rev-list --first-parent --count "$last..$head")" -lt 2 ]; then
     return 0
   fi
   systemd-run --user --unit=mathlib-check --collect -q -p RuntimeMaxSec=14400 -E PATH="$PATH" -E HOME="$HOME" \

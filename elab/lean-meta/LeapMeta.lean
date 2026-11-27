@@ -243,6 +243,15 @@ def snapshotMessages (tasks : Array (SnapshotTask SnapshotTree)) : BaseIO (Array
   return (SnapshotTree.mk { diagnostics := .empty } tasks).getAll.foldl
     (fun msgs snap => msgs ++ snap.diagnostics.msgLog.unreported.toArray) #[]
 
+open Language in
+/-- Append the completed native task to the caller's snapshot tasks, keeping its own child tasks. -/
+def appendNativeSnapshotTask (tasks : Array (SnapshotTask SnapshotTree)) (messages : MessageLog)
+    (children : Array (SnapshotTask SnapshotTree)) : BaseIO (Array (SnapshotTask SnapshotTree)) := do
+  if !messages.hasUnreported && children.isEmpty then
+    return tasks
+  let diagnostics ← Snapshot.Diagnostics.ofMessageLog messages
+  return tasks.push (.finished none (.mk { diagnostics } children))
+
 /-- `log` with what a snapshot task logged into `task`, which started from `log`'s messages reported
 (`wrapAsyncAsSnapshot`'s `markAllReported`): its unreported messages. -/
 def appendTaskLog (log task : MessageLog) : MessageLog :=
@@ -3575,6 +3584,19 @@ unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent 
       unless s₀.toUnfoldThms.contains n do
         out := out.push (simpRecord attr Json.null (.toUnfoldThms n thms))
   return out
+
+/-- The effective reducibility overrides that differ in the caller's scoped extension state. -/
+def reducibilityScopeChanges (base caller : Environment) : Array (Name × ReducibilityStatus) := Id.run do
+  let previous := reducibilityExtraExt.getState base
+  let current := reducibilityExtraExt.getState caller
+  let mut changes := #[]
+  for (name, status) in current.toList do
+    if previous.find? name != some status then
+      changes := changes.push (name, status)
+  for (name, _) in previous.toList do
+    if (current.find? name).isNone then
+      changes := changes.push (name, getReducibilityStatusCore caller name)
+  return changes
 
 /-- The records of the entries Lean code added to the simp sets of `env` beyond `env₀` as local ones
 (`ScopedEnvExtension.addLocalEntry`, an attribute applied `local`): what the innermost scope's state has beyond `env₀`'s
