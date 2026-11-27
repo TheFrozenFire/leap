@@ -1312,10 +1312,11 @@ impl<C: Core> Elab<C> {
             }
             return self.to_tree_go(&s.arg(1));
         }
-        // `toTree.go`: a macro's expansion is part of the tree.
+        // `toTree.go`: a macro's expansion is part of the tree, made under its macro stack entry
+        // (`withPushMacroExpansionStack`).
         self.with_ref(s, |me| match me.lean_meta_expand_macro(s) {
             Some(Ok(x)) => {
-                let nested = me.to_tree_go(&x)?;
+                let nested = me.with_macro_stack_entry(s, &x, |me| me.to_tree_go(&x))?;
                 Ok(Tree::Macro(s.clone(), x, Box::new(nested)))
             }
             Some(Err(e)) => Err(e),

@@ -272,6 +272,7 @@ impl<'a> Zygote<'a> {
         }
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
         if installed { self.cx.e.m.st.ex.release_file_pages(); }
+        self.cx.e.m.info.index_namespaces();
         self.absorb_learned();
     }
 

@@ -390,7 +390,11 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             if self.m.find(c).is_some() {
-                self.replay_realization_of(c);
+                // `Environment.contains` also sees a realization an earlier declaration's asynchronous proof made
+                // (`allRealizations`): Lean keeps it off this branch, with its original exported view.
+                if !self.async_realized.contains(&c) || self.branch_realized.contains(&c) {
+                    self.replay_realization_of(c);
+                }
                 out.push((c, fs));
                 continue;
             }

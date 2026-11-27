@@ -137,6 +137,35 @@ pub(super) fn decl_name(d: O) -> NameKey {
     NameKey(unsafe { ctor_get(d, 0) })
 }
 
+fn lifted_name(mut name: NameKey) -> Option<NameKey> {
+    while !is_scalar(name.0) && unsafe { tag(name.0) } == 1 {
+        let suffix = unsafe { str_ref(ctor_get(name.0, 1)) };
+        if matches!(suffix, "_boxed" | "_redArg") {
+            name = NameKey(unsafe { ctor_get(name.0, 0) });
+            continue;
+        }
+        let index = suffix.strip_prefix("_lam_").or_else(|| suffix.strip_prefix("_elam_"))?;
+        return (!index.is_empty() && index.bytes().all(|c| c.is_ascii_digit())).then_some(name);
+    }
+    None
+}
+
+/// Compiler-generated closures whose calls are confined to this module. A public
+/// signature, a Lean declaration, or linker/initializer metadata fixes the ABI of
+/// the corresponding function and its wrappers.
+pub(super) fn closure_candidates(decls: &[O], protected: impl IntoIterator<Item = NameKey>) -> Obj {
+    let protected: FxHashSet<_> = protected.into_iter().filter_map(lifted_name).collect();
+    let eligible: Vec<_> = decls.iter().copied()
+        .filter(|&d| unsafe { tag(d) } == 0)
+        .map(decl_name)
+        .filter(|&name| lifted_name(name).is_some_and(|base| !protected.contains(&base)))
+        .map(|name| {
+            inc(name.0);
+            unsafe { Obj::from_raw(name.0) }
+        }).collect();
+    Obj::array(eligible.into_iter())
+}
+
 /// The functions in one image. Functions without a generated name retain that name.
 pub(super) struct Symbols {
     pub decls: Vec<O>,
@@ -366,6 +395,17 @@ mod tests {
 
     fn constant(n: Obj, value: usize) -> Obj {
         decl(n, Obj::ctor(11, [Obj::ctor(0, [Obj::scalar(value)], 0)], 0))
+    }
+
+    #[test]
+    fn a_public_signature_keeps_the_lifted_function_and_its_boxed_wrapper_fixed() {
+        let decls = ["make._lam_0", "make._lam_0._boxed", "make._lam_1", "made_by_user"]
+            .map(|n| constant(name(n), 0));
+        let raw = decls.each_ref().map(|d| d.borrow().raw());
+        let allowed = closure_candidates(&raw, [decl_name(raw[1])]);
+        let allowed = allowed.borrow().raw();
+        assert_eq!(unsafe { array_size(allowed) }, 1);
+        assert!(NameKey(unsafe { array_get(allowed, 0) }) == decl_name(raw[2]));
     }
 
     fn call(n: &str, target: Obj) -> Obj {

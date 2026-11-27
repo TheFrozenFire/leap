@@ -106,8 +106,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// Enter a quotation context of `module` with the hint `hint` (`withInitQuotContext`): its index past those the
-    /// module has used, its scopes starting afresh. The enclosing context and counter, for `leave_quot_context`.
-    fn enter_quot_context(&mut self, hint: u64) -> (Option<u32>, u64, Option<Rc<Cell<u64>>>) {
+    /// module has used, its current scope and fresh-scope counter starting afresh.
+    fn enter_quot_context(&mut self, hint: u64) -> (Option<u32>, u64, Option<Rc<Cell<u64>>>, u64) {
+        let scope = std::mem::replace(&mut self.command_scope, FRONTEND_SCOPE);
         let module = self.module;
         QUOT.with(|q| {
             let mut q = q.borrow_mut();
@@ -119,7 +120,7 @@ impl<C: Core> Elab<C> {
                 idx = idx.wrapping_add(1);
             }
             std::rc::Rc::make_mut(&mut q.used).insert(idx);
-            let outer = (q.idx.replace(idx), q.next, q.handlers.take());
+            let outer = (q.idx.replace(idx), q.next, q.handlers.take(), scope);
             q.next = FIRST_SCOPE;
             outer
         })
@@ -139,8 +140,9 @@ impl<C: Core> Elab<C> {
     /// `f` in a declaration's quotation context, `hint` the hash of its names; the enclosing context and counter
     /// after (`withInitQuotContext`'s `finally`).
     pub(super) fn with_decl_quot_context<T>(&mut self, hint: u64, f: impl FnOnce(&mut Self) -> T) -> T {
-        let (idx, next, handlers) = self.enter_quot_context(hint);
+        let (idx, next, handlers, scope) = self.enter_quot_context(hint);
         let r = f(self);
+        self.command_scope = scope;
         QUOT.with(|q| {
             let mut q = q.borrow_mut();
             if let Some(handler) = &q.handlers {

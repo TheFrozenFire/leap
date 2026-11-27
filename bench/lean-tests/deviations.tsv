@@ -1,6 +1,10 @@
 elab/815b.lean	Its long trace lines break where the digits of `?m.N` push them past the width, before the runner shortens the names; matching stock's metavariable numbering is not a goal.
+elab/idSuggestEvery.lean	The `?m.N` in the invalid-field diagnostic reflects the number of elaborator metavariables made before the list element type; auxiliary numbering is not a compatibility goal.
+elab/versoDocModuleGiven.lean	The `?m.N` in the unresolved `given` diagnostic reflects the number of metavariables made while elaborating the doc snippet; auxiliary numbering is not a compatibility goal.
+elab/kernelErrorFollowup.lean	The raw `?_uniq.N` identifier comes from Lean's command name generator, while native metavariables have engine-generated IDs; raw auxiliary IDs are not a compatibility goal.
 elab/inductive_pred.lean	Its trace prints the structural matcher application with simp's proof terms, whose shapes are not a goal.
 elab/inductive_rec_proj.lean	Our kernel refuses projections out of indexed families (Gregor's decision, lean4#14977).
 elab/kernelProjSname.lean	Our kernel installs no unchecked declarations, which the test relies on.
 elab/KyleAlg.lean	DAG sizes measured by pointer identity depend on the runtime's sharing, not on Lean's semantics.
 elab/snapshotTree.lean	The language server's incremental snapshot tree, an internal structure of Lean's frontend, not of the language.
+elab/ack.lean	The kernel caches delta unfold results differently, so diagnostic unfold counts differ from stock Lean's.
