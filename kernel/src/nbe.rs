@@ -3451,7 +3451,7 @@ impl<'a> Engine<'a> {
                     if check {
                         let dom = self.pi_domain(pi)?;
                         let at = self.checked_type(a)?;
-                        if !self.conv_types(dom, at)? {
+                        if !self.conv_types(dom, at)? || (dom != at && !self.conv_exposed_pis(dom, at)?) {
                             let mut prefix = self.head_value(h);
                             for elim in self.view().elims(sp).into_iter().take(position + 1) {
                                 prefix = self.neutral_app(prefix, elim);
@@ -4598,10 +4598,23 @@ impl<'a> Engine<'a> {
         Ok(sig)
     }
 
+    /// Two different domain codes that compared equal: where both weak-head
+    /// normalize to Π codes, those are compared too, so that a domain equal by
+    /// congruence also has its exposed Π comparison.
+    fn conv_exposed_pis(&mut self, dx: V, dy: V) -> Result<bool> {
+        let wx = self.whnf(dx)?;
+        let wy = self.whnf(dy)?;
+        if self.view().is_pi(wx) && self.view().is_pi(wy) {
+            self.conv(wx, wy)
+        } else {
+            Ok(true)
+        }
+    }
+
     fn conv_pis(&mut self, x: V, y: V) -> Result<bool> {
         let dx = self.lam_domain(x)?;
         let dy = self.lam_domain(y)?;
-        if !self.conv(dx, dy)? {
+        if !self.conv(dx, dy)? || (dx != dy && !self.conv_exposed_pis(dx, dy)?) {
             return Ok(false);
         }
         self.under(dx, |en, v| {
@@ -4626,7 +4639,7 @@ impl<'a> Engine<'a> {
     fn conv_lambdas(&mut self, x: V, y: V) -> Result<bool> {
         let dx = self.lam_domain(x)?;
         let dy = self.lam_domain(y)?;
-        if !self.conv(dx, dy)? {
+        if !self.conv(dx, dy)? || (dx != dy && !self.conv_exposed_pis(dx, dy)?) {
             return Ok(false);
         }
         self.under(dx, |en, v| {
