@@ -399,6 +399,16 @@ impl<C: Core> Elab<C> {
         })?;
         self.report_matcher_result_errors(&lhss, &res)?;
         self.add_matcher(&mut res)?;
+        // A private matcher, named on the command's generator (`_private.M.0`), is out of an exporting context's
+        // view: Lean's use of it there fails (`throwUnknownConstant`).
+        let (head, _) = self.m.st_ref().app_args(res.matcher);
+        if let Some(c) = self.m.st_ref().const_name(head)
+            && self.module_file
+            && self.exporting()
+            && self.m.st_ref().names.is_private(c)
+        {
+            return Err(crate::meta::Ex::Error(self.unknown_constant(c)));
+        }
         let saved = self.m.lctx();
         let mut t = match_type;
         let mut xs = Vec::new();
