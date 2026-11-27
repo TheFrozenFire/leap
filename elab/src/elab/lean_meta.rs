@@ -1420,7 +1420,7 @@ enum RuntimeInitialization {
 
 impl<C: Core> Meta<C> {
     fn load() -> Option<Box<Meta<C>>> {
-        let path = std::env::var("LEAP_LEAN_PATH").ok()?;
+        let path = runtime_search_path()?;
         let given = IMPORTS.with(|i| i.borrow().clone());
         let names: Vec<String> = match &given {
             Some(ns) => ns.clone(),
@@ -1561,15 +1561,14 @@ impl<C: Core> Meta<C> {
             ematch: Some(grind::EMatchFunctions::resolve(&mut rt)),
             grind_simprocs: Some(grind::SimprocFunctions::resolve(&mut rt)),
         };
-        // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
-        // toolchain's `lib/lean` is on the search path.
+        // `IO.appPath` locates toolchain programs such as `cadical` beside the executable.
         rt.io.app_path = path
             .split(':')
             .map(std::path::Path::new)
             .filter_map(|d| d.parent().and_then(|p| p.parent()).map(|p| p.join("bin/lean")))
             .find(|p| p.exists())
             .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .unwrap_or_else(|| std::env::current_exe().expect("the toolchain executable").display().to_string());
         if run_initializers {
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
@@ -2809,7 +2808,7 @@ pub fn native_env(args: &[String]) {
         [p] if p == "profile" => true,
         _ => panic!("leap-elab native-env [profile]"),
     };
-    let path = std::env::var("LEAP_LEAN_PATH").expect("LEAP_LEAN_PATH");
+    let path = runtime_search_path().expect("LEAP_TOOLCHAIN or LEAP_LEAN_PATH");
     let cache = cache_dir();
     std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
     let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
@@ -2880,11 +2879,14 @@ pub fn set_build_imports(names: &[String], build_modules: &[String], dependencie
 /// program (stock's `.ir` on the search path), as Lean's executable links them. Our stack's toolchain ([`toolchain_set`])
 /// is its artifacts' images, IR included.
 fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
-    let built = toolchain_set().and_then(|t| t.get(module).cloned());
+    let toolchain = toolchain_set();
+    let built = toolchain.as_ref().and_then(|t| t.get(module).cloned());
+    let complete = toolchain.as_ref().is_some_and(|t| t.contains_key("LeapMeta"));
     let d = match (DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).cloned()), built) {
         (Some(d), Some(t)) if d.hash != t.hash => panic!("{module}: the dependency set's build ({}) is not the toolchain's ({})",
             crate::artifact::hex(&d.hash), crate::artifact::hex(&t.hash)),
         (Some(d), _) | (None, Some(d)) => d,
+        (None, None) if complete => panic!("{module}: no artifact in the toolchain or the dependency set"),
         (None, None) => return None,
     };
     let artifact = crate::artifact::Artifact::remap(&d.path, &d.hash, &d.header, &d.directory).unwrap_or_else(|e| panic!("{module}: {e}"));
@@ -2903,7 +2905,7 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
         lean_rt::region::Region { root: data, ..region }
     };
     let olean = [part(0), part(1), part(2)];
-    let ir = artifact_ir(module).then(|| part(3));
+    let ir = (complete || artifact_ir(module)).then(|| part(3));
     Some(lean_rt::images::Provided { ir, olean, path: d.path })
 }
 
@@ -2915,9 +2917,17 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
     TOOLCHAIN.with(|t| t.get_or_init(|| {
         let dir = std::env::var_os("LEAP_TOOLCHAIN")?;
         let set = crate::build::deps::DependencySet::load(std::path::Path::new(&dir));
+        let complete = set.names().any(|m| m == "LeapMeta");
+        if complete {
+            for module in &set.modules {
+                assert_eq!(module.header.origin, crate::artifact::Origin::Built, "{}: stand-in in the artifact toolchain", module.header.module);
+            }
+        }
         let data = set.module_data();
-        TOOLCHAIN_RENAMES.with(|r| *r.borrow_mut() = set.modules.iter().zip(&data)
-            .flat_map(|(m, d)| d.renames.iter().map(|(s, o)| (m.header.module.clone(), s.clone(), o.clone()))).collect());
+        if !complete {
+            TOOLCHAIN_RENAMES.with(|r| *r.borrow_mut() = set.modules.iter().zip(&data)
+                .flat_map(|(m, d)| d.renames.iter().map(|(s, o)| (m.header.module.clone(), s.clone(), o.clone()))).collect());
+        }
         let images = set.modules.iter().zip(&data).map(|(m, d)| (m.header.module.clone(), DependencyImage {
             path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
             is_module: d.is_module(),
@@ -2926,13 +2936,19 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
     }).clone())
 }
 
-/// Code compiled against stock's toolchain (a stock build of LeapMeta, a stand-in) calls stock's names of the auxiliary
-/// declarations our toolchain names otherwise: with our stack's toolchain, each stock name its modules rename that names
+/// A complete artifact toolchain needs a search path only for optional stock comparisons.
+fn runtime_search_path() -> Option<String> {
+    std::env::var("LEAP_LEAN_PATH").ok().or_else(|| {
+        toolchain_set().is_some_and(|set| set.contains_key("LeapMeta")).then(String::new)
+    })
+}
+
+/// The one-time seed build runs stock's LeapMeta against the artifact toolchain. Each stock name its modules rename that names
 /// no function of its own runs ours, when the two have one calling convention: stock's IR declaration (its module's
 /// `.ir` of stock's toolchain on `path`) and ours take the same parameter types, borrowed alike, and return the same
 /// type. A pair that differs stays unaliased (a call of the stock name is a missing function), and the load says so.
 fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
-    if toolchain_set().is_none() { return; }
+    if toolchain_set().is_none_or(|set| set.contains_key("LeapMeta")) { return; }
     let pairs = TOOLCHAIN_RENAMES.with(|r| r.borrow().clone());
     if pairs.is_empty() { return; }
     let stock = path.split(':').find(|d| std::path::Path::new(d).join("Init.olean").exists())
@@ -2978,7 +2994,8 @@ pub(self) fn artifact_ir(module: &str) -> bool {
 
 /// The hash of the artifact whose IR is `module`'s image's.
 fn artifact_ir_hash(module: &str) -> Option<[u8; 32]> {
-    if toolchain_module(module) { return toolchain_set().and_then(|t| t.get(module).map(|d| d.hash)); }
+    if let Some(hash) = toolchain_set().and_then(|t| t.get(module).map(|d| d.hash)) { return Some(hash); }
+    if toolchain_module(module) { return None; }
     DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).map(|d| d.hash))
 }
 
