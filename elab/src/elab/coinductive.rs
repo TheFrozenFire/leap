@@ -104,7 +104,8 @@ impl<C: Core> Elab<C> {
 
     fn elab_coinductive_core(&mut self, cmds: &[Syntax], users: &[Name], functors: &[Name], attrs: &[Vec<Syntax>], exported: crate::modules::Exported) -> R<()> {
         for &f in functors {
-            self.mk_sum_of_products(f, exported)?;
+            // `mkSumOfProducts` runs in its own `MetaM.run'`, outside the section context.
+            self.in_empty_lctx(|me| me.mk_sum_of_products(f, exported))?;
         }
         let infos: Vec<Const> = functors.iter().map(|&f| self.m.env().get(f).cloned().expect("a declared flat type")).collect();
         let Kind::Induct { nparams, .. } = infos[0].kind else { unreachable!("an inductive type") };
