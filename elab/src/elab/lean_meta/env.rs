@@ -6621,27 +6621,29 @@ fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<Option<u64>> {
 /// `addDecl`, its arguments `a` borrowed. With `Elab.async`, Lean checks a definition, theorem, opaque or axiom in a
 /// task (`Core.wrapAsyncAsSnapshot`), whose `mkChild` moves the caller's declaration name generator past a child.
 fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
+    let d = a[0] as O;
+    let can_fork = !is_scalar(d) && unsafe {
+        match tag(d) {
+            0..=3 => true,
+            5 => {
+                let defs = ctor_get(d, 0);
+                !is_scalar(defs) && is_scalar(ctor_get(defs, 1))
+            }
+            _ => false,
+        }
+    };
+    let key = State(lean_rt::images::mk_name("Elab.async"));
+    let default = u64::from(rt.elab().m.opts().elab_async);
+    let async_check = can_fork && super::options::bool_value(opts.0, key.0, default) != 0;
     let view = super::enter_caller(rt, a[3] as O);
-    let r = realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a));
+    let r = realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a, opts.0, async_check));
     super::leave_caller(rt, view);
     let r = r?;
-    let d = a[0] as O;
-    if unsafe { matches!(tag(d), 0..=3) || (tag(d) == 5 && is_scalar(ctor_get(ctor_get(d, 0), 1))) } {
-        fork_on_async(rt, a[2] as O, a[3] as O)?;
+    if async_check {
+        advance_decl_ngen(a[3] as O)?;
     }
     Ok(r)
-}
-
-/// `Core.wrapAsyncAsSnapshot`'s `mkChild` in the Core context `ctx` and state `state` (borrowed) under `Elab.async`
-/// (the native frontend's default where Lean's options leave it unset): the state's declaration name generator moves
-/// past the task's child. The task's work itself runs synchronously.
-fn fork_on_async<C: Core>(rt: &mut Rt<H<C>>, ctx: O, state: O) -> R<()> {
-    let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O);
-    let key = State(lean_rt::images::mk_name("Elab.async"));
-    if super::options::bool_value(opts.0, key.0, u64::from(rt.elab().m.opts().elab_async)) != 0 {
-        advance_decl_ngen(state)?;
-    }
-    Ok(())
 }
 
 /// `compileDecls (decls) (logErrors)` in `CoreM` (all borrowed), run where it is called: under `Elab.async` Lean
@@ -6712,7 +6714,7 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Vec<crate::elab::decl::Au
             }
         };
         let exported = rt.elab().aux_export(name, kind);
-        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, exported, unsafe_, partial, all });
+        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, exported, unsafe_, partial, kernel_replacement: None, all });
     }
     Ok(aux)
 }
@@ -6745,7 +6747,92 @@ fn mutual_header_error<C: Core>(elab: &crate::elab::Elab<C>, defs: &[crate::elab
     None
 }
 
-fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+enum StagedRefusal {
+    DeclarationTerm(Name, usize, crate::expr::Expr),
+    Kernel(Option<crate::kernel::report::Report>, String),
+}
+
+/// A term or tactic can call `addDecl` with checking forced synchronous. Its declarations are still
+/// owned by that term, but the kernel's refusal is returned before the caller continues.
+fn check_staged_add_decl<C: Core>(
+    rt: &mut Rt<H<C>>, a: &[u64], opts: O, aux: &mut Vec<crate::elab::decl::AuxDecl>, mutual: bool,
+) -> R<Option<u64>> {
+    use crate::elab::decl::{AuxDecl, AuxKind};
+    let elab = rt.elab();
+    let names: Vec<_> = aux.iter().map(|x| x.name).collect();
+    if let [name] = names.as_slice()
+        && (elab.m.sees_name_in_view(*name) || elab.aux_decls.iter().any(|d| d.name == *name))
+    {
+        let report = crate::kernel::report::Report::already_declared(&elab.m.st_ref().names, *name);
+        let error = super::kernel_exception::kernel_error(rt, Some(&report), "", opts)?;
+        return Ok(Some(error));
+    }
+
+    let refusal = if mutual && let Some(report) = mutual_header_error(elab, aux) {
+        StagedRefusal::Kernel(Some(report), String::new())
+    } else if let Some((name, kind, expr)) = aux.iter().find_map(|x| {
+        elab.lean_const_term_fault(x).map(|(kind, expr)| (x.name, kind, expr))
+    }) {
+        StagedRefusal::DeclarationTerm(name, kind, expr)
+    } else {
+        let decls: Vec<_> = aux.iter_mut().map(|d| {
+            d.ty = elab.m.instantiate_mvars(d.ty);
+            d.value = elab.m.instantiate_mvars(d.value);
+            d.constant()
+        }).collect();
+        let batch: Vec<_> = decls.iter().collect();
+        if let Err(error) = elab.check_staged_aux(&batch, mutual) {
+            let report = elab.m.take_kernel_report();
+            StagedRefusal::Kernel(report, super::messages::ex_text(rt, &error))
+        } else {
+            return Ok(None);
+        }
+    };
+
+    let elab = rt.elab();
+    let at_type = match &aux[..] {
+        [d] if !mutual && matches!(d.kind, AuxKind::Def(_) | AuxKind::Thm) => {
+            let ty = elab.m.instantiate_mvars(d.ty);
+            let st = elab.m.st_ref();
+            (!st.ex.has_any_mvar(ty) && !st.has_fvar(ty)).then(|| Const {
+                ty, kind: Kind::Axiom, unsafe_: false, ..d.constant()
+            })
+        }
+        _ => None,
+    };
+    let axiom = elab.add_as_axiom_with(&names, at_type, |me, a| me.check_staged_aux(&[a], false).is_ok());
+    let mut retained = None;
+    if let Some(axiom) = axiom {
+        let name = axiom.name;
+        let queued = if let [d] = &mut aux[..] {
+            d.kernel_replacement = Some(Box::new(axiom));
+            aux.pop().expect("the singleton declaration")
+        } else {
+            AuxDecl {
+                name, lparams: axiom.lparams, ty: axiom.ty, value: axiom.ty,
+                kind: AuxKind::Axiom, exported: Exported::AsIs, unsafe_: false,
+                partial: false, kernel_replacement: None, all: crate::env::Block::Alone,
+            }
+        };
+        rt.elab().queue_aux_decl(queued);
+        retained = Some(name);
+    } else if let [d] = &aux[..] {
+        rt.elab().add_preliminary_aux(d.constant(), d.exported);
+        retained = Some(d.name);
+    }
+    if let Some(name) = retained {
+        bind_constants(rt, std::iter::once((name, true)), a[3] as O);
+    }
+    let error = match refusal {
+        StagedRefusal::DeclarationTerm(name, kind, term) =>
+            super::kernel_exception::decl_term_error(rt, kind, name, term, opts)?,
+        StagedRefusal::Kernel(report, text) =>
+            super::kernel_exception::kernel_error(rt, report.as_ref(), &text, opts)?,
+    };
+    Ok(Some(error))
+}
+
+fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: bool) -> R<u64> {
     let d = a[0] as O;
     match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {}
@@ -6757,7 +6844,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
         _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
     }
-    let aux = decode_decls(rt, d)?;
+    let mut aux = decode_decls(rt, d)?;
     let mutual = unsafe { tag(d) } == 5;
     // Constants of these names that an environment Lean code went back from has stay for the environments that have
     // them, superseded where these are bound.
@@ -6797,20 +6884,14 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
-        let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
-        let key = State(lean_rt::images::mk_name("Elab.async"));
-        // The native file builder sets the default checking mode. An interpreted command may
-        // override it around `addDecl` to observe a kernel exception before it continues.
-        let async_default = rt.elab().m.opts().elab_async;
-        let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let key = State(lean_rt::images::mk_name("backward.privateInPublic"));
-        let private_in_public = super::options::bool_value(opts.0, key.0, 0) != 0;
+        let private_in_public = super::options::bool_value(opts, key.0, 0) != 0;
         let export = super::LeanExport { exporting, force, private_in_public };
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
         // addDecl rejects an existing name before it starts a singleton's check.
         if mutual && let [name] = names.as_slice() && rt.elab().m.sees_name_in_view(*name) {
             let report = crate::kernel::report::Report::already_declared(&rt.elab().m.st_ref().names, *name);
-            return super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0);
+            return super::kernel_exception::kernel_error(rt, Some(&report), "", opts);
         }
         let header_error = mutual.then(|| mutual_header_error(rt.elab(), &aux)).flatten();
         if let Some(report) = &header_error && !async_check {
@@ -6821,7 +6902,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             if let Some(name) = recovered {
                 added_constants(rt, &[name], state);
             }
-            return super::kernel_exception::kernel_error(rt, Some(report), "", opts.0);
+            return super::kernel_exception::kernel_error(rt, Some(report), "", opts);
         }
         // The kernel refuses a declaration whose terms have metavariables or free variables: now when checking now,
         // else after the command, as `addDeclCore`'s checking task does, the elaborator going on with its preliminary
@@ -6830,13 +6911,13 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         if let Some(text) = match (header_error, term_fault) {
             (Some(report), _) => match report.exception {
                 crate::kernel::report::Exception::Other(text) => Some(text),
-                _ => return super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0),
+                _ => return super::kernel_exception::kernel_error(rt, Some(&report), "", opts),
             },
             (None, Some((name, kind, e))) => {
                 if !async_check {
-                    return super::kernel_exception::decl_term_error(rt, kind, name, e, opts.0);
+                    return super::kernel_exception::decl_term_error(rt, kind, name, e, opts);
                 }
-                Some(super::kernel_exception::decl_term_text(rt, kind, name, e, opts.0)?)
+                Some(super::kernel_exception::decl_term_text(rt, kind, name, e, opts)?)
             }
             _ => None,
         } {
@@ -6879,16 +6960,20 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 if let Some(name) = recovered {
                     added_constants(rt, &[name], state);
                 }
-                return super::kernel_exception::kernel_error(rt, report.as_ref(), &msg, opts.0);
+                return super::kernel_exception::kernel_error(rt, report.as_ref(), &msg, opts);
             }
             return super::boundary::meta_error(rt, &msg);
         }
         added_constants(rt, &names, state);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
-    if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
-        let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
-        return super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0);
+    let staged_sync = rt.host.realizing.is_empty() && !async_check;
+    if staged_sync {
+        if let Some(error) = check_staged_add_decl(rt, a, opts, &mut aux, mutual)? {
+            return Ok(error);
+        }
+    } else if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
+        return super::kernel_exception::kernel_error(rt, Some(&report), "", opts);
     }
     // Earlier declarations' realizations are module constants in a file build, retaining their original proofs.
     let mut bindings = Vec::with_capacity(aux.len());
@@ -6916,7 +7001,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         } else {
             let kind = x.kind;
             rt.elab().queue_aux_decl(x);
-            rt.elab().fork_on_add(kind, true);
+            if !staged_sync {
+                rt.elab().fork_on_add(kind, true);
+            }
         }
         bindings.push((name, owns_installation));
     }

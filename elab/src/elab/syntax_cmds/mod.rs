@@ -69,9 +69,15 @@ impl From<&str> for Error {
     }
 }
 
+struct KernelRecovery {
+    axiom: Const,
+    preliminary: Option<super::lean_meta::PreliminaryConstant>,
+}
+
 /// The constants and publication actions of a generated `meta def`.
 pub struct Definition {
     consts: Vec<(Const, Exported)>,
+    kernel_replacements: Vec<KernelRecovery>,
     groups: Vec<super::decl::PreDefGroup>,
 }
 
@@ -140,6 +146,7 @@ pub trait Host {
 pub struct Out {
     /// Constants with the exported forms captured where each declaration was elaborated.
     pub consts: Vec<(Const, Exported)>,
+    kernel_replacements: Vec<KernelRecovery>,
     groups: Vec<super::decl::PreDefGroup>,
     pub parser: Vec<(Entry, Kind)>,
     pub docs: Vec<(Name, Stx)>,
@@ -176,7 +183,8 @@ impl Out {
             crate::env::Kind::Def { value, hints, all, partial } => crate::env::Kind::Def { value: persist(value), hints, all, partial },
             crate::env::Kind::Thm { value, all } => crate::env::Kind::Thm { value: persist(value), all },
             crate::env::Kind::Opaque { value, all } => crate::env::Kind::Opaque { value: persist(value), all },
-            _ => unreachable!("the syntax commands make definitions, theorems and opaque constants"),
+            crate::env::Kind::Axiom => crate::env::Kind::Axiom,
+            _ => unreachable!("an inductive constant of a generated definition"),
         };
         self.consts.push((Const { ty, kind, ..c }, exported));
     }

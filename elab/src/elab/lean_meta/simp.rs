@@ -1258,7 +1258,10 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             }
         };
         let c = rt.elab().m.lctx();
-        let spec = env::State(super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?.into_raw());
+        let epoch0 = rt.host.exts.epoch();
+        let spec = super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?;
+        let env0 = env::State::retain(spec.borrow().env().raw());
+        let spec = env::State(spec.into_raw());
         let config = env::State(lean_config(&ctx.cfg));
         let user = match &ctx.user_config {
             Some(options) => options.0.clone(),
@@ -1301,8 +1304,17 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         dec(ex);
         let senv = Rc::new(SimpEnv { objs });
         state::run_entered(rt, senv.id());
+        let outer_core = rt.host.core_state.replace(Some(objs[6]));
         let result = callback_in(rt, f, &senv, ctx, root);
+        rt.host.core_state.set(outer_core);
         state::run_dropped(rt, senv.id());
+        if result.is_ok() {
+            let env = unsafe { ctor_get(*cell_val(objs[6]), 0) };
+            if env != env0.0 || rt.host.exts.epoch() != epoch0 {
+                let env = env::State::retain(env);
+                super::frame::finish_environment(rt, &env0, env.0, epoch0)?;
+            }
+        }
         super::messages::finish_core(rt, initial_messages, objs[6])?;
         result
     })();
