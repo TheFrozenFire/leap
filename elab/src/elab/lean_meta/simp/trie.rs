@@ -73,6 +73,10 @@ pub(in crate::elab::lean_meta) fn key_lt(a: O, b: O) -> bool {
     }
 }
 
+pub(in crate::elab::lean_meta) fn key_lt_typed(a: Ref<lean_rt::views::DiscrKey>, b: Ref<lean_rt::views::DiscrKey>) -> bool {
+    key_lt(a.raw(), b.raw())
+}
+
 lean_rt::prim! {
     /// `Array.binSearchAux` over a trie node's children `(as) (k) (lo) (hi)`.
     fn find_key[C: Core](rt: H<C>, children: Ref, k: Ref, lo: Obj, hi: Obj) -> Obj {

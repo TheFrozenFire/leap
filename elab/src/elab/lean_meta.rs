@@ -151,8 +151,7 @@ pub struct HostFns {
     /// `Leap.realizationState` and `Leap.endRealizationState`, around a realization Lean code runs.
     realization_state: [u32; 4],
     unfold_queries: [u32; 2],
-    discr_tree: [u32; 4],
-    discr_keys: [u32; 5],
+    discr: Option<discr_tree::Functions>,
     never_extract_attr: u32,
     no_fallback_attr: u32,
     has_tag: u32,
@@ -393,7 +392,7 @@ struct TaskCalls<C: Core> {
     realizing: Vec<Option<crate::name::Name>>,
     command: bool,
     command_aux: usize,
-    branch_view: crate::meta::BranchView,
+    branch_view: crate::meta::BranchState,
     adds_native: Option<String>,
     eval_envs: Vec<O>,
     eval_envs_held: Vec<Obj>,
@@ -438,7 +437,7 @@ impl<C: Core> TaskContext<C> {
                 realizing: h.realizing.clone(),
                 command: h.command,
                 command_aux: h.command_aux,
-                branch_view: h.exts.none_hidden(),
+                branch_view: crate::meta::BranchState { view: h.exts.none_hidden(), aux_revision: 0 },
                 adds_native: h.adds_native.clone(),
                 eval_envs: h.eval_envs.clone(),
                 eval_envs_held: held,
@@ -503,8 +502,7 @@ impl<C: Core> TaskContext<C> {
         // Native code holds the cell; the task's Lean caller is its value.
         c.core_state = h.core_state.replace(c.core_state);
         // The engine's view of the module's constants is the running native call's.
-        let none = h.exts.none_hidden();
-        c.branch_view = h.elab_held().m.replace_branch_view(std::mem::replace(&mut c.branch_view, none));
+        h.elab_held().m.swap_branch_view(&mut c.branch_view);
         let e = &mut self.elaboration;
         swap(&mut h.hs.renamed, &mut e.renamed);
         swap(&mut h.hs.lmvar_log, &mut e.lmvar_log);
@@ -1459,11 +1457,10 @@ impl<C: Core> Meta<C> {
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             option_registry: ["Lean.getOptionDecls", "Lean.Name.toString"].map(|n| fun(&mut rt, n)),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
-            discr_keys: ["Lean.Meta.DiscrTree.reduceDT", "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.toNatLit?", "Lean.Meta.isMatcherAppCore?", "Lean.isRecCore", "Lean.MVarId.isReadOnlyOrSyntheticOpaque"].map(|n| fun(&mut rt, n)),
+            discr: Some(discr_tree::Functions::resolve(&mut rt)),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
             no_fallback_attr: fun(&mut rt, "Lean.Elab.Tactic.noFallbackAttr"),
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
-            discr_tree: ["Lean.Meta.whnfCore", "Lean.Meta.unfoldDefinition?", "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs", "Lean.Expr.etaExpandedStrict?"].map(|n| fun(&mut rt, n)),
             head_beta: fun(&mut rt, "Lean.Expr.headBeta"),
             grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
             ematch: [
@@ -2267,15 +2264,15 @@ pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, en
 /// caches (matchers, auxiliary lemmas) find what that environment has. Nothing leaves: a constant of an environment
 /// Lean code went back from is found again when Lean code returns to an environment that sees it. The view before,
 /// which `leave_caller` restores.
-pub(super) fn enter_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, state: O) -> crate::meta::BranchView {
+pub(super) fn enter_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, state: O) -> crate::meta::BranchState {
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     let hidden = if env::engine_environment(env) { env::hidden_constants(rt, env) } else { rt.host.exts.none_hidden() };
     rt.elab().m.replace_branch_view(hidden)
 }
 
 /// The end of the native work `enter_caller` began: the view `outer` again.
-pub(super) fn leave_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, outer: crate::meta::BranchView) {
-    rt.elab().m.replace_branch_view(outer);
+pub(super) fn leave_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, mut outer: crate::meta::BranchState) {
+    rt.elab().m.swap_branch_view(&mut outer);
 }
 
 /// Constants of `names` that the engine's view hides (`enter_caller`), which the work adds again in the caller's
@@ -3236,11 +3233,11 @@ impl<C: Core> Elab<C> {
         let mut groups = std::mem::replace(&mut self.compile_queue, rest);
         // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
         // attempt added and then rolled back is not).
-        groups.retain(|group| group.names.iter().all(|&n| self.m.env().get(n).is_some()));
+        groups.retain(|group| group.names.iter().all(|&n| self.m.sees_name_in_view(n)));
         let mut inlines = std::mem::take(&mut self.inline_marks);
-        inlines.retain(|&(n, _, _)| self.m.env().get(n).is_some());
+        inlines.retain(|&(n, _, _)| self.m.sees_name_in_view(n));
         let mut impls = std::mem::take(&mut self.implemented_by);
-        impls.retain(|&(n, i)| self.m.env().get(n).is_some() && self.m.env().get(i).is_some());
+        impls.retain(|&(n, i)| self.m.sees_name_in_view(n) && self.m.sees_name_in_view(i));
         self.compile_batch(&groups, &inlines, &impls, false)
     }
 
@@ -4441,14 +4438,13 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
         let name = c.name;
-        self.supersede_hidden_names(&[name])?;
         self.note_added(name);
         // The kernel's `alreadyDeclared`: a constant of the name this module sees, as the caller's environment has
         // the module's constants.
         if self.m.sees_name_in_view(name) {
             return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(name)));
         }
-        self.m.add_const(c, export);
+        self.install_const(c, export)?;
         self.register_name_prefixes(name)?;
         // The environment's copy, whose terms outlive this command's.
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
@@ -4686,6 +4682,29 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Publish a kernel-checked inductive block in the current environment.
+    pub(super) fn declare_inductive(&mut self, block: &[crate::env::Const]) -> Result<(), String> {
+        use crate::env::Kind;
+        if block.iter().any(|c| self.m.branch_hides(c.name)) {
+            let mut names: Vec<_> = block.iter().map(|c| c.name).collect();
+            let mut types = block.iter().filter(|c| matches!(c.kind, Kind::Induct { .. }));
+            if let Some(first) = types.next() {
+                for ty in std::iter::once(first).chain(types) {
+                    names.push(self.m.st().names.str(ty.name, "rec"));
+                }
+                let nested = match self.m.env().get(first.name).map(|c| &c.kind) {
+                    Some(Kind::Induct { nnested, .. }) => *nnested,
+                    _ => 0,
+                };
+                for i in 1..=nested {
+                    names.push(self.m.st().names.str(first.name, &format!("rec_{i}")));
+                }
+            }
+            self.supersede_hidden_names(&names).map_err(|e| format!("{e:?}"))?;
+        }
+        self.m.declare_inductive(block)
+    }
+
     /// Lean's `addDecl` of an inductive block from a dependency's command elaborator: types `(name, type, ctors)` of
     /// `nparams` parameters, declared by the kernel as the native inductive elaborator declares a block, its names'
     /// namespaces registered. The block's constants, its recursors among them.
@@ -4699,20 +4718,6 @@ impl<C: Core> Elab<C> {
             }
             k
         };
-        // The names the block declares: its types, constructors and recursors, the nested auxiliary ones (`rec_i`) as
-        // many as a block of the name this branch hides has.
-        let mut named: Vec<crate::name::Name> = types.iter().flat_map(|(t, _, cs)| std::iter::once(*t).chain(cs.iter().map(|(c, _)| *c))).collect();
-        for (t, _, _) in &types {
-            named.push(self.m.st().names.str(*t, "rec"));
-        }
-        if let Some(&(first, _, _)) = types.first() {
-            for i in 1.. {
-                let aux = self.m.st().names.str(first, &format!("rec_{i}"));
-                if !self.m.branch_hides(aux) { break; }
-                named.push(aux);
-            }
-        }
-        self.supersede_hidden_names(&named)?;
         let st = self.m.st_ref();
         if types.iter().any(|(_, t, cs)| std::iter::once(t).chain(cs.iter().map(|(_, c)| c)).any(|&e| st.has_fvar(e) || st.has_mvar(e))) {
             return err("addDecl from Lean code: an inductive type with free variables or metavariables");
@@ -4740,7 +4745,7 @@ impl<C: Core> Elab<C> {
                 self.register_name_prefixes(rec)?;
             }
         }
-        self.m.declare_inductive(&block).map_err(crate::meta::Ex::error)?;
+        self.declare_inductive(&block).map_err(crate::meta::Ex::error)?;
         let mut names: Vec<crate::name::Name> = block.iter().map(|c| c.name).collect();
         for &t in &all {
             names.push(self.m.st().names.str(t, "rec"));

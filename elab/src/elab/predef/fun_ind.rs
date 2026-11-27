@@ -1195,7 +1195,7 @@ impl<C: Core> Elab<C> {
                 return me.throw_msg(crate::md!["constant `", MsgData::Name(name), "` is not structurally or well-founded recursive"]);
             };
             let induct = me.fun_ind_name(name, "induct", unfolding);
-            me.realize_const(induct, |me| me.derive_induction_realize(unfolding, &info))?;
+            me.realize_const(name, induct, |me| me.derive_induction_realize(unfolding, &info))?;
             Ok(induct)
         })
     }

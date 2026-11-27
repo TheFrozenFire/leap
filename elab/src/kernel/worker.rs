@@ -204,7 +204,7 @@ impl BuildKernel {
         let mut worker = Worker {
             output: BufReader::new(child.stdout.take().expect("piped stdout")),
             input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, deferred_failure: None,
-            kept: Kept::default(), report: None, refused: Vec::new(), refused_before: Default::default(),
+            kept: Kept::default(), branch: None, report: None, refused: Vec::new(), refused_before: Default::default(),
         };
         worker.read_done()??;
         Ok(Self::Background(worker))
@@ -229,13 +229,20 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                let branch = w.branch.clone();
+                let env = Declarations::branch(env, branch.as_ref());
                 w.kept.resolve(env);
-                let forms = w.kernel_forms(env, pending);
+                let pending = w.kept.with_parked(env, pending);
+                let forms = w.kernel_forms(env, &pending);
                 let pending: Vec<&Const> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
                 let mut batch = w.kept.unchecked(&pending, env);
                 batch.extend_from_slice(candidates);
+                if batch.is_empty() {
+                    return Ok(());
+                }
                 w.request(&Request::Tentative(Writer::transport(st, &batch)));
                 w.done()?;
+                for c in &pending { w.kept.parked.remove(&c.name); }
                 w.kept.add_layer(env, &batch);
                 Ok(())
             }
@@ -249,27 +256,52 @@ impl BuildKernel {
     }
 
     /// Take back the first layer holding any of `names`, and every later one: the names of their declarations, which
-    /// the caller submits again (`resubmit`) where its environment keeps them.
+    /// the caller can queue for a request in a branch that sees them.
     pub fn retract(&mut self, names: &[Name]) -> Vec<Name> {
         match self {
-            Self::Background(w) => {
-                // A failed batch is the module's failure; its layer is not installed.
-                let _ = w.finish();
-                let Some(depth) = w.kept.layer_holding(names) else { return Vec::new() };
-                w.request(&Request::Retract(depth as u32));
-                w.done().expect("retract kernel layers");
-                w.kept.retract(depth)
-            }
+            Self::Background(w) => w.retract(names),
             #[cfg(test)]
             Self::Local(_) => Vec::new(),
         }
     }
 
-    /// Submit again the declarations of retracted layers (`retracted`, from `retract`) that `env` keeps.
-    pub fn resubmit(&mut self, st: &Store, env: &Env, retracted: &[Name]) -> Result<(), String> {
-        let kept: Vec<&Const> = retracted.iter().filter_map(|&n| env.get(n)).collect();
-        if kept.is_empty() { return Ok(()) }
-        self.submit(st, env, &kept)
+    /// Select the next request's native installations. Names popped with a changed layer wait for a
+    /// request in an environment that sees them.
+    pub fn select_branch(&mut self, env: &Env, branch: Option<&crate::meta::BranchView>) {
+        if let Self::Background(w) = self {
+            w.select_branch(env, branch);
+        }
+    }
+
+    /// The accepted inductive block has been installed in the native index.
+    pub(crate) fn published_inductive(&mut self, env: &Env, start: usize) {
+        if let Self::Background(w) = self {
+            for index in start..env.len() {
+                let name = env.name_at(index);
+                w.kept.unresolved.retain(|(n, _)| *n != name);
+                w.kept.confirm_in_layer(name, Confirmed::At(index));
+            }
+        }
+    }
+
+    pub fn park(&mut self, retracted: impl IntoIterator<Item = Name>) {
+        if let Self::Background(w) = self {
+            w.kept.parked.extend(retracted);
+        }
+    }
+
+    pub fn has_parked(&self) -> bool {
+        match self {
+            Self::Background(w) => !w.kept.parked.is_empty(),
+            #[cfg(test)]
+            Self::Local(_) => false,
+        }
+    }
+
+    pub fn discard_parked(&mut self, names: &[Name]) {
+        if let Self::Background(w) = self {
+            for n in names { w.kept.parked.remove(n); }
+        }
     }
 
     /// A declaration the elaborator refuses before the kernel sees it, as the kernel refuses one it checks after its
@@ -343,6 +375,7 @@ impl BuildKernel {
     pub fn checked_replacement(&mut self, st: &mut Store, env: &Env, n: Name) -> Result<Option<Option<Const>>, String> {
         let Self::Background(w) = self else { return Ok(None) };
         w.finish()?;
+        let env = Declarations::branch(env, w.branch.as_ref());
         w.kept.resolve(env);
         let Some((i, c)) = env.get_indexed(n) else { return Ok(None) };
         if let Some(fallback) = w.kept.fallbacks.get(&i) {
@@ -448,6 +481,7 @@ impl BuildKernel {
                 w.request(&Request::BeginModule(module));
                 w.done()?;
                 w.kept.begin_module();
+                w.branch = None;
                 Ok(())
             }
             #[cfg(test)]
@@ -555,6 +589,7 @@ pub struct Worker {
     pending: Option<Vec<(Name, Option<Confirmed>, WireName)>>,
     deferred_failure: Option<String>,
     kept: Kept,
+    branch: Option<crate::meta::BranchView>,
     /// The declarations the kernel refused in submitted batches, with their replacements, for the elaborator.
     refused: Vec<Refusal>,
     /// The structured exception of the last refusal.
@@ -580,16 +615,84 @@ fn same(a: &Const, b: &Const) -> bool {
         && std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
 }
 
+/// The constant index as the caller's Lean environment sees it.
+#[derive(Clone, Copy)]
+struct Declarations<'a> {
+    env: &'a Env,
+    branch: Option<&'a crate::meta::BranchView>,
+}
+
+impl<'a> From<&'a Env> for Declarations<'a> {
+    fn from(env: &'a Env) -> Self { Self::branch(env, None) }
+}
+
+impl<'a> Declarations<'a> {
+    fn branch(env: &'a Env, branch: Option<&'a crate::meta::BranchView>) -> Self {
+        Self { env, branch }
+    }
+
+    fn index_of(self, name: Name) -> Option<usize> {
+        match self.branch.and_then(|v| v.get(&name)) {
+            Some(&i) => i.map(|i| i as usize),
+            None => self.env.index_of(name),
+        }
+    }
+
+    fn get_indexed(self, name: Name) -> Option<(usize, &'a Const)> {
+        self.index_of(name).map(|i| (i, self.env.at(i)))
+    }
+}
+
 impl Worker {
+    fn retract(&mut self, names: &[Name]) -> Vec<Name> {
+        // A failed batch is the module's failure; its layer is not installed.
+        let _ = self.finish();
+        let Some(depth) = self.kept.layer_holding(names) else { return Vec::new() };
+        self.request(&Request::Retract(depth as u32));
+        self.done().expect("retract kernel layers");
+        self.kept.retract(depth)
+    }
+
+    fn select_branch(&mut self, env: &Env, branch: Option<&crate::meta::BranchView>) {
+        let branch = branch.filter(|v| !v.is_empty());
+        if match (&self.branch, branch) {
+            (Some(previous), Some(next)) => std::rc::Rc::ptr_eq(previous, next) || previous == next,
+            (None, None) => true,
+            _ => false,
+        } {
+            return;
+        }
+        let previous = self.branch.as_ref();
+        let selected = Declarations::branch(env, branch);
+        let changed: Vec<_> = previous.into_iter().flat_map(|v| v.keys())
+            .chain(branch.into_iter().flat_map(|v| v.keys()))
+            .copied()
+            .filter(|n| previous.and_then(|v| v.get(n)) != branch.and_then(|v| v.get(n)))
+            .filter(|&n| selected.index_of(n).is_none_or(|i| {
+                !self.kept.confirmed.contains(&Confirmed::At(i)) && !self.kept.confirmed.contains(&Confirmed::Held(i))
+            }))
+            .collect();
+        let retracted = self.retract(&changed);
+        self.kept.parked.extend(retracted);
+        self.branch = branch.cloned();
+    }
+
     /// The constants the kernel holds instead of the installations among `cs` (`BuildKernel::hold`).
-    fn kernel_forms(&self, env: &Env, cs: &[&Const]) -> Vec<Option<Const>> {
-        cs.iter().map(|&c| env.index_of(c.name).filter(|&i| std::ptr::eq(env.at(i), c)).and_then(|i| self.kept.held.get(&i)).cloned()).collect()
+    fn kernel_forms(&self, env: Declarations<'_>, cs: &[&Const]) -> Vec<Option<Const>> {
+        cs.iter().map(|&c| env.get_indexed(c.name).filter(|&(_, installed)| std::ptr::eq(installed, c))
+            .and_then(|(i, _)| self.kept.held.get(&i)).cloned()).collect()
     }
 
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
+        let env = Declarations::branch(env, self.branch.as_ref());
         self.kept.resolve(env);
-        let mut forms = self.kernel_forms(env, cs);
+        if let Some(branch) = env.branch {
+            self.kept.parked.extend(cs.iter().filter(|c| branch.contains_key(&c.name)).map(|c| c.name));
+        }
+        let cs = self.kept.with_parked(env, cs);
+        for c in cs.iter() { self.kept.parked.remove(&c.name); }
+        let mut forms = self.kernel_forms(env, &cs);
         for (&c, form) in cs.iter().zip(&mut forms) {
             if let Some((message, fallback, replacement)) = self.refused_before.remove(&c.name) {
                 self.refused.push(Refusal { name: name(st, c.name), message, report: None, fallback });
@@ -604,8 +707,10 @@ impl Worker {
         let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
         let cs = self.kept.unchecked(&cs, env);
         if cs.is_empty() { return Ok(()) }
-        self.request(&Request::Check(Writer::transport(st, &cs)));
-        self.pending = Some(cs.iter().map(|c| (c.name, self.kept.key(env, c), name(st, c.name))).collect());
+        let batch = cs.iter().map(|c| (c.name, self.kept.key(env, c), name(st, c.name))).collect();
+        let packet = Writer::transport(st, &cs);
+        self.request(&Request::Check(packet));
+        self.pending = Some(batch);
         Ok(())
     }
     // A transport failure loses the kernel environment. Panic in the active module or stand-in
@@ -681,6 +786,8 @@ struct Kept {
     module: Option<Vec<Confirmed>>,
     /// The open tentative layers, oldest first.
     tentative: Vec<Layer>,
+    /// Declared names popped with a tentative layer, waiting for a view that sees their installation.
+    parked: FxHashSet<Name>,
 }
 
 /// A tentative layer: its declarations' names, and what it confirmed (by position as they reach the environment).
@@ -699,9 +806,9 @@ impl Kept {
     /// What a check of `c` confirms: the environment's constant at its name's position, the axiom held for that
     /// position, or the name the environment does not have; nothing for another constant of a name the environment
     /// has.
-    fn key(&self, env: &Env, c: &Const) -> Option<Confirmed> {
-        let Some(i) = env.index_of(c.name) else { return Some(Confirmed::Named(c.name)) };
-        if same(env.at(i), c) {
+    fn key<'a>(&self, env: impl Into<Declarations<'a>>, c: &Const) -> Option<Confirmed> {
+        let Some((i, indexed)) = env.into().get_indexed(c.name) else { return Some(Confirmed::Named(c.name)) };
+        if same(indexed, c) {
             Some(Confirmed::At(i))
         } else if self.held.get(&i).is_some_and(|h| same(h, c)) {
             Some(Confirmed::Held(i))
@@ -717,7 +824,8 @@ impl Kept {
     }
     /// Confirm by position what the kernel has that the environment has added since it was checked: the published
     /// constant, or the held axiom when the kernel holds one for that position.
-    fn resolve(&mut self, env: &Env) {
+    fn resolve<'a>(&mut self, env: impl Into<Declarations<'a>>) {
+        let env = env.into();
         for (n, checked_at) in std::mem::take(&mut self.unresolved) {
             match env.index_of(n) {
                 Some(i) if Some(i) != checked_at => {
@@ -728,8 +836,28 @@ impl Kept {
             }
         }
     }
-    fn unchecked<'a>(&self, cs: &[&'a Const], env: &Env) -> Vec<&'a Const> {
+    fn unchecked<'a, 'e>(&self, cs: &[&'a Const], env: impl Into<Declarations<'e>>) -> Vec<&'a Const> {
+        let env = env.into();
         unchecked(cs, |c| self.key(env, c).is_some_and(|k| self.confirmed.contains(&k)))
+    }
+
+    fn with_parked<'c, 'e>(
+        &self, env: Declarations<'e>, cs: &'c [&'e Const],
+    ) -> std::borrow::Cow<'c, [&'e Const]> {
+        if self.parked.is_empty() && env.branch.is_none() {
+            return std::borrow::Cow::Borrowed(cs);
+        }
+        let mut pending: Vec<_> = cs.iter().filter_map(|&c| {
+            if env.branch.is_some_and(|v| v.contains_key(&c.name)) {
+                env.get_indexed(c.name).map(|(_, c)| c)
+            } else {
+                Some(c)
+            }
+        }).collect();
+        pending.extend(self.parked.iter().filter_map(|&n| env.get_indexed(n).map(|(_, c)| c)));
+        pending.sort_by_key(|c| env.index_of(c.name).unwrap_or(usize::MAX));
+        pending.dedup_by_key(|c| c.name);
+        std::borrow::Cow::Owned(pending)
     }
     fn in_module(&self) -> bool {
         self.module.is_some()
@@ -739,6 +867,7 @@ impl Kept {
         self.module = Some(Vec::new());
         self.held.clear();
         self.fallbacks.clear();
+        self.parked.clear();
     }
     fn commit_module(&mut self) {
         self.module.take().expect("active module");
@@ -750,7 +879,8 @@ impl Kept {
     }
     /// A batch the worker installed as a tentative layer: what the environment has is confirmed by position, the
     /// rest once it is published.
-    fn add_layer(&mut self, env: &Env, batch: &[&Const]) {
+    fn add_layer<'a>(&mut self, env: impl Into<Declarations<'a>>, batch: &[&Const]) {
+        let env = env.into();
         self.tentative.push(Layer { names: batch.iter().map(|c| c.name).collect(), keys: Vec::new() });
         for &c in batch {
             match self.key(env, c) {
