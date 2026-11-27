@@ -621,7 +621,7 @@ pub struct Exts {
     /// the name (a recursive function's definition after its provisional axiom) is encoded anew.
     pub consts: FxHashMap<u32, (ConstVersion, O)>,
     /// The last view `hidden_constants` gave: of which hidden constants, with how many realizations then.
-    realized_view: Option<(crate::meta::BranchView, (usize, usize, usize, usize), crate::meta::BranchView)>,
+    realized_view: Option<(crate::meta::BranchView, (usize, usize, usize, u64, usize), crate::meta::BranchView)>,
     /// `lookup_constant`'s answers for constants of imported modules in the current declaration.
     find_memo: FindMemo,
     /// Constant versions in the native environment, separately for original and axiom export forms.
@@ -1852,7 +1852,7 @@ impl Exts {
     fn hidden_at(&self, consts: O, n: Name) -> bool {
         let map = unsafe { &*(external_data(consts) as *const Constants) };
         let binding = map.bindings.get(&n.0).or_else(|| self.added_at.get(&n.0));
-        binding.is_some_and(|b| !self.sees_epoch(realize::epoch(map.epoch_scope), b.epoch))
+        binding.is_some_and(|b| b.seen_by(&self.epochs, realize::epoch(map.epoch_scope)).is_none())
     }
 
     /// A new epoch, child of `parent`, binding `names` with their native installations.
@@ -1910,7 +1910,9 @@ impl Exts {
     fn retract_binding(&mut self, n: u32, epoch0: usize, restored: &Constants) -> Option<Retracted> {
         let binding = self.added_at.remove(n).expect("a changed binding");
         let seen = realize::epoch(restored.epoch_scope);
-        let kept = restored.bindings.get(&n).filter(|kept| self.sees_epoch(seen, kept.epoch)).or_else(|| binding.before(epoch0)).cloned();
+        let kept = restored.bindings.get(&n).and_then(|b| b.seen_by(&self.epochs, seen))
+            .or_else(|| binding.seen_by(&self.epochs, seen))
+            .or_else(|| binding.before(epoch0)).cloned();
         if let Some(kept) = kept {
             self.added_at.insert(n, kept.clone(), self.epoch());
             // The environment has an earlier installation of the name: the module's constant is that one again.
@@ -2154,25 +2156,33 @@ pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, env: O) -> crate::met
     }
     // A realization lives in the context of the constant it was realized for: Lean memoizes it for every branch that
     // has that constant, and a request replays it into the caller's environment (`realize_const_in`). What the
-    // realization paths register (equations, splitters, unfolding theorems) is found under every view that sees the
-    // constant they are for, as the realizations themselves run without one, and hidden with it.
+    // realization paths register (equations, splitters, unfolding theorems) follows the installation of the
+    // constant they are for.
     let realized = {
         let e = rt.elab();
-        (e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len(), e.realized_for.len())
+        (e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len(), e.realization_owners_generation, e.m.env().revision())
     };
     if let Some((of, count, view)) = &rt.host.exts.realized_view && std::rc::Rc::ptr_eq(of, &hidden) && *count == realized {
         return view.clone();
     }
     let e = rt.elab();
     let realization = |n: &Name| e.realized_consts.contains(n) || e.branch_realized.contains(n) || e.async_realized.contains(n);
-    let owner_hidden = |n: &Name| e.realized_for.get(n).is_some_and(|o| hidden.get(o) == Some(&None));
-    let of_hidden = hidden.iter().filter(|&(_, &v)| v.is_none())
-        .flat_map(|(o, _)| e.realizations_of.get(o).map(|v| v.as_slice()).unwrap_or_default().iter().copied());
+    let installation = |n: Name| hidden.get(&n).copied().flatten().map(|i| i as usize).or_else(|| e.m.env().index_of(n));
+    let owner_hidden = |n: &Name| e.realization_owner(*n, installation(*n)).is_some_and(|o| {
+        let selected = hidden.get(&o.name).copied().unwrap_or_else(|| e.m.env().index_of(o.name).map(|i| i as u32));
+        match o.installation {
+            Some(i) => selected != Some(i),
+            None => hidden.get(&o.name) == Some(&None),
+        }
+    });
+    let of_hidden = hidden.keys()
+        .flat_map(|o| e.realizations_of.get(o).map(|v| v.as_slice()).unwrap_or_default().iter().copied())
+        .filter(|r| owner_hidden(r));
     let mut hidden_realizations = of_hidden.peekable();
-    let view = if hidden.keys().any(|n| realization(n) && !owner_hidden(n)) || hidden_realizations.peek().is_some() {
+    let view = if hidden.iter().any(|(n, v)| v.is_none() && realization(n) && !owner_hidden(n)) || hidden_realizations.peek().is_some() {
         let mut view: rustc_hash::FxHashMap<Name, Option<u32>> = hidden.iter()
-            .filter(|(n, _)| !realization(n) || owner_hidden(n)).map(|(&n, &v)| (n, v)).collect();
-        view.extend(hidden_realizations.map(|r| (r, None)));
+            .filter(|(n, v)| v.is_some() || !realization(n) || owner_hidden(n)).map(|(&n, &v)| (n, v)).collect();
+        for r in hidden_realizations { view.insert(r, None); }
         crate::meta::BranchView::new(view)
     } else {
         hidden.clone()
@@ -2207,8 +2217,10 @@ pub fn supersede_bindings<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) -> R<()> {
 /// The installation of `n`, whose binding `binding` left: the environments that hold the binding keep its constant.
 fn retire_binding<C: Core>(rt: &mut Rt<H<C>>, n: Name, binding: &Binding) -> R<()> {
     if std::rc::Rc::strong_count(&binding.retired) > 1 && binding.retired.get().is_none() {
-        let private = constant_info(&mut rt.host, n).map(State::retain);
-        let public = public_constant(&mut rt.host, n).map(State::retain);
+        let [private, public] = match binding.installation {
+            Some(i) => retain_installed_constant(rt, i as usize),
+            None => [constant_info(&mut rt.host, n).map(State::retain), public_constant(&mut rt.host, n).map(State::retain)],
+        };
         if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(ci.0) }, Ref::scalar(0))?; }
         if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(ci.0) }, private.as_ref().map_or(Ref::scalar(0), |p| unsafe { Ref::from_raw(p.0) }))?; }
         let _ = binding.retired.set([private, public]);
@@ -2216,6 +2228,30 @@ fn retire_binding<C: Core>(rt: &mut Rt<H<C>>, n: Name, binding: &Binding) -> R<(
     if let Some(o) = rt.host.exts.public_axioms.remove(&n.0) { dec(o); }
     if let Some((_, o)) = rt.host.exts.consts.remove(&n.0) { dec(o); }
     Ok(())
+}
+
+/// Capture the forms of the binding's installation, independent of provisional auxiliaries of the same name.
+fn retain_installed_constant<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> [Option<State>; 2] {
+    let (constant, export) = {
+        let m = rt.elab().m.engine();
+        let c = m.env.at(i).clone();
+        let export = m.modules.as_ref().and_then(|modules| {
+            modules.current.and_then(|module| modules.exported_form(module, i))
+        }).unwrap_or(if m.st.names.is_private(c.name) { Exported::Absent } else { Exported::AsIs });
+        (c, export)
+    };
+    let preliminary = rt.host.exts.preliminary_consts.get(&i);
+    let private = preliminary.map(|(info, _)| info.clone())
+        .unwrap_or_else(|| State(encode_constant_info(&mut rt.host, &constant)));
+    let public = match export {
+        Exported::Absent => None,
+        Exported::AsIs => Some(private.clone()),
+        Exported::Axiom => {
+            let axiom = Const { kind: Kind::Axiom, unsafe_: constant.unsafe_ && !matches!(constant.kind, Kind::Thm { .. }), ..constant };
+            Some(State(encode_constant_info(&mut rt.host, &axiom)))
+        }
+    };
+    [Some(private), public]
 }
 
 /// The constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed), the one a command
@@ -2435,38 +2471,31 @@ pub(super) fn unseen_record_layers<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, en
 
 /// The extensions that took up records `removed` of the module (which Lean code dropped with their layers) go back to
 /// their states before the first record of a layer they took up; they take up the module's records since again.
-pub(super) fn restore_layered_states<C: Core>(rt: &mut Rt<H<C>>, removed: &[std::rc::Rc<super::Logged>]) -> R<()> {
-    // A pinned state's records may be among those removed.
-    if !removed.is_empty() {
-        for c in rt.host.exts.pinned_catch_ups.values_mut() { c.with_records = None; }
-    }
-    if removed.is_empty() || rt.host.exts.layered_bases.is_empty() {
-        return Ok(());
-    }
-    let module = rt.elab().module;
-    let env_root = environment(rt, module)?;
-    let mut names = rustc_hash::FxHashSet::default();
+pub(super) fn restore_layered_states<C: Core>(rt: &mut Rt<H<C>>, removed: &[std::rc::Rc<super::Logged>]) {
+    if removed.is_empty() { return; }
+    for c in rt.host.exts.pinned_catch_ups.values_mut() { c.with_records = None; }
+    let exts = &mut rt.host.exts;
+    if exts.layered_bases.is_empty() { return; }
+    // An extension could only take up entries that were encoded while the record's declarations were visible.
+    let mut names = FxHashSet::default();
     for rec in removed {
-        let es = State(record_entries(rt, env_root.0, rec)?);
-        for k in 0..unsafe { array_size(es.0) } {
-            names.insert(lean_rt::name::name_string(unsafe { ctor_get(array_get(es.0, k), 0) }));
+        let Some(es) = cached_record_entries(exts, rec) else { continue; };
+        for k in 0..unsafe { array_size(es) } {
+            names.insert(NameKey(unsafe { ctor_get(array_get(es, k), 0) }));
         }
     }
-    let restored: Vec<(usize, State, usize, usize)> = rt.host.exts.layered_bases.iter()
-        .filter(|(i, _)| rt.host.exts.applied.get(i).is_some_and(|&(p, _)| names.contains(&lean_rt::name::name_string(unsafe { ctor_get(p, 1) }))))
+    let restored: Vec<_> = exts.layered_bases.iter()
+        .filter(|(i, _)| exts.applied.get(i).is_some_and(|&(p, _)| names.contains(&NameKey(unsafe { ctor_get(p, 1) }))))
         .map(|(&i, (s, n, seen))| (i, s.clone(), *n, *seen)).collect();
-    if restored.is_empty() {
-        return Ok(());
-    }
+    if restored.is_empty() { return; }
     for (i, s, n, seen) in restored {
-        let &(p, _) = rt.host.exts.applied.get(&i).expect("an extension taking the module's records");
+        let &(p, _) = exts.applied.get(&i).expect("an extension taking the module's records");
         inc(p);
-        if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, n)) { dec(old); }
-        rt.host.exts.base.insert(i, s);
-        rt.host.exts.scope_seen.insert(i, seen);
+        if let Some((old, _)) = exts.applied.insert(i, (p, n)) { dec(old); }
+        exts.base.insert(i, s);
+        exts.scope_seen.insert(i, seen);
     }
-    rt.host.exts.envs.clear();
-    Ok(())
+    exts.envs.clear();
 }
 
 /// The records of the layers made so far are the module's: no Lean code drops them any more.
@@ -2624,9 +2653,8 @@ fn retired_constant<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name, public: bool
     let map = unsafe { &*(external_data(consts) as *const Constants) };
     let seen = realize::epoch(map.epoch_scope);
     if !map.bindings.ptr_eq(&rt.host.exts.added_at)
-        && let Some(binding) = map.bindings.get(&n.0)
+        && let Some(binding) = map.bindings.get(&n.0).and_then(|b| b.seen_by(&rt.host.exts.epochs, seen))
         && let Some(forms) = binding.retired.get()
-        && rt.host.exts.sees_epoch(seen, binding.epoch)
     {
         let m = &rt.elab().m;
         if m.is_hidden(n) && m.find(n).is_none() { return Some(None); }
@@ -3670,8 +3698,8 @@ lean_rt::prim! {
         let (old, new) = (env_constants(old), env_constants(new));
         let bindings = unsafe { &(*(external_data(new) as *const Constants)).bindings };
         let mut names: Vec<(usize, Name)> = bindings.iter()
-            .filter(|&(&n, _)| !exts.hidden_at(new, Name(n)) && exts.hidden_at(old, Name(n)))
-            .map(|(&n, b)| (b.epoch, Name(n))).collect();
+            .filter(|&(&n, _)| exts.hidden_at(old, Name(n)))
+            .filter_map(|(&n, b)| b.seen_by(&exts.epochs, new_epoch).map(|b| (b.epoch, Name(n)))).collect();
         if names.is_empty() {
             return Ok(dest);
         }
@@ -4003,13 +4031,14 @@ fn entries_of(es: O, name: O) -> Vec<O> {
         .collect()
 }
 
-/// The `RecordEntry`s of the logged record `rec` (owned): the cached ones, or those the native record holds, made in
-/// `env` (borrowed).
+/// The logged record's encoded entries, borrowed from the journal or the module's cache.
+fn cached_record_entries(exts: &Exts, rec: &super::Logged) -> Option<O> {
+    rec.lean_entries.get().map(|entries| entries.0).or_else(|| exts.record_entries.get(&rec.id).copied())
+}
+
+/// The logged record's entries (owned), encoding them in `env` when the cache has none.
 fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<O> {
-    if let Some(entries) = rec.lean_entries.get() {
-        return Ok(entries.clone().into_object());
-    }
-    if let Some(&es) = rt.host.exts.record_entries.get(&rec.id) {
+    if let Some(es) = cached_record_entries(&rt.host.exts, rec) {
         inc(es);
         return Ok(es);
     }

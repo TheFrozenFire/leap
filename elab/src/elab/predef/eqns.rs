@@ -120,7 +120,7 @@ impl<C: Core> Elab<C> {
         if self.unfold_eqn_for(c, true)?.is_none() { return Ok(None); }
         let name = self.eq_like_name(c, "eq_unfold");
         if self.realizes(name) {
-            self.realize_const(name, |me| me.with_equation_options(c, |me| {
+            self.realize_const(c, name, |me| me.with_equation_options(c, |me| {
                 let pointwise = me.unfold_eqn_for(c, true)?.expect("unfolding equation in its realization context");
                 let info = me.m.find(pointwise).cloned().ok_or_else(|| crate::meta::Ex::error("missing unfolding equation"))?;
                 let (ty, value) = me.in_empty_lctx(|me| me.with_new_mctx_depth(|me| {
@@ -174,6 +174,8 @@ impl<C: Core> Elab<C> {
     /// past a child (`wrapAsyncAsSnapshot`).
     pub(in crate::elab) fn realized_on_branch(&mut self, n: Name, start: crate::elab::RealizationStart) {
         self.memoize_realization(n, start);
+        let made = self.realized_by[&n].consts.clone();
+        self.bind_native_realization(&made);
         self.note_realized(n);
         self.aux_name_idx += 1;
     }

@@ -51,6 +51,7 @@ pub struct Checkpoint {
     instances: Vec<(Name, u32)>,
     erased: Vec<Name>,
     pending: crate::shared::Shared<Vec<Name>>,
+    branch: super::BranchState,
     aux: usize,
     limit: usize,
     /// How many records each open overlay had added (`Meta::overlay_entries`).
@@ -103,6 +104,7 @@ impl Meta {
             unification_hint_scope: self.unification_hint_scope.clone(),
             hint_overlay: self.hint_overlay.clone(),
             pending: self.kernel_pending.clone(), aux: self.aux.len(), limit: self.environment_limit,
+            branch: super::BranchState { view: self.branch_view.clone(), aux_revision: self.branch_aux_revision },
             overlay: self.overlay_entries.iter().map(Vec::len).collect(),
             journals: self.entry_journals.clone(),
         }
@@ -127,11 +129,11 @@ impl Meta {
             self.kernel_pending = saved.pending.clone();
         }
         let changed = self.restore_tables(saved);
-        // What the retracted layers held that the restored environment keeps is checked again. A submission that fails
-        // is the module's failure, which its kernel finish reports.
+        self.swap_branch_view(&mut saved.branch.clone());
+        // The next request checks what it sees of the retracted layers in the restored environment.
         if let Some(kernel) = self.kernel.as_mut() && !retracted.is_empty() {
-            let kept: Vec<Name> = retracted.into_iter().filter(|n| !dropped.contains(n)).collect();
-            let _ = kernel.resubmit(&self.st, &self.env, &kept);
+            kernel.discard_parked(&dropped);
+            kernel.park(retracted.into_iter().filter(|n| !dropped.contains(n)));
         }
         changed
     }

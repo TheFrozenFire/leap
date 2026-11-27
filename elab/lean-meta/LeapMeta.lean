@@ -960,6 +960,9 @@ def postponedToArray (entries : PersistentArray Meta.PostponedEntry) : Array Met
 
 def coreReference (context : Core.Context) : Syntax := context.ref
 
+/-- `getCurrNamespace` of a Core reader: the namespace its names resolve in. -/
+def coreNamespace (context : Core.Context) : Name := context.currNamespace
+
 def FrameSpec.metaState (s : FrameSpec) : Meta.State :=
   { mctx := s.mctx, postponed := postponedFromArray s.postponed }
 
@@ -4380,8 +4383,10 @@ where
 section
 attribute [local instance] lexOrd
 
-/-- Order the parameters by their first use outside reference counting. A parameter
-used solely for reference counting is ordered by its type and its uses in the runs. -/
+/-- Order parameters by their first use outside reference counting. `JoinPointContextExtender`
+adds parameters in the iteration order of a map keyed by `FVarId`, so the order follows the
+hashes of fresh compiler names. A parameter used solely for reference counting is ordered
+by its type and its uses in the runs. -/
 private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
   let uses := usesBody {} v
   let indices := Array.range xs.size
@@ -4400,6 +4405,98 @@ private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
 
 end
 
+private structure JumpRefcount where
+  input : VarId
+  count : Nat
+  check : Bool
+  persistent : Bool
+  increment : Bool
+
+private def JumpRefcount.attach (op : JumpRefcount) (b : FnBody) : FnBody :=
+  if op.increment then .inc op.input op.count op.check op.persistent b
+  else .dec op.input op.count op.check op.persistent b
+
+private def jumpRefcount? : FnBody → Option (JumpRefcount × FnBody)
+  | .inc x n c p b => some (⟨x, n, c, p, true⟩, b)
+  | .dec x n c p b => some (⟨x, n, c, p, false⟩, b)
+  | _ => none
+
+private structure JumpCast where
+  output : VarId
+  type : IRType
+  input : VarId
+  refs : Array JumpRefcount
+  deriving Inhabited
+
+private inductive JumpPreparation where
+  | cast (cast : JumpCast)
+  | refcount (op : JumpRefcount)
+
+private def JumpPreparation.attach (op : JumpPreparation) (b : FnBody) : FnBody :=
+  match op with
+  | .cast c => .vdecl c.output c.type (.unbox c.input) (c.refs.foldr JumpRefcount.attach b)
+  | .refcount rc => rc.attach b
+
+private partial def takeCastRefs (x : VarId) (b : FnBody) (ops : Array JumpRefcount := #[]) :
+    Array JumpRefcount × FnBody :=
+  match jumpRefcount? b with
+  | some (op, rest) => if op.input == x then takeCastRefs x rest (ops.push op) else (ops, b)
+  | none => (ops, b)
+
+private partial def takeJumpPreparation (b : FnBody) (ops : Array JumpPreparation := #[]) :
+    Array JumpPreparation × FnBody :=
+  match b with
+  | .vdecl y t (.unbox x) rest =>
+    let (refs, rest) := takeCastRefs x rest
+    takeJumpPreparation rest (ops.push (.cast ⟨y, t, x, refs⟩))
+  | b => match jumpRefcount? b with
+    | some (op, rest) => takeJumpPreparation rest (ops.push (.refcount op))
+    | none => (ops, b)
+
+private def jumpArgPositions (args : Array Arg) : Uses := Id.run do
+  let mut positions := {}
+  for i in [:args.size] do
+    if let .var x := args[i]! then
+      positions := positions.insertIfNew x.idx i
+  return positions
+
+/-- Reorder a run of argument casts with their jump. A cast reads a distinct input that has
+already been bound, and its result is passed in the original parameter order. When the run
+contains reference-count operations, every cast must already own its input, as witnessed by
+a decrement with no preceding increment in its group. The operations on that input stay
+with its cast in their original order. -/
+private def sortJumpCasts (before after : Uses) (casts : Array JumpCast) : Array JumpCast := Id.run do
+  if casts.size < 2 then return casts
+  let touchesRefs := casts.any fun c => !c.refs.isEmpty
+  let mut seen : Std.HashSet Nat := {}
+  let mut previous : Option Nat := none
+  for c in casts do
+    let some i := before[c.output.idx]? | return casts
+    if (previous.any (· ≥ i)) || !after.contains c.output.idx || before.contains c.input.idx ||
+        seen.contains c.input.idx then return casts
+    if touchesRefs then
+      let some first := c.refs[0]? | return casts
+      if first.increment || first.count == 0 then return casts
+    previous := some i
+    seen := seen.insert c.input.idx
+  return casts.qsort fun a b => after[a.output.idx]! < after[b.output.idx]!
+
+/-- Refcount operations on other values separate runs. All instructions outside the terminal
+preparation sequence keep their positions. -/
+private def permuteJumpPreparation (ops : Array JumpPreparation) (before after : Array Arg) :
+    Array JumpPreparation := Id.run do
+  let before := jumpArgPositions before
+  let after := jumpArgPositions after
+  let mut result := #[]
+  let mut casts := #[]
+  for op in ops do
+    match op with
+    | .cast c => casts := casts.push c
+    | .refcount _ =>
+      result := (result ++ (sortJumpCasts before after casts).map JumpPreparation.cast).push op
+      casts := #[]
+  return result ++ (sortJumpCasts before after casts).map JumpPreparation.cast
+
 /-- `b` with each join point's used parameters in `paramOrder` of its canonical body, the jumps to it passing those
 alike (`perms`: the orders of the join points in scope). -/
 private partial def canonBody (perms : Std.HashMap JoinPointId (Array Nat)) : FnBody → FnBody
@@ -4410,6 +4507,13 @@ private partial def canonBody (perms : Std.HashMap JoinPointId (Array Nat)) : Fn
   | .jmp j ys => match perms[j]? with
     | some order => .jmp j (order.map (ys[·]!))
     | none => .jmp j ys
+  | b@(.vdecl _ _ (.unbox _) _) =>
+    let (ops, rest) := takeJumpPreparation b
+    let tail := canonBody perms rest
+    let ops := match rest, tail with
+      | .jmp _ before, .jmp _ after => permuteJumpPreparation ops before after
+      | _, _ => ops
+    ops.foldr JumpPreparation.attach tail
   | .vdecl x t e b => .vdecl x t e (canonBody perms b)
   | .set x i y b => .set x i y (canonBody perms b)
   | .setTag x i b => .setTag x i (canonBody perms b)
