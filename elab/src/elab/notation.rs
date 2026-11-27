@@ -575,13 +575,18 @@ impl<C: Core> Elab<C> {
     /// `(e)` and `(e : T)`, a `·` function of `e` when it has `·`s for the parenthesis' hygiene info.
     fn elab_paren_or_ascription(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let info = self.hygiene_info_of(&stx.arg(0));
-        let e = self.expand_cdot(&stx.arg(1), info)?.unwrap_or_else(|| stx.arg(1));
+        let cdot = self.expand_cdot(&stx.arg(1), info)?;
+        // `expandParen` and, for a `·` function, `expandTypeAscription` are macros: their expansion is on the macro
+        // stack while it elaborates.
         if stx.kind() == self.k.paren {
-            return self.elab_term(&e, expected, true, true);
+            let e = cdot.unwrap_or_else(|| stx.arg(1));
+            return self.with_macro_stack_entry(stx, &e, |me| me.elab_term(&e, expected, true, true));
         }
+        let Some(e) = cdot else { return self.elab_type_ascription(stx, expected) };
         let mut args = stx.args().to_vec();
         args[1] = e;
-        self.elab_type_ascription(&Syntax::node(stx.kind(), args), expected)
+        let expansion = Syntax::node(stx.kind(), args);
+        self.with_macro_stack_entry(stx, &expansion, |me| me.elab_type_ascription(&expansion, expected))
     }
 
     /// The name of the `hygieneInfo` in `stx` (`hygienicLParen`'s or a `·`'s second argument).
@@ -844,7 +849,7 @@ impl<C: Core> Elab<C> {
     /// `isSubstCandidate`: `lhs` a local that `rhs` does not depend on.
     fn is_subst_candidate(&mut self, lhs: Expr, rhs: Expr) -> bool {
         match self.m.st_ref().get(lhs) {
-            E::FVar(x) => !self.depends_on(rhs, x),
+            E::FVar(x) => !self.expr_depends_on(rhs, x),
             _ => false,
         }
     }
@@ -1043,9 +1048,25 @@ impl<C: Core> Elab<C> {
         let su = self.m.st().sort(u);
         let ty = self.m.new_mvar(su, MKind::Synthetic);
         if let Some(et) = expected {
-            let _ = self.m.is_def_eq(et, ty);
+            self.m.is_def_eq(et, ty)?;
         }
-        let u = self.dec_level_of(ty)?;
+        let u = match self.dec_level_of(ty) {
+            Ok(u) => u,
+            Err(ex) => {
+                let Some(expected) = expected.filter(|_| !ex.is_runtime()) else { return Err(ex); };
+                if self.m.is_prop(expected)? {
+                    return self.throw_msg(crate::md![
+                        "numerals are data in Lean, but the expected type is a proposition",
+                        MsgData::indent_expr(expected), " : Prop",
+                    ]);
+                }
+                let sort = self.m.infer(expected)?;
+                return self.throw_msg(crate::md![
+                    "numerals are data in Lean, but the expected type is universe polymorphic and may be a proposition",
+                    MsgData::indent_expr(expected), " : ", sort,
+                ]);
+            }
+        };
         let ofnat = self.m.k().of_nat_class;
         let c = self.m.st().cnst(ofnat, &[u]);
         let ity = self.m.st().apps(c, &[ty, lit]);

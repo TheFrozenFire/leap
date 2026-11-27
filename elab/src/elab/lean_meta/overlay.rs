@@ -82,7 +82,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
         return Ok(a.clone());
     }
     let changed = super::env::changed_overlay_extensions(rt, env0.0, env)?;
-    let names: Vec<O> = changed.iter().map(|&(_, n, _)| { inc(n); n }).collect();
+    let names: Vec<O> = changed.iter().map(|(_, n, _)| { inc(n.0); n.0 }).collect();
     let names = lean_rt::prims::array::mk_array(&names);
     let since = rt.elab().command_records;
     let recent = super::env::recent_entries(rt, since, env);
@@ -163,11 +163,11 @@ pub(super) fn hint_scope_views<C: Core>(
 ) -> R<Vec<(usize, crate::info::UnificationHintView)>> {
     let f = rt.find_str("Leap.unificationHintScopeViews").expect("Leap.unificationHintScopeViews");
     let views = State(rt.call_borrowing(f, &[base as u64, env as u64])? as O);
-    Ok((0..unsafe { array_size(views.0) }).map(|i| {
+    (0..unsafe { array_size(views.0) }).map(|i| {
         let pair = unsafe { array_get(views.0, i) };
-        let depth = unsafe { unbx(ctor_get(pair, 0)) };
-        (depth, decode_hint_view(rt, unsafe { ctor_get(pair, 1) }))
-    }).collect())
+        let depth = super::nat(unsafe { ctor_get(pair, 0) }, "unification hint scope depth out of range")?;
+        Ok((depth, decode_hint_view(rt, unsafe { ctor_get(pair, 1) })))
+    }).collect()
 }
 
 fn decode_hint_view<C: Core>(rt: &mut Rt<H<C>>, pair: O) -> crate::info::UnificationHintView {

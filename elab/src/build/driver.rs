@@ -366,6 +366,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let lane_out;
     let out: &Path = if let Some(lanes) = lanes {
         assert!(kernel_worker.is_none() && memory.is_none(), "the lanes' parent forks before starting a kernel worker or a sampler");
+        crate::elab::lean_meta::freeze_import_layers();
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let index = match recovery::fork_lanes(lanes, out, shared) {
             recovery::Fork::Parent(code) => return Some(code),
@@ -1147,7 +1148,8 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
 /// Send the completed command's declarations while the next command elaborates. The module transaction
 /// accepts them together, or discards its suffix before stock's stand-in replaces a failed build.
 fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {
-    if m.kernel_pending.is_empty() { return Ok(()) }
+    m.select_kernel_branch();
+    if m.kernel_pending.is_empty() && !m.kernel.as_ref().is_some_and(|kernel| kernel.has_parked()) { return Ok(()) }
     let i0 = crate::instr::count_with_workers();
     let pending: Vec<_> = m.kernel_pending.iter().filter_map(|&n| m.env.get(n)).collect();
     let result = match &mut m.kernel {

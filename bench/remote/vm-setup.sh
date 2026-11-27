@@ -16,10 +16,36 @@ if [ ! -f /etc/ssh/sshd_config.d/90-leap.conf ]; then
   sudo systemctl reload ssh 2> /dev/null || sudo systemctl reload sshd
 fi
 echo kernel.perf_event_paranoid=1 | sudo tee /etc/sysctl.d/90-perf.conf > /dev/null
-# All of this user's processes (every job of every slot, and their ssh sessions) share one memory cap 2 GiB below the
-# VM's memory: a job that overruns it is killed inside it (the kernel takes the cgroup's largest), not the VM or sshd.
+# Memory: all of this user's processes (every job of every slot, what they spawn, and the ssh sessions) share one cap
+# 3 GiB below the VM's memory, without swap, so that a job that overruns it is killed inside it (the kernel takes the
+# cgroup's largest process) and the VM keeps answering. The 3 GiB outside are the kernel's and the system's: Boat's
+# agent alone holds about 1.5 GB (anonymous and kernel memory) and more while it takes a snapshot; with less room, jobs
+# at their cap and a snapshot together exhaust the VM's memory, and it stops answering even ssh. A remote-run job
+# thrashing below the cap (page cache reclaimed and refaulted, with no OOM) is killed by systemd-oomd once its memory
+# pressure stays above 40% for 20 seconds: oomd watches the jobs' slice, where each job has a cgroup of its own (lib.sh's
+# job_scope), not the whole user slice, whose ssh session all jobs share and whose systemd manager runs the user's
+# units. sshd and Boat's agent are kept out of reclaim (MemoryMin) and last for the kernel's OOM killer.
+# A VM image's package lists can predate systemd-oomd's package: they are read again first then.
+if [ ! -x /usr/lib/systemd/systemd-oomd ]; then
+  apt-cache show systemd-oomd > /dev/null 2>&1 || sudo apt-get update -q -o DPkg::Lock::Timeout=300 > /dev/null
+  sudo NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o DPkg::Lock::Timeout=300 systemd-oomd > /dev/null
+fi
+if [ ! -f /etc/systemd/oomd.conf.d/90-leap.conf ]; then
+  sudo mkdir -p /etc/systemd/oomd.conf.d
+  printf '[OOM]\nDefaultMemoryPressureDurationSec=20s\n' | sudo tee /etc/systemd/oomd.conf.d/90-leap.conf > /dev/null
+  sudo systemctl restart systemd-oomd
+fi
+sudo systemctl enable -q --now systemd-oomd
 sudo systemctl set-property --runtime "user-$(id -u).slice" \
-  MemoryMax="$(( $(awk '$1 == "MemTotal:" {print $2}' /proc/meminfo) - 2 * 1024 * 1024 ))K"
+  MemoryMax="$(( $(awk '$1 == "MemTotal:" {print $2}' /proc/meminfo) - 3 * 1024 * 1024 ))K" MemorySwapMax=0 \
+  ManagedOOMMemoryPressure=auto
+sudo systemctl set-property --runtime "user-$(id -u)-jobs.slice" ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=40%
+# The package's default watches the user's systemd manager (user@.service, 50%) and kills its units and itself.
+sudo systemctl set-property --runtime "user@$(id -u).service" ManagedOOMMemoryPressure=auto
+sudo systemctl set-property --runtime ssh.service MemoryMin=256M
+sudo systemctl set-property --runtime ascii-agent.service MemoryMin=1536M
+echo -1000 | sudo tee "/proc/$(systemctl show -p MainPID --value ssh)/oom_score_adj" > /dev/null
+echo -900 | sudo tee "/proc/$(systemctl show -p MainPID --value ascii-agent)/oom_score_adj" > /dev/null
 [ -d $H ] || sudo mkdir $H
 [ "$(stat -c %U $H)" = user ] || sudo chown user:user $H
 export HOME=$H ELAN_HOME=$H/.elan CARGO_HOME=$H/.cargo RUSTUP_HOME=$H/.rustup

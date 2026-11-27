@@ -128,6 +128,7 @@ impl Meta {
     pub fn shared_readable_without_aux(&self, found: &super::Found) -> bool {
         let f = found.borrow();
         !self.hidden_names().any(|h| f.contains(h))
+            && (!self.branch_viewing || !self.branch_view.keys().any(|&n| f.contains(n)))
     }
 
     /// Whether a hidden constant is an instance or a prefix of one, so that it may hide instances.

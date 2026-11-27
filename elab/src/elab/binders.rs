@@ -179,24 +179,31 @@ impl<C: Core> Elab<C> {
                 let t = self.elab_type(&ty)?;
                 self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
                 self.register_binder_error(t, &v);
-                // `elabBinderViews`' `checkBinderAnnotations`: an instance-implicit binder's type is a class, a valid
-                // local instance.
-                if v.bi == BI::Inst && self.scope_option("checkBinderAnnotations").as_deref() != Some("false") {
-                    if self.m.is_class(t)?.is_none() {
-                        return self.with_ref(&ty, |me| me.throw_msg(crate::md![
-                            "invalid binder annotation, type is not a class instance",
-                            crate::meta::msg_data::MsgData::indent_expr(t),
-                            crate::meta::msg_data::MsgData::note("Use the command `set_option checkBinderAnnotations false` to disable the check"),
-                        ]));
-                    }
-                    self.with_ref(&ty, |me| me.check_local_instance_parameters(t))?;
-                }
+                self.check_binder_annotation(v.bi, t, &ty)?;
                 let x = self.m.push_binder(v.id, t, None, v.bi, false);
                 self.add_local_var_info(&v.stx, x);
                 xs.push((v.stx, x));
             }
         }
         Ok(xs)
+    }
+
+    /// The instance-implicit annotation checks of Lean's `elabBinderViews`.
+    pub(super) fn check_binder_annotation(&mut self, bi: BI, ty: Expr, reference: &Syntax) -> R<()> {
+        if bi != BI::Inst || self.scope_option("checkBinderAnnotations").as_deref() == Some("false") {
+            return Ok(());
+        }
+        self.with_ref(reference, |me| {
+            if me.m.is_class(ty)?.is_none() {
+                use crate::meta::msg_data::MsgData;
+                return me.throw_msg(crate::md![
+                    "invalid binder annotation, type is not a class instance",
+                    MsgData::indent_expr(ty),
+                    MsgData::note("Use the command `set_option checkBinderAnnotations false` to disable the check"),
+                ]);
+            }
+            me.check_local_instance_parameters(ty)
+        })
     }
 
     /// Lean's `checkLocalInstanceParameters`: each non-instance parameter of a local instance's type occurs in what

@@ -1198,7 +1198,7 @@ impl<C: Core> Elab<C> {
             return err(format!("constant `{}` is not structurally or well-founded recursive", self.m.st_ref().names.display(name)));
         };
         let induct = self.fun_ind_name(name, "induct", unfolding);
-        self.realize_const(induct, |me| me.derive_induction_realize(unfolding, &info))?;
+        self.realize_const(name, induct, |me| me.derive_induction_realize(unfolding, &info))?;
         Ok(induct)
     }
 

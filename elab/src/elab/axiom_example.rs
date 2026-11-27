@@ -46,7 +46,7 @@ impl<C: Core> Elab<C> {
         let axiom = crate::env::Const { name, lparams, ty, kind: crate::env::Kind::Axiom, unsafe_ };
         // `elabAxiom`'s `addDecl`, at the command.
         self.warn_if_uses_sorry(c, &[&axiom])?;
-        self.m.add_const(axiom, export);
+        self.install_const(axiom, export)?;
         self.register_name_prefixes(name)?;
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
@@ -113,8 +113,8 @@ impl<C: Core> Elab<C> {
     /// it adds kept (Lean elaborates it without modifying the environment) (hook in `file_declaration`).
     pub(super) fn file_example(&mut self, c: &Syntax) -> R<()> {
         let c = self.example_as_def(c);
-        let ex = self.m.n("_example");
-        let name = self.m.st().names.append(self.scope.ns, ex);
+        // `expandDeclId`'s `mkDeclName`: private in a module file unless `public` (`applyVisibility`).
+        let name = self.file_decl_name(&c)?;
         self.reset();
         self.m.set_hidden(&[]);
         self.decl_name = name;

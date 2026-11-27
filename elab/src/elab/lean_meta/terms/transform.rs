@@ -94,8 +94,8 @@ mod tests {
     lean_rt::prim! {
         fn pre[C: Core](rt: H<C>, e: Obj<lean::Expr>, _mctx: Obj<lean::MetaContext>, _ms: Obj<StRef<lean::MetaState>>, cctx: Obj<lean::CoreContext>, _cs: Obj<StRef<lean::CoreState>>, _w: Erased) -> Obj<IoResult<lean::TransformStep>> {
             let ExprView::Bvar(bvar) = e.borrow().view(rt)? else { unreachable!("the fixture visits bound variables") };
-            let index = bvar.de_bruijn_index(rt)?.unbox();
-            STEPS.with_borrow_mut(|log| log.push((index, cctx.borrow().curr_rec_depth().unbox())));
+            let index = bvar.de_bruijn_index(rt)?.to_machine().expect("fixture bound variable index");
+            STEPS.with_borrow_mut(|log| log.push((index, cctx.borrow().curr_rec_depth().to_machine().expect("fixture recursion depth"))));
             if index % 5 == 0 {
                 let error: Fun<(Obj,), Obj> = rt.typed_fn(rt.host.fns.mk_abort_tactic_exception);
                 return Ok(Obj::<IoResult<_>>::error(rt.call_fn(error, (Obj::scalar(0),))?));

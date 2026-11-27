@@ -334,6 +334,10 @@ pub struct BaseNodes {
     image: Option<memmap2::Mmap>,
 }
 
+// SAFETY: a base contains immutable nodes, backed by its owned mapping or by a static slice.
+unsafe impl Send for BaseNodes {}
+unsafe impl Sync for BaseNodes {}
+
 impl BaseNodes {
     pub fn from_static(nodes: &'static [Node]) -> Self {
         Self { nodes: std::ptr::NonNull::from(nodes), image: None }
@@ -388,12 +392,44 @@ pub const LOCAL_CAP: usize = 1 << 28;
 /// The terms (or their data) made after the environment: a declaration's from index 0, the persisted ones from
 /// `LOCAL_CAP`, in one mapping whose pages are committed when written, so one subtraction finds either.
 struct Slab<T: Copy> {
+    mapping: std::sync::Arc<SlabMapping<T>>,
     ptr: *mut T,
     len: usize,
     plen: usize,
     persistent_capacity: usize,
     /// Largest local prefix truncated since unused pages were returned to the OS.
     truncated: usize,
+}
+
+/// The owner of a slab reservation. A persisted prefix keeps it mapped after the writer leaves.
+struct SlabMapping<T> {
+    ptr: *mut T,
+    bytes: usize,
+}
+
+// SAFETY: the mapping owner provides no data access. Slab has exclusive access to its local segment
+// and appends its persisted entries. Readers can only borrow initialized persisted entries.
+unsafe impl<T: Send> Send for SlabMapping<T> {}
+unsafe impl<T: Sync> Sync for SlabMapping<T> {}
+
+impl<T> Drop for SlabMapping<T> {
+    fn drop(&mut self) {
+        // SAFETY: the reservation is unmapped by its last owner.
+        unsafe { libc::munmap(self.ptr.cast(), self.bytes); }
+    }
+}
+
+/// A read-only prefix of the terms persisted at the time it was taken.
+struct PersistedSlab<T> {
+    mapping: std::sync::Arc<SlabMapping<T>>,
+    len: usize,
+}
+
+impl<T> PersistedSlab<T> {
+    fn as_slice(&self) -> &[T] {
+        // SAFETY: the writer initialized the prefix before it was shared and never overwrites it.
+        unsafe { std::slice::from_raw_parts(self.mapping.ptr.add(LOCAL_CAP), self.len) }
+    }
 }
 
 impl<T: Copy> Slab<T> {
@@ -404,7 +440,8 @@ impl<T: Copy> Slab<T> {
             libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
         };
         assert!(p != libc::MAP_FAILED, "mapping the term store");
-        Slab { ptr: p as *mut T, len: 0, plen: 0, persistent_capacity, truncated: 0 }
+        let ptr = p.cast::<T>();
+        Slab { mapping: std::sync::Arc::new(SlabMapping { ptr, bytes }), ptr, len: 0, plen: 0, persistent_capacity, truncated: 0 }
     }
     #[inline(always)]
     fn at(&self, i: usize) -> &T {
@@ -448,6 +485,7 @@ impl<T: Copy> Slab<T> {
     /// Back the persistent region with `file` from `offset`, which first gets a copy of the entries persisted so far.
     fn map_persisted(&mut self, file: &std::fs::File, offset: usize) -> std::io::Result<()> {
         use std::os::{fd::AsRawFd, unix::fs::FileExt};
+        assert!(std::sync::Arc::get_mut(&mut self.mapping).is_some(), "mapping a slab with live readers");
         // SAFETY: the `plen` entries from `LOCAL_CAP` are written, and their type is plain data.
         let persisted = unsafe { std::slice::from_raw_parts(self.ptr.add(LOCAL_CAP).cast::<u8>(), self.plen * std::mem::size_of::<T>()) };
         file.write_all_at(persisted, offset as u64)?;
@@ -484,18 +522,15 @@ impl<T: Copy> Slab<T> {
         // SAFETY: the `plen` entries from `LOCAL_CAP` are written.
         unsafe { std::slice::from_raw_parts(self.ptr.add(LOCAL_CAP), self.plen) }
     }
+    fn persisted_prefix(&self) -> PersistedSlab<T> {
+        PersistedSlab { mapping: self.mapping.clone(), len: self.plen }
+    }
+
     fn persist(&mut self, x: T) {
         debug_assert!(self.plen < self.persistent_capacity);
         // SAFETY: the caller reserves this index in the mapping's persistent part.
         unsafe { self.ptr.add(LOCAL_CAP + self.plen).write(x) };
         self.plen += 1;
-    }
-}
-
-impl<T: Copy> Drop for Slab<T> {
-    fn drop(&mut self) {
-        // SAFETY: the mapping made in `new`, with its size.
-        unsafe { libc::munmap(self.ptr as *mut libc::c_void, (LOCAL_CAP + self.persistent_capacity) * std::mem::size_of::<T>()) };
     }
 }
 
@@ -594,8 +629,33 @@ impl<'a, T> IntoIterator for &'a Pool<T> {
     }
 }
 
+/// The expressions available to a reader at publication. Persistent IDs keep the same meaning
+/// while the writer elaborates later declarations.
+pub(crate) struct PublishedExpressions {
+    base: std::sync::Arc<BaseNodes>,
+    base_info: &'static [Info],
+    base_properties: &'static [u16],
+    persisted: PersistedSlab<StoredNode>,
+    persisted_properties: PersistedSlab<u32>,
+}
+
+impl PublishedExpressions {
+    pub(crate) fn at(&self, expr: Expr) -> Option<(Node, Properties)> {
+        let index = expr.0 as usize;
+        if let Some(&node) = self.base.get(index) {
+            let short = self.base_properties[index];
+            let properties = if short == u16::MAX { self.base_info[index].data } else { u32::from(short) };
+            return Some((node, Properties(properties)));
+        }
+        let index = index.checked_sub(self.base.len() + LOCAL_CAP)?;
+        let node = self.persisted.as_slice().get(index)?.unpack();
+        let properties = self.persisted_properties.as_slice()[index];
+        Some((node, Properties(properties)))
+    }
+}
+
 pub struct Exprs {
-    base_nodes: BaseNodes,
+    base_nodes: std::sync::Arc<BaseNodes>,
     base_info: &'static [Info],
     base_properties: &'static [u16],
     base_table: &'static [u32],
@@ -637,7 +697,7 @@ impl Exprs {
         let persistent_capacity = (EXPR_ID_END - first_persisted) as usize;
         assert!(persistent_capacity > 0, "space for persistent expression IDs");
         let mut e = Exprs {
-            base_nodes: base.nodes,
+            base_nodes: std::sync::Arc::new(base.nodes),
             base_info: base.info,
             base_properties: base.properties,
             base_table: base.table,
@@ -751,6 +811,13 @@ impl Exprs {
         }
         (e, k)
     }
+    pub(crate) fn publish(&self) -> PublishedExpressions {
+        PublishedExpressions {
+            base: self.base_nodes.clone(), base_info: self.base_info, base_properties: self.base_properties,
+            persisted: self.nodes.persisted_prefix(), persisted_properties: self.properties.persisted_prefix(),
+        }
+    }
+
     /// The number of terms in the persistent segment.
     pub fn persisted_len(&self) -> usize {
         self.nodes.plen
@@ -1072,7 +1139,9 @@ impl Exprs {
     }
 
     pub(crate) fn release_file_pages(&mut self) {
-        self.base_nodes.release_pages();
+        if let Some(base) = std::sync::Arc::get_mut(&mut self.base_nodes) {
+            base.release_pages();
+        }
         let Some(page) = self.persistent_page_size else { return; };
         self.nodes.release_persisted(page);
         self.properties.release_persisted(page);
@@ -1364,6 +1433,45 @@ mod tests {
             assert!(table.find(0, &Node::of(E::Nat(u64::MAX)), &nodes).is_err());
             table.rebuild(table.slots.len() * 2, infos.iter().map(|info| info.hash));
         }
+    }
+
+    #[test]
+    fn published_expressions_exclude_local_and_later_ids() {
+        let mut store = crate::env::Store::empty();
+        let scratch = store.bvar(12);
+        let before = store.persist(scratch).unwrap();
+        let expected = store.ex.node(before);
+        let view = store.ex.publish();
+        let later = store.bvar(29);
+        let later = store.persist(later).unwrap();
+        drop(store);
+        std::thread::spawn(move || {
+            let (node, info) = view.at(before).unwrap();
+            assert_eq!(node, expected);
+            assert_eq!(info.lbr(), 13);
+            assert!(view.at(scratch).is_none());
+            assert!(view.at(later).is_none());
+        }).join().unwrap();
+    }
+
+    #[test]
+    fn persisted_slab_prefix_is_stable_across_append_and_release() {
+        let mut slab = Slab::<u64>::new(2);
+        slab.persist(17);
+        let prefix = slab.persisted_prefix();
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let ready_ref = &ready;
+            let read = scope.spawn(move || {
+                ready_ref.wait();
+                assert_eq!(prefix.as_slice(), &[17]);
+            });
+            slab.persist(29);
+            assert_eq!(slab.persisted(), &[17, 29]);
+            drop(slab);
+            ready.wait();
+            read.join().unwrap();
+        });
     }
 
     #[test]
