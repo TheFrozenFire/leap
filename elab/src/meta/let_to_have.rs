@@ -6,9 +6,9 @@
 //! are cached per expression.
 use super::msg_data::MsgData;
 use super::trace::Class;
-use super::{Meta, R, Transparency, err};
+use super::{Ex, Meta, R, Transparency, err};
 use crate::core::Core;
-use crate::expr::{BI, E, Expr};
+use crate::expr::{BI, E, Expr, ProjIndex};
 use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -196,8 +196,8 @@ impl Meta {
         }
         let w = self.whnf(ty)?;
         if !matches!(self.st_ref().get(w), E::Sort(_)) {
-            let e = self.instantiate_mvars(r.expr);
-            return err(format!("type expected\n  {}", crate::pp::pp(self, e, 8)));
+            let parts = vec!["type expected".into(), MsgData::Indent(r.expr)];
+            return Err(Ex::Error(self.message_from_parts(parts)));
         }
         let r = Res { expr: r.expr, ty: Some(w) };
         st.results.insert(r.expr, r);
@@ -449,7 +449,7 @@ impl Meta {
     }
 
     /// `visitProj`: when checking, the field's type from the structure's constructor.
-    fn lth_visit_proj(&mut self, e: Expr, s: Name, i: u32, r: Res, st: &mut St) -> R<Res> {
+    fn lth_visit_proj(&mut self, e: Expr, s: Name, i: ProjIndex, r: Res, st: &mut St) -> R<Res> {
         let expr = match self.st_ref().get(e) {
             E::Proj(_, _, x) if x == r.expr => e,
             _ => self.st().mk(E::Proj(s, i, r.expr)),
@@ -461,10 +461,13 @@ impl Meta {
         let sty = self.whnf(sty)?;
         let prop = self.is_prop(sty)?;
         let failed = |me: &mut Self| -> R<Res> {
-            let p = me.st().mk(E::Proj(s, i, r.expr));
-            let (p, sty) = (me.instantiate_mvars(p), me.instantiate_mvars(sty));
-            err(format!("invalid projection\n  {}\nfrom type\n  {}", crate::pp::pp(me, p, 8), crate::pp::pp(me, sty, 8)))
+            let parts = vec![
+                "invalid projection".into(), MsgData::Indent(expr),
+                "\nfrom type".into(), MsgData::Indent(sty),
+            ];
+            Err(Ex::Error(me.message_from_parts(parts)))
         };
+        let Some(i) = i.small() else { return failed(self) };
         let (h, targs) = self.st_ref().app_args(sty);
         let targs = targs.to_vec();
         let E::Const(sn, slv) = self.st_ref().get(h) else { return failed(self) };
@@ -492,7 +495,7 @@ impl Meta {
             if prop && !self.is_prop(dom)? {
                 return failed(self);
             }
-            args.push(self.st().mk(E::Proj(s, k as u32, r.expr)));
+            args.push(self.st().proj(s, k as u32, r.expr));
             ct = body;
             last = dom;
         }

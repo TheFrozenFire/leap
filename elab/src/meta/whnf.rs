@@ -1,7 +1,7 @@
 //! Weak head normalization (Lean's `WHNF.lean`).
-use super::{Meta, Transparency as T, R};
+use super::{ErrMsg, Ex, LeanThrow, Meta, Msg, Transparency as T, R};
 use crate::env::{Hints, Kind};
-use crate::expr::{E, Expr};
+use crate::expr::{E, Expr, ProjIndex};
 use crate::info::Red;
 use crate::level::Level;
 use crate::name::Name;
@@ -204,7 +204,7 @@ impl Meta {
             // An annotated term goes through the application path, which looks through it.
             E::App(..) | E::MData(..) => self.whnf_core_app(e),
             E::Proj(..) if self.cfg.proj_none => Ok(e),
-            E::Proj(_, i, c) => {
+            E::Proj(_, ProjIndex::Small(i), c) => {
                 let c2 = if self.cfg.proj_yes {
                     self.whnf_core(c)?
                 } else if self.cfg.proj_i {
@@ -217,6 +217,7 @@ impl Meta {
                     None => Ok(e),
                 }
             }
+            E::Proj(..) => Ok(e),
         }
     }
 
@@ -658,7 +659,7 @@ impl Meta {
                 let pc = self.st.apps(pc, params);
                 self.st.app(pc, major)
             }
-            None => self.st.mk(E::Proj(ind, i, major)),
+            None => self.st.proj(ind, i, major),
         }
     }
 
@@ -852,7 +853,7 @@ impl Meta {
         let (_, args) = self.st.app_args(e);
         let r = crate::or_none!(self.delta_beta(c, us, &args, e));
         let (rf, rargs) = self.st.app_args(r);
-        let E::Proj(_, i, s) = self.st.get(rf) else { return Ok(None) };
+        let E::Proj(_, ProjIndex::Small(i), s) = self.st.get(rf) else { return Ok(None) };
         let s2 = self.with_transparency(T::Instances, |m| m.whnf(s))?;
         let p = crate::or_none!(self.project_core(s2, i)?);
         let r = self.st.apps(p, &rargs);
@@ -881,16 +882,27 @@ impl Meta {
     }
 
     fn unfold_definition_core(&mut self, e: Expr, ignore_transparency: bool) -> R<Option<Expr>> {
-        // With `ignoreTransparency`, any definition or theorem (Lean's `env.find?` and `hasValue`).
-        let unfoldable = |me: &mut Self, c: Name| if ignore_transparency { matches!(me.find(c).map(|k| &k.kind), Some(Kind::Def { .. } | Kind::Thm { .. })) } else { me.unfoldable_value(c).is_some() };
         match self.st.get(e) {
             E::App(..) => {
                 let f = self.st.app_fn(e);
                 let E::Const(c, us) = self.st.get(f) else { return Ok(None) };
-                if !unfoldable(self, c) {
-                    if ignore_transparency && self.opts.diagnostics && matches!(self.const_kind(c), Some(Kind::Axiom)) {
-                        self.record_unfold_axiom(c);
+                // `matchConstAux` uses `getUnfoldableConst?` for applications, which throws on a missing head.
+                // With `ignoreTransparency` it instead uses the optional environment lookup.
+                let unfoldable = match self.find(c).map(|decl| &decl.kind) {
+                    None if !ignore_transparency => {
+                        let text = format!("Unknown constant `{}`", self.st.names.display(c));
+                        let msg = Msg::Throw { lean: LeanThrow::UnknownConstant(c), args: Vec::new() };
+                        return Err(Ex::Error(ErrMsg::deferred_throw(text, msg)));
                     }
+                    Some(Kind::Def { .. }) => ignore_transparency || self.can_unfold_name(c),
+                    Some(Kind::Thm { .. }) => ignore_transparency,
+                    Some(Kind::Axiom) if ignore_transparency => {
+                        self.record_unfold_axiom(c);
+                        false
+                    }
+                    _ => false,
+                };
+                if !unfoldable {
                     if matches!(self.transparency, T::Instances | T::Implicit) {
                         return self.unfold_proj_inst(e);
                     }
@@ -924,7 +936,7 @@ impl Meta {
                 self.record_unfold(c);
                 if self.opts.reducible_class_field && self.transparency == T::Reducible && self.is_proj_inst(c) {
                     let (rf, rargs) = self.st.app_args(r);
-                    if let E::Proj(_, i, s) = self.st.get(rf) {
+                    if let E::Proj(_, ProjIndex::Small(i), s) = self.st.get(rf) {
                         let s2 = self.with_transparency(T::Instances, |m| m.whnf(s))?;
                         if let Some(p) = self.project_core(s2, i)? {
                             let r2 = self.st.apps(p, &rargs);
@@ -935,7 +947,12 @@ impl Meta {
                 Ok(Some(r))
             }
             E::Const(c, us) => {
-                if !unfoldable(self, c) {
+                let unfoldable = if ignore_transparency {
+                    matches!(self.find(c).map(|decl| &decl.kind), Some(Kind::Def { .. } | Kind::Thm { .. }))
+                } else {
+                    self.unfoldable_value(c).is_some()
+                };
+                if !unfoldable {
                     if self.opts.diagnostics && matches!(self.const_kind(c), Some(Kind::Axiom)) {
                         self.record_unfold_axiom(c);
                     }
@@ -1207,7 +1224,13 @@ impl Meta {
             },
             _ => {}
         }
+        self.charge(super::WHNF_STEP_HEARTBEATS);
         if !self.tick() {
+            // `whnfImp`'s `checkSystem "whnf"` throws a spent budget; at the recursion limit the term stays unreduced
+            // for the caller's next step to raise it.
+            if matches!(self.hb.timeout, Some(super::Timeout::Core | super::Timeout::Synth)) {
+                return Err(self.limit_error("whnf"));
+            }
             return Ok(e);
         }
         // `whnfImp`'s `withIncRecDepth`, counted once per call that gets past the easy cases.
@@ -1251,22 +1274,34 @@ impl Meta {
             self.caches.diagnostic_whnf.key(&self.st, e, config)
         });
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
+        // Lean's `useWHNFCache`: a term with free variables or metavariables is computed again each time, as its cost
+        // is charged again on a hit here.
+        let recomputed = self.st.ex.has_fvar(e) || self.st.has_mvar(e);
         if use_cache {
             let cached = match diagnostic {
                 Some(key) => self.caches.diagnostic_whnf.get(&key),
                 None => self.caches.whnf.get(&(e, self.transparency, bits)),
             };
-            if let Some(&r) = cached { return Ok(r); }
+            if let Some(&r) = cached {
+                if recomputed { self.charge_recomputed(e); }
+                return Ok(r);
+            }
         }
         let (k, r, ep, t) = self.whnf_memo[slot];
         if !variant && k == e.0 && t == self.transparency && ep == self.assign_epoch {
             // A syntactically metavariable-free term reaches this memo through a let value. Its callers must
             // retain that dependency rather than putting their result in the permanent cache.
             self.whnf_let_mvar |= use_cache;
+            self.charge_recomputed(e);
             return Ok(Expr(r));
         }
         let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
+        let w0 = self.work();
         let r = self.whnf_steps(e);
+        if recomputed && r.is_ok() {
+            let cost = self.work() - w0;
+            self.caches.whnf_cost.insert((e, self.transparency), cost);
+        }
         let let_mvar = self.whnf_let_mvar;
         self.whnf_let_mvar |= outer;
         let r = r?;
@@ -1464,13 +1499,34 @@ impl Meta {
         true
     }
 
-    /// `IO.getNumHeartbeats`: the meta layer's small allocations and the engine's new term nodes, its allocations.
+    /// Charge again what computing the `whnf` of `e` cost, for a hit Lean's cache would not have; the next tick checks
+    /// the budget, which Lean's computation would have checked along the way.
+    fn charge_recomputed(&mut self, e: Expr) {
+        if let Some(&cost) = self.caches.whnf_cost.get(&(e, self.transparency)) {
+            self.charge(cost);
+            self.caches.ticks |= 0xff;
+        }
+    }
+    /// Charge `n` heartbeats for a step of the engine's.
+    #[inline]
+    pub(crate) fn charge(&mut self, n: u64) {
+        self.hb.charged += n;
+        self.hb.work += n;
+    }
+    /// The engine's work so far, in heartbeats: its charges and its new term nodes.
+    #[inline]
+    fn work(&self) -> u64 {
+        self.hb.work + self.st.ex.local_len() as u64
+    }
+    /// `IO.getNumHeartbeats`: the meta layer's small allocations and the engine's allocations, its new term nodes and
+    /// the charges for its steps.
     pub fn heartbeats(&mut self) -> u64 {
         let n = self.st.ex.local_len();
         if n > self.hb.counted {
             lean_rt::obj::add_heartbeats((n - self.hb.counted) as u64);
         }
         self.hb.counted = n;
+        lean_rt::obj::add_heartbeats(std::mem::take(&mut self.hb.charged));
         lean_rt::obj::heartbeats()
     }
 
@@ -1486,7 +1542,8 @@ impl Meta {
     }
 
     pub fn leave_task_heartbeats(&mut self, mut saved: super::Heartbeats) {
-        // The task's allocations belong to its counter, including the native terms it added.
+        // The task's allocations belong to its counter, including the native terms it added and its steps.
+        self.heartbeats();
         saved.counted = self.st.ex.local_len();
         self.hb = saved;
     }
@@ -1514,8 +1571,10 @@ impl Meta {
     /// Lean's timeout when a heartbeat budget is spent, or the native recursion limit.
     pub fn limit_error(&self, site: &str) -> super::Ex {
         super::Ex::Error(match self.hb.timeout {
-            Some(super::Timeout::Synth) => super::timeout_message("typeclass", "synthInstance.maxHeartbeats", self.opts.synth_max_heartbeats),
-            Some(super::Timeout::Core) => super::timeout_message(site, "maxHeartbeats", self.opts.max_heartbeats),
+            Some(super::Timeout::Synth) => super::timeout_message(self.opts.module_name_at_timeout.then_some("typeclass"),
+                "synthInstance.maxHeartbeats", self.opts.synth_max_heartbeats),
+            Some(super::Timeout::Core) => super::timeout_message(self.opts.module_name_at_timeout.then_some(site),
+                "maxHeartbeats", self.opts.max_heartbeats),
             Some(super::Timeout::RecDepth) => super::MAX_REC_DEPTH_MESSAGE.into(),
             None => format!("{site}: maximum recursion depth reached"),
         }.into())
@@ -1588,6 +1647,11 @@ mod tests {
             kind: Kind::Rec { all: vec![induct], nparams: 0, nindices: 0, nmotives: 1, nminors: 1,
                 rules: vec![crate::env::RecRule { ctor, nfields: 1, rhs }], k: false },
         });
+        // The major premise applies a declared constructor: whnf refuses an application of a missing constant.
+        m.env.push(crate::env::Const {
+            name: ctor, lparams: vec![], ty, unsafe_: false,
+            kind: Kind::Ctor { induct, cidx: 0, nparams: 0, nfields: 1 },
+        });
         let mk = m.st.cnst(ctor, &[]);
         let major = m.st.app(mk, x);
         let branch_name = m.n("branch");
@@ -1658,7 +1722,7 @@ mod tests {
     #[test]
     fn smart_unfolding_shares_inert_applications_and_visits_each_binder_occurrence() {
         let (mut m, x) = nat_variable();
-        let projected = m.st.mk(E::Proj(m.k.nat, 0, x));
+        let projected = m.st.proj(m.k.nat, 0, x);
         let mut dag = mark(&mut m, "noindex", projected);
         for _ in 0..64 {
             dag = m.st.app(dag, dag);
@@ -1877,4 +1941,18 @@ mod tests {
         assert_eq!(m.whnf(app).unwrap(), arg);
     }
 
+    #[test]
+    fn whnf_throws_for_an_applied_unknown_constant() {
+        let (mut m, x) = nat_variable();
+        let name = m.n("unknown");
+        let function = m.st.cnst(name, &[]);
+        let application = m.st.app(function, x);
+
+        assert_eq!(m.whnf(function).unwrap(), function);
+        assert_eq!(m.unfold_definition_any(application).unwrap(), None);
+        let Err(Ex::Error(error)) = m.whnf(application) else {
+            panic!("whnf should reject an application of an unknown constant");
+        };
+        assert!(matches!(error.deferred(), Some(Msg::Throw { lean: LeanThrow::UnknownConstant(n), .. }) if *n == name));
+    }
 }

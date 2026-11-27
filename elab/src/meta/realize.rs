@@ -118,7 +118,7 @@ impl Meta {
 
     /// Restore lookup tables, open overlays, and the pending kernel queue to this checkpoint.
     pub fn restore_environment(&mut self, saved: &Checkpoint) -> bool {
-        self.aux.truncate(saved.aux);
+        self.truncate_aux(saved.aux);
         let (mut dropped, mut retracted) = (Vec::new(), Vec::new());
         if !crate::shared::Shared::ptr_eq(&self.kernel_pending, &saved.pending) {
             if let Some(kernel) = self.kernel.as_mut() {
@@ -230,6 +230,38 @@ impl Meta {
             hint_overlay: if imported { None } else { self.hint_overlay.clone() },
             local_instances: if imported { Vec::new() } else { self.local_insts.clone() },
             erased: if imported { Vec::new() } else { self.erased_insts.clone() },
+        }
+    }
+
+    /// The environment Lean's `importModules` of a program makes: the view of `root`, a module of no constants whose
+    /// imports are the program's ([`crate::modules::Modules::add_module`]), as the environment after import is its
+    /// module's (`realization_environment(true)`). The root's import closure does not have the build's current module,
+    /// whose constants and instances come after the import's.
+    pub fn import_root_environment(&mut self, root: Name) -> Environment {
+        let modules = self.modules.as_ref().expect("an import root without the build's modules");
+        let r = modules.index(root).expect("an import root among the modules");
+        let (visible, loaded) = (modules.visible(r), modules.loaded(r));
+        let import_all_modules = modules.view(&visible).into_iter()
+            .filter_map(|(n, _)| (n != root && visible.private(modules.index(n).expect("visible module"))).then_some(n)).collect();
+        let rank = modules.import_rank(r).into();
+        let mut info = self.info.clone_module_view(&self.st.names, modules, &visible, self.local.base);
+        info.instances.truncate(self.local.base);
+        let mut local = super::localinst::LocalInsts::imported(&info);
+        local.base = info.instances.len();
+        let trie = info.inst_trie.clone();
+        let xcands = self.xcands.environment(info.instances.len());
+        // The constants Lean code adds to the environment are the root's, which its view sees.
+        let mut root_modules = modules.clone();
+        root_modules.current = Some(r);
+        Environment {
+            exporting: false, revision: self.env.revision(), constants: self.env.len(),
+            visible_constants: Some(visible.clone()),
+            xcache: self.xcache.environment(), xcands, local, info, modules: Some(root_modules),
+            wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank, trie,
+            visible: Some(visible), loaded: Some(loaded),
+            hidden: Vec::new(), hidden_instances: Default::default(), import_all_modules,
+            aux: super::aux::Snapshot::default(), opts: self.project_opts, active: Vec::new(),
+            unification_hint_scope: Default::default(), hint_overlay: None, local_instances: Vec::new(), erased: Vec::new(),
         }
     }
 

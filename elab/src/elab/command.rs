@@ -6,6 +6,7 @@ use crate::core::Core;
 use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::parse::stx::Stx;
+use crate::record::{RecordLayer, RecordLayerMask};
 use crate::syntax::Syntax;
 
 /// A change to the parser's state a command made, applied by the driver before the next command is parsed. The parser
@@ -46,82 +47,117 @@ pub struct CommandEffects {
     pub commands: Vec<(HandlerCommand, HandlerScope)>,
 }
 
-/// A command's records, each with the environment layer it was taken in (`crate::record::RecordLayer`): a record
-/// pushed takes `layer`, the layer of the native work running.
+/// A command's records in publication order. Each carries the layer that logged it.
 #[derive(Default)]
 pub struct Entries {
-    records: Vec<crate::record::Record>,
-    layers: Vec<crate::record::RecordLayer>,
-    pub layer: crate::record::RecordLayer,
+    records: TaggedEntries,
+    hidden: RecordLayerMask,
+    pub layer: RecordLayer,
     /// Whether `layer` took a record.
     used: bool,
 }
 
-/// Records with their layers, as `Entries::since` copies them.
-pub type TaggedEntries = Vec<(crate::record::RecordLayer, crate::record::Record)>;
+/// A record retained with its layer when Lean code selects an environment that does not see it.
+#[derive(Clone)]
+pub struct LayeredRecord {
+    layer: RecordLayer,
+    record: crate::record::Record,
+}
 
+pub type TaggedEntries = Vec<LayeredRecord>;
 impl Entries {
     pub fn push(&mut self, r: crate::record::Record) {
-        self.records.push(r);
-        self.layers.push(self.layer);
-        self.used = true;
+        self.push_at(self.layer, r);
     }
+
+    fn push_at(&mut self, layer: crate::record::RecordLayer, record: crate::record::Record) {
+        self.records.push(LayeredRecord { layer, record });
+        self.used |= layer == self.layer;
+    }
+
     /// Take records in `layer` from now on: the layer before and whether it had taken one, for `leave_layer`.
     pub fn enter_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
         (std::mem::replace(&mut self.layer, layer), std::mem::replace(&mut self.used, false))
     }
+
     /// Go back to the layer `enter_layer` left: whether the layer it entered took a record.
     pub fn leave_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool {
         self.layer = outer.0;
         std::mem::replace(&mut self.used, outer.1)
     }
+
     pub fn extend(&mut self, rs: impl IntoIterator<Item = crate::record::Record>) {
         for r in rs { self.push(r); }
     }
+
+    /// A position in the log, valid across environment selection.
     pub fn len(&self) -> usize { self.records.len() }
-    pub fn is_empty(&self) -> bool { self.records.is_empty() }
-    pub fn truncate(&mut self, n: usize) {
-        self.records.truncate(n);
-        self.layers.truncate(n);
+    pub fn is_empty(&self) -> bool { self.iter().next().is_none() }
+    pub fn truncate(&mut self, n: usize) { self.records.truncate(n); }
+    pub fn clear(&mut self) {
+        self.records.clear();
+        self.hidden = RecordLayerMask::default();
     }
-    pub fn contains(&self, r: &crate::record::Record) -> bool { self.records.contains(r) }
-    pub fn iter(&self) -> std::slice::Iter<'_, crate::record::Record> { self.records.iter() }
+    pub fn contains(&self, r: &crate::record::Record) -> bool { self.iter().any(|p| p == r) }
+    pub fn iter(&self) -> impl Iterator<Item = &crate::record::Record> { self.visible_since(0) }
+    pub fn visible_since(&self, n: usize) -> impl Iterator<Item = &crate::record::Record> {
+        self.records.get(n..).unwrap_or_default().iter().filter(|r| self.hidden.sees(r.layer)).map(|r| &r.record)
+    }
     pub fn retain(&mut self, mut keep: impl FnMut(&crate::record::Record) -> bool) {
-        let mut layers = self.layers.iter();
-        let mut kept = Vec::with_capacity(self.layers.len());
-        self.records.retain(|r| {
-            let layer = *layers.next().expect("a layer per record");
-            keep(r).then(|| kept.push(layer)).is_some()
-        });
-        self.layers = kept;
+        self.records.retain(|r| self.hidden.sees(r.layer) && keep(&r.record));
     }
-    /// The records from the `n`-th on, with their layers.
+
+    /// The records from position `n` on, in either state of the layer.
     pub fn since(&self, n: usize) -> TaggedEntries {
-        self.layers[n..].iter().copied().zip(self.records[n..].iter().cloned()).collect()
+        self.records.get(n..).unwrap_or_default().to_vec()
     }
-    pub fn extend_tagged(&mut self, rs: &[(crate::record::RecordLayer, crate::record::Record)]) {
-        for (layer, r) in rs {
-            self.records.push(r.clone());
-            self.layers.push(*layer);
+
+    pub fn extend_tagged(&mut self, records: &[LayeredRecord]) {
+        self.used |= records.iter().any(|r| r.layer == self.layer);
+        self.records.extend_from_slice(records);
+    }
+    pub fn split_off(&mut self, n: usize) -> TaggedEntries {
+        self.records.split_off(n)
+    }
+
+    /// Take up pending records the current environment has. Keep the pending entries of other environments.
+    fn take_visible(&mut self) -> TaggedEntries {
+        if self.hidden.is_empty() {
+            return std::mem::take(&mut self.records);
+        }
+        self.records.extract_if(.., |r| self.hidden.sees(r.layer)).collect()
+    }
+
+    pub fn set_layer_visibility(&mut self, layer: RecordLayer, visible: bool) {
+        self.hidden.set(layer, visible);
+    }
+
+    pub(super) fn save_visibility(&self) -> RecordLayerMask { self.hidden.clone() }
+
+    pub(super) fn restore_visibility(&mut self, hidden: &RecordLayerMask) {
+        self.hidden.clone_from(hidden);
+    }
+
+    pub fn discard_hidden(&mut self) {
+        if !self.hidden.is_empty() {
+            self.records.retain(|r| self.hidden.sees(r.layer));
+            self.hidden = RecordLayerMask::default();
         }
     }
-    /// Drop the records of the layers `dropped` says Lean code dropped with their environments.
-    pub fn drop_layers(&mut self, dropped: &impl Fn(crate::record::RecordLayer) -> bool) {
-        if !self.layers.iter().any(|&l| dropped(l)) { return; }
-        let mut layers = self.layers.iter();
-        self.records.retain(|_| !dropped(*layers.next().expect("a layer per record")));
-        self.layers.retain(|&l| !dropped(l));
+
+    pub fn into_records(mut self) -> Vec<crate::record::Record> {
+        self.discard_hidden();
+        self.records.into_iter().map(|r| r.record).collect()
     }
-    pub fn into_records(self) -> Vec<crate::record::Record> { self.records }
 }
 
 impl std::ops::Index<usize> for Entries {
     type Output = crate::record::Record;
-    fn index(&self, i: usize) -> &crate::record::Record { &self.records[i] }
+    fn index(&self, i: usize) -> &Self::Output { &self.records[i].record }
 }
 
 impl std::ops::IndexMut<usize> for Entries {
-    fn index_mut(&mut self, i: usize) -> &mut crate::record::Record { &mut self.records[i] }
+    fn index_mut(&mut self, i: usize) -> &mut Self::Output { &mut self.records[i].record }
 }
 
 #[derive(Clone)]
@@ -249,7 +285,6 @@ impl<C: Core> Elab<C> {
     pub(super) fn elab_nested_declaration(&mut self, stx: &Stx, reference: &Syntax) -> R<()> {
         self.m.reset_command_caches();
         self.section_fvars.clear();
-        let tasks = self.task_logs.len();
         self.commands_running += 1;
         let r = self.with_nested_command_handlers(|me| me.with_ref(reference, |me| {
             let c = me.command_syntax(stx)?;
@@ -261,7 +296,6 @@ impl<C: Core> Elab<C> {
             result
         }));
         self.commands_running -= 1;
-        self.report_task_logs(tasks)?;
         if r.is_err() {
             self.clear_command_work();
         }
@@ -369,8 +403,11 @@ impl<C: Core> Elab<C> {
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.trace_floor = outer_floor;
         self.flush_traces(&reference, traces)?;
-        // The command's snapshot tasks, reported after its own messages.
-        self.report_task_logs(tasks)?;
+        // A file command reports its tasks after the command's own messages. A nested command returns
+        // its tasks to its caller.
+        if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
+            self.report_task_logs(tasks)?;
+        }
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
         if r.is_err() {
             self.clear_command_work();
@@ -464,9 +501,15 @@ impl<C: Core> Elab<C> {
 
     /// Publish native metadata for constants the command has committed.
     pub(super) fn publish_pending_entries(&mut self) {
-        for rec in std::mem::take(&mut self.new_entries) {
-            self.m.add_logged_entry(&rec);
-            self.effects.entries.push(rec);
+        let entries = self.new_entries.take_visible();
+        self.publish_entries(entries);
+    }
+
+    /// Take a queued record up natively in the layer that logged it.
+    pub(super) fn publish_entries(&mut self, entries: TaggedEntries) {
+        for entry in entries {
+            self.m.add_logged_entry(entry.layer, &entry.record);
+            self.effects.entries.push_at(entry.layer, entry.record);
         }
     }
 
@@ -576,7 +619,7 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.lean_meta_user_command(stx) {
             return r;
         }
-        if let Some(r) = self.syntax_command(stx) {
+        if let Some(r) = self.with_scope_options(|me| me.syntax_command(stx)) {
             return r;
         }
         let kind = stx.node_kind().unwrap_or(Name::ANON);
@@ -686,10 +729,8 @@ impl<C: Core> Elab<C> {
         self.dropped_realized.clear();
         self.branch_only_realized.clear();
         self.realized_by.clear();
-        self.realization_warnings.clear();
         self.realized_consts.clear();
         self.held_realizations.clear();
-        self.held_records.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
@@ -781,11 +822,19 @@ impl<C: Core> Elab<C> {
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
         // `runTermElabM`'s `withSaveInfoContext`.
-        self.with_save_info_context(|me| {
+        let result = self.with_save_info_context(|me| {
             let r = me.elab_declaration(c, &vars);
             me.scope = scope;
             me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
-        })?;
+        });
+        if result.is_err() {
+            let proof_started = self.proof_branch_starts.remove(&name).is_some();
+            if proof_started && matches!(result, Err(Ex::Abort)) {
+                // The theorem's header is registered on the main branch before its proof runs in a snapshot.
+                self.add_builtin_declaration_ranges(name, source);
+            }
+            return result;
+        }
         self.def_deriving(c, name)?;
         self.after_compile_ranges.push((name, source.clone()));
         self.log_goals_accomplished_fork();
@@ -928,11 +977,13 @@ impl<C: Core> Elab<C> {
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)), all: el.all, partial: false },
         };
         // An asynchronous theorem's outer registration uses the command's option.
-        let export = if el.kind == super::decl::DeclKind::Theorem && self.branch_decls.contains(&name) {
+        let async_theorem = el.kind == super::decl::DeclKind::Theorem && self.branch_decls.contains(&name);
+        let export = if async_theorem {
             self.private_decl_export(name).unwrap_or(el.exported)
         } else {
             el.exported
         };
+        let private_proof = async_theorem && export == crate::modules::Exported::Absent;
         let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export);
         let mut consts = Vec::new();
         let aux = self.aux_decls.take();
@@ -942,7 +993,14 @@ impl<C: Core> Elab<C> {
             }
             let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), a.ty), crate::env::strip_unexported_mdata(self.m.st(), a.value));
             let kind = a.const_kind(value);
-            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, a.exported));
+            // In the exported view, a proof's nested declarations are found through their theorem. A realization
+            // can escape the proof through `allRealizations` and already has its own export form.
+            let export = if private_proof && self.branch_decls.contains(&a.name) && !self.branch_realized.contains(&a.name) {
+                crate::modules::Exported::Absent
+            } else {
+                a.exported
+            };
+            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, export));
         }
         if el.aux_before >= aux.len() {
             consts.push(main);
@@ -1012,7 +1070,9 @@ impl<C: Core> Elab<C> {
                         self.add_doc_comment(*name, doc.clone(), binders.clone())?;
                     }
                     self.apply_decl_attrs_at(*name, attrs, true)?;
-                    if let Some((cmd, _)) = source(*name) {
+                    if let Some((cmd, _)) = source(*name)
+                        && !(async_theorem && *name == names[0])
+                    {
                         let selection = self.declaration_selection_ref(&cmd.arg(1));
                         self.add_decl_binder_info(&selection, *name, true)?;
                     }
@@ -1365,7 +1425,7 @@ impl<C: Core> Elab<C> {
         command_lctx: crate::meta::Ctx, before_aux: usize,
     ) -> R<()> {
         let name = names[0];
-        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = block;
+        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters, section_lctx } = block;
         self.commit_aux_since(before_aux)?;
         let block = if coinductive { self.flat_inductive(block)? } else { block };
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
@@ -1469,7 +1529,7 @@ impl<C: Core> Elab<C> {
         self.enable_inductive_realizations(realization_names)?;
         self.set_exporting(command_view);
         if coinductive {
-            self.elab_coinductive(cmds, &users, &types, &attrs, exported)?;
+            self.elab_coinductive(cmds, &users, &types, &attrs, exported, section_lctx)?;
             return self.postprocess_inductives(cmds, users, attrs);
         }
         if ds.iter().any(|d| d.kind() != self.k.structure && d.arg(5).nargs() > 0) {
@@ -1846,13 +1906,9 @@ impl<C: Core> Elab<C> {
         // Lean's `mkNoConfusion`, for a type that eliminates into every universe and is not a proposition.
         let cases_on = self.m.st().names.str(ind, "casesOn");
         let large = self.m.env().get(cases_on).map(|c| c.lparams.len()) > self.m.env().get(ind).map(|c| c.lparams.len());
-        let prop = {
-            let mut t = self.m.env().get(ind).map(|c| c.ty).expect("an inductive type");
-            while let crate::expr::E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                t = b;
-            }
-            matches!(self.m.st_ref().get(t), crate::expr::E::Sort(l) if l == crate::level::LevelStore::ZERO)
-        };
+        // `isPropFormerType`: the type's result sort, a definition in the way unfolded.
+        let ty = self.m.env().get(ind).map(|c| c.ty).expect("an inductive type");
+        let prop = self.type_former_level(ty)? == Some(crate::level::LevelStore::ZERO);
         let no_conf_enum = self.m.n("noConfusionEnum");
         let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
         if self.is_enum_type(ind) && self.m.find(no_conf_enum).is_some() && self.m.find(ctor_idx).is_some() {
@@ -2110,7 +2166,8 @@ impl<C: Core> Elab<C> {
         if *kind == self.k.by_tactic {
             return Ok(stx.clone());
         }
-        if depth >= self.m.opts().max_rec_depth {
+        let limit = self.m.opts().max_rec_depth;
+        if limit != 0 && depth >= limit {
             return err("maximum recursion depth has been reached");
         }
         if let Some(expanded) = self.lean_meta_expand_macro(stx) {
@@ -2706,21 +2763,15 @@ impl<C: Core> Elab<C> {
                 found.push(d);
                 continue;
             }
-            // `resolveGlobalConstNoOverloadCore`.
-            let cs: Vec<Name> = self.resolve_global_logged(self.scope.ns, d)?.into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
-            match cs[..] {
-                [n] => found.push(n),
-                [] => errs.push(self.unknown_constant(d)),
-                _ => errs.push(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(d)).into()),
+            match self.with_ref(id, |me| me.resolve_global_const(d)) {
+                Ok(n) => found.push(n),
+                Err(e) => errs.push(e),
             }
         }
-        match (&found[..], &errs[..]) {
-            ([], [e]) => self.with_ref(id, |_| Err(Ex::Error(e.clone()))),
-            ([], _) => {
-                let texts: Vec<String> = errs.iter().map(|e| self.error_text(e).to_owned()).collect();
-                self.with_ref(id, |_| err(format!("failed to open: {}", texts.join("; "))))
-            }
-            ([n], _) => Ok(*n),
+        match found.as_slice() {
+            [] if errs.len() == 1 => Err(errs.pop().expect("a failed resolution")),
+            [] => self.with_ref(id, |me| me.throw_nested_errors("failed to open", errs)),
+            [n] => Ok(*n),
             _ => {
                 use crate::meta::msg_data::MsgData;
                 let mut list = vec![MsgData::from("[")];
@@ -2741,21 +2792,23 @@ impl<C: Core> Elab<C> {
     /// extension puts its entry in the environment it makes, and taken up natively when the command commits it
     /// (`publish_pending_entries`).
     pub(super) fn pend_entry(&mut self, rec: crate::record::Record) {
-        self.m.log_entry(&rec);
-        self.new_entries.push(rec);
+        let layer = self.m.log_entry(&rec);
+        self.new_entries.push_at(layer, rec);
     }
 
     /// Note an auxiliary declaration's matcher, sparse casesOn or reducibility registration, made in place (`r` holds
     /// what it replaced): undone with the declaration, and its record logged for Lean code at once.
     pub(super) fn note_aux_registration(&mut self, r: super::decl::AuxRestore) {
-        if let Some(rec) = self.aux_record(&r) {
-            self.m.log_entry(&rec);
-        }
-        self.aux_restore.push(r);
+        let layer = if let Some(rec) = self.aux_record(&r) {
+            self.m.log_entry(&rec)
+        } else {
+            self.m.local_entry_layer()
+        };
+        self.aux_restore.push(super::AuxRegistration { layer, restore: r, suspended: None });
     }
 
     /// The record of the auxiliary registration `r` names, as it is now.
-    fn aux_record(&self, r: &super::decl::AuxRestore) -> Option<crate::record::Record> {
+    pub(super) fn aux_record(&self, r: &super::decl::AuxRestore) -> Option<crate::record::Record> {
         match *r {
             super::decl::AuxRestore::Matcher(n, _) => self.m.info().matchers.get(&n).map(|mi| self.matcher_record(n, mi)),
             super::decl::AuxRestore::Sparse(n, _) => self.m.info().sparse_cases_on.get(&n).map(|si| self.sparse_cases_on_record(n, si)),
@@ -2768,9 +2821,9 @@ impl<C: Core> Elab<C> {
     /// were made, are the command's.
     pub(super) fn commit_aux_info(&mut self) {
         // The auxiliary metadata stays in the module and is serialized with its declarations.
-        for r in std::mem::take(&mut self.aux_restore) {
-            if let Some(rec) = self.aux_record(&r) {
-                self.new_entries.push(rec);
+        for entry in self.take_aux_registrations() {
+            if let Some(rec) = self.aux_record(&entry.restore) {
+                self.new_entries.push_at(entry.layer, rec);
             }
         }
     }
@@ -2779,8 +2832,12 @@ impl<C: Core> Elab<C> {
     /// module's, whatever Lean environment layers they were taken in.
     pub fn take_effects(&mut self) -> CommandEffects {
         debug_assert_eq!(self.effects.entries.layer, crate::record::MODULE_LAYER, "a file's command ends in the module's layer");
+        self.new_entries.discard_hidden();
         self.m.settle_record_layers();
-        super::lean_meta::settle_record_layers::<C>();
+        if super::lean_meta::settle_record_layers::<C>() {
+            self.settle_scope_layers();
+            self.aux_restore.retain(|r| r.suspended.is_none());
+        }
         let mut effects = std::mem::take(&mut self.effects);
         // A name Lean code declared again after going back from the environment of its earlier constant: its last
         // constant is the module's.
@@ -2945,6 +3002,19 @@ impl<C: Core> Elab<C> {
             return Ok(false);
         }
         Ok(true)
+    }
+
+    /// `f` under the scope's options over the project's, as a command elaborates (not those an earlier command left
+    /// the engine with, such as a `set_option … in`'s).
+    fn with_scope_options<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let mut opts = self.m.project_opts();
+        for (k, v) in self.scope.options.iter() {
+            opts.set(k, v);
+        }
+        let saved = std::mem::replace(self.m.opts_mut(), opts);
+        let r = f(self);
+        *self.m.opts_mut() = saved;
+        r
     }
 
     /// Lean's `addScope`: a new scope, a copy of the current one, opened by `header`, in the namespace `ns`, which

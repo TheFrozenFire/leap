@@ -92,14 +92,13 @@ enum Request {
     RollbackModule,
     Check(#[serde(with = "bytes")] Vec<u8>),
     Inductive(#[serde(with = "bytes")] Vec<u8>),
-    Query(#[serde(with = "bytes")] Vec<u8>),
     /// Check a batch and keep it installed as a tentative layer: the elaborator publishes it next, or retracts it.
-    Tentative(#[serde(with = "bytes")] Vec<u8>),
+    Tentative(#[serde(with = "bytes")] Vec<u8>, Option<usize>),
     /// Roll back the tentative layers from this depth on.
     Retract(u32),
-    /// Lean's `Kernel.whnf` (`true`) or `Kernel.isDefEq` (`false`): auxiliary declarations, then the query terms as
-    /// definitions (one, or two to compare) closed over the given number of leading local binders.
-    KernelQuery(#[serde(with = "bytes")] Vec<u8>, u32, bool),
+    /// Lean's `Kernel.whnf`, `Kernel.isDefEq` or `Kernel.check`: auxiliary declarations, then the query's terms as
+    /// definitions (`Op::arity` of them) closed over the given number of leading local binders.
+    KernelQuery(#[serde(with = "bytes")] Vec<u8>, u32, super::Op),
     Declared(WireName),
     /// Fork a worker of this kernel for another client, which connects to the abstract unix socket of the name: outside
     /// any module. Answers the forked worker's pid.
@@ -247,7 +246,8 @@ impl BuildKernel {
     /// with the pending declarations it depends on, and keeps it installed as a layer, which `retract` takes back
     /// until the module ends, for an environment restored to before the batch (Lean code may retry with other
     /// declarations of the same names). A refused batch leaves nothing installed.
-    pub fn check_tentative(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const]) -> Result<(), String> {
+    pub fn check_tentative(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const], mutual: bool) -> Result<(), String> {
+        let mutual = mutual.then_some(candidates.len());
         match self {
             Self::Background(w) => {
                 w.finish()?;
@@ -262,7 +262,7 @@ impl BuildKernel {
                 if batch.is_empty() {
                     return Ok(());
                 }
-                w.request(&Request::Tentative(Writer::transport(st, &batch)));
+                w.request(&Request::Tentative(Writer::transport(st, &batch), mutual));
                 w.done()?;
                 for c in &pending { w.kept.parked.remove(&c.name); }
                 w.kept.add_layer(env, &batch);
@@ -272,7 +272,7 @@ impl BuildKernel {
             Self::Local(k) => {
                 let mut batch = pending.to_vec();
                 batch.extend_from_slice(candidates);
-                validate(k, st, &batch)
+                validate(k, st, &batch, mutual)
             }
         }
     }
@@ -406,13 +406,12 @@ impl BuildKernel {
         Ok(w.kept.held.get(&i).filter(|_| w.kept.confirmed.contains(&Confirmed::Held(i))).cloned().map(Some))
     }
 
-    /// Lean's `Kernel.whnf` or `Kernel.isDefEq` (`Kernel::query`): the auxiliary declarations `aux` in a transaction
+    /// Lean's `Kernel.whnf`, `Kernel.isDefEq` or `Kernel.check` (`Kernel::query`): the auxiliary declarations `aux` in a transaction
     /// rolled back after, then the `queries` closed over `nlocals` leading local binders.
     pub fn query(&mut self, st: &mut Store, params: &[Name], aux: &[Const], queries: &[Expr], nlocals: usize, op: super::Op) -> Result<super::Answer, String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                let whnf = matches!(op, super::Op::Whnf);
                 // The packet keeps one constant per name: each query has a name of its own, which no constant has.
                 let prefix = st.names.of("_leap_kernel_query");
                 let qs: Vec<Const> = queries.iter().enumerate().map(|(i, &value)| Const {
@@ -420,15 +419,18 @@ impl BuildKernel {
                 }).collect();
                 let mut cs: Vec<&Const> = aux.iter().collect();
                 cs.extend(qs.iter());
-                w.request(&Request::KernelQuery(Writer::transport(st, &cs), nlocals as u32, whnf));
+                w.request(&Request::KernelQuery(Writer::transport(st, &cs), nlocals as u32, op));
                 let bytes = w.done()?;
-                if !whnf {
-                    return Ok(super::Answer::IsDefEq(bytes == [1]));
-                }
-                let old = std::mem::replace(st, Store::empty());
-                let (new, out) = crate::ingest::read_module(old, &bytes);
-                *st = new;
-                Ok(super::Answer::Whnf(out[0].value().expect("the reduct's definition")))
+                Ok(match op {
+                    super::Op::Whnf => {
+                        let old = std::mem::replace(st, Store::empty());
+                        let (new, out) = crate::ingest::read_module(old, &bytes);
+                        *st = new;
+                        super::Answer::Whnf(out[0].value().expect("the reduct's definition"))
+                    }
+                    super::Op::IsDefEq => super::Answer::IsDefEq(bytes == [1]),
+                    super::Op::Check => super::Answer::Checked,
+                })
             }
             #[cfg(test)]
             Self::Local(k) => k.query(st, params, aux, queries, nlocals, op),
@@ -583,22 +585,6 @@ impl BuildKernel {
             }
             #[cfg(test)]
             Self::Local(k) => k.inductive(st, block),
-        }
-    }
-
-    pub(super) fn check_closed(&mut self, st: &mut Store, value: Expr, ty: Expr, params: &[Name], aux: &[Const]) -> Result<(), String> {
-        match self {
-            Self::Background(w) => {
-                w.finish()?;
-                let query = Const { name: Name::ANON, lparams: params.to_vec(), ty, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false };
-                let mut cs: Vec<_> = aux.iter().collect();
-                cs.push(&query);
-                w.request(&Request::Query(Writer::transport(st, &cs)));
-                let result = w.done();
-                result.map(|_| ())
-            }
-            #[cfg(test)]
-            Self::Local(k) => k.check_closed(st, value, ty, params, aux),
         }
     }
 }
@@ -1043,6 +1029,7 @@ fn fork_worker(name: &str) -> Result<Forked, String> {
     let listener = std::os::unix::net::UnixListener::bind_addr(&addr).map_err(|e| format!("{name}: {e}"))?;
     // No one waits for a forked worker: the kernel reaps it.
     unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
+    crate::build::memory::release_file_pages();
     match unsafe { libc::fork() } {
         -1 => Err(format!("fork a kernel worker: {}", std::io::Error::last_os_error())),
         0 => {
@@ -1093,37 +1080,32 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 tentative.layer(kernel, |kernel| check_recovering(kernel, st, &cs.iter().collect::<Vec<_>>()))
                     .map(|refused| if refused.is_empty() { Vec::new() } else { bincode::serialize(&refused).expect("serialize refusals") })
             }
-            Request::Tentative(bytes) => {
+            Request::Tentative(bytes, mutual) => {
                 let cs = decode(&mut store, &bytes);
                 drop(bytes);
-                tentative.check(kernel, store.as_ref().unwrap(), &cs.iter().collect::<Vec<_>>()).map(|()| Vec::new())
+                let st = store.as_ref().unwrap();
+                let cs: Vec<_> = cs.iter().collect();
+                tentative.layer(kernel, |kernel| kernel.check_finished_batch(st, &cs, mutual)).map(|()| Vec::new())
             }
             Request::Retract(depth) => tentative.retract(kernel, depth as usize).map(|()| Vec::new()),
-            Request::KernelQuery(bytes, nlocals, whnf) => {
+            Request::KernelQuery(bytes, nlocals, op) => {
                 let mut cs = decode(&mut store, &bytes);
                 drop(bytes);
                 let st = store.as_mut().unwrap();
-                let Some(at) = cs.len().checked_sub(if whnf { 1 } else { 2 }) else {
+                let Some(at) = cs.len().checked_sub(op.arity()) else {
                     return Err("a kernel query without its query terms".into());
                 };
                 let queries = cs.split_off(at);
                 let params = queries[0].lparams.clone();
                 let terms: Vec<Expr> = queries.iter().map(|q| q.value().expect("a query definition")).collect();
-                let op = if whnf { super::Op::Whnf } else { super::Op::IsDefEq };
                 kernel.query(st, &params, &cs, &terms, nlocals as usize, op).map(|answer| match answer {
                     super::Answer::Whnf(e) => {
                         let c = Const { name: Name::ANON, lparams: params, ty: e, kind: Kind::Def { value: e, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false };
                         Writer::transport(st, &[&c])
                     }
                     super::Answer::IsDefEq(b) => vec![u8::from(b)],
+                    super::Answer::Checked => Vec::new(),
                 })
-            }
-            Request::Query(bytes) => {
-                let mut cs = decode(&mut store, &bytes);
-                drop(bytes);
-                let query = cs.pop().ok_or("missing kernel query")?;
-                let Kind::Def { value, .. } = query.kind else { return Err("invalid kernel query".into()) };
-                kernel.check_closed(store.as_mut().unwrap(), value, query.ty, &query.lparams, &cs).map(|()| Vec::new())
             }
             Request::Declared(n) => {
                 let st = store.as_mut().unwrap();
@@ -1164,9 +1146,9 @@ impl ModuleCheckpoint {
 }
 
 #[cfg(test)]
-fn validate(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String> {
+fn validate(kernel: &mut Kernel, st: &Store, cs: &[&Const], mutual: Option<usize>) -> Result<(), String> {
     let checkpoint = ModuleCheckpoint::new(kernel)?;
-    let result = kernel.to.declare(st, &mut kernel.input, cs)
+    let result = kernel.to.declare_batch(st, &mut kernel.input, cs, mutual)
         .and_then(|()| kernel.input.flush().map_err(|e| e.to_string()));
     let rollback = kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string());
     kernel.to.rollback(checkpoint.memo);
@@ -1308,9 +1290,6 @@ fn attempt(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<Result<(), 
 struct Tentative(Vec<ModuleCheckpoint>);
 
 impl Tentative {
-    fn check(&mut self, kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String> {
-        self.layer(kernel, |kernel| kernel.check_finished(st, cs))
-    }
     /// What `install` installs, as a layer of its own: kept when it succeeds, rolled back when it fails.
     fn layer<T>(&mut self, kernel: &mut Kernel, install: impl FnOnce(&mut Kernel) -> Result<T, String>) -> Result<T, String> {
         let checkpoint = ModuleCheckpoint::new(kernel)?;
@@ -1591,10 +1570,12 @@ mod tests {
         let suffix = Const { name: st.names.of("suffix"), ..prefix.clone() };
         let aux = Const { name: st.names.of("aux"), ..prefix.clone() };
         let value = st.cnst(aux.name, &[]);
+        let ill_typed = st.app(prop, prop);
+        let query = |value| Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..prefix.clone() };
         let mut input = Vec::new();
         for request in [register(3), Request::BeginModule(native(3)), Request::Check(Writer::transport(&st, &[&prefix])),
-            Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..prefix.clone() }])),
-            Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value: prop, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..prefix.clone() }])),
+            Request::KernelQuery(Writer::transport(&st, &[&aux, &query(value)]), 0, super::super::Op::Check),
+            Request::KernelQuery(Writer::transport(&st, &[&aux, &query(ill_typed)]), 0, super::super::Op::Check),
             Request::Check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
             Request::Declared(name(&st, prefix.name)), Request::Declared(name(&st, suffix.name)),
             Request::Declared(name(&st, aux.name)), Request::Quit] {
@@ -1698,8 +1679,8 @@ mod tests {
         let packet = |c: &Const| Writer::transport(&st, &[c]);
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
-        for request in [register(1), Request::BeginModule(native(1)), Request::Tentative(packet(&bad)), Request::Tentative(packet(&good)),
-            Request::Retract(0), declared(&good), Request::Tentative(packet(&good)), Request::Tentative(packet(&other)),
+        for request in [register(1), Request::BeginModule(native(1)), Request::Tentative(packet(&bad), None), Request::Tentative(packet(&good), None),
+            Request::Retract(0), declared(&good), Request::Tentative(packet(&good), None), Request::Tentative(packet(&other), None),
             // A checked batch is a layer too: retracting it keeps the earlier ones.
             Request::Retract(1), declared(&other), declared(&good), Request::Check(packet(&after)), Request::Retract(1),
             Request::CommitModule(Provenance::Source), declared(&good), declared(&other), declared(&after), Request::Quit] {
@@ -1737,7 +1718,7 @@ mod tests {
         let mut input = Vec::new();
         for request in [register(0), register(1),
             Request::BeginModule(native(0)), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source),
-            Request::BeginModule(native(1)), Request::Tentative(packet(&x)), Request::Tentative(packet(&other)), Request::Retract(1),
+            Request::BeginModule(native(1)), Request::Tentative(packet(&x), None), Request::Tentative(packet(&other), None), Request::Retract(1),
             Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -1970,9 +1951,10 @@ mod tests {
         let other = Const { name: st.names.of("other"), ty: prop, kind: Kind::Axiom, ..good.clone() };
         let mut input = Vec::new();
         for c in [&good, &good, &bad, &other] { send(&mut input, &Request::Check(Writer::transport(&st, &[c]))).unwrap(); }
-        for value in [value, prop] {
+        let ill_typed = st.app(prop, prop);
+        for value in [value, ill_typed] {
             let query = Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..good.clone() };
-            send(&mut input, &Request::Query(Writer::transport(&st, &[&query]))).unwrap();
+            send(&mut input, &Request::KernelQuery(Writer::transport(&st, &[&query]), 0, super::super::Op::Check)).unwrap();
         }
         send(&mut input, &Request::Declared(name(&st, good.name))).unwrap();
         send(&mut input, &Request::Declared(name(&st, bad.name))).unwrap();

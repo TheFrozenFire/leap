@@ -302,7 +302,10 @@ impl<C: Core> Elab<C> {
         if incremental && !self.is_incremental_tactic(stx) {
             self.tac_incremental = false;
         }
-        let r = self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.eval_tactic_step(stx, goals)));
+        let r = self.with_ref(stx, |me| me.with_inc_rec_depth(|me| {
+            let scope = me.fresh_macro_scope();
+            me.with_macro_scope(scope, |me| me.eval_tactic_step(stx, goals))
+        }));
         self.tac_incremental = incremental;
         r
     }
@@ -516,39 +519,6 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_classical {
             return self.tac_classical(stx, goals);
         }
-        if k == kk.tactic_nth_rw {
-            // Mathlib's `nth_rw ns [rules]` is `rw (occs := .pos ns) [rules]`; its `ppSpace` is the
-            // empty node before the numbers.
-            let mut occs = Vec::new();
-            for n in stx.arg(3).args() {
-                let Some(v) = n.arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("nth_rw: occurrence expected") };
-                occs.push(v);
-            }
-            let cfg = RewriteConfig { occurrences: Occurrences::Pos(occs), ..Default::default() };
-            self.tac_rewrite(stx, &stx.arg(4), &stx.arg(5), &cfg, goals)?;
-            let s = self.save_elab();
-            let mut gs = goals.clone();
-            let old = self.m.transparency();
-            self.m.set_transparency(T::Reducible);
-            let ok = self.tac_rfl(&mut gs);
-            self.m.set_transparency(old);
-            match ok {
-                Ok(()) => *goals = gs,
-                Err(_) => self.restore_elab(&s),
-            }
-            return Ok(());
-        }
-        if k == kk.tactic_exacts {
-            // Batteries' `exacts [es,*]`: `exact e` for each, then `done`.
-            for e in stx.arg(2).args().iter().filter(|a| a.atom_val().is_none()) {
-                self.tac_exact(e, goals)?;
-            }
-            self.prune(goals);
-            if !goals.is_empty() {
-                return err("exacts: unsolved goals");
-            }
-            return Ok(());
-        }
         if k == kk.tactic_suffices {
             // `suffices d` is `refine_lift suffices d; ?_`, and `suffices x : t rhs; b` is
             // `have x : t := b; rhs` (Lean's `expandSuffices`).
@@ -577,9 +547,6 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_injection {
             return self.tac_injection(stx, goals);
-        }
-        if k == kk.tactic_dep_rw {
-            return self.tac_dep_rw(stx, goals);
         }
         if k == kk.tactic_replace {
             // Lean's `evalReplace`: `have d`, then the hypotheses of the old context named like
@@ -750,10 +717,10 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_change {
             return self.tac_change(&stx.arg(1), &stx.arg(2), goals);
         }
-        if k == kk.tactic_show || k == kk.tactic_show_mathlib {
+        if k == kk.tactic_show {
             return self.tac_show(&stx.arg(1), goals);
         }
-        if k == kk.tactic_decide {
+        if k == kk.tactic_decide || k == kk.tactic_native_decide {
             return self.tac_decide(stx, goals);
         }
         if k == kk.tactic_get_elem {
@@ -781,8 +748,7 @@ impl<C: Core> Elab<C> {
             for h in stx.arg(1).args() {
                 let g = self.main_goal(goals)?;
                 self.enter_goal(g);
-                let e = self.elab_term_for_apply(h, Postpone::No)?;
-                let E::FVar(x) = self.m.st_ref().get(e) else { return err("subst: expected a reference to a local variable") };
+                let x = self.location_fvar(h)?;
                 let d = self.m.fdecl(x);
                 goals[0] = if d.val.is_some() && !d.nondep { self.subst_let(g, x)? } else { self.subst(g, x)? };
             }
@@ -847,36 +813,6 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_ac_rfl {
             return self.tac_ac_rfl(goals);
         }
-        if k == kk.tactic_fin_cases {
-            return self.tac_fin_cases(stx, goals);
-        }
-        if k == kk.tactic_beta_reduce {
-            return self.tac_beta_reduce(stx, goals);
-        }
-        if k == kk.tactic_apply_at {
-            return self.tac_apply_at(stx, goals);
-        }
-        if k == kk.tactic_swap {
-            // Batteries' `swap` is `pick_goal 2`.
-            if goals.len() < 2 {
-                return err("swap: not enough goals");
-            }
-            let g = goals.remove(1);
-            goals.insert(0, g);
-            return Ok(());
-        }
-        if k == kk.tactic_split_ands {
-            // Batteries' `split_ands` is `repeat' refine And.intro ?_ ?_`.
-            let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
-            let intro = self.m.n("And.intro");
-            let t = Syntax::node(self.k.app, vec![Syntax::ident(intro), Syntax::node(self.k.null, vec![hole.clone(), hole])]);
-            let mut out = Vec::new();
-            for g in std::mem::take(goals) {
-                self.repeat_prime(&t, g, &mut out)?;
-            }
-            *goals = out;
-            return Ok(());
-        }
         if k == kk.tactic_repeat {
             // Lean's `evalRepeat`: `t` until it fails, without recovery.
             return self.without_recover(|me| {
@@ -924,24 +860,13 @@ impl<C: Core> Elab<C> {
             let t = Syntax::node(self.k.let_, vec![Syntax::atom("let"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
             return self.refine_lift(t, goals);
         }
-        if k == kk.tactic_let_i || k == kk.tactic_have_i {
-            // `letI d`/`haveI d` (as Mathlib's linter declares them): `refine_lift letI d; ?_`. Its `runLetI` and
-            // `runHaveI` evaluate Lean's `letI`/`haveI`, whose macro `expandEval` records.
-            let (kind, kw, lean_kind) = if k == kk.tactic_let_i {
-                (kk.let_i, "letI", kk.tactic_lean_let_i)
-            } else {
-                (kk.have_i, "haveI", kk.tactic_lean_have_i)
-            };
-            if let Some((decl, true)) = self.lean_tactic_handler(lean_kind)? {
-                self.record_extra_mod_use_from_decl(decl, true)?;
-            }
-            let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
-            let t = Syntax::node(kind, vec![Syntax::atom(kw), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
-            return self.refine_lift(t, goals);
-        }
         if k == kk.tactic_have {
             let decl = stx.arg(2).arg(0);
-            if decl.kind() == self.k.let_id_decl && decl.arg(2).nargs() > 0 && decl.arg(4).kind() == self.k.by_tactic {
+            if stx.arg(1).arg(0).nargs() == 0
+                && decl.kind() == self.k.let_id_decl
+                && decl.arg(2).nargs() > 0
+                && decl.arg(4).kind() == self.k.by_tactic
+            {
                 // `have id bs* : type := by tacs` is `focus (refine no_implicit_lambda% (have id bs* : type := ?body; ?_);
                 // case body => tacs)`: the tactics run on the goal `?body` itself, not as a term-level `by` (which
                 // would leave the exporting context for a proof).
@@ -977,8 +902,6 @@ impl<C: Core> Elab<C> {
                 self.with_ref(&case_ref, |me| me.close_using_or_admit(&mut gs, |me, gs| {
                     me.with_tactic_info(&case_tokens, case, gs, |me, gs| me.with_tactic_info(&by_tk, annotate, gs, |me, gs| me.eval_tactic(&tacs, gs)))
                 }))?;
-                // `refine_lift`'s `rotate_right`: the main goal first.
-                if !main.is_empty() { main.rotate_right(1); }
                 goals.splice(0..1, main);
                 return Ok(());
             }
@@ -992,20 +915,6 @@ impl<C: Core> Elab<C> {
         }
         // No native handler: Lean's handlers of the kind (`eval_tactic_core`).
         self.native_tactic_unhandled = true;
-        Ok(())
-    }
-
-    /// Lean's `repeat'` of the `refine` term `t` from goal `g`: on each new goal again, a goal kept
-    /// where it fails.
-    fn repeat_prime(&mut self, t: &Syntax, g: u32, out: &mut Goals) -> R<()> {
-        let mut gs = vec![g];
-        if self.backtracking(&mut gs, |me, gs| me.tac_refine(t, gs)).is_err() {
-            out.push(g);
-            return Ok(());
-        }
-        for g2 in gs {
-            self.repeat_prime(t, g2, out)?;
-        }
         Ok(())
     }
 
@@ -2126,7 +2035,7 @@ impl<C: Core> Elab<C> {
         let mut msg = crate::meta::ErrMsg::from(format!("`{shorter}` already closes the goal"));
         if valid {
             let suggestion = crate::meta::HintSuggestion::syntax(self.m.n("tactic"), replacement).without_diff();
-            msg = self.with_message_hint(msg, stx.clone(), format!("Use `{shorter}` instead of `{original}`:"), vec![suggestion]);
+            msg = self.with_message_hint(msg, stx.clone(), format!("Use `{shorter}` instead of `{original}`:").into(), vec![suggestion]);
         }
         let option = self.m.n(option);
         self.log_lint(option, stx, msg)

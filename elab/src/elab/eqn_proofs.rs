@@ -91,7 +91,7 @@ impl<C: Core> Elab<C> {
             || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n));
         if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
             for &c in made.iter() {
-                self.restore_realization(c);
+                self.restore_held_realization(c);
             }
         }
         realizes
@@ -131,20 +131,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// A native realization already made on another branch: bind its constants and report its diagnostics at this
-    /// request, as `realizeConst` replays the memoized result into each caller's snapshot.
-    pub(in crate::elab) fn replay_native_realization(&mut self, key: Name, children: usize) -> R<()> {
-        let Some(warnings) = self.realized_by.get(&key).map(|r| r.warnings.clone()) else { return Ok(()); };
-        self.replay_realization_of(key);
-        self.note_replay(key);
-        let reference = self.get_ref().clone();
-        for exprs in warnings.iter() {
-            self.in_task_log(|me| me.log_uses_sorry(&reference, exprs.clone()))?;
-        }
-        self.aux_name_idx += children;
-        Ok(())
-    }
-
     /// Lean's `isFunInductName` through the well-founded recursion information of imported definitions
     /// (`WF.eqnInfoExt`), which the native reserved names, made from the build's own recursion metadata, leave out.
     fn wf_fun_ind_name(&self, n: Name) -> bool {
@@ -166,7 +152,7 @@ impl<C: Core> Elab<C> {
     /// the public view, and reserved names escaping an asynchronous theorem proof are found with their original info
     /// through `allRealizations`. Non-reserved realizations made in an asynchronous proof stay on that proof branch.
     pub(super) fn realized_export(&mut self, for_const: Name, c: &Const, lean_reserved: bool) -> Exported {
-        if !self.module_file {
+        if !self.module_file && !self.async_proof {
             return Exported::AsIs;
         }
         let action = self.reserved_name(c.name);
@@ -175,14 +161,20 @@ impl<C: Core> Elab<C> {
         let wf_induct = action.is_none() && self.wf_fun_ind_name(c.name);
         let reserved = lean_reserved || action.is_some() || wf_induct
             || (congr && self.m.contains_public(for_const));
-        let private = self.m.st_ref().names.is_private(c.name);
-        let original_view = private || self.async_proof;
-        if self.async_proof && !reserved {
+        let proof_local = self.async_proof && !reserved;
+        if proof_local {
             // Congruence names under private parents are reserved in the private environment, where
             // map-declaration extensions export their entries even though the public constant is absent.
             if !(congr && self.m.find(for_const).is_some()) {
                 self.branch_only_realized.insert(c.name);
             }
+        }
+        if !self.module_file {
+            return Exported::AsIs;
+        }
+        let private = self.m.st_ref().names.is_private(c.name);
+        let original_view = private || self.async_proof;
+        if proof_local {
             Exported::Absent
         } else if private && self.m.module_of(for_const).is_none() && self.m.contains_public(for_const) {
             // A private owner of the module that is public was added under `backward.privateInPublic`, which its
@@ -579,7 +571,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `findBRecOnLHS.go`: the `.brecOn` application `e` reaches through projections and applications, and
     /// the projections and extra arguments around it, innermost first.
-    fn find_brecon(&mut self, e: Expr) -> Option<(Expr, Vec<(Option<(Name, u32)>, Vec<Expr>)>)> {
+    fn find_brecon(&mut self, e: Expr) -> Option<(Expr, Vec<(Option<(Name, crate::expr::ProjIndex)>, Vec<Expr>)>)> {
         let (f, xs) = self.m.st_ref().app_args(e);
         let xs = xs.to_vec();
         if let E::Proj(t, i, b) = self.m.st_ref().get(f) {
@@ -604,7 +596,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `x` put back in the projections and arguments `find_brecon` found around the `.brecOn` application.
-    fn rewrap(&mut self, wrap: &[(Option<(Name, u32)>, Vec<Expr>)], x: Expr) -> Expr {
+    fn rewrap(&mut self, wrap: &[(Option<(Name, crate::expr::ProjIndex)>, Vec<Expr>)], x: Expr) -> Expr {
         let mut e = x;
         for (proj, args) in wrap {
             if let Some((t, i)) = proj {

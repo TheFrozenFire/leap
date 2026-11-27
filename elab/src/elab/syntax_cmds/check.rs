@@ -126,6 +126,9 @@ impl Host for Checker<'_> {
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
         self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)).map_err(super::Error::from))
     }
+    fn has_cdot(&self, stx: &Stx) -> bool {
+        self.e.has_cdot(&stx.to_syntax(), None)
+    }
     fn expand_cdot(&mut self, e: &Stx, info: Option<Name>) -> R<Option<Stx>> {
         Ok(self.e.expand_cdot(&e.to_syntax(), info)?.map(|s| Stx::of_syntax(&s)))
     }
@@ -137,6 +140,9 @@ impl Host for Checker<'_> {
         let old = self.e.exporting();
         self.e.set_exporting(exporting);
         old
+    }
+    fn scope_public(&self) -> bool {
+        self.e.scope.public
     }
     fn record_extra_mod_use_from_decl(&mut self, decl: Name, is_meta: bool) -> R<()> {
         self.e.record_extra_mod_use_from_decl(decl, is_meta).map_err(super::Error::from)
@@ -410,7 +416,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
     let mut made: FxHashMap<Name, Const> = FxHashMap::default();
     let mut kinds: FxHashSet<Name> = FxHashSet::default();
     let mut ns = NsTrack::new(namespaces);
-    let aliases = Rc::new(ps.alias_info.clone());
+    let aliases = ps.alias_info.clone();
     let mut fe = None;
     for (idx, v) in lines.iter().enumerate() {
         if v.get("errors").is_some() {

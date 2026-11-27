@@ -16,7 +16,7 @@ pub(super) struct CompilerWorker<C: Core> {
 
 impl<C: Core> CompilerWorker<C> {
     pub(super) fn start(rt: &mut Rt<MetaHost<C>>) -> R<Self> {
-        let path = std::env::var("LEAP_LEAN_PATH").map_err(|error| Trap(error.to_string()))?;
+        let path = super::runtime_search_path().ok_or_else(|| Trap("no Lean runtime search path".into()))?;
         let images = rt.host.im.clone();
         let expected = env::extension_names(rt)?;
         let initialized = rt.initialized_constants();

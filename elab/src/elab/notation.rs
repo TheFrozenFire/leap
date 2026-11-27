@@ -84,7 +84,6 @@ impl<C: Core> Elab<C> {
         if stx.is_ident()
             || k == kk.app
             || k == kk.proj
-            || k == kk.explicit
             || k == kk.dot_ident
             || k == kk.explicit_univ
             || k == kk.choice
@@ -96,12 +95,6 @@ impl<C: Core> Elab<C> {
             // Lean's `elabPipeProj`, under `universeConstraintsCheckpoint`.
             if k == kk.pipe_proj {
                 return self.universe_constraints_checkpoint(|me| me.elab_atom(stx, expected));
-            }
-            if k == kk.explicit && !stx.arg(1).is_ident() && stx.arg(1).kind() != kk.explicit_univ && stx.arg(1).kind() != kk.proj {
-                let term = stx.arg(1);
-                // Lean's `elabExplicit` strips the parentheses of `@(term)` before disabling implicit lambdas.
-                let term = if term.kind() == kk.paren { term.arg(1) } else { term };
-                return self.elab_term(&term, expected, true, false);
             }
             return self.elab_atom(stx, expected);
         }
@@ -128,7 +121,13 @@ impl<C: Core> Elab<C> {
             return self.elab_dispatch(stx, expected);
         }
         if k == kk.explicit {
-            return self.elab_term(&stx.arg(1), expected, true, false);
+            if self.explicit_app_head(stx).is_some() {
+                return self.elab_atom(stx, expected);
+            }
+            // Lean's `elabExplicit` strips parentheses before disabling implicit lambdas.
+            let term = stx.arg(1);
+            let term = if term.kind() == kk.paren { term.arg(1) } else { term };
+            return self.elab_term(&term, expected, true, false);
         }
         if k == kk.hole {
             return self.elab_hole(stx, expected);
@@ -199,9 +198,6 @@ impl<C: Core> Elab<C> {
             return Ok(self.m.st().sort(u));
         }
         // `expandParen`, `expandTuple` and `expandTypeAscription`: `·` functions (`expandCDot?`) and pairs.
-        if k == kk.tuple {
-            return self.elab_tuple(stx, expected);
-        }
         if k == kk.paren || k == kk.type_ascription {
             return self.elab_paren_or_ascription(stx, expected);
         }
@@ -471,12 +467,15 @@ impl<C: Core> Elab<C> {
         if k == kk.term_set_option {
             return self.elab_term_set_option(stx, expected);
         }
+        if k == kk.term_debug_assert {
+            return self.elab_debug_assert(stx, expected);
+        }
         // `elabQuot`: a quotation the command's expansion did not reach (syntax Lean code elaborates), expanded
         // (`stxQuot.expand`) and the expansion elaborated.
         {
             let names = &self.m.st_ref().names;
             if names.last_str(k) == Some("quot") || matches!(names.display(k).as_str(), "Lean.Parser.Term.dynamicQuot" | "Lean.Parser.Tactic.quotSeq") {
-                let x = self.command_syntax(&stx.to_stx())?;
+                let x = self.term_quotation(&stx.to_stx())?;
                 return self.elab_term(&x, expected, true, true);
             }
         }
@@ -531,6 +530,19 @@ impl<C: Core> Elab<C> {
     /// (`Nonempty`).
     /// Lean's `elabSetOption` (`set_option x v in e`): `e` elaborated with the option set (`withOptions`), the option's
     /// name with its macro scopes erased.
+    /// `elabDebugAssert` (an `adaptExpander`): `debug_assert! c; body` is `assert! c; body` when the `debugAssertions`
+    /// option is set, else `body`, elaborated in its place.
+    fn elab_debug_assert(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let body = stx.arg(3);
+        let x = if self.scope_option("debugAssertions").as_deref() == Some("true") {
+            let assert = self.k.term_assert;
+            Syntax::with_info(crate::syntax::Node::Node(assert, vec![Syntax::atom("assert!"), stx.arg(1), stx.arg(2), body]), stx.synth_info())
+        } else {
+            body
+        };
+        self.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, true, true))
+    }
+
     fn elab_term_set_option(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let name = stx.arg(1).ident_name().map(|n| {
             let n = self.m.st().names.erase_macro_scopes(n);
@@ -612,7 +624,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `hasCDot`: a `·` for `info`, the search delimited by `·` binders.
-    fn has_cdot(&self, s: &Syntax, info: Option<Name>) -> bool {
+    pub(super) fn has_cdot(&self, s: &Syntax, info: Option<Name>) -> bool {
         if s.nargs() == 0 && s.atom_val().is_some() || s.ident_name().is_some() {
             return false;
         }
@@ -686,31 +698,6 @@ impl<C: Core> Elab<C> {
             stx.args().iter().map(|a| self.cdot_go(a, info, scope, binders)).collect::<R<Vec<_>>>()?
         };
         Ok(Syntax::node(k, args))
-    }
-
-    /// Lean's `expandTuple`: `()` is `Unit.unit`, `(a, b, c)` is `Prod.mk a (Prod.mk b c)` (`mkPairs`), a `·` function
-    /// of it when it has `·`s for its hygiene info.
-    fn elab_tuple(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let t = self.expand_tuple(stx)?;
-        self.elab_term(&t, expected, true, true)
-    }
-
-    /// Lean's `expandTuple` as syntax: `Unit.unit`, or the pairs (`mkPairs`), a `·` function of them when they have
-    /// `·`s for the tuple's hygiene info.
-    pub(super) fn expand_tuple(&mut self, stx: &Syntax) -> R<Syntax> {
-        let opt = stx.arg(1);
-        if opt.nargs() == 0 {
-            return Ok(self.quoted_global("Unit.unit"));
-        }
-        let mut elems = vec![opt.arg(0)];
-        elems.extend(opt.arg(2).args().iter().filter(|a| a.atom_val().is_none()).cloned());
-        let mk = self.quoted_global("Prod.mk");
-        let mut acc = elems.pop().expect("a tuple element");
-        while let Some(e) = elems.pop() {
-            acc = Syntax::node(self.k.app, vec![mk.clone(), Syntax::node(self.k.null, vec![e, acc])]);
-        }
-        let info = self.hygiene_info_of(&stx.arg(0));
-        Ok(self.expand_cdot(&acc, info)?.unwrap_or(acc))
     }
 
     /// `h ▸ e`: rewrite with the equation `h` (Lean's `elabSubst`).
@@ -1196,6 +1183,10 @@ impl<C: Core> Elab<C> {
                 return self.throw_msg(crate::md!["Invalid `⟨...⟩` notation: The expected type", MsgData::InlineExpr(et), "has more than one constructor", note()]);
             }
         };
+        if self.is_inaccessible_private(ctor)? {
+            let E::Const(ind, _) = self.m.st().get(h) else { unreachable!("the expected type's head is an inductive type") };
+            return self.throw_msg(crate::md!["Invalid `⟨...⟩` notation: Constructor for `", MsgData::Name(ind), "` is marked as private"]);
+        }
         let Some(crate::env::Kind::Ctor { nparams, .. }) = self.m.const_kind(ctor).cloned() else { return err("constructor expected") };
         let ct = self.m.find(ctor).expect("a constructor").ty;
         let saved = self.m.lctx();
@@ -1221,7 +1212,7 @@ impl<C: Core> Elab<C> {
             while args.len() < num_explicit {
                 let t = self.m.new_type_mvar();
                 let s = self.mk_labeled_sorry(t, true, false)?;
-                args.push(self.expr_syntax(s));
+                args.push(self.expr_to_syntax(s)?);
             }
         }
         let args = if args.len() == num_explicit {

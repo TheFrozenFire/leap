@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""mathlib-check-lane.py SHA: the closure check of main's commit SHA: every module of Init and Std, every module of
+Aeneas's import closure in Mathlib and the packages below it, and bench/file-build/mathlib-check.txt's modules (the
+adaptive roots, mathlib-check-adapt.py's), each with its import closure on own imports (mathlib-check.sh, on the
+closure VM), into ~/code/leap-scratch/mathlib-check/MMDD-HHMM-SHORT: status.jsonl, and core/ and mathlib/ laid out as
+the dependency lane's parts, with core.done and mathlib.done, so that the end-to-end board (closure-board.py) takes
+its modules from the newest check. Against the previous check of an ancestor of SHA, a module whose own build is not
+ours now (built and compatible with stock) and was ours there is a regression; the commit that made it is found by
+checking the regressed modules at commits between, as git bisect does on the commit graph (landing merges and the
+branch commits they bring in alike): a module not ours at a probed commit narrows its candidates to that commit's
+ancestry, ours there removes it; a commit that does not build says nothing and another is probed. Every probe runs
+SHA's bench/remote and bench/file-build over the probed commit's tree, up to SPLIT per range at once in large VMs'
+slots (OUT/bisect/SHORT). OUT/culprits.txt names each culprit, its branch, the landing it came in through and its
+regressed modules; OUT/finished marks the end, and the dashboard is collected again. watch-main.sh runs it for the
+newest main head when the previous check has finished."""
+import json, os, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+REPO = Path.home() / 'code/leap'
+REMOTE = REPO / 'bench/remote'
+BASE = Path.home() / 'code/leap-scratch/mathlib-check'
+sys.path.insert(0, str(REPO / 'bench/file-build'))
+from dependencies import LIBRARIES, SCRATCH, library_modules
+
+
+def targets(sha):
+    """The closure check's modules at SHA: Init and Std, Aeneas's closure in the packages, and the adaptive roots."""
+    roots = [l.strip() for l in git('show', f'{sha}:bench/file-build/mathlib-check.txt').splitlines()
+             if l.strip() and not l.startswith('#')]
+    tops = set(LIBRARIES.values())
+    aeneas = [m for m in (SCRATCH / 'verif-elab/aeneas-env/modules/modules.txt').read_text().split() if m.split('.')[0] in tops]
+    return library_modules('init') + library_modules('std') + sorted(set(aeneas) | set(roots))
+
+
+def git(*a):
+    return subprocess.run(['git', '-C', str(REPO), *a], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def check(sha, lane, modules, out, deps):
+    """Statuses (module: row) of MODULES' build at SHA with LANE's bench/remote and bench/file-build, in OUT: on the
+    deps VM when DEPS (an xlarge job), else in a large VM's slot (remote-run's default)."""
+    with tempfile.TemporaryDirectory(prefix='mathlib-check.') as wt:
+        subprocess.run(['git', '-C', str(REPO), 'worktree', 'add', '-q', '--detach', wt, sha], check=True)
+        try:
+            subprocess.run(['git', '-C', wt, 'restore', f'--source={lane}', '--', 'bench/remote', 'bench/file-build'],
+                           check=True)
+            subprocess.run([str(Path(wt) / 'bench/remote/remote-run'), 'bench/remote/mathlib-check.sh', str(out), *modules],
+                           cwd=wt, env={k: v for k, v in os.environ.items() if k != 'REMOTE_TYPE'} | ({'REMOTE_TYPE': 'xlarge'} if deps else {}),
+                           stdout=subprocess.DEVNULL)
+        finally:
+            subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', wt])
+    path = out / 'status.jsonl'
+    return {r['module']: r for r in map(json.loads, path.read_text().splitlines())} if path.is_file() else {}
+
+
+def git_ok(*a):
+    return subprocess.run(['git', '-C', str(REPO), *a], capture_output=True).returncode == 0
+
+
+# Probes per round and open range: SPLIT commits, all probed at once on large VMs' slots, chosen so that their
+# ancestries split the range evenly; n candidates take about log(n) / log(SPLIT + 1) rounds of one probe's time each.
+SPLIT = 3
+
+
+def bisect(base, sha, regressed, out):
+    """The commits of base..SHA that made the REGRESSED modules not ours: (culprit: modules), the (candidates, modules)
+    left open because every commit that would split them does not build, and the commits that did not build."""
+    candidates = git('rev-list', '--topo-order', f'{base}..{sha}').split()
+    ancestry = {c: frozenset(git('rev-list', c, f'^{base}').split()) for c in candidates}
+    states, found, unresolved, broken = [(frozenset(candidates), sorted(regressed))], {}, [], set()
+    while states:
+        rounds, probes = [], {}
+        for cands, ms in states:
+            sizes = {c: len(ancestry[c] & cands) for c in cands if c not in broken}
+            sizes = {c: k for c, k in sizes.items() if k < len(cands)}
+            points = []
+            for j in range(1, SPLIT + 1):
+                rest = [c for c in sizes if c not in points]
+                if rest:
+                    points.append(min(rest, key=lambda c: (abs(sizes[c] - len(cands) * j / (SPLIT + 1)), c)))
+            if not points:
+                unresolved.append((sorted(cands, key=candidates.index), ms))
+                continue
+            rounds.append((cands, ms, points))
+            for c in points:
+                probes.setdefault(c, set()).update(ms)
+        with ThreadPoolExecutor(max(len(probes), 1)) as pool:
+            rows = dict(zip(probes, pool.map(lambda c: check(c, sha, sorted(probes[c]), out / 'bisect' / c[:12], False),
+                                             probes)))
+        broken |= {c for c in probes if not all(m in rows[c] for m in probes[c])}
+        states = []
+        for cands, ms, points in rounds:
+            split = {}
+            for m in ms:
+                left = cands
+                for c in points:
+                    if c not in broken:
+                        left = left - ancestry[c] if ours(rows[c][m]) else left & ancestry[c]
+                split.setdefault(left, []).append(m)
+            for left, g in split.items():
+                if len(left) == 1:
+                    found.setdefault(next(iter(left)), []).extend(g)
+                elif left:
+                    states.append((left, g))
+                else:
+                    # The probes disagree (a module ours at a commit after one where it is not): left open.
+                    unresolved.append((sorted(cands, key=candidates.index), g))
+    return found, unresolved, broken
+
+
+def branch(c, head):
+    """The branch c landed from: the subject of the first merge since c that has c on its first parent's side."""
+    for m in git('rev-list', '--ancestry-path', '--merges', '--reverse', f'{c}..{head}').split():
+        first = git('rev-parse', f'{m}^1')
+        if first == c or c in git('rev-list', '--first-parent', first).split():
+            subject = git('log', '-1', '--format=%s', m)
+            return subject.rsplit(' into ', 1)[1] if ' into ' in subject else f'landed by {m[:12]}'
+    return 'main'
+
+
+def ours(row):
+    return row is not None and row['status'] == 'built' and row.get('compatible') is True
+
+
+def previous(sha, out):
+    """The closest earlier finished check of an ancestor of SHA that has its statuses."""
+    runs = []
+    for d in BASE.iterdir() if BASE.is_dir() else []:
+        r = d / 'revision'
+        if d == out or not (d / 'finished').exists() or not r.exists() or not (d / 'status.jsonl').is_file():
+            continue
+        rev = r.read_text().strip()
+        if subprocess.run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', rev, sha]).returncode == 0:
+            runs.append((int(git('rev-list', '--count', rev)), d))
+    return max(runs)[1] if runs else None
+
+
+def main():
+    sha = git('rev-parse', '--verify', sys.argv[1] + '^{commit}')
+    out = BASE / f"{time.strftime('%m%d-%H%M')}-{sha[:9]}"
+    out.mkdir(parents=True)
+    (out / 'revision').write_text(sha + '\n')
+    now = check(sha, sha, targets(sha), out, True)
+    for part in ('core', 'mathlib'):
+        if (out / part / 'status.jsonl').is_file():
+            (out / f'{part}.done').touch()
+    lines = []
+    prev = previous(sha, out)
+    if not now:
+        lines.append(f'the check did not build (see {out}/core/log and {out}/mathlib/log)')
+    elif prev is None:
+        lines.append('no earlier check to compare with')
+    else:
+        before = {r['module']: r for r in map(json.loads, (prev / 'status.jsonl').read_text().splitlines())}
+        base = (prev / 'revision').read_text().strip()
+        regressed = sorted(m for m, r in now.items() if not ours(r) and ours(before.get(m)))
+        lines.append(f'against {prev.name}: {sum(map(ours, now.values()))}/{len(now)} ours, {len(regressed)} regressed')
+        found, unresolved, broken = bisect(base, sha, regressed, out)
+        landings = git('rev-list', '--first-parent', f'{base}..{sha}').split()
+        for c, ms in found.items():
+            via = next(m for m in reversed(landings) if git_ok('merge-base', '--is-ancestor', c, m))
+            lines.append(f"{c[:12]} {git('log', '-1', '--format=%s', c)[:100]} (branch {branch(c, sha)}"
+                         + (f', came in through {via[:12]}' if via != c else '')
+                         + (', a merge: its parents have them ours' if len(git('log', '-1', '--format=%P', c).split()) > 1 else '')
+                         + (', does not build' if c in broken else '') + ')')
+            for m in ms:
+                r = now[m]
+                lines.append(f"  {m}: {r['status']}, {str(r.get('reason') or r.get('firstDifference') or '')[:200]}")
+        for cands, ms in unresolved:
+            lines.append(f"unresolved (the commits left do not build, or the probes disagree): {', '.join(ms)}: one of {', '.join(c[:12] for c in cands)}")
+    (out / 'culprits.txt').write_text('\n'.join(lines) + '\n')
+    (out / 'finished').touch()
+    print('\n'.join(lines))
+    subprocess.run([sys.executable, '-B', str(REPO / 'bench/dashboard/collect.py')])
+
+
+if __name__ == '__main__':
+    main()

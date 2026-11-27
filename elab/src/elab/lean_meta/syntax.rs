@@ -60,6 +60,11 @@ pub fn lean_name<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
     o
 }
 
+/// An owned reference to the Lean name of `n` held in the host's name cache.
+pub(super) fn lean_name_owned<C: Core>(h: &mut MetaHost<C>, n: Name) -> Obj<lean_rt::views::Name> {
+    unsafe { Ref::from_raw(lean_name(h, n)).cast::<lean_rt::views::Name>() }.to_owned()
+}
+
 /// The size of `MetaHost`'s name memos, direct-mapped tables: 4096 entries each.
 pub(super) const NAME_MEMO_BITS: u32 = 12;
 
@@ -283,7 +288,8 @@ fn ident_raw<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
 }
 
 /// A Lean `Syntax` (borrowed) as a native syntax tree.
-pub fn of_lean<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Stx> {
+pub fn of_lean<C: Core>(h: &mut MetaHost<C>, o: Ref<'_>) -> R<Stx> {
+    let o = o.raw();
     if is_scalar(o) {
         return Ok(Stx::missing());
     }
@@ -292,7 +298,7 @@ pub fn of_lean<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Stx> {
             1 => {
                 let k = native_name(h, ctor_get(o, 1));
                 let args = ctor_get(o, 2);
-                let v = (0..array_size(args)).map(|i| of_lean(h, array_get(args, i))).collect::<R<_>>()?;
+                let v = (0..array_size(args)).map(|i| of_lean(h, Ref::from_raw(array_get(args, i)))).collect::<R<_>>()?;
                 Stx::with_info(Node::Node(k, v), info_of_lean(ctor_get(o, 0))?)
             }
             2 => Stx::with_info(Node::Atom(str_ref(ctor_get(o, 1)).into()), info_of_lean(ctor_get(o, 0))?),

@@ -33,7 +33,6 @@ pub(super) struct AltView {
 struct DepElim {
     explicit: Vec<u32>,
     vars: Vec<Expr>,
-    mvar_names: Vec<(Expr, Name)>,
 }
 
 impl<C: Core> Elab<C> {
@@ -369,7 +368,7 @@ impl<C: Core> Elab<C> {
 
 
     /// Lean's `elabMatchAux`.
-    fn elab_match_aux(&mut self, generalizing: Option<bool>, discr_stxs: &[Syntax], alts: Vec<AltView>, motive: &Syntax, expected: Expr) -> R<Expr> {
+    fn elab_match_aux(&mut self, generalizing: Option<bool>, discr_stxs: &[Syntax], mut alts: Vec<AltView>, motive: &Syntax, expected: Expr) -> R<Expr> {
         let generalizing = if motive.nargs() > 0 {
             if generalizing == Some(true) {
                 return err("The '(generalizing := true)' parameter is not supported when the 'match' motive is explicitly provided");
@@ -379,6 +378,7 @@ impl<C: Core> Elab<C> {
             generalizing
         };
         let (discrs, match_type, is_dep) = self.elab_match_type_and_discrs(discr_stxs, motive, expected)?;
+        self.expand_match_patterns(&mut alts)?;
         let (discrs, match_type, alts, refined) = self.elab_match_alt_views(generalizing, discrs, match_type, alts)?;
         let is_dep = is_dep || refined;
         self.synthesize_using_defaults()?;
@@ -399,6 +399,16 @@ impl<C: Core> Elab<C> {
         })?;
         self.report_matcher_result_errors(&lhss, &res)?;
         self.add_matcher(&mut res)?;
+        // A private matcher, named on the command's generator (`_private.M.0`), is out of an exporting context's
+        // view: Lean's use of it there fails (`throwUnknownConstant`).
+        let (head, _) = self.m.st_ref().app_args(res.matcher);
+        if let Some(c) = self.m.st_ref().const_name(head)
+            && self.module_file
+            && self.exporting()
+            && self.m.st_ref().names.is_private(c)
+        {
+            return Err(crate::meta::Ex::Error(self.unknown_constant(c)));
+        }
         let saved = self.m.lctx();
         let mut t = match_type;
         let mut xs = Vec::new();
@@ -416,6 +426,17 @@ impl<C: Core> Elab<C> {
         r = self.m.st().apps(r, &des);
         r = self.m.st().apps(r, &rhss);
         Ok(r)
+    }
+
+    /// Lean's `expandMacrosInPatterns` for term and do matches, including every alternative of an
+    /// overloaded pattern.
+    pub(super) fn expand_match_patterns(&mut self, alts: &mut [AltView]) -> R<()> {
+        for alt in alts {
+            for pattern in &mut alt.patterns {
+                *pattern = self.expand_term_macros(pattern)?;
+            }
+        }
+        Ok(())
     }
 
     /// `synthesizeSyntheticMVarsUsingDefault`.
@@ -1204,7 +1225,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `ToDepElimPattern.main`: the patterns normalized, their variables (explicit ones and the metavariables
     /// left for implicit ones) redeclared in dependency order, and the patterns as `Pattern`s over them.
     pub(super) fn to_dep_elim_patterns(&mut self, explicit: &[u32], ps: &[Expr], match_type: Expr) -> R<(Vec<u32>, Vec<Pattern>, Expr)> {
-        let mut st = DepElim { explicit: explicit.to_vec(), vars: Vec::new(), mvar_names: Vec::new() };
+        let mut st = DepElim { explicit: explicit.to_vec(), vars: Vec::new() };
         let mut ps2 = Vec::new();
         for &p in ps {
             ps2.push(self.dep_normalize(&mut st, p, Name::ANON)?);
@@ -1225,80 +1246,62 @@ impl<C: Core> Elab<C> {
                 ]));
             }
         }
-        // `pack`/`unpack`: each pattern variable redeclared, in order, with the earlier ones substituted.
-        // `pack`/`unpack` abstract the patterns and the match type over the pattern variables, the metavariables of
-        // implicit ones among them, and instantiate them with the new variables: substitutions of each, not an
-        // assignment of a variable outside a metavariable's context.
-        let mut s = super::goal::FVarSubst::default();
-        let mut ms: rustc_hash::FxHashMap<u32, Expr> = rustc_hash::FxHashMap::default();
-        let mut decls = Vec::new();
-        let mut names = st.mvar_names;
+        // Infer names right to left so a variable gets its name from the pattern before its indices.
+        let mut names = Vec::new();
         for &p in ps2.iter().rev() {
             let p = self.erase_pattern_refs(p);
             self.set_mvar_user_names_at(p, &vars, &mut names, &mut std::collections::HashSet::new())?;
         }
-        // `pack` and `check packed`: the match type and the patterns (`packMatchTypePatterns`) abstracted over the
-        // pattern variables and type-checked, with the explicit ones erased. Checking assigns what its applications
-        // determine, such as the universe of a match type `m (Option ?α)` with `m : Type → Type`.
+        // Check the packed telescope without the original explicit pattern variables in scope.
         let mut packed = match_type;
         for &p in &ps2 {
             packed = self.mk_app_m("PProd.mk", &[packed, p])?;
         }
-        let bounds: Vec<crate::meta::binding::Bound> = vars.iter().map(|&v| match self.m.st_ref().get(v) {
-            E::FVar(x) => crate::meta::binding::Bound::FVar(x),
-            E::MVar(m) => crate::meta::binding::Bound::MVar(m),
+        use crate::meta::binding::{BindingOpts, Bound};
+        let bounds: Vec<Bound> = vars.iter().map(|&v| match self.m.st_ref().get(v) {
+            E::FVar(x) => Bound::FVar(x),
+            E::MVar(m) => Bound::MVar(m),
             _ => unreachable!("a pattern variable is a free variable or a metavariable"),
         }).collect();
-        let x = self.m.n("x");
-        let fresh = vec![self.inaccessible(x); bounds.len()];
-        let opts = crate::meta::binding::BindingOpts {
+        let mut fresh = Vec::new();
+        for (&v, &bound) in vars.iter().zip(&bounds).rev() {
+            if matches!(bound, Bound::MVar(m) if self.m.mdecl(m).user_name.is_anon()) {
+                // The inferred names are only used during abstraction. Bind from the right,
+                // taking a new macro scope only for a metavariable that still has no name.
+                let name = names.iter().find(|&&(var, _)| var == v).map(|&(_, name)| name);
+                fresh.push(name.unwrap_or_else(|| self.macro_scoped("x")));
+            }
+        }
+        let opts = BindingOpts {
             lambda: true, used_only: false, used_let_only: true, eta_reduce: false, generalize_nondep: true, mvar_bi: BI::Default,
         };
-        let packed = self.m.mk_binding_vars(&bounds, packed, opts, &fresh)?;
-        let lctx = self.m.lctx();
-        let base = self.m.ctx_erase(lctx, explicit);
+        let mut packed = self.m.mk_binding_vars(&bounds, packed, opts, &fresh)?;
+        let base = self.m.ctx_erase(self.m.lctx(), explicit);
         self.m.set_lctx(base);
         self.m.check(packed)?;
-        for &v in &vars {
-            let (name, ty) = match self.m.st_ref().get(v) {
-                E::FVar(x) => {
-                    (self.m.local_name(lctx, x), self.m.fdecl(x).ty)
-                }
-                E::MVar(m) => {
-                    let d = self.m.mdecl(m);
-                    let given = names.iter().find(|&&(y, _)| y == v).map(|&(_, n)| n);
-                    (given.unwrap_or(d.user_name), d.ty)
-                }
-                _ => unreachable!(),
-            };
-            let ty = self.unpack_apply(&s, &ms, ty);
+
+        // Unpack the checked expression, reusing its binder names and instantiating their types in order.
+        let mut decls = Vec::with_capacity(bounds.len());
+        while let E::Lam(name, _, ty, body) = self.m.st_ref().get(packed) {
+            let ty = self.m.instantiate_mvars(ty);
             let ty = self.erase_pattern_annotations(ty);
-            let name = if name.is_anon() {
-                let x = self.m.n("x");
-                self.inaccessible(x)
-            } else {
-                name
-            };
-            let y = self.m.push_binder(name, ty, None, BI::Default, false);
-            let E::FVar(yid) = self.m.st_ref().get(y) else { unreachable!() };
-            match self.m.st_ref().get(v) {
-                E::FVar(x) => {
-                    s.insert(x, y);
-                }
-                E::MVar(m) => {
-                    ms.insert(m, y);
-                }
-                _ => unreachable!(),
-            }
-            decls.push(yid);
+            let x = self.m.push_binder(name, ty, None, BI::Default, false);
+            decls.push(self.m.fvar_id(x));
+            packed = self.m.st().instantiate1(body, x);
         }
-        let mut pats = Vec::new();
-        for p in ps2 {
-            let p = self.unpack_apply(&s, &ms, p);
-            let p = self.save_pattern_info(p, false)?;
-            pats.push(self.dep_to_pattern(p)?);
+        let mut pats = Vec::with_capacity(ps2.len());
+        for _ in &ps2 {
+            let (_, args) = self.m.st_ref().app_args(packed);
+            let [_, _, previous, pattern] = *args else { unreachable!("a packed pattern is a PProd.mk") };
+            pats.push(pattern);
+            packed = previous;
         }
-        let mt = self.unpack_apply(&s, &ms, match_type);
+        let pats = pats.into_iter().rev().map(|pattern| {
+            let pattern = self.m.instantiate_mvars(pattern);
+            let pattern = self.save_pattern_info(pattern, false)?;
+            self.dep_to_pattern(pattern)
+        }).collect::<R<Vec<_>>>()?;
+        let mt = self.m.instantiate_mvars(packed);
         let mt = self.erase_pattern_annotations(mt);
         Ok((decls, pats, mt))
     }
@@ -1381,12 +1384,6 @@ impl<C: Core> Elab<C> {
 
     /// `e` with its metavariables instantiated and the pattern variables, free variables (`s`) and metavariables
     /// (`ms`), replaced by the alternative's.
-    pub(super) fn unpack_apply(&mut self, s: &super::goal::FVarSubst, ms: &rustc_hash::FxHashMap<u32, Expr>, e: Expr) -> Expr {
-        let e = self.m.instantiate_mvars(e);
-        let e = self.fsub_apply(s, e);
-        self.unpack_mvars(ms, e)
-    }
-
     pub(super) fn unpack_mvars(&mut self, ms: &rustc_hash::FxHashMap<u32, Expr>, e: Expr) -> Expr {
         if ms.is_empty() || !self.m.st_ref().ex.has_mvar(e) {
             return e;
@@ -1661,8 +1658,10 @@ impl<C: Core> Elab<C> {
         }
         // A named pattern hole can be assigned to an unnamed implicit field.
         // Keep its outer name when abstracting the field as a pattern variable.
-        if !user_name.is_anon() && matches!(self.m.st_ref().get(bare), E::MVar(_)) {
-            st.mvar_names.push((bare, user_name));
+        if let E::MVar(m) = self.m.st_ref().get(bare)
+            && !user_name.is_anon() && self.m.mdecl(m).user_name != user_name
+        {
+            self.m.set_mvar_user_name(m, user_name);
         }
         st.vars.push(bare);
         e

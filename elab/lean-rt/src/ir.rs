@@ -5,6 +5,22 @@
 use crate::name::name_string;
 use crate::obj::*;
 
+/// An IR instruction borrows its literal on every execution.
+unsafe fn lasting_literal(value: O, string: bool) -> O {
+    if is_scalar(value) || unsafe { is_persistent(value) } { return value; }
+    if unsafe { ref_count(value) } > 0 {
+        mark_persistent(value);
+        return value;
+    }
+    if string {
+        mk_cached_string(unsafe { str_ref(value) })
+    } else {
+        let value = crate::prims::num::mk_nat(unsafe { mpz_value(value) });
+        mark_persistent(value);
+        value
+    }
+}
+
 /// Runtime storage classes. Aggregate values use object slots; their field types belong to the IR image.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ty {
@@ -318,8 +334,9 @@ impl<R: Resolve> Dec<'_, R> {
                 10 => Expr::Unbox(self.var(f(0))),
                 11 => {
                     let v = f(0);
-                    let x = ctor_get(v, 0);
-                    Expr::Lit(if tag(v) == 0 { Lit::Num(x) } else { Lit::Str(x) })
+                    let string = tag(v) != 0;
+                    let x = lasting_literal(ctor_get(v, 0), string);
+                    Expr::Lit(if string { Lit::Str(x) } else { Lit::Num(x) })
                 }
                 12 => Expr::IsShared(self.var(f(0))),
                 k => panic!("IR expression {k}"),
@@ -481,6 +498,33 @@ mod tests {
             head.ret = Ty::Erased;
             assert_eq!(decoded, &*head as *const DeclHead);
             assert!(!head.ret.is_obj());
+        }
+    }
+
+    #[test]
+    fn heap_ir_literals_survive_repeated_owned_uses() {
+        unsafe {
+            let local = mk_string("local");
+            assert_eq!(lasting_literal(local, true), local);
+            assert!(is_persistent(local));
+
+            let shared = mk_string(" ");
+            mark_mt(shared);
+            let literal = lasting_literal(shared, true);
+            assert_ne!(literal, shared);
+            assert!(is_persistent(literal));
+            dec(shared);
+            for _ in 0..8 { inc(literal); dec(literal); }
+            assert_eq!(str_ref(literal), " ");
+
+            let shared_num = crate::prims::num::mk_nat(num_bigint::BigInt::from(u64::MAX));
+            mark_mt(shared_num);
+            let number = lasting_literal(shared_num, false);
+            assert_ne!(number, shared_num);
+            assert!(is_persistent(number));
+            dec(shared_num);
+            for _ in 0..8 { inc(number); dec(number); }
+            assert_eq!(mpz_value(number), num_bigint::BigInt::from(u64::MAX));
         }
     }
 }

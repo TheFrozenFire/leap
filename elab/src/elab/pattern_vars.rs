@@ -128,11 +128,7 @@ impl<C: Core> Elab<C> {
         if k == kk.struct_inst {
             return self.pattern_struct_inst(stx, vars);
         }
-        // Lean collects the patterns after `expandMacros`: a tuple's pairs, another macro's expansion.
-        if k == kk.tuple {
-            let t = self.expand_tuple(stx)?;
-            return self.collect_pattern(&t, vars);
-        }
+        // Collect the syntax produced by the term's macro.
         if let Some(r) = self.lean_meta_expand_macro(stx) {
             return self.collect_pattern(&r?, vars);
         }
@@ -169,7 +165,7 @@ impl<C: Core> Elab<C> {
         };
         let category = self.m.n("term");
         let suggestions = candidates.into_iter().map(|n| HintSuggestion::constant(category, n)).collect();
-        let msg = self.with_message_hint(message.into(), ident.clone(), format!("Using {subject} would be valid:"), suggestions);
+        let msg = self.with_message_hint(message.into(), ident.clone(), format!("Using {subject} would be valid:").into(), suggestions);
         Err(Ex::Error(msg))
     }
 
@@ -348,9 +344,6 @@ impl<C: Core> Elab<C> {
 
     /// `{ x := p, .. }` in a pattern: the field values collected.
     fn pattern_struct_inst(&mut self, stx: &Syntax, vars: &mut Vec<Syntax>) -> R<Syntax> {
-        if let Some(expansion) = self.struct_inst_macro(stx)? {
-            return self.collect_pattern(&expansion, vars);
-        }
         let sources = stx.arg(1);
         if sources.nargs() > 0 {
             return self.with_ref(&sources.arg(0), |_| err("Invalid struct instance pattern: `with` is not allowed in patterns"));

@@ -68,7 +68,7 @@ pub(crate) unsafe fn decode_name_temp(p: *const u8) -> O {
 
 /// Whether [`encode_name`]'s bytes at `p` are `name`. Components arrive in root-first order, while Lean names link
 /// toward the root: short names are read inline, then compared in Lean's order.
-unsafe fn encoded_is(p: *const u8, mut name: O) -> bool {
+pub(crate) unsafe fn encoded_is(p: *const u8, mut name: O) -> bool {
     unsafe {
         let count = u32::from_le(p.cast::<u32>().read_unaligned());
         let mut p = p.add(4);
@@ -579,7 +579,7 @@ impl<H: Host> Rt<H> {
 
     /// Load the native code of the library at `lib` for the functions of modules whose IR image `image` gives as the
     /// one compiled. Call after the IR is added and the host's replacements are registered.
-    pub fn load_native(&mut self, lib: &std::path::Path, source: &mut dyn FnMut(O) -> Option<ModuleSource>) -> Result<Loaded, String> {
+    pub fn load_native(&mut self, lib: &std::path::Path, source: &mut dyn FnMut(Ref<'_, crate::views::Name>) -> Option<ModuleSource>) -> Result<Loaded, String> {
         if self.native.is_none() {
             let mut st = State::new::<H>();
             st.by_decl.reserve(self.fns.len());
@@ -611,7 +611,7 @@ impl<H: Host> Rt<H> {
         for i in 0..index.n as usize {
             let d = unsafe { &**index.modules.add(i) };
             let name = unsafe { decode_name_temp(d.name) };
-            let src = source(name);
+            let src = source(unsafe { Ref::from_raw(name).cast() });
             let module = crate::name::name_string(name);
             dec(name);
             match src {
@@ -741,6 +741,18 @@ impl<H: Host> Rt<H> {
                 *slot = n.direct as u64;
             }
             f
+        }
+    }
+
+    /// The function named `name` (borrowed, in memory that may be unmapped later), registered under a copy of the name
+    /// if it is new.
+    pub(crate) fn fun_of_name_in_region(&mut self, name: O) -> u32 {
+        match self.find(name) {
+            Some(f) => f,
+            None => {
+                let encoded = encode_name(name);
+                self.fun_id(unsafe { decode_name(encoded.as_ptr()) })
+            }
         }
     }
 

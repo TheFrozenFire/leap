@@ -895,8 +895,8 @@ impl<C: Core> Elab<C> {
             return Err(self.m.limit_error("do element elaborator"));
         }
         self.with_ref(stx, |me| me.with_inc_rec_depth(|me| {
-            me.fresh_macro_scope();
-            match ctx.liveness {
+            let scope = me.fresh_macro_scope();
+            me.with_macro_scope(scope, |me| match ctx.liveness {
                 CodeLiveness::DeadSyntactically => {
                     me.log_at(stx, super::log::Severity::Warning, "This `do` element and its control-flow region are dead code. Consider removing it.".into())?;
                     let ty = me.monad_app(ctx, ctx.block_ty)?;
@@ -912,7 +912,7 @@ impl<C: Core> Elab<C> {
                     me.elab_live_do_elem(&live, stx, dec, catch_postpone)
                 }
                 CodeLiveness::Alive => me.elab_live_do_elem(ctx, stx, dec, catch_postpone),
-            }
+            })
         }))
     }
 
@@ -935,7 +935,10 @@ impl<C: Core> Elab<C> {
         match result {
             Err(Ex::Postpone) if catch_postpone => {
                 self.restore_elab(&s);
-                self.postpone_do(ctx, move |me, ctx| me.elab_do_elem_core(ctx, &stx, dec.clone(), false))
+                let scope = self.command_scope;
+                self.postpone_do(ctx, move |me, ctx| {
+                    me.with_macro_scope(scope, |me| me.elab_do_elem_core(ctx, &stx, dec.clone(), false))
+                })
             }
             r => r,
         }
@@ -1098,7 +1101,7 @@ impl<C: Core> Elab<C> {
         Syntax::node(self.k.type_ascription, vec![Syntax::atom("("), e, Syntax::atom(":"), self.null(vec![t]), Syntax::atom(")")])
     }
 
-    /// `let_mvar% ?m := c; wait_if_type_mvar% ?m; body ?m`, the expansion of `if` (and of a `do` block's `let` pattern).
+    /// `let_mvar% ?m := c; wait_if_type_mvar% ?m; body ?m`, the expansion of a `do` block's `let` pattern.
     fn let_mvar_wait(&mut self, c: Syntax, body: impl FnOnce(&mut Self, Syntax) -> Syntax) -> Syntax {
         let m = self.fresh_user_name("m");
         let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(m)]);

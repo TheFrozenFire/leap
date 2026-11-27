@@ -181,6 +181,7 @@ pub(super) struct InductiveBlock {
     pub structure_parameters: StructureParameters,
     pub constants: Vec<Const>,
     pub structures: Vec<(Name, StructureState)>,
+    pub section_lctx: crate::meta::Ctx,
 }
 
 pub(super) struct ResolutionOrder {
@@ -282,6 +283,7 @@ impl<C: Core> Elab<C> {
     fn elab_inductive_headers_and_constructors(
         &mut self, views: &[IndView], vars: &[Var], var_fvars: Vec<Expr>, unsafe_: bool,
     ) -> R<InductiveBlock> {
+        let section_lctx = self.m.lctx();
         let scope_level_count = self.level_names.len();
         let mut member_levels = Vec::with_capacity(views.len());
         for view in views {
@@ -305,6 +307,17 @@ impl<C: Core> Elab<C> {
         let result = self.inductive_headers(views);
         self.auto_bound_forbidden.truncate(forbidden);
         let checked = result?;
+        if views.iter().any(|view| view.d.kind() == self.k.coinductive) {
+            let saved = self.m.lctx();
+            for (view, header) in views.iter().zip(&checked) {
+                let result = self.m.forall_telescope_reducing(header.ty);
+                self.m.set_lctx(saved);
+                let (_, body) = result?;
+                if !matches!(self.m.st_ref().get(body), E::Sort(l) if l == crate::level::LevelStore::ZERO) {
+                    return self.with_ref(&view.d.arg(1), |_| err("`coinductive` keyword can only be used to define predicates"));
+                }
+            }
+        }
         let user_univs = self.level_names.clone();
         let (params, _) = self.forall_bounded(checked[0].ty, checked[0].params.len())?;
         let mut inds = Vec::with_capacity(views.len());
@@ -552,7 +565,7 @@ impl<C: Core> Elab<C> {
         let mut parameters = used;
         parameters.extend(param_ids);
         let structure_parameters = StructureParameters { parameters, inductives: ind_ids, constants: ks };
-        Ok(InductiveBlock { constants: out, structures, structure_parameters })
+        Ok(InductiveBlock { constants: out, structures, structure_parameters, section_lctx })
     }
 
     /// Lean's `typelessBinder?` + `elabParamInfoUpdates` (`MutualInductive.lean:430-468`):
@@ -1568,7 +1581,7 @@ impl<C: Core> Elab<C> {
                 let ty = el.with_binder_infos(ty, &bis);
                 let ty = el.infer_implicit(ty, np);
                 let ty = el.update_forall_binder_infos(ty, 0, overrides);
-                let pv = el.m.st().mk(E::Proj(s, i as u32, me));
+                let pv = el.m.st().proj(s, i as u32, me);
                 let value = el.m.mk_lambda(&args, pv)?;
                 let value = el.with_lambda_binder_infos(value, &bis);
                 let unsafe_ = el.mentions_unsafe(ty) || el.mentions_unsafe(value);

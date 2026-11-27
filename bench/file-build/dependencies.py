@@ -251,6 +251,7 @@ def main():
     parser.add_argument('project', choices=['toolchain', 'core', *CORE, 'small', *LIBRARIES, *PROJECTS, 'compstark-deps', 'leapmeta'])
     parser.add_argument('modules', nargs='*', help='focused modules; mathlib defaults to the three projects\' union import closure')
     parser.add_argument('--deps', type=Path, help='the dependency set the build imports (a part\'s OUT/set); toolchain and core take none')
+    parser.add_argument('--parser-bootstrap', type=Path, help='the bootstrap dependency set for building Lean core')
     args = parser.parse_intermixed_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -282,7 +283,8 @@ def main():
         export, meta = stock / 'modules', stock / 'meta'
         run([exporter, f'--modules={export}', 'Lean', *targets], env)
         run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env)
-        parser_bootstrap = export
+        if args.project != 'toolchain':
+            parser_bootstrap = args.parser_bootstrap or Path(env.get('LEAP_TOOLCHAIN', SCRATCH / 'deps/ours'))
     elif args.project == 'compstark-deps':
         # CompStark's own packages (its CompPoly, VCVio, Arklib and the rest), from its checkout's, over the set of
         # the Mathlib it shares with the other projects.
@@ -358,9 +360,9 @@ def main():
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(ROOT / 'elab/lean-meta/.lake/build/lib/lean')
     build = out / 'build'
     if args.deps is None:
-        # Lean core's first modules import nothing: the empty set, with the toolchain's builtin entries.
+        # Lean core's first modules import nothing: the empty set, with the toolchain's builtin entries and parser state.
         deps = inputs / 'deps'
-        run([ROOT / 'elab/target/release/leap-elab', 'deps-empty', inputs / 'meta' / 'head.jsonl', deps], env)
+        run([ROOT / 'elab/target/release/leap-elab', 'deps-empty', inputs / 'meta' / 'head.jsonl', inputs / 'parse.jsonl', deps], env)
     else:
         deps = args.deps.resolve()
     build_cmd = [ROOT / 'elab/target/release/leap-elab', 'build', checkout, deps, inputs / 'modules', inputs / 'meta',

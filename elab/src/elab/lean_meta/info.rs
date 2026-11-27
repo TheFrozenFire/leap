@@ -17,6 +17,7 @@ use lean_rt::interp::{R, Rt};
 use lean_rt::typed::Erased;
 use lean_rt::name::NameKey;
 use lean_rt::obj::*;
+use lean_rt::views::MetavarContext;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -44,6 +45,7 @@ pub struct Fns {
     error_name_info: u32,
     fvar_alias_info: u32,
     body_info: u32,
+    async_body_info: u32,
     unused_simp_args_info: u32,
     coe_expansion_info: u32,
     command_ctx: u32,
@@ -84,6 +86,7 @@ impl Fns {
             error_name_info: f("Leap.errorNameInfo"),
             fvar_alias_info: f("Leap.fvarAliasInfo"),
             body_info: f("Leap.bodyInfo"),
+            async_body_info: f("Leap.asyncBodyInfo"),
             unused_simp_args_info: f("Leap.unusedSimpArgsInfo"),
             coe_expansion_info: f("Leap.coeExpansionInfo"),
             command_ctx: f("Leap.commandCtx"),
@@ -124,7 +127,7 @@ pub struct Conv {
     tactic_history: History,
     tactic_contexts: FxHashMap<TacticVersion, usize>,
     pending_contexts: Vec<(TacticVersion, TacticRoots, Obj)>,
-    last_projection: Option<(Rc<Metavariables>, Obj)>,
+    last_projection: Option<(Rc<Metavariables>, Obj<MetavarContext>)>,
     /// Children of a tactic use its after context, up to another tactic or command context.
     tactic_roots: Option<TacticRoots>,
     stxs: FxHashMap<(usize, crate::syntax::Info), O>,
@@ -418,7 +421,8 @@ impl Conv {
                 }
                 E::Proj(s, j, y) => {
                     let s = syntax::lean_name(&mut rt.host, s);
-                    call(rt, ctor[tags::PROJ], &[s as u64, bx(j as usize) as u64, kid(self, y)])?
+                    let index = handles::projection_index(&mut rt.host, j);
+                    call(rt, ctor[tags::PROJ], &[s as u64, index.into_raw() as u64, kid(self, y)])?
                 }
             };
             self.exprs.insert(x.0, o);
@@ -444,6 +448,11 @@ impl Conv {
             return self.expr(rt, e);
         }
         let e = rt.elab().m.instantiate_mvars(e);
+        self.recorded_term(rt, e)
+    }
+
+    /// Keep a recorded expression's metavariables for its tree context to interpret.
+    fn recorded_term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<O> {
         for &reference in self.tactic_history.term_references(&rt.elab().m, e) {
             match reference {
                 Reference::Expr(i) if self.mvars_seen.insert(i) => self.mvars.push(i),
@@ -456,7 +465,7 @@ impl Conv {
 
     fn opt_term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Option<Expr>) -> R<O> {
         Ok(match e {
-            Some(e) => some(self.term(rt, e)?),
+            Some(e) => some(if self.live { self.term(rt, e)? } else { self.recorded_term(rt, e)? }),
             None => bx(0),
         })
     }
@@ -473,8 +482,7 @@ impl Conv {
     fn local_context<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx, raw: bool) -> R<O> {
         if self.live {
             let l = super::state::lean_lctx(rt, c)?;
-            inc(l);
-            return Ok(l);
+            return Ok(l.into_raw());
         }
         let mut suffix = Vec::new();
         let mut prefix = c;
@@ -690,6 +698,10 @@ impl Conv {
                 let value = self.opt_term(rt, *value)?;
                 call(rt, f.body_info, &[stx as u64, value as u64])
             }
+            Info::AsyncBody { stx } => {
+                let stx = self.syntax(rt, stx);
+                call(rt, f.async_body_info, &[stx as u64])
+            }
             Info::CoeExpansion { stx, declarations } => {
                 let stx = self.syntax(rt, stx);
                 let names: Vec<O> = declarations.iter().map(|&name| syntax::lean_name(&mut rt.host, name)).collect();
@@ -835,10 +847,10 @@ impl Conv {
             Some((old, m)) => (old.exprs.as_slice(), old.levels.as_slice(), m.clone()),
             None => {
                 let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
-                (&[][..], &[][..], unsafe { Obj::from_raw(empty) })
+                (&[][..], &[][..], unsafe { Obj::from_raw(empty).cast() })
             }
         };
-        m = unsafe { Obj::from_raw(state::with_depth(m.into_raw(), projection.depth)) };
+        m = state::with_depth(m, projection.depth);
         for (old, new) in projection_delta(old_exprs, &projection.exprs, |d| d.0) {
             let i = new.or(old).expect("a declaration to update").0;
             let id = unsafe { Obj::<Any>::from_raw(self.mvar(rt, i)) };
@@ -857,9 +869,9 @@ impl Conv {
                         crate::meta::MKind::SyntheticOpaque => 2,
                     };
                     let d = state::expr_decl(user, lctx, insts, ty, kind, d.num_scope_args as usize, d.depth, i as usize);
-                    unsafe { Obj::from_raw(state::assign_field(m.into_raw(), state::mctx::DECLS, name, d)) }
+                    state::assign_field(m, state::mctx::DECLS, name, d)
                 } else {
-                    unsafe { Obj::from_raw(state::erase_field(m.into_raw(), state::mctx::DECLS, name)) }
+                    state::erase_field(m, state::mctx::DECLS, name)
                 };
             }
             let value = new.and_then(|d| d.2);
@@ -892,9 +904,9 @@ impl Conv {
             let name = id.borrow().raw();
             if new.map(|d| d.1) != old.map(|d| d.1) {
                 m = if let Some(&(_, depth, _)) = new {
-                    unsafe { Obj::from_raw(state::add_level_decl(m.into_raw(), name, depth, i as usize)) }
+                    state::add_level_decl(m, name, depth, i as usize)
                 } else {
-                    unsafe { Obj::from_raw(state::erase_field(m.into_raw(), state::mctx::LDECLS, name)) }
+                    state::erase_field(m, state::mctx::LDECLS, name)
                 };
             }
             let value = new.and_then(|d| d.2);
@@ -912,17 +924,17 @@ impl Conv {
         let new_names = projection.exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
         if !old_names.eq(new_names.clone()) {
             let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
-            m = unsafe { Obj::from_raw(state::with_user_names(m.into_raw(), empty)) };
+            m = state::with_user_names(m, empty);
             dec(empty);
             for (i, name) in new_names {
                 let id = unsafe { Obj::<Any>::from_raw(self.mvar(rt, i)) };
                 let name = syntax::lean_name(&mut rt.host, name);
-                m = unsafe { Obj::from_raw(state::add_user_name(m.into_raw(), name, id.borrow().raw())) };
+                m = state::add_user_name(m, name, id.borrow().raw());
             }
         }
         let next_expr = projection.exprs.last().map_or(0, |d| d.0 as usize + 1);
         let next_level = projection.levels.last().map_or(0, |d| d.0 as usize + 1);
-        m = unsafe { Obj::from_raw(state::with_counters(m.into_raw(), next_expr, next_level)) };
+        m = state::with_counters(m, next_expr, next_level);
         let out = m.clone().into_raw();
         self.last_projection = Some((projection, m));
         Ok(out)
@@ -1240,13 +1252,11 @@ fn projection_delta<'a, T: PartialEq>(
     })
 }
 
-fn update_binding(m: Obj, field: usize, name: O, value: Option<O>) -> Obj {
-    let m = m.into_raw();
-    let m = match value {
+fn update_binding(m: Obj<MetavarContext>, field: usize, name: O, value: Option<O>) -> Obj<MetavarContext> {
+    match value {
         Some(value) => state::assign_field(m, field, name, value),
         None => state::erase_field(m, field, name),
-    };
-    unsafe { Obj::from_raw(m) }
+    }
 }
 
 /// Install completed fields in a context whose readers have yet to receive it.
@@ -1514,7 +1524,7 @@ lean_rt::prim! {
         if rt.host.info_conv.is_none() {
             return Ok(a.to_owned());
         }
-        env::retain_value(rt, a.raw()).map(|o| unsafe { Obj::from_raw(o) })
+        env::retain_value(rt, a)
     }
 }
 

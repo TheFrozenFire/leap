@@ -4,7 +4,7 @@ use super::tactic::Goals;
 use crate::core::Core;
 use crate::env::Kind;
 use crate::expr::{E, Expr};
-use crate::meta::{Ctx, MKind, R, err};
+use crate::meta::{Ctx, MKind, R, err, msg_data::MsgData};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
@@ -30,7 +30,8 @@ impl<C: Core> Elab<C> {
                 // An explicit stack visits subgoals in the same order as subgoals.forM.
                 let mut pending = vec![(g, 0u32)];
                 while let Some((g, depth)) = pending.pop() {
-                    if depth >= self.m.opts().max_rec_depth { return err("maximum recursion depth has been reached"); }
+                    let limit = self.m.opts().max_rec_depth;
+                    if limit != 0 && depth >= limit { return err("maximum recursion depth has been reached"); }
                     if !self.m.tick() { return Err(self.m.limit_error("proveCondEqThm")); }
                     let next = self.conditional_equation_step(g, matcher)?;
                     pending.extend(next.into_iter().rev().map(|g| (g, depth + 1)));
@@ -96,8 +97,9 @@ impl<C: Core> Elab<C> {
                 && self.backtracking(&mut gs, |me, gs| { gs[0] = me.subst(g, x)?; Ok(()) }).is_ok()
             { return Ok(gs); }
         }
-        let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").unwrap_or_else(|_| self.show(target).to_string());
-        err(format!("failed to generate equality theorems for `match` expression `{}`\n{goal}", self.m.st_ref().names.display(matcher)))
+        self.throw_msg(crate::md![
+            "failed to generate equality theorems for `match` expression `", MsgData::Name(matcher), "`\n", MsgData::Goal(g),
+        ])
     }
 
     /// `casesOnStuckLHS.findFVar?` follows projections to the major premise of the head recursor.

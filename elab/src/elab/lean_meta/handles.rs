@@ -20,7 +20,7 @@ use images::ImageRanges;
 pub(crate) use own::Objects;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
-use crate::expr::{BI, E, Expr, KV, KVal};
+use crate::expr::{BI, E, Expr, KV, KVal, ProjIndex};
 use crate::level::{LNode, Level, Levels};
 use lean_rt::interp::{R, Rt, trap};
 use lean_rt::name::{NameKey, mk_cached_name_num, mk_cached_name_str};
@@ -190,6 +190,9 @@ pub struct Handles {
     pub fvar_decl: FxHashMap<u32, Obj>,
     pub mvar_name: FxHashMap<u32, O>,
     pub mvar_of: FxHashMap<NameKey, u32>,
+    /// Whether the declaration's synchronizations took up a value Lean code assigned to a metavariable: until one
+    /// has, no term Lean code instantiates can hold a value of its own whose identity Lean's `instantiateMVars` keeps.
+    pub lean_assigned_values: bool,
     pub lmvar_name: FxHashMap<u32, O>,
     pub lmvar_of: FxHashMap<NameKey, u32>,
     /// The engine's universe metavariables in the order the running Lean task first named them, and those it named.
@@ -323,6 +326,7 @@ impl Handles {
         crate::shared::clear_map(&mut self.fvar_decl);
         crate::shared::clear_map(&mut self.mvar_name);
         crate::shared::clear_map(&mut self.mvar_of);
+        self.lean_assigned_values = false;
         crate::shared::clear_map(&mut self.lmvar_name);
         crate::shared::clear_map(&mut self.lmvar_of);
         crate::shared::clear_vec(&mut self.lmvar_log);
@@ -757,21 +761,21 @@ fn expr_uncached<C: Core>(h: &mut MetaHost<C>, e: Expr, lasting: bool) -> Obj {
     new_handle(&mut h.hs, K_EXPR, e.0, lasting, t)
 }
 
-pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Obj {
+pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Obj<lean_rt::views::Level> {
     // Lean IR can copy a known nullary constructor without retaining it.
-    if l == crate::level::LevelStore::ZERO { return Obj::scalar(0); }
+    if l == crate::level::LevelStore::ZERO { return Obj::<lean_rt::views::Level>::zero_impl(); }
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let lasting = h.elab_held().m.st_ref().lv.is_lasting(l);
     let map = if lasting { &h.hs.lasting_lv } else { &h.hs.local_lv };
     if let Some(&o) = map.get(&l.0) {
-        return unsafe { Ref::from_raw(o) }.to_owned();
+        return unsafe { Ref::from_raw(o).cast() }.to_owned();
     }
     if !lasting { h.hs.allocation(); }
     let t = match h.elab_held().m.st_ref().lv.get(l) {
         LNode::Param(n) if h.hs.retained_lmvars.contains(&n) => level_tag(LNode::MVar(0)),
         n => level_tag(n),
     };
-    new_handle(&mut h.hs, K_LEVEL, l.0, lasting, t)
+    unsafe { new_handle(&mut h.hs, K_LEVEL, l.0, lasting, t).cast() }
 }
 
 fn levels<C: Core>(h: &mut MetaHost<C>, ls: Levels) -> Obj {
@@ -781,7 +785,7 @@ fn levels<C: Core>(h: &mut MetaHost<C>, ls: Levels) -> Obj {
     let v: Vec<Level> = h.elab_held().m.st_ref().lv.list_get(ls).to_vec();
     let mut l = Obj::scalar(0);
     for u in v.into_iter().rev() {
-        l = Obj::ctor(1, [level(h, u), l], 0);
+        l = Obj::ctor(1, [level(h, u).erase(), l], 0);
     }
     if h.elab_held().m.st_ref().lv.list_is_lasting(ls) {
         h.hs.lists.insert(ls.0, l.clone());
@@ -809,23 +813,40 @@ fn var_name(map: &mut FxHashMap<u32, O>, back: &mut FxHashMap<NameKey, u32>, gen
     o
 }
 impl Handles {
+    /// Probe the metavariable maps. Their keys remain alive in `generated_names` or `variable_names`.
+    pub(super) fn known_mvar(&self, name: Ref<'_, lean_rt::views::Name>, level: bool) -> Option<u32> {
+        let map = if level { &self.lmvar_of } else { &self.mvar_of };
+        map.get(&NameKey(name.raw())).copied()
+    }
+
     /// Whether `name` is the name the engine gave its metavariable `i`.
     pub fn generated_mvar_name(&self, i: u32, name: Ref) -> bool {
         self.generated_names[1].get(&i).is_some_and(|&o| unsafe { lean_rt::name::name_eq(Ref::from_raw(o), name) })
     }
+
+    /// Name a metavariable created by Lean's `MkBinding` from its caller's name generator.
+    pub(super) fn binding_mvar_name(&mut self, i: u32, name: O) {
+        assert!(!self.mvar_name.contains_key(&i));
+        self.variable_names.0.push(unsafe { Obj::from_raw(name) });
+        self.mvar_name.insert(i, name);
+        let prev = self.mvar_of.insert(NameKey(name), i);
+        self.renamed.push(name, prev, i, false);
+        self.retired.remove(&NameKey(name));
+        if prev.is_some() { self.release_conversions(); }
+    }
 }
 
 /// The Lean name of the engine's free variable `i`, a reference of its own to the name the map borrows.
-pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
+pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj<lean_rt::views::Name> {
     if let Some(index) = i.checked_sub(crate::meta::synth::TC_FVAR_BASE) {
         // Table keys use loose free variables to number the goal's assignable metavariables.
         let names = &mut h.elab_held().m.st().names;
         let prefix = names.of("_tc");
         let name = names.num(prefix, u64::from(index));
-        return name_obj(h, name);
+        return unsafe { name_obj(h, name).cast() };
     }
     if let Some(&name) = h.hs.fvar_name.get(&i) {
-        return unsafe { Ref::from_raw(name) }.to_owned();
+        return unsafe { Ref::from_raw(name).cast() }.to_owned();
     }
     let root = h.elab_held().m.st_ref().fvar_root(i);
     let name = var_name(&mut h.hs.fvar_name, &mut h.hs.fvar_of, &mut h.hs.generated_names[0],
@@ -834,12 +855,12 @@ pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
         h.hs.fvar_name.insert(i, name);
         h.hs.add_fvar_alt(NameKey(name), root, i);
     }
-    unsafe { Ref::from_raw(name) }.to_owned()
+    unsafe { Ref::from_raw(name).cast() }.to_owned()
 }
 /// The Lean name of the engine's metavariable `i`, as [`fvar_name`].
-pub fn mvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
+pub fn mvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj<lean_rt::views::Name> {
     let name = var_name(&mut h.hs.mvar_name, &mut h.hs.mvar_of, &mut h.hs.generated_names[1], &mut h.hs.generated_prefixes[1], "_leap_mvar", i);
-    unsafe { Ref::from_raw(name) }.to_owned()
+    unsafe { Ref::from_raw(name).cast() }.to_owned()
 }
 /// The Lean name of the engine's universe metavariable `i`, as [`fvar_name`].
 pub fn lmvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
@@ -967,9 +988,9 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<Obj> 
             let n = h.elab_held().m.st_ref().get(e);
             Ok(match (n, i) {
                 (E::BVar(j), 0) => Obj::scalar(j as usize),
-                (E::FVar(x), 0) => fvar_name(h, x),
-                (E::MVar(m), 0) => mvar_name(h, m),
-                (E::Sort(l), 0) => level(h, l),
+                (E::FVar(x), 0) => fvar_name(h, x).erase(),
+                (E::MVar(m), 0) => mvar_name(h, m).erase(),
+                (E::Sort(l), 0) => level(h, l).erase(),
                 (E::Const(c, _), 0) => name_obj(h, c),
                 (E::Const(_, us), 1) => levels(h, us),
                 (E::App(f, _), 0) => expr(h, f),
@@ -983,7 +1004,7 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<Obj> 
                 (E::Let(_, _, _, b, _), 3) => expr(h, b),
                 (E::Nat(_) | E::BigNat(_) | E::Str(_), 0) => literal(h, e, n),
                 (E::Proj(s, _, _), 0) => name_obj(h, s),
-                (E::Proj(_, j, _), 1) => Obj::scalar(j as usize),
+                (E::Proj(_, j, _), 1) => projection_index(h, j),
                 (E::Proj(_, _, y), 2) => expr(h, y),
                 (E::MData(kv, _), 0) => kvmap(h, kv),
                 (E::MData(_, y), 1) => expr(h, y),
@@ -993,8 +1014,8 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<Obj> 
         K_LEVEL => {
             let l = Level(id);
             Ok(match (h.elab_held().m.st_ref().lv.get(l), i) {
-                (LNode::Succ(u), 0) | (LNode::Max(u, _), 0) | (LNode::IMax(u, _), 0) => level(h, u),
-                (LNode::Max(_, v), 1) | (LNode::IMax(_, v), 1) => level(h, v),
+                (LNode::Succ(u), 0) | (LNode::Max(u, _), 0) | (LNode::IMax(u, _), 0) => level(h, u).erase(),
+                (LNode::Max(_, v), 1) | (LNode::IMax(_, v), 1) => level(h, v).erase(),
                 (LNode::Param(n), 0) => name_obj(h, n),
                 (LNode::MVar(m), 0) => lmvar_name(h, m),
                 (n, _) => return trap(format!("field {i} of level {n:?}")),
@@ -1007,6 +1028,16 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<Obj> 
 /// The Lean name of `n` (`syntax::lean_name`, owned).
 fn name_obj<C: Core>(h: &mut MetaHost<C>, n: crate::name::Name) -> Obj {
     unsafe { Obj::from_raw(lean_name(h, n)) }
+}
+
+pub(super) fn projection_index<C: Core>(h: &mut MetaHost<C>, index: ProjIndex) -> Obj {
+    match index {
+        ProjIndex::Small(i) => Obj::scalar(i as usize),
+        ProjIndex::Big(i) => {
+            let n = &h.elab_held().m.st_ref().ex.bignats[i as usize];
+            unsafe { Obj::from_raw(lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(n.clone()))) }
+        }
+    }
 }
 
 pub(super) fn literal<C: Core>(h: &mut MetaHost<C>, e: Expr, n: E) -> Obj {
@@ -1343,13 +1374,15 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, 
             h.elab_held().m.st().mdata(kv, x)
         }
         tags::PROJ => {
-            let index = f(1);
-            let Some(index) = index.is_scalar().then(|| index.unbox()).and_then(|i| u32::try_from(i).ok()) else {
-                return trap("projection index exceeds 32 bits");
-            };
+            let index: Ref<lean_rt::view::Nat> = unsafe { f(1).cast() };
             let s = native_name(h, f(0).raw());
             let y = to_expr_go(h, f(2), memo)?;
-            h.elab_held().m.st().mk(E::Proj(s, index, y))
+            let st = h.elab_held().m.st();
+            let index = match index.to_machine::<u32>() {
+                Some(i) => ProjIndex::Small(i),
+                None => st.ex.proj_index(lean_rt::prims::num::big(index.raw()).to_biguint().unwrap()),
+            };
+            st.mk(E::Proj(s, index, y))
         }
         _ => return trap(format!("an object with tag {t} as a term")),
     };
@@ -2021,7 +2054,7 @@ mod tests {
                         1 => st.lam(name, crate::expr::BI::Implicit, ty, body),
                         2 => st.pi(name, crate::expr::BI::Inst, ty, body),
                         3 => st.mk(E::Let(name, ty, terms[i % terms.len()], body, i % 2 == 0)),
-                        4 => st.mk(E::Proj(name, i as u32, body)),
+                        4 => st.proj(name, i as u32, body),
                         _ => st.mdata(kv, body),
                     };
                     terms.push(body);
@@ -2037,7 +2070,7 @@ mod tests {
             let mut memo = FxHashMap::default();
             for (kind, ids) in [(K_LEVEL, levels.iter().map(|u| u.0).collect::<Vec<_>>()), (K_EXPR, terms.iter().map(|e| e.0).collect())] {
                 for id in ids {
-                    let handle = if kind == K_EXPR { expr(&mut rt.host, Expr(id)) } else { level(&mut rt.host, Level(id)) };
+                    let handle = if kind == K_EXPR { expr(&mut rt.host, Expr(id)) } else { level(&mut rt.host, Level(id)).erase() };
                     let handle = handle.into_raw();
                     let r = unsafe { Ref::from_raw(handle) };
                     if kind == K_LEVEL && Level(id) == crate::level::LevelStore::ZERO {

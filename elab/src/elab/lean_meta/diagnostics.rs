@@ -66,8 +66,8 @@ pub(super) fn collect<C: Core>(rt: &mut Rt<MetaHost<C>>, reduction: O) -> lean_r
         let mut pending = Vec::with_capacity(array_size(failures));
         for i in 0..array_size(failures) {
             let pair = array_get(failures, i);
-            let ty = Obj::from_raw(env::retain_value(rt, ctor_get(pair, 0))?);
-            let message = Obj::from_raw(env::retain_value(rt, ctor_get(pair, 1))?);
+            let ty = env::retain_value(rt, Ref::from_raw(ctor_get(pair, 0)))?;
+            let message = env::retain_value(rt, Ref::from_raw(ctor_get(pair, 1)))?;
             pending.push(PendingFailure::Lean(ty, message));
         }
         let native = rt.elab().m.reduction_diagnostics();
@@ -106,7 +106,7 @@ impl<C: Core> Elab<C> {
             });
             messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
                 let check = fun(rt, "Leap.checkTermDeprecation");
-                rt.call_borrowing(check, &[spec as u64, name as u64, component.borrow().raw() as u64, allow_suggestion as u64, bx(0) as u64])
+                rt.call_borrowing(check, &[spec.raw() as u64, name as u64, component.borrow().raw() as u64, allow_suggestion as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
             }).map(drop)
         })();
         drop(meta);
@@ -123,7 +123,7 @@ impl<C: Core> Elab<C> {
         let result = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
             let events = encode(rt, reduction)?;
             let f = fun(rt, "Leap.reportNativeDiagnostics");
-            rt.call_borrowing(f, &[spec as u64, events.borrow().raw() as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec.raw() as u64, events.borrow().raw() as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         });
         drop(meta);
         result.map(drop)

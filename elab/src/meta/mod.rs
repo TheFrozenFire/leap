@@ -96,7 +96,7 @@ struct ErrBody {
 #[derive(Clone)]
 pub(crate) struct DiagnosticHint {
     pub reference: crate::syntax::Syntax,
-    pub text: String,
+    pub text: msg_data::MsgData,
     pub suggestions: Vec<HintSuggestion>,
 }
 
@@ -844,6 +844,8 @@ pub struct Opts {
     pub simprocs: bool,
     pub dsimp_instances: bool,
     pub exponentiation_threshold: u64,
+    /// `debug.moduleNameAtTimeout`: a timeout message names where it struck.
+    pub module_name_at_timeout: bool,
     /// `diagnostics`
     pub diagnostics: bool,
     /// `linter.unusedSimpArgs` and `linter.all`, when set (`Linter.getLinterValue`).
@@ -928,6 +930,7 @@ impl Default for Opts {
             simprocs: true,
             dsimp_instances: false,
             exponentiation_threshold: 256,
+            module_name_at_timeout: true,
             diagnostics: false,
             linter_unused_simp_args: None,
             linter_all: None,
@@ -1043,6 +1046,7 @@ impl Opts {
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
             "simprocs" => self.simprocs = on,
             "diagnostics" => self.diagnostics = on,
+            "debug.moduleNameAtTimeout" => self.module_name_at_timeout = on,
             "linter.unusedSimpArgs" => self.linter_unused_simp_args = Some(on),
             "linter.all" => self.linter_all = Some(on),
             "warn.sorry" => self.warn_sorry = on,
@@ -1052,15 +1056,26 @@ impl Opts {
 }
 
 /// Lean's heartbeat budgets: the count the command's (`maxHeartbeats`, from `Core.Context.initHeartbeats`) and the
-/// running instance synthesis's (`synthInstance.maxHeartbeats`) start from, the budget spent, and how many of the
-/// engine's term nodes the count has taken up.
+/// running instance synthesis's (`synthInstance.maxHeartbeats`) start from, the budget spent, how many of the
+/// engine's term nodes the count has taken up, and the charges for the engine's steps not yet in it.
 #[derive(Default)]
 pub struct Heartbeats {
     pub core_init: u64,
     pub synth_init: Option<u64>,
     pub timeout: Option<Timeout>,
     counted: usize,
+    charged: u64,
+    /// Every heartbeat the engine's steps charged, never reset: what a computation cost is its growth, with the new
+    /// term nodes.
+    work: u64,
 }
+
+/// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
+/// allocations for the step beyond the engine's new terms, about three quarters of what stock spends on the cheapest
+/// such steps (unfolding a recursive definition level by level, a typeclass loop's instance step), so that a budget
+/// stock's work fits in ours does too.
+pub(crate) const DEFEQ_STEP_HEARTBEATS: u64 = 160;
+pub(crate) const WHNF_STEP_HEARTBEATS: u64 = 35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timeout {
@@ -1071,9 +1086,10 @@ pub enum Timeout {
     RecDepth,
 }
 
-/// Lean's `throwMaxHeartbeat` message, at `site` for the limit `option` (`max` in thousands).
-pub fn timeout_message(site: &str, option: &str, max: u64) -> String {
-    format!("(deterministic) timeout at `{site}`, maximum number of heartbeats ({max}) has been reached\n\nNote: Use `set_option {option} <num>` to set the limit.\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.")
+/// Lean's `throwMaxHeartbeat` message, at `site` when given, for the limit `option` (`max` in thousands).
+pub fn timeout_message(site: Option<&str>, option: &str, max: u64) -> String {
+    let at = site.map_or(String::new(), |site| format!(" at `{site}`"));
+    format!("(deterministic) timeout{at}, maximum number of heartbeats ({max}) has been reached\n\nNote: Use `set_option {option} <num>` to set the limit.\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1343,13 +1359,41 @@ impl TaskRegisters {
 pub struct Postponed {
     pub lhs: Level,
     pub rhs: Level,
-    /// The source reference and defeq context of a constraint read from `Meta.State`.
-    pub(crate) origin: Option<Rc<PostponedOrigin>>,
+    pub(crate) origin: Rc<PostponedOrigin>,
 }
 
-pub(crate) struct PostponedOrigin {
-    pub reference: lean_rt::obj::Obj,
-    pub context: lean_rt::obj::Obj,
+pub(crate) enum PostponedOrigin {
+    Native { reference: crate::syntax::Syntax, context: Option<DefEqContext> },
+    Lean { reference: lean_rt::obj::Obj, context: lean_rt::obj::Obj },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DefEqContext {
+    pub lhs: Expr,
+    pub rhs: Expr,
+    pub local: Ctx,
+}
+
+impl Postponed {
+    pub(crate) fn native(lhs: Level, rhs: Level, reference: crate::syntax::Syntax, context: Option<DefEqContext>) -> Self {
+        let origin = Rc::new(PostponedOrigin::Native { reference, context });
+        Self { lhs, rhs, origin }
+    }
+
+    pub(crate) fn extend_roots(&self, m: &mut impl crate::core::Core, roots: &mut std::borrow::Cow<'_, [Expr]>) {
+        let (lhs, rhs) = (m.st().sort(self.lhs), m.st().sort(self.rhs));
+        roots.to_mut().extend([lhs, rhs]);
+        if let PostponedOrigin::Native { context: Some(ctx), .. } = self.origin.as_ref() {
+            roots.to_mut().extend([ctx.lhs, ctx.rhs]);
+            let mut local = ctx.local;
+            while let Some((prev, x)) = m.ctx_tail(local) {
+                let decl = m.fdecl(x);
+                roots.to_mut().push(decl.ty);
+                roots.to_mut().extend(decl.val);
+                local = prev;
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for Postponed {
@@ -1468,6 +1512,8 @@ pub struct Meta {
     trail: Vec<Undo>,
     diagnostic_versions: diagnostic_state::Versions,
     pub postponed: Vec<Postponed>,
+    pub(crate) reference: crate::syntax::Syntax,
+    defeq_context: Option<DefEqContext>,
     pub depth: u32,
     /// Native depth scopes, with distinct identities even when no assignments separate sibling scopes.
     pub(crate) native_mctx_scopes: Vec<u64>,
@@ -1726,6 +1772,8 @@ impl Meta {
             trail: Vec::new(),
             diagnostic_versions: Default::default(),
             postponed: Vec::new(),
+            reference: crate::syntax::Syntax::missing(),
+            defeq_context: None,
             depth: 0,
             native_mctx_scopes: Vec::new(),
             next_native_mctx_scope: 0,
@@ -1901,6 +1949,39 @@ impl Meta {
     }
 
     // Constants.
+
+    /// Drop provisional declarations. A term naming one can refer to a different binding after the rollback.
+    pub(crate) fn truncate_aux(&mut self, len: usize) {
+        if len == self.aux.len() {
+            return;
+        }
+        self.aux.truncate(len);
+        self.clear_aux_dependent_caches();
+    }
+
+    /// Make unpublished declarations visible for `run` without adding them to the module or the kernel.
+    pub(crate) fn with_provisional_consts<T>(&mut self, consts: &[crate::env::Const], run: impl FnOnce(&mut Self) -> T) -> T {
+        let len = self.aux.len();
+        for c in consts {
+            self.aux.push(c.clone(), crate::modules::Exported::AsIs);
+        }
+        self.clear_aux_dependent_caches();
+        let result = run(self);
+        self.truncate_aux(len);
+        result
+    }
+
+    fn clear_aux_dependent_caches(&mut self) {
+        self.view_epoch += 1;
+        self.caches.clear();
+        self.whnf_memo = empty_whnf_memo();
+        self.infer_memo = empty_infer_memo();
+        self.zeta_stash = [None, None];
+        crate::shared::clear_map(&mut self.dq.transient);
+        crate::shared::clear_map(&mut self.dq.fun_info);
+        self.synth.cache.clear();
+        self.synth.clear_scope_caches();
+    }
 
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
@@ -3004,7 +3085,7 @@ impl Meta {
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
             opts: self.opts,
-            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len() },
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len(), charged: 0, work: 0 },
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
             qdepth: self.qdepth,
@@ -3162,7 +3243,7 @@ impl Meta {
     /// Lean's `postponeIsLevelDefEq`.
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
         self.trace_leaf(trace::Class::LevelDefEqStuck, |_| crate::md![msg_data::MsgData::Level(lhs), " =?= ", msg_data::MsgData::Level(rhs)]);
-        self.postponed.push(Postponed { lhs, rhs, origin: None });
+        self.postponed.push(Postponed::native(lhs, rhs, self.reference.clone(), self.defeq_context));
     }
     pub fn take_postponed(&mut self) -> Vec<Postponed> {
         std::mem::take(&mut self.postponed)
@@ -3386,13 +3467,16 @@ impl Meta {
     /// file) or in the declaration's until `leave_view`, with `exporting` set to match.
     pub fn enter_view(&mut self, exported: bool) -> Option<ViewSaved> {
         let view = if exported { View::Exported } else { View::Declaration };
-        if self.view == view || exported && !self.is_export_module() {
+        let in_view = self.view == view || exported && !self.is_export_module();
+        if in_view && self.exporting == exported {
             return None;
         }
         let saved = ViewSaved { view: self.view, exporting: self.exporting, public_scope: self.in_public_scope };
-        self.switch_view(view);
+        if !in_view {
+            self.switch_view(view);
+            self.in_public_scope = false;
+        }
         self.exporting = exported;
-        self.in_public_scope = false;
         Some(saved)
     }
 

@@ -120,11 +120,15 @@ pub trait Host {
     fn alias(&self, n: Name) -> Option<AliasInfo>;
     /// Whether declarations are elaborated in the exporting view; sets it to `exporting`, giving the previous one.
     fn set_exporting(&mut self, exporting: bool) -> bool;
+    /// Lean's `Scope.isPublic`: inside a `public section`.
+    fn scope_public(&self) -> bool;
     /// Lean's `recordExtraModUseFromDecl decl isMeta` under the current exporting view.
     fn record_extra_mod_use_from_decl(&mut self, decl: Name, is_meta: bool) -> R<()>;
     /// The quotation precheck of a notation's right-hand side `qrhs` (section variables allowed for a `local`
     /// notation), its error logged.
     fn precheck_notation(&mut self, qrhs: &Stx, local: bool) -> R<()>;
+    /// Whether a `·` in the syntax is available to a surrounding anonymous-function binder.
+    fn has_cdot(&self, stx: &Stx) -> bool;
     /// `Term.expandCDot? e info`: `e`'s `·`s of the hygiene info `info` as a function, `None` when it has none.
     fn expand_cdot(&mut self, e: &Stx, info: Option<Name>) -> R<Option<Stx>>;
 }
@@ -318,6 +322,11 @@ pub fn nat_lit<H: Host>(h: &H, stx: &Stx) -> Option<u64> {
         return None;
     }
     let Stx::Atom(_, v) = arg(stx, 0) else { return None };
+    decode_nat_lit(&v)
+}
+
+/// The value of a numeral's source text: binary, octal, hexadecimal or decimal digits, `_` separators ignored.
+pub fn decode_nat_lit(v: &str) -> Option<u64> {
     let v: String = v.chars().filter(|&c| c != '_').collect();
     let (radix, digits) = match v.get(..2) {
         Some("0b" | "0B") => (2, &v[2..]),

@@ -144,6 +144,7 @@ impl<C: Core> Meta<C> {
     /// A declined handler leaves no failure for throwExs. Runtime faults in the bridge
     /// escape the search independently of ordinary errors from Lean handlers.
     fn run_entry(&mut self, kind: &str, decl: Name, h: Handler, stx: &Stx, goals: &mut Goals) -> R<Option<R<()>>> {
+        let scope = self.rt.elab().command_scope;
         let expansion = match h {
             Handler::Tactic(f, core, builtin) => {
                 let r = self.tactic_handler(kind, f, core, stx, goals)?;
@@ -153,17 +154,17 @@ impl<C: Core> Meta<C> {
                 }
                 return Ok(r);
             }
-            Handler::Module(m) => Ok(self.rt.elab().expand_module_macro(&m, stx)),
+            Handler::Module(m) => Ok(self.rt.elab().expand_module_macro_at(&m, stx, scope)),
             Handler::Macro(f, core) => match self.rt.elab().native_macro(decl) {
                 Some(native) => native(self.rt.elab(), stx),
                 None => {
                     let input = syntax::to_lean(&mut self.rt.host, stx);
-                    match self.core_run(core, kind, |m| m.expand_one(f, input)) {
+                    let scope = crate::elab::hygiene::QuotationScope::Current(scope);
+                    match self.core_run(core, kind, |m| m.expand_one_in(f, input, scope)) {
                         Ok(out) => out.map(|out| {
                             let out = super::env::State(out);
-                            let s = syntax::of_lean(&mut self.rt.host, out.0)
+                            let s = syntax::of_lean(&mut self.rt.host, out.ref_handle())
                                 .map_err(|Trap(message)| crate::meta::Ex::error(message))?;
-                            self.rt.elab().fresh_macro_scope();
                             Ok(s)
                         }).transpose(),
                         Err(e) if e.is_trap() => return Err(e.into_ex()),
@@ -201,7 +202,7 @@ impl<C: Core> Elab<C> {
         let result = messages::run_frame(rt, &reference, lctx, &[rel], |rt, spec| {
             let f = fun(rt, "Leap.matchingReflLemmas");
             let expr = env::State(handles::expr(&mut rt.host, rel).into_raw());
-            rt.call_borrowing(f, &[spec as u64, expr.0 as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec.raw() as u64, expr.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         }).map(|out| unsafe {
             (0..array_size(out.0)).map(|i| syntax::native_name(&mut rt.host, array_get(out.0, i))).collect()
         });
@@ -228,7 +229,7 @@ impl<C: Core> Elab<C> {
         let result = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
             let f = fun(rt, "Leap.deprecatedArgsOf");
             let d = syntax::lean_name(&mut rt.host, decl);
-            rt.call_borrowing(f, &[spec as u64, d as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec.raw() as u64, d as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         }).map(|out| unsafe {
             (0..array_size(out.0)).map(|i| {
                 let pair = array_get(out.0, i);
@@ -258,7 +259,7 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let out = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
             let f = fun(rt, "Leap.deprecatedSyntaxEntries");
-            rt.call_borrowing(f, &[spec as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec.raw() as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         })?;
         Ok(unsafe {
             (0..array_size(out.0)).map(|i| {

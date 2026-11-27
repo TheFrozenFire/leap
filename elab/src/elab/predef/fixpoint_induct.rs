@@ -89,14 +89,13 @@ impl<C: Core> Elab<C> {
             if me.m.find(induct).is_none() {
                 me.derive_fixpoint_induction(name, mutual, false)?;
             }
-            let ctx = me.m.lctx();
-            let result = me.partial_correctness_decl(name, theorem, induct);
-            me.m.set_lctx(ctx);
-            let decl = result.map_err(|e| match e {
-                crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive partial correctness theorem (please report this issue)\n{}", me.error_text(&m)).into()),
-                e => e,
-            })?;
-            me.add_realized_const(name, decl)
+            let prefix = "Cannot derive partial correctness theorem (please report this issue)";
+            me.prepend_error(prefix.into(), |me| {
+                let ctx = me.m.lctx();
+                let result = me.partial_correctness_decl(name, theorem, induct);
+                me.m.set_lctx(ctx);
+                me.add_realized_const(name, result?)
+            })
         })
     }
 
@@ -209,7 +208,10 @@ impl<C: Core> Elab<C> {
             (FixpointType::Partial, false, false) => "fixpoint_induct",
         };
         let induct = self.m.st().names.str(name, suffix);
-        self.realize_const(name, induct, |me| me.fixpoint_induction(&info, idx, induct, mutual, strong))
+        self.realize_const(name, induct, |me| {
+            let prefix = "Cannot derive fixpoint induction principle (please report this issue)";
+            me.prepend_error(prefix.into(), |me| me.fixpoint_induction(&info, idx, induct, mutual, strong))
+        })
     }
 
     fn fixpoint_induction(&mut self, info: &EqnInfo, idx: usize, induct: Name, mutual: bool, strong: bool) -> R<()> {
@@ -231,10 +233,7 @@ impl<C: Core> Elab<C> {
             self.fix_induction_value(info, idx, &infos, mutual)
         };
         self.m.set_lctx(saved);
-        let value = r.map_err(|e| match e {
-            crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive fixpoint induction principle (please report this issue)\n{}", self.error_text(&m)).into()),
-            e => e,
-        })?;
+        let value = r?;
         let ty = self.m.infer(value)?;
         let ty = self.elim_opt_param(ty);
         let mut used = Vec::new();
@@ -730,7 +729,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `PProdN.reduceProjs`: `⟨x, y⟩.1` and `⟨x, y⟩.fst` redexes of `PProd` and `And` reduced, bottom-up.
-    fn reduce_pprod_projs(&mut self, e: Expr) -> Expr {
+    pub(super) fn reduce_pprod_projs(&mut self, e: Expr) -> Expr {
         let ns = ["PProd.fst", "And.left", "PProd.snd", "And.right", "PProd.mk", "And.intro"].map(|s| self.m.n(s));
         let mut cache = rustc_hash::FxHashMap::default();
         self.reduce_pprod_projs_go(e, &ns, &mut cache)
@@ -772,7 +771,7 @@ impl<C: Core> Elab<C> {
         let target = match (self.m.st_ref().const_name(h), args.len(), self.m.st_ref().get(e2)) {
             (Some(c), 3, _) if c == ns[0] || c == ns[1] => Some((args[2], 0)),
             (Some(c), 3, _) if c == ns[2] || c == ns[3] => Some((args[2], 1)),
-            (_, _, E::Proj(_, i, b)) => Some((b, i as usize)),
+            (_, _, E::Proj(_, crate::expr::ProjIndex::Small(i), b)) => Some((b, i as usize)),
             _ => None,
         };
         let r = match target {

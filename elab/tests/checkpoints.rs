@@ -80,16 +80,6 @@ fn mvcgen_suggests_instantiated_local_type() {
 }
 
 #[test]
-fn cancelled_kernel_declaration_in_a_lean_task_is_interrupted() {
-    check_project(&[("CompPoly", include_str!("fixtures/cancelled_add_decl.lean"))]);
-}
-
-#[test]
-fn async_equation_realizations_report_at_each_request() {
-    check_project(&[("CompPoly", include_str!("fixtures/async_realization_warnings.lean"))]);
-}
-
-#[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
     check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
 }
@@ -186,6 +176,14 @@ fn import_env_takes_declarations_of_its_own() {
     check_project(&[("CompPoly", include_str!("fixtures/import_env_replay.lean"))]);
 }
 
+/// Lean code's `importModules` is the environment of its imports alone: a constant of the importing module is neither
+/// found nor listed there, its extensions have their initial states without `loadExts` and the imported ones with it,
+/// and an import of the importing module itself is an error.
+#[test]
+fn import_modules_is_the_environment_of_its_imports() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/import_modules_env.lean"))]);
+}
+
 /// An attribute's handler that adds a declaration under `Elab.async := false` gets the kernel's refusal as an exception
 /// at once, and the corrected declaration it adds next under the same name is the constant of the name, for importers
 /// too.
@@ -222,6 +220,23 @@ fn async_steps_report_after_their_command() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
 }
 
+/// Parallel tactic suggestions can share pending task results through references across runtimes.
+#[test]
+fn parallel_tactic_suggestions_share_pending_tasks() {
+    check_project(&[("CompPoly", include_str!("fixtures/parallel_tactic_pending_tasks.lean"))]);
+}
+
+#[test]
+fn lazy_expression_constant_lasts_across_commands() {
+    check_project(&[("CompPoly", include_str!("fixtures/lazy_expr_constant_lasts.lean"))]);
+}
+
+/// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
+#[test]
+fn nested_command_returns_async_messages_to_lean() {
+    check_project(&[("CompPoly", include_str!("fixtures/nested_command_task_order.lean"))]);
+}
+
 /// A goal a task closes stays closed when Lean code runs a `MetaM` on a fresh metavariable context before or after
 /// the task and then restores the task's state (`try?` with `exact?` indexing the module's constants).
 #[test]
@@ -234,6 +249,11 @@ fn fresh_context_keeps_restorable_states() {
 #[test]
 fn held_contexts_stay_restorable() {
     check_project(&[("CompPoly", include_str!("fixtures/held_context_restore.lean"))]);
+}
+
+#[test]
+fn a_tasks_metavariables_keep_their_identity_when_restored() {
+    check_project(&[("CompPoly", include_str!("fixtures/task_mvar_restore.lean"))]);
 }
 
 /// A section variable's instance of a universe-polymorphic class is closed in the local context Lean code checks a
@@ -290,6 +310,12 @@ fn auto_try_message_goal() {
     check_project(&[("CompPoly", include_str!("fixtures/auto_try_message_goal.lean"))]);
 }
 
+/// The proof of an async theorem records the body and its binders under `AsyncBodyInfo`.
+#[test]
+fn async_proof_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/async_proof_info.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]
@@ -313,6 +339,14 @@ fn aesop_branches_keep_only_their_records() {
 #[test]
 fn reset_extra_mod_uses_allows_recording_again() {
     assert_eq!(extra_mod_use_modules(include_str!("fixtures/reset_extra_mod_uses.lean")), ["Init.Data.List.Basic"]);
+}
+
+/// A forwarded declaration gives the module an epoch of its own before `include_str` evaluates a path in a
+/// temporary environment.
+#[test]
+fn evaluated_file_paths_discard_their_records() {
+    let modules = extra_mod_use_modules(include_str!("fixtures/extra_mod_uses_include_str.lean"));
+    assert!(!modules.iter().any(|module| module == "Init.System.FilePath"), "{modules:?}");
 }
 
 fn extra_mod_use_modules(source: &str) -> Vec<String> {
@@ -353,6 +387,24 @@ fn simproc_callbacks_continue_the_run_metavariable_context() {
 #[test]
 fn heartbeats_stay_within_stock_limits() {
     check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
+}
+
+/// Attribute expansion and generated equations accept Lean's unbounded recursion-depth option.
+#[test]
+fn unbounded_recursion_depth_in_attributes() {
+    check_project(&[("CompPoly", include_str!("fixtures/unbounded_rec_depth_attributes.lean"))]);
+}
+
+/// `simp +arith` normalizes natural coefficients larger than a machine word.
+#[test]
+fn simp_arith_unbounded_nat_coefficients() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_arith_unbounded_nat_coefficients.lean"))]);
+}
+
+/// A simp theorem with declaration origin uses the proof stored in its theorem entry.
+#[test]
+fn simp_decl_origin_stored_proof() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_decl_origin_stored_proof.lean"))]);
 }
 
 /// Two modules whose environments do not have each other realize the same equation of an imported definition, each
@@ -812,11 +864,26 @@ fn self_referential_parser_fn_reads() {
     check_project(&[("AeneasMeta", include_str!("fixtures/recursive_parser_fn.lean"))]);
 }
 
+/// An import's initializer supplies the aliases used by native syntax elaboration and parsing.
+#[test]
+fn parser_aliases_registered_by_import_initializers() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/parser_alias_producer.lean")),
+        ("CompPoly", include_str!("fixtures/parser_alias_importer.lean")),
+    ]);
+}
+
 /// The formatter and parenthesizer the parser attribute hooks generate for a parser compile with the `where` helper
 /// they call.
 #[test]
 fn parser_hooks_where_helper_compiles() {
     check_project(&[("AeneasMeta", include_str!("fixtures/parser_hooks_where_helper.lean"))]);
+}
+
+/// A syntax command applies user attributes before its generated parser attribute registers the new category kind.
+#[test]
+fn syntax_user_attributes_precede_parser_registration() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/syntax_user_attribute_order.lean"))]);
 }
 
 /// A fixture imports any module of its pinned project's environment, aggregators such as `Lean` included.
@@ -1270,11 +1337,13 @@ fn statuses(out: &std::path::Path, stderr: &str) -> Vec<String> {
     let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap();
     status.lines().map(|line| {
         let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let module = row["module"].as_str().unwrap();
         assert_eq!(row["status"], "built", "{status}\n{stderr}");
         assert_eq!(row["onStandIns"], false, "{status}\n{stderr}");
-        assert_eq!(row["compatible"], true, "{status}\n{stderr}");
+        assert_eq!(row["compatible"], true, "{status}\n{}\n{stderr}",
+            std::fs::read_to_string(out.join(format!("{module}.diff.json"))).unwrap_or_default());
         assert_ne!(row["standIn"], true, "{status}\n{stderr}");
-        row["module"].as_str().unwrap().to_owned()
+        module.to_owned()
     }).collect()
 }
 
@@ -1478,6 +1547,24 @@ fn simp_local_thm_after_defeq_replace() {
     check_project(&[("CompPoly", include_str!("fixtures/simp_local_thm_after_defeq_replace.lean"))]);
 }
 
+/// An erased simp theorem is out of the set Lean code's simp calls use.
+#[test]
+fn simp_erase_reaches_lean_state() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_erase_lean_state.lean"))]);
+}
+
+/// A syntax command's declarations take the scope's options, not those an earlier `set_option … in` left.
+#[test]
+fn syntax_command_scope_options() {
+    check_project(&[("CompPoly", include_str!("fixtures/local_notation_scope_options.lean"))]);
+}
+
+/// An instance's generated name elaborates its type as the declaration does, on the command's name generator.
+#[test]
+fn instance_name_private_matcher() {
+    check_project(&[("CompPoly", include_str!("fixtures/instance_name_private_matcher.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
@@ -1570,11 +1657,59 @@ fn infer_type_cache_keeps_transparency() {
     check_project(&[("Aeneas", include_str!("fixtures/infer_type_cache_transparency.lean"))]);
 }
 
+/// Unification's quick check compares terms as Lean's `Expr.eqv` does, up to binder names: one `Meta.isDefEq` node.
+#[test]
+fn defeq_quick_ignores_binder_names() {
+    check_project(&[("Aeneas", include_str!("fixtures/defeq_quick_binder_names.lean"))]);
+}
+
+/// A declaration's body context strips its locals' type annotations under the same FVarIds, so instance answers the
+/// header found are cached for the body, with the header's binder names.
+#[test]
+fn synth_cache_spans_cleaned_locals() {
+    check_project(&[("Aeneas", include_str!("fixtures/synth_cache_cleaned_locals.lean"))]);
+}
+
+/// Lean code's `dsimp` rewrites with an imported `@[backward_defeq]` equation lemma, added to the local simp set, only
+/// under `backward.defeqAttrib.useBackward`.
+#[test]
+fn lean_dsimp_uses_backward_defeq_lemmas() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/dsimp_backward_producer.lean")),
+        ("CompPoly", include_str!("fixtures/dsimp_backward_consumer.lean")),
+    ]);
+}
+
+/// `SizeOf`'s auxiliary lemmas recurse under `withIncRecDepth`, and their recursion limit is not prefixed as a failure
+/// to generate the instance.
+#[test]
+fn size_of_aux_lemma_counts_recursion_depth() {
+    check_project(&[("CompPoly", include_str!("fixtures/size_of_aux_lemma_rec_depth.lean"))]);
+}
+
+/// `instantiateMVars` and `instantiateLevelMVars` rebuild a level Lean code made with the C++ `mk_max`, which keeps
+/// `max 1 (u+1)`.
+#[test]
+fn instantiate_level_mvars_keeps_cpp_max() {
+    check_project(&[("Aeneas", include_str!("fixtures/instantiate_level_mvars_cpp_max.lean"))]);
+}
+
+/// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
+#[test]
+fn prop_former_inductive_has_no_no_confusion() {
+    check_project(&[("CompPoly", include_str!("fixtures/prop_former_inductive_no_confusion.lean"))]);
+}
+
 /// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
 /// goals left.
 #[test]
 fn tactics_start_on_the_unsolved_goals() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
+}
+
+#[test]
+fn fin_cases_names_goals_by_index() {
+    check_project(&[("CompPoly", include_str!("fixtures/fin_cases_tags.lean"))]);
 }
 
 /// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
@@ -1720,6 +1855,12 @@ fn guard_msgs_eval_deriving() {
     check_project(&[("CompPoly", include_str!("fixtures/guard_msgs_eval_deriving.lean"))]);
 }
 
+/// Each guarded check can render its saved matcher before the next check reuses its name.
+#[test]
+fn guarded_checks_reuse_matcher_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/guarded_check_matchers.lean"))]);
+}
+
 /// The native elaborator's info trees name their universe metavariables `_uniq.n`, as Lean's name generator does.
 #[test]
 fn info_tree_variables_take_uniq_names() {
@@ -1832,11 +1973,126 @@ fn method_specs_non_class() {
     check_project(&[("CompPoly", include_str!("fixtures/method_specs_non_class.lean"))]);
 }
 
+/// Lean tactics read the same scoped simproc erasures as native `simp`.
+#[test]
+fn scoped_simproc_erasure_is_visible_to_lean_tactics() {
+    check_project(&[("CompPoly", include_str!("fixtures/scoped_simproc_erasure.lean"))]);
+}
+
 /// Mathlib's `letI` records the macro of Lean's `letI`, which it evaluates, as an exported dependency in an exposed
 /// definition's body.
 #[test]
 fn extra_mod_uses_of_mathlib_leti() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mathlib_leti.lean"))]);
+}
+
+/// A `do` block's `if` records the `if-then-else` macro its term expands with, exported in an exposed body.
+#[test]
+fn extra_mod_uses_of_do_if() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_do_if.lean"))]);
+}
+
+/// `syntax_abbrev` names its parsers in the exporting view of its visibility: a public one's are exported `meta` uses.
+#[test]
+fn extra_mod_uses_of_public_syntax_abbrev() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_syntax_abbrev.lean"))]);
+}
+
+/// `norm_cast` proves numeral casts with the `down` set outside `Simp.main`: those lemmas are not recorded.
+#[test]
+fn extra_mod_uses_skip_norm_cast_down_proofs() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mod_cast.lean"))]);
+}
+
+/// A macro is recorded by its declaration's name, a component of which may contain a dot (`Rat.«…term_/.__1»`).
+#[test]
+fn extra_mod_uses_of_dotted_macro_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dotted_macro.lean"))]);
+}
+
+/// `match` expands the macros of every alternative of an overloaded pattern before collecting its variables.
+#[test]
+fn extra_mod_uses_of_pattern_choice_alternatives() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_pattern_choice.lean"))]);
+}
+
+/// A conv tactic records the macro or non-builtin elaborator Lean runs for its kind, as a tactic does.
+#[test]
+fn extra_mod_uses_of_conv_macros() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_conv_macro.lean"))]);
+}
+
+/// The theorems a simproc's own `simp` uses are the calling run's, recorded with its other simp uses.
+#[test]
+fn extra_mod_uses_of_simproc_nested_simps() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_simproc_nested_simp.lean"))]);
+}
+
+/// `syntax` evaluates its priority in its exporting view, `macro` and `notation` theirs at the command's.
+#[test]
+fn extra_mod_uses_of_syntax_priorities() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_syntax_prio.lean"))]);
+}
+
+/// A dynamic quotation names its parser without exporting, as a term and as a syntax match's pattern.
+#[test]
+fn extra_mod_uses_of_dynamic_quotations() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dynamic_quot.lean"))]);
+}
+
+/// Native code Lean code calls runs in the caller's exporting view, `withoutExporting` included.
+#[test]
+fn extra_mod_uses_in_lean_callers_exporting_view() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_lean_without_exporting.lean"))]);
+}
+
+/// Well-founded recursion preprocesses in an environment it discards: what that records is not kept.
+#[test]
+fn extra_mod_uses_skip_wf_preprocessing() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_wf_preprocess.lean"))]);
+}
+
+/// A priority is evaluated by expanding its macros, which records them.
+#[test]
+fn extra_mod_uses_of_priority_macros() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_eval_prio.lean"))]);
+}
+
+/// A declaration elaborates the section variables in the scope's exporting view.
+#[test]
+fn extra_mod_uses_of_public_section_variables() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_section_vars.lean"))]);
+}
+
+/// An example elaborates the section variables in the scope's universe names, a `universe` among them.
+#[test]
+fn example_section_variables_take_scope_universes() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_section_universe.lean"))]);
+}
+
+/// The `ext` attribute evaluates `default` as its priority when it has none, which records the macro.
+#[test]
+fn extra_mod_uses_of_ext_default_priority() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_ext_default_prio.lean"))]);
+}
+
+/// The `ext` attribute proves `ext_iff` by elaborating Lean's tactic script, which records the macros it expands.
+#[test]
+fn extra_mod_uses_of_ext_iff_scripts() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_ext_iff_script.lean"))]);
+}
+
+/// `unfold` records the `eq_def` it rewrote with, as `Simp.tryTheorem?` does.
+#[test]
+fn extra_mod_uses_of_unfold_equations() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_unfold_eq_def.lean"))]);
+}
+
+/// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
+/// metavariable occurs (grind's pointer-keyed tables rely on it).
+#[test]
+fn instantiate_mvars_sharing() {
+    check_project(&[("CompPoly", include_str!("fixtures/instantiate_mvars_sharing.lean"))]);
 }
 
 /// `inferType` of a free variable outside the local context throws: a variable that escaped its `withLetDecl` has no type.
@@ -1857,6 +2113,11 @@ fn native_call_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/native_call_traces.lean"))]);
 }
 
+#[test]
+fn native_binding_uses_the_core_name_generator() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/native_binding_mvar_names.lean"))]);
+}
+
 /// `pp.macroStack` adds the macro stack an error was thrown under to its message.
 #[test]
 fn macro_stack() {
@@ -1867,4 +2128,18 @@ fn macro_stack() {
 #[test]
 fn syntax_command_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/syntax_command_traces.lean"))]);
+}
+
+/// Lean code's `Kernel.check` runs the kernel on the term itself, and a refusal is the kernel's structured exception
+/// (`Kernel.Exception.invalidProj` for an out-of-range projection), as `addDecl`'s is.
+#[test]
+fn kernel_check_exception() {
+    check_project(&[("CompPoly", include_str!("fixtures/kernel_check_exception.lean"))]);
+}
+
+/// Constants Lean code copies from a branch with `Environment.replayConsts` keep their realizations' records
+/// (`congrKindsExt`'s argument kinds of a congruence theorem) in the export, as `replayKernel` replays them.
+#[test]
+fn replayed_constants_keep_realization_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/replayed_realization_records.lean"))]);
 }

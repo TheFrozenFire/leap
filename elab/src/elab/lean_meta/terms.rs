@@ -421,7 +421,7 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
             }
             (ExprView::Mdata(x), ExprView::Mdata(y)) => todo.push((x.expr(rt)?, y.expr(rt)?)),
             (ExprView::Proj(x), ExprView::Proj(y)) => {
-                if !name_eq(x.type_name(rt)?, y.type_name(rt)?) || !x.idx(rt)?.same(y.idx(rt)?) {
+                if !name_eq(x.type_name(rt)?, y.type_name(rt)?) || !x.idx(rt)?.eq(y.idx(rt)?) {
                     return Ok(false);
                 }
                 todo.push((x.struct_(rt)?, y.struct_(rt)?));
@@ -1049,6 +1049,7 @@ mod tests {
     }
 
     impl Host for FindHost {
+        fn can_hold_local_handles(&self) -> bool { false }
         fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
         fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
         fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }

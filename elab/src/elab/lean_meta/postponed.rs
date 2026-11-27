@@ -1,5 +1,5 @@
 //! Postponed universe constraints shared by the native solver and Lean's `Meta.State`.
-use super::{handles, MetaHost};
+use super::{handles, state, syntax, Meta, MetaHost};
 use crate::core::Core;
 use crate::expr::Expr;
 use crate::meta::{Postponed, PostponedOrigin};
@@ -12,10 +12,8 @@ use std::rc::Rc;
 const POSTPONED: usize = 3;
 
 pub(super) fn extend_roots(m: &mut impl Core, roots: &mut Cow<'_, [Expr]>) {
-    let levels: Vec<_> = m.postponed_levels().iter().map(|p| (p.lhs, p.rhs)).collect();
-    for (lhs, rhs) in levels {
-        roots.to_mut().push(m.st().sort(lhs));
-        roots.to_mut().push(m.st().sort(rhs));
+    for entry in m.postponed_levels().to_vec() {
+        entry.extend_roots(m, roots);
     }
 }
 
@@ -25,23 +23,56 @@ pub(super) fn decode<C: Core>(rt: &mut Rt<MetaHost<C>>, entries: Ref<'_>) -> R<V
         Ok(Postponed {
             lhs: handles::to_level(&mut rt.host, entry.field(1))?,
             rhs: handles::to_level(&mut rt.host, entry.field(2))?,
-            origin: Some(Rc::new(PostponedOrigin { reference: entry.field(0).to_owned(), context: entry.field(3).to_owned() })),
+            origin: Rc::new(PostponedOrigin::Lean { reference: entry.field(0).to_owned(), context: entry.field(3).to_owned() }),
         })
     }).collect()
 }
 
 pub(super) fn encode<C: Core>(
-    rt: &mut Rt<MetaHost<C>>, entries: &[Postponed], reference: Ref<'_>, context: Ref<'_>,
-) -> Obj {
-    Obj::array(entries.iter().map(|entry| {
-        let (reference, context) = match &entry.origin {
-            Some(origin) => (origin.reference.clone(), origin.context.clone()),
-            None => (reference.to_owned(), context.to_owned()),
-        };
-        let lhs = handles::level(&mut rt.host, entry.lhs);
-        let rhs = handles::level(&mut rt.host, entry.rhs);
-        Obj::ctor(0, [reference, lhs, rhs, context], 0)
-    }))
+    rt: &mut Rt<MetaHost<C>>, entries: &[Postponed], caller: Option<(Ref<'_>, Ref<'_>)>,
+) -> R<Obj> {
+    let entries = entries.iter().map(|entry| encode_entry(rt, entry, caller)).collect::<R<Vec<_>>>()?;
+    Ok(Obj::array(entries.into_iter()))
+}
+
+pub(super) fn encode_entry<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, entry: &Postponed, caller: Option<(Ref<'_>, Ref<'_>)>,
+) -> R<Obj> {
+    let (reference, context) = match entry.origin.as_ref() {
+        PostponedOrigin::Lean { reference, context } => (reference.clone(), context.clone()),
+        PostponedOrigin::Native { reference, context } => {
+            let reference = caller.map_or_else(
+                || unsafe { Obj::from_raw(syntax::to_lean(&mut rt.host, reference)) },
+                |(reference, _)| reference.to_owned(),
+            );
+            let context = match context {
+                Some(ctx) => {
+                    let lctx = state::lean_lctx(rt, ctx.local)?;
+                    let insts = unsafe { Ref::from_raw(state::lean_insts(rt, ctx.local)?) }.to_owned();
+                    let lhs = handles::expr(&mut rt.host, ctx.lhs);
+                    let rhs = handles::expr(&mut rt.host, ctx.rhs);
+                    Obj::ctor(1, [Obj::ctor(0, [lhs, rhs, lctx, insts], 0)], 0)
+                }
+                None => caller.map_or_else(|| Obj::scalar(0), |(_, context)| context.to_owned()),
+            };
+            (reference, context)
+        }
+    };
+    let lhs = handles::level(&mut rt.host, entry.lhs).erase();
+    let rhs = handles::level(&mut rt.host, entry.rhs).erase();
+    Ok(Obj::ctor(0, [reference, lhs, rhs, context], 0))
+}
+
+impl<C: Core> super::super::Elab<C> {
+    pub(in crate::elab) fn universe_constraint_reference(&mut self, entry: &Postponed) -> crate::meta::R<crate::syntax::Syntax> {
+        match entry.origin.as_ref() {
+            PostponedOrigin::Native { reference, .. } => Ok(reference.clone()),
+            PostponedOrigin::Lean { reference, .. } => {
+                let mut meta = Meta::enter(self).expect("a Lean universe constraint has a runtime");
+                syntax::of_lean(&mut meta.rt.host, reference.borrow()).map_err(|e| crate::meta::Ex::error(e.0))
+            }
+        }
+    }
 }
 
 /// `PersistentArray.size` is its third object field, a `Nat`.
@@ -66,14 +97,14 @@ pub(super) fn write_state<C: Core>(
     if entries.is_empty() && is_empty(current) {
         return Ok(());
     }
-    let reference = if entries.iter().any(|entry| entry.origin.is_none()) {
+    let reference = if entries.iter().any(|entry| matches!(entry.origin.as_ref(), PostponedOrigin::Native { .. })) {
         let f = super::fun(rt, "Leap.coreReference");
-        unsafe { Obj::from_raw(rt.call_borrowing(f, &[core_ctx as u64])? as O) }
+        Some(unsafe { Obj::from_raw(rt.call_borrowing(f, &[core_ctx as u64])? as O) })
     } else {
-        Obj::scalar(0)
+        None
     };
     let context = unsafe { Ref::from_raw(ctor_get(meta_ctx, super::boundary::MCTX_DEF_EQ_CONTEXT)) };
-    let entries = encode(rt, entries, reference.borrow(), context);
+    let entries = encode(rt, entries, reference.as_ref().map(|reference| (reference.borrow(), context)))?;
     let f = super::fun(rt, "Leap.postponedFromArray");
     let value = rt.call(f, &[entries.into_raw() as u64])? as O;
     unsafe {

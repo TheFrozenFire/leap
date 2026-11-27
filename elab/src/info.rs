@@ -767,18 +767,36 @@ impl<'a> SimpSetView<'a> {
         let c = a.thms[(i - n) as usize].chain;
         (c != NO_LINK).then(|| a.chains[c as usize].as_slice())
     }
-    /// What the leaf entry of theorem record `i` is to the declaration: none if it does not see it, or if it is not
-    /// the first visible record of its chain; else the record whose content the entry holds, the chain's last visible
-    /// one (Lean's `insertVal` keeps the first insertion's place and replaces its value).
-    pub fn matched(&self, i: u32) -> Option<u32> {
-        match self.chain(i) {
-            None => self.visible(i).then_some(i),
-            Some(members) => {
-                let mut seen = members.iter().copied().filter(|&m| self.visible(m));
-                let first = seen.next()?;
-                (first == i).then(|| seen.last().unwrap_or(first))
+    /// The first visible insertion of a proof at this leaf holds the last visible entry's contents.
+    /// `rank` gives visible entries their import order and excludes inactive scopes.
+    pub fn matched(&self, i: u32, rank: impl Fn(SetThm) -> Option<u32>) -> Option<(u32, SetThm, u32)> {
+        let first = self.thm(i);
+        if !self.sees.sees_entry(first.module, first.origin) {
+            return None;
+        }
+        let first_rank = rank(first)?;
+        let first_order = (first_rank, i);
+        let (mut last_order, mut last_theorem) = (first_order, first);
+        for &j in self.chain(i).unwrap_or_default() {
+            if j == i {
+                continue;
+            }
+            let theorem = self.thm(j);
+            if !self.sees.sees_entry(theorem.module, theorem.origin) {
+                continue;
+            }
+            if let Some(r) = rank(theorem) {
+                let order = (r, j);
+                if order < first_order {
+                    return None;
+                }
+                if order > last_order {
+                    last_order = order;
+                    last_theorem = theorem;
+                }
             }
         }
+        Some((last_order.1, last_theorem, first_rank))
     }
     /// The add and erase events of declaration `origin`, if it has some (added in both directions or erased).
     fn events_of(&self, origin: Name) -> Option<&'a [DirEvent]> {
@@ -1418,13 +1436,19 @@ fn project_prefix(parent: u64, module: Name, private: bool, added: usize, instan
 impl Info {
     /// The modules whose entries declare namespace `n` (`namespacesExt`'s imported entries), in load order.
     pub fn namespace_modules(&mut self, n: Name) -> &[u32] {
+        self.index_namespaces();
+        self.namespace_modules.get(&n).map_or(&[], |ms| ms.as_slice())
+    }
+
+    /// Index the namespace entries added so far for [`Info::namespace_modules`]. A lanes build's zygote indexes them
+    /// before it forks, so that each lane's process inherits the index instead of building it.
+    pub fn index_namespaces(&mut self) {
         for i in self.namespace_indexed..self.added.len() {
             if let (m, Added::Namespace(x)) = &self.added[i] {
                 self.namespace_modules.entry(*x).or_default().push(*m);
             }
         }
         self.namespace_indexed = self.added.len();
-        self.namespace_modules.get(&n).map_or(&[], |ms| ms.as_slice())
     }
     fn capture_view(&self) -> View {
         View {

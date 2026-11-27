@@ -115,6 +115,20 @@ impl<C: Core> Elab<C> {
         let c = self.example_as_def(c);
         // `expandDeclId`'s `mkDeclName`: private in a module file unless `public` (`applyVisibility`).
         let name = self.file_decl_name(&c)?;
+        // `runTermElabM` elaborates the section variables before `elabMutualDef`'s `withoutModifyingEnv`, under
+        // `elabDeclaration`'s `withExporting (isExporting := scope.isPublic)`: what they record is kept. An error is the
+        // declaration's, reported where it elaborates them again.
+        self.reset();
+        let vars = self.scope.vars.clone();
+        let lctx = self.m.lctx();
+        let messages = self.messages.clone();
+        // `runTermElabM`'s universe names: the scope's.
+        let level_names = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
+        if self.with_exporting(self.scope.public, |me| me.elab_section_vars(&vars, vars.len())).is_err() {
+            self.messages = messages;
+        }
+        self.level_names = level_names;
+        self.m.set_lctx(lctx);
         self.reset();
         self.m.set_hidden(&[]);
         self.decl_name = name;
@@ -145,6 +159,8 @@ impl<C: Core> Elab<C> {
     /// in a discarded environment branch; its messages (compiler traces) stay, its constants and code go with the
     /// branch.
     pub(super) fn with_example_env(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        // The example's separate kernel queue can refer to declarations the enclosing command has published.
+        self.m.submit_pending_kernel_declarations()?;
         self.set_exporting(false);
         let entries = self.new_entries.len();
         let effects = std::mem::take(&mut self.effects);
@@ -171,7 +187,20 @@ impl<C: Core> Elab<C> {
         let outer = std::mem::replace(&mut self.in_example, true);
         let r = f(self);
         let r = r.and_then(|()| self.after_compilation());
+        // Check an elaborated example before discarding its environment. An example with elaboration
+        // errors already has its diagnostic.
+        let check = self.scope_option("debug.skipKernelTC").as_deref() != Some("true");
+        let r = r.and_then(|()| {
+            if !check || self.has_errors()? {
+                Ok(())
+            } else if self.m.opts().elab_async {
+                self.in_task_log(|me| me.report_command_kernel_refusals(0))
+            } else {
+                self.report_command_kernel_refusals(0)
+            }
+        });
         let made: Vec<Name> = self.effects.consts.iter().map(|c| c.name).chain(self.aux_decls.iter().map(|d| d.name)).collect();
+        let r = r.and(self.m.retract_declarations(&made));
         let r = r.and(branch.map_or(Ok(()), |epoch| self.retire_discarded(&made, epoch)));
         self.freeze_info_trees();
         self.freeze_diagnostics();

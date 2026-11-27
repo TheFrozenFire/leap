@@ -19,7 +19,7 @@ impl<C: Core> crate::elab::Elab<C> {
         let query = super::fun(rt, "Leap.queryEqns");
         let result = super::messages::run_frame(rt, &reference, crate::meta::Ctx(0), &[], |rt, spec| {
             let name = lean_name(&mut rt.host, name);
-            rt.call_borrowing(query, &[spec as u64, name as u64, bx(0) as u64])
+            rt.call_borrowing(query, &[spec.raw() as u64, name as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         }).map(|out| {
             if is_scalar(out.0) { return None; }
             let names = unsafe { ctor_get(out.0, 0) };
@@ -37,14 +37,14 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
     // `realizeConst` reports the realization's messages at the caller's reference (`setAllDiagRanges` at `getRef`).
     let core_reference = super::fun(rt, "Leap.coreReference");
     let reference = super::env::State(rt.call_borrowing(core_reference, &[ctx as u64])? as O);
-    let reference = super::syntax::of_lean(&mut rt.host, reference.0)?;
+    let reference = super::syntax::of_lean(&mut rt.host, reference.ref_handle())?;
     // Marked in the caller's environment, after what it went back from left (`with_core`).
     let mut marks = (0, 0, 0);
     let r = super::options::with_core(rt, ctx, state, |e| {
         marks = (e.effects.consts.len(), e.aux_decls.len(), e.replayed.len());
         let saved_ctx = e.m.lctx();
         let saved_transparency = e.m.transparency();
-        let saved_reference = reference.head_pos().map(|_| std::mem::replace(&mut e.reference, reference.clone()));
+        let saved_reference = reference.head_pos().map(|_| e.replace_ref(reference.clone()));
         e.m.set_lctx(crate::meta::Ctx(0));
         e.m.set_transparency(crate::meta::Transparency::Default);
         e.m.enter_depth();
@@ -52,7 +52,7 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         e.m.exit_depth();
         e.m.set_lctx(saved_ctx);
         e.m.set_transparency(saved_transparency);
-        if let Some(outer) = saved_reference { e.reference = outer; }
+        if let Some(outer) = saved_reference { e.replace_ref(outer); }
         r
     })?;
     let (consts, aux, replayed) = marks;
@@ -92,6 +92,7 @@ fn execute_reserved_name_action_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64])
     let name = native_name(&mut rt.host, a[0] as O);
     let core_env = unsafe { ctor_get(*cell_val(a[2] as O), 0) };
     if let Some(made) = rt.elab().realization_of(name) && super::env::hidden(rt, core_env, name) {
+        super::layers::prepare_caller(rt, a[2] as O)?;
         super::env::replayed_constants(rt, &made, a[2] as O);
         publish_congr_kinds(rt, a[2] as O, name)?;
         return Ok(io_ok(bx(0)) as u64);

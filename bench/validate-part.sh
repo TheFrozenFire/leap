@@ -9,6 +9,8 @@
 #                   MODULEs, of those modules and the project modules they import; after a warm-up build of P's
 #                   first guard module, which makes the VM-local caches the measured build reads; OUT/files/P/wall.json
 #                   has its wall time. With STOCK_WALL=1, also stock's wall time on this machine: files/P.stock-wall.json.
+#   guard-P MODULE... the landing guard's build of those modules of project P and the project modules they import,
+#                   unmeasured (no warm-up): OUT/files/P, files/P.log.
 #   full-pss-P      build all of P after a focused warm-up, for a paired probe of its peak memory and span.
 #   perf-P          repeat the given guard closure for project P after a warm-up build of it:
 #                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
@@ -24,15 +26,15 @@
 #                   free lists' integrity checked where cells are freed and taken, native code's inline allocation
 #                   included): OUT/heap-check/P, heap-check/P.log, and heap-check/P.report when the run reported a double
 #                   free or a write to a freed cell (it aborts the build) or a segmentation fault in the meta layer
-#   selfhost [TEST...] the toolchain leap builds itself (deps/ours with LeapMeta built over it, LEAP_TOOLCHAIN), and over
+#   selfhost [TEST...] the toolchain leap builds itself (deps/leap, LEAP_TOOLCHAIN), and over
 #                   it the Lean-test sample TESTs and Lean core's guard modules: OUT/selfhost/{tests,core}, or
 #                   OUT/selfhost/report when the toolchain did not build.
 #   interp          the interpreter as the reference tier: Aeneas's verification lines and the file build of Aeneas's
 #                   CoInd and its imports, with native code (the default) and with LEAP_NATIVE=off on the same VM:
 #                   OUT/interp/{native,off}/{verification,files}, and OUT/interp/ITEM.report (ITEM verification or
 #                   files) listing the outputs that differ between the two, measurements aside.
-#   fixtures        the elaborator's fixture suite (elab/tests/checkpoints.rs), or with MODULEs the tests of it so named:
-#                   OUT/fixtures/results.jsonl (a row per test run, and whether it passed), OUT/fixtures/TEST.report
+#   fixtures        the elaborator's fixture suite (elab/tests/checkpoints.rs) and its unit tests (`--lib --bins`), or
+#                   with MODULEs the tests of them so named: OUT/fixtures/results.jsonl (a row per test run, and whether it passed), OUT/fixtures/TEST.report
 #                   (a failed test's output), fixtures.log, and OUT/fixtures/build.report when the suite did not build.
 set -euo pipefail
 tree=$(cd "$1" && pwd)
@@ -91,6 +93,12 @@ case $part in
     ln -s "$s/verif-elab/$p-env" "$s/verif-elab/$p" "$s/verif-elab/baseline.jsonl" "$view/"
     "$tree/elab/verif-run.sh" "$view" "$out/verification" > "$out/verification-$p.log" 2>&1 || true
     rm -rf "$view"
+    ;;
+  guard-*)
+    # The landing guard's build of project P's modules, unmeasured: no warm-up build.
+    p=${part#guard-}
+    mkdir -p "$out/files"
+    file_build "$bin" "$p" "$out/files/$p" "$@"
     ;;
   files-*)
     p=${part#files-}
@@ -173,33 +181,28 @@ PY
     fi
     ;;
   selfhost)
-    # The toolchain leap builds itself: our Lean core and Lean (the published deps/ours) with LeapMeta built over them,
-    # whose artifacts, IR included, the runtime and the native library take every toolchain module from
-    # (LEAP_TOOLCHAIN); over it, the Lean-test sample (TESTs) and Lean core's guard modules. Reported, not among the items.
+    # The complete toolchain from this run's pinned data supplies the runtime and the parser bootstrap.
     d=$out/selfhost
     rm -rf "$d"
     mkdir -p "$d"
-    if [ ! -s "$s/deps/ours/format" ]; then
-      echo "no published set of our own Lean core (deps/ours)" > "$d/report"
+    if [ ! -s "$s/deps/leap/format" ]; then
+      echo "no published artifact toolchain (deps/leap)" > "$d/report"
       exit 0
     fi
-    LEAP_TOOLCHAIN=$s/deps/ours python3 -B "$tree/bench/file-build/dependencies.py" --deps "$s/deps/ours" "$d/leapmeta" leapmeta > "$d/leapmeta.log" 2>&1 || true
-    if [ ! -s "$d/leapmeta/set/format" ]; then
-      echo "LeapMeta's set over deps/ours did not build (leapmeta.log)" > "$d/report"
-      exit 0
-    fi
-    export LEAP_TOOLCHAIN=$d/leapmeta/set
+    export LEAP_TOOLCHAIN=$s/deps/leap
     if ! (cd "$tree/elab" && ./native.sh "$bin") > "$d/native.log" 2>&1; then
       echo "the native library did not build from the set (native.log)" > "$d/report"
       exit 0
     fi
-    # The Lean tests build over SCRATCH/deps/lean: a view of the shared data whose deps/lean is the set.
+    # Both Lean test runners use the same toolchain's declarations as the runtime.
     view=$(mktemp -d)
     trap 'rm -rf "$view"' EXIT
     for e in "$s"/*; do [ "${e##*/}" = deps ] || ln -s "$e" "$view/"; done
     mkdir "$view/deps"
-    for e in "$s"/deps/*; do [ "${e##*/}" = lean ] || ln -s "$e" "$view/deps/"; done
-    ln -s "$LEAP_TOOLCHAIN" "$view/deps/lean"
+    for e in "$s"/deps/*; do
+      case ${e##*/} in lean|ours) ;; *) ln -s "$e" "$view/deps/" ;; esac
+    done
+    for name in lean ours; do ln -s "$LEAP_TOOLCHAIN" "$view/deps/$name"; done
     SCRATCH=$view python3 -B "$tree/bench/lean-tests/run.py" build "$d/tests" 0/1 "$@" > "$d/tests.log" 2>&1 || true
     mapfile -t core < <(grep -v '^#' "$tree/bench/file-build/core-guards.txt")
     python3 -B "$tree/bench/file-build/dependencies.py" "$d/core" core "${core[@]}" > "$d/core.log" 2>&1 || true
@@ -210,7 +213,7 @@ PY
     mkdir -p "$d"
     # A target directory of its own: cargo's release build of leap-elab for the tests would replace the measured one in
     # target/release.
-    if (cd "$tree/elab" && cargo test --release -q --test checkpoints --no-run --target-dir target/fixtures &&
+    if (cd "$tree/elab" && cargo test --release -q --test checkpoints --lib --bins --no-run --target-dir target/fixtures &&
         ./native.sh target/fixtures/release/leap-elab) > "$d/build.log" 2>&1; then
       # The suite's temporary files (its fixture projects, and its run cache of a dependency snapshot per fixture module
       # set, tens of GB) in a directory of its own, removed when the part ends or is stopped (run_part's limit), and
@@ -232,6 +235,7 @@ PY
           --target-dir target/fixtures -- "$@") >> "$out/fixtures.log" 2>&1 || true
       }
       suite ${1:+--exact} "$@"
+      (cd "$tree/elab" && cargo test --release --lib --bins --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
       seen=0
       for round in 1 2 3; do
         new=$(tail -n +$((seen + 1)) "$requests")

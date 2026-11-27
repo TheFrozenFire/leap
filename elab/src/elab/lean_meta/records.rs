@@ -169,8 +169,10 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
             call(rt, "Leap.simpUnfoldEntries", None, args, true)?
         }
         Record::SimpThm { set, thm, proof, level_params, inv, keys: ks, priority, post, perm, rfl, scope } => {
+            // `mkSimpTheoremCore`'s `backwardRfl`: a `rfl` proof, or a proof by a `@[backward_defeq]` theorem.
+            let backward_rfl = *rfl || proof.is_some_and(|p| rt.elab().m.info().backward_defeq.contains(&p));
             let args = vec![nm(rt, *set), opt(rt, *thm), opt(rt, *proof), names(rt, level_params), keys(rt, ks)?,
-                nat(*priority), A::B(*post), A::B(*perm), A::B(*inv), A::B(*rfl), opt(rt, *scope)];
+                nat(*priority), A::B(*post), A::B(*perm), A::B(*inv), A::B(*rfl), A::B(backward_rfl), opt(rt, *scope)];
             call(rt, "Leap.simpThmEntries", Some(env), args, true)?
         }
         Record::GrindCases { set, cases, eager, scope } => grind(rt, env, *set, 0, *cases, *eager, bx(0), Vec::new(), &[], *scope)?,
@@ -347,6 +349,17 @@ pub(super) fn local_simp<C: Core>(rt: &mut Rt<H<C>>, set: Name, record: &Record)
     let (entries, _) = native(rt, env.0, record)?;
     let args = vec![nm(rt, set), A::O(entries)];
     let out = super::env::State(call(rt, "Leap.addLocalSimpEntry", Some(env.0), args, true)?);
+    let (env, index) = unsafe { (ctor_get(out.0, 0), unbx(ctor_get(out.0, 1))) };
+    super::env::carry(rt, env, &[index])
+}
+
+/// Apply a native erasure of declaration `decl` from simp set `set` to Lean's local extension state
+/// (`Leap.eraseLocalSimp`).
+pub(super) fn erase_local_simp<C: Core>(rt: &mut Rt<H<C>>, set: Name, decl: Name) -> R<()> {
+    let module = rt.elab().module;
+    let env = super::env::environment(rt, module)?;
+    let args = vec![nm(rt, set), nm(rt, decl)];
+    let out = super::env::State(call(rt, "Leap.eraseLocalSimp", Some(env.0), args, true)?);
     let (env, index) = unsafe { (ctor_get(out.0, 0), unbx(ctor_get(out.0, 1))) };
     super::env::carry(rt, env, &[index])
 }

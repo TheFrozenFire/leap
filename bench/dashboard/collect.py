@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""collect.py: the progress dashboard's collector. Scans the finished runs of the validation lane
-(~/code/leap-scratch/validate, with its full builds' wall times against stock's in stock-wall), the dependency lane
-(validate-deps) and the Lean test suite (lean-tests/runs), appends one record per run not yet collected to the append-only history
-~/sites/leap/data/history.ndjson, and regenerates the page from the whole history into the web root
-~/sites/leap/current (index.html beside this script, and data.json). Every lane runs it at its end; a first run
-backfills every finished run on disk. Reads nothing but those directories' boards and outputs."""
+"""collect.py: publish the progress dashboard from the validation, dependency, Mathlib check, Lean test suite, and
+Kernel Arena lanes under ~/code/leap-scratch, along with the kernel proof history and agent productivity.
+Append finished records to ~/sites/leap/data/history.ndjson and publish the page and its data in ~/sites/leap/current.
+The current spend reports and three-round memory summaries are read on each collection."""
 import fcntl, json, re, statistics, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -251,6 +249,62 @@ def deps(out):
             'commitTime': commit_time(sha), 'parts': parts}
 
 
+def lean_core_records(parts, seen):
+    """Declaration and IR compatibility on own imports, per package in each completed core or lean part.
+
+    The lane's owner map includes root modules and assigns LeanExport to Lean. The denominator is every module
+    the part planned. IR comparison can return true with proven renames in irDifference, or no verdict at all.
+    """
+    for when, run, part, revision in parts:
+        key = f'{run}/{part}'
+        if part not in ('core', 'lean') or ('lean-core', key) in seen:
+            continue
+        directory = closure_board.part_dir(run, part)
+        owners = json.loads(text(directory / 'owners.json') or '{}')
+        rows = closure_board.statuses(directory / 'status.jsonl')
+        if not owners or owners.keys() != rows.keys():
+            continue
+        packages = {}
+        for module, owner in owners.items():
+            row = rows[module]
+            counts = packages.setdefault(owner, {'total': 0, 'declarations': 0, 'ir': 0, 'irMeasured': 0})
+            own_imports = row['status'] == 'built' and row.get('onStandIns') is False
+            ir = row.get('irCompatible')
+            counts['total'] += 1
+            counts['declarations'] += own_imports and row.get('compatible') is True
+            counts['ir'] += own_imports and ir is True
+            counts['irMeasured'] += type(ir) is bool
+        yield {'source': 'lean-core', 'run': key, 'time': when, 'revision': revision, 'packages': packages}
+
+
+def mathlib_check(out):
+    rows = closure_board.statuses(out / 'status.jsonl')
+    ours = sum(r['status'] == 'built' and r.get('compatible') is True for r in rows.values())
+    return {'source': 'mathlib-check', 'run': out.name, 'time': iso(out / 'finished'),
+            'revision': text(out / 'revision').strip(), 'ours': ours, 'total': len(rows),
+            'culprits': text(out / 'culprits.txt').strip()}
+
+
+def memory_three_round():
+    """Paired peak PSS medians in GiB, indexed by the measured commit."""
+    for path in sorted((SCRATCH / 'memory-three-round').glob('*.json')):
+        r = json.loads(path.read_text())
+        when = commit_time(r['revision'])
+        if when and r['project'] in PROJECTS:
+            yield {**{k: r[k] for k in ('revision', 'project', 'measured', 'machine', 'note')}, 'time': when,
+                   'ours': r['ours']['medianGiB'], 'stock': r['stock']['medianGiB']}
+
+
+def daily_spend():
+    for path in sorted((SCRATCH / 'spend').glob('????-??-??.json')):
+        try:
+            r = json.loads(path.read_text())
+        except json.JSONDecodeError:  # The current day's report can be rewritten during collection.
+            continue
+        yield {'day': r['day'], 'hours': r['hours'], 'total': r['total'],
+               'groups': {k: v['dollars'] for k, v in r['groups'].items()}}
+
+
 def lean_tests(out):
     sha = text(out / 'revision').strip()
     rows = table(text(out / 'board.md')).get('', {})
@@ -406,6 +460,10 @@ def finished_runs():
         if RUN.match(d.name) and board.is_file() and \
                 ((d / 'finished').exists() or (str(d) not in pending and now - board.stat().st_mtime > DAILY_DONE)):
             yield 'deps', d, deps
+    for d in sorted((SCRATCH / 'mathlib-check').glob('*')):
+        status = d / 'status.jsonl'
+        if RUN.match(d.name) and (d / 'finished').is_file() and status.is_file() and status.stat().st_size:
+            yield 'mathlib-check', d, mathlib_check
     for d in sorted((SCRATCH / 'kernel-arena/runs').glob('*')):
         if RUN.match(d.name) and (d / 'finished').exists():
             yield 'arena', d, arena
@@ -433,6 +491,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         records = [json.loads(l) for l in text(HISTORY).splitlines() if l.strip()]
         seen = {(r['source'], r['run']) for r in records}
+        completed_parts = closure_board.completed_parts()
         with open(HISTORY, 'a') as history:
             for source, d, read in finished_runs():
                 if (source, d.name) in seen:
@@ -441,6 +500,9 @@ def main():
                 history.write(json.dumps(record, sort_keys=True) + '\n')
                 records.append(record)
                 print(f'collected {source} {d.name}')
+            for record in lean_core_records(completed_parts, seen):
+                history.write(json.dumps(record, sort_keys=True) + '\n')
+                records.append(record)
             for record in kernel_proof_records(seen):
                 history.write(json.dumps(record, sort_keys=True) + '\n')
                 records.append(record)
@@ -456,7 +518,7 @@ def main():
         # validation or completed part arrives.
         seen = {(r['source'], r['run']) for r in records}
         events = sorted([(v[0], 'validate', v) for v in closure_board.validations('aeneas')] +
-                        [(p[0], 'part', p) for p in closure_board.completed_parts()])
+                        [(p[0], 'part', p) for p in completed_parts])
         cache, validation, parts, latest = {}, None, [], None
         with open(HISTORY, 'a') as history:
             for when, kind, e in events:
@@ -483,9 +545,12 @@ def main():
             atomic_write(WEBROOT / 'aeneas-e2e.json', json.dumps(
                 {k: c[k] for k in ('validation', 'revision', 'sources', 'roots')}, indent=1) + '\n')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
-        data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e', 'kernel', 'arena', 'leaderboard', 'agents')}
+        data = {s: [r for r in records if r['source'] == s] for s in
+                ('validate', 'deps', 'lean-core', 'mathlib-check', 'tests', 'wall', 'e2e', 'kernel', 'arena', 'leaderboard', 'agents')}
         # Steps in a series that a change of what is measured made, not a change of speed (steps.json).
         data['steps'] = json.loads((HERE / 'steps.json').read_text())
+        data['memory-three-round'] = list(memory_three_round())
+        data['spend'] = list(daily_spend())
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
 

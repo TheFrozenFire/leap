@@ -15,8 +15,11 @@ use crate::syntax::Syntax;
 impl<C: Core> Elab<C> {
     /// Lean's `DefView.markDefEq`: a bare `:= rfl` prepends the global attribute, replacing explicit copies.
     pub(super) fn mark_defeq_syntax(&mut self, value: &Syntax, attrs: &mut Vec<Syntax>) {
+        let names = &self.m.st_ref().names;
         let rfl = value.kind() == self.k.decl_val_simple
-            && value.arg(1).ident_name().is_some_and(|n| self.m.st_ref().names.display(n) == "rfl")
+            && value.arg(1).ident_name().is_some_and(|n| {
+                names.find_str(Name::ANON, "rfl") == Some(names.erase_macro_scopes(n))
+            })
             && value.arg(2).args().iter().all(|a| a.nargs() == 0)
             && value.arg(3).nargs() == 0;
         if rfl {
@@ -185,13 +188,15 @@ impl<C: Core> Elab<C> {
                 _ => format!("{set_s}_proc"),
             };
             self.lean_attribute(decl, inst, &proc_attr)?;
-            // `Simprocs.addCore` takes the simproc out of `erased`: in the current scope's state for a local entry,
-            // in every state of the scope stack otherwise.
-            let layer = self.m.local_entry_layer();
-            self.scope.simproc_erasures.push((decl, false), layer);
-            if AttrKind::of(&inst.arg(0)) != AttrKind::Local {
-                for outer in &mut self.scopes {
-                    outer.saved.simproc_erasures.push((decl, false), layer);
+            if !self.in_file && set_s == "simp" {
+                // Update the default set's prefix overlay in the current scope for local entries, and in its
+                // saved scopes for global and scoped entries, as `ScopedEnvExtension` does.
+                let layer = self.m.local_entry_layer();
+                self.scope.simproc_erasures.push((decl, false), layer);
+                if AttrKind::of(&inst.arg(0)) != AttrKind::Local {
+                    for outer in &mut self.scopes {
+                        outer.saved.simproc_erasures.push((decl, false), layer);
+                    }
                 }
             }
             return Ok(());

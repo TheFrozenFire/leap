@@ -3,7 +3,7 @@
 //! combinators, which become nodes of the engine's [`Graph`]. Any parser built by composing combinators is
 //! read this way; a parser with its own `ParserFn` that is not one of the combinators becomes
 //! [`P::Unsupported`].
-use super::engine::{Antiquot, Arg, Ctx, First, Graph, Interp, Kinds, P, PInfo, Pid, St};
+use super::engine::{Antiquot, Arg, Ctx, First, Graph, Interp, Kinds, LeanParser, P, PInfo, Pid, St};
 use super::parsers::Src;
 use super::stx::{Info, Stx};
 use crate::env::Kind;
@@ -450,6 +450,7 @@ impl<'a, 'b> Eval<'a, 'b> {
             E::BigNat(_) => Err("big literal".into()),
             E::Str(i) => Ok(V::Str(self.src.ex().strs[i as usize].to_string().into())),
             E::Proj(_, i, s) => {
+                let i = i.small().ok_or("invalid projection index")?;
                 let v = self.eval(env, s)?;
                 self.proj(v, i)
             }
@@ -517,12 +518,18 @@ impl<'a, 'b> Eval<'a, 'b> {
 
     /// The node of the parser written in Lean `c` applied to `ps`, made once.
     pub(super) fn lean_parser(&mut self, c: Name, ps: Vec<Pid>) -> R<Pid> {
-        if let Some(&p) = self.g.lean_apps.get(&(c, ps.clone())) {
+        self.lean_application(LeanParser::Declaration(c), ps)
+    }
+
+    pub(super) fn lean_application(&mut self, parser: LeanParser, ps: Vec<Pid>) -> R<Pid> {
+        let key = (parser, ps);
+        if let Some(&p) = self.g.lean_apps.get(&key) {
             return Ok(p);
         }
-        let (h, info) = self.src.lean_eval(c, &ps).map_err(|e| format!("Lean parser {}: {e}", self.src.names().display(c)))?;
-        let p = self.g.add(P::Lean(h, c, Rc::new(info)));
-        self.g.lean_apps.insert((c, ps), p);
+        let (h, info) = self.src.lean_eval(parser, &key.1, self.g)
+            .map_err(|e| format!("Lean parser {}: {e}", self.src.names().display(parser.name())))?;
+        let p = self.g.add(P::Lean(h, parser.name(), Rc::new(info)));
+        self.g.lean_apps.insert(key, p);
         Ok(p)
     }
 

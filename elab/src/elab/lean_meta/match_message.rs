@@ -3,9 +3,12 @@ use super::*;
 use crate::elab::matcher::{Alt, Example, Pattern, Problem};
 use crate::expr::Expr;
 use lean_rt::interp::R as RuntimeResult;
+use lean_rt::typed::{Erased, Fun};
+use lean_rt::view::{Array, List, Nat, Prod};
+use lean_rt::views::{self as lean, FrameSpec, MatchAlt, MatchExample, MatchPattern, MatchProblem};
 
 impl<C: Core> Elab<C> {
-    pub(in crate::elab) fn stuck_match_message(&mut self, problem: &Problem) -> Result<String, String> {
+    pub(in crate::elab) fn throw_stuck_match(&mut self, problem: &Problem) -> R<()> {
         let reference = self.get_ref().clone();
         let lctx = self.m.mdecl(problem.g).lctx;
         let mut roots = vec![self.m.st().mvar(problem.g)];
@@ -25,16 +28,15 @@ impl<C: Core> Elab<C> {
         for example in &problem.examples {
             example_roots(&mut roots, example);
         }
-        let mut meta = Meta::enter(self).ok_or("match problem rendering requires the Lean meta layer")?;
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("match problem rendering requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, &reference, lctx, &roots, |rt, spec| {
             let problem = lean_problem(rt, problem)?;
-            let f = fun(rt, "Leap.stuckMatchMessage");
-            rt.call_borrowing(f, &[spec as u64, problem.borrow().raw() as u64, bx(0) as u64])
+            let id = fun(rt, "Leap.throwStuckMatch");
+            let f: Fun<(Obj<FrameSpec>, Obj<MatchProblem>, Erased), Obj> = rt.typed_fn(id);
+            rt.call_fn(f, (spec.to_owned(), problem, Erased))
         });
-        let result = result.map(|value| unsafe { str_ref(value.0) }.to_owned()).map_err(|ex| messages::ex_text(rt, &ex));
-        drop(meta);
-        result
+        result.map(|_| ())
     }
 }
 
@@ -68,72 +70,92 @@ fn example_roots(roots: &mut Vec<Expr>, example: &Example) {
     }
 }
 
-fn lean_problem<C: Core>(rt: &mut Rt<MetaHost<C>>, p: &Problem) -> RuntimeResult<Obj> {
+fn lean_problem<C: Core>(rt: &mut Rt<MetaHost<C>>, p: &Problem) -> RuntimeResult<Obj<MatchProblem>> {
     let alts: RuntimeResult<Vec<_>> = p.alts.iter().map(|alt| lean_alt(rt, alt)).collect();
-    let alts = Obj::list(alts?.into_iter());
+    let alts = Obj::<List<MatchAlt>>::list_of(alts?.into_iter());
     let goal = handles::mvar_name(&mut rt.host, p.g);
-    let vars = Obj::list(p.vars.iter().map(|&e| handles::expr(&mut rt.host, e)));
-    let examples = Obj::list(p.examples.iter().map(|e| lean_example(&mut rt.host, e)));
-    Ok(Obj::ctor(0, [goal, vars, alts, examples], 0))
+    let vars = Obj::<List<lean::Expr>>::list_of(p.vars.iter().map(|&e| handles::term(&mut rt.host, e)));
+    let examples = Obj::<List<MatchExample>>::list_of(p.examples.iter().map(|e| lean_example(&mut rt.host, e)));
+    Ok(Obj::<MatchProblem>::new(goal, vars, alts, examples))
 }
 
-fn lean_alt<C: Core>(rt: &mut Rt<MetaHost<C>>, alt: &Alt) -> RuntimeResult<Obj> {
-    let get_decl = fun(rt, "Lean.LocalContext.get!");
+fn lean_alt<C: Core>(rt: &mut Rt<MetaHost<C>>, alt: &Alt) -> RuntimeResult<Obj<MatchAlt>> {
+    let get_decl_id = fun(rt, "Lean.LocalContext.get!");
+    let get_decl: Fun<(Obj, Obj<lean::FVarId>), Obj> = rt.typed_fn(get_decl_id);
     let decls: RuntimeResult<Vec<_>> = alt.fvar_decls.iter().map(|&x| {
         let ctx = rt.elab().m.fdecl(x).home;
         let lctx = state::lean_lctx(rt, ctx)?;
         let id = handles::fvar_name(&mut rt.host, x);
-        owned(rt.call_borrowing(get_decl, &[lctx as u64, id.borrow().raw() as u64]))
+        rt.call_fn(get_decl, (lctx, id))
     }).collect();
-    let decls = Obj::list(decls?.into_iter());
+    let decls = Obj::<List<lean_rt::obj::Any>>::list_of(decls?.into_iter());
     let host = &mut rt.host;
-    let reference = unsafe { Obj::from_raw(syntax::to_lean(host, &Stx::missing())) };
-    let idx = Obj::scalar(alt.idx);
-    let rhs = handles::expr(host, alt.rhs);
-    let patterns = Obj::list(alt.patterns.iter().map(|p| lean_pattern(host, p)));
-    let constraints = Obj::list(alt.cnstrs.iter().map(|&(lhs, rhs)| {
-        Obj::ctor(0, [handles::expr(host, lhs), handles::expr(host, rhs)], 0)
+    let reference = Obj::scalar(0);
+    let idx = Obj::<Nat>::small(alt.idx);
+    let rhs = handles::term(host, alt.rhs);
+    let patterns = Obj::<List<MatchPattern>>::list_of(alt.patterns.iter().map(|p| lean_pattern(host, p)));
+    let constraints = Obj::<List<Prod<lean::Expr, lean::Expr>>>::list_of(alt.cnstrs.iter().map(|&(lhs, rhs)| {
+        Obj::pair(handles::term(host, lhs), handles::term(host, rhs))
     }));
-    let overlaps = Obj::array(alt.not_alt_idxs.iter().copied().map(Obj::scalar));
-    Ok(Obj::ctor(0, [reference, idx, rhs, decls, patterns, constraints, overlaps], 0))
+    let overlaps = Obj::<Array<Nat>>::array_of(alt.not_alt_idxs.iter().copied().map(Obj::<Nat>::small));
+    Ok(Obj::<MatchAlt>::new(reference, idx, rhs, decls, patterns, constraints, overlaps))
 }
 
-fn lean_pattern<C: Core>(host: &mut MetaHost<C>, pattern: &Pattern) -> Obj {
+fn lean_pattern<C: Core>(host: &mut MetaHost<C>, pattern: &Pattern) -> Obj<MatchPattern> {
     match pattern {
-        Pattern::Inaccessible(e) => Obj::ctor(0, [handles::expr(host, *e)], 0),
-        Pattern::Var(x) => Obj::ctor(1, [handles::fvar_name(host, *x)], 0),
+        Pattern::Inaccessible(e) => Obj::<MatchPattern>::inaccessible(handles::term(host, *e)),
+        Pattern::Var(x) => Obj::<MatchPattern>::var(handles::fvar_name(host, *x)),
         Pattern::Ctor(name, levels, params, fields) => {
-            let name = unsafe { Obj::from_raw(syntax::lean_name(host, *name)) };
-            let levels = Obj::list(levels.iter().map(|&u| handles::level(host, u)));
-            let params = Obj::list(params.iter().map(|&e| handles::expr(host, e)));
-            let fields = Obj::list(fields.iter().map(|p| lean_pattern(host, p)));
-            Obj::ctor(2, [name, levels, params, fields], 0)
+            let name = syntax::lean_name_owned(host, *name);
+            let levels = Obj::<List<lean::Level>>::list_of(levels.iter().map(|&u| handles::level(host, u)));
+            let params = Obj::<List<lean::Expr>>::list_of(params.iter().map(|&e| handles::term(host, e)));
+            let fields = Obj::<List<MatchPattern>>::list_of(fields.iter().map(|p| lean_pattern(host, p)));
+            Obj::<MatchPattern>::ctor_(name, levels, params, fields)
         }
-        Pattern::Val(e) => Obj::ctor(3, [handles::expr(host, *e)], 0),
+        Pattern::Val(e) => Obj::<MatchPattern>::val(handles::term(host, *e)),
         Pattern::ArrayLit(ty, elements) => {
-            let ty = handles::expr(host, *ty);
-            let elements = Obj::list(elements.iter().map(|p| lean_pattern(host, p)));
-            Obj::ctor(4, [ty, elements], 0)
+            let ty = handles::term(host, *ty);
+            let elements = Obj::<List<MatchPattern>>::list_of(elements.iter().map(|p| lean_pattern(host, p)));
+            Obj::<MatchPattern>::array_lit(ty, elements)
         }
         Pattern::As(x, pattern, h) => {
             let x = handles::fvar_name(host, *x);
             let pattern = lean_pattern(host, pattern);
             let h = handles::fvar_name(host, *h);
-            Obj::ctor(5, [x, pattern, h], 0)
+            Obj::<MatchPattern>::as_(x, pattern, h)
         }
     }
 }
 
-fn lean_example<C: Core>(host: &mut MetaHost<C>, e: &Example) -> Obj {
+fn lean_example<C: Core>(host: &mut MetaHost<C>, e: &Example) -> Obj<MatchExample> {
     match e {
-        Example::Var(x) => Obj::ctor(0, [handles::fvar_name(host, *x)], 0),
-        Example::Underscore => Obj::scalar(1),
+        Example::Var(x) => Obj::<MatchExample>::var(handles::fvar_name(host, *x)),
+        Example::Underscore => Obj::<MatchExample>::underscore(),
         Example::Ctor(name, fields) => {
-            let name = unsafe { Obj::from_raw(syntax::lean_name(host, *name)) };
-            let fields = Obj::list(fields.iter().map(|e| lean_example(host, e)));
-            Obj::ctor(2, [name, fields], 0)
+            let name = syntax::lean_name_owned(host, *name);
+            let fields = Obj::<List<MatchExample>>::list_of(fields.iter().map(|e| lean_example(host, e)));
+            Obj::<MatchExample>::ctor_(name, fields)
         }
-        Example::Val(e) => Obj::ctor(3, [handles::expr(host, *e)], 0),
-        Example::ArrayLit(es) => Obj::ctor(4, [Obj::list(es.iter().map(|e| lean_example(host, e)))], 0),
+        Example::Val(e) => Obj::<MatchExample>::val(handles::term(host, *e)),
+        Example::ArrayLit(es) => Obj::<MatchExample>::array_lit(Obj::<List<MatchExample>>::list_of(es.iter().map(|e| lean_example(host, e)))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn match_callbacks_have_their_typed_signatures() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = Meta::<crate::meta::Meta>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let render = fun(rt, "Leap.throwStuckMatch");
+            let _: Fun<(Obj<FrameSpec>, Obj<MatchProblem>, Erased), Obj> = rt.typed_fn(render);
+            let get = fun(rt, "Lean.LocalContext.get!");
+            let _: Fun<(Obj, Obj<lean::FVarId>), Obj> = rt.typed_fn(get);
+        }).unwrap().join().unwrap();
     }
 }

@@ -1,6 +1,7 @@
 # The dependency validation's mathlib part (deps-run.sh), the Mathlib closure Aeneas end to end waits on, and
-# compstark-deps over its set, restarted by
-# validate-deps.timer 10 minutes after each run ends. validate-deps-daily runs the other parts. Install with:
+# compstark-deps over its set, started by validate-deps.timer every three hours (a run still going skips a start; the
+# deps VM stops while idle in between, and the Mathlib check of each main head watches Mathlib meanwhile).
+# validate-deps-daily runs the other parts. Install with:
 # systemctl --user link ~/code/leap/bench/remote/validate-deps{,-daily}.{service,timer} && systemctl --user enable --now validate-deps.timer validate-deps-daily.timer
 [Unit]
 Description=leap dependency validation, mathlib and compstark-deps parts: the imports of CompPoly, CompStark and Aeneas built from source on Boat VMs

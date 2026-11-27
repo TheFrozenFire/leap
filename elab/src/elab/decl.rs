@@ -333,12 +333,7 @@ impl<C: Core> Elab<C> {
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
         let start = self.realization_start();
-        // Its records are the module's, as its constants are: in the engine and among the command's effects.
-        let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
-        let entries_layer = self.effects.entries.enter_layer(crate::record::MODULE_LAYER);
         let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(key, realize)));
-        self.effects.entries.leave_layer(entries_layer);
-        self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
@@ -359,7 +354,7 @@ impl<C: Core> Elab<C> {
         // The memoized realization replayed here: one a branch the environment left made is the module's again,
         // whether a Lean caller or the native elaborator asked.
         for &n in replayed.iter().flat_map(|made| made.iter()) {
-            self.restore_realization(n);
+            self.restore_held_realization(n);
         }
         r
     }
@@ -476,15 +471,25 @@ impl<C: Core> Elab<C> {
             .find(|a| self.m.check_declarations(&[a]).is_ok())
     }
 
-    /// Lean code's synchronous `addDecl` of `decls` that the kernel refused: `addAsAxiom`'s axiom published. A single
-    /// declaration stays for elaboration (Lean's main environment has its preliminary constant), the module's constant
-    /// being the axiom, which the kernel holds for it; a mutual block's only constant is the axiom. The refusal fails the
-    /// module only as the error Lean code logs. Return the published name for the Lean environment.
-    pub(crate) fn publish_refused(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>) -> R<Option<Name>> {
+    /// `addAsAxiom` for a rejected mutual declaration with no preliminary constant.
+    pub(super) fn publish_refused_mutual(&mut self, names: &[Name]) -> R<Option<Name>> {
+        let names: Vec<_> = names.iter().copied().filter(|&n| !self.m.sees_name_in_view(n)).collect();
+        let Some(axiom) = self.add_as_axiom(&names, None) else { return Ok(None) };
+        let name = axiom.name;
+        self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
+        Ok(Some(name))
+    }
+
+    /// Publish `addAsAxiom`'s replacements for a synchronous `addDecl` the kernel refused. A singleton's preliminary
+    /// constant stays for elaboration while the kernel holds its axiom.
+    pub(super) fn publish_refused(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>, mutual: bool) -> R<Option<Name>> {
         use crate::env::{Const, Kind};
         let names: Vec<Name> = decls.iter().map(|(c, _)| c.name).collect();
+        if mutual && decls.len() != 1 {
+            return self.publish_refused_mutual(&names);
+        }
         let at_type = match &decls[..] {
-            [(c, _)] if matches!(c.kind, Kind::Def { .. } | Kind::Thm { .. }) =>
+            [(c, _)] if !mutual && matches!(c.kind, Kind::Def { .. } | Kind::Thm { .. }) =>
                 Some(Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Axiom, unsafe_: false }),
             _ => None,
         };
@@ -631,25 +636,13 @@ impl<C: Core> Elab<C> {
         h
     }
 
-    /// The value of a `prio` (Lean's `evalPrio`): a numeral, `default`, `low`, `mid`, `high`, sums,
-    /// differences and parentheses.
-    pub(super) fn priority(&self, stx: &Syntax) -> R<u32> {
-        if let Some(a) = stx.atom_val() {
-            return match a {
-                "default" => Ok(1000),
-                "low" => Ok(100),
-                "mid" => Ok(500),
-                "high" => Ok(10000),
-                _ => a.parse().map_err(|_| crate::meta::Ex::Error(format!("invalid priority {a}").into())),
-            };
-        }
-        let args = stx.args();
-        match args {
-            [x] => self.priority(x),
-            [l, op, r] if op.atom_val() == Some("+") => Ok(self.priority(l)? + self.priority(r)?),
-            [l, op, r] if op.atom_val() == Some("-") => Ok(self.priority(l)?.saturating_sub(self.priority(r)?)),
-            [open, x, close] if open.atom_val() == Some("(") && close.atom_val() == Some(")") => self.priority(x),
-            _ => err("invalid priority"),
+    /// Lean's `evalPrio`: the priority `stx` with its macros expanded (`expandMacros`, which records them), a numeral.
+    pub(super) fn priority(&mut self, stx: &Syntax) -> R<u32> {
+        let e = self.expand_term_macros(stx)?;
+        let value = (e.kind() == self.k.num).then(|| e.arg(0).atom_val().and_then(super::syntax_cmds::decode_nat_lit)).flatten();
+        match value.and_then(|v| u32::try_from(v).ok()) {
+            Some(v) => Ok(v),
+            None => self.with_ref(&e, |_| err("unexpected priority")),
         }
     }
 
@@ -869,10 +862,17 @@ impl<C: Core> Elab<C> {
             "simp" => {
                 // The simp attribute's `erase`: a simproc's attribute erased, else the declaration from the set.
                 if self.is_simproc_decl(decl)? {
-                    self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
+                    if self.in_file {
+                        self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, attr, ident))?;
+                    } else {
+                        self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
+                    }
                 } else {
                     let (simp, depth) = (self.m.n("simp"), self.scopes.len());
-                    if !self.m.erase_simp(simp, decl, depth) {
+                    if self.m.erase_simp(simp, decl, depth) {
+                        // Lean code's `getSimpTheorems` reads the extension state the attribute's `erase` modifies.
+                        self.lean_meta_erase_local_simp(simp, decl)?;
+                    } else {
                         let key = self.m.st_ref().names.display(decl);
                         self.log_at(ident, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
                     }
@@ -1398,11 +1398,24 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    /// `elabHeaders` elaborates a hole at the declaration value's reference when the result type is omitted.
+    pub(super) fn elab_def_header_type(&mut self, ty: Option<&Syntax>, value: &Syntax) -> R<Expr> {
+        match ty {
+            Some(ty) => self.elab_type(ty),
+            None => {
+                let token = Syntax::with_info(crate::syntax::Node::Atom("_".into()), value.synth_info());
+                let hole = Syntax::node(self.k.hole, vec![token]);
+                self.elab_type(&hole)
+            }
+        }
+    }
+
     /// Lean's `runTermElabM` runs the declaration inside the successful
     /// `withAutoBoundImplicit` pass for its section variables.
     pub(super) fn with_section_vars<T>(&mut self, vars: &[Var], f: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
         let auto_implicit = self.m.opts().auto_implicit;
-        let (var_fvars, var_autos) = self.elab_section_vars(vars, vars.len())?;
+        // Under `elabDeclaration`'s `withExporting (isExporting := scope.isPublic)`, before the declaration's own view.
+        let (var_fvars, var_autos) = self.with_exporting(self.scope.public, |me| me.elab_section_vars(vars, vars.len()))?;
         let depth = if auto_implicit { var_autos.len() + 1 } else { 0 };
         self.with_section_depth(depth, |me| {
             let var_fvars = me.add_auto_bound_inferring_names(var_autos, var_fvars, &mut [])?;
@@ -1440,10 +1453,7 @@ impl<C: Core> Elab<C> {
         let short = [self.decl_short];
         let (((binder_ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound_forbidding(&short, |me| me.elab_binders_ex_then(&binders, |me, xs| {
             let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
-            let ty = match &ty_stx {
-                Some(t) => me.elab_type(t)?,
-                None => me.m.new_type_mvar(),
-            };
+            let ty = me.elab_def_header_type(ty_stx.as_ref(), val)?;
             me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
             me.synthesize(Postpone::No)?;
             Ok(((binder_ids, bfvars), ty))
@@ -1522,7 +1532,8 @@ impl<C: Core> Elab<C> {
         // `.auxDecl` (a tactic may apply it to a recursive goal). The parameters come after it, introduced again from the header (Lean's
         // `forallBoundedTelescope` with `cleanupAnnotations`), so that a parameter of the same name shadows it and
         // the value's binders have no `optParam`/`autoParam` annotations.
-        let (fun_local, body_lctx) = {
+        let proof_info = (fork && self.info.enabled).then(|| self.info.trees.len());
+        let (fun_local, fun_lctx, body_lctx) = {
             let short = self.decl_short;
             let t = self.m.instantiate_mvars(header);
             let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
@@ -1548,7 +1559,7 @@ impl<C: Core> Elab<C> {
                 self.add_local_var_info(id, x);
             }
             bfvars = xs;
-            (f, (clean != body_lctx).then_some(body_lctx))
+            (f, body_lctx, (clean != body_lctx).then_some(body_lctx))
         };
         // Under `Elab.async` the theorem's body is elaborated and added in a task (`elabAsync`), whose messages the
         // command reports after its own (attributes are applied on the main branch). The task's exception is among
@@ -1657,7 +1668,7 @@ impl<C: Core> Elab<C> {
             };
             this.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
         };
-        if let Some((lparams, ty)) = signature {
+        let result = if let Some((lparams, ty)) = signature {
             self.in_task_log(|me| rest(me).and_then(|mut proof| {
                 // `commitConst` requires the proof declaration to agree with the main branch's signature.
                 if proof.lparams != lparams {
@@ -1670,6 +1681,21 @@ impl<C: Core> Elab<C> {
                 }
                 proof.ty = ty;
                 proof.lparams = lparams;
+                if proof_info.is_some() {
+                    use super::info_tree::{Context, Elaborator, Made, Tree};
+                    // `addPreDefInfo`: the constant's binder is part of the proof branch.
+                    let levels: Vec<_> = proof.lparams.iter().map(|&n| me.m.st().lv.param(n)).collect();
+                    let term = me.m.st().cnst(decl_name, &levels);
+                    let selection = me.pre_def_ref(decl);
+                    let Made::Node(binder) = me.mk_term_info(Elaborator::Anonymous, &selection, term, None, None, true)
+                        else { unreachable!("a constant binder is not postponed") };
+                    me.info.trees.push(Tree::Context(Context::Command, Box::new(Tree::Node(binder, Vec::new()))));
+                    // `finishElab` also records the auxiliary local used for recursive references.
+                    if let Some(local) = fun_local {
+                        let term = me.m.st().fvar(local);
+                        me.add_term_info(decl_id, term, None, Some(fun_lctx), Elaborator::Anonymous, true);
+                    }
+                }
                 Ok(proof)
             }).or_else(|ex| {
                 me.log_exception(&ex)?;
@@ -1677,7 +1703,14 @@ impl<C: Core> Elab<C> {
             }))
         } else {
             rest(self)
+        };
+        if let Some(start) = proof_info {
+            use super::info_tree::{Context, Info, Tree};
+            let children = self.info.trees.split_off(start);
+            let body = Tree::Node(Info::AsyncBody { stx: val.clone() }, children);
+            self.info.trees.push(Tree::Context(Context::Command, Box::new(body)));
         }
+        result
     }
 
     /// `pushMain` checks a theorem's type once its body and section variables have been elaborated.

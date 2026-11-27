@@ -1,16 +1,16 @@
 import Lean
 import Lake.Load.Workspace
+-- Lake's DSL elaborators are builtin (`builtin_command_elab`): a `lakefile.lean` without Lake's cached configuration
+-- elaborates with those this program links and initializes.
+import Lake.DSL
 
 open Lean Lake
 
-/-- Resolve each build target's effective options in the same workspace Lake uses to build it, and whether Lake
-precompiles it. -/
-unsafe def main (args : List String) : IO Unit := do
-  let [targets, installPath] := args | throw <| IO.userError "expected the build module list and toolchain prefix"
+/-- The workspace in the current directory as Lake loads it, with the toolchain installed at `installPath`. -/
+unsafe def loadWorkspaceHere (installPath : String) : IO Workspace := do
   let sysroot := System.FilePath.mk installPath
   initSearchPath (System.FilePath.mk ((← IO.getEnv "LEAN_SYSROOT").getD installPath))
   enableInitializersExecution
-  let frontend ← getOptionDecls
   let elan? ← findElanInstall?
   let install ← LeanInstall.get sysroot (collocated := true)
   let lean? ← if (← IO.getEnv "LAKE_OVERRIDE_LEAN").bind envToBool? |>.getD false then
@@ -30,18 +30,84 @@ unsafe def main (args : List String) : IO Unit := do
     finally
       dir.unlock
   let some ws := ws? | throw <| IO.userError s!"could not load Lake workspace {wsDir}: {log}"
+  return ws
+
+/-- A module's effective options in the workspace Lake builds it in, each with whether the frontend declares it. -/
+def settingsJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
+  Json.arr <| mod.leanOptions.values.toArray.map fun (key, value) => Json.mkObj [
+    ("name", key.toString), ("value", toJson value),
+    ("frontend", frontend.contains (key.replacePrefix `weak .anonymous))]
+
+/-- Each build target's effective options in the same workspace Lake uses to build it, and whether Lake precompiles
+it: the modules listed in the file `targets`. -/
+unsafe def options (ws : Workspace) (targets : String) : IO Unit := do
+  let frontend ← getOptionDecls
   let mut rows := #[]
   for name in ← IO.FS.lines targets do
     let some mod := ws.findTargetModule? name.toName |
-      throw <| IO.userError s!"module {name} has no Lake target in {wsDir}"
-    let mut entries := #[]
-    for (key, value) in mod.leanOptions.values do
-      entries := entries.push <| Json.mkObj [
-        ("name", key.toString), ("value", toJson value),
-        ("frontend", frontend.contains (key.replacePrefix `weak .anonymous))]
+      throw <| IO.userError s!"module {name} has no Lake target in {ws.dir}"
     rows := rows.push (name, Json.mkObj [
-      ("settings", Json.arr entries),
+      ("settings", settingsJ frontend mod),
       ("package", toJson mod.pkg.id?),
       -- Lake compiles and loads the module natively (`precompileModules` on its library or package).
       ("precompile", toJson mod.shouldPrecompile)])
   IO.println (Json.mkObj rows.toList).compress
+
+/-- The Lake targets `specs` (the root package's default targets when there are none), as `lake build` resolves a
+target's name: an executable (its root module, and its file), a library (its modules: roots and globs), or a module.
+Each with its JSON row: its `target`, its `modules`, and `exe`, its root and file, for an executable. -/
+def resolveTargets (ws : Workspace) (specs : List String) : IO (Array (Json × Array Lake.Module)) := do
+  -- A target's name as Lake's command line reads it (`lake exe testfloat-check`).
+  let names := if specs.isEmpty then ws.root.defaultTargets.toList else specs.map stringToLegalOrSimpleName
+  names.toArray.mapM fun name => do
+    let row (mods : Array Lake.Module) (exe : Json) :=
+      (Json.mkObj [("target", name.toString), ("modules", toJson (mods.map (·.name))), ("exe", exe)], mods)
+    if let some exe := ws.findLeanExe? name then
+      return row #[exe.root] (Json.mkObj [("root", toJson exe.root.name), ("file", toJson exe.file.toString)])
+    if let some lib := ws.findLeanLib? name then
+      return row (← lib.getModuleArray) Json.null
+    if let some mod := ws.findTargetModule? name then
+      return row #[mod] Json.null
+    throw <| IO.userError s!"unknown target `{name}` in {ws.dir}"
+
+/-- The build plan's rows of `mod` and the workspace modules it imports, directly or not, that `done` lacks, in
+import order: each module's name, source file, package, header as Lake's build reads it (`Lean.parseImports'`: whether
+it is a module of the module system and its imports, those of the toolchain included) and options. A module is in
+`done` once its row is in `rows`; `visiting` holds those whose imports are being visited, an import cycle. -/
+partial def visit (ws : Workspace) (frontend : OptionDecls) (mod : Lake.Module)
+    (visiting : NameSet) : StateT (NameSet × Array Json) IO Unit := do
+  if (← get).1.contains mod.name then return
+  if visiting.contains mod.name then
+    throw <| IO.userError s!"import cycle at {mod.name}"
+  let header ← Lean.parseImports' (← IO.FS.readFile mod.leanFile) mod.leanFile.toString
+  for imp in header.imports do
+    if let some dep := ws.findModule? imp.module then
+      visit ws frontend dep (visiting.insert mod.name)
+  let file ← IO.FS.realPath mod.leanFile
+  modify fun (done, rows) => (done.insert mod.name, rows.push <| Json.mkObj [
+    ("name", toJson mod.name), ("file", toJson file.toString), ("package", toJson mod.pkg.id?),
+    ("module", toJson header.isModule), ("imports", toJson header.imports),
+    ("settings", settingsJ frontend mod),
+    -- Lake compiles and loads the module natively (`precompileModules` on its library or package).
+    ("precompile", toJson mod.shouldPrecompile)])
+
+/-- The build plan of the Lake targets `specs` (`resolveTargets`): the root package, the targets' rows, and the rows of
+their modules and of the workspace modules those import, directly or not, in import order (`visit`). -/
+unsafe def plan (ws : Workspace) (specs : List String) : IO Unit := do
+  let frontend ← getOptionDecls
+  let targets ← resolveTargets ws specs
+  let visitAll : StateT (NameSet × Array Json) IO Unit := do
+    for (_, mods) in targets do
+      for mod in mods do
+        visit ws frontend mod {}
+  let (_, _, rows) ← visitAll.run ({}, #[])
+  IO.println (Json.mkObj [("root", toJson ws.root.id?), ("targets", Json.arr (targets.map (·.1))),
+    ("modules", Json.arr rows)]).compress
+
+/-- `leap-lake-options options TARGETS PREFIX`: the options of the modules the file TARGETS lists (`options`);
+`leap-lake-options plan PREFIX TARGET…`: the build plan of the Lake targets (`plan`). PREFIX is the toolchain's
+installation. -/
+unsafe def main : List String → IO Unit
+  | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
+  | "plan" :: installPath :: specs => do plan (← loadWorkspaceHere installPath) specs
+  | _ => throw <| IO.userError "expected `options TARGETS PREFIX` or `plan PREFIX TARGET…`"

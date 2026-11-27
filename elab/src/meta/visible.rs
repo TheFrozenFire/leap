@@ -250,12 +250,12 @@ impl Meta {
     /// built on instances dropped.
     pub fn add_entry(&mut self, r: &crate::record::Record) {
         self.log_entry(r);
-        self.add_logged_entry(r);
+        self.add_logged_entry(self.record_layer, r);
     }
     /// Log record `r` for the meta layer's states of the current module (`crate::elab::lean_meta::log_record`) in
     /// the current layer, which has taken an entry once a Lean layer: Lean code sees its entries from now on, as
     /// Lean's `modifyEnv` on an extension puts them in the environment it makes.
-    pub fn log_entry(&mut self, r: &crate::record::Record) {
+    pub fn log_entry(&mut self, r: &crate::record::Record) -> crate::record::RecordLayer {
         let (names, modules) = (&self.st.names, self.modules.as_ref());
         crate::elab::lean_meta::log_record(|| {
             let modules = modules.expect("log_entry outside a module");
@@ -264,13 +264,14 @@ impl Meta {
         if self.record_layer != crate::record::MODULE_LAYER {
             self.layer_used = true;
         }
+        self.record_layer
     }
     /// `add_entry` of a record `log_entry` logged: in force for the rest of the run.
-    pub fn add_logged_entry(&mut self, r: &crate::record::Record) {
+    pub fn add_logged_entry(&mut self, layer: crate::record::RecordLayer, r: &crate::record::Record) {
         if let Some(added) = self.overlay_entries.last_mut() {
-            added.push((self.record_layer, r.clone()));
+            added.push((layer, r.clone()));
         }
-        self.add_held_entry(r);
+        self.take_entry(layer, r);
     }
     /// `add_entry` of a record whose entry Lean's extension state already holds (Lean code made it): in force
     /// natively, and not logged for the meta layer's states.
@@ -350,6 +351,9 @@ impl Meta {
     /// Elaborate the following declarations as declarations of `module`: see only its import closure and itself.
     /// Cross-declaration results that depend on what is visible (instance answers and candidates) are dropped.
     pub fn enter_module(&mut self, module: Name) {
+        // No environment layer of an earlier module can be selected again: its journals' entries, taken in that
+        // module's view, are settled before the view changes.
+        self.settle_record_layers();
         self.entries_changed();
         let modules = self.modules.as_mut().expect("enter_module without the snapshot's modules");
         let m = modules.index(module).unwrap_or_else(|| panic!("module {} not in the environment", self.st.names.display(module)));
@@ -407,7 +411,7 @@ pub(crate) fn alpha_eq(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rust
         (E::App(f, x), E::App(g, y)) => alpha_eq(st, f, g, seen) && alpha_eq(st, x, y, seen),
         (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => alpha_eq(st, t, u, seen) && alpha_eq(st, x, y, seen),
         (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => alpha_eq(st, t, u, seen) && alpha_eq(st, v, w, seen) && alpha_eq(st, x, y, seen),
-        (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && i == j && alpha_eq(st, x, y, seen),
+        (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && st.ex.proj_index_eq(i, j) && alpha_eq(st, x, y, seen),
         (E::MData(_, x), _) => alpha_eq(st, x, b, seen),
         (_, E::MData(_, y)) => alpha_eq(st, a, y, seen),
         (x, y) => st.same_leaf(x, y),

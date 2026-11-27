@@ -99,13 +99,15 @@ shared_roots() {
   fi
 }
 
-# of_roots ID: of the paths on stdin, those outside the shared data and those within VM ID's shared roots.
+# of_roots ID: of the paths on stdin, those outside the shared data and those within VM ID's shared roots. The kernel
+# data (~/code/leap-scratch/kernel-data, KERNEL_DATA and the kernel gate's inputs) is not shared data.
 of_roots() {
   local roots e r
   roots=$(shared_roots "$1")
   tr ' ' '\n' | while read -r p; do
     [ -n "$p" ] || continue
     case $p in
+      /home/agent/code/leap-scratch/kernel-data/*) echo "$p" ;;
       /home/agent/code/leap-scratch/*/*)
         r=${p#/home/agent/code/leap-scratch/}
         while read -r e; do [ "$r" = "$e" ] || [[ $r == "$e"/* ]] && { echo "$p"; break; }; done <<< "$roots" ;;
@@ -115,9 +117,10 @@ of_roots() {
 }
 
 # seeded_paths: of the seed paths on stdin, those a VM must have before its job: on a worker's own VM (REMOTE_VM) not the
-# shared data's, which the job's sync brings back when the worker removed them to free its disk.
+# shared data's, which the job's sync brings back when the worker removed them to free its disk (the kernel data is not
+# shared data).
 seeded_paths() {
-  if [ -n "${REMOTE_VM:-}" ]; then grep -v '^/home/agent/code/leap-scratch/' || true; else cat; fi
+  if [ -n "${REMOTE_VM:-}" ]; then awk 'index($0, "/home/agent/code/leap-scratch/") != 1 || index($0, "/home/agent/code/leap-scratch/kernel-data/") == 1'; else cat; fi
 }
 
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
@@ -129,7 +132,7 @@ seed_paths() {
     kernel-seed) ;;
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
       /home/agent/code/con-leche \
-      /home/agent/bench/arena/_build/tests/mathlib.ndjson ;;
+      /home/agent/code/leap-scratch/kernel-data/arena/_build/tests/mathlib.ndjson ;;
     *) echo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl /home/agent/code/leap-scratch/verif-elab/corpus.jsonl \
       /home/agent/code/leap-scratch/snap/mathlib /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
   esac
@@ -482,19 +485,23 @@ pool_keepalive() {
 # with vm-wake before working on it over ssh; remote-run's REMOTE_VM jobs resume it themselves (vm_up).
 IDLE_STOP=$R/idle-stop.txt
 
-# stop_idle: stop each pool VM and each VM of $IDLE_STOP that is idle, and record it in $R/stopped/ID; a lease takes a
-# stopped VM only when no running one is free, and vm_up resumes it. Idle means no lease held for 30 minutes (no slot
-# locked, its last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
+# stop_idle: stop each pool VM, each VM of $IDLE_STOP and each worker's own VM (worker_vms) that is idle, and record it
+# in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
+# its own with vm-wake ID before working on it over ssh). Idle means no lease held for 10 minutes on a pool VM, which a
+# lease resumes within minutes, and 30 on the others, whose workers also work on them over ssh (no slot locked, its
+# last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
 # session, job, systemd-run unit or build process running, a 5-minute load of at most 1), checked over ssh (at most
 # every 10 minutes per VM, $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
 # file with two hard links, /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
 stop_idle() {
-  local id lock last fd fds status
+  local id lock last fd fds status quiet
   mkdir -p "$R/stopped" "$R/idle-check"
-  for id in $(awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv") $(cat "$IDLE_STOP"); do
+  for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; cat "$IDLE_STOP"; worker_vms; } | awk '!seen[$0]++'); do
     [ ! -e "$R/stopped/$id" ] || continue
     last=$(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1} END {print t + 0}')
-    [ $(( $(date +%s) - last )) -ge 1800 ] || continue
+    quiet=1800
+    ! awk -v id="$id" '$1 == id {f = 1} END {exit !f}' "$R/pool.tsv" || quiet=600
+    [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -10 2>/dev/null)" ] || continue
     fds=()
     for lock in "$R/lock/$id" "$R/lock/$id".[0-9]*; do
@@ -510,7 +517,7 @@ stop_idle() {
       if [ "$status" = 1 ] && vm_ssh_for 30 "$id" 'p=/home/agent/.link-probe; rm -f $p $p.2; date > $p; ln $p $p.2' &&
         bo stop "$id" > /dev/null 2>&1; then
         touch "$R/stopped/$id"
-        say "stopped $id: idle for 30 minutes"
+        say "stopped $id: idle for $((quiet / 60)) minutes"
       fi
     fi
     for fd in "${fds[@]}"; do [ "$fd" = busy ] || exec {fd}>&-; done
@@ -820,8 +827,8 @@ SH
 # The host directories the kernel session's jobs read outside its worktrees and kernel-vm.sh's setup: the regress
 # suite's catalog witnesses (CATALOG_WITNESSES), official findings (OFFICIAL_FINDINGS), and the Arena's small tests
 # with their outcome files (ARENA).
-KERNEL_DATA=(/home/agent/code/langbench-eval/soundness-bugs/witnesses /home/agent/bench/official-kernel-findings
-  /home/agent/bench/arena/_build/tests/{tutorial,bugs,other,corner-cases,perf} /home/agent/bench/arena/tests)
+KERNEL_DATA=(/home/agent/code/langbench-eval/soundness-bugs/witnesses /home/agent/code/leap-scratch/kernel-data/official-kernel-findings
+  /home/agent/code/leap-scratch/kernel-data/arena/_build/tests/{tutorial,bugs,other,corner-cases,perf} /home/agent/code/leap-scratch/kernel-data/arena/tests)
 
 # sync_kernel_data ID: KERNEL_DATA on the VM at the same paths, when any of it changed since the last sync or is
 # missing on the VM.
@@ -873,6 +880,34 @@ shared_format_check() {
   [ "$want" = "$have" ] || { say "${1:0:12}'s exporter writes $want; generation $SHARED_PINNED of the shared data has $have"; return 1; }
 }
 
+# shared_adopt ID SHA: keep VM ID's copy of the shared data unchanged while another slot's job reads it. When that job
+# reads another generation than this process pinned, this process takes that generation instead, when SHA reads it
+# (shared_validation_check) and its pin was not handed down (REMOTE_SHARED_GENERATION: a validation's or a bisection's
+# jobs read the one generation; a regeneration's, the live working copy); otherwise it waits for the VM's other jobs
+# to end before its copy is synced.
+shared_adopt() {
+  local id=$1 sha=$2 onvm was fd said=
+  while vm_busy "$id"; do
+    onvm=$(awk '{print $1}' "$R/shared/$id" 2> /dev/null)
+    [ -n "$onvm" ] && [ "$onvm" != "$SHARED_PINNED" ] || return 0
+    if [ -z "${REMOTE_SHARED_GENERATION:-}" ] && [[ $onvm =~ ^[0-9]+$ ]] && [[ $SHARED_PINNED =~ ^[0-9]+$ ]]; then
+      was=$SHARED_PINNED
+      exec {fd}>> "$R/generations.lock"
+      flock "$fd"
+      if [ -d "$GENERATIONS/$onvm" ]; then echo "$onvm" > "$R/pins/$$"; SHARED_PINNED=$onvm; fi
+      exec {fd}>&-
+      if [ "$SHARED_PINNED" = "$onvm" ] && shared_validation_check "$sha" 2> /dev/null; then
+        say "reading generation $onvm of the shared data, which another job on $id reads"
+        return 0
+      fi
+      SHARED_PINNED=$was
+      echo "$was" > "$R/pins/$$"
+    fi
+    [ -n "$said" ] || { say "another job on $id reads generation $onvm of the shared data; waiting for it to end"; said=1; }
+    sleep 30
+  done
+}
+
 # shared_validation_check SHA: the full validation trains on the pinned snapshots as well as reading the exports.
 shared_validation_check() {
   shared_format_check "$1" || return 1
@@ -881,6 +916,15 @@ shared_validation_check() {
   have=$(python3 -B "$REMOTE_DIR/snap-schema.py" published "$GENERATIONS/$SHARED_PINNED") || return 1
   [ "$want" = "$have" ] ||
     { say "${1:0:12} expects snapshot schema $want; generation $SHARED_PINNED has $have"; return 1; }
+}
+
+# shared_restore: the working copy's shared data (shared.filter's) made the current generation's again, its files hard
+# links to the generation's, for a regeneration that wrote it and did not publish. Run it holding the write lock.
+shared_restore() {
+  local cur
+  cur=$(shared_generation)
+  (cd "$GENERATIONS/$cur" && rsync -aH --delete --filter="merge $REMOTE_DIR/shared.filter" --link-dest="$GENERATIONS/$cur/" \
+    ./ "$HOME/code/leap-scratch/")
 }
 
 # shared_regenerating: whether a regeneration of the shared data runs (shared-write holds its lock).

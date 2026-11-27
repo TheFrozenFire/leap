@@ -20,6 +20,14 @@ enum GuardKind {
     Alpha,
 }
 
+/// The options read by Lean's `evalDecideCore`.
+#[derive(Default)]
+pub(super) struct DecideConfig {
+    pub(super) kernel: bool,
+    pub(super) native: bool,
+    pub(super) revert: bool,
+}
+
 /// The pattern mismatch reported by `elabChange` for each caller.
 #[derive(Clone, Copy)]
 pub(super) enum ChangeError {
@@ -273,7 +281,7 @@ impl<C: Core> Elab<C> {
             return crate::meta::Ex::Error(self.msg(crate::md![first, MsgData::Hint(format!("{text}{list}"))]));
         }
         let msg = self.msg(crate::md![first]);
-        crate::meta::Ex::Error(self.with_message_hint(msg, tag_stx.clone(), text, suggestions))
+        crate::meta::Ex::Error(self.with_message_hint(msg, tag_stx.clone(), text.into(), suggestions))
     }
 
     /// Lean's `case` (`closed`) and `case'`: for each `tag hs*`, the goal it names (`findTag?`, the main goal for
@@ -741,84 +749,6 @@ impl<C: Core> Elab<C> {
         Ok(self.m.instantiate_mvars(t))
     }
 
-    /// Mathlib's `apply t at h`: `t`'s binders as metavariables up to the first whose type is `h`'s
-    /// (`forallMetaTelescopeReducingUntilDefEq`), the unassigned instance arguments synthesized where
-    /// they can be, then `note h := t ms h` with the old `h` cleared where possible; the other
-    /// metavariables are new goals.
-    pub(super) fn tac_apply_at(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let g = self.main_goal_pub(goals)?;
-        self.goal_type(g);
-        let new = self.with_synthesize(|me| {
-            let f = me.elab_term_for_apply(&stx.arg(1), super::Postpone::Yes)?;
-            let Some(n) = stx.arg(3).ident_name() else { return err("apply at: hypothesis expected") };
-            let Some((hx, fs)) = me.resolve_local(n) else { return err("apply at: unknown hypothesis") };
-            if !fs.is_empty() {
-                return err("apply at: unknown hypothesis");
-            }
-            let hid = me.m.fvar_id(hx);
-            let (hname, hty) = (me.m.local_name(me.m.lctx(), hid), me.m.fdecl(hid).ty);
-            let mut t = me.m.infer(f)?;
-            let mut ms = Vec::new();
-            let mut bis = Vec::new();
-            loop {
-                let (m1, b1, rest) = me.meta_telescope(t, 1)?;
-                if m1.len() != 1 {
-                    return err("apply at: the hypothesis is no argument of the term");
-                }
-                ms.push(m1[0]);
-                bis.push(b1[0]);
-                t = rest;
-                let mt = me.m.infer(m1[0])?;
-                if me.m.is_def_eq(mt, hty)? {
-                    break;
-                }
-            }
-            for (&m, &b) in ms.iter().zip(&bis) {
-                if b == BI::Inst && !me.m.is_assigned(me.mvar_id(m)) {
-                    let ty = me.m.infer(m)?;
-                    if let Ok(Some(v)) = me.m.synth_instance(ty) {
-                        me.m.is_def_eq(m, v)?;
-                    }
-                }
-            }
-            let mut args = ms[..ms.len() - 1].to_vec();
-            args.push(hx);
-            let v = me.m.st().apps(f, &args);
-            let vt = me.m.infer(v)?;
-            let vt = me.m.instantiate_mvars(vt);
-            let g2 = me.assert_hyp(g, hname, vt, v)?;
-            let (_, g3) = me.intro_n(g2, 1, &[hname], false, true)?;
-            let g4 = me.try_clear(g3, hid);
-            let mut new = vec![g4];
-            new.extend(ms[..ms.len() - 1].iter().map(|&m| me.mvar_id(m)));
-            Ok(new)
-        })?;
-        let new: Goals = new.into_iter().filter(|&m| !self.m.is_assigned(m)).collect();
-        goals.splice(0..1, new);
-        Ok(())
-    }
-
-    /// Mathlib's `beta_reduce (at loc)?` (`runDefEqTactic` with `Core.betaReduce`, no defeq
-    /// check): every head beta redex reduced, in the target or the hypotheses.
-    pub(super) fn tac_beta_reduce(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        self.with_location(&self.expand_location(&stx.arg(1)), goals, |el, hyp, gs| {
-            let g = el.main_goal_pub(gs)?;
-            let t = match hyp { Some(x) => el.m.fdecl(x).ty, None => el.goal_type(g) };
-            let t = el.m.instantiate_mvars(t);
-            let new = beta_reduce_all(el.m.st(), t);
-            if new != t {
-                gs[0] = if let Some(x) = hyp {
-                    el.replace_local_defeq(g, x, new)?.1
-                } else {
-                    let ng = el.new_goal_of(g, new);
-                    el.m.assign(g, ng);
-                    el.mvar_id(ng)
-                };
-            }
-            Ok(())
-        }, |_, _| err("beta_reduce failed"))
-    }
-
     /// `by_cases h : p`: `open Classical in refine if h : p then ?pos else ?neg` (`classical_cases`).
     pub(super) fn tac_by_cases(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
@@ -1004,68 +934,65 @@ impl<C: Core> Elab<C> {
         Ok((gp, gn))
     }
 
-    /// `decide` with its kernel and revert options (Lean's `evalDecideCore`): a closed target `p` by
-    /// `of_decide_eq_true (rfl : decide p = true)`, once `decide p` reduces to `true` at default
-    /// transparency; with `+kernel`, the kernel alone checks the reduction, of the proof as an auxiliary lemma.
+    /// Lean's `evalDecideCore`.
     pub(super) fn tac_decide(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let mut kernel = false;
-        let mut revert = false;
-        for item in stx.arg(1).arg(0).args() {
-            let it = item.arg(0);
-            let enabled = if it.kind() == self.k.pos_config_item {
-                true
-            } else if it.kind() == self.k.neg_config_item {
-                false
-            } else if it.kind() == self.k.val_config_item {
-                match it.arg(3).ident_name().map(|n| {
-                    let n = self.m.st().names.erase_macro_scopes(n);
-                    self.m.st_ref().names.display(n)
-                }).as_deref() {
-                    Some("true" | "Bool.true") => true,
-                    Some("false" | "Bool.false") => false,
-                    _ => return err("decide: boolean configuration value expected"),
-                }
-            } else {
-                return err("decide: configuration not supported");
-            };
-            match it.arg(1).ident_name().map(|n| {
-                let n = self.m.st().names.erase_macro_scopes(n);
-                self.m.st_ref().names.display(n)
-            }).as_deref() {
-                Some("kernel") => kernel = enabled,
-                Some("revert") => revert = enabled,
-                _ => return err("decide: configuration not supported"),
-            }
-        }
-        if revert {
+        let native = stx.kind() == self.k.tactic_native_decide;
+        let tactic = if native { "native_decide" } else { "decide" };
+        let mut config = self.decide_config(&stx.arg(1), goals, native)?;
+        config.native |= native;
+        if config.revert {
             let g = self.main_goal_pub(goals)?;
-            let mut g = self.mvar_cleanup(g)?;
-            let mut locals = Vec::new();
-            for x in self.m.ctx_fvars(self.m.mdecl(g).lctx) {
-                if self.aux_rec_name(x).is_some() {
-                    g = self.clear(g, x)?;
-                } else {
-                    locals.push(x);
-                }
-            }
-            goals[0] = self.revert(g, &locals, false)?.1;
+            let g = self.mvar_cleanup(g)?;
+            let locals = self.m.ctx_fvars(self.m.mdecl(g).lctx);
+            goals[0] = self.revert_clearing_aux(g, &locals, false)?.1;
         }
-        self.decide_core(kernel, goals)
+        self.decide_core(tactic, config, goals)
     }
 
-    fn decide_core(&mut self, kernel: bool, goals: &mut Goals) -> R<()> {
+    fn decide_core(&mut self, tactic: &str, config: DecideConfig, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let p = self.goal_type(g);
+        if config.kernel && config.native {
+            return self.throw_msg(format!("Tactic `{tactic}` failed: Cannot simultaneously set both `+kernel` and `+native`").into());
+        }
         let p = if self.m.st_ref().has_fvar(p) { self.zeta_reduce(p) } else { p };
-        if self.m.st_ref().has_mvar(p) {
-            return err("decide: expected type must not contain metavariables");
+        if self.m.st_ref().ex.has_any_mvar(p) {
+            return self.throw_msg(crate::md![
+                "Expected type must not contain metavariables", MsgData::indent_expr(p),
+            ]);
         }
         if self.m.st_ref().has_fvar(p) {
-            return err("decide: expected type must not contain free variables");
+            return self.throw_msg(crate::md![
+                "Expected type must not contain free variables", MsgData::indent_expr(p),
+                MsgData::Hint("Use the `+revert` option to automatically clean up and revert free variables".into()),
+            ]);
         }
+        let mark = self.m.num_mvars() as u32;
         let dec = self.mk_const_app("Decidable", &[], &[p]);
-        let Some(inst) = self.m.synth_instance(dec)? else { return err("decide: failed to synthesize Decidable") };
+        let Some(inst) = self.m.synth_instance(dec)? else {
+            return Err(self.inst_error(crate::meta::InstanceFailure::Missing, vec![dec], None));
+        };
         let d = self.mk_const_app("Decidable.decide", &[], &[p, inst]);
+        let value = if config.native {
+            let name = self.m.n(tactic);
+            let proof = self.native_decide_proof(name, p, d)?;
+            self.mk_const_app("of_decide_eq_true", &[], &[p, inst, proof])
+        } else {
+            self.build_decide_tactic_proof(g, config.kernel, p, inst, d)?
+        };
+        let unassigned = self.fresh_term_mvars(value, mark);
+        self.log_unassigned_and_abort(&unassigned)?;
+        if !self.m.checked_assign(g, value)? {
+            return self.throw_tactic_ex(tactic, g, crate::md![
+                "attempting to close the goal using", MsgData::indent_expr(value),
+                "\nthis is often due to an occurs-check failure",
+            ]);
+        }
+        goals.remove(0);
+        Ok(())
+    }
+
+    fn build_decide_tactic_proof(&mut self, g: u32, kernel: bool, p: Expr, inst: Expr, d: Expr) -> R<Expr> {
         let tru = self.mk_const_app("Bool.true", &[], &[]);
         if !kernel {
             let t = if self.m.transparency() == T::All { T::All } else { T::Default };
@@ -1089,6 +1016,7 @@ impl<C: Core> Elab<C> {
             let mut ps = Vec::new();
             self.collect_lparams_pub(p, &mut ps);
             let lps: Vec<Name> = self.level_names.iter().copied().filter(|n| ps.contains(n)).collect();
+            let saved = self.save_env();
             let made = self.module_aux_lemmas.len();
             let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false)?;
             // `mkAuxLemma` under `Elab.async := false`: the kernel's verdict on a new lemma is the tactic's, though our
@@ -1097,35 +1025,42 @@ impl<C: Core> Elab<C> {
                 let verdict = self.m.check_declarations(&[&c]);
                 self.m.retract_declarations(&[n])?;
                 if let Err(e) = verdict {
-                    self.m.take_kernel_report();
-                    return self.decide_kernel_failure(g, d, &e);
+                    let report = self.m.take_kernel_report();
+                    self.restore_env(&saved);
+                    return self.decide_kernel_failure(g, d, e, report.as_ref());
                 }
             }
             let us: Vec<crate::level::Level> = lps.iter().map(|&l| self.m.st().lv.param(l)).collect();
             v = self.m.st().cnst(n, &us);
         }
-        self.m.assign(g, v);
-        goals.remove(0);
-        Ok(())
+        Ok(v)
     }
 
     /// `doKernel`'s error when the kernel refuses the lemma: the kernel's exception when the elaborator reduces the
     /// instance to `true`, else `decide`'s diagnosis of the reduction.
-    fn decide_kernel_failure<A>(&mut self, g: u32, d: Expr, ex: &crate::meta::Ex) -> R<A> {
-        use crate::meta::msg_data::MsgData;
+    fn decide_kernel_failure<A>(
+        &mut self, g: u32, d: Expr, ex: crate::meta::Ex, report: Option<&crate::kernel::report::Report>,
+    ) -> R<A> {
+        use crate::meta::Ex;
+
         let tru = self.mk_const_app("Bool.true", &[], &[]);
-        let r = self.m.with_transparency(T::Default, |m| m.whnf(d))?;
-        if r == tru {
-            let decidable = self.m.n("Decidable");
-            let kernel = MsgData::Text(self.ex_text(ex));
-            return self.throw_msg(crate::md![
-                "Tactic `decide` failed. The elaborator is able to reduce the `", MsgData::ConstName(decidable),
-                "` instance, but the kernel fails with:\n", MsgData::indent_d(kernel)
-            ]);
+        let t = if self.m.transparency() == T::All { T::All } else { T::Default };
+        let reduced = self.m.with_transparency(t, |m| m.whnf(d));
+        if matches!(reduced, Ok(r) if r != tru) {
+            let goal = self.m.st().mvar(g);
+            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DecideFailed, args: vec![goal] };
+            return Err(Ex::Error(self.structured_message("decide: the proposition did not reduce to true".into(), msg)));
         }
-        let goal = self.m.st().mvar(g);
-        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DecideFailed, args: vec![goal] };
-        Err(crate::meta::Ex::Error(self.structured_message("decide: the proposition did not reduce to true".into(), msg)))
+        let kernel = match report {
+            Some(report) => self.kernel_refusal_exception(report)?,
+            None => ex,
+        };
+        let (Ok(_), Ex::Error(kernel)) = (reduced, &kernel) else { return Err(kernel) };
+        let decidable = self.m.n("Decidable");
+        self.throw_msg(crate::md![
+            "Tactic `decide` failed. The elaborator is able to reduce the `", MsgData::ConstName(decidable),
+            "` instance, but the kernel fails with:\n", MsgData::indent_d(MsgData::Captured(kernel.clone())),
+        ])
     }
 
     /// `generalize (h :)? e = x, … (at loc)?` (Lean's `evalGeneralize` and `generalizeHyp`): the
@@ -1213,7 +1148,7 @@ impl<C: Core> Elab<C> {
         }
         let true_intro = self.m.n("True.intro");
         let alts: [fn(&mut Self, &mut Goals) -> R<()>; 4] = [
-            |me, gs| me.decide_core(false, gs),
+            |me, gs| me.decide_core("decide", DecideConfig::default(), gs),
             |me, gs| me.tac_contradiction(gs),
             |me, gs| me.tac_rfl(gs),
             |me, gs| me.tac_assumption_pub(gs),
@@ -1572,16 +1507,4 @@ impl<C: Core> Elab<C> {
         goals.splice(0..1, new);
         Ok(())
     }
-}
-
-/// Lean's `Core.betaReduce`: every subterm that is a head beta redex reduced, the result again.
-fn beta_reduce_all(st: &mut crate::env::Store, e: Expr) -> Expr {
-    st.replace(e, &mut |st, sub, _| {
-        if st.is_head_beta_target(sub) {
-            let h = st.head_beta(sub);
-            Some(beta_reduce_all(st, h))
-        } else {
-            None
-        }
-    })
 }

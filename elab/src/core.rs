@@ -45,6 +45,11 @@ pub trait Core: 'static {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment;
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self;
     fn restore_realization(&mut self, inner: Self);
+    /// A module `root` of no constants whose imports are `imports` (each a module, public, all and meta), for a running
+    /// program's `importModules`: the native environment of its view, the view (as `Meta::module_view` gives it) and
+    /// its import order (`Meta::module_import_order`). An import not among the modules, or imports that reach the
+    /// build's current module, are refused.
+    fn import_root(&mut self, root: Name, imports: &[(Name, bool, bool, bool)], is_module: bool) -> Result<ImportRoot, ImportRootError>;
     /// The engine itself.
     fn engine(&mut self) -> &mut Meta;
     /// An engine of `of`'s names and known constants holding nothing else, to hold another engine's data while that
@@ -92,6 +97,9 @@ pub trait Core: 'static {
     fn sees_name(&self, n: Name) -> bool;
     /// The kernel's verdicts on the declarations `names` now: the pending declarations submitted, the checks waited
     /// for (`BuildKernel::finish`), and the refusals of `names` taken (the others stay for the module's kernel mark).
+    /// Submit the declarations waiting in this environment's kernel queue. Their diagnostics remain available
+    /// to the commands that declared them.
+    fn submit_pending_kernel_declarations(&mut self) -> R<()>;
     fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>>;
     /// The checked view of a rejected declaration, including when the kernel has no replacement.
     fn checked_kernel_replacement(&mut self, n: Name) -> R<Option<Option<Const>>>;
@@ -155,7 +163,11 @@ pub trait Core: 'static {
     fn compute_synth_order(&mut self, decl: Name, strict: bool, trace: bool) -> R<crate::meta::synth_order::SynthOrder>;
     /// Lean's synchronous `addDecl` check of declarations a command publishes next, with a kernel attached: checked
     /// once and kept by the kernel unless `retract_declarations` takes them back (`BuildKernel::check_tentative`).
-    fn check_declarations(&mut self, cs: &[&Const]) -> R<()>;
+    fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
+        self.check_declaration_batch(cs, false)
+    }
+    /// Check and keep a batch. An explicit mutual block contains precisely the submitted definitions.
+    fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool) -> R<()>;
     /// Take back declarations `check_declarations` checked that will not be published.
     fn retract_declarations(&mut self, names: &[Name]) -> R<()>;
     /// The current module's constants `names`, which Lean code that went back from their environments declares again:
@@ -179,18 +191,18 @@ pub trait Core: 'static {
     /// Lean's `modifyEnv` or `setEnv` in `MetaM`, which drops the `Meta` caches, the `synthInstance` cache among them.
     fn meta_env_modified(&mut self);
     /// Log a record for the meta layer's states of the current module, in force for Lean code from now on
-    /// (`Meta::log_entry`); `add_logged_entry` takes it up natively.
-    fn log_entry(&mut self, r: &crate::record::Record);
+    /// (`Meta::log_entry`); return the layer that takes it for `add_logged_entry`.
+    fn log_entry(&mut self, r: &crate::record::Record) -> crate::record::RecordLayer;
     /// `add_entry` of a record `log_entry` logged.
-    fn add_logged_entry(&mut self, r: &crate::record::Record);
+    fn add_logged_entry(&mut self, layer: crate::record::RecordLayer, r: &crate::record::Record);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
     fn add_held_entry(&mut self, r: &crate::record::Record);
     /// Take records in Lean environment layer `layer` from now on (`Meta::enter_record_layer`).
     fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool);
     /// Go back to the layer `enter_record_layer` left: whether the layer it entered took a record.
     fn leave_record_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool;
-    /// Take out the records of the layers Lean code dropped with their environments (`Meta::drop_record_layers`).
-    fn drop_record_layers(&mut self, dropped: &dyn Fn(crate::record::RecordLayer) -> bool);
+    /// Select the layers whose records the caller's environment sees.
+    fn select_record_layers(&mut self, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> bool;
     /// The records taken so far are the module's.
     fn settle_record_layers(&mut self);
     /// The layer a native scope's local entry is taken in from now on (`Meta::local_entry_layer`).
@@ -214,12 +226,14 @@ pub trait Core: 'static {
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
     /// `records` and the scoped extension views, until `exit_entries` brings the engine's back.
     fn enter_entries(&mut self, records: &[crate::record::Record], instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
-        hints: Option<&crate::info::UnificationHintView>,
+        hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
+    /// The project's options, which a command's scope options are set over.
+    fn project_opts(&self) -> Opts;
     fn reset_command_caches(&mut self);
     fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<crate::meta::SmartUnfoldingSaved>>;
     fn exit_smart_unfolding(&mut self, saved: Option<Box<crate::meta::SmartUnfoldingSaved>>);
@@ -424,10 +438,9 @@ pub trait Core: 'static {
     fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters);
     /// `Meta::switch_task_caches`.
     fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters);
-    fn process_postponed(&mut self, may_postpone: bool) -> bool;
     /// `processPostponed (mayPostpone := true) (exceptionOnFailure := true)`: retry the postponed level constraints,
     /// those still stuck staying postponed; the constraint `lhs =?= rhs` that fails, if one does.
-    fn retry_postponed_levels(&mut self) -> Option<(Level, Level)>;
+    fn retry_postponed_levels(&mut self, may_postpone: bool) -> R<Result<(), crate::meta::levels::PostponedFailure>>;
     /// The postponed level constraints, `lhs =?= rhs`.
     fn postponed_levels(&self) -> &[crate::meta::Postponed];
     fn replace_postponed_levels(&mut self, levels: Vec<crate::meta::Postponed>) -> Vec<crate::meta::Postponed>;
@@ -610,6 +623,21 @@ pub trait Core: 'static {
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name>;
 }
 
+/// Why [`Core::import_root`] refused a program's imports.
+pub enum ImportRootError {
+    /// A module not among the build's.
+    Unknown(Name),
+    /// The imports reach the build's current module.
+    Current(Name),
+}
+
+/// A running program's import root ([`Core::import_root`]).
+pub struct ImportRoot {
+    pub environment: crate::meta::realize::Environment,
+    pub view: Vec<(Name, bool)>,
+    pub order: Vec<(Name, bool)>,
+}
+
 /// The engine's records and scope `Core::enter_entries` replaced.
 pub struct EntriesSaved {
     entries: crate::meta::localinst::EntriesSnapshot,
@@ -636,6 +664,19 @@ impl Core for Meta {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment { Meta::realization_environment(self, imported) }
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
+    fn import_root(&mut self, root: Name, imports: &[(Name, bool, bool, bool)], is_module: bool) -> Result<ImportRoot, ImportRootError> {
+        let modules = self.modules.as_mut().expect("an import root without the build's modules");
+        let imports = imports.iter()
+            .map(|&(m, public, all, meta)| modules.index(m).map(|i| (i, public, all, meta)).ok_or(ImportRootError::Unknown(m)))
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(current) = modules.current && imports.iter().any(|&(i, ..)| modules.loaded(i).contains(current)) {
+            return Err(ImportRootError::Current(modules.name(current)));
+        }
+        let r = modules.add_module(root, &imports, is_module);
+        let visible = modules.visible(r);
+        let (view, order) = (modules.view(&visible), modules.import_order(r, &visible));
+        Ok(ImportRoot { environment: self.import_root_environment(root), view, order })
+    }
     fn engine(&mut self) -> &mut Meta { self }
     fn vacant(of: &Meta) -> Self { Meta::vacant(of) }
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
@@ -677,9 +718,9 @@ impl Core for Meta {
     fn sees_name(&self, n: Name) -> bool {
         Meta::sees_name(self, n)
     }
-    fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>> {
+    fn submit_pending_kernel_declarations(&mut self) -> R<()> {
         self.select_kernel_branch();
-        let Some(kernel) = self.kernel.as_mut() else { return Ok(Vec::new()) };
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
         if !self.kernel_pending.is_empty() || kernel.has_parked() {
             let pending = self.kernel_pending.iter().map(|&n| {
                 self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
@@ -687,6 +728,11 @@ impl Core for Meta {
             kernel.submit(&self.st, &self.env, &pending).map_err(crate::meta::Ex::error)?;
             self.kernel_pending.clear();
         }
+        Ok(())
+    }
+    fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>> {
+        self.submit_pending_kernel_declarations()?;
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(Vec::new()) };
         kernel.finish().map_err(crate::meta::Ex::error)?;
         Ok(kernel.take_refusals_of(&self.st, names))
     }
@@ -782,7 +828,7 @@ impl Core for Meta {
         self.aux.iter()
     }
     fn truncate_aux(&mut self, len: usize) {
-        self.aux.truncate(len);
+        Meta::truncate_aux(self, len);
     }
     fn register_structural_eqn(&mut self, name: Name, mut info: crate::env::StructuralEqnInfo) {
         info.ty = self.instantiate_mvars(info.ty);
@@ -886,7 +932,7 @@ impl Core for Meta {
             kernel.hold(&self.env, replacement.name, replacement);
         }
     }
-    fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
+    fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
         // without a kernel base. Both can elaborate commands that publish declarations.
         self.select_kernel_branch();
@@ -894,7 +940,7 @@ impl Core for Meta {
         let pending = self.kernel_pending.iter().map(|&n| {
             self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
-        kernel.check_tentative(&self.st, &self.env, &pending, cs).map_err(crate::meta::Ex::error)
+        kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual).map_err(crate::meta::Ex::error)
     }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
@@ -918,11 +964,11 @@ impl Core for Meta {
         self.environment_generation += 1;
         self.synth.change_view(("modifyEnv", self.environment_generation));
     }
-    fn log_entry(&mut self, r: &crate::record::Record) {
+    fn log_entry(&mut self, r: &crate::record::Record) -> crate::record::RecordLayer {
         Meta::log_entry(self, r)
     }
-    fn add_logged_entry(&mut self, r: &crate::record::Record) {
-        Meta::add_logged_entry(self, r)
+    fn add_logged_entry(&mut self, layer: crate::record::RecordLayer, r: &crate::record::Record) {
+        Meta::add_logged_entry(self, layer, r)
     }
     fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
         Meta::enter_record_layer(self, layer)
@@ -930,8 +976,8 @@ impl Core for Meta {
     fn leave_record_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool {
         Meta::leave_record_layer(self, outer)
     }
-    fn drop_record_layers(&mut self, dropped: &dyn Fn(crate::record::RecordLayer) -> bool) {
-        Meta::drop_record_layers(self, &dropped)
+    fn select_record_layers(&mut self, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> bool {
+        Meta::select_record_layers(self, visibility)
     }
     fn settle_record_layers(&mut self) {
         Meta::settle_record_layers(self)
@@ -970,7 +1016,7 @@ impl Core for Meta {
         }
     }
     fn enter_entries(&mut self, records: &[crate::record::Record], instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
-        hints: Option<&crate::info::UnificationHintView>,
+        hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved {
         let saved = EntriesSaved { entries: self.save_entries(), hints: self.hint_overlay.clone() };
         self.overlay_entries.push(Vec::new());
@@ -984,16 +1030,23 @@ impl Core for Meta {
         if let Some(hints) = hints {
             self.enter_hint_overlay(hints);
         }
+        for &(name, status) in reducibility {
+            self.info.red.insert(name, status);
+            self.info.red.add_extra(None, name, status);
+        }
+        if !reducibility.is_empty() {
+            self.reducibility_view_changed();
+        }
         saved
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
-        self.close_entry_journals(self.overlay_entries.len());
+        let hidden = self.close_entry_journal(self.overlay_entries.len());
         self.restore_entries(saved.entries);
         self.restore_hint_overlay(saved.hints);
         // The caller's entries go; what the native run added stays, also for an enclosing overlay.
         for (layer, r) in &added {
-            self.take_entry(*layer, r);
+            self.take_overlay_entry(*layer, r, hidden.sees(*layer));
         }
         if let Some(outer) = self.overlay_entries.last_mut() {
             outer.extend(added);
@@ -1004,6 +1057,9 @@ impl Core for Meta {
     }
     fn opts_mut(&mut self) -> &mut Opts {
         &mut self.opts
+    }
+    fn project_opts(&self) -> Opts {
+        self.project_opts
     }
     fn reset_command_caches(&mut self) {
         self.view_epoch += 1;
@@ -1373,15 +1429,8 @@ impl Core for Meta {
     fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters) {
         Meta::switch_task_caches(self, out)
     }
-    fn process_postponed(&mut self, may_postpone: bool) -> bool {
-        // Outside instance synthesis level constraints cannot be stuck (`isDefEqStuckEx` is off).
-        self.process_postponed_cfg(may_postpone).unwrap_or(false)
-    }
-    fn retry_postponed_levels(&mut self) -> Option<(Level, Level)> {
-        match self.retry_postponed(true) {
-            Ok(Err(crate::meta::levels::PostponedFailure::Constraint(lhs, rhs))) => Some((lhs, rhs)),
-            _ => None,
-        }
+    fn retry_postponed_levels(&mut self, may_postpone: bool) -> R<Result<(), crate::meta::levels::PostponedFailure>> {
+        self.retry_postponed_cfg(may_postpone)
     }
     fn postponed_levels(&self) -> &[crate::meta::Postponed] {
         &self.postponed

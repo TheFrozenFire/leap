@@ -196,6 +196,8 @@ impl<C: Core> Elab<C> {
         // `elabMutualDef`'s `checkAllDeclNamesDistinct` on `MutualClosure.main`'s pre-definitions, `let rec`s and `where`
         // declarations included.
         self.check_all_decl_names_distinct(&preds)?;
+        // Generalizing the predefinition types can turn a postponed universe equality into a definite failure.
+        self.finish_universe_constraints(true)?;
         let target = self.decl_name;
         if self.m.opts().trace_definition_body {
             let lctx = self.m.lctx();

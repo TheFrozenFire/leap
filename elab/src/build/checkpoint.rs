@@ -19,6 +19,10 @@ pub(super) struct Stripe {
 }
 
 impl Stripe {
+    /// Where a lane's process leaves what it learned about the runtime's functions for the zygote
+    /// (`lean_rt::learned`): a file per module, under the checkpoints.
+    pub(super) fn learned_dir(&self) -> PathBuf { self.dir.join("learned") }
+
     pub(super) fn from_env() -> Option<Self> {
         let text = std::env::var("LEAP_BUILD_STRIPE").ok()?;
         let (index, count) = text.split_once('/').expect("stripe INDEX/COUNT");
@@ -36,9 +40,9 @@ impl Stripe {
 
     /// The lane's plan: every selected module in build order (the imports it plans views and the meta layer for), and
     /// the scheduler that hands out the modules it builds or restores, besides those it `held` when it started.
-    pub(super) fn plan(&self, layout: &Layout, selected: &[bool], project: &Path, held: &[bool]) -> (Vec<usize>, Lane) {
+    pub(super) fn plan(&self, layout: &Layout, selected: &[bool], held: &[bool]) -> (Vec<usize>, Lane) {
         let order: Vec<usize> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).collect();
-        (order, Lane::new(self, layout, selected, project, held))
+        (order, Lane::new(self, layout, selected, held))
     }
 
     fn published(&self, k: usize) -> bool { published(&self.dir, k) }
@@ -104,77 +108,87 @@ impl Stripe {
     /// Import module `k`, `module`, from the artifact its status row `row` names.
     pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value) -> bool {
         let hash = crate::artifact::of_hex(row["artifact"].as_str().expect("a built module's artifact")).expect("an artifact hash");
-        // A checkpoint's artifacts come from another process's store, often another machine's.
-        let artifact = Artifact::open(&cx.artifacts.dir, &hash).unwrap_or_else(|e| panic!("{module}: {e}"));
-        artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
-        if artifact.header != cx.artifacts.header(k, artifact.header.origin)
-            || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return false; }
-        let section = |s| artifact.section(s).unwrap_or_else(|e| panic!("{module}: {e}"));
-        let output: ModuleData = serde_json::from_slice(section(Section::Module)).expect("module data");
-        if output.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {
-            return false;
-        }
-        let t0 = crate::instr::count_with_workers();
-        super::driver::enter_module(cx, module);
-        crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact, false).expect("read module entries");
-        let meta = &mut cx.e.m;
-        let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
-        let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-        let (st, consts, wf, structural) = crate::ingest::read_module_persisted(st, index, section(Section::Constants), FxHashMap::default());
-        meta.st = st;
-        for (n, mut w) in wf {
-            w.ty = meta.st.persist(w.ty).expect("persist well-founded type");
-            w.value = meta.st.persist(w.value).expect("persist well-founded value");
-            meta.env.wf.insert(n, w);
-        }
-        for (n, mut s) in structural {
-            s.ty = meta.st.persist(s.ty).expect("persist structural type");
-            s.value = meta.st.persist(s.value).expect("persist structural value");
-            meta.env.structural.insert(n, s);
-        }
-        let mut forms = FxHashMap::default();
-        for (key, form) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
-            for n in output.visibility[key].as_array().into_iter().flatten() {
-                forms.insert(crate::info::name(&mut meta.st.names, n), form);
-            }
-        }
-        let first = meta.env.len();
-        for c in consts {
-            let form = forms.get(&c.name).copied().unwrap_or(Exported::AsIs);
-            if !meta.adopt_const(&c, form) {
-                meta.add_const(c, form);
-            }
-        }
-        let t1 = crate::instr::count_with_workers();
-        // The kernel installs the module from its section, as the lane that built it committed it.
-        let (offset, len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
-        let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
-        meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(cx.artifacts.native(k), at)
-            .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
-        cx.artifacts.set_kernel(k, kernel_hash);
-        let meta = &mut cx.e.m;
-        meta.kernel_pending.clear();
-        let t2 = crate::instr::count_with_workers();
-        cx.e.restore_recursion(&output.recursion);
-        let meta = &mut cx.e.m;
-        for line in std::str::from_utf8(section(Section::Records)).expect("UTF-8 records").lines() {
-            let record = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(line)).expect("checkpoint record");
-            meta.add_held_entry(&record);
-        }
-        crate::elab::lean_meta::drop_records(module);
-        meta.entries_changed();
-        let entries = output.parser.as_array().expect("parser entries").iter()
-            .map(|entry| crate::parse::state::entry_of(&mut meta.st.names, entry).expect("parser entry")).collect();
-        cx.export.add(module.into(), Module { imports: output.imports, entries });
-        cx.renamed.insert(index, output.renames.iter().map(|(stock, ours)| {
-            (crate::info::name(&mut meta.st.names, stock), crate::info::name(&mut meta.st.names, ours))
-        }).collect());
-        cx.artifacts.set(k, hash, artifact.header.origin);
-        let [n, ingest, kernel, rest] = self.restores.get();
-        self.restores.set([n + 1, ingest + (t1 - t0), kernel + (t2 - t1), rest + (crate::instr::count_with_workers() - t2)]);
+        let Some([ingest, kernel, rest]) = restore_artifact(cx, k, module, &hash) else { return false };
+        let [n, i, kn, r] = self.restores.get();
+        self.restores.set([n + 1, i + ingest, kn + kernel, r + rest]);
         true
     }
+}
 
+/// Import module `k`, `module`, from its artifact `hash` in the build's store, which must be the artifact this build
+/// would make of it (its header and manifest the build's): the instructions it took (reading, the kernel section, the
+/// rest), or none when it is another's.
+pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate::artifact::Hash) -> Option<[u64; 3]> {
+    // An artifact the build did not make comes from another process's store, often another machine's.
+    let artifact = Artifact::open(&cx.artifacts.dir, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
+    artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+    if artifact.header != cx.artifacts.header(k, artifact.header.origin)
+        || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return None; }
+    let section = |s| artifact.section(s).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let output: ModuleData = serde_json::from_slice(section(Section::Module)).expect("module data");
+    if output.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {
+        return None;
+    }
+    let t0 = crate::instr::count_with_workers();
+    super::driver::enter_module(cx, module);
+    crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact, false).expect("read module entries");
+    let meta = &mut cx.e.m;
+    let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
+    let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
+    let (st, consts, wf, structural) = crate::ingest::read_module_persisted(st, index, section(Section::Constants), FxHashMap::default());
+    meta.st = st;
+    for (n, mut w) in wf {
+        w.ty = meta.st.persist(w.ty).expect("persist well-founded type");
+        w.value = meta.st.persist(w.value).expect("persist well-founded value");
+        meta.env.wf.insert(n, w);
+    }
+    for (n, mut s) in structural {
+        s.ty = meta.st.persist(s.ty).expect("persist structural type");
+        s.value = meta.st.persist(s.value).expect("persist structural value");
+        meta.env.structural.insert(n, s);
+    }
+    let mut forms = FxHashMap::default();
+    for (key, form) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
+        for n in output.visibility[key].as_array().into_iter().flatten() {
+            forms.insert(crate::info::name(&mut meta.st.names, n), form);
+        }
+    }
+    let first = meta.env.len();
+    for c in consts {
+        let form = forms.get(&c.name).copied().unwrap_or(Exported::AsIs);
+        if !meta.adopt_const(&c, form) {
+            meta.add_const(c, form);
+        }
+    }
+    let t1 = crate::instr::count_with_workers();
+    // The kernel installs the module from its section, as the lane that built it committed it.
+    let (offset, len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
+    meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(cx.artifacts.native(k), at)
+        .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
+    cx.artifacts.set_kernel(k, kernel_hash);
+    let meta = &mut cx.e.m;
+    meta.kernel_pending.clear();
+    let t2 = crate::instr::count_with_workers();
+    cx.e.restore_recursion(&output.recursion);
+    let meta = &mut cx.e.m;
+    for line in std::str::from_utf8(section(Section::Records)).expect("UTF-8 records").lines() {
+        let record = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(line)).expect("checkpoint record");
+        meta.add_held_entry(&record);
+    }
+    crate::elab::lean_meta::drop_records(module);
+    meta.entries_changed();
+    let entries = output.parser.as_array().expect("parser entries").iter()
+        .map(|entry| crate::parse::state::entry_of(&mut meta.st.names, entry).expect("parser entry")).collect();
+    cx.export.add(module.into(), Module { imports: output.imports, entries });
+    cx.renamed.insert(index, output.renames.iter().map(|(stock, ours)| {
+        (crate::info::name(&mut meta.st.names, stock), crate::info::name(&mut meta.st.names, ours))
+    }).collect());
+    cx.artifacts.set(k, *hash, artifact.header.origin);
+    Some([t1 - t0, t2 - t1, crate::instr::count_with_workers() - t2])
+}
+
+impl Stripe {
     /// Install published module `k` from its checkpoint `row` into `held`, restoring it from its artifact when it is built
     /// or stood in and `held` has every module of the build it imports: false when it is not installed, which leaves it
     /// to its importers' lanes to build again.
@@ -185,8 +199,7 @@ impl Stripe {
         if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) || !self.restore(cx, k, m, row) { return false; }
         held.present[k] = true;
         held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true;
-        cx.stock_parse.remove(m);
-        cx.visibility.remove(&layout.stock[k]);
+        if let Some(reference) = &mut cx.reference { reference.drop_module(m, layout.stock[k]); }
         cx.e.reset();
         true
     }
@@ -229,15 +242,17 @@ pub(super) struct Zygote<'a> {
     trace: fs::File,
     /// The kernel workers it forked.
     kernels: usize,
+    /// The modules whose processes' learned functions it took.
+    learned: rustc_hash::FxHashSet<String>,
 }
 
 impl<'a> Zygote<'a> {
-    pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], project: &Path, lanes: &super::recovery::Lanes,
+    pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], lanes: &super::recovery::Lanes,
                       held: &'a mut Held) -> Self {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
-        let (_, lane) = stripe.plan(layout, selected, project, &held.present);
+        let (_, lane) = stripe.plan(layout, selected, &held.present);
         let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
-        Zygote { cx, layout, stripe, lane, held, settled: vec![false; layout.names.len()], trace, kernels: 0 }
+        Zygote { cx, layout, stripe, lane, held, settled: vec![false; layout.names.len()], trace, kernels: 0, learned: Default::default() }
     }
 
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.
@@ -266,6 +281,35 @@ impl<'a> Zygote<'a> {
         }
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
         if installed { self.cx.e.m.st.ex.release_file_pages(); }
+        self.cx.e.m.info.index_namespaces();
+        self.absorb_learned();
+    }
+
+    /// Take what the processes that finished since learned about the runtime's functions, so that the processes forked
+    /// next inherit their declarations and prepared code instead of each resolving and preparing them again.
+    fn absorb_learned(&mut self) {
+        let dir = self.stripe.learned_dir();
+        let Ok(files) = fs::read_dir(&dir) else { return };
+        let mut modules = Vec::new();
+        let mut learned = Vec::new();
+        for file in files {
+            let path = file.expect("a learned file").path();
+            let Some(m) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "bin")) else { continue };
+            if self.learned.contains(m) { continue; }
+            let bytes = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let rows: Vec<lean_rt::learned::Learned> = bincode::deserialize(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            learned.extend(rows);
+            self.learned.insert(m.to_string());
+            modules.push(m.to_string());
+        }
+        if modules.is_empty() { return; }
+        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+        let (added, prepared) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned);
+        let unit = serde_json::json!({"unit": format!("learned-{}", self.learned.len()), "module": null, "stage": "restore",
+            "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
+            "after": modules.iter().map(|m| format!("{m}/write")).collect::<Vec<_>>(), "resource": "zygote"});
+        std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+        eprintln!("[learned] {} modules' processes: {added} declarations, {prepared} functions prepared", modules.len());
     }
 
     /// Claim for lane `lane` the ready module of highest priority whose imports are settled: false when there is none.
@@ -425,7 +469,7 @@ impl Watch {
 }
 
 impl Lane {
-    fn new(stripe: &Stripe, layout: &Layout, selected: &[bool], project: &Path, held: &[bool]) -> Self {
+    fn new(stripe: &Stripe, layout: &Layout, selected: &[bool], held: &[bool]) -> Self {
         let n = layout.names.len();
         let imports: Vec<Vec<usize>> = layout.imports.iter().map(|is| is.iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps).collect()).collect();
         let mut importers = vec![Vec::new(); n];
@@ -435,8 +479,7 @@ impl Lane {
         let mut priority = vec![0u64; n];
         for k in (layout.deps..n).rev() {
             if !selected[k] { continue; }
-            let source = project.join(layout.names[k].replace('.', "/")).with_extension("lean");
-            let weight = fs::metadata(&source).map_or(1, |m| m.len().max(1));
+            let weight = fs::metadata(&layout.files[k]).map_or(1, |m| m.len().max(1));
             priority[k] = weight + importers[k].iter().map(|&d| priority[d]).max().unwrap_or(0);
         }
         let mut lane = Lane { selected: selected.to_vec(), priority, owned: vec![false; n], local: held.to_vec(),

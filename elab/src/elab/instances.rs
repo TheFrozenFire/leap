@@ -165,7 +165,13 @@ impl<C: Core> Elab<C> {
         if AttrKind::of(&d.arg(0)) == AttrKind::Scoped && self.scope.ns.is_anon() {
             return self.with_ref(c, |_| err("Scoped attributes must be used inside namespaces"));
         }
-        let priority = if d.arg(2).nargs() > 0 { self.priority(&d.arg(2).arg(0).arg(3))? } else { 1000 };
+        // `expandOptNamedPrio`, under `elabDeclaration`'s `withExporting (isExporting := scope.isPublic)`.
+        let priority = if d.arg(2).nargs() > 0 {
+            let prio = d.arg(2).arg(0).arg(3);
+            self.with_exporting(self.scope.public, |me| me.priority(&prio))?
+        } else {
+            1000
+        };
         let numeral = Syntax::node(self.k.num, vec![Syntax::atom(&priority.to_string())]);
         let param = Syntax::node(self.k.null, vec![numeral]);
         let kind = self.m.n("Lean.Parser.Attr.instance");
@@ -181,7 +187,9 @@ impl<C: Core> Elab<C> {
         let sig = d.arg(4);
         // The previous declaration's name is hidden until the next one sets its own.
         self.m.set_hidden(&[]);
-        let name = self.without_modifying_quot(|me| me.mk_instance_name(sig.arg(0).args(), &sig.arg(1).arg(1)))?;
+        // `elabMutualDef` makes the view exporting when the declaration is inferred public.
+        let exporting = !self.decl_private(&mods);
+        let name = self.without_modifying_quot(|me| me.mk_instance_name(sig.arg(0).args(), &sig.arg(1).arg(1), exporting))?;
         if tracing {
             let full = self.m.st().names.append(self.scope.ns, name);
             let input = Syntax::node(self.k.null, vec![d.arg(1), Syntax::ident(full), declared.clone()]);
@@ -224,10 +232,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkInstanceName`: the binders and type elaborated on their own (with the section variables, as
-    /// `runTermElabM` has them), named by `mkBaseNameWithSuffix "inst"`, and made unused in the current namespace
+    /// `runTermElabM` has them; `exporting` as the declaration's view is made), named by `mkBaseNameWithSuffix "inst"`, and made unused in the current namespace
     /// (`mkUnusedBaseName`). The elaboration leaves nothing behind (`set savedState`), auxiliary declarations
     /// included.
-    fn mk_instance_name(&mut self, binders: &[Syntax], ty: &Syntax) -> R<Name> {
+    fn mk_instance_name(&mut self, binders: &[Syntax], ty: &Syntax, exporting: bool) -> R<Name> {
         // `runTermElabM`: a fresh elaboration, nothing of the command before it cached (its own names were hidden).
         self.reset();
         self.scope.sync(&mut self.m);
@@ -235,6 +243,11 @@ impl<C: Core> Elab<C> {
         let info = std::mem::take(&mut self.info);
         self.info.enabled = info.enabled;
         let aux_gen = (self.aux_name_base, self.aux_name_idx, self.command_aux_name_idx, std::mem::take(&mut self.aux_name_parents));
+        // `runTermElabM` names auxiliary declarations, a matcher of the type say, on the command's generator (prefix
+        // `_private.M.0`): under exporting, a type that needs a new one fails and the name is the fresh `inst`.
+        self.aux_name_base = self.mk_private_name(Name::ANON);
+        self.aux_name_idx = self.command_aux_name_idx;
+        let exporting = self.replace_exporting(exporting);
         let saved_errors = std::mem::take(&mut self.errors);
         let lctx = self.m.lctx();
         let univs = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
@@ -265,6 +278,7 @@ impl<C: Core> Elab<C> {
                 self.add_scope(inst, k)
             }
         };
+        self.set_exporting(exporting);
         let result = self.unused_base_name(name);
         self.restore_elab(&saved);
         self.m.set_lctx(lctx);
