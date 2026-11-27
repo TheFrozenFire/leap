@@ -338,7 +338,7 @@ impl Meta {
             }
             E::Nat(k) => out.extend([9, k as u32, (k >> 32) as u32]),
             E::Proj(s, i, x) => {
-                out.extend([12, s.0, i]);
+                out.extend([12, s.0, i.small()?]);
                 self.ser(x, out, vars, lvars)?;
             }
             E::BigNat(_) | E::Str(_) | E::MData(..) => return None,
@@ -437,7 +437,7 @@ impl Meta {
                 let s = Name(next(p));
                 let i = next(p);
                 let x = self.deser(t, p, vars, lvars);
-                self.st.mk(E::Proj(s, i, x))
+                self.st.proj(s, i, x)
             }
             _ => unreachable!("instance cache: bad token"),
         }
