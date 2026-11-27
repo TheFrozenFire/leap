@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # REMOTE_VM=VM land: land this checkout's HEAD on origin/main, building and testing on VM, the caller's own Boat VM.
-# Merges origin/main into it, checks that the merged tree builds (`remote-run true`: the incremental development build
-# on VM), runs the compatibility guard (guards.sh, its Lean-test sample against that main head) and then the
-# elaborator's unit tests (`cargo test --release --lib --bins` in elab, on VM too; a test failing on that main head too
-# only warns), and pushes HEAD to main. The fixture suite (elab/tests/checkpoints.rs, whose builds make dependency
-# snapshots) is not a landing check: validation runs it on each validated head. If main moves, merges again and repeats the compile check when the
-# new commits change source or build files. Speed and memory are not landing checks: validation measures each batch of
-# landings, and its bisector names the commit behind a regression.
-# When the landing changes the module exports' format (export-format.py), re-exports them and rebuilds the four shared
-# snapshots (export-snapshots.sh); otherwise, when it changes the snapshot's data types, rebuilds the snapshots whole
-# from the published exports (snap-rebuild.sh); in both cases with the landed elaborator, before returning. When it
-# changes the module artifacts' format (artifact-format.py), makes the projects' dependency sets with the candidate
-# before the guard (deps-sets.sh, hours), which the guard's builds read, and publishes them after the push. Needs a clean checkout: the guard sees what the checkout has,
+# Merges origin/main into it, runs the compatibility guard on VM (guards.sh: the merged tree's build, then at once the
+# projects' guard modules' builds and the Lean-test sample), and pushes HEAD to main. What needs building once per main
+# head (the full suites: Lean core's modules, the elaborator's unit tests, the sample's results on main) comes from the
+# central lanes, validation of each main head above all, not from a landing: validation runs the fixture suite
+# (elab/tests/checkpoints.rs) and the unit tests on each validated head. If main moves, merges again and repeats the
+# compile check when the new commits change source or build files. Speed and memory are not landing checks: validation
+# measures each batch of landings, and its bisector names the commit behind a regression.
+# Main never expects shared data that no published generation has: when the landing changes the module exports' format
+# (export-format.py), it re-exports them and rebuilds the four shared snapshots (export-snapshots.sh), and otherwise,
+# when it changes the snapshot's data types, rebuilds the snapshots whole from the published exports (snap-rebuild.sh),
+# with the candidate, under the shared data's write lock (shared-write's) before the push, and publishes the generation
+# right after it. When it changes the module artifacts' format (artifact-format.py), it makes the projects' dependency
+# sets with the candidate before the guard (deps-sets.sh, hours), which the guard's builds read, and publishes them in
+# that generation too. Needs a clean checkout: the guard sees what the checkout has,
 # the push only what is committed. Exits nonzero, saying why, on a merge conflict, a failed check or
 # a push rejected for another reason.
 # The whole script is one compound command, which bash reads in full before running it: an update of this file
@@ -26,7 +28,7 @@ cd "$(git rev-parse --show-toplevel)"
 dirty=$(git status --porcelain)
 [ -z "$dirty" ] || { echo "land: commit or remove these first:"; echo "$dirty"; exit 1; } >&2
 # What frees a worker's VM for a landing (WORKER-RULES.md, 'Your VM').
-free_disk="on a large VM, delete ~/code/leap-scratch/{term-elab,snap,pgo} unless your own work reads them (jobs don't re-sync them), and leftovers: ~/code/leap-scratch/build-cache, ~/leap-cache/{startup,guard-target,term-index}, /tmp/leap-* and /tmp/land-base.*"
+free_disk="on $REMOTE_VM only (your own VM), delete leftovers: ~/code/leap-scratch/build-cache, ~/leap-cache/{startup,guard-target,term-index}, /tmp/leap-* and /tmp/land-base.*, and the builds of your own checkouts you no longer use; never the rest of ~/code/leap-scratch (the shared data, which jobs read) and nothing on a pool VM; if that is not enough, ask infra"
 sources='\.(rs|lean)$|(^|/)(Cargo\.(toml|lock)|build\.rs|lakefile\.(lean|toml)|lake-manifest\.json|lean-toolchain)$'
 # merge: merge origin/main into HEAD. A merge that fails leaves the checkout as it was: one that stopped on conflicts
 # is aborted, and tracked files changed since land began (land's checkout is clean then) stop it before merging.
@@ -58,49 +60,16 @@ sets() {
   env -u REMOTE_VM "$remote/deps-sets.sh" "$1" "$staged" ||
     { echo "land: making the dependency sets failed (above); run land again to resume it" >&2; exit 1; }
 }
-# tests_regressions: after the candidate's tests failed, its failing tests run on the main head it merged (a worktree
-# of its own); land fails on a test that passes there or does not exist there, and warns of those failing there too,
-# so that a test red on main blocks no landing.
-tests_regressions() {
-  local failed t base base_log regressed=() still=()
-  mapfile -t failed < <(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$tests_log" | sort -u)
-  if [ "${#failed[@]}" = 0 ]; then
-    tail -40 "$tests_log"
-    echo "land: the elaborator's tests did not build or run (above); fix them and run land again" >&2
-    return 1
-  fi
-  echo "land: ${#failed[@]} tests failed; running them on main ${checked:0:12}" >&2
-  base=$(mktemp -d /tmp/land-base.XXXXXX) base_log=$(mktemp)
-  git worktree add -q --detach "$base" "$checked"
-  (cd "$base/elab" && "$remote/remote-run" cargo test --release --lib --bins -- --exact "${failed[@]}") > "$base_log" 2>&1 || true
-  # A test that failed for want of disk failed through the VM, on either side: the landing stops instead of warning.
-  if grep -qE 'No space left on device|os error 28|StorageFull' "$tests_log" "$base_log"; then
-    git worktree remove --force "$base"
-    rm -f "$base_log"
-    echo "land: the tests ran out of disk on $REMOTE_VM; free its disk and run land again: $free_disk" >&2
-    return 1
-  fi
-  for t in "${failed[@]}"; do
-    if grep -qxF "test $t ... FAILED" "$base_log"; then still+=("$t"); else regressed+=("$t"); fi
-  done
-  git worktree remove --force "$base"
-  rm -f "$base_log"
-  [ "${#still[@]}" = 0 ] || echo "land: warning: these tests fail on main ${checked:0:12} too: ${still[*]}" >&2
-  [ "${#regressed[@]}" = 0 ] || {
-    # A panic's message is on the line after its location.
-    grep -A1 -E '^test .* FAILED$|panicked at' "$tests_log" | grep -v '^--$' | head -60
-    echo "land: these tests pass on main (or are new) and fail here: ${regressed[*]}; fix them and run land again" >&2
-    return 1
-  }
-}
-err=$(mktemp) tests_log=$(mktemp)
-trap 'rm -f "$err" "$tests_log"' EXIT
+err=$(mktemp)
+# A landing that regenerated the shared data and did not publish it (it failed after) puts the working copy back to the
+# published generation, which main reads, and lets go of the write lock.
+regenerated= published=
+trap 'rm -f "$err"; if [ -n "$regenerated" ] && [ -z "$published" ]; then echo "land: putting the shared data back to its published generation" >&2; (source "$remote/lib.sh" && shared_restore); fi' EXIT
 # A landing's builds take about 30 GB on the VM: one with less free fails partway, after an hour.
 # (lib.sh in a subshell: its functions would replace land's.)
 free=$(source "$remote/lib.sh" && vm_ssh_config "$REMOTE_VM" > /dev/null && vm_ssh "$REMOTE_VM" "df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9")
 [ "$free" -ge 30 ] || { echo "land: $REMOTE_VM has $free GB of disk free, below the 30 GB a landing needs: $free_disk" >&2; exit 1; }
 merge
-check
 # The guard's builds read the published dependency sets, or, for a landing that changes their format, the sets made
 # with the candidate.
 staged= deps=$HOME/code/leap-scratch/deps
@@ -109,9 +78,41 @@ if python3 -B "$remote/artifact-format.py" changed "$checked" HEAD; then
   deps=$staged/deps
 fi
 guard
-(cd elab && "$remote/remote-run" cargo test --release --lib --bins > "$tests_log" 2>&1) || tests_regressions || exit 1
+# fingerprint REV: what of the shared data REV reads that a landing may change: the module exports' format, the
+# snapshot schema and the module artifacts' format.
+fingerprint() {
+  printf '%s %s %s\n' "$(python3 -B "$remote/export-format.py" rev "$1")" "$(python3 -B "$remote/snap-schema.py" rev "$1")" \
+    "$(python3 -B "$remote/artifact-format.py" key "$1")"
+}
+# regenerate: the shared data HEAD reads, made with HEAD in the working copy, under the write lock (descriptor 6) that
+# land holds until it publishes after the push; regenerated records HEAD's fingerprint.
+regenerate() {
+  local head
+  head=$(git rev-parse HEAD)
+  if [ -z "$regenerated" ]; then
+    exec 6>> "$HOME/code/leap-scratch/remote/shared-write.lock"
+    flock -n 6 || { echo "land: waiting for the regeneration of the shared data that runs" >&2; flock 6; }
+  fi
+  if [ "$(python3 -B "$remote/export-format.py" rev "$checked")" != "$(python3 -B "$remote/export-format.py" rev "$head")" ]; then
+    echo "land: ${head:0:12} changes the module exports' format; re-exporting them (the projects', with their snapshots, and the Lean test suite's) with it before the push" >&2
+    # The checkout's own copies: export-snapshots.sh and run.py export and build from the checkout they are in.
+    env -u REMOTE_VM REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 bash -euc '"$1/bench/remote/export-snapshots.sh"; cd "$1"; "$1/bench/remote/remote-run" python3 -B bench/lean-tests/run.py exports' _ "$PWD" ||
+      { echo "land: the re-export failed (above); run land again" >&2; exit 1; }
+  elif [ "$(python3 -B "$remote/snap-schema.py" rev "$checked")" != "$(python3 -B "$remote/snap-schema.py" rev "$head")" ]; then
+    echo "land: ${head:0:12} changes the snapshots' data types; rebuilding the four shared snapshots with it before the push" >&2
+    env -u REMOTE_VM REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 "$remote/snap-rebuild.sh" "$head" ||
+      { echo "land: the snapshot rebuild failed (above); run land again" >&2; exit 1; }
+  fi
+  if [ -n "$staged" ]; then
+    [ "$(cat "$staged/format-key")" = "$(python3 -B "$remote/artifact-format.py" key "$head")" ] || sets "$head"
+    "$remote/deps-publish.sh" "$staged" || { echo "land: copying the dependency sets into the shared data failed (above); run land again" >&2; exit 1; }
+  fi
+  regenerated=$(fingerprint "$head")
+}
+[ "$(fingerprint "$checked")" = "$(fingerprint HEAD)" ] || regenerate
 # The final step, one landing at a time on the host (land.lock): the merge of a main that moved since, its compile check
-# and the push, so that no other landing's push moves main under the check.
+# (and a regeneration again when the merge changed what the shared data must be) and the push, so that no other
+# landing's push moves main under the check.
 exec 7>> "$HOME/code/leap-scratch/remote/land.lock"
 if ! flock -n 7; then
   echo "land: another landing is pushing; waiting for it" >&2
@@ -128,34 +129,16 @@ while ! git push -q origin HEAD:main 2> "$err"; do
   else
     echo "land: main moved without source changes; pushing again" >&2
   fi
+  now=$(fingerprint HEAD)
+  [ "$now" = "$(fingerprint "$checked")" ] || [ "$now" = "$regenerated" ] || regenerate
 done
-echo "land: $(git rev-parse --short HEAD) is on main" >&2
-exec 7>&-
-# A landing that changes the module exports' format (export-format.py) or the sources of the snapshot's types
-# (snap-schema.py's files) leaves the shared data unreadable to the landed elaborator: it is regenerated with it now,
-# everything the changed fingerprint covers (a full export, which rebuilds the snapshots too, or the snapshots whole),
-# under shared-write, and land returns once it is published. Regenerations run on the pool, not on REMOTE_VM: a
-# worker's own VM holds only the shared data its own work reads.
 landed=$(git rev-parse HEAD)
-if [ "$(python3 -B "$remote/export-format.py" rev "$checked")" != "$(python3 -B "$remote/export-format.py" rev "$landed")" ]; then
-  echo "land: ${landed:0:12} changes the module exports' format; re-exporting them (the projects', with their snapshots, and the Lean test suite's) with it" >&2
-  # The landed checkout's own copies: export-snapshots.sh and run.py export and build from the checkout they are in.
-  env -u REMOTE_VM "$remote/shared-write" bash -euc '"$1/bench/remote/export-snapshots.sh"; cd "$1"; "$1/bench/remote/remote-run" python3 -B bench/lean-tests/run.py exports' _ "$PWD" ||
-    { echo "land: the re-export failed (above); run it again from the landed checkout: env -u REMOTE_VM bench/remote/shared-write bash -euc 'bench/remote/export-snapshots.sh; bench/remote/remote-run python3 -B bench/lean-tests/run.py exports'" >&2; exit 1; }
-elif git diff --name-only "$checked" "$landed" | grep -qxF -f <(python3 -B "$remote/snap-schema.py" files "$landed"); then
-  echo "land: ${landed:0:12} changes the snapshots' data types; rebuilding the four shared snapshots with it" >&2
-  env -u REMOTE_VM "$remote/shared-write" "$remote/snap-rebuild.sh" "$landed" ||
-    { echo "land: the snapshot rebuild failed (above); run env -u REMOTE_VM bench/remote/shared-write bench/remote/snap-rebuild.sh $landed again" >&2; exit 1; }
+if [ -n "$regenerated" ]; then
+  (source "$remote/lib.sh" && shared_publish "land ${landed:0:12}" && say "published shared data generation $(shared_generation)")
+  published=1
+  exec 6>&-
 fi
-# A landing that changes the module artifacts' format (artifact-format.py) leaves the published dependency sets
-# unreadable to the landed elaborator: the sets made before the guard are published under shared-write before land
-# returns, or, when a merge of main since changed the format again, sets made with the landed revision.
-if [ -n "$staged" ]; then
-  if [ "$(cat "$staged/format-key")" != "$(python3 -B "$remote/artifact-format.py" key "$landed")" ]; then
-    sets "$landed"
-  fi
-  env -u REMOTE_VM "$remote/shared-write" "$remote/deps-publish.sh" "$staged" ||
-    { echo "land: publishing the dependency sets failed (above); run env -u REMOTE_VM bench/remote/shared-write bench/remote/deps-publish.sh $staged" >&2; exit 1; }
-fi
+echo "land: ${landed:0:12} is on main" >&2
+exec 7>&-
 exit
 }
