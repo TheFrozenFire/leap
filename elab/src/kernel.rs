@@ -440,17 +440,33 @@ fn unsafe_clique<'a>(st: &Store, c: &Const, by_name: &FxHashMap<Name, &'a Const>
 }
 
 /// What [`Kernel::query`] asks of its terms.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Op {
+    /// Lean's `Kernel.whnf`, of one term.
     Whnf,
+    /// Lean's `Kernel.isDefEq`, of two terms.
     IsDefEq,
+    /// Lean's `Kernel.check`: one term inferred with full checking.
+    Check,
 }
 
-/// [`Kernel::query`]'s answer: a reduct closed over the query's local binders, or whether the terms convert.
+impl Op {
+    /// The number of terms the query takes.
+    pub fn arity(self) -> usize {
+        match self {
+            Op::Whnf | Op::Check => 1,
+            Op::IsDefEq => 2,
+        }
+    }
+}
+
+/// [`Kernel::query`]'s answer: a reduct closed over the query's local binders, whether the terms convert, or that the
+/// term checked.
 #[derive(Debug)]
 pub enum Answer {
     Whnf(Expr),
     IsDefEq(bool),
+    Checked,
 }
 
 /// Our names, levels and terms from the kernel's handles: names by their keys, levels and terms by their nodes. The
@@ -899,50 +915,7 @@ impl Kernel {
         self.to.take_report()
     }
 
-    /// Fully check a closed value at its inferred type using the public declaration API. Auxiliary and query
-    /// declarations have fresh kernel names in a transaction rolled back on both success and failure.
-    fn check_closed(&mut self, st: &mut Store, value: Expr, ty: Expr, params: &[Name], aux: &[Const]) -> Result<(), String> {
-        let cp = self.input.checkpoint().map_err(|e| e.to_string())?;
-        let memo = self.to.checkpoint();
-        let result = (|| {
-            let prefix = st.names.of("_leap_kernel_check");
-            let mut serial = self.input.name_count() as u64;
-            for c in aux {
-                let name = loop {
-                    let name = st.names.num(prefix, serial);
-                    serial += 1;
-                    let key = self.to.name(st, &mut self.input, name);
-                    if self.input.get_decl(key).is_err() { break name }
-                };
-                self.to.rename(c.name, name);
-            }
-            let query_name = loop {
-                let name = st.names.num(prefix, serial);
-                serial += 1;
-                let key = self.to.name(st, &mut self.input, name);
-                if self.input.get_decl(key).is_err() { break name }
-            };
-            let query = Const { name: query_name, lparams: params.to_vec(), ty,
-                kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false };
-            let mut declarations: Vec<&Const> = aux.iter().collect();
-            declarations.push(&query);
-            self.to.declare(st, &mut self.input, &declarations)?;
-            // No candidate auxiliary may be trusted without its original proof passing full checking. A refusal has
-            // its structured exception for `take_report`, made before the rollback.
-            match self.input.flush() {
-                Ok(()) => Ok(()),
-                Err(e) => {
-                    self.to.report = Some(self.to.report_of(st, &self.input, &e));
-                    Err(e.to_string())
-                }
-            }
-        })();
-        let back = self.input.rollback(cp).map_err(|e| e.to_string());
-        self.to.rollback(memo);
-        back.and(result)
-    }
-
-    /// Lean's `Kernel.whnf` (one query) or `Kernel.isDefEq` (two) on `queries`, closed terms whose first `nlocals`
+    /// Lean's `Kernel.whnf`, `Kernel.isDefEq` or `Kernel.check` (`op`) on `queries`, closed terms whose first `nlocals`
     /// λ/let binders stand for the local context, with universe parameters `params` and the auxiliary constants
     /// `aux` declared under fresh names and checked, in a transaction rolled back either way. A reduct comes back
     /// closed over the same binders as λs, naming the auxiliary constants as `aux` does.
@@ -966,27 +939,20 @@ impl Kernel {
             self.to.declare(st, &mut self.input, &aux.iter().collect::<Vec<_>>())?;
             let params: Vec<kt::Name> = params.iter().map(|&p| self.to.name(st, &mut self.input, p)).collect();
             let terms: Vec<kt::Expr> = queries.iter().map(|&q| self.to.expr(st, &mut self.input, q)).collect();
-            match (op, terms.as_slice()) {
-                (Op::Whnf, &[e]) => {
-                    let w = match self.input.whnf_under(params, e, nlocals) {
-                        Ok(w) => w,
-                        Err(e) => {
-                            self.to.report = Some(self.to.report_of(st, &self.input, &e));
-                            return Err(e.to_string());
-                        }
-                    };
+            let answer = match (op, terms.as_slice()) {
+                (Op::Whnf, &[e]) => self.input.whnf_under(params, e, nlocals).map(|w| {
                     // Read back before the rollback invalidates the reduct's handles.
-                    Ok(Answer::Whnf(fk.expr(st, &mut self.input, w)))
-                }
-                (Op::IsDefEq, &[a, b]) => match self.input.is_def_eq_under(params, a, b, nlocals) {
-                    Ok(b) => Ok(Answer::IsDefEq(b)),
-                    Err(e) => {
-                        self.to.report = Some(self.to.report_of(st, &self.input, &e));
-                        Err(e.to_string())
-                    }
-                },
-                _ => Err(format!("a kernel query of {} terms for {op:?}", terms.len())),
-            }
+                    Answer::Whnf(fk.expr(st, &mut self.input, w))
+                }),
+                (Op::IsDefEq, &[a, b]) => self.input.is_def_eq_under(params, a, b, nlocals).map(Answer::IsDefEq),
+                (Op::Check, &[e]) => self.input.infer_under(params, e, nlocals).map(|_| Answer::Checked),
+                _ => return Err(format!("a kernel query of {} terms for {op:?}", terms.len())),
+            };
+            // A refusal has its structured exception for `take_report`, made before the rollback.
+            answer.map_err(|e| {
+                self.to.report = Some(self.to.report_of(st, &self.input, &e));
+                e.to_string()
+            })
         })();
         let back = self.input.rollback(cp).map_err(|e| e.to_string());
         self.to.rollback(memo);
@@ -1444,11 +1410,9 @@ fn instantiate_params(st: &mut Store, mut ty: Expr, params: &[Expr]) -> Expr {
 }
 
 impl crate::meta::Meta {
-    /// Check in the engine's current environment and local context, independently of its unifier.
     /// What a kernel query of the terms `roots` needs: the local variables of the current context they reach (in
-    /// context order), the universe parameters, and the current declaration's auxiliary declarations they reach;
-    /// with `infer`, that term's type, whose reach counts too.
-    fn kernel_inputs(&mut self, roots: &[Expr], infer: Option<Expr>) -> crate::meta::R<(Vec<u32>, Vec<Name>, Vec<Const>, Option<Expr>)> {
+    /// context order), the universe parameters, and the current declaration's auxiliary declarations they reach.
+    fn kernel_inputs(&mut self, roots: &[Expr]) -> crate::meta::R<(Vec<u32>, Vec<Name>, Vec<Const>)> {
         use crate::meta::{Ex, err};
         let mut xs = self.ctx_fvars(self.lctx);
         let mut locals = rustc_hash::FxHashSet::default();
@@ -1458,15 +1422,7 @@ impl crate::meta::Meta {
         let mut params = Vec::new();
         let mut levels = Vec::new();
         let mut level_seen = rustc_hash::FxHashSet::default();
-        let mut inferred = None;
-        loop {
-            let Some(x) = roots.pop() else {
-                let Some(e) = infer.filter(|_| inferred.is_none()) else { break };
-                let ty = self.infer(e)?;
-                inferred = Some(ty);
-                roots.push(ty);
-                continue;
-            };
+        while let Some(x) = roots.pop() {
             if !seen.insert(x) { continue }
             // Locals' types and values may mention assigned metavariables.
             let x = if self.st.ex.has_any_mvar(x) { self.instantiate_mvars(x) } else { x };
@@ -1513,7 +1469,7 @@ impl crate::meta::Meta {
                 LNode::Zero => {}
             }
         }
-        // Only declarations reached from the expression, its type and their dependencies belong to the query.
+        // Only declarations reached from the expressions and their dependencies belong to the query.
         // Other locals can contain unresolved metavariables, as Lean's kernel local context permits.
         xs.retain(|x| locals.contains(x));
         let mut aux = Vec::new();
@@ -1532,57 +1488,23 @@ impl crate::meta::Meta {
             }
         }
         aux.reverse();
-        Ok((xs, params, aux, inferred))
+        Ok((xs, params, aux))
     }
 
+    /// Lean's `Kernel.check` in the current local context: `e` checked by the kernel (`Op::Check`), independently of
+    /// the engine's unifier, and its type as the engine infers it, since the kernel's terms keep no binder names or
+    /// binder infos for a type to read back with.
     pub fn check_with_kernel(&mut self, e: Expr) -> crate::meta::R<Expr> {
-        use crate::meta::{Ex, err};
-        let (xs, params, aux, inferred) = self.kernel_inputs(&[e], Some(e))?;
-        // Keep let values rather than turning them into arbitrary assumptions.
-        let ty = inferred.expect("inferred after validating the input");
-        // The locals' types may mention assigned metavariables, as the context's declarations are modulo assignments.
-        let closed = self.mk_binding_ext(true, &xs, e, false, true, false)?;
-        let closed = self.instantiate_mvars(closed);
-        let closed_ty = self.mk_binding_ext(false, &xs, ty, false, true, false)?;
-        let closed_ty = self.instantiate_mvars(closed_ty);
-        let closed = self.st.strip_mdata(closed);
-        let closed_ty = self.st.strip_mdata(closed_ty);
-        if [closed, closed_ty].into_iter().any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
-            return err("kernel check: expression is not closed over its context");
-        }
-        self.select_kernel_branch();
-        let Some(mut kernel) = self.kernel.take() else { return err("kernel check: no kernel environment") };
-        let result = (|| {
-            self.check_pending(&mut kernel)?;
-            kernel.check_closed(&mut self.st, closed, closed_ty, &params, &aux).map_err(Ex::error)?;
-            Ok(ty)
-        })();
-        self.kernel = Some(kernel);
-        result
+        self.kernel_query(&[e], Op::Check)?;
+        self.infer(e)
     }
 
-    /// The module's pending declarations checked before a kernel query, which may mention them.
-    fn check_pending(&mut self, kernel: &mut crate::kernel::worker::BuildKernel) -> crate::meta::R<()> {
-        use crate::meta::{Ex, err};
-        let pending: Vec<&Const> = self.kernel_pending.iter().map(|&n| {
-            self.env.get(n).ok_or_else(|| Ex::Error("kernel check: pending declaration is absent".into()))
-        }).collect::<Result<_, _>>()?;
-        for c in &pending {
-            if std::iter::once(c.ty).chain(c.value()).any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
-                return err("kernel check: pending declaration has free or meta variables");
-            }
-        }
-        kernel.check(&self.st, &self.env, &pending).map_err(Ex::error)?;
-        self.kernel_pending.clear();
-        Ok(())
-    }
-
-    /// Lean's `Kernel.whnf` (`Op::Whnf`, one term) or `Kernel.isDefEq` (`Op::IsDefEq`, two terms) in the current local
-    /// context: the terms closed over the locals they reach, let values kept, and a reduct opened over them again.
+    /// Lean's `Kernel.whnf`, `Kernel.isDefEq` or `Kernel.check` (`op`) in the current local context: the terms closed
+    /// over the locals they reach, let values kept, and a reduct opened over them again.
     pub fn kernel_query(&mut self, terms: &[Expr], op: Op) -> crate::meta::R<Answer> {
         use crate::meta::{Ex, err};
         let terms: Vec<Expr> = terms.iter().map(|&t| self.instantiate_mvars(t)).collect();
-        let (xs, params, aux, _) = self.kernel_inputs(&terms, None)?;
+        let (xs, params, aux) = self.kernel_inputs(&terms)?;
         let mut closed = Vec::with_capacity(terms.len());
         for &t in &terms {
             let c = self.mk_binding_ext(true, &xs, t, false, true, false)?;
@@ -1896,12 +1818,12 @@ mod kernel_query_tests {
         let h = m.push_local_raw(Name::ANON, p, None, BI::Default);
         let good = m.push_local_raw(Name::ANON, p, Some(h), BI::Default);
         assert_eq!(m.check_with_kernel(good).unwrap(), p);
-        // Nondependent let declarations must also keep their values, rather than becoming assumptions.
+        // The local context is not checked, as in Lean: an ill-typed let value is the local's definition.
         let saved = m.lctx;
         let bad = m.push_local_raw(Name::ANON, p, Some(prop), BI::Default);
         let id = m.fvar_id(bad);
         m.fvars[id as usize].nondep = true;
-        assert!(m.check_with_kernel(bad).is_err());
+        assert_eq!(m.check_with_kernel(bad).unwrap(), p);
         m.lctx = saved;
         assert_eq!(m.check_with_kernel(good).unwrap(), p);
     }
@@ -1986,7 +1908,5 @@ mod kernel_query_tests {
         let term = m.st.cnst(name, &[level]);
         let result = m.check_with_kernel(term).unwrap();
         assert_eq!(result, ty);
-        assert!(m.kernel_pending.is_empty());
-        assert!(m.kernel.as_mut().unwrap().declared(&m.st, name));
     }
 }

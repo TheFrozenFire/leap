@@ -3682,7 +3682,7 @@ lean_rt::prim! {
 fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) -> R<u64> {
     check_env(a[0] as O)?;
     drop(rt.elab().m.take_kernel_report());
-    let n = if matches!(op, crate::kernel::Op::Whnf) { 1 } else { 2 };
+    let n = op.arity();
     let saved = rt.elab().m.lctx();
     let result = (|| {
         let ctx = super::state::to_ctx(rt, a[1] as O)?;
@@ -3695,6 +3695,7 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
     Ok(match result? {
         Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e).into_raw()], 0) as u64,
         Ok(crate::kernel::Answer::IsDefEq(b)) => mk(1, &[bx(usize::from(b))], 0) as u64,
+        Ok(crate::kernel::Answer::Checked) => return trap("kernel query: `Kernel.check` is `kernel_check`"),
         Err(e) => {
             // The kernel's structured exception of the refusal, as `addDecl`'s (`Kernel.Exception.other` with the
             // text only when the refusal is the engine's).
@@ -3707,7 +3708,8 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
 }
 
 lean_rt::prim! {
-    /// `Kernel.check (env) (lctx) (e)`: full native kernel inference, with a pure `Except` result.
+    /// `Kernel.check (env) (lctx) (e)`: the kernel's full check of `e`, with its type or the kernel's exception as a pure
+    /// `Except` result.
     pub(super) fn kernel_check[C: Core](rt: H<C>, env: Obj, lctx: Obj, e: Obj) -> Obj {
         owned(kernel_check_in(rt, env.borrow().raw(), lctx.borrow().raw(), e.borrow().raw()))
     }
