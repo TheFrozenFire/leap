@@ -121,8 +121,8 @@ impl IdSet {
 
 /// A metavariable context synchronized with the engine.
 pub struct Version<P> {
-    /// The Lean object (one reference held).
-    pub obj: O,
+    /// The Lean context, retained while this version can be restored.
+    pub obj: Option<Obj<lean::MetavarContext>>,
     pub point: Option<P>,
     /// When it was synchronized, in the order of `Sync::seq`.
     seq: u64,
@@ -147,6 +147,12 @@ pub struct Version<P> {
 }
 
 impl<P: Clone> Version<P> {
+    pub(super) fn context(&self) -> Ref<'_, lean::MetavarContext> {
+        self.obj.as_ref().expect("a live synchronized context").borrow()
+    }
+
+    fn raw(&self) -> O { self.context().raw() }
+
     /// Whether the version skips the engine's metavariable `j` (`declared`).
     fn skipped(&self, j: u32) -> bool {
         skipped(self.mvars, &self.declared, j)
@@ -154,8 +160,7 @@ impl<P: Clone> Version<P> {
 
     /// The version with a reference of its own to its context.
     fn retained(&self) -> Self {
-        inc(self.obj);
-        Version { obj: self.obj, point: self.point.clone(), seq: self.seq, mvars: self.mvars, open: self.open.clone(),
+        Version { obj: self.obj.clone(), point: self.point.clone(), seq: self.seq, mvars: self.mvars, open: self.open.clone(),
             lmvars: self.lmvars.clone(), lopen: self.lopen.clone(), llog: self.llog, depth: self.depth,
             declared: self.declared.clone(), renamed: self.renamed.clone(), pending: self.pending.clone() }
     }
@@ -177,12 +182,6 @@ struct CallbackVersion<P> {
     version: Version<P>,
     undone: crate::meta::UndoneBelow,
     scope: Option<u64>,
-}
-
-impl<P> Drop for CallbackVersion<P> {
-    fn drop(&mut self) {
-        dec(self.version.obj);
-    }
 }
 
 impl<P> Default for Chain<P> {
@@ -219,7 +218,7 @@ impl<P> Chain<P> {
 struct RunContext<P> {
     env: usize,
     base: usize,
-    entry: Obj,
+    entry: Obj<lean::MetavarContext>,
     chain: Chain<P>,
 }
 
@@ -366,12 +365,19 @@ pub struct Fns {
     pub lctx_empty: u32,
     /// The empty `MetavarContext` (`default`), persistent: a base version is made without running Lean code, also in
     /// a switch between tasks.
-    pub mctx_empty: usize,
+    pub mctx_empty: Option<Ref<'static, lean::MetavarContext>>,
     pub phm_insert: u32,
     pub add_lmvar_decl: u32,
     pub assign_level: u32,
     pub beq_mvar: u32,
     pub hash_mvar: u32,
+}
+
+impl Fns {
+    /// An owned reference to the persistent empty metavariable context.
+    fn empty_mctx(self) -> Obj<lean::MetavarContext> {
+        self.mctx_empty.expect("the empty metavariable context is initialized").to_owned()
+    }
 }
 
 impl<C: Core> Sync<C> {
@@ -409,8 +415,7 @@ impl<C: Core> Sync<C> {
     pub(super) fn fork(&self) -> Self {
         let mut s = Sync::new(self.f);
         let fork = |v: &Version<C::Point>| {
-            inc(v.obj);
-            Version { obj: v.obj, point: v.point.clone(), seq: v.seq, mvars: v.mvars, open: v.open.clone(), lmvars: v.lmvars.clone(),
+            Version { obj: v.obj.clone(), point: v.point.clone(), seq: v.seq, mvars: v.mvars, open: v.open.clone(), lmvars: v.lmvars.clone(),
                 lopen: v.lopen.clone(), llog: 0, depth: v.depth, declared: v.declared.clone(), renamed: Default::default(),
                 pending: v.pending.clone() }
         };
@@ -460,33 +465,27 @@ impl<C: Core> Sync<C> {
     }
     /// Drop every version.
     pub(super) fn clear(&mut self) {
-        for v in self.versions.drain(..).chain(self.held.drain().map(|(_, v)| v)) {
-            dec(v.obj);
-        }
+        self.versions.clear();
+        self.held.clear();
     }
 
     /// Leave the versions after the first `n`: those Lean code still holds stay restorable.
     fn release_above(&mut self, n: usize) {
         self.scanned_revision = None;
         for v in self.versions.drain(n..) {
-            if held(v.obj) {
-                let other = self.held.insert(v.obj as usize, v);
+            if v.obj.as_ref().is_some_and(|o| held(o.borrow().raw())) {
+                let other = self.held.insert(v.raw() as usize, v);
                 debug_assert!(other.is_none(), "a context is one version");
-            } else {
-                dec(v.obj)
             }
         }
     }
 
     /// Put the context a callback left back on the path. The engine already extends it.
     fn continue_version(&mut self, v: Version<C::Point>) {
-        if self.versions.last().is_some_and(|last| last.obj == v.obj) {
-            dec(v.obj);
+        if self.versions.last().is_some_and(|last| last.raw() == v.raw()) {
             return;
         }
-        if let Some(held) = self.held.remove(&(v.obj as usize)) {
-            dec(held.obj);
-        }
+        self.held.remove(&(v.raw() as usize));
         self.versions.push(v);
         self.scanned_revision = None;
     }
@@ -507,19 +506,16 @@ impl<C: Core> Sync<C> {
     fn collect_versions(&mut self) {
         let last = self.versions.len().saturating_sub(1);
         for v in self.versions.iter_mut().take(last).skip(1) {
-            if is_scalar(v.obj) || held(v.obj) { continue; }
-            let obj = std::mem::replace(&mut v.obj, bx(0));
+            if v.obj.as_ref().is_none_or(|o| held(o.borrow().raw())) { continue; }
+            v.obj = None;
             v.point = None;
             v.open = IdSet::default();
             v.lmvars = IdSet::default();
             v.lopen = IdSet::default();
             v.declared = IdSet::default();
-            dec(obj);
         }
         self.held.retain(|_, v| {
-            let keep = held(v.obj);
-            if !keep { dec(v.obj); }
-            keep
+            held(v.raw())
         });
     }
 
@@ -1051,10 +1047,9 @@ pub(super) fn replace_projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>, cou
 /// An empty projection at the native depth, with the next indices available to Lean.
 fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::MetavarContext>> {
     let (exprs, levels) = projection_counters(rt);
-    let empty = rt.host.sync.f.mctx_empty as O;
-    inc(empty);
+    let empty = rt.host.sync.f.empty_mctx();
     let depth = rt.elab().m.mctx_depth() as usize;
-    let m = with_counters(unsafe { Obj::from_raw(empty).cast() }, exprs, levels);
+    let m = with_counters(empty, exprs, levels);
     if m.borrow().depth().to_machine::<usize>() == Some(depth) { return Ok(m); }
     let mut m = m.into_mut();
     m.set_depth(Obj::<lean_rt::view::Nat>::of_u64(depth as u64));
@@ -1103,10 +1098,7 @@ fn chain_entry<C: Core>(rt: &Rt<MetaHost<C>>, top: Version<C::Point>) -> Option<
             let undone = m.undone_below(C::point_saved(p));
             Some(CallbackVersion { version: top, undone, scope: m.native_mctx_scope() })
         }
-        None => {
-            dec(top.obj);
-            None
-        }
+        None => None,
     }
 }
 
@@ -1116,9 +1108,9 @@ fn chain_entry<C: Core>(rt: &Rt<MetaHost<C>>, top: Version<C::Point>) -> Option<
 pub(super) fn stash_callback<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVersions<C::Point>) {
     let sync = &mut rt.host.sync;
     let mut versions = std::mem::take(&mut sync.versions);
-    for (_, v) in sync.held.drain() { dec(v.obj); }
+    sync.held.clear();
     let top = if versions.len() > 1 { versions.pop() } else { None };
-    for v in versions { dec(v.obj); }
+    drop(versions);
     if let Some(entry) = top.and_then(|top| chain_entry(rt, top)) {
         rt.host.sync.callbacks.push(entry);
     }
@@ -1163,31 +1155,29 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     debug_assert!(rt.host.sync.versions.is_empty(), "a callback's frame starts in a suspended caller's");
     let (el, sync) = rt.host.elab_and_sync();
     let Some(last) = sync.callbacks.newest(&el.m) else { return initial(rt, roots) };
-    let last_ctx = unsafe { Ref::from_raw(last.obj).cast::<lean::MetavarContext>() };
+    let last_ctx = last.context();
     let (exprs, levels) = (
         super::nat(last_ctx.mvar_counter().raw(), "metavariable index out of range")?,
         super::nat(last_ctx.lmvar_counter().raw(), "metavariable index out of range")?,
     );
     let last = last.retained();
     let depth = last.depth;
-    let empty = rt.host.sync.f.mctx_empty as O;
-    inc(empty);
-    let mut base = with_counters(unsafe { Obj::from_raw(empty).cast() }, exprs, levels).into_mut();
+    let empty = rt.host.sync.f.empty_mctx();
+    let mut base = with_counters(empty, exprs, levels).into_mut();
     base.set_depth(Obj::<lean_rt::view::Nat>::of_u64(depth as u64));
     let base = base.into_obj();
     let point = rt.elab().m.point();
     let n = rt.elab().m.num_mvars();
     let pending = pending_of(rt);
-    let obj = last.obj;
+    let obj = last.context().to_owned();
     let sync = &mut rt.host.sync;
     sync.depth = depth;
-    sync.record(Version { obj: base.into_raw(), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(),
+    sync.record(Version { obj: Some(base), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(),
         lopen: IdSet::default(), llog: 0, depth, declared: IdSet::default(), renamed: rt.host.hs.renamed.clone(), pending });
     rt.host.sync.versions.push(last);
     rt.host.sync.scanned_revision = None;
-    let r = hand_over(rt, unsafe { Ref::from_raw(obj).cast::<lean::MetavarContext>() }.to_owned(), roots)?;
-    let old = rt.host.sync.versions.remove(1);
-    dec(old.obj);
+    let r = hand_over(rt, obj, roots)?;
+    rt.host.sync.versions.remove(1);
     // The frame's synchronized depth ends with it (`stash_callback`).
     Ok(at_engine_depth(rt, r)?.0)
 }
@@ -1211,11 +1201,10 @@ pub(super) fn continue_caller_in_callbacks<C: Core>(rt: &mut Rt<MetaHost<C>>) ->
 /// extends, made the caller's frame's top version. The step's write-back adds to it what the engine did since, so the
 /// caller gets what the callbacks' Lean code declared and assigned and has not dropped itself. `None` when no callback
 /// left one: the caller's context at the call is the one to add to.
-pub(super) fn callback_context_after<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: u64) -> Option<O> {
+pub(super) fn callback_context_after<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: u64) -> Option<Obj<lean::MetavarContext>> {
     let (el, sync) = rt.host.elab_and_sync();
     let last = sync.callbacks.newest(&el.m).filter(|v| v.seq > caller)?.retained();
-    let m = last.obj;
-    inc(m);
+    let m = last.context().to_owned();
     sync.continue_version(last);
     Some(m)
 }
@@ -1224,8 +1213,7 @@ pub(super) fn callback_context_after<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: 
 pub(super) fn run_entered<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) {
     let sync = &mut rt.host.sync;
     let base = sync.versions.len();
-    let entry = sync.versions.last().expect("the simp run's entry context").obj;
-    let entry = unsafe { Ref::from_raw(entry) }.to_owned();
+    let entry = sync.versions.last().expect("the simp run's entry context").context().to_owned();
     sync.runs.push(RunContext { env, base, entry, chain: Chain::default() });
 }
 
@@ -1242,15 +1230,14 @@ fn run_continued<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> Obj<lean::Met
     truncate(rt, base);
     let (el, sync) = rt.host.elab_and_sync();
     let next = sync.runs[i].chain.newest(&el.m).map(|v| v.retained());
-    let obj = match next {
+    match next {
         Some(last) => {
-            let obj = last.obj;
+            let obj = last.context().to_owned();
             sync.continue_version(last);
             obj
         }
-        None => sync.runs[i].entry.borrow().raw(),
-    };
-    unsafe { Ref::from_raw(obj).cast::<lean::MetavarContext>() }.to_owned()
+        None => sync.runs[i].entry.clone(),
+    }
 }
 
 /// The metavariable context a callback of run `env` runs in: the context the run goes on from (`run_continued`) with
@@ -1278,10 +1265,10 @@ pub(super) fn run_callback_left<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, e
 }
 
 /// Run `env` ends: the context its caller's write-back adds to (owned), as `run_continued`.
-pub(super) fn run_left<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> O {
+pub(super) fn run_left<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> Obj<lean::MetavarContext> {
     let m = run_continued(rt, env);
     run_dropped(rt, env);
-    m.into_raw()
+    m
 }
 
 /// A callback frame of its own ends with run `env` (a native simp tactic's callback, `native_callback`), which
@@ -1307,9 +1294,9 @@ pub(super) fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::Meta
     let n = rt.elab().m.num_mvars();
     let point = rt.elab().m.point();
     // A version that declares nothing: the write-back adds what Lean's terms reach.
-    let retained = m.clone().into_raw();
+    let retained = m.clone();
     let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: retained, point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), llog: 0, depth, declared: IdSet::default(), renamed: rt.host.hs.renamed.clone(), pending });
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), llog: 0, depth, declared: IdSet::default(), renamed: rt.host.hs.renamed.clone(), pending });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }
@@ -1605,9 +1592,8 @@ pub fn restore_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
 /// Return to the frame's base as its Lean code ends, dropping the other versions.
 pub fn restore_base<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     let sync = &mut rt.host.sync;
-    for v in sync.versions.drain(1..).chain(sync.held.drain().map(|(_, v)| v)) {
-        dec(v.obj);
-    }
+    sync.versions.truncate(1);
+    sync.held.clear();
     enter_version(rt, 0);
 }
 
@@ -1689,22 +1675,21 @@ impl Added {
 fn base_of<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, top: usize) -> Option<(usize, Added)> {
     let mut sibling = false;
     for i in (1..=top).rev() {
-        let base = rt.host.sync.versions[i].obj;
-        if is_scalar(base) { continue; }
-        let Some(a) = extension(base, m) else { continue };
+        let Some(base) = rt.host.sync.versions[i].obj.as_ref() else { continue };
+        let Some(a) = extension(base.borrow().raw(), m) else { continue };
         if !a.reassigns() {
             return Some((i, a));
         }
         sibling = true;
     }
-    let root = extension(rt.host.sync.versions[0].obj, m)?;
+    let root = extension(rt.host.sync.versions[0].raw(), m)?;
     if !sibling {
         return Some((0, root));
     }
     let mut held: Vec<(u64, usize)> = rt.host.sync.held.iter().map(|(&k, v)| (v.seq, k)).collect();
     held.sort_unstable_by(|a, b| b.cmp(a));
     for (_, k) in held {
-        if let Some(a) = extension(rt.host.sync.held[&k].obj, m)
+        if let Some(a) = extension(rt.host.sync.held[&k].raw(), m)
             && !a.reassigns()
         {
             let v = rt.host.sync.held.remove(&k).expect("a held version");
@@ -1737,10 +1722,10 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     let Some(top) = rt.host.sync.versions.len().checked_sub(1) else {
         return trap("Lean code synchronized a metavariable context outside any native frame or task");
     };
-    if rt.host.sync.versions[top].obj == m {
+    if rt.host.sync.versions[top].raw() == m {
         return Ok(());
     }
-    if let Some(i) = rt.host.sync.versions.iter().rposition(|v| v.obj == m) {
+    if let Some(i) = rt.host.sync.versions.iter().rposition(|v| v.obj.as_ref().is_some_and(|o| o.borrow().raw() == m)) {
         if rt.trace_frames {
             eprintln!("[sync] restore version {i} of {top}");
         }
@@ -1991,10 +1976,9 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     let point = rt.elab().m.point();
     let mvars = rt.elab().m.num_mvars();
     declared.insert_range(made_from as u32, mvars as u32);
-    inc(m);
     let renamed = rt.host.hs.renamed.clone();
     let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: m, point: Some(point), seq: 0, mvars, open, lmvars, lopen, llog, depth, declared, renamed, pending });
+    rt.host.sync.record(Version { obj: Some(unsafe { Ref::from_raw(m).cast::<lean::MetavarContext>() }.to_owned()), point: Some(point), seq: 0, mvars, open, lmvars, lopen, llog, depth, declared, renamed, pending });
     rt.host.sync.scanned_revision = None;
     Ok(())
 }
@@ -2030,10 +2014,10 @@ fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ref<lean::MetavarContext>) -
     let depth = depth as usize;
     let n = rt.elab().m.num_mvars();
     let point = rt.elab().m.point();
-    let retained = c.to_owned().into_raw();
+    let retained = c.to_owned();
     let renamed = rt.host.hs.renamed.clone();
     let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: retained, point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, llog, depth, declared, renamed, pending });
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, llog, depth, declared, renamed, pending });
     rt.host.sync.scanned_revision = None;
     Ok(())
 }
@@ -2059,9 +2043,9 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext
     let m = if exprs <= sync.expr_indices.reserved && levels <= sync.level_indices.reserved {
         m
     } else {
-        let last = sync.versions.last().expect("synchronized context").obj;
-        let counter = super::nat::<usize>(m.borrow().mvar_counter().raw(), "metavariable index out of range")?.max(meta_index(last, mctx::MVAR_COUNTER)?);
-        let lcounter = super::nat::<usize>(m.borrow().lmvar_counter().raw(), "metavariable index out of range")?.max(meta_index(last, mctx::LMVAR_COUNTER)?);
+        let last = sync.versions.last().expect("synchronized context").context();
+        let counter = super::nat::<usize>(m.borrow().mvar_counter().raw(), "metavariable index out of range")?.max(super::nat(last.mvar_counter().raw(), "metavariable index out of range")?);
+        let lcounter = super::nat::<usize>(m.borrow().lmvar_counter().raw(), "metavariable index out of range")?.max(super::nat(last.lmvar_counter().raw(), "metavariable index out of range")?);
         let (el, sync) = rt.host.elab_and_sync();
         with_counters(m, sync.expr_indices.reserve_step(exprs, counter, |i| el.m.undone_mvar(i)),
             sync.level_indices.reserve_step(levels, lcounter, |i| el.m.undone_lmvar(i)))
@@ -2073,7 +2057,7 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext
     let current = rt.host.term_states.current;
     let (el, sync) = rt.host.elab_and_sync();
     let last = sync.versions.last().expect("synchronized context");
-    let changed = last.obj != r.borrow().raw();
+    let changed = last.raw() != r.borrow().raw();
     let pending_changed = last.pending.0 != current || !last.pending.1.holds(el);
     let r = if changed || pending_changed {
         let new = if changed { r } else { r.into_mut().into_obj() };
@@ -2184,10 +2168,10 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     let m = with_counters(m, counter, lcounter);
     let depth = rt.host.sync.versions[top].depth;
     let point = rt.elab().m.point();
-    let retained = m.clone().into_raw();
+    let retained = m.clone();
     let renamed = rt.host.hs.renamed.clone();
     let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: retained, point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, llog, depth, declared, renamed, pending });
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, llog, depth, declared, renamed, pending });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }

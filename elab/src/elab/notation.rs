@@ -467,6 +467,9 @@ impl<C: Core> Elab<C> {
         if k == kk.term_set_option {
             return self.elab_term_set_option(stx, expected);
         }
+        if k == kk.term_debug_assert {
+            return self.elab_debug_assert(stx, expected);
+        }
         // `elabQuot`: a quotation the command's expansion did not reach (syntax Lean code elaborates), expanded
         // (`stxQuot.expand`) and the expansion elaborated.
         {
@@ -527,6 +530,19 @@ impl<C: Core> Elab<C> {
     /// (`Nonempty`).
     /// Lean's `elabSetOption` (`set_option x v in e`): `e` elaborated with the option set (`withOptions`), the option's
     /// name with its macro scopes erased.
+    /// `elabDebugAssert` (an `adaptExpander`): `debug_assert! c; body` is `assert! c; body` when the `debugAssertions`
+    /// option is set, else `body`, elaborated in its place.
+    fn elab_debug_assert(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let body = stx.arg(3);
+        let x = if self.scope_option("debugAssertions").as_deref() == Some("true") {
+            let assert = self.k.term_assert;
+            Syntax::with_info(crate::syntax::Node::Node(assert, vec![Syntax::atom("assert!"), stx.arg(1), stx.arg(2), body]), stx.synth_info())
+        } else {
+            body
+        };
+        self.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, true, true))
+    }
+
     fn elab_term_set_option(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let name = stx.arg(1).ident_name().map(|n| {
             let n = self.m.st().names.erase_macro_scopes(n);
@@ -1167,6 +1183,10 @@ impl<C: Core> Elab<C> {
                 return self.throw_msg(crate::md!["Invalid `⟨...⟩` notation: The expected type", MsgData::InlineExpr(et), "has more than one constructor", note()]);
             }
         };
+        if self.is_inaccessible_private(ctor)? {
+            let E::Const(ind, _) = self.m.st().get(h) else { unreachable!("the expected type's head is an inductive type") };
+            return self.throw_msg(crate::md!["Invalid `⟨...⟩` notation: Constructor for `", MsgData::Name(ind), "` is marked as private"]);
+        }
         let Some(crate::env::Kind::Ctor { nparams, .. }) = self.m.const_kind(ctor).cloned() else { return err("constructor expected") };
         let ct = self.m.find(ctor).expect("a constructor").ty;
         let saved = self.m.lctx();
