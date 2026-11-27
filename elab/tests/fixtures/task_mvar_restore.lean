@@ -6,7 +6,6 @@ public section
 open Lean Elab Tactic
 
 elab "restore_task_proof" : tactic => do
-  let initial ← saveState
   let [.ok (_, finished)] ← TacticM.par [do
     let goal ← getMainGoal
     let n ← Meta.mkFreshExprMVar (mkConst ``Nat)
@@ -15,13 +14,12 @@ elab "restore_task_proof" : tactic => do
       throwError "could not assign the proof argument"
     goal.assign proof
     setGoals []] | throwError "proof task failed"
-  let touch : TacticM Unit := do
+  let restoreProof : TacticM Unit := do
+    finished.restore
     let m ← Meta.mkFreshExprMVar (mkConst ``Nat)
     discard <| Meta.isDefEq m (mkNatLit 0)
-  finished.restore
-  touch
-  initial.restore
-  touch
-  finished.restore
+  let [.ok _, .ok (_, restored)] ← TacticM.par [restoreProof, restoreProof]
+    | throwError "restoring the proof task failed"
+  restored.restore
 
 theorem restoredTaskProof : 1 ≤ 1 := by restore_task_proof
