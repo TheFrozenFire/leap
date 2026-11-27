@@ -104,7 +104,7 @@ fn get_simprocs_in<C: Core>(
     ctx: Ref<lean::CoreContext>,
     core_ref: Ref<StRef<lean::CoreState>>,
 ) -> R<Obj<IoResult<lean::MetaSimpSimprocs>>> {
-    let helpers = rt.host.fns.grind_simprocs;
+    let helpers = rt.host.fns.grind_simprocs.expect("simproc helpers are initialized");
     let seval = rt.call_fn(helpers.seval, (ctx, core_ref, Erased))?;
     let Some(seval_value) = seval.borrow().ok() else {
         return Ok(seval);
@@ -112,7 +112,7 @@ fn get_simprocs_in<C: Core>(
     let state = core_ref.get_owned();
     let env = state.borrow().env();
     let decl_ext = rt.call_fn(helpers.decl_ext, ())?;
-    let Some(declarations) = super::super::env::built_state_view(rt, decl_ext.borrow(), env)?
+    let Some(declarations) = super::super::env::built_persistent_state_view(rt, decl_ext.borrow(), env)?
     else {
         return rt.fallback_fn((ctx, core_ref, Erased));
     };

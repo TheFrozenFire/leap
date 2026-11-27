@@ -114,8 +114,14 @@ fn is_erased_in(states: Ref<States>, origin: Ref<GrindOrigin>) -> bool {
 }
 
 lean_rt::prim! {
-    fn retrieve[C: Core](rt: H<C>, _ty: Erased, states: Ref<States>, name: Ref<Name>) -> Obj<Retrieved> {
-        Ok(retrieve_in(states, name))
+    fn retrieve[C: Core](rt: H<C>, _ty: Erased, states: Obj<States>, name: Obj<Name>) -> Obj<Retrieved> {
+        Ok(retrieve_in(states.borrow(), name.borrow()))
+    }
+}
+
+lean_rt::prim! {
+    fn retrieve_reduced[C: Core](rt: H<C>, states: Obj<States>, name: Obj<Name>) -> Obj<Retrieved> {
+        Ok(retrieve_in(states.borrow(), name.borrow()))
     }
 }
 
@@ -126,19 +132,32 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    fn is_erased_boxed[C: Core](rt: H<C>, _ty: Erased, states: Ref<States>, origin: Ref<GrindOrigin>) -> Obj<Bool> {
-        Ok(Obj::<Bool>::bool_of(is_erased_in(states, origin)))
+    fn is_erased_reduced[C: Core](rt: H<C>, states: Ref<States>, origin: Ref<GrindOrigin>) -> bool {
+        Ok(is_erased_in(states, origin))
+    }
+}
+
+lean_rt::prim! {
+    fn is_erased_boxed[C: Core](rt: H<C>, _ty: Obj, states: Obj<States>, origin: Obj<GrindOrigin>) -> Obj<Bool> {
+        Ok(Obj::<Bool>::bool_of(is_erased_in(states.borrow(), origin.borrow())))
+    }
+}
+
+lean_rt::prim! {
+    fn is_erased_boxed_reduced[C: Core](rt: H<C>, states: Obj<States>, origin: Obj<GrindOrigin>) -> Obj<Bool> {
+        Ok(Obj::<Bool>::bool_of(is_erased_in(states.borrow(), origin.borrow())))
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     for name in INSERT { rt.over_typed(name, insert::<C>()); }
     for name in THEOREMS_INSERT { rt.over_typed(name, theorem_insert::<C>()); }
-    for suffix in ["", "._redArg"] {
-        rt.over_typed(&format!("Lean.Meta.Grind.TheoremsArray.retrieve?{suffix}"), retrieve::<C>());
-        rt.over_typed(&format!("Lean.Meta.Grind.TheoremsArray.isErased{suffix}"), is_erased::<C>());
-        rt.over_typed(&format!("Lean.Meta.Grind.TheoremsArray.isErased{suffix}._boxed"), is_erased_boxed::<C>());
-    }
+    rt.over_typed("Lean.Meta.Grind.TheoremsArray.retrieve?", retrieve::<C>());
+    rt.over_typed("Lean.Meta.Grind.TheoremsArray.retrieve?._redArg", retrieve_reduced::<C>());
+    rt.over_typed("Lean.Meta.Grind.TheoremsArray.isErased", is_erased::<C>());
+    rt.over_typed("Lean.Meta.Grind.TheoremsArray.isErased._redArg", is_erased_reduced::<C>());
+    rt.over_typed("Lean.Meta.Grind.TheoremsArray.isErased._boxed", is_erased_boxed::<C>());
+    rt.over_typed("Lean.Meta.Grind.TheoremsArray.isErased._redArg._boxed", is_erased_boxed_reduced::<C>());
 }
 
 #[cfg(test)]

@@ -3856,6 +3856,12 @@ pub(super) fn built_state_view<C: Core>(rt: &mut Rt<H<C>>, ext: Ref, env: Ref) -
     Ok(built_state(rt, ext.raw(), env.raw())?.map(State::into_obj))
 }
 
+/// The built state of a `PersistentEnvExtension` in the caller's environment.
+pub(super) fn built_persistent_state_view<C: Core>(rt: &mut Rt<H<C>>, ext: Ref, env: Ref) -> R<Option<Obj>> {
+    let embedded = unsafe { Ref::from_raw(ctor_get(ext.raw(), 0)) };
+    built_state_view(rt, embedded, env)
+}
+
 fn built_state_active<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>> {
     let exts = env_exts(env)?;
     let v = exts_version(exts)?;

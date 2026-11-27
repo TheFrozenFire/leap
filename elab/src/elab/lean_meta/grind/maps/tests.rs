@@ -52,10 +52,12 @@
                 for (i, &name) in names.iter().enumerate() {
                     let args = [bx(0) as u64, states as u64, name as u64];
                     let expected = rt.call_borrowing(retrieve_fn, &args).unwrap() as O;
+                    inc(states); inc(name);
                     let actual = (retrieve::<Native>().imp)(rt, &args).unwrap() as O;
                     assert!(same(expected, actual), "retrieval {i}");
                     if !is_scalar(actual) {
                         let updated = ctor_get(ctor_get(actual, 0), 1);
+                        inc(updated); inc(name);
                         let again = (retrieve::<Native>().imp)(rt, &[bx(0) as u64, updated as u64, name as u64]).unwrap() as O;
                         assert_eq!(again, bx(0));
                     }
@@ -63,6 +65,7 @@
                     let args = [bx(0) as u64, states as u64, origins[i] as u64];
                     let expected = rt.call_borrowing(erased_fn, &args).unwrap();
                     assert_eq!((is_erased::<Native>().imp)(rt, &args).unwrap(), expected, "erasure {i}");
+                    inc(states); inc(origins[i]);
                     assert_eq!((is_erased_boxed::<Native>().imp)(rt, &args).unwrap(), bx(expected as usize) as u64);
                 }
                 dec(states);

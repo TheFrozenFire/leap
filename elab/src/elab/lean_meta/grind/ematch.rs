@@ -37,16 +37,16 @@ type GoalFn<A, T> = Fun<<A as WithGoal<'static>>::Args, Obj<IoResult<T>>>;
 pub(in crate::elab::lean_meta) struct Functions {
     dontcare: Fun<(Ref<'static, lean::Expr>,), bool>,
     ground: Fun<(Ref<'static, lean::Expr>,), Obj<Opt<lean::Expr>>>,
-    offset: Fun<(Ref<'static, lean::Expr>,), Obj<Opt<Prod<lean::Expr, Nat>>>>,
-    generated: Fun<(Ref<'static, lean::Expr>,), Obj<Opt<Prod<Any, lean::Expr>>>>,
-    save_source: GoalFn<(Obj<lean::GrindEMatchChoice>, Obj<lean::Expr>), lean::GrindEMatchChoice>,
+    offset: Fun<(Obj<lean::Expr>,), Obj<Opt<Prod<lean::Expr, Nat>>>>,
+    generated: Fun<(Obj<lean::Expr>,), Obj<Opt<Prod<Any, lean::Expr>>>>,
+    save_source: GoalFn<(Obj<lean::GrindEMatchChoice>, Ref<'static, lean::Expr>), lean::GrindEMatchChoice>,
     assign: GoalFn<
-        (Obj<lean::GrindEMatchChoice>, Obj<Nat>, Obj<lean::Expr>),
+        (Obj<lean::GrindEMatchChoice>, Ref<'static, Nat>, Obj<lean::Expr>),
         Opt<lean::GrindEMatchChoice>,
     >,
     match_ground: GoalFn<(Obj<lean::Expr>, Obj<lean::Expr>), Bool>,
     assign_generated: GoalFn<
-        (Obj<Any>, Obj<lean::GrindEMatchChoice>, Obj<lean::Expr>),
+        (Ref<'static, Any>, Obj<lean::GrindEMatchChoice>, Obj<lean::Expr>),
         Opt<lean::GrindEMatchChoice>,
     >,
     match_arg: GoalFn<
@@ -92,7 +92,7 @@ impl Functions {
 }
 
 fn fns<C: Core>(rt: &Rt<H<C>>) -> Functions {
-    rt.host.fns.ematch
+    rt.host.fns.ematch.expect("E-matching helpers are initialized")
 }
 
 type Choice = lean::GrindEMatchChoice;
@@ -148,7 +148,7 @@ fn match_ground<C: Core>(
         None => Ok(some_choice(c.to_owned())),
         Some(info) => rt.call_fn(
             fs.assign_generated,
-            (info.to_owned(), c.to_owned(), e.to_owned()).goal(context),
+            (info, c.to_owned(), e.to_owned()).goal(context),
         ),
     }
 }
@@ -166,17 +166,17 @@ fn after_source<C: Core>(
         let idx = v.de_bruijn_index(rt)?;
         return rt.call_fn(
             fs.assign,
-            (c.to_owned(), idx.to_owned(), e.to_owned()).goal(context),
+            (c.to_owned(), idx, e.to_owned()).goal(context),
         );
     }
     let ground = rt.call_fn(fs.ground, (p,))?;
     if let Some(inner) = ground.borrow().get() {
         return match_ground(rt, c, inner, e, None, context);
     }
-    let offset = rt.call_fn(fs.offset, (p,))?;
+    let offset = rt.call_fn(fs.offset, (p.to_owned(),))?;
     if let Some(pair) = offset.borrow().get() {
         let (inner, k) = (pair.fst(), pair.snd());
-        let nested = rt.call_fn(fs.offset, (inner,))?;
+        let nested = rt.call_fn(fs.offset, (inner.to_owned(),))?;
         let invalid = nested.borrow().get().is_some();
         if invalid || rt.call_fn(fs.dontcare, (inner,))? {
             return rt.fallback_fn(
@@ -185,28 +185,28 @@ fn after_source<C: Core>(
         }
         return Ok(constraint(c, None, inner, Some(k), e));
     }
-    let generated = rt.call_fn(fs.generated, (p,))?;
+    let generated = rt.call_fn(fs.generated, (p.to_owned(),))?;
     if let Some(pair) = generated.borrow().get() {
         let (info, p) = (pair.fst(), pair.snd());
         if let ExprView::Bvar(v) = p.view(rt)? {
             let idx = v.de_bruijn_index(rt)?;
             let assigned = rt.call_fn(
                 fs.assign,
-                (c.to_owned(), idx.to_owned(), e.to_owned()).goal(context),
+                (c.to_owned(), idx, e.to_owned()).goal(context),
             )?;
-            let Some(choice) = assigned.borrow().ok().and_then(Ref::get) else {
+            let Some(choice) = assigned.borrow().ok().and_then(|opt| opt.get()) else {
                 return Ok(assigned);
             };
             return rt.call_fn(
                 fs.assign_generated,
-                (info.to_owned(), choice.to_owned(), e.to_owned()).goal(context),
+                (info, choice.to_owned(), e.to_owned()).goal(context),
             );
         }
         let ground = rt.call_fn(fs.ground, (p,))?;
         if let Some(inner) = ground.borrow().get() {
             return match_ground(rt, c, inner, e, Some(info), context);
         }
-        let offset = rt.call_fn(fs.offset, (p,))?;
+        let offset = rt.call_fn(fs.offset, (p.to_owned(),))?;
         if let Some(pair) = offset.borrow().get() {
             return Ok(constraint(c, Some(info), pair.fst(), Some(pair.snd()), e));
         }
@@ -232,7 +232,7 @@ fn match_arg_in<C: Core>(
     if rt.call_fn(fs.dontcare, (p.borrow(),))? {
         return Ok(some_choice(c));
     }
-    let saved = rt.call_fn(fs.save_source, (c.clone(), e.clone()).goal(context))?;
+    let saved = rt.call_fn(fs.save_source, (c.clone(), e.borrow()).goal(context))?;
     let Some(choice) = saved.borrow().ok() else {
         return Ok(saved.rethrow());
     };
@@ -260,11 +260,10 @@ fn match_args_in<C: Core>(
             // Lean's app projections supply the diagnostic for a malformed application spine.
             return rt.fallback_fn((choice, pattern.to_owned(), term.to_owned()).goal(context));
         };
-        let out = rt.call_fn(
-            fs.match_arg,
-            (choice, pa.arg(rt)?.to_owned(), ea.arg(rt)?.to_owned()).goal(context),
-        )?;
-        let Some(next) = out.borrow().ok().and_then(Ref::get) else {
+        let pattern_arg = pa.arg(rt)?.to_owned();
+        let term_arg = ea.arg(rt)?.to_owned();
+        let out = rt.call_fn(fs.match_arg, (choice, pattern_arg, term_arg).goal(context))?;
+        let Some(next) = out.borrow().ok().and_then(|opt| opt.get()) else {
             return Ok(out);
         };
         choice = next.to_owned();

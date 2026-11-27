@@ -157,8 +157,8 @@ pub struct HostFns {
     no_fallback_attr: u32,
     has_tag: u32,
     head_beta: u32,
-    ematch: grind::EMatchFunctions,
-    grind_simprocs: grind::SimprocFunctions,
+    ematch: Option<grind::EMatchFunctions>,
+    grind_simprocs: Option<grind::SimprocFunctions>,
     grind_root: u32,
 }
 
@@ -1496,8 +1496,8 @@ impl<C: Core> Meta<C> {
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
             head_beta: fun(&mut rt, "Lean.Expr.headBeta"),
             grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
-            ematch: grind::EMatchFunctions::resolve(&mut rt),
-            grind_simprocs: grind::SimprocFunctions::resolve(&mut rt),
+            ematch: Some(grind::EMatchFunctions::resolve(&mut rt)),
+            grind_simprocs: Some(grind::SimprocFunctions::resolve(&mut rt)),
         };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
