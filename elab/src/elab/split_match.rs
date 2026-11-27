@@ -246,7 +246,9 @@ impl<C: Core> Elab<C> {
     fn split_new_target(&mut self, e: Expr, matcher: Name, arity: usize, discrs: &[Expr], vars: &[Expr], eqs: &[Expr], info: &crate::info::MatcherInfo, num_discr_eqs: usize, found: &mut bool) -> R<Expr> {
         let (f, args) = self.m.st_ref().app_args(e);
         let args = args.to_vec();
-        if self.m.st_ref().const_name(f) == Some(matcher) && args.len() >= arity {
+        // `transform` visits each whole application. Generalizing a matcher prefix of an overapplication would
+        // leave its additional arguments with their original types, which can depend on the discriminants.
+        if self.m.st_ref().const_name(f) == Some(matcher) && args.len() == arity {
             let np = info.num_params as usize + 1;
             let nd = info.num_discrs as usize;
             // `matcherDiscr == discr`: `Expr.eqv`, up to binder names.
@@ -320,10 +322,6 @@ impl<C: Core> Elab<C> {
                     })();
                     self.m.set_lctx(saved);
                     new_args[np + nd + i] = r?;
-                }
-                // An over-applied match occurs at the head of an application. Transform its extra arguments too.
-                for arg in &mut new_args[arity..] {
-                    *arg = self.split_new_target(*arg, matcher, arity, discrs, vars, eqs, info, num_discr_eqs, found)?;
                 }
                 return Ok(self.m.st().apps(f, &new_args));
             } else if self.m.opts().trace_meta.enabled(TraceClass::SplitDebug)
