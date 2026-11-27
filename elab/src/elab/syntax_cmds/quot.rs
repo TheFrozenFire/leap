@@ -1047,6 +1047,14 @@ impl<'a, H: Host> Q<'a, H> {
     /// The alternatives `alts` compiled, one with several pattern groups as one alternative for each, with its
     /// right-hand side (`elabMatch`'s `expandMatchAlts?`, before the syntax match elaborator takes them).
     fn compile_alts(&mut self, discrs: Vec<Syntax>, alts: &[Stx]) -> R<Syntax> {
+        // `getQuotKind` on every quotation pattern before compiling them.
+        for alt in alts {
+            for p in alt_groups(alt).iter().flatten() {
+                if self.is_quot(p) {
+                    self.quot_kind(p)?;
+                }
+            }
+        }
         let mut out = Vec::new();
         for alt in alts {
             let rhs = self.conv(&arg(alt, 3))?;
