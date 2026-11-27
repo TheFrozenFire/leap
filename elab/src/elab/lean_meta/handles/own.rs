@@ -204,6 +204,7 @@ impl Objects {
         assert!(self.published.frozen.is_empty());
         self.published.collect(&mut self.persistent);
         self.published.frozen = std::mem::take(&mut self.published.nodes);
+        self.published.live_after_sweep = 0;
     }
 
     fn clear_memo(&mut self) {
@@ -584,6 +585,7 @@ mod tests {
             objects.freeze_published();
             assert!(objects.published.frozen.contains(&dependency));
             assert!(objects.published.nodes.is_empty());
+            assert_eq!(objects.published.live_after_sweep, 0);
             dec(dependency);
 
             let lane = alloc_ctor(0, 1, 0);
