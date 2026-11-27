@@ -2218,10 +2218,10 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
     env::lifetimes::plan(&mut meta.rt, e, targets);
 }
 
-/// Keep the planned import graph shared when build lanes add their own module views.
-pub fn freeze_import_layers() {
+/// Keep the planned import graph and published dependency objects shared across build lanes.
+pub fn freeze_import_state() {
     if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() {
-        env::freeze_import_layers(&mut meta.rt);
+        env::freeze_import_state(&mut meta.rt);
     }
 }
 

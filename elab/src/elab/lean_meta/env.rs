@@ -161,8 +161,9 @@ impl ImportLayers {
     }
 }
 
-pub(super) fn freeze_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
+pub(super) fn freeze_import_state<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.imports.freeze();
+    rt.host.exts.realizations.freeze_published();
 }
 
 /// The accumulator of `ScopedEnvExtension.addImportedFn`, before `finalizeImport` runs. Keeping the raw
@@ -5689,16 +5690,14 @@ lean_rt::prim! {
     }
 }
 
-/// `evalConstCore` of `n` in `env` (both borrowed).
+/// `evalConstCore` of `n` in `env` (both borrowed). Evaluation errors are `Except.error` values;
+/// interpreter failures remain traps.
 pub(super) fn eval_const_at<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
     // The functions it runs take their IR from `env` when the runtime lacks it (`Host::resolve`).
     rt.host.eval_envs.push(env);
     let r = eval_const_in(rt, env, n);
     rt.host.eval_envs.pop();
-    Ok(match r {
-        Ok(value) => value,
-        Err(error) => mk(0, &[mk_string(&error.0)], 0) as u64,
-    })
+    r
 }
 
 lean_rt::prim! {

@@ -26,13 +26,23 @@ impl Drop for Objects {
 /// an owning reference, preventing pointer recycling and exclusive updates while it is recognized.
 #[derive(Default)]
 struct Published {
+    /// Published dependency objects kept for the lifetime of each lane.
+    frozen: rustc_hash::FxHashSet<State>,
     nodes: rustc_hash::FxHashSet<State>,
+    /// Nodes added since the last module boundary, held by `nodes`.
+    recent: Vec<O>,
     live_after_sweep: usize,
+    modules_since_sweep: usize,
 }
 
 impl Published {
+    fn contains(&self, o: O) -> bool { self.frozen.contains(&o) || self.nodes.contains(&o) }
+
     fn retain(&mut self, o: O) {
-        if !self.nodes.contains(&o) { self.nodes.insert(State::retain(o)); }
+        if !self.contains(o) {
+            self.nodes.insert(State::retain(o));
+            self.recent.push(o);
+        }
     }
 
     /// Certify the root and shared subtrees. A compound with only one owner is reached by only one
@@ -47,7 +57,7 @@ impl Published {
                 if unsafe { is_persistent(o) } {
                     persistent.insert(o as usize);
                 } else {
-                    self.nodes.insert(State::retain(o));
+                    self.retain(o);
                 }
                 continue;
             }
@@ -55,7 +65,7 @@ impl Published {
             if DELTA && o == prior { continue; }
             let rc = unsafe { ref_count(o) };
             if rc == 0 && (images.contains(o as usize) || persistent.contains(o as usize)) { continue; }
-            if rc > 1 && self.nodes.contains(&o) { continue; }
+            if rc > 1 && self.contains(o) { continue; }
             // Only the certification walk reads these slices. The root owns every visited edge.
             let (fields, count) = unsafe {
                 match tag(o) {
@@ -105,6 +115,27 @@ impl Published {
             if ref_count(s.0) == 1 { dead.push(s.0); }
             true
         });
+        self.release_dead(dead);
+        self.recent.clear();
+        self.live_after_sweep = self.nodes.len();
+        self.modules_since_sweep = 0;
+    }
+
+    /// Release the last module's published nodes. Older nodes are revisited in a periodic full sweep.
+    fn collect_module(&mut self, persistent: &mut super::persistent::Persistent) {
+        if self.modules_since_sweep == 7 {
+            self.collect(persistent);
+            return;
+        }
+        let mut dead = Vec::new();
+        for o in self.recent.drain(..) {
+            if self.nodes.contains(&o) && unsafe { ref_count(o) } == 1 { dead.push(o); }
+        }
+        self.release_dead(dead);
+        self.modules_since_sweep += 1;
+    }
+
+    fn release_dead(&mut self, mut dead: Vec<O>) {
         let mut fields = Vec::new();
         while let Some(o) = dead.pop() {
             if let Some(root) = self.nodes.take(&o) {
@@ -116,7 +147,6 @@ impl Published {
                 dead.extend(fields.iter().copied().filter(|&p| unsafe { ref_count(p) == 1 }));
             }
         }
-        self.live_after_sweep = self.nodes.len();
     }
 }
 
@@ -169,6 +199,13 @@ fn previous_field(o: O, index: usize) -> O {
 }
 
 impl Objects {
+    /// Keep dependency publications read-only across lanes and index later publications separately.
+    pub(crate) fn freeze_published(&mut self) {
+        assert!(self.published.frozen.is_empty());
+        self.published.collect(&mut self.persistent);
+        self.published.frozen = std::mem::take(&mut self.published.nodes);
+    }
+
     fn clear_memo(&mut self) {
         for (input, output) in self.stable.drain() {
             if !is_scalar(output) && !output.is_null() && unsafe { ref_count(output) } == 0 {
@@ -187,10 +224,10 @@ impl Objects {
         crate::shared::clear_map(&mut self.stable);
     }
 
-    /// After a module, whose extension states the next one no longer reads: release what only the index keeps.
+    /// Release dead nodes of the module and periodically sweep nodes retained from earlier modules.
     pub(crate) fn end_module(&mut self) {
         self.end_declaration();
-        self.published.collect(&mut self.persistent);
+        self.published.collect_module(&mut self.persistent);
     }
 
     pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<Obj> {
@@ -229,7 +266,7 @@ impl Objects {
 
     fn copy_certified_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<Obj> {
         let previous = previous.raw();
-        let previous = if self.published.nodes.contains(&previous) { previous } else { bx(0) };
+        let previous = if self.published.contains(previous) { previous } else { bx(0) };
         self.copy_delta(rt, root, unsafe { Ref::from_raw(previous) }).map(|(value, _)| value)
     }
 
@@ -241,7 +278,7 @@ impl Objects {
         if self.stable.len() >= 65536 { self.clear_memo(); }
         rt.host.hs.images.update(&rt.host.im);
         let key = root as usize;
-        if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.nodes.contains(&root) {
+        if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.contains(root) {
             inc(root);
             return Ok((root, true));
         }
@@ -251,7 +288,7 @@ impl Objects {
         }
         if PUBLISH {
             let images = &mut rt.host.hs.images;
-            let known_prior = !is_scalar(previous) && self.published.nodes.contains(&previous);
+            let known_prior = !is_scalar(previous) && self.published.contains(previous);
             let stable = if known_prior {
                 self.published.immutable::<true>(root, previous, images, &mut self.persistent)
             } else {
@@ -281,7 +318,7 @@ impl Objects {
                         if value.is_null() { *value = shell(o); }
                         continue;
                     }
-                    if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.nodes.contains(&o) {
+                    if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.contains(o) {
                         continue;
                     }
                     if o == prior {
@@ -505,6 +542,56 @@ mod tests {
             assert!(published.immutable::<true>(next.borrow().raw(), prior.raw(), &mut images, &mut persistent));
             assert!(!published.nodes.contains(&address));
             assert!(published.nodes.contains(&next.borrow().raw()));
+        }
+    }
+
+    #[test]
+    fn publication_releases_recent_roots_and_eventually_revisits_old_roots() {
+        let mut published = Published::default();
+        let mut persistent = super::super::persistent::Persistent::default();
+        unsafe {
+            let child = alloc_ctor(0, 1, 0);
+            ctor_set(child, 0, bx(0));
+            let root = alloc_ctor(0, 1, 0);
+            ctor_set(root, 0, child);
+            published.retain(root);
+            published.retain(child);
+            dec(root);
+            published.collect_module(&mut persistent);
+            assert!(!published.nodes.contains(&root));
+            assert!(!published.nodes.contains(&child));
+
+            let older = alloc_ctor(0, 1, 0);
+            ctor_set(older, 0, bx(0));
+            published.retain(older);
+            published.collect_module(&mut persistent);
+            dec(older);
+            for _ in 0..5 { published.collect_module(&mut persistent); }
+            assert!(published.nodes.contains(&older));
+            published.collect_module(&mut persistent);
+            assert!(!published.nodes.contains(&older));
+        }
+    }
+
+    #[test]
+    fn frozen_publications_stay_shared_while_lane_publications_are_collected() {
+        let mut objects = Objects::default();
+        unsafe {
+            let dependency = alloc_ctor(0, 1, 0);
+            ctor_set(dependency, 0, bx(0));
+            objects.published.retain(dependency);
+            objects.freeze_published();
+            assert!(objects.published.frozen.contains(&dependency));
+            assert!(objects.published.nodes.is_empty());
+            dec(dependency);
+
+            let lane = alloc_ctor(0, 1, 0);
+            ctor_set(lane, 0, bx(0));
+            objects.published.retain(lane);
+            dec(lane);
+            objects.end_module();
+            assert!(objects.published.frozen.contains(&dependency));
+            assert!(!objects.published.nodes.contains(&lane));
         }
     }
 

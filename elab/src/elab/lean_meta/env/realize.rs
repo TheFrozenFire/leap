@@ -335,6 +335,7 @@ pub(super) fn imported_state<C: Core>(rt: &mut Rt<H<C>>, input: &State, previous
 }
 
 impl Scopes {
+    pub(super) fn freeze_published(&mut self) { self.objects.freeze_published(); }
     pub(super) fn retained_contexts(&self) -> usize { self.contexts.iter().filter(|c| c.strong_count() > 0).count() }
     pub(super) fn end_declaration(&mut self) { self.objects.end_declaration(); }
     pub(super) fn active(&self) -> usize { self.active }
