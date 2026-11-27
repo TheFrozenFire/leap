@@ -2253,7 +2253,14 @@ impl<C: Core> Elab<C> {
             if self.in_example {
                 if !self.suppressed_decls.contains(&name) {
                     let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
-                    self.log_at(&reference, super::log::Severity::Error, format!("(kernel) {message}").into())?;
+                    let log = |me: &mut Self| {
+                        me.log_at(&reference, super::log::Severity::Error, format!("(kernel) {message}").into())
+                    };
+                    if self.m.opts().elab_async {
+                        self.in_task_log(log)?;
+                    } else {
+                        log(self)?;
+                    }
                 }
             } else {
                 self.m.kernel_refuse(name, message, fallback, replacement);
