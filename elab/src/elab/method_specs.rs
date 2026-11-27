@@ -9,7 +9,7 @@ use super::{Elab, err, R};
 use crate::core::Core;
 use crate::env::Kind;
 use crate::expr::{E, Expr};
-use crate::meta::msg_data::MsgData;
+use crate::meta::{Ex, msg_data::MsgData};
 use crate::name::Name;
 
 /// The data `@[method_specs]` keeps for an instance (`MethodSpecsAttrData`).
