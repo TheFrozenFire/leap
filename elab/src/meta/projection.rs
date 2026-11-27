@@ -2,22 +2,23 @@
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
-use super::{Ctx, Delayed, MVarDecl, Meta, diagnostic_state::{Bindings, Variable, Version}};
-pub(crate) use super::diagnostic_state::History;
-use rustc_hash::FxHashSet;
+use super::{Ctx, Delayed, MVarDecl, Meta, diagnostic_state::{Bindings, History as VersionHistory, Variable, Version}};
+pub(crate) use super::diagnostic_state::Variable as Reference;
+use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 pub(crate) fn reachable<C: Core>(
     m: &mut C, roots: Vec<Expr>, fresh: &[u32], include: impl Fn(u32) -> bool,
 ) -> (FxHashSet<u32>, FxHashSet<u32>) {
-    reachable_at(m, roots, &[], fresh, |var| match var {
+    reachable_at(m, roots, fresh, |var| match var {
         Variable::Expr(i) => include(i),
         Variable::Level(_) => true,
-    }, None, |_, _, _| {})
+    }, None)
 }
 
 fn reachable_at<C: Core>(
-    m: &mut C, roots: Vec<Expr>, locals: &[Ctx], fresh: &[u32], include: impl Fn(Variable) -> bool,
-    mut bindings: Option<&mut Bindings>, mut read: impl FnMut(&C, Variable, &mut Bindings),
+    m: &mut C, roots: Vec<Expr>, fresh: &[u32], include: impl Fn(Variable) -> bool,
+    bindings: Option<&Bindings>,
 ) -> (FxHashSet<u32>, FxHashSet<u32>) {
     let mut stack = roots;
     let mut out = FxHashSet::default();
@@ -30,9 +31,6 @@ fn reachable_at<C: Core>(
     }
     let mut seen = FxHashSet::default();
     let mut ctxs = FxHashSet::default();
-    for &c in locals {
-        context_roots(m, c, &mut ctxs, &mut stack);
-    }
     while let Some(e) = stack.pop() {
         if !m.st_ref().ex.has_any_mvar(e) || !seen.insert(e) {
             continue;
@@ -42,8 +40,6 @@ fn reachable_at<C: Core>(
                 // An undeclared metavariable is Lean's own, declared in Lean's context.
                 let variable = Variable::Expr(j);
                 if !include(variable) { continue; }
-                if let Some(b) = &mut bindings { read(m, variable, b); }
-                let bindings = bindings.as_deref();
                 let decl = bindings.and_then(|b| b.decls.get(&j)).unwrap_or_else(|| m.mdecl(j));
                 if decl.declared() && out.insert(j) {
                     let (ty, c) = (decl.ty, decl.lctx);
@@ -76,8 +72,7 @@ fn reachable_at<C: Core>(
                 let variable = Variable::Level(i);
                 if !include(variable) { continue; }
                 universe.insert(i);
-                if let Some(b) = &mut bindings { read(m, variable, b); }
-                levels.extend(bindings.as_deref().and_then(|b| b.level_assignments.get(&i)).copied().unwrap_or_else(|| m.lassignment(i)));
+                levels.extend(bindings.and_then(|b| b.level_assignments.get(&i)).copied().unwrap_or_else(|| m.lassignment(i)));
             }
             LNode::Succ(l) => levels.push(l),
             LNode::Max(a, b) | LNode::IMax(a, b) => levels.extend([a, b]),
@@ -98,7 +93,7 @@ fn context_roots(m: &impl Core, mut c: Ctx, seen: &mut FxHashSet<u32>, out: &mut
 }
 
 /// A tactic state's engine bindings. A retained bookmark follows the state's branch when the engine rolls back.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TacticVersion {
     depth: u32,
     version: Version,
@@ -107,24 +102,171 @@ pub(crate) struct TacticVersion {
 }
 
 impl TacticVersion {
+    pub(crate) fn order(&self) -> (u32, u32, usize) {
+        (self.exprs, self.levels, self.version.trail_position())
+    }
+
     pub(crate) fn capture(m: &mut Meta) -> Self {
         Self { depth: m.depth, version: m.diagnostic_versions.capture(m.trail.len()),
             exprs: m.mvars.len() as u32, levels: m.lmvars.len() as u32 }
     }
 
     pub(crate) fn project(&self, m: &mut Meta, history: &mut History, roots: Vec<Expr>, locals: &[Ctx]) -> Metavariables {
-        if roots.is_empty() && locals.is_empty() {
-            return Metavariables { depth: self.depth, exprs: Vec::new(), levels: Vec::new() };
+        let History { versions, dependencies } = history;
+        let mut walk = ReferenceWalk::default();
+        for e in roots {
+            walk.term(dependencies, m, e);
         }
-        let indexed = self.version.indexed(m, history);
-        let mut bindings = Bindings::default();
-        let existing = |var| match var {
-            Variable::Expr(i) => i < self.exprs,
-            Variable::Level(i) => i < self.levels,
-        };
-        let (exprs, levels) = reachable_at(m, roots, locals, &[], existing, Some(&mut bindings), |m, v, b| indexed.read(m, v, b));
-        Metavariables::from_bindings(m, self.depth, bindings, exprs, levels)
+        for &c in locals {
+            walk.local(dependencies, m, c);
+        }
+        let mut exprs = Vec::new();
+        let mut levels = Vec::new();
+        if !walk.pending.is_empty() {
+            let indexed = self.version.indexed(m, versions);
+            let mut seen = FxHashSet::default();
+            while let Some(v) = walk.pending.pop() {
+                if !seen.insert(v) { continue; }
+                match v {
+                    Variable::Expr(i) if i < self.exprs => {
+                        let (decl, value, delayed) = indexed.expr(m, i);
+                        if !decl.declared() { continue; }
+                        walk.term(dependencies, m, decl.ty);
+                        walk.local(dependencies, m, decl.lctx);
+                        if let Some(e) = value {
+                            walk.term(dependencies, m, e);
+                        }
+                        if let Some(d) = &delayed {
+                            walk.pending.push(Variable::Expr(d.pending));
+                        }
+                        exprs.push((i, decl, value, delayed));
+                    }
+                    Variable::Level(i) if i < self.levels => {
+                        let (depth, value) = indexed.level(m, i);
+                        if let Some(l) = value {
+                            walk.pending.extend_from_slice(dependencies.level(m, l));
+                        }
+                        levels.push((i, depth, value));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        exprs.sort_unstable_by_key(|d| d.0);
+        levels.sort_unstable_by_key(|d| d.0);
+        Metavariables { depth: self.depth, exprs, levels }
     }
+}
+
+#[derive(Default)]
+pub(crate) struct History {
+    versions: VersionHistory,
+    dependencies: Dependencies,
+}
+
+impl History {
+    pub(crate) fn term_references(&mut self, m: &impl Core, e: Expr) -> &[Reference] {
+        self.dependencies.term(m, e)
+    }
+
+    pub(crate) fn level_references(&mut self, m: &impl Core, l: Level) -> &[Reference] {
+        self.dependencies.level(m, l)
+    }
+}
+
+type Variables = SmallVec<[Variable; 4]>;
+
+/// Raw terms are immutable within a conversion. Every projection can use their direct references
+/// while resolving the bindings for those references in its own version.
+#[derive(Default)]
+struct Dependencies {
+    terms: FxHashMap<Expr, Variables>,
+    levels: FxHashMap<Level, Variables>,
+}
+
+#[derive(Default)]
+struct ReferenceWalk {
+    pending: Vec<Variable>,
+    terms: FxHashSet<Expr>,
+    locals: FxHashSet<u32>,
+}
+
+impl ReferenceWalk {
+    fn term(&mut self, dependencies: &mut Dependencies, m: &Meta, e: Expr) {
+        if m.st_ref().ex.has_any_mvar(e) && self.terms.insert(e) {
+            self.pending.extend_from_slice(dependencies.term(m, e));
+        }
+    }
+
+    fn local(&mut self, dependencies: &mut Dependencies, m: &Meta, mut c: Ctx) {
+        while self.locals.insert(c.0) {
+            let Some((prev, x)) = m.ctx_tail(c) else { break; };
+            let d = m.fdecl(x);
+            self.term(dependencies, m, d.ty);
+            if let Some(e) = d.val {
+                self.term(dependencies, m, e);
+            }
+            c = prev;
+        }
+    }
+}
+
+impl Dependencies {
+    fn term(&mut self, m: &impl Core, e: Expr) -> &[Variable] {
+        if !m.st_ref().ex.has_any_mvar(e) { return &[]; }
+        if let E::MVar(i) = m.st_ref().get(e) {
+            return self.terms.entry(e).or_insert_with(|| smallvec::smallvec![Variable::Expr(i)]);
+        }
+        self.terms.entry(e).or_insert_with(|| {
+            let mut todo = SmallVec::<[Expr; 16]>::from_slice(&[e]);
+            let mut seen = FxHashSet::default();
+            let mut vars = Variables::new();
+            while let Some(e) = todo.pop() {
+                if !m.st_ref().ex.has_any_mvar(e) || !seen.insert(e) { continue; }
+                match m.st_ref().get(e) {
+                    E::MVar(i) => vars.push(Variable::Expr(i)),
+                    E::Sort(l) => vars.extend_from_slice(Self::level_in(m, &mut self.levels, l)),
+                    E::Const(_, us) => {
+                        for &l in m.st_ref().lv.list_get(us) {
+                            vars.extend_from_slice(Self::level_in(m, &mut self.levels, l));
+                        }
+                    }
+                    E::App(f, x) => todo.extend([f, x]),
+                    E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => todo.extend([d, b]),
+                    E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                    E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
+                    _ => {}
+                }
+            }
+            vars.sort_unstable();
+            vars.dedup();
+            vars
+        })
+    }
+
+    fn level(&mut self, m: &impl Core, l: Level) -> &[Variable] {
+        Self::level_in(m, &mut self.levels, l)
+    }
+
+    fn level_in<'a>(m: &impl Core, cache: &'a mut FxHashMap<Level, Variables>, l: Level) -> &'a [Variable] {
+        if !m.st_ref().lv.has_mvar(l) { return &[]; }
+        cache.entry(l).or_insert_with(|| {
+            let mut todo = SmallVec::<[Level; 8]>::from_slice(&[l]);
+            let mut seen = FxHashSet::default();
+            let mut vars = Variables::new();
+            while let Some(l) = todo.pop() {
+                if !m.st_ref().lv.has_mvar(l) || !seen.insert(l) { continue; }
+                match m.st_ref().lv.get(l) {
+                    LNode::MVar(i) => vars.push(Variable::Level(i)),
+                    LNode::Succ(l) => todo.push(l),
+                    LNode::Max(a, b) | LNode::IMax(a, b) => todo.extend([a, b]),
+                    _ => {}
+                }
+            }
+            vars
+        })
+    }
+
 }
 
 pub(crate) struct Metavariables {
@@ -181,14 +323,14 @@ impl DiagnosticReader {
     }
 
     pub(crate) fn project(&self, m: &mut Meta, roots: &[Expr]) -> DiagnosticContext {
-        let mut bindings = self.version.bindings(m);
+        let bindings = self.version.bindings(m);
         let mut roots = roots.to_vec();
         for x in m.ctx_fvars(self.local) {
             let decl = m.fdecl(x);
             roots.push(decl.ty);
             roots.extend(decl.val);
         }
-        let (exprs, levels) = reachable_at(m, roots, &[], &[], |_| true, Some(&mut bindings), |_, _, _| {});
+        let (exprs, levels) = reachable_at(m, roots, &[], |_| true, Some(&bindings));
         let Metavariables { exprs, levels, .. } = Metavariables::from_bindings(m, self.depth, bindings, exprs, levels);
         let mut seen = FxHashSet::default();
         let auxiliary = self.auxiliary.iter().rev().filter(|entry| seen.insert(entry.constant.name)).filter_map(|entry| {
