@@ -767,6 +767,8 @@ pub struct Opts {
     pub terminal_tactics_as_sorry: bool,
     /// `debug.rawDecreasingByGoal`
     pub raw_decreasing_by_goal: bool,
+    /// `wf.preprocess`
+    pub wf_preprocess: bool,
     pub legacy_do: bool,
     /// `tactic.simp.trace`
     pub simp_trace: bool,
@@ -868,6 +870,7 @@ impl Default for Opts {
             tactic_hygienic: true,
             terminal_tactics_as_sorry: false,
             raw_decreasing_by_goal: false,
+            wf_preprocess: true,
             legacy_do: false,
             simp_trace: false,
             simp_rfl_check_transparency: false,
@@ -982,6 +985,7 @@ impl Opts {
             "tactic.hygienic" => self.tactic_hygienic = on,
             "debug.terminalTacticsAsSorry" => self.terminal_tactics_as_sorry = on,
             "debug.rawDecreasingByGoal" => self.raw_decreasing_by_goal = on,
+            "wf.preprocess" => self.wf_preprocess = on,
             "backward.do.legacy" => self.legacy_do = on,
             "tactic.simp.trace" => self.simp_trace = on,
             "simp.rfl.checkTransparency" => self.simp_rfl_check_transparency = on,
