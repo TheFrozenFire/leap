@@ -1149,30 +1149,47 @@ struct HeaderImport {
 }
 
 /// Whether a fixture's header says `module` (`HeaderSyntax.isModule`), and its imports (`HeaderSyntax.imports`): `Init`
-/// and its `meta` import unless it says `prelude`, then each import line's, exported in a file that is not a `module` or
-/// when it says `public`.
+/// and its `meta` import unless it says `prelude`, then each explicit import. Use Lean's lexer so that comments and
+/// whitespace between tokens do not affect the dependency graph.
 fn header(source: &str) -> (bool, Vec<HeaderImport>) {
-    let lines: Vec<&str> = source.lines().map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with("--"))
-        .take_while(|line| matches!(*line, "module" | "prelude") || line.split_whitespace().any(|word| word == "import"))
-        .collect();
-    let is_module = lines.contains(&"module");
+    use leap_elab::parse::{lex::{Kind, Lexer}, tokens::TokenTable};
+
+    let mut keywords = TokenTable::default();
+    for keyword in ["module", "prelude", "public", "meta", "import", "all"] {
+        keywords.insert(keyword);
+    }
+    let lexer = Lexer::new(source, &keywords);
+    let mut pos = lexer.whitespace(0).ok();
+    let mut tokens = std::iter::from_fn(|| {
+        let token = lexer.token(pos?).ok()?;
+        pos = Some(token.trail);
+        Some((token.kind, &source[token.start..token.stop]))
+    }).peekable();
+    let is_module = tokens.next_if_eq(&(Kind::Atom, "module")).is_some();
     let mut imports = Vec::new();
-    if !lines.contains(&"prelude") {
+    if tokens.next_if_eq(&(Kind::Atom, "prelude")).is_none() {
         imports.push(HeaderImport { module: "Init".into(), exported: true, all: false, meta: false });
         imports.push(HeaderImport { module: "Init".into(), exported: true, all: false, meta: true });
     }
-    for line in lines.iter().filter(|line| !matches!(**line, "module" | "prelude")) {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let (module, flags) = words.split_last().unwrap();
-        imports.push(HeaderImport {
-            module: (*module).to_owned(),
-            exported: flags.contains(&"public") || !is_module,
-            all: flags.contains(&"all"),
-            meta: flags.contains(&"meta"),
-        });
+    loop {
+        let public = tokens.next_if_eq(&(Kind::Atom, "public")).is_some();
+        let meta = tokens.next_if_eq(&(Kind::Atom, "meta")).is_some();
+        if tokens.next_if_eq(&(Kind::Atom, "import")).is_none() { break; }
+        let all = tokens.next_if_eq(&(Kind::Atom, "all")).is_some();
+        let Some((Kind::Ident, module)) = tokens.next() else { break };
+        imports.push(HeaderImport { module: module.to_owned(), exported: public || !is_module, all, meta });
     }
     (is_module, imports)
+}
+
+#[test]
+fn fixture_header_reads_imports_after_comments() {
+    let (is_module, imports) = header("/- Copyright /- nested -/ -/\nmodule\nprelude\n\
+        public /- import modifiers -/ meta import Lean.Elab.Command -- body follows\n\
+        import all Lean.Meta\npublic section\n/-! import Ignored -/");
+    assert!(is_module);
+    let imports: Vec<_> = imports.iter().map(|i| (i.module.as_str(), i.exported, i.all, i.meta)).collect();
+    assert_eq!(imports, [("Lean.Elab.Command", true, false, true), ("Lean.Meta", false, true, false)]);
 }
 
 /// Replace a staged file (a link into the pinned data) with `bytes`.
