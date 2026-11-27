@@ -474,6 +474,11 @@ pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, roo
 
 /// Publish against the supplied (owned) entry context, even if a callback changed Lean's current context.
 pub(super) fn leave_from<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, roots: &[Expr], m: O) -> R<()> {
+    // The call's Meta traces join the caller's at its end, before the caller's next own trace node.
+    if let Err(e) = emit_meta_traces(rt, old.core_ctx) {
+        dec(m);
+        return Err(e);
+    }
     let mut roots = std::borrow::Cow::Borrowed(roots);
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     if let Err(e) = exit_config(rt, ms_ref, old) {
@@ -1042,15 +1047,22 @@ fn traced_meta<C: Core, T>(rt: &mut Rt<H<C>>, core: O, action: impl FnOnce(&mut 
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[core as u64])? as O;
     super::options::with_native(rt, opts, |rt| {
         let result = action(rt);
-        let events = rt.elab().m.take_meta_traces();
-        if !events.is_empty() {
-            let f = super::fun(rt, "Leap.coreReference");
-            let reference = super::env::State(rt.call_borrowing(f, &[core as u64])? as O);
-            let reference = super::syntax::of_lean(&mut rt.host, reference.0)?;
-            super::traces::emit_meta(rt, &reference, events)?;
-        }
+        emit_meta_traces(rt, core)?;
         result
     })?
+}
+
+/// The engine's Meta trace events so far, in the trace state of the caller with Core context `core` at its reference.
+fn emit_meta_traces<C: Core>(rt: &mut Rt<H<C>>, core: O) -> R<()> {
+    let events = rt.elab().m.take_meta_traces();
+    if events.is_empty() {
+        return Ok(());
+    }
+    let f = super::fun(rt, "Leap.coreReference");
+    let reference = super::env::State(rt.call_borrowing(f, &[core as u64])? as O);
+    let reference = super::syntax::of_lean(&mut rt.host, reference.0)?;
+    super::traces::emit_meta(rt, &reference, events)?;
+    Ok(())
 }
 
 /// `synthPending (mvarId)` and the Meta and Core contexts and state references (borrowed): Lean's `synthPendingImp`,

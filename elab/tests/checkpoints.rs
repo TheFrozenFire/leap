@@ -1826,6 +1826,12 @@ fn extra_mod_uses_of_simp_sets_and_attributes() {
     ]);
 }
 
+/// `method_specs` on a definition whose type is not a class names that type, as `getMethodSpecsInfo` does.
+#[test]
+fn method_specs_non_class() {
+    check_project(&[("CompPoly", include_str!("fixtures/method_specs_non_class.lean"))]);
+}
+
 /// Mathlib's `letI` records the macro of Lean's `letI`, which it evaluates, as an exported dependency in an exposed
 /// definition's body.
 #[test]
@@ -1843,6 +1849,18 @@ fn infer_fvar_scope() {
 #[test]
 fn match_leaf_goal_context() {
     check_project(&[("CompPoly", include_str!("fixtures/match_leaf_goal_context.lean"))]);
+}
+
+/// A native operation Lean code calls traces in Lean code's trace options, before Lean code's next own trace node.
+#[test]
+fn native_call_traces() {
+    check_project(&[("Aeneas", include_str!("fixtures/native_call_traces.lean"))]);
+}
+
+/// `pp.macroStack` adds the macro stack an error was thrown under to its message.
+#[test]
+fn macro_stack() {
+    check_project(&[("CompPoly", include_str!("fixtures/macro_stack.lean"))]);
 }
 
 /// A syntax-extending command traces the commands it expands to and their definitions' bodies.

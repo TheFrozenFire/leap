@@ -89,6 +89,8 @@ struct ErrBody {
     deferred: Option<Msg>,
     /// Whether `CoreM`'s `logMessage` logs the message while elaboration errors are suppressed (after a parse error).
     kept_on_partial_syntax: bool,
+    /// Whether the message has the macro stack it was thrown under (`addMacroStack`, under `pp.macroStack`).
+    macro_stack: bool,
 }
 
 #[derive(Clone)]
@@ -432,7 +434,7 @@ impl ErrMsg {
     /// The exception Lean code threw at `reference` with message `data`, whose text is `text` when the boundary
     /// formatted it (a runtime error's, which native code tells by its text), else formatted when first read.
     pub(crate) fn thrown(reference: crate::syntax::Syntax, data: crate::elab::lean_meta::StructuredMessage, text: Option<String>) -> Self {
-        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false };
+        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false, macro_stack: false };
         ErrMsg(Box::new(body))
     }
     pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
@@ -449,13 +451,20 @@ impl ErrMsg {
     }
     /// The message `text` whose structure is the context-free throw `msg`, made when observed.
     pub(crate) fn deferred_throw(text: String, msg: Msg) -> Self {
-        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false, macro_stack: false }))
     }
     pub(crate) fn deferred(&self) -> Option<&Msg> {
         self.0.deferred.as_ref()
     }
     pub(crate) fn kept_on_partial_syntax(&self) -> bool {
         self.0.kept_on_partial_syntax
+    }
+    pub(crate) fn has_macro_stack(&self) -> bool {
+        self.0.macro_stack
+    }
+    pub(crate) fn with_macro_stack(mut self) -> Self {
+        self.0.macro_stack = true;
+        self
     }
     pub(crate) fn keep_on_partial_syntax(mut self, kept: bool) -> Self {
         self.0.kept_on_partial_syntax = kept;
@@ -477,7 +486,7 @@ impl ErrMsg {
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false, macro_stack: false }))
     }
 }
 
@@ -763,6 +772,8 @@ pub struct Opts {
     pub skip_assigned_instances: bool,
     /// `tactic.hygienic`
     pub tactic_hygienic: bool,
+    /// `debug.proofAsSorry`
+    pub proof_as_sorry: bool,
     /// `debug.terminalTacticsAsSorry`
     pub terminal_tactics_as_sorry: bool,
     /// `debug.rawDecreasingByGoal`
@@ -809,6 +820,7 @@ pub struct Opts {
     pub trace_definition_body: bool,
     pub trace_structure: bool,
     pub trace_elab_command: bool,
+    pub pp_macro_stack: bool,
     pub trace_struct_inst: bool,
     pub trace_modify_op: bool,
     pub(crate) trace_meta: trace::Options,
@@ -868,6 +880,7 @@ impl Default for Opts {
             synth_max_size: 128,
             hygiene: true,
             tactic_hygienic: true,
+            proof_as_sorry: false,
             terminal_tactics_as_sorry: false,
             raw_decreasing_by_goal: false,
             wf_preprocess: true,
@@ -898,6 +911,7 @@ impl Default for Opts {
             trace_definition_body: false,
             trace_structure: false,
             trace_elab_command: false,
+            pp_macro_stack: false,
             trace_struct_inst: false,
             trace_modify_op: false,
             trace_meta: Default::default(),
@@ -983,6 +997,7 @@ impl Opts {
             "hygiene" => self.hygiene = on,
             "tactic.skipAssignedInstances" => self.skip_assigned_instances = on,
             "tactic.hygienic" => self.tactic_hygienic = on,
+            "debug.proofAsSorry" => self.proof_as_sorry = on,
             "debug.terminalTacticsAsSorry" => self.terminal_tactics_as_sorry = on,
             "debug.rawDecreasingByGoal" => self.raw_decreasing_by_goal = on,
             "wf.preprocess" => self.wf_preprocess = on,
@@ -1018,6 +1033,7 @@ impl Opts {
             "trace.Elab.definition.body" => self.trace_definition_body = on,
             "trace.Elab.structure" => self.trace_structure = on,
             "trace.Elab.command" => self.trace_elab_command = on,
+            "pp.macroStack" => self.pp_macro_stack = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
