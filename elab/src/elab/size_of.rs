@@ -541,6 +541,10 @@ impl<C: Core> Elab<C> {
     /// `mkSizeOfAuxLemma`: the theorem `F_eq : ∀ …, F … x = sizeOf x` for the `_sizeOf_<i>` application `lhs`, by
     /// induction on `x`, declared on first use, applied to `lhs`'s arguments.
     fn size_of_aux_lemma(&mut self, cx: &NestedCx, lhs: Expr) -> R<Expr> {
+        self.with_inc_rec_depth(|me| me.size_of_aux_lemma_at_depth(cx, lhs))
+    }
+
+    fn size_of_aux_lemma_at_depth(&mut self, cx: &NestedCx, lhs: Expr) -> R<Expr> {
         let (f, lhs_args) = self.m.st_ref().app_args(lhs);
         let E::Const(fname, us) = self.m.st_ref().get(f) else { return self.size_of_failed(cx) };
         let us = self.m.st_ref().lv.list_get(us).to_vec();

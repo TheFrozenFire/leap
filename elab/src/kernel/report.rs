@@ -97,6 +97,21 @@ pub struct Report {
     pub exception: Exception,
 }
 
+impl Report {
+    pub fn without_terms(exception: Exception) -> Self {
+        Self { names: Vec::new(), levels: Vec::new(), terms: Vec::new(), locals: Vec::new(), bound: 0, provisional: Vec::new(), exception }
+    }
+
+    pub fn already_declared(names: &crate::name::Names, name: crate::name::Name) -> Self {
+        let mut report = Self::without_terms(Exception::AlreadyDeclared { name: 0 });
+        report.names.push(names.parts(name).into_iter().map(|part| match part {
+            crate::name::Part::Str(s) => Part::Str(names.sym_str(s).into()),
+            crate::name::Part::Num(i) => Part::Num(i),
+        }).collect());
+        report
+    }
+}
+
 /// The elaborator's binder name and `BinderInfo` of a kernel binder node, read back through the translation memo.
 pub type Binders<'a> = &'a dyn Fn(kt::Expr) -> Option<(Vec<Part>, u8)>;
 
@@ -224,7 +239,7 @@ impl Builder<'_> {
 
 /// The report of the refusal `e`, whose handles are `k`'s, the elaborator's binders read back by `binders`.
 pub fn of_error(k: &Input, e: &leap_kernel::error::Error, binders: Binders<'_>) -> Report {
-    let out = Report { names: Vec::new(), levels: Vec::new(), terms: Vec::new(), locals: Vec::new(), bound: 0, provisional: Vec::new(), exception: Exception::Interrupted };
+    let out = Report::without_terms(Exception::Interrupted);
     let mut b = Builder { k, binders, names: FxHashMap::default(), levels: FxHashMap::default(), terms: FxHashMap::default(), out };
     for s in e.provisional_constants() {
         let c = (b.name(s.name), s.params.iter().map(|&p| b.name(p)).collect(), b.term(s.ty));

@@ -1537,6 +1537,12 @@ fn syntax_command_scope_options() {
     check_project(&[("CompPoly", include_str!("fixtures/local_notation_scope_options.lean"))]);
 }
 
+/// An instance's generated name elaborates its type as the declaration does, on the command's name generator.
+#[test]
+fn instance_name_private_matcher() {
+    check_project(&[("CompPoly", include_str!("fixtures/instance_name_private_matcher.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
@@ -1640,6 +1646,23 @@ fn defeq_quick_ignores_binder_names() {
 #[test]
 fn synth_cache_spans_cleaned_locals() {
     check_project(&[("Aeneas", include_str!("fixtures/synth_cache_cleaned_locals.lean"))]);
+}
+
+/// Lean code's `dsimp` rewrites with an imported `@[backward_defeq]` equation lemma, added to the local simp set, only
+/// under `backward.defeqAttrib.useBackward`.
+#[test]
+fn lean_dsimp_uses_backward_defeq_lemmas() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/dsimp_backward_producer.lean")),
+        ("CompPoly", include_str!("fixtures/dsimp_backward_consumer.lean")),
+    ]);
+}
+
+/// `SizeOf`'s auxiliary lemmas recurse under `withIncRecDepth`, and their recursion limit is not prefixed as a failure
+/// to generate the instance.
+#[test]
+fn size_of_aux_lemma_counts_recursion_depth() {
+    check_project(&[("CompPoly", include_str!("fixtures/size_of_aux_lemma_rec_depth.lean"))]);
 }
 
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
@@ -2066,4 +2089,11 @@ fn syntax_command_traces() {
 #[test]
 fn kernel_check_exception() {
     check_project(&[("CompPoly", include_str!("fixtures/kernel_check_exception.lean"))]);
+}
+
+/// Constants Lean code copies from a branch with `Environment.replayConsts` keep their realizations' records
+/// (`congrKindsExt`'s argument kinds of a congruence theorem) in the export, as `replayKernel` replays them.
+#[test]
+fn replayed_constants_keep_realization_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/replayed_realization_records.lean"))]);
 }

@@ -1,11 +1,8 @@
-# Lean core's guard modules (guard-run.sh), one per line, each built with its import closure from source on own imports.
-# Init and Std modules in the areas that keep regressing (equation lemmas, structure instances, deriving, simprocs and
-# simp sets, grind, realized declarations, tactic macros under namespaces), by `dependencies.py core`: about 330
-# modules. Lean modules whose own build failed in the lean part's boards, those blocking the most modules of the
-# projects' import closures, by `dependencies.py lean` over the core set: about 470 modules of Lean. Mathlib modules
-# chosen the same way from the mathlib part's boards, those whose closures are cheap (about 130 modules of Mathlib and
-# its packages together), by `dependencies.py mathlib` over the toolchain set; the costlier ones are the Mathlib check's
-# (mathlib-check.txt).
+# Lean core's guard modules (guard-run.sh), one per line, each built with its import closure from source on own imports
+# by `dependencies.py core`: Init and Std modules in the areas that keep regressing (equation lemmas, structure
+# instances, deriving, simprocs and simp sets, grind, realized declarations, tactic macros under namespaces), about 330
+# modules. Lean and Mathlib modules are the frequent lanes' (validation of each main head, and the Mathlib check with
+# its bisection).
 Init.Data.List.TakeDrop
 Init.Data.Array.Lemmas
 Init.Data.Rat.Basic
@@ -18,22 +15,3 @@ Std.Do.WP.SimpLemmas
 Std.Data.ByteSlice
 Init.Internal.Order.Basic
 Std.Internal.Order.Heyting
-Lean.Widget.Types
-Lean.DocString.Types
-Lean.Meta.Basic
-Lean.Compiler.NameMangling
-Lean.PrettyPrinter.Delaborator.Builtins
-Lean.Elab.PatternVar
-Lean.Widget.InteractiveCode
-Lean.Elab.ConfigEval.Instances
-Lean.Meta.Tactic.Simp.BuiltinSimprocs.SInt
-Lean.Server.Test.Refs
-Lean.Elab.Inductive
-Lean.Meta.LevelDefEq
-Lean.Widget.InteractiveGoal
-Lean.Widget.InteractiveDiagnostic
-Lean.Widget.UserWidget
-Lean.Server.FileWorker.WidgetRequests
-Mathlib.Tactic.Widget.SelectPanelUtils
-Mathlib.Tactic.Widget.Calc
-Mathlib.Algebra.Group.Monoid
