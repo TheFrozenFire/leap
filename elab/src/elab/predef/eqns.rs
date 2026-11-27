@@ -102,18 +102,29 @@ impl<C: Core> Elab<C> {
     pub fn unfold_eqn_for(&mut self, c: Name, non_rec: bool) -> R<Option<Name>> {
         let name = self.eq_like_name(c, "eq_def");
         let realizes = self.realizes(name);
-        let replay = realizes && self.memoized_realization(name).is_some();
         let start = self.realization_start();
         let r = self.in_empty_lctx(|me| me.with_exporting(false, |me| {
             me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec))
         }))?;
         if realizes && r.is_some() {
-            if replay { self.replay_native_realization(name, 1)?; }
-            else { self.realized_on_branch(name, start); }
+            self.realized_on_branch(name, start);
         } else if !realizes {
             self.note_replay(name);
         }
         Ok(r)
+    }
+
+    /// Each equation proof starts in its owner's realization environment. An unfolding lemma realized on
+    /// demand by the caller is available through the memo, and its snapshot must be reported on this branch.
+    fn unfold_eqn_for_proof(&mut self, owner: Name) -> R<Option<Name>> {
+        let name = self.eq_like_name(owner, "eq_def");
+        if self.memoized_realization(name).is_some() && let Some(decl) = self.m.find(name).cloned() {
+            self.note_replay(name);
+            self.warn_if_realization_uses_sorry(&decl)?;
+            Ok(Some(name))
+        } else {
+            self.unfold_eqn_for(owner, false)
+        }
     }
 
     /// `getConstUnfoldEqnFor?`: the constant equality whose application at each
@@ -247,16 +258,10 @@ impl<C: Core> Elab<C> {
             // `Structural.mkProof`, under its `prependError`.
             let prefix = crate::md!["failed to generate equational theorem for `", MsgData::ConstName(c), "`"];
             self.prepend_error(prefix, |me| {
-                // `mkProof`'s `go` tries `simpMatch?` before splitting on the argument: the equations of the
-                // matchers it visits are realized within this realization.
-                let matchers = me.simp_match_visits(v)?;
-                me.with_aux_name_base(name, |me| -> R<()> {
-                    for m in matchers {
-                        me.match_eqns(m)?;
-                    }
-                    Ok(())
+                let proof = me.with_aux_name_base(name, |me| {
+                    me.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))
                 })?;
-                match me.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))? {
+                match proof {
                     Some(proof) => Ok(Some(proof)),
                     None => err("no progress at goal"),
                 }
@@ -309,57 +314,6 @@ impl<C: Core> Elab<C> {
         let ty = self.m.let_to_have(ty)?;
         self.realize_eqn(name, p.lparams.clone(), ty, rfl)?;
         Ok(())
-    }
-
-    /// The matchers whose equations `Split.simpMatch` asks for on `e` (`Simp.simpMatchCore`), in the order it visits
-    /// them: each application of a matcher whose discriminants are not all constructor applications
-    /// (`reduceRecMatcher?` reduces those), first visits only.
-    fn simp_match_visits(&mut self, e: Expr) -> R<Vec<Name>> {
-        let mut out = Vec::new();
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut stack = vec![e];
-        while let Some(e) = stack.pop() {
-            if !seen.insert(e) {
-                continue;
-            }
-            match self.m.st_ref().get(e) {
-                E::App(..) => {
-                    let (f, args) = self.m.st().app_args(e);
-                    if let Some(c) = self.m.st_ref().const_name(f)
-                        && let Some(mi) = self.m.info().matchers.get(&c).cloned()
-                    {
-                        let first = mi.num_params as usize + 1;
-                        let discrs = args.get(first..first + mi.num_discrs as usize).unwrap_or_default().to_vec();
-                        let mut reducible = !discrs.is_empty();
-                        for &d in &discrs {
-                            if !reducible { break; }
-                            let w = self.m.whnf(d)?;
-                            let h = self.m.st_ref().app_fn(w);
-                            reducible = self.m.st_ref().const_name(h).is_some_and(|n| matches!(self.m.const_kind(n), Some(Kind::Ctor { .. })));
-                        }
-                        if !reducible && !out.contains(&c) {
-                            out.push(c);
-                        }
-                    }
-                    for &a in args.iter().rev() {
-                        stack.push(a);
-                    }
-                    stack.push(f);
-                }
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                    stack.push(b);
-                    stack.push(t);
-                }
-                E::Let(_, t, v, b, _) => {
-                    stack.push(b);
-                    stack.push(v);
-                    stack.push(t);
-                }
-                E::MData(_, x) | E::Proj(_, _, x) => stack.push(x),
-                _ => {}
-            }
-        }
-        Ok(out)
     }
 
     /// Lean's `tryURefl`: `Eq.refl` proves `l = r`, with smart unfolding off.
@@ -542,8 +496,7 @@ impl<C: Core> Elab<C> {
         let eq1 = self.eq_like_name(c, "eq_1");
         if self.m.find(eq1).is_some() {
             let start = self.realizes(eq1).then(|| self.realization_start());
-            let replay = start.is_some() && self.memoized_realization(eq1).is_some();
-            if start.is_some() && !replay {
+            if start.is_some() {
                 self.eqn_realization_value(|me| me.eqn_statements(c))?;
             }
             let mut eqs = vec![eq1];
@@ -554,11 +507,7 @@ impl<C: Core> Elab<C> {
                 }
                 eqs.push(n);
             }
-            if replay {
-                self.replay_native_realization(eq1, eqs.len())?;
-            } else {
-                self.finish_generated_eqns(&eqs, start);
-            }
+            self.finish_generated_eqns(&eqs, start);
             return Ok(Some(eqs));
         }
         if let Some(result) = self.registered_eqns(c) {
@@ -575,14 +524,9 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn generate_eqns(&mut self, c: Name) -> R<Option<Vec<Name>>> {
         let eq1 = self.eq_like_name(c, "eq_1");
         let start = self.realizes(eq1).then(|| self.realization_start());
-        let replay = start.is_some() && self.memoized_realization(eq1).is_some();
         let result = self.generate_eqns_core(c, eq1)?;
         if let Some(eqs) = &result {
-            if replay && eqs.contains(&eq1) {
-                self.replay_native_realization(eq1, eqs.len())?;
-            } else {
-                self.finish_generated_eqns(eqs, start);
-            }
+            self.finish_generated_eqns(eqs, start);
         }
         Ok(result)
     }
@@ -617,7 +561,9 @@ impl<C: Core> Elab<C> {
             let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
             self.with_equation_options(c, |me| me.without_tactic_hygiene(|me| {
                 let value = me.eqn_realization_value(|me| {
-                    me.in_equation_view(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)))
+                    me.with_aux_name_base(n, |me| {
+                        me.in_equation_view(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)))
+                    })
                 })?;
                 let (ty, value) = me.finish_eqn_proof(ty, value)?;
                 me.publish_equation(c, n, lparams.clone(), ty, value)
@@ -640,7 +586,7 @@ impl<C: Core> Elab<C> {
                 let (head, args) = self.m.st_ref().app_args(lhs);
                 let E::Const(c, us) = self.m.st_ref().get(head) else { return err("unfoldLHS: expected a constant on the left") };
                 if c != owner { return err("unfoldLHS: unexpected left-hand side"); }
-                let next = if let Some(unfold) = self.unfold_eqn_for(c, false)? {
+                let next = if let Some(unfold) = self.unfold_eqn_for_proof(c)? {
                     let thm = self.m.st().cnst_l(unfold, us);
                     let h = self.m.st().apps(thm, &args);
                     let ht = self.m.infer(h)?;
@@ -656,8 +602,9 @@ impl<C: Core> Elab<C> {
                     self.replace_equation_target(g, body, rhs)?
                 };
                 if let Some(failed) = self.eqn_proof_go(next, None)? {
-                    let goal = self.diagnostic_goals(&[failed]).map_err(crate::meta::Ex::error)?;
-                    return err(format!("failed to generate equational theorem for `{}`\n{goal}", self.m.st_ref().names.display(c)));
+                    return self.throw_msg(crate::md![
+                        "failed to generate equational theorem for `", MsgData::ConstName(c), "`\n", MsgData::Goal(failed),
+                    ]);
                 }
             }
             Ok(self.m.instantiate_mvars(main))

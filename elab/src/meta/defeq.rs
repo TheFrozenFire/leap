@@ -201,7 +201,10 @@ impl Meta {
         // Lean's `isExprDefEq` resets the permanent cache on every call: a result without metavariables in `t` and
         // `s` can still depend on metavariables in their free variables' types. Closed problems keep theirs.
         self.reset_defeq_perm_cache();
-        self.checkpoint_defeq(true, |m| m.defeq(t, s))
+        let context = self.defeq_context.replace(super::DefEqContext { lhs: t, rhs: s, local: self.lctx });
+        let result = self.checkpoint_defeq(true, |m| m.defeq(t, s));
+        self.defeq_context = context;
+        result
     }
     fn reset_defeq_perm_cache(&mut self) {
         let c = &mut self.caches.defeq;
@@ -266,22 +269,19 @@ impl Meta {
         }
     }
     pub(crate) fn process_postponed_cfg(&mut self, may_postpone: bool) -> R<bool> {
-        if self.postponed.is_empty() {
-            return Ok(true);
-        }
-        if !self.process_postponed(true)? {
-            return Ok(false);
-        }
-        if may_postpone || self.postponed.is_empty() {
-            return Ok(true);
-        }
-        if self.cfg.in_tc || self.cfg.univ_approx {
-            return Ok(false);
+        Ok(self.retry_postponed_cfg(may_postpone)?.is_ok())
+    }
+
+    pub(crate) fn retry_postponed_cfg(&mut self, may_postpone: bool) -> R<Result<(), super::levels::PostponedFailure>> {
+        let result = self.retry_postponed(may_postpone)?;
+        if may_postpone || self.cfg.in_tc || self.cfg.univ_approx
+            || !matches!(result, Err(super::levels::PostponedFailure::Stuck)) {
+            return Ok(result);
         }
         self.cfg.univ_approx = true;
-        let r = self.process_postponed(false);
+        let result = self.retry_postponed(false);
         self.cfg.univ_approx = false;
-        r
+        result
     }
 
     /// Lean's `useEtaStruct`: whether structure eta applies to the structure `induct`.

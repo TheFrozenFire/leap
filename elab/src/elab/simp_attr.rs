@@ -15,8 +15,11 @@ use crate::syntax::Syntax;
 impl<C: Core> Elab<C> {
     /// Lean's `DefView.markDefEq`: a bare `:= rfl` prepends the global attribute, replacing explicit copies.
     pub(super) fn mark_defeq_syntax(&mut self, value: &Syntax, attrs: &mut Vec<Syntax>) {
+        let names = &self.m.st_ref().names;
         let rfl = value.kind() == self.k.decl_val_simple
-            && value.arg(1).ident_name().is_some_and(|n| self.m.st_ref().names.display(n) == "rfl")
+            && value.arg(1).ident_name().is_some_and(|n| {
+                names.find_str(Name::ANON, "rfl") == Some(names.erase_macro_scopes(n))
+            })
             && value.arg(2).args().iter().all(|a| a.nargs() == 0)
             && value.arg(3).nargs() == 0;
         if rfl {
@@ -158,7 +161,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn defer_attribute(&mut self, decl: Name, inst: &Syntax) {
         let ctx = super::AttrCtx { decl_attrs: self.decl_attrs, aux_name_base: self.aux_name_base, aux_name_idx: self.aux_name_idx,
             aux_name_parents: self.aux_name_parents.clone(), ns: self.scope.ns, active: self.scope.active.clone() };
-        self.after_compile.push((decl, inst.clone(), ctx));
+        self.after_compile.push(super::AfterCompilation::Attribute(decl, inst.clone(), ctx));
     }
 
     /// Lean's handler of the attribute `name` on `decl` (`inst`, an `attrInstance`).

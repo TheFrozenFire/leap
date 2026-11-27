@@ -1,7 +1,5 @@
-//! A scope's local entries (Lean's local entries of scoped environment extensions, its activated namespaces), each in
-//! the environment layer it was taken in (`crate::record::RecordLayer`). Lean keeps them in the environment, so Lean code
-//! that goes back to an environment without them drops them; the native scope drops the entries of the layers Lean code
-//! dropped (`Elab::drop_scope_layers`).
+//! Scoped entries and native macros in the layers of the environments that contain them. The projected
+//! entries stay shared with the engine, and the journal keeps entries when another environment is selected.
 use crate::record::{MODULE_LAYER, RecordLayer};
 use std::rc::Rc;
 
@@ -10,11 +8,20 @@ pub struct LocalEntries<T> {
     items: Rc<Vec<T>>,
     /// The layer of each item, empty while every item is the module's.
     layers: Rc<Vec<RecordLayer>>,
+    /// Insertion order while earlier environments can still restore entries that were taken out of `items`.
+    journal: Option<Rc<Vec<LocalEntry<T>>>>,
+}
+
+#[derive(Clone, Debug)]
+struct LocalEntry<T> {
+    layer: RecordLayer,
+    item: T,
+    visible: bool,
 }
 
 impl<T> Default for LocalEntries<T> {
     fn default() -> Self {
-        LocalEntries { items: Rc::new(Vec::new()), layers: Rc::new(Vec::new()) }
+        LocalEntries { items: Rc::new(Vec::new()), layers: Rc::new(Vec::new()), journal: None }
     }
 }
 
@@ -28,7 +35,7 @@ impl<T> std::ops::Deref for LocalEntries<T> {
 impl<T: Clone> LocalEntries<T> {
     /// The module's entries `items`.
     pub fn of_module(items: Vec<T>) -> Self {
-        LocalEntries { items: Rc::new(items), layers: Rc::new(Vec::new()) }
+        LocalEntries { items: Rc::new(items), layers: Rc::new(Vec::new()), journal: None }
     }
 
     /// The entries as one shared vector.
@@ -36,50 +43,86 @@ impl<T: Clone> LocalEntries<T> {
         &self.items
     }
 
-    pub fn push(&mut self, x: T, layer: RecordLayer) {
+    pub fn push(&mut self, item: T, layer: RecordLayer) {
+        self.push_in_view(item, layer, true);
+    }
+
+    fn push_in_view(&mut self, item: T, layer: RecordLayer, visible: bool) {
+        if self.journal.is_none() && !visible {
+            self.journal = Some(Rc::new(self.entries().collect()));
+        }
+        if let Some(journal) = &mut self.journal {
+            Rc::make_mut(journal).push(LocalEntry { layer, item: item.clone(), visible });
+        }
+        if !visible {
+            return;
+        }
         if layer != MODULE_LAYER || !self.layers.is_empty() {
             if self.layers.is_empty() {
                 self.layers = Rc::new(vec![MODULE_LAYER; self.items.len()]);
             }
             Rc::make_mut(&mut self.layers).push(layer);
         }
-        Rc::make_mut(&mut self.items).push(x);
+        Rc::make_mut(&mut self.items).push(item);
     }
 
-    /// The entries from the `n`th on.
+    fn entries(&self) -> impl Iterator<Item = LocalEntry<T>> + '_ {
+        let visible = self.journal.is_none().then_some(&self.items[..]).unwrap_or_default();
+        visible.iter().enumerate()
+            .map(|(i, item)| LocalEntry {
+                layer: self.layers.get(i).copied().unwrap_or(MODULE_LAYER), item: item.clone(), visible: true,
+            }).chain(self.journal.iter().flat_map(|journal| journal.iter().cloned()))
+    }
+
+    /// Position of the next entry, including entries of suspended environments.
+    pub(super) fn mark(&self) -> usize {
+        self.journal.as_ref().map_or(self.items.len(), |journal| journal.len())
+    }
+
+    /// The entries from the saved position on.
     pub fn since(&self, n: usize) -> Self {
-        let layers = if self.layers.is_empty() { Vec::new() } else { self.layers[n..].to_vec() };
-        LocalEntries { items: Rc::new(self.items[n..].to_vec()), layers: Rc::new(layers) }
+        let mut out = Self::default();
+        for entry in self.entries().skip(n) {
+            out.push_in_view(entry.item, entry.layer, entry.visible);
+        }
+        out
     }
 
     /// Add the entries of `other` after these.
     pub fn append(&mut self, other: &Self) {
-        for (i, x) in other.items.iter().enumerate() {
-            self.push(x.clone(), other.layers.get(i).copied().unwrap_or(MODULE_LAYER));
+        for entry in other.entries() {
+            self.push_in_view(entry.item, entry.layer, entry.visible);
         }
     }
 
     /// The entries `keep` accepts, each in its layer.
     pub fn filtered(&self, keep: impl Fn(&T) -> bool) -> Self {
         let mut out = Self::default();
-        for (i, x) in self.items.iter().enumerate() {
-            if keep(x) {
-                out.push(x.clone(), self.layers.get(i).copied().unwrap_or(MODULE_LAYER));
-            }
+        for entry in self.entries().filter(|entry| keep(&entry.item)) {
+            out.push_in_view(entry.item, entry.layer, entry.visible);
         }
         out
     }
 
-    /// Take out the entries of the layers `dropped` says Lean code dropped.
-    pub fn drop_layers(&mut self, dropped: &dyn Fn(RecordLayer) -> bool) {
-        if !self.layers.iter().any(|&l| dropped(l)) {
-            return;
+    /// Project the active entries in insertion order, preserving the entries of suspended layers.
+    pub fn select_layers(&mut self, visibility: &dyn Fn(RecordLayer) -> Option<bool>) {
+        let changed = match &self.journal {
+            Some(journal) => journal.iter().any(|x| visibility(x.layer).is_some_and(|v| v != x.visible)),
+            None => self.layers.iter().any(|&layer| visibility(layer) == Some(false)),
+        };
+        if !changed { return; }
+        let mut journal = self.journal.take().unwrap_or_else(|| Rc::new(self.entries().collect()));
+        for entry in Rc::make_mut(&mut journal) {
+            if let Some(visible) = visibility(entry.layer) { entry.visible = visible; }
         }
-        let (items, layers): (Vec<T>, Vec<RecordLayer>) =
-            self.items.iter().cloned().zip(self.layers.iter().copied()).filter(|&(_, l)| !dropped(l)).unzip();
+        let (items, layers): (Vec<T>, Vec<RecordLayer>) = journal.iter().filter(|x| x.visible).map(|x| (x.item.clone(), x.layer)).unzip();
         let layers = if layers.iter().all(|&l| l == MODULE_LAYER) { Vec::new() } else { layers };
-        *self = LocalEntries { items: Rc::new(items), layers: Rc::new(layers) };
+        self.journal = (items.len() < journal.len()).then_some(journal);
+        self.items = Rc::new(items);
+        self.layers = Rc::new(layers);
     }
+
+    pub(super) fn settle_layers(&mut self) { self.journal = None; }
 }
 
 impl<C: crate::core::Core> super::Elab<C> {
@@ -104,30 +147,32 @@ impl<C: crate::core::Core> super::Elab<C> {
         self.scope.instance_event(self.m.info(), action, layer);
     }
 
-    /// Take the local entries of the environment layers `dropped` says Lean code dropped out of the scope stack, as
-    /// they leave the scoped extension states of the environments that had them. The engine takes the scope up at
-    /// its next `Scope::sync`.
-    pub(crate) fn drop_scope_layers(&mut self, dropped: &dyn Fn(RecordLayer) -> bool) {
-        self.scope.drop_layers(dropped);
+    /// Restore the scoped entries of the selected environment at every open scope.
+    pub(crate) fn select_scope_layers(&mut self, visibility: &dyn Fn(RecordLayer) -> Option<bool>) {
+        self.scope.select_layers(visibility);
         for outer in &mut self.scopes {
-            outer.saved.drop_layers(dropped);
+            outer.saved.select_layers(visibility);
         }
         self.m.set_reducibility_scope(self.scope.red_scope.shared());
     }
 
-    /// Take the syntax the environment layers `dropped` says Lean code dropped declared out: their global and scoped
-    /// native macros, and their parser changes out of the command's parser effects and the parser state
-    /// (`ParserFrontend::drop_layers`), as they leave the macro attribute's and the parser extension's states.
-    pub(crate) fn drop_syntax_layers(&mut self, dropped: &dyn Fn(RecordLayer) -> bool) -> Result<(), String> {
-        self.module_macros.drop_layers(dropped);
-        if self.effects.parser.iter().any(|p| dropped(p.layer())) {
-            self.effects.parser.retain(|p| !dropped(p.layer()));
-        }
+    /// Keep the scoped entries and native macros the module's environment selected.
+    pub(super) fn settle_scope_layers(&mut self) {
+        self.scope.settle_layers();
+        for outer in &mut self.scopes { outer.saved.settle_layers(); }
+        self.module_macros.settle_layers();
+    }
+
+    /// Restore the syntax the selected environment contains, including the parser state.
+    pub(crate) fn select_syntax_layers(&mut self, visibility: &dyn Fn(RecordLayer) -> Option<bool>) -> Result<(), String> {
+        self.module_macros.select_layers(visibility);
+        self.effects.parser.retain(|p| visibility(p.layer()) != Some(false));
         let Some(mut frontend) = self.parser_frontend.take() else { return Ok(()) };
-        let r = frontend.drop_layers(self, dropped);
+        let r = frontend.select_layers(self, visibility);
         self.parser_frontend = Some(frontend);
         r
     }
+
 }
 
 #[cfg(test)]
@@ -135,18 +180,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn entries_leave_with_their_layers() {
+    fn entries_follow_the_selected_layers() {
         let mut e = LocalEntries::default();
         e.push(1, 3);
         e.push(2, MODULE_LAYER);
         e.push(3, 4);
         assert_eq!(&*e.since(1), &[2, 3]);
-        e.drop_layers(&|l| l == 3);
+        e.select_layers(&|l| (l == 3).then_some(false));
         assert_eq!(&*e, &[2, 3]);
-        e.drop_layers(&|l| l == 4);
+        e.select_layers(&|l| (l == 4).then_some(false));
         assert_eq!(&*e, &[2]);
         e.push(5, MODULE_LAYER);
-        e.drop_layers(&|_| true);
-        assert_eq!(&*e, &[2, 5]);
+        e.select_layers(&|l| (l != MODULE_LAYER).then_some(true));
+        assert_eq!(&*e, &[1, 2, 3, 5]);
     }
 }

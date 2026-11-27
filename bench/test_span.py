@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from span import span, stock_trace, summary, trace
+from span import in_lanes, span, stock_trace, summary, trace
 
 
 def unit(name, instructions, after=(), resource=None, stage='elaborate', module=None, **extra):
@@ -34,13 +34,14 @@ class SpanTest(unittest.TestCase):
                    unit('A/write', 1, ['A/elaborate', 'A/check'], stage='write')])
         self.assertEqual(span(t), 11)
 
-    def test_each_module_restores_its_imports(self):
+    def test_the_zygote_restores_each_import_once_in_turn(self):
         units = [unit('A/elaborate', 10), unit('A/write', 0, ['A/elaborate'], stage='write'),
                  unit('B/elaborate', 10), unit('B/write', 0, ['B/elaborate'], stage='write'),
-                 unit('C/elaborate', 5, ['A/write', 'B/write']),
-                 unit('A/restore', 2, stage='restore'), unit('B/restore', 3, stage='restore')]
-        # C's process restores both of its imports, wherever it runs.
-        self.assertEqual(span(trace(units)), 20)
+                 unit('A/restore', 2, ['A/write'], stage='restore', resource='zygote'),
+                 unit('B/restore', 3, ['B/write'], stage='restore', resource='zygote'),
+                 unit('C/elaborate', 5, ['A/restore', 'B/restore'])]
+        # The zygote restores B, then A, before C's process starts.
+        self.assertEqual(span(in_lanes(trace(units))), 20)
         self.assertEqual(span(trace(units), cores=1), 30)
 
     def test_per_module_startup_is_charged_to_every_module(self):

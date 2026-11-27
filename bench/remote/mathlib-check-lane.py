@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""mathlib-check-lane.py SHA: the Mathlib check of main's commit SHA: bench/file-build/mathlib-check.txt's modules with
+their import closures on own imports (mathlib-check.sh, on the deps VM) into ~/code/leap-scratch/mathlib-check/
+MMDD-HHMM-SHORT (build/: statuses). Against the previous check of an ancestor of SHA, a module whose own build is not
+ours now (built and compatible with stock) and was ours there is a regression; the commit that made it is found by
+checking the regressed modules at commits between, as git bisect does on the commit graph (landing merges and the
+branch commits they bring in alike): a module not ours at a probed commit narrows its candidates to that commit's
+ancestry, ours there removes it; a commit that does not build says nothing and another is probed. Every probe runs
+SHA's bench/remote and bench/file-build over the probed commit's tree (OUT/bisect/SHORT). OUT/culprits.txt names each
+culprit, its branch, the landing it came in through and its regressed modules; OUT/finished marks the end.
+watch-main.sh runs it for the newest main head when the previous check has finished."""
+import json, os, subprocess, sys, tempfile, time
+from pathlib import Path
+
+REPO = Path.home() / 'code/leap'
+REMOTE = REPO / 'bench/remote'
+BASE = Path.home() / 'code/leap-scratch/mathlib-check'
+
+
+def git(*a):
+    return subprocess.run(['git', '-C', str(REPO), *a], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def check(sha, lane, modules, out):
+    """Statuses (module: row) of MODULES' build at SHA with LANE's bench/remote and bench/file-build, in OUT."""
+    with tempfile.TemporaryDirectory(prefix='mathlib-check.') as wt:
+        subprocess.run(['git', '-C', str(REPO), 'worktree', 'add', '-q', '--detach', wt, sha], check=True)
+        try:
+            subprocess.run(['git', '-C', wt, 'restore', f'--source={lane}', '--', 'bench/remote', 'bench/file-build'],
+                           check=True)
+            subprocess.run([str(Path(wt) / 'bench/remote/remote-run'), 'bench/remote/mathlib-check.sh', str(out), *modules],
+                           cwd=wt, env=dict(os.environ, REMOTE_TYPE='xlarge'), stdout=subprocess.DEVNULL)
+        finally:
+            subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', wt])
+    path = out / 'status.jsonl'
+    return {r['module']: r for r in map(json.loads, path.read_text().splitlines())} if path.is_file() else {}
+
+
+def git_ok(*a):
+    return subprocess.run(['git', '-C', str(REPO), *a], capture_output=True).returncode == 0
+
+
+def bisect(base, sha, regressed, out):
+    """The commits of base..SHA that made the REGRESSED modules not ours: (culprit: modules), the (candidates, modules)
+    left open because every commit that would split them does not build, and the commits that did not build."""
+    candidates = git('rev-list', '--topo-order', f'{base}..{sha}').split()
+    ancestry = {c: frozenset(git('rev-list', c, f'^{base}').split()) for c in candidates}
+    states, found, unresolved, broken = [(frozenset(candidates), sorted(regressed))], {}, [], set()
+    while states:
+        cands, ms = states.pop()
+        sizes = {c: len(ancestry[c] & cands) for c in cands if c not in broken}
+        sizes = {c: k for c, k in sizes.items() if k < len(cands)}
+        if not sizes:
+            unresolved.append((sorted(cands, key=candidates.index), ms))
+            continue
+        probe = min(sizes, key=lambda c: (abs(sizes[c] - len(cands) / 2), c))
+        rows = check(probe, sha, ms, out / 'bisect' / probe[:12])
+        if not all(m in rows for m in ms):
+            broken.add(probe)
+            states.append((cands, ms))
+            continue
+        split = {}
+        for m in ms:
+            split.setdefault(cands - ancestry[probe] if ours(rows[m]) else cands & ancestry[probe], []).append(m)
+        for c, g in split.items():
+            if len(c) == 1:
+                found.setdefault(next(iter(c)), []).extend(g)
+            else:
+                states.append((c, g))
+    return found, unresolved, broken
+
+
+def branch(c, head):
+    """The branch c landed from: the subject of the first merge since c that has c on its first parent's side."""
+    for m in git('rev-list', '--ancestry-path', '--merges', '--reverse', f'{c}..{head}').split():
+        first = git('rev-parse', f'{m}^1')
+        if first == c or c in git('rev-list', '--first-parent', first).split():
+            subject = git('log', '-1', '--format=%s', m)
+            return subject.rsplit(' into ', 1)[1] if ' into ' in subject else f'landed by {m[:12]}'
+    return 'main'
+
+
+def ours(row):
+    return row is not None and row['status'] == 'built' and row.get('compatible') is True
+
+
+def previous(sha, out):
+    """The closest earlier finished check of an ancestor of SHA."""
+    runs = []
+    for d in BASE.iterdir() if BASE.is_dir() else []:
+        r = d / 'revision'
+        if d == out or not (d / 'finished').exists() or not r.exists():
+            continue
+        rev = r.read_text().strip()
+        if subprocess.run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', rev, sha]).returncode == 0:
+            runs.append((int(git('rev-list', '--count', rev)), d))
+    return max(runs)[1] if runs else None
+
+
+def main():
+    sha = git('rev-parse', '--verify', sys.argv[1] + '^{commit}')
+    out = BASE / f"{time.strftime('%m%d-%H%M')}-{sha[:9]}"
+    out.mkdir(parents=True)
+    (out / 'revision').write_text(sha + '\n')
+    modules = [l.strip() for l in (REPO / 'bench/file-build/mathlib-check.txt').read_text().splitlines()
+               if l.strip() and not l.startswith('#')]
+    now = check(sha, sha, modules, out / 'build')
+    lines = []
+    prev = previous(sha, out)
+    if not now:
+        lines.append(f'the check did not build (see {out}/build/log)')
+    elif prev is None:
+        lines.append('no earlier check to compare with')
+    else:
+        before = {r['module']: r for r in map(json.loads, (prev / 'build/status.jsonl').read_text().splitlines())}
+        base = (prev / 'revision').read_text().strip()
+        regressed = sorted(m for m, r in now.items() if not ours(r) and ours(before.get(m)))
+        lines.append(f'against {prev.name}: {sum(map(ours, now.values()))}/{len(now)} ours, {len(regressed)} regressed')
+        found, unresolved, broken = bisect(base, sha, regressed, out)
+        landings = git('rev-list', '--first-parent', f'{base}..{sha}').split()
+        for c, ms in found.items():
+            via = next(m for m in reversed(landings) if git_ok('merge-base', '--is-ancestor', c, m))
+            lines.append(f"{c[:12]} {git('log', '-1', '--format=%s', c)[:100]} (branch {branch(c, sha)}"
+                         + (f', came in through {via[:12]}' if via != c else '')
+                         + (', a merge: its parents have them ours' if len(git('log', '-1', '--format=%P', c).split()) > 1 else '')
+                         + (', does not build' if c in broken else '') + ')')
+            for m in ms:
+                r = now[m]
+                lines.append(f"  {m}: {r['status']}, {str(r.get('reason') or r.get('firstDifference') or '')[:200]}")
+        for cands, ms in unresolved:
+            lines.append(f"unresolved, the commits left do not build: {', '.join(ms)}: one of {', '.join(c[:12] for c in cands)}")
+    (out / 'culprits.txt').write_text('\n'.join(lines) + '\n')
+    (out / 'finished').touch()
+    print('\n'.join(lines))
+
+
+if __name__ == '__main__':
+    main()

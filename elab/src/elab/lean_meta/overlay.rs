@@ -5,12 +5,15 @@
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{env::State, MetaHost};
 use crate::core::{Core, EntriesSaved};
+use crate::info::Red;
+use crate::name::Name;
 use lean_rt::{interp::{R, Rt}, obj::*};
 use std::rc::Rc;
 
 type H<C> = MetaHost<C>;
 
 pub(super) const UNIFICATION_HINT_EXTENSION: &str = "Lean.Meta.unificationHintExtension";
+const REDUCIBILITY_SCOPE_EXTENSION: &str = "reducibilityExtra";
 
 /// The calling environments whose additions the cache holds, at most.
 const CACHED: usize = 4;
@@ -21,6 +24,7 @@ pub(super) struct Additions {
     records: Vec<crate::record::Record>,
     instances: Option<Rc<crate::info::InstanceViewChange>>,
     hints: Option<crate::info::UnificationHintView>,
+    reducibility: Vec<(Name, Red)>,
 }
 
 /// The additions of the latest calling environments (each retained), all of the same module environment.
@@ -42,12 +46,15 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Entered> {
         return Ok(Entered(None));
     }
     let additions = additions(rt, env0, env)?;
-    if additions.records.is_empty() && additions.instances.is_none() && additions.hints.is_none() {
+    if additions.records.is_empty() && additions.instances.is_none() && additions.hints.is_none()
+        && additions.reducibility.is_empty()
+    {
         return Ok(Entered(None));
     }
     let e = rt.elab();
     let aux = e.aux_restore.len();
-    Ok(Entered(Some((e.m.enter_entries(&additions.records, additions.instances.as_ref(), additions.hints.as_ref()), aux))))
+    let saved = e.m.enter_entries(&additions.records, additions.instances.as_ref(), additions.hints.as_ref(), &additions.reducibility);
+    Ok(Entered(Some((saved, aux))))
 }
 
 /// Bring back the native elaborator's state `enter` replaced.
@@ -88,7 +95,8 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     let recent = super::env::recent_entries(rt, since, env);
     let (recent, held) = match recent { Ok(r) => r, Err(e) => { dec(names); return Err(e); } };
     let f = rt.find_str("Leap.envOverlay").expect("Leap.envOverlay");
-    let out = rt.call_borrowing(f, &[env0.0 as u64, env as u64, names as u64, recent.0 as u64, held.0 as u64, bx(0) as u64]);
+    let out = rt.call_borrowing(f, &[env0.0 as u64, env as u64, names as u64, recent.0 as u64, held.0 as u64,
+        super::file_build() as u64, bx(0) as u64]);
     dec(names);
     let out = State(super::env::est_value(rt, out? as O, "Leap.envOverlay")?);
     let records = decode_records(rt, out.0, "Leap.envOverlay")?;
@@ -102,7 +110,12 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     } else {
         None
     };
-    let a = Rc::new(Additions { records, instances, hints });
+    let reducibility = if changed.iter().any(|(name, _, _)| name == REDUCIBILITY_SCOPE_EXTENSION) {
+        reducibility_changes(rt, env0.0, env)?
+    } else {
+        Vec::new()
+    };
+    let a = Rc::new(Additions { records, instances, hints, reducibility });
     inc(env);
     let cache = &mut rt.host.overlays;
     if cache.entries.len() == CACHED {
@@ -110,6 +123,24 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     }
     cache.entries.push((State(env), a.clone()));
     Ok(a)
+}
+
+fn reducibility_changes<C: Core>(rt: &mut Rt<H<C>>, base: O, caller: O) -> R<Vec<(Name, Red)>> {
+    let f = super::fun(rt, "Leap.reducibilityScopeChanges");
+    let changes = State(rt.call_borrowing(f, &[base as u64, caller as u64])? as O);
+    (0..unsafe { array_size(changes.0) }).map(|i| {
+        let pair = unsafe { array_get(changes.0, i) };
+        let name = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(pair, 0) });
+        let status = match unsafe { unbx(ctor_get(pair, 1)) } {
+            0 => Red::Reducible,
+            1 => Red::Semireducible,
+            2 => Red::Irreducible,
+            3 => Red::ImplicitReducible,
+            4 => Red::InstanceReducible,
+            _ => return Err(lean_rt::interp::Trap("invalid reducibility status".into())),
+        };
+        Ok((name, status))
+    }).collect()
 }
 
 fn decode_records<C: Core>(rt: &mut Rt<H<C>>, records: O, f: &str) -> R<Vec<crate::record::Record>> {

@@ -89,12 +89,14 @@ struct ErrBody {
     deferred: Option<Msg>,
     /// Whether `CoreM`'s `logMessage` logs the message while elaboration errors are suppressed (after a parse error).
     kept_on_partial_syntax: bool,
+    /// Whether the message has the macro stack it was thrown under (`addMacroStack`, under `pp.macroStack`).
+    macro_stack: bool,
 }
 
 #[derive(Clone)]
 pub(crate) struct DiagnosticHint {
     pub reference: crate::syntax::Syntax,
-    pub text: String,
+    pub text: msg_data::MsgData,
     pub suggestions: Vec<HintSuggestion>,
 }
 
@@ -432,7 +434,7 @@ impl ErrMsg {
     /// The exception Lean code threw at `reference` with message `data`, whose text is `text` when the boundary
     /// formatted it (a runtime error's, which native code tells by its text), else formatted when first read.
     pub(crate) fn thrown(reference: crate::syntax::Syntax, data: crate::elab::lean_meta::StructuredMessage, text: Option<String>) -> Self {
-        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false };
+        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false, macro_stack: false };
         ErrMsg(Box::new(body))
     }
     pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
@@ -449,13 +451,20 @@ impl ErrMsg {
     }
     /// The message `text` whose structure is the context-free throw `msg`, made when observed.
     pub(crate) fn deferred_throw(text: String, msg: Msg) -> Self {
-        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false, macro_stack: false }))
     }
     pub(crate) fn deferred(&self) -> Option<&Msg> {
         self.0.deferred.as_ref()
     }
     pub(crate) fn kept_on_partial_syntax(&self) -> bool {
         self.0.kept_on_partial_syntax
+    }
+    pub(crate) fn has_macro_stack(&self) -> bool {
+        self.0.macro_stack
+    }
+    pub(crate) fn with_macro_stack(mut self) -> Self {
+        self.0.macro_stack = true;
+        self
     }
     pub(crate) fn keep_on_partial_syntax(mut self, kept: bool) -> Self {
         self.0.kept_on_partial_syntax = kept;
@@ -477,7 +486,7 @@ impl ErrMsg {
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false, macro_stack: false }))
     }
 }
 
@@ -692,7 +701,7 @@ impl CtxNode {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MVarDecl {
     pub ty: Expr,
     pub lctx: Ctx,
@@ -763,6 +772,8 @@ pub struct Opts {
     pub skip_assigned_instances: bool,
     /// `tactic.hygienic`
     pub tactic_hygienic: bool,
+    /// `debug.proofAsSorry`
+    pub proof_as_sorry: bool,
     /// `debug.terminalTacticsAsSorry`
     pub terminal_tactics_as_sorry: bool,
     /// `debug.rawDecreasingByGoal`
@@ -809,6 +820,7 @@ pub struct Opts {
     pub trace_definition_body: bool,
     pub trace_structure: bool,
     pub trace_elab_command: bool,
+    pub pp_macro_stack: bool,
     pub trace_struct_inst: bool,
     pub trace_modify_op: bool,
     pub(crate) trace_meta: trace::Options,
@@ -870,6 +882,7 @@ impl Default for Opts {
             synth_max_size: 128,
             hygiene: true,
             tactic_hygienic: true,
+            proof_as_sorry: false,
             terminal_tactics_as_sorry: false,
             raw_decreasing_by_goal: false,
             wf_preprocess: true,
@@ -900,6 +913,7 @@ impl Default for Opts {
             trace_definition_body: false,
             trace_structure: false,
             trace_elab_command: false,
+            pp_macro_stack: false,
             trace_struct_inst: false,
             trace_modify_op: false,
             trace_meta: Default::default(),
@@ -986,6 +1000,7 @@ impl Opts {
             "hygiene" => self.hygiene = on,
             "tactic.skipAssignedInstances" => self.skip_assigned_instances = on,
             "tactic.hygienic" => self.tactic_hygienic = on,
+            "debug.proofAsSorry" => self.proof_as_sorry = on,
             "debug.terminalTacticsAsSorry" => self.terminal_tactics_as_sorry = on,
             "debug.rawDecreasingByGoal" => self.raw_decreasing_by_goal = on,
             "wf.preprocess" => self.wf_preprocess = on,
@@ -1021,6 +1036,7 @@ impl Opts {
             "trace.Elab.definition.body" => self.trace_definition_body = on,
             "trace.Elab.structure" => self.trace_structure = on,
             "trace.Elab.command" => self.trace_elab_command = on,
+            "pp.macroStack" => self.pp_macro_stack = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
@@ -1076,7 +1092,7 @@ pub fn timeout_message(site: Option<&str>, option: &str, max: u64) -> String {
     format!("(deterministic) timeout{at}, maximum number of heartbeats ({max}) has been reached\n\nNote: Use `set_option {option} <num>` to set the limit.\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.")
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Delayed {
     pub fvars: Vec<u32>,
     pub pending: u32,
@@ -1343,13 +1359,41 @@ impl TaskRegisters {
 pub struct Postponed {
     pub lhs: Level,
     pub rhs: Level,
-    /// The source reference and defeq context of a constraint read from `Meta.State`.
-    pub(crate) origin: Option<Rc<PostponedOrigin>>,
+    pub(crate) origin: Rc<PostponedOrigin>,
 }
 
-pub(crate) struct PostponedOrigin {
-    pub reference: lean_rt::obj::Obj,
-    pub context: lean_rt::obj::Obj,
+pub(crate) enum PostponedOrigin {
+    Native { reference: crate::syntax::Syntax, context: Option<DefEqContext> },
+    Lean { reference: lean_rt::obj::Obj, context: lean_rt::obj::Obj },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DefEqContext {
+    pub lhs: Expr,
+    pub rhs: Expr,
+    pub local: Ctx,
+}
+
+impl Postponed {
+    pub(crate) fn native(lhs: Level, rhs: Level, reference: crate::syntax::Syntax, context: Option<DefEqContext>) -> Self {
+        let origin = Rc::new(PostponedOrigin::Native { reference, context });
+        Self { lhs, rhs, origin }
+    }
+
+    pub(crate) fn extend_roots(&self, m: &mut impl crate::core::Core, roots: &mut std::borrow::Cow<'_, [Expr]>) {
+        let (lhs, rhs) = (m.st().sort(self.lhs), m.st().sort(self.rhs));
+        roots.to_mut().extend([lhs, rhs]);
+        if let PostponedOrigin::Native { context: Some(ctx), .. } = self.origin.as_ref() {
+            roots.to_mut().extend([ctx.lhs, ctx.rhs]);
+            let mut local = ctx.local;
+            while let Some((prev, x)) = m.ctx_tail(local) {
+                let decl = m.fdecl(x);
+                roots.to_mut().push(decl.ty);
+                roots.to_mut().extend(decl.val);
+                local = prev;
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for Postponed {
@@ -1468,6 +1512,8 @@ pub struct Meta {
     trail: Vec<Undo>,
     diagnostic_versions: diagnostic_state::Versions,
     pub postponed: Vec<Postponed>,
+    pub(crate) reference: crate::syntax::Syntax,
+    defeq_context: Option<DefEqContext>,
     pub depth: u32,
     /// Native depth scopes, with distinct identities even when no assignments separate sibling scopes.
     pub(crate) native_mctx_scopes: Vec<u64>,
@@ -1726,6 +1772,8 @@ impl Meta {
             trail: Vec::new(),
             diagnostic_versions: Default::default(),
             postponed: Vec::new(),
+            reference: crate::syntax::Syntax::missing(),
+            defeq_context: None,
             depth: 0,
             native_mctx_scopes: Vec::new(),
             next_native_mctx_scope: 0,
@@ -1901,6 +1949,23 @@ impl Meta {
     }
 
     // Constants.
+
+    /// Drop provisional declarations. A term naming one can refer to a different binding after the rollback.
+    pub(crate) fn truncate_aux(&mut self, len: usize) {
+        if len == self.aux.len() {
+            return;
+        }
+        self.aux.truncate(len);
+        self.view_epoch += 1;
+        self.caches.clear();
+        self.whnf_memo = empty_whnf_memo();
+        self.infer_memo = empty_infer_memo();
+        self.zeta_stash = [None, None];
+        crate::shared::clear_map(&mut self.dq.transient);
+        crate::shared::clear_map(&mut self.dq.fun_info);
+        self.synth.cache.clear();
+        self.synth.clear_scope_caches();
+    }
 
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
@@ -3162,7 +3227,7 @@ impl Meta {
     /// Lean's `postponeIsLevelDefEq`.
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
         self.trace_leaf(trace::Class::LevelDefEqStuck, |_| crate::md![msg_data::MsgData::Level(lhs), " =?= ", msg_data::MsgData::Level(rhs)]);
-        self.postponed.push(Postponed { lhs, rhs, origin: None });
+        self.postponed.push(Postponed::native(lhs, rhs, self.reference.clone(), self.defeq_context));
     }
     pub fn take_postponed(&mut self) -> Vec<Postponed> {
         std::mem::take(&mut self.postponed)
@@ -3386,13 +3451,16 @@ impl Meta {
     /// file) or in the declaration's until `leave_view`, with `exporting` set to match.
     pub fn enter_view(&mut self, exported: bool) -> Option<ViewSaved> {
         let view = if exported { View::Exported } else { View::Declaration };
-        if self.view == view || exported && !self.is_export_module() {
+        let in_view = self.view == view || exported && !self.is_export_module();
+        if in_view && self.exporting == exported {
             return None;
         }
         let saved = ViewSaved { view: self.view, exporting: self.exporting, public_scope: self.in_public_scope };
-        self.switch_view(view);
+        if !in_view {
+            self.switch_view(view);
+            self.in_public_scope = false;
+        }
         self.exporting = exported;
-        self.in_public_scope = false;
         Some(saved)
     }
 

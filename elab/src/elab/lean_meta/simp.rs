@@ -393,9 +393,11 @@ const EXPR_CONST: u8 = 4;
 
 enum MappedThm {
     Decl((Name, bool, bool, u32)),
-    /// A theorem of a declaration's preprocessed form (`mkSimpTheoremFromConst`), proved by the auxiliary lemma
-    /// `mkAuxLemma` made where the theorem was added, as Lean's entry has it.
+    /// A declaration's preprocessed theorem, whose auxiliary constant needs fresh universe levels at each use.
     Aux(crate::elab::simp::LocalThm),
+    /// A theorem with declaration origin whose stored proof and index are specific to this entry.
+    Stored { proof: env::State, levels: Vec<Name>, post: bool, perm: bool, rfl: bool, backward_rfl: bool,
+        name: Name, inv: bool, keys: Vec<Key>, prio: u32 },
     Term { proof: env::State, post: bool, key: Name, prio: u32 },
 }
 
@@ -499,7 +501,7 @@ impl<C: Core> Elab<C> {
                 let f = super::fun(rt, "Leap.elabSimpConfig");
                 let stx = env::State(super::syntax::to_lean(&mut rt.host, stx));
                 let goals = env::State(super::lean_goals(&mut rt.host, goals));
-                rt.call_borrowing(f, &[spec as u64, stx.0 as u64, goals.0 as u64, kind, recover, bx(0) as u64])
+                rt.call_borrowing(f, &[spec.raw() as u64, stx.0 as u64, goals.0 as u64, kind, recover, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
             });
             drop(meta);
             self.m.set_lctx(lctx);
@@ -625,8 +627,14 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             if unsafe { tag(origin) } == 0 {
                 let n = native_name(&mut rt.host, unsafe { ctor_get(origin, 0) });
                 let inv = unsafe { *ctor_scalar(origin, 1, 1) != 0 };
-                let aux = (unsafe { tag(proof) } == EXPR_CONST).then(|| native_name(&mut rt.host, unsafe { ctor_get(proof, 0) })).filter(|&a| a != n);
-                if let Some(aux) = aux {
+                let exact_const = unsafe { tag(proof) } == EXPR_CONST
+                    && native_name(&mut rt.host, unsafe { ctor_get(proof, 0) }) == n;
+                if exact_const {
+                    if decls.insert((n, inv, post)) {
+                        entries.push(MappedThm::Decl((n, inv, post, prio)));
+                    }
+                } else if unsafe { tag(proof) } == EXPR_CONST {
+                    let aux = native_name(&mut rt.host, unsafe { ctor_get(proof, 0) });
                     let ks = unsafe { ctor_get(th, 0) };
                     let mut keys = Vec::new();
                     for j in 0..unsafe { array_size(ks) } {
@@ -636,8 +644,19 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
                     let origin = crate::elab::simp_stats::Origin::Decl { name: n, post, inv };
                     let proof = crate::elab::simp::LocalProof::Const(aux);
                     entries.push(MappedThm::Aux(crate::elab::simp::LocalThm { proof, post, perm, rfl, backward_rfl: false, origin, keys, prio }));
-                } else if decls.insert((n, inv, post)) {
-                    entries.push(MappedThm::Decl((n, inv, post, prio)));
+                } else {
+                    let ks = unsafe { ctor_get(th, 0) };
+                    let mut keys = Vec::new();
+                    for j in 0..unsafe { array_size(ks) } {
+                        keys.push(native_key(rt, unsafe { array_get(ks, j) })?);
+                    }
+                    let levels = (0..unsafe { array_size(lps) })
+                        .map(|j| native_name(&mut rt.host, unsafe { array_get(lps, j) })).collect();
+                    let (perm, rfl, backward_rfl) = unsafe {
+                        (*ctor_scalar(th, 5, 1) != 0, *ctor_scalar(th, 5, 2) != 0, *ctor_scalar(th, 5, 3) != 0)
+                    };
+                    entries.push(MappedThm::Stored { proof: env::State::retain(proof), levels, post, perm, rfl,
+                        backward_rfl, name: n, inv, keys, prio });
                 }
             } else {
                 if unsafe { array_size(lps) } > 0 {
@@ -1015,6 +1034,30 @@ fn lean_origin<C: Core>(rt: &mut Rt<H<C>>, term_origins: &[(Name, O)], o: &crate
     }
 }
 
+impl<C: Core> crate::elab::Elab<C> {
+    /// `recordSimpUses` visits the persistent map of used origins.
+    pub(in crate::elab) fn simp_use_decls(&mut self, origins: &[crate::elab::simp_stats::Origin]) -> crate::meta::R<Vec<Name>> {
+        use crate::elab::simp_stats::Origin;
+        let decls: Vec<Name> = origins.iter().filter_map(|o| match o {
+            Origin::Decl { name, .. } => Some(*name),
+            _ => None,
+        }).collect();
+        if decls.len() < 2 {
+            return Ok(decls);
+        }
+        let Some(mut meta) = super::Meta::enter(self) else { return Ok(decls) };
+        let rt = &mut meta.rt;
+        let origins: Vec<O> = origins.iter().map(|o| lean_origin(rt, &[], o)).collect();
+        let origins = env::State(lean_rt::prims::array::mk_array(&origins));
+        let f = rt.host.fns.simp_use_decls;
+        let decls = env::State(rt.call_borrowing(f, &[origins.0 as u64])
+            .map_err(|e| crate::meta::Ex::error(format!("meta layer: {}", e.0)))? as O);
+        Ok((0..unsafe { array_size(decls.0) }).map(|i| {
+            super::syntax::native_name(&mut rt.host, unsafe { array_get(decls.0, i) })
+        }).collect())
+    }
+}
+
 pub(super) fn bad_key_entries<C: Core>(rt: &mut Rt<H<C>>, diag: &crate::elab::simp_stats::SimpDiag,
     origin: impl Fn(&mut Rt<H<C>>, &crate::elab::simp_stats::Origin) -> O) -> O {
     let entries: Vec<O> = diag.bad_keys.iter().map(|(o, keys, proof)| {
@@ -1093,6 +1136,25 @@ fn install_mapped_theorems<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped) -> crate:
         match entry {
             MappedThm::Decl(decl) => decls.push(*decl),
             MappedThm::Aux(thm) => aux.push(thm.clone()),
+            MappedThm::Stored { proof, levels, post, perm, rfl, backward_rfl, name, inv, keys, prio } => {
+                if !decls.is_empty() {
+                    rt.elab().add_local_thms(&mut m.ctx, &decls)?;
+                    decls.clear();
+                }
+                let h = to_expr(&mut rt.host, unsafe { Ref::from_raw(proof.0) }).map_err(tr)?;
+                let ps = {
+                    let lv = &mut rt.elab().m.st().lv;
+                    let levels: Vec<_> = levels.iter().map(|&n| lv.param(n)).collect();
+                    lv.list(&levels)
+                };
+                let thm = crate::elab::simp::LocalThm {
+                    proof: crate::elab::simp::LocalProof::Term(h, ps), post: *post, perm: *perm, rfl: *rfl,
+                    backward_rfl: *backward_rfl,
+                    origin: crate::elab::simp_stats::Origin::Decl { name: *name, post: *post, inv: *inv },
+                    keys: keys.clone(), prio: *prio,
+                };
+                rt.elab().apply_simp_entry(&mut m.ctx, crate::elab::simp_args::SimpEntry::Thm(thm));
+            }
             MappedThm::Term { proof, post, key, prio } => {
                 if !decls.is_empty() {
                     rt.elab().add_local_thms(&mut m.ctx, &decls)?;
@@ -1107,7 +1169,7 @@ fn install_mapped_theorems<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped) -> crate:
     if !decls.is_empty() {
         rt.elab().add_local_thms(&mut m.ctx, &decls)?;
     }
-    // After the declarations, whose index `add_local_thms` caches for a context without local theorems.
+    // Auxiliary constants are added after declarations, whose index can be cached for a context without locals.
     for thm in aux {
         rt.elab().apply_simp_entry(&mut m.ctx, crate::elab::simp_args::SimpEntry::Thm(thm));
     }
@@ -1196,7 +1258,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             }
         };
         let c = rt.elab().m.lctx();
-        let spec = env::State(super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?);
+        let spec = env::State(super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?.into_raw());
         let config = env::State(lean_config(&ctx.cfg));
         let user = match &ctx.user_config {
             Some(options) => options.0.clone(),
@@ -1379,9 +1441,8 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
             let m = copy_ctor(meta_ctx);
             dec(ctor_get(m, 2));
             dec(ctor_get(m, 3));
-            inc(lctx);
             inc(insts);
-            ctor_set(m, 2, lctx);
+            ctor_set(m, 2, lctx.into_raw());
             ctor_set(m, 3, insts);
             m
         };
@@ -1397,10 +1458,16 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
             inc(o);
         }
         let t1 = crate::instr::count();
+        let used0 = simp_used_count(rt, sref)?;
         rt.host.simp_runs.push(ActiveRun { methods, ctx });
         let r = rt.apply(f, &[arg, methods, sctx2, sref, meta_ctx2, ms_ref, core_ctx, cs_ref, bx(0)]);
         rt.host.simp_runs.pop();
         let r = unsafe { Obj::from_raw(r?) };
+        // The callback shares the run's `Simp.State`: what Lean code recorded as used in it (a `simp` of its own, run
+        // with other methods) is the run's.
+        for o in simp_used_since(rt, sref, used0)? {
+            unsafe { (*ctx).stats.used.insert(o) };
+        }
         let t2 = crate::instr::count();
         let st = unsafe { *cell_val(ms_ref) };
         state::sync(rt, unsafe { ctor_get(st, 0) })?;
@@ -1427,6 +1494,39 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
             return Ok(Err(ex?));
         }
         Ok(Ok(v))
+    }
+}
+
+/// How many theorems the `Simp.State` in `sref` (borrowed) records as used.
+fn simp_used_count<C: Core>(rt: &mut Rt<H<C>>, sref: O) -> R<usize> {
+    let f = rt.find_str("Leap.simpUsedCount").expect("Leap.simpUsedCount");
+    let n = rt.call_borrowing(f, &[unsafe { *cell_val(sref) } as u64])?;
+    Ok(nat_value(n as O).expect("a used theorem count"))
+}
+
+/// The theorems the `Simp.State` in `sref` (borrowed) records as used from the `n`th on, in order.
+fn simp_used_since<C: Core>(rt: &mut Rt<H<C>>, sref: O, n: usize) -> R<Vec<crate::elab::simp_stats::Origin>> {
+    let f = rt.find_str("Leap.simpUsedSince").expect("Leap.simpUsedSince");
+    let os = rt.call_borrowing(f, &[unsafe { *cell_val(sref) } as u64, bx(n) as u64])? as O;
+    let r = (0..unsafe { array_size(os) }).map(|i| native_origin(rt, unsafe { array_get(os, i) })).collect();
+    dec(os);
+    r
+}
+
+/// Lean's `Simp.Origin` (borrowed) as a native origin.
+fn native_origin<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<crate::elab::simp_stats::Origin> {
+    use crate::elab::simp_stats::Origin;
+    unsafe {
+        let n = ctor_get(o, 0);
+        Ok(match tag(o) {
+            0 => Origin::Decl { name: native_name(&mut rt.host, n), post: *ctor_scalar(o, 1, 0) != 0, inv: *ctor_scalar(o, 1, 1) != 0 },
+            1 => match rt.host.hs.fvar_of.get(&NameKey(n)) {
+                Some(&x) => Origin::Fvar(x),
+                None => Origin::Other(native_name(&mut rt.host, n)),
+            },
+            2 => Origin::Stx { id: native_name(&mut rt.host, n), stx: super::syntax::of_lean(&mut rt.host, ctor_get(o, 1))? },
+            _ => Origin::Other(native_name(&mut rt.host, n)),
+        })
     }
 }
 

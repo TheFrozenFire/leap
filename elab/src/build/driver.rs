@@ -79,12 +79,14 @@ impl Trace {
         trace
     }
 
-    fn write(&mut self, unit: &serde_json::Value) {
-        std::io::Write::write_all(&mut self.file, format!("{unit}\n").as_bytes()).expect("write trace");
+    /// A module this process restored from its artifact: published by another, so it waits for nothing here.
+    fn restore(&mut self, module: &str, instructions: u64, cycles: u64) {
+        self.write(&json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": instructions,
+            "cycles": cycles, "after": [], "resource": null}));
     }
 
-    fn restore(&mut self, module: &str, instructions: u64, cycles: u64) {
-        self.write(&json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": instructions, "cycles": cycles}));
+    fn write(&mut self, unit: &serde_json::Value) {
+        std::io::Write::write_all(&mut self.file, format!("{unit}\n").as_bytes()).expect("write trace");
     }
 
     /// The units of `module` from its status row's `instructions` and its kernel worker's: elaboration is the rest of
@@ -92,12 +94,12 @@ impl Trace {
     /// user and kernel CPU time of the process that ran it ([`crate::instr::cpu_times`], in nanoseconds, as
     /// `cpuUser` and `cpuKernel`): `check` the kernel worker's, the build process's stages theirs in proportion to
     /// their instructions. Its `cycles` are counted the same way: `cycles` is the build thread's and the kernel worker's.
-    fn module(&mut self, module: &str, imports: &[&str], instructions: &serde_json::Value, kernel: u64, main_cpu: [u64; 2],
+    fn module(&mut self, module: &str, imports: &[String], instructions: &serde_json::Value, kernel: u64, main_cpu: [u64; 2],
               kernel_cpu: [u64; 2], cycles: [u64; 2]) {
         let get = |key: &str| instructions[key].as_u64().unwrap_or(0);
         let (compile, write) = (get("compile"), get("write"));
         let elaborate = get("total").saturating_sub(kernel + compile + write + get("compare"));
-        let ready: Vec<String> = if imports.is_empty() { vec!["startup".into()] } else { imports.iter().map(|j| format!("{j}/write")).collect() };
+        let ready: Vec<String> = if imports.is_empty() { vec!["startup".into()] } else { imports.to_vec() };
         let (main, checker) = if self.striped { (json!(null), json!(null)) } else { (json!("main"), json!("kernel")) };
         let unit = |stage: &str| format!("{module}/{stage}");
         for (stage, n, after, resource) in [
@@ -143,16 +145,16 @@ impl Stages {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn build(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, toolchain: bool) {
-    build_with(project, deps_set, export, meta, parse, out, only, parser_bootstrap, lake_workspace, toolchain, None);
+pub fn build(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, targets: &super::Targets) {
+    build_with(project, deps_set, export, meta, parse, out, targets, None);
 }
 
 /// Build in `lanes` forked from this process once it has loaded the dependencies, which the lanes then share: the
 /// build's exit code. A lane process ends inside, with its own.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_lanes(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, toolchain: bool, lanes: &recovery::Lanes) -> i32 {
+pub(super) fn build_lanes(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, targets: &super::Targets, lanes: &recovery::Lanes) -> i32 {
     let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        build_with(project, deps_set, export, meta, parse, out, only, parser_bootstrap, lake_workspace, toolchain, Some(lanes))
+        build_with(project, deps_set, export, meta, parse, out, targets, Some(lanes))
     }));
     match built {
         Ok(Some(code)) => code,
@@ -167,7 +169,20 @@ pub(super) fn build_lanes(project: &Path, deps_set: &Path, export: &Path, meta: 
 /// A build; with `lanes`, the shared dependency load of lanes forked from this process, whose exit code it returns,
 /// and in each lane, its share of the modules.
 #[allow(clippy::too_many_arguments)]
-fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, toolchain: bool, lanes: Option<&recovery::Lanes>) -> Option<i32> {
+fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, targets: &super::Targets, lanes: Option<&recovery::Lanes>) -> Option<i32> {
+    let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, run_main } = targets;
+    let (only, parser_bootstrap, lake_workspace, toolchain, run_main) = (only.as_slice(), *parser_bootstrap, *lake_workspace, *toolchain, *run_main);
+    // `--run-main`'s build again up to its OUT argument, and the arguments after it but the program's: the program's
+    // executable runs it (run_module_main).
+    let rerun = {
+        let path = |p: &Path| std::path::absolute(p).expect("an absolute path").display().to_string();
+        let exe = std::env::current_exe().expect("this executable").display().to_string();
+        let head = vec![exe, "build".into(), path(project), path(deps_set), path(export), path(meta), path(parse)];
+        let mut tail: Vec<String> = parser_bootstrap.iter().flat_map(|p| ["--parser-bootstrap".into(), path(p)]).collect();
+        tail.extend(lake_workspace.iter().flat_map(|p| ["--lake-workspace".into(), path(p)]));
+        tail.extend(only.iter().cloned());
+        (head, tail)
+    };
     let mut startup = crate::instr::count_with_workers();
     let mut startup_cycles = crate::instr::cycles_with_workers();
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
@@ -176,18 +191,13 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let mut memory = lanes.is_none().then(|| super::memory::Tracker::start(out, recovery.replaying()));
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_start = crate::instr::count_with_workers();
-    // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path.
-    let mut kernel_worker = if lanes.is_some() { None } else {
-        let worker = crate::kernel::worker::BuildKernel::start();
-        if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
-        Some(worker)
-    };
+    // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path. A lanes
+    // build's worker is the zygote's, which forks one for each of the lanes' processes.
+    let kernel_worker = crate::kernel::worker::BuildKernel::start();
+    if let Err(e) = &kernel_worker { eprintln!("kernel check: {e}"); }
     let dependency_start = crate::instr::count_with_workers();
-    let mut kernel_setup = if kernel_worker.is_some() {
-        let instructions = dependency_start - kernel_start;
-        eprintln!("kernel base loaded: {:.3} G instructions (setup)", instructions as f64 / 1e9);
-        instructions
-    } else { 0 };
+    let mut kernel_setup = dependency_start - kernel_start;
+    eprintln!("kernel base loaded: {:.3} G instructions (setup)", kernel_setup as f64 / 1e9);
     let mut phase = crate::instr::raw();
     let set = super::deps::DependencySet::load(deps_set).within(export);
     startup_phase("dependency set", &mut phase);
@@ -202,9 +212,11 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     };
     let selected = layout.closure(only);
     let mut stripe = Stripe::from_env();
+    // The modules of the build this process holds: a lane's process inherits those its zygote installed.
+    let mut held = super::checkpoint::Held::new(layout.names.len());
     let (order, mut lane) = stripe.as_ref().map_or_else(
         || ((layout.deps..layout.names.len()).filter(|&k| selected[k]).collect(), None),
-        |stripe| { let (order, lane) = stripe.plan(&layout, &selected, project); (order, Some(lane)) },
+        |stripe| { let (order, lane) = stripe.plan(&layout, &selected, project, &held.present); (order, Some(lane)) },
     );
     if stripe.is_some() && order.is_empty() { return None; }
     let targets: Vec<_> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
@@ -360,44 +372,12 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     // Held to the end of the build, as the dependency snapshot's lease is.
-    let bootstrap_lease = (lanes.is_some() || matches!(kernel_worker, Some(Ok(_)))).then(|| prepare_dependencies(&mut cx, &set, export));
+    let bootstrap_lease = kernel_worker.is_ok().then(|| prepare_dependencies(&mut cx, &set, export));
     startup_phase("dependencies' kernel image", &mut phase);
-    let lane_out;
-    let out: &Path = if let Some(lanes) = lanes {
-        assert!(kernel_worker.is_none() && memory.is_none(), "the lanes' parent forks before starting a kernel worker or a sampler");
-        crate::elab::lean_meta::freeze_import_layers();
-        let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
-        let index = match recovery::fork_lanes(lanes, out, shared) {
-            recovery::Fork::Parent(code) => return Some(code),
-            recovery::Fork::Lane(index) => index,
-        };
-        // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
-        crate::instr::after_fork();
-        // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
-        lean_rt::obj::after_fork();
-        startup = crate::instr::count_with_workers();
-        startup_cycles = crate::instr::cycles_with_workers();
-        lane_out = lanes.root.join(index.to_string());
-        std::fs::create_dir_all(&lane_out).expect("create the lane's output directory");
-        cx.out = lane_out.clone();
-        cx.e.m.st.ex.back_persisted_terms(&lane_out).expect("back the lane's persisted terms");
-        recovery = Recovery::start();
-        memory = Some(super::memory::Tracker::start(&lane_out, true));
-        let kernel_start = crate::instr::count_with_workers();
-        let worker = crate::kernel::worker::BuildKernel::start();
-        if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
-        kernel_worker = Some(worker);
-        kernel_setup = crate::instr::count_with_workers() - kernel_start;
-        stripe = Stripe::from_env();
-        lane = Some(stripe.as_ref().expect("a lane's stripe").plan(&layout, &selected, project).1);
-        &lane_out
-    } else { out };
-    if let Some(kernel_worker) = kernel_worker {
-        cx.unloaded = match kernel_worker {
-            Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
-            Err(reason) => Some(reason),
-        };
-    }
+    cx.unloaded = match kernel_worker {
+        Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
+        Err(reason) => Some(reason),
+    };
     if cx.e.m.kernel.is_some() {
         install_dependencies(&mut cx, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
     }
@@ -407,44 +387,76 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             kernel.register_module(k as u32, &layout.names[k]).expect("register a module of the build");
         }
     }
+    let lane_out;
+    let out: &Path = if let Some(lanes) = lanes {
+        assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
+        crate::elab::lean_meta::freeze_import_layers();
+        crate::elab::lean_meta::build_image_caches(&mut cx.e);
+        let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
+        let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, project, lanes, &mut held);
+        let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
+            recovery::Fork::Parent(code) => return Some(code),
+            recovery::Fork::Lane(index) => index,
+        };
+        drop(zygote);
+        // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
+        crate::instr::after_fork();
+        // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
+        lean_rt::obj::after_fork();
+        crate::elab::lean_meta::begin_learning();
+        startup = crate::instr::count_with_workers();
+        startup_cycles = crate::instr::cycles_with_workers();
+        lane_out = lanes.root.join(index.to_string());
+        std::fs::create_dir_all(&lane_out).expect("create the lane's output directory");
+        cx.out = lane_out.clone();
+        cx.e.m.st.ex.back_persisted_terms(&lane_out).expect("back the lane's persisted terms");
+        recovery = Recovery::start();
+        memory = Some(super::memory::Tracker::start(&lane_out, true));
+        // The zygote's kernel worker stays the zygote's: the lane takes the one it forked for this process.
+        if let Some(zygote_kernel) = cx.e.m.kernel.take() {
+            std::mem::forget(zygote_kernel);
+            let kernel_start = crate::instr::count_with_workers();
+            let name = std::env::var("LEAP_BUILD_KERNEL").expect("the lane's kernel worker");
+            match crate::kernel::worker::BuildKernel::connect(&name) {
+                Ok(kernel) => cx.e.m.kernel = Some(kernel),
+                Err(reason) => { eprintln!("kernel check: {reason}"); cx.unloaded = Some(reason); }
+            }
+            kernel_setup = crate::instr::count_with_workers() - kernel_start;
+        }
+        stripe = Stripe::from_env();
+        lane = Some(stripe.as_ref().expect("a lane's stripe").plan(&layout, &selected, project, &held.present).1);
+        &lane_out
+    } else { out };
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::options().create(true).write(true).append(stripe.is_some()).truncate(stripe.is_none())
         .open(out.join("status.jsonl")).expect("status.jsonl");
     let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup,
         crate::instr::cycles_with_workers() - startup_cycles);
-    // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
-    let mut present = vec![false; layout.names.len()];
-    // Stand-ins count among the project's own modules: the dependency board counts the set's.
-    let mut on_stand_ins = vec![false; layout.names.len()];
+    // Stand-ins count among the project's own modules: the dependency board counts the set's. A module installed from
+    // its artifact, by the zygote or here, is a unit of the build's trace: its importers' units wait for it.
+    let mut installed = held.present.clone();
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     let mut sequential = order.clone().into_iter();
-    // A lane's process builds one module, after restoring what it imports, and ends.
-    let mut built_one = false;
+    // The module this process built last: a lane's process leaves what it learned under its name.
+    let mut built_module: Option<String> = None;
     while let Some(k) = match (&stripe, &mut lane) { (Some(stripe), Some(lane)) => lane.next(stripe), _ => sequential.next() } {
         let m = &layout.names[k];
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
-        let blocker = project_imports().find(|&j| !present[j]);
-        let upstream = layout.imports[k].iter().any(|&(j, _)| on_stand_ins[j]);
+        let blocker = project_imports().find(|&j| !held.present[j]);
+        let upstream = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]);
         let failure = recovery.failure(m);
         let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, !lane.as_ref().expect("a lane").owned[k]));
-        let built_here = cached.is_none();
         if let Some(row) = &cached {
-            assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
             // A built module, or a stand-in, from its artifact.
-            if blocker.is_none() && row.get("artifact").is_some() && failure.is_none_or(|f| f.restore.is_none()) {
+            if failure.is_none_or(|f| f.restore.is_none()) {
                 recovery.enter(m, Phase::Restore);
-                let restore_start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-                if stripe.as_ref().unwrap().restore(&mut cx, k, m, row) {
-                    trace.restore(m, crate::instr::count_with_workers() - restore_start.0, crate::instr::cycles_with_workers() - restore_start.1);
-                    present[k] = true;
-                    on_stand_ins[k] = upstream || row["onStandIns"] == true || row["standIn"] == true;
-                    cx.stock_parse.remove(m);
-                    cx.visibility.remove(&layout.stock[k]);
-                    cx.e.reset();
-                    recovery.leave();
+                let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+                installed[k] = stripe.as_ref().unwrap().install(&mut cx, &layout, k, row, &mut held);
+                recovery.leave();
+                if installed[k] {
+                    trace.restore(m, crate::instr::count_with_workers() - start.0, crate::instr::cycles_with_workers() - start.1);
                     continue;
                 }
-                recovery.leave();
             }
             if row["status"] != "built" && row["standIn"] != true {
                 cx.stock_parse.remove(m);
@@ -453,6 +465,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             }
         }
         if profiling { profile_module(m, true); }
+        built_module = Some(m.clone());
         let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
@@ -491,9 +504,13 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             if !msgs.is_empty() {
                 std::fs::write(cx.out.join(format!("{m}.messages")), msgs.join("\n") + "\n").expect("module messages");
             }
+            // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
+            if let Some(args) = run_main && matches!(s, Status::Built { .. } | Status::Incompatible { .. }) {
+                run_module_main(&mut cx, m, args, &rerun);
+            }
             s
         };
-        present[k] = matches!(s, Status::Built { .. });
+        held.present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
         // A probe's own module reports its failure; its imports without source are stock's.
         if (!crate::tactic_dump::enabled() || layout.sourceless[k]) && matches!(s, Status::Failed { .. } | Status::Incompatible { .. }) {
@@ -516,7 +533,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
                 stages.stand_in += crate::instr::count_with_workers() - i0 - stages.stand_in_check;
                 r
             };
-            present[k] = r.is_ok();
+            held.present[k] = r.is_ok();
             stood_in = Some(r.err());
         }
         cx.visibility.remove(&layout.stock[k]);
@@ -551,7 +568,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             Status::Blocked { by } => json!({"module": m, "status": "blocked", "by": by}),
         };
         let mut line = line;
-        on_stand_ins[k] = upstream || matches!(stood_in, Some(None));
+        held.on_stand_ins[k] = upstream || matches!(stood_in, Some(None));
         if let Some(r) = stood_in {
             line["standIn"] = match r {
                 None => json!(true),
@@ -581,7 +598,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
         }
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
-        let imports: Vec<&str> = project_imports().map(|j| layout.names[j].as_str()).collect();
+        let imports: Vec<String> = project_imports().map(|j| format!("{}/{}", layout.names[j], if installed[j] { "restore" } else { "write" })).collect();
         let (main_start, kernel_cpu_start) = cpu_start;
         let (main_end, kernel_end) = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
         let cycles_end = [crate::instr::cycles_with_threads(), crate::instr::background_cycles()];
@@ -602,13 +619,12 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         if profiling { profile_module(m, false); }
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
-        if recovery::in_lane() && built_here {
-            built_one = true;
-            break;
-        }
     }
     status.flush().expect("write status");
     drop(status);
+    if recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
+        crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
+    }
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let mut externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
@@ -636,8 +652,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         let (reserved, live) = lean_rt::obj::small_object_memory();
         eprintln!("runtime small objects: {reserved} bytes reserved, {live} bytes live");
     }
-    // The lane's next module runs in a process forked afresh from the zygote; a lane with none left ends.
-    if recovery::in_lane() { std::process::exit(if built_one { recovery::NEXT_MODULE } else { 0 }); }
+    // A lane's process builds the one module its zygote claimed for it: the lane's next runs in a process forked afresh.
+    if recovery::in_lane() { std::process::exit(recovery::NEXT_MODULE); }
     None
 }
 
@@ -800,8 +816,8 @@ pub(super) struct Cx {
     /// Stock's export and elaboration data, per module, which the equivalence check compares ours with.
     stock_export: std::path::PathBuf,
     stock_meta: std::path::PathBuf,
-    stock_parse: rustc_hash::FxHashMap<String, crate::parse::state::Module>,
-    visibility: FxHashMap<usize, String>,
+    pub(super) stock_parse: rustc_hash::FxHashMap<String, crate::parse::state::Module>,
+    pub(super) visibility: FxHashMap<usize, String>,
     /// The dependency set's checked pairs of stock and own auxiliary declarations, agreed across its modules.
     set_renamed: FxHashMap<Name, Name>,
     /// Checked pairs of stock and own auxiliary declarations, by defining project module.
@@ -1042,6 +1058,12 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         return failed;
     }
     let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
+    // Extra dependencies come from the final environment: Lean commands may replace their extension state.
+    entries.retain(|r| !matches!(r, crate::record::Record::ExtraModUse { .. }));
+    match e.extra_mod_uses_in_scope() {
+        Ok(uses) => entries.extend(uses.into_iter().rev().map(|(module, exported, meta)| crate::record::Record::ExtraModUse { module, exported, meta })),
+        Err(error) => return Status::Failed { stage: "write", command: None, line: None, kind: None, reason: message(e, error) },
+    }
     let entries = module_records(e, entries, &own);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
@@ -1340,7 +1362,7 @@ struct CommandParser {
 struct ParserJournal {
     start: crate::parse::module::Saved,
     entries: usize,
-    applied: Vec<crate::elab::command::ParserEffect>,
+    applied: Vec<(crate::elab::command::ParserEffect, bool)>,
 }
 
 impl CommandParser {
@@ -1359,27 +1381,29 @@ impl crate::elab::ParserFrontend<crate::meta::Meta> for CommandParser {
     fn apply(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
         let (fe, entries) = unsafe { (&*self.fe, &*self.entries) };
         let journal = self.journal.get_or_insert_with(|| ParserJournal { start: fe.save(), entries: entries.len(), applied: Vec::new() });
-        journal.applied.extend(effects.iter().cloned());
+        journal.applied.extend(effects.iter().cloned().map(|effect| (effect, true)));
         self.run(e, effects)
     }
 
-    fn drop_layers(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, dropped: &dyn Fn(crate::record::RecordLayer) -> bool) -> Result<(), String> {
+    fn select_layers(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> Result<(), String> {
         let Some(journal) = &mut self.journal else { return Ok(()) };
-        if !journal.applied.iter().any(|p| dropped(p.layer())) {
+        if !journal.applied.iter().any(|(p, visible)| visibility(p.layer()).is_some_and(|v| v != *visible)) {
             return Ok(());
         }
-        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut journal.applied).into_iter().partition(|p| dropped(p.layer()));
         let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
-        // A dropped parser's declaration is gone with its layer: a later one of the name is read anew.
-        for p in &gone {
-            if let crate::elab::command::ParserEffect::Register(crate::parse::state::Entry::Parser { decl, .. }, ..) = p {
+        for (effect, visible) in &mut journal.applied {
+            let Some(selected) = visibility(effect.layer()) else { continue };
+            if *visible && !selected
+                && let crate::elab::command::ParserEffect::Register(crate::parse::state::Entry::Parser { decl, .. }, ..) = effect
+            {
                 ps.forget_decl(*decl);
             }
+            *visible = selected;
         }
         fe.restore(&journal.start);
         entries.truncate(journal.entries);
-        journal.applied = kept.clone();
-        self.run(e, kept)
+        let selected = journal.applied.iter().filter(|(_, visible)| *visible).map(|(effect, _)| effect.clone()).collect();
+        self.run(e, selected)
     }
 }
 
@@ -1655,4 +1679,58 @@ fn mentioned(st: &crate::env::Store, cs: &[crate::env::Const]) -> Vec<crate::nam
         }
     }
     out.into_iter().collect()
+}
+
+/// Run module `m`'s `main` with the shell arguments `args` (`--run-main`) in a child process forked from the build,
+/// as its own program: its standard output and error, both, in OUT/M.run, and its exit status in OUT/M.run-exit (128
+/// plus the signal that ended it, as a shell reports it; a trap of the runtime's instead: `trap: MESSAGE`). The process
+/// exit, panic or crash of a program ends the child alone. The program's executable (`IO.appPath`) is OUT/M.exe, which
+/// runs `rerun`, this build again with `--run-main` and its own arguments in an OUT of its own, as the program: its
+/// output, then its exit status.
+fn run_module_main(cx: &mut Cx, m: &str, args: &[String], rerun: &(Vec<String>, Vec<String>)) {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
+    let exit_file = cx.out.join(format!("{m}.run-exit"));
+    let output = std::fs::File::create(cx.out.join(format!("{m}.run"))).expect("the run's output");
+    let quote = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
+    let words = |ws: &[String]| ws.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ");
+    let exe = cx.out.join(format!("{m}.exe"));
+    let script = format!(
+        "#!/bin/sh\nout=$(mktemp -d) || exit 1\n{} \"$out\" {} --run-main \"$@\" > \"$out/build.log\" 2>&1\n\
+         cat \"$out\"/{m}.run 2> /dev/null\ncode=$(cat \"$out\"/{m}.run-exit 2> /dev/null)\nrm -rf \"$out\"\n\
+         case $code in ''|trap*) exit 1 ;; esac\nexit \"$code\"\n",
+        words(&rerun.0), words(&rerun.1));
+    std::fs::write(&exe, script).expect("the program's executable");
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("make the program's executable executable");
+    let app_path = std::path::absolute(&exe).expect("an absolute path").display().to_string();
+    let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    match unsafe { libc::fork() } {
+        -1 => panic!("fork the run of {m}'s main: {}", std::io::Error::last_os_error()),
+        0 => {
+            unsafe {
+                libc::dup2(output.as_raw_fd(), 1);
+                libc::dup2(output.as_raw_fd(), 2);
+            }
+            let code = match crate::elab::lean_meta::run_main(&mut cx.e, args, &app_path) {
+                Ok(code) => code as i32,
+                Err(trap) => {
+                    std::fs::write(&exit_file, format!("trap: {trap}\n")).expect("the run's trap");
+                    1
+                }
+            };
+            let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+            unsafe { libc::_exit(code) }
+        }
+        child => {
+            let mut status = 0;
+            if unsafe { libc::waitpid(child, &mut status, 0) } != child {
+                panic!("wait for the run of {m}'s main: {}", std::io::Error::last_os_error());
+            }
+            let code = if libc::WIFSIGNALED(status) { 128 + libc::WTERMSIG(status) } else { libc::WEXITSTATUS(status) };
+            if !exit_file.exists() {
+                std::fs::write(&exit_file, format!("{code}\n")).expect("the run's exit status");
+            }
+        }
+    }
 }

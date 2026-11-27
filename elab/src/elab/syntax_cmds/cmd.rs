@@ -147,10 +147,10 @@ pub struct SyntaxCmd {
     /// `None` when the parser attribute failed (its error logged, as `elabAttrs` logs it): the declaration is made
     /// without its parser and node kind.
     pub kind: Option<Kind>,
-    /// `$[: $prec]?`, `$[(name := $name)]?` and the priority, already evaluated.
+    /// `$[: $prec]?`, `$[(name := $name)]?` and `$[(priority := $prio)]?`.
     pub prec: Stx,
     pub name: Stx,
-    pub prio: u32,
+    pub prio: Stx,
     /// The parser's items, as a null node.
     pub ps: Stx,
     pub cat: Name,
@@ -158,12 +158,10 @@ pub struct SyntaxCmd {
 
 /// `elabSyntax` on a `syntax` command.
 pub fn elab_syntax_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<Name> {
-    let prio_stx = arg(stx, 6);
-    let prio = if is_none(h, &prio_stx) { 1000 } else { eval_num(h, &arg(&arg(&prio_stx, 0), 3), "priority")? };
     let cat = ident(&arg(stx, 9)).ok_or("unsupported syntax")?;
     let kind = attr_kind(h, stx, 2);
     let kind = kind.map_err(|e| out.errors.push(e)).ok();
-    let cmd = SyntaxCmd { doc: arg(stx, 0), attrs: arg(stx, 1), kind, prec: arg(stx, 4), name: arg(stx, 5), prio, ps: arg(stx, 7), cat };
+    let cmd = SyntaxCmd { doc: arg(stx, 0), attrs: arg(stx, 1), kind, prec: arg(stx, 4), name: arg(stx, 5), prio: arg(stx, 6), ps: arg(stx, 7), cat };
     elab_syntax(h, &cmd, out)
 }
 
@@ -224,7 +222,8 @@ fn elab_syntax_exporting<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<
     } else {
         ident(&arg(&arg(&named, 0), 3)).ok_or("unsupported syntax")?
     };
-    let prio = c.prio;
+    // `evalOptPrio`, in the command's exporting view: the macros it expands are recorded there.
+    let prio = if is_none(h, &c.prio) { 1000 } else { eval_num(h, &arg(&arg(&c.prio, 0), 3), "priority")? };
     let mut node_kind = h.st().names.append(ns, name);
     if matches!(kind, Kind::Local) {
         node_kind = private_name(h, node_kind);
@@ -258,6 +257,16 @@ fn elab_syntax_exporting<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<
 
 /// `syntax_abbrev` (`elabSyntaxAbbrev`).
 pub fn elab_syntax_abbrev<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
+    // `withExporting (isExporting := vis? matches public, the scope's `isPublic` without one)`.
+    let vis = arg(stx, 1);
+    let exporting = if is_none(h, &vis) { h.scope_public() } else { kind_is(h, &arg(&vis, 0), "Lean.Parser.Command.public") };
+    let outer = h.set_exporting(exporting);
+    let r = elab_syntax_abbrev_exporting(h, stx, out);
+    h.set_exporting(outer);
+    r
+}
+
+fn elab_syntax_abbrev_exporting<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let vis = arg(stx, 1);
     let private = !is_none(h, &vis) && kind_is(h, &arg(&vis, 0), "Lean.Parser.Command.private");
     let id = ident(&arg(stx, 3)).ok_or("unsupported syntax")?;

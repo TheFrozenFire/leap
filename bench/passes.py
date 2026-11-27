@@ -5,8 +5,10 @@ passes(out) returns the passing items, one string each: `term NAME` (a term-elab
 module built on own imports), `compatible PROJECT MODULE` (one of those, compatible with stock's), `rc-check PROJECT`
 (the rc-check part's build of the project ended without a report; `rc-check-interp PROJECT` the same interpreted, `heap-check PROJECT` with lean-rt's heap-check)
 `interp ITEM` (the interp part's native and
-interpreted outputs of ITEM, verification or files, are the same) and `fixture TEST` (a test of the fixtures part that
-passed), and the headline numbers of the parts present (the selfhost part's alone, without items). `passes.py OUT` prints the items."""
+interpreted outputs of ITEM, verification or files, are the same), `fixture TEST` (a test of the fixtures part that
+passed), `selfhost toolchain` (the toolchain leap builds itself built), `selfhost test DIR/NAME` (a Lean-test sample test
+that passes over it) and `selfhost core MODULE` (a Lean core guard module compatible on own imports over it), and the
+headline numbers of the parts present. `passes.py OUT` prints the items."""
 import json, os, sys
 from pathlib import Path
 
@@ -61,16 +63,19 @@ def passes(out):
         items |= {f'fixture {t}' for t in passed}
         heads.append(f'fixtures: {len(passed)}/{len(rows)} pass'
                      + (', the suite did not build' if (fixtures / 'build.report').exists() else ''))
-    # The self-hosted toolchain is reported, not gated: it adds no items.
     selfhost = out / 'selfhost'
     if selfhost.is_dir():
         if (selfhost / 'report').exists():
-            heads.append(f'selfhost (reported): {(selfhost / "report").read_text().strip()}')
+            heads.append(f'selfhost: {(selfhost / "report").read_text().strip()}')
         else:
+            items.add('selfhost toolchain')
             tests = lines(selfhost / 'tests/ours-0.jsonl')
-            core = json.loads((selfhost / 'core/summary.json').read_text()) if (selfhost / 'core/summary.json').exists() else {}
-            heads.append(f'selfhost (reported): Lean tests {sum(bool(r.get("pass")) for r in tests)}/{len(tests)} pass, '
-                         f'core {core.get("compatibleOnOwnImports", 0)}/{core.get("expected", 0)} compatible on own imports')
+            passed = [r for r in tests if r.get('pass')]
+            items |= {f'selfhost test {r["dir"]}/{r["name"]}' for r in passed}
+            core = lines(selfhost / 'core/build/status.jsonl')
+            ok = [r for r in core if r['status'] == 'built' and r.get('compatible') is True and not r.get('onStandIns')]
+            items |= {f'selfhost core {r["module"]}' for r in ok}
+            heads.append(f'selfhost: Lean tests {len(passed)}/{len(tests)} pass, core {len(ok)}/{len(core)} compatible on own imports')
     return items, heads
 
 

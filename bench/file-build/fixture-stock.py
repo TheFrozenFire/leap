@@ -23,9 +23,19 @@ def make(request, out):
     key, project, modules = request['key'], request['project'], request['modules']
     with tempfile.TemporaryDirectory(prefix='fixture-stock.') as tmp:
         tmp = Path(tmp)
-        lean_path = f"{tmp / 'olean'}:{(SCRATCH / f'verif-elab/{project}-env/lean-path.txt').read_text().strip()}"
-        env = dict(os.environ, LEAN_PATH=lean_path)
+        pinned = (SCRATCH / f'verif-elab/{project}-env/lean-path.txt').read_text().strip().split(':')
+        env = dict(os.environ, LEAN_PATH=':'.join([str(tmp / 'olean'), *pinned]))
         names = [m for m, _ in modules]
+        (tmp / 'olean').mkdir()
+        # Lean looks a module up in the first search path entry that has its package's directory: the fixture modules'
+        # entry gets the pinned oleans of their packages as links, the fixture modules' own replacing theirs.
+        for root in sorted({m.split('.')[0] for m in names}):
+            for entry in map(Path, pinned):
+                if (entry / root).is_dir() or (entry / f'{root}.olean').is_file():
+                    for f in [entry / root, *entry.glob(f'{root}.*')]:
+                        if f.exists():
+                            subprocess.run(['cp', '-as', f, tmp / 'olean' / f.name], check=True)
+                    break
         result = tmp / 'out'
         result.mkdir()
         for module, source in modules:
@@ -34,6 +44,9 @@ def make(request, out):
             src.parent.mkdir(parents=True, exist_ok=True)
             olean.parent.mkdir(parents=True, exist_ok=True)
             src.write_text(source)
+            for linked in olean.parent.glob(f'{olean.name}.*'):
+                if linked.is_symlink():
+                    linked.unlink()
             r = subprocess.run([LEAN, '-R', tmp / 'src', '-o', f'{olean}.olean', '-i', f'{olean}.ilean', src], env=env,
                                capture_output=True, text=True)
             if r.returncode != 0:

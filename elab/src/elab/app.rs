@@ -80,6 +80,7 @@ pub(super) struct EnvSaved {
     aux_restore: usize,
     matchers: usize,
     entries: usize,
+    layers: (crate::record::RecordLayerMask, crate::record::RecordLayerMask),
     compiled_groups: usize,
     inline_marks: usize,
     implemented_by: usize,
@@ -148,9 +149,9 @@ pub(super) struct EnvForward {
     entries_since: crate::meta::realize::BranchEntries,
     aux_decls: Vec<super::decl::AuxDecl>,
     aux_lemmas: Vec<super::AuxLemma>,
-    aux_restore: Vec<super::decl::AuxRestore>,
+    aux_restore: Vec<super::AuxRegistration>,
     matchers: Vec<super::matcher::ModuleMatcher>,
-    entries: Vec<crate::record::Record>,
+    entries: super::command::TaggedEntries,
     compile_queue: Vec<super::CompileGroup>,
     inline_marks: Vec<(Name, u8, bool)>,
     implemented_by: Vec<(Name, Name)>,
@@ -248,6 +249,7 @@ impl<C: Core> Elab<C> {
             aux_restore: self.aux_restore.len(),
             matchers: self.module_matchers.len(),
             entries: self.new_entries.len(),
+            layers: (self.new_entries.save_visibility(), self.effects.entries.save_visibility()),
             compiled_groups: self.compile_queue.len(),
             inline_marks: self.inline_marks.len(),
             implemented_by: self.implemented_by.len(),
@@ -269,7 +271,7 @@ impl<C: Core> Elab<C> {
             aux_lemmas: self.module_aux_lemmas[base.aux_lemmas..].to_vec(),
             aux_restore: self.aux_restore[base.aux_restore..].to_vec(),
             matchers: self.module_matchers[base.matchers..].to_vec(),
-            entries: self.new_entries[base.entries..].to_vec(),
+            entries: self.new_entries.since(base.entries),
             compile_queue: self.compile_queue[base.compiled_groups..].to_vec(),
             inline_marks: self.inline_marks[base.inline_marks..].to_vec(),
             implemented_by: self.implemented_by[base.implemented_by..].to_vec(),
@@ -292,7 +294,7 @@ impl<C: Core> Elab<C> {
         self.module_aux_lemmas.extend(f.aux_lemmas.iter().copied());
         self.aux_restore.extend(f.aux_restore.iter().cloned());
         self.module_matchers.extend(f.matchers.iter().copied());
-        self.new_entries.extend(f.entries.iter().cloned());
+        self.new_entries.extend_tagged(&f.entries);
         self.compile_queue.extend(f.compile_queue.iter().cloned());
         self.inline_marks.extend(f.inline_marks.iter().copied());
         self.implemented_by.extend(f.implemented_by.iter().copied());
@@ -309,6 +311,8 @@ impl<C: Core> Elab<C> {
         self.branch_decls.extend(f.branch_decls.iter().copied());
         self.eqn_thm_owner = f.after.eqn_thm_owner.clone();
         self.restore_hint_scopes(&f.after);
+        self.new_entries.restore_visibility(&f.after.layers.0);
+        self.effects.entries.restore_visibility(&f.after.layers.1);
         let aux = self.m.aux_len();
         if self.m.restore_environment(&f.after.environment) {
             self.simp_const_thms.clear();
@@ -335,11 +339,13 @@ impl<C: Core> Elab<C> {
         }
         self.truncate_module_lists(s.aux_decls, s.aux_lemmas, s.matchers);
         while self.aux_restore.len() > s.aux_restore {
-            let r = self.aux_restore.pop().expect("an entry past the saved length");
-            self.undo_aux(r);
+            let entry = self.aux_restore.pop().expect("an entry past the saved length");
+            if entry.suspended.is_none() { self.undo_aux(entry.restore); }
         }
         self.eqn_thm_owner = s.eqn_thm_owner.clone();
         self.new_entries.truncate(s.entries);
+        self.new_entries.restore_visibility(&s.layers.0);
+        self.effects.entries.restore_visibility(&s.layers.1);
         self.compile_queue.truncate(s.compiled_groups);
         self.inline_marks.truncate(s.inline_marks);
         self.implemented_by.truncate(s.implemented_by);
@@ -515,13 +521,12 @@ impl<C: Core> Elab<C> {
             return self.with_ref(f, |me| Err(Ex::Error(me.app_ambiguity(&messages))));
         }
         self.restore_elab(&base);
-        let errors = results.into_iter().filter_map(|(r, _)| r.err()).collect();
-        self.with_ref(f, |me| me.merge_failures(errors))
+        let errors = results.into_iter().filter_map(|(r, _)| r.err());
+        self.with_ref(f, |me| me.throw_nested_errors("overloaded", errors))
     }
 
-    /// Lean's `mergeFailures` (`throwErrorWithNestedErrors "overloaded"`): each alternative's error, at its own
-    /// position when that is not the reference's (`nestedExceptionToMessageData`).
-    fn merge_failures(&mut self, errors: Vec<Ex>) -> R<Expr> {
+    /// Lean's `throwErrorWithNestedErrors`: each error includes its position when it differs from the reference.
+    pub(super) fn throw_nested_errors<T>(&mut self, prefix: &str, errors: impl IntoIterator<Item = Ex>) -> R<T> {
         use crate::meta::msg_data::MsgData;
         let pos = self.get_ref().head_pos();
         let mut list = Vec::new();
@@ -537,7 +542,7 @@ impl<C: Core> Elab<C> {
             }
             list.push(MsgData::Captured(m));
         }
-        self.throw_msg(crate::md!["overloaded, errors ", MsgData::indent_d(MsgData::Compose(list))])
+        self.throw_msg(crate::md![prefix, ", errors ", MsgData::indent_d(MsgData::Compose(list))])
     }
 
     /// The term state of a task that starts now: the running task's, without the messages its calls logged.
@@ -711,14 +716,8 @@ impl<C: Core> Elab<C> {
                 MsgData::Note(vec!["Named patterns `<identifier>@<term>` can only be used when pattern-matching".into()])]);
         }
         if k == self.k.explicit {
-            // `@x`, `@x.{us}`, `@e.f`, `@e.i`, `@e.f.{us}`, `@.x` and `@.x.{us}`; any other `@` is no application.
-            let g = f.arg(1);
-            let gk = g.kind();
-            let head = if gk == self.k.explicit_univ { g.arg(0).kind() } else { gk };
-            if !(g.is_ident() || head == self.k.dot_ident || head == self.k.proj || (gk == self.k.explicit_univ && g.arg(0).is_ident())) {
-                return err(format!("unsupported syntax {}", self.m.st().names.display(k)));
-            }
-            return self.elab_app_fn(&g, lvals, named, args, expected, true, ellipsis, overloaded, base, results);
+            let Some(head) = self.explicit_app_head(f) else { return Err(Ex::UnsupportedSyntax) };
+            return self.elab_app_fn(&head, lvals, named, args, expected, true, ellipsis, overloaded, base, results);
         }
         if k == self.k.hole {
             return err("A placeholder `_` cannot be used where a function is expected");
@@ -806,6 +805,13 @@ impl<C: Core> Elab<C> {
             }
             Ok(())
         })
+    }
+
+    /// The atom after `@` that Lean elaborates as a function with explicit arguments.
+    pub(super) fn explicit_app_head(&self, stx: &Syntax) -> Option<Syntax> {
+        let head = stx.arg(1);
+        let atom = if head.kind() == self.k.explicit_univ { head.arg(0) } else { head.clone() };
+        (atom.is_ident() || atom.kind() == self.k.dot_ident || atom.kind() == self.k.proj).then_some(head)
     }
 
     #[allow(clippy::too_many_arguments)]

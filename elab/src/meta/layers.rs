@@ -1,11 +1,7 @@
-//! The records the engine takes in force by the environment layer that took them (`crate::record::RecordLayer`).
-//! When Lean code drops a layer's environment, the layer's records leave the engine's entries as they leave the
-//! module's: the entries go back to those before the first record a Lean layer took at the overlay depth, and the
-//! records taken since that stay are taken again. Lean code drops a layer only within the native work that
-//! entered the innermost open overlay (each entry from Lean code first drops what its environment does not see),
-//! so the innermost overlay's journal holds the dropped records.
+//! The native registrations a layer's environment contains, in application order. Selecting a saved Lean environment
+//! changes the visible layers, and the engine replays their registrations from the enclosing overlay's base.
 use super::Meta;
-use crate::record::{MODULE_LAYER, Record, RecordLayer};
+use crate::record::{MODULE_LAYER, Record, RecordLayer, RecordLayerMask};
 use std::rc::Rc;
 
 /// The engine's entries before the first record a Lean environment layer took at overlay depth `depth`, and every
@@ -15,6 +11,7 @@ pub struct EntryJournal {
     depth: usize,
     base: Rc<super::localinst::EntriesSnapshot>,
     takes: im::Vector<(RecordLayer, Take)>,
+    hidden: RecordLayerMask,
 }
 
 /// A change to the engine's entries: a record (`add_held_entry`), a local simp record down to the scope at a depth
@@ -55,9 +52,18 @@ impl Meta {
         self.take(layer, Take::Entry(r.clone()));
     }
 
+    /// A journal entry inherited by an enclosing overlay, active according to the selected environment.
+    pub(crate) fn take_overlay_entry(&mut self, layer: RecordLayer, r: &Record, visible: bool) {
+        self.take_in_view(layer, Take::Entry(r.clone()), visible);
+    }
+
     /// Make change `t` of layer `layer` to the entries, journaled at the overlay depth once a Lean layer has made one
     /// there: whether it changed them.
     pub(crate) fn take(&mut self, layer: RecordLayer, t: Take) -> bool {
+        self.take_in_view(layer, t, true)
+    }
+
+    fn take_in_view(&mut self, layer: RecordLayer, t: Take, visible: bool) -> bool {
         let depth = self.overlay_entries.len();
         let journaled = self.entry_journals.last().is_some_and(|j| j.depth == depth);
         if layer != MODULE_LAYER {
@@ -66,12 +72,14 @@ impl Meta {
             }
             if !journaled {
                 let base = Rc::new(self.save_entries());
-                self.entry_journals.push(EntryJournal { depth, base, takes: im::Vector::new() });
+                self.entry_journals.push(EntryJournal { depth, base, takes: im::Vector::new(), hidden: RecordLayerMask::default() });
             }
         }
-        let changed = self.apply_take(&t);
+        let changed = visible && self.apply_take(&t);
         if journaled || layer != MODULE_LAYER {
-            self.entry_journals.last_mut().expect("the overlay depth's journal").takes.push_back((layer, t));
+            let journal = self.entry_journals.last_mut().expect("the overlay depth's journal");
+            if !visible { journal.hidden.set(layer, false); }
+            journal.takes.push_back((layer, t));
         }
         changed
     }
@@ -104,36 +112,38 @@ impl Meta {
         }
     }
 
-    /// The overlays deeper than `depth` ended: their journals go with their entries.
-    pub(crate) fn close_entry_journals(&mut self, depth: usize) {
+    /// End the innermost overlay's journal and return the view for its records that go to the parent.
+    pub(crate) fn close_entry_journal(&mut self, depth: usize) -> RecordLayerMask {
         if self.entry_journals.last().is_some_and(|j| j.depth > depth) {
-            self.entry_journals.retain(|j| j.depth <= depth);
+            return self.entry_journals.pop().expect("an overlay journal").hidden;
         }
+        RecordLayerMask::default()
     }
 
-    /// Take out the records of the layers `dropped` says Lean code dropped with their environments.
-    pub fn drop_record_layers(&mut self, dropped: &impl Fn(RecordLayer) -> bool) {
-        for added in &mut self.overlay_entries {
-            added.retain(|(layer, _)| !dropped(*layer));
-        }
+    /// Restore the native registrations of the layers the selected environment sees.
+    pub fn select_record_layers(&mut self, visibility: &dyn Fn(RecordLayer) -> Option<bool>) -> bool {
         let depth = self.overlay_entries.len();
-        debug_assert!(self.entry_journals.iter().filter(|j| j.depth < depth).all(|j| !j.takes.iter().any(|(l, _)| dropped(*l))),
-            "a dropped layer's records outside the innermost overlay");
-        let Some(journal) = self.entry_journals.last().filter(|j| j.depth == depth && j.takes.iter().any(|(l, _)| dropped(*l))) else {
-            return;
+        let changed = |j: &EntryJournal| j.takes.iter().any(|&(l, _)| {
+            visibility(l).is_some_and(|selected| j.hidden.sees(l) != selected)
+        });
+        debug_assert!(self.entry_journals.iter().filter(|j| j.depth < depth).all(|j| !changed(j)),
+            "a selected layer's records outside the innermost overlay");
+        let Some(journal) = self.entry_journals.last_mut().filter(|j| j.depth == depth && changed(j)) else {
+            return false;
         };
-        let (base, takes) = (journal.base.clone(), journal.takes.clone());
-        // The instance scope in force stays: the base's entries come back under it.
+        for &(layer, _) in &journal.takes {
+            if let Some(selected) = visibility(layer) { journal.hidden.set(layer, selected); }
+        }
+        let (base, takes, hidden) = (journal.base.clone(), journal.takes.clone(), journal.hidden.clone());
         let scope = self.local.scope.clone();
         self.restore_entries((*base).clone());
-        let kept: im::Vector<_> = takes.into_iter().filter(|(layer, _)| !dropped(*layer)).collect();
-        for (_, t) in &kept {
-            self.apply_take(t);
+        for (layer, t) in &takes {
+            if hidden.sees(*layer) { self.apply_take(t); }
         }
         self.set_instance_scope(&scope);
         self.unification_hints_changed();
         self.environment_generation += 1;
-        self.entry_journals.last_mut().expect("the overlay depth's journal").takes = kept;
+        true
     }
 
     /// The records taken so far are the module's: no Lean environment layer drops them any more.

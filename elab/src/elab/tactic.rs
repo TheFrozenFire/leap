@@ -657,7 +657,7 @@ impl<C: Core> Elab<C> {
             let config = self.omega_config(&stx.arg(1), goals)?;
             // `omegaTactic`: all of `Init.Omega` is a dependency.
             let init_omega = self.m.n("Init.Omega");
-            self.record_extra_mod_use(init_omega, false);
+            self.record_extra_mod_use(init_omega, false)?;
             return self.tac_omega(goals, config);
         }
         if k == kk.tactic_rcases {
@@ -753,7 +753,7 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_show || k == kk.tactic_show_mathlib {
             return self.tac_show(&stx.arg(1), goals);
         }
-        if k == kk.tactic_decide {
+        if k == kk.tactic_decide || k == kk.tactic_native_decide {
             return self.tac_decide(stx, goals);
         }
         if k == kk.tactic_get_elem {
@@ -781,8 +781,7 @@ impl<C: Core> Elab<C> {
             for h in stx.arg(1).args() {
                 let g = self.main_goal(goals)?;
                 self.enter_goal(g);
-                let e = self.elab_term_for_apply(h, Postpone::No)?;
-                let E::FVar(x) = self.m.st_ref().get(e) else { return err("subst: expected a reference to a local variable") };
+                let x = self.location_fvar(h)?;
                 let d = self.m.fdecl(x);
                 goals[0] = if d.val.is_some() && !d.nondep { self.subst_let(g, x)? } else { self.subst(g, x)? };
             }
@@ -941,7 +940,11 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_have {
             let decl = stx.arg(2).arg(0);
-            if decl.kind() == self.k.let_id_decl && decl.arg(2).nargs() > 0 && decl.arg(4).kind() == self.k.by_tactic {
+            if stx.arg(1).arg(0).nargs() == 0
+                && decl.kind() == self.k.let_id_decl
+                && decl.arg(2).nargs() > 0
+                && decl.arg(4).kind() == self.k.by_tactic
+            {
                 // `have id bs* : type := by tacs` is `focus (refine no_implicit_lambda% (have id bs* : type := ?body; ?_);
                 // case body => tacs)`: the tactics run on the goal `?body` itself, not as a term-level `by` (which
                 // would leave the exporting context for a proof).
@@ -977,8 +980,6 @@ impl<C: Core> Elab<C> {
                 self.with_ref(&case_ref, |me| me.close_using_or_admit(&mut gs, |me, gs| {
                     me.with_tactic_info(&case_tokens, case, gs, |me, gs| me.with_tactic_info(&by_tk, annotate, gs, |me, gs| me.eval_tactic(&tacs, gs)))
                 }))?;
-                // `refine_lift`'s `rotate_right`: the main goal first.
-                if !main.is_empty() { main.rotate_right(1); }
                 goals.splice(0..1, main);
                 return Ok(());
             }
@@ -2126,7 +2127,7 @@ impl<C: Core> Elab<C> {
         let mut msg = crate::meta::ErrMsg::from(format!("`{shorter}` already closes the goal"));
         if valid {
             let suggestion = crate::meta::HintSuggestion::syntax(self.m.n("tactic"), replacement).without_diff();
-            msg = self.with_message_hint(msg, stx.clone(), format!("Use `{shorter}` instead of `{original}`:"), vec![suggestion]);
+            msg = self.with_message_hint(msg, stx.clone(), format!("Use `{shorter}` instead of `{original}`:").into(), vec![suggestion]);
         }
         let option = self.m.n(option);
         self.log_lint(option, stx, msg)
@@ -2339,7 +2340,7 @@ impl<C: Core> Elab<C> {
             me.record_macro_alternative(ext, "Init.Tactics")?;
             // `omegaTactic`: all of `Init.Omega` is a dependency.
             let init_omega = me.m.n("Init.Omega");
-            me.record_extra_mod_use(init_omega, false);
+            me.record_extra_mod_use(init_omega, false)?;
             me.tac_omega(gs, Default::default())
         })
     }
