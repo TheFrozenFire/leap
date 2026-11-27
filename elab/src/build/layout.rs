@@ -94,8 +94,8 @@ impl Layout {
     }
 
     /// The layout of a build of the Lake plan `plan` over the dependency set `deps`: the set's modules in its order, then
-    /// the plan's modules in its order, an import order. A plan module imports plan modules before it and the set's
-    /// modules; one that imports anything else is unbuildable.
+    /// the plan's modules the set does not have in its order, an import order. A plan module imports plan modules before
+    /// it and the set's modules; one that imports anything else is unbuildable.
     pub fn plan(deps: &super::deps::DependencySet, plan: &super::plan::Plan) -> Layout {
         let mut names: Vec<String> = deps.names().map(String::from).collect();
         let mut imports = deps.imports();
@@ -103,7 +103,8 @@ impl Layout {
         let (mut stock, mut files, mut module, mut sourceless) = (vec![usize::MAX; n], vec![PathBuf::new(); n], vec![false; n], vec![false; n]);
         let mut index: rustc_hash::FxHashMap<String, usize> = names.iter().enumerate().map(|(k, n)| (n.clone(), k)).collect();
         let mut unbuildable = rustc_hash::FxHashMap::default();
-        for m in &plan.modules {
+        let in_set: rustc_hash::FxHashSet<&str> = deps.names().collect();
+        for m in plan.modules.iter().filter(|m| !in_set.contains(m.name.as_str())) {
             let own: Result<Vec<_>, String> = m.imports.iter().map(|i| match (index.get(&i.module), unbuildable.get(&i.module)) {
                 (Some(&j), _) => Ok((j, i.flags())),
                 (None, Some(why)) => Err(format!("{} imports {}, which cannot be built: {why}", m.name, i.module)),

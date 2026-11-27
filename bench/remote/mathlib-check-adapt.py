@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""mathlib-check-adapt.py OUT: adapt the Mathlib check's modules (bench/file-build/mathlib-check.txt) to the dependency
-run OUT's all-Mathlib part (mathlib-all). Its regressions against the previous run with a complete all-Mathlib part
-(modules ours there, built and compatible with stock, and not ours now) start at origins: regressed modules none of
-whose imports regressed. An origin that neither the check's closures nor the three-hourly mathlib part's build (the
-projects' closures) covers becomes a root of the check: no root with a smaller closure has it, and one origin's root
-covers the origins in its closure. A root inside another root's closure goes (it adds no module); then, while the
-check's closures are larger than before (its cost, about one module build each), the roots whose whole closure the
-mathlib part builds go, the oldest first. Each change goes into bench/file-build/mathlib-check-swaps.md with its reason, and both files are
-committed to origin/main. Closures are of the packages' modules (Mathlib and the packages below it), from the stock
-export's imports (~/code/leap-scratch/term-elab/mathlib-modules)."""
+"""mathlib-check-adapt.py OUT: adapt the closure check's roots (bench/file-build/mathlib-check.txt; the check also
+builds Init and Std and Aeneas's whole closure) to the dependency run OUT's all-Mathlib part (mathlib-all). Its
+regressions against the previous run with a complete all-Mathlib part (modules ours there, built and compatible with
+stock, and not ours now) start at origins: regressed modules none of whose imports regressed. An origin that neither
+the check (Aeneas's closure, the roots' closures) nor the three-hourly mathlib part's build (the projects' closures)
+covers becomes a root: no root with a smaller closure has it, and one origin's root covers the origins in its
+closure. A root inside Aeneas's closure or another root's goes (it adds no module); then, while the roots' closures
+beyond Aeneas's are larger than before (the check's cost, about one module build each), the roots whose whole closure
+the mathlib part builds go, the oldest first. Each change goes into bench/file-build/mathlib-check-swaps.md with its
+reason, and both files are committed to origin/main. Closures are of the packages' modules (Mathlib and the packages
+below it), from the stock export's imports (~/code/leap-scratch/term-elab/mathlib-modules)."""
 import json, re, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -77,8 +78,10 @@ def main():
             text = path.read_text().splitlines()
             head = [l for l in text if not l.strip() or l.startswith('#')]
             roots = [l.strip() for l in text if l.strip() and not l.startswith('#')]
-            covered = set().union(*(closure(r) for r in roots)) | built
-            cost = len(set().union(*(closure(r) for r in roots)))
+            # The check builds Aeneas's whole closure besides the roots' closures; its cost here is the roots' beyond it.
+            aeneas = {m for m in (SCRATCH / 'verif-elab/aeneas-env/modules/modules.txt').read_text().split() if m in deps}
+            covered = set().union(*(closure(r) for r in roots)) | built | aeneas
+            cost = len(set().union(*(closure(r) for r in roots)) - aeneas)
             added, notes = [], []
             for o in origins:
                 if o in covered:
@@ -92,11 +95,11 @@ def main():
                              f'has {len(caught)} of the run\'s {len(regressed)} regressed modules')
             kept = roots + added
             for r in list(kept):
-                if any(r in closure(k) for k in kept if k != r):
+                if r in aeneas or any(r in closure(k) for k in kept if k != r):
                     kept.remove(r)
-                    notes.append(f'- dropped `{r}`: it lies in the closure of another of the check\'s modules')
+                    notes.append(f'- dropped `{r}`: it lies in Aeneas\'s closure or in the closure of another of the check\'s modules')
             for r in [r for r in roots if r in kept]:
-                if len(set().union(*(closure(k) for k in kept))) <= cost:
+                if len(set().union(*(closure(k) for k in kept)) - aeneas) <= cost:
                     break
                 if closure(r) <= built:
                     kept.remove(r)
@@ -106,11 +109,11 @@ def main():
                 print(f'mathlib-check-adapt: {len(regressed)} regressed in {out.name} against {prev.name}, '
                       f'{len(origins)} origins, all covered; the list stays')
                 return
-            after = len(set().union(*(closure(r) for r in kept)))
+            after = len(set().union(*(closure(r) for r in kept)) - aeneas)
             path.write_text('\n'.join(head + kept) + '\n')
             swaps = Path(wt) / SWAPS
             swaps.write_text(swaps.read_text() + f'\n## {out.name} against {prev.name}\n\n' + '\n'.join(notes)
-                             + f'\n\nThe check\'s closures: {cost} modules before, {after} after.\n')
+                             + f'\n\nThe roots\' closures beyond Aeneas\'s: {cost} modules before, {after} after.\n')
             git(wt, 'add', LIST, SWAPS)
             git(wt, 'commit', '-q', '-m', f'Adapt the Mathlib check\'s modules to the all-Mathlib run {out.name}')
             for _ in range(5):

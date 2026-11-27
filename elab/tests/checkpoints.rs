@@ -218,6 +218,11 @@ fn parallel_tactic_suggestions_share_pending_tasks() {
     check_project(&[("CompPoly", include_str!("fixtures/parallel_tactic_pending_tasks.lean"))]);
 }
 
+#[test]
+fn lazy_expression_constant_lasts_across_commands() {
+    check_project(&[("CompPoly", include_str!("fixtures/lazy_expr_constant_lasts.lean"))]);
+}
+
 /// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
 #[test]
 fn nested_command_returns_async_messages_to_lean() {
@@ -1674,6 +1679,13 @@ fn size_of_aux_lemma_counts_recursion_depth() {
     check_project(&[("CompPoly", include_str!("fixtures/size_of_aux_lemma_rec_depth.lean"))]);
 }
 
+/// `instantiateMVars` and `instantiateLevelMVars` rebuild a level Lean code made with the C++ `mk_max`, which keeps
+/// `max 1 (u+1)`.
+#[test]
+fn instantiate_level_mvars_keeps_cpp_max() {
+    check_project(&[("Aeneas", include_str!("fixtures/instantiate_level_mvars_cpp_max.lean"))]);
+}
+
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
 #[test]
 fn prop_former_inductive_has_no_no_confusion() {
@@ -1685,6 +1697,11 @@ fn prop_former_inductive_has_no_no_confusion() {
 #[test]
 fn tactics_start_on_the_unsolved_goals() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
+}
+
+#[test]
+fn fin_cases_names_goals_by_index() {
+    check_project(&[("CompPoly", include_str!("fixtures/fin_cases_tags.lean"))]);
 }
 
 /// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
@@ -2031,6 +2048,12 @@ fn extra_mod_uses_of_priority_macros() {
 #[test]
 fn extra_mod_uses_of_public_section_variables() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_section_vars.lean"))]);
+}
+
+/// An example elaborates the section variables in the scope's universe names, a `universe` among them.
+#[test]
+fn example_section_variables_take_scope_universes() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_section_universe.lean"))]);
 }
 
 /// The `ext` attribute evaluates `default` as its priority when it has none, which records the macro.

@@ -9,6 +9,7 @@ use lean_rt::obj::*;
 
 struct NoHost;
 impl lean_rt::interp::Host for NoHost {
+    fn can_hold_local_handles(&self) -> bool { false }
     fn ext_tag(_: &mut lean_rt::interp::Rt<Self>, _: O) -> lean_rt::interp::R<usize> {
         lean_rt::interp::trap("external object")
     }
