@@ -47,7 +47,7 @@ pub(super) fn encode_entry<C: Core>(
             );
             let context = match context {
                 Some(ctx) => {
-                    let lctx = unsafe { Ref::from_raw(state::lean_lctx(rt, ctx.local)?) }.to_owned();
+                    let lctx = state::lean_lctx(rt, ctx.local)?;
                     let insts = unsafe { Ref::from_raw(state::lean_insts(rt, ctx.local)?) }.to_owned();
                     let lhs = handles::expr(&mut rt.host, ctx.lhs);
                     let rhs = handles::expr(&mut rt.host, ctx.rhs);
@@ -58,8 +58,8 @@ pub(super) fn encode_entry<C: Core>(
             (reference, context)
         }
     };
-    let lhs = handles::level(&mut rt.host, entry.lhs);
-    let rhs = handles::level(&mut rt.host, entry.rhs);
+    let lhs = handles::level(&mut rt.host, entry.lhs).erase();
+    let rhs = handles::level(&mut rt.host, entry.rhs).erase();
     Ok(Obj::ctor(0, [reference, lhs, rhs, context], 0))
 }
 

@@ -39,6 +39,10 @@ _private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.State as AlphaShareState
 _private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.ProofOrDecidableResult as ProofOrDecidableResult
 EStateM.Result as StateResult
 Lean.Meta.Match.MatcherInfo as MatcherInfo
+Lean.Meta.Match.Pattern as MatchPattern
+Lean.Meta.Match.Alt as MatchAlt
+Lean.Meta.Match.Example as MatchExample
+Lean.Meta.Match.Problem as MatchProblem
 Lean.LBool
 Lean.NameGenerator
 Lean.Compiler.LCNF.CompilerM.State as CompilerMState

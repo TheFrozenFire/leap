@@ -72,10 +72,9 @@ fn check_goal_tags() {
     mark_persistent(tag);
     let base = initial(rt, &[]).unwrap();
     let f = rt.host.sync.f;
-    let lctx = lean_lctx(rt, elab.m.lctx()).unwrap();
+    let lctx = lean_lctx(rt, elab.m.lctx()).unwrap().into_raw();
     let insts = lean_insts(rt, elab.m.lctx()).unwrap();
     inc(base);
-    inc(lctx);
     inc(insts);
     let ty_obj = expr(&mut rt.host, ty).into_raw();
     let fresh = call(rt, f.add_mvar_decl, &[base as u64, name as u64, tag as u64, lctx as u64, insts as u64, ty_obj as u64, kind_byte(MKind::SyntheticOpaque), bx(0) as u64]).unwrap();
@@ -90,12 +89,11 @@ fn check_goal_tags() {
     let local_name = elab.n("p");
     let _local = elab.m.push_local_raw(local_name, ty, None, crate::expr::BI::Default);
     let extended = elab.m.lctx();
-    let lean_extended = lean_lctx(rt, extended).unwrap();
+    let lean_extended = lean_lctx(rt, extended).unwrap().into_raw();
     let context_only = unsafe {
         let changed = copy_ctor(fresh);
         let decl = copy_ctor(declaration(fresh));
         dec(ctor_get(decl, 1));
-        inc(lean_extended);
         ctor_set(decl, 1, lean_extended);
         inc(name);
         insert_field(changed, mctx::DECLS, IdKeys, name, decl);
@@ -425,7 +423,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
                 let value = ctor_get(value, 0);
                 match kind {
                     0 => assert_eq!(to_expr(&mut rt.host, unsafe { Ref::from_raw(value) }).unwrap(), prop),
-                    1 => assert!(lean_rt::name::name_eq(Ref::from_raw(ctor_get(value, 1)), mvar_name(&mut rt.host, ids[2]).borrow())),
+                    1 => assert!(lean_rt::name::name_eq(Ref::from_raw(ctor_get(value, 1)), mvar_name(&mut rt.host, ids[2]).borrow().erase())),
                     _ => assert_eq!(super::super::handles::to_level(&mut rt.host, unsafe { Ref::from_raw(value) }).unwrap(), crate::level::Level(0)),
                 }
             }
@@ -598,7 +596,7 @@ fn check_native_updates() {
     let rt = &mut layer.rt;
     let f = rt.host.sync.f;
     let base = initial(rt, &[]).unwrap();
-    let lctx = lean_lctx(rt, elab.m.lctx()).unwrap();
+    let lctx = lean_lctx(rt, elab.m.lctx()).unwrap().into_raw();
     let insts = lean_insts(rt, elab.m.lctx()).unwrap();
     let ty = expr(&mut rt.host, elab.m.st.prop()).into_raw();
     let level = super::super::handles::level(&mut rt.host, crate::level::Level(0)).into_raw();
