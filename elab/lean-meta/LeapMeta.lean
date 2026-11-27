@@ -1526,6 +1526,11 @@ def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
     let stx ← withOptions (pp.mvars.set · false) <| PrettyPrinter.delab value
     pure (← PrettyPrinter.ppCategory `term stx).pretty
 
+/-- The term as it appears in diagnostics and trace tables. -/
+def diagnosticTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
+  runFrame s do
+    pure (← ppExpr value).pretty
+
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
     (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))

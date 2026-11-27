@@ -319,7 +319,7 @@ impl<C: Core> Elab<C> {
             let mut names = Vec::new();
             for measure in group {
                 let (_, body) = self.lambda_telescope(measure.fn_);
-                let label = if super::super::lean_meta::in_file_build() { self.pretty_hint_term(body) } else { Ok(self.show(body)) };
+                let label = self.pretty_diagnostic_term(body);
                 self.m.set_lctx(lctx);
                 let label = label?;
                 if label.chars().count() > 5 {

@@ -3633,9 +3633,18 @@ impl<C: Core> Elab<C> {
 
     /// Print a term for insertion into source, with metavariables delaborated as holes.
     pub(super) fn pretty_hint_term(&mut self, value: crate::expr::Expr) -> R<String> {
+        self.pretty_term("Leap.hintTerm", value)
+    }
+
+    /// Lean's `ppExpr` followed by `Format.pretty`.
+    pub(super) fn pretty_diagnostic_term(&mut self, value: crate::expr::Expr) -> R<String> {
+        self.pretty_term("Leap.diagnosticTerm", value)
+    }
+
+    fn pretty_term(&mut self, renderer: &str, value: crate::expr::Expr) -> R<String> {
         let lctx = self.m.lctx();
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("term rendering requires the Lean meta layer"))?;
-        let r = meta.render_string("Leap.hintTerm", lctx, &[value], |host| handles::expr(host, value).into_raw());
+        let r = meta.render_string(renderer, lctx, &[value], |host| handles::expr(host, value).into_raw());
         drop(meta);
         r.map_err(crate::meta::Ex::error)
     }
