@@ -181,7 +181,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
         (ExprView::ForallE(a), ExprView::ForallE(b)) => a.binder_type(rt)?.same(b.binder_type(rt)?) && a.body(rt)?.same(b.body(rt)?),
         (ExprView::LetE(a), ExprView::LetE(b)) => a.nondep(rt)? == b.nondep(rt)? && a.value(rt)?.same(b.value(rt)?) && a.body(rt)?.same(b.body(rt)?),
         (ExprView::Proj(a), ExprView::Proj(b)) => a.type_name(rt)?.eq(b.type_name(rt)?)
-            && a.idx(rt)?.big() == b.idx(rt)?.big()
+            && a.idx(rt)?.eq(b.idx(rt)?)
             && a.struct_(rt)?.same(b.struct_(rt)?),
         (ExprView::Mdata(a), ExprView::Mdata(b)) => {
             if !a.expr(rt)?.same(b.expr(rt)?) { return Ok(false); }

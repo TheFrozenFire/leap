@@ -571,7 +571,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `findBRecOnLHS.go`: the `.brecOn` application `e` reaches through projections and applications, and
     /// the projections and extra arguments around it, innermost first.
-    fn find_brecon(&mut self, e: Expr) -> Option<(Expr, Vec<(Option<(Name, u32)>, Vec<Expr>)>)> {
+    fn find_brecon(&mut self, e: Expr) -> Option<(Expr, Vec<(Option<(Name, crate::expr::ProjIndex)>, Vec<Expr>)>)> {
         let (f, xs) = self.m.st_ref().app_args(e);
         let xs = xs.to_vec();
         if let E::Proj(t, i, b) = self.m.st_ref().get(f) {
@@ -596,7 +596,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `x` put back in the projections and arguments `find_brecon` found around the `.brecOn` application.
-    fn rewrap(&mut self, wrap: &[(Option<(Name, u32)>, Vec<Expr>)], x: Expr) -> Expr {
+    fn rewrap(&mut self, wrap: &[(Option<(Name, crate::expr::ProjIndex)>, Vec<Expr>)], x: Expr) -> Expr {
         let mut e = x;
         for (proj, args) in wrap {
             if let Some((t, i)) = proj {
