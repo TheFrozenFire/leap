@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # guard-run.sh OUT BASE DEPS [TEST...]: the landing guard's checks of this checkout on one VM, over the dependency sets
-# in DEPS (guards.sh's), all at once (each alone leaves half the VM's cores idle): each project's guard modules with
-# their import closures, Lean core's guard modules with theirs, the Lean-test sample (guards.sh chooses it: tests the
-# latest daily Lean-test run passed, so they pass on main), and the elaborator's unit tests (`cargo test --release
-# --lib --bins`: OUT/tests.log and OUT/tests.status, which land judges against main). Only when a sampled test fails
-# here is BASE, the main the checkout merged, built, and those tests run on it (OUT/reference).
+# in DEPS (guards.sh's), all at once (each alone leaves the VM's cores half idle): each project's guard modules with
+# their import closures, and the Lean-test sample (guards.sh chooses it: tests the latest daily Lean-test run passed, so
+# they pass on main). Only when a sampled test fails here is BASE, the main the checkout merged, built, and those tests
+# run on it (OUT/reference). Lean core's modules and the elaborator's unit tests are validation's, for each main head.
 set -euo pipefail
 shopt -s inherit_errexit
 out=$1 base=$2 deps=$3
@@ -74,8 +73,7 @@ guard_inputs() {
 }
 
 inputs=$(guard_inputs "$tree" candidate)
-mapfile -t core < <(grep -v '^#' "$here/core-guards.txt")
-echo "guards: each project's guard modules, ${#core[@]} Lean core modules and their import closures, ${#tests[@]} Lean tests and the unit tests, at once ($(date +%T))"
+echo "guards: each project's guard modules and their import closures, and ${#tests[@]} Lean tests, at once ($(date +%T))"
 pids=()
 for project in comppoly compstark aeneas; do
   mapfile -t targets < <(awk -v p="$project" '$1 == p {print $2}' "$here/guards.txt")
@@ -83,12 +81,6 @@ for project in comppoly compstark aeneas; do
   SCRATCH=$inputs "$tree/bench/validate-part.sh" "$tree" "$out" "guard-$project" "${targets[@]}" > "$out/guard-$project.log" 2>&1 &
   pids+=($!)
 done
-# dependencies.py builds Lean core's guard modules (core-guards.txt) and their import closure from source on own
-# imports; OUT/dependencies keeps the statuses.
-python3 -B "$here/dependencies.py" "$work/dependencies" core "${core[@]}" > "$out/dependencies.log" 2>&1 &
-pids+=($!)
-(cd "$tree/elab" && { cargo test --release --lib --bins > "$out/tests.log" 2>&1; echo $? > "$out/tests.status"; }) &
-pids+=($!)
 if [ "${#tests[@]}" -gt 0 ]; then
   SCRATCH=$inputs python3 -B "$tree/bench/lean-tests/run.py" build "$out/lean-tests" 0/1 "${tests[@]}" > "$out/lean-tests.log" 2>&1 &
   pids+=($!)
@@ -98,8 +90,6 @@ echo "guards: done ($(date +%T))"
 # OUT/files keeps each project's statuses.
 find "$out/files" -mindepth 2 -type f ! -name status.jsonl -delete
 find "$out/files" -mindepth 2 -type l -delete
-mkdir -p "$out/dependencies"
-for f in summary.json build/status.jsonl; do [ ! -e "$work/dependencies/$f" ] || cp "$work/dependencies/$f" "$out/dependencies/"; done
 # The sampled tests that failed here, on BASE: guard-results.py fails on one that passes there.
 mapfile -t failed < <([ ! -s "$out/lean-tests/ours-0.jsonl" ] || python3 -c 'import json, sys
 for line in open(sys.argv[1]):

@@ -23,5 +23,6 @@ One page per idea, named `<short-name>.md`. Each page has:
 - [Memory architecture](memory-architecture.md)
 - [`leap build`: building Lake projects on the stack](leap-build.md)
 - [Metatheory of nested inductives](nested-inductive-metatheory.md)
+- [The calculus boundary for a value-based Lean kernel](calculus-boundary.md)
 
 Questions, counterproposals and experiment coordination live in [`discussion/`](../discussion/README.md), with a thread linked from each new design.
