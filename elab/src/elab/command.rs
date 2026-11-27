@@ -1450,7 +1450,7 @@ impl<C: Core> Elab<C> {
         // `elabInductiveViews` adds the block and its constructions at the first type's view.
         let view_ref = view_ref.clone();
         self.warn_if_uses_sorry(&view_ref, &block.iter().collect::<Vec<_>>())?;
-        if let Err(e) = self.declare_inductive(&block) {
+        if let Err(e) = self.declare_inductive(&block, crate::env::NestedRecursors::Elaborator) {
             // `addDecl` throws the kernel's exception (`KernelException.toMessageData`), from its report in a file
             // build.
             let report = self.m.take_kernel_report();
