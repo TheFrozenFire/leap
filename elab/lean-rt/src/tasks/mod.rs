@@ -299,9 +299,8 @@ fn complete<H: Host>(rt: &mut Rt<H>, t: O, v: O) -> R<()> {
         let v = stored(rt, t, v)?;
         if is_persistent(t) { mark_persistent(v); }
         else { mark_mt(v); }
-        task_publish(t, v);
+        if task_publish(t, v) { notify_shared_completion(); }
     }
-    if unsafe { task_has_foreign_observer(t) } { notify_shared_completion(); }
     run_dependents(rt, t)
 }
 
@@ -316,12 +315,13 @@ pub(crate) fn block<H: Host>(rt: &mut Rt<H>) -> R<()> {
                 switch_to(rt, next);
             } else if !run_ready(rt)? {
                 if !rt.tasks.sched.fibers[cur].as_ref().unwrap().blocked { continue; }
+                if process_shared_completions(rt, true)? { continue; }
                 if shared_pending(rt) {
                     let (generation, changed) = &*COMPLETIONS;
                     let before = *generation.lock().unwrap();
                     crate::prims::uv::poll_nowait(rt)?;
                     if !rt.tasks.sched.fibers[cur].as_ref().unwrap().blocked { continue; }
-                    if process_shared_completions(rt)? { continue; }
+                    if process_shared_completions(rt, true)? { continue; }
                     let guard = generation.lock().unwrap();
                     if *guard == before {
                         drop(changed.wait_timeout(guard, std::time::Duration::from_millis(10)).unwrap());
@@ -385,9 +385,9 @@ fn wake_waiters<H: Host>(rt: &mut Rt<H>, t: O) {
 }
 
 /// Deliver a shared task's completion to the dependents and fibers owned by this scheduler.
-fn process_shared_completions<H: Host>(rt: &mut Rt<H>) -> R<bool> {
+fn process_shared_completions<H: Host>(rt: &mut Rt<H>, force: bool) -> R<bool> {
     let generation = *COMPLETIONS.0.lock().unwrap();
-    if rt.tasks.seen_completion == generation { return Ok(false); }
+    if !force && rt.tasks.seen_completion == generation { return Ok(false); }
     rt.tasks.seen_completion = generation;
     let mut changed = false;
     let sources: Vec<usize> = rt.tasks.dependents.keys().copied().collect();
@@ -474,7 +474,7 @@ pub(super) fn pending_task<H: Host>(rt: &mut Rt<H>, action: Obj) -> Obj {
     let task = cell(rt, TASK, std::ptr::null_mut(), action.into_raw());
     unsafe {
         (*task).rc = -1;
-        set_cell_context(task, rt.tasks.id << 1);
+        set_cell_context(task, rt.tasks.id);
         Obj::from_raw(task)
     }
 }
@@ -523,7 +523,7 @@ fn advance<H: Host>(rt: &mut Rt<H>, task: O) -> R<()> {
     let forward = action(FORWARD | (kind & (SYNC | IO)), inner, Obj::scalar(0), a.field(2).unbox());
     unsafe { dec(task_replace_action(task, forward.into_raw())); }
     wait_on(rt, source, task);
-    process_shared_completions(rt)?;
+    process_shared_completions(rt, false)?;
     Ok(())
 }
 
@@ -544,13 +544,13 @@ fn fail_task<H: Host>(rt: &mut Rt<H>, task: O, error: Trap) {
         rt.tasks.contexts.remove(&(t as usize));
         let message = mk_string(&error.0);
         mark_mt(message);
-        unsafe {
+        let observed = unsafe {
             dec(task_replace_action(t, bx(FAILED_ACTION)));
-            task_publish(t, message);
-        }
+            task_publish(t, message)
+        };
         wake_waiters(rt, t);
         failed.extend(rt.tasks.dependents.remove(&(t as usize)).unwrap_or_default());
-        if unsafe { task_has_foreign_observer(t) } { notify_shared_completion(); }
+        if observed { notify_shared_completion(); }
     }
 }
 
@@ -622,7 +622,7 @@ fn start_task<H: Host>(rt: &mut Rt<H>, task: Obj) -> bool {
 
 /// Dispatch dependents of promises published by libuv. A continuation can suspend and dispatch further completions.
 pub(crate) fn run_event_completions<H: Host>(rt: &mut Rt<H>) -> R<bool> {
-    let mut dispatched = blocking::run_completed(rt) | process_shared_completions(rt)?;
+    let mut dispatched = blocking::run_completed(rt) | process_shared_completions(rt, false)?;
     for i in 0..rt.tasks.sched.fibers.len() {
         if let Some(fiber) = &mut rt.tasks.sched.fibers[i]
             && fiber.io_request.as_ref().is_some_and(|notice| notice.get())
@@ -642,7 +642,7 @@ pub(crate) fn run_event_completions<H: Host>(rt: &mut Rt<H>) -> R<bool> {
 fn run_ready<H: Host>(rt: &mut Rt<H>) -> R<bool> {
     loop {
         run_dropped_promises(rt)?;
-        process_shared_completions(rt)?;
+        process_shared_completions(rt, false)?;
         let Some(task) = rt.tasks.ready.iter_mut().rev().find_map(VecDeque::pop_front) else {
             return Ok(false);
         };
@@ -700,7 +700,7 @@ fn submit<H: Host>(rt: &mut Rt<H>, kind: u8, source: Obj, f: Obj, priority: usiz
         schedule(rt, task.clone())?;
     } else {
         wait_on(rt, source_raw, task.borrow().raw());
-        process_shared_completions(rt)?;
+        process_shared_completions(rt, false)?;
     }
     Ok(task)
 }
@@ -876,11 +876,11 @@ pub fn resolve<H: Host>(rt: &mut Rt<H>, p: O, v: O) -> R<()> {
         ctor_set(r, 0, v);
         let result = stored(rt, task, r)?;
         mark_mt(result);
-        if !task_try_publish(task, result) {
+        let Some(observed) = task_try_publish(task, result) else {
             dec(result);
             return Ok(());
-        }
-        if task_has_foreign_observer(task) { notify_shared_completion(); }
+        };
+        if observed { notify_shared_completion(); }
         if crate::prims::uv::inside_run() {
             // Keep Lean code outside the callback's foreign stack and its borrows of libuv objects.
             rt.tasks.event_completions.push_back(Ref::from_raw(task).to_owned());

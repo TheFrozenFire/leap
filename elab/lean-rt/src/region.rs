@@ -461,7 +461,8 @@ impl Compactor {
                         let value = match t {
                             REF => ref_values.get(&(o as usize)).map_or_else(|| *cell_val(o), |v| v.0),
                             THUNK => thunk_value(o),
-                            _ => *cell_val(o),
+                            TASK => task_result(o),
+                            _ => unreachable!(),
                         };
                         put(&mut out, off + 8, ptr(value));
                     }

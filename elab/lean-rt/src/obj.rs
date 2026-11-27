@@ -8,7 +8,7 @@ use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use std::alloc::{Layout, alloc, dealloc};
 use std::ptr;
-use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
 use crate::layout;
 
 #[repr(C)]
@@ -869,16 +869,30 @@ pub unsafe fn cell_fun(o: O) -> *mut O {
 }
 
 /// A task's result and action are published between schedulers. Pending tasks have shared counts from creation.
+const OBSERVED_PENDING_TASK: O = 2 as O;
+
 pub unsafe fn task_result(o: O) -> O {
-    unsafe { AtomicPtr::from_ptr(cell_val(o)).load(Ordering::Acquire) }
+    let result = unsafe { AtomicPtr::from_ptr(cell_val(o)).load(Ordering::Acquire) };
+    if result == OBSERVED_PENDING_TASK { ptr::null_mut() } else { result }
 }
 
-pub unsafe fn task_publish(o: O, value: O) {
-    unsafe { AtomicPtr::from_ptr(cell_val(o)).store(value, Ordering::Release); }
+/// Publish a scheduled task's result; return whether a foreign scheduler must be woken.
+pub unsafe fn task_publish(o: O, value: O) -> bool {
+    let previous = unsafe { AtomicPtr::from_ptr(cell_val(o)).swap(value, Ordering::AcqRel) };
+    assert!(previous.is_null() || previous == OBSERVED_PENDING_TASK, "a task resolves once");
+    previous == OBSERVED_PENDING_TASK
 }
 
-pub unsafe fn task_try_publish(o: O, value: O) -> bool {
-    unsafe { AtomicPtr::from_ptr(cell_val(o)).compare_exchange(ptr::null_mut(), value, Ordering::AcqRel, Ordering::Acquire).is_ok() }
+/// Resolve a promise's result once; return whether a foreign scheduler must be woken, or `None` if resolved.
+pub unsafe fn task_try_publish(o: O, value: O) -> Option<bool> {
+    let slot = unsafe { AtomicPtr::from_ptr(cell_val(o)) };
+    loop {
+        let previous = slot.load(Ordering::Acquire);
+        if !previous.is_null() && previous != OBSERVED_PENDING_TASK { return None; }
+        if slot.compare_exchange(previous, value, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            return Some(previous == OBSERVED_PENDING_TASK);
+        }
+    }
 }
 
 pub unsafe fn task_action(o: O) -> O {
@@ -889,21 +903,18 @@ pub unsafe fn task_replace_action(o: O, value: O) -> O {
     unsafe { AtomicPtr::from_ptr(cell_fun(o)).swap(value, Ordering::AcqRel) }
 }
 
-/// A pending task's context word holds its owning runtime and whether another runtime can observe its completion.
-unsafe fn task_owner_word(o: O) -> *mut AtomicUsize {
-    unsafe { (o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut AtomicUsize }
-}
-
+/// A pending task's context word holds its owning runtime.
 pub unsafe fn task_owner(o: O) -> usize {
-    unsafe { (*task_owner_word(o)).load(Ordering::Acquire) >> 1 }
+    unsafe { cell_context(o) }
 }
 
 pub unsafe fn task_observe(o: O) {
-    unsafe { (*task_owner_word(o)).fetch_or(1, Ordering::Release); }
+    let slot = unsafe { AtomicPtr::from_ptr(cell_val(o)) };
+    let _ = slot.compare_exchange(ptr::null_mut(), OBSERVED_PENDING_TASK, Ordering::AcqRel, Ordering::Acquire);
 }
 
 pub unsafe fn task_has_foreign_observer(o: O) -> bool {
-    unsafe { (*task_owner_word(o)).load(Ordering::Acquire) & 1 != 0 }
+    unsafe { AtomicPtr::from_ptr(cell_val(o)).load(Ordering::Acquire) == OBSERVED_PENDING_TASK }
 }
 
 /// Read a thunk's published value. Once a thunk has a value, it owns it for the remainder of its lifetime.
@@ -1728,9 +1739,9 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
                 PROMISE | REF | THUNK | TASK => {
                     if t == PROMISE {
                         let task = *cell_val(o);
-                        if task_try_publish(task, bx(0)) {
+                        if let Some(observed) = task_try_publish(task, bx(0)) {
                             DROPPED_PROMISES.with(|d| d.borrow_mut().push(task as usize));
-                            crate::tasks::notify_shared_completion();
+                            if observed { crate::tasks::notify_shared_completion(); }
                         }
                     }
                     rel(if t == TASK { task_result(o) } else { *cell_val(o) }, todo);
