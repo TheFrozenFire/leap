@@ -320,7 +320,7 @@ impl<C: Core> Elab<C> {
                     let pf = self.m.st().apps(pf, params);
                     self.m.st().app(pf, e)
                 }
-                None => self.m.st().mk(E::Proj(ind, i, e)),
+                None => self.m.st().proj(ind, i, e),
             };
             r = self.m.st().app(r, proj);
         }

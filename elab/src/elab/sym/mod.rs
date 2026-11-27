@@ -60,7 +60,7 @@ enum AKey {
     Pi(Expr, Expr),
     Let(bool, Expr, Expr),
     MData(KV, Expr),
-    Proj(Name, u32, Expr),
+    Proj(Name, crate::expr::ProjIndex, Expr),
 }
 
 /// Lean's `ProofInstArgInfo`.
@@ -396,7 +396,7 @@ impl<C: Core> Elab<C> {
                 let b2 = self.fold_projs_go(b, cache)?;
                 let p = self.m.st().mk(E::Proj(sn, i, b2));
                 // `post`: a projection of a known structure becomes its projection function's application.
-                let field = self.m.info().structures.get(&sn).and_then(|si| si.field_names.get(i as usize).copied());
+                let field = self.m.info().structures.get(&sn).and_then(|si| i.small().and_then(|i| si.field_names.get(i as usize).copied()));
                 match field {
                     Some(field) if self.m.st_ref().ex.lbr(b2) == 0 => {
                         let saved = self.m.save();
