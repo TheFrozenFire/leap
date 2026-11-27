@@ -607,7 +607,7 @@ fn frozen_environment<C: Core>(rt: &mut Rt<H<C>>, id: usize, env: O, epoch: usiz
         let copy = copy_ctor(env);
         dec(ctor_get(copy, 0)); ctor_set(copy, 0, base);
         dec(ctor_get(copy, 1)); inc(exts); ctor_set(copy, 1, exts);
-        dec(ctor_get(copy, 2)); ctor_set(copy, 2, alloc_cell(TASK, kcopy, bx(0)));
+        dec(ctor_get(copy, 2)); ctor_set(copy, 2, completed_task(kcopy, rt.tasks.owner_id()));
         let map = super::async_consts::async_consts_map(&mut rt.host.exts, ctor_get(kcopy, 0), ctor_get(env, 3));
         dec(ctor_get(copy, 3)); ctor_set(copy, 3, map);
         copy
@@ -952,7 +952,7 @@ mod tests {
         inc(kernel);
         inc(kernel);
         let base = mk(0, &[kernel, kernel], 0);
-        let task = unsafe { alloc_cell(TASK, kernel, bx(0)) };
+        let task = unsafe { completed_task(kernel, 1) };
         // `asyncConstsMap`: a collection Lean code made at the private level, none at the public one.
         let collection = mk_string("collection Lean code made");
         let async_consts = mk(0, &[collection, bx(0)], 0);
