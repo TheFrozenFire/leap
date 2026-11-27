@@ -1532,7 +1532,7 @@ impl<C: Core> Meta<C> {
                 let f = fun(&mut rt, "Lean.instInhabitedMetavarContext");
                 let empty = rt.call(f, &[]).unwrap_or_else(|t| panic!("meta layer: the empty MetavarContext: {}", t.0)) as O;
                 mark_persistent(empty);
-                empty as usize
+                Some(unsafe { Ref::from_raw(empty).cast() })
             },
             phm_insert: fun(&mut rt, "Lean.PersistentHashMap.insert"),
             add_lmvar_decl: fun(&mut rt, "Lean.MetavarContext.addLevelMVarDecl"),
@@ -3569,6 +3569,22 @@ impl<C: Core> Elab<C> {
             Ok(Some(recs)) => self.take_records(recs),
             Ok(None) => err("delta deriving: unsupported syntax"),
             Err(m) => err(m),
+        }
+    }
+
+    /// The messages Lean's header processing logs for the module's header `header` once its imports are loaded
+    /// (`Leap.runHeaderChecks`): the module's messages before its first command's.
+    pub(crate) fn lean_meta_header_checks(&mut self, header: &crate::syntax::Syntax) -> R<()> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let stx = syntax::to_lean(&mut meta.rt.host, header);
+        inc(stx);
+        let f = fun(&mut meta.rt, "Leap.runHeaderChecks");
+        let r = meta.run_lean_command(f, &[stx as u64], stx);
+        drop(meta);
+        match r {
+            Ok(Some(records)) => self.take_records(records),
+            Ok(None) => err("unsupported module header"),
+            Err(message) => err(message),
         }
     }
 
