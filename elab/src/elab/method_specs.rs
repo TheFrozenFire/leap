@@ -166,7 +166,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(key).is_some() {
             return Ok(());
         }
-        self.realize_const(key, |me| {
+        self.realize_const(inst, key, |me| {
             let info = me.method_specs_info(inst)?;
             let exporting = me.exporting();
             if info.private_specs {
