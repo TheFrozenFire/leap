@@ -370,6 +370,24 @@ fn heartbeats_stay_within_stock_limits() {
     check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
 }
 
+/// Attribute expansion and generated equations accept Lean's unbounded recursion-depth option.
+#[test]
+fn unbounded_recursion_depth_in_attributes() {
+    check_project(&[("CompPoly", include_str!("fixtures/unbounded_rec_depth_attributes.lean"))]);
+}
+
+/// `simp +arith` normalizes natural coefficients larger than a machine word.
+#[test]
+fn simp_arith_unbounded_nat_coefficients() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_arith_unbounded_nat_coefficients.lean"))]);
+}
+
+/// A simp theorem with declaration origin uses the proof stored in its theorem entry.
+#[test]
+fn simp_decl_origin_stored_proof() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_decl_origin_stored_proof.lean"))]);
+}
+
 /// Two modules whose environments do not have each other realize the same equation of an imported definition, each
 /// its own copy (Lean merges them on import), and a module importing both sees one.
 #[test]
@@ -1944,6 +1962,12 @@ fn extra_mod_uses_of_dynamic_quotations() {
 #[test]
 fn extra_mod_uses_in_lean_callers_exporting_view() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_lean_without_exporting.lean"))]);
+}
+
+/// Well-founded recursion preprocesses in an environment it discards: what that records is not kept.
+#[test]
+fn extra_mod_uses_skip_wf_preprocessing() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_wf_preprocess.lean"))]);
 }
 
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
