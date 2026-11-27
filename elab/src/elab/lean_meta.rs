@@ -4681,7 +4681,7 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn record_extra_mod_use_from_decl(&mut self, decl: crate::name::Name, is_meta: bool) -> R<()> {
         let entries = self.extra_mod_uses_entries(decl, is_meta)?;
         for &(module, exported, meta) in entries.iter() {
-            self.record_extra_mod_use_core(module, exported, meta)?;
+            self.record_extra_mod_use_core(module, exported, meta, Some(decl))?;
         }
         Ok(())
     }
@@ -4748,16 +4748,40 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn record_extra_mod_use(&mut self, module: crate::name::Name, is_meta: bool) -> R<()> {
         if module != self.module {
             let exported = self.exporting();
-            self.record_extra_mod_use_core(module, exported, is_meta)?;
+            self.record_extra_mod_use_core(module, exported, is_meta, None)?;
         }
         Ok(())
     }
 
-    /// `recordExtraModUseCore`: the entry, when new to the module's `extraModUses`, added (Lean's `modifyEnv`).
-    pub(in crate::elab) fn record_extra_mod_use_core(&mut self, module: crate::name::Name, exported: bool, meta: bool) -> R<()> {
+    /// `recordExtraModUseCore`: the entry, when new to the module's `extraModUses`, traced (`trace.extraModUses`, with
+    /// `hint`, the declaration that needs the module) and added.
+    pub(in crate::elab) fn record_extra_mod_use_core(&mut self, module: crate::name::Name, exported: bool, meta: bool, hint: Option<crate::name::Name>) -> R<()> {
+        use traces::Part;
         if self.has_extra_mod_use(module, exported, meta)? {
             return Ok(());
         }
+        if self.trace_enabled("extraModUses")? {
+            let mut parts = vec![Part::Text("recording "), Part::Text(if exported { "public" } else { "private" }), Part::Text(" "),
+                Part::Text(if meta { "meta" } else { "regular" }), Part::Text(" extra mod use "), Part::Name(module)];
+            if let Some(hint) = hint {
+                parts.extend([Part::Text(" of "), Part::Name(hint)]);
+            }
+            self.capture_trace("extraModUses", &parts)?;
+        }
+        self.add_extra_mod_use(module, exported, meta);
+        Ok(())
+    }
+
+    /// `copyExtraModUses`' entry: added when new to the module's `extraModUses`.
+    pub(in crate::elab) fn copy_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) -> R<()> {
+        if !self.has_extra_mod_use(module, exported, meta)? {
+            self.add_extra_mod_use(module, exported, meta);
+        }
+        Ok(())
+    }
+
+    /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
+    fn add_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
         if file_build() {
             self.m.log_entry(&rec);
@@ -4766,7 +4790,6 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec);
         }
         self.effects.entries.push(rec);
-        Ok(())
     }
 
     fn has_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, is_meta: bool) -> R<bool> {
