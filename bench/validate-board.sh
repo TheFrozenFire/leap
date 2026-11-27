@@ -7,7 +7,8 @@
 # its report, indented; an rc-check, rc-check-interp or heap-check report is new unless the previous run reported on that
 # project too, and a fixture test that fails is new when the previous run did not run it) and, when the previous run read another generation of the shared data, OUT/generation-changed.txt, and
 # prints the changes and the headline numbers. Removes the bulky outputs; the term and verification gates'
-# gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions) and each project's file-build
+# gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions), each verification part's corpus.jsonl
+# (the lines the gate's indices name, which passes.py reads again later) and each project's file-build
 # status.jsonl, memory.json, per-process memory-samples.jsonl and trace.jsonl stay.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -156,7 +157,7 @@ if runs:
 for h in heads:
     print(h)
 EOF
-find "$out/term" "$out/verification" -type f ! -name gate.jsonl ! -name elab.jsonl -delete 2>/dev/null || true
+find "$out/term" "$out/verification" -type f ! -name gate.jsonl ! -name elab.jsonl ! -name corpus.jsonl -delete 2>/dev/null || true
 find "$out/term" "$out/verification" -depth -type d -empty -delete 2>/dev/null || true
 find "$out/files" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl ! -name trace.jsonl ! -name wall.json -exec rm -rf {} +
 find "$out/rc-check" "$out/rc-check-interp" "$out/heap-check" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl -exec rm -rf {} + 2>/dev/null || true
