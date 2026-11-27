@@ -1531,7 +1531,7 @@ impl<C: Core> Meta<C> {
                 let f = fun(&mut rt, "Lean.instInhabitedMetavarContext");
                 let empty = rt.call(f, &[]).unwrap_or_else(|t| panic!("meta layer: the empty MetavarContext: {}", t.0)) as O;
                 mark_persistent(empty);
-                empty as usize
+                Some(unsafe { Ref::from_raw(empty).cast() })
             },
             phm_insert: fun(&mut rt, "Lean.PersistentHashMap.insert"),
             add_lmvar_decl: fun(&mut rt, "Lean.MetavarContext.addLevelMVarDecl"),
