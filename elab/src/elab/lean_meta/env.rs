@@ -2000,15 +2000,25 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
     bind_constants(rt, names.iter().copied().map(|name| (name, true)), state_ref)
 }
 
-/// Lean code's state reference `state_ref` sees the constants `names` a memoized realization made (`realizeConst`'s
-/// replay): leaving that environment does not take them out of the module.
-pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) -> Option<usize> {
-    let epoch = bind_constants(rt, names.iter().copied().map(|name| (name, false)), state_ref);
-    // Realizations a left branch made are the module's again.
+/// Replay the constants and records of a memoized realization into the Lean caller's environment.
+pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) {
+    if names.is_empty() { return; }
+    let env = unsafe { ctor_get(*cell_val(state_ref), 0) };
+    let replays: Vec<_> = names.iter().copied().filter(|&n| {
+        rt.elab().realized_by.get(&n).is_some_and(|r| !r.records.is_empty())
+            && (rt.elab().held_realizations.contains_key(&n) || hidden(rt, env, n))
+    }).collect();
+    bind_constants(rt, names.iter().copied().map(|name| (name, false)), state_ref);
     for &n in names {
         rt.elab().restore_realization(n);
     }
-    epoch
+    if !replays.is_empty() {
+        let layer = super::layers::enter(rt);
+        for n in replays {
+            rt.elab().replay_realization_records(n);
+        }
+        super::layers::leave_into(rt, layer, state_ref);
+    }
 }
 
 /// The constants `names` of a memoized realization a native request found, in the Lean environment the native
@@ -2024,7 +2034,7 @@ pub(super) fn replayed_natively<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) {
     let unseen: Vec<Name> = names.iter().copied()
         .filter(|n| exts.added_at.get(&n.0).is_some_and(|b| !exts.sees_epoch(epoch, b.epoch))).collect();
     for &n in names {
-        rt.elab().restore_realization(n);
+        rt.elab().restore_held_realization(n);
     }
     if unseen.is_empty() {
         return;
@@ -5079,6 +5089,16 @@ pub fn ir_difference<C: Core>(
     let mut left_code: Vec<Option<Obj>> = (0..left.decls.len()).map(|_| None).collect();
     let mut right_code: Vec<Option<Obj>> = (0..right.decls.len()).map(|_| None).collect();
     let mut error = None;
+    let compatible_metadata = |name: &dyn Fn(NameKey, NameKey) -> bool| metadata.iter().all(|(ext, a, b)| {
+        if matches!(*ext, INIT | BUILTIN_INIT) {
+            a.iter().zip(b).all(|(&x, &y)| cmp::same_init(x, y, name))
+        } else {
+            a.iter().all(|&x| b.iter().any(|&y| unsafe {
+                name(NameKey(ctor_get(x, 0)), NameKey(ctor_get(y, 0)))
+                    && cmp::same(ctor_get(x, 1), ctor_get(y, 1))
+            }))
+        }
+    });
     let pairs = cmp::bijection(&left, &right, |side, i| {
         let (cache, source) = match side {
             cmp::Side::Ours => (&mut left_code[i], left.decls[i]),
@@ -5091,17 +5111,69 @@ pub fn ir_difference<C: Core>(
             }
         }
         cache.as_ref().map_or(source, |d| d.borrow().raw())
-    }, global, &roots, |name| metadata.iter().all(|(ext, a, b)| {
-        if matches!(*ext, INIT | BUILTIN_INIT) {
-            a.iter().zip(b).all(|(&x, &y)| cmp::same_init(x, y, name))
-        } else {
-            a.iter().all(|&x| b.iter().any(|&y| unsafe {
-                name(NameKey(ctor_get(x, 0)), NameKey(ctor_get(y, 0)))
-                    && cmp::same(ctor_get(x, 1), ctor_get(y, 1))
-            }))
-        }
-    }));
+    }, &global, &roots, &compatible_metadata);
     if let Some(error) = error { return Err(error); }
+    let pairs = if pairs.is_none() && stock_ir.is_some() {
+        let array = |o| (0..unsafe { array_size(o) }).map(move |i| unsafe { array_get(o, i) });
+        let mut protected = [Vec::new(), Vec::new()];
+        // The olean's IR entries include the compiler's public signatures, even
+        // when the corresponding bodies live in the separate IR image.
+        for level in &olean {
+            if let Some(ds) = Images::entries(level.root, ir) {
+                protected[1].extend(array(ds).map(decl_name));
+            }
+            let consts = unsafe { ctor_get(level.root, lean_rt::region::module_data::CONST_NAMES) };
+            protected[1].extend(array(consts).map(NameKey));
+        }
+        if let Some(levels) = rt.host.exts.module_entries.get(module) {
+            for level in levels {
+                if let Some(&ds) = level.get(ir) {
+                    protected[0].extend(array(ds).map(decl_name));
+                }
+            }
+        }
+        let current = rt.elab().module;
+        let names = rt.elab().m.module_constants(current, true);
+        protected[0].extend(names.into_iter().map(|n| NameKey(lean_name(&mut rt.host, n))));
+        for (ext, ours, stock) in &metadata {
+            for (out, entries) in protected.iter_mut().zip([ours, stock]) {
+                for &entry in entries {
+                    out.push(NameKey(unsafe { ctor_get(entry, 0) }));
+                    if matches!(*ext, INIT | BUILTIN_INIT) {
+                        out.push(NameKey(unsafe { ctor_get(entry, 1) }));
+                    }
+                }
+            }
+        }
+        let [ours, stock] = protected;
+        let allowed = [cmp::closure_candidates(&left.decls, ours), cmp::closure_candidates(&right.decls, stock)];
+        let [ours_count, stock_count] = allowed.each_ref().map(|a| unsafe { array_size(a.borrow().raw()) });
+        if ours_count > 0 && ours_count == stock_count {
+            let canon = rt.find_str("Leap.canonIRClosures").expect("Leap.canonIRClosures");
+            let canonical = |rt: &mut Rt<H<C>>, symbols: &Symbols, allowed: &Obj| {
+                let decls = Obj::array(symbols.decls.iter().map(|&d| {
+                    inc(d);
+                    unsafe { Obj::from_raw(d) }
+                }));
+                rt.call_borrowing(canon, &[decls.borrow().raw() as u64, allowed.borrow().raw() as u64])
+                    .map(|v| unsafe { Obj::from_raw(v as O) }).map_err(|lean_rt::interp::Trap(t)| t)
+            };
+            let a = canonical(rt, &left, &allowed[0])?;
+            let b = canonical(rt, &right, &allowed[1])?;
+            let eligible = allowed.each_ref().map(|names| {
+                array(names.borrow().raw()).map(NameKey).collect::<Vec<_>>()
+            });
+            cmp::bijection(&left, &right, |side, i| unsafe {
+                array_get(match side { cmp::Side::Ours => a.borrow().raw(), cmp::Side::Stock => b.borrow().raw() }, i)
+            }, &global, &roots, |name| {
+                compatible_metadata(name) && eligible[0].iter().all(|&x| eligible[1].iter().any(|&y| name(x, y)))
+            })
+        } else {
+            None
+        }
+    } else {
+        pairs
+    };
     if let Some(pairs) = pairs {
         let mut renamed: Vec<_> = pairs.into_iter().map(|(a, b)| (name_string(b.0), name_string(a.0))).collect();
         renamed.sort();
@@ -6478,7 +6550,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let kind = x.const_kind(x.value);
             let needs_reservation = {
                 let elab = rt.elab();
-                elab.module_file && (elab.async_proof || elab.m.st_ref().names.is_private(x.name))
+                elab.in_file && (elab.async_proof || elab.module_file && elab.m.st_ref().names.is_private(x.name))
             };
             let lean_reserved = if needs_reservation {
                 let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
@@ -6532,6 +6604,7 @@ fn replace_cell(cell: O, value: O) {
 
 /// `realizeConst` with the arguments `a` (borrowed) but `realize`.
 fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
+    super::layers::prepare_caller(rt, a[6] as O)?;
     let view = super::enter_caller(rt, a[6] as O);
     let r = realize_const_body(rt, a, realize);
     super::leave_caller(rt, view);
@@ -6593,21 +6666,21 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         inc(state_or_context);
     }
     let start = rt.elab().realization_start();
-    // Its records are the module's, as its constants are.
-    let layer = rt.elab().m.enter_record_layer(crate::record::MODULE_LAYER);
+    let layer = super::layers::enter(rt);
     let r = rt.apply(realize.into_raw(), &args);
     let inner = unsafe { *cell_val(state) };
     let ended = rt.call_borrowing(end, &[outer.0 as u64, inner as u64, a[5], bx(0) as u64]);
     let r = match ended {
         Ok(s) => {
             replace_cell(state, s as O);
-            let task = rt.call_borrowing(snapshot, &[outer.0 as u64, s])? as O;
-            if !is_scalar(task) {
-                let t = unsafe { Ref::from_raw(ctor_get(task, 0)) }.to_owned();
-                rt.host.realization_snapshots.insert(n, t);
-            }
-            dec(task);
-            r
+            rt.call_borrowing(snapshot, &[outer.0 as u64, s]).and_then(|task| {
+                let task = State(task as O);
+                if !is_scalar(task.0) {
+                    let t = unsafe { Ref::from_raw(ctor_get(task.0, 0)) }.to_owned();
+                    rt.host.realization_snapshots.insert(n, t);
+                }
+                r
+            })
         }
         Err(e) => Err(e),
     };
@@ -6657,7 +6730,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         }
         Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
     })();
-    rt.elab().m.leave_record_layer(layer);
+    super::layers::leave_into(rt, layer, state);
     dec(env0);
     // The realization's constants and records, the metadata just taken among them, are its memo.
     if realized {
