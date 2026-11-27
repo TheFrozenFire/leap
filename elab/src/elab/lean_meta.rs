@@ -1680,10 +1680,22 @@ impl<C: Core> Meta<C> {
         let e = self.rt.elab();
         let active: Vec<String> = e.scope.active.iter().map(|n| e.m.st_ref().names.display(*n)).collect();
         let visible = &self.rt.host.exts.visible;
-        fs.extend(es.iter()
-            .rev()
-            .filter(|(_, ns, m, x)| ns.as_ref().is_none_or(|ns| active.contains(ns)) && (*m == usize::MAX || visible.as_ref().is_none_or(|v| v.get(m).is_some_and(|&p| p || *x))))
-            .map(|(f, _, _, _)| *f));
+        let build_entries = fs.len();
+        for (f, ns, module, exported) in es.iter().rev() {
+            if ns.as_ref().is_some_and(|ns| !active.contains(ns)) {
+                continue;
+            }
+            if *module == usize::MAX {
+                // Rebuilding a builtin's module can also put its registration in the environment.
+                // Its environment entry already occupies the applicable position.
+                if fs[..build_entries].contains(f) {
+                    continue;
+                }
+            } else if visible.as_ref().is_some_and(|v| !v.get(module).is_some_and(|&public| public || *exported)) {
+                continue;
+            }
+            fs.push(*f);
+        }
         fs
     }
 
@@ -4558,13 +4570,17 @@ impl<C: Core> Elab<C> {
     /// an axiom at its type, which the elaborator goes on with, and `addAsAxiom`'s replacement for the kernel (the
     /// same axiom for a definition or a theorem whose type the kernel takes, else `axiom n : sorryAx.{1} Prop true`,
     /// which is also the preliminary constant when the type itself is refused).
-    pub(super) fn provisional_lean_const(&mut self, d: super::decl::AuxDecl, export: LeanExport)
+    fn provisional_lean_const(&mut self, d: super::decl::AuxDecl, export: LeanExport, mutual: bool)
         -> (crate::env::Const, crate::modules::Exported, crate::kernel::worker::Fallback, Option<crate::env::Const>)
     {
         let export = self.lean_const_export(&d, export);
         let mut decl = d.constant();
         decl.ty = self.m.instantiate_mvars(decl.ty);
-        let (c, fallback, replacement) = self.provisional_malformed_const(&decl);
+        let (c, mut fallback, mut replacement) = self.provisional_malformed_const(&decl);
+        if mutual && fallback == crate::kernel::worker::Fallback::AtType {
+            fallback = crate::kernel::worker::Fallback::Sorry;
+            replacement = Some(self.sorry_axiom(decl.name));
+        }
         (c, export, fallback, replacement)
     }
 
@@ -5027,17 +5043,17 @@ impl<C: Core> Elab<C> {
         self.lean_meta_expand_imported_macro(stx)
     }
 
-    /// `lean_meta_expand_macro` when the term's kind has a macro a dependency declares: the native elaborator takes
-    /// the kinds only Lean's own macros expand, as it takes Lean's own elaborators (`imported`), those macros
-    /// running as its fallback.
-    pub(crate) fn lean_meta_expand_dependency_macro(&mut self, stx: &Stx) -> Option<crate::meta::R<Stx>> {
-        if let Some(x) = self.module_macro_expand(stx) {
-            return Some(Ok(x));
+    /// Run a term's macro dispatch when the module or a dependency provides a macro. The outer
+    /// `None` leaves dispatch to the native elaborator. An interpreted attempt can decline after
+    /// consuming scopes for each tried macro.
+    pub(crate) fn lean_meta_expand_dependency_macro(&mut self, stx: &Stx) -> Option<crate::meta::R<Option<Stx>>> {
+        if let Some(expanded) = self.module_macro_expand(stx) {
+            return Some(Ok(Some(expanded)));
         }
         if !self.has_dependency_macro_of(stx) {
             return None;
         }
-        self.lean_meta_expand_imported_macro(stx)
+        Some(self.lean_meta_expand_interpreted_macro(stx).transpose())
     }
 
     /// Whether a dependency (not Lean itself) declares a macro for `stx`'s kind that applies.

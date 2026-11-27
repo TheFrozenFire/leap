@@ -21,5 +21,6 @@ One page per idea, named `<short-name>.md`. Each page has:
 - [A Lean stack in Rust](rust-stack.md)
 - [Native module artifacts](module-artifacts.md)
 - [Memory architecture](memory-architecture.md)
+- [`leap build`: building Lake projects on the stack](leap-build.md)
 
 Questions, counterproposals and experiment coordination live in [`discussion/`](../discussion/README.md), with a thread linked from each new design.
