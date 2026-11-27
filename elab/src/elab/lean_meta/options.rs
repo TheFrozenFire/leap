@@ -505,7 +505,7 @@ mod tests {
             let default = elab.m.replace_recursion_depth(RecursionDepth { current: 7, limit: Some(8) });
             let spec = env::State(frame::spec(rt, frame::FrameIn {
                 lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: false,
-            }).unwrap());
+            }).unwrap().into_raw());
             let init = fun(rt, "Leap.FrameSpec.coreContext");
             let out = rt.call_borrowing(init, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
             let ctx = env::State(env::est_value(rt, out, "Core context").unwrap());

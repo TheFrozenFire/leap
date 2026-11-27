@@ -30,7 +30,7 @@ impl<C: Core> Elab<C> {
         let result = messages::run_frame(rt, &reference, lctx, &roots, |rt, spec| {
             let problem = lean_problem(rt, problem)?;
             let f = fun(rt, "Leap.stuckMatchMessage");
-            rt.call_borrowing(f, &[spec as u64, problem.borrow().raw() as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec.raw() as u64, problem.borrow().raw() as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         });
         let result = result.map(|value| unsafe { str_ref(value.0) }.to_owned()).map_err(|ex| messages::ex_text(rt, &ex));
         drop(meta);

@@ -377,7 +377,7 @@ impl<C: Core> Elab<C> {
                 *ctor_scalar(obj, 4, 0) = u8::from(n.failed);
                 env::some(obj)
             }));
-            rt.call_borrowing(f, &[spec as u64, name.0 as u64, parts.0 as u64, node.0 as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec.raw() as u64, name.0 as u64, parts.0 as u64, node.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         }).and_then(|value| {
             let mut captured = rt.elab().traces.0.take().unwrap_or_default();
             let copied = captured.objects.copy(rt, unsafe { Ref::from_raw(value.0) })
@@ -411,7 +411,7 @@ impl<C: Core> Elab<C> {
             let entries = traces.entries.into_iter().map(env::State::into_object).collect::<Vec<_>>();
             let entries = env::State(lean_rt::prims::array::mk_array(&entries));
             let f = fun(rt, "Leap.flushNativeTraces");
-            rt.call_borrowing(f, &[spec as u64, entries.0 as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec.raw() as u64, entries.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         });
         drop(meta);
         result.map(drop)
