@@ -212,6 +212,12 @@ fn async_steps_report_after_their_command() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
 }
 
+/// Parallel tactic suggestions can share pending task results through references across runtimes.
+#[test]
+fn parallel_tactic_suggestions_share_pending_tasks() {
+    check_project(&[("CompPoly", include_str!("fixtures/parallel_tactic_pending_tasks.lean"))]);
+}
+
 /// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
 #[test]
 fn nested_command_returns_async_messages_to_lean() {
@@ -1623,6 +1629,19 @@ fn infer_type_cache_keeps_transparency() {
     check_project(&[("Aeneas", include_str!("fixtures/infer_type_cache_transparency.lean"))]);
 }
 
+/// Unification's quick check compares terms as Lean's `Expr.eqv` does, up to binder names: one `Meta.isDefEq` node.
+#[test]
+fn defeq_quick_ignores_binder_names() {
+    check_project(&[("Aeneas", include_str!("fixtures/defeq_quick_binder_names.lean"))]);
+}
+
+/// A declaration's body context strips its locals' type annotations under the same FVarIds, so instance answers the
+/// header found are cached for the body, with the header's binder names.
+#[test]
+fn synth_cache_spans_cleaned_locals() {
+    check_project(&[("Aeneas", include_str!("fixtures/synth_cache_cleaned_locals.lean"))]);
+}
+
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
 #[test]
 fn prop_former_inductive_has_no_no_confusion() {
@@ -1946,7 +1965,7 @@ fn extra_mod_uses_of_simproc_nested_simps() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_simproc_nested_simp.lean"))]);
 }
 
-/// `syntax` evaluates its priority in the command's exporting view.
+/// `syntax` evaluates its priority in its exporting view, `macro` and `notation` theirs at the command's.
 #[test]
 fn extra_mod_uses_of_syntax_priorities() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_syntax_prio.lean"))]);
