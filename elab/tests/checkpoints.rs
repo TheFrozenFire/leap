@@ -1494,6 +1494,12 @@ fn simp_erase_reaches_lean_state() {
     check_project(&[("CompPoly", include_str!("fixtures/simp_erase_lean_state.lean"))]);
 }
 
+/// A syntax command's declarations take the scope's options, not those an earlier `set_option … in` left.
+#[test]
+fn syntax_command_scope_options() {
+    check_project(&[("CompPoly", include_str!("fixtures/local_notation_scope_options.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {

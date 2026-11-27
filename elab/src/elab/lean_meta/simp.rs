@@ -499,7 +499,7 @@ impl<C: Core> Elab<C> {
                 let f = super::fun(rt, "Leap.elabSimpConfig");
                 let stx = env::State(super::syntax::to_lean(&mut rt.host, stx));
                 let goals = env::State(super::lean_goals(&mut rt.host, goals));
-                rt.call_borrowing(f, &[spec as u64, stx.0 as u64, goals.0 as u64, kind, recover, bx(0) as u64])
+                rt.call_borrowing(f, &[spec.raw() as u64, stx.0 as u64, goals.0 as u64, kind, recover, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
             });
             drop(meta);
             self.m.set_lctx(lctx);
@@ -1220,7 +1220,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             }
         };
         let c = rt.elab().m.lctx();
-        let spec = env::State(super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?);
+        let spec = env::State(super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?.into_raw());
         let config = env::State(lean_config(&ctx.cfg));
         let user = match &ctx.user_config {
             Some(options) => options.0.clone(),

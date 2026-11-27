@@ -12,6 +12,10 @@ use std::os::unix::fs::{FileExt, MetadataExt};
 use std::io::Write;
 
 const HEADER: usize = 88;
+/// The header's version byte of an image holding closures (`CompactedRegion.save`'s `allowClosures`). Its closures name
+/// their functions, which the reading process resolves ([`closures`]), so stock Lean, whose version 3 relocates native
+/// function pointers instead, refuses it.
+pub const CLOSURE_VERSION: u8 = 0x83;
 
 /// A mapped region; it lives as long as the process.
 #[derive(Clone, Copy, Debug)]
@@ -68,7 +72,7 @@ fn map_file(path: &std::path::Path, f: &File, offset: usize, size: usize, finger
     }
     let mut hdr = [0u8; HEADER + 8];
     f.read_exact_at(&mut hdr, offset as u64)?;
-    if &hdr[0..5] != b"olean" || hdr[5] != 2 {
+    if &hdr[0..5] != b"olean" || (hdr[5] != 2 && hdr[5] != CLOSURE_VERSION) {
         return Err(Error::Format(format!("{}: not a version 2 olean image", path.display())));
     }
     if &hdr[7..13] != b"4.35.0" {
@@ -169,6 +173,14 @@ unsafe fn relocate(r: &Region, deps: &[Region]) -> Result<O, String> {
                         *cell_val(o) = fix(*cell_val(o), r, deps)?;
                         sz = if t == REF { 16 } else { 24 };
                     }
+                    CLOSURE => {
+                        let fun = (o as *mut u8).add(crate::layout::CLOSURE_FUN as usize) as *mut usize;
+                        *fun = fix(*fun as O, r, deps)? as usize;
+                        for i in 0..closure_fixed(o) {
+                            *closure_args(o).add(i) = fix(*closure_args(o).add(i), r, deps)?;
+                        }
+                        sz = 24 + 8 * closure_fixed(o);
+                    }
                     _ => return Err(format!("object with tag {t} in a compacted region")),
                 }
             }
@@ -176,6 +188,37 @@ unsafe fn relocate(r: &Region, deps: &[Region]) -> Result<O, String> {
         }
         Ok(root)
     }
+}
+
+/// The closures of region `r` when its image holds some ([`CLOSURE_VERSION`]): each one's function field is the address
+/// of the function's name (a Lean name in the image), for the reading process to resolve to its function.
+pub fn closures(r: &Region) -> Vec<O> {
+    let mut out = Vec::new();
+    unsafe {
+        if *((r.begin + 5) as *const u8) != CLOSURE_VERSION {
+            return out;
+        }
+        let mut next = r.begin + HEADER + 8;
+        let end = r.begin + r.size;
+        while next < end {
+            let o = next as O;
+            let t = tag(o);
+            let sz = if t <= MAX_CTOR_TAG { (*o).cs_sz as usize } else {
+                match t {
+                    ARRAY => 24 + 8 * array_cap(o),
+                    SCALAR_ARRAY => 24 + sarray_elem(o) * array_cap(o),
+                    STRING => 32 + str_cap(o),
+                    MPZ => 24 + 8 * (*((o as *const u8).add(12) as *const i32)).unsigned_abs() as usize,
+                    REF => 16,
+                    THUNK | TASK => 24,
+                    CLOSURE => { out.push(o); 24 + 8 * closure_fixed(o) }
+                    _ => unreachable!("an image's objects are sized when it is mapped"),
+                }
+            };
+            next += (sz + 7) & !7;
+        }
+    }
+    out
 }
 
 /// A compacted region's bytes, and whether every serialized object is immutable.
@@ -187,7 +230,7 @@ pub struct Compacted {
 /// The objects reachable from `root` as a compacted region at base address `base`, which [`map_section`] maps
 /// ([`Compactor::compact`] of a new compactor without dependencies).
 pub fn compact(root: O, base: usize, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<Compacted, Error> {
-    Compactor::new(base, Vec::new()).compact(root, external)
+    Compactor::new(base, Vec::new()).compact(root, external, None)
 }
 
 /// Lean's `object_compactor`: the parts it saves form one image at its base address, each part a file of its own
@@ -221,8 +264,9 @@ impl Compactor {
     }
 
     /// Write the next part to `path` ([`Compactor::compact`]).
-    pub fn save(&mut self, path: &std::path::Path, root: O, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<(), Error> {
-        let part = self.compact(root, external).map_err(|e| match e {
+    pub fn save(&mut self, path: &std::path::Path, root: O, external: &mut dyn FnMut(O) -> Result<O, String>,
+                closure_name: Option<&mut dyn FnMut(usize) -> O>) -> Result<(), Error> {
+        let part = self.compact(root, external, closure_name).map_err(|e| match e {
             Error::Format(e) => Error::Format(format!("{}: {e}", path.display())),
             e => e,
         })?;
@@ -236,8 +280,11 @@ impl Compactor {
     /// The objects reachable from `root` not written before, as the next part: each object once (sharing is kept),
     /// persistent, arrays and strings without spare capacity, big numbers in GMP's layout, thunks and tasks by their
     /// values, as Lean's `object_compactor` writes them. An external object is written as the owned object `external`
-    /// gives for it, retained until serialization finishes. Closures and unforced thunks are not data and fail.
-    pub fn compact(&mut self, root: O, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<Compacted, Error> {
+    /// gives for it, retained until serialization finishes. Unforced thunks are not data and fail; so do closures unless
+    /// `closure_name` gives the name of a closure's function (borrowed), which the image then holds in its place
+    /// ([`CLOSURE_VERSION`]).
+    pub fn compact(&mut self, root: O, external: &mut dyn FnMut(O) -> Result<O, String>,
+                   mut closure_name: Option<&mut dyn FnMut(usize) -> O>) -> Result<Compacted, Error> {
         let fail = Error::Format;
         let start = self.size.div_ceil(PART_ALIGN) * PART_ALIGN;
         let part_base = self.base + start;
@@ -249,6 +296,9 @@ impl Compactor {
         let mut ref_values: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
         let mut end = HEADER + 8;
         let mut immutable = true;
+        let mut has_closures = false;
+        // Each closure's function name, by the closure.
+        let mut fun_names: rustc_hash::FxHashMap<usize, O> = rustc_hash::FxHashMap::default();
         let mut todo = vec![root];
         while let Some(mut o) = todo.pop() {
             if is_scalar(o) || at.contains_key(&(o as usize)) || self.known(o).is_some() {
@@ -301,7 +351,15 @@ impl Compactor {
                         todo.push(v);
                         if t == REF { 16 } else { 24 }
                     }
-                    CLOSURE => return Err(fail("a closure".into())),
+                    CLOSURE => {
+                        let Some(name_of) = closure_name.as_mut() else { return Err(fail("a closure".into())) };
+                        let name = name_of(closure_fun(o));
+                        has_closures = true;
+                        fun_names.insert(o as usize, name);
+                        todo.push(name);
+                        todo.extend((0..closure_fixed(o)).map(|i| *closure_args(o).add(i)));
+                        24 + 8 * closure_fixed(o)
+                    }
                     _ => return Err(fail(format!("an object with tag {t}"))),
                 };
                 at.insert(o as usize, end);
@@ -335,7 +393,7 @@ impl Compactor {
         };
         let mut out = vec![0u8; end];
         out[..5].copy_from_slice(b"olean");
-        out[5] = 2;
+        out[5] = if has_closures { CLOSURE_VERSION } else { 2 };
         out[7..13].copy_from_slice(b"4.35.0");
         out[80..88].copy_from_slice(&part_base.to_le_bytes());
         out[HEADER..HEADER + 8].copy_from_slice(&ptr(root).to_le_bytes());
@@ -407,6 +465,16 @@ impl Compactor {
                         };
                         put(&mut out, off + 8, ptr(value));
                     }
+                    CLOSURE => {
+                        header(&mut out, 0, 0);
+                        put(&mut out, off + crate::layout::CLOSURE_FUN as usize, ptr(fun_names[&(o as usize)]));
+                        let (arity, fixed) = (closure_arity(o) as u16, closure_fixed(o) as u16);
+                        out[off + crate::layout::CLOSURE_ARITY as usize..][..2].copy_from_slice(&arity.to_le_bytes());
+                        out[off + crate::layout::CLOSURE_FIXED as usize..][..2].copy_from_slice(&fixed.to_le_bytes());
+                        for i in 0..fixed as usize {
+                            put(&mut out, off + crate::layout::CLOSURE_ARGS as usize + 8 * i, ptr(*closure_args(o).add(i)));
+                        }
+                    }
                     _ => unreachable!("sized above"),
                 }
             }
@@ -468,7 +536,7 @@ mod tests {
                 if failure == 3 && calls == 2 { return Err("external conversion".into()); }
                 inc(value);
                 Ok(value)
-            });
+            }, None);
             assert_eq!(result.is_err(), failure != 0);
             assert_eq!(calls, 2, "each external is converted once");
             assert_eq!(unsafe { ref_count(value) }, 1, "the caller owns the only remaining reference");
@@ -557,7 +625,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("ref.olean");
         let cell = unsafe { alloc_cell(REF, bx(42), bx(0)) };
-        Compactor::new(0x5a5a_1000_0000, Vec::new()).save(&path, cell, &mut |_| unreachable!()).unwrap();
+        Compactor::new(0x5a5a_1000_0000, Vec::new()).save(&path, cell, &mut |_| unreachable!(), None).unwrap();
         dec(cell);
         let initial = read(&path, &[]).unwrap();
         let updated = dir.join("updated.olean");
@@ -565,12 +633,45 @@ mod tests {
             assert!(shared_ref(initial.root));
             assert_eq!(read_ref(initial.root, true), bx(42));
             put_shared_ref(initial.root, mk_string("replacement"));
-            Compactor::new(0x5a5a_2000_0000, Vec::new()).save(&updated, initial.root, &mut |_| unreachable!()).unwrap();
+            Compactor::new(0x5a5a_2000_0000, Vec::new()).save(&updated, initial.root, &mut |_| unreachable!(), None).unwrap();
             dec(read_ref(initial.root, true));
             libc::munmap(initial.begin as *mut libc::c_void, initial.size);
             let image = read(&updated, &[]).unwrap();
             assert_eq!(str_ref(read_ref(image.root, false)), "replacement");
             libc::munmap(image.begin as *mut libc::c_void, image.size);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn closures_are_written_with_their_functions_names() {
+        let dir = std::env::temp_dir().join(format!("leap-region-closure-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("closure.olean");
+        unsafe {
+            let name = crate::images::mk_name("Test.addCaptured");
+            let closure = alloc_closure(7, 3, 2);
+            *closure_args(closure) = mk_string("captured");
+            *closure_args(closure).add(1) = bx(5);
+            let refused = Compactor::new(0x5a5a_3000_0000, Vec::new()).save(&path, closure, &mut |_| unreachable!(), None);
+            assert!(refused.is_err());
+            let mut name_of = |f: usize| { assert_eq!(f, 7); name };
+            // Mapped elsewhere than its base, so that the closure's fields are relocated too.
+            let blocker = libc::mmap(0x5a5a_4000_0000 as *mut libc::c_void, 1 << 16, libc::PROT_NONE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE, -1, 0);
+            Compactor::new(0x5a5a_4000_0000, Vec::new()).save(&path, closure, &mut |_| unreachable!(), Some(&mut name_of)).unwrap();
+            dec(closure);
+            let image = read(&path, &[]).unwrap();
+            assert_ne!(image.begin, image.base);
+            assert_eq!(closures(&image), vec![image.root]);
+            let c = image.root;
+            assert_eq!((closure_arity(c), closure_fixed(c)), (3, 2));
+            assert!(crate::name::name_eq(Ref::from_raw(closure_fun(c) as O), Ref::from_raw(name)));
+            assert_eq!(str_ref(*closure_args(c)), "captured");
+            assert_eq!(*closure_args(c).add(1), bx(5));
+            libc::munmap(image.begin as *mut libc::c_void, image.size);
+            libc::munmap(blocker, 1 << 16);
+            dec(name);
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
