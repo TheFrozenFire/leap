@@ -2772,10 +2772,7 @@ impl<C: Core> Elab<C> {
         }
         match (&found[..], &errs[..]) {
             ([], [e]) => self.with_ref(id, |_| Err(Ex::Error(e.clone()))),
-            ([], _) => {
-                let texts: Vec<String> = errs.iter().map(|e| self.error_text(e).to_owned()).collect();
-                self.with_ref(id, |_| err(format!("failed to open: {}", texts.join("; "))))
-            }
+            ([], _) => self.with_ref(id, |me| me.throw_nested_errors("failed to open", errs.into_iter().map(Ex::Error))),
             ([n], _) => Ok(*n),
             _ => {
                 use crate::meta::msg_data::MsgData;
