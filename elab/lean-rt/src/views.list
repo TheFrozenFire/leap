@@ -69,3 +69,7 @@ Lean.Meta.Simp.SimprocEntry
 Lean.Meta.Simp.Simprocs
 Lean.Meta.InstanceEntry
 Lean.Meta.Instances
+Leap.FrameSpec as FrameSpec
+Leap.Out as FrameOut
+EST.Out as EstOut
+Except
