@@ -165,7 +165,13 @@ impl<C: Core> Elab<C> {
         if AttrKind::of(&d.arg(0)) == AttrKind::Scoped && self.scope.ns.is_anon() {
             return self.with_ref(c, |_| err("Scoped attributes must be used inside namespaces"));
         }
-        let priority = if d.arg(2).nargs() > 0 { self.priority(&d.arg(2).arg(0).arg(3))? } else { 1000 };
+        // `expandOptNamedPrio`, under `elabDeclaration`'s `withExporting (isExporting := scope.isPublic)`.
+        let priority = if d.arg(2).nargs() > 0 {
+            let prio = d.arg(2).arg(0).arg(3);
+            self.with_exporting(self.scope.public, |me| me.priority(&prio))?
+        } else {
+            1000
+        };
         let numeral = Syntax::node(self.k.num, vec![Syntax::atom(&priority.to_string())]);
         let param = Syntax::node(self.k.null, vec![numeral]);
         let kind = self.m.n("Lean.Parser.Attr.instance");

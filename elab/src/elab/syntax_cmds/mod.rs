@@ -322,6 +322,11 @@ pub fn nat_lit<H: Host>(h: &H, stx: &Stx) -> Option<u64> {
         return None;
     }
     let Stx::Atom(_, v) = arg(stx, 0) else { return None };
+    decode_nat_lit(&v)
+}
+
+/// The value of a numeral's source text: binary, octal, hexadecimal or decimal digits, `_` separators ignored.
+pub fn decode_nat_lit(v: &str) -> Option<u64> {
     let v: String = v.chars().filter(|&c| c != '_').collect();
     let (radix, digits) = match v.get(..2) {
         Some("0b" | "0B") => (2, &v[2..]),

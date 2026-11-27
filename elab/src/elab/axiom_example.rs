@@ -115,6 +115,14 @@ impl<C: Core> Elab<C> {
         let c = self.example_as_def(c);
         // `expandDeclId`'s `mkDeclName`: private in a module file unless `public` (`applyVisibility`).
         let name = self.file_decl_name(&c)?;
+        // `runTermElabM` elaborates the section variables before `elabMutualDef`'s `withoutModifyingEnv`, under
+        // `elabDeclaration`'s `withExporting (isExporting := scope.isPublic)`: what they record is kept. An error is the
+        // declaration's, reported where it elaborates them again.
+        self.reset();
+        let vars = self.scope.vars.clone();
+        let lctx = self.m.lctx();
+        let _ = self.with_exporting(self.scope.public, |me| me.elab_section_vars(&vars, vars.len()));
+        self.m.set_lctx(lctx);
         self.reset();
         self.m.set_hidden(&[]);
         self.decl_name = name;
