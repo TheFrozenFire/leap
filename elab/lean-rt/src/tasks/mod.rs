@@ -28,16 +28,18 @@ use crate::typed::Erased;
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::{Condvar, LazyLock, Mutex};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-static COMPLETIONS: LazyLock<(Mutex<u64>, Condvar)> = LazyLock::new(|| (Mutex::new(0), Condvar::new()));
+static COMPLETION_GENERATION: AtomicU64 = AtomicU64::new(0);
+static COMPLETION_WAIT: LazyLock<(Mutex<()>, Condvar)> = LazyLock::new(|| (Mutex::new(()), Condvar::new()));
 static NEXT_RUNTIME_ID: AtomicUsize = AtomicUsize::new(1);
 const FAILED_ACTION: usize = 1;
 
 /// Wake schedulers that have a waiter or dependent of a task completed on another runtime.
 pub(crate) fn notify_shared_completion() {
-    let (generation, changed) = &*COMPLETIONS;
-    *generation.lock().unwrap() += 1;
+    let (waiting, changed) = &*COMPLETION_WAIT;
+    let _guard = waiting.lock().unwrap();
+    COMPLETION_GENERATION.fetch_add(1, Ordering::Release);
     changed.notify_all();
 }
 
@@ -299,8 +301,10 @@ fn spawn<H: Host>(rt: &mut Rt<H>, task: Obj, host: HostState, run: impl FnOnce(&
 /// Give task `t` (borrowed) value `v` (consumed) and run what waits on it.
 fn complete<H: Host>(rt: &mut Rt<H>, t: O, v: O) -> R<()> {
     unsafe {
-        if lasting_without_conversion(rt, v) { task_mark_result_converted(t); }
-        if !task_try_publish_local(t, v).expect("a task resolves once") {
+        let lasting = lasting_without_conversion(rt, v);
+        if task_try_publish_local(t, v).expect("a task resolves once") {
+            if lasting { task_mark_result_converted(t); }
+        } else {
             let v = stored(rt, t, v)?;
             mark_mt(v);
             task_mark_result_converted(t);
@@ -327,13 +331,13 @@ pub(crate) fn block<H: Host>(rt: &mut Rt<H>) -> R<()> {
                 if !rt.tasks.sched.fibers[cur].as_ref().unwrap().blocked { continue; }
                 if process_shared_completions(rt, true)? { continue; }
                 if shared_pending(rt) {
-                    let (generation, changed) = &*COMPLETIONS;
-                    let before = *generation.lock().unwrap();
+                    let before = COMPLETION_GENERATION.load(Ordering::Acquire);
                     crate::prims::uv::poll_nowait(rt)?;
                     if !rt.tasks.sched.fibers[cur].as_ref().unwrap().blocked { continue; }
                     if process_shared_completions(rt, true)? { continue; }
-                    let guard = generation.lock().unwrap();
-                    if *guard == before {
+                    let (waiting, changed) = &*COMPLETION_WAIT;
+                    let guard = waiting.lock().unwrap();
+                    if COMPLETION_GENERATION.load(Ordering::Acquire) == before {
                         drop(changed.wait_timeout(guard, std::time::Duration::from_millis(10)).unwrap());
                     }
                 } else if !crate::prims::uv::run_once(rt)? {
@@ -396,7 +400,7 @@ fn wake_waiters<H: Host>(rt: &mut Rt<H>, t: O) {
 
 /// Deliver a shared task's completion to the dependents and fibers owned by this scheduler.
 fn process_shared_completions<H: Host>(rt: &mut Rt<H>, force: bool) -> R<bool> {
-    let generation = *COMPLETIONS.0.lock().unwrap();
+    let generation = COMPLETION_GENERATION.load(Ordering::Acquire);
     if !force && rt.tasks.seen_completion == generation { return Ok(false); }
     rt.tasks.seen_completion = generation;
     let mut changed = false;
@@ -498,7 +502,7 @@ fn pure_task<H: Host>(rt: &mut Rt<H>, result: O) -> O {
     task
 }
 
-fn value<H: Host>(rt: &Rt<H>, task: O) -> R<Option<O>> {
+fn value<H: Host>(_rt: &Rt<H>, task: O) -> R<Option<O>> {
     let value = unsafe { task_result(task) };
     if !value.is_null() {
         if unsafe { task_action(task) } == bx(FAILED_ACTION) {
@@ -894,9 +898,10 @@ pub fn resolve<H: Host>(rt: &mut Rt<H>, p: O, v: O) -> R<()> {
         let r = alloc_ctor(1, 1, 0);
         let lasting = lasting_without_conversion(rt, v);
         ctor_set(r, 0, v);
-        if lasting { task_mark_result_converted(task); }
         match task_try_publish_local(task, r) {
-            Some(true) => {}
+            Some(true) => {
+                if lasting { task_mark_result_converted(task); }
+            }
             Some(false) => {
                 let result = stored(rt, task, r)?;
                 mark_mt(result);
