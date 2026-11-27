@@ -35,4 +35,4 @@ PY
 first=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
 LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$tree/elab/lean-meta/.lake/build/lib/lean" LEAP_BUILD_LANES=1 \
   "$tree/elab/target/measure/leap-elab" build "${checkout[$p]}" "$s/deps/$p" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" "$work/warm" "$first" > /dev/null 2>&1
-for _ in $(seq "$rounds"); do run base "$base"; run zygote "$tree"; done
+for _ in $(seq "$rounds"); do run base "$base"; run candidate "$tree"; done
