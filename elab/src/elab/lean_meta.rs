@@ -2621,6 +2621,23 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     r
 }
 
+/// Record the files the module's Lean code opens for reading from here on (`IO.FS.Handle.mk`), on which a cached
+/// artifact of it depends.
+pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
+    if let Some(mut meta) = Meta::enter(e) {
+        meta.rt.io.reads = Some(Vec::new());
+    }
+}
+
+/// The files Lean code opened for reading since [`record_file_reads`], each once, which ends the recording.
+pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
+    let Some(mut meta) = Meta::enter(e) else { return Vec::new() };
+    let mut reads = meta.rt.io.reads.take().unwrap_or_default();
+    reads.sort();
+    reads.dedup();
+    reads
+}
+
 /// What the current module of a file build exports to the persistent extensions without records (the entries
 /// `.olean` stores, `env::module_export`), as a compacted region of Lean objects with one `ModuleData.entries` array
 /// per olean level and one for IR; the engine's terms in them become Lean's own `Expr`s. The module's artifact holds

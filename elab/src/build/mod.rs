@@ -12,7 +12,7 @@ mod format_fixtures;
 pub mod layout;
 pub(crate) mod module_data;
 pub(crate) mod memory;
-mod options;
+pub(crate) mod options;
 pub(crate) mod plan;
 pub(crate) mod recovery;
 mod user_cache;
