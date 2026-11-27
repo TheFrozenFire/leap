@@ -473,6 +473,8 @@ pub trait Core: 'static {
     fn has_exposed_body(&self, n: Name) -> bool;
     /// Whether `n` exists in the public environment, including an axiom export without its original body.
     fn contains_public(&self, n: Name) -> bool;
+    /// Lean's `getDefaultInstances`: in the public scope, only those the public environment has.
+    fn default_instances(&self, class: Name) -> Vec<(Name, u32)>;
     fn transparency(&self) -> Transparency;
     fn set_transparency(&mut self, t: Transparency);
     /// The engine's `Meta.Config` as Lean's `Config.toKey` packs it, the fields the engine has no setting for at
@@ -1460,6 +1462,9 @@ impl Core for Meta {
     }
     fn has_exposed_body(&self, n: Name) -> bool {
         Meta::has_exposed_body(self, n)
+    }
+    fn default_instances(&self, class: Name) -> Vec<(Name, u32)> {
+        Meta::default_instances(self, class)
     }
     fn contains_public(&self, n: Name) -> bool {
         Meta::contains_public(self, n)
