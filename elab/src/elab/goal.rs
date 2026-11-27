@@ -591,7 +591,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The tactic-level `subst` let case: zeta-delta the definition and restore its forward
-    /// dependencies. Keep dependent and unused lets as lets when rebuilding the context.
+    /// dependencies. Keep dependent lets as lets and nondependent `have`s as hypotheses.
     pub(super) fn subst_let(&mut self, g: u32, x: u32) -> R<u32> {
         let target = self.goal_type(g);
         let value = self.m.fdecl(x).val.expect("subst_let: let declaration expected");
@@ -605,7 +605,9 @@ impl<C: Core> Elab<C> {
             let name = self.m.local_name(lctx, y);
             let t = self.m.elim_mvar_deps(&vars[..i + 1], d.ty)?;
             let t = self.m.st().abstract_fvars(t, &rest[..i]);
-            ty = if let Some(v) = d.val {
+            ty = if d.nondep {
+                self.m.st().pi(name, BI::Default, t, ty)
+            } else if let Some(v) = d.val {
                 let v = self.m.elim_mvar_deps(&vars[..i + 1], v)?;
                 let v = self.m.st().abstract_fvars(v, &rest[..i]);
                 self.m.st().mk(E::Let(name, t, v, ty, d.nondep))
@@ -620,7 +622,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let mut args = Vec::new();
         for &y in rest {
-            if self.m.fdecl(y).val.is_none() {
+            if self.m.fdecl(y).val.is_none() || self.m.fdecl(y).nondep {
                 args.push(self.m.st().fvar(y));
             }
         }

@@ -5,7 +5,7 @@ use lean_rt::view::Str;
 use lean_rt::views::NameView;
 
 /// `Level.data` of a level: `zero`'s constant, a handle's or Lean's object's computed field.
-fn level_bits<C: Core>(rt: &mut Rt<H<C>>, u: Ref<lean::Level>) -> R<u64> {
+pub(super) fn level_bits<C: Core>(rt: &mut Rt<H<C>>, u: Ref<lean::Level>) -> R<u64> {
     Ok(match u.view(rt)? {
         LevelView::Zero => 2221,
         LevelView::Succ(v) => v.data(rt)?,
