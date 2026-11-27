@@ -340,7 +340,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     let engine = env::engine_environment(env);
     if engine {
-        super::layers::drop_unseen(rt, env, super::layers::Discard::After(0)).map_err(lean_rt::interp::Trap)?;
+        super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
         super::take_up_before_native(rt, state)?;
     }
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;

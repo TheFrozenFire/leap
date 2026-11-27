@@ -44,7 +44,7 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         marks = (e.effects.consts.len(), e.aux_decls.len(), e.replayed.len());
         let saved_ctx = e.m.lctx();
         let saved_transparency = e.m.transparency();
-        let saved_reference = reference.head_pos().map(|_| std::mem::replace(&mut e.reference, reference.clone()));
+        let saved_reference = reference.head_pos().map(|_| e.replace_ref(reference.clone()));
         e.m.set_lctx(crate::meta::Ctx(0));
         e.m.set_transparency(crate::meta::Transparency::Default);
         e.m.enter_depth();
@@ -52,7 +52,7 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         e.m.exit_depth();
         e.m.set_lctx(saved_ctx);
         e.m.set_transparency(saved_transparency);
-        if let Some(outer) = saved_reference { e.reference = outer; }
+        if let Some(outer) = saved_reference { e.replace_ref(outer); }
         r
     })?;
     let (consts, aux, replayed) = marks;

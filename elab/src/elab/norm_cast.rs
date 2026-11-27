@@ -174,15 +174,15 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `proveEqUsingDown`: `a = b` by simplifying both with the `down` set at reducible
-    /// transparency.
+    /// transparency, in one `Simp.simp` run (`proveEqUsing`): not `Simp.main`, so the lemmas used are not recorded.
     fn prove_eq_using_down(&mut self, a: Expr, b: Expr) -> R<Option<SRes>> {
         let down = self.norm_cast_set("down");
         let old = self.m.transparency();
         self.m.set_transparency(T::Reducible);
         let r = (|| {
             let mut ctx = SimpCtx::new(vec![down], SimpCfg::default());
-            let ra = self.simp_main(&mut ctx, a)?;
-            let rb = self.simp_main(&mut ctx, b)?;
+            let ra = self.simp(&mut ctx, a)?;
+            let rb = self.simp(&mut ctx, b)?;
             if !self.m.is_def_eq(ra.expr, rb.expr)? {
                 return Ok(None);
             }

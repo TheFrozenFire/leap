@@ -1351,7 +1351,7 @@ struct CommandParser {
 struct ParserJournal {
     start: crate::parse::module::Saved,
     entries: usize,
-    applied: Vec<crate::elab::command::ParserEffect>,
+    applied: Vec<(crate::elab::command::ParserEffect, bool)>,
 }
 
 impl CommandParser {
@@ -1370,27 +1370,29 @@ impl crate::elab::ParserFrontend<crate::meta::Meta> for CommandParser {
     fn apply(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
         let (fe, entries) = unsafe { (&*self.fe, &*self.entries) };
         let journal = self.journal.get_or_insert_with(|| ParserJournal { start: fe.save(), entries: entries.len(), applied: Vec::new() });
-        journal.applied.extend(effects.iter().cloned());
+        journal.applied.extend(effects.iter().cloned().map(|effect| (effect, true)));
         self.run(e, effects)
     }
 
-    fn drop_layers(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, dropped: &dyn Fn(crate::record::RecordLayer) -> bool) -> Result<(), String> {
+    fn select_layers(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> Result<(), String> {
         let Some(journal) = &mut self.journal else { return Ok(()) };
-        if !journal.applied.iter().any(|p| dropped(p.layer())) {
+        if !journal.applied.iter().any(|(p, visible)| visibility(p.layer()).is_some_and(|v| v != *visible)) {
             return Ok(());
         }
-        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut journal.applied).into_iter().partition(|p| dropped(p.layer()));
         let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
-        // A dropped parser's declaration is gone with its layer: a later one of the name is read anew.
-        for p in &gone {
-            if let crate::elab::command::ParserEffect::Register(crate::parse::state::Entry::Parser { decl, .. }, ..) = p {
+        for (effect, visible) in &mut journal.applied {
+            let Some(selected) = visibility(effect.layer()) else { continue };
+            if *visible && !selected
+                && let crate::elab::command::ParserEffect::Register(crate::parse::state::Entry::Parser { decl, .. }, ..) = effect
+            {
                 ps.forget_decl(*decl);
             }
+            *visible = selected;
         }
         fe.restore(&journal.start);
         entries.truncate(journal.entries);
-        journal.applied = kept.clone();
-        self.run(e, kept)
+        let selected = journal.applied.iter().filter(|(_, visible)| *visible).map(|(effect, _)| effect.clone()).collect();
+        self.run(e, selected)
     }
 }
 
