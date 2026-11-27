@@ -1,6 +1,5 @@
 import Lean.Elab.Syntax
 import Lean.Elab.Tactic.BuiltinTactic
-import Lean.Elab.GuardMsgs
 
 open Lean Elab Command in
 elab "#command_order " cmd:command : command => do
