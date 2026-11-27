@@ -8,7 +8,6 @@ pub mod name;
 pub mod native;
 pub mod learned;
 pub mod prepared;
-pub mod prepstat;
 pub mod images;
 pub mod inline;
 pub mod layout;

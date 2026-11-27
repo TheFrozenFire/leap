@@ -1386,7 +1386,6 @@ impl<C: Core> Meta<C> {
         path: &str, images: Images, initialization: RuntimeInitialization,
     ) -> Box<Self> {
         let (mut rt, mut im) = load_rt::<C>(images);
-        unsafe { lean_rt::prepstat::READ = Some(crate::instr::raw); }
         alias_stock_names(&mut rt, path);
         let run_initializers = matches!(&initialization, RuntimeInitialization::Run);
         if let RuntimeInitialization::Reuse(initialized) = initialization {
@@ -2397,7 +2396,6 @@ pub(crate) fn settle_record_layers<C: Core>() {
 /// `LEAP_NATIVE_REPORT` say how much of the native library is resident.
 pub fn finish_run<C: Core>() {
     let Some(mut meta) = Meta::<C>::enter_alone() else { return };
-    eprintln!("{}", lean_rt::prepstat::report());
     // Kept for later runs, which skip preparing the code: uncharged, as compiling native code is.
     crate::instr::uncharged(|| meta.rt.save_prepared());
     crate::instr::uncharged(|| meta.rt.save_resolved_slots());

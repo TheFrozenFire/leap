@@ -117,9 +117,7 @@ impl Store {
 
     fn loaded(&mut self, i: u32) -> &mut Loaded {
         if self.files[i as usize].is_none() {
-            let t = crate::prepstat::now();
             let f = self.read(i);
-            crate::prepstat::add(8, t);
             // An image this process has not loaded leaves the entries that read its literals unused; one loaded with
             // another hash makes the file stale.
             let begins = f.images.iter().map(|(n, h)| match self.by_name.get(n) {

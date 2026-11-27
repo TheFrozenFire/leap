@@ -735,10 +735,8 @@ impl<H: Host> Rt<H> {
             if w != 0 {
                 return ((w & !PRIM_BIT) - 1) as u32;
             }
-            let t = crate::prepstat::now();
             let f = self.slot_fun(name);
             *slot.add(1) = f as u64 + 1;
-            crate::prepstat::add(4, t);
             if let Some(n) = self.fns[f as usize].native {
                 *slot = n.direct as u64;
             }
