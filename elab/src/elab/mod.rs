@@ -416,12 +416,11 @@ pub struct Elab<C: Core> {
     /// environment lacks them, so the next request realizes them again (Lean's realization context hands back their
     /// constants and the environment takes them anew).
     pub(in crate::elab) dropped_realized: rustc_hash::FxHashSet<Name>,
-    /// The parser state the current command was parsed in, for the syntax commands and quotations.
-    /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
-    /// quotations take; outside a command, the frontend's.
+    /// The current macro scope supplied to quotations, set by command, term, do element and tactic entry.
     pub command_scope: u64,
     /// The macro scope a deriving handler's quotations take: a `withFreshMacroScope`'s, the command's outside one.
     pub(super) deriving_quot_scope: Option<u64>,
+    /// The parser state the current command was parsed in, for syntax commands and quotations.
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The source of the file being elaborated (Lean's `FileMap` text), which positions in commands refer to.
     pub file_text: std::rc::Rc<str>,
@@ -1099,7 +1098,16 @@ impl<C: Core> Elab<C> {
     }
 
     /// Syntax standing for an elaborated term.
-    pub fn expr_syntax(&mut self, e: Expr) -> Syntax {
+    /// `Term.exprToSyntax` checks the expression's type and takes the scopes of the quotation and
+    /// the hole's elaboration. The expression handle represents the assigned hole directly.
+    fn expr_to_syntax(&mut self, e: Expr) -> R<Syntax> {
+        self.fresh_macro_scope();
+        self.m.infer(e)?;
+        self.fresh_macro_scope();
+        Ok(self.embed_expr(e))
+    }
+
+    fn embed_expr(&mut self, e: Expr) -> Syntax {
         let i = self.expr_stx.len();
         self.expr_stx.push(e);
         Syntax::node(self.k.expr_stx, vec![Syntax::atom(&i.to_string())])
@@ -1861,49 +1869,62 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_term_step(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
-        self.elab_term_scopes(stx);
-        if self.check_deprecated {
-            self.check_deprecated_syntax(stx)?;
-        }
-        // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
-        if let Some(x) = self.term_macro_expansion(stx)? {
-            let el = info_tree::Elaborator::Anonymous;
-            if self.in_pattern {
-                return self.elab_term(&x, expected, catch_postpone, implicit_lambda);
+        let scope = self.fresh_macro_scope();
+        self.with_macro_scope(scope, |me| {
+            if me.check_deprecated {
+                me.check_deprecated_syntax(stx)?;
             }
-            return self.with_info_context(
-                |me| me.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda)),
-                |me, &e| me.mk_term_info(el, stx, e, expected, None, false),
-                |me| me.mk_partial_term_info(el, stx, expected, None),
-            );
-        }
-        // A macro of the kind Lean would expand the term with is recorded, the native elaborator taking the term itself.
-        self.record_term_macro(stx)?;
-        self.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
+            // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
+            if let Some(x) = me.term_macro_expansion(stx)? {
+                let el = info_tree::Elaborator::Anonymous;
+                if me.in_pattern {
+                    return me.elab_term(&x, expected, catch_postpone, implicit_lambda);
+                }
+                return me.with_info_context(
+                    |me| me.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda)),
+                    |me, &e| me.mk_term_info(el, stx, e, expected, None, false),
+                    |me| me.mk_partial_term_info(el, stx, expected, None),
+                );
+            }
+            // A macro of the kind Lean would expand the term with is recorded, the native elaborator taking the term itself.
+            me.record_term_macro(stx)?;
+            me.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
+        })
     }
 
     /// The expansion of the term `stx` by the latest macro of its kind that applies when the module or a dependency
     /// declares one for it (Lean's own macros of a kind are the native elaborator's fallback); `None` for `by`
     /// blocks and the kinds the native elaborator takes as written (parentheses and type ascriptions).
     fn term_macro_expansion(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
-        let k = stx.kind();
-        let kk = &self.k;
+        let kind = stx.kind();
         if !matches!(&*stx.0, crate::syntax::Node::Node(..))
-            || [kk.by_tactic, kk.by_tactic_, kk.paren, kk.type_ascription].contains(&k)
+            || kind == self.k.by_tactic || kind == self.k.by_tactic_
         {
             return Ok(None);
         }
-        match self.lean_meta_expand_dependency_macro(stx) {
-            Some(Ok(x)) => Ok(Some(x)),
-            Some(Err(e)) => Err(e),
-            None if k == self.k.assumption_term => self.lean_meta_expand_imported_macro(stx).transpose(),
-            None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
-            None if k == self.k.struct_inst => self.struct_inst_macro(stx),
-            None if k == self.k.show_term => {
+        if kind == self.k.paren || kind == self.k.type_ascription {
+            self.fresh_macro_scope();
+            return Ok(None);
+        }
+        if let Some(result) = self.lean_meta_expand_dependency_macro(stx) {
+            return result;
+        }
+
+        // These native term paths account for their builtin macro's attempt here. The interpreted
+        // dispatcher takes its own scopes when it receives the term.
+        let k = &self.k;
+        if [k.forall, k.fun_, k.explicit, k.show].contains(&kind) {
+            self.fresh_macro_scope();
+        }
+        match kind {
+            kind if kind == self.k.assumption_term || kind == self.k.tuple => self.lean_meta_expand_imported_macro(stx).transpose(),
+            kind if kind == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
+            kind if kind == self.k.struct_inst => self.struct_inst_macro(stx),
+            kind if kind == self.k.show_term => {
                 let term = Syntax::node(self.k.show_term_impl, stx.args().to_vec());
                 Ok(Some(Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), term])))
             }
-            None => Ok(None),
+            _ => Ok(None),
         }
     }
 
@@ -3003,13 +3024,26 @@ impl<C: Core> Elab<C> {
             if self.effects.entries.contains(r) || self.new_entries.contains(r) {
                 continue;
             }
-            match entry {
-                RealizationRecord::Installed(r) => {
-                    self.m.add_entry(r);
-                    self.effects.entries.push(r.clone());
-                }
-                RealizationRecord::Pending(r) => self.pend_entry(r.clone()),
+            self.install_realization_record(entry);
+        }
+    }
+
+    /// Copy the records of the memo keyed on `n` into the current layer, for an environment that sees none of the
+    /// layers holding them (`Environment.replayConsts` onto an environment the realization's branch is not on).
+    pub(in crate::elab) fn copy_realization_records(&mut self, n: Name) {
+        let Some(realization) = self.realized_by.get(&n) else { return };
+        for entry in realization.records.clone().iter() {
+            self.install_realization_record(entry);
+        }
+    }
+
+    fn install_realization_record(&mut self, entry: &RealizationRecord) {
+        match entry {
+            RealizationRecord::Installed(r) => {
+                self.m.add_entry(r);
+                self.effects.entries.push(r.clone());
             }
+            RealizationRecord::Pending(r) => self.pend_entry(r.clone()),
         }
     }
 

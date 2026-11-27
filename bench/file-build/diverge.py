@@ -30,10 +30,11 @@ def dependency_set(project, metadata, out):
     and stock's stand in for its imports the set lacks): the published set below the project's own modules
     (bench/file-build.md); for Mathlib and the packages below it, the mathlib part's set (published as the projects'
     deps/comppoly), which has the Mathlib modules the projects import; for Lean core's Init and Std, the empty set
-    with the environment's builtin entries (`metadata`'s head.jsonl)."""
+    with the environment's builtin entries (`metadata`'s head.jsonl) and builtin parser state (its parser export's)."""
     if project in ('init', 'std'):
         deps = out / 'deps'
-        subprocess.run([str(ROOT / 'elab/target/release/leap-elab'), 'deps-empty', str(metadata / 'head.jsonl'), str(deps)], check=True)
+        subprocess.run([str(ROOT / 'elab/target/release/leap-elab'), 'deps-empty', str(metadata / 'head.jsonl'),
+                        str(out / 'environment/parse.jsonl'), str(deps)], check=True)
         return deps
     if project in ('lean', 'lake'):
         return SCRATCH / 'deps/core'
@@ -307,10 +308,21 @@ def run_corpus(args, binary, image, out):
 
 
 def mask_source(raw, ranges):
-    """Preserve UTF-8 byte offsets and line numbers while removing commands supplied by the prefix import."""
+    """Preserve UTF-8 byte offsets and line numbers while removing commands supplied by the prefix import. A range
+    with a replacement (a local instance's `attribute [local instance] N`) puts that text on the range's longest line."""
     prepared = bytearray(10 if byte == 10 else 32 for byte in raw)
-    for start, end in ranges:
-        prepared[start:end] = raw[start:end]
+    for start, end, *replacement in ranges:
+        if replacement:
+            text = replacement[0].encode()
+            lines, at = [], start
+            for part in raw[start:end].split(b'\n'):
+                lines.append((len(part), at))
+                at += len(part) + 1
+            width, at = max(lines)
+            assert len(text) <= width, replacement
+            prepared[at:at + len(text)] = text
+        else:
+            prepared[start:end] = raw[start:end]
     return prepared
 
 
@@ -458,7 +470,7 @@ def run(args):
             target_list.write_text(args.module + '\n')
             prefix = subprocess.check_output([LEAN, '--print-prefix'], cwd=workspace, env=env, text=True).strip()
             resolver = image.parents[1] / 'bin/leap-lake-options'
-            resolved = subprocess.check_output([resolver, target_list.resolve(), prefix],
+            resolved = subprocess.check_output([resolver, 'options', target_list.resolve(), prefix],
                                                cwd=workspace, env=env)
             module_settings = json.loads(resolved)[args.module]['settings']
             settings = {entry['name']: entry['value'] for entry in module_settings}

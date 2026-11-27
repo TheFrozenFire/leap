@@ -17,6 +17,7 @@ VERUS=path/to/verus python3 verification/check_formal.py   # Verus proofs
 | --- | --- |
 | [`src/`](src) | the checker: ingest (`parse.rs`, `ingest.rs`), term store (`arena.rs`, `term.rs`, `scope_*.rs`), evaluation and conversion (`nbe.rs`), inductive types and quotients (`inductive.rs`, `quotient.rs`), parallel checking (`check.rs`); `verified_*.rs` are the parts proved with Verus |
 | [`verification/`](verification) | Verus proofs (`verus/`), the script that runs them, and hand-written test inputs the unit tests embed |
+| [`verification/metalean/`](verification/metalean) | a copy of [metalean](https://github.com/intgrah/metalean) at `8b370d94471efbf806ea2027ccc08d4e5271d47d` (Apache-2.0): Lean's idealised type theory formalised in Lean, with definitional inversion, unique typing and subject reduction proved |
 | [`tests/`](tests) | the regression oracle: Arena tests, con-leche fixtures and known soundness-bug witnesses, with deliberate deviations from con-leche listed in `deviations.tsv`, and the check that their verdicts and errors do not depend on the thread count |
 | [`pgo/`](pgo) | the Lean prelude export that trains the profile-guided build |
 

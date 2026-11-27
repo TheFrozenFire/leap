@@ -63,7 +63,7 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) fn supervise(args: &[String]) -> i32 {
-    let out = Path::new(args.get(5).expect("build PROJECT DEPS EXPORT META PARSE OUT [MODULE…]"));
+    let out = Path::new(&super::Inputs::parse(args).1[0]);
     fs::create_dir_all(out).expect("create OUT");
     if std::env::var_os("LEAP_BUILD_STRIPE").is_some() {
         return supervise_worker(args, out);
@@ -172,7 +172,7 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
         let (result, timed_out) = wait_for_worker(&mut worker, &active_file)?;
         if let Some(code) = replay_after(result, timed_out, oom_before, &panic_file, &active_file, &mut failures, out)? {
             if code != 0 && let Some(stripe) = super::checkpoint::Stripe::from_env() {
-                let layout = super::layout::Layout::new(&super::deps::DependencySet::load(Path::new(&args[1])).within(Path::new(&args[2])), Path::new(&args[2]), Path::new(&args[0]));
+                let (_, layout) = super::Inputs::parse(args).0.layout();
                 abandon_lane(&stripe, &layout.names, &active_file, code);
             }
             return Ok(code);
@@ -320,6 +320,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
         fs::write(work.join("skips.json"), serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
         *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
+        super::memory::release_file_pages();
         match unsafe { libc::fork() } {
             -1 => panic!("fork a lane: {}", std::io::Error::last_os_error()),
             0 => {
@@ -494,8 +495,9 @@ mod lanes {
         if let Ok(lanes) = std::env::var("LEAP_BUILD_LANES") {
             return lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes");
         }
-        let layout = super::super::layout::Layout::new(&super::super::deps::DependencySet::load(Path::new(&args[1])).within(Path::new(&args[2])), Path::new(&args[2]), Path::new(&args[0]));
-        let modules = layout.closure(&super::super::targets(&args[6..]).only).into_iter().filter(|&taken| taken).count();
+        let (inputs, rest) = super::super::Inputs::parse(args);
+        let (_, layout) = inputs.layout();
+        let modules = layout.closure(&super::super::targets(&rest[1..]).only).into_iter().filter(|&taken| taken).count();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
         let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
@@ -513,12 +515,12 @@ mod lanes {
         std::os::unix::fs::symlink("../../artifacts", checkpoints.join("artifacts")).expect("link the lanes' artifact store");
         // The lanes elaborate in this process's file-build allocator, set up before any Lean object.
         lean_rt::obj::prepare_file_build_allocator();
-        let targets = super::super::targets(&args[6..]);
-        let p = |i: usize| Path::new(&args[i]);
-        let layout = super::super::layout::Layout::new(&super::super::deps::DependencySet::load(p(1)).within(p(2)), p(2), p(0));
+        let (inputs, rest) = super::super::Inputs::parse(args);
+        let targets = super::super::targets(&rest[1..]);
+        let (_, layout) = inputs.layout();
         let selected = layout.closure(&targets.only);
         let lane_set = super::Lanes { count: lanes, root: root.clone(), checkpoints, names: layout.names };
-        let code = super::super::driver::build_lanes(p(0), p(1), p(2), p(3), p(4), out, &targets, &lane_set);
+        let code = super::super::driver::build_lanes(&inputs, out, &targets, &lane_set);
         let super::Lanes { checkpoints, names, .. } = lane_set;
         // Every lane ended: a module none published (every lane that could build it ended for good) still gets its row.
         super::super::checkpoint::publish_unbuilt(&checkpoints, &names, &selected,

@@ -200,7 +200,7 @@ pub(super) enum Action {
 
 impl Action {
     fn retain<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<Self> {
-        let mut keep = |value: env::State| env::retain_value(rt, value.0).map(env::State);
+        let mut keep = |value: env::State| env::retain_value(rt, value.ref_handle()).map(|v| env::State(v.into_raw()));
         Ok(match self {
             Self::Throw(action) => Self::Throw(keep(action)?),
             Self::Ambiguity(causes) => Self::Ambiguity(causes),
@@ -233,7 +233,7 @@ impl Captured {
             self.exporting as u64, action.0 as u64, bx(0) as u64];
         let r = rt.call_borrowing(rt.host.fns.messages.force, &args)?;
         let out = env::State(env::est_value(rt, r as O, "a diagnostic")?);
-        env::retain_value(rt, out.0).map(env::State)
+        env::retain_value(rt, out.ref_handle()).map(|v| env::State(v.into_raw()))
     }
 }
 
@@ -267,14 +267,14 @@ impl StructuredMessage {
         matches!(&*self.0.borrow(), Diagnostic::Native(..))
     }
 
-    pub(super) fn retained<C: Core>(rt: &mut Rt<MetaHost<C>>, data: O) -> RuntimeResult<Self> {
-        let data = env::State(env::retain_value(rt, data)?);
+    pub(super) fn retained<C: Core>(rt: &mut Rt<MetaHost<C>>, data: Ref<'_>) -> RuntimeResult<Self> {
+        let data = env::State(env::retain_value(rt, data)?.into_raw());
         Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Ready(data)))))
     }
 
     /// The `MessageData` (borrowed) of an exception Lean code threw, in the live environment it was thrown in.
-    pub(super) fn thrown<C: Core>(rt: &mut Rt<MetaHost<C>>, data: O) -> RuntimeResult<Self> {
-        let data = env::State(env::retain_value(rt, data)?);
+    pub(super) fn thrown<C: Core>(rt: &mut Rt<MetaHost<C>>, data: Ref<'_>) -> RuntimeResult<Self> {
+        let data = env::State(env::retain_value(rt, data)?.into_raw());
         let environment = Rc::new(LiveEnvironment::capture(&mut rt.host.exts));
         Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Thrown(data, environment)))))
     }
@@ -360,7 +360,7 @@ impl StructuredMessage {
         let recursive_locals = std::mem::replace(&mut rt.elab().aux_rec_decls, deferred.recursive_locals.clone());
         let context = (|| {
             Ok::<_, Trap>((
-                env::State(state::captured_context(rt, &ctx)?),
+                env::State(state::captured_context(rt, &ctx)?.into_raw()),
                 state::lean_insts(rt, ctx.local)?,
                 state::lean_lctx(rt, ctx.local)?,
             ))
@@ -380,9 +380,9 @@ impl StructuredMessage {
             namespace,
             opens,
             reference,
-            lctx: env::State(env::retain_value(rt, lctx)?),
-            insts: env::State(env::retain_value(rt, insts)?),
-            mctx: env::State(env::retain_value(rt, mctx.0)?),
+            lctx: env::State(env::retain_value(rt, lctx.borrow())?.into_raw()),
+            insts: env::State(env::retain_value(rt, unsafe { Ref::from_raw(insts) })?.into_raw()),
+            mctx: env::State(env::retain_value(rt, mctx.ref_handle())?.into_raw()),
             config: ctx.config,
             exporting: deferred.exporting,
             action: deferred.action.lower(rt)?.retain(rt)?,
@@ -546,7 +546,7 @@ pub(super) fn run_frame<C: Core>(
     let result = (|| {
         let ref_stx = syntax::to_lean(&mut rt.host, reference);
         let epoch0 = rt.host.exts.epoch();
-        let spec = frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?;
+        let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?;
         let out = run(rt, spec.borrow())?;
         let env0 = env::State::retain(spec.borrow().env().raw());
         let out: Obj<lean_rt::views::EstOut<Any, Any, lean_rt::views::FrameOut<Any>>> =
@@ -907,7 +907,7 @@ lean_rt::prim! {
         state::isolated(rt, |rt| {
             let result = rt.apply(render.into_raw(), &[ctx.into_raw(), bx(0)])?;
             let result = env::State(result);
-            env::retain_value(rt, result.0).map(|retained| unsafe { Obj::from_raw(retained) })
+            env::retain_value(rt, result.ref_handle())
         })
     }
 }
@@ -1007,7 +1007,7 @@ mod tests {
             let name = el.m.n("operand");
             let operand = el.m.push_local(name, ty, None, BI::Default, false);
             let struct_name = el.m.n("Prod");
-            let proj = el.m.st.mk(E::Proj(struct_name, 0, operand));
+            let proj = el.m.st.proj(struct_name, 0, operand);
             let expected = el.message_from_parts(vec![
                 MsgData::Text("invalid projection".into()), MsgData::Indent(proj),
                 MsgData::Text("\nfrom type".into()), MsgData::Indent(ty),

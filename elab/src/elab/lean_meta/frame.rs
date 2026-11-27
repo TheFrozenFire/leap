@@ -4,10 +4,11 @@
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{handles, state, syntax, MetaHost};
 use crate::core::Core;
+use crate::elab::hygiene::QuotationScope;
 use crate::expr::Expr;
 use crate::meta::Ctx;
 use lean_rt::{interp::{R, Rt}, obj::*};
-use lean_rt::views::{EstOut, EstOutView, ExceptView, FrameOut, FrameSpec};
+use lean_rt::views::{EstOut, EstOutView, ExceptView, FrameOut, FrameSpec, MetavarContext};
 
 type H<C> = MetaHost<C>;
 
@@ -26,16 +27,24 @@ pub(super) struct FrameIn<'a> {
 
 /// `Leap.mkFrameSpec` for the current module and the native elaborator's scope, declaration and term settings.
 pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<Obj<FrameSpec>> {
-    spec_with(rt, input, state::initial)
+    let scope = if input.command { QuotationScope::Current(rt.elab().command_scope) } else { QuotationScope::Fresh };
+    spec_with(rt, input, state::initial, scope)
+}
+
+/// Run Lean code in the scope of its native caller. Tactic dispatch has already reserved the
+/// scope of `evalTactic`, and diagnostics and extension queries run in their surrounding scope.
+pub(super) fn current_scope_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<Obj<FrameSpec>> {
+    let scope = QuotationScope::Current(rt.elab().command_scope);
+    spec_with(rt, input, state::initial, scope)
 }
 
 /// `spec` for a native simp callback, whose metavariable context continues the last callback's
 /// (`state::callback_context`).
 pub(super) fn callback_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<Obj<FrameSpec>> {
-    spec_with(rt, input, state::callback_context)
+    spec_with(rt, input, state::callback_context, QuotationScope::Fresh)
 }
 
-fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<O>) -> R<Obj<FrameSpec>> {
+fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<Obj<MetavarContext>>, scope: QuotationScope) -> R<Obj<FrameSpec>> {
     let f = rt.host.fns.mk_frame_spec;
     // Lean code can inspect a local's type or let value even when the expression it
     // received contains only the free variable. Project assignments reachable there too.
@@ -53,7 +62,6 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     }
     let mctx = mctx_of(rt, &roots)?;
     let lctx = state::lean_lctx(rt, input.lctx)?;
-    inc(lctx);
     // `Meta.Context.localInstances`: the context's instances, as Lean elaborates in it.
     let insts = state::lean_insts(rt, input.lctx)?;
     inc(insts);
@@ -65,14 +73,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     let ns = rt.elab().scope.ns;
     let ns = syntax::lean_name(&mut rt.host, ns);
     let opens = super::open_decls(&mut rt.host);
-    // A command's code runs in the command's scope, which its `elabCommand` took (`withFreshMacroScope`); other code
-    // runs in a fresh scope of its own.
-    let (curr, next) = if input.command {
-        (rt.elab().command_scope as usize, crate::elab::hygiene::next_scope() as usize)
-    } else {
-        let k = crate::elab::hygiene::next_scope() as usize;
-        (k, k + 1)
-    };
+    let (curr, next) = scope.current_and_next();
     rt.host.runs += 1;
     let lmvars = rt.elab().m.num_lmvars() as u32;
     rt.host.run_lmvar_counts.push(lmvars);
@@ -129,7 +130,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         e.ignore_tc_failures, e.holes_as_synthetic_opaque];
     let env = super::env::environment(rt, module_n)?;
     let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
-        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, bx(first_name) as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
+        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, bx(first_name) as u64, input.ref_stx as u64, lctx.into_raw() as u64, insts as u64, mctx.into_raw() as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
     args.push(super::term_reader::macro_stack(rt) as u64);
@@ -342,8 +343,8 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex>
         Ok(match k {
             // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
             0 | 8 => {
-                let reference = syntax::of_lean(&mut rt.host, ctor_get(ex, 0))?;
-                let data = super::StructuredMessage::thrown(rt, ctor_get(ex, 1))?;
+                let reference = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(ex, 0)) })?;
+                let data = super::StructuredMessage::thrown(rt, Ref::from_raw(ctor_get(ex, 1)))?;
                 Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
             }
             1 => Ex::Postpone,
@@ -356,7 +357,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex>
                 let f = rt.find_str("Lean.Elab.isAutoBoundImplicitLocalException?").expect("auto-bound exception predicate");
                 let opt = Owned(rt.call_borrowing(f, &[ex as u64])? as O);
                 if is_scalar(opt.0) {
-                    Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?), name: text() })
+                    Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, Ref::from_raw(ex))?.into_raw()), name: text() })
                 } else {
                     Ex::AutoBound(syntax::native_name(&mut rt.host, ctor_get(opt.0, 0)))
                 }

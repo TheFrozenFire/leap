@@ -127,6 +127,8 @@ pub trait Host {
     /// The quotation precheck of a notation's right-hand side `qrhs` (section variables allowed for a `local`
     /// notation), its error logged.
     fn precheck_notation(&mut self, qrhs: &Stx, local: bool) -> R<()>;
+    /// Whether a `·` in the syntax is available to a surrounding anonymous-function binder.
+    fn has_cdot(&self, stx: &Stx) -> bool;
     /// `Term.expandCDot? e info`: `e`'s `·`s of the hygiene info `info` as a function, `None` when it has none.
     fn expand_cdot(&mut self, e: &Stx, info: Option<Name>) -> R<Option<Stx>>;
 }
@@ -320,6 +322,11 @@ pub fn nat_lit<H: Host>(h: &H, stx: &Stx) -> Option<u64> {
         return None;
     }
     let Stx::Atom(_, v) = arg(stx, 0) else { return None };
+    decode_nat_lit(&v)
+}
+
+/// The value of a numeral's source text: binary, octal, hexadecimal or decimal digits, `_` separators ignored.
+pub fn decode_nat_lit(v: &str) -> Option<u64> {
     let v: String = v.chars().filter(|&c| c != '_').collect();
     let (radix, digits) = match v.get(..2) {
         Some("0b" | "0B") => (2, &v[2..]),

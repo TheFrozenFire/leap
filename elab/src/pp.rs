@@ -57,7 +57,13 @@ fn go<C: Core>(m: &C, e: Expr, depth: u32, s: &mut String) {
         E::Str(i) => s.push_str(&format!("{:?}", m.st_ref().ex.strs[i as usize])),
         E::Proj(_, i, x) => {
             go(m, x, depth - 1, s);
-            s.push_str(&format!(".{}", i + 1));
+            let fields = &m.st_ref().ex;
+            let field = i.small().map_or_else(
+                || (fields.proj_index_value(i).into_owned() + 1u32).to_string(),
+                |i| (u64::from(i) + 1).to_string(),
+            );
+            s.push('.');
+            s.push_str(&field);
         }
         E::MData(_, x) => go(m, x, depth, s),
     }

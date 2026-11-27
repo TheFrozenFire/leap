@@ -1,7 +1,7 @@
 //! Definitional equality with metavariable assignment (Lean's `ExprDefEq.lean`).
 use super::{Ex, MKind, Meta, R, Transparency as T};
 use crate::env::{Hints, Kind, TCache};
-use crate::expr::{E, Expr, BI};
+use crate::expr::{E, Expr, BI, ProjIndex};
 use crate::level::Level;
 use crate::name::Name;
 use num_bigint::BigUint;
@@ -1562,7 +1562,7 @@ impl Meta {
             }
             (E::Sort(u), E::Sort(v)) => Ok(lb(self.is_level_defeq(u, v)?)),
             (E::Lam(..), E::Lam(..)) | (E::Pi(..), E::Pi(..)) => {
-                if t == s {
+                if eqv(&self.st, t, s) {
                     Ok(LB::True)
                 } else {
                     Ok(lb(self.defeq_binding(t, s)?))
@@ -1623,7 +1623,7 @@ impl Meta {
         if let Some(body) = self.pattern_annotation(s) {
             return self.quick(t, body);
         }
-        if t == s {
+        if eqv(&self.st, t, s) {
             return Ok(LB::True);
         }
         if self.eta_eq(t, s) || self.eta_eq(s, t) {
@@ -1742,6 +1742,7 @@ impl Meta {
     }
 
     fn defeq_go(&mut self, t: Expr, s: Expr) -> R<bool> {
+        self.charge(super::DEFEQ_STEP_HEARTBEATS);
         if !self.tick() {
             return Err(self.limit_error("isDefEq"));
         }
@@ -2416,18 +2417,21 @@ impl Meta {
             (E::Proj(m, i, a), E::Proj(n, j, b)) => {
                 let from_class = self.info.is_class(m);
                 let go = |me: &mut Self| -> R<bool> {
-                    if me.cfg.in_tc || !me.opts.lazy_proj_delta {
-                        Ok(i == j && m == n && me.defeq(a, b)?)
-                    } else if i == j && m == n {
+                    if m != n || !me.st.ex.proj_index_eq(i, j) {
+                        return Ok(false);
+                    }
+                    if let Some(i) = i.small()
+                        && !me.cfg.in_tc && me.opts.lazy_proj_delta
+                    {
                         me.proj_delta(a, b, i)
                     } else {
-                        Ok(false)
+                        me.defeq(a, b)
                     }
                 };
                 if from_class { self.with_implicit_config(go) } else { go(self) }
             }
-            (E::Proj(sn, 0, x), _) => self.defeq_singleton(sn, x, s),
-            (_, E::Proj(sn, 0, x)) => self.defeq_singleton(sn, x, t),
+            (E::Proj(sn, ProjIndex::Small(0), x), _) => self.defeq_singleton(sn, x, s),
+            (_, E::Proj(sn, ProjIndex::Small(0), x)) => self.defeq_singleton(sn, x, t),
             _ => Ok(false),
         }
     }
@@ -2918,4 +2922,57 @@ mod tests {
         assert_eq!(m.dq.assignment_scopes.get(cb, e.0), None);
     }
 
+}
+
+/// Lean's `Expr.eqv`, which `==` on terms is: structural equality up to binder names and binder infos. Most pairs
+/// differ near the root, which a walk of a few nodes settles; a larger one compares shared subterms once.
+fn eqv(st: &crate::env::Store, a: Expr, b: Expr) -> bool {
+    if a == b {
+        return true;
+    }
+    let mut budget = 64u32;
+    match eqv_small(st, a, b, &mut budget) {
+        Some(r) => r,
+        None => eqv_go(st, a, b, &mut rustc_hash::FxHashSet::default()),
+    }
+}
+
+/// `eqv` within `budget` nodes, `None` past it.
+fn eqv_small(st: &crate::env::Store, a: Expr, b: Expr, budget: &mut u32) -> Option<bool> {
+    if a == b {
+        return Some(true);
+    }
+    if *budget == 0 {
+        return None;
+    }
+    *budget -= 1;
+    Some(match (st.get(a), st.get(b)) {
+        (E::App(f, x), E::App(g, y)) => eqv_small(st, f, g, budget)? && eqv_small(st, x, y, budget)?,
+        (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => {
+            eqv_small(st, t, u, budget)? && eqv_small(st, x, y, budget)?
+        }
+        (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => {
+            eqv_small(st, t, u, budget)? && eqv_small(st, v, w, budget)? && eqv_small(st, x, y, budget)?
+        }
+        (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && st.ex.proj_index_eq(i, j) && eqv_small(st, x, y, budget)?,
+        (E::MData(k, x), E::MData(l, y)) => k == l && eqv_small(st, x, y, budget)?,
+        (x, y) => st.same_leaf(x, y),
+    })
+}
+
+/// `eqv` below the first node, each pair of shared subterms compared once.
+fn eqv_go(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
+    if a == b || !seen.insert((a, b)) {
+        return true;
+    }
+    match (st.get(a), st.get(b)) {
+        (E::App(f, x), E::App(g, y)) => eqv_go(st, f, g, seen) && eqv_go(st, x, y, seen),
+        (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => {
+            eqv_go(st, t, u, seen) && eqv_go(st, x, y, seen)
+        }
+        (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => eqv_go(st, t, u, seen) && eqv_go(st, v, w, seen) && eqv_go(st, x, y, seen),
+        (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && st.ex.proj_index_eq(i, j) && eqv_go(st, x, y, seen),
+        (E::MData(k, x), E::MData(l, y)) => k == l && eqv_go(st, x, y, seen),
+        (x, y) => st.same_leaf(x, y),
+    }
 }

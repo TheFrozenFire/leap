@@ -309,8 +309,9 @@ pub(super) fn version_state_value<C: Core>(rt: &mut Rt<H<C>>, v: usize, o: O) ->
     Ok(lasting)
 }
 
-pub(in crate::elab::lean_meta) fn owned<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O> {
-    owned_state(rt, o).map(|(value, _)| value)
+/// Make a borrowed value lasting, preserving immutable or persistent objects and copying shared mutable objects.
+pub(in crate::elab::lean_meta) fn owned<C: Core, T>(rt: &mut Rt<H<C>>, value: Ref<'_, T>) -> R<Obj<T>> {
+    owned_state(rt, value.raw()).map(|(value, _)| unsafe { Obj::from_raw(value).cast() })
 }
 
 fn owned_state<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<(O, bool)> {
@@ -657,7 +658,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     let realizing = std::mem::take(&mut rt.host.realizing);
     let adds_native = rt.host.adds_native.take();
     let result = super::super::state::initial(rt, &[]).and_then(|initial| {
-        dec(initial);
+        drop(initial);
         f(rt)
     });
     super::super::messages::freeze(rt);
@@ -865,20 +866,20 @@ pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         || unsafe { tag(env) != 0 || ctor_num_objs(env) != 8 } { return rt.fallback(a); }
     let key_index = a.len() - 3;
     let action_index = a.len() - 2;
-    let key = owned(rt, a[key_index] as O)?;
+    let key = owned(rt, unsafe { Ref::from_raw(a[key_index] as O) })?;
     let action = a[action_index] as O;
     let f = rt.host.fns.realization_helpers[4];
     let closure = unsafe { alloc_closure(f as usize, 4, 1) };
     inc(action);
     unsafe { *closure_args(closure) = action; }
     let mut args = a.to_vec();
-    args[key_index] = key as u64;
+    args[key_index] = key.borrow().raw() as u64;
     args[action_index] = closure as u64;
     let declared = with_declared_context(rt, env, a[a.len() - 4] as O)?;
     if let Some(env) = declared { args[a.len() - 5] = env as u64; }
     // Lean selects the declaration-time context, owns the promise map, and resets the heartbeat count.
     let result = rt.fallback(&args);
-    dec(key); dec(closure);
+    drop(key); dec(closure);
     if let Some(env) = declared { dec(env); }
     result
 }
@@ -896,21 +897,21 @@ fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: O, opts: O) -> R<u64>
     if id == 0 { return trap("a realization needs a declaration-time environment"); }
     // The cache retains the result, not the action. Copy captured local handles only on a miss, while
     // their caller's native name maps are still active.
-    let action = owned(rt, action)?;
+    let action = owned(rt, unsafe { Ref::from_raw(action) })?;
     let result = isolated_scope(rt, id, |rt| {
         let hygiene = rt.elab().m.opts().hygiene;
         *rt.elab().m.opts_mut() = native_options(rt, opts)?;
         rt.elab().m.opts_mut().hygiene = hygiene;
         inc(opts);
         super::super::options::with_inherited(rt, opts, |rt| {
-            inc(action); inc(env); inc(opts);
-            let result = rt.apply(action, &[env, opts, bx(0)])?;
-            let result_owned = owned(rt, result);
+            inc(action.borrow().raw()); inc(env); inc(opts);
+            let result = rt.apply(action.borrow().raw(), &[env, opts, bx(0)])?;
+            let result_owned = owned(rt, unsafe { Ref::from_raw(result) });
             dec(result);
-            result_owned.map(|x| x as u64)
+            result_owned.map(|x| x.into_raw() as u64)
         })
     });
-    dec(action);
+    drop(action);
     result
 }
 
@@ -1026,7 +1027,7 @@ mod tests {
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let graph = mk(0, &[mk_string("command-local conversion memo")], 0);
-            let retained = owned(rt, graph).unwrap();
+            let retained = owned(rt, unsafe { Ref::from_raw(graph) }).unwrap().into_raw();
             dec(graph);
             assert!(!unsafe { is_exclusive(retained) });
             rt.host.exts.forget_file_terms();
@@ -1053,7 +1054,7 @@ mod tests {
             let version = rt.host.exts.push_version(states, 0);
             let index = exts_version(version).unwrap();
             let root = mk(0, &[version], 0);
-            let retained = owned(rt, root).unwrap();
+            let retained = owned(rt, unsafe { Ref::from_raw(root) }).unwrap().into_raw();
             dec(root);
             rt.host.exts.realizations.end_declaration();
             rt.host.exts.collect_versions();
@@ -1095,7 +1096,7 @@ mod tests {
                 inc(key);
                 let graph = mk(0, &[reference, key], 0);
                 inc(graph); *cell_val(reference) = graph;
-                let copy = owned(rt, graph).unwrap();
+                let copy = owned(rt, Ref::from_raw(graph)).unwrap().into_raw();
                 assert_ne!(copy, graph);
                 assert_eq!(ctor_get(copy, 0), reference);
                 assert_eq!(*cell_val(reference), copy);
@@ -1189,7 +1190,7 @@ mod tests {
             let constants = unsafe { ctor_get(ctor_get(ctor_get(frozen, 0), 0), 0) };
             inc(constants);
             let root = mk(0, &[constants], 0);
-            dec(owned(rt, root).unwrap());
+            drop(owned(rt, unsafe { Ref::from_raw(root) }).unwrap());
             dec(root);
             dec(frozen);
             rt.host.exts.forget_file_terms();
@@ -1242,13 +1243,13 @@ mod tests {
             let args = [env as u64, name as u64, key as u64, bx(0) as u64];
             let out = rt.call_borrowing(first, &args).unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames())) as O;
             let out = est_value(rt, out, "realization first phase").unwrap();
-            let retained = owned(rt, out).unwrap();
+            let retained = owned(rt, unsafe { Ref::from_raw(out) }).unwrap().into_raw();
             dec(out);
             rt.host.hs.end_declaration();
             rt.host.sync.end_declaration();
             rt.host.exts.end_declaration();
             rt.elab().m.reset();
-            dec(super::super::super::state::initial(rt, &[]).unwrap());
+            drop(super::super::super::state::initial(rt, &[]).unwrap());
             let (env, key, result, level) = unsafe {
                 let tail = ctor_get(retained, 1);
                 let result = ctor_get(tail, 1);
@@ -1263,7 +1264,7 @@ mod tests {
             rt.host.sync.end_declaration();
             rt.host.exts.end_declaration();
             rt.elab().m.reset();
-            dec(super::super::super::state::initial(rt, &[]).unwrap());
+            drop(super::super::super::state::initial(rt, &[]).unwrap());
             let third = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.third")).unwrap();
             let out = rt.call_borrowing(third, &[env as u64, name as u64, key as u64, bx(0) as u64]).unwrap() as O;
             dec(est_value(rt, out, "late mutable realization result").unwrap());

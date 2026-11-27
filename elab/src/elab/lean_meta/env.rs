@@ -205,6 +205,7 @@ impl std::borrow::Borrow<O> for State {
 }
 
 impl State {
+    pub(super) fn ref_handle(&self) -> Ref<'_> { unsafe { Ref::from_raw(self.0) } }
     pub(super) fn retain(o: O) -> Self { inc(o); Self(o) }
     pub(super) fn reference_value(reference: O) -> Self { Self(unsafe { read_ref(reference, false) }) }
     /// Pass a retained object with the ownership declared by the interpreted function.
@@ -1087,7 +1088,7 @@ pub(super) fn own_diagnostic_environment<C: Core>(
         let previous = rt.host.exts.diagnostic_env.as_ref().map(|base| base.owned.clone());
         let value = match previous {
             Some(previous) => realize::updated_state(rt, current.env.0, previous.0)?.0,
-            None => retain_value(rt, current.env.0)?,
+            None => retain_value(rt, current.env.ref_handle())?.into_raw(),
         };
         let owned = State(value);
         rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current.env), owned: owned.clone(), extensions: None });
@@ -1131,7 +1132,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
     for aux in auxiliary {
         let c = &aux.constant;
         let raw = State(encode_constant_info(&mut rt.host, c));
-        let private = State(retain_value(rt, raw.0)?);
+        let private = State(retain_value(rt, raw.ref_handle())?.into_raw());
         let public = match aux.export {
             Exported::Absent => None,
             Exported::AsIs => Some(private.clone()),
@@ -1139,7 +1140,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
                 let raw = State(encode_constant_info(&mut rt.host, &Const {
                     kind: Kind::Axiom, unsafe_: c.unsafe_ && !matches!(c.kind, Kind::Thm { .. }), ..c.clone()
                 }));
-                Some(State(retain_value(rt, raw.0)?))
+                Some(State(retain_value(rt, raw.ref_handle())?.into_raw()))
             }
         };
         let binding = Binding::new(module, epoch, None);
@@ -1428,7 +1429,8 @@ impl Drop for OrderedEntries {
 
 /// `importedEntries` of extension `name` in Lean's order for module `module`: per imported module, an image's
 /// entries at the level imported (from `per_image`, by image; images outside `present` have none) or, imported without
-/// data, its IR's; a build module's from `build` (by name), else none.
+/// data, its IR's; a build module's from `build` (by name), or, imported without data, its IR's for the declarations'
+/// entries (stock's `ImportedModule.mainModule?`), else none.
 fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, source: EntrySource, name: &str, present: &[usize],
     mut per_image: impl FnMut(&mut Rt<H<C>>, usize) -> R<Option<O>>, build: &FxHashMap<String, O>) -> R<O> {
     let key = (module.0, extension, source);
@@ -1438,7 +1440,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
     }
     // The positions that can have entries: the images in `present` imported with data, and the others.
     let view = imported(rt, module)?;
-    let mut at: Vec<(usize, Src, bool)> = view.without_image_data.iter().map(|&k| (k, view.srcs[k].0, false)).collect();
+    let mut at: Vec<(usize, Src, bool)> = view.without_image_data.iter().map(|&k| (k, view.srcs[k].0, view.srcs[k].1.is_some())).collect();
     for &i in present {
         if let Some(&k) = view.image_pos.get(&i) && view.srcs[k].1.is_some() {
             at.push((k, view.srcs[k].0, true));
@@ -1454,7 +1456,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
             Src::Image(i) => ir_entries(rt, i as usize, name),
             Src::Build(n) => {
                 let t = rt.elab().m.st_ref().names.display(n);
-                let entry = build.get(&t).copied();
+                let entry = if !has_data && source == EntrySource::Declarations { module_ir_entries(rt, &t, name) } else { build.get(&t).copied() };
                 if let Some(field) = entry && field != empty && !is_scalar(field) {
                     if !unsafe { is_persistent(field) } { owned.push(field); }
                     immutable &= rt.host.hs.immutable_image_contains(&rt.host.im, field);
@@ -2539,18 +2541,16 @@ pub(super) fn settle_record_layers<C: Core>(rt: &mut Rt<H<C>>) -> bool {
     suspended
 }
 
-/// A record that left the module's log, kept for the environments at an epoch that sees one of `epochs`.
+/// A record that left the module's log, kept for environments that see its ownership epoch.
 pub(super) struct Retired {
     record: std::rc::Rc<super::Logged>,
-    epochs: Vec<usize>,
-    binding: Option<usize>,
+    epoch: usize,
+    bound_to_layer: bool,
 }
 
-/// Keep the records `removed`, which left the module's log, for the environments at an epoch that sees one of those
-/// each comes with (none: no environment keeps it), as an environment keeps the constants it saw.
+/// Keep the records `removed` for environments that see the epoch that owns each record.
 fn retire_records(exts: &mut Exts, removed: impl IntoIterator<Item = Retired>) {
     for retired in removed {
-        if retired.epochs.is_empty() { continue; }
         exts.retired.push(retired);
         exts.retired_revision += 1;
     }
@@ -2561,8 +2561,7 @@ fn retire_records(exts: &mut Exts, removed: impl IntoIterator<Item = Retired>) {
 pub(super) fn resume_retired_layers<C: Core>(rt: &mut Rt<H<C>>, selected: &[(RecordLayer, usize, bool)]) -> Vec<std::rc::Rc<super::Logged>> {
     let exts = &mut rt.host.exts;
     let restored: Vec<_> = exts.retired.extract_if(.., |r| {
-        let Some(epoch) = r.binding else { return false };
-        selected.contains(&(r.record.layer, epoch, true))
+        r.bound_to_layer && selected.contains(&(r.record.layer, r.epoch, true))
     }).map(|r| r.record).collect();
     if !restored.is_empty() {
         exts.retired_revision += 1;
@@ -2571,19 +2570,15 @@ pub(super) fn resume_retired_layers<C: Core>(rt: &mut Rt<H<C>>, selected: &[(Rec
     restored
 }
 
-/// The records `removed` of the layers `layers` (each with its epoch) that Lean code dropped going back to environment
-/// `env` (borrowed): the environments at a layer's epoch keep its records, as do those at the epoch a record was taken
-/// at when `env` does not see it (the native work's own frames).
-pub(super) fn retire_dropped<C: Core>(rt: &mut Rt<H<C>>, removed: Vec<std::rc::Rc<super::Logged>>, layers: &[(RecordLayer, usize, bool)], env: O) {
-    let seen = env_epoch(env);
-    let exts = &mut rt.host.exts;
-    let retired: Vec<_> = removed.into_iter().map(|r| {
-        let bound = layers.iter().find(|&&(l, _, visible)| l == r.layer && !visible).map(|&(_, e, _)| e).expect("a dropped layer's record");
-        let mut epochs = vec![bound];
-        if !exts.sees_epoch(seen, r.epoch) { epochs.push(r.epoch); }
-        Retired { record: r, epochs, binding: Some(bound) }
-    }).collect();
-    retire_records(exts, retired);
+/// A callback's records belong to the epoch at which it published its layer to Lean. Environments saved before
+/// that publication see their own state.
+pub(super) fn retire_dropped<C: Core>(rt: &mut Rt<H<C>>, removed: Vec<std::rc::Rc<super::Logged>>, layers: &[(RecordLayer, usize, bool)]) {
+    let retired = removed.into_iter().map(|record| {
+        let epoch = layers.iter().find(|&&(layer, _, visible)| layer == record.layer && !visible)
+            .map(|&(_, epoch, _)| epoch).expect("a dropped layer's record");
+        Retired { record, epoch, bound_to_layer: true }
+    });
+    retire_records(&mut rt.host.exts, retired);
 }
 
 /// A constants epoch of the module after the current one, for native work on a branch of its own.
@@ -2598,10 +2593,8 @@ pub(super) fn enter_branch<C: Core>(rt: &mut Rt<H<C>>) -> usize {
 /// epoch sees that epoch (it was taken before the epoch changed, where no environment tells the branches apart).
 pub(super) fn retire_rolled_back(exts: &mut Exts, removed: Vec<std::rc::Rc<super::Logged>>) {
     let restored = exts.current_epoch;
-    let retired: Vec<_> = removed.into_iter().map(|r| {
-        let epochs = if exts.sees_epoch(restored, r.epoch) { Vec::new() } else { vec![r.epoch] };
-        Retired { record: r, epochs, binding: None }
-    }).collect();
+    let retired: Vec<_> = removed.into_iter().filter(|r| !exts.sees_epoch(restored, r.epoch))
+        .map(|record| Retired { epoch: record.epoch, record, bound_to_layer: false }).collect();
     retire_records(exts, retired);
 }
 
@@ -2617,7 +2610,7 @@ impl Exts {
             !forms.is_empty()
         });
         let before = self.retired.len();
-        self.retired.retain(|r| r.epochs.iter().any(|&e| seen(e)));
+        self.retired.retain(|r| seen(r.epoch));
         if self.retired.len() != before {
             self.retired_revision += 1;
             self.retired_views.clear();
@@ -2638,7 +2631,7 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
         return Ok(view.clone());
     }
     let mut visible: Vec<std::rc::Rc<super::Logged>> = exts.retired.iter()
-        .filter(|r| r.epochs.iter().any(|&e| exts.sees_epoch(seen, e))).map(|r| r.record.clone()).collect();
+        .filter(|r| exts.sees_epoch(seen, r.epoch)).map(|r| r.record.clone()).collect();
     if visible.is_empty() {
         rt.host.exts.retired_views.insert((i, seen), (s.clone(), revision, s.clone()));
         return Ok(s);
@@ -3679,31 +3672,108 @@ lean_rt::prim! {
     }
 }
 
+enum KernelRefusal {
+    Engine(crate::meta::Ex),
+    WideProjection(crate::expr::Expr),
+}
+
+fn kernel_refusal<C: Core>(rt: &mut Rt<H<C>>, lctx: O, refusal: KernelRefusal) -> R<u64> {
+    let ex = match refusal {
+        KernelRefusal::Engine(e) => {
+            let text = super::messages::ex_text(rt, &e);
+            let report = rt.elab().m.take_kernel_report();
+            super::kernel_exception::exception_object(rt, report.as_ref(), &text)?
+        }
+        KernelRefusal::WideProjection(e) => {
+            let projection = expr(&mut rt.host, e);
+            super::kernel_exception::invalid_projection(rt, lctx, projection.borrow().raw())?
+        }
+    };
+    Ok(mk(0, &[ex], 0) as u64)
+}
+
+/// Expose a projection under head beta/zeta and annotations without evaluating its operand.
+fn expose_query_head<C: Core>(m: &mut C, mut e: crate::expr::Expr) -> crate::meta::R<crate::expr::Expr> {
+    use crate::expr::E;
+    loop {
+        if !m.tick() {
+            return Err(m.limit_error("type checker: whnf"));
+        }
+        let (head, args) = m.st_ref().app_args(e);
+        let next = if args.is_empty() {
+            match m.st_ref().get(head) {
+                E::Let(_, _, value, body, _) => m.st().instantiate1(body, value),
+                E::MData(_, body) => body,
+                _ => e,
+            }
+        } else {
+            m.st().beta_zeta(head, &args)
+        };
+        if next == e {
+            return Ok(e);
+        }
+        e = next;
+    }
+}
+
+/// Indices outside the kernel's field-index type cannot reduce or typecheck. Handle
+/// syntactically stuck heads and structural equality before sending queries to the kernel.
+fn query_projection<C: Core>(m: &mut C, terms: &mut [crate::expr::Expr], op: crate::kernel::Op) -> Option<Result<crate::kernel::Answer, KernelRefusal>> {
+    use crate::expr::{E, ProjIndex};
+    use crate::kernel::{Answer, Op};
+    if !terms.iter().any(|&e| m.st_ref().ex.has_wide_projection(e)) {
+        return None;
+    }
+    let same = |m: &C, terms: &[crate::expr::Expr]| {
+        matches!(terms, &[a, b] if crate::meta::alpha_eq(m.st_ref(), a, b, &mut FxHashSet::default()))
+    };
+    if matches!(op, Op::IsDefEq) && same(m, terms) {
+        return Some(Ok(Answer::IsDefEq(true)));
+    }
+    for term in terms.iter_mut() {
+        match expose_query_head(m, *term) {
+            Ok(e) => *term = e,
+            Err(e) => return Some(Err(KernelRefusal::Engine(e))),
+        }
+    }
+    let first = terms.iter().find_map(|&e| m.st_ref().wide_projection(e))?;
+    Some(match op {
+        Op::Whnf if matches!(m.st_ref().get(m.st_ref().app_fn(terms[0])), E::Proj(_, ProjIndex::Big(_), _)) => {
+            Ok(Answer::Whnf(terms[0]))
+        }
+        Op::Whnf if matches!(m.st_ref().get(terms[0]), E::Lam(..) | E::Pi(..)) => Ok(Answer::Whnf(terms[0])),
+        Op::IsDefEq if same(m, terms) => Ok(Answer::IsDefEq(true)),
+        _ => Err(KernelRefusal::WideProjection(first)),
+    })
+}
+
 fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) -> R<u64> {
     check_env(a[0] as O)?;
-    let n = if matches!(op, crate::kernel::Op::Whnf) { 1 } else { 2 };
+    drop(rt.elab().m.take_kernel_report());
+    let n = op.arity();
     let saved = rt.elab().m.lctx();
     let result = (|| {
-        let ctx = super::state::to_ctx(rt, a[1] as O)?;
+        let ctx = super::state::to_ctx(rt, unsafe { Ref::from_raw(a[1] as O) })?;
         rt.elab().m.set_lctx(ctx);
         let terms = (0..n).map(|i| super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(a[2 + i] as O) })).collect::<R<Vec<_>>>()?;
-        let terms: Vec<_> = terms.into_iter().map(|e| super::boundary::in_context(rt, e)).collect();
-        Ok(rt.elab().m.kernel_query(&terms, op))
+        let mut terms: Vec<_> = terms.into_iter().map(|e| super::boundary::in_context(rt, e)).collect();
+        if let Some(result) = query_projection(&mut rt.elab().m, &mut terms, op) {
+            return Ok(result);
+        }
+        Ok(rt.elab().m.kernel_query(&terms, op).map_err(KernelRefusal::Engine))
     })();
     rt.elab().m.set_lctx(saved);
     Ok(match result? {
         Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e).into_raw()], 0) as u64,
         Ok(crate::kernel::Answer::IsDefEq(b)) => mk(1, &[bx(usize::from(b))], 0) as u64,
-        Err(e) => {
-            let text = super::messages::ex_text(rt, &e);
-            let ex = super::kernel_exception::exception_object(rt, None, &text)?;
-            mk(0, &[ex], 0) as u64
-        }
+        Ok(crate::kernel::Answer::Checked) => return trap("kernel query: `Kernel.check` is `kernel_check`"),
+        Err(e) => return kernel_refusal(rt, a[1] as O, e),
     })
 }
 
 lean_rt::prim! {
-    /// `Kernel.check (env) (lctx) (e)`: full native kernel inference, with a pure `Except` result.
+    /// `Kernel.check (env) (lctx) (e)`: the kernel's full check of `e`, with its type or the kernel's exception as a pure
+    /// `Except` result.
     pub(super) fn kernel_check[C: Core](rt: H<C>, env: Obj, lctx: Obj, e: Obj) -> Obj {
         owned(kernel_check_in(rt, env.borrow().raw(), lctx.borrow().raw(), e.borrow().raw()))
     }
@@ -3711,9 +3781,10 @@ lean_rt::prim! {
 
 fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u64> {
     check_env(env)?;
+    drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
     let result = (|| {
-        let ctx = super::state::to_ctx(rt, lctx)?;
+        let ctx = super::state::to_ctx(rt, unsafe { Ref::from_raw(lctx) })?;
         rt.elab().m.set_lctx(ctx);
         let e = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(term) })?;
         // The term's free variable names, as the local context's declarations (`boundary::in_context`).
@@ -3726,6 +3797,7 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
             use crate::expr::E;
             match rt.elab().m.st_ref().get(x) {
                 E::Const(n, _) | E::Proj(n, _, _) if hidden(rt, env, n) => return trap("kernel check: constant outside the supplied environment"),
+                E::Proj(_, crate::expr::ProjIndex::Big(_), _) => return Ok(Err(KernelRefusal::WideProjection(x))),
                 E::App(f, a) => roots.extend([f, a]),
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => roots.extend([t, b]),
                 E::Let(_, t, v, b, _) => roots.extend([t, v, b]),
@@ -3738,19 +3810,15 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
                 _ => {}
             }
         }
-        rt.elab().m.check_with_kernel(e).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))
+        Ok(rt.elab().m.check_with_kernel(e).map_err(KernelRefusal::Engine))
     })();
     rt.elab().m.set_lctx(saved);
     if rt.trace_frames {
         eprintln!("[kernel] check {}", if result.is_ok() { "passed" } else { "rejected" });
     }
-    Ok(match result {
+    Ok(match result? {
         Ok(ty) => mk(1, &[expr(&mut rt.host, ty).into_raw()], 0) as u64,
-        Err(e) => {
-            // `Kernel.Exception.other` preserves the native diagnostic without inventing Lean expressions for it.
-            let ex = mk(12, &[mk_string(&e.0)], 0);
-            mk(0, &[ex], 0) as u64
-        }
+        Err(e) => return kernel_refusal(rt, lctx, e),
     })
 }
 
@@ -3777,8 +3845,22 @@ lean_rt::prim! {
         names.sort_unstable();
         let names: Vec<Name> = names.into_iter().map(|(_, n)| n).collect();
         let module = rt.elab().module;
-        let names = installed(rt, names.iter().copied());
-        let epoch = rt.host.exts.enter_constants_epoch(module, dest_epoch, &names);
+        let installations = installed(rt, names.iter().copied());
+        let epoch = rt.host.exts.enter_constants_epoch(module, dest_epoch, &installations);
+        // `replayKernel` runs each extension's `replay?` on the copied constants: the records of the realizations
+        // among them are the result's (a map declaration extension's entries for those names, `congrKindsExt`'s
+        // among them), at its epoch, which sees none of the layers holding them (`dest` does not see `new_env`).
+        let realized: Vec<Name> = names.into_iter()
+            .filter(|n| rt.elab().realized_by.get(n).is_some_and(|r| !r.records.is_empty())).collect();
+        if !realized.is_empty() {
+            let entered = super::layers::enter(rt);
+            for n in realized {
+                rt.elab().copy_realization_records(n);
+            }
+            if let Some(layer) = super::layers::leave(rt, entered) {
+                bind_record_layer_at(rt, layer, epoch);
+            }
+        }
         Ok(unsafe { Obj::from_raw(with_epoch(rt, dest_raw, epoch)) })
     }
 }
@@ -4161,7 +4243,7 @@ pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env: O) -
     let seen = env_epoch(env_root.0);
     let exts = &rt.host.exts;
     let retired = exts.retired.iter()
-        .filter(|r| r.record.id as usize > since && r.epochs.iter().any(|&e| exts.sees_epoch(seen, e)))
+        .filter(|r| r.record.id as usize > since && exts.sees_epoch(seen, r.epoch))
         .map(|r| r.record.clone());
     let recs: Vec<std::rc::Rc<super::Logged>> = super::records_after(&name, since).into_iter().chain(retired).collect();
     let (mut all, mut held) = (Vec::new(), Vec::new());
@@ -4210,7 +4292,7 @@ fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: O, module: &str, since: usize)
 
 /// A saved journal owns the Lean objects that cannot be reconstructed from a native record.
 pub(super) fn retain_record_entries<C: Core>(rt: &mut Rt<H<C>>, record: &super::Logged, entries: super::frame::Owned) -> R<()> {
-    let lasting = State(realize::owned(rt, entries.0)?);
+    let lasting = State(realize::owned(rt, unsafe { Ref::from_raw(entries.0) })?.into_raw());
     assert!(record.lean_entries.set(lasting).is_ok(), "a journal entry owns one Lean payload");
     Ok(())
 }

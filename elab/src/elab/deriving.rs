@@ -170,7 +170,13 @@ impl<C: Core> Elab<C> {
                 self.queue_handler_command(super::command::HandlerCommand::Derive { class, targets, reference });
                 return Ok(());
             }
-            // Whether the handler applied (Lean's handlers return it).
+            // Whether the handler applied (Lean's handlers return it). The native ports stand in for the toolchain's
+            // handlers; a class a project registered a handler for runs Lean's `applyDerivingHandlers`, the project's
+            // first.
+            let native = matches!(name.as_str(), "Inhabited" | "BEq" | "DecidableEq" | "Repr" | "Hashable" | "ReflBEq" | "LawfulBEq" | "SizeOf");
+            if native && !self.lean_meta_deriving_handlers_are_toolchain(class)? {
+                return self.lean_meta_derive(class, targets.as_slice());
+            }
             let handler: fn(&mut Self, Name) -> R<bool> = match name.as_str() {
                 "Inhabited" => |me, t| me.derive_inhabited(t).map(|()| true),
                 "BEq" => Self::derive_beq,

@@ -4077,6 +4077,986 @@ impl Obj<MatcherInfo> {
     pub fn into_mut(self) -> MatcherInfoMut { MatcherInfoMut(self.unshared_obj()) }
 }
 
+/// `Lean.Meta.Match.Pattern`
+pub enum MatchPattern {}
+
+/// A `Lean.Meta.Match.Pattern` by its constructor.
+pub enum MatchPatternView<'a> {
+    Inaccessible(MatchPatternInaccessible<'a>),
+    Var(MatchPatternVar<'a>),
+    Ctor(MatchPatternCtor<'a>),
+    Val(MatchPatternVal<'a>),
+    ArrayLit(MatchPatternArrayLit<'a>),
+    As(MatchPatternAs<'a>),
+}
+
+impl<'a> Clone for MatchPatternView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MatchPatternView<'a> {}
+
+/// A `Lean.Meta.Match.Pattern.inaccessible`.
+pub struct MatchPatternInaccessible<'a>(Ref<'a, MatchPattern>);
+
+impl<'a> Clone for MatchPatternInaccessible<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MatchPatternInaccessible<'a> {}
+
+impl<'a> MatchPatternInaccessible<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MatchPattern> { self.0 }
+    /// `e : Lean.Expr`
+    #[inline(always)]
+    pub fn e(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(0, 1, 0) } }
+}
+
+/// A `Lean.Meta.Match.Pattern.var`.
+pub struct MatchPatternVar<'a>(Ref<'a, MatchPattern>);
+
+impl<'a> Clone for MatchPatternVar<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MatchPatternVar<'a> {}
+
+impl<'a> MatchPatternVar<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MatchPattern> { self.0 }
+    /// `fvar_id : Lean.FVarId`
+    #[inline(always)]
+    pub fn fvar_id(self) -> Ref<'a, FVarId> { unsafe { self.0.obj_field(1, 1, 0) } }
+}
+
+/// A `Lean.Meta.Match.Pattern.ctor`.
+pub struct MatchPatternCtor<'a>(Ref<'a, MatchPattern>);
+
+impl<'a> Clone for MatchPatternCtor<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MatchPatternCtor<'a> {}
+
+impl<'a> MatchPatternCtor<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MatchPattern> { self.0 }
+    /// `ctor_name : Lean.Name`
+    #[inline(always)]
+    pub fn ctor_name(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(2, 4, 0) } }
+    /// `us : List Lean.Level`
+    #[inline(always)]
+    pub fn us(self) -> Ref<'a, List<Level>> { unsafe { self.0.obj_field(2, 4, 1) } }
+    /// `params : List Lean.Expr`
+    #[inline(always)]
+    pub fn params(self) -> Ref<'a, List<Expr>> { unsafe { self.0.obj_field(2, 4, 2) } }
+    /// `fields : List Lean.Meta.Match.Pattern`
+    #[inline(always)]
+    pub fn fields(self) -> Ref<'a, List<MatchPattern>> { unsafe { self.0.obj_field(2, 4, 3) } }
+}
+
+/// A `Lean.Meta.Match.Pattern.val`.
+pub struct MatchPatternVal<'a>(Ref<'a, MatchPattern>);
+
+impl<'a> Clone for MatchPatternVal<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MatchPatternVal<'a> {}
+
+impl<'a> MatchPatternVal<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MatchPattern> { self.0 }
+    /// `e : Lean.Expr`
+    #[inline(always)]
+    pub fn e(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(3, 1, 0) } }
+}
+
+/// A `Lean.Meta.Match.Pattern.arrayLit`.
+pub struct MatchPatternArrayLit<'a>(Ref<'a, MatchPattern>);
+
+impl<'a> Clone for MatchPatternArrayLit<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MatchPatternArrayLit<'a> {}
+
+impl<'a> MatchPatternArrayLit<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MatchPattern> { self.0 }
+    /// `type_ : Lean.Expr`
+    #[inline(always)]
+    pub fn type_(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(4, 2, 0) } }
+    /// `xs : List Lean.Meta.Match.Pattern`
+    #[inline(always)]
+    pub fn xs(self) -> Ref<'a, List<MatchPattern>> { unsafe { self.0.obj_field(4, 2, 1) } }
+}
+
+/// A `Lean.Meta.Match.Pattern.as`.
+pub struct MatchPatternAs<'a>(Ref<'a, MatchPattern>);
+
+impl<'a> Clone for MatchPatternAs<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MatchPatternAs<'a> {}
+
+impl<'a> MatchPatternAs<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MatchPattern> { self.0 }
+    /// `var_id : Lean.FVarId`
+    #[inline(always)]
+    pub fn var_id(self) -> Ref<'a, FVarId> { unsafe { self.0.obj_field(5, 3, 0) } }
+    /// `p : Lean.Meta.Match.Pattern`
+    #[inline(always)]
+    pub fn p(self) -> Ref<'a, MatchPattern> { unsafe { self.0.obj_field(5, 3, 1) } }
+    /// `h_id : Lean.FVarId`
+    #[inline(always)]
+    pub fn h_id(self) -> Ref<'a, FVarId> { unsafe { self.0.obj_field(5, 3, 2) } }
+}
+
+impl<'a> Ref<'a, MatchPattern> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> MatchPatternView<'a> {
+        match self.obj_tag() {
+            0 => MatchPatternView::Inaccessible(MatchPatternInaccessible(self)),
+            1 => MatchPatternView::Var(MatchPatternVar(self)),
+            2 => MatchPatternView::Ctor(MatchPatternCtor(self)),
+            3 => MatchPatternView::Val(MatchPatternVal(self)),
+            4 => MatchPatternView::ArrayLit(MatchPatternArrayLit(self)),
+            5 => MatchPatternView::As(MatchPatternAs(self)),
+            t => unreachable!("a Lean.Meta.Match.Pattern of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<MatchPattern> {
+    /// `Lean.Meta.Match.Pattern.inaccessible`
+    pub fn inaccessible(e: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<1>(0, [e.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Match.Pattern.var`
+    pub fn var(fvar_id: Obj<FVarId>) -> Self {
+        let mut o = Obj::ctor::<1>(1, [fvar_id.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Match.Pattern.ctor`
+    pub fn ctor_(ctor_name: Obj<Name>, us: Obj<List<Level>>, params: Obj<List<Expr>>, fields: Obj<List<MatchPattern>>) -> Self {
+        let mut o = Obj::ctor::<4>(2, [ctor_name.erase(), us.erase(), params.erase(), fields.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Match.Pattern.val`
+    pub fn val(e: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<1>(3, [e.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Match.Pattern.arrayLit`
+    pub fn array_lit(type_: Obj<Expr>, xs: Obj<List<MatchPattern>>) -> Self {
+        let mut o = Obj::ctor::<2>(4, [type_.erase(), xs.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Match.Pattern.as`
+    pub fn as_(var_id: Obj<FVarId>, p: Obj<MatchPattern>, h_id: Obj<FVarId>) -> Self {
+        let mut o = Obj::ctor::<3>(5, [var_id.erase(), p.erase(), h_id.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Match.Pattern`, owned and exclusive, by its constructor.
+pub enum MatchPatternMut {
+    Inaccessible(MatchPatternInaccessibleMut),
+    Var(MatchPatternVarMut),
+    Ctor(MatchPatternCtorMut),
+    Val(MatchPatternValMut),
+    ArrayLit(MatchPatternArrayLitMut),
+    As(MatchPatternAsMut),
+}
+
+/// A `Lean.Meta.Match.Pattern.inaccessible`, owned and exclusive: its fields are taken and set in place.
+pub struct MatchPatternInaccessibleMut(Obj<MatchPattern>);
+
+impl MatchPatternInaccessibleMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatchPattern> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatchPattern> { self.0 }
+    /// `e : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_e(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_e(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.Match.Pattern.var`, owned and exclusive: its fields are taken and set in place.
+pub struct MatchPatternVarMut(Obj<MatchPattern>);
+
+impl MatchPatternVarMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatchPattern> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatchPattern> { self.0 }
+    /// `fvar_id : Lean.FVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_fvar_id(&mut self) -> Obj<FVarId> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_fvar_id(&mut self, v: Obj<FVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.Match.Pattern.ctor`, owned and exclusive: its fields are taken and set in place.
+pub struct MatchPatternCtorMut(Obj<MatchPattern>);
+
+impl MatchPatternCtorMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatchPattern> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatchPattern> { self.0 }
+    /// `ctor_name : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ctor_name(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_ctor_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `us : List Lean.Level`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_us(&mut self) -> Obj<List<Level>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_us(&mut self, v: Obj<List<Level>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `params : List Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_params(&mut self) -> Obj<List<Expr>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_params(&mut self, v: Obj<List<Expr>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `fields : List Lean.Meta.Match.Pattern`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_fields(&mut self) -> Obj<List<MatchPattern>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_fields(&mut self, v: Obj<List<MatchPattern>>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+/// A `Lean.Meta.Match.Pattern.val`, owned and exclusive: its fields are taken and set in place.
+pub struct MatchPatternValMut(Obj<MatchPattern>);
+
+impl MatchPatternValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatchPattern> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatchPattern> { self.0 }
+    /// `e : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_e(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_e(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.Match.Pattern.arrayLit`, owned and exclusive: its fields are taken and set in place.
+pub struct MatchPatternArrayLitMut(Obj<MatchPattern>);
+
+impl MatchPatternArrayLitMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatchPattern> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatchPattern> { self.0 }
+    /// `type_ : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_type(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_type(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `xs : List Lean.Meta.Match.Pattern`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_xs(&mut self) -> Obj<List<MatchPattern>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_xs(&mut self, v: Obj<List<MatchPattern>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Meta.Match.Pattern.as`, owned and exclusive: its fields are taken and set in place.
+pub struct MatchPatternAsMut(Obj<MatchPattern>);
+
+impl MatchPatternAsMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatchPattern> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatchPattern> { self.0 }
+    /// `var_id : Lean.FVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_var_id(&mut self) -> Obj<FVarId> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_var_id(&mut self, v: Obj<FVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `p : Lean.Meta.Match.Pattern`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_p(&mut self) -> Obj<MatchPattern> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_p(&mut self, v: Obj<MatchPattern>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `h_id : Lean.FVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_h_id(&mut self) -> Obj<FVarId> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_h_id(&mut self, v: Obj<FVarId>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<MatchPattern> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MatchPatternMut {
+        match self.borrow().obj_tag() {
+            0 => MatchPatternMut::Inaccessible(MatchPatternInaccessibleMut(self.unshared_obj())),
+            1 => MatchPatternMut::Var(MatchPatternVarMut(self.unshared_obj())),
+            2 => MatchPatternMut::Ctor(MatchPatternCtorMut(self.unshared_obj())),
+            3 => MatchPatternMut::Val(MatchPatternValMut(self.unshared_obj())),
+            4 => MatchPatternMut::ArrayLit(MatchPatternArrayLitMut(self.unshared_obj())),
+            5 => MatchPatternMut::As(MatchPatternAsMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Meta.Match.Pattern of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Meta.Match.Alt`
+pub enum MatchAlt {}
+
+impl<'a> Ref<'a, MatchAlt> {
+    /// `ref_ : Lean.Syntax`
+    #[inline(always)]
+    pub fn ref_(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 7, 0) } }
+    /// `idx : Nat`
+    #[inline(always)]
+    pub fn idx(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 7, 1) } }
+    /// `rhs : Lean.Expr`
+    #[inline(always)]
+    pub fn rhs(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 7, 2) } }
+    /// `fvar_decls : List Lean.LocalDecl`
+    #[inline(always)]
+    pub fn fvar_decls(self) -> Ref<'a, List<Any>> { unsafe { self.obj_field(0, 7, 3) } }
+    /// `patterns : List Lean.Meta.Match.Pattern`
+    #[inline(always)]
+    pub fn patterns(self) -> Ref<'a, List<MatchPattern>> { unsafe { self.obj_field(0, 7, 4) } }
+    /// `cnstrs : List (Prod Lean.Expr Lean.Expr)`
+    #[inline(always)]
+    pub fn cnstrs(self) -> Ref<'a, List<Prod<Expr, Expr>>> { unsafe { self.obj_field(0, 7, 5) } }
+    /// `not_alt_idxs : Array Nat`
+    #[inline(always)]
+    pub fn not_alt_idxs(self) -> Ref<'a, Array<Nat>> { unsafe { self.obj_field(0, 7, 6) } }
+}
+
+impl Obj<MatchAlt> {
+    /// `Lean.Meta.Match.Alt.mk`
+    pub fn new(ref_: Obj<Any>, idx: Obj<Nat>, rhs: Obj<Expr>, fvar_decls: Obj<List<Any>>, patterns: Obj<List<MatchPattern>>, cnstrs: Obj<List<Prod<Expr, Expr>>>, not_alt_idxs: Obj<Array<Nat>>) -> Self {
+        let mut o = Obj::ctor::<7>(0, [ref_.erase(), idx.erase(), rhs.erase(), fvar_decls.erase(), patterns.erase(), cnstrs.erase(), not_alt_idxs.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Match.Alt.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MatchAltMut(Obj<MatchAlt>);
+
+impl MatchAltMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatchAlt> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatchAlt> { self.0 }
+    /// `ref_ : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ref(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_ref(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `idx : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_idx(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_idx(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `rhs : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_rhs(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_rhs(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `fvar_decls : List Lean.LocalDecl`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_fvar_decls(&mut self) -> Obj<List<Any>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_fvar_decls(&mut self, v: Obj<List<Any>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `patterns : List Lean.Meta.Match.Pattern`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_patterns(&mut self) -> Obj<List<MatchPattern>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_patterns(&mut self, v: Obj<List<MatchPattern>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `cnstrs : List (Prod Lean.Expr Lean.Expr)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_cnstrs(&mut self) -> Obj<List<Prod<Expr, Expr>>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_cnstrs(&mut self, v: Obj<List<Prod<Expr, Expr>>>) { unsafe { self.0.set_field(5, v.erase()) } }
+    /// `not_alt_idxs : Array Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_not_alt_idxs(&mut self) -> Obj<Array<Nat>> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_not_alt_idxs(&mut self, v: Obj<Array<Nat>>) { unsafe { self.0.set_field(6, v.erase()) } }
+}
+
+impl Obj<MatchAlt> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MatchAltMut { MatchAltMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Match.Example`
+pub enum MatchExample {}
+
+/// A `Lean.Meta.Match.Example` by its constructor.
+pub enum MatchExampleView<'a> {
+    Var(MatchExampleVar<'a>),
+    Underscore,
+    Ctor(MatchExampleCtor<'a>),
+    Val(MatchExampleVal<'a>),
+    ArrayLit(MatchExampleArrayLit<'a>),
+}
+
+impl<'a> Clone for MatchExampleView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MatchExampleView<'a> {}
+
+/// A `Lean.Meta.Match.Example.var`.
+pub struct MatchExampleVar<'a>(Ref<'a, MatchExample>);
+
+impl<'a> Clone for MatchExampleVar<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MatchExampleVar<'a> {}
+
+impl<'a> MatchExampleVar<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MatchExample> { self.0 }
+    /// `field0 : Lean.FVarId`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, FVarId> { unsafe { self.0.obj_field(0, 1, 0) } }
+}
+
+/// A `Lean.Meta.Match.Example.ctor`.
+pub struct MatchExampleCtor<'a>(Ref<'a, MatchExample>);
+
+impl<'a> Clone for MatchExampleCtor<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MatchExampleCtor<'a> {}
+
+impl<'a> MatchExampleCtor<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MatchExample> { self.0 }
+    /// `field0 : Lean.Name`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(2, 2, 0) } }
+    /// `field1 : List Lean.Meta.Match.Example`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, List<MatchExample>> { unsafe { self.0.obj_field(2, 2, 1) } }
+}
+
+/// A `Lean.Meta.Match.Example.val`.
+pub struct MatchExampleVal<'a>(Ref<'a, MatchExample>);
+
+impl<'a> Clone for MatchExampleVal<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MatchExampleVal<'a> {}
+
+impl<'a> MatchExampleVal<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MatchExample> { self.0 }
+    /// `field0 : Lean.Expr`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(3, 1, 0) } }
+}
+
+/// A `Lean.Meta.Match.Example.arrayLit`.
+pub struct MatchExampleArrayLit<'a>(Ref<'a, MatchExample>);
+
+impl<'a> Clone for MatchExampleArrayLit<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MatchExampleArrayLit<'a> {}
+
+impl<'a> MatchExampleArrayLit<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MatchExample> { self.0 }
+    /// `field0 : List Lean.Meta.Match.Example`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, List<MatchExample>> { unsafe { self.0.obj_field(4, 1, 0) } }
+}
+
+impl<'a> Ref<'a, MatchExample> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> MatchExampleView<'a> {
+        match self.obj_tag() {
+            0 => MatchExampleView::Var(MatchExampleVar(self)),
+            1 => MatchExampleView::Underscore,
+            2 => MatchExampleView::Ctor(MatchExampleCtor(self)),
+            3 => MatchExampleView::Val(MatchExampleVal(self)),
+            4 => MatchExampleView::ArrayLit(MatchExampleArrayLit(self)),
+            t => unreachable!("a Lean.Meta.Match.Example of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<MatchExample> {
+    /// `Lean.Meta.Match.Example.var`
+    pub fn var(field0: Obj<FVarId>) -> Self {
+        let mut o = Obj::ctor::<1>(0, [field0.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Match.Example.underscore`
+    pub fn underscore() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `Lean.Meta.Match.Example.ctor`
+    pub fn ctor_(field0: Obj<Name>, field1: Obj<List<MatchExample>>) -> Self {
+        let mut o = Obj::ctor::<2>(2, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Match.Example.val`
+    pub fn val(field0: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<1>(3, [field0.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Match.Example.arrayLit`
+    pub fn array_lit(field0: Obj<List<MatchExample>>) -> Self {
+        let mut o = Obj::ctor::<1>(4, [field0.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Match.Example`, owned and exclusive, by its constructor.
+pub enum MatchExampleMut {
+    Var(MatchExampleVarMut),
+    Underscore,
+    Ctor(MatchExampleCtorMut),
+    Val(MatchExampleValMut),
+    ArrayLit(MatchExampleArrayLitMut),
+}
+
+/// A `Lean.Meta.Match.Example.var`, owned and exclusive: its fields are taken and set in place.
+pub struct MatchExampleVarMut(Obj<MatchExample>);
+
+impl MatchExampleVarMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatchExample> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatchExample> { self.0 }
+    /// `field0 : Lean.FVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<FVarId> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<FVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.Match.Example.ctor`, owned and exclusive: its fields are taken and set in place.
+pub struct MatchExampleCtorMut(Obj<MatchExample>);
+
+impl MatchExampleCtorMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatchExample> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatchExample> { self.0 }
+    /// `field0 : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : List Lean.Meta.Match.Example`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field1(&mut self) -> Obj<List<MatchExample>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<List<MatchExample>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Meta.Match.Example.val`, owned and exclusive: its fields are taken and set in place.
+pub struct MatchExampleValMut(Obj<MatchExample>);
+
+impl MatchExampleValMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatchExample> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatchExample> { self.0 }
+    /// `field0 : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.Match.Example.arrayLit`, owned and exclusive: its fields are taken and set in place.
+pub struct MatchExampleArrayLitMut(Obj<MatchExample>);
+
+impl MatchExampleArrayLitMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatchExample> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatchExample> { self.0 }
+    /// `field0 : List Lean.Meta.Match.Example`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<List<MatchExample>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<List<MatchExample>>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<MatchExample> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MatchExampleMut {
+        match self.borrow().obj_tag() {
+            0 => MatchExampleMut::Var(MatchExampleVarMut(self.unshared_obj())),
+            1 => { drop(self); MatchExampleMut::Underscore }
+            2 => MatchExampleMut::Ctor(MatchExampleCtorMut(self.unshared_obj())),
+            3 => MatchExampleMut::Val(MatchExampleValMut(self.unshared_obj())),
+            4 => MatchExampleMut::ArrayLit(MatchExampleArrayLitMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Meta.Match.Example of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Meta.Match.Problem`
+pub enum MatchProblem {}
+
+impl<'a> Ref<'a, MatchProblem> {
+    /// `mvar_id : Lean.MVarId`
+    #[inline(always)]
+    pub fn mvar_id(self) -> Ref<'a, MVarId> { unsafe { self.obj_field(0, 4, 0) } }
+    /// `vars : List Lean.Expr`
+    #[inline(always)]
+    pub fn vars(self) -> Ref<'a, List<Expr>> { unsafe { self.obj_field(0, 4, 1) } }
+    /// `alts : List Lean.Meta.Match.Alt`
+    #[inline(always)]
+    pub fn alts(self) -> Ref<'a, List<MatchAlt>> { unsafe { self.obj_field(0, 4, 2) } }
+    /// `examples : List Lean.Meta.Match.Example`
+    #[inline(always)]
+    pub fn examples(self) -> Ref<'a, List<MatchExample>> { unsafe { self.obj_field(0, 4, 3) } }
+}
+
+impl Obj<MatchProblem> {
+    /// `Lean.Meta.Match.Problem.mk`
+    pub fn new(mvar_id: Obj<MVarId>, vars: Obj<List<Expr>>, alts: Obj<List<MatchAlt>>, examples: Obj<List<MatchExample>>) -> Self {
+        let mut o = Obj::ctor::<4>(0, [mvar_id.erase(), vars.erase(), alts.erase(), examples.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Match.Problem.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MatchProblemMut(Obj<MatchProblem>);
+
+impl MatchProblemMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MatchProblem> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MatchProblem> { self.0 }
+    /// `mvar_id : Lean.MVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_mvar_id(&mut self) -> Obj<MVarId> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_mvar_id(&mut self, v: Obj<MVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `vars : List Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_vars(&mut self) -> Obj<List<Expr>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_vars(&mut self, v: Obj<List<Expr>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `alts : List Lean.Meta.Match.Alt`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_alts(&mut self) -> Obj<List<MatchAlt>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_alts(&mut self, v: Obj<List<MatchAlt>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `examples : List Lean.Meta.Match.Example`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_examples(&mut self) -> Obj<List<MatchExample>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_examples(&mut self, v: Obj<List<MatchExample>>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+impl Obj<MatchProblem> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MatchProblemMut { MatchProblemMut(self.unshared_obj()) }
+}
+
+/// `Lean.Elab.Term.MVarErrorKind`
+pub enum TermMVarErrorKind {}
+
+/// A `Lean.Elab.Term.MVarErrorKind` by its constructor.
+pub enum TermMVarErrorKindView<'a> {
+    ImplicitArg(TermMVarErrorKindImplicitArg<'a>),
+    Hole,
+    Custom(TermMVarErrorKindCustom<'a>),
+}
+
+impl<'a> Clone for TermMVarErrorKindView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TermMVarErrorKindView<'a> {}
+
+/// A `Lean.Elab.Term.MVarErrorKind.implicitArg`.
+pub struct TermMVarErrorKindImplicitArg<'a>(Ref<'a, TermMVarErrorKind>);
+
+impl<'a> Clone for TermMVarErrorKindImplicitArg<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TermMVarErrorKindImplicitArg<'a> {}
+
+impl<'a> TermMVarErrorKindImplicitArg<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, TermMVarErrorKind> { self.0 }
+    /// `lctx : Lean.LocalContext`
+    #[inline(always)]
+    pub fn lctx(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(0, 2, 0) } }
+    /// `ctx : Lean.Expr`
+    #[inline(always)]
+    pub fn ctx(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(0, 2, 1) } }
+}
+
+/// A `Lean.Elab.Term.MVarErrorKind.custom`.
+pub struct TermMVarErrorKindCustom<'a>(Ref<'a, TermMVarErrorKind>);
+
+impl<'a> Clone for TermMVarErrorKindCustom<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for TermMVarErrorKindCustom<'a> {}
+
+impl<'a> TermMVarErrorKindCustom<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, TermMVarErrorKind> { self.0 }
+    /// `msg_data : Lean.MessageData`
+    #[inline(always)]
+    pub fn msg_data(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+impl<'a> Ref<'a, TermMVarErrorKind> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> TermMVarErrorKindView<'a> {
+        match self.obj_tag() {
+            0 => TermMVarErrorKindView::ImplicitArg(TermMVarErrorKindImplicitArg(self)),
+            1 => TermMVarErrorKindView::Hole,
+            2 => TermMVarErrorKindView::Custom(TermMVarErrorKindCustom(self)),
+            t => unreachable!("a Lean.Elab.Term.MVarErrorKind of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<TermMVarErrorKind> {
+    /// `Lean.Elab.Term.MVarErrorKind.implicitArg`
+    pub fn implicit_arg(lctx: Obj<Any>, ctx: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [lctx.erase(), ctx.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Elab.Term.MVarErrorKind.hole`
+    pub fn hole() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `Lean.Elab.Term.MVarErrorKind.custom`
+    pub fn custom(msg_data: Obj<Any>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [msg_data.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.Term.MVarErrorKind`, owned and exclusive, by its constructor.
+pub enum TermMVarErrorKindMut {
+    ImplicitArg(TermMVarErrorKindImplicitArgMut),
+    Hole,
+    Custom(TermMVarErrorKindCustomMut),
+}
+
+/// A `Lean.Elab.Term.MVarErrorKind.implicitArg`, owned and exclusive: its fields are taken and set in place.
+pub struct TermMVarErrorKindImplicitArgMut(Obj<TermMVarErrorKind>);
+
+impl TermMVarErrorKindImplicitArgMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermMVarErrorKind> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermMVarErrorKind> { self.0 }
+    /// `lctx : Lean.LocalContext`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_lctx(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_lctx(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `ctx : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ctx(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_ctx(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Elab.Term.MVarErrorKind.custom`, owned and exclusive: its fields are taken and set in place.
+pub struct TermMVarErrorKindCustomMut(Obj<TermMVarErrorKind>);
+
+impl TermMVarErrorKindCustomMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermMVarErrorKind> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermMVarErrorKind> { self.0 }
+    /// `msg_data : Lean.MessageData`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_msg_data(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_msg_data(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<TermMVarErrorKind> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TermMVarErrorKindMut {
+        match self.borrow().obj_tag() {
+            0 => TermMVarErrorKindMut::ImplicitArg(TermMVarErrorKindImplicitArgMut(self.unshared_obj())),
+            1 => { drop(self); TermMVarErrorKindMut::Hole }
+            2 => TermMVarErrorKindMut::Custom(TermMVarErrorKindCustomMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Elab.Term.MVarErrorKind of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Elab.Term.MVarErrorInfo`
+pub enum TermMVarErrorInfo {}
+
+impl<'a> Ref<'a, TermMVarErrorInfo> {
+    /// `mvar_id : Lean.MVarId`
+    #[inline(always)]
+    pub fn mvar_id(self) -> Ref<'a, MVarId> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `ref_ : Lean.Syntax`
+    #[inline(always)]
+    pub fn ref_(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `kind : Lean.Elab.Term.MVarErrorKind`
+    #[inline(always)]
+    pub fn kind(self) -> Ref<'a, TermMVarErrorKind> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<TermMVarErrorInfo> {
+    /// `Lean.Elab.Term.MVarErrorInfo.mk`
+    pub fn new(mvar_id: Obj<MVarId>, ref_: Obj<Any>, kind: Obj<TermMVarErrorKind>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [mvar_id.erase(), ref_.erase(), kind.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.Term.MVarErrorInfo.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct TermMVarErrorInfoMut(Obj<TermMVarErrorInfo>);
+
+impl TermMVarErrorInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermMVarErrorInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermMVarErrorInfo> { self.0 }
+    /// `mvar_id : Lean.MVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_mvar_id(&mut self) -> Obj<MVarId> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_mvar_id(&mut self, v: Obj<MVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `ref_ : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ref(&mut self) -> Obj<Any> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_ref(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `kind : Lean.Elab.Term.MVarErrorKind`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_kind(&mut self) -> Obj<TermMVarErrorKind> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_kind(&mut self, v: Obj<TermMVarErrorKind>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<TermMVarErrorInfo> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TermMVarErrorInfoMut { TermMVarErrorInfoMut(self.unshared_obj()) }
+}
+
+/// `Lean.Elab.Term.LevelMVarErrorInfo`
+pub enum TermLevelMVarErrorInfo {}
+
+impl<'a> Ref<'a, TermLevelMVarErrorInfo> {
+    /// `lctx : Lean.LocalContext`
+    #[inline(always)]
+    pub fn lctx(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 4, 0) } }
+    /// `expr : Lean.Expr`
+    #[inline(always)]
+    pub fn expr(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 4, 1) } }
+    /// `ref_ : Lean.Syntax`
+    #[inline(always)]
+    pub fn ref_(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 4, 2) } }
+    /// `msg_data : Option Lean.MessageData`
+    #[inline(always)]
+    pub fn msg_data(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 4, 3) } }
+}
+
+impl Obj<TermLevelMVarErrorInfo> {
+    /// `Lean.Elab.Term.LevelMVarErrorInfo.mk`
+    pub fn new(lctx: Obj<Any>, expr: Obj<Expr>, ref_: Obj<Any>, msg_data: Obj<Opt<Any>>) -> Self {
+        let mut o = Obj::ctor::<4>(0, [lctx.erase(), expr.erase(), ref_.erase(), msg_data.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.Term.LevelMVarErrorInfo.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct TermLevelMVarErrorInfoMut(Obj<TermLevelMVarErrorInfo>);
+
+impl TermLevelMVarErrorInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermLevelMVarErrorInfo> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermLevelMVarErrorInfo> { self.0 }
+    /// `lctx : Lean.LocalContext`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_lctx(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_lctx(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `expr : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_expr(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_expr(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `ref_ : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ref(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_ref(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `msg_data : Option Lean.MessageData`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_msg_data(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_msg_data(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+impl Obj<TermLevelMVarErrorInfo> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TermLevelMVarErrorInfoMut { TermLevelMVarErrorInfoMut(self.unshared_obj()) }
+}
+
 /// `Lean.LBool`
 pub enum LBool {}
 
@@ -7867,6 +8847,24 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "EStateM.Result.ok", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "EStateM.Result.error", cidx: 1, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.Match.MatcherInfo.mk", cidx: 0, size: 6, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Pattern.inaccessible", cidx: 0, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Pattern.var", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Pattern.ctor", cidx: 2, size: 4, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Pattern.val", cidx: 3, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Pattern.arrayLit", cidx: 4, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Pattern.as", cidx: 5, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Alt.mk", cidx: 0, size: 7, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Example.var", cidx: 0, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Example.underscore", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Example.ctor", cidx: 2, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Example.val", cidx: 3, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Example.arrayLit", cidx: 4, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Match.Problem.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.MVarErrorKind.implicitArg", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.MVarErrorKind.hole", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.MVarErrorKind.custom", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.MVarErrorInfo.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.LevelMVarErrorInfo.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.false", cidx: 0, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.true", cidx: 1, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.undef", cidx: 2, size: 0, usize: 0, ssize: 0 },

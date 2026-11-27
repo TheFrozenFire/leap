@@ -302,8 +302,8 @@ impl<C: Core> Elab<C> {
                 return Ok(self.m.st().apps(c, &[alpha, motive, measure]));
             }
             let wfr = self.m.n("WellFoundedRelation");
-            let r = self.m.st().mk(E::Proj(wfr, 0, rel));
-            let wf = self.m.st().mk(E::Proj(wfr, 1, rel));
+            let r = self.m.st().proj(wfr, 0, rel);
+            let wf = self.m.st().proj(wfr, 1, rel);
             let wft = self.m.infer(wf)?;
             let lw = self.m.get_level(wft)?;
             let oid = self.m.n("Lean.opaqueId");
@@ -749,7 +749,8 @@ impl<C: Core> Elab<C> {
         let preds2: Vec<PreDef> = preds.iter().map(|p| PreDef { value: self.unfold_if_arg_is_app_of(p.value, &names, nsv), ..p.clone() }).collect();
         let unary = self.pack_mutual(&perms, &ap, &preds2)?;
         self.fork_on_add_axioms(1);
-        let preprocessed = self.wf_preprocess(&unary)?;
+        // `withoutModifyingEnv`: the unary function's axiom and what preprocessing records are discarded.
+        let preprocessed = self.without_modifying_env(|me| me.wf_preprocess(&unary)).0?;
         let processed = PreDef { value: preprocessed.0, ..unary.clone() };
         let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.clone()).collect();
         let saved = self.m.lctx();
@@ -777,7 +778,7 @@ impl<C: Core> Elab<C> {
                 let (v, recorded) = v?;
                 me.m.meta_env_modified();
                 for (module, exported, meta) in recorded {
-                    me.record_extra_mod_use_core(module, exported, meta)?;
+                    me.copy_extra_mod_use(module, exported, meta)?;
                 }
                 Ok((v, made))
             })?;

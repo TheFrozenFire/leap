@@ -816,7 +816,7 @@ impl Meta {
                     Ok((Key::Star, Vec::new()))
                 }
             }
-            E::Proj(s, i, a) => {
+            E::Proj(s, crate::expr::ProjIndex::Small(i), a) => {
                 let mut v = vec![a];
                 v.append(&mut rev);
                 Ok((Key::Proj(s, i, args.len() as u32), v))

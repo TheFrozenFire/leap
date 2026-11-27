@@ -548,7 +548,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `handleProj`.
     fn cbv_handle_proj(&mut self, cbv: &Cbv, cx: &mut SimpCx<'_, C>, e: Expr) -> R<SymRes> {
-        let E::Proj(sn, idx, s) = self.m.st_ref().get(e) else { return Ok(SymRes::RFL) };
+        let E::Proj(sn, crate::expr::ProjIndex::Small(idx), s) = self.m.st_ref().get(e) else { return Ok(SymRes::RFL) };
         let res = self.sym_simp(cx, s)?;
         match res {
             SymRes::Rfl { cd, .. } => {
@@ -570,7 +570,7 @@ impl<C: Core> Elab<C> {
                 let ty = self.sym_infer(cx.sym, s2)?;
                 let x = self.m.n("x");
                 let b0 = self.m.st().bvar(0);
-                let pb = self.m.st().mk(E::Proj(sn, idx, b0));
+                let pb = self.m.st().proj(sn, idx, b0);
                 let fun = self.m.st().lam(x, BI::Default, ty, pb);
                 let ft = self.sym_infer(cx.sym, fun)?;
                 if let E::Pi(_, _, alpha, beta) = self.m.st_ref().get(ft)
@@ -580,7 +580,7 @@ impl<C: Core> Elab<C> {
                     let v = self.sym_level(cx.sym, beta)?;
                     let ca = self.m.st().cnst(cx.sym.ns.congr_arg, &[u, v]);
                     let h = self.m.st().apps(ca, &[alpha, beta, s, s2, fun, proof]);
-                    let ne = self.m.st().mk(E::Proj(sn, idx, s2));
+                    let ne = self.m.st().proj(sn, idx, s2);
                     let ne = self.sym_share_inc(cx.sym, ne)?;
                     return Ok(SymRes::Step { e: ne, proof: h, done: cd, cd: false });
                 }
@@ -599,7 +599,7 @@ impl<C: Core> Elab<C> {
                 let hc = self.mk_hcongr(fun, 1)?;
                 let hp = self.m.st().apps(hc.proof, &[s, s2, proof]);
                 let h = self.mk_eq_of_heq_unchecked(hp)?;
-                let ne = self.m.st().mk(E::Proj(sn, idx, s2));
+                let ne = self.m.st().proj(sn, idx, s2);
                 let ne = self.sym_share_inc(cx.sym, ne)?;
                 Ok(SymRes::Step { e: ne, proof: h, done: cd, cd: false })
             }

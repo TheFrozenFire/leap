@@ -312,7 +312,7 @@ impl Objects {
                                         expr(&mut rt.host, e)
                                     } else {
                                         let l = st.lv.persist(Level(slot.id)).expect("a closed level");
-                                        level(&mut rt.host, l)
+                                        level(&mut rt.host, l).erase()
                                     };
                                     values.insert(State::retain(o), (output.into_raw(), true));
                                     continue;
@@ -339,8 +339,9 @@ impl Objects {
                                 for i in 0..closure_fixed(o) { children.push(*closure_args(o).add(i)); }
                                 Shape::Closure
                             }
+                            PROMISE | TASK => Shape::Plain,
                             REF | THUNK if ref_count(o) <= 0 => Shape::Plain,
-                            PROMISE | REF | THUNK | TASK => {
+                            REF | THUNK => {
                                 children.extend([*cell_val(o), *cell_fun(o)]);
                                 // Mutable cells keep their identity, including cycles through environments and
                                 // promise maps. They and their ancestors are visited on every copy.
