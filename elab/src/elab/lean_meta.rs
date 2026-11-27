@@ -4590,6 +4590,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn has_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, is_meta: bool) -> R<bool> {
+        // Corpus builds keep their native records in Info without journaling them into Lean extension states.
         if !file_build() {
             return Ok(self.m.has_extra_mod_use(module, exported, is_meta));
         }
