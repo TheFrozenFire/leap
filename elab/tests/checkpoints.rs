@@ -1920,7 +1920,7 @@ fn extra_mod_uses_of_simproc_nested_simps() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_simproc_nested_simp.lean"))]);
 }
 
-/// `syntax` evaluates its priority in the command's exporting view.
+/// `syntax` evaluates its priority in its exporting view, `macro` and `notation` theirs at the command's.
 #[test]
 fn extra_mod_uses_of_syntax_priorities() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_syntax_prio.lean"))]);
