@@ -5532,10 +5532,8 @@ fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx
     if unexpanded.contains(k) || super::syntax_cmds::quot::is_quotation_kind(&e.m.st_ref().names, *k) {
         return Ok(s.clone());
     }
-    match e.with_ref(s, |me| me.lean_meta_expand_macro(s)) {
-        Some(Ok(x)) => return expand_go(e, unexpanded, &x),
-        Some(Err(m)) => return Err(m),
-        None => {}
+    if let Some(expanded) = e.with_ref(s, |me| me.lean_meta_expand_macro(s).transpose())? {
+        return expand_go(e, unexpanded, &expanded);
     }
     let args = args.iter().map(|a| expand_go(e, unexpanded, a)).collect::<Result<Vec<_>, _>>()?;
     Ok(Syntax::with_info(Node::Node(*k, args), s.1))
