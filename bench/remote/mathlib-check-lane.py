@@ -45,9 +45,16 @@ def check(sha, lane, modules, out, deps):
         try:
             subprocess.run(['git', '-C', wt, 'restore', f'--source={lane}', '--', 'bench/remote', 'bench/file-build'],
                            check=True)
+            env = {k: v for k, v in os.environ.items() if k not in ('REMOTE_TYPE', 'REMOTE_SHARED_GENERATION')}
+            if deps:
+                env['REMOTE_TYPE'] = 'xlarge'
+            else:
+                # A probe of an older commit reads the generation that commit read (kept a day, shared_gc).
+                env['REMOTE_SHARED_GENERATION'] = subprocess.run(
+                    ['bash', '-c', f'source {REMOTE}/lib.sh && shared_generation_for {sha}'],
+                    capture_output=True, text=True, check=True).stdout.strip()
             subprocess.run([str(Path(wt) / 'bench/remote/remote-run'), 'bench/remote/mathlib-check.sh', str(out), *modules],
-                           cwd=wt, env={k: v for k, v in os.environ.items() if k != 'REMOTE_TYPE'} | ({'REMOTE_TYPE': 'xlarge'} if deps else {}),
-                           stdout=subprocess.DEVNULL)
+                           cwd=wt, env=env, stdout=subprocess.DEVNULL)
         finally:
             subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', wt])
     path = out / 'status.jsonl'

@@ -933,7 +933,9 @@ impl<C: Core> Elab<C> {
             for (i, d) in cmds.iter().enumerate() {
                 views.push(me.mutual_view(d, names[i], privates[i], examples[i])?);
             }
-            me.set_exporting(privates.iter().any(|p| !p));
+            // A block made only of examples exports its headers only if an example is explicitly public.
+            let public = cmds.iter().zip(examples).any(|(d, &example)| !example || d.arg(0).arg(2).has_atom("public"));
+            me.set_exporting(public && privates.iter().any(|p| !p));
             let vars = me.scope.vars.clone();
             let scope = me.scope.clone();
             scope.sync(&mut me.m);
@@ -1448,7 +1450,7 @@ impl<C: Core> Elab<C> {
         // `elabInductiveViews` adds the block and its constructions at the first type's view.
         let view_ref = view_ref.clone();
         self.warn_if_uses_sorry(&view_ref, &block.iter().collect::<Vec<_>>())?;
-        if let Err(e) = self.declare_inductive(&block) {
+        if let Err(e) = self.declare_inductive(&block, crate::env::NestedRecursors::Elaborator) {
             // `addDecl` throws the kernel's exception (`KernelException.toMessageData`), from its report in a file
             // build.
             let report = self.m.take_kernel_report();
