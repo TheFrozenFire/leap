@@ -871,8 +871,8 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: E, f: Ref) -> R<Obj<lean::Exp
 /// one whose pending metavariable is assigned by that value with its locals the arguments, as Lean's
 /// `instantiateMVars` does.
 pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
-    let e = instantiate_lean_assigned(rt, mctx, e)?;
-    instantiate_mvars(rt, e.borrow())
+    let e = instantiate_mvars(rt, e)?;
+    instantiate_lean_assigned(rt, mctx, e.borrow())
 }
 
 /// The term Lean's context assignments make of `e`: a value Lean code assigned is the term it gave, shared wherever
