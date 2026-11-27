@@ -2,7 +2,7 @@
 //! what a build of M sees.
 use super::Meta;
 use crate::info::ALWAYS;
-use crate::env::{Const, Kind, RecRule};
+use crate::env::{Const, Kind, NestedRecursors, RecRule};
 use crate::expr::Expr;
 use crate::modules::Exported;
 use crate::name::Name;
@@ -28,8 +28,11 @@ impl Meta {
     /// The constant named `n` as the current declaration sees it (with `--module-env`, as a build of its module
     /// does: maybe not at all, or as an axiom), without noting the lookup as `find` does.
     #[inline]
-    pub(crate) fn seen(&self, n: Name) -> Option<&crate::env::Const> {
+    pub(crate) fn seen<const KERNEL: bool>(&self, n: Name) -> Option<&crate::env::Const> {
         let (i, c) = self.env.get_indexed(n)?;
+        if self.is_kernel_only(i) {
+            return KERNEL.then_some(c);
+        }
         if self.exported_lookup {
             return self.modules.as_ref().expect("a module's exported view").as_public(self.visible_constants.as_ref(), i, c);
         }
@@ -41,6 +44,13 @@ impl Meta {
             return self.public_scope_seen(i, seen);
         }
         seen
+    }
+
+    /// The declaring module adds only `Declaration.getNames` to its elaboration environment. After import, its
+    /// private module data brings the other kernel constants into the elaboration environment as well.
+    pub(crate) fn is_kernel_only(&self, i: usize) -> bool {
+        self.env.is_kernel_only(i)
+            && self.modules.as_ref().is_none_or(|modules| modules.current == Some(modules.of_const(i)))
     }
     /// A definition in the native public scope: its axiom when its module exports it as one. Out of line, as
     /// `module_seen`.
@@ -125,7 +135,7 @@ impl Meta {
     /// kernel, and with the kernel's error.
     /// The module's constants before the block are declared first, as Lean's `addDecl` has checked them at their
     /// commands.
-    pub fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
+    pub fn declare_inductive(&mut self, block: &[Const], nested: NestedRecursors) -> Result<(), String> {
         self.select_kernel_branch();
         let kernel = self.kernel.as_mut().ok_or("no kernel")?;
         let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n).cloned()).collect();
@@ -135,7 +145,14 @@ impl Meta {
         self.name_inductive_recursors(&mut checked)?;
         let start = self.env.len();
         for c in checked {
-            self.add_const(c, Exported::AsIs);
+            let kernel_only = nested == NestedRecursors::Kernel && matches!(c.kind, Kind::Rec { .. })
+                && !block.iter().any(|decl| matches!(decl.kind, Kind::Induct { .. })
+                    && self.st.names.find_str(decl.name, "rec") == Some(c.name));
+            let i = self.env.len();
+            self.add_const(c, if kernel_only { Exported::Absent } else { Exported::AsIs });
+            if kernel_only {
+                self.env.mark_kernel_only(i);
+            }
         }
         self.kernel.as_mut().expect("an inductive checked by the kernel").published_inductive(&self.env, start);
         self.kernel_pending.clear();
