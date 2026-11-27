@@ -100,8 +100,7 @@ impl<C: Core> Elab<C> {
             && self.m.st_ref().names.last_str(n).is_some()
             && let Some((e, _)) = self.resolve_local(n)
         {
-            let shown = self.show(e);
-            let hint = format!("To apply `split` at the hypothesis `{shown}`, use `split at {shown}`:");
+            let hint = crate::md!["To apply `split` at the hypothesis `", e, "`, use `split at ", e, "`:"];
             let terms = Syntax::node(self.k.null, vec![Syntax::ident(n)]);
             let hyp = Syntax::node(self.m.n("Lean.Parser.Tactic.locationHyp"), vec![terms]);
             let loc = Syntax::node(self.m.n("Lean.Parser.Tactic.location"), vec![Syntax::atom("at"), hyp]);

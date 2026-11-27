@@ -96,11 +96,16 @@ pub(super) struct NameValue {
 pub(super) struct Constants<'a> {
     symbols: &'a Symbols,
     cache: FxHashMap<usize, Option<Constant>>,
+    names: Vec<Option<Option<NameValue>>>,
 }
 
 impl<'a> Constants<'a> {
     pub(super) fn new(symbols: &'a Symbols) -> Self {
-        Self { symbols, cache: FxHashMap::default() }
+        Self {
+            symbols,
+            cache: FxHashMap::default(),
+            names: (0..symbols.decls.len()).map(|_| None).collect(),
+        }
     }
 
     fn lookup(&mut self, i: usize) -> Option<Constant> {
@@ -182,7 +187,14 @@ impl<'a> Constants<'a> {
         values.values().all(|(_, used)| *used).then_some(result)
     }
 
-    pub(super) fn name(&mut self, i: usize) -> Option<NameValue> {
+    pub(super) fn name(&mut self, i: usize) -> Option<&NameValue> {
+        if self.names[i].is_none() {
+            self.names[i] = Some(self.decode_name(i));
+        }
+        self.names[i].as_ref().and_then(Option::as_ref)
+    }
+
+    fn decode_name(&mut self, i: usize) -> Option<NameValue> {
         if !may_construct_name(self.symbols.decls[i]) { return None; }
         let Constant::Name(value) = self.lookup(i)? else { return None; };
         let declaration = self.symbols.find(NameKey(value.borrow().raw())).filter(|&i| self.symbols.aux[i]);
@@ -191,7 +203,7 @@ impl<'a> Constants<'a> {
 }
 
 /// A name builder's literal components may vary with its paired declaration.
-pub(super) fn may_construct_name(d: O) -> bool {
+fn may_construct_name(d: O) -> bool {
     let mut constructs_name = false;
     let closed = closed_body(d, |_, _, e| {
         constructs_name |= unsafe { tag(e) == 6 && name_constructor(ctor_get(e, 0)).is_some() };

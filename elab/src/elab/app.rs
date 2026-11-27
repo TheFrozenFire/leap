@@ -711,14 +711,8 @@ impl<C: Core> Elab<C> {
                 MsgData::Note(vec!["Named patterns `<identifier>@<term>` can only be used when pattern-matching".into()])]);
         }
         if k == self.k.explicit {
-            // `@x`, `@x.{us}`, `@e.f`, `@e.i`, `@e.f.{us}`, `@.x` and `@.x.{us}`; any other `@` is no application.
-            let g = f.arg(1);
-            let gk = g.kind();
-            let head = if gk == self.k.explicit_univ { g.arg(0).kind() } else { gk };
-            if !(g.is_ident() || head == self.k.dot_ident || head == self.k.proj || (gk == self.k.explicit_univ && g.arg(0).is_ident())) {
-                return err(format!("unsupported syntax {}", self.m.st().names.display(k)));
-            }
-            return self.elab_app_fn(&g, lvals, named, args, expected, true, ellipsis, overloaded, base, results);
+            let Some(head) = self.explicit_app_head(f) else { return Err(Ex::UnsupportedSyntax) };
+            return self.elab_app_fn(&head, lvals, named, args, expected, true, ellipsis, overloaded, base, results);
         }
         if k == self.k.hole {
             return err("A placeholder `_` cannot be used where a function is expected");
@@ -806,6 +800,13 @@ impl<C: Core> Elab<C> {
             }
             Ok(())
         })
+    }
+
+    /// The atom after `@` that Lean elaborates as a function with explicit arguments.
+    pub(super) fn explicit_app_head(&self, stx: &Syntax) -> Option<Syntax> {
+        let head = stx.arg(1);
+        let atom = if head.kind() == self.k.explicit_univ { head.arg(0) } else { head.clone() };
+        (atom.is_ident() || atom.kind() == self.k.dot_ident || atom.kind() == self.k.proj).then_some(head)
     }
 
     #[allow(clippy::too_many_arguments)]
