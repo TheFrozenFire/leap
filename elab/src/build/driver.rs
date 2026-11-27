@@ -170,8 +170,9 @@ pub(super) fn build_lanes(project: &Path, deps_set: &Path, export: &Path, meta: 
 /// and in each lane, its share of the modules.
 #[allow(clippy::too_many_arguments)]
 fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, targets: &super::Targets, lanes: Option<&recovery::Lanes>) -> Option<i32> {
-    let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, run_main } = targets;
-    let (only, parser_bootstrap, lake_workspace, toolchain, run_main) = (only.as_slice(), *parser_bootstrap, *lake_workspace, *toolchain, *run_main);
+    let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, header_references, run_main } = targets;
+    let (only, parser_bootstrap, lake_workspace, toolchain, header_references, run_main) =
+        (only.as_slice(), *parser_bootstrap, *lake_workspace, *toolchain, *header_references, *run_main);
     // `--run-main`'s build again up to its OUT argument, and the arguments after it but the program's: the program's
     // executable runs it (run_module_main).
     let rerun = {
@@ -180,6 +181,9 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         let head = vec![exe, "build".into(), path(project), path(deps_set), path(export), path(meta), path(parse)];
         let mut tail: Vec<String> = parser_bootstrap.iter().flat_map(|p| ["--parser-bootstrap".into(), path(p)]).collect();
         tail.extend(lake_workspace.iter().flat_map(|p| ["--lake-workspace".into(), path(p)]));
+        if header_references {
+            tail.push("--header-references".into());
+        }
         tail.extend(only.iter().cloned());
         (head, tail)
     };
@@ -356,7 +360,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     });
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
-        stock_parse, visibility, set_renamed, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts };
+        stock_parse, visibility, set_renamed, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts, header_references };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     {
         let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
@@ -505,7 +509,9 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
                 std::fs::write(cx.out.join(format!("{m}.messages")), msgs.join("\n") + "\n").expect("module messages");
             }
             // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
-            if let Some(args) = run_main && matches!(s, Status::Built { .. } | Status::Incompatible { .. }) {
+            if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
+                && matches!(s, Status::Built { .. } | Status::Incompatible { .. })
+            {
                 run_module_main(&mut cx, m, args, &rerun);
             }
             s
@@ -695,7 +701,7 @@ fn resident() -> (u64, u64) {
 fn profile_module(module: &str, entering: bool) {
     let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
-    eprintln!("module profile: {}.{:09} {} {module}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
+    eprintln!("module profile: {}.{:09} {} {module} pid {}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" }, std::process::id());
 }
 
 fn profile_command(module: &str, line: usize, entering: bool) {
@@ -808,6 +814,8 @@ fn load_parser_bootstrap(dir: &Path, names: &mut crate::name::Names) -> (crate::
 /// built so far.
 pub(super) struct Cx {
     pub(super) e: crate::elab::Elab<crate::meta::Meta>,
+    /// `--header-references`: a module that differs from its stock reference, an import header, stays the build's.
+    header_references: bool,
     ps: crate::parse::parsers::Parsers,
     parser_boot: Option<(crate::expr::Exprs, crate::env::Env)>,
     pub(super) export: crate::parse::state::Export,
@@ -1589,7 +1597,7 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
         "missingRecords": r.missing_records, "extraRecords": r.extra_records,
         "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
         "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
-    if let Some(first_difference) = &incompatibility {
+    if let Some(first_difference) = &incompatibility && !cx.header_references {
         // The module's kernel transaction stays open: the stand-in rolls it back.
         std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(serde_json::Value::Null))).expect("write the module's differences");
         return Status::Incompatible { first_difference: first_difference.clone() };
