@@ -6,9 +6,9 @@ use crate::elab::{OpenDecl, SavedTermContext};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use lean_rt::interp::{R, Rt};
-use lean_rt::obj::{Obj, Ref};
+use lean_rt::obj::{Any, Obj, Ref};
 use lean_rt::typed::Fun;
-use lean_rt::view::{Any, Array, List, Opt, Prod};
+use lean_rt::view::{Array, List, Opt, Prod};
 use lean_rt::views as lean;
 use std::rc::Rc;
 
@@ -195,7 +195,7 @@ pub(super) fn macro_stack<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Obj<List<lean::E
         let before_obj = syntax::to_lean_owned(&mut rt.host, before);
         let after_obj = syntax::to_lean_owned(&mut rt.host, after);
         let entry = Obj::<lean::ElabMacroStackElem>::new(before_obj, after_obj);
-        stack = Obj::cons(entry, stack);
+        stack = Obj::<List<lean::ElabMacroStackElem>>::cons(entry, stack);
         rt.host.macro_stacks.nodes.push(((before.clone(), after.clone()), stack.clone()));
     }
     stack
