@@ -228,7 +228,7 @@ mod tests {
                     inc(kernel); inc(kernel);
                     let env = copy_ctor(initial);
                     dec(ctor_get(env, 0)); ctor_set(env, 0, mk(0, &[kernel, kernel], 0));
-                    dec(ctor_get(env, 2)); ctor_set(env, 2, alloc_cell(TASK, kernel, bx(0)));
+                    dec(ctor_get(env, 2)); ctor_set(env, 2, completed_task(kernel, rt.tasks.owner_id()));
                     branches.push(env);
                 }
             }

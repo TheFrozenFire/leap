@@ -68,9 +68,9 @@ A build takes its dependencies as a dependency set: a directory of their artifac
 
 - producing a stand-in's artifact, as above;
 - the compatibility check, which compares a built module with stock's export of it, as comparison data and never as an import;
-- the code the meta layer itself runs: Lean core's and LeapMeta's compiled code from stock's `.ir`, and stock's `Lean` declarations, which the parser bootstrap reads for the builtin parsers' initializers. Both go once the stack builds those modules and the meta layer loads the IR in their artifacts' entries regions (the compiler track, [rust-stack](rust-stack.md)).
+- generating the seed toolchain, where stock's LeapMeta runs over Lean core before the first Leap-built LeapMeta is available.
 
-Other than these, the elaboration path reads no stock data: imported modules' extension entries and IR come from their artifacts' entries regions, not from stock `.olean` files.
+A complete `LEAP_TOOLCHAIN` set includes Lean core and `LeapMeta`. The runtime maps their IR and extension entries from the artifacts' entries regions, and the native compiler uses the same IR. A core build's `--parser-bootstrap SET` takes builtin parser state and initializer declarations from the previous toolchain set. In a build over a complete artifact toolchain, the search path supplies comparison and stand-in inputs when the job requests them.
 
 ## Builds on
 

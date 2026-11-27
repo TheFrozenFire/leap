@@ -98,6 +98,7 @@ mod tests {
 
     pub(super) struct NoHost;
     impl crate::interp::Host for NoHost {
+        fn can_hold_local_handles(&self) -> bool { false }
         fn ext_tag(_: &mut crate::interp::Rt<Self>, _: O) -> crate::interp::R<usize> {
             crate::interp::trap("external object")
         }

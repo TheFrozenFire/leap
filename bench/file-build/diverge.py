@@ -482,7 +482,7 @@ def run(args):
         command, checkout, modules, metadata = prepare_environment(out, project, args.module, source, envdir, parser_export, env)
         env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
         native = out / 'native'
-        parser_args = ['--parser-bootstrap', str(envdir / 'modules')] if args.project in CORE_PACKAGES else []
+        parser_args = ['--parser-bootstrap', env.get('LEAP_TOOLCHAIN', str(SCRATCH / 'deps/ours'))] if args.project in CORE_PACKAGES else []
         with (out / 'native.log').open('w') as log:
             result = subprocess.run([str(binary), 'tactic-dump', str(checkout), str(dependency_set(args.project, metadata, out)), str(modules),
                                      str(metadata), str(out / 'environment/parse.jsonl'),
