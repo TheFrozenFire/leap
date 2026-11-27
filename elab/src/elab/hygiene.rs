@@ -40,7 +40,6 @@ pub(super) struct HandlerQuotation {
 
 thread_local! {
     static QUOT: RefCell<Quot> = RefCell::new(Quot::default());
-    static MACRO_KINDS: RefCell<Option<rustc_hash::FxHashSet<Name>>> = const { RefCell::new(None) };
 }
 
 /// The command's macro scope counter (Lean's `Command.State.nextMacroScope`, threaded into `Core` and `Term`): the
@@ -75,16 +74,6 @@ pub(crate) fn advance_next_scope(n: u64) {
         q.next = q.next.max(n);
     });
 }
-
-/// The term syntax kinds Lean's builtin macros (`@[builtin_macro]`) expand, which `elabTermAux` tries before their
-/// elaborators, each try with a fresh scope.
-const BUILTIN_TERM_MACROS: &[&str] = &[
-    "Lean.Parser.Term.assert", "Lean.Parser.Term.dbgTrace", "Lean.Parser.Term.forall", "Lean.Parser.Term.letExpr",
-    "Lean.Parser.Term.matchExpr", "Lean.Parser.Term.paren", "Lean.Parser.Term.show", "Lean.Parser.Term.structInst",
-    "Lean.Parser.Term.suffices", "Lean.Parser.Term.termFor", "Lean.Parser.Term.termReturn", "Lean.Parser.Term.termTry",
-    "Lean.Parser.Term.termUnless", "Lean.Parser.Term.tuple", "Lean.Parser.Term.typeAscription",
-    "Lean.Parser.Term.unreachable", "Lean.Parser.Term.fun", "Lean.Parser.Term.explicit",
-];
 
 /// Lean's `Name.hash`.
 pub fn name_hash(names: &Names, n: Name) -> u64 {
@@ -207,15 +196,11 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// The scopes `elabTermAux` takes for `stx`: its own, and its builtin macro's try.
+    /// The scope of `elabTermAux` and the macro try for syntax whose stock expansion the native path handles.
     pub(super) fn elab_term_scopes(&mut self, stx: &crate::syntax::Syntax) {
-        let kind = stx.kind();
         self.fresh_macro_scope();
-        let names = &mut self.m.st().names;
-        let macro_kind = MACRO_KINDS.with(|m| {
-            m.borrow_mut().get_or_insert_with(|| BUILTIN_TERM_MACROS.iter().map(|k| names.of(k)).collect()).contains(&kind)
-        });
-        if macro_kind {
+        let k = &self.k;
+        if [k.forall, k.paren, k.show, k.struct_inst, k.tuple, k.type_ascription, k.fun_, k.explicit].contains(&stx.kind()) {
             self.fresh_macro_scope();
         }
     }
