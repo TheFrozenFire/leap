@@ -1717,3 +1717,9 @@ fn extra_mod_uses_of_simp_sets_and_attributes() {
 fn infer_fvar_scope() {
     check_project(&[("Aeneas", include_str!("fixtures/infer_fvar_scope.lean"))]);
 }
+
+/// A match alternative's constraints are solved in the goal's local context, where its discriminants are.
+#[test]
+fn match_leaf_goal_context() {
+    check_project(&[("CompPoly", include_str!("fixtures/match_leaf_goal_context.lean"))]);
+}

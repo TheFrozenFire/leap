@@ -785,8 +785,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `processLeaf`.
+    /// Lean's `processLeaf`, in the goal's local context (`p.mvarId.withContext`).
     fn process_leaf(&mut self, p: &Problem, st: &mut MState) -> R<()> {
-        match p.alts.split_first() {
+        let saved = self.m.lctx();
+        let lctx = self.m.mdecl(p.g).lctx;
+        self.m.set_lctx(lctx);
+        let r = (|| match p.alts.split_first() {
             None => {
                 let g = self.exfalso_goal(p.g)?;
                 if !self.match_contradiction(g)? {
@@ -801,7 +805,9 @@ impl<C: Core> Elab<C> {
                 }
                 Ok(())
             }
-        }
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     fn collect_ctors(&self, p: &Problem) -> Vec<Name> {
