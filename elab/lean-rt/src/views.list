@@ -1,4 +1,7 @@
 Lean.Name
+Lean.Options
+Lean.OpenDecl
+Lean.Elab.Command.Scope as CommandScope
 Lean.Level hosted
 Lean.Expr hosted
 Lean.BinderInfo
@@ -77,6 +80,7 @@ Lean.Meta.Simp.Simprocs
 Lean.Meta.InstanceEntry
 Lean.Meta.Instances
 Leap.FrameSpec as FrameSpec
+Leap.ScopeParts as ScopeParts
 Leap.Out as FrameOut
 EST.Out as EstOut
 Except
