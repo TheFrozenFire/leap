@@ -769,7 +769,7 @@ impl<C: Core> Elab<C> {
                 me.fork_on_add_axioms(1);
                 let (v, made) = me.without_modifying_env(|me| {
                     let value = me.mk_fix(&processed, &fixed, &ap, rel, &names, &decr)?;
-                    Ok((me.erase_rec_app_syntax(value), me.m.extra_mod_uses()))
+                    Ok((me.erase_rec_app_syntax(value), me.extra_mod_uses_in_scope()?))
                 });
                 // `withoutModifyingEnv'`'s `setEnv`, then `copyExtraModUses`: the dependencies the discarded
                 // environment's tactics recorded are kept, both `modifyEnv`s in `MetaM`.
@@ -777,7 +777,7 @@ impl<C: Core> Elab<C> {
                 let (v, recorded) = v?;
                 me.m.meta_env_modified();
                 for (module, exported, meta) in recorded {
-                    me.record_extra_mod_use_core(module, exported, meta);
+                    me.record_extra_mod_use_core(module, exported, meta)?;
                 }
                 Ok((v, made))
             })?;
