@@ -5873,6 +5873,8 @@ fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_>, args: Re
         _ => return trap("invalid arity of 'main'"),
     };
     let result = unsafe { Obj::from_raw(result) };
+    // As a compiled program's `main` does after the user's: the tasks it left running finish first.
+    lean_rt::tasks::finish(rt)?;
     if result.borrow().tag() != 0 {
         let error = result.borrow().field(0).to_owned();
         let message = owned(rt.call(rt.host.fns.io_error_to_string, &[error.into_raw() as u64]))?;
