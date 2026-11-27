@@ -2164,6 +2164,12 @@ open Parser in
 def nativeParser (id : Nat) : Parser :=
   { fn := nativeParserFn id }
 
+/-- The module's stateful linters' states after its last command (`Command.State.prevLinterStates`) and its code quality
+entry tasks so far (`Command.State.codeQualityEntryTasks`), which its linters update and its commands read, a guarded
+command's own linters among them: the file's command state keeps them across commands, as Lean's frontend does. -/
+private initialize frontendLinterStates : IO.Ref (Option (Task (Array Command.LinterState))) ← IO.mkRef none
+private initialize frontendCodeQualityEntryTasks : IO.Ref (Array (Task (Array Linter.CodeQualityLogEntry))) ← IO.mkRef #[]
+
 /-- The frame's command context and state: one scope with the frame's namespace, open declarations, options,
 universe names and visibility (`public section`, `meta section`, `noncomputable section`). -/
 def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) := do
@@ -2176,6 +2182,8 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
   let st : Command.State := { Command.mkState s.env {} opts with
     messages := ← currentMessages
     snapshotTasks := ← currentSnapshotTasks
+    prevLinterStates := ← frontendLinterStates.get
+    codeQualityEntryTasks := ← frontendCodeQualityEntryTasks.get
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
       s.isNoncomputableSection s.isPublic s.isMetaSection s.expose :: s.outerScopes
     nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix, idx := s.ngenIdx }, auxDeclNGen := ← auxDeclNGen }
@@ -2218,6 +2226,8 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     setAuxDeclNGen st.auxDeclNGen
     commitMessages initial st.messages
     commitSnapshotTasks initialTasks st.snapshotTasks
+    frontendLinterStates.set st.prevLinterStates
+    frontendCodeQualityEntryTasks.set st.codeQualityEntryTasks
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
     return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
@@ -4379,7 +4389,6 @@ def elabSyntaxCommand : Command.CommandElab := fun stx =>
   discard <| Command.elabSyntax stx
 
 private initialize frontendLintCommands : IO.Ref (Array Syntax) ← IO.mkRef #[]
-private initialize frontendLinterStates : IO.Ref (Option (Task (Array Command.LinterState))) ← IO.mkRef none
 
 /-- Run the file frontend's linters with the completed command's messages and info trees, as `elabCommandTopLevel`
 runs them (`runLintersAsync`, `runStatefulLintersAsync`): under `Elab.async` in snapshot tasks of the command's, which
@@ -4395,15 +4404,16 @@ def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
     let linted ← getInfoState
     -- The guard elaborator runs its own top-level command and collects its linter messages.
     let linted ← if (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome then pure linted else do
-      let prev ← frontendLinterStates.get
-      modify fun st => { st with prevLinterStates := prev }
       try
         Command.runLintersAsync stx (← frontendLintCommands.get)
         Command.runStatefulLintersAsync stx
         getInfoState
       finally
-        frontendLinterStates.set (← get).prevLinterStates
         modifyInfoState fun _ => old
+    -- `runFrontend`: once the last command's linters ran, the entries they captured go into the module's environment.
+    if Parser.isTerminalCommand stx then
+      for task in (← get).codeQualityEntryTasks do
+        modifyEnv fun env => Linter.codeQualityLogExt.modifyState env (· ++ task.get)
     -- `Language.Lean`'s report of the command's info tree under `trace.Elab.info`, after its messages, once the
     -- linters' trees are in it.
     if checkTraceOption (← inheritedTraceOptions.get) (← getOptions) `Elab.info then
@@ -4434,6 +4444,7 @@ them: Lean's own (builtin) ones and those its imports declare. -/
 def scopeLinters (env : Environment) : IO Unit := do
   frontendLintCommands.set #[]
   frontendLinterStates.set none
+  frontendCodeQualityEntryTasks.set #[]
   let all ← allLintersRef.get
   let all := all ++ (← Command.lintersRef.get).filter fun l => !all.any (·.name == l.name)
   allLintersRef.set all

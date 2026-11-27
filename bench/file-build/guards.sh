@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # REMOTE_VM=VM guards.sh [BASE [DEPS]]: the landing guard (guard-run.sh, guard-results.py), on VM, your own Boat VM:
-# build the named guard modules and their import closures, and Lean core's, on this checkout, and run the Lean-test
-# sample here and on BASE. BASE is by default the main this checkout last merged (its merge base with origin/main), as
-# land's is (land passes the main it merged). This checkout's builds read the dependency sets in DEPS, by default the
+# build the named guard modules and their import closures on this checkout, and run the Lean-test sample (and the
+# sampled tests that fail here on BASE). BASE is by default the main this
+# checkout last merged (its merge base with origin/main), as land's is (land passes the main it merged). This checkout's builds read the dependency sets in DEPS, by default the
 # published ones (~/code/leap-scratch/deps); land passes the sets it made for a landing that changes the artifact
 # format (deps-sets.sh's OUT/deps).
 set -euo pipefail
@@ -31,26 +31,21 @@ cached() {
   for project in comppoly compstark aeneas; do
     [ -s "$out/files/$project/status.jsonl" ] || return 1
   done
-  [ -s "$out/lean-tests/ours-0.jsonl" ] && [ -s "$out/reference/lean-tests/ours-0.jsonl" ] && [ -s "$out/dependencies/status.jsonl" ]
+  [ -s "$out/lean-tests/ours-0.jsonl" ]
 }
 if [ "$clean" = true ] && cached; then
   echo "guard results: $out (same revisions and inputs)"
 else
   # The Lean-test sample (bench/lean-tests/sample.sh).
   mapfile -t tests < <("$top/bench/lean-tests/sample.sh")
-  # The sample's results on BASE, kept per BASE, shared data and sample for two days.
-  refs=$HOME/code/leap-scratch/guard-reference
-  mkdir -p "$refs"
-  find "$refs" -mindepth 1 -maxdepth 1 -mtime +2 -exec rm -rf {} +
-  refkey=${base:0:12}-g$SHARED_PINNED-$(printf '%s\n' "${tests[@]}" | sha256sum | cut -c1-16)
   stage=$(mktemp -d "$(dirname "$out")/.guard.XXXXXXXX")
   trap 'rm -rf "$stage"; shared_unpin' EXIT
   status=0
   # The published sets are in the shared data; a deps-sets.sh run's (its OUT/deps) come to the VM with the job.
-  input=$refs
-  [ "$deps" = "$HOME/code/leap-scratch/deps" ] || input=$refs:$(dirname "$deps")
-  env -u REMOTE_SHARED_WRITER -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS REMOTE_INPUT="$input" \
-    "$top/bench/remote/remote-run" "$here/guard-run.sh" "$stage" "$base" "$refkey" "$deps" "${tests[@]}" 8>&- || status=$?
+  input=
+  [ "$deps" = "$HOME/code/leap-scratch/deps" ] || input=$(dirname "$deps")
+  env -u REMOTE_SHARED_WRITER -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS ${input:+REMOTE_INPUT="$input"} \
+    "$top/bench/remote/remote-run" "$here/guard-run.sh" "$stage" "$base" "$deps" "${tests[@]}" 8>&- || status=$?
   if [ "$status" = 0 ] && [ "$clean" = true ]; then printf '%s\n' "$key" > "$stage/key"; fi
   rm -rf "$out"
   mv "$stage" "$out"
