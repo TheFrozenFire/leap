@@ -70,6 +70,16 @@ fn runtime_pointer_sharing_references_floats_and_eval_errors() {
 }
 
 #[test]
+fn cancelled_kernel_declaration_in_a_lean_task_is_interrupted() {
+    check_project(&[("CompPoly", include_str!("fixtures/cancelled_add_decl.lean"))]);
+}
+
+#[test]
+fn async_equation_realizations_report_at_each_request() {
+    check_project(&[("CompPoly", include_str!("fixtures/async_realization_warnings.lean"))]);
+}
+
+#[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
     check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
 }
