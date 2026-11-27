@@ -254,7 +254,8 @@ def setMessage (log : MessageLog) (i : Nat) (m : Message) : MessageLog :=
 
 /-- Start runtime imports with the toolchain search path and the modules whose image initializers have run. -/
 def initRuntime (initializedModules : Array Name) : IO Unit := do
-  Lean.initSearchPath (← getBuildDir)
+  -- The host points IO.appPath at the installed toolchain, including during a stage-0 build.
+  searchPathRef.set (← addSearchPathFromEnv [(← getBuildDir) / "lib" / "lean"])
   interpretedModInits.modify fun s => initializedModules.foldl (·.insert ·) s
 
 /-- A logged message's severity (0 information, 1 warning, 2 error), line, column, end position, error name
