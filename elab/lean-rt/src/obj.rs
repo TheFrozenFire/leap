@@ -875,10 +875,8 @@ const CONVERTED_TASK_RESULT: usize = 1;
 const STABLE_TASK_RESULT: usize = 2;
 
 unsafe fn task_context<'a>(o: O) -> Option<&'a AtomicUsize> {
-    unsafe {
-        ((*o).other == CELL_CONTEXT)
-            .then(|| AtomicUsize::from_ptr((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize))
-    }
+    if unsafe { (*o).other } != CELL_CONTEXT { return None; }
+    Some(unsafe { AtomicUsize::from_ptr((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) })
 }
 
 pub unsafe fn task_result(o: O) -> O {
