@@ -1,27 +1,31 @@
-module
-
-public import Lean.Parser
-public import Lean.PrettyPrinter.Formatter
-public import Lean.PrettyPrinter.Parenthesizer
-
-public meta section
+import Lean.Parser
+import Lean.PrettyPrinter.Formatter
+import Lean.PrettyPrinter.Parenthesizer
 
 open Lean Parser
 
-@[run_parser_attribute_hooks]
-def fixtureConst : Parser := leading_parser "alias-token"
+def fixtureConst : Parser := symbolNoAntiquot "alias-token"
 
-@[run_parser_attribute_hooks]
-def fixtureUnary (p : Parser) : Parser := leading_parser "(" >> p >> ")"
+def fixtureUnary (p : Parser) : Parser :=
+  symbolNoAntiquot "(" >> p >> symbolNoAntiquot ")"
 
-@[run_parser_attribute_hooks]
-def fixtureBinary (p q : Parser) : Parser := leading_parser p >> "+" >> q
-
-initialize register_parser_alias fixtureConst
-initialize register_parser_alias fixtureUnary
-initialize register_parser_alias fixtureBinary
+def fixtureBinary (p q : Parser) : Parser :=
+  p >> symbolNoAntiquot "+" >> q
 
 initialize do
+  Parser.registerAlias `fixtureConst ``fixtureConst fixtureConst
+  Parser.registerAlias `fixtureUnary ``fixtureUnary fixtureUnary
+  Parser.registerAlias `fixtureBinary ``fixtureBinary fixtureBinary
   Parser.registerAlias `fixtureCaptured ``fixtureConst (symbolNoAntiquot "captured-token")
-  PrettyPrinter.Formatter.registerAlias `fixtureCaptured (PrettyPrinter.Formatter.symbolNoAntiquot.formatter "captured-token")
-  PrettyPrinter.Parenthesizer.registerAlias `fixtureCaptured (PrettyPrinter.Parenthesizer.symbolNoAntiquot.parenthesizer "captured-token")
+
+  let fmt := PrettyPrinter.Formatter.symbolNoAntiquot.formatter
+  PrettyPrinter.Formatter.registerAlias `fixtureConst (fmt "alias-token")
+  PrettyPrinter.Formatter.registerAlias `fixtureUnary (fun p => fmt ")" *> p *> fmt "(")
+  PrettyPrinter.Formatter.registerAlias `fixtureBinary (fun p q => q *> fmt "+" *> p)
+  PrettyPrinter.Formatter.registerAlias `fixtureCaptured (fmt "captured-token")
+
+  let paren := PrettyPrinter.Parenthesizer.symbolNoAntiquot.parenthesizer
+  PrettyPrinter.Parenthesizer.registerAlias `fixtureConst (paren "alias-token")
+  PrettyPrinter.Parenthesizer.registerAlias `fixtureUnary (fun p => paren ")" *> p *> paren "(")
+  PrettyPrinter.Parenthesizer.registerAlias `fixtureBinary (fun p q => q *> paren "+" *> p)
+  PrettyPrinter.Parenthesizer.registerAlias `fixtureCaptured (paren "captured-token")
