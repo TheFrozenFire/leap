@@ -5,6 +5,7 @@
 //! the `Core.State` reference and the world, and returns `EST.Out`. Before an engine call the engine takes the
 //! local context and transparency of `Meta.Context` and the metavariable context of `Meta.State`
 //! ([`state::sync`]); after it, what the engine added is written back into `Meta.State`.
+use crate::elab::Elab;
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{self, expr, level, tags, to_expr, to_level};
 use super::{MetaHost, owned, state, terms};
@@ -2508,10 +2509,10 @@ fn postpone(b: u64) -> crate::elab::Postpone {
         _ => crate::elab::Postpone::Partial,
     }
 }
-/// The native synthesis loop on the pending synthetic metavariables of the term state, with the term, meta and
-/// core contexts and references `c` (borrowed) and the world: the native ones and those Lean code registered in it
-/// (`Leap.takePending`).
-fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::Postpone, ignore_stuck_tc: bool) -> R<u64> {
+/// Run synthesis on the current term state's pending metavariables, including those registered in Lean.
+fn synthesize_in<C: Core>(
+    rt: &mut Rt<H<C>>, c: &[u64], run: impl FnOnce(&mut Elab<C>) -> crate::meta::R<usize>,
+) -> R<u64> {
     let out = rt.call_borrowing(rt.host.fns.take_pending, c)? as O;
     if unsafe { tag(out) } != 0 {
         return Ok(out as u64);
@@ -2522,14 +2523,14 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     dec(out);
     let trees0 = rt.elab().info.trees.len();
     let r = r.and_then(|()| super::term_reader::with_caller(rt, c[0] as O, c[4] as O, |rt| with_error_recovery(rt, c[0] as O, |rt|
-        super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc))))).and_then(|r| r);
+        super::options::with_core(rt, c[4] as O, c[5] as O, run)))).and_then(|r| r);
     let r = r.and_then(|r| commit_command_aux(rt, c[4] as O, c[5] as O).map(|k| r.and_then(|x| k.map(|()| x))));
     rt.elab().ignore_tc_failures = outer_ignore;
     let r = entered_try!(rt, c[3] as O, old, r);
     leave(rt, c[3] as O, old, &[])?;
     hand_info_trees(rt, trees0, c[5] as O, c[3] as O)?;
     match r {
-        Ok(()) => ok(bx(0)),
+        Ok(value) => ok(bx(value)),
         Err(e) => ex_error(rt, e),
     }
 }
@@ -3335,7 +3336,9 @@ lean_rt::prim! {
     /// `Term.synthesizeSyntheticMVars (postpone) (ignoreStuckTC)` in `TermElabM`.
     fn synthesize[C: Core](rt: H<C>, mode: u8, ignore: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
         let args = [mode as u64, ignore as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
-        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, &args[2..], postpone(mode as u64), ignore & 1 != 0))
+        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, &args[2..], |e| {
+            e.synthesize_stuck_tc(postpone(mode as u64), ignore & 1 != 0).map(|()| 0)
+        }))
     }
 }
 
@@ -3343,7 +3346,19 @@ lean_rt::prim! {
     /// `Term.synthesizeSyntheticMVarsNoPostponing (ignoreStuckTC)` in `TermElabM`.
     fn synthesize_no_postponing[C: Core](rt: H<C>, ignore: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
         let args = [ignore as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
-        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, &args[1..], crate::elab::Postpone::No, ignore & 1 != 0))
+        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, &args[1..], |e| {
+            e.synthesize_stuck_tc(crate::elab::Postpone::No, ignore & 1 != 0).map(|()| 0)
+        }))
+    }
+}
+
+lean_rt::prim! {
+    /// `Term.synthesizeUsingDefault` uses the same pending list as `synthesizeSyntheticMVars`.
+    fn synthesize_using_default[C: Core](rt: H<C>, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        let args = [tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
+        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, args, |e| {
+            e.synthesize_using_default_pub().map(usize::from)
+        }))
     }
 }
 
@@ -3496,6 +3511,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Elab.Command.elabDeclaration", elab_declaration::<C>()),
         ("Lean.Elab.Term.synthesizeSyntheticMVars", synthesize::<C>()),
         ("Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing", synthesize_no_postponing::<C>()),
+        ("_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.synthesizeUsingDefault", synthesize_using_default::<C>()),
         ("Lean.Elab.Term.registerMVarErrorInfo", register_mvar_error_info::<C>()),
         ("Lean.Elab.Term.registerMVarErrorInfo._redArg", register_mvar_error_info_red::<C>()),
         ("Lean.Elab.Term.registerMVarArgName", register_mvar_arg_name::<C>()),

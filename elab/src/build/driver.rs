@@ -1210,7 +1210,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     meta.entries_changed();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-    let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, stand_in_mod, &read(cx.stock_export.join(format!("{stock}.bin"))), renamed);
+    let (st, consts, wf, structural) = crate::ingest::read_module_persisted(st, stand_in_mod, &read(cx.stock_export.join(format!("{stock}.bin"))), renamed);
     meta.st = st;
     for (n, mut w) in wf {
         w.ty = meta.st.persist(w.ty).expect("the persistent segment is full");
