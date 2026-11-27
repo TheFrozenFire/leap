@@ -280,7 +280,7 @@ fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O
     entered
 }
 
-fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool, branch: crate::meta::BranchView) -> R<EnteredMeta> {
+fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool, branch: crate::meta::BranchState) -> R<EnteredMeta> {
     sync_context(rt, meta_ctx, ms_ref)?;
     let pending = super::postponed::read_state(rt, ms_ref)?;
     let mut zeta_set = rustc_hash::FxHashSet::default();
@@ -433,7 +433,7 @@ pub(super) struct EnteredMeta {
     smart_unfolding: Option<Box<crate::meta::SmartUnfoldingSaved>>,
     view: Option<crate::meta::ViewSaved>,
     /// The engine's view of the module's constants before the call (`enter_caller`), for one that takes the caller's.
-    branch: Option<crate::meta::BranchView>,
+    branch: Option<crate::meta::BranchState>,
 }
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
@@ -2360,6 +2360,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let trees0 = rt.elab().info.trees.len();
     let errors0 = rt.elab().mvar_errors.mark();
     let realized0 = realization_marks(rt);
+    let let_recs0 = rt.elab().let_recs_to_lift.len();
     let r = super::term_reader::with_caller(rt, a[4] as O, a[8] as O, |rt|
         with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
             super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))))).and_then(|r| r);
@@ -2379,14 +2380,75 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         };
         eprintln!("[meta] elabTerm `{}`: {}", e.text(&stx).chars().take(200).collect::<String>(), shown.chars().take(600).collect::<String>());
     }
-    leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
+    // The `let rec`s registered for a term state of Lean code's own are that term state's, as Lean's `elabLetRec`
+    // registers them in the caller's; a root's is the native caller's, whose declaration lifts them.
+    let let_recs = if rt.host.term_states.roots.contains(&(a[5] as O)) {
+        Vec::new()
+    } else {
+        let e = rt.elab();
+        e.let_recs_to_lift.split_off(let_recs0.min(e.let_recs_to_lift.len()))
+    };
+    let let_recs = if r.is_ok() { let_recs } else { Vec::new() };
+    let mut roots: Vec<Expr> = r.as_ref().ok().copied().into_iter().collect();
+    for l in let_recs.iter().flatten() {
+        let mvar = rt.elab().m.st().mvar(l.mvar);
+        roots.extend([l.ty, l.val, mvar]);
+        let m = &rt.elab().m;
+        for x in m.ctx_fvars(l.lctx) {
+            let d = m.fdecl(x);
+            roots.extend(std::iter::once(d.ty).chain(d.val).filter(|&e| m.st_ref().ex.has_any_mvar(e)));
+        }
+    }
+    leave(rt, ms_ref, old, &roots)?;
     hand_info_trees(rt, trees0, a[9] as O, ms_ref)?;
     hand_realizations(rt, realized0, a[9] as O);
     hand_mvar_errors(rt, &errors0, a[5] as O)?;
+    if !let_recs.is_empty() {
+        let registered = hand_let_recs(rt, let_recs, a)? as O;
+        if unsafe { tag(registered) } != 0 {
+            return Ok(registered as u64);
+        }
+        dec(registered);
+    }
     match r {
         Ok(e) => ok(expr(&mut rt.host, e).into_raw()),
         Err(e) => ex_error(rt, e),
     }
+}
+
+/// `Leap.registerNativeLetRecs` on the `let rec` blocks `blocks` in the term state of `elab_term_in`'s arguments `a`:
+/// its `EStateM` result.
+fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_rec::LetRecToLift>>, a: &[u64]) -> R<u64> {
+    let stx = |rt: &mut Rt<H<C>>, s: &crate::syntax::Syntax| unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, s)) };
+    let name = |rt: &mut Rt<H<C>>, n: crate::name::Name| unsafe { Ref::from_raw(super::syntax::lean_name(&mut rt.host, n)) }.to_owned();
+    let mut objs = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        let mut recs = Vec::with_capacity(block.len());
+        for l in block {
+            let (fvar, mvar) = { let st = rt.elab().m.st(); (st.fvar(l.fvar), st.mvar(l.mvar)) };
+            let lctx = state::lean_lctx(rt, l.lctx)?;
+            inc(lctx);
+            let insts = state::lean_insts(rt, l.lctx)?;
+            inc(insts);
+            let attrs = Obj::array(l.attrs.iter().map(|s| stx(rt, s)).collect::<Vec<_>>().into_iter());
+            let parent = if l.parent_name.is_anon() { unsafe { Obj::from_raw(bx(0)) } } else { Obj::ctor(1, [name(rt, l.parent_name)], 0) };
+            let doc = match &l.doc { None => unsafe { Obj::from_raw(bx(0)) }, Some(d) => Obj::ctor(1, [stx(rt, d)], 0) };
+            let fields = [
+                stx(rt, &l.ref_), expr(&mut rt.host, fvar), attrs, name(rt, l.short), name(rt, l.decl_name), parent,
+                unsafe { Obj::from_raw(lctx) }, unsafe { Obj::from_raw(insts) }, expr(&mut rt.host, l.ty),
+                expr(&mut rt.host, l.val), expr(&mut rt.host, mvar), stx(rt, &l.termination.ref_),
+                unsafe { Obj::from_raw(bx(l.termination.extra_params)) }, stx(rt, &l.binders), doc,
+            ];
+            recs.push(Obj::ctor(0, fields, 0));
+        }
+        objs.push(Obj::array(recs.into_iter()));
+    }
+    let blocks = Obj::array(objs.into_iter());
+    let f = rt.find_str("Leap.registerNativeLetRecs").expect("native let rec registration entry point");
+    let blocks = blocks.into_raw();
+    let r = rt.call_borrowing(f, &[blocks as u64, a[4], a[5], a[6], a[7], a[8], a[9], bx(0) as u64]);
+    dec(blocks);
+    r
 }
 /// Lean's builtin `do` elaborator (`Term.elabDo`, as Lean code calls it when its own `do` elaborator declines or
 /// delegates): the native one, which stands in for it, under the caller's `Term.Context.mayPostpone`.

@@ -484,6 +484,8 @@ def main():
                 {k: c[k] for k in ('validation', 'revision', 'sources', 'roots')}, indent=1) + '\n')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
         data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e', 'kernel', 'arena', 'leaderboard', 'agents')}
+        # Steps in a series that a change of what is measured made, not a change of speed (steps.json).
+        data['steps'] = json.loads((HERE / 'steps.json').read_text())
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
 

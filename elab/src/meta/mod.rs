@@ -1358,12 +1358,20 @@ pub struct ViewState {
 /// run on caches of their own.
 type ViewStamp = (u64, usize, u64, u64, u64, u64, [bool; 6]);
 
-/// The view `Meta::enter_view` left: its reduction state, flags and replay log.
+/// How the engine sees the environment's constants: as the declaration does, as importers of the module do
+/// (Lean's exported environment, for Lean code run in the public scope), or as the declaration does but with each
+/// definition whose body is not exposed seen as its axiom (the native elaboration of an exposed body).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum View {
+    Declaration,
+    Exported,
+    Public,
+}
+
+/// The view `Meta::enter_view` left, and its `exporting`.
 pub struct ViewSaved {
-    state: Box<ViewState>,
-    exported_lookup: bool,
+    view: View,
     exporting: bool,
-    qlog: Option<Box<crate::qlog::QLog>>,
 }
 
 /// How the engine's work for a Lean environment sees constants of the module that environment does not see as the
@@ -1371,12 +1379,24 @@ pub struct ViewSaved {
 /// its index position.
 pub type BranchView = std::rc::Rc<rustc_hash::FxHashMap<Name, Option<u32>>>;
 
+/// The selected constants and the auxiliary prefix at entry. Auxiliaries that native work introduces
+/// inside this view are visible even when the view hides an installation of their name.
+#[derive(Clone)]
+pub struct BranchState {
+    pub(crate) view: BranchView,
+    pub(crate) aux_revision: u64,
+}
+
 pub struct Meta {
-    /// Use the module's exported constant view for a scoped comparison.
+    /// The view in force.
+    view: View,
+    /// Look constants up in the module's exported view (`view` is `View::Exported`).
     exported_lookup: bool,
-    /// The exported view's reduction state while the declaration's view is in force, with the stamp it was valid
-    /// at: a later switch to the exported view takes it up when the stamp still holds.
-    exported_view: Option<(ViewStamp, Box<ViewState>)>,
+    /// Each view's reduction state while another is in force, with the stamp it was valid at: a later switch to the
+    /// view takes it up when the stamp still holds.
+    stashed_views: [Option<(ViewStamp, Box<ViewState>)>; 3],
+    /// The declaration view's replay log while another view is in force.
+    declaration_qlog: Option<Box<crate::qlog::QLog>>,
     /// Counts the resets of the reduction caches that no other part of `ViewStamp` shows.
     pub(crate) view_epoch: u64,
     pub st: Store,
@@ -1472,6 +1492,7 @@ pub struct Meta {
     /// index has them: bound in an environment it went back from (`SavedState.restore`), they are not found, or found
     /// as the earlier constant of the name that environment has, until it sees them again.
     branch_view: BranchView,
+    branch_aux_revision: u64,
     /// Whether `branch_view` has any entry, read by every lookup.
     branch_viewing: bool,
     /// Instances instance search does not find: in a declaration replayed against its module, the instances the
@@ -1604,7 +1625,7 @@ pub struct FindRevision {
     index: usize,
     generation: u64,
     aux: u64,
-    exported: bool,
+    view: View,
 }
 
 /// Looked-up constants and their prefixes, shared by cached results of the declaration.
@@ -1640,7 +1661,9 @@ impl Meta {
     fn with_known(st: Store, env: Env, info: Info, k: crate::known::Known) -> Meta {
         let mut m = Meta {
             exported_lookup: false,
-            exported_view: None,
+            view: View::Declaration,
+            stashed_views: [None, None, None],
+            declaration_qlog: None,
             view_epoch: 0,
             st,
             realization_stores: Vec::new(),
@@ -1700,6 +1723,7 @@ impl Meta {
             hidden: None,
             hidden_added: Vec::new(),
             branch_view: BranchView::default(),
+            branch_aux_revision: 0,
             branch_viewing: false,
             hidden_instances: Default::default(),
             aux: aux::AuxDecls::default(),
@@ -1814,7 +1838,7 @@ impl Meta {
         crate::shared::clear_map(&mut self.dq.fun_info);
         self.caches.clear();
         self.view_epoch += 1;
-        self.exported_view = None;
+        self.stashed_views = [None, None, None];
         self.zeta_delta = true;
         self.zeta_delta_set.clear();
         self.zeta_stash = [None, None];
@@ -1851,6 +1875,12 @@ impl Meta {
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
         if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
+            if let Some(entry) = self.branch_aux(n) {
+                return self.find_aux(entry);
+            }
+            if self.searching > 0 {
+                self.searched_hidden.set(true);
+            }
             return seen.map(|i| self.env.at(i as usize));
         }
         if !self.aux.is_empty()
@@ -1886,8 +1916,7 @@ impl Meta {
     /// the constants it looked up, which `find` extends, and [`FindRevision`].
     pub fn find_revision(&self) -> (&Found, FindRevision) {
         let generation = self.environment_generation - self.branch_view_changes;
-        (&self.found, FindRevision { index: self.env.revision(), generation, aux: self.aux.revision(),
-            exported: self.exported_lookup })
+        (&self.found, FindRevision { index: self.env.revision(), generation, aux: self.aux.revision(), view: self.view })
     }
     /// `find` of an auxiliary declaration of the current declaration; out of line, so that `find` stays small where
     /// every caller inlines it.
@@ -1910,6 +1939,12 @@ impl Meta {
     pub fn branch_hides(&self, n: Name) -> bool {
         self.branch_viewing && self.branch_view.contains_key(&n)
     }
+    pub(crate) fn branch_installation(&self, n: Name) -> Option<u32> {
+        match self.branch_view.get(&n) {
+            Some(&view) if self.branch_viewing => view,
+            _ => self.env.index_of(n).map(|i| i as u32),
+        }
+    }
     /// Lookups as the constant index has them until `resume_branch_view`, for a Lean environment's own lookups: whether
     /// the view applied.
     pub fn suspend_branch_view(&mut self) -> bool {
@@ -1927,13 +1962,40 @@ impl Meta {
     }
     /// Work for Lean code with view `view` from now on; the view before. What the engine found and cached under
     /// another view is stale.
-    pub fn replace_branch_view(&mut self, view: BranchView) -> BranchView {
-        if !std::rc::Rc::ptr_eq(&view, &self.branch_view) && (!view.is_empty() || !self.branch_view.is_empty()) && view != self.branch_view {
+    pub fn replace_branch_view(&mut self, view: BranchView) -> BranchState {
+        let mut saved = BranchState { view, aux_revision: self.aux.revision() };
+        self.swap_branch_view(&mut saved);
+        saved
+    }
+
+    /// Refresh the calling branch after a nested frame adds constants to its environment. Provisional
+    /// declarations made by this branch still count as its own.
+    pub(crate) fn refresh_branch_view(&mut self, view: BranchView) {
+        let mut saved = BranchState { view, aux_revision: self.branch_aux_revision };
+        self.swap_branch_view(&mut saved);
+    }
+
+    pub fn swap_branch_view(&mut self, saved: &mut BranchState) {
+        let changed = !std::rc::Rc::ptr_eq(&saved.view, &self.branch_view) && saved.view != self.branch_view;
+        if changed || (!saved.view.is_empty() && saved.aux_revision != self.branch_aux_revision) {
             self.environment_generation += 1;
             self.branch_view_changes += 1;
+            self.synth.cache.clear();
+            self.synth.clear_scope_caches();
         }
-        self.branch_viewing = !view.is_empty();
-        std::mem::replace(&mut self.branch_view, view)
+        self.branch_viewing = !saved.view.is_empty();
+        std::mem::swap(&mut self.branch_view, &mut saved.view);
+        std::mem::swap(&mut self.branch_aux_revision, &mut saved.aux_revision);
+    }
+
+    pub(crate) fn select_kernel_branch(&mut self) {
+        if let Some(kernel) = &mut self.kernel {
+            kernel.select_branch(&self.env, self.branch_viewing.then_some(&self.branch_view));
+        }
+    }
+
+    fn branch_aux(&self, n: Name) -> Option<&aux::Entry> {
+        self.aux.entry(n).filter(|entry| entry.revision > self.branch_aux_revision)
     }
     /// The view sees the constant index's constant `n`: the work added it.
     pub fn branch_take_up(&mut self, n: Name) {
@@ -1957,10 +2019,8 @@ impl Meta {
     /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping; a later one
     /// supersedes an earlier (the axiom a recursive function is while its definition is made).
     pub fn aux_const(&self, n: Name) -> Option<&crate::env::Const> {
-        if self.branch_hides(n) {
-            return None;
-        }
-        self.aux.entry(n)?.get(self.exported_lookup)
+        let entry = if self.branch_hides(n) { self.branch_aux(n) } else { self.aux.entry(n) };
+        entry?.get(self.exported_lookup)
     }
     /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
     /// (an internal name under it, a matcher, an abstracted proof, an equation lemma, ...).
@@ -2742,6 +2802,12 @@ impl Meta {
             let _ = p.branch.set(Branch { base, entries });
         }
     }
+    /// `restore` on the way out of a checkpoint failing with `e`. Lean's `try … catch` does not run its handler for a
+    /// runtime exception, so the message log is not restored: refused exponents keep their warnings.
+    pub fn restore_after(&mut self, s: Saved, e: &Ex) {
+        let exponents = if e.is_runtime() { None } else { s.exponents };
+        self.restore(Saved { exponents, ..s });
+    }
     /// Undo what happened since `s` was saved, the metavariables made since included (`undone`).
     pub fn restore(&mut self, s: Saved) {
         self.undone.0.undo(s.mvars, self.mvars.len() as u32);
@@ -3285,36 +3351,56 @@ impl Meta {
     }
 
     /// Look constants up in the module's exported view (`exported`, Lean's `isExporting` environment of a `module`
-    /// file) or in the declaration's until `leave_view`. Each view has its own reduction state: the exported view's
-    /// is kept across switches while what it depends on stays (`ViewStamp`), and one entered from the exported view
-    /// starts afresh.
+    /// file) or in the declaration's until `leave_view`, with `exporting` set to match.
     pub fn enter_view(&mut self, exported: bool) -> Option<ViewSaved> {
-        if self.exported_lookup == exported || exported && !self.is_export_module() {
+        let view = if exported { View::Exported } else { View::Declaration };
+        if self.view == view || exported && !self.is_export_module() {
             return None;
         }
-        let state = match self.exported_view.take() {
-            Some((stamp, state)) if exported && stamp == self.view_stamp() => state,
-            _ => Box::new(self.fresh_view_state()),
-        };
-        let state = self.swap_view_state(state);
-        // A replay log describes queries in the ordinary declaration view.
-        let qlog = if exported { self.qlog.take() } else { None };
-        let saved = ViewSaved { state, exported_lookup: self.exported_lookup, exporting: self.exporting, qlog };
-        self.exported_lookup = exported;
+        let saved = ViewSaved { view: self.view, exporting: self.exporting };
+        self.switch_view(view);
         self.exporting = exported;
         Some(saved)
     }
 
-    /// Go back to the view `enter_view` left.
+    /// Elaborate natively in a `module` file's public scope until `leave_view`: a definition whose body is not
+    /// exposed is seen as its axiom.
+    pub fn enter_public_view(&mut self) -> Option<ViewSaved> {
+        if self.view == View::Public || !self.is_export_module() {
+            return None;
+        }
+        let saved = ViewSaved { view: self.view, exporting: self.exporting };
+        self.switch_view(View::Public);
+        Some(saved)
+    }
+
+    /// Go back to the view `enter_view` or `enter_public_view` left.
     pub fn leave_view(&mut self, saved: Option<ViewSaved>) {
         let Some(saved) = saved else { return };
-        let left = self.swap_view_state(saved.state);
-        if self.exported_lookup {
-            self.exported_view = Some((self.view_stamp(), left));
-            self.qlog = saved.qlog;
-        }
-        self.exported_lookup = saved.exported_lookup;
+        self.switch_view(saved.view);
         self.exporting = saved.exporting;
+    }
+
+    /// Put `view` in force. Each view has its own reduction state, kept while another is in force and taken up
+    /// again while what it depends on stays (`ViewStamp`); the replay log stays with the declaration's view.
+    fn switch_view(&mut self, view: View) {
+        if self.view == view {
+            return;
+        }
+        let stamp = self.view_stamp();
+        let state = match self.stashed_views[view as usize].take() {
+            Some((at, state)) if at == stamp => state,
+            _ => Box::new(self.fresh_view_state()),
+        };
+        let left = self.swap_view_state(state);
+        self.stashed_views[self.view as usize] = Some((stamp, left));
+        if self.view == View::Declaration {
+            self.declaration_qlog = self.qlog.take();
+        } else if view == View::Declaration {
+            self.qlog = self.declaration_qlog.take();
+        }
+        self.view = view;
+        self.exported_lookup = view == View::Exported;
     }
 
     fn view_stamp(&self) -> ViewStamp {
@@ -3421,7 +3507,7 @@ impl Meta {
                 Ok(false)
             }
             Err(e) => {
-                self.restore(s);
+                self.restore_after(s, &e);
                 Err(e)
             }
         }
@@ -3429,8 +3515,8 @@ impl Meta {
     pub fn try_or_restore<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let s = self.save();
         let r = f(self);
-        if r.is_err() {
-            self.restore(s);
+        if let Err(e) = &r {
+            self.restore_after(s, e);
         }
         r
     }
@@ -3494,9 +3580,9 @@ mod find_tests {
         m.aux.push(Const { name: aux, ..c }, crate::modules::Exported::AsIs);
         let r2 = revision(&m);
         assert!(r2 != r1);
-        m.exported_lookup = true;
+        m.view = View::Exported;
         assert!(revision(&m) != r2);
-        m.exported_lookup = false;
+        m.view = View::Declaration;
         assert!(revision(&m) == r2);
         let found = m.find_revision().0.clone();
         m.reset();
