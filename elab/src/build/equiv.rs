@@ -849,6 +849,16 @@ impl RecordRenaming {
         Some(format!("{kind}:{name}{}", &body[head.len()..]))
     }
 
+    fn rename_keys(&self, keys: &mut [serde_json::Value]) {
+        for key in keys {
+            if let Some(nested) = key.as_array_mut() {
+                self.rename_keys(nested);
+            } else if let Some(renamed) = key.as_str().and_then(|s| self.key(s)) {
+                *key = serde_json::Value::String(renamed);
+            }
+        }
+    }
+
     pub(crate) fn apply(&self, v: serde_json::Value) -> serde_json::Value {
         use serde_json::Value;
         if self.names.is_empty() { return v; }
@@ -860,11 +870,7 @@ impl RecordRenaming {
             }
             Value::Object(o) => Value::Object(o.into_iter().map(|(k, mut x)| {
                 if k == "keys" && let Some(keys) = x.as_array_mut() {
-                    for key in keys {
-                        if let Some(renamed) = key.as_str().and_then(|s| self.key(s)) {
-                            *key = Value::String(renamed);
-                        }
-                    }
+                    self.rename_keys(keys);
                 } else {
                     x = self.apply(x);
                 }
@@ -1416,7 +1422,10 @@ mod diagnostic_tests {
         let literal = r#"lit:"const:«Packet:wire.v2».«_@».1:1""#;
         let stock_record = json!({"keys": ["const:«Packet:wire.v2».«_@».1:1", "proj:«Packet:wire.v2».«_@».1:0:2", other, literal]});
         let ours_record = json!({"keys": ["const:«Packet:wire.v2».«_@».2:1", "proj:«Packet:wire.v2».«_@».2:0:2", other, literal]});
-        assert_eq!(RecordRenaming::new(&names, &[(stock, ours)]).apply(stock_record), ours_record);
+        let renaming = RecordRenaming::new(&names, &[(stock, ours)]);
+        assert_eq!(renaming.apply(stock_record.clone()), ours_record);
+        let nested = |r: serde_json::Value| json!({"keys": [r["keys"]], "noIndex": ["theorem"]});
+        assert_eq!(renaming.apply(nested(stock_record)), nested(ours_record));
     }
 
     #[test]
