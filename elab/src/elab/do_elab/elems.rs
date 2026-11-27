@@ -578,9 +578,10 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// `elabDoIf`: `if cond then t else e` with both branches continued by the shared continuation.
+    /// `elabDoIf`: elaborate a term `if` whose branches resume the shared continuation.
     fn elab_do_if(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let (cond, then, els) = (stx.arg(1), stx.arg(3), stx.arg(5).arg(1));
+        let ref_info = stx.synth_info();
         let ti = self.control_info_seq(&then)?;
         let ei = self.control_info_seq(&els)?;
         let info = ti.alternative(ei);
@@ -594,23 +595,11 @@ impl<C: Core> Elab<C> {
                 let h = cond.arg(0);
                 let c = cond.arg(1);
                 let term = if h.nargs() == 0 {
-                    me.let_mvar_wait(c, |me, m| {
-                        let ite = me.quoted_global("ite");
-                        Syntax::node(me.k.app, vec![ite, me.null(vec![m, t, e])])
-                    })
+                    me.ds_if(c, t, e)
                 } else {
-                    let h = h.arg(0);
-                    me.let_mvar_wait(c, |me, m| {
-                        let dite = me.quoted_global("dite");
-                        let f = |me: &Self, b: Syntax| {
-                            let bf = Syntax::node(me.k.basic_fun, vec![me.null(vec![h.clone()]), me.null(vec![]), Syntax::atom("=>"), b]);
-                            Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), bf])
-                        };
-                        let (ft, fe) = (f(me, t), f(me, e));
-                        Syntax::node(me.k.app, vec![dite, me.null(vec![m, ft, fe])])
-                    })
+                    me.ds_dep_if(h.arg(0).arg(0), c, t, e)
                 };
-                me.elab_ensuring(&term, Some(mg))
+                me.elab_ensuring(&Syntax(term.0, ref_info), Some(mg))
             })
         });
         self.with_duplicable_cont(ctx, dec, &info, caller)
