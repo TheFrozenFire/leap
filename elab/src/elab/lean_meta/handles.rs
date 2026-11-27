@@ -813,6 +813,17 @@ impl Handles {
     pub fn generated_mvar_name(&self, i: u32, name: Ref) -> bool {
         self.generated_names[1].get(&i).is_some_and(|&o| unsafe { lean_rt::name::name_eq(Ref::from_raw(o), name) })
     }
+
+    /// Name a metavariable created by Lean's `MkBinding` from its caller's name generator.
+    pub(super) fn binding_mvar_name(&mut self, i: u32, name: O) {
+        assert!(!self.mvar_name.contains_key(&i));
+        self.generated_names[1].insert(i, name);
+        self.mvar_name.insert(i, name);
+        let prev = self.mvar_of.insert(NameKey(name), i);
+        self.renamed.push(name, prev, i, false);
+        self.retired.remove(&NameKey(name));
+        if prev.is_some() { self.release_conversions(); }
+    }
 }
 
 /// The Lean name of the engine's free variable `i`, a reference of its own to the name the map borrows.
