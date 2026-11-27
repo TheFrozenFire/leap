@@ -131,6 +131,20 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// A native realization already made on another branch: bind its constants and report its diagnostics at this
+    /// request, as `realizeConst` replays the memoized result into each caller's snapshot.
+    pub(in crate::elab) fn replay_native_realization(&mut self, key: Name, children: usize) -> R<()> {
+        let Some(warnings) = self.realized_by.get(&key).map(|r| r.warnings.clone()) else { return Ok(()); };
+        self.replay_realization_of(key);
+        self.note_replay(key);
+        let reference = self.get_ref().clone();
+        for exprs in warnings.iter() {
+            self.in_task_log(|me| me.log_uses_sorry(&reference, exprs.clone()))?;
+        }
+        self.aux_name_idx += children;
+        Ok(())
+    }
+
     /// Lean's `isFunInductName` through the well-founded recursion information of imported definitions
     /// (`WF.eqnInfoExt`), which the native reserved names, made from the build's own recursion metadata, leave out.
     fn wf_fun_ind_name(&self, n: Name) -> bool {
