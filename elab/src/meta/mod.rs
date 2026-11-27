@@ -844,6 +844,8 @@ pub struct Opts {
     pub simprocs: bool,
     pub dsimp_instances: bool,
     pub exponentiation_threshold: u64,
+    /// `debug.moduleNameAtTimeout`: a timeout message names where it struck.
+    pub module_name_at_timeout: bool,
     /// `diagnostics`
     pub diagnostics: bool,
     /// `linter.unusedSimpArgs` and `linter.all`, when set (`Linter.getLinterValue`).
@@ -928,6 +930,7 @@ impl Default for Opts {
             simprocs: true,
             dsimp_instances: false,
             exponentiation_threshold: 256,
+            module_name_at_timeout: true,
             diagnostics: false,
             linter_unused_simp_args: None,
             linter_all: None,
@@ -1043,6 +1046,7 @@ impl Opts {
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
             "simprocs" => self.simprocs = on,
             "diagnostics" => self.diagnostics = on,
+            "debug.moduleNameAtTimeout" => self.module_name_at_timeout = on,
             "linter.unusedSimpArgs" => self.linter_unused_simp_args = Some(on),
             "linter.all" => self.linter_all = Some(on),
             "warn.sorry" => self.warn_sorry = on,
@@ -1052,15 +1056,26 @@ impl Opts {
 }
 
 /// Lean's heartbeat budgets: the count the command's (`maxHeartbeats`, from `Core.Context.initHeartbeats`) and the
-/// running instance synthesis's (`synthInstance.maxHeartbeats`) start from, the budget spent, and how many of the
-/// engine's term nodes the count has taken up.
+/// running instance synthesis's (`synthInstance.maxHeartbeats`) start from, the budget spent, how many of the
+/// engine's term nodes the count has taken up, and the charges for the engine's steps not yet in it.
 #[derive(Default)]
 pub struct Heartbeats {
     pub core_init: u64,
     pub synth_init: Option<u64>,
     pub timeout: Option<Timeout>,
     counted: usize,
+    charged: u64,
+    /// Every heartbeat the engine's steps charged, never reset: what a computation cost is its growth, with the new
+    /// term nodes.
+    work: u64,
 }
+
+/// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
+/// allocations for the step beyond the engine's new terms, about three quarters of what stock spends on the cheapest
+/// such steps (unfolding a recursive definition level by level, a typeclass loop's instance step), so that a budget
+/// stock's work fits in ours does too.
+pub(crate) const DEFEQ_STEP_HEARTBEATS: u64 = 160;
+pub(crate) const WHNF_STEP_HEARTBEATS: u64 = 35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timeout {
@@ -1071,9 +1086,10 @@ pub enum Timeout {
     RecDepth,
 }
 
-/// Lean's `throwMaxHeartbeat` message, at `site` for the limit `option` (`max` in thousands).
-pub fn timeout_message(site: &str, option: &str, max: u64) -> String {
-    format!("(deterministic) timeout at `{site}`, maximum number of heartbeats ({max}) has been reached\n\nNote: Use `set_option {option} <num>` to set the limit.\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.")
+/// Lean's `throwMaxHeartbeat` message, at `site` when given, for the limit `option` (`max` in thousands).
+pub fn timeout_message(site: Option<&str>, option: &str, max: u64) -> String {
+    let at = site.map_or(String::new(), |site| format!(" at `{site}`"));
+    format!("(deterministic) timeout{at}, maximum number of heartbeats ({max}) has been reached\n\nNote: Use `set_option {option} <num>` to set the limit.\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3053,7 +3069,7 @@ impl Meta {
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
             opts: self.opts,
-            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len() },
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len(), charged: 0, work: 0 },
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
             qdepth: self.qdepth,
