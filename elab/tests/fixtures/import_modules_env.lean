@@ -1,0 +1,28 @@
+import Lean
+open Lean
+
+/-- A constant of this module alone. -/
+def programOwnName : Nat := 1
+
+/-- info: (false, false, 0, true) -/
+#guard_msgs in
+#eval show IO Unit from do
+  let env ← importModules #[{ module := `Lean.Data.Json.Basic }] {}
+  IO.println (env.contains ``programOwnName, (env.find? ``programOwnName).isSome, env.constants.map₂.toList.length,
+    env.contains ``Lean.Json.compress)
+
+/-- info: (true, false) -/
+#guard_msgs in
+#eval show IO Unit from do
+  enableInitializersExecution
+  let unloaded ← importModules #[{ module := `Lean.Meta.Instances }] {}
+  let loaded ← importModules (loadExts := true) #[{ module := `Lean.Meta.Instances }] {}
+  IO.println ((Meta.instanceExtension.getState unloaded).instanceNames.isEmpty,
+    (Meta.instanceExtension.getState loaded).instanceNames.isEmpty)
+
+/-- info: true -/
+#guard_msgs in
+#eval show IO Unit from do
+  match ← (importModules #[{ module := `CompPoly }] {}).toBaseIO with
+  | .ok _ => IO.println false
+  | .error _ => IO.println true

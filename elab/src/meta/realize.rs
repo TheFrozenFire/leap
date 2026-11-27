@@ -241,9 +241,6 @@ impl Meta {
         let modules = self.modules.as_ref().expect("an import root without the build's modules");
         let r = modules.index(root).expect("an import root among the modules");
         let (visible, loaded) = (modules.visible(r), modules.loaded(r));
-        if let Some(current) = modules.current {
-            assert!(!loaded.contains(current), "an import of the module the program is");
-        }
         let import_all_modules = modules.view(&visible).into_iter()
             .filter_map(|(n, _)| (n != root && visible.private(modules.index(n).expect("visible module"))).then_some(n)).collect();
         let rank = modules.import_rank(r).into();

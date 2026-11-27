@@ -1775,6 +1775,12 @@ pub(super) fn engine_environment(env: O) -> bool {
     !is_scalar(constants) && unsafe { tag(constants) == EXTERNAL && external_kind(constants) == K_CONSTS }
 }
 
+/// Whether Lean code's elaboration in `env` (borrowed) runs on the native elaborator: in an environment of the build's
+/// own, not of an import root a running program's `importModules` made, which its own Lean frontend elaborates in.
+pub(super) fn elaborates_natively<C: Core>(rt: &Rt<H<C>>, env: O) -> bool {
+    engine_environment(env) && !realize::in_import_root(rt, realize::scope(env))
+}
+
 fn env_epoch(env: O) -> usize {
     realize::epoch(constants_data(env_constants(env)))
 }
@@ -4559,7 +4565,17 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
 /// another, its initial state.
 fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
     let i = ext_idx(ext);
-    let Some(p) = persistent_ext(rt, i)? else {
+    let p = persistent_ext(rt, i)?;
+    // An environment imported without its extensions (`importModules` without `loadExts`): each persistent one's
+    // initial state with its imported entries, as `setImportedEntries` leaves it before `finalizePersistentExtensions`.
+    if let Some(p) = p && !realize::extensions_loaded(rt) {
+        let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+        let module = rt.elab().module;
+        let entries = header_entries(rt, module, &name, |main| main)?;
+        let payload = imported_extension_state(rt, ext, entries)?;
+        return Ok(ImportState { entries: None, payload, scoped_layer: None });
+    }
+    let Some(p) = p else {
         rt.host.exts.initial.insert(i);
         let init = unsafe { ctor_get(ext, 1) };
         inc(init);
@@ -5590,10 +5606,19 @@ fn server_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, view: usize) -> R<State> {
     }
     let Some(p) = persistent_ext(rt, i)? else { return trap("server entries of an extension that is not persistent") };
     let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+    let entries = header_entries(rt, module, &name, |main| if main == OLeanLevel::Private { main } else { requested })?;
+    let state = imported_extension_state(rt, ext, entries)?;
+    rt.host.exts.server_states.insert(key, state.clone());
+    Ok(state)
+}
+
+/// Extension `name`'s entries of each module module `module`'s environment imports, in its header's order: of the part
+/// `part` gives for the import's main level, or its IR entries for an import of IR alone (`setImportedEntries`).
+fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: impl Fn(OLeanLevel) -> OLeanLevel) -> R<State> {
     let srcs = imported(rt, module)?.srcs.clone();
     let mut fields = Vec::with_capacity(srcs.len());
     for (src, data) in srcs {
-        let part = data.map(|main| if main == OLeanLevel::Private { main } else { requested });
+        let part = data.map(&part);
         let es = match src {
             Src::Image(i) => {
                 let i = i as usize;
@@ -5602,7 +5627,7 @@ fn server_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, view: usize) -> R<State> {
                     let index = rt.host.exts.server_images.entry(root as usize).or_insert_with(|| {
                         Images::index_entries(unsafe { ctor_get(root, lean_rt::region::module_data::ENTRIES) })
                     });
-                    index.get(&name).copied()
+                    index.get(name).copied()
                 } else {
                     ir_entries(rt, i, &name)
                 }
@@ -5610,7 +5635,7 @@ fn server_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, view: usize) -> R<State> {
             Src::Build(n) => {
                 let text = rt.elab().m.st_ref().names.display(n);
                 match part {
-                    Some(part) => rt.host.exts.module_entries.get(&text).and_then(|entries| entries[part as usize].get(&name)).copied(),
+                    Some(part) => rt.host.exts.module_entries.get(&text).and_then(|entries| entries[part as usize].get(name)).copied(),
                     None => module_ir_entries(rt, &text, &name),
                 }
             }
@@ -5618,10 +5643,7 @@ fn server_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, view: usize) -> R<State> {
         fields.push(es.unwrap_or_else(empty_array_literal));
     }
     for &field in &fields { inc(field); }
-    let entries = State(lean_rt::prims::array::mk_array(&fields));
-    let state = imported_extension_state(rt, ext, entries)?;
-    rt.host.exts.server_states.insert(key, state.clone());
-    Ok(state)
+    Ok(State(lean_rt::prims::array::mk_array(&fields)))
 }
 
 fn state_from_array<C: Core>(rt: &mut Rt<H<C>>, ext: O, exts: O) -> R<State> {
@@ -7124,22 +7146,32 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_leve
         let (all, exported, meta) = unsafe { (*ctor_scalar(import, 1, 0) != 0, *ctor_scalar(import, 1, 1) != 0, *ctor_scalar(import, 1, 2) != 0) };
         list.push((native_name(&mut rt.host, module), exported, all, meta));
     }
-    rt.host.exts.import_roots += 1;
-    let root_name = lean_rt::images::mk_name(&format!("_leap_import_root_{}", rt.host.exts.import_roots));
-    let root = native_name(&mut rt.host, root_name);
-    dec(root_name);
-    let import_root = match rt.elab().m.import_root(root, &list, level != OLeanLevel::Private) {
-        Ok(r) => r,
-        Err(m) => {
-            let m = rt.elab().m.st_ref().names.display(m);
-            return fail(format!("unknown module '{m}': not among the build's modules"));
+    let key = (list, level == OLeanLevel::Private, trust_level, load_exts);
+    let env = match realize::reused_import_root(rt, &key, opts)? {
+        Some(env) => env,
+        None => {
+            rt.host.exts.import_roots += 1;
+            let root_name = lean_rt::images::mk_name(&format!("_leap_import_root_{}", rt.host.exts.import_roots));
+            let root = native_name(&mut rt.host, root_name);
+            dec(root_name);
+            let import_root = match rt.elab().m.import_root(root, &key.0, !key.1) {
+                Ok(r) => r,
+                Err(crate::core::ImportRootError::Unknown(m)) => {
+                    let m = rt.elab().m.st_ref().names.display(m);
+                    return fail(format!("unknown module '{m}': not among the build's modules"));
+                }
+                Err(crate::core::ImportRootError::Current(m)) => {
+                    let m = rt.elab().m.st_ref().names.display(m);
+                    return fail(format!("importModules: the imports reach {m}, the module the program is"));
+                }
+            };
+            let names = |rt: &mut Rt<H<C>>, v: &[(Name, bool)]| -> Vec<(String, bool)> {
+                v.iter().map(|&(n, private)| (rt.elab().m.st_ref().names.display(n), private)).collect()
+            };
+            let (view, order) = (names(rt, &import_root.view), names(rt, &import_root.order));
+            realize::import_root_environment(rt, root, import_root.environment, &view, &order, key, opts)?
         }
     };
-    let names = |rt: &mut Rt<H<C>>, v: &[(Name, bool)]| -> Vec<(String, bool)> {
-        v.iter().map(|&(n, private)| (rt.elab().m.st_ref().names.display(n), private)).collect()
-    };
-    let (view, order) = (names(rt, &import_root.view), names(rt, &import_root.order));
-    let env = realize::import_root_environment(rt, root, import_root.environment, &view, &order, trust_level, opts, load_exts)?;
     Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(unsafe { Obj::from_raw(env) }))
 }
 

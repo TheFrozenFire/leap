@@ -15,6 +15,8 @@ pub(super) struct Scopes {
     expired: Rc<std::cell::RefCell<Vec<usize>>>,
     retired: Rc<std::cell::RefCell<Vec<Rc<Context>>>>,
     imported: FxHashMap<u32, State>,
+    /// The import roots programs' `importModules` made, by their imports ([`ImportKey`]): kept for the process.
+    import_roots: FxHashMap<ImportKey, Rc<Context>>,
     /// The realization contexts `enableRealizationsForConst` made for the module's constants when they were declared, by
     /// constant, kept with their memo for the rest of the module: the environments the native elaborator gives Lean
     /// code later do not carry them.
@@ -54,6 +56,9 @@ struct Context {
     view: View,
     epoch: usize,
     template: State,
+    /// Whether the context's extensions have their imported states: all but an import root's that a program's
+    /// `importModules` made without `loadExts`, whose extensions have their initial states, as Lean's do.
+    extensions_loaded: bool,
     /// The extension states built in the context because its view lacks them, by extension index: its view and
     /// records are frozen, so each is built once.
     built: std::cell::RefCell<FxHashMap<usize, State>>,
@@ -420,6 +425,20 @@ pub(super) fn active_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> Op
     (context.module == module).then(|| State(frozen_environment(rt, id, context.template.0, context.epoch)))
 }
 
+/// Whether context `id` is of an import root's environment ([`import_root_environment`]): the root's own, or a branch
+/// Lean code made of it, of the root's module.
+pub(super) fn in_import_root<C: Core>(rt: &Rt<H<C>>, id: usize) -> bool {
+    if id == 0 { return false; }
+    let module = rt.host.exts.realizations.context(id).module;
+    rt.host.exts.realizations.import_roots.values().any(|c| c.module == module)
+}
+
+/// Whether the running context's extensions have their imported states ([`Context::extensions_loaded`]).
+pub(super) fn extensions_loaded<C: Core>(rt: &Rt<H<C>>) -> bool {
+    let id = rt.host.exts.realizations.active;
+    id == 0 || rt.host.exts.realizations.context(id).extensions_loaded
+}
+
 pub(in crate::elab::lean_meta) fn cell_context<C: Core>(rt: &Rt<H<C>>) -> usize { rt.host.exts.realizations.invocation }
 
 pub(super) fn with_epoch_data(env: O, epoch: usize) -> usize { scope(env) << SCOPE_BITS | epoch }
@@ -545,7 +564,7 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool, template: 
     let epoch = env_epoch(env);
     let realization_barriers = if imported { Vec::new() } else { rt.elab().realization_barriers.clone() };
     Ok(register_context(rt, |_slot| Context { module, module_file, native, records, view, realization_barriers,
-        epoch, template, built: Default::default(), _slot }))
+        epoch, template, extensions_loaded: true, built: Default::default(), _slot }))
 }
 
 /// A new context in a free slot of the registry, which holds it weakly.
@@ -567,10 +586,11 @@ fn register_context<C: Core>(rt: &mut Rt<H<C>>, context: impl FnOnce(ContextSlot
 /// the root's imports' (as `freeze_context` makes the imported view of the current module), with the records of the
 /// modules it sees and no extension state yet, which it builds in itself (`context_state`). Its header has the trust
 /// level `trust_level` and no main module, and its realizations the options `opts` (borrowed). With `load_exts`, the
-/// `[init]` declarations of the build's modules it imports run first, as Lean's `runInitAttrs` does at import.
-#[allow(clippy::too_many_arguments)]
+/// `[init]` declarations of the build's modules it imports run first, as Lean's `runInitAttrs` does at import, and its
+/// extensions have their imported states; without, their initial states.
 pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, native: crate::meta::realize::Environment,
-    view: &[(String, bool)], order: &[(String, bool)], trust_level: u32, opts: O, load_exts: bool) -> R<O> {
+    view: &[(String, bool)], order: &[(String, bool)], key: ImportKey, opts: O) -> R<O> {
+    let (trust_level, load_exts) = (key.2, key.3);
     let header = unsafe {
         let h = copy_ctor(header(rt, root)?.0);
         dec(ctor_get(h, 0));
@@ -603,6 +623,8 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     root_view.scope_seen = Default::default();
     root_view.record_module = None;
     root_view.layers_ready = false;
+    // The root has no constants of its own: the build module's added ones are not its.
+    root_view.added_at = Default::default();
     let seen: FxHashSet<&str> = view.iter().map(|(m, _)| m.as_str()).collect();
     let mut records = super::super::RECORDS.with(|r| r.borrow().clone());
     records.retain(|m, _| seen.contains(m.as_str()));
@@ -614,30 +636,45 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     let epoch = rt.host.exts.current_epoch;
     let module_file = rt.elab().module_file;
     let context = register_context(rt, |_slot| Context { module: root, module_file, native, records, view: root_view,
-        realization_barriers: Vec::new(), epoch, template, built: Default::default(), _slot });
+        realization_barriers: Vec::new(), epoch, template, extensions_loaded: load_exts, built: Default::default(), _slot });
+    let env = State(root_environment(rt, &context, opts)?);
+    rt.host.exts.realizations.import_roots.insert(key, context.clone());
+    if load_exts {
+        with_scope(rt, context._slot.id, |rt| run_initializers(rt, root))?;
+    }
+    Ok(env.into_object())
+}
+
+/// The imports of a program's `importModules` that name its import root: each import (module, public, all, meta),
+/// whether at the private level, the trust level and whether with the extensions.
+pub(super) type ImportKey = (Vec<(Name, bool, bool, bool)>, bool, u32, bool);
+
+/// The environment of the import root of `key` a program's `importModules` made before, if any, with the realization
+/// options `opts` (borrowed): the import of the same modules again, at the same level and trust, with or without the
+/// extensions as before, is the same context.
+pub(super) fn reused_import_root<C: Core>(rt: &mut Rt<H<C>>, key: &ImportKey, opts: O) -> R<Option<O>> {
+    let Some(context) = rt.host.exts.realizations.import_roots.get(key).cloned() else { return Ok(None) };
+    root_environment(rt, &context, opts).map(Some)
+}
+
+/// A new environment of import root context `context`, as `finalizeImport` makes one: of its own realization context,
+/// of its frozen self, the options `opts` (borrowed) and an empty realization map.
+fn root_environment<C: Core>(rt: &mut Rt<H<C>>, context: &Rc<Context>, opts: O) -> R<O> {
     let id = context._slot.id;
-    // As `finalizeImport` makes it: the environment's own realization context, of its frozen self, its options and an
-    // empty realization map.
     let f = rt.host.fns.realization_helpers[1];
     let map = helper(rt, f, &[bx(0)])?;
-    let saved = frozen_environment(rt, id, context.template.0, epoch);
+    let saved = frozen_environment(rt, id, context.template.0, context.epoch);
     inc(opts);
     inc(map);
     let realization = mk(0, &[saved, opts, unsafe { alloc_cell(REF, map, bx(0)) }], 0);
-    let env = unsafe {
-        let env = frozen_environment(rt, id, context.template.0, epoch);
+    Ok(unsafe {
+        let env = frozen_environment(rt, id, context.template.0, context.epoch);
         dec(ctor_get(env, 5));
         ctor_set(env, 5, some(realization));
         dec(ctor_get(env, 6));
         ctor_set(env, 6, map);
         env
-    };
-    let env = State(env);
-    if load_exts {
-        with_scope(rt, id, |rt| run_initializers(rt, root))?;
-    }
-    drop(context);
-    Ok(env.into_object())
+    })
 }
 
 /// The environment fields not supplied by the saved native view. The template stays internal until
