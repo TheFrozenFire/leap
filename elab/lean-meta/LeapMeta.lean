@@ -254,7 +254,8 @@ def setMessage (log : MessageLog) (i : Nat) (m : Message) : MessageLog :=
 
 /-- Start runtime imports with the toolchain search path and the modules whose image initializers have run. -/
 def initRuntime (initializedModules : Array Name) : IO Unit := do
-  Lean.initSearchPath (← getBuildDir)
+  -- The host points IO.appPath at the installed toolchain, including during a stage-0 build.
+  searchPathRef.set (← addSearchPathFromEnv [(← getBuildDir) / "lib" / "lean"])
   interpretedModInits.modify fun s => initializedModules.foldl (·.insert ·) s
 
 /-- A logged message's severity (0 information, 1 warning, 2 error), line, column, end position, error name
@@ -650,6 +651,7 @@ inductive NativeMsg where
   | level (l : Level)
   | exprList (es : Array Expr)
   | exprDiff (before : String) (lhs : Expr) (between : String) (rhs : Expr)
+  | levelList (ls : Array Level)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -693,6 +695,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
     pure <| MessageData.ofLazyM (es := #[lhs, rhs]) do
       let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
       return m!"{before}{indentExpr lhs}{between}{indentExpr rhs}"
+  | .levelList ls => pure (Lean.toMessageData ls.toList)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -1523,6 +1526,11 @@ def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
   runFrame s do
     let stx ← withOptions (pp.mvars.set · false) <| PrettyPrinter.delab value
     pure (← PrettyPrinter.ppCategory `term stx).pretty
+
+/-- The term as it appears in diagnostics and trace tables. -/
+def diagnosticTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
+  runFrame s do
+    pure (← ppExpr value).pretty
 
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
