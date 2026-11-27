@@ -104,7 +104,7 @@ A shared kernel for all lanes is (c) on the kernel side alone. It would need the
 2. **The kernel workers' heaps.** The workers map the dependency set's kernel image for random access (Aeneas: 0.49 → 0.07 GiB of Pss over 8 workers). The kernel's counters account for about 75 MB of a worker's ~0.15 GiB of heap: decoded image pages 33 MB, decoded term-hint buckets 25 MB, the views' registry 10 MB, NbE stores 2 MB, with the base term index read in place from the image. Collecting the worker's freed memory after each module leaves its heap unchanged, and its term-conversion memo is empty, so the other ~70 MB is in structures no counter covers yet.
 3. **Cheaper imports** (the artifacts worker). A restore retains only ~140 KiB of state, so restores are not what lanes accumulate: returning ingest's transient memory after each restore leaves the peak unchanged. Step 3 is the gate for step 5's speed instead. A restore costs 48 M (Aeneas), 70 M (CompPoly) and 113 M (CompStark) instructions today. With a process per module, every module restores its project closure: 59, 29 and 39 modules on average. That would add 83%, 60% and 33% of today's instructions. A binary terms section, interned without parsing, is the first cut; the target is a tenth of today's cost per restore.
 4. **A shared term index for imported segments** (the artifacts worker and build-speed), if step 3's per-process index entries are a large share of a module's import cost.
-5. **A process per module from the zygote** (build-speed). A lane's process builds one module and ends, and the build forks the lane afresh for its next one, so nothing outlives its module. Its import cost is what steps 3 and 4 bring down.
+5. **A process per module from the zygote** (build-speed). A lane's process builds one module and ends, and the build forks the lane afresh for its next one, so nothing outlives its module. Between forks the zygote installs each published module that an unbuilt module imports, once, and its kernel worker installs the module's kernel section; it then forks a lane for a ready module whose imports it holds, and a kernel worker for that lane from its own. A build restores each module once, in the zygote, instead of each process restoring its imports' closure.
 
 Step 5 is where the memory goes. One process building a whole project already peaks at stock's Pss or under: Aeneas 4.73 GiB (stock 4.75), CompPoly 6.15 (6.83), CompStark 6.59 (10.33), at 2.2-3.4× stock's wall time. Eight lanes multiply what a long-lived process keeps: one process grows to 3.3-4.1 GiB by the end of a build, while a module's own working set, its peak above the process's state when it starts, is small:
 
@@ -122,13 +122,21 @@ A process per module, measured: full 8-lane builds on one xlarge, measured build
 | CompPoly | 14.81 → 6.95 | 94 → 148 | 1,617 → 3,204 G | 306 → 434 G | 6.83, 202 |
 | CompStark | 16.89 → 10.82 | 152 → 166 | 2,072 → 3,048 G | 567 → 608 G | 10.33, 222 |
 
-The peak falls by 36-53% and the wall time stays under stock's, but a build restores 8,000-16,000 modules (each process its imports' closure) where long-lived lanes restored 1,000-1,900. That is the instructions' growth. A restore costs 55 M instructions: the meta layer's Lean view of the module (realizations.end_module, 16-32 M, growing with the project modules in view), the kernel's import (9 M), the engine's module view (7 M), terms (8 M) and records (2 M). The import is the critical path to stock's peak and wall on every project, Aeneas's first.
+The peak falls by 36-53% and the wall time stays under stock's, but in that form each process restored its imports' closure: a build restored 8,000-16,000 modules where long-lived lanes restored 1,000-1,900, which is the instructions' growth. The zygote's installs bring that back to one restore per module and the zygote's kernel worker to one kernel import per module. On a large VM (8 cores, measured build, every module compatible), process per module with restores in each process → with the zygote's installs → with the zygote's kernel worker:
+
+| | wall (s) | instructions | 8-core span | peak Pss (GiB) |
+|---|---|---|---|---|
+| Aeneas | 298 → 189 → 139 | 2,074 → 1,645 → 1,417 G | 527 → 435 → 373 G | 7.20 → 6.82 → 6.10 |
+| CompPoly | 435 → 402 → 249 | 3,168 → 2,628 → 2,328 G | 502 → 449 → 387 G | 7.83 → 7.91 → 7.56 |
+
+Aeneas's span is its critical path, a chain of modules elaborated and compiled one after another. With the kernel worker forked, the kernel workers hold 0.3 GiB of Aeneas's peak instead of 1.2 GiB; the peak (6.0 GiB, near the build's end) is the lanes' anonymous memory, 0.3 GiB each, and 2.4 GiB of mapped files: the dependency set's artifacts and snapshot, Lean core's .olean images, native code and the term index.
 
 Option (c) is not proposed: it reaches the same memory as (a)+(b) at the largest cost and loses per-module crash isolation.
 
 ## Open measurements
 
-- Each project's peak Pss and wall, median and spread over three alternating runs against stock's, sampled every 0.5 s (`bench/memory-census/peaks.sh`): CompPoly and CompStark are within 2-5% of stock's peak in single runs, on both sides of it.
+- Each project's peak Pss and wall, median and spread over three alternating runs against stock's, sampled every 0.5 s (`bench/memory-census/peaks.sh`). With the zygote's installs, before its kernel worker: Aeneas 6.40 GiB (6.27-7.34) against stock's 4.79, wall 84 s against 133; CompPoly 8.20 (8.01-9.38) against 7.40 (7.13-7.46), wall 129 s against 176.
+- What a lane's 0.3 GiB of anonymous memory at Aeneas's peak is made of, and which of the mapped files' 2.4 GiB a module needs.
 - The kernel worker's ~70 MB of heap outside every counter (step 2).
 - Step 3's restore instructions per module, by part, against the target of a tenth of today's.
 - The copied zygote pages after each overlay of step 1.
