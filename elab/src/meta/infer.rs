@@ -92,18 +92,11 @@ impl Meta {
     fn infer_go(&mut self, e: Expr) -> R<Expr> {
         match self.st.get(e) {
             E::BVar(_) => err("unexpected bound variable"),
-            // `inferFVarType`: the declaration in the current local context.
-            E::FVar(x) if !self.ctx_contains(self.lctx, x) => {
-                if self.fvars[x as usize].home != super::UNDECLARED && let Some(path) = std::env::var_os("LEAP_PROBE_FVAR") {
-                    use std::io::Write;
-                    let bt = std::backtrace::Backtrace::force_capture().to_string();
-                    let frames: Vec<&str> = bt.lines().filter(|l| l.contains("leap_elab::")).take(40).collect();
-                    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
-                    writeln!(f, "PROBE\n{}\nEND", frames.join("\n")).unwrap();
-                }
-                err(format!("unknown free variable `{}`", self.st.names.display(self.fvars[x as usize].name)))
-            }
-            E::FVar(x) => Ok(self.fvars[x as usize].ty),
+            // `inferFVarType`: the declaration of the Lean free variable in the current local context.
+            E::FVar(x) => match self.local_fvar(self.lctx, x) {
+                Some(y) => Ok(self.fvars[y as usize].ty),
+                None => err(format!("unknown free variable `{}`", self.st.names.display(self.fvars[x as usize].name))),
+            },
             E::MVar(m) if !self.mvars[m as usize].declared() => {
                 err(format!("unknown metavariable '?{}'", self.st.names.display(self.mvars[m as usize].user_name)))
             }

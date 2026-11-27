@@ -1698,3 +1698,9 @@ fn extra_mod_uses_of_simp_sets_and_attributes() {
         ("CompPoly", include_str!("fixtures/extra_mod_uses_simp_set.lean")),
     ]);
 }
+
+/// `inferType` of a free variable outside the local context throws: a variable that escaped its `withLetDecl` has no type.
+#[test]
+fn infer_fvar_scope() {
+    check_project(&[("Aeneas", include_str!("fixtures/infer_fvar_scope.lean"))]);
+}
