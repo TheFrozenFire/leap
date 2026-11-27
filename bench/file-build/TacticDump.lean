@@ -21,7 +21,7 @@ partial def hasKind (s : Syntax) (kind : Name) : Bool :=
 def localSyntax (s : Syntax) : Bool :=
   [`Lean.Parser.Command.macro_rules, `Lean.Parser.Command.macro, `Lean.Parser.Command.notation,
    `Lean.Parser.Command.mixfix, `Lean.Parser.Command.syntax, `Lean.Parser.Command.elab_rules,
-   `Lean.Parser.Command.elab].contains s.getKind
+   `Lean.Parser.Command.elab, `Mathlib.Notation3.notation3].contains s.getKind
   && hasAtom s "local"
 
 def goals (ctx : ContextInfo) (mctx : MetavarContext) (gs : List MVarId) : IO String := do
