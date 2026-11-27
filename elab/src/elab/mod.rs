@@ -3024,13 +3024,26 @@ impl<C: Core> Elab<C> {
             if self.effects.entries.contains(r) || self.new_entries.contains(r) {
                 continue;
             }
-            match entry {
-                RealizationRecord::Installed(r) => {
-                    self.m.add_entry(r);
-                    self.effects.entries.push(r.clone());
-                }
-                RealizationRecord::Pending(r) => self.pend_entry(r.clone()),
+            self.install_realization_record(entry);
+        }
+    }
+
+    /// Copy the records of the memo keyed on `n` into the current layer, for an environment that sees none of the
+    /// layers holding them (`Environment.replayConsts` onto an environment the realization's branch is not on).
+    pub(in crate::elab) fn copy_realization_records(&mut self, n: Name) {
+        let Some(realization) = self.realized_by.get(&n) else { return };
+        for entry in realization.records.clone().iter() {
+            self.install_realization_record(entry);
+        }
+    }
+
+    fn install_realization_record(&mut self, entry: &RealizationRecord) {
+        match entry {
+            RealizationRecord::Installed(r) => {
+                self.m.add_entry(r);
+                self.effects.entries.push(r.clone());
             }
+            RealizationRecord::Pending(r) => self.pend_entry(r.clone()),
         }
     }
 
