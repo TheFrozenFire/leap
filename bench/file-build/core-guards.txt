@@ -34,3 +34,6 @@ Lean.Widget.InteractiveGoal
 Lean.Widget.InteractiveDiagnostic
 Lean.Widget.UserWidget
 Lean.Server.FileWorker.WidgetRequests
+Mathlib.Tactic.Widget.SelectPanelUtils
+Mathlib.Tactic.Widget.Calc
+Mathlib.Algebra.Group.Monoid
