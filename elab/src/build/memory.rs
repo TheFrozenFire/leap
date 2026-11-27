@@ -307,3 +307,39 @@ mod tests {
         }
     }
 }
+
+/// Drop this process's page-table entries of the file pages it has mapped privately and not copied on write, before
+/// it forks: a forked process inherits the entries of every mapping that holds a copied page, and so has resident each
+/// page its parent ever read there, and the parent keeps those it read once, such as its images' at startup. The pages
+/// stay in the page cache, and a later read faults them back.
+pub(crate) fn release_file_pages() {
+    use std::os::unix::fs::FileExt;
+    const PAGE: usize = 4096;
+    const CHUNK: usize = 1 << 16;
+    let maps = std::fs::read_to_string("/proc/self/maps").expect("/proc/self/maps");
+    let pagemap = std::fs::File::open("/proc/self/pagemap").expect("/proc/self/pagemap");
+    let mut entries = Vec::new();
+    for line in maps.lines() {
+        let mut words = line.split_whitespace();
+        let (Some(range), Some(perms), Some(_), Some(_), Some(inode)) = (words.next(), words.next(), words.next(), words.next(), words.next()) else { continue };
+        // Private file mappings: a shared one's entries are not inherited.
+        if inode == "0" || !perms.ends_with('p') { continue; }
+        let (a, b) = range.split_once('-').expect("a mapping's range");
+        let (a, b) = (usize::from_str_radix(a, 16).expect("a mapping's start"), usize::from_str_radix(b, 16).expect("a mapping's end"));
+        for chunk in (a..b).step_by(CHUNK * PAGE) {
+            let pages = ((b - chunk) / PAGE).min(CHUNK);
+            entries.resize(pages * 8, 0u8);
+            if pagemap.read_exact_at(&mut entries, (chunk / PAGE * 8) as u64).is_err() { break; }
+            // Present (bit 63) and a file page (bit 61), not a copied one.
+            let file = |k: usize| u64::from_le_bytes(entries[k * 8..k * 8 + 8].try_into().unwrap()) >> 61 & 0b101 == 0b101;
+            let mut k = 0;
+            while k < pages {
+                if !file(k) { k += 1; continue; }
+                let start = k;
+                while k < pages && file(k) { k += 1; }
+                let released = unsafe { libc::madvise((chunk + start * PAGE) as *mut libc::c_void, (k - start) * PAGE, libc::MADV_DONTNEED) };
+                assert_eq!(released, 0, "release mapped file pages: {}", std::io::Error::last_os_error());
+            }
+        }
+    }
+}
