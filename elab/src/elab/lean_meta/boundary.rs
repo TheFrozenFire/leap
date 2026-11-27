@@ -2755,7 +2755,7 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], o: crate::meta::binding::Bindi
         let first = entered_try!(rt, a[ctx + 1] as O, old, super::nat::<usize>(unsafe { ctor_get(ngen, 1) }, "name generator index out of range"));
         for i in before..after {
             inc(prefix);
-            let name = lean_rt::name::mk_cached_name_num(prefix, first + i - before);
+            let name = lean_rt::name::mk_name_num(prefix, first + i - before);
             rt.host.hs.binding_mvar_name(i as u32, name);
         }
         entered_try!(rt, a[ctx + 1] as O, old, advance_ngen(rt, cs_ref, (after - before) as u64));
