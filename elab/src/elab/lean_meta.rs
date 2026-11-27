@@ -2306,6 +2306,13 @@ thread_local! {
     static INHERITED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Build the meta layer's import caches that depend only on the images (`env::build_image_caches`): in the build's
+/// zygote, before it forks.
+pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
+    let Some(mut meta) = Meta::enter(e) else { return };
+    env::build_image_caches(&mut meta.rt).unwrap_or_else(|e| panic!("the images' import caches: {}", e.0));
+}
+
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
 pub fn begin_learning() {
     INHERITED.with(|m| *m.borrow_mut() = file_mappings());

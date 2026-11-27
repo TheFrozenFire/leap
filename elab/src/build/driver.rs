@@ -372,6 +372,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         crate::elab::lean_meta::freeze_import_layers();
+        crate::elab::lean_meta::build_image_caches(&mut cx.e);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, project, lanes, &mut held);
         let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
