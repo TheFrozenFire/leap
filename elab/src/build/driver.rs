@@ -533,6 +533,11 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             s
         };
         held.present[k] = matches!(s, Status::Built { .. });
+        // A build with no stock reference stands nothing in: a module that failed is discarded, and its importers are
+        // blocked.
+        if cx.reference.is_none() && matches!(s, Status::Failed { .. }) {
+            discard_build(&mut cx, m, start);
+        }
         let mut stood_in = None;
         // A probe's own module reports its failure; its imports without source are stock's. A build with no stock
         // reference has no stand-in: its importers are blocked.
@@ -1244,6 +1249,26 @@ fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, sta
     result
 }
 
+/// Discard the failed build of module `m`, whose constants start at `start` in the environment: its kernel module
+/// transaction, its records and its constants.
+fn discard_build(cx: &mut Cx, m: &str, start: usize) {
+    if let Some(kernel) = &mut cx.e.m.kernel {
+        kernel.rollback_module().expect("rollback the kernel module transaction");
+    }
+    crate::elab::lean_meta::drop_records(m);
+    forget_since(&mut cx.e.m, start);
+}
+
+/// Forget the environment's constants from the `start`-th on: a module's partial build.
+fn forget_since(meta: &mut crate::meta::Meta, start: usize) {
+    let partial: Vec<crate::name::Name> = meta.env.since(start).map(|c| c.name).collect();
+    for n in partial {
+        meta.env.forget(n);
+        meta.env.wf.remove(&n);
+        meta.env.structural.remove(&n);
+    }
+}
+
 /// Stand stock's export of module `m` (the `stock`-th module there, `visibility` its exported part) in for ours, which
 /// failed: the constants our build of it added from the environment's `start`-th on are dropped from the index (the
 /// kernel's module transaction has been rolled back), and a stand-in module (`Modules::stand_in`) gets stock's
@@ -1255,13 +1280,8 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     crate::elab::lean_meta::drop_records(m);
     // The module's view, whether or not a build of it entered it first (a toolchain module, a fault replayed).
     enter_module(cx, m);
+    forget_since(&mut cx.e.m, start);
     let meta = &mut cx.e.m;
-    let partial: Vec<crate::name::Name> = meta.env.since(start).map(|c| c.name).collect();
-    for n in partial {
-        meta.env.forget(n);
-        meta.env.wf.remove(&n);
-        meta.env.structural.remove(&n);
-    }
     let name = crate::meta::discr::parse_name(&mut meta.st.names, m);
     let modules = meta.modules.as_ref().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");

@@ -3633,8 +3633,19 @@ def sourceText : String := include_str "LeapMeta.lean"
 
 /-! Code generation: Lean's compiler on the build's own declarations, and the IR the interpreter runs. -/
 
+/-- The deriving handlers Lean's own initialization registers: `derivingHandlersRef` once the toolchain's builtin
+initializers ran. This module's builtin initializers run after those of the `Lean` it imports, and before any module's
+`initialize`, which registers a project's handlers. -/
+builtin_initialize toolchainDerivingHandlers : NameMap (List Lean.Elab.DerivingHandler) ← Lean.Elab.derivingHandlersRef.get
+
+/-- Whether class `className`'s deriving handlers are the toolchain's alone, so that the native ports of them stand in
+for `applyDerivingHandlers`: `registerDerivingHandler` puts a project's before them. -/
+def derivingHandlersAreToolchain (className : Name) : IO Bool := do
+  let count (handlers : NameMap (List Lean.Elab.DerivingHandler)) := (handlers.find? className).map List.length
+  return count (← Lean.Elab.derivingHandlersRef.get) == count toolchainDerivingHandlers
+
 /-- Lean's deriving handlers for class `className` on the types `typeNames` (`applyDerivingHandlers`), as a command:
-those of a class without a native port, a project's own among them. -/
+those of a class without a native port, or with a project's handlers. -/
 def derivingCommand (className : Name) (typeNames : Array Name) : Command.CommandElab := fun _ =>
   Lean.Elab.applyDerivingHandlers className typeNames
 

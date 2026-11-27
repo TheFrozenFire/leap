@@ -1394,6 +1394,18 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    /// `elabHeaders` elaborates a hole at the declaration value's reference when the result type is omitted.
+    pub(super) fn elab_def_header_type(&mut self, ty: Option<&Syntax>, value: &Syntax) -> R<Expr> {
+        match ty {
+            Some(ty) => self.elab_type(ty),
+            None => {
+                let token = Syntax::with_info(crate::syntax::Node::Atom("_".into()), value.synth_info());
+                let hole = Syntax::node(self.k.hole, vec![token]);
+                self.elab_type(&hole)
+            }
+        }
+    }
+
     /// Lean's `runTermElabM` runs the declaration inside the successful
     /// `withAutoBoundImplicit` pass for its section variables.
     pub(super) fn with_section_vars<T>(&mut self, vars: &[Var], f: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
@@ -1437,10 +1449,7 @@ impl<C: Core> Elab<C> {
         let short = [self.decl_short];
         let (((binder_ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound_forbidding(&short, |me| me.elab_binders_ex_then(&binders, |me, xs| {
             let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
-            let ty = match &ty_stx {
-                Some(t) => me.elab_type(t)?,
-                None => me.m.new_type_mvar(),
-            };
+            let ty = me.elab_def_header_type(ty_stx.as_ref(), val)?;
             me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
             me.synthesize(Postpone::No)?;
             Ok(((binder_ids, bfvars), ty))

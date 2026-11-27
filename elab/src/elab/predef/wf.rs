@@ -778,7 +778,7 @@ impl<C: Core> Elab<C> {
                 let (v, recorded) = v?;
                 me.m.meta_env_modified();
                 for (module, exported, meta) in recorded {
-                    me.record_extra_mod_use_core(module, exported, meta)?;
+                    me.copy_extra_mod_use(module, exported, meta)?;
                 }
                 Ok((v, made))
             })?;
