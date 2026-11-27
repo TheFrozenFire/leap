@@ -140,3 +140,22 @@ fn lean_example<C: Core>(host: &mut MetaHost<C>, e: &Example) -> Obj<MatchExampl
         Example::ArrayLit(es) => Obj::<MatchExample>::array_lit(Obj::<List<MatchExample>>::list_of(es.iter().map(|e| lean_example(host, e)))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn match_callbacks_have_their_typed_signatures() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = Meta::<crate::meta::Meta>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let render = fun(rt, "Leap.throwStuckMatch");
+            let _: Fun<(Obj<FrameSpec>, Obj<MatchProblem>, Erased), Obj> = rt.typed_fn(render);
+            let get = fun(rt, "Lean.LocalContext.get!");
+            let _: Fun<(Obj, Obj<lean::FVarId>), Obj> = rt.typed_fn(get);
+        }).unwrap().join().unwrap();
+    }
+}
