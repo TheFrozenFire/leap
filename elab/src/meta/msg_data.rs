@@ -12,6 +12,8 @@ pub enum MsgData {
     Expr(Expr),
     /// `MessageData.ofLevel`.
     Level(crate::level::Level),
+    /// `MessageData.ofList` over universe levels.
+    LevelList(Vec<crate::level::Level>),
     /// `MessageData.ofGoal` of a metavariable.
     Goal(u32),
     /// `MessageData.ofConstName`.
@@ -176,6 +178,7 @@ impl MsgData {
         match self {
             MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::InlineExprTrailing(e) | MsgData::Indent(e) => out.push(*e),
             MsgData::Level(l) => out.push(st.sort(*l)),
+            MsgData::LevelList(ls) => out.extend(ls.iter().map(|&l| st.sort(l))),
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
             MsgData::ExprDiff { lhs, rhs, .. } => out.extend([*lhs, *rhs]),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
@@ -205,6 +208,16 @@ impl MsgData {
             MsgData::Captured(msg) => out.push_str(msg.formatted().expect("a captured message is formatted before rendering (`Elab::msg`)")),
             MsgData::Expr(e) => out.push_str(&show(*e)),
             MsgData::Level(l) => out.push_str(&st.lv.display(names, *l)),
+            MsgData::LevelList(ls) => {
+                out.push('[');
+                for (i, &l) in ls.iter().enumerate() {
+                    if i != 0 {
+                        out.push_str(", ");
+                    }
+                    out.push_str(&st.lv.display(names, l));
+                }
+                out.push(']');
+            }
             MsgData::InlineExpr(e) => {
                 out.push_str(" `");
                 out.push_str(&show(*e));

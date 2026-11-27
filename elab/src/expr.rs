@@ -399,6 +399,9 @@ struct Slab<T: Copy> {
     persistent_capacity: usize,
     /// Largest local prefix truncated since unused pages were returned to the OS.
     truncated: usize,
+    /// Where the file-backed part of the persistent region starts, in bytes, once it has one: the pages before are the
+    /// anonymous memory the first backing found written.
+    backed_from: Option<usize>,
 }
 
 /// The owner of a slab reservation. A persisted prefix keeps it mapped after the writer leaves.
@@ -441,7 +444,7 @@ impl<T: Copy> Slab<T> {
         };
         assert!(p != libc::MAP_FAILED, "mapping the term store");
         let ptr = p.cast::<T>();
-        Slab { mapping: std::sync::Arc::new(SlabMapping { ptr, bytes }), ptr, len: 0, plen: 0, persistent_capacity, truncated: 0 }
+        Slab { mapping: std::sync::Arc::new(SlabMapping { ptr, bytes }), ptr, len: 0, plen: 0, persistent_capacity, truncated: 0, backed_from: None }
     }
     #[inline(always)]
     fn at(&self, i: usize) -> &T {
@@ -482,34 +485,41 @@ impl<T: Copy> Slab<T> {
         self.persistent_capacity * std::mem::size_of::<T>()
     }
 
-    /// Back the persistent region with `file` from `offset`, which first gets a copy of the entries persisted so far.
-    fn map_persisted(&mut self, file: &std::fs::File, offset: usize) -> std::io::Result<()> {
+    /// Back the persistent region from the page that holds its next entry on with `file`, at the same position from
+    /// `offset`, which first gets a copy of the entries persisted on that page. The pages before keep their mapping: in a
+    /// process forked from one that backed them, the parent's file, which the two share.
+    fn map_persisted(&mut self, file: &std::fs::File, offset: usize, page: usize) -> std::io::Result<()> {
         use std::os::{fd::AsRawFd, unix::fs::FileExt};
         assert!(std::sync::Arc::get_mut(&mut self.mapping).is_some(), "mapping a slab with live readers");
+        let end = self.plen * std::mem::size_of::<T>();
+        let from = end / page * page;
         // SAFETY: the `plen` entries from `LOCAL_CAP` are written, and their type is plain data.
-        let persisted = unsafe { std::slice::from_raw_parts(self.ptr.add(LOCAL_CAP).cast::<u8>(), self.plen * std::mem::size_of::<T>()) };
-        file.write_all_at(persisted, offset as u64)?;
-        // SAFETY: replace the persistent region of this slab's reservation with a mapping of the same contents.
+        let base = unsafe { self.ptr.add(LOCAL_CAP).cast::<u8>() };
+        let written = unsafe { std::slice::from_raw_parts(base.add(from), end - from) };
+        file.write_all_at(written, (offset + from) as u64)?;
+        let bytes = self.persisted_capacity_bytes() - from;
+        // SAFETY: replace the persistent region of this slab's reservation from `from` with a mapping of the same contents.
         let mapped = unsafe {
-            libc::mmap(self.ptr.add(LOCAL_CAP).cast(), self.persisted_capacity_bytes(),
-                libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED,
-                file.as_raw_fd(), offset as libc::off_t)
+            libc::mmap(base.add(from).cast(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED,
+                file.as_raw_fd(), (offset + from) as libc::off_t)
         };
         if mapped == libc::MAP_FAILED { return Err(std::io::Error::last_os_error()); }
         // A sparse lookup of an old expression should bring in its own page.
-        if unsafe { libc::madvise(mapped, self.persisted_capacity_bytes(), libc::MADV_RANDOM) } != 0 {
+        if unsafe { libc::madvise(mapped, bytes, libc::MADV_RANDOM) } != 0 {
             return Err(std::io::Error::last_os_error());
         }
+        self.backed_from.get_or_insert(from);
         Ok(())
     }
 
     fn release_persisted(&mut self, page: usize) {
+        let Some(from) = self.backed_from else { return };
         let end = self.plen * std::mem::size_of::<T>() / page * page;
-        if end == 0 { return; }
-        // SAFETY: the slab's persistent region is file-backed. Releasing its page mappings
-        // leaves the stored entries in the file so their IDs and values remain valid.
+        if end <= from { return; }
+        // SAFETY: these pages of the slab's persistent region are file-backed. Releasing their page mappings leaves the
+        // stored entries in the file so their IDs and values remain valid.
         let result = unsafe {
-            libc::madvise(self.ptr.add(LOCAL_CAP).cast(), end, libc::MADV_DONTNEED)
+            libc::madvise(self.ptr.add(LOCAL_CAP).cast::<u8>().add(from).cast(), end - from, libc::MADV_DONTNEED)
         };
         assert_eq!(result, 0, "release persisted term pages: {}", std::io::Error::last_os_error());
     }
@@ -1115,9 +1125,9 @@ impl Exprs {
         self.kvs.truncate(k);
     }
 
-    /// Back persisted file-build terms with an unlinked file of this process's own, holding those persisted so far, so
-    /// old proof pages can be reclaimed. A lane forked from the process that loaded the dependencies backs them afresh,
-    /// so that neither writes the other's file.
+    /// Back the terms this process persists from now on with an unlinked file of its own, so old proof pages can be
+    /// reclaimed. A lane forked from the process that loaded the dependencies backs its own this way, so that neither
+    /// writes the other's file, and shares the pages of those persisted before the fork with it.
     pub(crate) fn back_persisted_terms(&mut self, dir: &std::path::Path) -> std::io::Result<()> {
         use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
@@ -1132,8 +1142,8 @@ impl Exprs {
         let file = unsafe { std::fs::File::from_raw_fd(fd) };
         std::fs::remove_file(std::ffi::OsStr::from_bytes(&name[..name.len() - 1]))?;
         file.set_len((properties + self.properties.persisted_capacity_bytes()) as u64)?;
-        self.nodes.map_persisted(&file, 0)?;
-        self.properties.map_persisted(&file, properties)?;
+        self.nodes.map_persisted(&file, 0, page)?;
+        self.properties.map_persisted(&file, properties, page)?;
         self.persistent_page_size = Some(page);
         Ok(())
     }

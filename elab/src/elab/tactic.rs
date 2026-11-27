@@ -132,7 +132,7 @@ impl<C: Core> Elab<C> {
             self.set_exporting(false);
         }
         let r = (|| {
-            let remaining = self.tactic_run(goal, &by.arg(1), kind)?;
+            let remaining = self.tactic_run(goal, by, kind)?;
             if !remaining.is_empty() {
                 self.log_tactic_kind_error(by, kind)?;
                 self.report_unsolved_goals(&remaining)?;
@@ -181,10 +181,10 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `Tactic.run`: `code` on the goal `g` in a fresh tactic context (recovering, except an auto-param's block:
+    /// Lean's `Tactic.run`: the `by` block on the goal `g` in a fresh tactic context (recovering, except an auto-param's block:
     /// `maybeWithoutRecovery`), then the synthetic metavariables it left synthesized; the goals it leaves (also after
     /// `throwAbortTactic`).
-    fn tactic_run(&mut self, g: u32, code: &Syntax, kind: TacticKind) -> R<Goals> {
+    fn tactic_run(&mut self, g: u32, by: &Syntax, kind: TacticKind) -> R<Goals> {
         let saved_lctx = self.m.lctx();
         let saved_pending = std::mem::take(&mut self.pending);
         // The enclosing synthesis step's permission to run tactic blocks is not the tactic's: its
@@ -193,8 +193,15 @@ impl<C: Core> Elab<C> {
         let recover = !matches!(kind, TacticKind::AutoParam(_) | TacticKind::FieldAutoParam(..));
         let saved_recover = std::mem::replace(&mut self.tactic_recover, recover);
         let mut goals: Goals = vec![g];
+        let code = by.arg(1);
+        let by_token = by.arg(0);
         let r = self.with_err_to_sorry(recover, |me| {
-            me.with_reuse_context(code, |me| me.eval_tactic(code, &mut goals))?;
+            // The block and its keyword each show the tactic state, including a canonical synthetic `by`.
+            me.with_tactic_info(by, Name::ANON, &mut goals, |me, gs| {
+                me.with_tactic_info(&by_token, Name::ANON, gs, |me, gs| {
+                    me.with_reuse_context(&code, |me| me.eval_tactic(&code, gs))
+                })
+            })?;
             me.synthesize(Postpone::No)
         });
         self.tactic_recover = saved_recover;
@@ -341,16 +348,16 @@ impl<C: Core> Elab<C> {
         if !self.info.enabled {
             return f(self, goals);
         }
-        let before = goals.clone();
-        let dump_before = crate::tactic_dump::selected(stx).then(|| crate::tactic_dump::goals(self, &before));
-        let elaborator = super::info_tree::Elaborator::TacticKind(kind);
+        let before = super::info_tree::TacticState::capture(&mut self.m, goals.clone());
+        let dump_before = crate::tactic_dump::selected(stx).then(|| crate::tactic_dump::goals(self, &before.goals));
+        let elaborator = if kind.is_anon() { super::info_tree::Elaborator::Anonymous } else { super::info_tree::Elaborator::TacticKind(kind) };
         self.push_info_frame();
         let r = f(self, goals);
         self.prune(goals);
-        let after = goals.clone();
+        let after = super::info_tree::TacticState::capture(&mut self.m, goals.clone());
         let children = self.pop_info_frame();
-        let dump = dump_before.map(|before| (before, crate::tactic_dump::goals(self, &after)));
-        let info = super::info_tree::Info::Tactic { elaborator, stx: stx.clone(), goals_before: before, goals_after: after };
+        let dump = dump_before.map(|before| (before, crate::tactic_dump::goals(self, &after.goals)));
+        let info = super::info_tree::Info::Tactic { elaborator, stx: stx.clone(), before, after };
         if let Some((before, after)) = dump {
             let error = r.as_ref().err().map(|e| format!("{e:?}"));
             crate::tactic_dump::record(self, &info, before, after, error);
@@ -650,7 +657,7 @@ impl<C: Core> Elab<C> {
             let config = self.omega_config(&stx.arg(1), goals)?;
             // `omegaTactic`: all of `Init.Omega` is a dependency.
             let init_omega = self.m.n("Init.Omega");
-            self.record_extra_mod_use(init_omega, false);
+            self.record_extra_mod_use(init_omega, false)?;
             return self.tac_omega(goals, config);
         }
         if k == kk.tactic_rcases {
@@ -2332,7 +2339,7 @@ impl<C: Core> Elab<C> {
             me.record_macro_alternative(ext, "Init.Tactics")?;
             // `omegaTactic`: all of `Init.Omega` is a dependency.
             let init_omega = me.m.n("Init.Omega");
-            me.record_extra_mod_use(init_omega, false);
+            me.record_extra_mod_use(init_omega, false)?;
             me.tac_omega(gs, Default::default())
         })
     }

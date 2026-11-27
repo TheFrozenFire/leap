@@ -725,7 +725,7 @@ pub struct Exts {
     checked_env: Option<CheckedEnvironment>,
     /// The environment layers of native work Lean code entered that took records Lean code can still drop, each
     /// with the constants epoch of the Lean environment it is in (`bind_record_layer`).
-    record_layers: Shared<Vec<(RecordLayer, usize)>>,
+    record_layers: Shared<Vec<BoundRecordLayer>>,
     /// The last layer made, and the last one whose records are the module's (`settle_record_layers`).
     last_record_layer: RecordLayer,
     settled_record_layer: RecordLayer,
@@ -2393,6 +2393,7 @@ struct Forwarded {
 /// record layers they had taken up.
 pub struct ForwardedStart {
     base: ExtensionStates,
+    applied: Shared<realize::Retained<(O, usize)>>,
     carried: Shared<rustc_hash::FxHashSet<usize>>,
     scope_log: usize,
     scope_seen: Shared<FxHashMap<usize, usize>>,
@@ -2401,7 +2402,8 @@ pub struct ForwardedStart {
 
 pub fn forwarded_start<C: Core>(rt: &Rt<H<C>>) -> ForwardedStart {
     let exts = &rt.host.exts;
-    ForwardedStart { base: exts.base.clone(), carried: exts.carried.clone(), scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone(),
+    ForwardedStart { base: exts.base.clone(), applied: exts.applied.clone(), carried: exts.carried.clone(),
+        scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone(),
         layered_bases: exts.layered_bases.clone() }
 }
 
@@ -2421,6 +2423,7 @@ pub fn end_forwarded<C: Core>(rt: &mut Rt<H<C>>, mark: usize, env: O) {
     if let Some(f) = ended.into_iter().find(|f| !exts.sees_epoch(seen, f.epoch)) {
         let start = f.start;
         exts.base = start.base;
+        exts.applied = start.applied;
         exts.carried = start.carried;
         if exts.scope_log.len() > start.scope_log {
             exts.scope_log.truncate(start.scope_log);
@@ -2440,7 +2443,15 @@ pub(super) fn new_record_layer<C: Core>(rt: &mut Rt<H<C>>) -> RecordLayer {
 
 /// The records of `layer` are in the Lean environments at constants epoch `epoch`.
 pub(super) fn bind_record_layer_at<C: Core>(rt: &mut Rt<H<C>>, layer: RecordLayer, epoch: usize) {
-    rt.host.exts.record_layers.push((layer, epoch));
+    rt.host.exts.record_layers.push(BoundRecordLayer { layer, epoch, caller: None });
+}
+
+/// A committed record layer and the Core state that can replace its environment while a frame is running.
+#[derive(Clone)]
+struct BoundRecordLayer {
+    layer: RecordLayer,
+    epoch: usize,
+    caller: Option<State>,
 }
 
 /// Native work for the Lean caller with the Core state reference `state_ref` took records in `layer`: a new constants
@@ -2450,21 +2461,26 @@ pub(super) fn bind_record_layer<C: Core>(rt: &mut Rt<H<C>>, layer: RecordLayer, 
     let module = rt.elab().module;
     let epoch = rt.host.exts.enter_constants_epoch(module, parent, &[]);
     set_state_epoch(rt, state_ref, epoch);
-    bind_record_layer_at(rt, layer, epoch);
+    rt.host.exts.record_layers.push(BoundRecordLayer { layer, epoch, caller: Some(State::retain(state_ref)) });
 }
 
-/// The layers bound after constants epoch `epoch0` that environment `env` (borrowed) does not see, each with the epoch
-/// it was bound at: Lean code went back to an environment before them. They leave the registry.
-pub(super) fn unseen_record_layers<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> Vec<(RecordLayer, usize)> {
+/// The layers in `scope` that environment `env` (borrowed) does not see, each with its binding epoch.
+/// They leave the registry.
+pub(super) fn unseen_record_layers<C: Core>(rt: &mut Rt<H<C>>, env: O, scope: super::layers::Discard) -> Vec<(RecordLayer, usize)> {
     if rt.host.exts.record_layers.is_empty() {
         return Vec::new();
     }
     let seen = env_epoch(env);
     let exts = &rt.host.exts;
-    let unseen = |&(_, epoch): &(RecordLayer, usize)| epoch > epoch0 && !exts.sees_epoch(seen, epoch);
-    let dropped: Vec<(RecordLayer, usize)> = exts.record_layers.iter().filter(|b| unseen(b)).copied().collect();
+    let selected = |b: &BoundRecordLayer| match scope {
+        super::layers::Discard::After(epoch) => b.epoch > epoch,
+        super::layers::Discard::Caller(state) => b.caller.as_ref().is_some_and(|caller| caller.0 == state),
+    };
+    let dropped: Vec<_> = exts.record_layers.iter()
+        .filter(|b| selected(b) && !exts.sees_epoch(seen, b.epoch))
+        .map(|b| (b.layer, b.epoch)).collect();
     if !dropped.is_empty() {
-        rt.host.exts.record_layers.retain(|b| !dropped.contains(b));
+        rt.host.exts.record_layers.retain(|b| !dropped.contains(&(b.layer, b.epoch)));
     }
     dropped
 }
@@ -2720,6 +2736,12 @@ pub(super) fn lookup_constant_info<C: Core>(rt: &mut Rt<H<C>>, env: Ref, name: R
     Ok(lookup_constant(rt, env.raw(), name.raw())?.map(Constant::into_info))
 }
 
+fn read_grind_constant<C: Core>(rt: &mut Rt<H<C>>, name: O, value: Option<O>) {
+    let name = unsafe { Ref::from_raw(name).cast::<lean_rt::views::Name>() };
+    let value = value.map(|v| unsafe { Ref::from_raw(v).cast::<lean_rt::views::ConstantInfo>() });
+    rt.host.grind_simprocs.read_constant(name, value);
+}
+
 /// `lookup_constant`, with the slot of the `FindMemo` entry that holds the constant now, if one does.
 fn lookup_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<Constant>, Option<usize>)> {
     in_environments_view(rt, |rt| environment_entry(rt, env, name))
@@ -2758,7 +2780,7 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<C
     });
     if let Some((_, Some(i))) = memo {
         let value = rt.host.exts.find_memo.slots[i].value;
-        rt.host.grind_simprocs.read_constant(name, Some(value));
+        read_grind_constant(rt, name, Some(value));
         return Ok((Some(Constant::retain(value)), Some(i)));
     }
     let n = native_name(&mut rt.host, name);
@@ -2790,7 +2812,7 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<C
             slot = Some(rt.host.exts.find_memo.insert(name, bindings, public, generation, c.0));
         }
     }
-    rt.host.grind_simprocs.read_constant(name, value.as_ref().map(|c| c.0));
+    read_grind_constant(rt, name, value.as_ref().map(|c| c.0));
     Ok((value, slot))
 }
 
@@ -3845,6 +3867,17 @@ pub(super) fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Optio
     realize::with_environment(rt, env, |rt| built_state_active(rt, ext, env).map(|s| s.map(State::retain)))
 }
 
+/// The owned state of an environment extension in the caller's environment.
+pub(super) fn built_state_view<C: Core>(rt: &mut Rt<H<C>>, ext: Ref, env: Ref) -> R<Option<Obj>> {
+    Ok(built_state(rt, ext.raw(), env.raw())?.map(State::into_obj))
+}
+
+/// The built state of a `PersistentEnvExtension` in the caller's environment.
+pub(super) fn built_persistent_state_view<C: Core>(rt: &mut Rt<H<C>>, ext: Ref, env: Ref) -> R<Option<Obj>> {
+    let embedded = unsafe { Ref::from_raw(ctor_get(ext.raw(), 0)) };
+    built_state_view(rt, embedded, env)
+}
+
 fn built_state_active<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>> {
     let exts = env_exts(env)?;
     let v = exts_version(exts)?;
@@ -4614,6 +4647,11 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
     for &i in idxs {
         let s = rt.host.exts.versions[v - 1][&i].0;
         install_state(rt, i, State::retain(s), "carry")?;
+        // The carried state has already taken the journal through this version's mark.
+        let through = rt.host.exts.version_records[v - 1].of(i);
+        if let Some((_, taken)) = rt.host.exts.applied.get_mut(&i) {
+            *taken = through;
+        }
         rt.host.exts.carried.insert(i);
     }
     Ok(())
@@ -4711,6 +4749,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     let env = env_root.0;
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
     let pexts = State::reference_value(r);
+    let extra_uses = super::extra_mod_uses_name(rt)?;
     let mut levels = [Vec::new(), Vec::new(), Vec::new()];
     let current = rt.elab().m.st_ref().names.display(module).to_string();
     // Decode each native record once. Records for a given extension keep their insertion order.
@@ -4738,7 +4777,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
             inc(es);
             inc(es);
             [es, es, es]
-        } else if decoded(rt, &name)? {
+        } else if extra_uses != name && decoded(rt, &name)? {
             let entries = by_extension.remove(&name).unwrap_or_default().into_iter().map(State::into_object).collect::<Vec<_>>();
             let entries = lean_rt::prims::array::mk_array(&entries);
             let g = rt.find_str("Leap.recordsExportUnsafe").expect("Leap.recordsExportUnsafe");
@@ -6417,7 +6456,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         // does not see its constants (`enter_caller`).
         select_constants_epoch(rt, env);
         if env_epoch(env) != rt.host.exts.epoch() {
-            super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
+            super::layers::drop_unseen(rt, env, super::layers::Discard::After(0)).map_err(lean_rt::interp::Trap)?;
         }
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
