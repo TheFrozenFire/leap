@@ -493,16 +493,13 @@ fn capture_version_state<C: Core>(rt: &mut Rt<H<C>>, base: &mut ExtensionStates,
     Ok(())
 }
 
-/// Capture the module's persistent roots with the extension changes visible on this branch. A branch of an import
-/// root's environment is frozen in the root's context, whose module and view are the branch's; a branch of the build's
-/// is frozen in the caller's engine, which has the declarations the kernel has not taken yet.
+/// Capture the module's persistent roots with the extension changes visible on this branch: in the environment's own
+/// context, whose module and view the branch's are (an environment after import's, or an import root's).
 pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
-    let id = scope(env);
-    let freeze_here = |rt: &mut Rt<H<C>>| {
+    with_scope(rt, scope(env), |rt| {
         let context = freeze_context(rt, env, imported, environment_template(env))?;
         Ok(frozen_environment(rt, context._slot.id, env, context.epoch))
-    };
-    if in_import_root(rt, id) { with_scope(rt, id, freeze_here) } else { freeze_here(rt) }
+    })
 }
 
 /// `freeze` of a kernel environment (borrowed), whose context rebuilds environments from `template`.
