@@ -6,7 +6,7 @@ use crate::core::Core;
 use crate::env::Kind;
 use crate::expr::{E, Expr};
 use crate::level::Level;
-use crate::meta::{R, err};
+use crate::meta::{R, err, msg_data::MsgData};
 use crate::name::Name;
 
 /// The locals of a matcher alternative in `matcher_app_transform` (Lean's `TransformAltFVars`): `args` instantiate the
@@ -287,16 +287,18 @@ impl<C: Core> Elab<C> {
         let mut name = a.matcher_name;
         if use_splitter && !is_cases_on {
             let aux1 = aux_of(self, a.matcher_name);
-            if !self.m.is_type_correct(aux1) {
-                return err("failed to transform matcher, type error when constructing new pre-splitter motive");
-            }
+            self.prepend_error(crate::md![
+                "failed to transform matcher, type error when constructing new pre-splitter motive:",
+                MsgData::indent_expr(aux1), "\nfailed with",
+            ], |me| me.m.check(aux1))?;
             let orig_alt_types = self.infer_argument_types_n(a.alts.len(), aux1)?;
             let eqns = self.match_eqns(a.matcher_name)?;
             name = eqns.splitter;
             let aux2 = aux_of(self, name);
-            if !self.m.is_type_correct(aux2) {
-                return err("failed to transform matcher, type error when constructing splitter motive");
-            }
+            self.prepend_error(crate::md![
+                "failed to transform matcher, type error when constructing splitter motive:",
+                MsgData::indent_expr(aux2), "\nfailed with",
+            ], |me| me.m.check(aux2))?;
             let alt_types = self.infer_argument_types_n(a.alts.len(), aux2)?;
             for i in 0..a.alts.len() {
                 let info = a.alt_infos[i].clone();
@@ -340,9 +342,10 @@ impl<C: Core> Elab<C> {
             }
         } else {
             let aux = aux_of(self, a.matcher_name);
-            if !self.m.is_type_correct(aux) {
-                return err("failed to transform matcher, type error when constructing new motive");
-            }
+            self.prepend_error(crate::md![
+                "failed to transform matcher, type error when constructing new motive:",
+                MsgData::indent_expr(aux),
+            ], |me| me.m.check(aux))?;
             let alt_types = self.infer_argument_types_n(a.alts.len(), aux)?;
             for i in 0..a.alts.len() {
                 let saved = self.m.lctx();
@@ -421,10 +424,9 @@ impl<C: Core> Elab<C> {
                 let goal = me.simp_match_target(me.mvar_id(proof))?;
                 if let Err(ex) = me.mvar_refl(goal) {
                     if ex.is_runtime() { return Err(ex); }
-                    let printed = me.diagnostic_goals(&[goal]).map_err(crate::meta::Ex::error)?;
                     let reference = me.get_ref().clone();
-                    me.log_at(&reference, crate::elab::log::Severity::Information,
-                        format!("Cannot close goal after splitting: {printed}").into())?;
+                    let message = me.msg(crate::md!["Cannot close goal after splitting: ", MsgData::Goal(goal)]);
+                    me.log_at(&reference, crate::elab::log::Severity::Information, message)?;
                     me.admit_goal(goal, true)?;
                 }
                 me.mk_app_m("Eq.mpr", &[proof, alt])

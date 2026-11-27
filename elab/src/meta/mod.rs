@@ -94,7 +94,7 @@ struct ErrBody {
 #[derive(Clone)]
 pub(crate) struct DiagnosticHint {
     pub reference: crate::syntax::Syntax,
-    pub text: String,
+    pub text: msg_data::MsgData,
     pub suggestions: Vec<HintSuggestion>,
 }
 
