@@ -388,7 +388,7 @@ impl<C: Core> Elab<C> {
             if !st.is_const_of(sign, self.m.k().bool_true) && !st.is_const_of(sign, self.m.k().bool_false) {
                 return Ok(false);
             }
-            return Ok(self.nat_literal(mantissa)?.is_some() && self.nat_literal(exponent)?.is_some());
+            return Ok(self.nat_value_expr(mantissa)?.is_some() && self.nat_value_expr(exponent)?.is_some());
         }
         if let &[ty, n, _] = args.as_slice()
             && of_nat
@@ -429,7 +429,7 @@ impl<C: Core> Elab<C> {
         Ok(matches!(self.m.st_ref().get(n), E::Nat(_) | E::BigNat(_)).then_some((n, ty)))
     }
 
-    fn nat_literal(&mut self, e: Expr) -> R<Option<Expr>> {
+    fn nat_value_expr(&mut self, e: Expr) -> R<Option<Expr>> {
         let e = self.m.st().strip_mdata(e);
         if matches!(self.m.st_ref().get(e), E::Nat(_) | E::BigNat(_)) {
             return Ok(Some(e));
@@ -439,7 +439,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getNatValue?`: a raw literal or `OfNat.ofNat Nat n _`.
     pub(super) fn nat_value(&mut self, e: Expr) -> R<Option<u64>> {
-        let n = crate::or_none!(self.nat_literal(e)?);
+        let n = crate::or_none!(self.nat_value_expr(e)?);
         Ok(match self.m.st_ref().get(n) {
             E::Nat(n) => Some(n),
             _ => None,
