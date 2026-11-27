@@ -5038,6 +5038,16 @@ pub fn ir_difference<C: Core>(
     let mut left_code: Vec<Option<Obj>> = (0..left.decls.len()).map(|_| None).collect();
     let mut right_code: Vec<Option<Obj>> = (0..right.decls.len()).map(|_| None).collect();
     let mut error = None;
+    let compatible_metadata = |name: &dyn Fn(NameKey, NameKey) -> bool| metadata.iter().all(|(ext, a, b)| {
+        if matches!(*ext, INIT | BUILTIN_INIT) {
+            a.iter().zip(b).all(|(&x, &y)| cmp::same_init(x, y, name))
+        } else {
+            a.iter().all(|&x| b.iter().any(|&y| unsafe {
+                name(NameKey(ctor_get(x, 0)), NameKey(ctor_get(y, 0)))
+                    && cmp::same(ctor_get(x, 1), ctor_get(y, 1))
+            }))
+        }
+    });
     let pairs = cmp::bijection(&left, &right, |side, i| {
         let (cache, source) = match side {
             cmp::Side::Ours => (&mut left_code[i], left.decls[i]),
@@ -5050,17 +5060,69 @@ pub fn ir_difference<C: Core>(
             }
         }
         cache.as_ref().map_or(source, |d| d.borrow().raw())
-    }, global, &roots, |name| metadata.iter().all(|(ext, a, b)| {
-        if matches!(*ext, INIT | BUILTIN_INIT) {
-            a.iter().zip(b).all(|(&x, &y)| cmp::same_init(x, y, name))
-        } else {
-            a.iter().all(|&x| b.iter().any(|&y| unsafe {
-                name(NameKey(ctor_get(x, 0)), NameKey(ctor_get(y, 0)))
-                    && cmp::same(ctor_get(x, 1), ctor_get(y, 1))
-            }))
-        }
-    }));
+    }, &global, &roots, &compatible_metadata);
     if let Some(error) = error { return Err(error); }
+    let pairs = if pairs.is_none() && stock_ir.is_some() {
+        let array = |o| (0..unsafe { array_size(o) }).map(move |i| unsafe { array_get(o, i) });
+        let mut protected = [Vec::new(), Vec::new()];
+        // The olean's IR entries include the compiler's public signatures, even
+        // when the corresponding bodies live in the separate IR image.
+        for level in &olean {
+            if let Some(ds) = Images::entries(level.root, ir) {
+                protected[1].extend(array(ds).map(decl_name));
+            }
+            let consts = unsafe { ctor_get(level.root, lean_rt::region::module_data::CONST_NAMES) };
+            protected[1].extend(array(consts).map(NameKey));
+        }
+        if let Some(levels) = rt.host.exts.module_entries.get(module) {
+            for level in levels {
+                if let Some(&ds) = level.get(ir) {
+                    protected[0].extend(array(ds).map(decl_name));
+                }
+            }
+        }
+        let current = rt.elab().module;
+        let names = rt.elab().m.module_constants(current, true);
+        protected[0].extend(names.into_iter().map(|n| NameKey(lean_name(&mut rt.host, n))));
+        for (ext, ours, stock) in &metadata {
+            for (out, entries) in protected.iter_mut().zip([ours, stock]) {
+                for &entry in entries {
+                    out.push(NameKey(unsafe { ctor_get(entry, 0) }));
+                    if matches!(*ext, INIT | BUILTIN_INIT) {
+                        out.push(NameKey(unsafe { ctor_get(entry, 1) }));
+                    }
+                }
+            }
+        }
+        let [ours, stock] = protected;
+        let allowed = [cmp::closure_candidates(&left.decls, ours), cmp::closure_candidates(&right.decls, stock)];
+        if allowed.iter().all(|a| unsafe { array_size(a.borrow().raw()) } > 0) {
+            let canon = rt.find_str("Leap.canonIRClosures").expect("Leap.canonIRClosures");
+            let canonical = |rt: &mut Rt<H<C>>, symbols: &Symbols, allowed: &Obj| {
+                let decls = Obj::array(symbols.decls.iter().map(|&d| {
+                    inc(d);
+                    unsafe { Obj::from_raw(d) }
+                }));
+                rt.call_borrowing(canon, &[decls.borrow().raw() as u64, allowed.borrow().raw() as u64])
+                    .map(|v| unsafe { Obj::from_raw(v as O) }).map_err(|lean_rt::interp::Trap(t)| t)
+            };
+            let a = canonical(rt, &left, &allowed[0])?;
+            let b = canonical(rt, &right, &allowed[1])?;
+            let eligible = allowed.each_ref().map(|names| {
+                array(names.borrow().raw()).map(NameKey).collect::<Vec<_>>()
+            });
+            cmp::bijection(&left, &right, |side, i| unsafe {
+                array_get(match side { cmp::Side::Ours => a.borrow().raw(), cmp::Side::Stock => b.borrow().raw() }, i)
+            }, &global, &roots, |name| {
+                compatible_metadata(name) && eligible[0].len() == eligible[1].len()
+                    && eligible[0].iter().all(|&x| eligible[1].iter().any(|&y| name(x, y)))
+            })
+        } else {
+            None
+        }
+    } else {
+        pairs
+    };
     if let Some(pairs) = pairs {
         let mut renamed: Vec<_> = pairs.into_iter().map(|(a, b)| (name_string(b.0), name_string(a.0))).collect();
         renamed.sort();

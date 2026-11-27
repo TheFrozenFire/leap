@@ -4676,4 +4676,84 @@ def canonIRDecl (d : IR.Decl) : IR.Decl :=
     | d => d
   | .extern f xs ty ext => .extern f (IRCanon.canonParams xs) ty ext
 
+namespace IRCanon
+open Lean.IR
+
+private abbrev ClosureOrders := Std.HashMap Name (Array Nat)
+
+private partial def directCalls (b : FnBody) (calls : Array (Name × Nat)) :
+    Array (Name × Nat) :=
+  match b with
+  | .vdecl _ _ (.fap f args) b | .vdecl _ _ (.pap f args) b =>
+    directCalls b (calls.push (f, args.size))
+  | .jdecl _ _ v b => directCalls b (directCalls v calls)
+  | .case _ _ _ alts => alts.foldl (fun calls alt => directCalls alt.body calls) calls
+  | b => if b.isTerminal then calls else directCalls b.body calls
+
+private def permutePrefix (order : Array Nat) (args : Array α) : Array α :=
+  if order.isEmpty then args
+  else args.mapIdx fun i arg => (order[i]?.bind fun j => args[j]?).getD arg
+
+private partial def reorderClosureCalls (orders : ClosureOrders) (b : FnBody) : FnBody :=
+  let reorder (f : Name) (args : Array Arg) :=
+    match orders[f]? with
+    | some order => permutePrefix order args
+    | none => args
+  match b with
+  | .vdecl x ty (.fap f args) b => .vdecl x ty (.fap f (reorder f args)) (reorderClosureCalls orders b)
+  | .vdecl x ty (.pap f args) b => .vdecl x ty (.pap f (reorder f args)) (reorderClosureCalls orders b)
+  | .jdecl j xs v b => .jdecl j xs (reorderClosureCalls orders v) (reorderClosureCalls orders b)
+  | .case t x ty alts => .case t x ty (alts.map (·.modifyBody (reorderClosureCalls orders)))
+  | b => if b.isTerminal then b else b.setBody (reorderClosureCalls orders b.body)
+
+private partial def closureOrder (bodies : Std.HashMap Name Decl) (bounds : Std.HashMap Name Nat)
+    (active : Std.HashSet Name) (f : Name) : StateM ClosureOrders Unit := do
+  let some bound := bounds[f]? | return ()
+  if bound < 2 || active.contains f || (← get).contains f then return ()
+  let .fdecl _ _ _ body _ := bodies[f]! | return ()
+  let active := active.insert f
+  for (callee, _) in directCalls body #[] do
+    closureOrder bodies bounds active callee
+  let reordered := bodies[f]!.updateBody! (reorderClosureCalls (← get) body)
+  let .fdecl _ params _ body _ := canonIRDecl reordered | return ()
+  let uses := usesBody {} body
+  let prefix := params.extract 0 bound
+  -- A parameter without a first use outside reference counting has no position in this ordering.
+  let order := if prefix.all (fun p => uses.contains p.x.idx) then
+      (Array.range bound).qsort fun i j => uses[prefix[i]!.x.idx]! < uses[prefix[j]!.x.idx]!
+    else #[]
+  let order := if order == Array.range bound then #[] else order
+  modify (·.insert f order)
+
+end IRCanon
+
+/-- Normalize the captured prefixes of compiler-generated, module-local functions in `eligible`.
+The first `JoinPointContextExtender` pass precedes lambda lifting. A lifted function can
+therefore inherit the hash order of fresh `FVarId`s when its free variables are collected
+from jump arguments. Only slots supplied at every direct reference can move. The
+paired function's remaining parameters keep their positions, and each parameter
+carries its type and borrow flag through the permutation. -/
+def canonIRClosures (decls : Array IR.Decl) (eligible : Array Name) : Array IR.Decl := Id.run do
+  let bodies := decls.foldl (fun (map : Std.HashMap Name IR.Decl) d => map.insert d.name d) {}
+  let mut bounds : Std.HashMap Name Nat := {}
+  for f in eligible do
+    if let some d := bodies[f]? then
+      bounds := bounds.insert f d.params.size
+  let mut referenced : Std.HashSet Name := {}
+  for d in decls do
+    if let .fdecl _ _ _ body _ := d then
+      for (f, arity) in IRCanon.directCalls body #[] do
+        if let some bound := bounds[f]? then
+          bounds := bounds.insert f (min bound arity)
+          referenced := referenced.insert f
+  bounds := bounds.filter fun f _ => referenced.contains f
+  let orders := (eligible.forM (IRCanon.closureOrder bodies bounds {}) |>.run {}).2
+  return decls.map fun d =>
+    match d with
+    | .fdecl f xs ty b info =>
+      let b := IRCanon.reorderClosureCalls orders b
+      let xs := IRCanon.permutePrefix (orders[f]?.getD #[]) xs
+      canonIRDecl (.fdecl f xs ty b info)
+    | d => canonIRDecl d
+
 end Leap
