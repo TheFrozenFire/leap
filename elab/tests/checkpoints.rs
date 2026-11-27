@@ -70,6 +70,16 @@ fn runtime_pointer_sharing_references_floats_and_eval_errors() {
 }
 
 #[test]
+fn cancelled_kernel_declaration_in_a_lean_task_is_interrupted() {
+    check_project(&[("CompPoly", include_str!("fixtures/cancelled_add_decl.lean"))]);
+}
+
+#[test]
+fn async_equation_realizations_report_at_each_request() {
+    check_project(&[("CompPoly", include_str!("fixtures/async_realization_warnings.lean"))]);
+}
+
+#[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
     check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
 }
@@ -262,6 +272,12 @@ fn custom_mvar_errors_show_later_assignments() {
 #[test]
 fn frozen_info_trees_keep_their_contexts_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/frozen_info_context.lean"))]);
+}
+
+/// AutoTry runs with the metavariable context kept by a native unsolved-goals message.
+#[test]
+fn auto_try_message_goal() {
+    check_project(&[("CompPoly", include_str!("fixtures/auto_try_message_goal.lean"))]);
 }
 
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
@@ -529,7 +545,7 @@ fn sequential_trace_orders_modules_by_imports() {
     assert_eq!(statuses(&out, &stderr), ["CompPoly.Bivariate.Bytes", "CompPoly"]);
     let units = trace(&out);
     assert_eq!(units[0]["unit"], "startup");
-    assert!(units[0].get("perCore").is_none());
+    assert!(units[0].get("perModule").is_none());
     assert!(units[0]["instructions"].as_u64().unwrap() > 0);
     let unit = |name: &str| units.iter().find(|u| u["unit"] == name).unwrap_or_else(|| panic!("{name}: {units:?}"));
     assert_eq!(unit("CompPoly.Bivariate.Bytes/elaborate")["after"], serde_json::json!(["startup"]));
@@ -569,7 +585,7 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
     assert!(!stderr.contains("checkpoint restore"), "{stderr}");
     assert_eq!(statuses(&second, &stderr), ["CompPoly.Data.Bytes.Bias", "CompPoly"], "LawfulBEq is restored, not elaborated");
     let units = trace(&second);
-    assert_eq!(units[0]["perCore"], true);
+    assert_eq!(units[0]["perModule"], true);
     let restores: Vec<_> = units.iter().filter(|u| u["stage"] == "restore").collect();
     assert_eq!(restores.len(), 1, "{units:?}");
     assert_eq!(restores[0]["module"], "CompPoly.Data.Classes.LawfulBEq");
@@ -806,8 +822,9 @@ fn lanes_build_each_module_once() {
     // whole: no line of one lane runs into another's.
     let loaded: Vec<&str> = stderr.lines().filter(|l| l.contains("dependencies loaded:")).collect();
     assert_eq!(loaded.len(), 1, "{stderr}");
+    // A process per module: one for each of the three modules, and each lane's last, which finds none left.
     let built_lines: Vec<&str> = stderr.lines().filter(|l| l.contains("file build: ")).collect();
-    assert_eq!(built_lines.len(), 2, "{stderr}");
+    assert_eq!(built_lines.len(), 3 + 2, "{stderr}");
     for line in built_lines {
         let rest = line.strip_prefix("file build: ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
         assert!(rest.strip_suffix(" G instructions").is_some_and(|g| g.parse::<f64>().is_ok()), "{line}");
@@ -816,11 +833,11 @@ fn lanes_build_each_module_once() {
     built.sort();
     assert_eq!(built, ["CompPoly", "CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"]);
     let units = trace(&out);
-    // The shared load once, then the largest lane's own setup, charged per core.
+    // The shared load once, then a lane process's own setup, charged to every module.
     assert_eq!(units[0]["unit"], "startup");
-    assert_eq!(units[0].get("perCore"), None);
+    assert_eq!(units[0].get("perModule"), None);
     assert_eq!(units[1]["unit"], "lane-startup");
-    assert_eq!(units[1]["perCore"], true);
+    assert_eq!(units[1]["perModule"], true);
     for module in ["CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq", "CompPoly"] {
         for stage in ["elaborate", "check", "compile", "write"] {
             let name = format!("{module}/{stage}");
@@ -1657,6 +1674,13 @@ fn lean_code_elaborates_in_its_namespace() {
     check_project(&[("Aeneas", include_str!("fixtures/caller_namespace.lean"))]);
 }
 
+/// A term macro's expansion is elaborated under a term node of the macro, and an elaborator that does not take the
+/// syntax leaves no node.
+#[test]
+fn macro_expansion_under_its_term_node() {
+    check_project(&[("CompPoly", include_str!("fixtures/macro_term_info.lean"))]);
+}
+
 /// The delaborator's syntax, whose synthetic positions grow beyond 32 bits with a term's depth, elaborates.
 #[test]
 fn delaborated_syntax_with_large_positions() {
@@ -1667,4 +1691,33 @@ fn delaborated_syntax_with_large_positions() {
 #[test]
 fn trivial_expands_as_its_macro() {
     check_project(&[("CompPoly", include_str!("fixtures/trivial_macro_steps.lean"))]);
+}
+
+/// The trees the native elaborator hands Lean code (`#check`'s `elabTerm`) show their terms' types under the
+/// assignments Lean code's later synthesis makes (the coercions' `Int`).
+#[test]
+fn handed_tree_types() {
+    check_project(&[("CompPoly", include_str!("fixtures/handed_tree_types.lean"))]);
+}
+
+/// `recordSimpUses` leaves out Lean's builtin simproc declarations, `grind`'s among them.
+#[test]
+fn extra_mod_uses_skip_builtin_simprocs() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_builtin_simprocs.lean"))]);
+}
+
+/// An `ext_iff` theorem's proof records its dependencies outside the exporting context.
+#[test]
+fn extra_mod_uses_of_ext_iff_proofs_are_private() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_ext_iff.lean"))]);
+}
+
+/// A simp set argument records its extension's module, and a theorem `simp` uses the module that gave it the set's
+/// attribute.
+#[test]
+fn extra_mod_uses_of_simp_sets_and_attributes() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/extra_mod_uses_attribute_producer.lean")),
+        ("CompPoly", include_str!("fixtures/extra_mod_uses_simp_set.lean")),
+    ]);
 }

@@ -127,6 +127,37 @@ impl Default for State {
 }
 
 impl Tree {
+    /// The terms the tree's nodes record and the goals of its tactic nodes, which name the metavariables Lean code
+    /// reads the tree with.
+    pub(crate) fn terms(&self, goal: &mut impl FnMut(u32) -> Expr, out: &mut Vec<Expr>) {
+        match self {
+            Tree::Context(c, t) => {
+                if let Context::AutoImplicit(xs) = c {
+                    out.extend(xs.iter().copied());
+                }
+                t.terms(goal, out);
+            }
+            Tree::Node(info, children) => {
+                match info {
+                    Info::Term { expected, expr, .. } => out.extend(std::iter::once(*expr).chain(*expected)),
+                    Info::PartialTerm { expected, .. } | Info::DotCompletion { expected, .. }
+                    | Info::IdCompletion { expected, .. } => out.extend(*expected),
+                    Info::DotTermCompletion { expr, expected, .. } => out.extend(std::iter::once(*expr).chain(*expected)),
+                    Info::Field { val, .. } => out.push(*val),
+                    Info::Body { value, .. } => out.extend(*value),
+                    Info::Tactic { goals_before, goals_after, .. } => {
+                        out.extend(goals_before.iter().chain(goals_after).map(|&g| goal(g)));
+                    }
+                    _ => {}
+                }
+                for t in children {
+                    t.terms(goal, out);
+                }
+            }
+            Tree::Hole(_) | Tree::Lean(_) | Tree::Frozen(_) => {}
+        }
+    }
+
     /// `InfoTree.substitute`: holes replaced by the trees assigned to them.
     pub fn substitute(self, a: &InfoAssignment) -> Tree {
         match self {
@@ -197,6 +228,11 @@ impl<C: Core> Elab<C> {
         let r = f(self);
         let made = match &r {
             Ok(x) => mk(self, x),
+            // An elaborator that does not take the syntax leaves no node: Lean restores the state it began with.
+            Err(crate::meta::Ex::UnsupportedSyntax) => {
+                self.pop_info_frame();
+                return r;
+            }
             Err(_) => Made::Node(on_err(self)),
         };
         let children = self.pop_info_frame();
