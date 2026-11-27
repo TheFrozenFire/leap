@@ -602,6 +602,8 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// What each realization key made: `realizeConst`'s memoized result.
     pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, Realization>,
+    /// Native diagnostics produced while a realization is made, for reporting at each branch's request.
+    pub(in crate::elab) realization_warnings: Vec<Vec<Expr>>,
     /// Where the module's published constants stood when the proof of each theorem being elaborated on a branch of its
     /// own (`elabAsync`) began.
     pub(in crate::elab) proof_branch_starts: rustc_hash::FxHashMap<Name, usize>,
@@ -878,6 +880,7 @@ impl<C: Core> Elab<C> {
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
+            realization_warnings: Vec::new(),
             proof_branch_starts: Default::default(),
             proof_branches: Default::default(),
             realized_consts: Default::default(),
@@ -2717,6 +2720,7 @@ pub(in crate::elab) struct RealizationOwner {
 pub(in crate::elab) struct Realization {
     pub(in crate::elab) consts: std::rc::Rc<[Name]>,
     records: std::rc::Rc<command::TaggedEntries>,
+    pub(in crate::elab) warnings: std::rc::Rc<[Vec<Expr>]>,
 }
 
 /// Where the module's lists of constants, auxiliary declarations and records, and the replayed realizations, stood
@@ -2727,6 +2731,7 @@ pub(in crate::elab) struct RealizationStart {
     aux_decls: usize,
     records: usize,
     replayed: usize,
+    warnings: usize,
 }
 
 /// A realization's entries in the module's lists of constants, auxiliary declarations, auxiliary lemmas and matchers.
@@ -2749,7 +2754,7 @@ impl<C: Core> Elab<C> {
     /// The start of a realization, for `memoize_realization`.
     pub(in crate::elab) fn realization_start(&self) -> RealizationStart {
         RealizationStart { consts: self.effects.consts.len(), aux_decls: self.aux_decls.len(), records: self.effects.entries.len(),
-            replayed: self.replayed.len() }
+            replayed: self.replayed.len(), warnings: self.realization_warnings.len() }
     }
 
     /// The realization keyed on `key` made what the module's lists gained since `start`, with the constants of the
@@ -2761,8 +2766,15 @@ impl<C: Core> Elab<C> {
             .chain(self.aux_decls.get(start.aux_decls..).unwrap_or_default().iter().map(|d| d.name))
             .filter(|&n| seen.insert(n)).collect();
         let records = std::rc::Rc::new(self.effects.entries.since(start.records.min(self.effects.entries.len())));
+        let mut warnings: Vec<Vec<Expr>> = self.realization_warnings.get(start.warnings..).unwrap_or_default().to_vec();
+        for exprs in &mut warnings {
+            for e in exprs {
+                *e = self.m.st().persist(*e).expect("the persistent segment is full");
+            }
+        }
+        let warnings = warnings.into();
         self.realized_consts.extend(consts.iter().copied());
-        self.realized_by.insert(key, Realization { consts, records });
+        self.realized_by.insert(key, Realization { consts, records, warnings });
     }
 
     /// The realizations among the module's constants that the environment Lean code goes on with left (`held`): their
