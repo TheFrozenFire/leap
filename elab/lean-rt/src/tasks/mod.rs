@@ -544,10 +544,9 @@ fn fail_task<H: Host>(rt: &mut Rt<H>, task: O, error: Trap) {
         rt.tasks.contexts.remove(&(t as usize));
         let message = mk_string(&error.0);
         mark_mt(message);
-        let observed = unsafe {
-            dec(task_replace_action(t, bx(FAILED_ACTION)));
-            task_publish(t, message)
-        };
+        let old = unsafe { task_replace_action(t, bx(FAILED_ACTION)) };
+        let observed = unsafe { task_publish(t, message) };
+        dec(old);
         wake_waiters(rt, t);
         failed.extend(rt.tasks.dependents.remove(&(t as usize)).unwrap_or_default());
         if observed { notify_shared_completion(); }

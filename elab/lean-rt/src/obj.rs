@@ -869,6 +869,7 @@ pub unsafe fn cell_fun(o: O) -> *mut O {
 }
 
 /// A task's result and action are published between schedulers. Pending tasks have shared counts from creation.
+// Heap values are eight-byte aligned and boxed scalars are odd, so this word cannot be a Lean value.
 const OBSERVED_PENDING_TASK: O = 2 as O;
 
 pub unsafe fn task_result(o: O) -> O {
