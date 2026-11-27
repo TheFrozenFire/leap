@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn resolver() -> PathBuf {
+/// `leap-lake-options` (elab/lean-meta/LakeOptions.lean): beside the LeapMeta build on `LEAP_LEAN_PATH`, or this
+/// tree's.
+pub(crate) fn resolver() -> PathBuf {
     let image = std::env::var_os("LEAP_LEAN_PATH")
         .and_then(|path| std::env::split_paths(&path).find(|dir| dir.join("LeapMeta.olean").is_file()));
     let bin = image.and_then(|path| path.parent()?.parent().map(|build| build.join("bin")))
@@ -21,7 +23,7 @@ pub(super) fn resolve(project: &Path, workspace: Option<&Path>, deps: &Path, mod
     let prefix = Command::new("lean").current_dir(dir).arg("--print-prefix").output().expect("locate the workspace toolchain");
     assert!(prefix.status.success(), "Lean toolchain in {}: {}", dir.display(), String::from_utf8_lossy(&prefix.stderr));
     let prefix = std::str::from_utf8(&prefix.stdout).expect("Lean prefix").trim();
-    let result = Command::new(resolver()).current_dir(dir)
+    let result = Command::new(resolver()).current_dir(dir).arg("options")
         .arg(targets.canonicalize().expect("absolute target list")).arg(prefix)
         .stderr(Stdio::inherit()).output().expect("run Lake option resolver");
     assert!(result.status.success(), "Lake option resolution in {} failed: {}", dir.display(), String::from_utf8_lossy(&result.stdout));

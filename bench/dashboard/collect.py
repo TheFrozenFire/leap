@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""collect.py: the progress dashboard's collector. Scans the finished runs of the validation lane
-(~/code/leap-scratch/validate, with its full builds' wall times against stock's in stock-wall), the dependency lane
-(validate-deps) and the Lean test suite (lean-tests/runs), appends one record per run not yet collected to the append-only history
-~/sites/leap/data/history.ndjson, and regenerates the page from the whole history into the web root
-~/sites/leap/current (index.html beside this script, and data.json). Every lane runs it at its end; a first run
-backfills every finished run on disk. Reads nothing but those directories' boards and outputs."""
+"""collect.py: publish the progress dashboard from the validation, dependency, Mathlib check, Lean test suite, and
+Kernel Arena lanes under ~/code/leap-scratch, along with the kernel proof history and agent productivity.
+Append finished records to ~/sites/leap/data/history.ndjson and publish the page and its data in ~/sites/leap/current.
+The current spend reports and three-round memory summaries are read on each collection."""
 import fcntl, json, re, statistics, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -279,6 +277,34 @@ def lean_core_records(parts, seen):
         yield {'source': 'lean-core', 'run': key, 'time': when, 'revision': revision, 'packages': packages}
 
 
+def mathlib_check(out):
+    rows = closure_board.statuses(out / 'build/status.jsonl')
+    ours = sum(r['status'] == 'built' and r.get('compatible') is True for r in rows.values())
+    return {'source': 'mathlib-check', 'run': out.name, 'time': iso(out / 'finished'),
+            'revision': text(out / 'revision').strip(), 'ours': ours, 'total': len(rows),
+            'culprits': text(out / 'culprits.txt').strip()}
+
+
+def memory_three_round():
+    """Paired peak PSS medians in GiB, indexed by the measured commit."""
+    for path in sorted((SCRATCH / 'memory-three-round').glob('*.json')):
+        r = json.loads(path.read_text())
+        when = commit_time(r['revision'])
+        if when and r['project'] in PROJECTS:
+            yield {**{k: r[k] for k in ('revision', 'project', 'measured', 'machine', 'note')}, 'time': when,
+                   'ours': r['ours']['medianGiB'], 'stock': r['stock']['medianGiB']}
+
+
+def daily_spend():
+    for path in sorted((SCRATCH / 'spend').glob('????-??-??.json')):
+        try:
+            r = json.loads(path.read_text())
+        except json.JSONDecodeError:  # The current day's report can be rewritten during collection.
+            continue
+        yield {'day': r['day'], 'hours': r['hours'], 'total': r['total'],
+               'groups': {k: v['dollars'] for k, v in r['groups'].items()}}
+
+
 def lean_tests(out):
     sha = text(out / 'revision').strip()
     rows = table(text(out / 'board.md')).get('', {})
@@ -434,6 +460,10 @@ def finished_runs():
         if RUN.match(d.name) and board.is_file() and \
                 ((d / 'finished').exists() or (str(d) not in pending and now - board.stat().st_mtime > DAILY_DONE)):
             yield 'deps', d, deps
+    for d in sorted((SCRATCH / 'mathlib-check').glob('*')):
+        status = d / 'build/status.jsonl'
+        if RUN.match(d.name) and (d / 'finished').is_file() and status.is_file() and status.stat().st_size:
+            yield 'mathlib-check', d, mathlib_check
     for d in sorted((SCRATCH / 'kernel-arena/runs').glob('*')):
         if RUN.match(d.name) and (d / 'finished').exists():
             yield 'arena', d, arena
@@ -516,9 +546,11 @@ def main():
                 {k: c[k] for k in ('validation', 'revision', 'sources', 'roots')}, indent=1) + '\n')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
         data = {s: [r for r in records if r['source'] == s] for s in
-                ('validate', 'deps', 'lean-core', 'tests', 'wall', 'e2e', 'kernel', 'arena', 'leaderboard', 'agents')}
+                ('validate', 'deps', 'lean-core', 'mathlib-check', 'tests', 'wall', 'e2e', 'kernel', 'arena', 'leaderboard', 'agents')}
         # Steps in a series that a change of what is measured made, not a change of speed (steps.json).
         data['steps'] = json.loads((HERE / 'steps.json').read_text())
+        data['memory-three-round'] = list(memory_three_round())
+        data['spend'] = list(daily_spend())
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
 

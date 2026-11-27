@@ -102,8 +102,8 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         let mut t = t;
         for _ in 0..arity - 1 {
-            out.push(self.m.st().mk(E::Proj(ps, 0, t)));
-            t = self.m.st().mk(E::Proj(ps, 1, t));
+            out.push(self.m.st().proj(ps, 0, t));
+            t = self.m.st().proj(ps, 1, t);
         }
         out.push(t);
         out

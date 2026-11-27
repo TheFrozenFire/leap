@@ -70,7 +70,7 @@ fn check_goal_tags() {
     mark_persistent(name);
     let tag = lean_rt::images::mk_name("branch.x");
     mark_persistent(tag);
-    let base = initial(rt, &[]).unwrap();
+    let base = initial(rt, &[]).unwrap().into_raw();
     let f = rt.host.sync.f;
     let lctx = lean_lctx(rt, elab.m.lctx()).unwrap().into_raw();
     let insts = lean_insts(rt, elab.m.lctx()).unwrap();
@@ -95,9 +95,7 @@ fn check_goal_tags() {
         let decl = copy_ctor(declaration(fresh));
         dec(ctor_get(decl, 1));
         ctor_set(decl, 1, lean_extended);
-        inc(name);
-        insert_field(changed, mctx::DECLS, IdKeys, name, decl);
-        changed
+        assign_field(Obj::from_raw(changed).cast(), mctx::DECLS, name, decl).into_raw()
     };
     sync(rt, context_only).unwrap();
     assert_eq!(elab.m.mdecl(first).lctx, extended);
@@ -136,7 +134,7 @@ fn check_goal_tags() {
 
     // Re-emit native declarations into a new Lean context, rather than reusing Lean's original records.
     let goal = elab.m.st.mvar(second);
-    let round_trip = initial(rt, &[goal]).unwrap();
+    let round_trip = initial(rt, &[goal]).unwrap().into_raw();
     assert_eq!(lean_rt::name::name_string(unsafe { ctor_get(declaration(round_trip), 0) }), "branch.y");
     assert_eq!(unsafe { ctor_get(declaration(round_trip), 6) }, unsafe { ctor_get(declaration(fresh), 6) });
     restore_version(rt, first_version);
@@ -204,7 +202,7 @@ fn check_binding_context() {
         let ty = expr(&mut rt.host, ty).into_raw();
         contexts.push(call(rt, f.mk_local_decl, &[empty as u64, id as u64, user as u64, ty as u64, 0, 0]).unwrap());
     }
-    to_ctx(rt, contexts[0]).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
     let x = rt.host.hs.fvar_of[&NameKey(id)];
     // The same ID under another user name (`MVarId.rename`) is the same variable, named so in that context only.
     inc(empty);
@@ -212,7 +210,7 @@ fn check_binding_context() {
     let w = lean_rt::images::mk_name("w");
     mark_persistent(w);
     let renamed = call(rt, f.mk_local_decl, &[empty as u64, id as u64, w as u64, ty as u64, 0, 0]).unwrap();
-    let c = to_ctx(rt, renamed).unwrap();
+    let c = to_ctx(rt, unsafe { Ref::from_raw(renamed) }).unwrap();
     let w_native = elab.m.st.names.of("w");
     assert_eq!(elab.m.ctx_named(c), vec![(x, w_native)]);
     assert_eq!(elab.m.ctx_find_name(c, w_native), Some(x));
@@ -220,7 +218,7 @@ fn check_binding_context() {
     assert_eq!(elab.m.fdecl(x).name, x_native);
     dec(renamed);
     // The same ID with another type (`replaceLocalDeclDefEq`) is another declaration in the replaced context.
-    to_ctx(rt, contexts[1]).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(contexts[1]) }).unwrap();
     let y = rt.host.hs.fvar_of[&NameKey(id)];
     assert_ne!(y, x);
     assert_eq!(elab.m.fdecl(y).ty, ty1);
@@ -233,17 +231,17 @@ fn check_binding_context() {
     for binders in [true, false] {
         assert_eq!(super::super::boundary::eq_go(rt, &[left as u64, right as u64], binders).unwrap(), 1);
     }
-    let left_ctx = to_ctx(rt, contexts[0]).unwrap();
-    let right_ctx = to_ctx(rt, contexts[1]).unwrap();
+    let left_ctx = to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
+    let right_ctx = to_ctx(rt, unsafe { Ref::from_raw(contexts[1]) }).unwrap();
     let moved = FxHashMap::default();
     assert_eq!(to_expr_moved(rt, left_ctx, right, &moved).unwrap(), to_expr(&mut rt.host, unsafe { Ref::from_raw(left) }).unwrap());
     assert_eq!(to_expr_moved(rt, right_ctx, left, &moved).unwrap(), to_expr(&mut rt.host, unsafe { Ref::from_raw(right) }).unwrap());
     dec(left);
     dec(right);
     // Each context names its own declaration.
-    to_ctx(rt, contexts[0]).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
     assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], x);
-    to_ctx(rt, contexts[1]).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(contexts[1]) }).unwrap();
     assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], y);
     // Binding in the replaced context abstracts over its domain.
     let fvar = elab.m.st.fvar(y);
@@ -267,11 +265,11 @@ fn check_binding_context() {
         let value = expr(&mut rt.host, value).into_raw();
         lets.push(call(rt, f.mk_let_decl, &[empty as u64, let_id as u64, user as u64, ty as u64, value as u64, 0, 0]).unwrap());
     }
-    to_ctx(rt, lets[0]).unwrap();
-    to_ctx(rt, lets[1]).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(lets[0]) }).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(lets[1]) }).unwrap();
     let v = rt.host.hs.fvar_of[&NameKey(let_id)];
     assert_eq!(elab.m.fdecl(v).val, Some(other));
-    to_ctx(rt, lets[0]).unwrap();
+    to_ctx(rt, unsafe { Ref::from_raw(lets[0]) }).unwrap();
     for l in contexts.into_iter().chain(lets).chain([empty]) { dec(l); }
     rt.host.sync.end_declaration();
     rt.host.hs.end_declaration();
@@ -347,10 +345,10 @@ fn declaration_indices_survive_partial_and_nested_projections() {
         let outer_hole = hole(&mut elab.m);
         elab.m.enter_depth();
         let holes = [outer_hole, hole(&mut elab.m)];
-        let outer = initial(rt, &[holes[1]]).unwrap();
+        let outer = initial(rt, &[holes[1]]).unwrap().into_raw();
         for index in [1, 0, 1] {
             let caller = rt.host.sync.suspend();
-            let ctx = initial(rt, &[holes[index]]).unwrap();
+            let ctx = initial(rt, &[holes[index]]).unwrap().into_raw();
             let expr_decl = declaration(ctx);
             let id = rt.host.hs.lmvar_name[&(index as u32)];
             let level_decl = super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(ctx, mctx::LDECLS)).cast() }, unsafe { Ref::from_raw(id).cast() }).unwrap().raw();
@@ -392,7 +390,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
         let rt = &mut layer.rt;
         let universe_name = super::super::handles::lmvar_name(&mut rt.host, universe_id).borrow().raw();
         let mut all = roots.clone(); all.push(sort);
-        let base = initial(rt, &all).unwrap();
+        let base = initial(rt, &all).unwrap().into_raw();
         let version = rt.host.sync.versions.len() - 1;
         let get_expr = super::super::fun(rt, "Lean.MetavarContext.getExprAssignmentCore?");
         let get_delayed = super::super::fun(rt, "Lean.MetavarContext.getDelayedMVarAssignmentCore?");
@@ -401,7 +399,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
             restore_version(rt, version);
             for _ in 0..3 {
                 inc(base);
-                let quiet = write_back(rt, base, &[]).unwrap();
+                let quiet = write_back(rt, unsafe { Obj::from_raw(base).cast() }, &[]).unwrap().into_raw();
                 assert_eq!(quiet, base);
                 dec(quiet);
             }
@@ -411,7 +409,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
                 _ => elab.m.lassign_set(universe_id, crate::level::Level(0)),
             }
             inc(base);
-            let out = write_back(rt, base, &[]).unwrap();
+            let out = write_back(rt, unsafe { Obj::from_raw(base).cast() }, &[]).unwrap().into_raw();
             let (query, name) = match kind {
                 0 => (get_expr, mvar_name(&mut rt.host, ids[0]).borrow().raw()),
                 1 => (get_delayed, mvar_name(&mut rt.host, ids[1]).borrow().raw()),
@@ -446,11 +444,11 @@ fn lazy_native_terms_declare_reachable_universes_before_returning_to_lean() {
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
         layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
-        let empty = initial(rt, &[]).unwrap();
+        let empty = initial(rt, &[]).unwrap().into_raw();
         let u = rt.elab().m.new_lmvar();
         let sort = rt.elab().m.st.sort(u);
         assert!(rt.host.hs.lmvar_log.is_empty());
-        let ctx = hand_over(rt, empty, &[sort]).unwrap();
+        let ctx = hand_over(rt, unsafe { Obj::from_raw(empty).cast() }, &[sort]).unwrap().into_raw();
         assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 1);
         let returned = expr(&mut rt.host, sort).into_raw();
         let level = super::super::handles::proj(rt, unsafe { Ref::from_raw(returned) }, 0).unwrap().raw();
@@ -463,12 +461,12 @@ fn lazy_native_terms_declare_reachable_universes_before_returning_to_lean() {
         let v = rt.elab().m.new_lmvar();
         let ty = rt.elab().m.st.sort(v);
         let term = rt.elab().m.new_mvar(ty, MKind::Natural);
-        let ctx = hand_over(rt, ctx, &[term]).unwrap();
+        let ctx = hand_over(rt, unsafe { Obj::from_raw(ctx).cast() }, &[term]).unwrap().into_raw();
         assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 2);
         let w = rt.elab().m.new_lmvar();
         let crate::level::LNode::MVar(i) = rt.elab().m.st.lv.get(u) else { unreachable!() };
         rt.elab().m.lassign_set(i, w);
-        let ctx = hand_over(rt, ctx, &[]).unwrap();
+        let ctx = hand_over(rt, unsafe { Obj::from_raw(ctx).cast() }, &[]).unwrap().into_raw();
         assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 3);
         dec(ctx);
         rt.host.set_test_elab(std::ptr::null_mut());
@@ -490,18 +488,18 @@ fn released_sync_contexts_are_collected_and_pinned_contexts_restore() {
         let E::MVar(id) = elab.m.st.get(root) else { unreachable!() };
         layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
-        let base = initial(rt, &[root]).unwrap();
+        let base = initial(rt, &[root]).unwrap().into_raw();
         let pinned = rt.host.sync.versions.len() - 1;
         inc(base);
         // Retain the base checkpoint just as a callback holding a version index does.
         let pin = base;
         elab.m.assign(id, prop);
-        let assigned = write_back(rt, base, &[root]).unwrap();
+        let assigned = write_back(rt, unsafe { Obj::from_raw(base).cast() }, &[root]).unwrap().into_raw();
         let released = rt.host.sync.versions.len() - 1;
         let other = elab.m.new_mvar(ty, MKind::Natural);
-        let mut current = hand_over(rt, assigned, &[other]).unwrap();
+        let mut current = hand_over(rt, unsafe { Obj::from_raw(assigned).cast() }, &[other]).unwrap().into_raw();
         // Cross the periodic collection boundary while Lean retains a rollback checkpoint.
-        for _ in 0..4096 { current = hand_over(rt, current, &[]).unwrap(); }
+        for _ in 0..4096 { current = hand_over(rt, unsafe { Obj::from_raw(current).cast() }, &[]).unwrap().into_raw(); }
         assert!(rt.host.sync.versions[pinned].point.is_some());
         assert!(rt.host.sync.versions[released].point.is_none());
         assert!(is_scalar(rt.host.sync.versions[released].obj));
@@ -548,10 +546,13 @@ fn undeclared_variables_translate_and_are_declared_in_place() {
         let prop = elab.m.st.prop();
         let ty = expr(&mut rt.host, prop).into_raw();
         let l = call(rt, f.mk_local_decl, &[empty as u64, id as u64, user as u64, ty as u64, 0, 0]).unwrap();
-        let c = to_ctx(rt, l).unwrap();
+        let c = to_ctx(rt, unsafe { Ref::from_raw(l) }).unwrap();
         assert_eq!(elab.m.ctx_fvars(c), vec![x]);
         assert_eq!(elab.m.fdecl(x).ty, prop);
+        let prior = elab.m.lctx;
+        elab.m.lctx = c;
         assert_eq!(elab.m.infer(e).ok(), Some(prop));
+        elab.m.lctx = prior;
         dec(l);
         dec(lean_fvar);
         rt.host.sync.end_declaration();
@@ -595,7 +596,7 @@ fn check_native_updates() {
     layer.rt.host.set_test_elab(&mut elab);
     let rt = &mut layer.rt;
     let f = rt.host.sync.f;
-    let base = initial(rt, &[]).unwrap();
+    let base = initial(rt, &[]).unwrap().into_raw();
     let lctx = lean_lctx(rt, elab.m.lctx()).unwrap().into_raw();
     let insts = lean_insts(rt, elab.m.lctx()).unwrap();
     let ty = expr(&mut rt.host, elab.m.st.prop()).into_raw();
@@ -611,19 +612,19 @@ fn check_native_updates() {
         let kind = (i % 3) as u64;
         for o in [lctx, insts, ty, user, lctx, insts, ty, user] { inc(o); }
         lean = call(rt, f.add_mvar_decl, &[lean as u64, id as u64, user as u64, lctx as u64, insts as u64, ty as u64, kind, bx(i % 2) as u64]).unwrap();
-        native = add_expr_decl(native, id, user, lctx, insts, ty, kind as u8, i % 2, 0, i);
+        native = add_expr_decl(unsafe { Obj::from_raw(native).cast() }, id, user, lctx, insts, ty, kind as u8, i % 2, 0, i).into_raw();
         let lid = lean_rt::images::mk_name(&format!("native.lmvar{i}"));
         mark_persistent(lid);
         lean = call(rt, f.add_lmvar_decl, &[lean as u64, lid as u64]).unwrap();
-        native = add_level_decl(native, lid, 0, i);
-        native = with_counters(native, i + 1, i + 1);
+        native = add_level_decl(unsafe { Obj::from_raw(native).cast() }, lid, 0, i).into_raw();
+        native = with_counters(unsafe { Obj::from_raw(native).cast() }, i + 1, i + 1).into_raw();
         if i % 2 == 0 {
             for o in [ty, ty] { inc(o); }
             lean = call(rt, f.assign, &[lean as u64, id as u64, ty as u64]).unwrap();
-            native = assign_field(native, mctx::EASSIGNMENT, id, ty);
+            native = assign_field(unsafe { Obj::from_raw(native).cast() }, mctx::EASSIGNMENT, id, ty).into_raw();
             for o in [level, level] { inc(o); }
             lean = call(rt, f.assign_level, &[lean as u64, lid as u64, level as u64]).unwrap();
-            native = assign_field(native, mctx::LASSIGNMENT, lid, level);
+            native = assign_field(unsafe { Obj::from_raw(native).cast() }, mctx::LASSIGNMENT, lid, level).into_raw();
         }
         assert!(same_value(lean, native), "contexts differ after update {i}");
     }
@@ -654,14 +655,14 @@ fn held_contexts_restore_after_an_earlier_one() {
         let E::MVar(id) = elab.m.st.get(root) else { unreachable!() };
         layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
-        let base = initial(rt, &[root]).unwrap();
+        let base = initial(rt, &[root]).unwrap().into_raw();
         inc(base);
         elab.m.assign(id, prop);
-        let assigned = write_back(rt, base, &[root]).unwrap();
+        let assigned = write_back(rt, unsafe { Obj::from_raw(base).cast() }, &[root]).unwrap().into_raw();
         let hidden = elab.m.new_mvar(ty, MKind::Natural);
         let E::MVar(hidden) = elab.m.st.get(hidden) else { unreachable!() };
         elab.m.assign(hidden, prop);
-        let newer = hand_over(rt, assigned, &[]).unwrap();
+        let newer = hand_over(rt, unsafe { Obj::from_raw(assigned).cast() }, &[]).unwrap().into_raw();
         for _ in 0..2 {
             sync(rt, base).unwrap();
             assert_eq!((elab.m.assignment(id), elab.m.assignment(hidden)), (None, None));
@@ -701,7 +702,7 @@ fn imported_declarations_start_without_native_assignments() {
         let delayed_name = mvar_name(&mut rt.host, delayed);
         let imported = add_decl(rt, base, solved, 0).unwrap();
         let imported = add_decl(rt, imported, delayed, 1).unwrap();
-        sync(rt, imported).unwrap();
+        sync(rt, imported.borrow().raw()).unwrap();
         let top = rt.host.sync.versions.last().unwrap();
         for (original, name) in [(solved, solved_name), (delayed, delayed_name)] {
             let id = rt.host.hs.mvar_of[&NameKey(name.borrow().raw())];
@@ -712,7 +713,7 @@ fn imported_declarations_start_without_native_assignments() {
         }
         assert_eq!(elab.m.assignment(solved), Some(prop));
         assert!(elab.m.delayed(delayed).is_some());
-        dec(imported);
+        drop(imported);
         rt.host.sync.end_declaration();
         rt.host.hs.end_declaration();
         rt.host.set_test_elab(std::ptr::null_mut());
@@ -788,13 +789,13 @@ fn callback_frames_continue_while_the_engine_grew() {
             super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(m, field)).cast() }, unsafe { name.borrow().cast() }).is_some()
         };
         let outer = rt.host.sync.suspend();
-        let c1 = callback_context(rt, &[first, other]).unwrap();
+        let c1 = callback_context(rt, &[first, other]).unwrap().into_raw();
         assert!(!has(rt, c1, mctx::EASSIGNMENT, a));
         sync(rt, c1).unwrap();
         stash_callback(rt, outer);
         elab.m.assign(a, prop);
         let outer = rt.host.sync.suspend();
-        let c2 = callback_context(rt, &[first]).unwrap();
+        let c2 = callback_context(rt, &[first]).unwrap().into_raw();
         assert!(has(rt, c2, mctx::EASSIGNMENT, a), "the assignment the engine made between the callbacks");
         assert!(has(rt, c2, mctx::DECLS, b), "the last callback's declaration");
         assert_eq!(rt.host.sync.versions.len(), 2);
@@ -807,12 +808,12 @@ fn callback_frames_continue_while_the_engine_grew() {
         let c = id_of(&mut elab, third);
         elab.m.assign(c, prop);
         let outer = rt.host.sync.suspend();
-        let c3 = callback_context(rt, &[third]).unwrap();
+        let c3 = callback_context(rt, &[third]).unwrap().into_raw();
         assert!(has(rt, c3, mctx::DECLS, b));
         stash_callback(rt, outer);
         elab.m.restore(saved);
         let outer = rt.host.sync.suspend();
-        let c4 = callback_context(rt, &[first]).unwrap();
+        let c4 = callback_context(rt, &[first]).unwrap().into_raw();
         assert!(!has(rt, c4, mctx::DECLS, b), "a frame of its own declares what its roots reach");
         assert!(has(rt, c4, mctx::EASSIGNMENT, a));
         stash_callback(rt, outer);
@@ -820,22 +821,22 @@ fn callback_frames_continue_while_the_engine_grew() {
         let temporary = elab.m.new_mvar(ty, MKind::Natural);
         let temporary_id = id_of(&mut elab, temporary);
         let outer = rt.host.sync.suspend();
-        let inner = callback_context(rt, &[temporary]).unwrap();
+        let inner = callback_context(rt, &[temporary]).unwrap().into_raw();
         assert!(has(rt, inner, mctx::DECLS, temporary_id));
         stash_callback(rt, outer);
         elab.m.exit_depth_scope(scope);
         let sibling = elab.m.enter_depth_scope();
         let outer = rt.host.sync.suspend();
-        let next = callback_context(rt, &[first]).unwrap();
+        let next = callback_context(rt, &[first]).unwrap().into_raw();
         assert!(!has(rt, next, mctx::DECLS, temporary_id), "sibling depth scopes do not share declarations");
         assert!(has(rt, next, mctx::EASSIGNMENT, a));
         stash_callback(rt, outer);
         elab.m.exit_depth_scope(sibling);
         for o in [c1, c2, c3, c4, inner, next] { dec(o); }
 
-        let entry = initial(rt, &[first]).unwrap();
+        let entry = initial(rt, &[first]).unwrap().into_raw();
         run_entered(rt, 0);
-        let advanced = hand_over(rt, entry, &[first]).unwrap();
+        let advanced = hand_over(rt, unsafe { Obj::from_raw(entry).cast() }, &[first]).unwrap().into_raw();
         dec(advanced);
         rt.host.sync.collect_versions();
         let resumed = run_left(rt, 0);
@@ -846,7 +847,7 @@ fn callback_frames_continue_while_the_engine_grew() {
         let scope = elab.m.enter_depth_scope();
         let (first_context, checkpoint) = run_callback_context(rt, 1, &[first]).unwrap();
         let made = elab.m.new_mvar(ty, MKind::Natural);
-        let changed = hand_over(rt, first_context, &[made]).unwrap();
+        let changed = hand_over(rt, unsafe { Obj::from_raw(first_context).cast() }, &[made]).unwrap().into_raw();
         dec(changed);
         run_callback_left(rt, 1, checkpoint, true);
         assert_eq!(rt.host.sync.depth, 0);

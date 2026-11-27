@@ -302,8 +302,8 @@ impl<C: Core> Elab<C> {
                 return Ok(self.m.st().apps(c, &[alpha, motive, measure]));
             }
             let wfr = self.m.n("WellFoundedRelation");
-            let r = self.m.st().mk(E::Proj(wfr, 0, rel));
-            let wf = self.m.st().mk(E::Proj(wfr, 1, rel));
+            let r = self.m.st().proj(wfr, 0, rel);
+            let wf = self.m.st().proj(wfr, 1, rel);
             let wft = self.m.infer(wf)?;
             let lw = self.m.get_level(wft)?;
             let oid = self.m.n("Lean.opaqueId");
@@ -778,7 +778,7 @@ impl<C: Core> Elab<C> {
                 let (v, recorded) = v?;
                 me.m.meta_env_modified();
                 for (module, exported, meta) in recorded {
-                    me.record_extra_mod_use_core(module, exported, meta)?;
+                    me.copy_extra_mod_use(module, exported, meta)?;
                 }
                 Ok((v, made))
             })?;

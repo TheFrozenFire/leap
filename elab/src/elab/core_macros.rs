@@ -99,7 +99,7 @@ pub(super) fn quote_str(s: &str) -> String {
 impl<C: Core> Elab<C> {
     /// The expansion of `stx` by Lean's own macro of its kind when it is one of the ported ones: `None` when the
     /// kind is not, `Some(None)` when the macro does not apply. The macro's try takes a fresh scope
-    /// (`expandMacroImpl?`); `elabTermAux`'s scopes include the first builtin macro's (`elab_term_scopes`).
+    /// (`expandMacroImpl?`).
     pub(in crate::elab) fn core_macro(&mut self, stx: &Syntax) -> Option<R<Option<Syntax>>> {
         let k = stx.kind();
         if k == self.k.struct_inst {

@@ -221,7 +221,7 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
         let mut univs = names_of(h, p[4]);
         univs.reverse();
         scope.univs = univs;
-        scope.var_decls = (0..unsafe { array_size(p[5]) }).map(|i| syntax::of_lean(h, unsafe { array_get(p[5], i) })).collect::<R<_>>()?;
+        scope.var_decls = (0..unsafe { array_size(p[5]) }).map(|i| syntax::of_lean(h, unsafe { Ref::from_raw(array_get(p[5], i)) })).collect::<R<_>>()?;
         scope.var_uids = (0..unsafe { array_size(p[6]) }).map(|i| syntax::native_name(h, unsafe { array_get(p[6], i) })).collect();
         scope.includes = names_of(h, p[7]);
         scope.omits = names_of(h, p[8]);
