@@ -2916,9 +2916,13 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
 fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
     TOOLCHAIN.with(|t| t.get_or_init(|| {
         let dir = std::env::var_os("LEAP_TOOLCHAIN")?;
-        let set = crate::build::deps::DependencySet::load(std::path::Path::new(&dir));
+        let dir = std::path::Path::new(&dir);
+        let set = crate::build::deps::DependencySet::load(dir);
         let complete = set.names().any(|m| m == "LeapMeta");
         if complete {
+            let path = dir.join("leapmeta-key");
+            let key = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert_eq!(key.trim(), env!("LEAP_META_KEY"), "{}: LeapMeta source key differs from this binary's", path.display());
             for module in &set.modules {
                 assert_eq!(module.header.origin, crate::artifact::Origin::Built, "{}: stand-in in the artifact toolchain", module.header.module);
             }
