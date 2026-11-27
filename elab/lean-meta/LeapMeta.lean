@@ -3552,6 +3552,19 @@ unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent 
         out := out.push (simpRecord attr Json.null (.toUnfoldThms n thms))
   return out
 
+/-- The effective reducibility overrides that differ in the caller's scoped extension state. -/
+def reducibilityScopeChanges (base caller : Environment) : Array (Name × ReducibilityStatus) := Id.run do
+  let previous := reducibilityExtraExt.getState base
+  let current := reducibilityExtraExt.getState caller
+  let mut changes := #[]
+  for (name, status) in current.toList do
+    if previous.find? name != some status then
+      changes := changes.push (name, status)
+  for (name, _) in previous.toList do
+    if (current.find? name).isNone then
+      changes := changes.push (name, getReducibilityStatusCore caller name)
+  return changes
+
 /-- The records of the entries Lean code added to the simp sets of `env` beyond `env₀` as local ones
 (`ScopedEnvExtension.addLocalEntry`, an attribute applied `local`): what the innermost scope's state has beyond `env₀`'s
 that the module entries `env` added (`newEntries`) do not hold. -/
@@ -4062,6 +4075,19 @@ unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveI
     else
       runInit env opts decl initDecl
 
+
+/-- The main module's own initializers, as the executable's `initialize` function for it runs them before `main`
+(`EmitC.emitDeclInit` with `builtin` set, over the module's declarations in order): an `IO Unit` initializer runs, and a
+declaration without parameters that has an initializer gets its result as its value. -/
+unsafe def runMainModuleInits (env : Environment) (opts : Options) : IO Unit := do
+  for decl in (IR.getDecls env).reverse do
+    let n := decl.name
+    if isIOUnitBuiltinInitFn env n || isIOUnitInitFn env n then
+      let initFn ← IO.ofExcept <| env.evalConst (checkMeta := false) (IO Unit) opts n
+      initFn
+    else if decl.params.isEmpty then
+      if let some initFn := getBuiltinInitFnNameFor? env n <|> getInitFnNameFor? env n then
+        runInit env opts n initFn
 
 /-- The functions the IR declaration `d` of `env` calls (`IR.collectUsedDecls`). -/
 def irUses (env : Environment) (d : IR.Decl) : Array Name :=
