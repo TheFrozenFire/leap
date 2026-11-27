@@ -3439,6 +3439,24 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usiz
     owners.iter().filter_map(|m| header.by_native_module.get(m).copied()).min()
 }
 
+/// Build the import caches that depend only on the images: their auxiliary IR names (`extra_owner`), each image's IR
+/// entries and each persistent extension's image entry table. The build's zygote builds them before it forks, so that
+/// the processes it forks for the modules inherit them instead of each building its own.
+pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
+    extra_owner(rt, bx(0));
+    for m in 0..rt.host.im.modules().len() {
+        ir_entries(rt, m, "");
+    }
+    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
+    let pexts = State::reference_value(r);
+    for k in 0..unsafe { array_size(pexts.0) } {
+        let p = unsafe { array_get(pexts.0, k) };
+        let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+        image_entry_table(rt, ext_idx(unsafe { ctor_get(p, 0) }), &name)?;
+    }
+    Ok(())
+}
+
 /// The image whose IR lists `n` (a Lean name, borrowed) among its `extraConstNames`, the first in the images' order.
 fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     if rt.host.exts.extra_owners.is_empty() {
@@ -5856,6 +5874,44 @@ lean_rt::prim! {
         rt.host.eval_envs.pop();
         result
     }
+}
+
+/// The module's program run once the module is elaborated, as its executable runs: the module's own initializers
+/// (`Leap.runMainModuleInits`; its imports' ran with the runtime), then `main` in the module's environment with the
+/// shell arguments `args`. Its process exit code; an initializer's error is an uncaught exception, as the executable
+/// reports it.
+pub(super) fn run_module_main<C: Core>(rt: &mut Rt<H<C>>, args: &[String]) -> R<u32> {
+    let module = rt.elab().module;
+    let env = environment(rt, module)?;
+    let list = args.iter().rev().fold(bx(0), |tail, a| mk(1, &[lean_rt::obj::mk_string(a), tail], 0));
+    let list = unsafe { Obj::from_raw(list) };
+    let main = unsafe { Obj::from_raw(lean_rt::images::mk_name("main")) };
+    // The process's standard streams, not those the build's commands set up (`#eval`'s isolated streams), written to
+    // the process rather than to the command's messages.
+    let streams = rt.io.take_streams();
+    let to_process = std::mem::replace(&mut rt.host.console_to_process, true);
+    rt.host.eval_envs.push(env.0);
+    let result = run_inits_and_main(rt, env.0, main.borrow(), list.borrow());
+    rt.host.eval_envs.pop();
+    rt.host.console_to_process = to_process;
+    rt.io.set_streams(streams);
+    result
+}
+
+fn run_inits_and_main<C: Core>(rt: &mut Rt<H<C>>, env: O, main: Ref<'_>, args: Ref<'_>) -> R<u32> {
+    let f = super::fun(rt, "Leap.runMainModuleInits");
+    let opts = super::options::header(rt)?;
+    rt.initializing += 1;
+    let out = rt.call(f, &[borrowed_argument(rt, f, 0, env), opts as u64, bx(0) as u64]);
+    rt.initializing -= 1;
+    let out = unsafe { Obj::from_raw(out? as O) };
+    if out.borrow().tag() != 0 {
+        let error = out.borrow().field(0).to_owned();
+        let message = owned(rt.call(rt.host.fns.io_error_to_string, &[error.into_raw() as u64]))?;
+        eprintln!("uncaught exception: {}", message.borrow().str());
+        return Ok(1);
+    }
+    run_main_in(rt, unsafe { Ref::from_raw(env) }, main, args)
 }
 
 fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_>, args: Ref<'_>) -> R<u32> {
