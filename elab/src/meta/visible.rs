@@ -351,6 +351,9 @@ impl Meta {
     /// Elaborate the following declarations as declarations of `module`: see only its import closure and itself.
     /// Cross-declaration results that depend on what is visible (instance answers and candidates) are dropped.
     pub fn enter_module(&mut self, module: Name) {
+        // No environment layer of an earlier module can be selected again: its journals' entries, taken in that
+        // module's view, are settled before the view changes.
+        self.settle_record_layers();
         self.entries_changed();
         let modules = self.modules.as_mut().expect("enter_module without the snapshot's modules");
         let m = modules.index(module).unwrap_or_else(|| panic!("module {} not in the environment", self.st.names.display(module)));
