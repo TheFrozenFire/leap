@@ -521,13 +521,12 @@ impl<C: Core> Elab<C> {
             return self.with_ref(f, |me| Err(Ex::Error(me.app_ambiguity(&messages))));
         }
         self.restore_elab(&base);
-        let errors = results.into_iter().filter_map(|(r, _)| r.err()).collect();
-        self.with_ref(f, |me| me.merge_failures(errors))
+        let errors = results.into_iter().filter_map(|(r, _)| r.err());
+        self.with_ref(f, |me| me.throw_nested_errors("overloaded", errors))
     }
 
-    /// Lean's `mergeFailures` (`throwErrorWithNestedErrors "overloaded"`): each alternative's error, at its own
-    /// position when that is not the reference's (`nestedExceptionToMessageData`).
-    fn merge_failures(&mut self, errors: Vec<Ex>) -> R<Expr> {
+    /// Lean's `throwErrorWithNestedErrors`: each error includes its position when it differs from the reference.
+    pub(super) fn throw_nested_errors<T>(&mut self, prefix: &str, errors: impl IntoIterator<Item = Ex>) -> R<T> {
         use crate::meta::msg_data::MsgData;
         let pos = self.get_ref().head_pos();
         let mut list = Vec::new();
@@ -543,7 +542,7 @@ impl<C: Core> Elab<C> {
             }
             list.push(MsgData::Captured(m));
         }
-        self.throw_msg(crate::md!["overloaded, errors ", MsgData::indent_d(MsgData::Compose(list))])
+        self.throw_msg(crate::md![prefix, ", errors ", MsgData::indent_d(MsgData::Compose(list))])
     }
 
     /// The term state of a task that starts now: the running task's, without the messages its calls logged.
