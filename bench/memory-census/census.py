@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""census.py PID OUT: every 5 s until process PID exits, the memory of PID's process tree by mapping, as OUT (jsonl, a
+"""census.py PID OUT: every second until process PID exits, the memory of PID's process tree by mapping, as OUT (jsonl, a
 row per sample): per process its role (a leap-elab build, lane or worker; any other process by name), and per mapping
 class its Size (mapped), Rss, Pss, Shared_Clean, Shared_Dirty, Private_Clean, Private_Dirty and Anonymous bytes (smaps). A file mapping's
 class is its path with hashes collapsed; an anonymous mapping's class is `anon` and, in a process forked from a build
@@ -98,4 +98,4 @@ with open(out, 'w') as f:
                 row['processes'].append({'pid': pid, 'parent': parent, 'role': 'lane' if pid in lane else role(pid), 'classes': m})
         f.write(json.dumps(row) + '\n')
         f.flush()
-        time.sleep(5)
+        time.sleep(1)
