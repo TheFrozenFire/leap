@@ -42,3 +42,8 @@ Lean.Meta.Match.MatcherInfo as MatcherInfo
 Lean.LBool
 Lean.NameGenerator
 _private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult as QuickResult
+Lean.Meta.Config as MetaConfig
+Lean.Meta.ConfigWithKey as MetaConfigWithKey
+Lean.Meta.DiscrTree.Key as DiscrKey
+Lean.Meta.DiscrTree.Trie as DiscrTrie
+Lean.Meta.DiscrTree as DiscrTree

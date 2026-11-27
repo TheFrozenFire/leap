@@ -3092,7 +3092,7 @@ pub enum MetaContext {}
 impl<'a> Ref<'a, MetaContext> {
     /// `keyed_config : Lean.Meta.ConfigWithKey`
     #[inline(always)]
-    pub fn keyed_config(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 7, 0) } }
+    pub fn keyed_config(self) -> Ref<'a, MetaConfigWithKey> { unsafe { self.obj_field(0, 7, 0) } }
     /// `track_zeta_delta : Bool`
     #[inline(always)]
     pub fn track_zeta_delta(self) -> bool { unsafe { self.scalar_at(0, 7, 7, 0) } }
@@ -3127,7 +3127,7 @@ impl<'a> Ref<'a, MetaContext> {
 
 impl Obj<MetaContext> {
     /// `Lean.Meta.Context.mk`
-    pub fn new(keyed_config: Obj<Any>, track_zeta_delta: bool, zeta_delta_set: Obj<TreeImpl<FVarId, Any>>, lctx: Obj<Any>, local_instances: Obj<Array<Any>>, def_eq_ctx: Obj<Opt<Any>>, synth_pending_depth: Obj<Nat>, custom_can_unfold_predicate: Obj<Opt<Any>>, univ_approx: bool, in_type_class_resolution: bool, cache_infer_type: bool) -> Self {
+    pub fn new(keyed_config: Obj<MetaConfigWithKey>, track_zeta_delta: bool, zeta_delta_set: Obj<TreeImpl<FVarId, Any>>, lctx: Obj<Any>, local_instances: Obj<Array<Any>>, def_eq_ctx: Obj<Opt<Any>>, synth_pending_depth: Obj<Nat>, custom_can_unfold_predicate: Obj<Opt<Any>>, univ_approx: bool, in_type_class_resolution: bool, cache_infer_type: bool) -> Self {
         let mut o = Obj::ctor::<7>(0, [keyed_config.erase(), zeta_delta_set.erase(), lctx.erase(), local_instances.erase(), def_eq_ctx.erase(), synth_pending_depth.erase(), custom_can_unfold_predicate.erase()], 4);
         o.set_scalar_field(7, 0, track_zeta_delta);
         o.set_scalar_field(7, 1, univ_approx);
@@ -3148,9 +3148,9 @@ impl MetaContextMut {
     pub fn into_obj(self) -> Obj<MetaContext> { self.0 }
     /// `keyed_config : Lean.Meta.ConfigWithKey`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_keyed_config(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    pub fn take_keyed_config(&mut self) -> Obj<MetaConfigWithKey> { unsafe { self.0.take_field(0).cast() } }
     #[inline(always)]
-    pub fn set_keyed_config(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    pub fn set_keyed_config(&mut self, v: Obj<MetaConfigWithKey>) { unsafe { self.0.set_field(0, v.erase()) } }
     #[inline(always)]
     pub fn set_track_zeta_delta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(7, 0, v) } }
     /// `zeta_delta_set : Lean.FVarIdSet`, a boxed 0 left in its place.
@@ -4207,6 +4207,517 @@ impl Obj<QuickResult> {
     }
 }
 
+/// `Lean.Meta.Config`
+pub enum MetaConfig {}
+
+impl<'a> Ref<'a, MetaConfig> {
+    /// `fo_approx : Bool`
+    #[inline(always)]
+    pub fn fo_approx(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 0) } }
+    /// `ctx_approx : Bool`
+    #[inline(always)]
+    pub fn ctx_approx(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 1) } }
+    /// `quasi_pattern_approx : Bool`
+    #[inline(always)]
+    pub fn quasi_pattern_approx(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 2) } }
+    /// `const_approx : Bool`
+    #[inline(always)]
+    pub fn const_approx(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 3) } }
+    /// `is_def_eq_stuck_ex : Bool`
+    #[inline(always)]
+    pub fn is_def_eq_stuck_ex(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 4) } }
+    /// `unification_hints : Bool`
+    #[inline(always)]
+    pub fn unification_hints(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 5) } }
+    /// `proof_irrelevance : Bool`
+    #[inline(always)]
+    pub fn proof_irrelevance(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 6) } }
+    /// `assign_synthetic_opaque : Bool`
+    #[inline(always)]
+    pub fn assign_synthetic_opaque(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 7) } }
+    /// `offset_cnstrs : Bool`
+    #[inline(always)]
+    pub fn offset_cnstrs(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 8) } }
+    /// `transparency : Lean.Meta.TransparencyMode`
+    #[inline(always)]
+    pub fn transparency(self) -> u8 { unsafe { self.scalar_at(0, 0, 0, 9) } }
+    /// `eta_struct : Lean.Meta.EtaStructMode`
+    #[inline(always)]
+    pub fn eta_struct(self) -> u8 { unsafe { self.scalar_at(0, 0, 0, 10) } }
+    /// `univ_approx : Bool`
+    #[inline(always)]
+    pub fn univ_approx(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 11) } }
+    /// `iota : Bool`
+    #[inline(always)]
+    pub fn iota(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 12) } }
+    /// `beta : Bool`
+    #[inline(always)]
+    pub fn beta(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 13) } }
+    /// `proj : Lean.Meta.ProjReductionKind`
+    #[inline(always)]
+    pub fn proj(self) -> u8 { unsafe { self.scalar_at(0, 0, 0, 14) } }
+    /// `zeta : Bool`
+    #[inline(always)]
+    pub fn zeta(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 15) } }
+    /// `zeta_delta : Bool`
+    #[inline(always)]
+    pub fn zeta_delta(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 16) } }
+    /// `zeta_unused : Bool`
+    #[inline(always)]
+    pub fn zeta_unused(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 17) } }
+    /// `zeta_have : Bool`
+    #[inline(always)]
+    pub fn zeta_have(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 18) } }
+    /// `can_unfold_predicate_config : Lean.Meta.CanUnfoldPredicateConfig`
+    #[inline(always)]
+    pub fn can_unfold_predicate_config(self) -> u8 { unsafe { self.scalar_at(0, 0, 0, 19) } }
+}
+
+impl Obj<MetaConfig> {
+    /// `Lean.Meta.Config.mk`
+    pub fn new(fo_approx: bool, ctx_approx: bool, quasi_pattern_approx: bool, const_approx: bool, is_def_eq_stuck_ex: bool, unification_hints: bool, proof_irrelevance: bool, assign_synthetic_opaque: bool, offset_cnstrs: bool, transparency: u8, eta_struct: u8, univ_approx: bool, iota: bool, beta: bool, proj: u8, zeta: bool, zeta_delta: bool, zeta_unused: bool, zeta_have: bool, can_unfold_predicate_config: u8) -> Self {
+        let mut o = Obj::ctor::<0>(0, [], 20);
+        o.set_scalar_field(0, 0, fo_approx);
+        o.set_scalar_field(0, 1, ctx_approx);
+        o.set_scalar_field(0, 2, quasi_pattern_approx);
+        o.set_scalar_field(0, 3, const_approx);
+        o.set_scalar_field(0, 4, is_def_eq_stuck_ex);
+        o.set_scalar_field(0, 5, unification_hints);
+        o.set_scalar_field(0, 6, proof_irrelevance);
+        o.set_scalar_field(0, 7, assign_synthetic_opaque);
+        o.set_scalar_field(0, 8, offset_cnstrs);
+        o.set_scalar_field(0, 9, transparency);
+        o.set_scalar_field(0, 10, eta_struct);
+        o.set_scalar_field(0, 11, univ_approx);
+        o.set_scalar_field(0, 12, iota);
+        o.set_scalar_field(0, 13, beta);
+        o.set_scalar_field(0, 14, proj);
+        o.set_scalar_field(0, 15, zeta);
+        o.set_scalar_field(0, 16, zeta_delta);
+        o.set_scalar_field(0, 17, zeta_unused);
+        o.set_scalar_field(0, 18, zeta_have);
+        o.set_scalar_field(0, 19, can_unfold_predicate_config);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Config.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaConfigMut(Obj<MetaConfig>);
+
+impl MetaConfigMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaConfig> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaConfig> { self.0 }
+    #[inline(always)]
+    pub fn set_fo_approx(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 0, v) } }
+    #[inline(always)]
+    pub fn set_ctx_approx(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 1, v) } }
+    #[inline(always)]
+    pub fn set_quasi_pattern_approx(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 2, v) } }
+    #[inline(always)]
+    pub fn set_const_approx(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 3, v) } }
+    #[inline(always)]
+    pub fn set_is_def_eq_stuck_ex(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 4, v) } }
+    #[inline(always)]
+    pub fn set_unification_hints(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 5, v) } }
+    #[inline(always)]
+    pub fn set_proof_irrelevance(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 6, v) } }
+    #[inline(always)]
+    pub fn set_assign_synthetic_opaque(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 7, v) } }
+    #[inline(always)]
+    pub fn set_offset_cnstrs(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 8, v) } }
+    #[inline(always)]
+    pub fn set_transparency(&mut self, v: u8) { unsafe { self.0.set_scalar_at(0, 9, v) } }
+    #[inline(always)]
+    pub fn set_eta_struct(&mut self, v: u8) { unsafe { self.0.set_scalar_at(0, 10, v) } }
+    #[inline(always)]
+    pub fn set_univ_approx(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 11, v) } }
+    #[inline(always)]
+    pub fn set_iota(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 12, v) } }
+    #[inline(always)]
+    pub fn set_beta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 13, v) } }
+    #[inline(always)]
+    pub fn set_proj(&mut self, v: u8) { unsafe { self.0.set_scalar_at(0, 14, v) } }
+    #[inline(always)]
+    pub fn set_zeta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 15, v) } }
+    #[inline(always)]
+    pub fn set_zeta_delta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 16, v) } }
+    #[inline(always)]
+    pub fn set_zeta_unused(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 17, v) } }
+    #[inline(always)]
+    pub fn set_zeta_have(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 18, v) } }
+    #[inline(always)]
+    pub fn set_can_unfold_predicate_config(&mut self, v: u8) { unsafe { self.0.set_scalar_at(0, 19, v) } }
+}
+
+impl Obj<MetaConfig> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaConfigMut { MetaConfigMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.ConfigWithKey`
+pub enum MetaConfigWithKey {}
+
+impl<'a> Ref<'a, MetaConfigWithKey> {
+    /// `config : Lean.Meta.Config`
+    #[inline(always)]
+    pub fn config(self) -> Ref<'a, MetaConfig> { unsafe { self.obj_field(0, 1, 0) } }
+    /// `key : UInt64`
+    #[inline(always)]
+    pub fn key(self) -> u64 { unsafe { self.scalar_at(0, 1, 1, 0) } }
+}
+
+impl Obj<MetaConfigWithKey> {
+    /// `_private.Lean.Meta.Basic.0.Lean.Meta.ConfigWithKey.mk`
+    pub fn new(config: Obj<MetaConfig>, key: u64) -> Self {
+        let mut o = Obj::ctor::<1>(0, [config.erase()], 8);
+        o.set_scalar_field(1, 0, key);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `_private.Lean.Meta.Basic.0.Lean.Meta.ConfigWithKey.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaConfigWithKeyMut(Obj<MetaConfigWithKey>);
+
+impl MetaConfigWithKeyMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaConfigWithKey> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaConfigWithKey> { self.0 }
+    /// `config : Lean.Meta.Config`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_config(&mut self) -> Obj<MetaConfig> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_config(&mut self, v: Obj<MetaConfig>) { unsafe { self.0.set_field(0, v.erase()) } }
+    #[inline(always)]
+    pub fn set_key(&mut self, v: u64) { unsafe { self.0.set_scalar_at(1, 0, v) } }
+}
+
+impl Obj<MetaConfigWithKey> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaConfigWithKeyMut { MetaConfigWithKeyMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.DiscrTree.Key`
+pub enum DiscrKey {}
+
+/// A `Lean.Meta.DiscrTree.Key` by its constructor.
+pub enum DiscrKeyView<'a> {
+    Star,
+    Other,
+    Lit(DiscrKeyLit<'a>),
+    Fvar(DiscrKeyFvar<'a>),
+    Const(DiscrKeyConst<'a>),
+    Arrow,
+    Proj(DiscrKeyProj<'a>),
+}
+
+impl<'a> Clone for DiscrKeyView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for DiscrKeyView<'a> {}
+
+/// A `Lean.Meta.DiscrTree.Key.lit`.
+pub struct DiscrKeyLit<'a>(Ref<'a, DiscrKey>);
+
+impl<'a> Clone for DiscrKeyLit<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for DiscrKeyLit<'a> {}
+
+impl<'a> DiscrKeyLit<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, DiscrKey> { self.0 }
+    /// `field0 : Lean.Literal`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Literal> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+/// A `Lean.Meta.DiscrTree.Key.fvar`.
+pub struct DiscrKeyFvar<'a>(Ref<'a, DiscrKey>);
+
+impl<'a> Clone for DiscrKeyFvar<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for DiscrKeyFvar<'a> {}
+
+impl<'a> DiscrKeyFvar<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, DiscrKey> { self.0 }
+    /// `field0 : Lean.FVarId`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, FVarId> { unsafe { self.0.obj_field(3, 2, 0) } }
+    /// `field1 : Nat`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(3, 2, 1) } }
+}
+
+/// A `Lean.Meta.DiscrTree.Key.const`.
+pub struct DiscrKeyConst<'a>(Ref<'a, DiscrKey>);
+
+impl<'a> Clone for DiscrKeyConst<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for DiscrKeyConst<'a> {}
+
+impl<'a> DiscrKeyConst<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, DiscrKey> { self.0 }
+    /// `field0 : Lean.Name`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(4, 2, 0) } }
+    /// `field1 : Nat`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(4, 2, 1) } }
+}
+
+/// A `Lean.Meta.DiscrTree.Key.proj`.
+pub struct DiscrKeyProj<'a>(Ref<'a, DiscrKey>);
+
+impl<'a> Clone for DiscrKeyProj<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for DiscrKeyProj<'a> {}
+
+impl<'a> DiscrKeyProj<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, DiscrKey> { self.0 }
+    /// `field0 : Lean.Name`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(6, 3, 0) } }
+    /// `field1 : Nat`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(6, 3, 1) } }
+    /// `field2 : Nat`
+    #[inline(always)]
+    pub fn field2(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(6, 3, 2) } }
+}
+
+impl<'a> Ref<'a, DiscrKey> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> DiscrKeyView<'a> {
+        match self.obj_tag() {
+            0 => DiscrKeyView::Star,
+            1 => DiscrKeyView::Other,
+            2 => DiscrKeyView::Lit(DiscrKeyLit(self)),
+            3 => DiscrKeyView::Fvar(DiscrKeyFvar(self)),
+            4 => DiscrKeyView::Const(DiscrKeyConst(self)),
+            5 => DiscrKeyView::Arrow,
+            6 => DiscrKeyView::Proj(DiscrKeyProj(self)),
+            t => unreachable!("a Lean.Meta.DiscrTree.Key of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<DiscrKey> {
+    /// `Lean.Meta.DiscrTree.Key.star`
+    pub fn star() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `Lean.Meta.DiscrTree.Key.other`
+    pub fn other() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `Lean.Meta.DiscrTree.Key.lit`
+    pub fn lit(field0: Obj<Literal>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [field0.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.DiscrTree.Key.fvar`
+    pub fn fvar(field0: Obj<FVarId>, field1: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<2>(3, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.DiscrTree.Key.const`
+    pub fn const_(field0: Obj<Name>, field1: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<2>(4, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.DiscrTree.Key.arrow`
+    pub fn arrow() -> Self {
+        unsafe { Obj::scalar(5).cast() }
+    }
+    /// `Lean.Meta.DiscrTree.Key.proj`
+    pub fn proj(field0: Obj<Name>, field1: Obj<Nat>, field2: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<3>(6, [field0.erase(), field1.erase(), field2.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.DiscrTree.Key`, owned and exclusive, by its constructor.
+pub enum DiscrKeyMut {
+    Star,
+    Other,
+    Lit(DiscrKeyLitMut),
+    Fvar(DiscrKeyFvarMut),
+    Const(DiscrKeyConstMut),
+    Arrow,
+    Proj(DiscrKeyProjMut),
+}
+
+/// A `Lean.Meta.DiscrTree.Key.lit`, owned and exclusive: its fields are taken and set in place.
+pub struct DiscrKeyLitMut(Obj<DiscrKey>);
+
+impl DiscrKeyLitMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DiscrKey> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DiscrKey> { self.0 }
+    /// `field0 : Lean.Literal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<Literal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Literal>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.DiscrTree.Key.fvar`, owned and exclusive: its fields are taken and set in place.
+pub struct DiscrKeyFvarMut(Obj<DiscrKey>);
+
+impl DiscrKeyFvarMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DiscrKey> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DiscrKey> { self.0 }
+    /// `field0 : Lean.FVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<FVarId> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<FVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field1(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Meta.DiscrTree.Key.const`, owned and exclusive: its fields are taken and set in place.
+pub struct DiscrKeyConstMut(Obj<DiscrKey>);
+
+impl DiscrKeyConstMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DiscrKey> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DiscrKey> { self.0 }
+    /// `field0 : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field1(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Meta.DiscrTree.Key.proj`, owned and exclusive: its fields are taken and set in place.
+pub struct DiscrKeyProjMut(Obj<DiscrKey>);
+
+impl DiscrKeyProjMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DiscrKey> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DiscrKey> { self.0 }
+    /// `field0 : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field1(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `field2 : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field2(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_field2(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<DiscrKey> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> DiscrKeyMut {
+        match self.borrow().obj_tag() {
+            0 => { drop(self); DiscrKeyMut::Star }
+            1 => { drop(self); DiscrKeyMut::Other }
+            2 => DiscrKeyMut::Lit(DiscrKeyLitMut(self.unshared_obj())),
+            3 => DiscrKeyMut::Fvar(DiscrKeyFvarMut(self.unshared_obj())),
+            4 => DiscrKeyMut::Const(DiscrKeyConstMut(self.unshared_obj())),
+            5 => { drop(self); DiscrKeyMut::Arrow }
+            6 => DiscrKeyMut::Proj(DiscrKeyProjMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Meta.DiscrTree.Key of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Meta.DiscrTree.Trie`
+pub struct DiscrTrie<T0>(PhantomData<fn() -> (T0, )>);
+
+impl<'a, T0> Ref<'a, DiscrTrie<T0>> {
+    /// `vs : Array α`
+    #[inline(always)]
+    pub fn vs(self) -> Ref<'a, Array<T0>> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `children : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie α))`
+    #[inline(always)]
+    pub fn children(self) -> Ref<'a, Array<Prod<DiscrKey, DiscrTrie<T0>>>> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl<T0> Obj<DiscrTrie<T0>> {
+    /// `Lean.Meta.DiscrTree.Trie.node`
+    pub fn new(vs: Obj<Array<T0>>, children: Obj<Array<Prod<DiscrKey, DiscrTrie<T0>>>>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [vs.erase(), children.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.DiscrTree.Trie.node`, owned and exclusive: its fields are taken and set in place.
+pub struct DiscrTrieMut<T0>(Obj<DiscrTrie<T0>>);
+
+impl<T0> DiscrTrieMut<T0> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DiscrTrie<T0>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DiscrTrie<T0>> { self.0 }
+    /// `vs : Array α`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_vs(&mut self) -> Obj<Array<T0>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_vs(&mut self, v: Obj<Array<T0>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `children : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie α))`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_children(&mut self) -> Obj<Array<Prod<DiscrKey, DiscrTrie<T0>>>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_children(&mut self, v: Obj<Array<Prod<DiscrKey, DiscrTrie<T0>>>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl<T0> Obj<DiscrTrie<T0>> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> DiscrTrieMut<T0> { DiscrTrieMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.DiscrTree`, represented as its one relevant field.
+pub type DiscrTree<T0> = PersistentHashMap<DiscrKey, DiscrTrie<T0>>;
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -4301,4 +4812,14 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.proof", cidx: 1, size: 0, usize: 0, ssize: 0 },
     Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.decidable", cidx: 2, size: 0, usize: 0, ssize: 0 },
     Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.undef", cidx: 3, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Config.mk", cidx: 0, size: 0, usize: 0, ssize: 20 },
+    Layout { name: "_private.Lean.Meta.Basic.0.Lean.Meta.ConfigWithKey.mk", cidx: 0, size: 1, usize: 0, ssize: 8 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.star", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.other", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.lit", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.fvar", cidx: 3, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.const", cidx: 4, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.arrow", cidx: 5, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.proj", cidx: 6, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Trie.node", cidx: 0, size: 2, usize: 0, ssize: 0 },
 ];

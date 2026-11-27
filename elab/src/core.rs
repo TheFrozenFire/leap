@@ -82,7 +82,8 @@ pub trait Core: 'static {
     /// See `Meta::branch_take_up`.
     fn branch_take_up(&mut self, n: Name);
     /// See `Meta::replace_branch_view`.
-    fn replace_branch_view(&mut self, hidden: crate::meta::BranchView) -> crate::meta::BranchView;
+    fn replace_branch_view(&mut self, hidden: crate::meta::BranchView) -> crate::meta::BranchState;
+    fn swap_branch_view(&mut self, saved: &mut crate::meta::BranchState);
     /// See `Meta::finds_imported`.
     fn finds_imported(&self, n: Name) -> bool;
     /// See `Meta::find_revision`.
@@ -664,8 +665,9 @@ impl Core for Meta {
         Meta::sees_name(self, n)
     }
     fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>> {
+        self.select_kernel_branch();
         let Some(kernel) = self.kernel.as_mut() else { return Ok(Vec::new()) };
-        if !self.kernel_pending.is_empty() {
+        if !self.kernel_pending.is_empty() || kernel.has_parked() {
             let pending = self.kernel_pending.iter().map(|&n| {
                 self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
             }).collect::<R<Vec<_>>>()?;
@@ -676,8 +678,9 @@ impl Core for Meta {
         Ok(kernel.take_refusals_of(&self.st, names))
     }
     fn checked_kernel_replacement(&mut self, n: Name) -> R<Option<Option<Const>>> {
+        self.select_kernel_branch();
         let Some(kernel) = self.kernel.as_mut() else { return Ok(None) };
-        if self.kernel_pending.contains(&n) {
+        if self.kernel_pending.contains(&n) || kernel.has_parked() {
             let pending = self.kernel_pending.iter().map(|&n| {
                 self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
             }).collect::<R<Vec<_>>>()?;
@@ -713,8 +716,11 @@ impl Core for Meta {
     fn resume_branch_view(&mut self, viewing: bool) {
         Meta::resume_branch_view(self, viewing)
     }
-    fn replace_branch_view(&mut self, hidden: crate::meta::BranchView) -> crate::meta::BranchView {
+    fn replace_branch_view(&mut self, hidden: crate::meta::BranchView) -> crate::meta::BranchState {
         Meta::replace_branch_view(self, hidden)
+    }
+    fn swap_branch_view(&mut self, saved: &mut crate::meta::BranchState) {
+        Meta::swap_branch_view(self, saved)
     }
     fn branch_take_up(&mut self, n: Name) {
         Meta::branch_take_up(self, n)
@@ -789,10 +795,10 @@ impl Core for Meta {
         self.environment_generation += 1;
         // The caches keyed by the name or by terms naming it answer for the constant that left.
         self.caches.clear();
-        match self.kernel.as_mut() {
-            Some(kernel) => kernel.resubmit(&self.st, &self.env, &retracted),
-            None => Ok(()),
+        if let Some(kernel) = self.kernel.as_mut() {
+            kernel.park(retracted);
         }
+        Ok(())
     }
     fn forget_consts(&mut self, names: &[Name]) -> Result<(), String> {
         // Constants of a realization branch or of another module's environment: not this one's.
@@ -822,10 +828,11 @@ impl Core for Meta {
         retracted.retain(|n| !names.contains(n));
         // The caches keyed by the names or by terms naming them answer for the constants that left.
         self.caches.clear();
-        match self.kernel.as_mut() {
-            Some(kernel) => kernel.resubmit(&self.st, &self.env, &retracted),
-            None => Ok(()),
+        if let Some(kernel) = self.kernel.as_mut() {
+            kernel.discard_parked(&names);
+            kernel.park(retracted);
         }
+        Ok(())
     }
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_const(self, c, export)
@@ -844,16 +851,22 @@ impl Core for Meta {
         Meta::declare_inductive(self, block)
     }
     fn retract_declarations(&mut self, names: &[Name]) -> R<()> {
-        let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
-        let retracted = kernel.retract(names);
-        let kept: Vec<Name> = retracted.into_iter().filter(|n| !names.contains(n)).collect();
-        kernel.resubmit(&self.st, &self.env, &kept).map_err(crate::meta::Ex::error)
+        if let Some(kernel) = self.kernel.as_mut() {
+            let retracted = kernel.retract(names);
+            kernel.discard_parked(names);
+            kernel.park(retracted.into_iter().filter(|n| !names.contains(n)));
+        }
+        Ok(())
     }
     fn supersede_consts(&mut self, names: &[Name]) -> R<()> {
         self.kernel_pending.retain(|n| !names.contains(n));
         // The caches keyed by the names or by terms naming them answer for the constants declared again.
         self.caches.clear();
-        self.retract_declarations(names)
+        if let Some(kernel) = self.kernel.as_mut() {
+            let retracted = kernel.retract(names);
+            kernel.park(retracted.into_iter().chain(names.iter().copied()));
+        }
+        Ok(())
     }
     fn kernel_holds(&mut self, replacement: Const) {
         if let Some(kernel) = self.kernel.as_mut() {
@@ -863,6 +876,7 @@ impl Core for Meta {
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
         // without a kernel base. Both can elaborate commands that publish declarations.
+        self.select_kernel_branch();
         let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
         let pending = self.kernel_pending.iter().map(|&n| {
             self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))

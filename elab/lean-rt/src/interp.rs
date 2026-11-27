@@ -75,6 +75,23 @@ enum Entry<H: Host> {
     Native(crate::native::Adapter),
 }
 
+/// Imported constant values after their initializers have run in the owner runtime.
+/// Object values are persistent or shared with a permanent reference in the owner runtime.
+pub struct InitializedConstants {
+    imported: usize,
+    directory_key: Option<blake3::Hash>,
+    values: Vec<(u32, usize, InitializedValue)>,
+}
+
+enum InitializedValue {
+    Persistent(u64),
+    Shared(u64),
+}
+
+// SAFETY: `initialized_constants` accepts only persistent or shared object values. Persistent
+// reference cells synchronize reads and writes when another runtime accesses them.
+unsafe impl Send for InitializedConstants {}
+
 impl<H: Host> Clone for Entry<H> {
     fn clone(&self) -> Self {
         *self
@@ -712,6 +729,8 @@ pub struct Rt<H: Host> {
     pub io: crate::prims::io::Io,
     /// The task manager.
     pub tasks: crate::tasks::Tasks,
+    /// Results from other threads waiting to be published on this runtime.
+    pub(crate) background_tasks: Vec<crate::tasks::Completion<H>>,
     /// Native code, once loaded.
     pub(crate) native: Option<Box<crate::native::State>>,
     /// Prepared code kept across runs ([`Rt::open_prepared`]).
@@ -723,7 +742,44 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), background_tasks: Vec::new(), native: None, prepared: None, directory_key: None }
+    }
+
+    /// Take the imported constants' process-wide initialized values for another runtime.
+    pub fn initialized_constants(&self) -> InitializedConstants {
+        let imported = self.fns.imported_len();
+        let values = self.entry[..imported].iter().enumerate().filter_map(|(id, entry)| {
+            let value = match *entry {
+                Entry::Const(value) => {
+                    let head = self.fns[id].head.as_ref().expect("an initialized constant's declaration");
+                    if head.ret.is_obj() && !is_scalar(value as O) {
+                        assert!(unsafe { is_persistent(value as O) }, "an initialized constant must be persistent");
+                    }
+                    InitializedValue::Persistent(value)
+                }
+                Entry::ConstShared(value) => {
+                    assert!(unsafe { is_mt(value as O) }, "a shared initialized constant must be thread-safe");
+                    InitializedValue::Shared(value)
+                }
+                _ => return None,
+            };
+            Some((id as u32, self.fns[id].name as usize, value))
+        }).collect();
+        InitializedConstants { imported, directory_key: self.directory_key.clone(), values }
+    }
+
+    /// Reuse initialized import values after verifying that the imported functions have the same IDs.
+    pub fn install_initialized_constants(&mut self, initialized: InitializedConstants) {
+        assert_eq!(self.fns.imported_len(), initialized.imported, "compiler imports differ");
+        assert_eq!(self.directory_key, initialized.directory_key, "compiler function directory differs");
+        for (id, name, value) in initialized.values {
+            assert_eq!(self.fns[id as usize].name as usize, name, "compiler function numbering differs");
+            self.entry[id as usize] = match value {
+                InitializedValue::Persistent(value) => Entry::Const(value),
+                InitializedValue::Shared(value) => Entry::ConstShared(value),
+            };
+        }
+        self.init_order.clear();
     }
 
     #[inline]
@@ -1949,9 +2005,7 @@ impl<H: Host> Rt<H> {
                 Op::RefRead { x, reference, take, a, n, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
-                        let cell = unsafe { cell_val(rd!(reference)) };
-                        let value = unsafe { *cell };
-                        if take { unsafe { *cell = bx(0); } } else { inc(value); }
+                        let value = unsafe { read_ref(rd!(reference), take) };
                         wr!(x, value as u64);
                         continue;
                     }
@@ -2303,11 +2357,8 @@ impl<H: Host> Rt<H> {
             rt.frames.iter().rev().take(12).map(|&f| rt.name_of(f)).collect::<Vec<_>>().join(" < ")
         }
         #[cfg(feature = "rc-check")]
-        unsafe {
-            WATCH_FRAMES = Some(crate::segv::frames);
-            if let Ok(w) = std::env::var("LEAN_RT_WATCH") {
-                WATCH.store(usize::from_str_radix(w.trim_start_matches("0x"), 16).unwrap(), std::sync::atomic::Ordering::Relaxed);
-            }
+        if let Ok(w) = std::env::var("LEAN_RT_WATCH") {
+            WATCH.store(usize::from_str_radix(w.trim_start_matches("0x"), 16).unwrap(), std::sync::atomic::Ordering::Relaxed);
         }
         crate::segv::install(self as *const Self as *const (), names::<H>);
     }
@@ -2473,6 +2524,67 @@ mod tests {
     static TASK_UV_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn background_result_starts_before_the_runtime_waits() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
+        let mut rt = Rt::new(TestHost);
+        let (sender, result) = crate::tasks::background_work::<u32>().unwrap();
+        let (started, running) = channel();
+        let (finish, release) = channel();
+        let worker = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            sender.finish(release.recv().unwrap());
+        });
+        running.recv_timeout(Duration::from_secs(2)).unwrap();
+        finish.send(41).unwrap();
+        assert_eq!(result.wait(&mut rt).unwrap(), 41);
+        worker.join().unwrap();
+        while crate::prims::uv::run_once(&mut rt).unwrap() {}
+    }
+
+    #[test]
+    fn a_background_notice_can_arrive_while_another_runtime_polls() {
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
+        let (send, result) = crate::tasks::background_work::<u32>().unwrap();
+        std::thread::spawn(move || send.finish(41)).join().unwrap();
+        let mut other = Rt::new(TestHost);
+        while crate::prims::uv::run_once(&mut other).unwrap() {}
+        let mut rt = Rt::new(TestHost);
+        assert_eq!(result.wait(&mut rt).unwrap(), 41);
+    }
+
+    #[test]
+    fn a_lean_task_waits_for_work_already_running_on_another_thread() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
+        let mut rt = Rt::new(TestHost);
+        let (sender, task) = crate::tasks::background_task(&mut rt, |_, value: PublishedObj| Ok(value.into_obj())).unwrap();
+        let (started, running) = channel();
+        let (finish, release) = channel::<PublishedObj>();
+        let worker = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            let input = release.recv().unwrap().into_obj();
+            // SAFETY: the new constructor contains only ordinary Lean objects.
+            sender.finish(unsafe { PublishedObj::new(Obj::ctor(0, [input, Obj::scalar(41)], 0)) });
+        });
+        running.recv_timeout(Duration::from_secs(2)).unwrap();
+        let text = Obj::string("worker input");
+        // SAFETY: an ordinary Lean string has no host state.
+        finish.send(unsafe { PublishedObj::new(text.clone()) }).unwrap();
+        let value = (crate::tasks::io_wait().imp)(&mut rt, &[0, task.into_raw() as u64, 0]).unwrap();
+        let value = unsafe { Obj::from_raw(value as O) };
+        assert_eq!(value.borrow().field(0).raw(), text.borrow().raw());
+        assert_eq!(value.borrow().field(1).unbox(), 41);
+        drop(value);
+        worker.join().unwrap();
+        while crate::prims::uv::run_once(&mut rt).unwrap() {}
+    }
+
+    #[test]
     fn task_scheduler_polls_uv_during_blocking_io_with_no_other_fiber() {
         use crate::prims::uv::{self, ffi::*};
         use std::sync::mpsc::{Sender, channel};
@@ -2609,6 +2721,51 @@ mod tests {
     }
 
     #[test]
+    fn shared_thunk_publishes_one_success_after_an_evaluation_trap() {
+        use std::sync::{Barrier, atomic::{AtomicUsize, Ordering}};
+        static EVALUATIONS: AtomicUsize = AtomicUsize::new(0);
+
+        fn evaluate(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {
+            if EVALUATIONS.fetch_add(1, Ordering::Relaxed) == 0 { return trap("thunk evaluation"); }
+            Ok(mk_string("evaluated") as u64)
+        }
+        fn runtime() -> (Rt<TestHost>, u32) {
+            let mut rt = Rt::new(TestHost);
+            rt.prim("shared_thunk_fixture", evaluate, Own::Decl);
+            let f = named(&mut rt, "shared_thunk_fixture");
+            rt.fns[f as usize].head = Some(DeclHead {
+                name: rt.fns[f as usize].name,
+                params: vec![Param { x: 0, borrow: false, ty: Ty::Object }],
+                ret: Ty::Object, ext: None, body: bx(0),
+            }.into());
+            (rt, f)
+        }
+        let (mut rt, f) = runtime();
+        let thunk = unsafe { alloc_cell(THUNK, std::ptr::null_mut(), alloc_closure(f as usize, 1, 0)) };
+        mark_mt(thunk);
+        let address = thunk as usize;
+        let barrier = Barrier::new(2);
+        std::thread::scope(|scope| {
+            let run = || {
+                let (mut rt, entry) = runtime();
+                assert_eq!(f, entry);
+                barrier.wait();
+                crate::prims::sys::thunk_force(&mut rt, address as O)
+                    .map(|value| unsafe { str_ref(value) == "evaluated" })
+            };
+            let first = scope.spawn(run);
+            let second = scope.spawn(run);
+            let results = [first.join().unwrap(), second.join().unwrap()];
+            assert_eq!(results.iter().filter(|r| matches!(r, Ok(true))).count(), 1);
+            assert_eq!(results.iter().filter_map(|r| r.as_ref().err()).next().unwrap().0, "thunk evaluation");
+        });
+        let result = crate::prims::sys::thunk_force(&mut rt, thunk).unwrap();
+        assert_eq!(unsafe { str_ref(result) }, "evaluated");
+        assert_eq!(EVALUATIONS.load(Ordering::Relaxed), 2);
+        dec(thunk);
+    }
+
+    #[test]
     fn reference_reads_and_takes_preserve_cell_ownership() {
         for trace in [false, true] {
             for take in [false, true] {
@@ -2637,12 +2794,29 @@ mod tests {
                 let result = rt.call(f, &[cell as u64]).unwrap() as O;
                 assert_eq!(result, value);
                 unsafe {
-                    assert_eq!(*cell_val(cell), if take { bx(0) } else { value });
+                    assert_eq!(*cell_val(cell), if take { std::ptr::null_mut() } else { value });
                     assert_eq!(ref_count(value), if take { 1 } else { 2 });
+                }
+                if take {
+                    let put = crate::prims::sys::ref_put::<TestHost>();
+                    (put.imp)(&mut rt, &[0, 0, cell as u64, bx(41) as u64, 0]).unwrap();
+                    assert_eq!(unsafe { *cell_val(cell) }, bx(41));
                 }
                 dec(result); dec(cell);
             }
         }
+    }
+
+    #[test]
+    fn reference_equality_uses_cell_identity() {
+        let mut rt = Rt::new(TestHost);
+        let left = unsafe { Obj::from_raw(alloc_cell(REF, bx(1), bx(0))) };
+        let right = unsafe { Obj::from_raw(alloc_cell(REF, bx(1), bx(0))) };
+        let equal = crate::prims::sys::ref_ptr_eq::<TestHost>().imp;
+        let left = left.borrow().raw() as u64;
+        let right = right.borrow().raw() as u64;
+        assert_eq!(equal(&mut rt, &[0, 0, left, left, 0]).unwrap(), 1);
+        assert_eq!(equal(&mut rt, &[0, 0, left, right, 0]).unwrap(), 0);
     }
 
     #[test]
@@ -2691,7 +2865,13 @@ mod tests {
                     let cell = unsafe { alloc_cell(REF, old, bx(0)) };
                     unsafe {
                         set_cell_context(cell, context);
-                        if persistent { (*cell).rc = 0; }
+                        if persistent {
+                            (*cell).rc = 0;
+                            if !fail {
+                                mark_mt(old);
+                                dec(read_ref(cell, true));
+                            }
+                        }
                     }
                     let result = rt.call(f, &[cell as u64, value as u64]);
                     assert_eq!(result.is_err(), escaped && fail);
@@ -2699,11 +2879,11 @@ mod tests {
                     assert_eq!(rt.host.calls, usize::from(escaped));
                     unsafe {
                         assert_eq!(*cell_val(cell), if escaped && fail { old } else { value });
-                        assert_eq!(cell_context(cell), if escaped { ESCAPED_CONTEXT } else { 7 });
+                        assert_eq!(cell_context(cell), if escaped && !persistent { ESCAPED_CONTEXT } else { context });
                         if persistent { (*cell).rc = 1; }
                     }
                     dec(cell);
-                    assert!(unsafe { is_exclusive(old) && is_exclusive(value) });
+                    assert!(unsafe { sole_reference(old) && sole_reference(value) });
                     dec(old); dec(value);
                     assert!(rt.frames.is_empty());
                     assert_eq!(rt.stack.top, 0);
@@ -3806,6 +3986,35 @@ mod tests {
         assert!(matches!(rt.entry[constant as usize], Entry::ConstShared(_)));
         assert_eq!(unsafe { ref_count(value) }, -1);
         let result = rt.call(constant, &[]).unwrap() as O;
+        assert_eq!(result, value);
+        dec(result);
+        assert_eq!(unsafe { ref_count(value) }, -1);
+    }
+
+    #[test]
+    fn imported_shared_constant_keeps_its_ownership_in_another_runtime() {
+        let name = crate::name::mk_name_str(bx(0), "shared_import_constant");
+        let declaration = |rt: &mut Rt<TestHost>| {
+            let f = rt.fun_id(name);
+            rt.fns[f as usize].head = Some(DeclHead {
+                name, params: vec![], ret: Ty::Object, ext: None, body: bx(0),
+            }.into());
+            rt.fns[f as usize].kind = Kind::Ir;
+            rt.fns.finish_imports();
+            f
+        };
+        let mut owner = Rt::new(TestHost);
+        let f = declaration(&mut owner);
+        let value = unsafe { alloc_ctor(0, 0, 0) };
+        mark_mt(value);
+        owner.entry[f as usize] = Entry::ConstShared(value as u64);
+        let initialized = owner.initialized_constants();
+
+        let mut reader = Rt::new(TestHost);
+        let g = declaration(&mut reader);
+        reader.install_initialized_constants(initialized);
+        assert!(matches!(reader.entry[g as usize], Entry::ConstShared(_)));
+        let result = reader.call(g, &[]).unwrap() as O;
         assert_eq!(result, value);
         dec(result);
         assert_eq!(unsafe { ref_count(value) }, -1);
