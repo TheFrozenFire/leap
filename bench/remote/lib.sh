@@ -931,13 +931,43 @@ shared_restore() {
     ./ "$HOME/code/leap-scratch/")
 }
 
+# shared_generation_for SHA: the generation a probe of SHA, an older commit of main's last day, reads: the newest one
+# published by SHA's commit time that SHA's builds can read (shared_build_check), else the oldest later one that they
+# can (a landing publishes the data it changes right after its push).
+shared_generation_for() {
+  local t n when later= SHARED_PINNED
+  t=$(git -C "$REMOTE_DIR" show -s --format=%ct "$1")
+  for n in $(ls "$GENERATIONS" | grep -E '^[0-9]+$' | sort -rn); do
+    SHARED_PINNED=$n
+    shared_build_check "$1" 2> /dev/null || continue
+    when=$(stat -c %Y "$GENERATIONS/$n")
+    if [ "$when" -le "$t" ]; then echo "$n"; return 0; fi
+    later=$n
+  done
+  [ -n "$later" ] && { echo "$later"; return 0; }
+  say "no kept generation is one ${1:0:12} reads"
+  return 1
+}
+
+# shared_build_check SHA: whether the pinned generation's module exports have the format SHA's exporter writes and its
+# dependency sets the module artifacts' format SHA reads (artifact-format.py), which file builds over them need.
+shared_build_check() {
+  shared_format_check "$1" || return 1
+  local want have
+  want=$(python3 -B "$REMOTE_DIR/artifact-format.py" key "$1") || return 1
+  have=$(cat "$GENERATIONS/$SHARED_PINNED/deps/lean/format" 2> /dev/null) || return 1
+  [[ $have == "$want"* ]] || { say "${1:0:12} reads artifact format $want; generation $SHARED_PINNED has $have"; return 1; }
+}
+
 # shared_regenerating: whether a regeneration of the shared data runs (shared-write holds its lock).
 shared_regenerating() { ! flock -n "$R/shared-write.lock" true; }
 
 # shared_unpin: let go of this process's pin, and remove the generations no one needs any longer.
 shared_unpin() { rm -f "$R/pins/$$"; shared_gc; }
 
-# shared_gc: remove the generations older than the current one that no live process pins (and dead processes' pins).
+# shared_gc: remove the generations older than the current one that no live process pins (and dead processes' pins) and
+# that were published more than a day ago: a bisection's probe of a commit of the last day reads the generation that
+# commit read (shared_generation_for).
 shared_gc() {
   local fd f pid cur keep d n pending
   mkdir -p "$R/pins" "$GENERATIONS"
@@ -958,7 +988,8 @@ shared_gc() {
   done
   for d in "$GENERATIONS"/*; do
     n=${d##*/}
-    [ -d "$d" ] && [[ $n =~ ^[0-9]+$ ]] && [ "$n" -lt "$cur" ] && [[ $keep != *" $n "* ]] || continue
+    [ -d "$d" ] && [[ $n =~ ^[0-9]+$ ]] && [ "$n" -lt "$cur" ] && [[ $keep != *" $n "* ]] &&
+      [ -z "$(find "$d" -maxdepth 0 -mmin -1440)" ] || continue
     mv "$d" "$(mktemp -d "$GENERATIONS/.trash.XXXXXX")/"
   done
   exec {fd}>&-
