@@ -70,6 +70,16 @@ fn runtime_pointer_sharing_references_floats_and_eval_errors() {
 }
 
 #[test]
+fn trythis_rw_preserves_fvars() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/trythis_rw_preserves_fvars.lean"))]);
+}
+
+#[test]
+fn mvcgen_suggests_instantiated_local_type() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/mvcgen_suggests_instantiated_local_type.lean"))]);
+}
+
+#[test]
 fn cancelled_kernel_declaration_in_a_lean_task_is_interrupted() {
     check_project(&[("CompPoly", include_str!("fixtures/cancelled_add_decl.lean"))]);
 }
