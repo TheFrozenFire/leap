@@ -359,10 +359,13 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);
     let layer = engine.then(|| super::layers::enter(rt));
     let depth = super::boundary::core_recursion_depth(ctx);
+    let budget = super::boundary::core_heartbeat_budget(ctx);
     let run = |rt: &mut Rt<MetaHost<C>>| with_native(rt, opts, |rt| {
         let elab = rt.elab();
         let outer_depth = elab.m.replace_recursion_depth(depth);
+        let outer_budget = elab.m.replace_core_budget(budget);
         let result = f(rt);
+        rt.elab().m.replace_core_budget(outer_budget);
         rt.elab().m.replace_recursion_depth(outer_depth);
         result
     });

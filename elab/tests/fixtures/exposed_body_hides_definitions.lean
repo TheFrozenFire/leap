@@ -23,3 +23,11 @@ instance eqInst : Inhabited (PLift (hiddenBound = 5)) := ⟨⟨(rfl : hiddenBoun
 
 -- A definition's body is elaborated outside the public scope.
 def privateUse : PLift (hiddenBound = 5) := ⟨(rfl : hiddenBound = 5)⟩
+
+structure Defaults where
+  n : Nat := hiddenBound
+  m : Nat := 1
+
+-- A private term inside an exposed body leaves the public scope: the default values' auxiliary definitions unfold.
+instance : Inhabited Defaults where
+  default := private {}

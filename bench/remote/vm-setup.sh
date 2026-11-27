@@ -17,8 +17,8 @@ if [ ! -f /etc/ssh/sshd_config.d/90-leap.conf ]; then
 fi
 echo kernel.perf_event_paranoid=1 | sudo tee /etc/sysctl.d/90-perf.conf > /dev/null
 # Memory: all of this user's processes (every job of every slot, what they spawn, and the ssh sessions) share one cap
-# 3 GiB below the VM's memory, without swap, so that a job that overruns it is killed inside it (the kernel takes the
-# cgroup's largest process) and the VM keeps answering. The 3 GiB outside are the kernel's and the system's: Boat's
+# 3 GiB below the VM's memory, the VM's swap file beyond it, so that a job that overruns them is killed inside them (the
+# kernel takes the cgroup's largest process) and the VM keeps answering. The 3 GiB outside are the kernel's and the system's: Boat's
 # agent alone holds about 1.5 GB (anonymous and kernel memory) and more while it takes a snapshot; with less room, jobs
 # at their cap and a snapshot together exhaust the VM's memory, and it stops answering even ssh. No pressure-based
 # killer acts: a Lake build of many Lean processes runs at high memory pressure while it progresses, and systemd-oomd
@@ -31,7 +31,14 @@ if [ -e /usr/lib/systemd/system/systemd-oomd.service ]; then
   sudo systemctl disable -q --now systemd-oomd.socket systemd-oomd.service
 fi
 sudo systemctl set-property --runtime "user-$(id -u).slice" \
-  MemoryMax="$(( $(awk '$1 == "MemTotal:" {print $2}' /proc/meminfo) - 3 * 1024 * 1024 ))K" MemorySwapMax=0
+  MemoryMax="$(( $(awk '$1 == "MemTotal:" {print $2}' /proc/meminfo) - 3 * 1024 * 1024 ))K" MemorySwapMax=infinity
+# A process the OOM killer takes ends alone: systemd does not stop the unit it ran in (a remote-run job's scope, lib.sh's
+# job_scope), whose other processes go on and see it fail.
+if [ ! -f /etc/systemd/system.conf.d/90-leap.conf ]; then
+  sudo mkdir -p /etc/systemd/system.conf.d
+  printf '[Manager]\nDefaultOOMPolicy=continue\n' | sudo tee /etc/systemd/system.conf.d/90-leap.conf > /dev/null
+  sudo systemctl daemon-reload
+fi
 sudo systemctl set-property --runtime ssh.service MemoryMin=256M
 sudo systemctl set-property --runtime ascii-agent.service MemoryMin=1536M
 echo -1000 | sudo tee "/proc/$(systemctl show -p MainPID --value ssh)/oom_score_adj" > /dev/null
