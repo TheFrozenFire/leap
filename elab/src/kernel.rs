@@ -1445,6 +1445,11 @@ impl crate::meta::Meta {
         use crate::meta::{Ex, err};
         let mut xs = self.ctx_fvars(self.lctx);
         let mut locals = rustc_hash::FxHashSet::default();
+        // The query's terms are closed over the context's locals, which would capture a loose bound variable: the
+        // kernel refuses one, as Lean's `infer_type_core` does.
+        if roots.iter().any(|&e| self.st.ex.lbr(e) > 0) {
+            return err("type checker does not support loose bound variables, replace them with free variables before invoking it");
+        }
         let mut roots = roots.to_vec();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut aux_names = rustc_hash::FxHashSet::default();
@@ -1869,6 +1874,9 @@ mod kernel_query_tests {
         let sort = m.st.sort(lv);
         assert!(m.check_with_kernel(sort).is_err());
         let local = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+        // A loose bound variable is refused, not captured by the context's binders.
+        let loose = m.st.bvar(0);
+        assert!(m.kernel_query(&[local, loose], Op::IsDefEq).is_err());
         m.lctx = Ctx(0);
         assert!(m.check_with_kernel(local).is_err());
         assert!(m.check_with_kernel(prop).is_ok());
