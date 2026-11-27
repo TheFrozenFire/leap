@@ -46,7 +46,8 @@ impl<C: Core> Elab<C> {
         let Some(c) = self.m.find(inst).cloned() else { return err(format!("unknown constant {}", display(self, inst))) };
         let Kind::Def { value, .. } = c.kind else { return err(format!("`{}` is not a definition", display(self, inst))) };
         let Some(class) = self.m.is_class(c.ty)? else {
-            return err(format!("expected `{}` to be a type class instance, but its type does not look like a class.", display(self, inst)));
+            return self.throw_msg(crate::md!["expected `", crate::meta::msg_data::MsgData::ConstName(inst),
+                "` to be a type class instance, but its type", crate::meta::msg_data::MsgData::InlineExpr(c.ty), "does not look like a class."]);
         };
         let saved = self.m.lctx();
         let r = (|| {
