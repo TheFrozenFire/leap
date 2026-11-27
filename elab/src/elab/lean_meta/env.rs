@@ -2539,18 +2539,16 @@ pub(super) fn settle_record_layers<C: Core>(rt: &mut Rt<H<C>>) -> bool {
     suspended
 }
 
-/// A record that left the module's log, kept for the environments at an epoch that sees one of `epochs`.
+/// A record that left the module's log, kept for environments that see its ownership epoch.
 pub(super) struct Retired {
     record: std::rc::Rc<super::Logged>,
-    epochs: Vec<usize>,
-    binding: Option<usize>,
+    epoch: usize,
+    bound_to_layer: bool,
 }
 
-/// Keep the records `removed`, which left the module's log, for the environments at an epoch that sees one of those
-/// each comes with (none: no environment keeps it), as an environment keeps the constants it saw.
+/// Keep the records `removed` for environments that see the epoch that owns each record.
 fn retire_records(exts: &mut Exts, removed: impl IntoIterator<Item = Retired>) {
     for retired in removed {
-        if retired.epochs.is_empty() { continue; }
         exts.retired.push(retired);
         exts.retired_revision += 1;
     }
@@ -2561,8 +2559,7 @@ fn retire_records(exts: &mut Exts, removed: impl IntoIterator<Item = Retired>) {
 pub(super) fn resume_retired_layers<C: Core>(rt: &mut Rt<H<C>>, selected: &[(RecordLayer, usize, bool)]) -> Vec<std::rc::Rc<super::Logged>> {
     let exts = &mut rt.host.exts;
     let restored: Vec<_> = exts.retired.extract_if(.., |r| {
-        let Some(epoch) = r.binding else { return false };
-        selected.contains(&(r.record.layer, epoch, true))
+        r.bound_to_layer && selected.contains(&(r.record.layer, r.epoch, true))
     }).map(|r| r.record).collect();
     if !restored.is_empty() {
         exts.retired_revision += 1;
@@ -2571,19 +2568,15 @@ pub(super) fn resume_retired_layers<C: Core>(rt: &mut Rt<H<C>>, selected: &[(Rec
     restored
 }
 
-/// The records `removed` of the layers `layers` (each with its epoch) that Lean code dropped going back to environment
-/// `env` (borrowed): the environments at a layer's epoch keep its records, as do those at the epoch a record was taken
-/// at when `env` does not see it (the native work's own frames).
-pub(super) fn retire_dropped<C: Core>(rt: &mut Rt<H<C>>, removed: Vec<std::rc::Rc<super::Logged>>, layers: &[(RecordLayer, usize, bool)], env: O) {
-    let seen = env_epoch(env);
-    let exts = &mut rt.host.exts;
-    let retired: Vec<_> = removed.into_iter().map(|r| {
-        let bound = layers.iter().find(|&&(l, _, visible)| l == r.layer && !visible).map(|&(_, e, _)| e).expect("a dropped layer's record");
-        let mut epochs = vec![bound];
-        if !exts.sees_epoch(seen, r.epoch) { epochs.push(r.epoch); }
-        Retired { record: r, epochs, binding: Some(bound) }
-    }).collect();
-    retire_records(exts, retired);
+/// A callback's records belong to the epoch at which it published its layer to Lean. Environments saved before
+/// that publication see their own state.
+pub(super) fn retire_dropped<C: Core>(rt: &mut Rt<H<C>>, removed: Vec<std::rc::Rc<super::Logged>>, layers: &[(RecordLayer, usize, bool)]) {
+    let retired = removed.into_iter().map(|record| {
+        let epoch = layers.iter().find(|&&(layer, _, visible)| layer == record.layer && !visible)
+            .map(|&(_, epoch, _)| epoch).expect("a dropped layer's record");
+        Retired { record, epoch, bound_to_layer: true }
+    });
+    retire_records(&mut rt.host.exts, retired);
 }
 
 /// A constants epoch of the module after the current one, for native work on a branch of its own.
@@ -2598,10 +2591,8 @@ pub(super) fn enter_branch<C: Core>(rt: &mut Rt<H<C>>) -> usize {
 /// epoch sees that epoch (it was taken before the epoch changed, where no environment tells the branches apart).
 pub(super) fn retire_rolled_back(exts: &mut Exts, removed: Vec<std::rc::Rc<super::Logged>>) {
     let restored = exts.current_epoch;
-    let retired: Vec<_> = removed.into_iter().map(|r| {
-        let epochs = if exts.sees_epoch(restored, r.epoch) { Vec::new() } else { vec![r.epoch] };
-        Retired { record: r, epochs, binding: None }
-    }).collect();
+    let retired: Vec<_> = removed.into_iter().filter(|r| !exts.sees_epoch(restored, r.epoch))
+        .map(|record| Retired { epoch: record.epoch, record, bound_to_layer: false }).collect();
     retire_records(exts, retired);
 }
 
@@ -2617,7 +2608,7 @@ impl Exts {
             !forms.is_empty()
         });
         let before = self.retired.len();
-        self.retired.retain(|r| r.epochs.iter().any(|&e| seen(e)));
+        self.retired.retain(|r| seen(r.epoch));
         if self.retired.len() != before {
             self.retired_revision += 1;
             self.retired_views.clear();
@@ -2638,7 +2629,7 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
         return Ok(view.clone());
     }
     let mut visible: Vec<std::rc::Rc<super::Logged>> = exts.retired.iter()
-        .filter(|r| r.epochs.iter().any(|&e| exts.sees_epoch(seen, e))).map(|r| r.record.clone()).collect();
+        .filter(|r| exts.sees_epoch(seen, r.epoch)).map(|r| r.record.clone()).collect();
     if visible.is_empty() {
         rt.host.exts.retired_views.insert((i, seen), (s.clone(), revision, s.clone()));
         return Ok(s);
@@ -4176,7 +4167,7 @@ pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env: O) -
     let seen = env_epoch(env_root.0);
     let exts = &rt.host.exts;
     let retired = exts.retired.iter()
-        .filter(|r| r.record.id as usize > since && r.epochs.iter().any(|&e| exts.sees_epoch(seen, e)))
+        .filter(|r| r.record.id as usize > since && exts.sees_epoch(seen, r.epoch))
         .map(|r| r.record.clone());
     let recs: Vec<std::rc::Rc<super::Logged>> = super::records_after(&name, since).into_iter().chain(retired).collect();
     let (mut all, mut held) = (Vec::new(), Vec::new());
