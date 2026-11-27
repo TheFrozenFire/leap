@@ -343,8 +343,8 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex>
         Ok(match k {
             // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
             0 | 8 => {
-                let reference = syntax::of_lean(&mut rt.host, ctor_get(ex, 0))?;
-                let data = super::StructuredMessage::thrown(rt, ctor_get(ex, 1))?;
+                let reference = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(ex, 0)) })?;
+                let data = super::StructuredMessage::thrown(rt, Ref::from_raw(ctor_get(ex, 1)))?;
                 Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
             }
             1 => Ex::Postpone,
@@ -357,7 +357,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex>
                 let f = rt.find_str("Lean.Elab.isAutoBoundImplicitLocalException?").expect("auto-bound exception predicate");
                 let opt = Owned(rt.call_borrowing(f, &[ex as u64])? as O);
                 if is_scalar(opt.0) {
-                    Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?), name: text() })
+                    Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, Ref::from_raw(ex))?.into_raw()), name: text() })
                 } else {
                     Ex::AutoBound(syntax::native_name(&mut rt.host, ctor_get(opt.0, 0)))
                 }

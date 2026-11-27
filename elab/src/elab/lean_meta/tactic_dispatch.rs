@@ -163,7 +163,7 @@ impl<C: Core> Meta<C> {
                     match self.core_run(core, kind, |m| m.expand_one_in(f, input, scope)) {
                         Ok(out) => out.map(|out| {
                             let out = super::env::State(out);
-                            let s = syntax::of_lean(&mut self.rt.host, out.0)
+                            let s = syntax::of_lean(&mut self.rt.host, out.ref_handle())
                                 .map_err(|Trap(message)| crate::meta::Ex::error(message))?;
                             Ok(s)
                         }).transpose(),
