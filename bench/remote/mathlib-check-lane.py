@@ -6,10 +6,12 @@ ours now (built and compatible with stock) and was ours there is a regression; t
 checking the regressed modules at commits between, as git bisect does on the commit graph (landing merges and the
 branch commits they bring in alike): a module not ours at a probed commit narrows its candidates to that commit's
 ancestry, ours there removes it; a commit that does not build says nothing and another is probed. Every probe runs
-SHA's bench/remote and bench/file-build over the probed commit's tree (OUT/bisect/SHORT). OUT/culprits.txt names each
-culprit, its branch, the landing it came in through and its regressed modules; OUT/finished marks the end.
-watch-main.sh runs it for the newest main head when the previous check has finished."""
+SHA's bench/remote and bench/file-build over the probed commit's tree, up to SPLIT per range at once in large VMs'
+slots (OUT/bisect/SHORT). OUT/culprits.txt names each culprit, its branch, the landing it came in through and its
+regressed modules; OUT/finished marks the end. watch-main.sh runs it for the newest main head when the previous check
+has finished."""
 import json, os, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO = Path.home() / 'code/leap'
@@ -21,15 +23,17 @@ def git(*a):
     return subprocess.run(['git', '-C', str(REPO), *a], capture_output=True, text=True, check=True).stdout.strip()
 
 
-def check(sha, lane, modules, out):
-    """Statuses (module: row) of MODULES' build at SHA with LANE's bench/remote and bench/file-build, in OUT."""
+def check(sha, lane, modules, out, deps):
+    """Statuses (module: row) of MODULES' build at SHA with LANE's bench/remote and bench/file-build, in OUT: on the
+    deps VM when DEPS (an xlarge job), else in a large VM's slot (remote-run's default)."""
     with tempfile.TemporaryDirectory(prefix='mathlib-check.') as wt:
         subprocess.run(['git', '-C', str(REPO), 'worktree', 'add', '-q', '--detach', wt, sha], check=True)
         try:
             subprocess.run(['git', '-C', wt, 'restore', f'--source={lane}', '--', 'bench/remote', 'bench/file-build'],
                            check=True)
             subprocess.run([str(Path(wt) / 'bench/remote/remote-run'), 'bench/remote/mathlib-check.sh', str(out), *modules],
-                           cwd=wt, env=dict(os.environ, REMOTE_TYPE='xlarge'), stdout=subprocess.DEVNULL)
+                           cwd=wt, env={k: v for k, v in os.environ.items() if k != 'REMOTE_TYPE'} | ({'REMOTE_TYPE': 'xlarge'} if deps else {}),
+                           stdout=subprocess.DEVNULL)
         finally:
             subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', wt])
     path = out / 'status.jsonl'
@@ -40,6 +44,11 @@ def git_ok(*a):
     return subprocess.run(['git', '-C', str(REPO), *a], capture_output=True).returncode == 0
 
 
+# Probes per round and open range: SPLIT commits, all probed at once on large VMs' slots, chosen so that their
+# ancestries split the range evenly; n candidates take about log(n) / log(SPLIT + 1) rounds of one probe's time each.
+SPLIT = 3
+
+
 def bisect(base, sha, regressed, out):
     """The commits of base..SHA that made the REGRESSED modules not ours: (culprit: modules), the (candidates, modules)
     left open because every commit that would split them does not build, and the commits that did not build."""
@@ -47,26 +56,42 @@ def bisect(base, sha, regressed, out):
     ancestry = {c: frozenset(git('rev-list', c, f'^{base}').split()) for c in candidates}
     states, found, unresolved, broken = [(frozenset(candidates), sorted(regressed))], {}, [], set()
     while states:
-        cands, ms = states.pop()
-        sizes = {c: len(ancestry[c] & cands) for c in cands if c not in broken}
-        sizes = {c: k for c, k in sizes.items() if k < len(cands)}
-        if not sizes:
-            unresolved.append((sorted(cands, key=candidates.index), ms))
-            continue
-        probe = min(sizes, key=lambda c: (abs(sizes[c] - len(cands) / 2), c))
-        rows = check(probe, sha, ms, out / 'bisect' / probe[:12])
-        if not all(m in rows for m in ms):
-            broken.add(probe)
-            states.append((cands, ms))
-            continue
-        split = {}
-        for m in ms:
-            split.setdefault(cands - ancestry[probe] if ours(rows[m]) else cands & ancestry[probe], []).append(m)
-        for c, g in split.items():
-            if len(c) == 1:
-                found.setdefault(next(iter(c)), []).extend(g)
-            else:
-                states.append((c, g))
+        rounds, probes = [], {}
+        for cands, ms in states:
+            sizes = {c: len(ancestry[c] & cands) for c in cands if c not in broken}
+            sizes = {c: k for c, k in sizes.items() if k < len(cands)}
+            points = []
+            for j in range(1, SPLIT + 1):
+                rest = [c for c in sizes if c not in points]
+                if rest:
+                    points.append(min(rest, key=lambda c: (abs(sizes[c] - len(cands) * j / (SPLIT + 1)), c)))
+            if not points:
+                unresolved.append((sorted(cands, key=candidates.index), ms))
+                continue
+            rounds.append((cands, ms, points))
+            for c in points:
+                probes.setdefault(c, set()).update(ms)
+        with ThreadPoolExecutor(max(len(probes), 1)) as pool:
+            rows = dict(zip(probes, pool.map(lambda c: check(c, sha, sorted(probes[c]), out / 'bisect' / c[:12], False),
+                                             probes)))
+        broken |= {c for c in probes if not all(m in rows[c] for m in probes[c])}
+        states = []
+        for cands, ms, points in rounds:
+            split = {}
+            for m in ms:
+                left = cands
+                for c in points:
+                    if c not in broken:
+                        left = left - ancestry[c] if ours(rows[c][m]) else left & ancestry[c]
+                split.setdefault(left, []).append(m)
+            for left, g in split.items():
+                if len(left) == 1:
+                    found.setdefault(next(iter(left)), []).extend(g)
+                elif left:
+                    states.append((left, g))
+                else:
+                    # The probes disagree (a module ours at a commit after one where it is not): left open.
+                    unresolved.append((sorted(cands, key=candidates.index), g))
     return found, unresolved, broken
 
 
@@ -85,11 +110,11 @@ def ours(row):
 
 
 def previous(sha, out):
-    """The closest earlier finished check of an ancestor of SHA."""
+    """The closest earlier finished check of an ancestor of SHA that has its statuses."""
     runs = []
     for d in BASE.iterdir() if BASE.is_dir() else []:
         r = d / 'revision'
-        if d == out or not (d / 'finished').exists() or not r.exists():
+        if d == out or not (d / 'finished').exists() or not r.exists() or not (d / 'build/status.jsonl').is_file():
             continue
         rev = r.read_text().strip()
         if subprocess.run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', rev, sha]).returncode == 0:
@@ -104,7 +129,7 @@ def main():
     (out / 'revision').write_text(sha + '\n')
     modules = [l.strip() for l in (REPO / 'bench/file-build/mathlib-check.txt').read_text().splitlines()
                if l.strip() and not l.startswith('#')]
-    now = check(sha, sha, modules, out / 'build')
+    now = check(sha, sha, modules, out / 'build', True)
     lines = []
     prev = previous(sha, out)
     if not now:
@@ -128,7 +153,7 @@ def main():
                 r = now[m]
                 lines.append(f"  {m}: {r['status']}, {str(r.get('reason') or r.get('firstDifference') or '')[:200]}")
         for cands, ms in unresolved:
-            lines.append(f"unresolved, the commits left do not build: {', '.join(ms)}: one of {', '.join(c[:12] for c in cands)}")
+            lines.append(f"unresolved (the commits left do not build, or the probes disagree): {', '.join(ms)}: one of {', '.join(c[:12] for c in cands)}")
     (out / 'culprits.txt').write_text('\n'.join(lines) + '\n')
     (out / 'finished').touch()
     print('\n'.join(lines))

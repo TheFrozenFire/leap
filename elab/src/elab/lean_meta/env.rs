@@ -205,6 +205,7 @@ impl std::borrow::Borrow<O> for State {
 }
 
 impl State {
+    pub(super) fn ref_handle(&self) -> Ref<'_> { unsafe { Ref::from_raw(self.0) } }
     pub(super) fn retain(o: O) -> Self { inc(o); Self(o) }
     pub(super) fn reference_value(reference: O) -> Self { Self(unsafe { read_ref(reference, false) }) }
     /// Pass a retained object with the ownership declared by the interpreted function.
@@ -1087,7 +1088,7 @@ pub(super) fn own_diagnostic_environment<C: Core>(
         let previous = rt.host.exts.diagnostic_env.as_ref().map(|base| base.owned.clone());
         let value = match previous {
             Some(previous) => realize::updated_state(rt, current.env.0, previous.0)?.0,
-            None => retain_value(rt, current.env.0)?,
+            None => retain_value(rt, current.env.ref_handle())?.into_raw(),
         };
         let owned = State(value);
         rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current.env), owned: owned.clone(), extensions: None });
@@ -1131,7 +1132,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
     for aux in auxiliary {
         let c = &aux.constant;
         let raw = State(encode_constant_info(&mut rt.host, c));
-        let private = State(retain_value(rt, raw.0)?);
+        let private = State(retain_value(rt, raw.ref_handle())?.into_raw());
         let public = match aux.export {
             Exported::Absent => None,
             Exported::AsIs => Some(private.clone()),
@@ -1139,7 +1140,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
                 let raw = State(encode_constant_info(&mut rt.host, &Const {
                     kind: Kind::Axiom, unsafe_: c.unsafe_ && !matches!(c.kind, Kind::Thm { .. }), ..c.clone()
                 }));
-                Some(State(retain_value(rt, raw.0)?))
+                Some(State(retain_value(rt, raw.ref_handle())?.into_raw()))
             }
         };
         let binding = Binding::new(module, epoch, None);
@@ -3672,10 +3673,11 @@ lean_rt::prim! {
 
 fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) -> R<u64> {
     check_env(a[0] as O)?;
-    let n = if matches!(op, crate::kernel::Op::Whnf) { 1 } else { 2 };
+    drop(rt.elab().m.take_kernel_report());
+    let n = op.arity();
     let saved = rt.elab().m.lctx();
     let result = (|| {
-        let ctx = super::state::to_ctx(rt, a[1] as O)?;
+        let ctx = super::state::to_ctx(rt, unsafe { Ref::from_raw(a[1] as O) })?;
         rt.elab().m.set_lctx(ctx);
         let terms = (0..n).map(|i| super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(a[2 + i] as O) })).collect::<R<Vec<_>>>()?;
         let terms: Vec<_> = terms.into_iter().map(|e| super::boundary::in_context(rt, e)).collect();
@@ -3685,16 +3687,21 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
     Ok(match result? {
         Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e).into_raw()], 0) as u64,
         Ok(crate::kernel::Answer::IsDefEq(b)) => mk(1, &[bx(usize::from(b))], 0) as u64,
+        Ok(crate::kernel::Answer::Checked) => return trap("kernel query: `Kernel.check` is `kernel_check`"),
         Err(e) => {
+            // The kernel's structured exception of the refusal, as `addDecl`'s (`Kernel.Exception.other` with the
+            // text only when the refusal is the engine's).
             let text = super::messages::ex_text(rt, &e);
-            let ex = super::kernel_exception::exception_object(rt, None, &text)?;
+            let report = rt.elab().m.take_kernel_report();
+            let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
             mk(0, &[ex], 0) as u64
         }
     })
 }
 
 lean_rt::prim! {
-    /// `Kernel.check (env) (lctx) (e)`: full native kernel inference, with a pure `Except` result.
+    /// `Kernel.check (env) (lctx) (e)`: the kernel's full check of `e`, with its type or the kernel's exception as a pure
+    /// `Except` result.
     pub(super) fn kernel_check[C: Core](rt: H<C>, env: Obj, lctx: Obj, e: Obj) -> Obj {
         owned(kernel_check_in(rt, env.borrow().raw(), lctx.borrow().raw(), e.borrow().raw()))
     }
@@ -3702,9 +3709,15 @@ lean_rt::prim! {
 
 fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u64> {
     check_env(env)?;
+    // The kernel refuses a projection index wider than the engine's terms hold, as no structure has that field.
+    if let Some(proj) = super::handles::wide_projection(unsafe { Ref::from_raw(term) }) {
+        let ex = super::kernel_exception::invalid_projection(rt, lctx, proj.raw())?;
+        return Ok(mk(0, &[ex], 0) as u64);
+    }
+    drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
     let result = (|| {
-        let ctx = super::state::to_ctx(rt, lctx)?;
+        let ctx = super::state::to_ctx(rt, unsafe { Ref::from_raw(lctx) })?;
         rt.elab().m.set_lctx(ctx);
         let e = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(term) })?;
         // The term's free variable names, as the local context's declarations (`boundary::in_context`).
@@ -3729,17 +3742,20 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
                 _ => {}
             }
         }
-        rt.elab().m.check_with_kernel(e).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))
+        Ok(rt.elab().m.check_with_kernel(e))
     })();
     rt.elab().m.set_lctx(saved);
     if rt.trace_frames {
         eprintln!("[kernel] check {}", if result.is_ok() { "passed" } else { "rejected" });
     }
-    Ok(match result {
+    Ok(match result? {
         Ok(ty) => mk(1, &[expr(&mut rt.host, ty).into_raw()], 0) as u64,
         Err(e) => {
-            // `Kernel.Exception.other` preserves the native diagnostic without inventing Lean expressions for it.
-            let ex = mk(12, &[mk_string(&e.0)], 0);
+            // The kernel's structured exception of the refusal, as `addDecl`'s (`Kernel.Exception.other` with the
+            // text only when the refusal is the engine's).
+            let text = super::messages::ex_text(rt, &e);
+            let report = rt.elab().m.take_kernel_report();
+            let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
             mk(0, &[ex], 0) as u64
         }
     })
@@ -4201,7 +4217,7 @@ fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: O, module: &str, since: usize)
 
 /// A saved journal owns the Lean objects that cannot be reconstructed from a native record.
 pub(super) fn retain_record_entries<C: Core>(rt: &mut Rt<H<C>>, record: &super::Logged, entries: super::frame::Owned) -> R<()> {
-    let lasting = State(realize::owned(rt, entries.0)?);
+    let lasting = State(realize::owned(rt, unsafe { Ref::from_raw(entries.0) })?.into_raw());
     assert!(record.lean_entries.set(lasting).is_ok(), "a journal entry owns one Lean payload");
     Ok(())
 }

@@ -323,7 +323,7 @@ fi
 if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
   mkdir -p "$REMOTE_DEPS_CHECKPOINT"
   vm_ssh "$id" "mkdir -p $J/checkpoints"
-  vm_rsync "$id" -az --include='/[0-9]*/***' --include='/artifacts/' --include='/artifacts/*.leap' --exclude='*' "$REMOTE_DEPS_CHECKPOINT/" "$id:$J/checkpoints/"
+  vm_rsync "$id" -az --include='/key' --include='/[0-9]*/***' --include='/artifacts/' --include='/artifacts/*.leap' --exclude='*' "$REMOTE_DEPS_CHECKPOINT/" "$id:$J/checkpoints/"
 fi
 # On an own VM that several workers share (serial-vms.txt), their jobs run one at a time, so that two memory-heavy
 # builds do not meet at the VM's memory cap; the job's log says when it waits for the other one.
