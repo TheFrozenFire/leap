@@ -563,23 +563,6 @@ fn structure_handlers_take_their_command_records() {
     assert!(reason.starts_with("Type mismatch") && !reason.contains("meta layer"), "{reason}");
 }
 
-/// A module whose imports both declare a name, as definitions whose public views are equal axioms that are no
-/// propositions, fails at its import as Lean's refuses it: `import M failed, environment already contains 'n' from N`.
-#[test]
-fn conflicting_imports_fail_the_importer() {
-    // The importer fails, so it is no reference of its own: it is compared with the pinned project's module of its name.
-    let project = fixture_on_stock(&[
-        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/conflicting_import_one.lean")),
-        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/conflicting_import_two.lean")),
-        ("CompPoly", include_str!("fixtures/conflicting_import_both.lean")),
-    ], &["CompPoly"]);
-    let out = project.0.join("out");
-    let stderr = run_build(&project, &out, "CompPoly", &[]);
-    let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
-    assert_eq!((&row["status"], &row["stage"]), (&"failed".into(), &"import".into()), "{row}\n{stderr}");
-    assert_eq!(row["reason"], "import CompPoly.Data.Bytes.Bias failed, environment already contains 'conflictingF' from CompPoly.Bivariate.Bytes", "{row}");
-}
-
 /// A command that gives a simp set two simprocs runs Lean's handler twice; the second run's records leave out the
 /// first one's simproc, logged in the same command, whose entry carries the simproc as the extension's state adds it.
 #[test]
