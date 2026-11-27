@@ -421,7 +421,8 @@ impl Conv {
                 }
                 E::Proj(s, j, y) => {
                     let s = syntax::lean_name(&mut rt.host, s);
-                    call(rt, ctor[tags::PROJ], &[s as u64, bx(j as usize) as u64, kid(self, y)])?
+                    let index = handles::projection_index(&mut rt.host, j);
+                    call(rt, ctor[tags::PROJ], &[s as u64, index.into_raw() as u64, kid(self, y)])?
                 }
             };
             self.exprs.insert(x.0, o);

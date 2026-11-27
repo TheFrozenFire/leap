@@ -99,13 +99,15 @@ shared_roots() {
   fi
 }
 
-# of_roots ID: of the paths on stdin, those outside the shared data and those within VM ID's shared roots.
+# of_roots ID: of the paths on stdin, those outside the shared data and those within VM ID's shared roots. The kernel
+# data (~/code/leap-scratch/kernel-data, KERNEL_DATA and the kernel gate's inputs) is not shared data.
 of_roots() {
   local roots e r
   roots=$(shared_roots "$1")
   tr ' ' '\n' | while read -r p; do
     [ -n "$p" ] || continue
     case $p in
+      /home/agent/code/leap-scratch/kernel-data/*) echo "$p" ;;
       /home/agent/code/leap-scratch/*/*)
         r=${p#/home/agent/code/leap-scratch/}
         while read -r e; do [ "$r" = "$e" ] || [[ $r == "$e"/* ]] && { echo "$p"; break; }; done <<< "$roots" ;;
@@ -115,9 +117,10 @@ of_roots() {
 }
 
 # seeded_paths: of the seed paths on stdin, those a VM must have before its job: on a worker's own VM (REMOTE_VM) not the
-# shared data's, which the job's sync brings back when the worker removed them to free its disk.
+# shared data's, which the job's sync brings back when the worker removed them to free its disk (the kernel data is not
+# shared data).
 seeded_paths() {
-  if [ -n "${REMOTE_VM:-}" ]; then grep -v '^/home/agent/code/leap-scratch/' || true; else cat; fi
+  if [ -n "${REMOTE_VM:-}" ]; then awk 'index($0, "/home/agent/code/leap-scratch/") != 1 || index($0, "/home/agent/code/leap-scratch/kernel-data/") == 1'; else cat; fi
 }
 
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
@@ -129,7 +132,7 @@ seed_paths() {
     kernel-seed) ;;
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
       /home/agent/code/con-leche \
-      /home/agent/bench/arena/_build/tests/mathlib.ndjson ;;
+      /home/agent/code/leap-scratch/kernel-data/arena/_build/tests/mathlib.ndjson ;;
     *) echo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl /home/agent/code/leap-scratch/verif-elab/corpus.jsonl \
       /home/agent/code/leap-scratch/snap/mathlib /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
   esac
@@ -820,8 +823,8 @@ SH
 # The host directories the kernel session's jobs read outside its worktrees and kernel-vm.sh's setup: the regress
 # suite's catalog witnesses (CATALOG_WITNESSES), official findings (OFFICIAL_FINDINGS), and the Arena's small tests
 # with their outcome files (ARENA).
-KERNEL_DATA=(/home/agent/code/langbench-eval/soundness-bugs/witnesses /home/agent/bench/official-kernel-findings
-  /home/agent/bench/arena/_build/tests/{tutorial,bugs,other,corner-cases,perf} /home/agent/bench/arena/tests)
+KERNEL_DATA=(/home/agent/code/langbench-eval/soundness-bugs/witnesses /home/agent/code/leap-scratch/kernel-data/official-kernel-findings
+  /home/agent/code/leap-scratch/kernel-data/arena/_build/tests/{tutorial,bugs,other,corner-cases,perf} /home/agent/code/leap-scratch/kernel-data/arena/tests)
 
 # sync_kernel_data ID: KERNEL_DATA on the VM at the same paths, when any of it changed since the last sync or is
 # missing on the VM.

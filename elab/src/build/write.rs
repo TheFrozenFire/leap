@@ -398,7 +398,10 @@ impl<'a> Writer<'a> {
                 let y = self.exprs[&y];
                 self.out.push(20);
                 self.nat(s);
-                self.nat(i as u64);
+                match i {
+                    crate::expr::ProjIndex::Small(i) => self.nat(u64::from(i)),
+                    crate::expr::ProjIndex::Big(i) => self.big(&st.ex.bignats[i as usize]),
+                }
                 self.nat(y);
             }
             E::FVar(_) | E::MVar(_) => panic!("a module's output mentions a free variable or a metavariable"),
