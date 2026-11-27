@@ -286,8 +286,15 @@ pub(super) fn finish<C: Core, T>(
     rt: &mut Rt<H<C>>, env0: &super::env::State,
     r: Obj<EstOut<Any, Any, FrameOut<T>>>, epoch0: usize,
 ) -> R<Ran<T>> {
-    let EstOutView::Ok(v) = r.borrow().view() else { panic!("a frame runner returned EST.Out.error") };
-    let out = v.field0().to_owned();
+    let out = match r.borrow().view() {
+        EstOutView::Ok(v) => v.field0().to_owned(),
+        EstOutView::Error(v) => {
+            let error = v.field0().to_owned();
+            drop(r);
+            let message = unsafe { Obj::from_raw(rt.call(rt.host.fns.io_error_to_string, &[error.into_raw() as u64])? as O) };
+            return lean_rt::interp::trap(format!("building frame runner failed: {}", message.borrow().str()));
+        }
+    };
     drop(r);
     let out_ref = out.borrow();
     super::advance_macro_scope(out_ref.next_macro_scope().raw())?;
