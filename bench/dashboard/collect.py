@@ -259,7 +259,7 @@ def lean_core_records(parts, seen):
         key = f'{run}/{part}'
         if part not in ('core', 'lean') or ('lean-core', key) in seen:
             continue
-        directory = SCRATCH / 'validate-deps' / run / part
+        directory = closure_board.part_dir(run, part)
         owners = json.loads(text(directory / 'owners.json') or '{}')
         rows = closure_board.statuses(directory / 'status.jsonl')
         if not owners or owners.keys() != rows.keys():
@@ -278,7 +278,7 @@ def lean_core_records(parts, seen):
 
 
 def mathlib_check(out):
-    rows = closure_board.statuses(out / 'build/status.jsonl')
+    rows = closure_board.statuses(out / 'status.jsonl')
     ours = sum(r['status'] == 'built' and r.get('compatible') is True for r in rows.values())
     return {'source': 'mathlib-check', 'run': out.name, 'time': iso(out / 'finished'),
             'revision': text(out / 'revision').strip(), 'ours': ours, 'total': len(rows),
@@ -461,7 +461,7 @@ def finished_runs():
                 ((d / 'finished').exists() or (str(d) not in pending and now - board.stat().st_mtime > DAILY_DONE)):
             yield 'deps', d, deps
     for d in sorted((SCRATCH / 'mathlib-check').glob('*')):
-        status = d / 'build/status.jsonl'
+        status = d / 'status.jsonl'
         if RUN.match(d.name) and (d / 'finished').is_file() and status.is_file() and status.stat().st_size:
             yield 'mathlib-check', d, mathlib_check
     for d in sorted((SCRATCH / 'kernel-arena/runs').glob('*')):

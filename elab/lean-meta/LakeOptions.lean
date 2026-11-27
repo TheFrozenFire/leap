@@ -91,8 +91,8 @@ partial def visit (ws : Workspace) (frontend : OptionDecls) (mod : Lake.Module)
     -- Lake compiles and loads the module natively (`precompileModules` on its library or package).
     ("precompile", toJson mod.shouldPrecompile)])
 
-/-- The build plan of the Lake targets `specs` (`resolveTargets`): the targets' rows, and the rows of their modules
-and of the workspace modules those import, directly or not, in import order (`visit`). -/
+/-- The build plan of the Lake targets `specs` (`resolveTargets`): the root package, the targets' rows, and the rows of
+their modules and of the workspace modules those import, directly or not, in import order (`visit`). -/
 unsafe def plan (ws : Workspace) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
   let targets ← resolveTargets ws specs
@@ -101,7 +101,8 @@ unsafe def plan (ws : Workspace) (specs : List String) : IO Unit := do
       for mod in mods do
         visit ws frontend mod {}
   let (_, _, rows) ← visitAll.run ({}, #[])
-  IO.println (Json.mkObj [("targets", Json.arr (targets.map (·.1))), ("modules", Json.arr rows)]).compress
+  IO.println (Json.mkObj [("root", toJson ws.root.id?), ("targets", Json.arr (targets.map (·.1))),
+    ("modules", Json.arr rows)]).compress
 
 /-- `leap-lake-options options TARGETS PREFIX`: the options of the modules the file TARGETS lists (`options`);
 `leap-lake-options plan PREFIX TARGET…`: the build plan of the Lake targets (`plan`). PREFIX is the toolchain's
