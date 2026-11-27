@@ -4,8 +4,9 @@ run OUT's all-Mathlib part (mathlib-all). Its regressions against the previous r
 (modules ours there, built and compatible with stock, and not ours now) start at origins: regressed modules none of
 whose imports regressed. An origin that neither the check's closures nor the three-hourly mathlib part's build (the
 projects' closures) covers becomes a root of the check: no root with a smaller closure has it, and one origin's root
-covers the origins in its closure. A root whose whole closure the mathlib part builds goes, so that the check's cost
-stays where it is. Each change goes into bench/file-build/mathlib-check-swaps.md with its reason, and both files are
+covers the origins in its closure. A root inside another root's closure goes (it adds no module); then, while the
+check's closures are larger than before (its cost, about one module build each), the roots whose whole closure the
+mathlib part builds go, the oldest first. Each change goes into bench/file-build/mathlib-check-swaps.md with its reason, and both files are
 committed to origin/main. Closures are of the packages' modules (Mathlib and the packages below it), from the stock
 export's imports (~/code/leap-scratch/term-elab/mathlib-modules)."""
 import json, re, subprocess, sys, tempfile
@@ -89,13 +90,18 @@ def main():
                              f'({str(now[o].get("reason") or now[o].get("firstDifference") or now[o]["status"])[:160]}), '
                              f'outside the check\'s closures and the mathlib part\'s build ({projects.name}); its closure '
                              f'has {len(caught)} of the run\'s {len(regressed)} regressed modules')
-            kept = []
-            for r in roots + added:
+            kept = roots + added
+            for r in list(kept):
+                if any(r in closure(k) for k in kept if k != r):
+                    kept.remove(r)
+                    notes.append(f'- dropped `{r}`: it lies in the closure of another of the check\'s modules')
+            for r in [r for r in roots if r in kept]:
+                if len(set().union(*(closure(k) for k in kept))) <= cost:
+                    break
                 if closure(r) <= built:
+                    kept.remove(r)
                     notes.append(f'- dropped `{r}`: the mathlib part ({projects.name}) builds its whole closure '
-                                 f'({len(closure(r))} modules)')
-                else:
-                    kept.append(r)
+                                 f'({len(closure(r))} modules), and the check\'s closures were over their earlier size')
             if not notes:
                 print(f'mathlib-check-adapt: {len(regressed)} regressed in {out.name} against {prev.name}, '
                       f'{len(origins)} origins, all covered; the list stays')
