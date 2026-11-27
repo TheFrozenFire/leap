@@ -1658,6 +1658,13 @@ fn lean_code_elaborates_in_its_namespace() {
     check_project(&[("Aeneas", include_str!("fixtures/caller_namespace.lean"))]);
 }
 
+/// A term macro's expansion is elaborated under a term node of the macro, and an elaborator that does not take the
+/// syntax leaves no node.
+#[test]
+fn macro_expansion_under_its_term_node() {
+    check_project(&[("CompPoly", include_str!("fixtures/macro_term_info.lean"))]);
+}
+
 /// The delaborator's syntax, whose synthetic positions grow beyond 32 bits with a term's depth, elaborates.
 #[test]
 fn delaborated_syntax_with_large_positions() {
