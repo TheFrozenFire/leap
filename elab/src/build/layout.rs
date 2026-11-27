@@ -1,6 +1,6 @@
-//! A project's modules for a file build: its dependencies, the modules of its dependency set, and its own modules,
-//! those of the stock export whose source file is in the project's checkout, and the build order (the dependency set's
-//! order, then the project's modules in the export's order, which is an import order).
+//! A project's modules for a file build: its dependencies, the modules of its dependency set, and its own modules, and
+//! the build order (the dependency set's order, then the project's modules in an import order). The own modules are
+//! those of the stock export whose source file is in the project's checkout, in the export's order, or a Lake plan's.
 use std::path::{Path, PathBuf};
 
 pub struct Layout {
@@ -8,8 +8,12 @@ pub struct Layout {
     pub names: Vec<String>,
     /// Each module's imports, as build-order indices with `imports.txt`'s flags (`p` public, `a` import all, `m` meta).
     pub imports: Vec<Vec<(usize, String)>>,
-    /// Each project module's index in the stock export (the dependencies have none).
+    /// Each project module's index in the stock export (the dependencies and a plan's modules have none: `usize::MAX`).
     pub stock: Vec<usize>,
+    /// Each project module's source file (the dependencies have none: empty).
+    pub files: Vec<PathBuf>,
+    /// Whether each project module is a module of the module system (`module` in its header; the dependencies: false).
+    pub module: Vec<bool>,
     /// The number of dependencies, which come first; the project's own modules follow.
     pub deps: usize,
     /// The project's modules that cannot be built, each with why: it imports a module that is neither a project module
@@ -49,9 +53,15 @@ impl Layout {
                     .collect()
             })
             .collect();
+        #[derive(serde::Deserialize)]
+        struct VisibilityHeader { module: bool }
+        let visibility = read("visibility.jsonl");
+        let visibility: Vec<&str> = visibility.lines().collect();
         let mut names: Vec<String> = deps.names().map(String::from).collect();
         let mut imports = deps.imports();
         let mut stock = vec![usize::MAX; names.len()];
+        let mut files = vec![PathBuf::new(); names.len()];
+        let mut module = vec![false; names.len()];
         let mut index: rustc_hash::FxHashMap<String, usize> = names.iter().enumerate().map(|(k, n)| (n.clone(), k)).collect();
         let mut unbuildable = rustc_hash::FxHashMap::default();
         let mut sourceless = vec![false; names.len()];
@@ -75,9 +85,44 @@ impl Layout {
             names.push(name.clone());
             imports.push(own);
             stock.push(i);
+            files.push(source(project, name));
+            let header: VisibilityHeader = serde_json::from_str(visibility[i]).expect("module flag in visibility.jsonl");
+            module.push(header.module);
             sourceless.push(!has_source);
         }
-        Layout { deps: deps.modules.len(), names, imports, stock, unbuildable, sourceless }
+        Layout { deps: deps.modules.len(), names, imports, stock, files, module, unbuildable, sourceless }
+    }
+
+    /// The layout of a build of the Lake plan `plan` over the dependency set `deps`: the set's modules in its order, then
+    /// the plan's modules in its order, an import order. A plan module imports plan modules before it and the set's
+    /// modules; one that imports anything else is unbuildable.
+    pub fn plan(deps: &super::deps::DependencySet, plan: &super::plan::Plan) -> Layout {
+        let mut names: Vec<String> = deps.names().map(String::from).collect();
+        let mut imports = deps.imports();
+        let n = names.len();
+        let (mut stock, mut files, mut module, mut sourceless) = (vec![usize::MAX; n], vec![PathBuf::new(); n], vec![false; n], vec![false; n]);
+        let mut index: rustc_hash::FxHashMap<String, usize> = names.iter().enumerate().map(|(k, n)| (n.clone(), k)).collect();
+        let mut unbuildable = rustc_hash::FxHashMap::default();
+        for m in &plan.modules {
+            let own: Result<Vec<_>, String> = m.imports.iter().map(|i| match (index.get(&i.module), unbuildable.get(&i.module)) {
+                (Some(&j), _) => Ok((j, i.flags())),
+                (None, Some(why)) => Err(format!("{} imports {}, which cannot be built: {why}", m.name, i.module)),
+                (None, None) => Err(format!("{} imports {}, which is neither a module of the workspace nor of the toolchain", m.name, i.module)),
+            }).collect();
+            match own {
+                Ok(own) => {
+                    index.insert(m.name.clone(), names.len());
+                    names.push(m.name.clone());
+                    imports.push(own);
+                    stock.push(usize::MAX);
+                    files.push(m.file.clone());
+                    module.push(m.module);
+                    sourceless.push(false);
+                }
+                Err(why) => { unbuildable.insert(m.name.clone(), why); }
+            }
+        }
+        Layout { deps: deps.modules.len(), names, imports, stock, files, module, unbuildable, sourceless }
     }
 
     /// Stock's visibility rows of the project's modules (the stock export's `visibility.jsonl`), by stock index, to

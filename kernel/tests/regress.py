@@ -38,10 +38,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path.home()
 BINARY = Path(os.environ.get("CHECKER", ROOT / "target/release/leap-kernel"))
-ARENA = Path(os.environ.get("ARENA", HOME / "bench/arena"))
+ARENA = Path(os.environ.get("ARENA", HOME / "code/leap-scratch/kernel-data/arena"))
 CONLECHE = Path(os.environ.get("CONLECHE", "/tmp/lka-src/con-leche"))
 CATALOG = Path(os.environ.get("CATALOG_WITNESSES", HOME / "code/langbench-eval/soundness-bugs/witnesses"))
-FINDINGS = Path(os.environ.get("OFFICIAL_FINDINGS", HOME / "bench/official-kernel-findings"))
+FINDINGS = Path(os.environ.get("OFFICIAL_FINDINGS", HOME / "code/leap-scratch/kernel-data/official-kernel-findings"))
 TIMEOUT = int(os.environ.get("REGRESS_TIMEOUT", "30"))
 MEMORY = os.environ.get("REGRESS_MEMORY", "8G")
 

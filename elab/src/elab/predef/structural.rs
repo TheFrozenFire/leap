@@ -1000,9 +1000,9 @@ impl<C: Core> Elab<C> {
         let and = self.m.n("And");
         match (i, n) {
             (0, 1) => e,
-            (0, _) => self.m.st().mk(E::Proj(and, 0, e)),
+            (0, _) => self.m.st().proj(and, 0, e),
             (i, n) if n > 0 => {
-                let r = self.m.st().mk(E::Proj(and, 1, e));
+                let r = self.m.st().proj(and, 1, e);
                 self.and_proj(i - 1, n - 1, r)
             }
             _ => e,
@@ -1239,12 +1239,12 @@ impl<C: Core> Elab<C> {
             && args.len() == 2
         {
             let s = self.m.save();
-            let f0 = self.m.st().mk(E::Proj(n, 0, f));
+            let f0 = self.m.st().proj(n, 0, f);
             match self.search_pprod(args[0], f0, k) {
                 Ok(r) => return Ok(r),
                 Err(_) => self.m.restore(s),
             }
-            let f1 = self.m.st().mk(E::Proj(n, 1, f));
+            let f1 = self.m.st().proj(n, 1, f);
             return self.search_pprod(args[1], f1, k);
         }
         let punit = self.m.n("PUnit");

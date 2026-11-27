@@ -68,6 +68,23 @@ impl R<'_> {
             }
         }
     }
+    fn projection_index(&mut self) -> Result<u32, BigUint> {
+        let start = self.at;
+        let mut index = 0u32;
+        for shift in (0..32).step_by(7) {
+            let byte = self.byte();
+            if shift == 28 && byte > 15 {
+                self.at = start;
+                return Err(self.big());
+            }
+            index |= u32::from(byte & 0x7f) << shift;
+            if byte < 0x80 {
+                return Ok(index);
+            }
+        }
+        unreachable!("a projection index finishes or leaves the u32 range")
+    }
+
     fn bool(&mut self) -> bool {
         self.byte() != 0
     }
@@ -314,7 +331,17 @@ impl Builder {
                 if tag == 17 { E::Lam(x, bi, t, b) } else { E::Pi(x, bi, t, b) }
             }
             19 => E::Let(self.name(r), self.expr(r), self.expr(r), self.expr(r), r.bool()),
-            _ => E::Proj(self.decl_name(r), r.u32(), self.expr(r)),
+            _ => {
+                let structure = self.decl_name(r);
+                let mut index = match r.projection_index() {
+                    Ok(i) => crate::expr::ProjIndex::Small(i),
+                    Err(i) => self.st.ex.proj_index(i),
+                };
+                if self.persist {
+                    index = self.st.ex.persist_proj_index(index);
+                }
+                E::Proj(structure, index, self.expr(r))
+            }
         };
         self.mk(e)
     }
