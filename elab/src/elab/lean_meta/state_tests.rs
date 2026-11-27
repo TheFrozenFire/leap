@@ -549,7 +549,10 @@ fn undeclared_variables_translate_and_are_declared_in_place() {
         let c = to_ctx(rt, unsafe { Ref::from_raw(l) }).unwrap();
         assert_eq!(elab.m.ctx_fvars(c), vec![x]);
         assert_eq!(elab.m.fdecl(x).ty, prop);
+        let prior = elab.m.lctx;
+        elab.m.lctx = c;
         assert_eq!(elab.m.infer(e).ok(), Some(prop));
+        elab.m.lctx = prior;
         dec(l);
         dec(lean_fvar);
         rt.host.sync.end_declaration();
