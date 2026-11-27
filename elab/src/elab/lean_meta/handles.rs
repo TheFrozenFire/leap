@@ -761,21 +761,21 @@ fn expr_uncached<C: Core>(h: &mut MetaHost<C>, e: Expr, lasting: bool) -> Obj {
     new_handle(&mut h.hs, K_EXPR, e.0, lasting, t)
 }
 
-pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Obj {
+pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Obj<lean_rt::views::Level> {
     // Lean IR can copy a known nullary constructor without retaining it.
-    if l == crate::level::LevelStore::ZERO { return Obj::scalar(0); }
+    if l == crate::level::LevelStore::ZERO { return Obj::<lean_rt::views::Level>::zero_impl(); }
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let lasting = h.elab_held().m.st_ref().lv.is_lasting(l);
     let map = if lasting { &h.hs.lasting_lv } else { &h.hs.local_lv };
     if let Some(&o) = map.get(&l.0) {
-        return unsafe { Ref::from_raw(o) }.to_owned();
+        return unsafe { Ref::from_raw(o).cast() }.to_owned();
     }
     if !lasting { h.hs.allocation(); }
     let t = match h.elab_held().m.st_ref().lv.get(l) {
         LNode::Param(n) if h.hs.retained_lmvars.contains(&n) => level_tag(LNode::MVar(0)),
         n => level_tag(n),
     };
-    new_handle(&mut h.hs, K_LEVEL, l.0, lasting, t)
+    unsafe { new_handle(&mut h.hs, K_LEVEL, l.0, lasting, t).cast() }
 }
 
 fn levels<C: Core>(h: &mut MetaHost<C>, ls: Levels) -> Obj {
@@ -831,16 +831,16 @@ impl Handles {
 }
 
 /// The Lean name of the engine's free variable `i`, a reference of its own to the name the map borrows.
-pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
+pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj<lean_rt::views::Name> {
     if let Some(index) = i.checked_sub(crate::meta::synth::TC_FVAR_BASE) {
         // Table keys use loose free variables to number the goal's assignable metavariables.
         let names = &mut h.elab_held().m.st().names;
         let prefix = names.of("_tc");
         let name = names.num(prefix, u64::from(index));
-        return name_obj(h, name);
+        return unsafe { name_obj(h, name).cast() };
     }
     if let Some(&name) = h.hs.fvar_name.get(&i) {
-        return unsafe { Ref::from_raw(name) }.to_owned();
+        return unsafe { Ref::from_raw(name).cast() }.to_owned();
     }
     let root = h.elab_held().m.st_ref().fvar_root(i);
     let name = var_name(&mut h.hs.fvar_name, &mut h.hs.fvar_of, &mut h.hs.generated_names[0],
@@ -849,12 +849,12 @@ pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
         h.hs.fvar_name.insert(i, name);
         h.hs.add_fvar_alt(NameKey(name), root, i);
     }
-    unsafe { Ref::from_raw(name) }.to_owned()
+    unsafe { Ref::from_raw(name).cast() }.to_owned()
 }
 /// The Lean name of the engine's metavariable `i`, as [`fvar_name`].
-pub fn mvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
+pub fn mvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj<lean_rt::views::Name> {
     let name = var_name(&mut h.hs.mvar_name, &mut h.hs.mvar_of, &mut h.hs.generated_names[1], &mut h.hs.generated_prefixes[1], "_leap_mvar", i);
-    unsafe { Ref::from_raw(name) }.to_owned()
+    unsafe { Ref::from_raw(name).cast() }.to_owned()
 }
 /// The Lean name of the engine's universe metavariable `i`, as [`fvar_name`].
 pub fn lmvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {

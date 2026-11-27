@@ -19,7 +19,7 @@ impl<C: Core> Elab<C> {
             let id = super::fun(rt, "Leap.runCbvSimproc");
             let f: Fun<(Obj<FrameSpec>, Obj<LeanName>, Obj<LeanExpr>, Obj<Nat>, Erased), Obj> = rt.typed_fn(id);
             let n = syntax::lean_name_owned(&mut rt.host, name);
-            let e = handles::expr(&mut rt.host, e);
+            let e = handles::term(&mut rt.host, e);
             let steps = Obj::<Nat>::of_big(max_steps.into());
             rt.call_fn(f, (spec.to_owned(), n, e, steps, Erased))
         }, |rt, value| {
