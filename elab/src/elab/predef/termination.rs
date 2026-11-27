@@ -3,7 +3,7 @@
 use super::super::{Elab, Postpone};
 use super::TerminationBy;
 use crate::core::Core;
-use crate::expr::{E, Expr};
+use crate::expr::{BI, E, Expr};
 use crate::meta::{R, err};
 use crate::name::Name;
 
@@ -43,15 +43,15 @@ impl<C: Core> Elab<C> {
         let outer = std::mem::replace(&mut self.err_to_sorry, false);
         let r = (|| {
             let (ys, t) = self.forall_bounded_clean(ty, arity - extra_params)?;
-            // `elabFunBinders` against the expected type: each variable binds the next parameter.
+            // `elabFunBinders` against the expected type: each variable, an explicit binder, binds the next parameter.
             let mut xs = Vec::new();
             let mut t = t;
             for v in &hint.vars {
                 let w = if matches!(self.m.st_ref().get(t), E::Pi(..)) { t } else { self.m.whnf(t)? };
-                let E::Pi(_, bi, d, b) = self.m.st_ref().get(w) else { return err("termination_by: too many variables") };
+                let E::Pi(_, _, d, b) = self.m.st_ref().get(w) else { return err("termination_by: too many variables") };
                 let name = v.ident_name().unwrap_or_else(|| self.macro_scoped("x"));
                 let d = self.cleanup_annotations(d);
-                let x = self.m.push_local(name, d, None, bi, false);
+                let x = self.m.push_local(name, d, None, BI::Default, false);
                 t = self.m.st().instantiate1(b, x);
                 xs.push(x);
             }
@@ -194,5 +194,29 @@ impl<C: Core> Elab<C> {
             });
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::Elab;
+    use super::super::TerminationBy;
+    use crate::{env::{Env, Store}, expr::{BI, E}, meta::Meta, syntax::Syntax};
+
+    /// `elabFunBinders`: a `termination_by` variable is an explicit binder, whatever the binder of the parameter it
+    /// binds (the measure's binders are the packed domain's under `ArgsPacker.uncurry`).
+    #[test]
+    fn termination_by_variables_are_explicit_binders() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let prop = e.m.st.prop();
+        let (a, h, f) = (e.m.n("a"), e.m.n("h"), e.m.n("f"));
+        let a_ref = e.m.st.bvar(0);
+        let body = e.m.st.pi(h, BI::Inst, a_ref, prop);
+        let ty = e.m.st.pi(a, BI::Implicit, prop, body);
+        let hint = TerminationBy { ref_: Syntax::missing(), structural: false, vars: vec![Syntax::ident(a), Syntax::ident(h)], body: Syntax::ident(h) };
+        let measure = e.elab_termination_measure(f, ty, 2, 2, &hint).unwrap();
+        let E::Lam(_, first, _, body) = e.m.st.get(measure.fn_) else { panic!("measure binder") };
+        let E::Lam(_, second, _, _) = e.m.st.get(body) else { panic!("measure binder") };
+        assert_eq!((first, second), (BI::Default, BI::Default));
     }
 }
