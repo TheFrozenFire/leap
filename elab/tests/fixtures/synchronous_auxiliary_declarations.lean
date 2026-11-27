@@ -12,11 +12,12 @@ example : True := by
     let bad ← mkAuxDeclName (kind := `bad)
     let next ← mkAuxDeclName (kind := `next)
     withOptions (Elab.async.set · false) do
-      let refused ← try
-        addDecl <| .thmDecl {
-          name := bad, levelParams := [], type := ty, value := mkConst ``Nat.zero }
-        pure false
-      catch _ => pure true
+      let refused ← Tactic.tryCatch
+        (do
+          addDecl <| .thmDecl {
+            name := bad, levelParams := [], type := ty, value := mkConst ``Nat.zero }
+          pure false)
+        (fun _ => pure true)
       unless refused do
         throwError "expected addDecl to return the kernel's refusal"
       let some (.thmInfo info) := (← getEnv).find? bad
