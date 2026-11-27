@@ -92,10 +92,11 @@ impl Meta {
     fn infer_go(&mut self, e: Expr) -> R<Expr> {
         match self.st.get(e) {
             E::BVar(_) => err("unexpected bound variable"),
-            E::FVar(x) if self.fvars[x as usize].home == super::UNDECLARED => {
-                err(format!("unknown free variable '{}'", self.st.names.display(self.fvars[x as usize].name)))
-            }
-            E::FVar(x) => Ok(self.fvars[x as usize].ty),
+            // `inferFVarType`: the declaration of the Lean free variable in the current local context.
+            E::FVar(x) => match self.local_fvar(self.lctx, x) {
+                Some(y) => Ok(self.fvars[y as usize].ty),
+                None => err(format!("unknown free variable `{}`", self.st.names.display(self.fvars[x as usize].name))),
+            },
             E::MVar(m) if !self.mvars[m as usize].declared() => {
                 err(format!("unknown metavariable '?{}'", self.st.names.display(self.mvars[m as usize].user_name)))
             }
@@ -120,21 +121,26 @@ impl Meta {
                 // A free variable can depend on assignments through its declaration.
                 let cache = !self.st.ex.has_any_mvar(e) && !self.st.ex.has_fvar(e);
                 let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
+                // Keyed by the configuration `withInferTypeConfig` puts in force, as Lean's `mkExprConfigCacheKey`:
+                // its transparency is at least `default`, so `all` is what tells the results apart.
+                let all = self.transparency == super::Transparency::All;
+                // Inference unfolds as reducibility has it: a status changed since clears the caches.
+                self.sync_reducibility();
                 if cache {
-                    if let Some(&t) = self.caches.infer.get(&e) {
+                    if let Some(&t) = self.caches.infer.get(&(e, all)) {
                         return Ok(t);
                     }
                 } else {
-                    let (k, t, ep) = self.infer_memo[slot];
-                    if k == e.0 && ep == self.assign_epoch {
+                    let (k, t, ep, at_all) = self.infer_memo[slot];
+                    if k == e.0 && ep == self.assign_epoch && at_all == all {
                         return Ok(Expr(t));
                     }
                 }
                 let t = self.with_infer_type_config(|m| m.infer_core(e))?;
                 if cache && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
-                    self.caches.infer.insert(e, t);
+                    self.caches.infer.insert((e, all), t);
                 } else if !cache {
-                    self.infer_memo[slot] = (e.0, t.0, self.assign_epoch);
+                    self.infer_memo[slot] = (e.0, t.0, self.assign_epoch, all);
                 }
                 Ok(t)
             }

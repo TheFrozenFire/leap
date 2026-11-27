@@ -292,6 +292,8 @@ kinds! {
     tactic_let = "Lean.Parser.Tactic.tacticLet__",
     tactic_let_i = "Mathlib.Linter.HaveILetI.tacticLetI__",
     tactic_have_i = "Mathlib.Linter.HaveILetI.tacticHaveI__",
+    tactic_lean_let_i = "Lean.Parser.Tactic.tacticLetI__",
+    tactic_lean_have_i = "Lean.Parser.Tactic.tacticHaveI__",
     tactic_rw = "Lean.Parser.Tactic.rwSeq",
     tactic_simp = "Lean.Parser.Tactic.simp",
     tactic_simpa = "Lean.Parser.Tactic.simpa",

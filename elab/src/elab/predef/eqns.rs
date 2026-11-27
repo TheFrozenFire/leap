@@ -164,7 +164,7 @@ impl<C: Core> Elab<C> {
 
     /// `f` in the empty local context (`withLCtx {} {}`), as the equation lemmas are made whatever goal asks for
     /// them.
-    fn in_empty_lctx<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+    pub(in crate::elab) fn in_empty_lctx<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let saved = self.m.lctx();
         self.m.set_lctx(crate::meta::Ctx::default());
         let r = f(self);
