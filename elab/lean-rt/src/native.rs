@@ -579,7 +579,7 @@ impl<H: Host> Rt<H> {
 
     /// Load the native code of the library at `lib` for the functions of modules whose IR image `image` gives as the
     /// one compiled. Call after the IR is added and the host's replacements are registered.
-    pub fn load_native(&mut self, lib: &std::path::Path, source: &mut dyn FnMut(O) -> Option<ModuleSource>) -> Result<Loaded, String> {
+    pub fn load_native(&mut self, lib: &std::path::Path, source: &mut dyn FnMut(Ref<'_, crate::views::Name>) -> Option<ModuleSource>) -> Result<Loaded, String> {
         if self.native.is_none() {
             let mut st = State::new::<H>();
             st.by_decl.reserve(self.fns.len());
@@ -611,7 +611,7 @@ impl<H: Host> Rt<H> {
         for i in 0..index.n as usize {
             let d = unsafe { &**index.modules.add(i) };
             let name = unsafe { decode_name_temp(d.name) };
-            let src = source(name);
+            let src = source(unsafe { Ref::from_raw(name).cast() });
             let module = crate::name::name_string(name);
             dec(name);
             match src {
