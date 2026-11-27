@@ -21,10 +21,15 @@ echo kernel.perf_event_paranoid=1 | sudo tee /etc/sysctl.d/90-perf.conf > /dev/n
 # cgroup's largest process) and the VM keeps answering. The 3 GiB outside are the kernel's and the system's: Boat's
 # agent alone holds about 1.5 GB (anonymous and kernel memory) and more while it takes a snapshot; with less room, jobs
 # at their cap and a snapshot together exhaust the VM's memory, and it stops answering even ssh. No pressure-based
-# killer (systemd-oomd) runs: a Lake build of many Lean processes runs at high memory pressure while it progresses, and
-# oomd took such builds for thrashing ones and killed them. sshd and Boat's agent are kept out of reclaim (MemoryMin)
-# and last for the kernel's OOM killer.
-[ ! -e /usr/lib/systemd/system/systemd-oomd.service ] || sudo systemctl mask -q --now systemd-oomd.socket systemd-oomd.service
+# killer acts: a Lake build of many Lean processes runs at high memory pressure while it progresses, and systemd-oomd
+# took such builds for thrashing ones and killed them. Where oomd is installed it is off, and its pressure duration is a
+# day, so that it does not act either where something starts it. sshd and Boat's agent are kept out of reclaim
+# (MemoryMin) and last for the kernel's OOM killer.
+if [ -e /usr/lib/systemd/system/systemd-oomd.service ]; then
+  sudo mkdir -p /etc/systemd/oomd.conf.d
+  printf '[OOM]\nDefaultMemoryPressureDurationSec=24h\n' | sudo tee /etc/systemd/oomd.conf.d/90-leap.conf > /dev/null
+  sudo systemctl disable -q --now systemd-oomd.socket systemd-oomd.service
+fi
 sudo systemctl set-property --runtime "user-$(id -u).slice" \
   MemoryMax="$(( $(awk '$1 == "MemTotal:" {print $2}' /proc/meminfo) - 3 * 1024 * 1024 ))K" MemorySwapMax=0
 sudo systemctl set-property --runtime ssh.service MemoryMin=256M
