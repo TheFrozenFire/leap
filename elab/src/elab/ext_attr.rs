@@ -153,22 +153,26 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(lctx);
         self.set_exporting(exporting);
-        let (ty, value) = match result {
+        let result = result.and_then(|(ty, value)| {
+            let exported = if self.m.st_ref().names.is_private(name) {
+                crate::modules::Exported::Absent
+            } else {
+                crate::modules::Exported::AsIs
+            };
+            self.add_derived(crate::env::Const { name, lparams: c.lparams, ty, kind: crate::env::Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false }, exported, &["protected"])?;
+            let reference = self.get_ref().clone();
+            self.add_declaration_ranges(name, &reference, &Syntax::missing());
+            Ok(name)
+        });
+        match result {
             Err(Ex::Error(e)) => {
-                let e = self.error_text(&e).to_owned();
-                return err(format!("Failed to generate an `ext` theorem for `{}`: {e}", self.m.st_ref().names.display(structure)));
+                use crate::meta::msg_data::MsgData;
+                self.throw_msg(crate::md![
+                    "Failed to generate an `ext` theorem for `", MsgData::ConstName(structure), "`: ", MsgData::Captured(e),
+                ])
             }
-            r => r?,
-        };
-        let exported = if self.m.st_ref().names.is_private(name) {
-            crate::modules::Exported::Absent
-        } else {
-            crate::modules::Exported::AsIs
-        };
-        self.add_derived(crate::env::Const { name, lparams: c.lparams, ty, kind: crate::env::Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false }, exported, &["protected"])?;
-        let reference = self.get_ref().clone();
-        self.add_declaration_ranges(name, &reference, &Syntax::missing());
-        Ok(name)
+            result => result,
+        }
     }
 
     /// Introduce both structures as `{..}` patterns, then substitute the equations between their fields.

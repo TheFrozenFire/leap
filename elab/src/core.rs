@@ -214,7 +214,7 @@ pub trait Core: 'static {
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
     /// `records` and the scoped extension views, until `exit_entries` brings the engine's back.
     fn enter_entries(&mut self, records: &[crate::record::Record], instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
-        hints: Option<&crate::info::UnificationHintView>,
+        hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
     fn exit_entries(&mut self, saved: EntriesSaved);
@@ -783,7 +783,7 @@ impl Core for Meta {
         self.aux.iter()
     }
     fn truncate_aux(&mut self, len: usize) {
-        self.aux.truncate(len);
+        Meta::truncate_aux(self, len);
     }
     fn register_structural_eqn(&mut self, name: Name, mut info: crate::env::StructuralEqnInfo) {
         info.ty = self.instantiate_mvars(info.ty);
@@ -971,7 +971,7 @@ impl Core for Meta {
         }
     }
     fn enter_entries(&mut self, records: &[crate::record::Record], instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
-        hints: Option<&crate::info::UnificationHintView>,
+        hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved {
         let saved = EntriesSaved { entries: self.save_entries(), hints: self.hint_overlay.clone() };
         self.overlay_entries.push(Vec::new());
@@ -984,6 +984,13 @@ impl Core for Meta {
         }
         if let Some(hints) = hints {
             self.enter_hint_overlay(hints);
+        }
+        for &(name, status) in reducibility {
+            self.info.red.insert(name, status);
+            self.info.red.add_extra(None, name, status);
+        }
+        if !reducibility.is_empty() {
+            self.reducibility_view_changed();
         }
         saved
     }

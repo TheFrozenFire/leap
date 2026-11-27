@@ -1403,9 +1403,8 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
             let m = copy_ctor(meta_ctx);
             dec(ctor_get(m, 2));
             dec(ctor_get(m, 3));
-            inc(lctx);
             inc(insts);
-            ctor_set(m, 2, lctx);
+            ctor_set(m, 2, lctx.into_raw());
             ctor_set(m, 3, insts);
             m
         };
@@ -1421,10 +1420,16 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
             inc(o);
         }
         let t1 = crate::instr::count();
+        let used0 = simp_used_count(rt, sref)?;
         rt.host.simp_runs.push(ActiveRun { methods, ctx });
         let r = rt.apply(f, &[arg, methods, sctx2, sref, meta_ctx2, ms_ref, core_ctx, cs_ref, bx(0)]);
         rt.host.simp_runs.pop();
         let r = unsafe { Obj::from_raw(r?) };
+        // The callback shares the run's `Simp.State`: what Lean code recorded as used in it (a `simp` of its own, run
+        // with other methods) is the run's.
+        for o in simp_used_since(rt, sref, used0)? {
+            unsafe { (*ctx).stats.used.insert(o) };
+        }
         let t2 = crate::instr::count();
         let st = unsafe { *cell_val(ms_ref) };
         state::sync(rt, unsafe { ctor_get(st, 0) })?;
@@ -1451,6 +1456,39 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
             return Ok(Err(ex?));
         }
         Ok(Ok(v))
+    }
+}
+
+/// How many theorems the `Simp.State` in `sref` (borrowed) records as used.
+fn simp_used_count<C: Core>(rt: &mut Rt<H<C>>, sref: O) -> R<usize> {
+    let f = rt.find_str("Leap.simpUsedCount").expect("Leap.simpUsedCount");
+    let n = rt.call_borrowing(f, &[unsafe { *cell_val(sref) } as u64])?;
+    Ok(nat_value(n as O).expect("a used theorem count"))
+}
+
+/// The theorems the `Simp.State` in `sref` (borrowed) records as used from the `n`th on, in order.
+fn simp_used_since<C: Core>(rt: &mut Rt<H<C>>, sref: O, n: usize) -> R<Vec<crate::elab::simp_stats::Origin>> {
+    let f = rt.find_str("Leap.simpUsedSince").expect("Leap.simpUsedSince");
+    let os = rt.call_borrowing(f, &[unsafe { *cell_val(sref) } as u64, bx(n) as u64])? as O;
+    let r = (0..unsafe { array_size(os) }).map(|i| native_origin(rt, unsafe { array_get(os, i) })).collect();
+    dec(os);
+    r
+}
+
+/// Lean's `Simp.Origin` (borrowed) as a native origin.
+fn native_origin<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<crate::elab::simp_stats::Origin> {
+    use crate::elab::simp_stats::Origin;
+    unsafe {
+        let n = ctor_get(o, 0);
+        Ok(match tag(o) {
+            0 => Origin::Decl { name: native_name(&mut rt.host, n), post: *ctor_scalar(o, 1, 0) != 0, inv: *ctor_scalar(o, 1, 1) != 0 },
+            1 => match rt.host.hs.fvar_of.get(&NameKey(n)) {
+                Some(&x) => Origin::Fvar(x),
+                None => Origin::Other(native_name(&mut rt.host, n)),
+            },
+            2 => Origin::Stx { id: native_name(&mut rt.host, n), stx: super::syntax::of_lean(&mut rt.host, ctor_get(o, 1))? },
+            _ => Origin::Other(native_name(&mut rt.host, n)),
+        })
     }
 }
 

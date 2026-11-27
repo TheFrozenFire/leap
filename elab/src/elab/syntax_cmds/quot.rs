@@ -382,7 +382,11 @@ impl<'a, H: Host> Q<'a, H> {
             "Lean.Parser.Tactic.quot" => self.n("tactic"),
             "Lean.Parser.Tactic.quotSeq" => self.n("tactic.seq"),
             "Lean.Parser.Term.dynamicQuot" => {
-                return super::descr::quot_kind_of(self.h, &arg(stx, 1));
+                // `withoutExporting <| elabParserName id`.
+                let outer = self.h.set_exporting(false);
+                let r = super::descr::quot_kind_of(self.h, &arg(stx, 1));
+                self.h.set_exporting(outer);
+                return r;
             }
             _ => {
                 let kn = stx.node_kind().unwrap();
@@ -859,6 +863,17 @@ impl<'a, H: Host> Q<'a, H> {
     /// `match_syntax.expand` on a term `match` given as the elaborator's syntax, its right-hand sides as they are.
     pub fn match_syntax_of(&mut self, m: &Syntax) -> R<Syntax> {
         let discrs = m.arg(3).args().iter().filter(|d| d.atom_val().is_none()).map(|d| d.arg(1)).collect();
+        // `getQuotKind` on every quotation pattern before compiling them.
+        for alt in m.arg(5).arg(0).args() {
+            for g in alt.arg(1).args().iter().filter(|g| g.atom_val().is_none()) {
+                for p in g.args().iter().filter(|p| p.atom_val().is_none()) {
+                    let p = Stx::of_syntax(p);
+                    if self.is_quot(&p) {
+                        self.quot_kind(&p)?;
+                    }
+                }
+            }
+        }
         let mut alts = Vec::new();
         for alt in m.arg(5).arg(0).args() {
             // `expandMatchAlts?`: an alternative for each pattern group.
@@ -1032,6 +1047,14 @@ impl<'a, H: Host> Q<'a, H> {
     /// The alternatives `alts` compiled, one with several pattern groups as one alternative for each, with its
     /// right-hand side (`elabMatch`'s `expandMatchAlts?`, before the syntax match elaborator takes them).
     fn compile_alts(&mut self, discrs: Vec<Syntax>, alts: &[Stx]) -> R<Syntax> {
+        // `getQuotKind` on every quotation pattern before compiling them.
+        for alt in alts {
+            for p in alt_groups(alt).iter().flatten() {
+                if self.is_quot(p) {
+                    self.quot_kind(p)?;
+                }
+            }
+        }
         let mut out = Vec::new();
         for alt in alts {
             let rhs = self.conv(&arg(alt, 3))?;

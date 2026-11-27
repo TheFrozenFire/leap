@@ -498,6 +498,10 @@ impl Obj<Nat> {
         assert!(n <= usize::MAX >> 1, "a small natural number");
         unsafe { Obj::scalar(n).cast() }
     }
+    /// A total `Nat` conversion; values above the scalar range use an mpz object.
+    pub fn of_u64(n: u64) -> Self {
+        unsafe { Obj::from_raw(crate::prims::num::mk_nat_u64(n)).cast() }
+    }
     pub fn of_big(n: num_bigint::BigInt) -> Self {
         unsafe { Obj::from_raw(crate::prims::num::mk_nat(n)).cast() }
     }
