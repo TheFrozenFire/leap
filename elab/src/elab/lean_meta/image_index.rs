@@ -6,7 +6,7 @@ use lean_rt::region::Region;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// An array may belong to an earlier part of the same compaction.
 #[derive(Serialize, Deserialize)]
@@ -38,12 +38,12 @@ impl Location {
     }
 }
 
-type Directory = FxHashMap<Rc<str>, Vec<Location>>;
+type Directory = FxHashMap<Arc<str>, Vec<Location>>;
 
 fn key(images: &Images, regions: &[[Region; 3]]) -> blake3::Hash {
     let mut h = blake3::Hasher::new();
     h.update(env!("LEAP_BUILD_ID").as_bytes());
-    for (m, parts) in images.modules.iter().zip(regions) {
+    for (m, parts) in images.modules().iter().zip(regions) {
         let name = name_string(m.name);
         h.update(&(name.len() as u64).to_le_bytes());
         h.update(name.as_bytes());
@@ -86,7 +86,7 @@ unsafe fn release_scan_pages(parts: &[Region; 3]) {
 /// Index the images' extension arrays from the cache in `dir` (this machine's cache, `startup/` by the images' key) or
 /// build the index there, and name the runtime's function directory cache next to it.
 fn populate(images: &mut Images, dir: &Path) -> Result<(), lean_rt::region::Error> {
-    let regions: Vec<_> = (0..images.modules.len()).map(|i| images.olean(i)).collect::<Result<_, _>>()?;
+    let regions: Vec<_> = (0..images.modules().len()).map(|i| images.olean(i)).collect::<Result<_, _>>()?;
     let key = key(images, &regions);
     let dir = dir.join(lean_rt::native::hex(&key.as_bytes()[..16]));
     std::fs::create_dir_all(&dir).map_err(|e| lean_rt::region::Error::Format(format!("{}: {e}", dir.display())))?;
@@ -96,7 +96,8 @@ fn populate(images: &mut Images, dir: &Path) -> Result<(), lean_rt::region::Erro
     if let Ok(raw) = std::fs::read(path)
         && let Some(indices) = decode(&raw, key, &regions)
     {
-        images.set_entry_directory(indices);
+        // SAFETY: decode resolves all entries to the permanent mapped regions.
+        unsafe { images.set_entry_directory(indices); }
         return Ok(());
     }
     let mut directory = Directory::default();
@@ -111,7 +112,7 @@ fn populate(images: &mut Images, dir: &Path) -> Result<(), lean_rt::region::Erro
         }
     }
     // Only the module system has separate .olean parts opened by this scan.
-    for (module, parts) in images.modules.iter().zip(&regions) {
+    for (module, parts) in images.modules().iter().zip(&regions) {
         if module.ir_sig.is_some() {
             unsafe { release_scan_pages(parts); }
         }
