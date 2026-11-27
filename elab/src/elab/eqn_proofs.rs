@@ -39,13 +39,13 @@ impl<C: Core> Elab<C> {
     /// Add a realization whose name may also be reserved by a Lean predicate.
     pub(in crate::elab) fn add_realized_const_with_reservation(&mut self, for_const: Name, c: Const, lean_reserved: bool) -> R<()> {
         self.check_realization_owner(for_const)?;
-        self.note_realized(c.name);
-        self.note_realization_owner(c.name, for_const);
+        let name = c.name;
+        self.note_realized(name);
         if !self.in_file {
             self.add_realized(c);
+            self.note_realization_owner(name, for_const);
             return Ok(());
         }
-        let name = c.name;
         let exported = self.realized_export(for_const, &c, lean_reserved);
         let pending: Vec<Name> = self.aux_decls.iter().map(|d| d.name).collect();
         let value = c.value();
@@ -60,9 +60,11 @@ impl<C: Core> Elab<C> {
             self.branch_decls.insert(name);
             self.push_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone }, None, None);
             self.aux_name_idx = idx;
-            return Ok(());
+        } else {
+            self.publish_realized_const(c, exported)?;
         }
-        self.publish_realized_const(c, exported)
+        self.note_realization_owner(name, for_const);
+        Ok(())
     }
 
     /// Publish a realization once its dependencies are in the environment, adopting an equivalent realization the
@@ -71,8 +73,8 @@ impl<C: Core> Elab<C> {
         let name = c.name;
         // Our own modules' realizations are identical; a stock stand-in's is taken when ours equals it up to
         // binder names (a measurement on stand-ins).
-        if self.m.loaded_copy(name).is_none() {
-            self.m.add_const(c, exported);
+        if self.m.branch_hides(name) || self.m.loaded_copy(name).is_none() {
+            self.install_const(c, exported)?;
         } else if !self.m.adopt_const(&c, exported) && !self.m.adopt_stand_in_realization(&c, exported) {
             return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
         }
@@ -230,7 +232,7 @@ impl<C: Core> Elab<C> {
         // escape through `allRealizations`, including when the enclosing definition is synchronous.
         let saved = self.async_branch;
         self.async_branch = true;
-        let r = self.realize_const(name, |me| me.mk_match_arg_pusher_core(matcher, name));
+        let r = self.realize_const(m, name, |me| me.mk_match_arg_pusher_core(matcher, name));
         self.async_branch = saved;
         r
     }
@@ -737,7 +739,7 @@ impl<C: Core> Elab<C> {
             }
             Some(Reserved::SparseCasesOnEq(s)) => {
                 // `getSparseCasesOnEq`'s `realizeConst`.
-                self.realize_const(n, |me| {
+                self.realize_const(s, n, |me| {
                     let c = me.sparse_cases_on_eq_decl(s)?;
                     me.add_realized_const(s, c)
                 })?;

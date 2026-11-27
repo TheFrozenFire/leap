@@ -5,6 +5,7 @@
 use super::decl::{DeclKind, Elaborated};
 use super::predef::{Modifiers, PreDef, TerminationHints};
 use super::Elab;
+use super::info_tree::{Info, Made};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{Ctx, MKind, R, err};
@@ -16,21 +17,21 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Clone)]
 pub struct LetRecToLift {
     /// The declaration's identifier (Lean's `ref`).
-    ref_: Syntax,
-    fvar: u32,
-    attrs: Vec<Syntax>,
-    decl_name: Name,
+    pub(crate) ref_: Syntax,
+    pub(crate) fvar: u32,
+    pub(crate) attrs: Vec<Syntax>,
+    pub(crate) decl_name: Name,
     /// The name it is declared with (Lean's `shortDeclName`).
-    short: Name,
+    pub(crate) short: Name,
     /// The doc comment (`docString?`).
-    doc: Option<Syntax>,
-    lctx: Ctx,
-    ty: Expr,
-    pub(super) parent_name: Name,
-    pub(super) val: Expr,
-    pub(super) mvar: u32,
-    termination: TerminationHints,
-    binders: Syntax,
+    pub(crate) doc: Option<Syntax>,
+    pub(crate) lctx: Ctx,
+    pub(crate) ty: Expr,
+    pub(crate) parent_name: Name,
+    pub(crate) val: Expr,
+    pub(crate) mvar: u32,
+    pub(crate) termination: TerminationHints,
+    pub(crate) binders: Syntax,
 }
 
 /// The declaration a command defines, as `MutualClosure.main` takes it.
@@ -70,7 +71,8 @@ struct LetRecDeclView {
     doc: Option<Syntax>,
     decl_name: Name,
     binders: Syntax,
-    nbinders: usize,
+    /// The syntax each parameter is recorded at (`elabBindersEx`).
+    binder_ids: Vec<Syntax>,
     ty: Expr,
     mvar: Expr,
     val_stx: Syntax,
@@ -117,19 +119,29 @@ impl<C: Core> Elab<C> {
             for v in &views {
                 let lctx = self.m.lctx();
                 let r = (|| {
-                    let mut xs = Vec::with_capacity(v.nbinders);
+                    let mut xs = Vec::with_capacity(v.binder_ids.len());
                     let mut t = v.ty;
-                    for _ in 0..v.nbinders {
+                    for id in &v.binder_ids {
                         let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { unreachable!("a binder per parameter") };
                         let d = self.cleanup_annotations(d);
                         let h = self.m.push_local(x, d, None, bi, false);
+                        // The parameter's new variable, at its binder (`addLocalVarInfo`).
+                        self.add_local_var_info(id, h);
                         xs.push(h);
                         t = self.m.st().instantiate1(b, h);
                     }
                     let outer = std::mem::replace(&mut self.decl_name, v.decl_name);
-                    let value = self.with_aux_name_base(v.decl_name, |me| me.elab_ensuring(&v.val_stx, Some(t)));
+                    // The value in a body node (`mkBodyInfo`), for the unused variables linter.
+                    let value = self.with_aux_name_base(v.decl_name, |me| me.with_info_context(
+                        |me| {
+                            let value = me.elab_ensuring(&v.val_stx, Some(t))?;
+                            me.m.mk_lambda(&xs, value)
+                        },
+                        |_, &e| Made::Node(Info::Body { stx: v.val_stx.clone(), value: Some(e) }),
+                        |_| Info::Body { stx: v.val_stx.clone(), value: None },
+                    ));
                     self.decl_name = outer;
-                    self.m.mk_lambda(&xs, value?)
+                    value
                 })();
                 self.m.set_lctx(lctx);
                 values.push(r?);
@@ -145,7 +157,7 @@ impl<C: Core> Elab<C> {
             let mut block = Vec::new();
             for ((v, &x), &value) in views.iter().zip(&fvars).zip(&values) {
                 let mut termination = v.termination.clone();
-                termination.extra_params = self.head_lambdas(value) - v.nbinders;
+                termination.extra_params = self.head_lambdas(value) - v.binder_ids.len();
                 block.push(LetRecToLift {
                     ref_: v.decl_id.clone(),
                     fvar: self.m.fvar_id(x),
@@ -202,17 +214,18 @@ impl<C: Core> Elab<C> {
             // `expandOptType declId optType`.
             let ty_stx = if decl.arg(2).nargs() > 0 { decl.arg(2).arg(0).arg(1) } else { self.hole_from(&decl.arg(0)) };
             let saved = self.m.lctx();
-            let r = self.elab_binders_then(&binders, |me, xs| {
+            let r = self.elab_binders_ex_then(&binders, |me, xs| {
                 let t = me.elab_type(&ty_stx)?;
                 me.register_custom_error_if_mvar(t, &ty_stx, |_| "failed to infer 'let rec' declaration type".into());
-                Ok((me.m.mk_forall(&xs, t)?, xs.len()))
+                let (ids, xs): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
+                Ok((me.m.mk_forall(&xs, t)?, ids))
             });
             self.m.set_lctx(saved);
-            let (ty, nbinders) = r?;
+            let (ty, binder_ids) = r?;
             let mvar = self.m.new_mvar(ty, MKind::SyntheticOpaque);
             let val_stx = if decl.kind() == self.k.let_id_decl { decl.arg(4) } else { self.expand_match_alts_into_match(&decl, &decl.arg(3), true) };
             let termination = self.termination_suffix(&d.arg(3))?;
-            views.push(LetRecDeclView { decl_id: decl.arg(0).arg(0), attrs, short, doc, decl_name, binders: decl.arg(1), nbinders, ty, mvar, val_stx, termination });
+            views.push(LetRecDeclView { decl_id: decl.arg(0).arg(0), attrs, short, doc, decl_name, binders: decl.arg(1), binder_ids, ty, mvar, val_stx, termination });
         }
         Ok(views)
     }

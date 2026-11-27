@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build pinned dependency packages and their importers on our own import outputs."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -108,19 +109,48 @@ def filter_inputs(export, meta, destination, targets, include_core_bootstrap=Tru
     return [names[i] for i in order], [[(index[j], flags) for j, flags in imports[i]] for i in order]
 
 
-def parallel_build(cmd, env, build, names, owners, first):
-    """Run the native build's import-ordered workers against one module checkpoint store. The build's modules have
-    checkpoint indices from `first`, the number of its dependency set's modules it loads."""
-    checkpoints = Path(env['LEAP_BUILD_CHECKPOINTS'])
+def build_key(cmd, deps):
+    """What a module's result depends on besides its own source: the elaborator binary, the checkout's revision and
+    uncommitted changes (the meta layer's sources among them) and the dependency set."""
+    digest = hashlib.sha256()
+    with open(cmd[0], 'rb') as binary:
+        for chunk in iter(lambda: binary.read(1 << 20), b''):
+            digest.update(chunk)
+    for args in (['rev-parse', 'HEAD'], ['diff', 'HEAD']):
+        digest.update(subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, check=True).stdout)
+    digest.update(str(deps).encode())
+    return digest.hexdigest()
+
+
+def passed(row):
+    """Whether a module checkpoint holds a module built on its own imports and compatible with stock."""
+    return row['status'] == 'built' and row.get('compatible') is True and not row.get('standIn') and not row.get('onStandIns')
+
+
+def prune_checkpoints(checkpoints, key):
+    """Remove the checkpoints a build with inputs `key` must not reuse: those without a status, those whose artifact
+    is gone, and, when the store was made with other inputs, those of modules that did not pass."""
     checkpoints.mkdir(parents=True, exist_ok=True)
+    same = (checkpoints / 'key').is_file() and (checkpoints / 'key').read_text() == key
     for entry in checkpoints.iterdir():
         if not entry.name.isdecimal():
             continue
         status = entry / 'status.json'
         row = json.loads(status.read_text()) if status.is_file() else None
         if row is None or (row['status'] == 'built' or row.get('standIn') is True) and not (
-                checkpoints / 'artifacts' / f"{row.get('artifact')}.leap").is_file():
+                checkpoints / 'artifacts' / f"{row.get('artifact')}.leap").is_file() or not same and not passed(row):
             shutil.rmtree(entry)
+    (checkpoints / 'key').write_text(key)
+
+
+def parallel_build(cmd, env, build, names, owners, first, deps):
+    """Run the native build's import-ordered workers against one module checkpoint store. The build's modules have
+    checkpoint indices from `first`, the number of its dependency set's modules it loads. A checkpoint is reused
+    when the build's inputs are the ones it was made with (a run resumed after its VM was lost); otherwise only the
+    modules that passed are, so that a rebuild after a fix builds again every module that failed, stood in or was
+    built on a stand-in, rather than report its old result."""
+    checkpoints = Path(env['LEAP_BUILD_CHECKPOINTS'])
+    prune_checkpoints(checkpoints, build_key(cmd, deps))
     modules = [name for name in names if name in owners]
 
     # Reserve room for the VM and concurrent compiler processes. When pressure grows,
@@ -348,7 +378,7 @@ def main():
             # The build loads the set's modules its export lists (`DependencySet::within`), its first indices.
             listed = set((inputs / 'modules' / 'modules.txt').read_text().splitlines())
             loaded = [line.split(' ')[0] for line in (deps / 'modules.txt').read_text().splitlines()]
-            parallel_build(build_cmd, env, build, names, owners, sum(m in listed for m in loaded))
+            parallel_build(build_cmd, env, build, names, owners, sum(m in listed for m in loaded), deps)
         else:
             run(build_cmd, env)
     finally:
