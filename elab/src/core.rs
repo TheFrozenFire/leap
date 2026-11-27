@@ -781,7 +781,7 @@ impl Core for Meta {
         self.aux.iter()
     }
     fn truncate_aux(&mut self, len: usize) {
-        self.aux.truncate(len);
+        Meta::truncate_aux(self, len);
     }
     fn register_structural_eqn(&mut self, name: Name, mut info: crate::env::StructuralEqnInfo) {
         info.ty = self.instantiate_mvars(info.ty);
