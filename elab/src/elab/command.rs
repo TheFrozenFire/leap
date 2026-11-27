@@ -772,11 +772,19 @@ impl<C: Core> Elab<C> {
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
         // `runTermElabM`'s `withSaveInfoContext`.
-        self.with_save_info_context(|me| {
+        let result = self.with_save_info_context(|me| {
             let r = me.elab_declaration(c, &vars);
             me.scope = scope;
             me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
-        })?;
+        });
+        if result.is_err() {
+            let proof_started = self.proof_branch_starts.remove(&name).is_some();
+            if proof_started && matches!(result, Err(Ex::Abort)) {
+                // The theorem's header is registered on the main branch before its proof runs in a snapshot.
+                self.add_builtin_declaration_ranges(name, source);
+            }
+            return result;
+        }
         self.def_deriving(c, name)?;
         self.after_compile_ranges.push((name, source.clone()));
         self.log_goals_accomplished_fork();
