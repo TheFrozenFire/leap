@@ -152,6 +152,7 @@ theorem RawInterpretationProperties.ctor (h : CtorTyping Γ₁ η s c ls ps₁ f
 
 private theorem recursiveFieldExpr_eq_ind_zero
     {nfields arity : Nat} {target : ι.SortIdx} {s' : Fin ι.nsorts}
+    (η : Head ζ₂ (.inductive ι))
     (fd : RecField ζ₂ ι nfields arity target)
     (ht : target = .inl s') (ha : arity = 0)
     (ls : Fin ι.nlevels → Level ℓ)
@@ -160,10 +161,18 @@ private theorem recursiveFieldExpr_eq_ind_zero
     ∃ is : Fin (ι.nindices s') → Expr ζ₂ ℓ Γ₁.as.len,
       fd.instantiatedType (E₂.get η).block η ls ps σ = .ind η s' ls ps is := by
   subst ht ha
-  refine ⟨fun i => (fd.indices i).instSelf η |>.instL ls |>.subst (σ.liftN 0), ?_⟩
+  refine ⟨fun i => ((fd.indices i).instSelf η){ls}.subst (σ.liftN 0), ?_⟩
   unfold RecField.instantiatedType RecField.instantiatedTelescope RecField.instantiatedIndices
-  cases htele : fd.tele
-  · simp [Inductive.sortType, Ctx.substN, Ctx.pi, Tele.foldr, Expr.wkN]
+  have hnil : fd.tele = .nil := by
+    have : ∀ {a b : Nat} (t : Ctx ζ₂ ι.nlevels a b) (h : a = b),
+        t = h ▸ .nil := by
+      intro a b t
+      cases t with
+      | nil => intro _; rfl
+      | snoc t _ => intro h; have := t.le; omega
+    simpa using this fd.tele rfl
+  rw [hnil]
+  simp [Inductive.sortType, Ctx.substN, Ctx.pi, Expr.wkN]
 
 theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E₁ I)
     (hblock : (E₂.get η).block = I.map pre.sigs) (hB : InductiveWF E₂ η)
@@ -318,7 +327,7 @@ theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E�
         | zero =>
           simp only [↓reduceIte]
           have ⟨is, hrec⟩ :=
-            recursiveFieldExpr_eq_ind_zero (((E₂.get η).block.ctors s c).recursive f)
+            recursiveFieldExpr_eq_ind_zero η (((E₂.get η).block.ctors s c).recursive f)
               ht harity ls ps₁ (Fin.append ps₁ fds₁)
           change (((E₂.get η).block.ctors s c).recursiveFieldExpr (E₂.get η).block η ls ps₁ fds₁ f) = _ at hrec
           have hfix := (pr f).fixed (pr f).typed σ ρ hρ

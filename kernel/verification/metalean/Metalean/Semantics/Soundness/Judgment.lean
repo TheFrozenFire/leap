@@ -208,10 +208,11 @@ theorem RawSoundR.comap {ζ₀ : Sigs} {E₀ : Env ζ₀} {K₀ : HeadRuleSet ζ
     rw [hsigs]; exact ((Ctx.functor ℓ 0 n).map_comp_apply pre₁.sigs pre.sigs Δ₀).symm
   have he (x : Expr ζ₀ ℓ n) : (x.map pre₁.sigs).map pre.sigs = x.map (pre₁ ≫ pre).sigs := by
     rw [hsigs]; exact ((Expr.functor ℓ n).map_comp_apply pre₁.sigs pre.sigs x).symm
-  have hΔ' : E₂[(Δ₀.map pre₁.sigs).map pre.sigs] ⊢ ok := hctx.symm ▸ hΔ₂
-  have hR' : RawTeleProperties E₂ .nil ((Δ₀.map pre₁.sigs).map pre.sigs) := hctx.symm ▸ hR
-  have hj := hsound (d.map pre₁ hK) hΔ' hR'
-  convert hj using 1 <;> first | exact congrArg (fun c => (⟨c, _⟩ : CtxCat E₂ ℓ)) hctx.symm | exact (he _).symm
+  revert hΔ₂ hR
+  rw [← hctx]
+  intro hΔ₂ hR
+  have hj := hsound (d.map pre₁ hK) hΔ₂ hR
+  rwa [he e₁, he e₂, he t] at hj
 
 theorem RawSoundR.pred {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
     {pre : (E₀.snoc (.inductive I)).as ⟶ E₂.as}

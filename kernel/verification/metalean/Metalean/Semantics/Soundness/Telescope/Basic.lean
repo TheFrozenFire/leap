@@ -182,7 +182,7 @@ theorem RawFamily.ctxLam_isDirected {b m : Nat} {P : Level ℓ → Prop}
 end CoherentShape
 
 theorem RawSoundR.teleProperties_of_ctx {K : HeadRuleSet ζ₁} (hsound : RawSoundR E₂ ℓ K pre)
-    {Δ : Ctx ζ₁ ℓ 0 n} (hΔ₂ : E₂[Δ.map pre.sigs] ⊢ ok)
+    {Δ : Ctx ζ₁ ℓ 0 n}
     (pΔ : RawTeleProperties E₂ .nil (Δ.map pre.sigs))
     {P : Level ℓ → Prop} {m : Nat} {Θ : Ctx ζ₁ ℓ n m} (hΘ : TeleWFR E₁ K P Δ Θ) :
     RawTeleProperties E₂ (Δ.map pre.sigs) (Θ.map pre.sigs) := by
@@ -201,7 +201,7 @@ theorem RawSoundR.teleProperties_of_ctx {K : HeadRuleSet ζ₁} (hsound : RawSou
 theorem RawSound.teleProperties (hsound : RawSound E₂ ℓ pre) {Δ : Ctx ζ₁ ℓ 0 n} (hΔ : E₁[Δ] ⊢ ok)
     {P : Level ℓ → Prop} {m : Nat} {Θ : Ctx ζ₁ ℓ n m} (hΘ : TeleWF E₁ P Δ Θ) :
     RawTeleProperties E₂ (Δ.map pre.sigs) (Θ.map pre.sigs) :=
-  hsound.teleProperties_of_ctx (CtxWF.map pre hΔ) (hsound.ctxProperties hΔ) hΘ
+  hsound.teleProperties_of_ctx (hsound.ctxProperties hΔ) hΘ
 
 theorem RawSound.paramTeleProperties (hsound : RawSound E₂ ℓ pre) (hB : InductiveBlockWF E₁ I)
     (hblock : (E₂.get η).block = I.map pre.sigs) (ls : Fin ι.nlevels → Level ℓ) :

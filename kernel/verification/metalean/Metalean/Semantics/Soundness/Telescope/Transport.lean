@@ -114,4 +114,11 @@ theorem SemanticHom.teleProjection {m : Nat} {Δ : Ctx ζ ℓ Γ₁.as.len m}
     .ren (fun v => ⟨_, rfl⟩) (.of_var (Fin.castLE Δ.le) (fun _ => rfl) fun v => by
       rw [Var.db_castLE, RawValuation.tailN_apply]), hρ.tailTele hΔ⟩
 
+theorem SemanticHom.equal {σ : Tgt.as ⟶ Src.as} (h : SemanticHom σ)
+    {e₁ e₂ : Expr ζ ℓ Src.as.len} (h₁ : HasSubstitution Src e₁) (h₂ : HasSubstitution Src e₂)
+    (heq : HasEquality Src e₁ e₂) : HasEquality Tgt (e₁.subst σ.subst) (e₂.subst σ.subst) := by
+  intro Ξ τ ρ hρ
+  have ⟨ρs, hsub, hadm⟩ := h.admissible τ ρ hρ
+  rw [h₁ σ τ ρs ρ hsub hadm, h₂ σ τ ρs ρ hsub hadm, heq _ ρs hadm]
+
 end Metalean.CoherentShape
