@@ -20,12 +20,12 @@ initialize do
 
   let fmt := PrettyPrinter.Formatter.symbolNoAntiquot.formatter
   PrettyPrinter.Formatter.registerAlias `fixtureConst (fmt "alias-token")
-  PrettyPrinter.Formatter.registerAlias `fixtureUnary (fun p => fmt ")" *> p *> fmt "(")
-  PrettyPrinter.Formatter.registerAlias `fixtureBinary (fun p q => q *> fmt "+" *> p)
+  PrettyPrinter.Formatter.registerAlias `fixtureUnary (.unary fun p => fmt ")" *> p *> fmt "(")
+  PrettyPrinter.Formatter.registerAlias `fixtureBinary (.binary fun p q => q *> fmt "+" *> p)
   PrettyPrinter.Formatter.registerAlias `fixtureCaptured (fmt "captured-token")
 
   let paren := PrettyPrinter.Parenthesizer.symbolNoAntiquot.parenthesizer
   PrettyPrinter.Parenthesizer.registerAlias `fixtureConst (paren "alias-token")
-  PrettyPrinter.Parenthesizer.registerAlias `fixtureUnary (fun p => paren ")" *> p *> paren "(")
-  PrettyPrinter.Parenthesizer.registerAlias `fixtureBinary (fun p q => q *> paren "+" *> p)
+  PrettyPrinter.Parenthesizer.registerAlias `fixtureUnary (.unary fun p => paren ")" *> p *> paren "(")
+  PrettyPrinter.Parenthesizer.registerAlias `fixtureBinary (.binary fun p q => q *> paren "+" *> p)
   PrettyPrinter.Parenthesizer.registerAlias `fixtureCaptured (paren "captured-token")
