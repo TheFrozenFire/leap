@@ -1694,6 +1694,15 @@ fn instantiate_level_mvars_keeps_cpp_max() {
     check_project(&[("Aeneas", include_str!("fixtures/instantiate_level_mvars_cpp_max.lean"))]);
 }
 
+/// In the public scope a default instance of a privately imported module is not tried (`getDefaultInstances`).
+#[test]
+fn public_scope_skips_privately_imported_default_instances() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/default_instance_private_producer.lean")),
+        ("CompPoly", include_str!("fixtures/default_instance_private_consumer.lean")),
+    ]);
+}
+
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
 #[test]
 fn prop_former_inductive_has_no_no_confusion() {
