@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# guard-run.sh OUT BASE KEY DEPS [TEST...]: the landing guard's builds of this checkout on one VM, over the dependency sets
-# in DEPS (guards.sh's): each project's guard modules with their import closures, Lean core's guard modules with theirs,
-# and the Lean-test sample (guards.sh chooses it: test files under lean4-src/tests). The sample's results on BASE, the main the checkout merged, depend only on KEY
-# (guards.sh's: BASE, the shared data's generation, the test runner and the sample), so they are kept in
-# ~/code/leap-scratch/guard-reference/KEY (remote-run's REMOTE_INPUT brings them to the VM), and BASE is built here only
-# when they are not.
+# guard-run.sh OUT BASE DEPS [TEST...]: the landing guard's checks of this checkout on one VM, over the dependency sets
+# in DEPS (guards.sh's), all at once (each alone leaves half the VM's cores idle): each project's guard modules with
+# their import closures, Lean core's guard modules with theirs, the Lean-test sample (guards.sh chooses it: tests the
+# latest daily Lean-test run passed, so they pass on main), and the elaborator's unit tests (`cargo test --release
+# --lib --bins`: OUT/tests.log and OUT/tests.status, which land judges against main). Only when a sampled test fails
+# here is BASE, the main the checkout merged, built, and those tests run on it (OUT/reference).
 set -euo pipefail
 shopt -s inherit_errexit
-out=$1 base=$2 refkey=$3 deps=$4
-shift 4
+out=$1 base=$2 deps=$3
+shift 3
 tests=("$@")
 tree=$PWD
 here=$tree/bench/file-build
@@ -74,47 +74,43 @@ guard_inputs() {
 }
 
 inputs=$(guard_inputs "$tree" candidate)
+mapfile -t core < <(grep -v '^#' "$here/core-guards.txt")
+echo "guards: each project's guard modules, ${#core[@]} Lean core modules and their import closures, ${#tests[@]} Lean tests and the unit tests, at once ($(date +%T))"
+pids=()
 for project in comppoly compstark aeneas; do
   mapfile -t targets < <(awk -v p="$project" '$1 == p {print $2}' "$here/guards.txt")
   [ "${#targets[@]}" -gt 0 ] || { echo "no guards specified for $project" >&2; exit 1; }
-  echo "guards: $project's guard modules and their import closures"
-  SCRATCH=$inputs "$tree/bench/validate-part.sh" "$tree" "$out" "files-$project" "${targets[@]}"
+  SCRATCH=$inputs "$tree/bench/validate-part.sh" "$tree" "$out" "guard-$project" "${targets[@]}" > "$out/guard-$project.log" 2>&1 &
+  pids+=($!)
 done
+# dependencies.py builds Lean core's guard modules (core-guards.txt) and their import closure from source on own
+# imports; OUT/dependencies keeps the statuses.
+python3 -B "$here/dependencies.py" "$work/dependencies" core "${core[@]}" > "$out/dependencies.log" 2>&1 &
+pids+=($!)
+(cd "$tree/elab" && { cargo test --release --lib --bins > "$out/tests.log" 2>&1; echo $? > "$out/tests.status"; }) &
+pids+=($!)
+if [ "${#tests[@]}" -gt 0 ]; then
+  SCRATCH=$inputs python3 -B "$tree/bench/lean-tests/run.py" build "$out/lean-tests" 0/1 "${tests[@]}" > "$out/lean-tests.log" 2>&1 &
+  pids+=($!)
+fi
+for pid in "${pids[@]}"; do wait "$pid" || true; done
+echo "guards: done ($(date +%T))"
 # OUT/files keeps each project's statuses.
 find "$out/files" -mindepth 2 -type f ! -name status.jsonl -delete
 find "$out/files" -mindepth 2 -type l -delete
-# dependencies.py builds Lean core's guard modules (core-guards.txt) and their import closure from source on own
-# imports; OUT/dependencies keeps the statuses.
-mapfile -t core < <(grep -v '^#' "$here/core-guards.txt")
-echo "guards: ${#core[@]} Lean core modules on own imports"
-python3 -B "$here/dependencies.py" "$work/dependencies" core "${core[@]}" > "$out/dependencies.log" 2>&1 || true
 mkdir -p "$out/dependencies"
 for f in summary.json build/status.jsonl; do [ ! -e "$work/dependencies/$f" ] || cp "$work/dependencies/$f" "$out/dependencies/"; done
-# The sample on this checkout, and on BASE once per KEY; guard-results.py fails on a test that passes on BASE and not
-# here.
-if [ "${#tests[@]}" -gt 0 ]; then
-  echo "guards: ${#tests[@]} Lean tests"
-  SCRATCH=$inputs python3 -B "$tree/bench/lean-tests/run.py" build "$out/lean-tests" 0/1 "${tests[@]}" > "$out/lean-tests.log" 2>&1 || true
-  reference=$scratch/guard-reference/$refkey
-  sample=$reference/lean-tests
-  if [ ! -e "$reference/complete" ]; then
-    if ! git cat-file -e "$base^{commit}" 2>/dev/null; then git fetch -q origin "$base"; fi
-    git worktree add -q --detach "$work/base" "$base"
-    mkdir -p "$HOME/.cache/leap/guard-target"
-    ln -s "$HOME/.cache/leap/guard-target" "$work/base/elab/target"
-    echo "guards: the sample on main ${base:0:12}, once for its later guards"
-    (cd "$work/base/elab" && cargo build --release -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }) > "$out/reference-build.log" 2>&1
-    python3 -B "$work/base/bench/lean-tests/run.py" build "$work/reference-tests" 0/1 "${tests[@]}" > "$out/reference-tests.log" 2>&1 || true
-    sample=$work/reference-tests
-    # A sample that built no test (inputs missing on the VM, a failed build) is this guard's reference but no later
-    # one's. A kept one is written whole, then marked; remote-run copies it back to the host.
-    if grep -qs '"status": "built"' "$sample/ours-0.jsonl"; then
-      rm -rf "$reference"
-      mkdir -p "$reference"
-      cp -r "$sample" "$reference/lean-tests"
-      touch "$reference/complete"
-    fi
-  fi
-  mkdir -p "$out/reference"
-  cp -r "$sample" "$out/reference/lean-tests"
+# The sampled tests that failed here, on BASE: guard-results.py fails on one that passes there.
+mapfile -t failed < <([ ! -s "$out/lean-tests/ours-0.jsonl" ] || python3 -c 'import json, sys
+for line in open(sys.argv[1]):
+    r = json.loads(line)
+    if not r["pass"]: print(r["dir"] + "/" + r["name"] + ".lean")' "$out/lean-tests/ours-0.jsonl")
+if [ "${#failed[@]}" -gt 0 ]; then
+  if ! git cat-file -e "$base^{commit}" 2>/dev/null; then git fetch -q origin "$base"; fi
+  git worktree add -q --detach "$work/base" "$base"
+  mkdir -p "$HOME/.cache/leap/guard-target"
+  ln -s "$HOME/.cache/leap/guard-target" "$work/base/elab/target"
+  echo "guards: ${#failed[@]} sampled tests failed; running them on main ${base:0:12} ($(date +%T))"
+  (cd "$work/base/elab" && cargo build --release -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }) > "$out/reference-build.log" 2>&1
+  python3 -B "$work/base/bench/lean-tests/run.py" build "$out/reference/lean-tests" 0/1 "${failed[@]}" > "$out/reference-tests.log" 2>&1 || true
 fi
