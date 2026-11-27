@@ -13,7 +13,7 @@ elab "check_ambient_context " existing:ident introduced:ident : tactic => do
       throwError "the goal context is missing {name}"
 
 elab "check_in_goal_context " existing:ident introduced:ident : tactic => withMainContext do
-  evalTactic (← `(tactic| (intro $introduced; check_ambient_context $existing $introduced)))
+  evalTactic (← `(tactic| (intro $introduced:ident; check_ambient_context $existing $introduced)))
 
 def tacticContext (n : Nat) : Nat → Nat := by
   intro introduced
