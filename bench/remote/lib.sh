@@ -90,7 +90,10 @@ shared_roots() {
   local all e
   all=$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u)
   if [ -s "$R/shared-roots/$1" ]; then
-    while read -r e; do [ -n "$e" ] && grep -qxF "${e%%/*}" <<< "$all" && echo "$e"; done < "$R/shared-roots/$1"
+    # An entry the checkout's shared.filter does not name is skipped (a root newer than the checkout).
+    while read -r e; do
+      if [ -n "$e" ] && grep -qxF "${e%%/*}" <<< "$all"; then echo "$e"; fi
+    done < "$R/shared-roots/$1"
   else
     echo "$all"
   fi
