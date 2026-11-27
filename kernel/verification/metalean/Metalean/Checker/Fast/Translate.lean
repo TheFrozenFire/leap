@@ -49,8 +49,9 @@ def translateLevels (lps : List Name) (us : List Export.Level) :
 
 def ctorTargets (ι : IndSig) (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (fctor : FCtor) :
     Except Failure (Fin fctor.recursive.size → Nat) := do
+  let ⟨h0⟩ ← guardProofOr (ι.nnested = 0) (.decline .nested)
   let ⟨h⟩ ← guardProofOr (fctor.recursive.size = (ι.ctors s c).nrecFields) .internal
-  pure fun r => ((ι.ctors s c).recursiveTarget ⟨r.val, h ▸ r.isLt⟩).val
+  pure fun r => (sortIdxVal h0 ((ι.ctors s c).recursiveTarget ⟨r.val, h ▸ r.isLt⟩)).val
 
 def orderFns (metaOrder : List Nat) (k : Nat) :
     Except Failure ((Fin k → Fin k) × (Fin k → Fin k)) := do
@@ -348,7 +349,7 @@ def project (n k : Nat) (G : LocalScope) (name : Name) (idx : Nat)
     let ⟨hc₁⟩ ← guardProofOr (ι.nctors ⟨s, hs⟩ = 1) (.reject .shape)
     have hc : 0 < ι.nctors ⟨s, hs⟩ := by omega
     let ⟨hf⟩ ← guardProofOr (idx < (ι.ctors ⟨s, hs⟩ ⟨0, hc⟩).nfields) (.reject .arity)
-    if hstruct : fI.isStructure s 0 then
+    if hstruct : fI.isStructure ι.nlevels s 0 then
       return ⟨.proj pos s idx e.val, WFSpec.proj hfe hs hc hstruct hf e.2⟩
     let range := e.val.data.looseBVarRange.toNat
     if range ≠ 0 then
@@ -483,6 +484,7 @@ def translateSpecial {n k : Nat} (us : List Export.Level)
   | .recr pos s orders =>
     match hfe : F[pos]? with
     | some (.inductive ι fI) => do
+      let ⟨h0⟩ ← guardProofOr (ι.nnested = 0) (.decline .nested)
       let ⟨hs⟩ ← guardProofOr (s < ι.nsorts) (.reject .shape)
       let ⟨hs'⟩ ← guardProofOr (s < fI.indices.size) .internal
       let large :=
@@ -503,9 +505,16 @@ def translateSpecial {n k : Nat} (us : List Export.Level)
       let ns := ι.nsorts
       let nc := Fin.sum ι.nctors
       let ni := ι.nindices ⟨s, hs⟩
-      saturate F (ι.recrEnd ⟨s, hs⟩) args
+      have hauxSum : Fin.sum ι.auxNctors = 0 := by
+        cases ι with
+        | mk _ _ _ nnested _ _ _ _ auxNctors _ =>
+          subst h0
+          rfl
+      saturate F (ι.recrEnd (.inl ⟨s, hs⟩)) args
         (fun a h => do
-          have h' : a.size = np + ns + nc + ni + 1 := h
+          have h' : a.size = np + ns + nc + ni + 1 := by
+            dsimp only [IndSig.recrEnd, IndSig.casesEnd, IndSig.motivesEnd, IndSig.allNindices] at h
+            omega
           let raw := a.map Subtype.val
           let mins ← Fin.mapM fun idx : Fin nc => do
             let ⟨t, c⟩ := Fin.decodeSigma ι.nctors idx

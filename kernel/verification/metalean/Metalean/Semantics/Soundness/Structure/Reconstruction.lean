@@ -23,7 +23,7 @@ variable {ζ : Sigs} {E : Env ζ} {ℓ : Nat}
   {Γ₁ Γ₂ : CtxCat E ℓ} {ps : Fin ι.nparams → Expr ζ ℓ Γ₁.as.len} {maj : Expr ζ ℓ Γ₁.as.len}
 
 theorem RawTyped.structural_value_bot
-    (hs : (E.get η).block.IsStructure s c) (hB : InductiveWF E (E.get η).block)
+    (hs : (E.get η).block.IsStructure s c) (hB : InductiveWF E η)
     (hps : ∀ p, E[Γ₁.as.ctx] ⊢ ps p : (E.get η).block.paramType ls ps p)
     (pmaj : RawTyped Γ₁ maj (.ind η s ls ps hs.indices))
     (hrel : Level.rel ((E.get η).block.level{ls}) = false)
@@ -37,7 +37,7 @@ theorem RawTyped.structural_value_bot
     (piLimit_rawExtend_prop _ htype _ _)
 
 theorem HasEquality.structure_eta_of_projections
-    (hs : (E.get η).block.IsStructure s c) (hB : InductiveWF E (E.get η).block)
+    (hs : (E.get η).block.IsStructure s c) (hB : InductiveWF E η)
     (pfn : ∀ d : Fin (ι.nctors s), RawInterpretationProperties (CtxCat.nil E ℓ)
       ((E.get η).block.ctorTypeFn s d){ls})
     (pps : ∀ p, RawTyped Γ₁ (ps p) ((E.get η).block.paramType ls ps p))
@@ -88,7 +88,7 @@ theorem HasEquality.structure_eta_of_projections
         σ ρ fun p => (pps p).term.ideal σ ρ hρ) (hρ.eval pmaj.term.ideal) hfix _
 
 theorem RawTyped.structural_field_telescope
-    (hs : (E.get η).block.IsStructure s c) (hB : InductiveWF E (E.get η).block)
+    (hs : (E.get η).block.IsStructure s c) (hB : InductiveWF E η)
     (hrel : Level.rel ((E.get η).block.level{ls}) = true)
     (pfn : ∀ d : Fin (ι.nctors s), HasIdeality (CtxCat.nil E ℓ)
       ((E.get η).block.ctorTypeFn s d){ls})

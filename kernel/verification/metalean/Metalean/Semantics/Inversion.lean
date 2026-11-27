@@ -28,7 +28,7 @@ theorem Defeq.ind_model_inv {ι : IndSig}
       (∀ p, ∃ t : Expr ζ ℓ n, E[Δ] ⊢ ps₁ p ≡ ps₂ p : t) ∧
       ∀ i, ∃ t : Expr ζ ℓ n, E[Δ] ⊢ is₁ i ≡ is₂ i : t := by
   intro hE hΔ h
-  have hB := (hE.entryWF η).block
+  have hB := hE.inductiveWF η
   have hI₁ := IndTyping.ofTyping (Γ₁ := ⟨Δ, hΔ⟩) hB h.left
   have hI₂ := IndTyping.ofTyping (Γ₁ := ⟨Δ, hΔ⟩) hB h.right
   have heq := (h.rawSoundness hE hΔ).equal (𝟙 _) (fun _ ↦ ⊥) (hΔ.bottom_admissible hE (𝟙 _))
@@ -49,7 +49,7 @@ theorem TypeEq.rawInterpret_eq (hΔ : E[Δ] ⊢ ok)
   induction h using Relation.TransGen.trans_induction_on with
   | single h =>
     have ⟨_, h⟩ := h
-    exact (h.rawSoundness hE hΔ).equal (𝟙 _) (fun _ ↦ ⊥)
+    exact (Defeq.rawSoundness hE hΔ h).equal (𝟙 _) (fun _ ↦ ⊥)
       (hΔ.bottom_admissible hE (𝟙 _))
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 

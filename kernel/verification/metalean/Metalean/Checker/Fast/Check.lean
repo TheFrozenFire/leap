@@ -39,6 +39,7 @@ theorem denotes_ctor : FCtor.Denotes E fctor (Eq.ctorDecl (ζ := E.1)) where
   targetIndices := fun ⟨0, _⟩ => .fvar (by decide)
 
 theorem denotes : FInductive.Denotes E raw (Eq.block (ζ := E.1)) where
+  noNested := rfl
   params :=
     (FCtx.Denotes.nil.snoc (.sort (.param (by decide)))).snoc (.fvar (by decide))
   indicesSize := rfl

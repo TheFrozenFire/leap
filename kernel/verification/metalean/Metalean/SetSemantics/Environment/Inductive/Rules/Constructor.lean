@@ -75,7 +75,7 @@ include hatoms hsorts hparamReach hfieldsReach in
 theorem recFieldsMem
     {recFds₁ recFds₂ : Fin (ι.ctors s c).nrecFields → Expr ζ₂ 0 n}
     (hrecFields : ∀ f, ε₂[γ] ⊨ recFds₁ f ≡ recFds₂ f :
-      (((I.map pre.sigs).ctors s c).recursive f).instantiatedType η
+      (((I.map pre.sigs).ctors s c).recursive f).instantiatedType (I.map pre.sigs) η
         ls ps (Fin.append ps fds)) :
     ∀ f, ε₂[γ]⟦recFds₁ f⟧ ∈ model.recFieldSet s c f (ε₂[γ]⟦ps ·⟧)
       (Fin.append (ε₂[γ]⟦ps ·⟧) (ε₂[γ]⟦fds ·⟧)) := by
@@ -98,7 +98,9 @@ theorem recFieldsMem
       exact model.recursiveField_apply s c f δ)
   simp only [Fin.append_left] at hdomain
   have hmem := (hrecFields f).mem
-  simp only [Inductive.map, Ctor.map] at hmem
+  change ε₂[γ]⟦recFds₁ f⟧ ∈
+      ε₂[γ]⟦(RecField.map pre.sigs ((I.ctors s c).recursive f)).instantiatedType
+        (I.map pre.sigs) η ls (fun param => ps param) (Fin.append ps fds)⟧ at hmem
   rw [hdomain] at hmem
   exact hmem
 
@@ -177,7 +179,7 @@ theorem ctorRuleSound
       ((((E₂.get η).block.ctors s c).ordinary f).type{ls}).subst
         (Fin.append ps₁ fun previous : Fin f.val => fds₁ (previous.castLE f.isLt.le))) →
     (∀ f, ε₂[γ] ⊨ recFds₁ f ≡ recFds₂ f :
-      (((E₂.get η).block.ctors s c).recursive f).instantiatedType η ls ps₁
+      (((E₂.get η).block.ctors s c).recursive f).instantiatedType (E₂.get η).block η ls ps₁
         (Fin.append ps₁ fds₁)) →
     ε₂[γ] ⊨ .ctor η s c ls ps₁ fds₁ recFds₁ ≡
       .ctor η s c ls ps₂ fds₂ recFds₂ :
