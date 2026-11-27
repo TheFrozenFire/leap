@@ -28,7 +28,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `typeFormerTypeLevel` first inspects explicit binders, opening a reducing
     /// telescope only when a definition hides the result sort or more indices.
-    fn type_former_level(&mut self, ty: Expr) -> R<Option<Level>> {
+    pub(super) fn type_former_level(&mut self, ty: Expr) -> R<Option<Level>> {
         let mut t = ty;
         while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) { t = b; }
         if let E::Sort(u) = self.m.st_ref().get(t) { return Ok(Some(u)); }
