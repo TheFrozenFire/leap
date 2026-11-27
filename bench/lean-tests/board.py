@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """board.py OUT: the board of run.py's builds into OUT (OUT/ours-*.jsonl, with stock's results and the selection from
-~/code/leap-scratch/lean-tests/inputs): OUT/board.md, the pass set OUT/passes.txt (`lean-tests DIR/NAME.lean` per file
+~/code/leap-scratch/lean-tests/inputs): OUT/board.md, the pass set OUT/passes.txt (`lean-tests PILE/FILE` per test
 we pass) and, against the run of the closest earlier revision beside OUT that has passes.txt (OUT/revision,
 OUT/previous), OUT/newly-failing.txt: its passes this run lacks, among the files both runs ran.
 
@@ -13,7 +13,7 @@ import json, re, subprocess, sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from run import checkpoint_rows, pile_dir, shard_targets
+from run import checkpoint_rows, shard_targets, test_file, test_rel
 
 out = Path(sys.argv[1]).resolve()
 repo = Path(__file__).resolve().parent.parent.parent
@@ -67,7 +67,7 @@ def build_rows(run):
 
 
 def compared(rows):
-    return {f'lean-tests {r["dir"]}/{r["name"]}.lean' for r in rows if r['status'] != 'resource exhausted'}
+    return {f'lean-tests {test_rel(r["dir"], r["name"])}' for r in rows if r['status'] != 'resource exhausted'}
 
 
 ours = build_rows(out)
@@ -87,10 +87,10 @@ for d in sorted({i['dir'] for i in items}):
     lines.append(f'| {d} | {n} | {sk} | {len(st)} | {sum(r["pass"] for r in st)} | {sum(r["pass"] for r in o)} / {len(o)} | '
                  f'{sum(r["passIgnoringEndPos"] for r in o)} / {len(o)} |')
 deviations = dict(l.split('\t', 1) for l in (Path(__file__).parent / 'deviations.tsv').read_text().splitlines())
-fails = [r for r in ours if not r['pass'] and f'{r["dir"]}/{r["name"]}.lean' not in deviations]
+fails = [r for r in ours if not r['pass'] and test_rel(r["dir"], r["name"]) not in deviations]
 by_kind, by_msg, example = Counter(), Counter(), {}
 for r in fails:
-    want = (pile_dir(r['dir']) / f'{r["name"]}.lean.out.expected')
+    want = Path(f'{test_file(r["dir"], r["name"])}.out.expected')
     want = want.read_text() if want.exists() else ''
     if r['status'] == 'failed':
         kind = f'{r["stage"]}: {r["kind"]}'
@@ -101,12 +101,12 @@ for r in fails:
         kind, msg = 'output differs', first_difference(r['output'], want)
     by_kind[kind] += 1
     by_msg[(kind, msg)] += 1
-    example.setdefault((kind, msg), f'{r["dir"]}/{r["name"]}.lean')
+    example.setdefault((kind, msg), test_rel(r["dir"], r["name"]))
 lines += ['', f'## Our failures ({len(fails)}), by where they stopped', '', '| stage: command kind | files |', '| --- | ---: |']
 lines += [f'| {k} | {n} |' for k, n in by_kind.most_common(25)]
 lines += ['', '## By first error message', '', '| stage: command kind | message | files | e.g. |', '| --- | --- | ---: | --- |']
 lines += [f'| {k} | {m.replace("|", "∣")} | {n} | {example[(k, m)]} |' for (k, m), n in by_msg.most_common(40)]
-passing = {f'{r["dir"]}/{r["name"]}.lean' for r in ours if r['pass']}
+passing = {test_rel(r["dir"], r["name"]) for r in ours if r['pass']}
 lines += ['', '## Expected deviations', '', '| file | reason | ours pass |', '| --- | --- | --- |']
 lines += [f'| {f} | {why} | {"yes" if f in passing else "no"} |' for f, why in sorted(deviations.items())]
 skips = Counter(i['skipped'] for i in items if i['skipped'])
@@ -118,7 +118,7 @@ if both:
     a, b = sum(r['instructions'] for r in both), sum(stock[(r['dir'], r['name'])]['instructions'] for r in both)
     lines += ['', f'Instructions for the {len(both)} files both pass: ours {a / 1e9:.1f} G, stock {b / 1e9:.1f} G ({a / b:.2f}×; ours '
               'counts the module build, stock the whole `lean` process).']
-passes = sorted(f'lean-tests {r["dir"]}/{r["name"]}.lean' for r in ours if r['pass'])
+passes = sorted(f'lean-tests {test_rel(r["dir"], r["name"])}' for r in ours if r['pass'])
 publish('passes.txt', ''.join(p + '\n' for p in passes))
 rev = (out / 'revision').read_text().strip() if (out / 'revision').exists() else None
 

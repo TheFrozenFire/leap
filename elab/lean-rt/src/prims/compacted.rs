@@ -33,12 +33,10 @@ unsafe fn finalize(data: usize) {
 
 crate::prim! {
     /// `CompactedRegion.save (fname key data : @&) (depRegions : @&) (prev : Option Compactor) (allowClosures)`: the
-    /// next part of `prev`'s image, or the first of a new one at the address `key`'s hash gives.
+    /// next part of `prev`'s image, or the first of a new one at the address `key`'s hash gives; closures only with
+    /// `allowClosures`.
     pub(crate) fn save(rt, _t: Erased, fname: Ref, key: Ref, data: Ref, deps: Ref, prev: Obj, allow_closures: u8, _w: Erased) -> Obj {
         let path = fname.str().to_string();
-        if allow_closures != 0 {
-            return user_fail(format!("failed to write '{path}': closures in compacted data are not supported"));
-        }
         let compactor = if prev.borrow().is_scalar() {
             let base = ((name_hash_raw(key.raw()) as usize) % 0x7f00_0000_0000) & !(ALIGN - 1);
             unsafe { Obj::from_raw(alloc_external_owned(K_COMPACTOR, Box::into_raw(Box::new(Compactor::new(base, regions(deps)))) as usize, finalize)) }
@@ -47,7 +45,11 @@ crate::prim! {
         };
         drop(prev);
         let c = unsafe { &mut *(external_data(compactor.borrow().raw()) as *mut Compactor) };
-        let r = c.save(std::path::Path::new(&path), data.raw(), &mut |o| H::ext_value(rt, o).map_err(|crate::interp::Trap(t)| t));
+        // A closure is written with its function's name, which the reading process resolves (`read`).
+        let names: Vec<O> = if allow_closures != 0 { rt.fns.iter().map(|f| f.name).collect() } else { Vec::new() };
+        let mut name_of = |f: usize| names[f];
+        let closures: Option<&mut dyn FnMut(usize) -> O> = if allow_closures != 0 { Some(&mut name_of) } else { None };
+        let r = c.save(std::path::Path::new(&path), data.raw(), &mut |o| H::ext_value(rt, o).map_err(|crate::interp::Trap(t)| t), closures);
         match r {
             Ok(_) => ok(compactor.into_raw()),
             Err(e) => user_fail(format!("failed to write '{path}': {e}")),
@@ -62,6 +64,14 @@ crate::prim! {
             Ok(r) => r,
             Err(e) => return user_fail(format!("failed to read '{path}': {e}")),
         };
+        // Each closure names its function: it calls this process's function of that name, registered under a copy of
+        // the name when new (the region can be freed).
+        for c in region::closures(&r) {
+            unsafe {
+                let fun = (c as *mut u8).add(crate::layout::CLOSURE_FUN as usize) as *mut usize;
+                *fun = rt.fun_of_name_in_region(*fun as O) as usize;
+            }
+        }
         unsafe {
             let cr = alloc_ctor(0, 2, 25);
             ctor_set(cr, 0, fname.to_owned().into_raw());
