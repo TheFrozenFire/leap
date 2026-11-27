@@ -1615,6 +1615,21 @@ def logUnassignedLevels (s : FrameSpec) (msg? : Option NativeMsg) (e : Expr) : I
       | none => pure m!"don't know how to synthesize universe level metavariables"
     logErrorAt s.ref m!"{msg}{indentExpr e'}"
 
+/-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
+def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do
+  let fns : PPFns := {
+    ppExprWithInfos := fun ctx e => ctx.runMetaM (PrettyPrinter.ppExprWithInfos e)
+    ppConstNameWithInfos := fun ctx n => ctx.runMetaM (PrettyPrinter.ppConstNameWithInfos n)
+    ppTerm := fun ctx stx => ctx.runCoreM (PrettyPrinter.ppTerm stx)
+    ppLevel := fun ctx l => ctx.runMetaM (PrettyPrinter.ppLevel l)
+    ppGoal := fun ctx g => ctx.runMetaM (Meta.ppGoal g)
+  }
+  runFrame { s with env := ppExt.setState s.env fns } do
+    withOptions (fun opts => opts.setBool `pp.raw (pp.raw.get s.opts) |>.setBool `pp.implementationDetailHyps true |>.setBool `pp.rawOnError true) do
+      let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+        (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
+      msg.toString
+
 /-- Report a native match problem in the contexts of its goal and alternatives. -/
 def throwStuckMatch (s : FrameSpec) (p : Meta.Match.Problem) : IO (Out Unit) :=
   runFrame s do

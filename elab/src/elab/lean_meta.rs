@@ -4072,6 +4072,14 @@ impl<C: Core> Elab<C> {
         result.map_err(|e| crate::meta::Ex::Error(e.into()))
     }
 
+    /// Render the tactic dump's textual goals with Lean's standard delaborator.
+    pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
+        let lctx = self.m.mdecl(goals[0]).lctx;
+        let roots: Vec<_> = goals.iter().map(|&goal| self.m.st().mvar(goal)).collect();
+        let mut meta = Meta::enter(self).ok_or("goal rendering requires the Lean meta layer")?;
+        meta.render_string("Leap.diagnosticGoalsMessage", lctx, &roots, |host| lean_goals(host, goals))
+    }
+
     pub(super) fn simp_loop_linter_enabled(&mut self) -> R<bool> {
         let module = self.module;
         let Some(mut meta) = Meta::enter(self) else { return Ok(false) };
