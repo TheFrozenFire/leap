@@ -821,7 +821,7 @@ impl Handles {
     /// Name a metavariable created by Lean's `MkBinding` from its caller's name generator.
     pub(super) fn binding_mvar_name(&mut self, i: u32, name: O) {
         assert!(!self.mvar_name.contains_key(&i));
-        self.generated_names[1].insert(i, name);
+        self.variable_names.0.push(unsafe { Obj::from_raw(name) });
         self.mvar_name.insert(i, name);
         let prev = self.mvar_of.insert(NameKey(name), i);
         self.renamed.push(name, prev, i, false);
