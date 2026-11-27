@@ -70,23 +70,26 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `solveMono`: goal `g` (`monotone F`) solved step by step.
-    pub(super) fn solve_mono(&mut self, g: u32) -> R<()> {
+    pub(super) fn solve_mono(
+        &mut self, g: u32, fail: impl Fn(&mut Self, Expr, &[Name]) -> R<Vec<u32>>,
+    ) -> R<()> {
         let mut todo = vec![g];
         while let Some(g) = todo.pop() {
-            let new = self.solve_mono_step(g)?;
-            todo.extend(new.into_iter().rev());
+            let saved = self.m.lctx();
+            self.m.set_lctx(self.m.mdecl(g).lctx);
+            let new = self.solve_mono_step(g, &fail);
+            self.m.set_lctx(saved);
+            todo.extend(new?.into_iter().rev());
         }
         Ok(())
     }
 
     /// `applyConst` without synthesizing instances unification assigned.
-    fn mono_apply(&mut self, g: u32, c: &str) -> R<Vec<u32>> {
-        let n = self.m.n(c);
+    fn mono_apply(&mut self, g: u32, n: Name) -> R<Vec<u32>> {
         let e = self.const_fresh(n);
         let cfg = crate::elab::tactic::ApplyConfig { synth_assigned_instances: false, ..Default::default() };
-        self.apply_core_cfg(g, e, cfg, crate::meta::ApplySubject::Constant).map_err(|ex| match ex {
-            Ex::Error(m) => Ex::Error(format!("Could not apply {c}:\n{}", self.error_text(&m)).into()),
-            ex => ex,
+        self.prepend_error(crate::md!["Could not apply ", MsgData::ConstName(n), ":"], |me| {
+            me.apply_core_cfg(g, e, cfg, crate::meta::ApplySubject::Constant)
         })
     }
 
@@ -99,7 +102,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `solveMonoStep`.
-    fn solve_mono_step(&mut self, g: u32) -> R<Vec<u32>> {
+    fn solve_mono_step(&mut self, g: u32, fail: &impl Fn(&mut Self, Expr, &[Name]) -> R<Vec<u32>>) -> R<Vec<u32>> {
         let t = self.goal_type(g);
         let t = self.m.instantiate_mvars(t);
         if let E::Pi(x, ..) = self.m.st_ref().get(t) {
@@ -113,7 +116,8 @@ impl<C: Core> Elab<C> {
         let E::Lam(fx, fbi, fd, e) = self.m.st_ref().get(f) else { unreachable!() };
         // No recursive calls left.
         if !self.m.st_ref().has_loose_bvar(e, 0) {
-            return self.mono_apply(g, "Lean.Order.monotone_const");
+            let n = self.m.n("Lean.Order.monotone_const");
+            return self.mono_apply(g, n);
         }
         // Through mdata.
         if let E::MData(_, b) = self.m.st_ref().get(e) {
@@ -150,19 +154,21 @@ impl<C: Core> Elab<C> {
         }
         // A lambda, its binder's name kept.
         if let E::Lam(x, ..) = self.m.st_ref().get(e) {
-            let gs = self.mono_apply(g, "Lean.Order.monotone_of_monotone_apply")?;
+            let n = self.m.n("Lean.Order.monotone_of_monotone_apply");
+            let gs = self.mono_apply(g, n)?;
             let [ng] = gs[..] else { return err("Unexpected number of goals after `Lean.Order.monotone_of_monotone_apply`.") };
             return Ok(vec![self.intro1(ng, Some(x))?]);
         }
         // A recursive call directly here.
         if matches!(self.m.st_ref().get(e), E::BVar(0)) {
-            return self.mono_apply(g, "Lean.Order.monotone_id");
+            let n = self.m.n("Lean.Order.monotone_id");
+            return self.mono_apply(g, n);
         }
         // A recursive call.
         if let Some(hmono) = self.solve_mono_call(alpha, inst_alpha, e)? {
             let ht = self.m.infer(hmono)?;
             if !self.m.is_def_eq(ht, t)? {
-                return self.throw_msg(crate::md!["Failed to prove monotonicity of:", MsgData::Indent(f), "\n"]);
+                return fail(self, f, &[]);
             }
             self.m.assign(g, hmono);
             return Ok(Vec::new());
@@ -183,8 +189,7 @@ impl<C: Core> Elab<C> {
         };
         for thm in &thms {
             let s = self.save_elab();
-            let c = self.m.st_ref().names.display(*thm);
-            match self.mono_apply(g, &c) {
+            match self.mono_apply(g, *thm) {
                 Ok(gs) => return Ok(gs),
                 Err(_) => self.restore_elab(&s),
             }
@@ -195,20 +200,7 @@ impl<C: Core> Elab<C> {
         {
             return self.split_match(g, e);
         }
-        // `defaultFailK`: the theorems tried as `MessageData.andList`.
-        let mut parts = vec![MsgData::from("Failed to prove monotonicity of:"), MsgData::Indent(f), MsgData::from("\n")];
-        if !thms.is_empty() {
-            parts.push(MsgData::from("Tried to apply "));
-            for (i, &n) in thms.iter().enumerate() {
-                if i > 0 {
-                    let last = i + 1 == thms.len();
-                    parts.push(MsgData::from(match (last, thms.len()) { (true, 2) => " and ", (true, _) => ", and ", _ => ", " }));
-                }
-                parts.extend([MsgData::from("'"), MsgData::Name(n), MsgData::from("'")]);
-            }
-            parts.push(MsgData::from(", but failed."));
-        }
-        self.throw_msg(MsgData::Compose(parts))
+        fail(self, f, &thms)
     }
 
     /// Lean's `solveMonoCall`: a proof of `monotone (fun f => e)` for `e` a recursive call `f.1.2 x y` built from the
@@ -219,21 +211,33 @@ impl<C: Core> Elab<C> {
         {
             let Some(hmono) = self.solve_mono_call(alpha, inst_alpha, fun)? else { return Ok(None) };
             let ht = self.m.infer(hmono)?;
-            let Some([_, _, _, inst, _]) = self.monotone_args(ht) else { return err("Internal error in `solveMonoCall`: unexpected type") };
+            let Some([_, _, _, inst, _]) = self.monotone_args(ht) else {
+                return self.throw_msg(crate::md!["Internal error in `solveMonoCall ", e, "`: unexpected type ", ht]);
+            };
             let pi = self.m.n("Lean.Order.instOrderPi");
-            let Some(inst) = self.whnf_until_head(inst, pi)? else { return err("Internal error in `solveMonoCall`: unexpected instance") };
-            let (_, iargs) = self.m.st_ref().app_args(inst);
-            let [gamma, delta, inst2] = iargs[..] else { return err("Internal error in `solveMonoCall`: whnfUntil failed?") };
+            let Some(instance) = self.whnf_until_head(inst, pi)? else {
+                return self.throw_msg(crate::md!["Internal error in `solveMonoCall ", e, "`: unexpected instance ", inst]);
+            };
+            let (_, iargs) = self.m.st_ref().app_args(instance);
+            let [gamma, delta, inst2] = iargs[..] else {
+                return self.throw_msg(crate::md!["Internal error in `solveMonoCall ", e, "`: whnfUntil failed?", MsgData::Indent(instance)]);
+            };
             return Ok(Some(self.app_opt_m("Lean.Order.monotone_apply", &[Some(gamma), Some(delta), Some(alpha), Some(inst_alpha), Some(inst2), Some(arg), None, Some(hmono)])?));
         }
         if let E::Proj(_, i, b) = self.m.st_ref().get(e) {
             let Some(hmono) = self.solve_mono_call(alpha, inst_alpha, b)? else { return Ok(None) };
             let ht = self.m.infer(hmono)?;
-            let Some([_, _, _, inst, _]) = self.monotone_args(ht) else { return err("Internal error in `solveMonoCall`: unexpected type") };
+            let Some([_, _, _, inst, _]) = self.monotone_args(ht) else {
+                return self.throw_msg(crate::md!["Internal error in `solveMonoCall ", e, "`: unexpected type ", ht]);
+            };
             let pp = self.m.n("Lean.Order.instPartialOrderPProd");
-            let Some(inst) = self.whnf_until_head(inst, pp)? else { return err("Internal error in `solveMonoCall`: unexpected instance") };
-            let (_, iargs) = self.m.st_ref().app_args(inst);
-            let [beta, gamma, inst_beta, inst_gamma] = iargs[..] else { return err("Internal error in `solveMonoCall`: whnfUntil failed?") };
+            let Some(instance) = self.whnf_until_head(inst, pp)? else {
+                return self.throw_msg(crate::md!["Internal error in `solveMonoCall ", e, "`: unexpected instance ", inst]);
+            };
+            let (_, iargs) = self.m.st_ref().app_args(instance);
+            let [beta, gamma, inst_beta, inst_gamma] = iargs[..] else {
+                return self.throw_msg(crate::md!["Internal error in `solveMonoCall ", e, "`: whnfUntil failed?", MsgData::Indent(instance)]);
+            };
             let n = if i == 0 { "Lean.Order.PProd.monotone_fst" } else { "Lean.Order.PProd.monotone_snd" };
             return Ok(Some(self.app_opt_m(n, &[Some(beta), Some(gamma), Some(alpha), Some(inst_beta), Some(inst_gamma), Some(inst_alpha), None, Some(hmono)])?));
         }
