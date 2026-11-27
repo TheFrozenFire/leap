@@ -678,9 +678,38 @@ fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<Option<O>> {
     }
 }
 
+/// An inductive type at the head has no reduction rule. Its arguments are not
+/// inspected by weak-head normalization, so a saved context need not be imported.
+fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<Option<u64>> {
+    let state = unsafe { *cell_val(a[2] as O) };
+    let mctx = unsafe { ctor_get(state, 0) };
+    if !rt.host.frozen_mctxs.is_frozen(mctx) { return Ok(None); }
+    let core = a[3] as O;
+    if unsafe { *ctor_scalar(core, 3, 0) } != 0 { return Ok(None); }
+    let term = unsafe { Ref::from_raw(a[0] as O).cast::<lean::Expr>() };
+    let mut head = term;
+    while let ExprView::App(app) = head.view(rt)? { head = app.fn_(rt)?; }
+    let ExprView::Const(constant) = head.view(rt)? else { return Ok(None) };
+    let name = constant.decl_name(rt)?;
+    let env = unsafe { Ref::from_raw(ctor_get(*cell_val(a[4] as O), 0)) };
+    let Some(info) = super::env::lookup_constant_info(rt, env, name)? else { return Ok(None) };
+    if !matches!(info.borrow().view(), lean::ConstantInfoView::InductInfo(_)) { return Ok(None); }
+    let name = super::syntax::native_name(&mut rt.host, name.raw());
+    let info = rt.elab().m.info();
+    if info.matchers.contains_key(&name) || info.projections.contains_key(&name) { return Ok(None); }
+    let mut depth = core_recursion_depth(core);
+    if let Err(error) = depth.enter(0) { return ex_error(rt, error).map(Some); }
+    let label = unsafe { Obj::<Any>::from_raw(mk_string("whnf")) };
+    let checked = check_system(rt, &[label.borrow().raw() as u64, a[3], a[4]])? as O;
+    if unsafe { tag(checked) } != 0 { return Ok(Some(checked as u64)); }
+    dec(checked);
+    ok(term.to_owned().into_raw()).map(Some)
+}
+
 // `whnf (e) (ctx) (sref) (cctx) (csref) (world)`.
 pub(super) fn whnf_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if let Some(e) = whnf_value(rt, a[0] as O)? { return ok(e); }
+    if let Some(value) = whnf_frozen_inductive(rt, a)? { return Ok(value); }
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     let e = entered_try!(rt, a[2] as O, old, to_expr_here(rt, a[0] as O));
     let r = rt.elab().m.whnf(e);
@@ -1146,15 +1175,20 @@ pub(super) fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
     if (handles::expr_flags(rt, unsafe { arg(a, 1) })? >> 41) & 3 == 0 {
         return unchanged_instantiation(m, a[1] as O);
     }
-    state::sync(rt, m)?;
-    let h = match handles::known_expr(&mut rt.host, unsafe { arg(a, 1) })? {
-        Some(e) => {
-            let r = rt.elab().m.instantiate_mvars(e);
-            expr(&mut rt.host, r).into_raw()
+    let term = unsafe { arg(a, 1).cast() };
+    let mctx = unsafe { Ref::from_raw(m).cast() };
+    let h = if rt.host.frozen_mctxs.is_frozen(m) {
+        terms::instantiate_frozen_mvars(rt, mctx, term)?.into_raw()
+    } else {
+        state::sync(rt, m)?;
+        match handles::known_expr(&mut rt.host, term.erase())? {
+            Some(e) => {
+                let r = rt.elab().m.instantiate_mvars(e);
+                expr(&mut rt.host, r).into_raw()
+            }
+            // Lean's own terms may have delayed assignments over variables the engine does not know.
+            None => terms::instantiate_mvars_in(rt, mctx, term)?.into_raw(),
         }
-        // A term of Lean code's own variables stays Lean's, instantiated under Lean's metavariable context (its
-        // delayed assignments over those variables too).
-        None => terms::instantiate_mvars_in(rt, unsafe { Ref::from_raw(m).cast() }, unsafe { arg(a, 1).cast() })?.into_raw(),
     };
     inc(m);
     unsafe {
@@ -1181,10 +1215,14 @@ pub(super) fn instantiate_lmvars_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<
         handles::level_data(rt, unsafe { Ref::from_raw(l) })?
     } else { unsafe { *(ctor_scalar(l, ctor_num_objs(l), 0) as *const u64) } };
     if data & (1 << 32) == 0 { return unchanged_instantiation(m, l); }
-    state::sync(rt, m)?;
-    let l = to_level(&mut rt.host, unsafe { arg(a, 1) })?;
-    let r = rt.elab().m.instantiate_level(l);
-    let h = level(&mut rt.host, r).into_raw();
+    let h = if rt.host.frozen_mctxs.is_frozen(m) {
+        terms::instantiate_frozen_level(rt, unsafe { Ref::from_raw(m).cast() }, unsafe { arg(a, 1).cast() })?.into_raw()
+    } else {
+        state::sync(rt, m)?;
+        let l = to_level(&mut rt.host, unsafe { arg(a, 1) })?;
+        let r = rt.elab().m.instantiate_level(l);
+        level(&mut rt.host, r).into_raw()
+    };
     inc(m);
     unsafe {
         let p = alloc_ctor(0, 2, 0);

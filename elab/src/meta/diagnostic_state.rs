@@ -3,10 +3,24 @@
 use super::{Delayed, MKind, MVarDecl, Meta, Undo};
 use crate::{expr::Expr, level::Level, name::Name};
 use rustc_hash::FxHashMap;
-use std::{cell::OnceCell, fmt, rc::{Rc, Weak}};
+use std::{cell::OnceCell, fmt, hash::{Hash, Hasher}, rc::{Rc, Weak}};
 
 #[derive(Clone)]
 pub(crate) struct Version(Rc<Bookmark>);
+
+impl PartialEq for Version {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Version {}
+
+impl Hash for Version {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Rc::as_ptr(&self.0).hash(state);
+    }
+}
 
 impl fmt::Debug for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -82,6 +96,10 @@ impl Rollback {
 }
 
 impl Version {
+    pub(super) fn trail_position(&self) -> usize {
+        self.0.trail
+    }
+
     pub(super) fn bindings(&self, m: &Meta) -> Bindings {
         let mut cursor = self;
         let mut branches = Vec::new();
@@ -134,8 +152,8 @@ impl Version {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Variable {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Variable {
     Expr(u32),
     Level(u32),
 }
@@ -185,18 +203,43 @@ pub(super) struct Indexed<'a> {
 }
 
 impl Indexed<'_> {
-    pub(super) fn read(&self, m: &Meta, variable: Variable, into: &mut Bindings) {
-        for pos in self.history.live.writes(variable, self.from) {
-            if let Some(value) = Change::before(&m.trail[pos]) {
-                into.apply(m, &value);
-            }
-        }
-        for branch in self.branches.iter().rev() {
+    fn changes<'a>(&'a self, m: &'a Meta, variable: Variable) -> impl Iterator<Item = Change> + 'a {
+        let live = self.history.live.writes(variable, self.from).filter_map(|pos| Change::before(&m.trail[pos]));
+        let branches = self.branches.iter().rev().flat_map(move |branch| {
             let (_, index) = &self.history.branches[&branch.writes.as_ptr()];
-            for pos in index.writes(variable, branch.start) {
-                into.apply(m, &branch.writes[pos]);
+            index.writes(variable, branch.start).map(|pos| branch.writes[pos].clone())
+        });
+        live.chain(branches)
+    }
+
+    pub(super) fn expr(&self, m: &Meta, id: u32) -> (MVarDecl, Option<Expr>, Option<Delayed>) {
+        let mut decl = m.mdecl(id).clone();
+        let mut assignment = m.assignment(id);
+        let mut delayed = m.dassign.get(&id).cloned();
+        for change in self.changes(m, Variable::Expr(id)) {
+            match change {
+                Change::Assignment(_, value) => assignment = value,
+                Change::Delayed(_, value) => delayed = value,
+                Change::Kind(_, kind) => decl.kind = kind,
+                Change::UserName(_, name) => decl.user_name = name,
+                Change::Decl(_, value) => decl = *value,
+                _ => unreachable!("expression metavariable change"),
             }
         }
+        (decl, assignment, delayed)
+    }
+
+    pub(super) fn level(&self, m: &Meta, id: u32) -> (u32, Option<Level>) {
+        let mut depth = m.lmvars[id as usize].depth;
+        let mut assignment = m.lassignment(id);
+        for change in self.changes(m, Variable::Level(id)) {
+            match change {
+                Change::LevelAssignment(_, value) => assignment = value,
+                Change::LevelDepth(_, value) => depth = value,
+                _ => unreachable!("universe metavariable change"),
+            }
+        }
+        (depth, assignment)
     }
 }
 
