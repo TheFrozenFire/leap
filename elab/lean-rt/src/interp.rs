@@ -800,6 +800,10 @@ pub struct Rt<H: Host> {
     /// The declarations with initializers (`IO Unit` ones and those giving a declaration's value), in the order stock
     /// Lean runs them.
     pub init_order: Vec<u32>,
+    /// Where each of the imported initializers [`crate::load::load`] listed in `init_order` comes from, in its order:
+    /// its image's index and whether it is a regular `[init]` (not `[builtin_init]`). The host takes it with the
+    /// order, to run the initializers of the images a program imports and keep the others for an import at run time.
+    pub init_origins: Vec<(usize, bool)>,
     /// Open files and child processes.
     pub io: crate::prims::io::Io,
     /// The task manager.
@@ -822,7 +826,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
     }
 
     /// Share the immutable import directory with a runtime loaded from the same images.
@@ -868,6 +872,7 @@ impl<H: Host> Rt<H> {
             };
         }
         self.init_order.clear();
+        self.init_origins.clear();
     }
 
     #[inline]

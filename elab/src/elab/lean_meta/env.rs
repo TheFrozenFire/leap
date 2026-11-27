@@ -6287,6 +6287,28 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
     };
     Ok(mk(1, &[v], 0) as u64)
 }
+/// The regular `[init]` initializers, in import order, of the images among `srcs` that a running program did not
+/// import at its start (`MetaHost::pending_inits`): an import at run time runs them, once, as `runInitAttrs` does.
+fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, srcs: &[(Src, Option<OLeanLevel>)]) -> R<()> {
+    let images: Vec<usize> = srcs.iter().filter_map(|(src, _)| match src { Src::Image(i) => Some(*i as usize), Src::Build(_) => None })
+        .filter(|i| rt.host.pending_inits.contains_key(i)).collect();
+    if images.is_empty() { return Ok(()); }
+    for i in &images {
+        let inits = rt.host.pending_inits.remove(i).expect("an image's pending initializers");
+        rt.init_order.extend(inits);
+    }
+    let failed = rt.run_inits();
+    if !failed.is_empty() {
+        return trap(format!("importModules: initializers failed: {}", failed.join(", ")));
+    }
+    let names: Vec<O> = images.iter().map(|&i| { let n = rt.host.im.modules()[i].name; inc(n); n }).collect();
+    let names = State(lean_rt::prims::array::mk_array(&names));
+    let f = super::fun(rt, "Leap.markModInitsRun");
+    let out = rt.call_borrowing(f, &[names.0 as u64, bx(0) as u64])? as O;
+    dec(est_value(rt, out, "the imported modules' initializers")?);
+    Ok(())
+}
+
 /// Whether `n` has a regular `[init]` initializer in `env` (borrowed): `getRegularInitFnNameFor?`.
 fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<bool> {
     let g = rt.find_str("Lean.getRegularInitFnNameFor?").expect("Lean.getRegularInitFnNameFor?");
@@ -6305,6 +6327,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
         let i = imported(rt, module)?;
         (i.header.0, i.srcs.clone())
     };
+    run_image_initializers(rt, &srcs)?;
     if !srcs.iter().any(|(s, _)| matches!(s, Src::Build(_))) {
         return Ok(());
     }
@@ -7346,6 +7369,13 @@ fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) 
                 v.iter().map(|&(n, private)| (rt.elab().m.st_ref().names.display(n), private)).collect()
             };
             let (view, order) = (names(rt, &import_root.view), names(rt, &import_root.order));
+            // A module of the dependencies is imported from its image: one this process did not load (a build loads
+            // those its modules import) has no entries here.
+            module_indices(rt);
+            let root_text = rt.elab().m.st_ref().names.display(root);
+            if let Some((m, _)) = view.iter().find(|(m, _)| *m != root_text && !rt.host.exts.module_indices.contains_key(m) && !super::is_build_module(m)) {
+                return Ok(Err(format!("importModules: {m} is not loaded in this process, which imports only its own modules' dependencies")));
+            }
             realize::import_root_environment(rt, root, import_root.environment, &view, &order, key, opts)?
         }
     };
