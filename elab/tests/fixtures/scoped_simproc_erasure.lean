@@ -1,4 +1,5 @@
-import Lean
+import Lean.Elab.Tactic.BuiltinTactic
+import Lean.Meta.Tactic.Simp.BuiltinSimprocs.Fin
 
 open Lean Meta
 
