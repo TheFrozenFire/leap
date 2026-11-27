@@ -1901,6 +1901,12 @@ fn extra_mod_uses_of_conv_macros() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_conv_macro.lean"))]);
 }
 
+/// The theorems a simproc's own `simp` uses are the calling run's, recorded with its other simp uses.
+#[test]
+fn extra_mod_uses_of_simproc_nested_simps() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_simproc_nested_simp.lean"))]);
+}
+
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
 /// metavariable occurs (grind's pointer-keyed tables rely on it).
 #[test]

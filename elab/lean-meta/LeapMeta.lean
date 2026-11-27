@@ -1936,6 +1936,15 @@ def simpUseDecls (origins : Array Meta.Origin) : Array Name := Id.run do
       decls := decls.push decl
   return decls
 
+/-- How many theorems `s` records as used. -/
+def simpUsedCount (s : Simp.State) : Nat :=
+  s.usedTheorems.size
+
+/-- The theorems `s` records as used from the `n`th on, in the order they were first used. -/
+def simpUsedSince (s : Simp.State) (n : Nat) : Array Meta.Origin :=
+  let es := s.usedTheorems.map.foldl (fun es o i => if i ≥ n then es.push (o, i) else es) #[]
+  (es.qsort (·.2 < ·.2)).map (·.1)
+
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
   IO.ofExcept (← runCoreIO (Simp.isSimproc n) env opts)
