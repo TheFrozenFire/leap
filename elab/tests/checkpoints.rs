@@ -1759,3 +1759,15 @@ fn extra_mod_uses_of_simp_sets_and_attributes() {
 fn extra_mod_uses_of_mathlib_leti() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mathlib_leti.lean"))]);
 }
+
+/// `inferType` of a free variable outside the local context throws: a variable that escaped its `withLetDecl` has no type.
+#[test]
+fn infer_fvar_scope() {
+    check_project(&[("Aeneas", include_str!("fixtures/infer_fvar_scope.lean"))]);
+}
+
+/// A match alternative's constraints are solved in the goal's local context, where its discriminants are.
+#[test]
+fn match_leaf_goal_context() {
+    check_project(&[("CompPoly", include_str!("fixtures/match_leaf_goal_context.lean"))]);
+}
