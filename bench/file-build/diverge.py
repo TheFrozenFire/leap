@@ -469,7 +469,7 @@ def run(args):
             target_list.write_text(args.module + '\n')
             prefix = subprocess.check_output([LEAN, '--print-prefix'], cwd=workspace, env=env, text=True).strip()
             resolver = image.parents[1] / 'bin/leap-lake-options'
-            resolved = subprocess.check_output([resolver, target_list.resolve(), prefix],
+            resolved = subprocess.check_output([resolver, 'options', target_list.resolve(), prefix],
                                                cwd=workspace, env=env)
             module_settings = json.loads(resolved)[args.module]['settings']
             settings = {entry['name']: entry['value'] for entry in module_settings}
