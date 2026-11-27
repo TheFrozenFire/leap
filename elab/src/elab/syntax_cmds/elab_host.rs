@@ -294,11 +294,31 @@ impl<C: Core> Elab<C> {
 
     /// A syntax-extending command, its effects added to the command's; `None` when `stx` is none of them.
     pub fn syntax_command(&mut self, stx: &Stx) -> Option<crate::meta::R<()>> {
+        if self.m.opts().trace_elab_command && let Some(r) = self.lean_syntax_command(stx) {
+            return Some(r);
+        }
         let ranges = self.syntax_command_ranges(stx);
         let outer = std::mem::replace(&mut self.syntax_ranges, ranges);
         let r = self.syntax_command_with_ranges(stx);
         self.syntax_ranges = outer;
         r
+    }
+
+    /// With `trace.Elab.command`, which shows the commands a syntax-extending command expands to, Lean's own
+    /// elaboration of it: the `syntax` command elaborators make their definitions' commands and the macros expand into
+    /// commands, each elaborated as a command. `None` for other commands.
+    fn lean_syntax_command(&mut self, stx: &Stx) -> Option<crate::meta::R<()>> {
+        let kind = self.m.st_ref().names.display(stx.node_kind()?);
+        let elaborator = match kind.as_str() {
+            "Lean.Parser.Command.syntax" => "Leap.elabSyntaxCommand",
+            "Lean.Parser.Command.syntaxAbbrev" => "Lean.Elab.Command.elabSyntaxAbbrev",
+            "Lean.Parser.Command.notation" | "Lean.Parser.Command.mixfix" | "Lean.Parser.Command.macro"
+            | "Lean.Parser.Command.macro_rules" | "Lean.Parser.Command.elab" | "Lean.Parser.Command.elab_rules" => {
+                return self.lean_meta_command(stx);
+            }
+            _ => return None,
+        };
+        Some(self.lean_builtin_command(elaborator, &kind, false, stx))
     }
 
     /// `SyntaxRanges` of the syntax command `stx`. `syntax`: the parser definition's range is the command's, its
@@ -403,6 +423,21 @@ impl<C: Core> Elab<C> {
                     after_attrs.push((decl, inst));
                 }
             }
+        }
+        // `addPreDefinitions`' `Elab.definition.body` for the definitions of the commands this one expands to.
+        if self.m.opts().trace_definition_body {
+            let lctx = self.m.lctx();
+            self.m.set_lctx(crate::meta::Ctx(0));
+            let traced = out.metas.iter().try_for_each(|name| {
+                let Some((c, _)) = out.consts.iter().find(|(c, _)| c.name == *name) else { return Ok(()) };
+                let crate::env::Kind::Def { value, .. } = c.kind else { return Ok(()) };
+                use crate::elab::lean_meta::traces::Part;
+                self.capture_trace("Elab.definition.body", &[
+                    Part::Name(c.name), Part::Text(" : "), Part::Expr(c.ty), Part::Text(" :=\n"), Part::Expr(value),
+                ])
+            });
+            self.m.set_lctx(lctx);
+            traced?;
         }
         for (c, export) in out.consts {
             let name = c.name;

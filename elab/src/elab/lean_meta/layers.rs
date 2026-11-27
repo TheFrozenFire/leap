@@ -12,8 +12,8 @@ use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use crate::core::Core;
 use crate::record::RecordLayer;
-use lean_rt::interp::Rt;
-use lean_rt::obj::O;
+use lean_rt::interp::{R, Rt, Trap};
+use lean_rt::obj::{O, cell_val, ctor_get};
 
 type H<C> = MetaHost<C>;
 
@@ -22,6 +22,16 @@ pub(super) struct Entered {
     layer: RecordLayer,
     entries: (RecordLayer, bool),
     engine: (RecordLayer, bool),
+}
+
+/// Drop the record layers the Lean caller's Core state no longer sees.
+pub(super) fn prepare_caller<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<bool> {
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    if !env::engine_environment(env) {
+        return Ok(false);
+    }
+    drop_unseen(rt, env, Discard::Caller(state)).map_err(Trap)?;
+    Ok(true)
 }
 
 /// Take the records of native work Lean code entered in a layer of their own.
@@ -49,9 +59,16 @@ pub(super) fn leave_into<C: Core>(rt: &mut Rt<H<C>>, entered: Entered, state_ref
     }
 }
 
-/// Drop the records of the layers bound after constants epoch `epoch0` that environment `env` (borrowed) does not see.
-pub(super) fn drop_unseen<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    let layers = env::unseen_record_layers(rt, epoch0, env);
+pub(super) enum Discard {
+    /// A writable frame is selecting the environment it leaves.
+    After(usize),
+    /// A callback may read a saved environment in its own Core state. It can discard only its own state's records.
+    Caller(O),
+}
+
+/// Drop the records of the selected layers that environment `env` (borrowed) does not see.
+pub(super) fn drop_unseen<C: Core>(rt: &mut Rt<H<C>>, env: O, scope: Discard) -> Result<(), String> {
+    let layers = env::unseen_record_layers(rt, env, scope);
     if layers.is_empty() {
         return Ok(());
     }
