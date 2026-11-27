@@ -4717,12 +4717,12 @@ private partial def closureOrder (bodies : Std.HashMap Name Decl) (bounds : Std.
   let reordered := bodies[f]!.updateBody! (reorderClosureCalls (← get) body)
   let .fdecl _ params _ body _ := canonIRDecl reordered | return ()
   let uses := usesBody {} body
-  let prefix := params.extract 0 bound
-  -- A parameter without a first use outside reference counting has no position in this ordering.
-  let order := if prefix.all (fun p => uses.contains p.x.idx) then
-      (Array.range bound).qsort fun i j => uses[prefix[i]!.x.idx]! < uses[prefix[j]!.x.idx]!
-    else #[]
-  let order := if order == Array.range bound then #[] else order
+  -- Keep unused and reference-count-only parameters in their existing slots.
+  let identity := Array.range bound
+  let slots := identity.filter fun i => uses.contains params[i]!.x.idx
+  let sorted := slots.qsort fun i j => uses[params[i]!.x.idx]! < uses[params[j]!.x.idx]!
+  let order := if slots == sorted then #[] else
+    (slots.zip sorted).foldl (fun order (i, j) => order.set! i j) identity
   modify (·.insert f order)
 
 end IRCanon
