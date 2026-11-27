@@ -40,13 +40,29 @@ pub(super) struct HandlerQuotation {
 
 thread_local! {
     static QUOT: RefCell<Quot> = RefCell::new(Quot::default());
-    static MACRO_KINDS: RefCell<Option<rustc_hash::FxHashSet<Name>>> = const { RefCell::new(None) };
 }
 
 /// The command's macro scope counter (Lean's `Command.State.nextMacroScope`, threaded into `Core` and `Term`): the
 /// next fresh scope. The meta layer's Lean code takes its scopes from it too.
 pub(crate) fn next_scope() -> u64 {
     QUOT.with(|q| q.borrow().next.max(FIRST_SCOPE))
+}
+
+/// A Lean entry's current scope and its share of the fresh scope supply.
+#[derive(Clone, Copy)]
+pub(super) enum QuotationScope {
+    Fresh,
+    Current(u64),
+}
+
+impl QuotationScope {
+    pub(super) fn current_and_next(self) -> (usize, usize) {
+        let next = next_scope() as usize;
+        match self {
+            Self::Fresh => (next, next + 1),
+            Self::Current(current) => (current as usize, next),
+        }
+    }
 }
 
 /// The quotation context names with macro scopes take in `module` (Lean's `quotContext`): the declaration's
@@ -75,16 +91,6 @@ pub(crate) fn advance_next_scope(n: u64) {
         q.next = q.next.max(n);
     });
 }
-
-/// The term syntax kinds Lean's builtin macros (`@[builtin_macro]`) expand, which `elabTermAux` tries before their
-/// elaborators, each try with a fresh scope.
-const BUILTIN_TERM_MACROS: &[&str] = &[
-    "Lean.Parser.Term.assert", "Lean.Parser.Term.dbgTrace", "Lean.Parser.Term.forall", "Lean.Parser.Term.letExpr",
-    "Lean.Parser.Term.matchExpr", "Lean.Parser.Term.paren", "Lean.Parser.Term.show", "Lean.Parser.Term.structInst",
-    "Lean.Parser.Term.suffices", "Lean.Parser.Term.termFor", "Lean.Parser.Term.termReturn", "Lean.Parser.Term.termTry",
-    "Lean.Parser.Term.termUnless", "Lean.Parser.Term.tuple", "Lean.Parser.Term.typeAscription",
-    "Lean.Parser.Term.unreachable", "Lean.Parser.Term.fun", "Lean.Parser.Term.explicit",
-];
 
 /// Lean's `Name.hash`.
 pub fn name_hash(names: &Names, n: Name) -> u64 {
@@ -207,17 +213,14 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// The scopes `elabTermAux` takes for `stx`: its own, and its builtin macro's try.
-    pub(super) fn elab_term_scopes(&mut self, stx: &crate::syntax::Syntax) {
-        let kind = stx.kind();
-        self.fresh_macro_scope();
-        let names = &mut self.m.st().names;
-        let macro_kind = MACRO_KINDS.with(|m| {
-            m.borrow_mut().get_or_insert_with(|| BUILTIN_TERM_MACROS.iter().map(|k| names.of(k)).collect()).contains(&kind)
-        });
-        if macro_kind {
+    /// The scope of `elabTermAux` and the macro try for syntax whose stock expansion the native path handles.
+    pub(super) fn elab_term_scopes(&mut self, stx: &crate::syntax::Syntax) -> u64 {
+        let scope = self.fresh_macro_scope();
+        let k = &self.k;
+        if [k.forall, k.paren, k.show, k.type_ascription, k.fun_, k.explicit].contains(&stx.kind()) {
             self.fresh_macro_scope();
         }
+        scope
     }
 
     /// `withFreshMacroScope`'s scope.
@@ -228,6 +231,14 @@ impl<C: Core> Elab<C> {
             q.next = k + 1;
             k
         })
+    }
+
+    /// Set the current scope for `f` while keeping the fresh scope supply shared.
+    pub(super) fn with_macro_scope<T>(&mut self, scope: u64, f: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.command_scope, scope);
+        let result = f(self);
+        self.command_scope = outer;
+        result
     }
 
     /// `withFreshMacroScope <| addMacroScope base`: `base` with a fresh scope of the current context
