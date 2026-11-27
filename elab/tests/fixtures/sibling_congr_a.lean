@@ -1,8 +1,10 @@
 module
-public import CompPoly.Bivariate.Bytes
+public import Mathlib.Logic.Equiv.Basic
 public section
 
-/-! A module realizes the congruence theorem of an imported function, with its argument kinds (`congrKindsExt`). -/
+/-! A module realizes the congruence theorem of a dependency's function (`Function.Involutive.toPerm.congr_simp`,
+whose involution proof it casts), with its argument kinds (`congrKindsExt`). -/
 
-theorem siblingBoundA (n m : Nat) (h : n < 10) (e : n = m) : siblingBound n h = m := by
-  simp only [e, siblingBound]
+theorem siblingToPermA {α : Type} (f g : α → α) (h : Function.Involutive f) (e : f = g) :
+    Function.Involutive.toPerm f h = Function.Involutive.toPerm g (e ▸ h) := by
+  simp only [e]

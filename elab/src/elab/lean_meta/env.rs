@@ -957,13 +957,7 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     let header = header(rt, module)?.into_object();
     let env = State(new_environment(rt, consts, exts, header)?);
     let is_module = unsafe { *ctor_scalar(header, 7, 4) != 0 };
-    let level = if !is_module {
-        OLeanLevel::Private
-    } else if super::options::in_server(rt) {
-        OLeanLevel::Server
-    } else {
-        OLeanLevel::Exported
-    };
+    let level = import_level(rt, is_module);
     let differs = level != OLeanLevel::Exported && imported(rt, module)?.srcs.iter().any(|(_, main)| *main == Some(OLeanLevel::Exported));
     let initial = if differs {
         let data = ((module.0 as usize) << 1) | usize::from(level == OLeanLevel::Private);
@@ -5579,6 +5573,18 @@ pub(super) struct IrSources {
     ir_images: Option<FxHashSet<usize>>,
 }
 
+/// `processHeaderCore`'s `globalLevel`: a file that is not a `module` imports at the private level, a `module` at the
+/// server level when `Elab.inServer` is set in its header-time options, else at the exported level.
+fn import_level<C: Core>(rt: &Rt<H<C>>, is_module: bool) -> OLeanLevel {
+    if !is_module {
+        OLeanLevel::Private
+    } else if super::options::in_server(rt) {
+        OLeanLevel::Server
+    } else {
+        OLeanLevel::Exported
+    }
+}
+
 fn ir_sources<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<std::rc::Rc<IrSources>> {
     if let Some(s) = &rt.host.exts.ir_sources
         && s.module == module && s.owners_revision == rt.host.exts.owners_revision
@@ -5586,11 +5592,12 @@ fn ir_sources<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<std::rc::Rc<IrSourc
         return Ok(s.clone());
     }
     // `ImportedModule.irData?`: a module's `.ir` when the import needs its IR (reached through a `meta` import,
-    // imported with `import all`, or imported by a file that is not a `module`, which imports at the private level),
-    // else its exported data; a file that is not a `module` has no `.ir` and gives its data. Lean's `mkIRData` makes
-    // the `.ir` of the IR declarations, initializers and package names (`exportIREntries`) alone, so other extensions
-    // have no entries in it. Without a header every module's IR is imported.
-    let ir_modules: Option<FxHashSet<String>> = rt.elab().m.module_header(module).filter(|h| h.is_module).map(|h| {
+    // imported with `import all`, or imported above the exported level: by a file that is not a `module`, or at the
+    // server level), else its exported data; a file that is not a `module` has no `.ir` and gives its data. Lean's
+    // `mkIRData` makes the `.ir` of the IR declarations, initializers and package names (`exportIREntries`) alone, so
+    // other extensions have no entries in it. Without a header every module's IR is imported.
+    let level = rt.elab().m.module_header(module).map(|h| h.is_module).map(|is_module| import_level(rt, is_module));
+    let ir_modules: Option<FxHashSet<String>> = rt.elab().m.module_header(module).filter(|_| level == Some(OLeanLevel::Exported)).map(|h| {
         let names = &rt.elab().m.st_ref().names;
         h.modules.iter().filter(|(_, e)| e.needs_ir_trans || e.import_all).map(|(n, _)| names.display(*n).to_string()).collect()
     });

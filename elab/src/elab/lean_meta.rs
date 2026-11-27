@@ -2607,6 +2607,10 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.source = source;
     let r = set_source_file(rt, file, source)
         .and_then(|()| options::prepare_import(rt, settings))
+        .map(|()| {
+            let server = options::in_server(rt);
+            rt.elab().m.set_server_level(module, server);
+        })
         .and_then(|()| traces::begin_profile(rt))
         .and_then(|()| env::run_initializers(rt, module))
         .and_then(|()| env::environment(rt, module))
