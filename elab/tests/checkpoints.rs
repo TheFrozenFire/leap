@@ -1810,3 +1810,9 @@ fn infer_fvar_scope() {
 fn match_leaf_goal_context() {
     check_project(&[("CompPoly", include_str!("fixtures/match_leaf_goal_context.lean"))]);
 }
+
+/// `pp.macroStack` adds the macro stack an error was thrown under to its message.
+#[test]
+fn macro_stack() {
+    check_project(&[("CompPoly", include_str!("fixtures/macro_stack.lean"))]);
+}

@@ -228,7 +228,10 @@ impl<C: Core> Elab<C> {
     pub(crate) fn log_exception(&mut self, ex: &Ex) -> R<()> {
         let msg: MessageData = match ex {
             Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => return Ok(()),
-            Ex::Error(msg) => msg.clone(),
+            Ex::Error(msg) => match self.add_macro_stack::<()>(Err(Ex::Error(msg.clone()))) {
+                Err(Ex::Error(msg)) => msg,
+                _ => unreachable!("an error stays an error"),
+            },
             Ex::Postpone => "internal exception: postpone".into(),
             Ex::Stuck => "internal exception: isDefEqStuck".into(),
             Ex::Internal(_) | Ex::UnsupportedSyntax => return Err(ex.clone()),
