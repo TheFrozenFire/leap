@@ -7,8 +7,8 @@
 # (LEAP_TOOLCHAIN), this checkout's LeapMeta over PREVIOUS's Lean core (dependencies.py's leapmeta part, --producer);
 # then this checkout's leap-elab builds its native library from the new set, the pairing a later refresh relies on. OUT
 # gets the part's directory (OUT/leapmeta: set, summary.json, statuses), OUT/native.log, and the set's tags:
-# leapmeta-revision and producer-revision (both this checkout's HEAD: its leap-elab runs on the set, the next refresh's
-# producer) and leapmeta-source (the SHA-256 of LeapMeta.lean, which the pairing check compares). Exits nonzero when a step fails or a LeapMeta module is not
+# key (the digest of LeapMeta's sources the runtime checks), leapmeta-revision and producer-revision (both this checkout's
+# HEAD: its leap-elab runs on the set, the next refresh's producer), written before that check. Exits nonzero when a step fails or a LeapMeta module is not
 # compatible; bench/remote/leap-publish.sh publishes OUT/leapmeta/set as deps/leap.
 set -euo pipefail
 out=$1 previous=$2
@@ -35,7 +35,18 @@ s = json.load(open(sys.argv[1]))
 if not (s.get('complete') and s.get('compatibleOnOwnImports') == s.get('expected')):
     sys.exit(f'LeapMeta not compatible: {s}')
 PY
-(cd "$tree/elab" && LEAP_TOOLCHAIN=$out/leapmeta/set ./native.sh target/release/leap-elab) > "$out/native.log" 2>&1
+# The set's key: SHA-256 over LeapMeta.lean and LeapMeta/**/*.lean, each framed as its path under elab/lean-meta, NUL,
+# its length in decimal, NUL, its bytes, in path order (bench/remote/leapmeta-key.py's), which the runtime compares with
+# its own sources' before it runs on the set.
+python3 - "$tree/elab/lean-meta" > "$out/leapmeta/set/key" <<'PY'
+import hashlib, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+h = hashlib.sha256()
+for f in sorted([root / 'LeapMeta.lean', *(root / 'LeapMeta').rglob('*.lean')], key=lambda f: f.relative_to(root).as_posix()):
+    b = f.read_bytes()
+    h.update(f.relative_to(root).as_posix().encode() + b'\0' + str(len(b)).encode() + b'\0' + b)
+print(h.hexdigest())
+PY
 git -C "$tree" rev-parse HEAD > "$out/leapmeta/set/leapmeta-revision"
 cp "$out/leapmeta/set/leapmeta-revision" "$out/leapmeta/set/producer-revision"
-sha256sum "$tree/elab/lean-meta/LeapMeta.lean" | cut -d' ' -f1 > "$out/leapmeta/set/leapmeta-source"
+(cd "$tree/elab" && LEAP_TOOLCHAIN=$out/leapmeta/set ./native.sh target/release/leap-elab) > "$out/native.log" 2>&1
