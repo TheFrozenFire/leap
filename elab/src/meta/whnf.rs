@@ -979,7 +979,7 @@ impl Meta {
         }
         let n = self.st.names.str(c, "_sunfold");
         // The declaration's own `_sunfold` shadows the hidden stock one.
-        let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen(n).is_some())).then_some(n);
+        let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen::<false>(n).is_some())).then_some(n);
         self.caches.sunfold.insert(c, r);
         r
     }
@@ -1646,6 +1646,11 @@ mod tests {
             name: rec, lparams: vec![], ty, unsafe_: false,
             kind: Kind::Rec { all: vec![induct], nparams: 0, nindices: 0, nmotives: 1, nminors: 1,
                 rules: vec![crate::env::RecRule { ctor, nfields: 1, rhs }], k: false },
+        });
+        // The major premise applies a declared constructor: whnf refuses an application of a missing constant.
+        m.env.push(crate::env::Const {
+            name: ctor, lparams: vec![], ty, unsafe_: false,
+            kind: Kind::Ctor { induct, cidx: 0, nparams: 0, nfields: 1 },
         });
         let mk = m.st.cnst(ctor, &[]);
         let major = m.st.app(mk, x);

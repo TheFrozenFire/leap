@@ -171,12 +171,12 @@ pub(super) fn build_lanes(inputs: &super::Inputs, out: &Path, targets: &super::T
 /// A build; with `lanes`, the shared dependency load of lanes forked from this process, whose exit code it returns,
 /// and in each lane, its share of the modules.
 fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lanes: Option<&recovery::Lanes>) -> Option<i32> {
-    let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, header_references, run_main } = targets;
-    let (only, parser_bootstrap, lake_workspace, toolchain, header_references, run_main) =
-        (only.as_slice(), *parser_bootstrap, *lake_workspace, *toolchain, *header_references, *run_main);
-    // `--run-main`'s build again up to its OUT argument, and the arguments after it but the program's: the program's
-    // executable runs it (run_module_main).
-    let rerun = {
+    let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, header_references, run_main, app_path } = targets;
+    let (only, parser_bootstrap, lake_workspace, toolchain, header_references, run_main, app_path) =
+        (only.as_slice(), *parser_bootstrap, *lake_workspace, *toolchain, *header_references, *run_main, *app_path);
+    // `--run-main`'s program's executable: `--app-path`'s, or one that runs this build again up to its OUT argument,
+    // with the arguments after it but the program's (run_module_main).
+    let app = match app_path { Some(file) => App::File(file.to_path_buf()), None => App::Rerun({
         let path = |p: &Path| std::path::absolute(p).expect("an absolute path").display().to_string();
         let exe = std::env::current_exe().expect("this executable").display().to_string();
         let mut head = vec![exe, "build".into()];
@@ -188,7 +188,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         }
         tail.extend(only.iter().cloned());
         (head, tail)
-    };
+    }) };
     let mut startup = crate::instr::count_with_workers();
     let mut startup_cycles = crate::instr::cycles_with_workers();
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
@@ -392,6 +392,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     if !toolchain {
         let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
+        let aliases = crate::elab::lean_meta::parser::registered_aliases(&mut cx.e).expect("read startup parser aliases");
+        cx.ps.import_aliases(aliases);
         let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
         if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
@@ -572,7 +574,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                 if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
                     && matches!(s, Status::Built { .. } | Status::Incompatible { .. })
                 {
-                    run_module_main(&mut cx, m, args, &rerun);
+                    run_module_main(&mut cx, m, args, &app);
                 }
                 s
             }
@@ -975,7 +977,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         if crate::tactic_dump::enabled() {
             fe.imports.push(crate::parse::state::Import { module: format!("{m}._divergencePrefix"), exported: false, all: false });
         }
-        fe.start(&mut cx.ps, &mut src, &cx.export);
         (fe, header)
     };
     stages.parse += crate::instr::raw() - i0;
@@ -985,6 +986,16 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
+    // Import initializers register aliases before the imported parser descriptions use them.
+    let i0 = crate::instr::raw();
+    let aliases = match crate::elab::lean_meta::parser::registered_aliases(e) {
+        Ok(aliases) => aliases,
+        Err(reason) => return Status::Failed { stage: "import", command: None, line: None, kind: None, reason },
+    };
+    cx.ps.import_aliases(aliases);
+    let mut src = Src::new(&mut *e, boot);
+    fe.start(&mut cx.ps, &mut src, &cx.export);
+    stages.parse += crate::instr::raw() - i0;
     crate::tactic_dump::options(e);
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
     e.m.opts = e.m.project_opts;
@@ -992,7 +1003,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason: message(e, x) };
     }
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
-    let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
+    let aliases = cx.ps.alias_info.clone();
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     // Lean's frontend logs a command's parse and elaboration errors and goes on with the next command; a module whose
     // messages have errors fails, at its first.
@@ -1814,29 +1825,41 @@ fn mentioned(st: &crate::env::Store, cs: &[crate::env::Const]) -> Vec<crate::nam
     out.into_iter().collect()
 }
 
+/// The executable of `--run-main`'s program (`IO.appPath`): a file that runs it (`--app-path`), or OUT/M.exe, written to
+/// run, this build again with `--run-main` and the program's own arguments in an OUT of its own: its output, then its
+/// exit status.
+enum App {
+    File(std::path::PathBuf),
+    /// The build's arguments up to its OUT argument, and after it but the program's.
+    Rerun((Vec<String>, Vec<String>)),
+}
+
 /// Run module `m`'s `main` with the shell arguments `args` (`--run-main`) in a child process forked from the build,
 /// as its own program: its standard output and error, both, in OUT/M.run, and its exit status in OUT/M.run-exit (128
 /// plus the signal that ended it, as a shell reports it; a trap of the runtime's instead: `trap: MESSAGE`). The process
-/// exit, panic or crash of a program ends the child alone. The program's executable (`IO.appPath`) is OUT/M.exe, which
-/// runs `rerun`, this build again with `--run-main` and its own arguments in an OUT of its own, as the program: its
-/// output, then its exit status.
-fn run_module_main(cx: &mut Cx, m: &str, args: &[String], rerun: &(Vec<String>, Vec<String>)) {
+/// exit, panic or crash of a program ends the child alone. The program's executable (`IO.appPath`) is `app`'s.
+fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
     use std::io::Write;
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::PermissionsExt;
     let exit_file = cx.out.join(format!("{m}.run-exit"));
     let output = std::fs::File::create(cx.out.join(format!("{m}.run"))).expect("the run's output");
-    let quote = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
-    let words = |ws: &[String]| ws.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ");
-    let exe = cx.out.join(format!("{m}.exe"));
-    let script = format!(
-        "#!/bin/sh\nout=$(mktemp -d) || exit 1\n{} \"$out\" {} --run-main \"$@\" > \"$out/build.log\" 2>&1\n\
-         cat \"$out\"/{m}.run 2> /dev/null\ncode=$(cat \"$out\"/{m}.run-exit 2> /dev/null)\nrm -rf \"$out\"\n\
-         case $code in ''|trap*) exit 1 ;; esac\nexit \"$code\"\n",
-        words(&rerun.0), words(&rerun.1));
-    std::fs::write(&exe, script).expect("the program's executable");
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("make the program's executable executable");
-    let app_path = std::path::absolute(&exe).expect("an absolute path").display().to_string();
+    let app_path = match app {
+        App::File(file) => file.display().to_string(),
+        App::Rerun(rerun) => {
+            let quote = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
+            let words = |ws: &[String]| ws.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ");
+            let exe = cx.out.join(format!("{m}.exe"));
+            let script = format!(
+                "#!/bin/sh\nout=$(mktemp -d) || exit 1\n{} \"$out\" {} --run-main \"$@\" > \"$out/build.log\" 2>&1\n\
+                 cat \"$out\"/{m}.run 2> /dev/null\ncode=$(cat \"$out\"/{m}.run-exit 2> /dev/null)\nrm -rf \"$out\"\n\
+                 case $code in ''|trap*) exit 1 ;; esac\nexit \"$code\"\n",
+                words(&rerun.0), words(&rerun.1));
+            std::fs::write(&exe, script).expect("the program's executable");
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("make the program's executable executable");
+            std::path::absolute(&exe).expect("an absolute path").display().to_string()
+        }
+    };
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
     match unsafe { libc::fork() } {
         -1 => panic!("fork the run of {m}'s main: {}", std::io::Error::last_os_error()),

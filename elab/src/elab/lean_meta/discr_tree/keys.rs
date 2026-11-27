@@ -66,9 +66,10 @@ pub(super) fn key_args_in<C: Core>(
                 && (super::super::handles::expr_flags(rt, e.erase())? >> 41) & 1 != 0
             {
                 let env = m.core_state.get(rt).env().to_owned();
-                let reducible: Fun<(Ref<lean_rt::obj::Any>, Ref<lean::Name>), u8> =
+                // `getReducibilityStatusCore (env) (declName)` takes both owned.
+                let reducible: Fun<(Obj<lean_rt::obj::Any>, Obj<lean::Name>), u8> =
                     rt.typed_fn(rt.host.fns.unfold_queries[0]);
-                if rt.call_fn(reducible, (env.borrow(), name))? == 0 {
+                if rt.call_fn(reducible, (env.clone(), name.to_owned()))? == 0 {
                     return stuck(rt);
                 }
                 let info = rt.call_fn(matcher, (env.clone(), e))?;

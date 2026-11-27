@@ -52,7 +52,7 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     // branch has work pending.
     let imported = kept_query(rt, env, kind, ext, name, 0, 0, true, |rt| {
         if let Some(module) = lean_module_idx(rt, name)? {
-            let ir = ir_state(rt, env_ext)?;
+            let ir = { let module = rt.elab().module; ir_state(rt, module, env_ext)? };
             if let Some(entry) = module_entry(rt, ir, module, name, sig) {
                 inc(entry); return Ok(some(entry) as u64);
             }
@@ -214,7 +214,7 @@ mod tests {
                 let init = super::super::super::fun(rt, &format!("Lean.Compiler.LCNF.{ext_name}"));
                 let ext = rt.call(init, &[]).unwrap() as O;
                 let envext = unsafe { ctor_get(ext, 0) };
-                let ir = ir_state(rt, envext).unwrap();
+                let ir = { let module = rt.elab().module; ir_state(rt, module, envext).unwrap() };
                 let exported = state(rt, envext, exts_version(env_exts(env).unwrap()).unwrap()).unwrap();
                 let mut names = Vec::new();
                 for s in [ir, exported.0] {

@@ -169,6 +169,7 @@ fn key<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> (Name, Option<usize>) {
 
 /// The constant `n` (borrowed) as an environment with constants `consts` at the given level sees it.
 fn async_constant<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name, public: bool) -> Option<O> {
+    if kernel_only_binding(rt, consts, n) { return None; }
     if let Some(value) = retired_constant(rt, consts, n, public) { return value; }
     if rt.host.exts.hidden_at(consts, n) { return None; }
     if !public { return constant_info(&mut rt.host, n); }

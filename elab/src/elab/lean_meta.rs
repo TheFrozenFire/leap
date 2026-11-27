@@ -329,7 +329,7 @@ pub struct MetaHost<C: Core> {
     /// owned, with the variables they were made from (`frame::section_variables`).
     section_vars: Option<((Vec<crate::syntax::Syntax>, Vec<crate::name::Name>), [O; 2])>,
     /// The scopes around the native current one as Lean's list, for the scope stack of `Elab::scope_generation`.
-    outer_scopes: Option<(u64, O)>,
+    outer_scopes: Option<(u64, Obj<lean_rt::view::List<lean_rt::views::CommandScope>>)>,
     scope_frame: Option<scopes::CommandFrame>,
     /// Function ids of the closures making up `Macro.Methods`.
     macro_methods: [u32; 5],
@@ -2031,7 +2031,7 @@ impl<C: Core> Meta<C> {
             if is_scalar(scopes) {
                 scope_frame.restore(rt.elab());
             } else {
-                let applied = scopes::set_native(rt, ctor_get(scopes, 0))
+                let applied = scopes::set_native(rt, Ref::from_raw(ctor_get(scopes, 0)).cast())
                     .map_err(tr).and_then(|r| r.map_err(|e| format!("{e:?}")));
                 if let Err(error) = applied {
                     dec(r);
@@ -2916,9 +2916,13 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
 fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
     TOOLCHAIN.with(|t| t.get_or_init(|| {
         let dir = std::env::var_os("LEAP_TOOLCHAIN")?;
-        let set = crate::build::deps::DependencySet::load(std::path::Path::new(&dir));
+        let dir = std::path::Path::new(&dir);
+        let set = crate::build::deps::DependencySet::load(dir);
         let complete = set.names().any(|m| m == "LeapMeta");
         if complete {
+            let path = dir.join("leapmeta-key");
+            let key = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert_eq!(key.trim(), env!("LEAP_META_KEY"), "{}: LeapMeta source key differs from this binary's", path.display());
             for module in &set.modules {
                 assert_eq!(module.header.origin, crate::artifact::Origin::Built, "{}: stand-in in the artifact toolchain", module.header.module);
             }
@@ -5038,7 +5042,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Publish a kernel-checked inductive block in the current environment.
-    pub(super) fn declare_inductive(&mut self, block: &[crate::env::Const]) -> Result<(), String> {
+    pub(super) fn declare_inductive(&mut self, block: &[crate::env::Const], nested: crate::env::NestedRecursors) -> Result<(), String> {
         use crate::env::Kind;
         if block.iter().any(|c| self.m.branch_hides(c.name)) {
             let mut names: Vec<_> = block.iter().map(|c| c.name).collect();
@@ -5057,7 +5061,7 @@ impl<C: Core> Elab<C> {
             }
             self.supersede_hidden_names(&names).map_err(|e| format!("{e:?}"))?;
         }
-        self.m.declare_inductive(block)
+        self.m.declare_inductive(block, nested)
     }
 
     /// Lean's `addDecl` of an inductive block from a dependency's command elaborator: types `(name, type, ctors)` of
@@ -5100,7 +5104,7 @@ impl<C: Core> Elab<C> {
                 self.register_name_prefixes(rec)?;
             }
         }
-        self.declare_inductive(&block).map_err(crate::meta::Ex::error)?;
+        self.declare_inductive(&block, crate::env::NestedRecursors::Kernel).map_err(crate::meta::Ex::error)?;
         let mut names: Vec<crate::name::Name> = block.iter().map(|c| c.name).collect();
         for &t in &all {
             names.push(self.m.st().names.str(t, "rec"));
@@ -5542,7 +5546,7 @@ impl<C: Core> Elab<C> {
 /// The scope's `open`s as Lean's `List OpenDecl` (`simple ns except`, `explicit id declName`), the latest first.
 fn open_decls<C: Core>(h: &mut MetaHost<C>) -> O {
     let opens = h.elab_held().scope.opens.clone();
-    scopes::open_decls(h, &opens)
+    scopes::open_decls(h, &opens).into_raw()
 }
 
 // `Macro.Methods`, as closures over the elaborator. Each takes its arguments owned, then the macro

@@ -228,6 +228,7 @@ impl<C: Core> Elab<C> {
         let mut headers: Vec<(Expr, usize)> = Vec::new();
         // Each header's binders, which its parameters' info nodes are recorded at (`binderIds`).
         let mut binder_ids: Vec<Vec<Syntax>> = Vec::new();
+        let mut infer_types = Vec::with_capacity(views.len());
         let scope_univs = self.level_names.clone();
         self.scope_level_names = scope_univs.clone();
         let mut first: Option<super::decl::HeaderCheck> = None;
@@ -249,14 +250,17 @@ impl<C: Core> Elab<C> {
             } else {
                 None
             };
+            infer_types.push(ty_stx.is_none());
             let header_ref = self.header_ref(&v.decl);
-            let (((ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound_forbidding(&shorts, |me| me.elab_binders_ex_then(&binders, |me, xs| {
-                let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
-                let ty = me.elab_def_header_type(ty_stx.as_ref(), &v.val)?;
-                me.register_def_type_error(ty, &v.decl, ty_stx.as_ref(), v.kind);
-                me.synthesize(Postpone::No)?;
-                Ok(((ids, bfvars), ty))
-            })))))?;
+            let (((ids, bfvars), ty), autos) = self.with_public_def_view(|me| {
+                me.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound_forbidding(&shorts, |me| me.elab_binders_ex_then(&binders, |me, xs| {
+                    let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
+                    let ty = me.elab_def_header_type(ty_stx.as_ref(), &v.val)?;
+                    me.register_def_type_error(ty, &v.decl, ty_stx.as_ref(), v.kind);
+                    me.synthesize(Postpone::No)?;
+                    Ok(((ids, bfvars), ty))
+                })))))
+            })?;
             binder_ids.push(ids);
             let mut ty = ty;
             let bfvars = self.add_auto_bound_inferring_names(autos, bfvars, std::slice::from_mut(&mut ty))?;
@@ -342,6 +346,9 @@ impl<C: Core> Elab<C> {
                     me.elab_fun_value(kind, &val, unsafe_, header, ty)
                 }))))?;
                 let value = me.m.mk_lambda(&xs, body)?;
+                if infer_types[i] {
+                    me.check_inferred_def_type(&v.decl_id, ty)?;
+                }
                 let value = me.m.instantiate_mvars(value);
                 let value = if clean == original_lctx {
                     value

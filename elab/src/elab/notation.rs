@@ -1454,7 +1454,7 @@ impl<C: Core> Elab<C> {
         let Some(fname) = self.m.st().const_name(f) else { return false };
         let Some(tname) = self.m.st().head_const(max) else { return false };
         let class = self.m.st().names.prefix(fname);
-        let Some(defs) = self.m.info().default_instances.get(&class).cloned() else { return false };
+        let defs = self.m.default_instances(class);
         if defs.len() <= 1 {
             return false;
         }

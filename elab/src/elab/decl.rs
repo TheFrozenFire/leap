@@ -865,7 +865,11 @@ impl<C: Core> Elab<C> {
             "simp" => {
                 // The simp attribute's `erase`: a simproc's attribute erased, else the declaration from the set.
                 if self.is_simproc_decl(decl)? {
-                    self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
+                    if self.in_file {
+                        self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, attr, ident))?;
+                    } else {
+                        self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
+                    }
                 } else {
                     let (simp, depth) = (self.m.n("simp"), self.scopes.len());
                     if self.m.erase_simp(simp, decl, depth) {
@@ -1379,16 +1383,34 @@ impl<C: Core> Elab<C> {
         }
         // Retain the instantiated body for consumers of the info tree.
         self.with_incremental_body(val, |me| me.with_body_info(&body, |me| {
-            // Elaborate an exposed body with the definitions visible to its importers.
-            let view = if me.module_file && me.exporting() { me.m.enter_public_view() } else { None };
-            let result = (|| {
+            me.with_public_def_view(|me| {
                 let value = me.elab_ensuring(&body, Some(ty))?;
                 me.synthesize(Postpone::No)?;
                 Ok(me.m.instantiate_mvars(value))
-            })();
-            me.m.leave_view(view);
-            result
+            })
         }))
+    }
+
+    /// In an exporting scope, elaborate public headers and exposed bodies with only exposed definitions reducible.
+    pub(super) fn with_public_def_view<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let view = if self.module_file && self.exporting() { self.m.enter_public_view() } else { None };
+        let result = f(self);
+        self.m.leave_view(view);
+        result
+    }
+
+    /// `elabFunValues` checks the inferred type of a public definition elaborated in the private scope.
+    pub(super) fn check_inferred_def_type(&mut self, decl_id: &Syntax, ty: Expr) -> R<()> {
+        if !self.module_file || self.exporting() || self.in_example || self.m.st_ref().names.is_private(self.decl_name) {
+            return Ok(());
+        }
+        let view = self.m.enter_view(true);
+        let result = self.with_ref(decl_id, |me| {
+            let ty = me.m.instantiate_mvars(ty);
+            me.m.check(ty)
+        });
+        self.m.leave_view(view);
+        result
     }
 
     fn elab_decl_core(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
@@ -1450,13 +1472,15 @@ impl<C: Core> Elab<C> {
         let decl_name = self.decl_name;
         let header_ref = self.header_ref(decl);
         let short = [self.decl_short];
-        let (((binder_ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound_forbidding(&short, |me| me.elab_binders_ex_then(&binders, |me, xs| {
-            let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
-            let ty = me.elab_def_header_type(ty_stx.as_ref(), val)?;
-            me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
-            me.synthesize(Postpone::No)?;
-            Ok(((binder_ids, bfvars), ty))
-        })))))?;
+        let (((binder_ids, bfvars), ty), autos) = self.with_public_def_view(|me| {
+            me.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound_forbidding(&short, |me| me.elab_binders_ex_then(&binders, |me, xs| {
+                let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
+                let ty = me.elab_def_header_type(ty_stx.as_ref(), val)?;
+                me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
+                me.synthesize(Postpone::No)?;
+                Ok(((binder_ids, bfvars), ty))
+            })))))
+        })?;
         let mut ty = ty;
         let mut bfvars = self.add_auto_bound_inferring_names(autos, bfvars, std::slice::from_mut(&mut ty))?;
         let mut ty = self.m.instantiate_mvars(ty);
@@ -1583,6 +1607,12 @@ impl<C: Core> Elab<C> {
                 let r = me.with_reuse_context(val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
                     me.elab_fun_value(kind, val, unsafe_, header, ty)
                 }));
+                let r = r.and_then(|value| {
+                    if ty_stx.is_none() {
+                        me.check_inferred_def_type(decl_id, ty)?;
+                    }
+                    Ok(value)
+                });
                 (me.async_branch, me.async_proof) = saved;
                 (r, me.aux_name_idx)
             }));

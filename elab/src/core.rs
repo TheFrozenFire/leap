@@ -45,6 +45,11 @@ pub trait Core: 'static {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment;
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self;
     fn restore_realization(&mut self, inner: Self);
+    /// A module `root` of no constants whose imports are `imports` (each a module, public, all and meta), for a running
+    /// program's `importModules`: the native environment of its view, the view (as `Meta::module_view` gives it) and
+    /// its import order (`Meta::module_import_order`). An import not among the modules, or imports that reach the
+    /// build's current module, are refused.
+    fn import_root(&mut self, root: Name, imports: &[(Name, bool, bool, bool)], is_module: bool) -> Result<ImportRoot, ImportRootError>;
     /// The engine itself.
     fn engine(&mut self) -> &mut Meta;
     /// An engine of `of`'s names and known constants holding nothing else, to hold another engine's data while that
@@ -69,6 +74,10 @@ pub trait Core: 'static {
     fn fresh_name(&mut self, base: &str) -> Name;
     /// A constant visible to the elaborator (not the declaration being elaborated).
     fn find(&self, n: Name) -> Option<&Const>;
+    /// The same lookup in the kernel's environment, including kernel-only installations.
+    fn find_kernel(&self, n: Name) -> Option<&Const>;
+    /// Whether installation `i` is kernel-only in the current module.
+    fn is_kernel_only(&self, i: usize) -> bool;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
     fn is_hidden(&self, n: Name) -> bool;
     /// See `Meta::branch_hides`.
@@ -153,7 +162,7 @@ pub trait Core: 'static {
     /// Lean's `addDecl` of an inductive block (its types and constructors): checked by the kernel at once, then its
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
-    fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String>;
+    fn declare_inductive(&mut self, block: &[Const], nested: crate::env::NestedRecursors) -> Result<(), String>;
     /// Lean's `computeSynthOrder` of the instance `decl` (see `Meta::compute_synth_order`).
     fn compute_synth_order(&mut self, decl: Name, strict: bool, trace: bool) -> R<crate::meta::synth_order::SynthOrder>;
     /// Lean's synchronous `addDecl` check of declarations a command publishes next, with a kernel attached: checked
@@ -473,6 +482,8 @@ pub trait Core: 'static {
     fn has_exposed_body(&self, n: Name) -> bool;
     /// Whether `n` exists in the public environment, including an axiom export without its original body.
     fn contains_public(&self, n: Name) -> bool;
+    /// Lean's `getDefaultInstances`: in the public scope, only those the public environment has.
+    fn default_instances(&self, class: Name) -> Vec<(Name, u32)>;
     fn transparency(&self) -> Transparency;
     fn set_transparency(&mut self, t: Transparency);
     /// The engine's `Meta.Config` as Lean's `Config.toKey` packs it, the fields the engine has no setting for at
@@ -618,6 +629,21 @@ pub trait Core: 'static {
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name>;
 }
 
+/// Why [`Core::import_root`] refused a program's imports.
+pub enum ImportRootError {
+    /// A module not among the build's.
+    Unknown(Name),
+    /// The imports reach the build's current module.
+    Current(Name),
+}
+
+/// A running program's import root ([`Core::import_root`]).
+pub struct ImportRoot {
+    pub environment: crate::meta::realize::Environment,
+    pub view: Vec<(Name, bool)>,
+    pub order: Vec<(Name, bool)>,
+}
+
 /// The engine's records and scope `Core::enter_entries` replaced.
 pub struct EntriesSaved {
     entries: crate::meta::localinst::EntriesSnapshot,
@@ -644,6 +670,19 @@ impl Core for Meta {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment { Meta::realization_environment(self, imported) }
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
+    fn import_root(&mut self, root: Name, imports: &[(Name, bool, bool, bool)], is_module: bool) -> Result<ImportRoot, ImportRootError> {
+        let modules = self.modules.as_mut().expect("an import root without the build's modules");
+        let imports = imports.iter()
+            .map(|&(m, public, all, meta)| modules.index(m).map(|i| (i, public, all, meta)).ok_or(ImportRootError::Unknown(m)))
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(current) = modules.current && imports.iter().any(|&(i, ..)| modules.loaded(i).contains(current)) {
+            return Err(ImportRootError::Current(modules.name(current)));
+        }
+        let r = modules.add_module(root, &imports, is_module);
+        let visible = modules.visible(r);
+        let (view, order) = (modules.view(&visible), modules.import_order(r, &visible));
+        Ok(ImportRoot { environment: self.import_root_environment(root), view, order })
+    }
     fn engine(&mut self) -> &mut Meta { self }
     fn vacant(of: &Meta) -> Self { Meta::vacant(of) }
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
@@ -678,6 +717,12 @@ impl Core for Meta {
     }
     fn find(&self, n: Name) -> Option<&Const> {
         Meta::find(self, n)
+    }
+    fn find_kernel(&self, n: Name) -> Option<&Const> {
+        Meta::find_kernel(self, n)
+    }
+    fn is_kernel_only(&self, i: usize) -> bool {
+        Meta::is_kernel_only(self, i)
     }
     fn const_kind(&self, n: Name) -> Option<&Kind> {
         Meta::const_kind(self, n)
@@ -873,8 +918,8 @@ impl Core for Meta {
     fn compute_synth_order(&mut self, decl: Name, strict: bool, trace: bool) -> R<crate::meta::synth_order::SynthOrder> {
         Meta::compute_synth_order(self, decl, strict, trace)
     }
-    fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
-        Meta::declare_inductive(self, block)
+    fn declare_inductive(&mut self, block: &[Const], nested: crate::env::NestedRecursors) -> Result<(), String> {
+        Meta::declare_inductive(self, block, nested)
     }
     fn retract_declarations(&mut self, names: &[Name]) -> R<()> {
         if let Some(kernel) = self.kernel.as_mut() {
@@ -1460,6 +1505,9 @@ impl Core for Meta {
     }
     fn has_exposed_body(&self, n: Name) -> bool {
         Meta::has_exposed_body(self, n)
+    }
+    fn default_instances(&self, class: Name) -> Vec<(Name, u32)> {
+        Meta::default_instances(self, class)
     }
     fn contains_public(&self, n: Name) -> bool {
         Meta::contains_public(self, n)
