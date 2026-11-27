@@ -3,7 +3,7 @@
 # (the measured build, elab/target/measure/leap-elab: REMOTE_BUILD=measure remote-run): a focused warm-up build first (the dependency set's caches
 # and kernel image), then the full build with census.py sampling its process tree. Writes
 # ~/code/leap-scratch/memory-census/P-REV/: census.jsonl, cow.jsonl (cow.py), build.log (the startup phases' resident memory among it),
-# status.jsonl and memory.json of the build, and summary.txt (summary.py).
+# status.jsonl, memory.json and trace.jsonl of the build, and summary.txt (summary.py).
 set -euo pipefail
 p=$1 lanes=${2:-8}
 s=$HOME/code/leap-scratch
@@ -25,6 +25,6 @@ python3 -B "$tree/bench/memory-census/census.py" "$build" "$dest/census.jsonl"
 wait "$cow" || true
 wait "$build" || echo "build exited $?" >> "$dest/build.log"
 echo "wall $(( $(date +%s) - start )) s" >> "$dest/machine.txt"
-cp "$work/b/status.jsonl" "$work/b/memory.json" "$dest/" 2>/dev/null || true
+cp "$work/b/status.jsonl" "$work/b/memory.json" "$work/b/trace.jsonl" "$dest/" 2>/dev/null || true
 python3 -B "$tree/bench/memory-census/summary.py" "$dest" > "$dest/summary.txt"
 cat "$dest/summary.txt"
