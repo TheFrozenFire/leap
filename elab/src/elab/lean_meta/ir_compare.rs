@@ -409,9 +409,12 @@ where
         }
     }
 
-    fn omitted_stock_wrapper(&mut self, copy: usize) -> Option<usize> {
+    fn omitted_stock_wrapper(&self, copy: usize) -> Option<usize> {
         if self.unused_stock_boxes.binary_search(&copy).is_err() { return None; }
-        let body = (self.code)(Side::Stock, copy);
+        // Compare the stock wrappers in their original ABI order. Capture
+        // canonicalization can permute the live wrapper's parameters because it
+        // has call sites, while the unused wrapper's positions stay fixed.
+        let body = self.stock.decls[copy];
         let callee = self.stock.find(boxed_forward(body)?)?;
         let folded = self.reverse[callee]?;
         for (i, &wrapper) in self.stock.decls.iter().enumerate() {
@@ -419,9 +422,8 @@ where
             if self.forward[ours] != Some(i) { continue; }
             let Some(base) = boxed_base(decl_name(wrapper)).and_then(|n| self.stock.find(n)) else { continue };
             if base == callee || self.reverse[base] != Some(folded) { continue; }
-            let live = (self.code)(Side::Stock, i);
-            if boxed_forward(live) != Some(decl_name(self.stock.decls[base])) { continue; }
-            if objects(live, body, Role::Decl, false, &mut FxHashSet::default(), &mut |role, a, b| {
+            if boxed_forward(wrapper) != Some(decl_name(self.stock.decls[base])) { continue; }
+            if objects(wrapper, body, Role::Decl, false, &mut FxHashSet::default(), &mut |role, a, b| {
                 matches!(role, Role::DefName | Role::DirectCall) || a == b
             }) {
                 return Some(ours);
