@@ -153,6 +153,8 @@ impl<C: Core> Elab<C> {
     /// in a discarded environment branch; its messages (compiler traces) stay, its constants and code go with the
     /// branch.
     pub(super) fn with_example_env(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        // The example's separate kernel queue can refer to declarations the enclosing command has published.
+        self.m.submit_pending_kernel_declarations()?;
         self.set_exporting(false);
         let entries = self.new_entries.len();
         let effects = std::mem::take(&mut self.effects);
@@ -179,10 +181,11 @@ impl<C: Core> Elab<C> {
         let outer = std::mem::replace(&mut self.in_example, true);
         let r = f(self);
         let r = r.and_then(|()| self.after_compilation());
-        // The declaration still has a kernel checking task, even though the example's environment is discarded.
+        // Check an elaborated example before discarding its environment. An example with elaboration
+        // errors already has its diagnostic.
         let check = self.scope_option("debug.skipKernelTC").as_deref() != Some("true");
         let r = r.and_then(|()| {
-            if !check {
+            if !check || self.has_errors()? {
                 Ok(())
             } else if self.m.opts().elab_async {
                 self.in_task_log(|me| me.report_command_kernel_refusals(0))

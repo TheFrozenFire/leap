@@ -66,6 +66,10 @@ fn command() {
             let (inputs, _) = build::Inputs::parse(&args[2..]);
             build::driver::build(&inputs, p(7), &targets);
         }
+        Some("run-main") => {
+            // run-main SET MODULE [ARG…]: MODULE's `main` run from the dependency set SET (cli.rs).
+            std::process::exit(cli::run_main(std::path::Path::new(&args[2]), &args[3], &args[4..]));
+        }
         Some("measure-memory") => {
             assert!(args.len() >= 4, "measure-memory OUT PROGRAM [ARG…]");
             let out = &args[2];
