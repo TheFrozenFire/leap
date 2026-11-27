@@ -1392,6 +1392,14 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts:
     if ts.is_empty() {
         return Ok(());
     }
+    let enabled = unsafe {
+        let core = Ref::from_raw(*cell_val(s_ref)).cast::<lean_rt::views::CoreState>();
+        // `InfoState.enabled`, after the assignment, lazy assignment, and tree fields.
+        *ctor_scalar(core.info_state().raw(), 3, 0) != 0
+    };
+    if !enabled {
+        return Ok(());
+    }
     inc(mctx);
     let ts = convert_with(rt, ts, &InfoAssignment::default(), mctx, true)?;
     let objs: Vec<O> = ts.iter().map(|t| {

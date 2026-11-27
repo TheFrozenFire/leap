@@ -157,8 +157,8 @@ impl Tree {
                     Info::DotTermCompletion { expr, expected, .. } => out.extend(std::iter::once(*expr).chain(*expected)),
                     Info::Field { val, .. } => out.push(*val),
                     Info::Body { value, .. } => out.extend(*value),
-                    Info::Tactic { goals_before, goals_after, .. } => {
-                        out.extend(goals_before.iter().chain(goals_after).map(|&g| goal(g)));
+                    Info::Tactic { before, after, .. } => {
+                        out.extend(before.goals.iter().chain(&after.goals).map(|&g| goal(g)));
                     }
                     _ => {}
                 }

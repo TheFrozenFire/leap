@@ -9,11 +9,14 @@ use rustc_hash::FxHashSet;
 pub(crate) fn reachable<C: Core>(
     m: &mut C, roots: Vec<Expr>, fresh: &[u32], include: impl Fn(u32) -> bool,
 ) -> (FxHashSet<u32>, FxHashSet<u32>) {
-    reachable_at(m, roots, &[], fresh, include, None, |_, _, _| {})
+    reachable_at(m, roots, &[], fresh, |var| match var {
+        Variable::Expr(i) => include(i),
+        Variable::Level(_) => true,
+    }, None, |_, _, _| {})
 }
 
 fn reachable_at<C: Core>(
-    m: &mut C, roots: Vec<Expr>, locals: &[Ctx], fresh: &[u32], include: impl Fn(u32) -> bool,
+    m: &mut C, roots: Vec<Expr>, locals: &[Ctx], fresh: &[u32], include: impl Fn(Variable) -> bool,
     mut bindings: Option<&mut Bindings>, mut read: impl FnMut(&C, Variable, &mut Bindings),
 ) -> (FxHashSet<u32>, FxHashSet<u32>) {
     let mut stack = roots;
@@ -37,8 +40,9 @@ fn reachable_at<C: Core>(
         match m.st_ref().get(e) {
             E::MVar(j) => {
                 // An undeclared metavariable is Lean's own, declared in Lean's context.
-                if !include(j) { continue; }
-                if let Some(b) = &mut bindings { read(m, Variable::Expr(j), b); }
+                let variable = Variable::Expr(j);
+                if !include(variable) { continue; }
+                if let Some(b) = &mut bindings { read(m, variable, b); }
                 let bindings = bindings.as_deref();
                 let decl = bindings.and_then(|b| b.decls.get(&j)).unwrap_or_else(|| m.mdecl(j));
                 if decl.declared() && out.insert(j) {
@@ -69,8 +73,10 @@ fn reachable_at<C: Core>(
         if !m.st_ref().lv.has_mvar(l) || !seen_levels.insert(l) { continue; }
         match m.st_ref().lv.get(l) {
             LNode::MVar(i) => {
+                let variable = Variable::Level(i);
+                if !include(variable) { continue; }
                 universe.insert(i);
-                if let Some(b) = &mut bindings { read(m, Variable::Level(i), b); }
+                if let Some(b) = &mut bindings { read(m, variable, b); }
                 levels.extend(bindings.as_deref().and_then(|b| b.level_assignments.get(&i)).copied().unwrap_or_else(|| m.lassignment(i)));
             }
             LNode::Succ(l) => levels.push(l),
@@ -96,17 +102,27 @@ fn context_roots(m: &impl Core, mut c: Ctx, seen: &mut FxHashSet<u32>, out: &mut
 pub(crate) struct TacticVersion {
     depth: u32,
     version: Version,
+    exprs: u32,
+    levels: u32,
 }
 
 impl TacticVersion {
     pub(crate) fn capture(m: &mut Meta) -> Self {
-        Self { depth: m.depth, version: m.diagnostic_versions.capture(m.trail.len()) }
+        Self { depth: m.depth, version: m.diagnostic_versions.capture(m.trail.len()),
+            exprs: m.mvars.len() as u32, levels: m.lmvars.len() as u32 }
     }
 
     pub(crate) fn project(&self, m: &mut Meta, history: &mut History, roots: Vec<Expr>, locals: &[Ctx]) -> Metavariables {
+        if roots.is_empty() && locals.is_empty() {
+            return Metavariables { depth: self.depth, exprs: Vec::new(), levels: Vec::new() };
+        }
         let indexed = self.version.indexed(m, history);
         let mut bindings = Bindings::default();
-        let (exprs, levels) = reachable_at(m, roots, locals, &[], |_| true, Some(&mut bindings), |m, v, b| indexed.read(m, v, b));
+        let existing = |var| match var {
+            Variable::Expr(i) => i < self.exprs,
+            Variable::Level(i) => i < self.levels,
+        };
+        let (exprs, levels) = reachable_at(m, roots, locals, &[], existing, Some(&mut bindings), |m, v, b| indexed.read(m, v, b));
         Metavariables::from_bindings(m, self.depth, bindings, exprs, levels)
     }
 }

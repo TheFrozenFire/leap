@@ -37,13 +37,12 @@ impl<C: Core> Meta<C> {
         let core_state = self.rt.host.core_state.get();
         if let Some(s) = core_state { frame::take_macro_scope(s).map_err(|Trap(s)| Ex::error(s))?; }
         let caller = self.rt.host.sync.suspend();
-        let tactic = syntax::to_lean(&mut self.rt.host, stx);
+        let tactic = unsafe { Obj::<Any>::from_raw(syntax::to_lean(&mut self.rt.host, stx)) };
         let reference = if stx.head_pos().is_some() {
-            inc(tactic);
-            tactic
+            tactic.clone()
         } else {
             let reference = self.rt.elab().reference.clone();
-            syntax::to_lean(&mut self.rt.host, &reference)
+            unsafe { Obj::from_raw(syntax::to_lean(&mut self.rt.host, &reference)) }
         };
         let el = self.rt.elab();
         let (lctx, transparency) = (el.m.lctx(), el.m.transparency());
