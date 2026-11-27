@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn resolver() -> PathBuf {
+/// `leap-lake-options` (elab/lean-meta/LakeOptions.lean): beside the LeapMeta build on `LEAP_LEAN_PATH`, or this
+/// tree's.
+pub(crate) fn resolver() -> PathBuf {
     let image = std::env::var_os("LEAP_LEAN_PATH")
         .and_then(|path| std::env::split_paths(&path).find(|dir| dir.join("LeapMeta.olean").is_file()));
     let bin = image.and_then(|path| path.parent()?.parent().map(|build| build.join("bin")))
