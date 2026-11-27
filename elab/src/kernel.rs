@@ -1091,13 +1091,11 @@ impl crate::meta::Meta {
 
     fn reduced_telescope(&mut self, ty: Expr) -> Result<Expr, String> {
         let saved = self.lctx;
-        let exporting = std::mem::replace(&mut self.exporting, false);
         let result = self.with_transparency(crate::meta::Transparency::All, |m| {
             let (xs, body) = m.forall_telescope_reducing(ty)?;
             let body = m.whnf(body)?;
             m.mk_forall(&xs, body)
         });
-        self.exporting = exporting;
         self.lctx = saved;
         result.map_err(|ex| format!("opening a checked inductive telescope: {ex:?}"))
     }
@@ -1110,14 +1108,14 @@ impl crate::meta::Meta {
         let Some(&last) = recursive.last() else { return Ok(minor) };
         let saved = self.lctx;
         // A specialized nested constructor still refers to the enclosing block's parameters.
-        let mut locals = match outer {
-            Some((header, count)) => self.forall_bounded(header, count).map_err(|e| format!("{e:?}"))?,
-            None => Vec::new(),
-        };
-        let mut ids: Vec<_> = locals.iter().map(|&x| self.fvar_id(x)).collect();
-        let mut body = ty;
-        let mut fields = recursive.into_iter().peekable();
         let result = (|| {
+            let mut locals = match outer {
+                Some((header, count)) => self.forall_bounded(header, count).map_err(|e| format!("{e:?}"))?,
+                None => Vec::new(),
+            };
+            let mut ids: Vec<_> = locals.iter().map(|&x| self.fvar_id(x)).collect();
+            let mut body = ty;
+            let mut fields = recursive.into_iter().peekable();
             for i in 0..=nparams + last {
                 let E::Pi(name, bi, dom, next) = self.st.get(skip_mdata(&self.st, body)) else {
                     return Err("checked recursive field outside constructor telescope".to_owned());
@@ -1145,6 +1143,14 @@ impl crate::meta::Meta {
     pub(crate) fn name_inductive_recursors(&mut self, checked: &mut [Const]) -> Result<(), String> {
         let start = checked.iter().position(|c| matches!(c.kind, Kind::Rec { .. })).expect("inductive recursor");
         let (block, recs) = checked.split_at_mut(start);
+        // Stock's kernel declares the types and constructors before `mk_rec_infos`.
+        let saved = self.enter_view(false);
+        let result = self.with_provisional_consts(block, |m| m.restore_recursor_binders(block, recs));
+        self.leave_view(saved);
+        result
+    }
+
+    fn restore_recursor_binders(&mut self, block: &[Const], recs: &mut [Const]) -> Result<(), String> {
         let types: Vec<_> = block.iter().filter(|c| matches!(c.kind, Kind::Induct { .. })).collect();
         let headers: Vec<_> = types.iter().map(|t| self.recursor_telescope(t.ty)).collect::<Result<_, _>>()?;
         let by_name: FxHashMap<_, _> = block.iter().map(|c| (c.name, c)).collect();

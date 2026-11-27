@@ -45,3 +45,23 @@ error: (kernel) invalid projection
 /-- info: idx 2 ==> (Q.mk 7 9).3 -/
 #guard_msgs in
 #eval kwhnf 2
+
+/-! The exception prints in the kernel's view of the environment (`Environment.checked`), whose `mainOnly` extensions
+are as imported: a structure of the module prints as an application, not with structure instance notation. -/
+
+structure P where
+  a : Nat
+  b : Nat
+
+private def p : Expr := mkApp2 (mkConst ``P.mk) (mkRawNatLit 7) (mkRawNatLit 9)
+
+private def kcheckP (idx : Nat) : CoreM Unit := do
+  let t ← ofExceptKernelException (Kernel.check (← getEnv) {} (mkProj ``P idx p))
+  IO.println s!"idx {idx} : {t}"
+
+/--
+error: (kernel) invalid projection
+  (P.mk 7 9).3
+-/
+#guard_msgs in
+#eval kcheckP 2

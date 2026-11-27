@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """guard-results.py OUT: score a guard run (guard-run.sh) of a checkout. Every project guard module and every module of
-its import closure, and every Lean core guard module and its closure, must be compatible on own imports, and every
-sampled Lean test that passes on the reference (the main the checkout merged) must pass here. Speed and memory are
-validation's to judge."""
+its import closure must be compatible on own imports, and every sampled Lean test must pass here unless it fails on the
+main the checkout merged too. Lean core's modules, the unit tests, speed and memory are validation's to judge."""
 import json
 from pathlib import Path
 import sys
@@ -39,29 +38,23 @@ def lean_tests(directory):
     return {f"{r['dir']}/{r['name']}": r for r in rows}
 
 
-reference_tests, candidate_tests = lean_tests(out / 'reference'), lean_tests(out)
-if not reference_tests or not candidate_tests:
-    print(f'lean tests: no results on {"the reference" if not reference_tests else "the candidate"} (see lean-tests.log)')
+# The sample is of tests the latest daily Lean-test run passed: one failing here fails the guard unless it fails on the
+# main the checkout merged too (guard-run.sh runs the failing ones there).
+candidate_tests, reference_tests = lean_tests(out), lean_tests(out / 'reference')
+if not candidate_tests:
+    print('lean tests: no results (see lean-tests.log)')
     bad += 1
 else:
-    broken = sorted(t for t, r in reference_tests.items() if r['pass'] and not candidate_tests.get(t, {}).get('pass'))
-    print(f'lean tests: {sum(r["pass"] for r in candidate_tests.values())}/{len(candidate_tests)} pass '
-          f'({sum(r["pass"] for r in reference_tests.values())} on the reference)')
-    for t in broken:
-        row = candidate_tests.get(t, {})
-        print(f'  {t}: passes on the reference, fails here: {str(row.get("reason") or row.get("status") or "not built")[:200]}')
-    bad += len(broken)
+    failing = sorted(t for t, r in candidate_tests.items() if not r['pass'])
+    print(f'lean tests: {len(candidate_tests) - len(failing)}/{len(candidate_tests)} pass')
+    for t in failing:
+        row, base = candidate_tests[t], reference_tests.get(t)
+        if base is not None and not base['pass']:
+            print(f'  {t}: fails on main too')
+            continue
+        print(f'  {t}: {"passes on main" if base else "no result on main (see reference-tests.log)"}, fails here: '
+              f'{str(row.get("reason") or row.get("status"))[:200]}')
+        bad += 1
 
-path = out / 'dependencies' / 'status.jsonl'
-core = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
-if not core:
-    print('lean core: no build (see dependencies.log)')
-    bad += 1
-else:
-    print(f'lean core: {sum(own(r) for r in core)}/{len(core)} modules compatible on own imports')
-    for r in core:
-        if not own(r):
-            print(f'  {r["module"]}: {r["status"]}, {str(r.get("reason") or r.get("firstDifference") or "")[:200]}')
-            bad += 1
 print('guards: pass' if not bad else f'guards: FAIL ({bad} issues), logs in {out}')
 sys.exit(bool(bad))
