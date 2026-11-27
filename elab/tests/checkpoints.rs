@@ -322,6 +322,14 @@ fn reset_extra_mod_uses_allows_recording_again() {
     assert_eq!(extra_mod_use_modules(include_str!("fixtures/reset_extra_mod_uses.lean")), ["Init.Data.List.Basic"]);
 }
 
+/// A forwarded declaration gives the module an epoch of its own before `include_str` evaluates a path in a
+/// temporary environment.
+#[test]
+fn evaluated_file_paths_discard_their_records() {
+    let modules = extra_mod_use_modules(include_str!("fixtures/extra_mod_uses_include_str.lean"));
+    assert!(!modules.iter().any(|module| module == "Init.System.FilePath"), "{modules:?}");
+}
+
 fn extra_mod_use_modules(source: &str) -> Vec<String> {
     let project = check_project(&[("CompPoly", source)]);
     let metadata = std::fs::read_to_string(project.0.join("out/CompPoly.jsonl")).unwrap();
