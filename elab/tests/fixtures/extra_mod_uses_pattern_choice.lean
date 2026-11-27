@@ -19,17 +19,21 @@ structure PatternProbe where
   a : Nat
   b : Nat
 
-def PatternProbe.sum : PatternProbe → Nat
-  | { a, b } => a.add b
+instance : ToString PatternProbe where
+  toString | { a, b } => toString (a.add b)
 
 end
 
 /--
 info: Init.Coe false false
 Init.Data.List.Basic false false
+Init.Data.Repr true false
+Init.Data.ToString.Basic true false
 Init.Data.ToString.Macro false false
 Init.Notation false false
 Init.NotationExtra false false
+Init.NotationExtra true false
+Init.Prelude true false
 -/
 #guard_msgs in
 #eval dumpExtraModUses
