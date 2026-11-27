@@ -1402,6 +1402,11 @@ def nativeTermSuggestion (s : FrameSpec) (original : Syntax) (replacement : Expr
   runFrame s do
     Meta.Tactic.TryThis.addTermSuggestion (← getRef) replacement (origSpan? := original)
 
+/-- Run the library search and report either success or whether it returned any suggestions. -/
+def searchLibraryForTerm (s : FrameSpec) (goal : MVarId) : IO (Out (Option Bool)) :=
+  runFrame s do
+    return (← Meta.LibrarySearch.librarySearch goal).map fun suggestions => !suggestions.isEmpty
+
 /-- `GuessLex.reportTerminationMeasures` for one predefinition of value `value` and measure `fn`, or with `recArg?`
 `Structural.reportTermMeasure` for its structural argument: the measure as `termination_by` syntax, logged when
 `showInferredTerminationBy` and suggested at `termination_by?` (`byQ`). -/
@@ -2826,6 +2831,20 @@ unsafe def addLocalSimpEntry (env : Environment) (set : Name) (entries : Array R
     | throw <| IO.userError "unexpected namespace on a local simp entry"
   return (ext.addLocalEntry env e, ext.ext.toEnvExtension.idx)
 
+/-- The simp attribute's `erase` of declaration `decl` from simp set `set` in the current scope (`SimpTheorems.erase`
+under `ext.modifyState`), without the warning for a declaration that is no simp theorem, which the native erasure
+gives. -/
+unsafe def eraseLocalSimp (env : Environment) (set decl : Name) : IO (Environment × Nat) := do
+  let ext ← simpSetExt set
+  let d := ext.getState env
+  let thmId : Origin := .decl decl
+  let d :=
+    if d.isLemma thmId || d.isDeclToUnfold decl || d.toUnfoldThms.contains decl then d.eraseCore thmId
+    else match thmId.converse with
+      | some thmId' => if d.isLemma thmId' then d.eraseCore thmId' else d
+      | none => d
+  return (ext.modifyState env fun _ => d, ext.ext.toEnvExtension.idx)
+
 /-- A `grind` attribute `attr`'s entry: `cases decl eager` (0), `ext decl` (1), `funCC decl` (2), or the injectivity
 theorem `decl` (3) proved by `proof` about the functions `symbols`. -/
 unsafe def grindEntries (env : Environment) (attr : Name) (kind : Nat) (decl : Name) (eager : Bool) (proof : Name)
@@ -4147,6 +4166,9 @@ def errorExplanationVersion (env : Environment) (name : Name) : Option (Option S
 def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarAliasInfo { userName, id, baseId }
 
 def bodyInfo (stx : Syntax) (value? : Option Expr) : Elab.Info := Term.mkBodyInfo stx value?
+
+def asyncBodyInfo (stx : Syntax) : Elab.Info :=
+  .ofCustomInfo { stx, value := Dynamic.mk (α := Term.AsyncBodyInfo) {} }
 
 def coeExpansionInfo (stx : Syntax) (decls : Array Name) : Elab.Info :=
   .ofCustomInfo { stx, value := Dynamic.mk (Term.CoeExpansionTrace.mk decls.toList) }
