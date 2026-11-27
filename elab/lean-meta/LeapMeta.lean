@@ -3552,6 +3552,19 @@ unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent 
         out := out.push (simpRecord attr Json.null (.toUnfoldThms n thms))
   return out
 
+/-- The effective reducibility overrides that differ in the caller's scoped extension state. -/
+def reducibilityScopeChanges (base caller : Environment) : Array (Name × ReducibilityStatus) := Id.run do
+  let previous := reducibilityExtraExt.getState base
+  let current := reducibilityExtraExt.getState caller
+  let mut changes := #[]
+  for (name, status) in current.toList do
+    if previous.find? name != some status then
+      changes := changes.push (name, status)
+  for (name, _) in previous.toList do
+    if (current.find? name).isNone then
+      changes := changes.push (name, getReducibilityStatusCore caller name)
+  return changes
+
 /-- The records of the entries Lean code added to the simp sets of `env` beyond `env₀` as local ones
 (`ScopedEnvExtension.addLocalEntry`, an attribute applied `local`): what the innermost scope's state has beyond `env₀`'s
 that the module entries `env` added (`newEntries`) do not hold. -/
