@@ -1834,3 +1834,9 @@ fn infer_fvar_scope() {
 fn match_leaf_goal_context() {
     check_project(&[("CompPoly", include_str!("fixtures/match_leaf_goal_context.lean"))]);
 }
+
+/// A native operation Lean code calls traces in Lean code's trace options, before Lean code's next own trace node.
+#[test]
+fn native_call_traces() {
+    check_project(&[("Aeneas", include_str!("fixtures/native_call_traces.lean"))]);
+}
