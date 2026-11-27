@@ -9,6 +9,8 @@
 #                   MODULEs, of those modules and the project modules they import; after a warm-up build of P's
 #                   first guard module, which makes the VM-local caches the measured build reads; OUT/files/P/wall.json
 #                   has its wall time. With STOCK_WALL=1, also stock's wall time on this machine: files/P.stock-wall.json.
+#   guard-P MODULE... the landing guard's build of those modules of project P and the project modules they import,
+#                   unmeasured (no warm-up): OUT/files/P, files/P.log.
 #   full-pss-P      build all of P after a focused warm-up, for a paired probe of its peak memory and span.
 #   perf-P          repeat the given guard closure for project P after a warm-up build of it:
 #                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
@@ -31,8 +33,8 @@
 #                   CoInd and its imports, with native code (the default) and with LEAP_NATIVE=off on the same VM:
 #                   OUT/interp/{native,off}/{verification,files}, and OUT/interp/ITEM.report (ITEM verification or
 #                   files) listing the outputs that differ between the two, measurements aside.
-#   fixtures        the elaborator's fixture suite (elab/tests/checkpoints.rs), or with MODULEs the tests of it so named:
-#                   OUT/fixtures/results.jsonl (a row per test run, and whether it passed), OUT/fixtures/TEST.report
+#   fixtures        the elaborator's fixture suite (elab/tests/checkpoints.rs) and its unit tests (`--lib --bins`), or
+#                   with MODULEs the tests of them so named: OUT/fixtures/results.jsonl (a row per test run, and whether it passed), OUT/fixtures/TEST.report
 #                   (a failed test's output), fixtures.log, and OUT/fixtures/build.report when the suite did not build.
 set -euo pipefail
 tree=$(cd "$1" && pwd)
@@ -91,6 +93,12 @@ case $part in
     ln -s "$s/verif-elab/$p-env" "$s/verif-elab/$p" "$s/verif-elab/baseline.jsonl" "$view/"
     "$tree/elab/verif-run.sh" "$view" "$out/verification" > "$out/verification-$p.log" 2>&1 || true
     rm -rf "$view"
+    ;;
+  guard-*)
+    # The landing guard's build of project P's modules, unmeasured: no warm-up build.
+    p=${part#guard-}
+    mkdir -p "$out/files"
+    file_build "$bin" "$p" "$out/files/$p" "$@"
     ;;
   files-*)
     p=${part#files-}
@@ -210,7 +218,7 @@ PY
     mkdir -p "$d"
     # A target directory of its own: cargo's release build of leap-elab for the tests would replace the measured one in
     # target/release.
-    if (cd "$tree/elab" && cargo test --release -q --test checkpoints --no-run --target-dir target/fixtures &&
+    if (cd "$tree/elab" && cargo test --release -q --test checkpoints --lib --bins --no-run --target-dir target/fixtures &&
         ./native.sh target/fixtures/release/leap-elab) > "$d/build.log" 2>&1; then
       # The suite's temporary files (its fixture projects, and its run cache of a dependency snapshot per fixture module
       # set, tens of GB) in a directory of its own, removed when the part ends or is stopped (run_part's limit), and
@@ -232,6 +240,7 @@ PY
           --target-dir target/fixtures -- "$@") >> "$out/fixtures.log" 2>&1 || true
       }
       suite ${1:+--exact} "$@"
+      (cd "$tree/elab" && cargo test --release --lib --bins --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
       seen=0
       for round in 1 2 3; do
         new=$(tail -n +$((seen + 1)) "$requests")
