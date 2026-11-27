@@ -181,10 +181,11 @@ impl<C: Core> Elab<C> {
         let outer = std::mem::replace(&mut self.in_example, true);
         let r = f(self);
         let r = r.and_then(|()| self.after_compilation());
-        // The declaration still has a kernel checking task, even though the example's environment is discarded.
+        // Check an elaborated example before discarding its environment. An example with elaboration
+        // errors already has its diagnostic.
         let check = self.scope_option("debug.skipKernelTC").as_deref() != Some("true");
         let r = r.and_then(|()| {
-            if !check {
+            if !check || self.has_errors()? {
                 Ok(())
             } else if self.m.opts().elab_async {
                 self.in_task_log(|me| me.report_command_kernel_refusals(0))
