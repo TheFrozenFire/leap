@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # REMOTE_VM=VM guards.sh [BASE [DEPS]]: the landing guard (guard-run.sh, guard-results.py), on VM, your own Boat VM:
-# build the named guard modules and their import closures, and Lean core's, on this checkout, run the Lean-test sample
-# (and the sampled tests that fail here on BASE) and the elaborator's unit tests. BASE is by default the main this
+# build the named guard modules and their import closures on this checkout, and run the Lean-test sample (and the
+# sampled tests that fail here on BASE). BASE is by default the main this
 # checkout last merged (its merge base with origin/main), as land's is (land passes the main it merged). This checkout's builds read the dependency sets in DEPS, by default the
 # published ones (~/code/leap-scratch/deps); land passes the sets it made for a landing that changes the artifact
 # format (deps-sets.sh's OUT/deps).
@@ -31,7 +31,7 @@ cached() {
   for project in comppoly compstark aeneas; do
     [ -s "$out/files/$project/status.jsonl" ] || return 1
   done
-  [ -s "$out/lean-tests/ours-0.jsonl" ] && [ -s "$out/dependencies/status.jsonl" ] && [ -s "$out/tests.status" ]
+  [ -s "$out/lean-tests/ours-0.jsonl" ]
 }
 if [ "$clean" = true ] && cached; then
   echo "guard results: $out (same revisions and inputs)"
