@@ -259,11 +259,11 @@ impl ToKernel {
     /// Declare the constants `cs` and check them, as one transaction of the kernel's input: all are added, or the
     /// input and the memos are back where they were. An error names the constant whose declaration the kernel
     /// refused.
-    pub fn constants(&mut self, st: &Store, k: &mut Input, cs: &[&Const]) -> Result<(), String> {
+    fn constants(&mut self, st: &Store, k: &mut Input, cs: &[&Const], mutual: Option<usize>) -> Result<(), String> {
         let cp = k.checkpoint().map_err(|e| e.to_string())?;
         let memo = self.checkpoint();
         // Committing finishes the checks: a typing failure found then has its structured exception too.
-        let r = self.declare(st, k, cs).and_then(|()| k.commit_checkpoint(&cp).map_err(|e| {
+        let r = self.declare_batch(st, k, cs, mutual).and_then(|()| k.commit_checkpoint(&cp).map_err(|e| {
             self.report = Some(self.report_of(st, k, &e));
             e.to_string()
         }));
@@ -272,6 +272,23 @@ impl ToKernel {
             self.rollback(memo);
         }
         r
+    }
+
+    /// Declare a prefix as usual, then submit the explicitly grouped suffix under a single kernel declaration.
+    fn declare_batch(&mut self, st: &Store, k: &mut Input, cs: &[&Const], mutual: Option<usize>) -> Result<(), String> {
+        let Some(count) = mutual else { return self.declare(st, k, cs) };
+        let (prefix, block) = cs.split_at(cs.len().checked_sub(count).ok_or("missing mutual definitions in kernel batch")?);
+        self.declare(st, k, prefix)?;
+        let first = block.first().ok_or("invalid empty mutual definition")?;
+        let safety = if first.unsafe_ { Safety::Unsafe } else { Safety::Partial };
+        let defs = block.iter().map(|c| {
+            let Kind::Def { value, hints, .. } = &c.kind else { unreachable!("a mutual definition") };
+            MutualDefinition { signature: self.signature(st, k, c), value: self.expr(st, k, *value), hints: kernel_hints(hints) }
+        }).collect();
+        k.declare(Declaration::MutualDefinitions { defs, safety }).map_err(|e| {
+            self.report = Some(self.report_of(st, k, &e));
+            e.to_string()
+        })
     }
 
     /// Declare the constants `cs` in order: an inductive type with its block (its types and constructors, by name
@@ -875,7 +892,7 @@ impl Kernel {
 
     /// Declare the constants `cs` and check them, as one transaction (see [`ToKernel::constants`]).
     pub fn check(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
-        let r = self.to.constants(st, &mut self.input, cs);
+        let r = self.to.constants(st, &mut self.input, cs, None);
         self.to.reset();
         r
     }
@@ -883,7 +900,11 @@ impl Kernel {
     /// `check` with the checks it started finished: a refusal found while finishing them (a typing failure) has its
     /// structured exception for `take_report` too, made while the translation still knows the declarations.
     pub fn check_finished(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
-        let r = self.to.constants(st, &mut self.input, cs).and_then(|()| match self.input.flush() {
+        self.check_finished_batch(st, cs, None)
+    }
+
+    fn check_finished_batch(&mut self, st: &Store, cs: &[&Const], mutual: Option<usize>) -> Result<(), String> {
+        let r = self.to.constants(st, &mut self.input, cs, mutual).and_then(|()| match self.input.flush() {
             Ok(()) => Ok(()),
             Err(e) => {
                 self.to.report = Some(self.to.report_of(st, &self.input, &e));
@@ -1583,7 +1604,7 @@ impl crate::meta::Meta {
         let result = (|| {
             let pending = self.kernel_pending.iter().map(|&n| self.env.get(n).ok_or_else(|| Ex::error("kernel check: pending declaration is absent"))).collect::<crate::meta::R<Vec<_>>>()?;
             if !pending.is_empty() || kernel.has_parked() {
-                kernel.check_tentative(&self.st, &self.env, &pending, &[]).map_err(Ex::error)?;
+                kernel.check_tentative(&self.st, &self.env, &pending, &[], false).map_err(Ex::error)?;
             }
             kernel.query(&mut self.st, &params, &aux, &closed, xs.len(), op).map_err(Ex::error)
         })();
