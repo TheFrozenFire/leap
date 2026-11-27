@@ -4546,7 +4546,7 @@ impl<C: Core> Elab<C> {
         for e in [d.ty, d.value] {
             let e = self.m.instantiate_mvars(e);
             let st = self.m.st_ref();
-            if st.has_mvar(e) {
+            if st.ex.has_any_mvar(e) {
                 return Some((3, e));
             }
             if st.has_fvar(e) {
@@ -4559,7 +4559,7 @@ impl<C: Core> Elab<C> {
     fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, export: LeanExport) -> R<(crate::env::Const, crate::modules::Exported)> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
         let st = self.m.st_ref();
-        if [ty, value].iter().any(|&e| st.has_fvar(e) || st.has_mvar(e)) {
+        if [ty, value].iter().any(|&e| st.has_fvar(e) || st.ex.has_any_mvar(e)) {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));
         }
         let kind = d.const_kind(value);
