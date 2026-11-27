@@ -59,3 +59,12 @@ Lean.Meta.Grind.EMatchTheorem as GrindEMatchTheorem
 Lean.Meta.Grind.Theorems as GrindTheorems
 Lean.Meta.Sym.ExprPtr as ExprPtr
 Lean.Meta.Grind.ParentSet as GrindParentSet
+Lean.Meta.SimpTheorem
+Lean.Meta.SimpTheorems
+Lean.Meta.Origin as SimpOrigin
+Lean.Meta.SimpEntry
+Lean.Meta.Simp.SimprocOLeanEntry
+Lean.Meta.Simp.SimprocEntry
+Lean.Meta.Simp.Simprocs
+Lean.Meta.InstanceEntry
+Lean.Meta.Instances
