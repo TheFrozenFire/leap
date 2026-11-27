@@ -2,12 +2,9 @@
 //! declarations a command's Lean code reaches) takes its records in an environment layer of its own
 //! (`crate::record::RecordLayer`). When the work returns, the layer is bound to the constants epoch at which the Lean
 //! caller's environment holds its records, as Lean's environment holds the entries Lean code adds. When Lean code
-//! goes back to an environment that does not see that epoch (`withoutModifyingEnv`, a restored state, a failed
-//! branch), the layer's records leave the module's records, the records log and the extension states built from it,
-//! and the engine's entries in force, the native scopes' local entries (`crate::elab::local_entries`), and the
-//! syntax it declared (`Elab::drop_syntax_layers`: native macros, the parser state's entries), as the layer's
-//! constants leave the environment. The environments that saw them keep reading them (`env::retire_dropped`), as they
-//! keep the constants they saw.
+//! selects a saved environment, its epoch selects the layers in the module's records, the extension states and the
+//! native registrations. A layer with an epoch the selected environment does not see stays available to the
+//! environments that saw it.
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use crate::core::Core;
@@ -24,13 +21,13 @@ pub(super) struct Entered {
     engine: (RecordLayer, bool),
 }
 
-/// Drop the record layers the Lean caller's Core state no longer sees.
+/// Select the record layers of the Lean caller's Core state.
 pub(super) fn prepare_caller<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<bool> {
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     if !env::engine_environment(env) {
         return Ok(false);
     }
-    drop_unseen(rt, env, Discard::Caller(state)).map_err(Trap)?;
+    select_environment(rt, env, Selection::Caller(state)).map_err(Trap)?;
     Ok(true)
 }
 
@@ -59,30 +56,34 @@ pub(super) fn leave_into<C: Core>(rt: &mut Rt<H<C>>, entered: Entered, state_ref
     }
 }
 
-pub(super) enum Discard {
+pub(super) enum Selection {
     /// A writable frame is selecting the environment it leaves.
     After(usize),
-    /// A callback may read a saved environment in its own Core state. It can discard only its own state's records.
+    /// A callback can select the records of its own Core state.
     Caller(O),
 }
 
-/// Drop the records of the selected layers that environment `env` (borrowed) does not see.
-pub(super) fn drop_unseen<C: Core>(rt: &mut Rt<H<C>>, env: O, scope: Discard) -> Result<(), String> {
-    let layers = env::unseen_record_layers(rt, env, scope);
+/// Select the record layers in the scope of `env` (borrowed) using its constants epoch.
+pub(super) fn select_environment<C: Core>(rt: &mut Rt<H<C>>, env: O, scope: Selection) -> Result<(), String> {
+    let layers = env::select_record_layers(rt, env, scope);
     if layers.is_empty() {
         return Ok(());
     }
-    let dropped = |layer: RecordLayer| layers.iter().any(|&(l, _)| l == layer);
+    let visibility = |l| layers.iter().find_map(|&(layer, _, visible)| (l == layer).then_some(visible));
+    let dropped = |l| visibility(l) == Some(false);
     let e = rt.elab();
-    e.effects.entries.drop_layers(&dropped);
-    e.new_entries.drop_layers(&dropped);
-    e.m.drop_record_layers(&dropped);
-    e.drop_aux_registration_layers(&dropped);
-    e.drop_scope_layers(&dropped);
-    e.drop_syntax_layers(&dropped)?;
+    for &(layer, _, visible) in &layers {
+        e.effects.entries.set_layer_visibility(layer, visible);
+        e.new_entries.set_layer_visibility(layer, visible);
+    }
+    e.select_native_layers(&visibility);
+    e.select_scope_layers(&visibility);
+    e.select_syntax_layers(&visibility)?;
     let module = e.m.st_ref().names.display(e.module).to_string();
     let removed = super::drop_logged(&module, &dropped);
-    env::restore_layered_states(rt, &removed);
+    let restored = env::resume_retired_layers(rt, &layers);
+    super::resume_logged(&module, &restored);
+    env::restore_layered_states(rt, removed.iter().cloned().chain(restored));
     env::retire_dropped(rt, removed, &layers, env);
     Ok(())
 }
