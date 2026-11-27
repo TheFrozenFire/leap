@@ -7,6 +7,7 @@ pub mod ir;
 pub mod name;
 pub mod native;
 pub mod prepared;
+pub mod prepstat;
 pub mod images;
 pub mod inline;
 pub mod layout;

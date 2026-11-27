@@ -383,6 +383,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         crate::instr::after_fork();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
         lean_rt::obj::after_fork();
+        lean_rt::prepstat::reset();
         startup = crate::instr::count_with_workers();
         startup_cycles = crate::instr::cycles_with_workers();
         lane_out = lanes.root.join(index.to_string());

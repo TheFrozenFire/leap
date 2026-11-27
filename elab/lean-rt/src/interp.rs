@@ -1126,9 +1126,11 @@ impl<H: Host> Rt<H> {
         if self.check_ownership {
             self.check_function(f);
         }
+        let prep_start = crate::prepstat::now();
         if self.prepared.is_some()
             && let Some(p) = self.prepared_code(f)
         {
+            crate::prepstat::add(0, prep_start);
             let c: &'static Prog = Box::leak(Box::new(p));
             let fun = &mut self.fns[f as usize];
             fun.code = Some(c);
@@ -1175,6 +1177,7 @@ impl<H: Host> Rt<H> {
         if self.prepared.is_some() {
             self.record_prepared(f, c, &decoded, &inlined, &lits);
         }
+        crate::prepstat::add(2, prep_start);
         c
     }
 
@@ -1446,7 +1449,7 @@ impl<H: Host> Rt<H> {
                 if args.is_empty() && self.inits.contains_key(&f) {
                     return self.constant(f);
                 }
-                if fun.head.is_none() && H::resolve(self, f)? {
+                if fun.head.is_none() && { let t = crate::prepstat::now(); let r = H::resolve(self, f)?; crate::prepstat::add(6, t); r } {
                     return self.call_checked(f, args);
                 }
                 let fun = &self.fns[f as usize];
