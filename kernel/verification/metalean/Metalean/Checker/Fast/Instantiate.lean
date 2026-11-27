@@ -78,7 +78,7 @@ theorem FExpr.Denotes.rewriteCore
       (fun p => by simpa using (hps' p).rewriteStep (ihps p) hpre σ hP)
       (fun f => by simpa using (hfds' f).rewriteStep (ihfds f) hpre σ hP)
       (fun f => by simpa using (hrecFds' f).rewriteStep (ihrecFds f) hpre σ hP)
-  | recr hls hps hms hmins his hη hs hls' hl hps' hms' hmins' his' hmaj ihps ihms ihmins ihis
+  | recr hls hps hms hmins his hη h0 hs hls' hl hps' hms' hmins' his' hmaj ihps ihms ihmins ihis
       ihmaj =>
     simpa! [FExpr.rewriteCore, ← Level.mk_inst, InstLevel.inst_tuple] using .recr
       (by simpa using hls)
@@ -86,7 +86,7 @@ theorem FExpr.Denotes.rewriteCore
       (by simpa using hms)
       (by simpa using hmins)
       (by simpa using his)
-      hη hs
+      hη h0 hs
       (fun i => by simpa using hlevel (hls' i))
       (hlevel hl)
       (fun p => by simpa using (hps' p).rewriteStep (ihps p) hpre σ hP)
@@ -247,14 +247,14 @@ theorem FExpr.Denotes.rewriteInvCore
         (fun q => (hps' q).rewriteInvStep (ihps q) hpre hQ (by simpa using hps₂ q))
         (fun f => (hfds' f).rewriteInvStep (ihfds f) hpre hQ (by simpa using hfds₂ f))
         (fun r => (hrecFds' r).rewriteInvStep (ihrecFds r) hpre hQ (by simpa using hrecFds₂ r))
-  | recr hls hps hms hmins his hη hs hls' hl hps' hms' hmins' his' hmaj ihps ihms ihmins ihis
+  | recr hls hps hms hmins his hη h0 hs hls' hl hps' hms' hmins' his' hmaj ihps ihms ihmins ihis
       ihmaj =>
     simp only [FExpr.rewriteCore, id_eq, Array.map_id] at h'
     cases h' with
-    | recr _ _ _ _ _ hη₂ hs₂ hls'₂ hl₂ hps₂ hms₂ hmins₂ his₂ hmaj₂ =>
+    | recr _ _ _ _ _ hη₂ _ hs₂ hls'₂ hl₂ hps₂ hms₂ hmins₂ his₂ hmaj₂ =>
       cases hη.symm.trans hη₂
       cases Fin.ext (hs.trans hs₂.symm)
-      exact .recr hls hps hms hmins his hη hs hls'₂ hl₂
+      exact .recr hls hps hms hmins his hη h0 hs hls'₂ hl₂
         (fun q => (hps' q).rewriteInvStep (ihps q) hpre hQ (by simpa using hps₂ q))
         (fun t => (hms' t).rewriteInvStep (ihms t) hpre hQ (by simpa using hms₂ t))
         (fun t c => (hmins' t c).rewriteInvStep (ihmins t c) hpre hQ (by simpa using hmins₂ t c))
@@ -390,7 +390,7 @@ theorem FExpr.Denotes.fvarRange_le {m k : Nat} {fe : FExpr} {e : Expr E.1 ℓ m}
     · obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hy
       exact ihrecFds ⟨i, by omega⟩
   | @recr n k pos s ι η s' ls ls' l l' ps ms mins is maj ps' ms' mins' is' maj' hls hps hms
-      hmins his hη hs hls' hl _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
+      hmins his hη _ hs hls' hl _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
     rw [FExpr.fvarRange_recr]
     refine Data.maxArr_le fun x hx => ?_
     simp only [Array.mem_append, Array.mem_map, Array.mem_singleton] at hx
@@ -480,9 +480,9 @@ theorem FExpr.Denotes.rename {m k : Nat} {fe : FExpr} {e : Expr E.1 ℓ m} {n k'
       (fun p => ihps p ρ hk ((Data.le_maxArr (by simp [FExpr.fvarRange_mem_map])).trans hr) hρ)
       (fun f => ihfds f ρ hk ((Data.le_maxArr (by simp [FExpr.fvarRange_mem_map])).trans hr) hρ)
       (fun f => ihrecFds f ρ hk ((Data.le_maxArr (by simp [FExpr.fvarRange_mem_map])).trans hr) hρ)
-  | recr hls hps hms hmins his hη hs hls' hl _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
+  | recr hls hps hms hmins his hη h0 hs hls' hl _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
     rw [FExpr.fvarRange_recr] at hr
-    exact .recr hls hps hms hmins his hη hs hls' hl
+    exact .recr hls hps hms hmins his hη h0 hs hls' hl
       (fun p => ihps p ρ hk ((Data.le_maxArr (by simp [FExpr.fvarRange_mem_map])).trans hr) hρ)
       (fun fe => ihms fe ρ hk ((Data.le_maxArr (by simp [FExpr.fvarRange_mem_map])).trans hr) hρ)
       (fun fe c => ihmins fe c ρ hk ((Data.le_maxArr (by simp [FExpr.fvarRange_mem_map])).trans hr) hρ)
@@ -658,9 +658,9 @@ theorem FExpr.Denotes.drop {m k : Nat} {fb : FExpr} {b : Expr E.1 ℓ m}
       (fun p => ihps p hk hσ (Data.closed_of_mem hc.1 hc.2 (by simp [FExpr.data_mem_map])))
       (fun f => ihfds f hk hσ (Data.closed_of_mem hc.1 hc.2 (by simp [FExpr.data_mem_map])))
       (fun f => ihrecFds f hk hσ (Data.closed_of_mem hc.1 hc.2 (by simp [FExpr.data_mem_map])))
-  | recr hls hps hms hmins his hη hs hls' hl _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
+  | recr hls hps hms hmins his hη h0 hs hls' hl _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
     rw [FExpr.data_recr] at hc
-    exact .recr hls hps hms hmins his hη hs hls' hl
+    exact .recr hls hps hms hmins his hη h0 hs hls' hl
       (fun p => ihps p hk hσ (Data.closed_of_mem hc.1 hc.2 (by simp [FExpr.data_mem_map])))
       (fun ft => ihms ft hk hσ (Data.closed_of_mem hc.1 hc.2 (by simp [FExpr.data_mem_map])))
       (fun ft c => ihmins ft c hk hσ (Data.closed_of_mem hc.1 hc.2 (by simp [FExpr.data_mem_map])))
@@ -1199,8 +1199,8 @@ theorem FExpr.Denotes.unique {n k : Nat} {fe : FExpr} {e₁ e₂ : Expr E.1 ℓ 
     exacts [(hps i).unique (hps₂ i) (np _ (Array.getElem_mem _)),
       (hfds i).unique (hfds₂ i) (nf _ (Array.getElem_mem _)),
       (hrecFds i).unique (hrecFds₂ i) (nr _ (Array.getElem_mem _))]
-  | .recr _ _ _ _ _ hη hs hls' hl hps hms hmins his hmaj,
-    .recr _ _ _ _ _ hη₂ hs₂ hls'₂ hl₂ hps₂ hms₂ hmins₂ his₂ hmaj₂, .recr np nm nmin ni nmaj => by
+  | .recr _ _ _ _ _ hη h0 hs hls' hl hps hms hmins his hmaj,
+    .recr _ _ _ _ _ hη₂ _ hs₂ hls'₂ hl₂ hps₂ hms₂ hmins₂ his₂ hmaj₂, .recr np nm nmin ni nmaj => by
     cases hη.symm.trans hη₂
     cases Fin.ext (hs.trans hs₂.symm)
     obtain rfl : _ = _ := funext fun i => (hls' i).unique (hls'₂ i)
@@ -1209,9 +1209,13 @@ theorem FExpr.Denotes.unique {n k : Nat} {fe : FExpr} {e₁ e₂ : Expr E.1 ℓ 
     · funext i
       exact (hps i).unique (hps₂ i) (np _ (Array.getElem_mem _))
     · funext i
-      exact (hms i).unique (hms₂ i) (nm _ (Array.getElem_mem _))
+      cases i with
+      | inl t => exact (hms t).unique (hms₂ t) (nm _ (Array.getElem_mem _))
+      | inr a => exact Fin.elim0 (a.cast h0)
     · funext i c
-      exact (hmins i c).unique (hmins₂ i c) (nmin _ (Array.getElem_mem _))
+      cases i with
+      | inl t => exact (hmins t c).unique (hmins₂ t c) (nmin _ (Array.getElem_mem _))
+      | inr a => exact Fin.elim0 (a.cast h0)
     · funext i
       exact (his i).unique (his₂ i) (ni _ (Array.getElem_mem _))
     · exact hmaj.unique hmaj₂ nmaj

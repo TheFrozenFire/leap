@@ -440,6 +440,90 @@ theorem get_instL (ls : Param ℓ → Level ℓ') (Γ : Ctx ζ ℓ 0 n) (v : Var
     simp! [f.isLt.ne]
     exact congrArg Expr.wk (ih fun i => types i.castSucc)
 
+/-- Total head-renaming action on telescopes. -/
+def mapHead (r : HeadRen ζ₁ ζ₂) (Γ : Ctx ζ₁ ℓ a b) : Ctx ζ₂ ℓ a b :=
+  Tele.map (fun _ e => e.mapHead r) Γ
+
+/-- Instantiate formal-self expressions throughout a telescope. -/
+abbrev instSelf {sig₀ : Sig} (η₀ : Head ζ sig₀) (Γ : Ctx (ζ.snoc sig₀) ℓ a b) : Ctx ζ ℓ a b :=
+  Γ.mapHead (HeadRen.id.install η₀)
+
+@[simp] theorem mapHead_nil (r : HeadRen ζ₁ ζ₂) :
+    Ctx.mapHead r (.nil : Ctx ζ₁ ℓ a a) = .nil := rfl
+
+@[simp] theorem mapHead_snoc (r : HeadRen ζ₁ ζ₂) (Γ : Ctx ζ₁ ℓ a b) (t : Expr ζ₁ ℓ b) :
+    (Γ.snoc t).mapHead r = (Γ.mapHead r).snoc (t.mapHead r) := rfl
+
+@[simp] theorem mapHead_id (Γ : Ctx ζ ℓ a b) : Γ.mapHead HeadRen.id = Γ := by
+  induction Γ with
+  | nil => rfl
+  | snoc Γ t ih => exact congrArg₂ Tele.snoc ih (Expr.mapHead_id t)
+
+@[simp] theorem mapHead_comp {ζ₃ : Sigs} (r₂ : HeadRen ζ₂ ζ₃) (r₁ : HeadRen ζ₁ ζ₂)
+    (Γ : Ctx ζ₁ ℓ a b) :
+    (Γ.mapHead r₁).mapHead r₂ = Γ.mapHead (r₂.comp r₁) := by
+  induction Γ with
+  | nil => rfl
+  | snoc Γ t ih => exact congrArg₂ Tele.snoc ih (Expr.mapHead_comp r₂ r₁ t)
+
+theorem map_eq_mapHead (pre : ζ₁ ⟶ ζ₂) (Γ : Ctx ζ₁ ℓ a b) :
+    Γ.map pre = Γ.mapHead pre.toHeadRen := by
+  induction Γ with
+  | nil => rfl
+  | snoc Γ t ih => exact congrArg₂ Tele.snoc ih (Expr.map_eq_mapHead pre t)
+
+@[simp] theorem mapHead_append (r : HeadRen ζ₁ ζ₂) (Γ : Ctx ζ₁ ℓ a b) (Δ : Ctx ζ₁ ℓ b d) :
+    (Γ ++ Δ).mapHead r = Γ.mapHead r ++ Δ.mapHead r := by
+  induction Δ with
+  | nil => rfl
+  | snoc Δ t ih => exact congrArg₂ Tele.snoc ih rfl
+
+@[simp] theorem mapHead_instL (r : HeadRen ζ₁ ζ₂) (ls : Param ℓ → Level ℓ') (Γ : Ctx ζ₁ ℓ a b) :
+    Γ{ls}.mapHead r = (Γ.mapHead r){ls} := by
+  induction Γ with
+  | nil => rfl
+  | snoc Γ t ih => exact congrArg₂ Tele.snoc ih (Expr.mapHead_instL r ls t)
+
+@[simp] theorem mapHead_substN (r : HeadRen ζ₁ ζ₂) (σ : Subst ζ₁ ℓ m n) (k : Nat)
+    (Δ : Ctx ζ₁ ℓ m (m + k)) :
+    (Δ.substN σ k).mapHead r = (Δ.mapHead r).substN (fun v => (σ v).mapHead r) k := by
+  induction Δ using Tele.addInduction with
+  | nil => rfl
+  | snoc k Δ t ih =>
+    apply congrArg₂ Tele.snoc ih
+    dsimp only
+    rw [Expr.mapHead_subst]
+    congr 1
+    funext v
+    clear ih t Δ
+    induction k with
+    | zero => rfl
+    | succ k ihk =>
+      cases v using Fin.lastCases with
+      | last => simp [Subst.liftN]
+      | cast v => simp [Subst.liftN, ihk v]
+
+theorem map_instSelf {sig₀ : Sig} (pre : ζ₁ ⟶ ζ₂) (η₁ : Head ζ₁ sig₀)
+    (Γ : Ctx (ζ₁.snoc sig₀) ℓ a b) :
+    (Γ.instSelf η₁).map pre = (Γ.mapHead (pre.toHeadRen.liftSelf sig₀)).instSelf (η₁.map pre) := by
+  have h := HeadRen.install_comp_liftSelf pre.toHeadRen η₁
+  simp only [Sigs.Prefix.toHeadRen_apply] at h
+  rw [map_eq_mapHead, instSelf, instSelf, mapHead_comp, mapHead_comp, h]
+
+theorem instSelf_prefix_liftSelf {sig₀ : Sig} (pre₀ : ζ₁.snoc sig₀ ⟶ ζ₂)
+    (Γ : Ctx (ζ₁.snoc sig₀) ℓ a b) :
+    (Γ.mapHead (((Sigs.Prefix.step .refl).trans pre₀).toHeadRen.liftSelf sig₀)).instSelf
+        (Head.here.map pre₀) = Γ.map pre₀ := by
+  rw [instSelf, mapHead_comp, HeadRen.install_prefix_liftSelf, ← map_eq_mapHead]
+
+theorem noSelfCtorRecr_mapHead_liftSelf {ι : IndSig} (r : HeadRen ζ₁ ζ₂)
+    {Γ : Ctx (ζ₁.snoc (.inductive ι)) ℓ a b}
+    (h : Γ.Forall fun _ t => Expr.NoSelfCtorRecr t) :
+    (Γ.mapHead (r.liftSelf (.inductive ι))).Forall fun _ t => Expr.NoSelfCtorRecr t := by
+  induction h with
+  | nil => exact .nil
+  | snoc _ ht ih => exact .snoc ih (ht.mapHead_liftSelf r)
+
 end Ctx
 
 end Metalean

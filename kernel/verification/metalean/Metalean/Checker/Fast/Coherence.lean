@@ -181,7 +181,7 @@ theorem FExpr.Denotes.coherent {E : Σ ζ, Env ζ} {k n : Nat} {fe : FExpr}
     obtain rfl := Fin.ext (hs.trans hs₂.symm)
     obtain rfl := Fin.ext (hc.trans hc₂.symm)
     obtain rfl : _ = _ := funext fun i => (hls' i).unique (hls'₂ i)
-    have hB := (hE.entryWF ‹Head E.1 (Sig.inductive _)›).block
+    have hB := hE.inductiveWF ‹Head E.1 (Sig.inductive _)›
     have ⟨_, _, _, hpsw₁, hfdsw₁, hrecFdsw₁, hindw₁, _⟩ := he₁.ctor_inv
     have ⟨_, _, _, hpsw₂, hfdsw₂, hrecFdsw₂, _, _⟩ := he₂.ctor_inv
     have hpsE p := (hpsw₁ p).trans
@@ -190,38 +190,47 @@ theorem FExpr.Denotes.coherent {E : Σ ζ, Env ζ} {k n : Nat} {fe : FExpr}
       (ihfds f (hfds₂d f) hΔ hσ (hfdsw₁ f).right (hfdsw₂ f).right)
     have hrecFdsE r := (hrecFdsw₁ r).trans
       (ihrecFds r (hrecFds₂d r) hΔ hσ (hrecFdsw₁ r).right (hrecFdsw₂ r).right)
-    have hctor := hB.ctors ‹Fin _› ‹Fin (IndSig.nctors _ _)›
     have hleft := hindw₁.ctorDF hpsw₁ hfdsw₁ hrecFdsw₁
-      (fun f => (hctor.ordinaryFieldExpr_congr hB.params f hpsw₁ (fun g _ => hfdsw₁ g)))
-      (fun r => (hctor.recursiveFieldExpr_congr hB.params rfl r hpsw₁ hfdsw₁).choose_spec)
+      (fun f => hB.ordinaryFieldExpr_congr _ _ f hpsw₁ (fun g _ => hfdsw₁ g))
+      (fun r => (hB.recursiveFieldExpr_congr _ _ r hpsw₁ hfdsw₁).choose_spec)
     have hright := (Defeq.indDF hpsE fun i =>
-      hctor.targetIndex_congr hB.params i hpsE hfdsE).ctorDF hpsE hfdsE hrecFdsE
-      (fun f => (hctor.ordinaryFieldExpr_congr hB.params f hpsE (fun g _ => hfdsE g)))
-      (fun r => (hctor.recursiveFieldExpr_congr hB.params rfl r hpsE hfdsE).choose_spec)
+      hB.targetIndex_congr _ _ i hpsE hfdsE).ctorDF hpsE hfdsE hrecFdsE
+      (fun f => hB.ordinaryFieldExpr_congr _ _ f hpsE (fun g _ => hfdsE g))
+      (fun r => (hB.recursiveFieldExpr_congr _ _ r hpsE hfdsE).choose_spec)
     exact Defeq.retype hE hΔ (hleft.symm.trans hright) he₁
-  | recr hls hps hms hmins his hη hs hls' hl _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
-    have .recr _ _ _ _ _ hη₂ hs₂ hls'₂ hl₂ hps₂d hms₂d hmins₂d his₂d hmaj₂d := h₂
+  | recr hls hps hms hmins his hη h0 hs hls' hl _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
+    have .recr (ms' := ms'₂) (mins' := mins'₂) _ _ _ _ _ hη₂ _ hs₂ hls'₂ hl₂ hps₂d hms₂d hmins₂d his₂d hmaj₂d := h₂
     cases hη.symm.trans hη₂
     obtain rfl := Fin.ext (hs.trans hs₂.symm)
     obtain rfl : _ = _ := funext fun i => (hls' i).unique (hls'₂ i)
     obtain rfl := hl.unique hl₂
-    have hB := (hE.entryWF ‹Head E.1 (Sig.inductive _)›).block
-    have ⟨_, _, _, _, _, hallowed, hpsw₁, hmsw₁, hminsw₁, hisw₁, hmajw₁, hresw₁, _⟩ :=
+    have hB := hE.inductiveWF ‹Head E.1 (Sig.inductive _)›
+    have ⟨w_ps₁, w_ms₁, w_mins₁, _, _, hallowed, hpsw₁, hmsw₁, hminsw₁, hisw₁, hmajw₁, hresw₁, _⟩ :=
       he₁.recr_inv
     have ⟨_, _, _, _, _, _, hpsw₂, hmsw₂, hminsw₂, hisw₂, hmajw₂, _, _⟩ :=
       he₂.recr_inv
     have hpsE p := (hpsw₁ p).trans
       (ihps p (hps₂d p) hΔ hσ (hpsw₁ p).right (hpsw₂ p).right)
-    have hmsE t := (hmsw₁ t).trans
-      (ihms t (hms₂d t) hΔ hσ (hmsw₁ t).right (hmsw₂ t).right)
-    have hminsE t c := (hminsw₁ t c).trans
-      (ihmins t c (hmins₂d t c) hΔ hσ (hminsw₁ t c).right (hminsw₂ t c).right)
+    have hmsE (t) : E.2[Δ] ⊢ w_ms₁ t ≡ (ms'₂ t).subst σ₂ :
+        E.2.allMotiveType ‹Head E.1 (Sig.inductive _)› (fun i => ⟦‹Fin _ → RawLevel ℓ› i⟧) w_ps₁ ⟦‹RawLevel ℓ›⟧ t := by
+      cases t with
+      | inl t =>
+        exact (hmsw₁ (.inl t)).trans
+          (ihms t (hms₂d t) hΔ hσ (hmsw₁ (.inl t)).right (hmsw₂ (.inl t)).right)
+      | inr a => exact Fin.elim0 (a.cast h0)
+    have hminsE (t) (c) : E.2[Δ] ⊢ w_mins₁ t c ≡ (mins'₂ t c).subst σ₂ :
+        E.2.allCaseFnType ‹Head E.1 (Sig.inductive _)› (fun i => ⟦‹Fin _ → RawLevel ℓ› i⟧) w_ps₁ w_ms₁ t c := by
+      cases t with
+      | inl t =>
+        exact (hminsw₁ (.inl t) c).trans
+          (ihmins t c (hmins₂d t c) hΔ hσ (hminsw₁ (.inl t) c).right (hminsw₂ (.inl t) c).right)
+      | inr a => exact Fin.elim0 (a.cast h0)
     have hisE i := (hisw₁ i).trans
       (ihis i (his₂d i) hΔ hσ (hisw₁ i).right (hisw₂ i).right)
     have hmajE := hmajw₁.trans (ihmaj hmaj₂d hΔ hσ hmajw₁.right hmajw₂.right)
     have hleft := Defeq.recrDF hallowed hpsw₁ hmsw₁ hminsw₁ hisw₁ hmajw₁ hresw₁
     have hright := Defeq.recrDF hallowed hpsE hmsE hminsE hisE hmajE
-      (hB.motiveResult_congr hΔ hpsE hmsE hisE hmajE)
+      (hB.motiveResult_congr (.inl _) hΔ hpsE (hmsE (.inl _)) hisE hmajE)
     exact Defeq.retype hE hΔ (hleft.symm.trans hright) he₁
   | quot hη hl _ _ ihα ihr =>
     have .quot hη₂ hl₂ hα₂ hr₂ := h₂

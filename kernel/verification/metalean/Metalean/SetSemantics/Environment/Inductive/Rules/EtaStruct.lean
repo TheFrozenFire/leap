@@ -95,7 +95,7 @@ theorem ctorResult_of_mem_sortValue {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
 section
 
 variable (hdecl : SemDecls E₁ ε₁ ![])
-  (hrule : SemDeclRules E₁ ε₁ ![]) (hE : EnvWF E₁) (hB : InductiveWF E₁ I)
+  (hrule : SemDeclRules E₁ ε₁ ![]) (hE : EnvWF E₁) (hB : InductiveBlockWF E₁ I)
 include hdecl hrule hB
 
 section
@@ -161,8 +161,8 @@ theorem projTerm_denotes_field
     (hsorts₂ : ∀ target vps vis,
       ε₂ (.ind η target ls vps vis) = model.toModel.sortValue target vps vis)
     (hrecr₂ : ∀ target l vps vms vmins vis vmaj,
-      ε₂ (.recr η target ls l vps vms vmins vis vmaj) =
-        model.recLeaf target l (RecSlots.mk vps vms vmins vis vmaj))
+      ε₂ (.recr η (.inl target) ls l vps vms vmins vis vmaj) =
+        model.recLeaf target l (RecSlots.mk (s := .inl target) vps vms vmins vis vmaj))
     (hlevel : model.toModel.level ≠ 0)
     {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} (hstruct : (I.map total.sigs).IsStructure s c)
     (vis : Slots (ι.nindices s)) (f : Fin (ι.ctors s c).nfields)
@@ -193,9 +193,9 @@ theorem projTerm_denotes_field
     let mot := hstruct.projectionMotives η ls ps₁ f
     let vms := (ε₂[γ₁]⟦mot ·⟧)
     let vmins := (ε₂[γ₁]⟦hstruct.projectionCases η ls ps₁ f mot · ·⟧)
-    have hmotive : [zf|$(vms s) vis... major] = ε₂[γ₁]⟦hstruct.projType η ls ps₁ f maj₁⟧ := by
+    have hmotive : [zf|$(vms (.inl s)) vis... major] = ε₂[γ₁]⟦hstruct.projType η ls ps₁ f maj₁⟧ := by
       rw [Aczel.apps_of_zero (Fin.eq_zero_of_isEmpty hstruct.no_indices)]
-      change Aczel.app ε₂[γ₁]⟦hstruct.projectionMotives η ls ps₁ f s⟧ major = _
+      change Aczel.app ε₂[γ₁]⟦hstruct.projectionMotives η ls ps₁ f (.inl s)⟧ major = _
       rw [hstruct.projectionMotives_self, Expr.denote,
         show ε₂[γ₁]⟦.ind η s ls ps₁ hstruct.indices⟧ = model.toModel.sortValue s vps vis from by
           rw [Expr.denote, hsorts₂]
@@ -204,8 +204,8 @@ theorem projTerm_denotes_field
       simp [Expr.inst, Expr.wk_subst_extend]
     have hord := (model.ctors s c).source.ordinary.realizes.mapInst total hatoms
     simp at hord
-    have hcase : [zf|$(vmins s c) vfds...] = vfds f := by
-      change Aczel.apps ε₂[γ₁]⟦hstruct.projectionCases η ls ps₁ f mot s c⟧ vfds = _
+    have hcase : [zf|$(vmins (.inl s) c) vfds...] = vfds f := by
+      change Aczel.apps ε₂[γ₁]⟦hstruct.projectionCases η ls ps₁ f mot (.inl s) c⟧ vfds = _
       rw [hstruct.projectionCases_self]
       have hden := hord.denotes_fold_subst Expr.lam Aczel.lam (fun _ _ _ => rfl)
         (fun _ _ _ h => Aczel.lam_congr h) ps₁ γ₁ vps hvps rfl
@@ -229,14 +229,15 @@ theorem projTerm_denotes_field
       change ε₂[γ₁]⟦maj₁⟧ = _
       rw [← hrebuild, ctorResult, propVal_of_ne_zero hlevel]
     have happly : (model.codeOf s c).applyMinor model.toModel.level ∅ vps
-        (vmins s c) args = vfds f := by
+        (vmins (.inl s) c) args = vfds f := by
       dsimp only [args, ctorArgs]
       rw [(model.codeOf s c).applyMinor_pack (model.toModel.block vps) ∅
         model.toModel.level vps vfds hstruct.recursive hstruct.no_recursive.elim,
         Aczel.apps_of_zero (Fin.eq_zero_of_isEmpty hstruct.no_recursive),
         Aczel.apps_of_zero (Fin.eq_zero_of_isEmpty hstruct.no_recursive), hcase]
     have hiota := recGraph_iota_of_empty (model.mapsTo vps)
-      (motive := model.recrCaseMotive vps vms) (minors := vmins) hargs
+      (motive := model.recrCaseMotive vps (fun t => vms (.inl t)))
+      (minors := fun t c => vmins (.inl t) c) hargs
       (by
         rw [happly, htarget, entry_eq, ← hmajor, recrCaseMotive,
           fibre_bundleMotive_typed s vis hmajMem₁, hmotive]
@@ -244,12 +245,12 @@ theorem projTerm_denotes_field
     rw [happly, htarget, entry_eq, ← hmajor] at hiota
     rw [hstruct.projTerm_eq_recr, Expr.denote, hrecr₂,
       show (ε₂[γ₁]⟦hstruct.indices ·⟧) = vis from funext hstruct.no_indices.elim, recLeaf]
-    change propVal (u.eval ![]) (app (model.recrGraph s (RecSlots.mk vps vms vmins vis major))
-      (model.recrState s (RecSlots.mk vps vms vmins vis major))) = _
+    change propVal (u.eval ![]) (app (model.recrGraph s (RecSlots.mk (s := .inl s) vps vms vmins vis major))
+      (model.recrState s (RecSlots.mk (s := .inl s) vps vms vmins vis major))) = _
     rw [recrState, recrMajorOf, propGet_of_ne_zero hlevel]
-    change propVal (u.eval ![]) (app (model.recrGraph s (RecSlots.mk vps vms vmins vis major))
+    change propVal (u.eval ![]) (app (model.recrGraph s (RecSlots.mk (s := .inl s) vps vms vmins vis major))
       (pair (sortKey s.val (encode vis)) major)) = _
-    rw [show app (model.recrGraph s (RecSlots.mk vps vms vmins vis major))
+    rw [show app (model.recrGraph s (RecSlots.mk (s := .inl s) vps vms vmins vis major))
         (pair (sortKey s.val (encode vis)) major) = vfds f from hiota]
     exact propVal_eq_self_of_mem htyped.2 htyped.1
 
@@ -262,8 +263,8 @@ theorem etaStructRuleSound
     (hctors : ∀ s c vps vfds vrecFds,
       ε₂ (.ctor η s c ls vps vfds vrecFds) = model.ctorResult s c vps vfds vrecFds)
     (hrecr : ∀ s l vps vms vmins vis vmaj,
-      ε₂ (.recr η s ls l vps vms vmins vis vmaj) =
-        model.recLeaf s l (RecSlots.mk vps vms vmins vis vmaj))
+      ε₂ (.recr η (.inl s) ls l vps vms vmins vis vmaj) =
+        model.recLeaf s l (RecSlots.mk (s := .inl s) vps vms vmins vis vmaj))
     {n : Nat}
     {γ : Slots n} {s : Fin ι.nsorts}
     {c : Fin (ι.nctors s)} {ps : Fin ι.nparams → Expr ζ₂ 0 n}

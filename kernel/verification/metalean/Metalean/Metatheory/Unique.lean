@@ -43,10 +43,12 @@ theorem const {kind : ConstKind} {k : Nat} {η : Head ζ (.const kind k)}
 section
 
 variable {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts}
+  {s' : ι.SortIdx}
   {c : Fin (ι.nctors s)} {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
-  {ps : Fin ι.nparams → Expr ζ ℓ n} {ms : Fin ι.nsorts → Expr ζ ℓ n}
-  {mins : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ ℓ n}
-  {is : Fin (ι.nindices s) → Expr ζ ℓ n} {maj : Expr ζ ℓ n}
+  {ps : Fin ι.nparams → Expr ζ ℓ n} {ms : ι.SortIdx → Expr ζ ℓ n}
+  {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n}
+  {is : Fin (ι.nindices s) → Expr ζ ℓ n}
+  {is' : Fin (ι.allNindices s') → Expr ζ ℓ n} {maj : Expr ζ ℓ n}
   {fds : Fin (ι.ctors s c).nfields → Expr ζ ℓ n}
   {recFds : Fin (ι.ctors s c).nrecFields → Expr ζ ℓ n}
 
@@ -63,7 +65,7 @@ theorem ctor :
     (ht.trans (.ofDefEq hresult)).symm
 
 theorem recr :
-    E[Γ] ⊢ .recr η s ls l ps ms mins is maj !: Inductive.motiveResult (ms s) is maj :=
+    E[Γ] ⊢ .recr η s' ls l ps ms mins is' maj !: Inductive.motiveResult (ms s') is' maj :=
   fun hc =>
     have ⟨_, _, _, _, _, _, _, _, _, _, _, hresult, ht⟩ := Defeq.recr_inv hc
     (ht.trans (.ofDefEq hresult)).symm
@@ -192,14 +194,15 @@ theorem Defeq.uniqTy :
     rw [Ctx.get_last] at hvar
     exact ⟨lam hΓ ht (app (Expr.inst_wkFrom_last _) hE hΓt (ihfn hΓt).1 hvar), (ihe hΓ).1⟩
   | proofIrrel _ _ _ _ ih₁ ih₂ => exact ⟨(ih₁ hΓ).1, (ih₂ hΓ).1⟩
-  | iota _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihlhs ihrhs => exact ⟨(ihlhs hΓ).1, (ihrhs hΓ).1⟩
-  | etaStruct _ _ _ _ _ ihmaj ihrebuild => exact ⟨(ihrebuild hΓ).1, (ihmaj hΓ).1⟩
+  | iota _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihlhs ihrhs => exact ⟨(ihlhs hΓ).1, (ihrhs hΓ).1⟩
+  | auxIota _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihlhs ihrhs => exact ⟨(ihlhs hΓ).1, (ihrhs hΓ).1⟩
+  | etaStruct _ _ _ _ _ _ ihmaj ihrebuild => exact ⟨(ihrebuild hΓ).1, (ihmaj hΓ).1⟩
   | quotDF => exact ⟨quot, quot⟩
   | quotMkDF hα hr => exact ⟨quotMk, conv (.quotDF hα hr) quotMk⟩
   | quotLiftDF _ _ hβ => exact ⟨quotLift, conv hβ quotLift⟩
   | quotIndDF _ _ _ _ _ hresult => exact ⟨quotInd, conv hresult quotInd⟩
-  | quotIota _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihlhs ihrhs => exact ⟨(ihlhs hΓ).1, (ihrhs hΓ).1⟩
-  | delta _ _ _ ihvalue => exact ⟨const, (ihvalue hΓ).1⟩
+  | quotIota _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihlhs ihrhs => exact ⟨(ihlhs hΓ).1, (ihrhs hΓ).1⟩
+  | delta _ _ _ _ ihvalue => exact ⟨const, (ihvalue hΓ).1⟩
 
 theorem TypeEq.sort_uniq :
     EnvWF E →
