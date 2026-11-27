@@ -199,9 +199,6 @@ impl<C: Core> Elab<C> {
             return Ok(self.m.st().sort(u));
         }
         // `expandParen`, `expandTuple` and `expandTypeAscription`: `·` functions (`expandCDot?`) and pairs.
-        if k == kk.tuple {
-            return self.elab_tuple(stx, expected);
-        }
         if k == kk.paren || k == kk.type_ascription {
             return self.elab_paren_or_ascription(stx, expected);
         }
@@ -686,31 +683,6 @@ impl<C: Core> Elab<C> {
             stx.args().iter().map(|a| self.cdot_go(a, info, scope, binders)).collect::<R<Vec<_>>>()?
         };
         Ok(Syntax::node(k, args))
-    }
-
-    /// Lean's `expandTuple`: `()` is `Unit.unit`, `(a, b, c)` is `Prod.mk a (Prod.mk b c)` (`mkPairs`), a `·` function
-    /// of it when it has `·`s for its hygiene info.
-    fn elab_tuple(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let t = self.expand_tuple(stx)?;
-        self.elab_term(&t, expected, true, true)
-    }
-
-    /// Lean's `expandTuple` as syntax: `Unit.unit`, or the pairs (`mkPairs`), a `·` function of them when they have
-    /// `·`s for the tuple's hygiene info.
-    pub(super) fn expand_tuple(&mut self, stx: &Syntax) -> R<Syntax> {
-        let opt = stx.arg(1);
-        if opt.nargs() == 0 {
-            return Ok(self.quoted_global("Unit.unit"));
-        }
-        let mut elems = vec![opt.arg(0)];
-        elems.extend(opt.arg(2).args().iter().filter(|a| a.atom_val().is_none()).cloned());
-        let mk = self.quoted_global("Prod.mk");
-        let mut acc = elems.pop().expect("a tuple element");
-        while let Some(e) = elems.pop() {
-            acc = Syntax::node(self.k.app, vec![mk.clone(), Syntax::node(self.k.null, vec![e, acc])]);
-        }
-        let info = self.hygiene_info_of(&stx.arg(0));
-        Ok(self.expand_cdot(&acc, info)?.unwrap_or(acc))
     }
 
     /// `h ▸ e`: rewrite with the equation `h` (Lean's `elabSubst`).

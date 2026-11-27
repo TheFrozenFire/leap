@@ -200,7 +200,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn elab_term_scopes(&mut self, stx: &crate::syntax::Syntax) {
         self.fresh_macro_scope();
         let k = &self.k;
-        if [k.forall, k.paren, k.show, k.struct_inst, k.tuple, k.type_ascription, k.fun_, k.explicit].contains(&stx.kind()) {
+        if [k.forall, k.paren, k.show, k.struct_inst, k.type_ascription, k.fun_, k.explicit].contains(&stx.kind()) {
             self.fresh_macro_scope();
         }
     }

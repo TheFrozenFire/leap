@@ -109,7 +109,11 @@ impl<C: Core> Elab<C> {
             }
             return Some(r);
         }
-        if k == self.k.paren || k == self.k.tuple || k == self.k.type_ascription {
+        if k == self.k.tuple {
+            let scope = self.fresh_macro_scope();
+            return Some(self.tuple_macro(stx, scope).map(Some));
+        }
+        if k == self.k.paren || k == self.k.type_ascription {
             self.fresh_macro_scope();
             return Some(self.paren_macro(stx));
         }
@@ -221,13 +225,27 @@ impl<C: Core> Elab<C> {
         Ok(Some(Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf])))
     }
 
-    /// Lean's `expandParen`, `expandTuple` and `expandTypeAscription`: `(e)` is `e`, `(a, b)` is `Prod.mk a b`, and
-    /// each is a `·` function when its `·`s are its own (`expandCDot?`); `(e : T)` expands only then.
+    /// Lean's `expandTuple`: `()` becomes `Unit.unit`, or `mkPairs` builds the tuple using `Prod.mk`
+    /// in the macro's scope. The resulting syntax may then become a `·` function.
+    fn tuple_macro(&mut self, stx: &Syntax, scope: u64) -> R<Syntax> {
+        let elements = stx.arg(1);
+        if elements.nargs() == 0 {
+            return Ok(self.core_macro_global(scope, "Unit.unit"));
+        }
+        let mut elems = vec![elements.arg(0)];
+        elems.extend(elements.arg(2).args().iter().filter(|a| a.atom_val().is_none()).cloned());
+        let mk = self.core_macro_global(scope, "Prod.mk");
+        let mut acc = elems.pop().expect("a tuple element");
+        while let Some(e) = elems.pop() {
+            acc = self.core_macro_app(mk.clone(), vec![e, acc]);
+        }
+        let info = self.hygiene_info_of(&stx.arg(0));
+        Ok(self.expand_cdot(&acc, info)?.unwrap_or(acc))
+    }
+
+    /// Lean's `expandParen` and `expandTypeAscription`: a term with its own `·`s becomes a function.
     fn paren_macro(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
         let k = stx.kind();
-        if k == self.k.tuple {
-            return self.expand_tuple(stx).map(Some);
-        }
         let info = self.hygiene_info_of(&stx.arg(0));
         let e = self.expand_cdot(&stx.arg(1), info)?;
         if k == self.k.paren {

@@ -1806,7 +1806,7 @@ impl<C: Core> Elab<C> {
         match self.lean_meta_expand_dependency_macro(stx) {
             Some(Ok(x)) => Ok(Some(x)),
             Some(Err(e)) => Err(e),
-            None if k == self.k.assumption_term => self.lean_meta_expand_imported_macro(stx).transpose(),
+            None if k == self.k.assumption_term || k == self.k.tuple => self.lean_meta_expand_imported_macro(stx).transpose(),
             None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
             None if k == self.k.struct_inst => self.struct_inst_macro(stx),
             None if k == self.k.show_term => {
