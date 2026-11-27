@@ -31,7 +31,7 @@ rm -f "$out"/*.ended
 part toolchain '' REMOTE_EXCLUSIVE=1 &
 part core '' REMOTE_EXCLUSIVE=1 &
 part lean core REMOTE_TYPE=xlarge &
-part mathlib toolchain REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" &
+part mathlib leap REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" &
 part compstark-deps mathlib REMOTE_TYPE=xlarge &
 wait
 for p in "${parts[@]}"; do

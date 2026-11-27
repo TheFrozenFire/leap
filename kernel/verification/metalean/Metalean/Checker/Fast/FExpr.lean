@@ -864,27 +864,28 @@ judgement Denotes {ℓ : Nat} (E : Σ ζ, Env ζ) :
     (.ctor η s' c' (⟦ls' ·⟧) ps' fds' recFds')
 
   E.1.lookup pos = some ⟨.inductive ι, η⟩
+  ι.nnested = 0
   s'.val = s
   ∀ i, FLevel.Denotes (ls[i.val]'(hls.symm ▸ i.isLt)) (ls' i)
   FLevel.Denotes l l'
   ∀ p, Denotes E k (ps[p.val]'(hps.symm ▸ p.isLt)) (ps' p)
-  ∀ t, Denotes E k (ms[t.val]'(hms.symm ▸ t.isLt)) (ms' t)
-  ∀ t c, Denotes E k
+  ∀ t : Fin ι.nsorts, Denotes E k (ms[t.val]'(hms.symm ▸ t.isLt)) (ms' (.inl t))
+  ∀ (t : Fin ι.nsorts) (c : Fin (ι.nctors t)), Denotes E k
     (mins[(Fin.encodeSigma ι.nctors ⟨t, c⟩).val]'
       (hmins.symm ▸ (Fin.encodeSigma ι.nctors ⟨t, c⟩).isLt))
-    (mins' t c)
+    (mins' (.inl t) c)
   ∀ i, Denotes E k (is[i.val]'(his.symm ▸ i.isLt)) (is' i)
   Denotes E k maj maj'
   ──────────────────── recr {n k pos s : Nat} {ι : IndSig} {η : Head E.1 (.inductive ι)}
     {s' : Fin ι.nsorts} {ls : Array FLevel} {ls' : Fin ι.nlevels → RawLevel ℓ} {l : FLevel}
     {l' : RawLevel ℓ} {ps ms mins is : Array FExpr} {maj : FExpr}
-    {ps' : Fin ι.nparams → Expr E.1 ℓ n} {ms' : Fin ι.nsorts → Expr E.1 ℓ n}
-    {mins' : (t : Fin ι.nsorts) → Fin (ι.nctors t) → Expr E.1 ℓ n}
+    {ps' : Fin ι.nparams → Expr E.1 ℓ n} {ms' : ι.SortIdx → Expr E.1 ℓ n}
+    {mins' : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr E.1 ℓ n}
     {is' : Fin (ι.nindices s') → Expr E.1 ℓ n} {maj' : Expr E.1 ℓ n} (hls : ls.size = ι.nlevels)
     (hps : ps.size = ι.nparams) (hms : ms.size = ι.nsorts) (hmins : mins.size = Fin.sum ι.nctors)
     (his : is.size = ι.nindices s')
   Denotes E k (.recr pos s ls l ps ms mins is maj)
-    (.recr η s' (⟦ls' ·⟧) ⟦l'⟧ ps' ms' mins' is' maj')
+    (.recr η (.inl s') (⟦ls' ·⟧) ⟦l'⟧ ps' ms' mins' is' maj')
 
   E.1.lookup pos = some ⟨.quot, η⟩
   FLevel.Denotes l l'

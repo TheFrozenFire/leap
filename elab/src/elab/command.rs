@@ -986,7 +986,7 @@ impl<C: Core> Elab<C> {
             el.exported
         };
         let private_proof = async_theorem && export == crate::modules::Exported::Absent;
-        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export);
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export, None);
         let mut consts = Vec::new();
         let aux = self.aux_decls.take();
         for (i, a) in aux.iter().enumerate() {
@@ -1002,7 +1002,7 @@ impl<C: Core> Elab<C> {
             } else {
                 a.exported
             };
-            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, export));
+            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, export, a.kernel_replacement.as_deref().cloned()));
         }
         if el.aux_before >= aux.len() {
             consts.push(main);
@@ -1011,7 +1011,7 @@ impl<C: Core> Elab<C> {
         // the auxiliary declarations made on the branch, with itself.
         if let Some(start) = self.proof_branch_starts.remove(&name) && self.branch_decls.contains(&name) {
             let published = self.effects.consts.get(start..).unwrap_or_default().iter().map(|c| c.name);
-            let made = consts.iter().map(|(c, _)| c.name).filter(|&n| n == name || self.branch_decls.contains(&n));
+            let made = consts.iter().map(|(c, _, _)| c.name).filter(|&n| n == name || self.branch_decls.contains(&n));
             self.proof_branches.insert(name, published.chain(made).collect());
         }
         self.commit_aux_info();
@@ -1022,7 +1022,7 @@ impl<C: Core> Elab<C> {
             if d.kind() == me.k.instance { d.arg(3).arg(0) } else if d.kind() == me.k.example { d.arg(0) } else { d.arg(1) }
         };
         let main_id = decl_id(self, &commands[0]);
-        for (c, e) in consts {
+        for (c, e, replacement) in consts {
             // A declaration of the block at its identifier, an auxiliary one where it was made.
             let reference = match names.iter().position(|&n| n == c.name) {
                 Some(i) => decl_id(self, &commands[i]),
@@ -1032,7 +1032,7 @@ impl<C: Core> Elab<C> {
                 me.note_added(c.name);
                 Ok(())
             })?;
-            self.publish_decl(c, e)?;
+            self.publish_decl(c, e, replacement)?;
         }
         // Attributes run on the main branch, without the realizations known only on the proof branch.
         self.branch_realized.retain(|n| !self.async_realized.contains(n));
@@ -1450,7 +1450,7 @@ impl<C: Core> Elab<C> {
         // `elabInductiveViews` adds the block and its constructions at the first type's view.
         let view_ref = view_ref.clone();
         self.warn_if_uses_sorry(&view_ref, &block.iter().collect::<Vec<_>>())?;
-        if let Err(e) = self.declare_inductive(&block) {
+        if let Err(e) = self.declare_inductive(&block, crate::env::NestedRecursors::Elaborator) {
             // `addDecl` throws the kernel's exception (`KernelException.toMessageData`), from its report in a file
             // build.
             let report = self.m.take_kernel_report();
@@ -2232,10 +2232,21 @@ impl<C: Core> Elab<C> {
 
     /// Commit a declaration or a pending auxiliary in dependency order. A realization queued with
     /// local auxiliaries has the same import and namespace behavior as one published immediately.
-    fn publish_decl(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
+    pub(super) fn publish_decl(
+        &mut self, mut c: crate::env::Const, exported: crate::modules::Exported,
+        replacement: Option<crate::env::Const>,
+    ) -> R<()> {
         let name = c.name;
         let branch = self.branch_decls.remove(&name);
-        let refusal = if let Some((message, info)) = self.native_decl_term_refusal(&c)? {
+        let mut preliminary = None;
+        let refusal = if let Some(axiom) = &replacement {
+            let st = self.m.st_ref();
+            if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
+                preliminary = Some(self.preliminary_decl_info(&c)?);
+                c = axiom.clone();
+            }
+            None
+        } else if let Some((message, info)) = self.native_decl_term_refusal(&c)? {
             let (preliminary, fallback, replacement) = self.provisional_malformed_const(&c);
             c = preliminary;
             Some((message, info, fallback, replacement))
@@ -2250,12 +2261,25 @@ impl<C: Core> Elab<C> {
         if !branch {
             self.register_name_prefixes(name)?;
         }
+        if let Some(axiom) = replacement {
+            self.keep_refused_kernel_form(axiom);
+            if let Some(info) = preliminary {
+                self.retain_preliminary_decl(name, info, exported)?;
+            }
+        }
         if let Some((message, info, fallback, replacement)) = refusal {
             self.retain_preliminary_decl(name, info, exported)?;
             if self.in_example {
                 if !self.suppressed_decls.contains(&name) {
                     let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
-                    self.log_at(&reference, super::log::Severity::Error, format!("(kernel) {message}").into())?;
+                    let log = |me: &mut Self| {
+                        me.log_at(&reference, super::log::Severity::Error, format!("(kernel) {message}").into())
+                    };
+                    if self.m.opts().elab_async {
+                        self.in_task_log(log)?;
+                    } else {
+                        log(self)?;
+                    }
                 }
             } else {
                 self.m.kernel_refuse(name, message, fallback, replacement);
@@ -2279,7 +2303,7 @@ impl<C: Core> Elab<C> {
             let name = a.name;
             let c = crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
             self.note_added(c.name);
-            self.publish_decl(c, a.exported)?;
+            self.publish_decl(c, a.exported, a.kernel_replacement.map(|axiom| *axiom))?;
         }
         Ok(())
     }
@@ -2974,7 +2998,11 @@ impl<C: Core> Elab<C> {
             for a in made {
                 let kind = a.const_kind(a.value);
                 let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: a.unsafe_ };
-                self.add_derived(c, a.exported, &[])?;
+                if let Some(axiom) = a.kernel_replacement {
+                    self.publish_decl(c, a.exported, Some(*axiom))?;
+                } else {
+                    self.add_derived(c, a.exported, &[])?;
+                }
             }
             let mut vars = std::mem::take(&mut self.scope.vars);
             self.variable_uids(&mut vars[first_new..]);

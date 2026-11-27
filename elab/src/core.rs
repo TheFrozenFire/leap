@@ -74,6 +74,10 @@ pub trait Core: 'static {
     fn fresh_name(&mut self, base: &str) -> Name;
     /// A constant visible to the elaborator (not the declaration being elaborated).
     fn find(&self, n: Name) -> Option<&Const>;
+    /// The same lookup in the kernel's environment, including kernel-only installations.
+    fn find_kernel(&self, n: Name) -> Option<&Const>;
+    /// Whether installation `i` is kernel-only in the current module.
+    fn is_kernel_only(&self, i: usize) -> bool;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
     fn is_hidden(&self, n: Name) -> bool;
     /// See `Meta::branch_hides`.
@@ -158,7 +162,7 @@ pub trait Core: 'static {
     /// Lean's `addDecl` of an inductive block (its types and constructors): checked by the kernel at once, then its
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
-    fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String>;
+    fn declare_inductive(&mut self, block: &[Const], nested: crate::env::NestedRecursors) -> Result<(), String>;
     /// Lean's `computeSynthOrder` of the instance `decl` (see `Meta::compute_synth_order`).
     fn compute_synth_order(&mut self, decl: Name, strict: bool, trace: bool) -> R<crate::meta::synth_order::SynthOrder>;
     /// Lean's synchronous `addDecl` check of declarations a command publishes next, with a kernel attached: checked
@@ -168,6 +172,9 @@ pub trait Core: 'static {
     }
     /// Check and keep a batch. An explicit mutual block contains precisely the submitted definitions.
     fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool) -> R<()>;
+    /// Check a declaration against its live auxiliary prefix without publishing either. The auxiliary
+    /// declarations are still owned by the surrounding term elaboration.
+    fn check_staged_declaration_batch(&mut self, prefix: &[&Const], cs: &[&Const], mutual: bool) -> R<()>;
     /// Take back declarations `check_declarations` checked that will not be published.
     fn retract_declarations(&mut self, names: &[Name]) -> R<()>;
     /// The current module's constants `names`, which Lean code that went back from their environments declares again:
@@ -618,6 +625,8 @@ pub trait Core: 'static {
     fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)>;
     /// The header Lean's import gives module `module`, when the modules are known.
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader>;
+    /// Module `module` imports at the server level when `server` holds (`Modules::set_server_level`).
+    fn set_server_level(&mut self, module: Name, server: bool);
     /// Whether a module the current one imports exportedly declares namespace `n` (`registerNamespace`'s check: the
     /// namespace's visibility is public).
     fn namespace_exported(&mut self, n: Name) -> bool;
@@ -713,6 +722,12 @@ impl Core for Meta {
     }
     fn find(&self, n: Name) -> Option<&Const> {
         Meta::find(self, n)
+    }
+    fn find_kernel(&self, n: Name) -> Option<&Const> {
+        Meta::find_kernel(self, n)
+    }
+    fn is_kernel_only(&self, i: usize) -> bool {
+        Meta::is_kernel_only(self, i)
     }
     fn const_kind(&self, n: Name) -> Option<&Kind> {
         Meta::const_kind(self, n)
@@ -908,8 +923,8 @@ impl Core for Meta {
     fn compute_synth_order(&mut self, decl: Name, strict: bool, trace: bool) -> R<crate::meta::synth_order::SynthOrder> {
         Meta::compute_synth_order(self, decl, strict, trace)
     }
-    fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
-        Meta::declare_inductive(self, block)
+    fn declare_inductive(&mut self, block: &[Const], nested: crate::env::NestedRecursors) -> Result<(), String> {
+        Meta::declare_inductive(self, block, nested)
     }
     fn retract_declarations(&mut self, names: &[Name]) -> R<()> {
         if let Some(kernel) = self.kernel.as_mut() {
@@ -943,6 +958,14 @@ impl Core for Meta {
             self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
         kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual).map_err(crate::meta::Ex::error)
+    }
+    fn check_staged_declaration_batch(&mut self, prefix: &[&Const], cs: &[&Const], mutual: bool) -> R<()> {
+        self.select_kernel_branch();
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
+        let pending = self.kernel_pending.iter().map(|&n| {
+            self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+        }).collect::<R<Vec<_>>>()?;
+        kernel.probe_declarations(&mut self.st, &self.env, &pending, prefix, cs, mutual).map_err(crate::meta::Ex::error)
     }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
@@ -1830,6 +1853,11 @@ impl Core for Meta {
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader> {
         let modules = self.modules.as_ref()?;
         Some(modules.header(modules.index(module)?))
+    }
+    fn set_server_level(&mut self, module: Name, server: bool) {
+        let modules = self.modules.as_mut().expect("the build's modules");
+        let m = modules.index(module).expect("a module of the build");
+        modules.set_server_level(m, server);
     }
     fn module_of(&self, n: Name) -> Option<Name> {
         let modules = self.modules.as_ref()?;

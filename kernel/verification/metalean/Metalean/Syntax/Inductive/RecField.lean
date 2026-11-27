@@ -14,9 +14,10 @@ namespace Metalean
 open CategoryTheory
 
 variable {ζ₁ ζ₂ : Sigs} {ℓ ℓ' n nfields arity : Nat}
-  {ι : IndSig} {target : Fin ι.nsorts}
+  {ι : IndSig} {target : ι.SortIdx}
 
 variable (fd : RecField ζ₁ ι nfields arity target)
+  (I : Inductive ζ₁ ι)
   (pre : ζ₁ ⟶ ζ₂)
   (η : Head ζ₁ (.inductive ι))
   (ls : Fin ι.nlevels → Level ℓ)
@@ -32,8 +33,8 @@ def instantiatedTelescope :
   Ctx.substN fieldSubst arity fd.tele{ls}
 
 def instantiatedIndices :
-    Fin (ι.nindices target) → Expr ζ₁ ℓ (n + arity) :=
-  fun i => (fd.indices i){ls}.subst (fieldSubst.liftN arity)
+    Fin (ι.allNindices target) → Expr ζ₁ ℓ (n + arity) :=
+  fun i => ((fd.indices i).instSelf η){ls}.subst (fieldSubst.liftN arity)
 
 @[simp] theorem instantiatedTelescope_id :
     fd.instantiatedTelescope ls Subst.id = fd.tele{ls} :=
@@ -41,14 +42,14 @@ def instantiatedIndices :
   (Ctx.substFunctor _).map_id_apply _ _
 
 @[simp] theorem instantiatedIndices_id :
-    fd.instantiatedIndices ls Subst.id = fd.indices{ls} := by
+    fd.instantiatedIndices η ls Subst.id = fun i => ((fd.indices i).instSelf η){ls} := by
   funext i
   simp [instantiatedIndices]
 
 def instantiatedType : Expr ζ₁ ℓ n :=
   Ctx.pi
-    (.ind η target ls (fun i => (ps i).wkN arity)
-      (fd.instantiatedIndices ls σ))
+    (I.sortType η target ls (fun i => (ps i).wkN arity)
+      (fd.instantiatedIndices η ls σ))
     (fd.instantiatedTelescope ls σ)
 
 @[simp] theorem instantiatedTelescope_map
@@ -59,24 +60,52 @@ def instantiatedType : Expr ζ₁ ℓ n :=
   (Ctx.map_substN pre fieldSubst arity _).trans
     (congrArg (Ctx.substN _ _) (Ctx.map_instL pre ls fd.tele))
 
+@[simp] theorem instantiatedIndices_map
+    (fd : RecField ζ₁ ι nfields arity target)
+    (η : Head ζ₁ (.inductive ι))
+    (ls : Fin ι.nlevels → Level ℓ) (fieldSubst : Subst ζ₁ ℓ (ι.nparams + nfields) n)
+    (i : Fin (ι.allNindices target)) :
+    (fd.instantiatedIndices η ls fieldSubst i).map pre =
+      (fd.map pre).instantiatedIndices (η.map pre) ls (fieldSubst.map pre) i := by
+  simp only [instantiatedIndices, Expr.map_subst, Expr.map_instL, Expr.map_instSelf,
+    Subst.map_liftN]
+  rfl
+
 theorem instantiatedType_of_arity_eq_zero
     (h : arity = 0)
+    (I : Inductive ζ₁ ι)
     (η : Head ζ₁ (.inductive ι))
     (ls : Fin ι.nlevels → Level ℓ)
     (ps : Fin ι.nparams → Expr ζ₁ ℓ n)
     (σ : Subst ζ₁ ℓ (ι.nparams + nfields) n) :
-    ∃ is : Fin (ι.nindices target) → Expr ζ₁ ℓ n,
-      fd.instantiatedType η ls ps σ = .ind η target ls ps is := by
+    ∃ is : Fin (ι.allNindices target) → Expr ζ₁ ℓ n,
+      fd.instantiatedType I η ls ps σ = I.sortType η target ls ps is := by
   subst h
-  exact ⟨fd.instantiatedIndices ls σ, by simp! [instantiatedType, instantiatedTelescope]⟩
+  exact ⟨fd.instantiatedIndices η ls σ, by simp! [instantiatedType, instantiatedTelescope]⟩
+
+theorem instantiatedType_of_arity_eq_zero_primary {s₀ : Fin ι.nsorts}
+    (fd : RecField ζ₁ ι nfields arity (.inl s₀))
+    (h : arity = 0)
+    (I : Inductive ζ₁ ι)
+    (η : Head ζ₁ (.inductive ι))
+    (ls : Fin ι.nlevels → Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ₁ ℓ n)
+    (σ : Subst ζ₁ ℓ (ι.nparams + nfields) n) :
+    ∃ is : Fin (ι.nindices s₀) → Expr ζ₁ ℓ n,
+      fd.instantiatedType I η ls ps σ = .ind η s₀ ls ps is :=
+  fd.instantiatedType_of_arity_eq_zero h I η ls ps σ
 
 @[simp] theorem instantiatedType_map :
-    (fd.instantiatedType η ls ps σ).map pre =
-      (fd.map pre).instantiatedType (η.map pre) ls
+    (fd.instantiatedType I η ls ps σ).map pre =
+      (fd.map pre).instantiatedType (I.map pre) (η.map pre) ls
         (fun i => (ps i).map pre) (σ.map pre) := by
   refine (Ctx.map_pi pre _ _).trans (congrArg₂ Ctx.pi ?_ ?_)
-  · simp [instantiatedIndices]
-    rfl
+  · rw [Inductive.sortType_map]
+    congr 1
+    · funext i
+      exact Expr.map_wkN pre (ps i) arity
+    · funext i
+      exact instantiatedIndices_map pre fd η ls σ i
   · exact instantiatedTelescope_map pre fd ls σ
 
 @[simp] theorem instantiatedTelescope_instL :
@@ -84,14 +113,14 @@ theorem instantiatedType_of_arity_eq_zero
       fd.instantiatedTelescope ls{ls'} fieldSubst{ls'} := by
   simp [instantiatedTelescope, InstLevel.inst_tuple]
 
-@[simp] theorem instantiatedIndices_instL (i : Fin (ι.nindices target)) :
-    (fd.instantiatedIndices ls fieldSubst i){ls'} =
-      fd.instantiatedIndices ls{ls'} fieldSubst{ls'} i := by
+@[simp] theorem instantiatedIndices_instL (i : Fin (ι.allNindices target)) :
+    (fd.instantiatedIndices η ls fieldSubst i){ls'} =
+      fd.instantiatedIndices η ls{ls'} fieldSubst{ls'} i := by
   simp [instantiatedIndices]
 
 @[simp] theorem instantiatedType_instL :
-    (fd.instantiatedType η ls ps fieldSubst){ls'} =
-      fd.instantiatedType η ls{ls'} ps{ls'} fieldSubst{ls'} := by
+    (fd.instantiatedType I η ls ps fieldSubst){ls'} =
+      fd.instantiatedType I η ls{ls'} ps{ls'} fieldSubst{ls'} := by
   simp [instantiatedType, InstLevel.inst_tuple]
 
 end RecField

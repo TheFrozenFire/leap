@@ -100,6 +100,7 @@ public import Metalean.Meta.Judgement
 public import Metalean.Meta.ZF
 public import Metalean.Metatheory.Conversion
 public import Metalean.Metatheory.Injectivity
+public import Metalean.Metatheory.NestedExamples
 public import Metalean.Metatheory.SubjectReduction
 public import Metalean.Metatheory.Unique
 public import Metalean.Order.Category.CondSemilatSup.Basic

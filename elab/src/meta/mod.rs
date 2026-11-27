@@ -1364,7 +1364,7 @@ pub struct Postponed {
 
 pub(crate) enum PostponedOrigin {
     Native { reference: crate::syntax::Syntax, context: Option<DefEqContext> },
-    Lean { reference: lean_rt::obj::Obj, context: lean_rt::obj::Obj },
+    Lean { reference: lean_rt::obj::Obj, context: lean_rt::obj::Obj<lean_rt::view::Opt<lean_rt::views::DefEqContext>> },
 }
 
 #[derive(Clone, Copy)]
@@ -1985,6 +1985,14 @@ impl Meta {
 
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
+        self.find_in::<false>(n)
+    }
+
+    pub(crate) fn find_kernel(&self, n: Name) -> Option<&crate::env::Const> {
+        self.find_in::<true>(n)
+    }
+
+    fn find_in<const KERNEL: bool>(&self, n: Name) -> Option<&crate::env::Const> {
         if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
             if let Some(entry) = self.branch_aux(n) {
                 return self.find_aux(entry);
@@ -1992,7 +2000,7 @@ impl Meta {
             if self.searching > 0 {
                 self.searched_hidden.set(true);
             }
-            return seen.map(|i| self.env.at(i as usize));
+            return seen.map(|i| i as usize).filter(|&i| KERNEL || !self.is_kernel_only(i)).map(|i| self.env.at(i));
         }
         if !self.aux.is_empty()
             && let Some(entry) = self.aux.entry(n)
@@ -2005,7 +2013,7 @@ impl Meta {
             }
             return None;
         }
-        let c = self.seen(n)?;
+        let c = self.seen::<KERNEL>(n)?;
         let slot = &self.recent_finds[(n.0 & 255) as usize];
         if slot.get() != n {
             slot.set(n);

@@ -1258,7 +1258,10 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             }
         };
         let c = rt.elab().m.lctx();
-        let spec = env::State(super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?.into_raw());
+        let epoch0 = rt.host.exts.epoch();
+        let spec = super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?;
+        let env0 = env::State::retain(spec.borrow().env().raw());
+        let spec = env::State(spec.into_raw());
         let config = env::State(lean_config(&ctx.cfg));
         let user = match &ctx.user_config {
             Some(options) => options.0.clone(),
@@ -1301,8 +1304,17 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         dec(ex);
         let senv = Rc::new(SimpEnv { objs });
         state::run_entered(rt, senv.id());
+        let outer_core = rt.host.core_state.replace(Some(objs[6]));
         let result = callback_in(rt, f, &senv, ctx, root);
+        rt.host.core_state.set(outer_core);
         state::run_dropped(rt, senv.id());
+        if result.is_ok() {
+            let env = unsafe { ctor_get(*cell_val(objs[6]), 0) };
+            if env != env0.0 || rt.host.exts.epoch() != epoch0 {
+                let env = env::State::retain(env);
+                super::frame::finish_environment(rt, &env0, env.0, epoch0)?;
+            }
+        }
         super::messages::finish_core(rt, initial_messages, objs[6])?;
         result
     })();
@@ -1430,7 +1442,8 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
     let mut roots = std::borrow::Cow::Borrowed(root_only.as_slice());
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     let postponed = rt.elab().m.postponed_levels().to_vec();
-    super::postponed::write_state(rt, ms_ref, &postponed, core_ctx, meta_ctx)?;
+    super::postponed::write_state(rt, unsafe { Ref::from_raw(ms_ref).cast() }, &postponed,
+        unsafe { Ref::from_raw(core_ctx).cast() }, unsafe { Ref::from_raw(meta_ctx).cast() })?;
     let (mctx, checkpoint) = state::run_callback_context(rt, e.id(), &roots)?;
     set_mctx(ms_ref, mctx);
     let c = rt.elab().m.lctx();
@@ -1441,9 +1454,8 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
             let m = copy_ctor(meta_ctx);
             dec(ctor_get(m, 2));
             dec(ctor_get(m, 3));
-            inc(insts);
             ctor_set(m, 2, lctx.into_raw());
-            ctor_set(m, 3, insts);
+            ctor_set(m, 3, insts.into_raw());
             m
         };
         let sctx2 = unsafe {
@@ -1476,7 +1488,7 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
     rt.elab().m.set_lctx(c);
     state::run_callback_left(rt, e.id(), checkpoint, result.is_ok());
     let (r, t1, t2) = result?;
-    let postponed = super::postponed::read_state(rt, ms_ref)?;
+    let postponed = super::postponed::read_state(rt, unsafe { Ref::from_raw(ms_ref).cast() })?;
     rt.elab().m.replace_postponed_levels(postponed);
     let cb = &mut rt.host.simp_counts.callbacks;
     cb.0 += 1;

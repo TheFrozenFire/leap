@@ -48,7 +48,7 @@ def CtorWF (ι : IndSig) (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (fctor : FC
   FEnv.Denotes F E.2 →
   ∃ ctor : Ctor E.1 ι s (ι.ctors s c), FCtor.Denotes E fctor ctor
 
-def RecFieldWF (ι : IndSig) (nfields arity : Nat) (target : Fin ι.nsorts) (ffd : FRecField) :
+def RecFieldWF (ι : IndSig) (nfields arity : Nat) (target : ι.SortIdx) (ffd : FRecField) :
     Prop :=
   ∀ ⦃E : Σ ζ, Env ζ⦄,
   FEnv.Denotes F E.2 →
@@ -111,16 +111,17 @@ theorem FieldWF.of {ι : IndSig} {nfields : Nat} {ffd : FField} :
   have ⟨t, ht'⟩ := ht hE
   exact ⟨⟨t, ⟦l'⟧⟩, ht', l', hl', rfl⟩
 
-theorem RecFieldWF.of {ι : IndSig} {nfields arity : Nat} {target : Fin ι.nsorts}
+theorem RecFieldWF.of {ι : IndSig} {nfields arity : Nat} {target : ι.SortIdx}
     {ffd : FRecField} (harity : ffd.tele.size = arity)
-    (hsize : ffd.indices.size = ι.nindices target) :
+    (hsize : ffd.indices.size = ι.allNindices target) :
     TeleWF F ι.nlevels (ι.nparams + nfields) ffd.tele →
     ArrWF F ι.nlevels (ι.nparams + nfields + arity) 0 ffd.indices →
     RecFieldWF F ι nfields arity target ffd := by
   intro htele hindices _ hE
   have ⟨Δ, hΔ⟩ := htele hE (b := ι.nparams + nfields + arity) (by omega)
   have ⟨is', his'⟩ := hindices.choose hsize hE
-  exact ⟨⟨Δ, is'⟩, hΔ, hsize, his'⟩
+  exact ⟨⟨Δ, fun i => (is' i).map (.step .refl), fun _ => Expr.NoSelfCtorRecr.of_step⟩,
+    hΔ, hsize, fun i => ⟨is' i, his' i, rfl⟩⟩
 
 theorem CtorWF.of {ι : IndSig} {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {fctor : FCtor}
     (hord : fctor.ordinary.size = (ι.ctors s c).nfields)
@@ -141,7 +142,8 @@ theorem CtorWF.of {ι : IndSig} {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {fct
   exact ⟨⟨ordinary, recursive, targetIndices⟩, hord, hordinary, hrec, hrecursive, htarget,
     htargetIndices⟩
 
-theorem InductiveWF.of {ι : IndSig} {fI : FInductive} (hparams : fI.params.size = ι.nparams)
+theorem InductiveWF.of {ι : IndSig} {fI : FInductive} (h0 : ι.nnested = 0)
+    (hparams : fI.params.size = ι.nparams)
     (hindices : fI.indices.size = ι.nsorts)
     (hrows : ∀ s : Fin fI.indices.size, fI.indices[s].size = ι.nindices ⟨s.val, hindices ▸ s.isLt⟩)
     (hctors : fI.ctors.size = ι.nsorts)
@@ -160,7 +162,8 @@ theorem InductiveWF.of {ι : IndSig} {fI : FInductive} (hparams : fI.params.size
   choose ctors hctorsD using fun (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) =>
     hctors' ⟨s.val, hctors.symm ▸ s.isLt⟩
       ⟨c.val, (hctorRows ⟨s.val, hctors.symm ▸ s.isLt⟩).symm ▸ c.isLt⟩ hE
-  exact ⟨⟨params, indices, ⟦l'⟧, ctors⟩, hparams', hindices, hindicesD, ⟨l', hl', rfl⟩, hctors,
+  exact ⟨⟨params, indices, ⟦l'⟧, ctors, fun a => Fin.elim0 (a.cast h0)⟩,
+    h0, hparams', hindices, hindicesD, ⟨l', hl', rfl⟩, hctors,
     fun s => hctorRows ⟨s.val, hctors.symm ▸ s.isLt⟩, hctorsD⟩
 
 theorem WFSpec.bvar {ℓ n k j : Nat} (hj : j < k) (hn : j < n) : WFSpec F ℓ n k (.bvar j) :=
@@ -231,15 +234,18 @@ theorem WFSpec.recr {ℓ n k pos s : Nat} {ι : IndSig} {fI : FInductive} {ls : 
     WFSpec F ℓ n k maj →
     WFSpec F ℓ n k (.recr pos s ls l ps ms mins is maj) := by
   intro hls' ⟨_, hl⟩ hps' hms' hmins' his' hmaj _ hE
-  have ⟨η, hη, _⟩ := hE.get hfe
+  have ⟨η, hη, hI⟩ := hE.inductive hfe
+  have h0 := hI.noNested
   have ⟨_, hls'⟩ := LevelWF.choose hls hls'
   have ⟨_, hps'⟩ := hps'.choose hps hE
-  have ⟨_, hms'⟩ := hms'.choose hms hE
-  have ⟨_, hmins'⟩ := hmins'.chooseMinors hmins hE
+  have ⟨ms', hms'⟩ := hms'.choose hms hE
+  have ⟨mins', hmins'⟩ := hmins'.chooseMinors hmins hE
   have ⟨_, his'⟩ := his'.choose his hE
   have ⟨_, hmaj⟩ := hmaj hE
-  exact ⟨_, .recr (η := η) (s' := ⟨s, hs⟩) hls hps hms hmins his hη rfl hls' hl hps' hms' hmins'
-    his' hmaj⟩
+  exact ⟨_, .recr (η := η) (s' := ⟨s, hs⟩)
+    (ms' := fun t => match t with | .inl t => ms' t | .inr a => Fin.elim0 (a.cast h0))
+    (mins' := fun t => match t with | .inl t => mins' t | .inr a => Fin.elim0 (a.cast h0))
+    hls hps hms hmins his hη h0 rfl hls' hl hps' hms' hmins' his' hmaj⟩
 
 theorem WFSpec.quot {ℓ n k pos eqPos : Nat} {l : FLevel} {α r : FExpr}
     (hfe : F[pos]? = some (.quot eqPos)) :
@@ -308,7 +314,7 @@ theorem WFSpec.quotInd {ℓ n k pos eqPos : Nat} {l : FLevel} {α r β f a : FEx
 
 theorem WFSpec.proj {ℓ n k pos s idx : Nat} {ι : IndSig} {fI : FInductive} {e : FExpr}
     (hfe : F[pos]? = some (.inductive ι fI)) (hs : s < ι.nsorts)
-    (hc : 0 < ι.nctors ⟨s, hs⟩) (hstruct : fI.isStructure s 0 = true)
+    (hc : 0 < ι.nctors ⟨s, hs⟩) (hstruct : fI.isStructure ι.nlevels s 0 = true)
     (hidx : idx < (ι.ctors ⟨s, hs⟩ ⟨0, hc⟩).nfields) :
     WFSpec F ℓ n k e →
     WFSpec F ℓ n k (.proj pos s idx e) := fun he {E} hE => by
@@ -574,7 +580,7 @@ partial def FExpr.wfCore (ℓ n k : Nat) : (fe : FExpr) → WFM F ℓ (PLift (WF
     | some (.inductive ι fI) => do
       let ⟨hs⟩ ← guardProofOr (s < ι.nsorts) (.reject .arity)
       let ⟨hc⟩ ← guardProofOr (0 < ι.nctors ⟨s, hs⟩) (.reject .shape)
-      let ⟨hstruct⟩ ← guardProofOr (fI.isStructure s 0 = true) (.reject .shape)
+      let ⟨hstruct⟩ ← guardProofOr (fI.isStructure ι.nlevels s 0 = true) (.reject .shape)
       let ⟨hidx⟩ ← guardProofOr (idx < (ι.ctors ⟨s, hs⟩ ⟨0, hc⟩).nfields) (.reject .arity)
       let ⟨he⟩ ← wfM ℓ n k e
       pure ⟨WFSpec.proj hfe hs hc hstruct hidx he⟩
@@ -631,11 +637,11 @@ def FField.wf (ι : IndSig) (nfields : Nat) (ffd : FField) :
   let ⟨_, hl⟩ ← checkLevel ι.nlevels ffd.level
   pure ⟨FieldWF.of ht ⟨_, hl⟩⟩
 
-def FRecField.wf (ι : IndSig) (nfields arity : Nat) (target : Fin ι.nsorts) (ffd : FRecField) :
+def FRecField.wf (ι : IndSig) (nfields arity : Nat) (target : ι.SortIdx) (ffd : FRecField) :
     Except Failure (PLift (RecFieldWF F ι nfields arity target ffd)) := do
   let ⟨harity⟩ ← guardProofOr (ffd.tele.size = arity) (.reject .arity)
   let ⟨htele⟩ ← FExpr.wfTele F ι.nlevels (ι.nparams + nfields) ffd.tele
-  let ⟨hsize⟩ ← guardProofOr (ffd.indices.size = ι.nindices target) (.reject .arity)
+  let ⟨hsize⟩ ← guardProofOr (ffd.indices.size = ι.allNindices target) (.reject .arity)
   let ⟨hindices⟩ ← FExpr.wfArr F ι.nlevels (ι.nparams + nfields + arity) 0 ffd.indices
   pure ⟨RecFieldWF.of harity hsize htele hindices⟩
 
@@ -655,6 +661,7 @@ def FCtor.wf (ι : IndSig) (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (fctor : 
   pure ⟨CtorWF.of hord hrec htarget hord'.down hrec'.down htarget'⟩
 
 def FInductive.wf (ι : IndSig) (fI : FInductive) : Except Failure (PLift (InductiveWF F ι fI)) := do
+  let ⟨h0⟩ ← guardProofOr (ι.nnested = 0) (.decline .nested)
   let ⟨hparams⟩ ← guardProofOr (fI.params.size = ι.nparams) (Failure.reject .arity)
   let ⟨hparams'⟩ ← FExpr.wfTele F ι.nlevels 0 fI.params
   let ⟨hindices⟩ ← guardProofOr (fI.indices.size = ι.nsorts) (Failure.reject .arity)
@@ -669,7 +676,7 @@ def FInductive.wf (ι : IndSig) (fI : FInductive) : Except Failure (PLift (Induc
   let hctors' ← Fin.sequenceM fun s : Fin fI.ctors.size =>
     Fin.sequenceM fun c : Fin fI.ctors[s].size =>
       FCtor.wf F ι ⟨s.val, hctors ▸ s.isLt⟩ ⟨c.val, Nat.lt_of_lt_of_eq c.isLt (hctorRows.down s)⟩ fI.ctors[s][c]
-  pure ⟨InductiveWF.of hparams hindices hrows.down hctors hctorRows.down hparams'
+  pure ⟨InductiveWF.of h0 hparams hindices hrows.down hctors hctorRows.down hparams'
     hindices'.down ⟨_, hlevel⟩ hctors'.down⟩
 
 end Metalean.Checker.Fast

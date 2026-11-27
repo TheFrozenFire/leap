@@ -24,6 +24,10 @@ Lean.KVMap
 Lean.DataValue
 Lean.DelayedMetavarAssignment
 Lean.MetavarContext
+Lean.LocalInstance
+Lean.PersistentArray as PersistentArray
+Lean.Meta.DefEqContext as DefEqContext
+Lean.Meta.PostponedEntry as PostponedEntry
 Lean.AxiomVal
 Lean.DefinitionVal
 Lean.TheoremVal

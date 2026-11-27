@@ -381,7 +381,7 @@ impl StructuredMessage {
             opens,
             reference,
             lctx: env::State(env::retain_value(rt, lctx.borrow())?.into_raw()),
-            insts: env::State(env::retain_value(rt, unsafe { Ref::from_raw(insts) })?.into_raw()),
+            insts: env::State(env::retain_value(rt, insts.borrow())?.into_raw()),
             mctx: env::State(env::retain_value(rt, mctx.ref_handle())?.into_raw()),
             config: ctx.config,
             exporting: deferred.exporting,
