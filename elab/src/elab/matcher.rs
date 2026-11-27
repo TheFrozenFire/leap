@@ -382,7 +382,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getIntValue?`: `OfNat.ofNat Int n _`, or its negation.
-    fn int_value(&mut self, e: Expr) -> R<Option<i128>> {
+    pub(super) fn int_value(&mut self, e: Expr) -> R<Option<i128>> {
         if let Some((n, _)) = self.of_nat_lit_value(e, "Int")? {
             return Ok(Some(n as i128));
         }
@@ -407,7 +407,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getFinValue?`: `OfNat.ofNat (Fin n) k _` with `n` reducing to a positive literal, as `(n, k mod n)`.
-    fn fin_value(&mut self, e: Expr) -> R<Option<(u64, u64)>> {
+    pub(super) fn fin_value(&mut self, e: Expr) -> R<Option<(u64, u64)>> {
         let (k, ty) = crate::or_none!(self.of_nat_lit_value(e, "Fin")?);
         let n = crate::or_none!(self.type_arg(ty));
         let n = self.whnf_default(n)?;
@@ -659,7 +659,7 @@ impl<C: Core> Elab<C> {
         for (k, &(lhs, rhs)) in alt.cnstrs.iter().enumerate() {
             if let E::FVar(x) = self.m.st_ref().get(lhs)
                 && alt.fvar_decls.contains(&x)
-                && !self.depends_on(rhs, x)
+                && !self.expr_depends_on(rhs, x)
             {
                 let (lt, rt) = (self.m.infer(lhs)?, self.m.infer(rhs)?);
                 if self.def_eq_guarded(lt, rt) {
@@ -2156,7 +2156,7 @@ impl<C: Core> Elab<C> {
             self.note_aux_registration(super::decl::AuxRestore::Red(d.name, prev));
         }
         if self.m.opts().bootstrap_gen_matcher_code {
-            self.compile_later(&[d.name]);
+            self.queue_realization_compile(vec![d.name], super::CompileErrors::Report, for_const);
         }
         Ok(())
     }

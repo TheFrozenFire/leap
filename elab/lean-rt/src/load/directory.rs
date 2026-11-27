@@ -71,7 +71,7 @@ struct Regions {
 
 impl Regions {
     fn new(images: &Images) -> Self {
-        let ordered: Vec<_> = images.modules.iter().flat_map(|m| [m.ir_sig.unwrap_or(m.ir), m.ir]).collect();
+        let ordered: Vec<_> = images.modules().iter().flat_map(|m| [m.ir_sig.unwrap_or(m.ir), m.ir]).collect();
         let mut by_address: Vec<_> = (0..ordered.len()).collect();
         by_address.sort_unstable_by_key(|&i| ordered[i].begin);
         Self { ordered, by_address }

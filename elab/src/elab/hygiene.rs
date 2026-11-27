@@ -9,7 +9,8 @@
 use super::Elab;
 use crate::core::Core;
 use crate::name::{Name, Names, Part};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 /// Lean's `firstFrontendMacroScope`: the scope of the frontend outside a command's elaboration (its linters).
 pub(crate) const FRONTEND_SCOPE: u64 = 1;
@@ -23,8 +24,18 @@ struct Quot {
     used: std::rc::Rc<rustc_hash::FxHashSet<u32>>,
     idx: Option<u32>,
     next: u64,
+    /// The counter shared by deferred handlers of the current declaration.
+    handlers: Option<Rc<Cell<u64>>>,
     /// Inside a realization (`realizeConst`'s fresh `Core` run): no quotation context.
     realizing: bool,
+}
+
+/// The quotation context and macro scope in which a declaration queued a handler.
+#[derive(Clone)]
+pub(super) struct HandlerQuotation {
+    index: Option<u32>,
+    next: Rc<Cell<u64>>,
+    scope: u64,
 }
 
 thread_local! {
@@ -96,7 +107,7 @@ impl<C: Core> Elab<C> {
 
     /// Enter a quotation context of `module` with the hint `hint` (`withInitQuotContext`): its index past those the
     /// module has used, its scopes starting afresh. The enclosing context and counter, for `leave_quot_context`.
-    fn enter_quot_context(&mut self, hint: u64) -> (Option<u32>, u64) {
+    fn enter_quot_context(&mut self, hint: u64) -> (Option<u32>, u64, Option<Rc<Cell<u64>>>) {
         let module = self.module;
         QUOT.with(|q| {
             let mut q = q.borrow_mut();
@@ -108,7 +119,7 @@ impl<C: Core> Elab<C> {
                 idx = idx.wrapping_add(1);
             }
             std::rc::Rc::make_mut(&mut q.used).insert(idx);
-            let outer = (q.idx.replace(idx), q.next);
+            let outer = (q.idx.replace(idx), q.next, q.handlers.take());
             q.next = FIRST_SCOPE;
             outer
         })
@@ -128,14 +139,52 @@ impl<C: Core> Elab<C> {
     /// `f` in a declaration's quotation context, `hint` the hash of its names; the enclosing context and counter
     /// after (`withInitQuotContext`'s `finally`).
     pub(super) fn with_decl_quot_context<T>(&mut self, hint: u64, f: impl FnOnce(&mut Self) -> T) -> T {
-        let (idx, next) = self.enter_quot_context(hint);
+        let (idx, next, handlers) = self.enter_quot_context(hint);
         let r = f(self);
         QUOT.with(|q| {
             let mut q = q.borrow_mut();
-            q.idx = idx;
-            q.next = next;
+            if let Some(handler) = &q.handlers {
+                handler.set(handler.get().max(q.next));
+            }
+            (q.idx, q.next, q.handlers) = (idx, next, handlers);
         });
         r
+    }
+
+    pub(super) fn handler_quotation(&self) -> HandlerQuotation {
+        QUOT.with(|q| {
+            let mut q = q.borrow_mut();
+            let next = q.next;
+            let counter = q.handlers.get_or_insert_with(|| Rc::new(Cell::new(next))).clone();
+            HandlerQuotation { index: q.idx, next: counter, scope: self.command_scope }
+        })
+    }
+
+    pub(super) fn with_handler_quotation<T>(&mut self, context: HandlerQuotation, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = QUOT.with(|q| {
+            let mut q = q.borrow_mut();
+            let next = if q.handlers.as_ref().is_some_and(|counter| Rc::ptr_eq(counter, &context.next)) {
+                q.next.max(context.next.get())
+            } else {
+                context.next.get()
+            };
+            let saved = (q.idx, q.next, q.handlers.take());
+            (q.idx, q.next, q.handlers) = (context.index, next, Some(context.next));
+            saved
+        });
+        let outer_scope = std::mem::replace(&mut self.command_scope, context.scope);
+        let result = f(self);
+        self.command_scope = outer_scope;
+        QUOT.with(|q| {
+            let mut q = q.borrow_mut();
+            let counter = q.handlers.take().expect("a handler's quotation context");
+            counter.set(counter.get().max(q.next));
+            let (idx, next, handlers) = saved;
+            q.idx = idx;
+            q.next = handlers.as_ref().filter(|outer| Rc::ptr_eq(outer, &counter)).map_or(next, |outer| next.max(outer.get()));
+            q.handlers = handlers;
+        });
+        result
     }
 
     /// `f` as a realization runs (`realizeConst`'s `Core` run from a fresh state): names take scopes without a

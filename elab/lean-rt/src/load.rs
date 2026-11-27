@@ -9,16 +9,14 @@ use crate::obj::*;
 use crate::region;
 use rustc_hash::FxHashMap;
 
-/// The `ParametricAttribute` entries `(declName, value)` of extension `ext` in the private part of each
-/// module's `.olean` (which holds those of the other parts too).
-fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::Error> {
+/// The `ParametricAttribute` entries `(declName, value)` of extension `ext` in each module's image built with the IR
+/// the runtime loads (`Images::ir_extension_entries`): its private part, which holds those of the other parts too.
+fn parametric(im: &Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::Error> {
     let mut v = Vec::new();
-    for &(i, [_, es]) in im.extension_entries(ext)? {
-        if !es.is_null() {
-            for k in 0..unsafe { array_size(es) } {
-                let p = unsafe { array_get(es, k) };
-                v.push(unsafe { (i, ctor_get(p, 0), ctor_get(p, 1)) });
-            }
+    for (i, es) in im.ir_extension_entries(ext)? {
+        for k in 0..unsafe { array_size(es) } {
+            let p = unsafe { array_get(es, k) };
+            v.push(unsafe { (i, ctor_get(p, 0), ctor_get(p, 1)) });
         }
     }
     Ok(v)
@@ -26,7 +24,7 @@ fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::
 
 /// Build the interpreter for these imported images. `setup` registers the host's overrides. The initializers
 /// (`[builtin_init]`, then `[init]`, each in import order) are listed in `init_order`, for [`Rt::run_inits`].
-pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
+pub fn load<H: Host>(host: H, im: Images, setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
     let mut rt = Rt::new(host);
     crate::prims::register(&mut rt);
     setup(&mut rt);
@@ -36,7 +34,7 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
         rt.fns.finish_imports();
         return Ok((rt, im));
     }
-    for m in &im.modules {
+    for m in im.modules() {
         if let Some(ds) = Images::entries(m.ir.root, "Lean.IR.declMapExt") {
             for i in 0..unsafe { array_size(ds) } {
                 rt.add_decl(unsafe { array_get(ds, i) });
@@ -46,7 +44,7 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
     rt.refuse_signature_errors();
     rt.link_reduced();
     let mut exports: FxHashMap<String, O> = FxHashMap::default();
-    for (_, decl, sym) in parametric(&mut im, "Lean.exportAttr")? {
+    for (_, decl, sym) in parametric(&im, "Lean.exportAttr")? {
         exports.insert(name_string(sym), decl);
     }
     for f in 0..rt.fns.len() {
@@ -62,15 +60,17 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
             }
         }
     }
+    // An initializer's declaration, and its initializing function, have IR in the image that declares them: one
+    // without is a broken image, on which stock's import fails too.
+    let missing = |what: &str, ext: &str, d: O| region::Error::Format(format!("{ext}: {what} {} has no IR declaration", name_string(d)));
     for ext in ["Lean.builtinInitAttr", "Lean.regularInitAttr"] {
-        for (_, decl, init) in parametric(&mut im, ext)? {
-            let Some(d) = rt.find(decl) else { continue };
-            if is_scalar(init) {
-                rt.init_order.push(d);
-            } else if let Some(i) = rt.find(init) {
+        for (_, decl, init) in parametric(&im, ext)? {
+            let d = rt.find(decl).ok_or_else(|| missing("the declaration", ext, decl))?;
+            if !is_scalar(init) {
+                let i = rt.find(init).ok_or_else(|| missing("the initializer", ext, init))?;
                 rt.inits.insert(d, i);
-                rt.init_order.push(d);
             }
+            rt.init_order.push(d);
         }
     }
     if let Some(cache) = cache { cache.save(&rt, &im)?; }

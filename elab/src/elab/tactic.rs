@@ -131,6 +131,7 @@ impl<C: Core> Elab<C> {
         if leaving {
             self.set_exporting(false);
         }
+        let view = if leaving { self.m.enter_view(false) } else { None };
         let r = (|| {
             let remaining = self.tactic_run(goal, &by.arg(1), kind)?;
             if !remaining.is_empty() {
@@ -175,6 +176,7 @@ impl<C: Core> Elab<C> {
             })(),
             r => r,
         };
+        self.m.leave_view(view);
         if leaving {
             self.set_exporting(true);
         }
@@ -290,8 +292,21 @@ impl<C: Core> Elab<C> {
         if incremental && !self.is_incremental_tactic(stx) {
             self.tac_incremental = false;
         }
-        let r = self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs))));
+        let r = self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.eval_tactic_step(stx, goals)));
         self.tac_incremental = incremental;
+        r
+    }
+
+    /// `evalTactic`'s `withTraceNode `Elab.step` with the tactic as its message, for a tactic other than a macro's
+    /// sequence (`nullKind`).
+    fn eval_tactic_step(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let run = |me: &mut Self, goals: &mut Goals| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs));
+        if stx.kind() == self.k.null || stx.is_missing() {
+            return run(self, goals);
+        }
+        let Some(from) = self.m.trace_open(crate::meta::trace::Class::ElabStep) else { return run(self, goals) };
+        let r = run(self, goals);
+        self.m.trace_close(crate::meta::trace::Class::ElabStep, from, MsgData::Syntax(stx.clone()), r.is_ok());
         r
     }
 
@@ -341,6 +356,9 @@ impl<C: Core> Elab<C> {
             self.enter_goal(g);
         }
         let k = stx.kind();
+        if k != self.k.null && self.check_deprecated && !stx.is_missing() {
+            self.check_deprecated_syntax(stx)?;
+        }
         let kk = &self.k;
         if k == kk.null {
             // Lean's `evalTactic` runs the tactic sequences built by macros with `mkNullNode`.
@@ -766,18 +784,17 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_first {
             let alts = stx.arg(1);
-            let Some((last, earlier)) = alts.args().split_last() else { return err("first: no alternatives") };
+            let Some((last, earlier)) = alts.args().split_last() else { return Err(Ex::UnsupportedSyntax) };
             for alt in earlier {
-                let result = self.without_recover(|me| {
-                    me.discarding(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&alt.arg(1), gs)))
-                });
-                if result.is_ok() { return Ok(()); }
+                if self.eval_tactic_alternative(&alt.arg(1), goals)? {
+                    return Ok(());
+                }
             }
             return self.eval_tactic(&last.arg(1), goals);
         }
         if k == kk.tactic_try {
             // `first | tac | skip`.
-            let _ = self.discarding(|me| me.without_recover(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs))));
+            self.eval_tactic_alternative(&stx.arg(1), goals)?;
             return Ok(());
         }
         if k == kk.tactic_all_goals {
@@ -959,6 +976,24 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `Tactic.orElse`: restore the state on a catchable failure. Resource errors and interrupts
+    /// carry the messages logged by the tactic to the enclosing handler.
+    fn eval_tactic_alternative(&mut self, stx: &Syntax, goals: &mut Goals) -> R<bool> {
+        let saved = self.save_elab();
+        let saved_goals = goals.clone();
+        let lctx = self.m.lctx();
+        match self.without_recover(|me| me.discarding(|me| me.eval_tactic(stx, goals))) {
+            Ok(()) => Ok(true),
+            Err(ex) if ex.is_runtime() || matches!(&ex, Ex::Internal(e) if e.is_interrupt()) => Err(ex),
+            Err(_) => {
+                self.restore_elab(&saved);
+                *goals = saved_goals;
+                self.m.set_lctx(lctx);
+                Ok(false)
+            }
+        }
+    }
+
     /// Run `f` on the goals; on failure restore the state and the goals (Lean's tactic
     /// `saveState`/`restore` around a `try`).
     /// Run `f`, whose failure's message the caller drops (`discarding_errors`).
@@ -1108,7 +1143,9 @@ impl<C: Core> Elab<C> {
 
     fn tac_exact(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
-        let target = self.enter_goal(g);
+        // `closeMainGoalUsing`: the goal's type as it is (`mvarId.getType`), its metavariables uninstantiated.
+        self.enter_goal(g);
+        let target = self.m.mdecl(g).ty;
         let mark = self.m.num_mvars() as u32;
         let r = self.tac_elab_ensuring(stx, Some(target))?;
         let pending = self.fresh_term_mvars(r, mark);
@@ -2544,7 +2581,7 @@ impl<C: Core> Elab<C> {
         let target = self.enter_goal(g);
         let (t_new, prf, new) = self.with_synthesize(|el| el.elab_rewrite(g, target, rule, symm, cfg))?;
         let new = self.finish_rewrite_goals(new)?;
-        self.replace_target_eq(g, target, t_new, prf, new, goals)
+        self.replace_target_eq(g, t_new, prf, new, goals)
     }
 
     /// Lean's `replaceTargetEq`'s value: `Eq.mpr target t_new (id (target = t_new) prf) ng`, the proof under
@@ -2557,8 +2594,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `replaceTargetEq` on the main goal `g`: `Eq.mpr prf ?g'` with `prf : target = t_new`,
-    /// then the goals `new`.
-    pub(super) fn replace_target_eq(&mut self, g: u32, target: Expr, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
+    /// then the goals `new`. The target is the goal's type as stored (`getType`), its assigned metavariables
+    /// uninstantiated, and so are its level and the equation's.
+    pub(super) fn replace_target_eq(&mut self, g: u32, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
+        let target = self.m.mdecl(g).ty;
         let ng = self.new_goal_of(g, t_new);
         let v = self.eq_mpr_hinted(target, t_new, prf, ng)?;
         self.m.assign(g, v);

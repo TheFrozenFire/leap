@@ -52,6 +52,24 @@ impl Drop for Project {
 }
 
 #[test]
+fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
+    check_project(&[("CompPoly", include_str!("fixtures/wide_meta_nat.lean"))]);
+}
+
+#[test]
+fn runtime_pointer_sharing_references_floats_and_eval_errors() {
+    for (module, source) in [
+        ("CompPoly", include_str!("fixtures/runtime_sharecommon_state.lean")),
+        ("Aeneas", include_str!("fixtures/runtime_sharecommon_mpz.lean")),
+        ("CompPoly", include_str!("fixtures/runtime_st_ref_identity.lean")),
+        ("CompPoly", include_str!("fixtures/runtime_float_nan_bits.lean")),
+        ("Aeneas", include_str!("fixtures/runtime_eval_const_sorry.lean")),
+    ] {
+        check_project(&[(module, source)]);
+    }
+}
+
+#[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
     check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
 }
@@ -67,6 +85,14 @@ fn local_simp_entries_end_with_their_module() {
 #[test]
 fn instance_reducibility_is_visible_from_header_onward() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_header_reducibility.lean"))]);
+}
+
+#[test]
+fn scoped_reducibility_is_exported_and_ends_with_its_scope() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/scoped_reducibility_producer.lean")),
+        ("CompPoly", include_str!("fixtures/scoped_reducibility_consumer.lean")),
+    ]);
 }
 
 /// Lean code that restores earlier environments thousands of times sees the declarations it kept and none it dropped.
@@ -210,6 +236,11 @@ fn forwarded_declarations_have_fresh_metavariable_counters() {
 #[test]
 fn restored_states_bring_back_their_pending_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
+}
+
+#[test]
+fn synthesis_scope_keeps_outer_pending_metavariables_out() {
+    check_project(&[("CompPoly", include_str!("fixtures/synthesis_scope_pending.lean"))]);
 }
 
 /// A custom unassigned-metavariable error is Lean's `MessageData`, formatted with the metavariables assigned since.
@@ -1142,6 +1173,13 @@ fn const2modidx_reads_as_a_map() {
     check_project(&[("CompPoly", include_str!("fixtures/const2modidx_keys.lean"))]);
 }
 
+/// The splitter of a matcher Lean code made and compiled (a linear `BEq`'s `match_on_same_ctor`) compiles in that
+/// matcher's realization environment.
+#[test]
+fn linear_beq_splitter_compiles() {
+    check_project(&[("CompPoly", include_str!("fixtures/linear_beq_splitter.lean"))]);
+}
+
 /// Compiled code that applies an erased proof gets the erased value back.
 #[test]
 fn erased_proof_application() {
@@ -1300,6 +1338,30 @@ fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
 }
 
+/// `omega` splits disjunctions as deep as they nest.
+#[test]
+fn omega_splits_without_a_depth_bound() {
+    check_project(&[("CompPoly", include_str!("fixtures/omega_deep_case_splits.lean"))]);
+}
+
+/// `norm_cast` changes a hypothesis in place when its new type is definitionally equal.
+#[test]
+fn norm_cast_replaces_defeq_hypotheses_in_place() {
+    check_project(&[("CompPoly", include_str!("fixtures/norm_cast_defeq_hyp_in_place.lean"))]);
+}
+
+/// A hypothesis simp rewrites definitionally stays the same local theorem at its new type for the later locations.
+#[test]
+fn simp_local_thm_after_defeq_replace() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_local_thm_after_defeq_replace.lean"))]);
+}
+
+/// `exact` elaborates against the goal's type with its metavariables uninstantiated.
+#[test]
+fn exact_elaborates_against_the_raw_goal_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/exact_raw_goal_type.lean"))]);
+}
+
 /// `convert` orders holes by creation even when an intervening Lean frame projects the earlier holes.
 #[test]
 fn convert_orders_holes_by_creation() {
@@ -1310,6 +1372,11 @@ fn convert_orders_holes_by_creation() {
 #[test]
 fn namespaced_instance_selection_covers_universes() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_universe_selection.lean"))]);
+}
+
+#[test]
+fn dotted_declarations_use_their_namespace() {
+    check_project(&[("CompPoly", include_str!("fixtures/dotted_declarations.lean"))]);
 }
 
 /// Lean code's `addDecl` exports a private declaration as is under `backward.privateInPublic`: a private definition's
@@ -1365,6 +1432,13 @@ fn by_cases_refines_with_implicit_lambda() {
 #[test]
 fn offset_check_leaves_the_right_side_alone() {
     check_project(&[("CompPoly", include_str!("fixtures/offset_stuck_instance.lean"))]);
+}
+
+/// An exposed declaration's body is elaborated in the public scope, where a definition whose body is not exposed does
+/// not unfold.
+#[test]
+fn exposed_body_hides_definitions() {
+    check_project(&[("CompPoly", include_str!("fixtures/exposed_body_hides_definitions.lean"))]);
 }
 
 /// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
@@ -1453,6 +1527,12 @@ fn macro_trace_messages_are_traced() {
     check_project(&[("Aeneas", include_str!("fixtures/macro_trace_messages.lean"))]);
 }
 
+/// `reduceCtorEq` reads literals of a type that reduces to `Int` as `Int` constructors.
+#[test]
+fn ctor_eq_reads_literals_of_a_reduced_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/ctor_eq_literal_reduced_type.lean"))]);
+}
+
 /// A realization Lean code asks for reports its messages at the caller's reference.
 #[test]
 fn realization_messages_at_caller_reference() {
@@ -1464,6 +1544,102 @@ fn realization_messages_at_caller_reference() {
 #[test]
 fn eta_arguments_take_fresh_names() {
     check_project(&[("CompPoly", include_str!("fixtures/eta_arg_fresh_name.lean"))]);
+}
+
+/// `evalTactic`'s `Elab.step` trace node for each tactic step.
+#[test]
+fn tactic_steps_are_traced() {
+    check_project(&[("CompPoly", include_str!("fixtures/tactic_elab_step_trace.lean"))]);
+}
+
+/// A constructor's unassigned metavariables become fields (`extraCtorParams`), the constructor's own parameters
+/// excepted: a field whose type is such a parameter's metavariable keeps it, and the declaration reports what it could
+/// not synthesize.
+#[test]
+fn extra_ctor_params_except_ctor_params() {
+    check_project(&[("CompPoly", include_str!("fixtures/ctor_param_mvar_field.lean"))]);
+}
+
+/// `match`'s `withToClear` keeps a generalized variable the alternative's type may depend on through a metavariable.
+#[test]
+fn match_keeps_variables_the_type_may_depend_on() {
+    check_project(&[("CompPoly", include_str!("fixtures/match_keeps_generalized_var.lean"))]);
+}
+
+/// `deprecated_syntax`'s warning at each elaboration step of a deprecated kind, in terms, tactics and commands: at the
+/// syntax the user wrote, else at the macro that produced it.
+#[test]
+fn deprecated_syntax_warns_at_each_step() {
+    check_project(&[("Aeneas", include_str!("fixtures/deprecated_syntax_steps.lean"))]);
+}
+
+/// GuessLex's tactic runs on a recursive call's goal after `MVarId.cleanup`.
+#[test]
+fn guess_lex_tactic_goal_is_cleaned_up() {
+    check_project(&[("CompPoly", include_str!("fixtures/guess_lex_cleanup.lean"))]);
+}
+
+/// A `partial_fixpoint` monotonicity term is elaborated without the definition's parameters in context.
+#[test]
+fn partial_fixpoint_hint_outside_parameters() {
+    check_project(&[("CompPoly", include_str!("fixtures/partial_fixpoint_hint_context.lean"))]);
+}
+
+/// `#guard_msgs` around an `#eval` that derives the instance it needs restores the scope state the deriving added.
+#[test]
+fn guard_msgs_eval_deriving() {
+    check_project(&[("CompPoly", include_str!("fixtures/guard_msgs_eval_deriving.lean"))]);
+}
+
+/// The native elaborator's info trees name their universe metavariables `_uniq.n`, as Lean's name generator does.
+#[test]
+fn info_tree_variables_take_uniq_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/info_tree_uniq_names.lean"))]);
+}
+
+/// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
+#[test]
+fn mk_iff_of_inductive_prop_traces() {
+    check_project(&[("CompPoly", include_str!("fixtures/mk_iff_traces.lean"))]);
+}
+
+/// `isExprDefEqAuxImpl`'s `Meta.isDefEq` trace node for each unification, with a metavariable application's
+/// assignability.
+#[test]
+fn is_def_eq_traces() {
+    check_project(&[("Aeneas", include_str!("fixtures/is_def_eq_traces.lean"))]);
+}
+
+/// `#eval` of a term with `let rec`s: Lean code's `elabTerm` runs the native `let rec` elaborator, which registers
+/// them in Lean code's term state for its `elabMutualDef` to lift.
+#[test]
+fn eval_let_rec() {
+    check_project(&[("CompPoly", include_str!("fixtures/eval_let_rec.lean"))]);
+}
+
+/// A `let rec`'s parameters are the variables its value uses, for the unused variables linter.
+#[test]
+fn let_rec_parameter_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/let_rec_parameter_info.lean"))]);
+}
+
+/// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only
+/// component included: its instances are found.
+#[test]
+fn key_names_read_back() {
+    check_project(&[("Aeneas", include_str!("fixtures/key_name_escapes.lean"))]);
+}
+
+/// An erased variable without a type ascription: `withErasedProj` instantiates its carried binding's type.
+#[test]
+fn erased_variable_without_ascription() {
+    check_project(&[("CompPoly", include_str!("fixtures/erased_unannotated.lean"))]);
+}
+
+/// Lean code's `elabTerm` resolves names in its Core reader's `currNamespace`.
+#[test]
+fn lean_code_elaborates_in_its_namespace() {
+    check_project(&[("Aeneas", include_str!("fixtures/caller_namespace.lean"))]);
 }
 
 /// `recordSimpUses` leaves out Lean's builtin simproc declarations, `grind`'s among them.

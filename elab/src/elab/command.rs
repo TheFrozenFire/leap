@@ -8,19 +8,6 @@ use crate::name::Name;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 
-#[derive(Clone, Copy)]
-pub(crate) enum DeclarationInput {
-    Command,
-    Elaborator,
-}
-
-impl DeclarationInput {
-    /// The command dispatcher handles namespace expansion. A direct elaborator call uses the declaration as given.
-    pub(super) fn expands_namespace(self) -> bool {
-        matches!(self, Self::Command)
-    }
-}
-
 /// A change to the parser's state a command made, applied by the driver before the next command is parsed. The parser
 /// state is the environment's (Lean's parser extension, a scoped extension whose scope stack `pushScope` and
 /// `popScope` change in the environment): each change is in the environment layer it was taken in
@@ -154,13 +141,14 @@ pub struct InductiveBinder {
 }
 
 /// The deriving handler's namespace and the visibility set by `applyDerivingHandlers`.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct HandlerScope {
     pub namespace: Name,
     pub meta: bool,
     pub public: bool,
     pub exporting: bool,
     pub expose: bool,
+    quotation: super::hygiene::HandlerQuotation,
 }
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
@@ -200,26 +188,30 @@ impl crate::parse::eval::NsScope for NsView<'_> {
 impl<C: Core> Elab<C> {
     pub fn run_handler_command(&mut self, cmd: HandlerCommand, scope: Option<HandlerScope>) -> R<()> {
         let saved = (self.scope.ns, self.scope.meta, self.scope.public, self.scope.expose, self.exporting());
-        if let Some(h) = scope {
+        if let Some(h) = &scope {
             self.scope.ns = h.namespace;
             self.scope.meta |= h.meta;
             self.scope.public = h.public;
             self.scope.expose = h.expose;
             self.set_exporting(h.exporting);
         }
-        let result = match cmd {
-            HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
+        let run = |me: &mut Self| match cmd {
+            HandlerCommand::Elaborate(stx) => me.elab_command(&stx),
             HandlerCommand::FinishInductive { docs, attributes, binders } => {
-                let reference = self.get_ref().clone();
-                self.with_handler_traces(&reference, |me| me.finish_inductive(&docs, &attributes, &binders))
+                let reference = me.get_ref().clone();
+                me.with_handler_traces(&reference, |me| me.finish_inductive(&docs, &attributes, &binders))
             }
             HandlerCommand::Derive { class, targets, reference } => {
-                let outer = std::mem::replace(&mut self.deriving_ref, reference.clone());
+                let outer = std::mem::replace(&mut me.deriving_ref, reference.clone());
                 // The remaining handlers at their class, as `applyHandlers`' `withRef view.ref`.
-                let r = self.with_handler_traces(&reference, |me| me.with_ref(&reference, |me| me.derive_targets(class, targets)));
-                self.deriving_ref = outer;
+                let r = me.with_handler_traces(&reference, |me| me.with_ref(&reference, |me| me.derive_targets(class, targets)));
+                me.deriving_ref = outer;
                 r
             }
+        };
+        let result = match &scope {
+            Some(scope) => self.with_handler_quotation(scope.quotation.clone(), run),
+            None => run(self),
         };
         if scope.is_some() {
             let exporting;
@@ -263,7 +255,7 @@ impl<C: Core> Elab<C> {
             let c = me.command_syntax(stx)?;
             let c = me.with_decl_id_node(&c);
             let result = me.with_exporting(me.scope.public, |me| {
-                me.file_declaration(&c, DeclarationInput::Elaborator).and_then(|()| me.finish_command())
+                me.file_declaration(&c).and_then(|()| me.finish_command())
             });
             me.report_reduction_diagnostics()?;
             result
@@ -310,7 +302,10 @@ impl<C: Core> Elab<C> {
             },
             cmd => cmd,
         };
-        let scope = HandlerScope { namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public, expose: self.scope.expose, exporting: self.exporting() };
+        let scope = HandlerScope {
+            namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public, expose: self.scope.expose,
+            exporting: self.exporting(), quotation: self.handler_quotation(),
+        };
         self.effects.commands.push((cmd, scope));
     }
 
@@ -361,7 +356,7 @@ impl<C: Core> Elab<C> {
         self.commands_running += 1;
         let r = self.with_info_tree_context(
             |me| me.with_ref(&reference, |me| {
-                let result = me.elab_command_core(stx).and_then(|()| {
+                let result = me.elab_command_core(stx, &reference).and_then(|()| {
                     me.retain_meta_traces()?;
                     me.finish_command()
                 });
@@ -452,8 +447,8 @@ impl<C: Core> Elab<C> {
         for (decl, reference) in std::mem::take(&mut self.class_def_checks) {
             self.with_ref(&reference, |me| me.check_class_definition(decl))?;
         }
-        for (decl, source, input) in ranges {
-            self.add_builtin_declaration_ranges(decl, &source, input);
+        for (decl, source) in ranges {
+            self.add_builtin_declaration_ranges(decl, &source);
         }
         Ok(())
     }
@@ -466,14 +461,18 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
+    fn elab_command_core(&mut self, stx: &Stx, syntax: &Syntax) -> R<()> {
         self.m.set_unification_hint_scope(self.scope.unification_hint_scope.shared());
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
         // `elabCommand` runs every command, a macro's expansion and each command of a sequence too, under
         // `withFreshMacroScope`: the command's quotations take that scope.
         let k = self.fresh_macro_scope();
         let outer = std::mem::replace(&mut self.command_scope, k);
-        let r = self.with_command_trace(&stx.to_syntax(), |me| me.with_inc_rec_depth(|me| me.elab_command_scoped(stx)));
+        let r = self.with_command_trace(syntax, |me| me.with_inc_rec_depth(|me| me.elab_command_scoped(stx, syntax)));
         self.command_scope = outer;
+        if stx.node_kind() == Some(self.k.deprecated_syntax_cmd) {
+            self.forget_deprecated_syntax();
+        }
         r
     }
 
@@ -498,12 +497,12 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn elab_command_scoped(&mut self, stx: &Stx) -> R<()> {
+    fn elab_command_scoped(&mut self, stx: &Stx, syntax: &Syntax) -> R<()> {
         // Lean's `elabChoice`: the alternatives in order, the next one only on `unsupportedSyntax`, which
         // `elabCommand` never lets out (no elaborator, or all of them declining, is an error of its own); so the
         // first alternative, its error the command's.
         if stx.node_kind() == Some(self.k.choice) {
-            return self.elab_command_core(&stx.args()[0]);
+            return self.elab_command_core(&stx.args()[0], &syntax.arg(0));
         }
         // A sequence of commands (a macro's expansion into several) is elaborated command by command, each under
         // its `elabCommand`'s `withLogging`.
@@ -513,8 +512,9 @@ impl<C: Core> Elab<C> {
             }
             return Ok(());
         }
+        self.check_deprecated_syntax(&stx.to_syntax())?;
         // The `Lean.Elab.ConfigEval` commands, ported natively.
-        if let Some(r) = self.config_eval_command(&stx.to_syntax()) {
+        if let Some(r) = self.config_eval_command(syntax) {
             return r;
         }
         // `elabCommand`'s `expandMacroImpl?`: a command macro's expansion elaborated in its place, under its own
@@ -529,11 +529,12 @@ impl<C: Core> Elab<C> {
                 d.node_kind() == Some(self.k.definition) && d.args().get(3).and_then(Stx::node_kind) == Some(contract_val)
             });
             if !own.contains(&k) || contract {
-                match self.lean_meta_expand_macro(&stx.to_syntax()) {
+                match self.lean_meta_expand_macro(syntax) {
                     Some(Ok(x)) if matches!(&*x.0, crate::syntax::Node::Node(..)) => {
-                        let input = stx.to_syntax();
                         let expansion = Stx::of_syntax(&x);
-                        return self.with_macro_expansion_info(&input, &x, |me| me.with_command_logging(|me| me.elab_command_core(&expansion)));
+                        return self.with_macro_expansion_info(syntax, &x, |me| {
+                            me.with_command_logging(|me| me.elab_command_core(&expansion, &x))
+                        });
                     }
                     Some(Err(e)) => return Err(e),
                     _ => {}
@@ -545,7 +546,7 @@ impl<C: Core> Elab<C> {
         if stx.node_kind() == Some(self.k.in_cmd) {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
-            let r = self.elab_command_core(&stx.args()[0]).and_then(|_| {
+            let r = self.elab_command_core(&stx.args()[0], &syntax.arg(0)).and_then(|_| {
                 self.end_local_scope(1);
                 let before = self.scope.local_attrs_len();
                 self.elab_nested_command(&stx.args()[2])?;
@@ -553,18 +554,14 @@ impl<C: Core> Elab<C> {
             });
             self.end_scopes(None)?;
             self.scope.add_local_attrs(r?);
+            self.m.set_reducibility_scope(self.scope.red_scope.shared());
             return Ok(());
         }
-        // Lean's `expandNamespacedDeclaration` expands a declaration named `A.b` before any command elaborator runs:
-        // a dependency's elaborator of declarations gets `b` inside `namespace A`. The native elaborator takes `A.b`
-        // as it is.
-        if stx.node_kind() == Some(self.k.declaration) {
-            let input = stx.to_syntax();
-            if let Some((ns, decl)) = self.expand_decl_namespace(&input)?
-                && self.has_lean_meta_user_command(stx)
-            {
-                return self.elab_namespaced_declaration(&input, ns, decl);
-            }
+        // `expandNamespacedDeclaration` runs before the command elaborators for a declaration.
+        if stx.node_kind() == Some(self.k.declaration)
+            && let Some((ns, decl)) = self.expand_decl_namespace(syntax)?
+        {
+            return self.elab_namespaced_declaration(syntax, ns, &decl);
         }
         // Command elaborators a dependency or the module declares for a kind the native elaborator takes come first.
         if let Some(r) = self.lean_meta_user_command(stx) {
@@ -580,7 +577,7 @@ impl<C: Core> Elab<C> {
             if !super::lean_meta::in_file_build() {
                 return Ok(());
             }
-            return self.with_ref(&stx.to_syntax(), |me| me.lean_builtin_command("Lean.Elab.Command.elabModuleDoc", "module doc", false, stx));
+            return self.with_ref(syntax, |me| me.lean_builtin_command("Lean.Elab.Command.elabModuleDoc", "module doc", false, stx));
         }
         if kind == self.k.init_quot {
             return self.elab_init_quot();
@@ -593,7 +590,7 @@ impl<C: Core> Elab<C> {
             let c = self.command_syntax(stx)?;
             let k = &self.k;
             return match kind {
-                kind if kind == k.declaration => self.file_declaration(&c, DeclarationInput::Command),
+                kind if kind == k.declaration => self.with_command_aux_names(|me| me.file_declaration(&c)),
                 kind if kind == k.mutual_cmd => self.file_mutual(&c),
                 kind if kind == k.deriving_cmd => self.derive_command(&c, stx),
                 kind if kind == k.export => self.elab_export(&c),
@@ -615,24 +612,52 @@ impl<C: Core> Elab<C> {
         err(format!("command not supported: {}", self.m.st_ref().names.display(kind)))
     }
 
-    /// The expansion `expandNamespacedDeclaration` gives the declaration command `input` named `A.b`:
-    /// `namespace A end_local_scope decl end A`, with `decl` the command named `b`, each command elaborated as
-    /// `elabCommand` elaborates a sequence. `end_local_scope` keeps the namespace's scopes from delimiting local
-    /// entries: what local attributes add inside stays.
-    fn elab_namespaced_declaration(&mut self, input: &Syntax, ns: Name, decl: Syntax) -> R<()> {
-        let open = Syntax::node(self.k.namespace, vec![Syntax::atom("namespace"), Syntax::ident(ns)]);
-        let close = Syntax::node(self.k.end, vec![Syntax::atom("end"), Syntax::node(self.k.null, vec![Syntax::ident(ns)])]);
-        let expansion = Syntax::node(self.k.null, vec![open.clone(), decl.clone(), close]);
+    /// `expandNamespacedDeclaration`: the command named `b` in `namespace A` with non-delimiting scopes.
+    fn elab_namespaced_declaration(&mut self, input: &Syntax, ns: Name, decl: &Syntax) -> R<()> {
+        let info = input.arg(1).arg(0).synth_info();
+        let open = self.namespace_syntax(ns).with_ref_info(info);
+        let depth = self.m.st_ref().names.num_parts(ns);
+        let internal = self.m.n("Lean.Parser.Command.InternalSyntax.end_local_scope");
+        let numeral = Syntax::node(self.k.num, vec![Syntax::atom(&depth.to_string())]);
+        let end_local = Syntax::node(internal, vec![Syntax::atom("end_local_scope"), numeral]);
+        let close = Syntax::node(self.k.end, vec![Syntax::atom("end"), Syntax::node(self.k.null, vec![Syntax::ident(ns)])])
+            .with_ref_info(info);
+        let expansion = Syntax::node(self.k.null, vec![open.clone(), end_local, decl.clone(), close]);
         self.with_macro_expansion_info(input, &expansion, |me| {
-            me.scope_command(&open)?;
-            let depth = me.m.st().names.parts(ns).len();
-            me.end_local_scope(depth);
-            let before = me.scope.local_attrs_len();
-            let r = me.with_command_logging(|me| me.elab_nested_command(&Stx::of_syntax(&decl)));
-            let added = me.scope.local_attrs_since(before);
-            let ended = me.end_scopes(Some(ns));
-            me.scope.add_local_attrs(added);
-            r.and(ended)
+            me.with_declaration_namespace(&open, ns, |me| {
+                me.with_command_logging(|me| me.elab_nested_command(&decl.to_stx()))
+            })
+        })
+    }
+
+    fn namespace_syntax(&self, ns: Name) -> Syntax {
+        Syntax::node(self.k.namespace, vec![Syntax::atom("namespace"), Syntax::ident(ns)])
+    }
+
+    /// Elaborate inside the macro's namespace. Local entries added by the declaration pass through its scopes
+    /// (`end_local_scope`), while the namespace and the scoped entries it activated leave at `end`.
+    fn with_declaration_namespace<T>(&mut self, open: &Syntax, ns: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.scope_command(open)?;
+        let depth = self.m.st_ref().names.num_parts(ns);
+        self.end_local_scope(depth);
+        self.scope.sync(&mut self.m);
+        let before = self.scope.local_attrs_len();
+        let result = f(self);
+        let added = self.scope.local_attrs_since(before);
+        let ended = self.end_scopes(Some(ns));
+        self.scope.add_local_attrs(added);
+        self.scope.sync(&mut self.m);
+        result.and_then(|value| ended.map(|()| value))
+    }
+
+    /// The corpus replays the declaration's elaboration in its command scope to extract the elaborated terms.
+    pub(crate) fn replay_declaration(&mut self, decl: &Syntax, vars: &[Var]) -> R<super::decl::Elaborated> {
+        self.with_command_aux_names(|me| match me.expand_decl_namespace(decl)? {
+            Some((ns, decl)) => {
+                let open = me.namespace_syntax(ns);
+                me.with_declaration_namespace(&open, ns, |me| me.elab_declaration(&decl, vars))
+            }
+            None => me.elab_declaration(decl, vars),
         })
     }
 
@@ -683,7 +708,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `elabDeclaration`: elaborate a definition, axiom or inductive declaration with its modifiers,
     /// quotation context and visibility, then add its constants in their declaration order.
-    pub(super) fn file_declaration(&mut self, c: &Syntax, input: DeclarationInput) -> R<()> {
+    fn file_declaration(&mut self, c: &Syntax) -> R<()> {
         let source = c;
         let c = &self.instance_decl(c)?;
         let d = c.arg(1);
@@ -697,11 +722,6 @@ impl<C: Core> Elab<C> {
             let i = if d.kind() == instance { d.arg(3).arg(0) } else { d.arg(1) };
             if i.is_ident() { i.ident_name() } else { i.arg(0).ident_name() }
         };
-        // `expandDeclNamespace?`: the namespace of a `_root_` name is checked by `ensureValidNamespace`.
-        let root = self.m.k().root_prefix;
-        if input.expands_namespace() && let Some(n) = id(&d) && let Some(rest) = self.m.st().names.strip_prefix(root, n) {
-            self.ensure_valid_namespace(rest)?;
-        }
         let names = &self.m.st_ref().names;
         let hint = if k == self.k.example {
             let n = self.m.n("_example");
@@ -712,8 +732,8 @@ impl<C: Core> Elab<C> {
             id(&d).map(|n| super::hygiene::names_hash(names, &[n]))
         };
         match hint {
-            Some(h) => self.with_decl_quot_context(h, |me| me.file_declaration_in_context(c, source, input)),
-            None => self.file_declaration_in_context(c, source, input),
+            Some(h) => self.with_decl_quot_context(h, |me| me.file_declaration_in_context(c, source)),
+            None => self.file_declaration_in_context(c, source),
         }
     }
 
@@ -725,18 +745,18 @@ impl<C: Core> Elab<C> {
     }
 
     /// `c`, the declaration command `source` with an instance's attribute and name made explicit.
-    fn file_declaration_in_context(&mut self, c: &Syntax, source: &Syntax, input: DeclarationInput) -> R<()> {
+    fn file_declaration_in_context(&mut self, c: &Syntax, source: &Syntax) -> R<()> {
         let mods = c.arg(0);
         let d = c.arg(1);
         let k = d.kind();
         if k == self.k.inductive || k == self.k.class_inductive || k == self.k.structure || k == self.k.coinductive {
-            return self.file_inductive(c, input);
+            return self.file_inductive(c);
         }
         if k == self.k.example {
-            return self.file_example(c, input);
+            return self.file_example(c);
         }
         if k == self.k.axiom {
-            return self.file_axiom(c, input);
+            return self.file_axiom(c);
         }
         if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev && k != self.k.instance && k != self.k.opaque {
             return err("unexpected declaration");
@@ -750,36 +770,16 @@ impl<C: Core> Elab<C> {
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
-        // Outside the header and body (`withDeclName`), on the command's name generator. A declaration named `A.b` is
-        // elaborated, given its attributes and derived inside namespace `A` (`expandNamespacedDeclaration`), whose
-        // scopes `end_local_scope` keeps from delimiting local entries: what its local attributes add stays.
-        let locals = scope.local_attrs_len();
-        self.with_declaration_command_names(input, |me| {
-            let mut scope = Some(scope);
-            // `runTermElabM`'s `withSaveInfoContext`.
-            let r = me.with_save_info_context(|me| {
-                let r = me.elab_declaration(c, &vars, input);
-                if me.scope.ns == scope.as_ref().unwrap().ns {
-                    me.scope = scope.take().unwrap();
-                }
-                me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
-            });
-            let r = r.and_then(|()| me.def_deriving(c, name)).map(|()| {
-                // elabMutualDef records the full source range after finishElab and deriving.
-                me.after_compile_ranges.push((name, source.clone(), input));
-                me.log_goals_accomplished_fork();
-            });
-            // The inner `elabCommand` of `expandNamespacedDeclaration` ends inside namespace `A`: its traces become
-            // messages there (`addTraceAsMessages`), in that naming context.
-            let r = if scope.is_some() { let flushed = me.add_traces_as_messages(source); r.and(flushed) } else { r };
-            if let Some(scope) = scope {
-                let added = me.scope.local_attrs_since(locals);
-                me.scope = scope;
-                me.scope.add_local_attrs(added);
-                me.scope.sync(&mut me.m);
-            }
-            r
-        })
+        // `runTermElabM`'s `withSaveInfoContext`.
+        self.with_save_info_context(|me| {
+            let r = me.elab_declaration(c, &vars);
+            me.scope = scope;
+            me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
+        })?;
+        self.def_deriving(c, name)?;
+        self.after_compile_ranges.push((name, source.clone()));
+        self.log_goals_accomplished_fork();
+        Ok(())
     }
 
     /// `elabMutualDef`'s `processDeriving` for the declaration command `c` named `name`: a definition's `deriving`
@@ -805,12 +805,12 @@ impl<C: Core> Elab<C> {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
             let rest = Syntax::node(c.kind(), vec![c.arg(0), Syntax::node(c.arg(1).kind(), cmds[n..].to_vec()), c.arg(2)]);
-            let r = cmds[..n].iter().chain(std::iter::once(&rest)).try_for_each(|p| self.elab_command_core(&Stx::of_syntax(p)));
+            let r = cmds[..n].iter().chain(std::iter::once(&rest)).try_for_each(|p| self.elab_command_core(&p.to_stx(), p));
             let ended = self.end_scopes(None);
             return r.and(ended);
         }
         if let Some(block) = self.expand_mutual_element(c)? {
-            return self.with_macro_expansion_info(c, &block, |el| el.elab_command_core(&block.to_stx()));
+            return self.with_macro_expansion_info(c, &block, |el| el.elab_command_core(&block.to_stx(), &block));
         }
         if let Some((namespace, block)) = self.expand_mutual_namespace(c)? {
             let open = Syntax::node(self.k.namespace, vec![Syntax::atom("namespace"), Syntax::ident(namespace)]);
@@ -824,18 +824,18 @@ impl<C: Core> Elab<C> {
         let inductives = [self.k.inductive, self.k.class_inductive, self.k.coinductive, self.k.structure];
         // `elabMutualInductive`, outside a declaration's quotation context.
         if !cmds.is_empty() && cmds.iter().all(|d| d.kind() == self.k.declaration && inductives.contains(&d.arg(1).kind())) {
-            return self.with_exporting(self.scope.public, |me| me.file_inductives(&cmds, DeclarationInput::Command));
+            return self.with_exporting(self.scope.public, |me| me.file_inductives(&cmds));
         }
         if cmds.is_empty() || !cmds.iter().all(|d| d.kind() == self.k.declaration && defs.contains(&d.arg(1).kind())) {
             return err("invalid mutual block: either all elements of the block must be inductive/structure declarations, or they must all be definitions/theorems/abbrevs");
         }
         // `elabMutualDef` also uses `elabAsync` for a singleton theorem in a mutual block.
         if cmds.len() == 1 && cmds[0].arg(1).kind() == self.k.theorem {
-            return self.file_declaration(&cmds[0], DeclarationInput::Command);
+            return self.with_command_aux_names(|me| me.file_declaration(&cmds[0]));
         }
         if cmds.iter().any(|c| c.arg(0).has_atom("nonrec")) {
             if cmds.len() == 1 {
-                return self.file_declaration(&cmds[0], DeclarationInput::Command);
+                return self.with_command_aux_names(|me| me.file_declaration(&cmds[0]));
             }
             return err("invalid use of 'nonrec' modifier in 'mutual' block");
         }
@@ -846,7 +846,7 @@ impl<C: Core> Elab<C> {
             let cmds: Vec<Syntax> = cmds.iter().zip(&examples).map(|(c, &e)| if e { self.example_as_def(c) } else { c.clone() }).collect();
             self.reset();
             self.m.set_hidden(&[]);
-            return self.with_example_env(DeclarationInput::Command, |me| me.file_mutual_defs(cmds, &examples));
+            return self.with_example_env(|me| me.file_mutual_defs(cmds, &examples));
         }
         self.file_mutual_defs(cmds, &examples)
     }
@@ -887,7 +887,7 @@ impl<C: Core> Elab<C> {
                 }
                 for ((source, &name), &example) in sources.iter().zip(&names).zip(examples) {
                     if !example {
-                        me.after_compile_ranges.push((name, source.clone(), DeclarationInput::Command));
+                        me.after_compile_ranges.push((name, source.clone()));
                     }
                 }
                 me.log_goals_accomplished_fork();
@@ -974,18 +974,18 @@ impl<C: Core> Elab<C> {
             let cliques = el.groups.len();
             let mut compiled = 0;
             for (i, group) in el.groups.into_iter().enumerate() {
-                self.begin_predef_group(&group)?;
-                for (name, attrs) in &group.members {
-                    if let Some((cmd, example)) = source(*name) {
-                        self.decl_modifiers(cmd, *name, example)?;
+                self.apply_predef_group_attrs(&group, |me, name, attrs| {
+                    if let Some((cmd, example)) = source(name) {
+                        me.decl_modifiers(cmd, name, example)?;
                     }
-                    self.apply_decl_attrs_at(*name, attrs, false)?;
-                    if source(*name).is_some_and(|(cmd, _)| cmd.arg(1).kind() == self.k.abbrev) {
-                        let rec = crate::record::Record::Reducibility { name: *name, status: "reducible".into(), scope: None };
-                        self.m.add_entry(&rec);
-                        self.effects.entries.push(rec);
+                    me.apply_decl_attrs_at(name, attrs, false)?;
+                    if source(name).is_some_and(|(cmd, _)| cmd.arg(1).kind() == me.k.abbrev) {
+                        let rec = crate::record::Record::Reducibility { name, status: "reducible".into(), scope: None };
+                        me.m.add_entry(&rec);
+                        me.effects.entries.push(rec);
                     }
-                }
+                    Ok(())
+                })?;
                 self.finish_predef_realizations(&group.realizations)?;
                 // `addAndCompileNonRec` compiles a clique before the next one's attributes apply, and before its
                 // docstrings (`addPreDefDocs`), whose Verso code may run it; the command's last is otherwise compiled when
@@ -1029,31 +1029,12 @@ impl<C: Core> Elab<C> {
 
     /// `addDeclarationRangesForBuiltin`: the range of the declaration command `c` (modifiers and declaration), its
     /// selection the declaration's name (`getDeclarationSelectionRef`); none for an `example`.
-    ///
-    /// A declaration named `A.b` is elaborated as `b` in namespace `A` (`expandDeclNamespace?`), whose identifier
-    /// `setDeclIdName` makes with the head information of the declaration's `declId` (for syntax a quotation made, the
-    /// quotation's).
-    pub(super) fn add_builtin_declaration_ranges(&mut self, decl: Name, c: &Syntax, input: DeclarationInput) {
+    pub(super) fn add_builtin_declaration_ranges(&mut self, decl: Name, c: &Syntax) {
         let d = c.arg(1);
         if d.kind() == self.k.example {
             return;
         }
         let selection = self.declaration_selection_ref(&d);
-        let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
-        let id = if decl_id.is_ident() { decl_id.ident_name() } else { decl_id.arg(0).ident_name() };
-        let namespaced = input.expands_namespace() && id.is_some_and(|n| self.expands_decl_namespace(n));
-        let selection = if namespaced {
-            // `setDeclIdName`: the identifier replaced by one with the `declId`'s head information. An instance's
-            // selection is the whole `declId` (its universe parameters included), another declaration's the
-            // identifier.
-            let id = match decl_id.head_info() {
-                Some(info) => Syntax::with_info(crate::syntax::Node::Atom("".into()), info),
-                None => Syntax::missing(),
-            };
-            if d.kind() == self.k.instance && !decl_id.is_ident() { decl_id.set_arg(0, id) } else { id }
-        } else {
-            selection
-        };
         self.add_declaration_ranges(decl, c, &selection);
     }
 
@@ -1072,17 +1053,6 @@ impl<C: Core> Elab<C> {
             }
             None => err(format!("invalid namespace `{shown}`, it must not contain numeric parts")),
         }
-    }
-
-    /// Whether `expandDeclNamespace?` rewrites the declaration identifier.
-    pub(super) fn expands_decl_namespace(&mut self, name: Name) -> bool {
-        let root = self.m.k().root_prefix;
-        let names = &mut self.m.st().names;
-        if names.strip_prefix(root, name).is_some() {
-            return false;
-        }
-        let name = names.erase_macro_scopes(name);
-        names.prefix(name) != Name::ANON && names.last_str(name).is_some()
     }
 
     /// `FileMap.toPosition`: the line (from 1) and column (in codepoints) of the file's byte `offset`.
@@ -1252,8 +1222,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `elabInductives` for one `inductive` or `structure` command of a file.
-    fn file_inductive(&mut self, c: &Syntax, input: DeclarationInput) -> R<()> {
-        self.with_exporting(!self.decl_private(&c.arg(0)), |me| me.file_inductives(std::slice::from_ref(c), input))
+    fn file_inductive(&mut self, c: &Syntax) -> R<()> {
+        self.with_exporting(!self.decl_private(&c.arg(0)), |me| me.file_inductives(std::slice::from_ref(c)))
     }
 
     /// Lean's `elabInductives` for the `inductive` and `structure` commands `cmds` of a file (one, or a `mutual`
@@ -1261,16 +1231,16 @@ impl<C: Core> Elab<C> {
     /// their constructors and recursors; then the block's constructions, each type's attributes and the deriving
     /// handlers. A block with a `coinductive` command declares flat inductive types instead and defines its predicates
     /// from them (`elab_coinductive`).
-    fn file_inductives(&mut self, cmds: &[Syntax], input: DeclarationInput) -> R<()> {
+    fn file_inductives(&mut self, cmds: &[Syntax]) -> R<()> {
         let command_view = self.exporting();
         let generator = (self.aux_name_base, self.aux_name_idx, self.aux_name_parents.clone());
-        let result = self.file_inductive_block(cmds, command_view, input);
+        let result = self.file_inductive_block(cmds, command_view);
         (self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = generator;
         self.set_exporting(command_view);
         result
     }
 
-    fn file_inductive_block(&mut self, cmds: &[Syntax], command_view: bool, input: DeclarationInput) -> R<()> {
+    fn file_inductive_block(&mut self, cmds: &[Syntax], command_view: bool) -> R<()> {
         let mut names = Vec::new();
         let mut attrs: Vec<Vec<Syntax>> = Vec::new();
         let mods = cmds[0].arg(0);
@@ -1328,26 +1298,7 @@ impl<C: Core> Elab<C> {
         self.aux_name_idx = 1;
         self.aux_name_parents.clear();
         let vars = self.scope.vars.clone();
-        let scope = self.scope.clone();
         let ds: Vec<Syntax> = cmds.iter().map(|c| c.arg(1)).collect();
-        // `expandNamespacedDeclaration`: `structure A.B` elaborates inside namespace `A`, a `mutual` block when all its
-        // types share the namespace.
-        let prefixes: Vec<Name> = ds.iter().map(|d| {
-            let id = d.arg(1).arg(0).ident_name().unwrap_or(Name::ANON);
-            let id = self.m.st().names.erase_macro_scopes(id);
-            let root = self.m.k().root_prefix;
-            if self.m.st().names.root(id) == root { Name::ANON } else { self.m.st().names.prefix(id) }
-        }).collect();
-        let namespaced = input.expands_namespace() && !prefixes[0].is_anon() && prefixes.iter().all(|&p| p == prefixes[0]);
-        if namespaced {
-            for p in self.m.st().names.parts(prefixes[0]) {
-                self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
-                let ns = self.scope.ns;
-                self.scope_open(ns);
-                // `namespace A` registers it (`addNamespace`).
-                self.register_namespace(ns)?;
-            }
-        }
         self.scope.sync(&mut self.m);
         let ctor_stxs: Vec<Syntax> = ds.iter().map(|d| d.arg(4)).collect();
         let views: Vec<super::inductive::IndView> = (0..cmds.len()).map(|i| -> R<_> {
@@ -1358,7 +1309,7 @@ impl<C: Core> Elab<C> {
                 super::inductive::Ctors::Structure { view: structures[i].as_ref().expect("structure view"), class: d.arg(0).has_atom("class") }
             };
             let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::Error("inductive name expected".into()))?;
-            let short = self.short_decl_name(&d.arg(1), id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
+            let short = self.short_decl_name(&d.arg(1), id, cmds[i].arg(0).arg(3).has_atom("protected"))?;
             Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], user_name: users[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0,
                 deprecated: attrs[i].iter().any(|a| self.attr_named(a, "deprecated")) })
         }).collect::<R<_>>()?;
@@ -1392,15 +1343,7 @@ impl<C: Core> Elab<C> {
             }
             self.elab_inductives(&views, &vars, unsafe_ && !coinductive)
         })();
-        // The block is declared, given its constructions, attributes and deriving handlers inside the declaration's
-        // namespace too: `expandNamespacedDeclaration` elaborates the whole command there.
-        let r = r.and_then(|block| self.declare_inductive_block(cmds, &ds, users, names, attrs, block, &views[0].d, private, coinductive, command_view, command_lctx, before_aux));
-        // `end_local_scope`: what local attributes added inside the declaration's namespace stays.
-        let added = self.scope.local_attrs_since(scope.local_attrs_len());
-        self.scope = scope;
-        self.scope.add_local_attrs(added);
-        self.scope.sync(&mut self.m);
-        r
+        r.and_then(|block| self.declare_inductive_block(cmds, &ds, users, names, attrs, block, &views[0].d, private, coinductive, command_view, command_lctx, before_aux))
     }
 
     /// `elabInductiveViews` after the views' elaboration: the block `block` declared through the kernel, its
@@ -1435,11 +1378,11 @@ impl<C: Core> Elab<C> {
         // `elabInductiveViews` adds the block and its constructions at the first type's view.
         let view_ref = view_ref.clone();
         self.warn_if_uses_sorry(&view_ref, &block.iter().collect::<Vec<_>>())?;
-        if let Err(e) = self.m.declare_inductive(&block) {
+        if let Err(e) = self.declare_inductive(&block) {
             // `addDecl` throws the kernel's exception (`KernelException.toMessageData`), from its report in a file
             // build.
             let report = self.m.take_kernel_report();
-            self.add_block_as_axiom(&block);
+            self.add_block_as_axiom(&block)?;
             return match report {
                 Some(rep) if super::lean_meta::in_file_build() => {
                     super::lean_meta::log_kernel_refusal(self, &view_ref, &rep)?;
@@ -1679,8 +1622,20 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Publish a predefinition clique's recursive tags and apply its after-type-checking attributes.
+    pub(super) fn apply_predef_group_attrs(&mut self, group: &super::decl::PreDefGroup,
+        mut apply: impl FnMut(&mut Self, Name, &[Syntax]) -> R<()>) -> R<()> {
+        self.with_unary_reducibility(group.from_unary, |me| {
+            me.begin_predef_group(group)?;
+            for (name, attrs) in &group.members {
+                apply(me, *name, attrs)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Publish `recExt` before a declaration's attributes or realization environment can observe it.
-    pub(super) fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
+    fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
         if !group.recursive { return Ok(()); }
         for name in group.packed.into_iter().chain(group.members.iter().map(|(n, _)| *n)) {
             let record = crate::record::Record::Tag(crate::record::Tag::Recursive, name);
@@ -1715,18 +1670,19 @@ impl<C: Core> Elab<C> {
 
     /// `addDecl`'s `addAsAxiom` for an inductive block the kernel refused, against follow-up errors: the axiom for
     /// the block's names (`Declaration.getNames`: each type, its recursor and its constructors).
-    fn add_block_as_axiom(&mut self, block: &[crate::env::Const]) {
+    fn add_block_as_axiom(&mut self, block: &[crate::env::Const]) -> R<()> {
         let mut names = Vec::new();
         for k in block.iter().filter(|k| matches!(k.kind, crate::env::Kind::Induct { .. })) {
             names.push(k.name);
             names.push(self.m.st().names.str(k.name, "rec"));
             names.extend(block.iter().filter(|c| matches!(&c.kind, crate::env::Kind::Ctor { induct, .. } if *induct == k.name)).map(|c| c.name));
         }
-        let Some(axiom) = self.add_as_axiom(&names, None) else { return };
+        let Some(axiom) = self.add_as_axiom(&names, None) else { return Ok(()) };
         let name = axiom.name;
-        self.m.add_const(axiom, crate::modules::Exported::AsIs);
+        self.install_const(axiom, crate::modules::Exported::AsIs)?;
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
+        Ok(())
     }
 
     /// A constant a command derives (`addDecl`), its name's prefixes registered, with the records Lean's
@@ -1743,7 +1699,7 @@ impl<C: Core> Elab<C> {
         } else {
             exported
         };
-        self.m.add_const(c, exported);
+        self.install_const(c, exported)?;
         self.register_name_prefixes(n)?;
         let added = self.m.env().get(n).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
@@ -2198,11 +2154,17 @@ impl<C: Core> Elab<C> {
         self.apply_decl_attrs_at(decl, attrs, true)
     }
 
+    /// Install a declaration after taking back any installation from a sibling environment.
+    pub(super) fn install_const(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
+        self.supersede_hidden_names(&[c.name])?;
+        self.m.add_const(c, exported);
+        Ok(())
+    }
+
     /// Commit a declaration or a pending auxiliary in dependency order. A realization queued with
     /// local auxiliaries has the same import and namespace behavior as one published immediately.
     fn publish_decl(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
         let name = c.name;
-        self.supersede_hidden_names(&[name])?;
         let branch = self.branch_decls.remove(&name);
         let refusal = if let Some((message, info)) = self.native_decl_term_refusal(&c)? {
             let (preliminary, fallback, replacement) = self.provisional_malformed_const(&c);
@@ -2212,7 +2174,7 @@ impl<C: Core> Elab<C> {
         if self.branch_realized.contains(&name) {
             self.publish_realized_const(c, exported)?;
         } else {
-            self.m.add_const(c, exported);
+            self.install_const(c, exported)?;
             let added = self.m.env().get(name).cloned().expect("a constant add_const added");
             self.effects.consts.push(added);
         }
@@ -2278,7 +2240,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its
     /// elaboration data records queued for the end of the command. Code generation hints leave no record;
-    /// reducibility is a record when global and the scope's when `local` or `scoped`; an attribute without a record
+    /// reducibility is a record when global or scoped and a local entry when `local`; an attribute without a record
     /// kind (`implemented_by`, `extern`, …) is an error naming it.
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         // `applyAttributesCore` runs each handler in the visibility of its signature.
@@ -2413,11 +2375,17 @@ impl<C: Core> Elab<C> {
             }
             _ => return self.other_attr(decl, inst, &name),
         };
-        if local {
-            self.scope.local_red.push((decl, red), self.m.local_entry_layer());
+        use super::instances::AttrKind;
+        self.ensure_attr_no_args(&inst.arg(1))?;
+        let kind = AttrKind::of(&inst.arg(0));
+        self.validate_reducibility_attr(decl, red, kind, &name)?;
+        let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
+        let rec = crate::record::Record::Reducibility { name: decl, status: status.into(), scope };
+        if kind == AttrKind::Local {
+            self.lean_meta_local_entry(&rec, "Leap.addLocalReducibilityEntry")?;
+            self.scope_reducibility(decl, red);
         } else {
             // In force at once (`setReducibilityStatus`), for the attributes after it.
-            let rec = crate::record::Record::Reducibility { name: decl, status: status.into(), scope: None };
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
@@ -3091,6 +3059,7 @@ impl<C: Core> Elab<C> {
             let layer = self.m.local_entry_layer();
             self.scope_effect(ParserEffect::PopScope(layer));
         }
+        self.m.set_reducibility_scope(self.scope.red_scope.shared());
         Ok(())
     }
 

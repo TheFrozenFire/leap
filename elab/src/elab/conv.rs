@@ -37,7 +37,7 @@ impl<C: Core> Elab<C> {
             return self.replace_hyp_eq(g, x, t_new, prf, Vec::new(), goals).map(|_| ());
         }
         let (t_new, prf) = self.conv_convert(target, run)?;
-        self.replace_target_eq(g, target, t_new, prf, Vec::new(), goals)?;
+        self.replace_target_eq(g, t_new, prf, Vec::new(), goals)?;
         // `try with_reducible rfl`.
         let _ = self.backtracking(goals, |me, gs| me.with_transparency(T::Reducible, |me| me.tac_rfl(gs)));
         Ok(())
@@ -289,7 +289,7 @@ impl<C: Core> Elab<C> {
                 let g = me.main_goal(goals)?;
                 let (lhs, _) = me.conv_sides(g)?;
                 let mark = me.m.num_mvars() as u32;
-                let lhs = me.elab_change(&stx.arg(1), lhs, crate::meta::LeanThrow::ChangeDefEq)?;
+                let lhs = me.elab_change(&stx.arg(1), lhs, super::tactic_basic::ChangeError::Change)?;
                 let pending = me.fresh_term_mvars(lhs, mark);
                 me.log_unassigned_and_abort(&pending)?;
                 me.conv_change_lhs(lhs, goals)

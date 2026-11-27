@@ -161,7 +161,7 @@ impl<C: Core> Elab<C> {
         // `realizeConst` keyed on the splitter makes the equations and the splitter.
         let base = self.mk_private_name(m);
         let splitter = self.m.st().names.str(base, "splitter");
-        let r = self.realize_const(splitter, |me| {
+        let r = self.realize_const(m, splitter, |me| {
             let eta = me.m.enter_eta_struct(false);
             let r = me.match_eqns_core(m);
             me.m.exit_eta_struct(eta);
@@ -300,7 +300,7 @@ impl<C: Core> Elab<C> {
         self.add_realized_const(m, Const { name: splitter, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false })?;
         // `setInlineAttribute`, and `compileDecl (logErrors := false)`.
         self.set_inline(splitter, 0);
-        self.queue_compile(vec![splitter], CompileErrors::Ignore);
+        self.queue_realization_compile(vec![splitter], CompileErrors::Ignore, m);
         Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type: c.ty })
     }
 
@@ -314,7 +314,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(names[0]).is_some() {
             return Ok(names);
         }
-        self.realize_const(names[0], |me| me.match_congr_eqns_realize(m, mi, names))
+        self.realize_const(m, names[0], |me| me.match_congr_eqns_realize(m, mi, names))
     }
 
     /// `genMatchCongrEqns`'s realization: the equations `names` of the matcher `m`.
@@ -559,29 +559,50 @@ impl<C: Core> Elab<C> {
         crate::meta::none_on_error(self.m.whnf(e).and_then(|w| self.constructor_app(w)))
     }
 
-    /// Lean's `constructorApp?` with `litToCtor`.
+    /// Lean's `constructorApp?`: `e`, after `litToCtor`, an application of a constructor to all its parameters and
+    /// fields.
     fn constructor_app(&mut self, e: Expr) -> R<Option<(Name, Vec<Expr>)>> {
-        let e = self.m.instantiate_mvars(e);
-        if let Some(n) = self.nat_value(e)? {
-            if n == 0 {
-                return Ok(Some((self.m.k().nat_zero, Vec::new())));
-            }
-            let p = self.mk_nat_lit_of(n - 1);
-            return Ok(Some((self.m.k().nat_succ, vec![p])));
-        }
-        if let Some(i) = self.lit_int_value(e) {
-            return Ok(Some(if i < 0 {
-                let p = self.mk_nat_lit_of((-(i + 1)) as u64);
-                (self.m.n("Int.negSucc"), vec![p])
-            } else {
-                let p = self.mk_nat_lit_of(i as u64);
-                (self.m.n("Int.ofNat"), vec![p])
-            }));
-        }
+        let e = self.lit_to_ctor(e)?;
         let (f, args) = self.m.st_ref().app_args(e);
         let c = crate::or_none!(self.m.st_ref().const_name(f));
         let Some(Const { kind: Kind::Ctor { nparams, nfields, .. }, .. }) = self.m.find(c) else { return Ok(None) };
         Ok(((*nparams + *nfields) as usize == args.len()).then(|| (c, args.to_vec())))
+    }
+
+    /// Lean's `litToCtor`: a natural number, integer or `Fin` literal (its type reduced, `getOfNatValue?`) as the
+    /// constructor application it stands for; anything else as it is.
+    fn lit_to_ctor(&mut self, e: Expr) -> R<Expr> {
+        let e = self.m.instantiate_mvars(e);
+        if let Some(n) = self.nat_value(e)? {
+            return Ok(if n == 0 {
+                self.mk_const_app("Nat.zero", &[], &[])
+            } else {
+                let p = self.mk_nat_lit_of(n - 1);
+                self.mk_const_app("Nat.succ", &[], &[p])
+            });
+        }
+        if let Some(i) = self.int_value(e)? {
+            return Ok(if i < 0 {
+                let p = self.mk_nat_lit_of((-(i + 1)) as u64);
+                self.mk_const_app("Int.negSucc", &[], &[p])
+            } else {
+                let p = self.mk_nat_lit_of(i as u64);
+                self.mk_const_app("Int.ofNat", &[], &[p])
+            });
+        }
+        if let Some((n, v)) = self.fin_value(e)? {
+            let (i, n) = (self.mk_nat_lit_of(v), self.mk_nat_lit_of(n));
+            let nat = self.mk_const_app("Nat", &[], &[]);
+            let lt_inst = self.mk_const_app("instLTNat", &[], &[]);
+            let p = self.mk_const_app("LT.lt", &[crate::level::Level(0)], &[nat, lt_inst, i, n]);
+            let dec = self.mk_const_app("Nat.decLt", &[], &[i, n]);
+            let bool_ = self.mk_const_app("Bool", &[], &[]);
+            let tt = self.mk_const_app("Bool.true", &[], &[]);
+            let refl = self.mk_const_app("Eq.refl", &[crate::level::Level(1)], &[bool_, tt]);
+            let h = self.mk_const_app("of_decide_eq_true", &[], &[p, dec, refl]);
+            return Ok(self.mk_const_app("Fin.mk", &[], &[n, i, h]));
+        }
+        Ok(e)
     }
 
     /// Lean's `isOffset?`: `(s, k)` for `e` an offset `s + k` with `k > 0` syntactically (`Nat.succ`, `Nat.add`,
@@ -610,30 +631,5 @@ impl<C: Core> Elab<C> {
             }
             _ => None,
         })
-    }
-
-    /// Lean's `getIntValue?`: `OfNat.ofNat Int n _`, or its negation.
-    fn lit_int_value(&mut self, e: Expr) -> Option<i128> {
-        let int = self.m.n("Int");
-        let of_nat = |me: &mut Self, x: Expr| -> Option<i128> {
-            let (f, args) = me.m.st_ref().app_args(x);
-            let ofn = me.m.n("OfNat.ofNat");
-            if me.m.st_ref().const_name(f) != Some(ofn) || args.len() != 3 || me.m.st_ref().const_name(args[0]) != Some(int) {
-                return None;
-            }
-            match me.m.st_ref().get(args[1]) {
-                E::Nat(k) => Some(k as i128),
-                _ => None,
-            }
-        };
-        if let Some(n) = of_nat(self, e) {
-            return Some(n);
-        }
-        let (f, args) = self.m.st_ref().app_args(e);
-        let neg = self.m.n("Neg.neg");
-        if self.m.st_ref().const_name(f) == Some(neg) && args.len() == 3 {
-            return of_nat(self, args[2]).map(|n| -n);
-        }
-        None
     }
 }

@@ -85,7 +85,7 @@ impl MapKey for DiscrKey {
     fn eq(a: O, b: O) -> bool { key_eq(a, b) }
     fn hash(a: O) -> u64 {
         use lean_rt::name::{mix_hash, name_hash, string_hash};
-        let nat = |n| if is_scalar(n) { unbx(n) as u64 } else { unsafe { mpz_value(n) }.iter_u64_digits().next().unwrap_or(0) };
+        let nat = |n| unsafe { Ref::from_raw(n).cast::<lean_rt::view::Nat>() }.to_u64_wrapping();
         unsafe {
             if is_scalar(a) { return match unbx(a) { 0 => 7883, 1 => 2411, 5 => 17, _ => unreachable!("a scalar discrimination key") }; }
             match tag(a) {
@@ -110,6 +110,10 @@ pub(in crate::elab::lean_meta) fn find(root: O, key: O) -> Option<O> {
             Ok::<_, std::convert::Infallible>(DiscrKey::eq(key, other.raw()))
         }).unwrap().map(|(_, value)| value.raw())
     }
+}
+
+pub(in crate::elab::lean_meta) fn find_typed<'a, T>(root: Ref<'a, lean_rt::views::DiscrTree<T>>, key: Ref<lean_rt::views::DiscrKey>) -> Option<Ref<'a, lean_rt::views::DiscrTrie<T>>> {
+    find(root.raw(), key.raw()).map(|node| unsafe { Ref::from_raw(node).cast() })
 }
 
 struct NameKey;

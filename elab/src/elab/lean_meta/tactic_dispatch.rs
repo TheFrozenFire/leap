@@ -33,26 +33,10 @@ impl<C: Core> Meta<C> {
             .map(|v| v != 0).map_err(|Trap(t)| Ex::error(t))
     }
 
-    fn check_tactic_syntax_deprecation(&mut self, stx: &Stx, key: NameKey) -> R<()> {
-        let rt = &mut self.rt;
-        let module = rt.elab().module;
-        let env = env::environment(rt, module).map_err(|Trap(t)| Ex::error(t))?;
-        let lookup = fun(rt, "Leap.isDeprecatedSyntax");
-        let deprecated = rt.call_borrowing(lookup, &[env.0 as u64, key.0 as u64])
-            .map_err(|Trap(t)| Ex::error(t))?;
-        if deprecated == 0 { return Ok(()); }
-
-        let lctx = rt.elab().m.lctx();
-        messages::run_frame(rt, stx, lctx, &[], |rt, spec| {
-            let check = fun(rt, "Leap.checkTacticSyntaxDeprecation");
-            rt.call_borrowing(check, &[spec as u64, bx(0) as u64])
-        }).map(drop)
-    }
-
     fn tactic_handler(&mut self, kind: &str, f: u32, core: bool, stx: &Stx, goals: &mut Goals) -> R<Option<R<()>>> {
-        let caller = self.rt.host.sync.suspend();
         let core_state = self.rt.host.core_state.get();
-        if let Some(s) = core_state { frame::take_macro_scope(s); }
+        if let Some(s) = core_state { frame::take_macro_scope(s).map_err(|Trap(s)| Ex::error(s))?; }
+        let caller = self.rt.host.sync.suspend();
         let stx = syntax::to_lean(&mut self.rt.host, stx);
         let el = self.rt.elab();
         let (lctx, transparency) = (el.m.lctx(), el.m.transparency());
@@ -100,8 +84,7 @@ impl<C: Core> Meta<C> {
         }
         self.rt.host.tactics = table;
         if local_entries.is_empty() { return None; }
-        Some(self.check_tactic_syntax_deprecation(stx, key)
-            .and_then(|()| self.eval_handlers(kind, stx, goals, local_entries)))
+        Some(self.eval_handlers(kind, stx, goals, local_entries))
     }
 
     fn eval_handlers(&mut self, kind: &str, stx: &Stx, goals: &mut Goals, entries: Vec<(Name, Handler)>) -> R<()> {
@@ -170,12 +153,13 @@ impl<C: Core> Meta<C> {
                 None => {
                     let input = syntax::to_lean(&mut self.rt.host, stx);
                     match self.core_run(core, kind, |m| m.expand_one(f, input)) {
-                        Ok(out) => Ok(out.map(|out| {
-                            let s = syntax::of_lean(&mut self.rt.host, out);
-                            dec(out);
+                        Ok(out) => out.map(|out| {
+                            let out = super::env::State(out);
+                            let s = syntax::of_lean(&mut self.rt.host, out.0)
+                                .map_err(|Trap(message)| crate::meta::Ex::error(message))?;
                             self.rt.elab().fresh_macro_scope();
-                            s
-                        })),
+                            Ok(s)
+                        }).transpose(),
                         Err(e) if e.is_trap() => return Err(e.into_ex()),
                         Err(e) => Err(e.into_ex()),
                     }
@@ -250,6 +234,39 @@ impl<C: Core> Elab<C> {
         let entries = result?;
         meta.rt.host.deprecated_args.insert(decl, entries.clone());
         Ok(entries)
+    }
+
+    /// `deprecatedSyntaxExt`'s entry for syntax kind `kind`: `None` when `kind` is not deprecated, else its deprecation
+    /// text; without the meta layer no syntax is deprecated.
+    pub(in crate::elab) fn deprecated_syntax_of(&mut self, kind: Name) -> R<Option<Option<Rc<str>>>> {
+        if self.deprecated_syntax.is_none() {
+            let entries = self.deprecated_syntax_entries()?;
+            self.deprecated_syntax = Some(entries);
+        }
+        Ok(self.deprecated_syntax.as_ref().and_then(|m| m.get(&kind)).cloned())
+    }
+
+    fn deprecated_syntax_entries(&mut self) -> R<rustc_hash::FxHashMap<Name, Option<Rc<str>>>> {
+        let (reference, lctx) = (self.get_ref().clone(), self.m.lctx());
+        let Some(mut meta) = Meta::enter(self) else { return Ok(Default::default()) };
+        let rt = &mut meta.rt;
+        let out = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
+            let f = fun(rt, "Leap.deprecatedSyntaxEntries");
+            rt.call_borrowing(f, &[spec as u64, bx(0) as u64])
+        })?;
+        Ok(unsafe {
+            (0..array_size(out.0)).map(|i| {
+                let pair = array_get(out.0, i);
+                let text = ctor_get(pair, 1);
+                let text = (!is_scalar(text)).then(|| Rc::from(str_ref(ctor_get(text, 0))));
+                (syntax::native_name(&mut rt.host, ctor_get(pair, 0)), text)
+            }).collect()
+        })
+    }
+
+    /// The module's `deprecated_syntax` entries change.
+    pub(in crate::elab) fn forget_deprecated_syntax(&mut self) {
+        self.deprecated_syntax = None;
     }
 
     /// `decl`'s `[deprecated_arg]` entries change.

@@ -299,6 +299,9 @@ pub struct SimpCtx {
     pub unfold: FxHashSet<Name>,
     /// `let` variables to unfold (`addLetDeclToUnfold`).
     pub unfold_fvars: FxHashSet<u32>,
+    /// The local let arguments, in the caller's `zetaDeltaSet` order, and those used to build its simp context.
+    pub(crate) zeta_delta_args: Vec<u32>,
+    pub(crate) init_used_zeta_delta: FxHashSet<u32>,
     /// The caller's `zetaDelta` and `zetaDeltaSet` where the run's first `simp` or `dsimp` started. Lean's `withSimpContext` keeps the caller's
     /// configuration, which simp's own (`withSimpMetaConfig`) replaces only for its reductions and unifications.
     pub caller_zeta: Option<(bool, FxHashSet<u32>)>,
@@ -413,6 +416,8 @@ impl SimpCtx {
             lemma_names: FxHashSet::default(),
             unfold: FxHashSet::default(),
             unfold_fvars: FxHashSet::default(),
+            zeta_delta_args: Vec::new(),
+            init_used_zeta_delta: FxHashSet::default(),
             caller_zeta: None,
             local: Vec::new(),
             local_pre: Trie::new(),
@@ -669,8 +674,22 @@ impl<C: Core> Elab<C> {
     pub(crate) fn simp_catching_runtime(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         // `SimpM.run`'s `setLctxInitIndices`.
         ctx.lctx_init = self.m.ctx_len(self.m.lctx()) as usize;
+        let tracking = (!ctx.zeta_delta_args.is_empty()).then(|| self.m.enter_zeta_tracking());
+        let result = self.simp(ctx, e);
+        if let Some(tracking) = tracking {
+            let used = self.m.exit_zeta_tracking(tracking);
+            if result.is_ok() {
+                use super::simp_stats::Origin;
+                // `updateUsedSimpsWithZetaDelta` appends argument-construction uses before uses within the run.
+                for set in [&ctx.init_used_zeta_delta, &used] {
+                    for var in ctx.zeta_delta_args.iter().copied().filter(|x| set.contains(x)) {
+                        ctx.stats.used.insert(Origin::Fvar(var));
+                    }
+                }
+            }
+        }
         // `withCatchingRuntimeEx`: a failure reports the diagnostics; a runtime one is nested in a `simp` error.
-        match self.simp(ctx, e) {
+        match result {
             Err(ex) if ctx.cfg.catch_runtime && !crate::stack::exceeded() => {
                 self.report_simp_diag(&ctx.stats.diag)?;
                 match &ex {
@@ -1275,39 +1294,50 @@ impl<C: Core> Elab<C> {
         self.with_simp_reductions(ctx.cfg, false, |me| me.reduce_step_core(ctx, e))
     }
 
+    /// Lean's `reduceProjFn?`: unfold the projection function, then reduce the resulting kernel projection.
+    fn simp_reduce_proj_fn(&mut self, ctx: &mut SimpCtx, e: Expr, c: Name, args: &[Expr], proj: crate::info::ProjInfo) -> R<Option<Expr>> {
+        let unfolded = if proj.from_class {
+            if ctx.unfold.contains(&c) {
+                let r = self.m.with_transparency(T::Instances, |m| m.unfold_definition(e))?;
+                if r.is_some() {
+                    self.record_simp_theorem(ctx, super::simp_stats::Origin::decl(c));
+                }
+                return Ok(r);
+            }
+            let Some(&major) = args.get(proj.nparams as usize) else { return Ok(None) };
+            if self.m.is_constructor_app(major).is_none() || self.m.info().red(c) == crate::info::Red::Irreducible {
+                return Ok(None);
+            }
+            let r = self.m.unfold_definition_any(e)?;
+            // With reducible class fields, unfolding can already consume the projection node.
+            if self.m.opts().reducible_class_field {
+                return Ok(r);
+            }
+            r
+        } else {
+            self.m.unfold_definition(e)?
+        };
+        let Some(unfolded) = unfolded else { return Ok(None) };
+        let (f, args) = self.m.st_ref().app_args(unfolded);
+        let E::Proj(_, i, major) = self.m.st_ref().get(f) else { return Ok(None) };
+        let v = self.m.project(major, i)?;
+        Ok(v.map(|v| self.m.st().apps(v, &args)))
+    }
+
     fn reduce_step_core(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Expr> {
         let (f, args) = self.m.st_ref().app_args(e);
         if matches!(self.m.st_ref().get(f), E::MVar(_)) { return Ok(self.m.instantiate_mvars(e)); }
         if ctx.cfg.beta && !args.is_empty() && self.m.st_ref().is_beta_fn(f) { return Ok(self.m.st().beta(f, &args)); }
-        if ctx.cfg.proj && let E::Proj(_, i, s) = self.m.st_ref().get(f) {
-            let s2 = self.m.with_transparency(T::Reducible, |m| m.whnf(s))?;
-            if let Some(v) = self.m.project_core(s2, i)? {
-                return Ok(self.m.st().apps(v, &args));
+        if ctx.cfg.proj && let E::Proj(_, i, s) = self.m.st_ref().get(e) {
+            if let Some(v) = self.m.project(s, i)? {
+                return Ok(v);
             }
         }
         if let E::Const(c, _) = self.m.st_ref().get(f) {
-            if ctx.cfg.proj && let Some(p) = self.m.info().projections.get(&c).copied() {
-                // Class projections reduce only on constructor applications; structure projections
-                // as their definitions do.
-                // A class projection the user asked to unfold unfolds at instances transparency
-                // even off a constructor (`unfoldProjInst?`).
-                if p.from_class && ctx.unfold.contains(&c) {
-                    if let Some(r) = self.m.with_transparency(T::Instances, |m| m.unfold_definition(e))? {
-                        self.trace_unfold(ctx, c, e, r)?;
-                        self.record_simp_theorem(ctx, super::simp_stats::Origin::decl(c));
-                        return Ok(r);
-                    }
-                }
-                if (args.len() as u32) > p.nparams {
-                    let major = args[p.nparams as usize];
-                    let reduce = !p.from_class || self.m.is_constructor_app(major).is_some();
-                    if reduce {
-                        let major = self.m.with_transparency(T::Reducible, |m| m.whnf(major))?;
-                        if let Some(v) = self.m.project_core(major, p.i)? {
-                            return Ok(self.m.st().apps(v, &args[p.nparams as usize + 1..]));
-                        }
-                    }
-                }
+            if ctx.cfg.proj && let Some(proj) = self.m.info().projections.get(&c).copied()
+                && let Some(r) = self.simp_reduce_proj_fn(ctx, e, c, &args, proj)?
+            {
+                return Ok(r);
             }
             if ctx.cfg.iota && let Some(r) = self.simp_reduce_rec_matcher(c, e)? {
                 return Ok(r);
@@ -3026,6 +3056,12 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let t = self.m.infer(h)?;
             let t = self.m.instantiate_mvars(t);
+            if !self.m.is_prop(t)? {
+                return self.throw_msg(crate::md![
+                    "Invalid simp theorem: Expected a proposition, but found",
+                    crate::meta::msg_data::MsgData::Indent(t),
+                ]);
+            }
             let mut out = Vec::new();
             self.preprocess_go(h, t, inv, global, &mut out)?;
             Ok(out)
@@ -3109,9 +3145,6 @@ impl<C: Core> Elab<C> {
                 return self.preprocess_go(r, args[1], inv, global, out);
             }
             _ => {
-                if !self.m.is_prop(t)? {
-                    return Ok(());
-                }
                 if inv {
                     return self.throw_msg(crate::md![
                         "Invalid `←` modifier: Cannot be applied to a rule that rewrites to `True`",
@@ -4187,11 +4220,13 @@ impl<C: Core> Elab<C> {
             return Ok(Some(g));
         }
         let ng = self.new_goal_of(g, r.expr);
-        let u = self.m.get_level(t)?;
+        // `replaceTargetEq` and `replaceTargetDefEq` build on the goal's type as stored (`getType`).
+        let target = self.m.mdecl(g).ty;
+        let u = self.m.get_level(target)?;
         let v = match r.proof {
             // `replaceTargetDefEq`: the new goal under `mkExpectedTypeHint` for the old target.
-            None => self.mk_const_app("id", &[u], &[t, ng]),
-            Some(h) => self.eq_mpr_hinted(t, r.expr, h, ng)?,
+            None => self.mk_const_app("id", &[u], &[target, ng]),
+            Some(h) => self.eq_mpr_hinted(target, r.expr, h, ng)?,
         };
         self.m.assign(g, v);
         Ok(Some(self.mvar_id(ng)))
@@ -4716,7 +4751,12 @@ impl<C: Core> Elab<C> {
             Ok(Some((keys, perm)))
         })();
         self.m.exit_depth();
-        self.m.restore(s);
+        // `mkSimpTheoremKeys`'s depth scope preserves the zeta-delta reductions observed during indexing.
+        if r.is_ok() {
+            self.m.restore_preserving_zeta(s);
+        } else {
+            self.m.restore(s);
+        }
         r
     }
 
@@ -4928,6 +4968,17 @@ impl<C: Core> Elab<C> {
                         let (s2, g2) = self.replace_local_defeq(cur, x2, t)?;
                         for v in sub.values_mut() {
                             *v = self.fsub_apply(&s2, *v);
+                        }
+                        // A local theorem proved by a replaced hypothesis is that hypothesis in Lean, the same
+                        // `FVarId` with its new type: its proof is the new variable here (its keys stay).
+                        for i in 0..ctx.local.len() {
+                            if let LocalProof::Term(e, ps) = ctx.local[i].proof {
+                                let e2 = self.fsub_apply(&s2, e);
+                                if e2 != e {
+                                    ctx.local[i].proof = LocalProof::Term(e2, ps);
+                                    ctx.overlay_version += 1;
+                                }
+                            }
                         }
                         for (k, v) in s2 {
                             sub.entry(k).or_insert(v);

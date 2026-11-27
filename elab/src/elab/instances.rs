@@ -161,12 +161,8 @@ impl<C: Core> Elab<C> {
     pub(super) fn instance_decl(&mut self, c: &Syntax) -> R<Syntax> {
         let d = c.arg(1);
         if d.kind() != self.k.instance { return Ok(c.clone()); }
-        // `mkDefViewOfInstance`'s `toAttributeKind`, at the declaration, inside the namespace `expandDeclNamespace?`
-        // enters for an instance named `A.b`.
-        let decl_id = d.arg(3).arg(0);
-        let id = if decl_id.is_ident() { decl_id.ident_name() } else { decl_id.arg(0).ident_name() };
-        let namespaced = id.is_some_and(|n| self.expands_decl_namespace(n));
-        if AttrKind::of(&d.arg(0)) == AttrKind::Scoped && self.scope.ns.is_anon() && !namespaced {
+        // `mkDefViewOfInstance`'s `toAttributeKind` uses the declaration's current namespace.
+        if AttrKind::of(&d.arg(0)) == AttrKind::Scoped && self.scope.ns.is_anon() {
             return self.with_ref(c, |_| err("Scoped attributes must be used inside namespaces"));
         }
         let priority = if d.arg(2).nargs() > 0 { self.priority(&d.arg(2).arg(0).arg(3))? } else { 1000 };
@@ -632,8 +628,7 @@ impl<C: Core> Elab<C> {
 
     fn check_instance_reducibility(&mut self, decl: Name) -> R<()> {
         use crate::{env::Kind, info::Red};
-        let status = self.scope.local_red.iter().rev().find(|(n, _)| *n == decl)
-            .map_or_else(|| self.m.info().red(decl), |(_, r)| *r);
+        let status = self.m.info().red(decl);
         if status != Red::Semireducible { return Ok(()); }
         let name = self.m.st_ref().names.display(decl);
         let definition = self.m.find(decl).is_some_and(|c| matches!(c.kind, Kind::Def { .. }));
@@ -689,7 +684,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn key_string(&self, k: crate::meta::discr::Key) -> R<String> {
         use crate::meta::discr::Key;
         let names = &self.m.st_ref().names;
-        let name = |n: Name| crate::pretty::names::to_string(names, n);
+        let name = |n: Name| crate::pretty::names::to_string_escaped(names, n);
         Ok(match k {
             Key::Const(n, a) => format!("const:{}:{a}", name(n)),
             Key::FVar(..) => "fvar".into(),

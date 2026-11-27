@@ -324,12 +324,13 @@ lease_up() {
     exec {LEASE_FD}>&-
     lease_key_release
     [ -z "${REMOTE_VM:-}" ] || { say "$LEASED (REMOTE_VM) did not come up"; return 1; }
+    lease_log release "$LEASED" "$LEASE_SLOT"
     if ! boat_answers; then
       say "the Boat API does not answer; waiting two minutes"
       sleep 120
     else
       vm_failed "$LEASED" "did not come up for a lease"
-      LEASE_AVOID+=" $LEASED"
+      LEASE_AVOID+=" $LEASED@$(date +%s)"
       sleep 60
     fi
   done
@@ -392,6 +393,14 @@ vm_ssh() {
 
 # vm_ssh_for SECONDS ID ARGS...: vm_ssh that gives up after SECONDS, saying so (exit 124): a step that hangs fails
 # loudly instead of holding its lane.
+# job_scope NAME: the command prefix (for a command line run on the VM) that runs a remote-run job in a cgroup of its
+# own, user-UID-jobs.slice/remote-NAME-*.scope, under the user's memory cap, as the user, in a session of its own (its
+# process group is its pid, which remote-run kills): systemd-oomd and the kernel's OOM killer then take the one job that
+# overruns, not every job of the ssh session the host's connections share, nor the user's systemd manager.
+job_scope() {
+  echo "sudo -E systemd-run --scope -q --collect --unit=remote-$1-\$(date +%s%N) --slice=user-\$(id -u)-jobs.slice --uid=\$(id -u) --gid=\$(id -g) setsid env HOME=/home/agent"
+}
+
 vm_ssh_for() {
   local t=$1 id=$2 status=0
   shift 2
@@ -451,9 +460,9 @@ IDLE_STOP=$R/idle-stop.txt
 
 # stop_idle: stop each pool VM and each VM of $IDLE_STOP that is idle, and record it in $R/stopped/ID; a lease takes a
 # stopped VM only when no running one is free, and vm_up resumes it. Idle means no lease held for 30 minutes (no slot
-# locked, its last lease or release that long ago) and no work outside the leases on the VM: no lake, lean, cargo,
-# rustc or leap-elab process and a 5-minute load of at most 1, checked over ssh (at most every 10 minutes per VM,
-# $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
+# locked, its last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
+# session, job, systemd-run unit or build process running, a 5-minute load of at most 1), checked over ssh (at most
+# every 10 minutes per VM, $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
 # file with two hard links, /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
 stop_idle() {
   local id lock last fd fds status
@@ -473,16 +482,43 @@ stop_idle() {
       touch "$R/idle-check/$id"
       status=0
       { [ -e "$R/ssh/$id" ] || vm_ssh_config "$id" > /dev/null 2>&1; } &&
-        vm_ssh_for 30 "$id" 'ps -eo comm= | grep -qxE "lake|lean|cargo|rustc|leap-elab" && exit 2
-          awk "{exit !(\$2 > 1)}" /proc/loadavg && exit 2
-          p=/home/agent/.link-probe; rm -f $p $p.2; date > $p; ln $p $p.2; exit 3' 2> /dev/null || status=$?
-      if [ "$status" = 3 ] && bo stop "$id" > /dev/null 2>&1; then
+        vm_ssh_for 30 "$id" bash -s < "$REMOTE_DIR/vm-busy.sh" > /dev/null 2>&1 || status=$?
+      if [ "$status" = 1 ] && vm_ssh_for 30 "$id" 'p=/home/agent/.link-probe; rm -f $p $p.2; date > $p; ln $p $p.2' &&
+        bo stop "$id" > /dev/null 2>&1; then
         touch "$R/stopped/$id"
         say "stopped $id: idle for 30 minutes"
       fi
     fi
     for fd in "${fds[@]}"; do [ "$fd" = busy ] || exec {fd}>&-; done
   done
+}
+
+# worker_vms: the workers' own VMs (WORKER-RULES.md's 'VMs:' line), one per line.
+worker_vms() {
+  grep -m1 '^VMs:' "$HOME/code/leap-scratch/handoff/WORKER-RULES.md" | grep -o 'bx_[0-9a-z]*'
+}
+
+# busy_sample: whether each worker VM and each VM of $IDLE_STOP is busy now (vm-busy.sh), one line of $R/busy.log
+# each: epoch seconds, busy (and what keeps it busy), idle or down (stopped, or not answering), and the VM. spend.py
+# counts a VM's idle hours from them.
+busy_sample() {
+  local id
+  for id in $( { worker_vms; cat "$IDLE_STOP"; } | sort -u); do
+    (
+      status=0
+      if [ -e "$R/stopped/$id" ] || { [ ! -e "$R/ssh/$id" ] && ! vm_ssh_config "$id" > /dev/null 2>&1; }; then
+        status=2
+      else
+        why=$(vm_ssh_for 40 "$id" bash -s < "$REMOTE_DIR/vm-busy.sh" 2> /dev/null) || status=$?
+      fi
+      case $status in
+        0) echo "$(date +%s) busy $id $why" ;;
+        1) echo "$(date +%s) idle $id" ;;
+        *) echo "$(date +%s) down $id" ;;
+      esac >> "$R/busy.log"
+    ) &
+  done
+  wait
 }
 
 # vm_resume ID: resume VM ID, stopped while idle, and wait (20 minutes at most) until it runs with its disk local. When
@@ -533,6 +569,16 @@ priority_waiting() {
     if kill -0 "$pid" 2>/dev/null; then found=0; else rm -f "$f"; fi
   done
   return $found
+}
+
+# writer_waiting ID: whether a shared-data regeneration's lease (shared-write's REMOTE_SHARED_WRITER) waits for a role
+# VM ID serves.
+writer_waiting() {
+  local role
+  for role in $(awk -v id="$1" '$1 == id {for (i = 2; i <= NF; i++) print $i; exit}' "$R/pool.tsv"); do
+    priority_waiting "writer-$role" && return 0
+  done
+  return 1
 }
 
 # A priority lease may reserve a host slot shared with its role.
@@ -588,11 +634,19 @@ lease() {
   [ -z "${REMOTE_VM:-}" ] || [ "$role" = check ] || { lease_own "$key"; return; }
   # A priority lease (REMOTE_PRIORITY=1, for jobs others wait on, such as shared-data regeneration) marks itself as
   # waiting; ordinary leases of the role hold back while a live one waits, and one that has waited an hour becomes a
-  # priority lease itself, so that a steady stream of priority jobs cannot hold it back for ever.
+  # priority lease itself, so that a steady stream of priority jobs cannot hold it back for ever. A regeneration's
+  # lease (REMOTE_SHARED_WRITER) goes ahead of every other lease, priority ones included: every regeneration and every
+  # reader of the next generation waits on it, and it is short. While one waits, no other lease takes a VM serving its
+  # role (writer_waiting); a lease holds its VM until its job ends, so a running validation lane is not interrupted.
+  local writer=
   if [ -n "${REMOTE_PRIORITY:-}" ]; then
     mkdir -p "$R/priority"
     mark=$R/priority/$role.$$
     touch "$mark"
+  fi
+  if [ -n "${REMOTE_SHARED_WRITER:-}" ]; then
+    writer=$R/priority/writer-$role.$$
+    touch "$writer"
   fi
   while :; do
     if [ -z "$mark" ] && [ $((SECONDS - since)) -ge 3600 ]; then
@@ -618,10 +672,11 @@ lease() {
     local hosts
     hosts=$(pool "$role" | grep '^host-' || true)
     ids="$hosts $home $(homes "$role" | grep -vx "$home" | grep -v '^host-' || true)"
-    # A job run again after its VM lost it (remote-run's REMOTE_LOST), and a lease whose VMs did not come up (lease_up's
-    # LEASE_AVOID), avoid those VMs while the role has others.
-    local avoid others
-    avoid=$(printf '%s\n' ${REMOTE_LOST:-} ${LEASE_AVOID:-})
+    # A job run again after its VM lost it (remote-run's REMOTE_LOST) avoids that VM while the role has others, and a
+    # lease whose VM did not come up (lease_up's LEASE_AVOID, ID@TIME) for the next ten minutes: a setup that failed
+    # once (a dropped connection) mostly succeeds the next time, and the role's other VMs may all be busy for an hour.
+    local avoid others a
+    avoid=$(printf '%s\n' ${REMOTE_LOST:-}; for a in ${LEASE_AVOID:-}; do [ $(( $(date +%s) - ${a#*@} )) -ge 600 ] || echo "${a%@*}"; done)
     others=$(tr ' ' '\n' <<< "$ids" | grep -v '^$' | grep -vxF "$avoid" | tr '\n' ' ' || true)
     [ -z "$avoid" ] || [ -z "${others// }" ] || ids=$others
     # A VM stopped while idle comes after the running ones: it is resumed only when they are all leased.
@@ -629,6 +684,9 @@ lease() {
     local slot lock
     for id in $ids; do
       if [[ $id == host-* ]] && [ -z "$mark" ] && priority_waiting_for_slot "$id"; then
+        continue
+      fi
+      if [ -z "$writer" ] && [[ $id != host-* ]] && writer_waiting "$id"; then
         continue
       fi
       # A VM serving ROLE besides its own role (a validation xlarge serving worker-xl jobs) is kept for its own role's
@@ -660,7 +718,7 @@ lease() {
           # A VM taken out of the pool between reading the pool and taking its lock is not leased.
           if pool "$role" | grep -qx "$id"; then
             LEASED=$id LEASE_SLOT=$slot
-            [ -z "$mark" ] || rm -f "$mark"
+            rm -f ${mark:+"$mark"} ${writer:+"$writer"}
             is_host "$id" || lease_log lease "$id" "$slot" "$role" "$key"
             return 0
           fi
