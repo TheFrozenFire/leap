@@ -1207,8 +1207,13 @@ impl Meta {
             },
             _ => {}
         }
-        self.hb.charged += super::WHNF_STEP_HEARTBEATS;
+        self.charge(super::WHNF_STEP_HEARTBEATS);
         if !self.tick() {
+            // `whnfImp`'s `checkSystem "whnf"` throws a spent budget; at the recursion limit the term stays unreduced
+            // for the caller's next step to raise it.
+            if matches!(self.hb.timeout, Some(super::Timeout::Core | super::Timeout::Synth)) {
+                return Err(self.limit_error("whnf"));
+            }
             return Ok(e);
         }
         // `whnfImp`'s `withIncRecDepth`, counted once per call that gets past the easy cases.
@@ -1252,22 +1257,34 @@ impl Meta {
             self.caches.diagnostic_whnf.key(&self.st, e, config)
         });
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
+        // Lean's `useWHNFCache`: a term with free variables or metavariables is computed again each time, as its cost
+        // is charged again on a hit here.
+        let recomputed = self.st.ex.has_fvar(e) || self.st.has_mvar(e);
         if use_cache {
             let cached = match diagnostic {
                 Some(key) => self.caches.diagnostic_whnf.get(&key),
                 None => self.caches.whnf.get(&(e, self.transparency, bits)),
             };
-            if let Some(&r) = cached { return Ok(r); }
+            if let Some(&r) = cached {
+                if recomputed { self.charge_recomputed(e); }
+                return Ok(r);
+            }
         }
         let (k, r, ep, t) = self.whnf_memo[slot];
         if !variant && k == e.0 && t == self.transparency && ep == self.assign_epoch {
             // A syntactically metavariable-free term reaches this memo through a let value. Its callers must
             // retain that dependency rather than putting their result in the permanent cache.
             self.whnf_let_mvar |= use_cache;
+            self.charge_recomputed(e);
             return Ok(Expr(r));
         }
         let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
+        let w0 = self.work();
         let r = self.whnf_steps(e);
+        if recomputed && r.is_ok() {
+            let cost = self.work() - w0;
+            self.caches.whnf_cost.insert((e, self.transparency), cost);
+        }
         let let_mvar = self.whnf_let_mvar;
         self.whnf_let_mvar |= outer;
         let r = r?;
@@ -1465,6 +1482,25 @@ impl Meta {
         true
     }
 
+    /// Charge again what computing the `whnf` of `e` cost, for a hit Lean's cache would not have; the next tick checks
+    /// the budget, which Lean's computation would have checked along the way.
+    fn charge_recomputed(&mut self, e: Expr) {
+        if let Some(&cost) = self.caches.whnf_cost.get(&(e, self.transparency)) {
+            self.charge(cost);
+            self.caches.ticks |= 0xff;
+        }
+    }
+    /// Charge `n` heartbeats for a step of the engine's.
+    #[inline]
+    pub(crate) fn charge(&mut self, n: u64) {
+        self.hb.charged += n;
+        self.hb.work += n;
+    }
+    /// The engine's work so far, in heartbeats: its charges and its new term nodes.
+    #[inline]
+    fn work(&self) -> u64 {
+        self.hb.work + self.st.ex.local_len() as u64
+    }
     /// `IO.getNumHeartbeats`: the meta layer's small allocations and the engine's allocations, its new term nodes and
     /// the charges for its steps.
     pub fn heartbeats(&mut self) -> u64 {
