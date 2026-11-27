@@ -152,7 +152,7 @@ impl Journal {
 }
 
 impl Meta {
-    pub(super) fn trace_enabled(&self, class: Class) -> bool {
+    pub(crate) fn trace_enabled(&self, class: Class) -> bool {
         self.opts.trace_meta.enabled(class)
     }
 

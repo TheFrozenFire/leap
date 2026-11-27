@@ -36,3 +36,25 @@ run_meta do
     throwError "a cast moved across an operation depending on another cast"
   if canonicalBody (exampleDecl false) == canonicalBody (exampleDecl true false false) then
     throwError "a changed ownership check compared equal"
+
+private def tiedDecl (swap : Bool) (onlyLast := false) : IR.Decl :=
+  let params : Array Param := #[⟨⟨1⟩, false, .tobject⟩, ⟨⟨2⟩, false, .tobject⟩, ⟨⟨3⟩, false, .uint8⟩]
+  let p : Param := ⟨⟨4⟩, false, .tobject⟩
+  let q : Param := ⟨⟨5⟩, false, .tobject⟩
+  let j : JoinPointId := ⟨6⟩
+  let a : Arg := .var ⟨1⟩
+  let b : Arg := .var ⟨2⟩
+  let jump (swapped : Bool) : FnBody := .jmp j (if swapped then #[b, a] else #[a, b])
+  let sameArgs := FnBody.inc ⟨1⟩ 1 true false (.dec ⟨2⟩ 1 true false (.jmp j #[a, a]))
+  let body := FnBody.case `Bool ⟨3⟩ .uint8 #[
+    .ctor ⟨`Bool.false, 0, 0, 0, 0⟩ sameArgs,
+    .ctor ⟨`Bool.true, 1, 0, 0, 0⟩ (jump (swap && !onlyLast)),
+    .default (jump swap)]
+  let dest := FnBody.dec p.x 1 true false (.dec q.x 1 true false (.ret .erased))
+  .fdecl `tied params .void (.jdecl j (if swap then #[q, p] else #[p, q]) dest body) {}
+
+run_meta do
+  unless canonicalBody (tiedDecl false) == canonicalBody (tiedDecl true) do
+    throwError "the same permutation at every jump to tied parameters changed canonical IR"
+  if canonicalBody (tiedDecl false) == canonicalBody (tiedDecl true true) then
+    throwError "an inconsistent permutation at one jump compared equal"

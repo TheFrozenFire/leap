@@ -223,6 +223,8 @@ pub trait Core: 'static {
     fn exit_smart_unfolding(&mut self, saved: Option<Box<crate::meta::SmartUnfoldingSaved>>);
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction;
     fn cfg_mut(&mut self) -> &mut Cfg;
+    /// Whether the trace class `class` is on.
+    fn trace_enabled(&self, class: crate::meta::trace::Class) -> bool;
     /// `Meta::trace_open`.
     fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize>;
     /// `Meta::trace_close`.
@@ -795,6 +797,8 @@ impl Core for Meta {
             None => self.env.forget(n),
         }
         self.environment_generation += 1;
+        // The caches keyed by the name or by terms naming it answer for the constant that left.
+        self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
             kernel.park(retracted);
         }
@@ -826,6 +830,8 @@ impl Core for Meta {
             self.env.unlist(n, |i| i < imported);
         }
         retracted.retain(|n| !names.contains(n));
+        // The caches keyed by the names or by terms naming them answer for the constants that left.
+        self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
             kernel.discard_parked(&names);
             kernel.park(retracted);
@@ -858,6 +864,8 @@ impl Core for Meta {
     }
     fn supersede_consts(&mut self, names: &[Name]) -> R<()> {
         self.kernel_pending.retain(|n| !names.contains(n));
+        // The caches keyed by the names or by terms naming them answer for the constants declared again.
+        self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
             let retracted = kernel.retract(names);
             kernel.park(retracted.into_iter().chain(names.iter().copied()));
@@ -997,6 +1005,9 @@ impl Core for Meta {
     }
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction {
         &mut self.reduction_diagnostics
+    }
+    fn trace_enabled(&self, class: crate::meta::trace::Class) -> bool {
+        Meta::trace_enabled(self, class)
     }
     fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize> {
         Meta::trace_open(self, class)
