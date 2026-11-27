@@ -82,18 +82,34 @@ structure FField.Denotes (E : Σ ζ, Env ζ) {ι : IndSig} {nfields : Nat} (ffd 
   type : FExpr.Denotes E 0 ffd.type fd.type
   level : ∃ l, FLevel.Denotes ffd.level l ∧ ⟦l⟧ = fd.level
 
-@[derive_functor E]
 structure FRecField.Denotes (E : Σ ζ, Env ζ) {ι : IndSig} {nfields arity : Nat}
-    {target : Fin ι.nsorts}
+    {target : ι.SortIdx}
     (ffd : FRecField) (fd : RecField E.1 ι nfields arity target) : Prop where
   tele : FCtx.Denotes E ffd.tele fd.tele
-  size : ffd.indices.size = ι.nindices target
-  indices : ∀ i,
-    FExpr.Denotes E 0 (ffd.indices[i.val]'(size.symm ▸ i.isLt)) (fd.indices i)
+  size : ffd.indices.size = ι.allNindices target
+  indices : ∀ i : Fin (ι.allNindices target),
+    ∃ e : Expr E.1 ι.nlevels (ι.nparams + nfields + arity),
+      FExpr.Denotes E 0 (ffd.indices[i.val]'(size.symm ▸ i.isLt)) e ∧
+      fd.indices i = e.map (.step .refl)
+
+@[transport] theorem FRecField.Denotes.map {E₁ E₂ : Σ ζ, Env ζ} (pre : E₁ ⟶ E₂)
+    {ι : IndSig} {nfields arity : Nat} {target : ι.SortIdx}
+    {ffd : FRecField} {fd : RecField E₁.1 ι nfields arity target}
+    (h : FRecField.Denotes E₁ ffd fd) :
+    FRecField.Denotes E₂ ffd (fd.map pre.sigs) where
+  tele := h.tele.map pre
+  size := h.size
+  indices i :=
+    let ⟨e, he, hmap⟩ := h.indices i
+    ⟨e.map pre.sigs, he.map pre, by
+      change (fd.indices i).mapHead (pre.sigs.toHeadRen.liftSelf (.inductive ι)) = _
+      rw [hmap]
+      simp [Expr.map_eq_mapHead, Expr.mapHead_comp]
+      rfl⟩
 
 @[derive_functor E]
 structure FCtor.Denotes (E : Σ ζ, Env ζ) {ι : IndSig} {s : Fin ι.nsorts}
-    {csig : CtorSig ι.nsorts}
+    {csig : CtorSig ι.nsorts ι.nnested}
     (fctor : FCtor) (ctor : Ctor E.1 ι s csig) : Prop where
   ordinarySize : fctor.ordinary.size = csig.nfields
   ordinary : ∀ f,
@@ -111,6 +127,7 @@ structure FCtor.Denotes (E : Σ ζ, Env ζ) {ι : IndSig} {s : Fin ι.nsorts}
 structure FInductive.Denotes (E : Σ ζ, Env ζ) {ι : IndSig} (fI : FInductive)
     (I : Inductive E.1 ι) :
     Prop where
+  noNested : ι.nnested = 0
   params : FCtx.Denotes E fI.params I.params
   indicesSize : fI.indices.size = ι.nsorts
   indices : ∀ s,
@@ -283,17 +300,25 @@ theorem FField.Denotes.unique {nfields : Nat} {ffd : FField} {fd₁ fd₂ : Fiel
     rw [← he₁, ← he₂, hl₁.unique hl₂]
   exact congr(Field.mk $(h₁.unique h₂ hnp) $hlevel)
 
-theorem FRecField.Denotes.unique {nfields arity : Nat} {target : Fin ι.nsorts} {ffd : FRecField}
+theorem FRecField.Denotes.unique {nfields arity : Nat} {target : ι.SortIdx} {ffd : FRecField}
     {fd₁ fd₂ : RecField E.1 ι nfields arity target} :
     FRecField.Denotes E ffd fd₁ →
     FRecField.Denotes E ffd fd₂ →
     ffd.NoProj →
-    fd₁ = fd₂ := fun h₁ h₂ hnp =>
-  congr(RecField.mk $(h₁.tele.unique h₂.tele hnp.tele)
-    $(funext fun i => (h₁.indices i).unique (h₂.indices i)
-      (hnp.indices _ (Array.getElem_mem _))))
+    fd₁ = fd₂ := by
+  intro h₁ h₂ hnp
+  cases fd₁ with | mk tele₁ is₁ _ =>
+  cases fd₂ with | mk tele₂ is₂ _ =>
+  have htele : tele₁ = tele₂ := h₁.tele.unique h₂.tele hnp.tele
+  have his : is₁ = is₂ := funext fun i => by
+    obtain ⟨e₁, he₁, hmap₁⟩ := h₁.indices i
+    obtain ⟨e₂, he₂, hmap₂⟩ := h₂.indices i
+    dsimp only at hmap₁ hmap₂
+    rw [hmap₁, hmap₂, he₁.unique he₂ (hnp.indices _ (Array.getElem_mem _))]
+  subst htele his
+  rfl
 
-theorem FCtor.Denotes.unique {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts} {fctor : FCtor}
+theorem FCtor.Denotes.unique {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts ι.nnested} {fctor : FCtor}
     {ctor₁ ctor₂ : Ctor E.1 ι s csig} :
     FCtor.Denotes E fctor ctor₁ →
     FCtor.Denotes E fctor ctor₂ →
@@ -322,7 +347,8 @@ theorem FInductive.Denotes.unique {fI : FInductive} {I₁ I₂ : Inductive E.1 �
       (hnp.indices _ (Array.getElem_mem _)))
     $hlevel
     $(funext fun s => funext fun c => (h₁.ctors s c).unique (h₂.ctors s c)
-      (hnp.ctors _ (Array.getElem_mem _) _ (Array.getElem_mem _))))
+      (hnp.ctors _ (Array.getElem_mem _) _ (Array.getElem_mem _)))
+    $(funext fun a => Fin.elim0 (a.cast h₁.noNested)))
 
 end
 

@@ -21,16 +21,16 @@ open Frontend (Failure)
 
 variable {ζ : Sigs} (E : Env ζ) {ℓ : Nat}
 
-def iotaStep {n : Nat} {ι : IndSig} (η₁ : Head ζ (.inductive ι)) (s₁ : Fin ι.nsorts)
+def iotaStep {n : Nat} {ι : IndSig} (η₁ : Head ζ (.inductive ι)) (s₁ : ι.SortIdx)
     (ls₁ : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
-    (ps₁ : Fin ι.nparams → Expr ζ ℓ n) (ms : Fin ι.nsorts → Expr ζ ℓ n)
-    (mins : (t : Fin ι.nsorts) → Fin (ι.nctors t) → Expr ζ ℓ n)
-    (is : Fin (ι.nindices s₁) → Expr ζ ℓ n) :
+    (ps₁ : Fin ι.nparams → Expr ζ ℓ n) (ms : ι.SortIdx → Expr ζ ℓ n)
+    (mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n)
+    (is : Fin (ι.allNindices s₁) → Expr ζ ℓ n) :
     (maj : Expr ζ ℓ n) →
     Except Failure {e : Expr ζ ℓ n // E ⊢ .recr η₁ s₁ ls₁ l ps₁ ms mins is maj ⤳ e}
   | .ctor η₂ s₂ _ _ _ _ _ => do
     let ⟨rfl, rfl⟩ ← η₂.indDecEq? η₁
-    let ⟨rfl⟩ ← guardProofOr (s₂ = s₁) (.reject .notDefEq)
+    let ⟨rfl⟩ ← guardProofOr (s₁ = .inl s₂) (.reject .notDefEq)
     pure ⟨_, .iota⟩
   | _ => throw (.reject .notDefEq)
 

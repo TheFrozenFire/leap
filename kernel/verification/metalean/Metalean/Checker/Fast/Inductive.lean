@@ -150,16 +150,22 @@ def FInductive.subsingleton (fI : FInductive) : Bool :=
 def FInductive.largeElim (fI : FInductive) : Bool :=
   fI.subsingleton || fI.level.isNotZero
 
-def FInductive.isStructure (fI : FInductive) (s c : Nat) : Bool :=
+def FLevel.projectable (nlevels : Nat) (flevel ilevel : FLevel) : Bool :=
+  match flevel.toRaw nlevels, ilevel.toRaw nlevels with
+  | some fl, some il => decide ((⟦fl⟧ : Level nlevels) ≤ Level.imax ⟦fl⟧ ⟦il⟧)
+  | _, _ => false
+
+def FInductive.isStructure (nlevels : Nat) (fI : FInductive) (s c : Nat) : Bool :=
   fI.ctors.size == 1 &&
   (match fI.ctors[s]? with
     | some row =>
       row.size == 1 &&
       (match row[c]? with
-        | some fctor => fctor.recursive.size == 0
+        | some fctor =>
+          fctor.recursive.size == 0 &&
+          fctor.ordinary.all fun fd => FLevel.projectable nlevels fd.level fI.level
         | none => false)
     | none => false) &&
-  fI.largeElim &&
   (match fI.indices[s]? with
     | some is => is.size == 0
     | none => false)
@@ -246,7 +252,7 @@ theorem levelInst (hus : us.size = ι.nlevels) :
 
 end FInductive.Denotes
 
-theorem FRecField.Denotes.teleSize {nfields arity : Nat} {target : Fin ι.nsorts} {ffd : FRecField}
+theorem FRecField.Denotes.teleSize {nfields arity : Nat} {target : ι.SortIdx} {ffd : FRecField}
     {fd : RecField E.1 ι nfields arity target} :
     FRecField.Denotes E ffd fd →
     ffd.tele.size = arity := by
@@ -254,7 +260,7 @@ theorem FRecField.Denotes.teleSize {nfields arity : Nat} {target : Fin ι.nsorts
   have := hfd.tele.size
   omega
 
-theorem FCtor.Denotes.ordinaryLt {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts} {fctor : FCtor}
+theorem FCtor.Denotes.ordinaryLt {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts ι.nnested} {fctor : FCtor}
     {ctor : Ctor E.1 ι s csig} (f : Fin csig.nfields) :
     FCtor.Denotes E fctor ctor →
     f.val < fctor.ordinary.size := by
@@ -262,7 +268,7 @@ theorem FCtor.Denotes.ordinaryLt {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts} 
   rw [hc.ordinarySize]
   exact f.isLt
 
-theorem FCtor.Denotes.recursiveLt {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts} {fctor : FCtor}
+theorem FCtor.Denotes.recursiveLt {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts ι.nnested} {fctor : FCtor}
     {ctor : Ctor E.1 ι s csig} (r : Fin csig.nrecFields) :
     FCtor.Denotes E fctor ctor →
     r.val < fctor.recursive.size := by
@@ -348,7 +354,20 @@ end Ctor
 
 section RecField
 
-variable {nfields arity : Nat} {target : Fin ι.nsorts} {ffd : FRecField}
+private theorem instSelf_map_step {ζ : Sigs} {sig₀ : Sig} {ℓ n : Nat}
+    (η : Head ζ sig₀) (e : Expr ζ ℓ n) :
+    (e.map (.step .refl)).instSelf η = e := by
+  rw [Expr.map_eq_mapHead, Expr.instSelf, Expr.mapHead_comp]
+  have hid : HeadRen.comp (HeadRen.id.install η) (Sigs.Prefix.toHeadRen (.step .refl)) = HeadRen.id := by
+    ext sig h
+    rfl
+  rw [hid, Expr.mapHead_id]
+
+@[reducible] def sortIdxVal (h0 : ι.nnested = 0) : ι.SortIdx → Fin ι.nsorts
+  | .inl s => s
+  | .inr a => Fin.elim0 (a.cast h0)
+
+variable {nfields arity : Nat} {target : ι.SortIdx} {ffd : FRecField}
   {fd : RecField E.1 ι nfields arity target} (hfd : FRecField.Denotes E ffd fd)
   {args : Array FExpr} {σ : Subst E.1 ℓ (ι.nparams + nfields) n} (hargs : ArgsDenote E args σ)
 
@@ -359,62 +378,72 @@ theorem FRecField.Denotes.instTele :
 
 include hfd in
 theorem FRecField.Denotes.instIndices_size :
-    (ffd.instIndices us args n).size = ι.nindices target := by
+    (ffd.instIndices us args n).size = ι.allNindices target := by
   simp [FRecField.instIndices, hfd.size]
 
 include hus' hargs in
-theorem FRecField.Denotes.instIndices (i : Fin (ι.nindices target)) :
+theorem FRecField.Denotes.instIndices (η : Head E.1 (.inductive ι)) (i : Fin (ι.allNindices target)) :
     FExpr.Denotes E 0
       ((ffd.instIndices us args n)[i.val]'(hfd.instIndices_size.symm ▸ i.isLt))
-      (fd.instantiatedIndices (⟦ls' ·⟧) σ i) := by
+      (fd.instantiatedIndices η (⟦ls' ·⟧) σ i) := by
   simp only [FRecField.instIndices, Array.getElem_map, hfd.teleSize]
-  exact ((hfd.indices i).instL hus hus').instFVars (hargs.liftN arity)
+  obtain ⟨e, he, hmap⟩ := hfd.indices i
+  unfold RecField.instantiatedIndices
+  rw [hmap, instSelf_map_step]
+  exact (he.instL hus hus').instFVars (hargs.liftN arity)
 
 include hfd hus' hps hargs in
-theorem FRecField.Denotes.instType {pos : Nat} {η : Head E.1 (.inductive ι)}
+theorem FRecField.Denotes.instType (h0 : ι.nnested = 0) {pos : Nat} {η : Head E.1 (.inductive ι)}
     (hη : E.1.lookup pos = some ⟨.inductive ι, η⟩) :
-    FExpr.Denotes E 0 (ffd.instType pos target.val us ps args n)
-      (fd.instantiatedType η (⟦ls' ·⟧) ps' σ) :=
-  (hfd.instTele hus hus' hargs).piTele
-    (.ind hus hps.size hfd.instIndices_size hη rfl hus' (fun p => (hps.denotes p).wkN arity)
-      (hfd.instIndices hus hus' hargs))
+    FExpr.Denotes E 0 (ffd.instType pos (sortIdxVal h0 target).val us ps args n)
+      (fd.instantiatedType I η (⟦ls' ·⟧) ps' σ) := by
+  cases target with
+  | inr a => exact Fin.elim0 (a.cast h0)
+  | inl s₁ =>
+    exact (hfd.instTele hus hus' hargs).piTele
+      (.ind hus hps.size hfd.instIndices_size hη rfl hus' (fun p => (hps.denotes p).wkN arity)
+        (hfd.instIndices hus hus' hargs η))
 
 include hfd hus' hargs in
-theorem FRecField.Denotes.ihType {fmotive fr : FExpr} {ms' : Fin ι.nsorts → Expr E.1 ℓ n}
+theorem FRecField.Denotes.ihType {η : Head E.1 (.inductive ι)}
+    {fmotive fr : FExpr} {ms' : ι.SortIdx → Expr E.1 ℓ n}
     {r : Expr E.1 ℓ n} (hmotive : FExpr.Denotes E 0 fmotive (ms' target))
     (hr : FExpr.Denotes E 0 fr r) :
     FExpr.Denotes E 0 (ffd.ihType us args n fmotive fr)
-      (fd.ihType (⟦ls' ·⟧) ms' σ r) := by
+      (fd.ihType η (⟦ls' ·⟧) ms' σ r) := by
   refine (hfd.instTele hus hus' hargs).piTele ?_
   rw [Expr.applyBound_eq_apps]
-  refine .app ((hmotive.wkN arity).apps hfd.instIndices_size (hfd.instIndices hus hus' hargs)) ?_
+  refine .app ((hmotive.wkN arity).apps hfd.instIndices_size (hfd.instIndices hus hus' hargs η)) ?_
   rw [hfd.teleSize]
   exact (hr.wkN arity).apps (by simp) fun i => by
     simpa using .fvar (by omega)
 
 include hfd hus' hps hargs in
-theorem FRecField.Denotes.iotaIH {pos : Nat} {η : Head E.1 (.inductive ι)}
+theorem FRecField.Denotes.iotaIH (h0 : ι.nnested = 0) {pos : Nat} {η : Head E.1 (.inductive ι)}
     (hη : E.1.lookup pos = some ⟨.inductive ι, η⟩) {fl : FLevel} {l : RawLevel ℓ}
-    (hl : FLevel.Denotes fl l) {ms mins : Array FExpr} {ms' : Fin ι.nsorts → Expr E.1 ℓ n}
-    (hms : ArgsDenote E ms ms')
-    {mins' : (t : Fin ι.nsorts) → Fin (ι.nctors t) → Expr E.1 ℓ n}
+    (hl : FLevel.Denotes fl l) {ms mins : Array FExpr} {ms' : ι.SortIdx → Expr E.1 ℓ n}
+    (hms : ArgsDenote E ms (fun t => ms' (.inl t)))
+    {mins' : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr E.1 ℓ n}
     (hmins : mins.size = Fin.sum ι.nctors)
-    (hmins' : ∀ t c, FExpr.Denotes E 0
-      (mins[(minorIndex ι t c).val]'(hmins.symm ▸ (minorIndex ι t c).isLt)) (mins' t c))
+    (hmins' : ∀ (t : Fin ι.nsorts) (c : Fin (ι.nctors t)), FExpr.Denotes E 0
+      (mins[(minorIndex ι t c).val]'(hmins.symm ▸ (minorIndex ι t c).isLt)) (mins' (.inl t) c))
     {fr : FExpr} {r : Expr E.1 ℓ n} (hr : FExpr.Denotes E 0 fr r) :
-    FExpr.Denotes E 0 (ffd.iotaIH pos target.val us ps args n fl ms mins fr)
+    FExpr.Denotes E 0 (ffd.iotaIH pos (sortIdxVal h0 target).val us ps args n fl ms mins fr)
       (fd.iotaIH η (⟦ls' ·⟧) ⟦l⟧ ps' ms' mins' σ r) := by
-  refine (hfd.instTele hus hus' hargs).lamTele ?_
-  rw [Expr.applyBound_eq_apps]
-  refine .recr hus hps.size hms.size hmins hfd.instIndices_size hη rfl hus' hl
-    (fun p => (hps.denotes p).wkN arity)
-    (fun t => (hms.denotes t).wkN arity)
-    (fun t c => (hmins' t c).wkN arity)
-    (hfd.instIndices hus hus' hargs)
-    ?_
-  rw [hfd.teleSize]
-  exact (hr.wkN arity).apps (by simp) fun i => by
-    simpa using .fvar (by omega)
+  cases target with
+  | inr a => exact Fin.elim0 (a.cast h0)
+  | inl s₁ =>
+    refine (hfd.instTele hus hus' hargs).lamTele ?_
+    rw [Expr.applyBound_eq_apps]
+    refine .recr hus hps.size hms.size hmins hfd.instIndices_size hη h0 rfl hus' hl
+      (fun p => (hps.denotes p).wkN arity)
+      (fun t => (hms.denotes t).wkN arity)
+      (fun t c => (hmins' t c).wkN arity)
+      (hfd.instIndices hus hus' hargs η)
+      ?_
+    rw [hfd.teleSize]
+    exact (hr.wkN arity).apps (by simp) fun i => by
+      simpa using .fvar (by omega)
 
 end RecField
 
@@ -425,13 +454,13 @@ variable {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {fctor : FCtor} {ctor : Cto
   {fds' : Fin (ι.ctors s c).nfields → Expr E.1 ℓ n} (hfds : ArgsDenote E fds fds')
 
 include hc hus' hps hfds in
-theorem FCtor.Denotes.recursiveFieldExpr {pos : Nat} {η : Head E.1 (.inductive ι)}
+theorem FCtor.Denotes.recursiveFieldExpr (h0 : ι.nnested = 0) {pos : Nat} {η : Head E.1 (.inductive ι)}
     (hη : E.1.lookup pos = some ⟨.inductive ι, η⟩) (r : Fin (ι.ctors s c).nrecFields) :
     FExpr.Denotes E 0
-      (fctor.recursiveFieldExpr pos us ps fds n ((ι.ctors s c).recursiveTarget r).val r.val
-        (hc.recursiveLt r))
-      (ctor.recursiveFieldExpr η (⟦ls' ·⟧) ps' fds' r) :=
-  (hc.recursive r).instType hus hus' hps (hps.append hfds) hη
+      (fctor.recursiveFieldExpr pos us ps fds n
+        (sortIdxVal h0 ((ι.ctors s c).recursiveTarget r)).val r.val (hc.recursiveLt r))
+      (ctor.recursiveFieldExpr I η (⟦ls' ·⟧) ps' fds' r) :=
+  (hc.recursive r).instType hus hus' hps (hps.append hfds) h0 hη
 
 end CtorField
 
@@ -440,15 +469,17 @@ section CtorTele
 variable {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {fctor : FCtor}
   (hc : FCtor.Denotes E fctor (I.ctors s c)) {pos : Nat} {η : Head E.1 (.inductive ι)}
   (hη : E.1.lookup pos = some ⟨.inductive ι, η⟩) {target : Fin fctor.recursive.size → Nat}
-  (htarget : ∀ fr, target fr = ((ι.ctors s c).recursiveTarget (fr.cast hc.recursiveSize)).val)
-  {ms : Array FExpr} {ms' : Fin ι.nsorts → Expr E.1 ℓ n} (hms : ArgsDenote E ms ms')
+  (h0 : ι.nnested = 0)
+  (htarget : ∀ fr, target fr = (sortIdxVal h0 ((ι.ctors s c).recursiveTarget (fr.cast hc.recursiveSize))).val)
+  {ms : Array FExpr} {ms' : ι.SortIdx → Expr E.1 ℓ n}
+  (hms : ArgsDenote E ms (fun t => ms' (.inl t)))
 
 include hps in
-theorem ArgsDenote.fieldParams {csig : CtorSig ι.nsorts} :
+theorem ArgsDenote.fieldParams {csig : CtorSig ι.nsorts ι.nnested} :
     ArgsDenote E ps (csig.fieldParams ps') :=
   ⟨hps.size, fun v => ((hps.denotes v).wkN csig.nfields).wkN csig.nrecFields⟩
 
-theorem ArgsDenote.fieldOrdinary (csig : CtorSig ι.nsorts) :
+theorem ArgsDenote.fieldOrdinary (csig : CtorSig ι.nsorts ι.nnested) :
     ArgsDenote (ℓ := ℓ) E (FExpr.fvars n csig.nfields)
       (csig.fieldOrdinary (n := n)) where
   size := by simp
@@ -457,11 +488,11 @@ theorem ArgsDenote.fieldOrdinary (csig : CtorSig ι.nsorts) :
     exact (FExpr.Denotes.fvar (k := 0) (by omega)).wkN csig.nrecFields
 
 include hps in
-theorem ArgsDenote.caseParams {csig : CtorSig ι.nsorts} :
+theorem ArgsDenote.caseParams {csig : CtorSig ι.nsorts ι.nnested} :
     ArgsDenote E ps (csig.caseParams ps') :=
   ⟨hps.size, fun v => (((hps.denotes v).wkN csig.nfields).wkN csig.nrecFields).wkN csig.nrecFields⟩
 
-theorem ArgsDenote.caseOrdinary (csig : CtorSig ι.nsorts) :
+theorem ArgsDenote.caseOrdinary (csig : CtorSig ι.nsorts ι.nnested) :
     ArgsDenote (ℓ := ℓ) E (FExpr.fvars n csig.nfields)
       (csig.caseOrdinary (n := n)) where
   size := by simp
@@ -469,7 +500,7 @@ theorem ArgsDenote.caseOrdinary (csig : CtorSig ι.nsorts) :
     simp only [FExpr.getElem_fvars]
     exact ((FExpr.Denotes.fvar (k := 0) (by omega)).wkN csig.nrecFields).wkN csig.nrecFields
 
-theorem ArgsDenote.caseRecursive (csig : CtorSig ι.nsorts) :
+theorem ArgsDenote.caseRecursive (csig : CtorSig ι.nsorts ι.nnested) :
     ArgsDenote (ℓ := ℓ) E (FExpr.fvars (n + csig.nfields) csig.nrecFields)
       (csig.caseRecursive (n := n)) where
   size := by simp
@@ -489,7 +520,7 @@ theorem FCtor.Denotes.ordinaryTys :
 include hc hus' hps hη htarget in
 theorem FCtor.Denotes.recursiveTys :
     FCtx.Denotes E (fctor.recursiveTys pos us ps n target)
-      ((I.ctors s c).recursiveFieldTeleAux η (⟦ls' ·⟧)
+      ((I.ctors s c).recursiveFieldTeleAux I η (⟦ls' ·⟧)
         (fun i => (ps' i).wkN (ι.ctors s c).nfields) (Expr.boundVars n (ι.ctors s c).nfields 0)
         (ι.ctors s c).nrecFields le_rfl) := by
   unfold FCtor.recursiveTys Ctor.recursiveFieldTeleAux
@@ -497,14 +528,14 @@ theorem FCtor.Denotes.recursiveTys :
   refine FCtx.Denotes.ofTypes hc.recursiveSize fun fr => ?_
   rw [htarget fr]
   exact (hc.recursive (fr.cast hc.recursiveSize)).instType hus hus' (hps.wkN _)
-    ((hps.wkN _).append (ArgsDenote.fvars n _)) hη
+    ((hps.wkN _).append (ArgsDenote.fvars n _)) h0 hη
 
 include hc hus' hps in
 theorem FCtor.Denotes.ihTys {fmotive : Fin fctor.recursive.size → FExpr}
     (hmotive : ∀ r, FExpr.Denotes E 0 (fmotive r)
       (ms' ((ι.ctors s c).recursiveTarget (r.cast hc.recursiveSize)))) :
     FCtx.Denotes E
-      (fctor.ihTys us ps n fmotive) ((I.ctors s c).ihTele (⟦ls' ·⟧) ps' ms') := by
+      (fctor.ihTys us ps n fmotive) ((I.ctors s c).ihTele η (⟦ls' ·⟧) ps' ms') := by
   unfold FCtor.ihTys Ctor.ihTele
   simp only [hc.ordinarySize, hc.recursiveSize]
   refine FCtx.Denotes.ofTypes hc.recursiveSize fun r => ?_
@@ -515,7 +546,7 @@ theorem FCtor.Denotes.ihTys {fmotive : Fin fctor.recursive.size → FExpr}
 
 include hc hus' hps hη in
 theorem FCtor.Denotes.caseType {fsortMotive : FExpr}
-    (hsortMotive : FExpr.Denotes E 0 fsortMotive (ms' s)) :
+    (hsortMotive : FExpr.Denotes E 0 fsortMotive (ms' (.inl s))) :
     FExpr.Denotes E 0
       (fctor.caseType pos s c us ps n fsortMotive) (I.caseType η (⟦ls' ·⟧) ps' ms' s c) := by
   unfold FCtor.caseType Inductive.caseType
@@ -531,19 +562,19 @@ include hc hus' hps hη htarget in
 theorem FCtor.Denotes.caseFnType {fmotive : Fin fctor.recursive.size → FExpr}
     (hmotive : ∀ r, FExpr.Denotes E 0 (fmotive r)
       (ms' ((ι.ctors s c).recursiveTarget (r.cast hc.recursiveSize))))
-    {fsortMotive : FExpr} (hsortMotive : FExpr.Denotes E 0 fsortMotive (ms' s)) :
+    {fsortMotive : FExpr} (hsortMotive : FExpr.Denotes E 0 fsortMotive (ms' (.inl s))) :
     FExpr.Denotes E 0 (fctor.caseFnType pos s c us ps n target fmotive fsortMotive)
       (I.caseFnType η (⟦ls' ·⟧) ps' ms' s c) :=
-  (((hc.ordinaryTys hus hus' hps).append (hc.recursiveTys hus hus' hps hη htarget)).append
+  (((hc.ordinaryTys hus hus' hps).append (hc.recursiveTys hus hus' hps hη h0 htarget)).append
     (hc.ihTys hus hus' hps hmotive)).piTele (hc.caseType hus hus' hps hη hsortMotive)
 
 include hc hus' hps hη htarget hms in
 theorem FCtor.Denotes.iotaRhs {fl : FLevel} {l : RawLevel ℓ} (hl : FLevel.Denotes fl l)
-    {mins : Array FExpr} {mins' : (t : Fin ι.nsorts) → Fin (ι.nctors t) → Expr E.1 ℓ n}
+    {mins : Array FExpr} {mins' : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr E.1 ℓ n}
     (hmins : mins.size = Fin.sum ι.nctors)
-    (hmins' : ∀ t c, FExpr.Denotes E 0
-      (mins[(minorIndex ι t c).val]'(hmins.symm ▸ (minorIndex ι t c).isLt)) (mins' t c))
-    {fminor : FExpr} (hminor : FExpr.Denotes E 0 fminor (mins' s c))
+    (hmins' : ∀ (t : Fin ι.nsorts) (c : Fin (ι.nctors t)), FExpr.Denotes E 0
+      (mins[(minorIndex ι t c).val]'(hmins.symm ▸ (minorIndex ι t c).isLt)) (mins' (.inl t) c))
+    {fminor : FExpr} (hminor : FExpr.Denotes E 0 fminor (mins' (.inl s) c))
     {fds : Array FExpr} {fds' : Fin (ι.ctors s c).nfields → Expr E.1 ℓ n}
     (hfds : ArgsDenote E fds fds') {recFds : Array FExpr}
     {recFds' : Fin (ι.ctors s c).nrecFields → Expr E.1 ℓ n}
@@ -556,7 +587,7 @@ theorem FCtor.Denotes.iotaRhs {fl : FLevel} {l : RawLevel ℓ} (hl : FLevel.Deno
     (by simp [hc.recursiveSize]) fun fr => ?_
   simp only [Array.getElem_ofFn]
   rw [htarget]
-  exact (hc.recursive _).iotaIH hus hus' hps (hps.append hfds) hη hl hms hmins hmins'
+  exact (hc.recursive _).iotaIH hus hus' hps (hps.append hfds) h0 hη hl hms hmins hmins'
     (hrecFds.denotes _)
 
 end CtorTele
@@ -622,7 +653,7 @@ theorem FInductive.Denotes.subsingleton (h : fI.subsingleton = true) :
   intro hI
   have ⟨level, hlevel, hlevel'⟩ := hI.level
   simp only [FInductive.subsingleton, Array.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
-  refine ⟨fun s c c' => Fin.ext ?_, fun s c => ?_⟩
+  refine ⟨hI.noNested, fun s c c' => Fin.ext ?_, fun s c => ?_⟩
   · have := hI.ctorsRow s
     have := (h s.val (hI.ctorsLt s)).1
     have := c.isLt
@@ -676,23 +707,29 @@ def FInductive.checkRecAllowed (ℓ : Nat) (fI : FInductive) (us : Array FLevel)
     exact hle⟩
 
 theorem FInductive.Denotes.isStructure (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
-    (h : fI.isStructure s.val c.val = true) :
+    (h : fI.isStructure ι.nlevels s.val c.val = true) :
     FInductive.Denotes E fI I →
     I.IsStructure s c := by
   intro hI
   simp only [FInductive.isStructure, Bool.and_eq_true, beq_iff_eq,
     Array.getElem?_eq_getElem (hI.ctorsLt s), Array.getElem?_eq_getElem (hI.ctorLt s c),
-    Array.getElem?_eq_getElem (hI.indicesLt s)] at h
-  have ⟨⟨⟨hsorts, ⟨hrow, hrec⟩⟩, hlarge⟩, hind⟩ := h
+    Array.getElem?_eq_getElem (hI.indicesLt s), Array.all_eq_true] at h
+  have ⟨⟨hsorts, ⟨hrow, ⟨hrec, hproj⟩⟩⟩, hind⟩ := h
   have hnsorts := hI.ctorsSize
   have hnctors := hI.ctorsRow s
   have hnind := hI.indicesRow s
-  refine ⟨fun s' => Fin.ext (by omega), fun c' => Fin.ext (by omega), ⟨fun i => ?_⟩, ⟨fun fr => ?_⟩,
-    hI.largeElim hlarge⟩
+  refine ⟨fun s' => Fin.ext (by omega), fun c' => Fin.ext (by omega), hI.noNested,
+    ⟨fun i => ?_⟩, ⟨fun fr => ?_⟩, fun f => ?_⟩
   · have := i.isLt
     omega
   · have := (hI.ctors s c).recursiveLt fr
     omega
+  · have ⟨il, hil, hil'⟩ := hI.level
+    have ⟨fl, hfl, hfl'⟩ := ((hI.ctors s c).ordinary f).level
+    have hp := hproj f.val ((hI.ctors s c).ordinaryLt f)
+    rw [FLevel.projectable, FLevel.toRaw_eq_some_iff.mpr hfl,
+      FLevel.toRaw_eq_some_iff.mpr hil, decide_eq_true_eq] at hp
+    rwa [← hfl', ← hil']
 
 end Elim
 

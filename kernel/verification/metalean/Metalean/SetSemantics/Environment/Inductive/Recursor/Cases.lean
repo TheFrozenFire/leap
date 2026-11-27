@@ -26,6 +26,7 @@ variable {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
   {ls : Fin ι.nlevels → Level 0}
   (model : StrongInductiveModel E₁ ε₁ I ls)
   (pre : E₁.as ⟶ E₂.as) (hatoms : AtomsMap pre.sigs ε₁ ε₂)
+  (hblock : (E₂.get η).block = I.map pre.sigs)
   (hsorts : ∀ s vps vis, ε₂ (.ind η s ls vps vis) = model.toModel.sortValue s vps vis)
   (hctors : ∀ s c vps vfds vrecFds,
     ε₂ (.ctor η s c ls vps vfds vrecFds) = model.ctorResult s c vps vfds vrecFds)
@@ -73,11 +74,22 @@ noncomputable def recrMotivesSem (l : Level 0) :
     SemTele ι.nparams (ι.nparams + ι.nsorts) :=
   SemTele.ofDoms fun s => model.recrMotiveValue s l
 
-include hatoms hsorts in
+noncomputable def recrAuxMotivesSem :
+    SemTele (ι.nparams + ι.nsorts) ι.motivesEnd :=
+  SemTele.ofDoms fun a : Fin ι.nnested => Fin.elim0 (a.cast model.noNested)
+
+include hatoms hblock hsorts in
 theorem recrMotivesRealizes (l : Level 0) :
     Realizes ε₂ ![] (Reachable ⊤ model.paramsSem)
-      ((I.map pre.sigs).motiveBinders η ls l) (model.recrMotivesSem l) :=
-  Realizes.ofTypes fun s => model.recrMotiveValue_denotes pre hatoms hsorts s l
+      (E₂.primaryMotiveBinders η ls l) (model.recrMotivesSem l) :=
+  Realizes.ofTypes fun s vps hps => by
+    rw [Env.allMotiveType_inl, hblock]
+    exact model.recrMotiveValue_denotes pre hatoms hsorts s l vps hps
+
+theorem recrAuxMotivesRealizes (l : Level 0) :
+    Realizes ε₂ ![] (Reachable (Reachable ⊤ model.paramsSem) (model.recrMotivesSem l))
+      (E₂.auxMotiveBinders η ls l) model.recrAuxMotivesSem :=
+  Realizes.ofTypes fun a => Fin.elim0 (a.cast model.noNested)
 
 noncomputable def recrCaseMotive (vps : Slots ι.nparams) (vms : Fin ι.nsorts → ZFSet) : ZFSet :=
   bundleMotive model.toModel.level ι.nindices vms (model.toModel.block vps)
@@ -86,9 +98,9 @@ end StrongInductiveModel
 
 noncomputable def StrongInductiveModel.recrCaseDomain
     (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
-    (γ : Slots (ι.nparams + ι.nsorts)) : ZFSet :=
-  let vps : Slots ι.nparams := fun p => γ (p.castAdd ι.nsorts)
-  let vms : Slots ι.nsorts := fun s => γ (s.natAdd ι.nparams)
+    (γ : Slots ι.motivesEnd) : ZFSet :=
+  let vps : Slots ι.nparams := fun p => γ ((p.castAdd ι.nsorts).castAdd ι.nnested)
+  let vms : Slots ι.nsorts := fun s => γ ((s.natAdd ι.nparams).castAdd ι.nnested)
   (model.codeOf s c).minorType model.toModel.level (model.toModel.block vps)
     (model.recrCaseMotive vps vms) (fun final fields =>
       [zf|$(vms s) $(model.targetValues s c final)...
@@ -97,8 +109,9 @@ noncomputable def StrongInductiveModel.recrCaseDomain
 theorem StrongInductiveModel.recrCase_applyMinor_mem
     (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
     (vps : Slots ι.nparams) (vms : Fin ι.nsorts → ZFSet)
+    (vaux : Fin ι.nnested → ZFSet)
     (minor : ZFSet)
-    (hminor : minor ∈ model.recrCaseDomain s c (Fin.append vps vms))
+    (hminor : minor ∈ model.recrCaseDomain s c (Fin.append (Fin.append vps vms) vaux))
     (approximation : ZFSet) (happroximation : approximation ⊆ model.toModel.block vps)
     (graph : ZFSet)
     (hgraph : ∀ value ∈ approximation, app graph value ∈ fibreOp (model.recrCaseMotive vps vms) value)
@@ -132,20 +145,23 @@ theorem StrongInductiveModel.recrCase_applyMinor_mem
 include hatoms hsorts hctors in
 theorem StrongInductiveModel.recrCaseDomain_denotes
     (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
-    (γ : Slots (ι.nparams + ι.nsorts))
-    (hps : Reachable ⊤ model.paramsSem fun p => γ (p.castAdd ι.nsorts)) :
+    (γ : Slots ι.motivesEnd)
+    (hps : Reachable ⊤ model.paramsSem fun p => γ ((p.castAdd ι.nsorts).castAdd ι.nnested)) :
     ε₂[γ]⟦(I.map pre.sigs).caseFnType η ls
-      (fun param => Expr.var (param.castLE (by omega)))
-      (fun s => Expr.var ⟨ι.nparams + s.val, by omega⟩)
+      (fun param => Expr.var ((param.castAdd ι.nsorts).castAdd ι.nnested))
+      (fun | .inl t => Expr.var ((t.natAdd ι.nparams).castAdd ι.nnested)
+           | .inr a => Expr.var (a.natAdd (ι.nparams + ι.nsorts)))
       s c⟧ = model.recrCaseDomain s c γ := by
   let sig := ι.ctors s c
   let C := I.ctors s c
   let source := (model.ctors s c).source
-  let ps : Subst ζ₂ 0 ι.nparams (ι.nparams + ι.nsorts) := fun p => .var (p.castAdd ι.nsorts)
-  let vps : Slots ι.nparams := fun p => γ (p.castAdd ι.nsorts)
-  let vms : Slots ι.nsorts := fun s => γ (s.natAdd ι.nparams)
-  change ε₂[γ]⟦(I.map pre.sigs).caseFnType η ls ps
-    (fun s => .var (s.natAdd ι.nparams)) s c⟧ = _
+  let ps : Subst ζ₂ 0 ι.nparams ι.motivesEnd := fun p => .var ((p.castAdd ι.nsorts).castAdd ι.nnested)
+  let ms : ι.SortIdx → Expr ζ₂ 0 ι.motivesEnd :=
+    fun | .inl t => .var ((t.natAdd ι.nparams).castAdd ι.nnested)
+        | .inr a => .var (a.natAdd (ι.nparams + ι.nsorts))
+  let vps : Slots ι.nparams := fun p => γ ((p.castAdd ι.nsorts).castAdd ι.nnested)
+  let vms : Slots ι.nsorts := fun s => γ ((s.natAdd ι.nparams).castAdd ι.nnested)
+  change ε₂[γ]⟦(I.map pre.sigs).caseFnType η ls ps ms s c⟧ = _
   have hord := source.ordinary.realizes.mapInst pre hatoms
   simp at hord
   simp only [Inductive.caseFnType, Inductive.caseTele, Ctor.fieldTele,
@@ -158,9 +174,9 @@ theorem StrongInductiveModel.recrCaseDomain_denotes
   have hδ : Reachable ⊤ (model.params.append source.ordinary).sem δ :=
     Reachable.append (Reachable.mono hvalues fun _ h => h ▸ hps)
   have hrec (f : Fin sig.nrecFields) :
-      ε₂[ξ]⟦((C.map pre.sigs).recursive f).instantiatedType η ls
+      ε₂[ξ]⟦((C.map pre.sigs).recursive f).instantiatedType (I.map pre.sigs) η ls
         (fun p => (ps p).wkN sig.nfields) (Fin.append (fun p => (ps p).wkN sig.nfields)
-          (Expr.boundVars (ι.nparams + ι.nsorts) sig.nfields 0))⟧ =
+          (Expr.boundVars ι.motivesEnd sig.nfields 0))⟧ =
       typedRecFieldSet (source.code.recursive f).tele (source.code.recursive f).index
         (model.toModel.block vps) model.toModel.level δ := by
     have h := StrongRecursiveFieldSource.type_denotes (C.recursive f) (source.recursive f)
@@ -174,23 +190,22 @@ theorem StrongInductiveModel.recrCaseDomain_denotes
   change ε₂[ξ]⟦(Ctx.ofTypes _).pi ((Ctx.ofTypes _).pi _)⟧ = _
   rw [Expr.denote_pi_ofTypes]
   simp only [Fin.castLE_refl]
-  change Aczel.pis (fun f => ε₂[ξ]⟦((C.map pre.sigs).recursive f).instantiatedType η ls
+  change Aczel.pis (fun f => ε₂[ξ]⟦((C.map pre.sigs).recursive f).instantiatedType (I.map pre.sigs) η ls
     (fun p => (ps p).wkN sig.nfields) (Fin.append (fun p => (ps p).wkN sig.nfields)
-      (Expr.boundVars (ι.nparams + ι.nsorts) sig.nfields 0))⟧) _ = _
+      (Expr.boundVars ι.motivesEnd sig.nfields 0))⟧) _ = _
   rw [funext hrec]
   apply Aczel.pis_congr
   intro fields hfields
   rw [Expr.denote_pi_ofTypes]
   have hih (f : Fin sig.nrecFields) :
-      ε₂[Fin.append ξ fields]⟦(C.map pre.sigs).ihType ls ps
-        (fun s => .var (s.natAdd ι.nparams)) f⟧ =
+      ε₂[Fin.append ξ fields]⟦(C.map pre.sigs).ihType η ls ps ms f⟧ =
       ihType (source.code.recursive f).tele (source.code.recursive f).index
         (model.recrCaseMotive vps vms) δ (fields f) := by
     let σ := Fin.append (sig.fieldParams ps)
-      (sig.fieldOrdinary (n := ι.nparams + ι.nsorts))
+      (sig.fieldOrdinary (n := ι.motivesEnd))
     have h := StrongRecursiveFieldSource.ihType_denotes (C.recursive f) (source.recursive f)
-      pre hatoms (Fin.append ξ fields) δ hδ (σ := σ)
-      (ms := fun s => ((Expr.var (s.natAdd ι.nparams)).wkN sig.nfields).wkN sig.nrecFields)
+      pre hatoms (η := η) (Fin.append ξ fields) δ hδ (σ := σ)
+      (ms := fun t => ((ms t).wkN sig.nfields).wkN sig.nrecFields)
       (e := sig.fieldRecursive f) (motive := model.recrCaseMotive vps vms)
       (domain := fun final => propSet model.toModel.level
         (fibreOp (model.toModel.block vps) ((source.code.recursive f).index final)))
@@ -204,13 +219,12 @@ theorem StrongInductiveModel.recrCaseDomain_denotes
       (fun final hfinal value hvalue => by
         change value ∈ propSet model.toModel.level
           (fibreOp (model.toModel.block vps) ((source.code.recursive f).index final)) at hvalue
-        simpa [Expr.denote, recrCaseMotive, vms, ξ, sig] using
-          (fibre_bundleMotive_typed (vms := vms) (sig.recursiveTarget f)
-            (ε₁[final]⟦(C.recursive f).indices{ls} ·⟧) hvalue).symm)
+        simpa [Expr.denote, recrCaseMotive, ms, vms, ξ, sig] using
+          (fibre_bundleMotive_typed (vms := vms) (ι.primarySort model.noNested (sig.recursiveTarget f))
+            (ε₁[final]⟦(source.recursive f).idx₀{ls} ·⟧) hvalue).symm)
     simpa only [Ctor.ihType, Ctor.ihTypeWith, Ctor.map, CtorSig.fieldRecursive,
       Expr.denote, Fin.append_right] using h
-  change Aczel.pis (fun f => ε₂[Fin.append ξ fields]⟦(C.map pre.sigs).ihType ls ps
-    (fun s => .var (s.natAdd ι.nparams)) f⟧) _ = _
+  change Aczel.pis (fun f => ε₂[Fin.append ξ fields]⟦(C.map pre.sigs).ihType η ls ps ms f⟧) _ = _
   rw [funext hih]
   apply Aczel.pis_congr
   intro ihs _
@@ -227,7 +241,7 @@ theorem StrongInductiveModel.recrCaseDomain_denotes
   simp only [Inductive.caseType, Inductive.motiveResult, Expr.denote, Expr.denote_apps,
     CtorSig.caseParams, CtorSig.caseOrdinary, CtorSig.caseRecursive,
     CtorSig.fieldParams, CtorSig.fieldOrdinary, CtorSig.fieldRecursive, Expr.var_wkN]
-  simp only [ξ, ps, Expr.var_wkN, Expr.denote, Fin.append_left, Fin.append_right]
+  simp only [ξ, ps, ms, Expr.var_wkN, Expr.denote, Fin.append_left, Fin.append_right]
   change [zf|$(vms s) $((ε₂[Fin.append (Fin.append ξ fields) ihs]⟦
     (C.map pre.sigs).targetIndex ls (sig.caseParams ps) sig.caseOrdinary ·⟧))...
     $(ε₂ (.ctor η s c ls vps values fields))] = _
@@ -236,32 +250,50 @@ theorem StrongInductiveModel.recrCaseDomain_denotes
 namespace StrongInductiveModel
 
 noncomputable def recrCasesSem :
-    SemTele (ι.nparams + ι.nsorts) (ι.nparams + ι.nsorts + Fin.sum ι.nctors) :=
+    SemTele ι.motivesEnd (ι.motivesEnd + Fin.sum ι.nctors) :=
   SemTele.ofDoms fun tag =>
     let ⟨s, c⟩ := Fin.decodeSigma ι.nctors tag
     model.recrCaseDomain s c
 
+noncomputable def recrAuxCasesSem :
+    SemTele (ι.motivesEnd + Fin.sum ι.nctors) ι.casesEnd :=
+  SemTele.ofDoms fun tag =>
+    Fin.elim0 ((Fin.decodeSigma ι.auxNctors tag).1.cast model.noNested)
+
 theorem recrCasesSem_mem
-    (γ : Slots (ι.nparams + ι.nsorts + Fin.sum ι.nctors))
-    (hγ : Reachable (Reachable (Reachable ⊤ model.paramsSem)
-        (model.recrMotivesSem l))
+    (γ : Slots (ι.motivesEnd + Fin.sum ι.nctors))
+    (hγ : Reachable (Reachable (Reachable (Reachable ⊤ model.paramsSem)
+        (model.recrMotivesSem l)) model.recrAuxMotivesSem)
       model.recrCasesSem γ)
     (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
-    γ (Fin.natAdd (ι.nparams + ι.nsorts) (Fin.encodeSigma ι.nctors ⟨s, c⟩)) ∈
+    γ (Fin.natAdd ι.motivesEnd (Fin.encodeSigma ι.nctors ⟨s, c⟩)) ∈
       model.recrCaseDomain s c fun base => γ (base.castAdd (Fin.sum ι.nctors)) := by
   have h := Reachable.ofDoms_mem hγ (Fin.encodeSigma ι.nctors ⟨s, c⟩)
   rwa [Fin.decodeSigma_encodeSigma] at h
 
-include hatoms hsorts hctors in
+include hatoms hblock hsorts hctors in
 theorem recrCasesRealizes :
     Realizes ε₂ ![]
-      (Reachable (Reachable ⊤ model.paramsSem)
-        (model.recrMotivesSem l))
-      ((I.map pre.sigs).caseBinders η ls)
+      (Reachable (Reachable (Reachable ⊤ model.paramsSem)
+        (model.recrMotivesSem l)) model.recrAuxMotivesSem)
+      (E₂.primaryCaseBinders η ls)
       model.recrCasesSem :=
-  Realizes.ofTypes fun tag γ hγ =>
-    let ⟨s, c⟩ := Fin.decodeSigma ι.nctors tag
-    model.recrCaseDomain_denotes pre hatoms hsorts hctors s c γ (Reachable.base hγ)
+  Realizes.ofTypes fun tag γ hγ => by
+    dsimp only
+    rcases Fin.decodeSigma ι.nctors tag with ⟨s, c⟩
+    dsimp only
+    rw [Env.allCaseFnType_inl, hblock]
+    exact model.recrCaseDomain_denotes pre hatoms hsorts hctors s c γ
+      (by simpa [Fin.castAdd] using Reachable.base (Reachable.base hγ))
+
+theorem recrAuxCasesRealizes :
+    Realizes ε₂ ![]
+      (Reachable (Reachable (Reachable (Reachable ⊤ model.paramsSem)
+        (model.recrMotivesSem l)) model.recrAuxMotivesSem) model.recrCasesSem)
+      (E₂.auxCaseBinders η ls)
+      model.recrAuxCasesSem :=
+  Realizes.ofTypes fun tag =>
+    Fin.elim0 ((Fin.decodeSigma ι.auxNctors tag).1.cast model.noNested)
 
 end StrongInductiveModel
 
