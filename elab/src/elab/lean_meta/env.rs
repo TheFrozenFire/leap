@@ -2736,6 +2736,12 @@ pub(super) fn lookup_constant_info<C: Core>(rt: &mut Rt<H<C>>, env: Ref, name: R
     Ok(lookup_constant(rt, env.raw(), name.raw())?.map(Constant::into_info))
 }
 
+fn read_grind_constant<C: Core>(rt: &mut Rt<H<C>>, name: O, value: Option<O>) {
+    let name = unsafe { Ref::from_raw(name).cast::<lean_rt::views::Name>() };
+    let value = value.map(|v| unsafe { Ref::from_raw(v).cast::<lean_rt::views::ConstantInfo>() });
+    rt.host.grind_simprocs.read_constant(name, value);
+}
+
 /// `lookup_constant`, with the slot of the `FindMemo` entry that holds the constant now, if one does.
 fn lookup_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<Constant>, Option<usize>)> {
     in_environments_view(rt, |rt| environment_entry(rt, env, name))
@@ -2774,7 +2780,7 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<C
     });
     if let Some((_, Some(i))) = memo {
         let value = rt.host.exts.find_memo.slots[i].value;
-        rt.host.grind_simprocs.read_constant(name, Some(value));
+        read_grind_constant(rt, name, Some(value));
         return Ok((Some(Constant::retain(value)), Some(i)));
     }
     let n = native_name(&mut rt.host, name);
@@ -2806,7 +2812,7 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<C
             slot = Some(rt.host.exts.find_memo.insert(name, bindings, public, generation, c.0));
         }
     }
-    rt.host.grind_simprocs.read_constant(name, value.as_ref().map(|c| c.0));
+    read_grind_constant(rt, name, value.as_ref().map(|c| c.0));
     Ok((value, slot))
 }
 
@@ -3859,6 +3865,17 @@ pub(super) fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Optio
         return Ok(Some(State::retain(s)));
     }
     realize::with_environment(rt, env, |rt| built_state_active(rt, ext, env).map(|s| s.map(State::retain)))
+}
+
+/// The owned state of an environment extension in the caller's environment.
+pub(super) fn built_state_view<C: Core>(rt: &mut Rt<H<C>>, ext: Ref, env: Ref) -> R<Option<Obj>> {
+    Ok(built_state(rt, ext.raw(), env.raw())?.map(State::into_obj))
+}
+
+/// The built state of a `PersistentEnvExtension` in the caller's environment.
+pub(super) fn built_persistent_state_view<C: Core>(rt: &mut Rt<H<C>>, ext: Ref, env: Ref) -> R<Option<Obj>> {
+    let embedded = unsafe { Ref::from_raw(ctor_get(ext.raw(), 0)) };
+    built_state_view(rt, embedded, env)
 }
 
 fn built_state_active<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>> {

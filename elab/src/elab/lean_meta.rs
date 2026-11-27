@@ -162,7 +162,8 @@ pub struct HostFns {
     no_fallback_attr: u32,
     has_tag: u32,
     head_beta: u32,
-    ematch: [u32; 9],
+    ematch: Option<grind::EMatchFunctions>,
+    grind_simprocs: Option<grind::SimprocFunctions>,
     grind_root: u32,
 }
 
@@ -1538,17 +1539,8 @@ impl<C: Core> Meta<C> {
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
             head_beta: fun(&mut rt, "Lean.Expr.headBeta"),
             grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
-            ematch: [
-                "Lean.Meta.Grind.isPatternDontCare",
-                "Lean.Meta.Grind.groundPattern?",
-                "Lean.Meta.Grind.isOffsetPattern?",
-                "Lean.Meta.Grind.isGenPattern?",
-                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.saveSource",
-                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign?",
-                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern",
-                "Lean.Meta.Grind.GenPatternInfo.assign?",
-                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?",
-            ].map(|n| fun(&mut rt, n)),
+            ematch: Some(grind::EMatchFunctions::resolve(&mut rt)),
+            grind_simprocs: Some(grind::SimprocFunctions::resolve(&mut rt)),
         };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
@@ -3951,6 +3943,19 @@ impl<C: Core> Elab<C> {
         });
         drop(meta);
         result.map(drop)
+    }
+
+    pub(super) fn search_library_for_term(&mut self, goal: u32) -> R<Option<bool>> {
+        let reference = self.get_ref().clone();
+        let lctx = self.m.mdecl(goal).lctx;
+        let term = self.m.st().mvar(goal);
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("library search requires the Lean meta layer"))?;
+        let value = messages::run_frame(&mut meta.rt, &reference, lctx, &[term], |rt, spec| {
+            let f = fun(rt, "Leap.searchLibraryForTerm");
+            let id = handles::mvar_name(&mut rt.host, goal);
+            rt.call_borrowing(f, &[spec as u64, id.borrow().raw() as u64, bx(0) as u64])
+        })?;
+        Ok(if is_scalar(value.0) { None } else { Some(unsafe { unbx(ctor_get(value.0, 0)) } != 0) })
     }
 
     /// Lean's `GuessLex.reportTerminationMeasures` (measure `fn_`) and `Structural.reportTermMeasure` (structural

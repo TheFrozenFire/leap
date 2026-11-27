@@ -1402,6 +1402,11 @@ def nativeTermSuggestion (s : FrameSpec) (original : Syntax) (replacement : Expr
   runFrame s do
     Meta.Tactic.TryThis.addTermSuggestion (← getRef) replacement (origSpan? := original)
 
+/-- Run the library search and report either success or whether it returned any suggestions. -/
+def searchLibraryForTerm (s : FrameSpec) (goal : MVarId) : IO (Out (Option Bool)) :=
+  runFrame s do
+    return (← Meta.LibrarySearch.librarySearch goal).map fun suggestions => !suggestions.isEmpty
+
 /-- `GuessLex.reportTerminationMeasures` for one predefinition of value `value` and measure `fn`, or with `recArg?`
 `Structural.reportTermMeasure` for its structural argument: the measure as `termination_by` syntax, logged when
 `showInferredTerminationBy` and suggested at `termination_by?` (`byQ`). -/
@@ -4280,6 +4285,10 @@ initialize allLintersRef : IO.Ref (Array Command.Linter) ← IO.mkRef #[]
 /-- Apply the ambiguous-open linter to an identifier and its resolved namespaces. -/
 def lintOpenNamespace : Command.CommandElab := fun stx => do
   Linter.checkAmbiguousOpen ⟨stx[0]⟩ (stx[1].getArgs.toList.map Syntax.getId)
+
+/-- Lean's `syntax` command elaborator (`elabSyntax`), which makes its parser declaration's command and elaborates it. -/
+def elabSyntaxCommand : Command.CommandElab := fun stx =>
+  discard <| Command.elabSyntax stx
 
 private initialize frontendLintCommands : IO.Ref (Array Syntax) ← IO.mkRef #[]
 private initialize frontendLinterStates : IO.Ref (Option (Task (Array Command.LinterState))) ← IO.mkRef none
