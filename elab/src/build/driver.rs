@@ -83,11 +83,6 @@ impl Trace {
         std::io::Write::write_all(&mut self.file, format!("{unit}\n").as_bytes()).expect("write trace");
     }
 
-    /// What installing `module`'s kernel section cost a lane's process, which its zygote installed the rest of.
-    fn kernel_import(&mut self, module: &str, instructions: u64, cycles: u64) {
-        self.write(&json!({"unit": format!("{module}/kernel-import"), "module": module, "stage": "kernel-import", "instructions": instructions, "cycles": cycles}));
-    }
-
     /// The units of `module` from its status row's `instructions` and its kernel worker's: elaboration is the rest of
     /// the module's total, apart from the comparison with stock, which is not build work. Each unit also gets the
     /// user and kernel CPU time of the process that ran it ([`crate::instr::cpu_times`], in nanoseconds, as
@@ -177,18 +172,13 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let mut memory = lanes.is_none().then(|| super::memory::Tracker::start(out, recovery.replaying()));
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_start = crate::instr::count_with_workers();
-    // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path.
-    let mut kernel_worker = if lanes.is_some() { None } else {
-        let worker = crate::kernel::worker::BuildKernel::start();
-        if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
-        Some(worker)
-    };
+    // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path. A lanes
+    // build's worker is the zygote's, which forks one for each of the lanes' processes.
+    let kernel_worker = crate::kernel::worker::BuildKernel::start();
+    if let Err(e) = &kernel_worker { eprintln!("kernel check: {e}"); }
     let dependency_start = crate::instr::count_with_workers();
-    let mut kernel_setup = if kernel_worker.is_some() {
-        let instructions = dependency_start - kernel_start;
-        eprintln!("kernel base loaded: {:.3} G instructions (setup)", instructions as f64 / 1e9);
-        instructions
-    } else { 0 };
+    let mut kernel_setup = dependency_start - kernel_start;
+    eprintln!("kernel base loaded: {:.3} G instructions (setup)", kernel_setup as f64 / 1e9);
     let mut phase = crate::instr::raw();
     let set = super::deps::DependencySet::load(deps_set).within(export);
     startup_phase("dependency set", &mut phase);
@@ -347,7 +337,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     });
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
-        stock_parse, visibility, set_renamed, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts, kernel_deferred: Vec::new() };
+        stock_parse, visibility, set_renamed, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     {
         let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
@@ -363,11 +353,24 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     // Held to the end of the build, as the dependency snapshot's lease is.
-    let bootstrap_lease = (lanes.is_some() || matches!(kernel_worker, Some(Ok(_)))).then(|| prepare_dependencies(&mut cx, &set, export));
+    let bootstrap_lease = kernel_worker.is_ok().then(|| prepare_dependencies(&mut cx, &set, export));
     startup_phase("dependencies' kernel image", &mut phase);
+    cx.unloaded = match kernel_worker {
+        Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
+        Err(reason) => Some(reason),
+    };
+    if cx.e.m.kernel.is_some() {
+        install_dependencies(&mut cx, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
+    }
+    if let Some(kernel) = &mut cx.e.m.kernel {
+        // The kernel knows the build's own modules by their index here, which their sections name.
+        for k in layout.deps..layout.names.len() {
+            kernel.register_module(k as u32, &layout.names[k]).expect("register a module of the build");
+        }
+    }
     let lane_out;
     let out: &Path = if let Some(lanes) = lanes {
-        assert!(kernel_worker.is_none() && memory.is_none(), "the lanes' parent forks before starting a kernel worker or a sampler");
+        assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         crate::elab::lean_meta::freeze_import_layers();
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, project, lanes, &mut held);
@@ -388,38 +391,26 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         cx.e.m.st.ex.back_persisted_terms(&lane_out).expect("back the lane's persisted terms");
         recovery = Recovery::start();
         memory = Some(super::memory::Tracker::start(&lane_out, true));
-        let kernel_start = crate::instr::count_with_workers();
-        let worker = crate::kernel::worker::BuildKernel::start();
-        if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
-        kernel_worker = Some(worker);
-        kernel_setup = crate::instr::count_with_workers() - kernel_start;
+        // The zygote's kernel worker stays the zygote's: the lane takes the one it forked for this process.
+        if let Some(zygote_kernel) = cx.e.m.kernel.take() {
+            std::mem::forget(zygote_kernel);
+            let kernel_start = crate::instr::count_with_workers();
+            let name = std::env::var("LEAP_BUILD_KERNEL").expect("the lane's kernel worker");
+            match crate::kernel::worker::BuildKernel::connect(&name) {
+                Ok(kernel) => cx.e.m.kernel = Some(kernel),
+                Err(reason) => { eprintln!("kernel check: {reason}"); cx.unloaded = Some(reason); }
+            }
+            kernel_setup = crate::instr::count_with_workers() - kernel_start;
+        }
         stripe = Stripe::from_env();
         lane = Some(stripe.as_ref().expect("a lane's stripe").plan(&layout, &selected, project, &held.present).1);
         &lane_out
     } else { out };
-    if let Some(kernel_worker) = kernel_worker {
-        cx.unloaded = match kernel_worker {
-            Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
-            Err(reason) => Some(reason),
-        };
-    }
-    if cx.e.m.kernel.is_some() {
-        install_dependencies(&mut cx, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
-    }
-    if let Some(kernel) = &mut cx.e.m.kernel {
-        // The kernel knows the build's own modules by their index here, which their sections name.
-        for k in layout.deps..layout.names.len() {
-            kernel.register_module(k as u32, &layout.names[k]).expect("register a module of the build");
-        }
-    }
-    let kernel_imports = if cx.e.m.kernel.is_some() { import_deferred_kernel_sections(&mut cx) } else { Vec::new() };
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::options().create(true).write(true).append(stripe.is_some()).truncate(stripe.is_none())
         .open(out.join("status.jsonl")).expect("status.jsonl");
-    let imported: [u64; 2] = kernel_imports.iter().fold([0, 0], |[n, c], i| [n + i.1, c + i.2]);
-    let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup - imported[0],
-        crate::instr::cycles_with_workers() - startup_cycles - imported[1]);
-    for (m, instructions, cycles) in &kernel_imports { trace.kernel_import(m, *instructions, *cycles); }
+    let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup,
+        crate::instr::cycles_with_workers() - startup_cycles);
     // Stand-ins count among the project's own modules: the dependency board counts the set's. A module the zygote
     // installed is a unit of the build's trace: its importers' units wait for it.
     let installed = held.present.clone();
@@ -799,23 +790,6 @@ pub(super) struct Cx {
     pub(super) out: std::path::PathBuf,
     /// The build's module artifacts.
     pub(super) artifacts: super::artifacts::Artifacts,
-    /// The kernel sections of modules restored while the process had no kernel worker (the zygote's restores
-    /// between forks), in restore order, for [`import_deferred_kernel_sections`].
-    pub(super) kernel_deferred: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)>,
-}
-
-/// Import the kernel sections of the modules restored before this process's kernel worker started, in the order
-/// they were restored: a lane forked from the zygote, which restores modules between forks without a kernel worker
-/// of its own, installs them once its worker is up and knows the build's modules.
-/// Returns each module's name with the instructions and cycles its import took.
-pub(super) fn import_deferred_kernel_sections(cx: &mut Cx) -> Vec<(String, u64, u64)> {
-    let kernel = cx.e.m.kernel.as_mut().expect("a kernel worker for the deferred sections");
-    cx.kernel_deferred.drain(..).map(|(native, at)| {
-        let name = native.name.clone();
-        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-        kernel.import_section(native, at).unwrap_or_else(|e| panic!("{name}: installing its kernel section: {e}"));
-        (name, crate::instr::count_with_workers() - start.0, crate::instr::cycles_with_workers() - start.1)
-    }).collect()
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {

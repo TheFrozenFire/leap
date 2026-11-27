@@ -149,12 +149,8 @@ impl Stripe {
         // The kernel installs the module from its section, as the lane that built it committed it.
         let (offset, len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
         let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
-        // A process without its kernel worker yet (the zygote, restoring between forks) leaves the section to its
-        // lanes, which import it once theirs is up (driver::import_deferred_kernel_sections).
-        match meta.kernel.as_mut() {
-            Some(kernel) => kernel.import_section(cx.artifacts.native(k), at).unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}")),
-            None => cx.kernel_deferred.push((cx.artifacts.native(k), at)),
-        }
+        meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(cx.artifacts.native(k), at)
+            .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
         cx.artifacts.set_kernel(k, kernel_hash);
         let meta = &mut cx.e.m;
         meta.kernel_pending.clear();
@@ -231,6 +227,8 @@ pub(super) struct Zygote<'a> {
     settled: Vec<bool>,
     /// Its restores, units of the build's trace (`zygote.jsonl` of the lanes' root).
     trace: fs::File,
+    /// The kernel workers it forked.
+    kernels: usize,
 }
 
 impl<'a> Zygote<'a> {
@@ -239,7 +237,7 @@ impl<'a> Zygote<'a> {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
         let (_, lane) = stripe.plan(layout, selected, project, &held.present);
         let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
-        Zygote { cx, layout, stripe, lane, held, settled: vec![false; layout.names.len()], trace }
+        Zygote { cx, layout, stripe, lane, held, settled: vec![false; layout.names.len()], trace, kernels: 0 }
     }
 
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.
@@ -278,6 +276,16 @@ impl<'a> Zygote<'a> {
             if self.stripe.claim_for(k, lane) { return true; }
             self.lane.claimed[k] = true;
         }
+    }
+
+    /// Fork the zygote's kernel worker, which holds the dependencies and the modules it installed, for lane `lane`'s
+    /// next process: the abstract socket the forked worker listens on and its pid; none when the build has no kernel.
+    pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, u32)> {
+        let kernel = self.cx.e.m.kernel.as_mut()?;
+        self.kernels += 1;
+        let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
+        let pid = kernel.fork(&name).unwrap_or_else(|e| panic!("fork a kernel worker for lane {lane}: {e}"));
+        Some((name, pid))
     }
 
     /// Whether every module of the build is published.

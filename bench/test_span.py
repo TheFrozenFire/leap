@@ -39,11 +39,10 @@ class SpanTest(unittest.TestCase):
                  unit('B/elaborate', 10), unit('B/write', 0, ['B/elaborate'], stage='write'),
                  unit('A/restore', 2, ['A/write'], stage='restore', resource='zygote'),
                  unit('B/restore', 3, ['B/write'], stage='restore', resource='zygote'),
-                 unit('C/elaborate', 5, ['A/restore', 'B/restore']),
-                 unit('A/kernel-import', 1, stage='kernel-import'), unit('B/kernel-import', 1, stage='kernel-import')]
-        # The zygote restores B, then A; C's process installs both kernel sections, wherever it runs.
-        self.assertEqual(span(in_lanes(trace(units))), 22)
-        self.assertEqual(span(trace(units), cores=1), 32)
+                 unit('C/elaborate', 5, ['A/restore', 'B/restore'])]
+        # The zygote restores B, then A, before C's process starts.
+        self.assertEqual(span(in_lanes(trace(units))), 20)
+        self.assertEqual(span(trace(units), cores=1), 30)
 
     def test_per_module_startup_is_charged_to_every_module(self):
         units = [unit('startup', 4, stage='startup', module='', perModule=True)]

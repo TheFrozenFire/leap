@@ -828,7 +828,7 @@ fn lanes_build_each_module_once() {
             assert_eq!(units.iter().filter(|u| u["unit"] == name.as_str()).count(), 1, "{name}: {units:?}");
         }
     }
-    // The importer waits for the zygote's restores of its imports, and its process installs their kernel sections.
+    // The importer waits for the zygote's restores of its imports.
     let importer = units.iter().find(|u| u["unit"] == "CompPoly/elaborate").expect("the importer's unit");
     let mut after: Vec<&str> = importer["after"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
     after.sort();
@@ -836,9 +836,8 @@ fn lanes_build_each_module_once() {
     for module in ["CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"] {
         let restore = units.iter().find(|u| u["unit"] == format!("{module}/restore").as_str()).unwrap_or_else(|| panic!("{module}: {units:?}"));
         assert_eq!(restore["resource"], "zygote");
-        assert!(units.iter().any(|u| u["unit"] == format!("{module}/kernel-import").as_str()), "{module}: {units:?}");
     }
-    // The merged trace weighs by cycles as well: every unit and kernel import keeps its process's.
+    // The merged trace weighs by cycles as well: every unit keeps its process's.
     assert!(units.iter().all(|u| u["cycles"].as_u64().is_some()), "{units:?}");
     assert!(out.join("CompPoly.bin").is_file());
     // Lanes import each other's modules from their artifacts. A sequential build elaborates every module in one
@@ -876,7 +875,7 @@ fn lane_trace_keeps_its_units_across_a_crash() {
     let crashed = rows.iter().find(|r| r["module"] == "CompPoly.Data.Option.Lemmas").expect("the crashed module's row");
     assert_eq!((&crashed["status"], &crashed["stage"]), (&serde_json::json!("failed"), &serde_json::json!("crash")), "{crashed}\n{stderr}");
     let units = trace(&out);
-    let names: std::collections::HashSet<&str> = units.iter().filter(|u| u["stage"] != "kernel-import").map(|u| u["unit"].as_str().unwrap()).collect();
+    let names: std::collections::HashSet<&str> = units.iter().map(|u| u["unit"].as_str().unwrap()).collect();
     for u in &units {
         for after in u["after"].as_array().into_iter().flatten() {
             assert!(names.contains(after.as_str().unwrap()), "{} waits on {after}, which the trace lacks: {units:?}", u["unit"]);
@@ -913,7 +912,7 @@ fn a_lane_that_ends_for_good_leaves_its_modules_to_the_others() {
     assert_eq!(built["status"], "built", "{rows:?}");
     assert_eq!(row("CompPoly")["status"], "blocked", "{rows:?}");
     let units = trace(&out);
-    let names: std::collections::HashSet<&str> = units.iter().filter(|u| u["stage"] != "kernel-import").map(|u| u["unit"].as_str().unwrap()).collect();
+    let names: std::collections::HashSet<&str> = units.iter().map(|u| u["unit"].as_str().unwrap()).collect();
     for u in &units {
         for after in u["after"].as_array().into_iter().flatten() {
             assert!(names.contains(after.as_str().unwrap()), "{} waits on {after}, which the trace lacks: {units:?}", u["unit"]);

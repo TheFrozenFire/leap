@@ -263,6 +263,8 @@ struct Watch {
     stopped: bool,
     /// The kernel's OOM kills when it was forked.
     oom_before: Option<u64>,
+    /// The pid of the kernel worker the zygote's forked for it, whose time counts with the lane's.
+    kernel: Option<u32>,
 }
 
 /// A lane process's exit status after the module it built: the zygote forks the lane again for its next one.
@@ -305,8 +307,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     // The lanes between two processes, lowest index first.
     let mut idle: std::collections::BTreeSet<usize> = (0..lanes.count).collect();
     // In the lane: its index; in the parent: none, with the lane running.
-    let fork = |i: usize, failures: &Failures, running: &mut rustc_hash::FxHashMap<libc::pid_t, (usize, std::os::fd::OwnedFd)>,
-                watch: &mut Watch| -> Option<usize> {
+    let fork = |i: usize, kernel: Option<(String, u32)>, failures: &Failures,
+                running: &mut rustc_hash::FxHashMap<libc::pid_t, (usize, std::os::fd::OwnedFd)>, watch: &mut Watch| -> Option<usize> {
         // fork() copies only the calling thread, so no other may run: the process's main thread waits for this one (the
         // stack thread, `crate::stack::run`) to end and holds no lock meanwhile, and the event loop of Lean's tasks,
         // whose file descriptors the lanes would share, does not exist.
@@ -317,7 +319,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         let work = &works[i];
         for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
         fs::write(work.join("skips.json"), serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
-        *watch = Watch { oom_before: oom_kills(), ..Watch::default() };
+        *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
         match unsafe { libc::fork() } {
             -1 => panic!("fork a lane: {}", std::io::Error::last_os_error()),
             0 => {
@@ -337,6 +339,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     std::env::set_var("LEAP_BUILD_STRIPE", format!("{i}/{}", lanes.count));
                     std::env::set_var("LEAP_BUILD_CHECKPOINTS", &lanes.checkpoints);
                     std::env::set_var(RECOVERY, work);
+                    if let Some((name, _)) = &kernel { std::env::set_var("LEAP_BUILD_KERNEL", name); }
                 }
                 Some(i)
             }
@@ -363,7 +366,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             held_back = false;
             if !zygote.claim(i) { break; }
             idle.remove(&i);
-            if let Some(i) = fork(i, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); }
+            if let Some(i) = fork(i, zygote.fork_kernel(i), &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); }
         }
         // Every lane between processes with none ready, or ended for good: what is left unpublished, no lane can build.
         if running.is_empty() {
@@ -379,14 +382,15 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             // module it was in.
             for (&pid, &(i, _)) in &running {
                 let active = fs::read(works[i].join("active.json")).ok().and_then(|bytes| serde_json::from_slice::<Position>(&bytes).ok());
-                let cpu = tree_cpu(pid as u32);
                 let w = &mut watch[i];
+                let cpu = tree_cpu(pid as u32) + w.kernel.map_or(Duration::ZERO, tree_cpu);
                 if active != w.position || cpu < w.since {
                     // A process of the tree that exits takes its time out of the sum.
                     w.position = active;
                     w.since = cpu;
                 } else if !w.stopped && cpu - w.since >= MODULE_CPU_LIMIT {
                     unsafe { libc::kill(pid, libc::SIGKILL) };
+                    if let Some(kernel) = w.kernel { unsafe { libc::kill(kernel as libc::pid_t, libc::SIGKILL) }; }
                     w.stopped = true;
                 }
             }
@@ -418,7 +422,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     codes[i] = Some(code);
                 }
                 // The lane replays the module it claimed, without what it faulted in.
-                None => if let Some(i) = fork(i, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); },
+                None => if let Some(i) = fork(i, zygote.fork_kernel(i), &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); },
             }
         }
     }
@@ -551,14 +555,12 @@ mod lanes {
     /// The lanes' `trace.jsonl` as one: the shared load the lanes are forked after, first, as `startup`; a lane process's
     /// own setup, the median of theirs, charged to every module as `lane-startup`; each module's units from the lane that
     /// built it, the last it wrote of each (a lane that faulted after writing a module's units writes them again when it
-    /// replays), and the zygote's restore of each module it installed (`zygote.jsonl`); a unit without cost for each that
-    /// another waits on and none wrote (a module whose lane ended for good in it); and what installing each module's
-    /// kernel section cost a lane's process, the median of theirs, with its cycles.
+    /// replays), and the zygote's restore of each module it installed (`zygote.jsonl`); and a unit without cost for each
+    /// that another waits on and none wrote (a module whose lane ended for good in it).
     fn merge_traces(root: &Path, out: &Path, lanes: usize) {
         use serde_json::Value;
         let mut startups: Vec<(u64, u64)> = Vec::new();
         let mut units = Vec::new();
-        let mut imports: std::collections::BTreeMap<String, Vec<(u64, u64)>> = Default::default();
         for i in 0..lanes {
             let Ok(text) = fs::read_to_string(root.join(i.to_string()).join("trace.jsonl")) else { continue };
             for line in text.lines() {
@@ -566,8 +568,6 @@ mod lanes {
                 match unit["stage"].as_str() {
                     Some("startup") => startups.push((unit["instructions"].as_u64().expect("startup instructions"),
                         unit["cycles"].as_u64().expect("startup cycles"))),
-                    Some("kernel-import") => imports.entry(unit["module"].as_str().expect("imported module").to_owned()).or_default()
-                        .push((unit["instructions"].as_u64().expect("import instructions"), unit["cycles"].as_u64().expect("import cycles"))),
                     _ => units.push(unit),
                 }
             }
@@ -595,12 +595,6 @@ mod lanes {
             "module": null, "stage": "startup", "instructions": instructions, "cycles": cycles, "after": [], "resource": null,
             "perModule": true}));
         for unit in startup.into_iter().chain(units) { text += &format!("{unit}\n"); }
-        for (module, mut costs) in imports {
-            costs.sort_unstable();
-            let (instructions, cycles) = costs[costs.len() / 2];
-            let unit = serde_json::json!({"unit": format!("{module}/kernel-import"), "module": module, "stage": "kernel-import", "instructions": instructions, "cycles": cycles});
-            text += &format!("{unit}\n");
-        }
         fs::write(out.join("trace.jsonl"), text).expect("write trace.jsonl");
     }
 }
