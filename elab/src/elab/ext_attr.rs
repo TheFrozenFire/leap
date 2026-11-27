@@ -316,7 +316,8 @@ impl<C: Core> Elab<C> {
         let motive = self.m.mk_lambda(&[y], conj)?;
         let mx = self.m.st().app(motive, x);
         let conj_x = self.m.st().head_beta(mx);
-        let refl = self.prove_ext_iff_converse(conj_x)?;
+        // `realizeExtIffTheorem` elaborates the proof `withoutExporting`.
+        let refl = self.with_exporting(false, |me| me.prove_ext_iff_converse(conj_x))?;
         let ndrec = self.m.n("Eq.ndrec");
         let ndrec = self.m.st().cnst(ndrec, &[crate::level::LevelStore::ZERO, lvl]);
         let fwd_body = self.m.st().apps(ndrec, &[alpha, x, motive, refl, y, h]);
