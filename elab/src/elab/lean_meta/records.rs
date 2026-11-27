@@ -351,6 +351,17 @@ pub(super) fn local_simp<C: Core>(rt: &mut Rt<H<C>>, set: Name, record: &Record)
     super::env::carry(rt, env, &[index])
 }
 
+/// Apply a native erasure of declaration `decl` from simp set `set` to Lean's local extension state
+/// (`Leap.eraseLocalSimp`).
+pub(super) fn erase_local_simp<C: Core>(rt: &mut Rt<H<C>>, set: Name, decl: Name) -> R<()> {
+    let module = rt.elab().module;
+    let env = super::env::environment(rt, module)?;
+    let args = vec![nm(rt, set), nm(rt, decl)];
+    let out = super::env::State(call(rt, "Leap.eraseLocalSimp", Some(env.0), args, true)?);
+    let (env, index) = unsafe { (ctor_get(out.0, 0), unbx(ctor_get(out.0, 1))) };
+    super::env::carry(rt, env, &[index])
+}
+
 /// Apply a native record to its extension's local scope in Lean's state through `add_local` (`Leap.addLocalInstanceEntry`,
 /// say), without appending a module record.
 pub(super) fn local_entry<C: Core>(rt: &mut Rt<H<C>>, record: &Record, add_local: &str) -> R<()> {

@@ -11,7 +11,8 @@ resource no running unit holds, on the lowest-numbered free core. A unit occupie
 what its process costs to set up: a lanes build runs each module in a process of its own, forked from the process that
 loaded the dependencies (the zygote), so an `elaborate` unit also pays the `perModule` startup (a process's own setup).
 The zygote installs each module the build's others import once, before it forks their processes: those `restore` units
-hold its resource, `zygote`, one at a time. The span falls to total/CORES when the build parallelizes and to its critical path when it serializes.
+hold its resource, `zygote`, one at a time. A build process that restores a module another published writes its
+`restore` unit without a resource. The span falls to total/CORES when the build parallelizes and to its critical path when it serializes.
 
 A span can also weigh units otherwise than by their user instructions, for comparing models of the speed number with
 wall time (validation's full builds against stock's): `weigh` gives a record's weight, or None for one without the data it needs
