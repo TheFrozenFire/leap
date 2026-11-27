@@ -3,16 +3,16 @@
 
 A build trace (`trace.jsonl` in a file build's output directory) lists the build's units of work, one JSON object per
 line: `{"unit", "module", "stage", "instructions", "after": [unit...], "resource": null|name}`, plus optional
-`"perModule": true`. Stages: `startup`, `elaborate`, `check`, `compile`, `write` are units of the dependency graph;
-`restore` records are not units but the cost of installing MODULE in a process that did not build it.
+`"perModule": true`. Stages: `startup`, `elaborate`, `check`, `compile`, `write` and `restore`.
 
 The span is the makespan in instructions of a deterministic list schedule of the trace on CORES cores: whenever a core
 is free, it runs the ready unit with the longest instruction path to the end of the build (ties by unit name) whose
 resource no running unit holds, on the lowest-numbered free core. A unit occupies one core for its instructions plus
 what its process costs to set up: a lanes build runs each module in a process of its own, forked from the process that
-loaded the dependencies, so an `elaborate` unit also pays the `perModule` startup (a process's own setup) and the
-`restore` records of every module its module imports, directly or not. The span falls to total/CORES when the build
-parallelizes and to its critical path when it serializes.
+loaded the dependencies (the zygote), so an `elaborate` unit also pays the `perModule` startup (a process's own setup).
+The zygote installs each module the build's others import once, before it forks their processes: those `restore` units
+hold its resource, `zygote`, one at a time. A build process that restores a module another published writes its
+`restore` unit without a resource. The span falls to total/CORES when the build parallelizes and to its critical path when it serializes.
 
 A span can also weigh units otherwise than by their user instructions, for comparing models of the speed number with
 wall time (validation's full builds against stock's): `weigh` gives a record's weight, or None for one without the data it needs
@@ -47,7 +47,6 @@ class Unit:
 @dataclass
 class Trace:
     units: dict
-    restore: dict
     per_module: int
 
 
@@ -65,9 +64,10 @@ def CPU_TIME(r):
 
 
 def in_lanes(t):
-    """T as lanes build it: each lane has its own main thread and kernel worker, so no unit waits for a resource."""
+    """T as lanes build it: each lane has its own main thread and kernel worker, so no unit waits for those resources."""
     for u in t.units.values():
-        u.resource = None
+        if u.resource in ('main', 'kernel'):
+            u.resource = None
     return t
 
 
@@ -82,12 +82,10 @@ def trace(records, weigh=INSTRUCTIONS):
     measured = [(w, r['instructions']) for w, r in zip(weights, records) if w is not None]
     assert measured, 'no record of the trace has what its weight needs'
     scale = sum(w for w, _ in measured) / max(1, sum(n for _, n in measured))
-    units, restore, per_module, charged = {}, {}, 0, set()
+    units, per_module, charged = {}, 0, set()
     for r, w in zip(records, weights):
         w = round(r['instructions'] * scale) if w is None else w
-        if r['stage'] == 'restore':
-            restore[r['module']] = w
-        elif r.get('perModule'):
+        if r.get('perModule'):
             per_module += w
             charged.add(r['unit'])
         else:
@@ -98,7 +96,7 @@ def trace(records, weigh=INSTRUCTIONS):
         for a in u.after:
             assert a in units, f'{u.name} is after unknown unit {a}'
             units[a].successors.append(u.name)
-    return Trace(units, restore, per_module)
+    return Trace(units, per_module)
 
 
 def stock_trace(baseline, export, weigh=INSTRUCTIONS):
@@ -115,7 +113,6 @@ def stock_trace(baseline, export, weigh=INSTRUCTIONS):
 
 def ranks(t):
     """Each unit's longest instruction path to the end of the build, itself and its process's setup included."""
-    imports = module_imports(t)
     order, seen = [], set()
     for root in t.units:
         stack = [(root, False)]
@@ -129,43 +126,17 @@ def ranks(t):
                 stack.extend((s, False) for s in t.units[name].successors if s not in seen)
     for name in order:
         u = t.units[name]
-        u.rank = u.instructions + setup(t, u, imports) + max((t.units[s].rank for s in u.successors), default=0)
+        u.rank = u.instructions + setup(t, u) + max((t.units[s].rank for s in u.successors), default=0)
 
 
-def module_imports(t):
-    """Each module's imports, directly or not, from its elaborate unit's dependencies on other modules' units."""
-    direct = {}
-    for u in t.units.values():
-        if u.stage != 'elaborate':
-            continue
-        direct.setdefault(u.module, set()).update(t.units[a].module for a in u.after if t.units[a].module != u.module)
-    closure = {}
-
-    def close(m):
-        if m not in closure:
-            closure[m] = set()
-            acc = set()
-            for i in direct.get(m, ()):
-                acc.add(i)
-                acc |= close(i)
-            closure[m] = acc
-        return closure[m]
-    for m in direct:
-        close(m)
-    return closure
-
-
-def setup(t, u, imports):
-    """What unit U's process costs to set up in T: an elaborate unit's process starts and restores its module's imports."""
-    if u.stage != 'elaborate':
-        return 0
-    return t.per_module + sum(t.restore.get(m, 0) for m in imports.get(u.module, ()))
+def setup(t, u):
+    """What unit U's process costs to set up in T: an elaborate unit's process starts."""
+    return t.per_module if u.stage == 'elaborate' else 0
 
 
 def span(t, cores=CORES):
     """The makespan of T's list schedule on CORES cores."""
     ranks(t)
-    imports = module_imports(t)
     waiting = {name: len(u.after) for name, u in t.units.items()}
     ready = [(-u.rank, name) for name, u in t.units.items() if not u.after]
     heapq.heapify(ready)
@@ -186,7 +157,7 @@ def span(t, cores=CORES):
             free.remove(c)
             if u.resource is not None:
                 held.add(u.resource)
-            heapq.heappush(running, (now + u.instructions + setup(t, u, imports), c, name))
+            heapq.heappush(running, (now + u.instructions + setup(t, u), c, name))
         for item in deferred:
             heapq.heappush(ready, item)
         assert running, 'no unit can run: the trace has a cycle'
@@ -210,8 +181,7 @@ def span(t, cores=CORES):
 def summary(t, cores=CORES):
     """(span, total instructions, critical path) of T."""
     s = span(t, cores)
-    imports = module_imports(t)
-    total = sum(u.instructions + setup(t, u, imports) for u in t.units.values())
+    total = sum(u.instructions + setup(t, u) for u in t.units.values())
     critical = max((u.rank for u in t.units.values()), default=0)
     return s, total, critical
 

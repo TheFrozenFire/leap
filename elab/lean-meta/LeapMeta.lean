@@ -1402,6 +1402,11 @@ def nativeTermSuggestion (s : FrameSpec) (original : Syntax) (replacement : Expr
   runFrame s do
     Meta.Tactic.TryThis.addTermSuggestion (← getRef) replacement (origSpan? := original)
 
+/-- Run the library search and report either success or whether it returned any suggestions. -/
+def searchLibraryForTerm (s : FrameSpec) (goal : MVarId) : IO (Out (Option Bool)) :=
+  runFrame s do
+    return (← Meta.LibrarySearch.librarySearch goal).map fun suggestions => !suggestions.isEmpty
+
 /-- `GuessLex.reportTerminationMeasures` for one predefinition of value `value` and measure `fn`, or with `recArg?`
 `Structural.reportTermMeasure` for its structural argument: the measure as `termination_by` syntax, logged when
 `showInferredTerminationBy` and suggested at `termination_by?` (`byQ`). -/
@@ -1921,6 +1926,15 @@ def simpStateWith (s : Simp.State) (used : Array Meta.Origin) (usedCounts triedC
       congrThmCounter := congrCounts.foldl add s.diag.congrThmCounter
       thmsWithBadKeys := badKeys.foldl (fun thms (origin, keys, proof) =>
         thms.push { origin, keys, proof, rfl := false, backwardRfl := false }) s.diag.thmsWithBadKeys } }
+
+/-- The declaration origins in the order `recordSimpUses` visits them. -/
+def simpUseDecls (origins : Array Meta.Origin) : Array Name := Id.run do
+  let used := origins.foldl Simp.UsedSimps.insert {}
+  let mut decls := #[]
+  for (origin, _) in used.map do
+    if let .decl decl .. := origin then
+      decls := decls.push decl
+  return decls
 
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
@@ -2817,6 +2831,20 @@ unsafe def addLocalSimpEntry (env : Environment) (set : Name) (entries : Array R
     | throw <| IO.userError "unexpected namespace on a local simp entry"
   return (ext.addLocalEntry env e, ext.ext.toEnvExtension.idx)
 
+/-- The simp attribute's `erase` of declaration `decl` from simp set `set` in the current scope (`SimpTheorems.erase`
+under `ext.modifyState`), without the warning for a declaration that is no simp theorem, which the native erasure
+gives. -/
+unsafe def eraseLocalSimp (env : Environment) (set decl : Name) : IO (Environment × Nat) := do
+  let ext ← simpSetExt set
+  let d := ext.getState env
+  let thmId : Origin := .decl decl
+  let d :=
+    if d.isLemma thmId || d.isDeclToUnfold decl || d.toUnfoldThms.contains decl then d.eraseCore thmId
+    else match thmId.converse with
+      | some thmId' => if d.isLemma thmId' then d.eraseCore thmId' else d
+      | none => d
+  return (ext.modifyState env fun _ => d, ext.ext.toEnvExtension.idx)
+
 /-- A `grind` attribute `attr`'s entry: `cases decl eager` (0), `ext decl` (1), `funCC decl` (2), or the injectivity
 theorem `decl` (3) proved by `proof` about the functions `symbols`. -/
 unsafe def grindEntries (env : Environment) (attr : Name) (kind : Nat) (decl : Name) (eager : Bool) (proof : Name)
@@ -2888,6 +2916,16 @@ unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
 /-- The additional import dependency on `module` (`extraModUses`). -/
 unsafe def extraModUseEntries (module : Name) (isExported isMeta : Bool) : IO (Array RecordEntry) :=
   return #[recordEntry extraModUses.name ({ module, isExported, isMeta } : ExtraModUse)]
+
+/-- The extension whose live state supplies the module's extra dependencies. -/
+def extraModUsesName : Name := extraModUses.name
+
+def hasExtraModUse (env : Environment) (module : Name) (isExported isMeta : Bool) : Bool :=
+  (extraModUses.getState (asyncMode := .local) env).contains { module, isExported, isMeta }
+
+def extraModUsesIn (env : Environment) : Array (Name × Bool × Bool) :=
+  (extraModUses.getEntries (asyncMode := .local) env).toArray.map fun e =>
+    (e.module, e.isExported, e.isMeta)
 
 /-- Attribute `kind` the module gave `declName`, a declaration of another module (`indirectModUseExt`). -/
 unsafe def indirectModUseEntries (declName : Name) (kind : String) : IO (Array RecordEntry) :=
@@ -3108,7 +3146,7 @@ unsafe def recordsExportUnsafe (env : Environment)
 
 
 /-- The names of the extensions `newRecords` takes records from. -/
-def recordExtensions : IO (Array Name) := do
+def recordExtensions (isFileBuild : Bool) : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[classExtension.name, instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
@@ -3119,8 +3157,9 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name, indirectModUseExt.name] ++
-      (← grindExtensions).map (·.2.ext.name)
+      Structural.eqnInfoExt.name, declRangeExt.name, indirectModUseExt.name] ++
+      (← grindExtensions).map (·.2.ext.name) ++
+      (if isFileBuild then #[] else #[extraModUses.name])
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
 unsafe def tagStateUnsafe (ext : Name) (env : Environment) : IO NameSet := do
@@ -3494,9 +3533,10 @@ run the Lean code calls: the records of the entries `newRecords` finds in the ex
 sets'), with the entries `recent` of the records logged since the command began and `held` those `env` holds; the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
 `env₀`, local, scoped and activated ones too; and the namespaces whose scoped entries `env` activated beyond `env₀`'s
 (`activateScoped`, as `open … in` does). -/
-unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry) : IO (Array String) := do
+unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry)
+    (isFileBuild : Bool) : IO (Array String) := do
   let sets ← simpSets
-  let changed := changed.filter fun n => !sets.any (·.2.ext.name == n)
+  let changed := changed.filter fun n => !sets.any (·.2.ext.name == n) && !(isFileBuild && n == extraModUses.name)
   let mut out := (← newRecords env₀ env changed recent held).map (·.1)
   for (attr, ext) in sets do
     let s₀ := ext.getState env₀
@@ -4023,6 +4063,19 @@ unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveI
       runInit env opts decl initDecl
 
 
+/-- The main module's own initializers, as the executable's `initialize` function for it runs them before `main`
+(`EmitC.emitDeclInit` with `builtin` set, over the module's declarations in order): an `IO Unit` initializer runs, and a
+declaration without parameters that has an initializer gets its result as its value. -/
+unsafe def runMainModuleInits (env : Environment) (opts : Options) : IO Unit := do
+  for decl in (IR.getDecls env).reverse do
+    let n := decl.name
+    if isIOUnitBuiltinInitFn env n || isIOUnitInitFn env n then
+      let initFn ← IO.ofExcept <| env.evalConst (checkMeta := false) (IO Unit) opts n
+      initFn
+    else if decl.params.isEmpty then
+      if let some initFn := getBuiltinInitFnNameFor? env n <|> getInitFnNameFor? env n then
+        runInit env opts n initFn
+
 /-- The functions the IR declaration `d` of `env` calls (`IR.collectUsedDecls`). -/
 def irUses (env : Environment) (d : IR.Decl) : Array Name :=
   IR.collectUsedDecls env [d]
@@ -4126,6 +4179,9 @@ def errorExplanationVersion (env : Environment) (name : Name) : Option (Option S
 def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarAliasInfo { userName, id, baseId }
 
 def bodyInfo (stx : Syntax) (value? : Option Expr) : Elab.Info := Term.mkBodyInfo stx value?
+
+def asyncBodyInfo (stx : Syntax) : Elab.Info :=
+  .ofCustomInfo { stx, value := Dynamic.mk (α := Term.AsyncBodyInfo) {} }
 
 def coeExpansionInfo (stx : Syntax) (decls : Array Name) : Elab.Info :=
   .ofCustomInfo { stx, value := Dynamic.mk (Term.CoeExpansionTrace.mk decls.toList) }
@@ -4260,6 +4316,10 @@ initialize allLintersRef : IO.Ref (Array Command.Linter) ← IO.mkRef #[]
 def lintOpenNamespace : Command.CommandElab := fun stx => do
   Linter.checkAmbiguousOpen ⟨stx[0]⟩ (stx[1].getArgs.toList.map Syntax.getId)
 
+/-- Lean's `syntax` command elaborator (`elabSyntax`), which makes its parser declaration's command and elaborates it. -/
+def elabSyntaxCommand : Command.CommandElab := fun stx =>
+  discard <| Command.elabSyntax stx
+
 private initialize frontendLintCommands : IO.Ref (Array Syntax) ← IO.mkRef #[]
 private initialize frontendLinterStates : IO.Ref (Option (Task (Array Command.LinterState))) ← IO.mkRef none
 
@@ -4378,10 +4438,28 @@ def cbvData (env : Environment) : String :=
       else acc.push (Json.arr #[nameToJson e.declName, toJson phase, Json.arr (e.keys.map (Json.str ∘ keyToString))])
   record [("opaque", Json.arr opaques), ("eval", Json.arr eval), ("simprocs", Json.arr procs)]
 
-/-! The IR comparison's normalization: IR declarations compared up to the numbering of their variables, the order of
-each join point's parameters (and those its body does not use), and the order within runs of increments or of
-decrements, which the compiler takes from hash-ordered sets of free variables, whose names follow the file's name
-generator. -/
+/-!
+## Normal form for jump arguments
+
+Each join point uses one parameter order at its definition and every jump. The body's first
+uses determine the order, with the type, borrow flag and ownership uses ordering parameters
+used only for reference counting. Equal slots are ordered by their input columns across all
+jumps. The compiler's `JoinPointContextExtender` collects free variables in a map keyed by
+`FVarId`, so its order depends on the hashes of fresh compiler names.
+
+At a jump, a terminal run of unboxes and their attached reference-count operations can move
+as groups keyed by input. Every cast result must be a jump argument, and each distinct input
+must already be bound outside the run. Order groups by the first jump slot they produce and
+keep the casts and ownership operations within a group in their original order. A repeated
+input must be released after its last cast. When a run contains ownership operations, the
+first operation attached to each group must release an owned reference. An ownership operation
+outside a cast group, or any other instruction, is a barrier between groups.
+
+After assigning local IDs, order contiguous increments and contiguous releases by variable.
+A release is a decrement or `del`, which frees a unique cell without releasing its fields.
+Keep every operation's kind, count and flags, and keep their order for each variable. An
+increment or any other non-release instruction ends a release run.
+-/
 
 namespace IRCanon
 open Lean.IR
@@ -4401,14 +4479,13 @@ private def usesExpr (acc : Uses) : IR.Expr → Uses
   | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => useVar acc x
   | .lit _ => acc
 
-/-- The variables used by the body outside increment and decrement instructions,
-in first-use order. -/
+/-- The variables used outside ownership instructions, in first-use order. -/
 private partial def usesBody (acc : Uses) : FnBody → Uses
   | .vdecl _ _ e b => usesBody (usesExpr acc e) b
   | .jdecl _ _ v b => usesBody (usesBody acc v) b
   | .set x _ y b => usesBody (useArg (useVar acc x) y) b
-  | .setTag x _ b | .del x b => usesBody (useVar acc x) b
-  | .inc _ _ _ _ b | .dec _ _ _ _ b => usesBody acc b
+  | .setTag x _ b => usesBody (useVar acc x) b
+  | .inc _ _ _ _ b | .dec _ _ _ _ b | .del _ b => usesBody acc b
   | .uset x _ y b | .sset x _ _ y _ b => usesBody (useVar (useVar acc x) y) b
   | .case _ x _ cs => cs.foldl (init := useVar acc x) fun acc c => match c with
     | .ctor _ b | .default b => usesBody acc b
@@ -4416,36 +4493,38 @@ private partial def usesBody (acc : Uses) : FnBody → Uses
   | .jmp _ ys => ys.foldl useArg acc
   | .unreachable => acc
 
-private abbrev RCUses := Std.HashMap Nat (List (Nat × Nat × Bool × Bool))
+private inductive OwnershipKind where
+  | inc | dec | del
+  deriving BEq, Ord
 
-/-- Record the runs of consecutive increments or decrements that use each parameter,
-including the operation's count and flags. The run index is independent of the order
+private abbrev RCUses := Std.HashMap Nat (List (Nat × OwnershipKind × Nat × Bool × Bool))
+
+/-- Record the runs of ownership instructions that use each parameter, including each
+operation's kind, count and flags. The run index is independent of the order
 of the operations within the run. -/
 private partial def rcUses (track : Nat → Bool) (b : FnBody) (previous : Option Bool := none) :
     StateM (Nat × RCUses) Unit := do
   match b with
-  | .inc x n c p b => visit true x n c p b
-  | .dec x n c p b => visit false x n c p b
+  | .inc x n c p b => visit .inc x n c p b
+  | .dec x n c p b => visit .dec x n c p b
+  | .del x b => visit .del x 0 false false b
   | .jdecl _ _ v b =>
     rcUses track v
     rcUses track b
   | .case _ _ _ alts => alts.forM fun alt => rcUses track alt.body
   | b => unless b.isTerminal do rcUses track b.body
 where
-  visit (increment : Bool) (x : VarId) (n : Nat) (c p : Bool) (next : FnBody) : StateM (Nat × RCUses) Unit := do
+  visit (kind : OwnershipKind) (x : VarId) (n : Nat) (c p : Bool) (next : FnBody) : StateM (Nat × RCUses) Unit := do
     let (run, uses) ← get
+    let increment := kind == .inc
     let run := if previous == some increment then run else run + 1
-    let uses := if track x.idx then uses.insert x.idx ((run, n, c, p) :: (uses[x.idx]?.getD [])) else uses
+    let uses := if track x.idx then uses.insert x.idx ((run, kind, n, c, p) :: (uses[x.idx]?.getD [])) else uses
     set (run, uses)
     rcUses track next (some increment)
 
 section
 attribute [local instance] lexOrd
 
-/-- Order parameters by their first use outside reference counting. `JoinPointContextExtender`
-adds parameters in the iteration order of a map keyed by `FVarId`, so the order follows the
-hashes of fresh compiler names. A parameter used solely for reference counting is ordered
-by its type and its uses in the runs. -/
 private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
   let uses := usesBody {} v
   let indices := Array.range xs.size
@@ -4519,42 +4598,42 @@ private def jumpArgPositions (args : Array Arg) : Uses := Id.run do
       positions := positions.insertIfNew x.idx i
   return positions
 
-/-- Reorder a run of argument casts with their jump. A cast reads a distinct input that has
-already been bound, and its result is passed in the original parameter order. When the run
-contains reference-count operations, every cast must already own its input, as witnessed by
-a decrement with no preceding increment in its group. The operations on that input stay
-with its cast in their original order. -/
-private def sortJumpCasts (before after : Uses) (casts : Array JumpCast) : Array JumpCast := Id.run do
+private def orderJumpInputs (before after : Uses) (casts : Array JumpCast) :
+    Array JumpCast := Id.run do
   if casts.size < 2 then return casts
   let touchesRefs := casts.any fun c => !c.refs.isEmpty
-  let mut seen : Std.HashSet Nat := {}
-  let mut previous : Option Nat := none
+  let mut byInput : Std.HashMap Nat (Array JumpCast) := {}
   for c in casts do
-    let some i := before[c.output.idx]? | return casts
-    if (previous.any (· ≥ i)) || !after.contains c.output.idx || before.contains c.input.idx ||
-        seen.contains c.input.idx then return casts
+    if !before.contains c.output.idx || !after.contains c.output.idx || before.contains c.input.idx then
+      return casts
+    byInput := byInput.insert c.input.idx ((byInput[c.input.idx]?.getD #[]).push c)
+  let mut ordered : Array (Nat × Array JumpCast) := #[]
+  for (_, group) in byInput do
     if touchesRefs then
-      let some first := c.refs[0]? | return casts
+      let some first := group.findSome? (·.refs[0]?) | return casts
       if first.increment || first.count == 0 then return casts
-    previous := some i
-    seen := seen.insert c.input.idx
-  return casts.qsort fun a b => after[a.output.idx]! < after[b.output.idx]!
+    let position := group.foldl (init := after[group[0]!.output.idx]!) fun i c => min i after[c.output.idx]!
+    ordered := ordered.push (position, group)
+  return (ordered.qsort fun a b => a.1 < b.1).foldl (fun acc (_, group) => acc ++ group) #[]
 
-/-- Refcount operations on other values separate runs. All instructions outside the terminal
-preparation sequence keep their positions. -/
-private def permuteJumpPreparation (ops : Array JumpPreparation) (before after : Array Arg) :
+private def normalizeJumpPreparation (ops : Array JumpPreparation) (before after : Array Arg) :
     Array JumpPreparation := Id.run do
   let before := jumpArgPositions before
   let after := jumpArgPositions after
   let mut result := #[]
   let mut casts := #[]
+  let mut released : Std.HashSet Nat := {}
   for op in ops do
     match op with
-    | .cast c => casts := casts.push c
-    | .refcount _ =>
-      result := (result ++ (sortJumpCasts before after casts).map JumpPreparation.cast).push op
+    | .cast c =>
+      if released.contains c.input.idx then return ops
+      if c.refs.any (!·.increment) then released := released.insert c.input.idx
+      casts := casts.push c
+    | .refcount rc =>
+      if !rc.increment then released := released.insert rc.input.idx
+      result := (result ++ (orderJumpInputs before after casts).map JumpPreparation.cast).push op
       casts := #[]
-  return result ++ (sortJumpCasts before after casts).map JumpPreparation.cast
+  return result ++ (orderJumpInputs before after casts).map JumpPreparation.cast
 
 /-- Apply the chosen order to a join point's parameters and all the jumps in its scope. -/
 private partial def canonBody (orderFor : JoinPointId → Array Param → FnBody → Option (Array Nat))
@@ -4571,7 +4650,7 @@ private partial def canonBody (orderFor : JoinPointId → Array Param → FnBody
     let (ops, rest) := takeJumpPreparation b
     let tail := canonBody orderFor perms rest
     let ops := match rest, tail with
-      | .jmp _ before, .jmp _ after => permuteJumpPreparation ops before after
+      | .jmp _ before, .jmp _ after => normalizeJumpPreparation ops before after
       | _, _ => ops
     ops.foldr JumpPreparation.attach tail
   | .vdecl x t e b => .vdecl x t e (canonBody orderFor perms b)
@@ -4592,8 +4671,7 @@ private structure JoinTies where
   groups : Array (Nat × Nat)
   jumps : Array (Array Arg) := #[]
 
-/-- Equal contiguous slots after `paramOrder`, restricted to parameters used only by reference
-counting. These slots must have the same IR type, borrow flag, and operations in every run. -/
+/-- Contiguous ownership-only slots tied by `paramOrder`. -/
 private def tiedParams (xs : Array Param) (v : FnBody) : Array (Nat × Nat) := Id.run do
   if xs.size < 2 then return #[]
   let uses := usesBody {} v
@@ -4655,51 +4733,48 @@ private def orderTiedJoins (d : IR.Decl) : IR.Decl :=
     else (IR.Decl.fdecl f xs ty (canonBody (fun j _ _ => orders[j]?) {} b) info).normalizeIds
   | _ => d
 
-/-- `b` with each run of consecutive increments, and each of consecutive decrements, ordered by variable: they
-commute, and the compiler inserts them in the order of hash-ordered variable sets. -/
-private partial def sortRC : FnBody → FnBody
-  | .inc x n c p b =>
-    let rec incs (acc : Array (VarId × Nat × Bool × Bool)) : FnBody → Array (VarId × Nat × Bool × Bool) × FnBody
-      | .inc x n c p b => incs (acc.push (x, n, c, p)) b
-      | b => (acc, b)
-    let (incs, rest) := incs #[(x, n, c, p)] b
-    let incs := incs.qsort fun a b => a.1.idx < b.1.idx
-    incs.foldr (fun (x, n, c, p) b => .inc x n c p b) (sortRC rest)
-  | .dec x n c p b =>
-    let rec decs (acc : Array (VarId × Nat × Bool × Bool)) : FnBody → Array (VarId × Nat × Bool × Bool) × FnBody
-      | .dec x n c p b => decs (acc.push (x, n, c, p)) b
-      | b => (acc, b)
-    let (decs, rest) := decs #[(x, n, c, p)] b
-    let decs := decs.qsort fun a b => a.1.idx < b.1.idx
-    decs.foldr (fun (x, n, c, p) b => .dec x n c p b) (sortRC rest)
-  | .jdecl j xs v b => .jdecl j xs (sortRC v) (sortRC b)
-  | .vdecl x t e b => .vdecl x t e (sortRC b)
-  | .set x i y b => .set x i y (sortRC b)
-  | .setTag x i b => .setTag x i (sortRC b)
-  | .uset x i y b => .uset x i y (sortRC b)
-  | .sset x i o y t b => .sset x i o y t (sortRC b)
-  | .del x b => .del x (sortRC b)
+private def ownershipRun (increment : Bool) (ops : Array (Nat × Nat × FnBody)) :
+    FnBody → Array (Nat × Nat × FnBody) × FnBody
+  | op@(.inc x _ _ _ tail) =>
+    if increment then ownershipRun increment (ops.push (x.idx, ops.size, op)) tail else (ops, op)
+  | op@(.dec x _ _ _ tail) | op@(.del x tail) =>
+    if increment then (ops, op) else ownershipRun increment (ops.push (x.idx, ops.size, op)) tail
+  | tail => (ops, tail)
+
+private partial def normalizeOwnershipRuns : FnBody → FnBody
+  | b@(.inc ..) | b@(.dec ..) | b@(.del ..) =>
+    let (ops, rest) := ownershipRun (b matches .inc ..) #[] b
+    let ops := ops.qsort fun (x, i, _) (y, j, _) => x < y || (x == y && i < j)
+    ops.foldr (fun (_, _, op) tail => op.setBody tail) (normalizeOwnershipRuns rest)
+  | .jdecl j xs v b => .jdecl j xs (normalizeOwnershipRuns v) (normalizeOwnershipRuns b)
+  | .vdecl x t e b => .vdecl x t e (normalizeOwnershipRuns b)
+  | .set x i y b => .set x i y (normalizeOwnershipRuns b)
+  | .setTag x i b => .setTag x i (normalizeOwnershipRuns b)
+  | .uset x i y b => .uset x i y (normalizeOwnershipRuns b)
+  | .sset x i o y t b => .sset x i o y t (normalizeOwnershipRuns b)
   | .case tid x t cs => .case tid x t (cs.map fun c => match c with
-    | .ctor i b => .ctor i (sortRC b)
-    | .default b => .default (sortRC b))
+    | .ctor i b => .ctor i (normalizeOwnershipRuns b)
+    | .default b => .default (normalizeOwnershipRuns b))
   | b => b
 
 private def canonParams (params : Array Param) : Array Param :=
   params.mapIdx fun i param => { param with x := ⟨i + 1⟩ }
 
-end IRCanon
-
-/-- IR declaration `d` with its join points' used parameters ordered by first use, its variables numbered as
-`Decl.normalizeIds` numbers them, and its runs of increments and of decrements ordered by variable. -/
-def canonIRDecl (d : IR.Decl) : IR.Decl :=
+private def normalizeArgumentSchedule (d : IR.Decl) : IR.Decl :=
   match d with
   | .fdecl f xs ty b info =>
-    let b := IRCanon.canonBody (fun _ xs v => some (IRCanon.paramOrder xs v)) {} b
+    let b := canonBody (fun _ xs v => some (paramOrder xs v)) {} b
     let normalized := (IR.Decl.fdecl f xs ty b info).normalizeIds
-    match IRCanon.orderTiedJoins normalized with
-    | .fdecl f xs ty b info => .fdecl f (IRCanon.canonParams xs) ty (IRCanon.sortRC b) info
+    match orderTiedJoins normalized with
+    | .fdecl f xs ty b info => .fdecl f (canonParams xs) ty (normalizeOwnershipRuns b) info
     | d => d
-  | .extern f xs ty ext => .extern f (IRCanon.canonParams xs) ty ext
+  | .extern f xs ty ext => .extern f (canonParams xs) ty ext
+
+end IRCanon
+
+/-- Put `d` in the IR comparator's jump-argument normal form. -/
+def canonIRDecl (d : IR.Decl) : IR.Decl :=
+  IRCanon.normalizeArgumentSchedule d
 
 namespace IRCanon
 open Lean.IR

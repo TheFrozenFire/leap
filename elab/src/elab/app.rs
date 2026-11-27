@@ -148,9 +148,9 @@ pub(super) struct EnvForward {
     entries_since: crate::meta::realize::BranchEntries,
     aux_decls: Vec<super::decl::AuxDecl>,
     aux_lemmas: Vec<super::AuxLemma>,
-    aux_restore: Vec<super::decl::AuxRestore>,
+    aux_restore: Vec<(crate::record::RecordLayer, super::decl::AuxRestore)>,
     matchers: Vec<super::matcher::ModuleMatcher>,
-    entries: Vec<crate::record::Record>,
+    entries: super::command::TaggedEntries,
     compile_queue: Vec<super::CompileGroup>,
     inline_marks: Vec<(Name, u8, bool)>,
     implemented_by: Vec<(Name, Name)>,
@@ -269,7 +269,7 @@ impl<C: Core> Elab<C> {
             aux_lemmas: self.module_aux_lemmas[base.aux_lemmas..].to_vec(),
             aux_restore: self.aux_restore[base.aux_restore..].to_vec(),
             matchers: self.module_matchers[base.matchers..].to_vec(),
-            entries: self.new_entries[base.entries..].to_vec(),
+            entries: self.new_entries.since(base.entries),
             compile_queue: self.compile_queue[base.compiled_groups..].to_vec(),
             inline_marks: self.inline_marks[base.inline_marks..].to_vec(),
             implemented_by: self.implemented_by[base.implemented_by..].to_vec(),
@@ -292,7 +292,7 @@ impl<C: Core> Elab<C> {
         self.module_aux_lemmas.extend(f.aux_lemmas.iter().copied());
         self.aux_restore.extend(f.aux_restore.iter().cloned());
         self.module_matchers.extend(f.matchers.iter().copied());
-        self.new_entries.extend(f.entries.iter().cloned());
+        self.new_entries.extend_tagged(&f.entries);
         self.compile_queue.extend(f.compile_queue.iter().cloned());
         self.inline_marks.extend(f.inline_marks.iter().copied());
         self.implemented_by.extend(f.implemented_by.iter().copied());
@@ -335,7 +335,7 @@ impl<C: Core> Elab<C> {
         }
         self.truncate_module_lists(s.aux_decls, s.aux_lemmas, s.matchers);
         while self.aux_restore.len() > s.aux_restore {
-            let r = self.aux_restore.pop().expect("an entry past the saved length");
+            let (_, r) = self.aux_restore.pop().expect("an entry past the saved length");
             self.undo_aux(r);
         }
         self.eqn_thm_owner = s.eqn_thm_owner.clone();

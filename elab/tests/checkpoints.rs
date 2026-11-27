@@ -70,6 +70,16 @@ fn runtime_pointer_sharing_references_floats_and_eval_errors() {
 }
 
 #[test]
+fn trythis_rw_preserves_fvars() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/trythis_rw_preserves_fvars.lean"))]);
+}
+
+#[test]
+fn mvcgen_suggests_instantiated_local_type() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/mvcgen_suggests_instantiated_local_type.lean"))]);
+}
+
+#[test]
 fn cancelled_kernel_declaration_in_a_lean_task_is_interrupted() {
     check_project(&[("CompPoly", include_str!("fixtures/cancelled_add_decl.lean"))]);
 }
@@ -280,6 +290,12 @@ fn auto_try_message_goal() {
     check_project(&[("CompPoly", include_str!("fixtures/auto_try_message_goal.lean"))]);
 }
 
+/// The proof of an async theorem records the body and its binders under `AsyncBodyInfo`.
+#[test]
+fn async_proof_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/async_proof_info.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]
@@ -291,6 +307,30 @@ fn all_goals_restores_for_the_next_goal() {
 #[test]
 fn aesop_branches_keep_their_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/aesop_branch_restore.lean"))]);
+}
+
+/// Native simp records belong to the Aesop branch that ran it.
+#[test]
+fn aesop_branches_keep_only_their_records() {
+    assert_eq!(extra_mod_use_modules(include_str!("fixtures/aesop_branch_records.lean")),
+        ["Aesop.Frontend.Tactic", "Aesop.Main", "Init.Notation"]);
+}
+
+#[test]
+fn reset_extra_mod_uses_allows_recording_again() {
+    assert_eq!(extra_mod_use_modules(include_str!("fixtures/reset_extra_mod_uses.lean")), ["Init.Data.List.Basic"]);
+}
+
+fn extra_mod_use_modules(source: &str) -> Vec<String> {
+    let project = check_project(&[("CompPoly", source)]);
+    let metadata = std::fs::read_to_string(project.0.join("out/CompPoly.jsonl")).unwrap();
+    let mut modules: Vec<String> = metadata.lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter_map(|record| record["extraModUse"].as_array().map(|name| {
+            name.iter().map(|part| part.as_str().unwrap()).collect::<Vec<_>>().join(".")
+        })).collect();
+    modules.sort_unstable();
+    modules
 }
 
 /// Lean code keeps the states of sibling applications made from one restored state: each keeps its own assignments.
@@ -785,6 +825,12 @@ fn parser_hooks_where_helper_compiles() {
     check_project(&[("AeneasMeta", include_str!("fixtures/parser_hooks_where_helper.lean"))]);
 }
 
+/// A syntax command applies user attributes before its generated parser attribute registers the new category kind.
+#[test]
+fn syntax_user_attributes_precede_parser_registration() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/syntax_user_attribute_order.lean"))]);
+}
+
 /// A fixture imports any module of its pinned project's environment, aggregators such as `Lean` included.
 #[test]
 fn fixture_imports_lean() {
@@ -805,8 +851,8 @@ fn rows(out: &std::path::Path) -> Vec<serde_json::Value> {
 }
 
 /// Lanes build the modules between them: one status row and one set of trace units per module, and a startup unit
-/// charged per core. The importer's two imports wait for each other (`LEAP_TEST_LANE_BARRIER`), so each lane builds
-/// one, and the importer's lane restores the other's.
+/// charged per module. The importer's two imports wait for each other (`LEAP_TEST_LANE_BARRIER`), so each lane builds
+/// one, and the zygote restores both before it forks the importer's process.
 #[test]
 fn lanes_build_each_module_once() {
     let project = fixture(&[
@@ -822,9 +868,9 @@ fn lanes_build_each_module_once() {
     // whole: no line of one lane runs into another's.
     let loaded: Vec<&str> = stderr.lines().filter(|l| l.contains("dependencies loaded:")).collect();
     assert_eq!(loaded.len(), 1, "{stderr}");
-    // A process per module: one for each of the three modules, and each lane's last, which finds none left.
+    // A process per module.
     let built_lines: Vec<&str> = stderr.lines().filter(|l| l.contains("file build: ")).collect();
-    assert_eq!(built_lines.len(), 3 + 2, "{stderr}");
+    assert_eq!(built_lines.len(), 3, "{stderr}");
     for line in built_lines {
         let rest = line.strip_prefix("file build: ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
         assert!(rest.strip_suffix(" G instructions").is_some_and(|g| g.parse::<f64>().is_ok()), "{line}");
@@ -844,8 +890,16 @@ fn lanes_build_each_module_once() {
             assert_eq!(units.iter().filter(|u| u["unit"] == name.as_str()).count(), 1, "{name}: {units:?}");
         }
     }
-    // The merged trace weighs by cycles as well: every unit and restore keeps its lane's.
-    assert!(units.iter().any(|u| u["stage"] == "restore"), "{units:?}");
+    // The importer waits for the zygote's restores of its imports.
+    let importer = units.iter().find(|u| u["unit"] == "CompPoly/elaborate").expect("the importer's unit");
+    let mut after: Vec<&str> = importer["after"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+    after.sort();
+    assert_eq!(after, ["CompPoly.Data.Bytes.Bias/restore", "CompPoly.Data.Classes.LawfulBEq/restore"], "{units:?}");
+    for module in ["CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"] {
+        let restore = units.iter().find(|u| u["unit"] == format!("{module}/restore").as_str()).unwrap_or_else(|| panic!("{module}: {units:?}"));
+        assert_eq!(restore["resource"], "zygote");
+    }
+    // The merged trace weighs by cycles as well: every unit keeps its process's.
     assert!(units.iter().all(|u| u["cycles"].as_u64().is_some()), "{units:?}");
     assert!(out.join("CompPoly.bin").is_file());
     // Lanes import each other's modules from their artifacts. A sequential build elaborates every module in one
@@ -883,7 +937,7 @@ fn lane_trace_keeps_its_units_across_a_crash() {
     let crashed = rows.iter().find(|r| r["module"] == "CompPoly.Data.Option.Lemmas").expect("the crashed module's row");
     assert_eq!((&crashed["status"], &crashed["stage"]), (&serde_json::json!("failed"), &serde_json::json!("crash")), "{crashed}\n{stderr}");
     let units = trace(&out);
-    let names: std::collections::HashSet<&str> = units.iter().filter(|u| u["stage"] != "restore").map(|u| u["unit"].as_str().unwrap()).collect();
+    let names: std::collections::HashSet<&str> = units.iter().map(|u| u["unit"].as_str().unwrap()).collect();
     for u in &units {
         for after in u["after"].as_array().into_iter().flatten() {
             assert!(names.contains(after.as_str().unwrap()), "{} waits on {after}, which the trace lacks: {units:?}", u["unit"]);
@@ -894,9 +948,9 @@ fn lane_trace_keeps_its_units_across_a_crash() {
     }
 }
 
-/// A lane that ends for good never stalls the build: lane 0, the lane that also builds alone when the build is short of
-/// memory, exits in the module it builds. Its supervisor publishes that module as failed, releases its claims and marks
-/// it gone; the other lane builds the rest (the importer, blocked by the failed module) and the build ends, failing.
+/// A lane that ends for good never stalls the build: lane 0 exits in the module it builds. Its supervisor publishes that
+/// module as failed, releases its claims and marks it gone; the other lane builds the rest (the importer, blocked by the
+/// failed module) and the build ends, failing.
 #[test]
 fn a_lane_that_ends_for_good_leaves_its_modules_to_the_others() {
     let project = fixture(&[
@@ -920,7 +974,7 @@ fn a_lane_that_ends_for_good_leaves_its_modules_to_the_others() {
     assert_eq!(built["status"], "built", "{rows:?}");
     assert_eq!(row("CompPoly")["status"], "blocked", "{rows:?}");
     let units = trace(&out);
-    let names: std::collections::HashSet<&str> = units.iter().filter(|u| u["stage"] != "restore").map(|u| u["unit"].as_str().unwrap()).collect();
+    let names: std::collections::HashSet<&str> = units.iter().map(|u| u["unit"].as_str().unwrap()).collect();
     for u in &units {
         for after in u["after"].as_array().into_iter().flatten() {
             assert!(names.contains(after.as_str().unwrap()), "{} waits on {after}, which the trace lacks: {units:?}", u["unit"]);
@@ -1228,11 +1282,13 @@ fn statuses(out: &std::path::Path, stderr: &str) -> Vec<String> {
     let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap();
     status.lines().map(|line| {
         let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let module = row["module"].as_str().unwrap();
         assert_eq!(row["status"], "built", "{status}\n{stderr}");
         assert_eq!(row["onStandIns"], false, "{status}\n{stderr}");
-        assert_eq!(row["compatible"], true, "{status}\n{stderr}");
+        assert_eq!(row["compatible"], true, "{status}\n{}\n{stderr}",
+            std::fs::read_to_string(out.join(format!("{module}.diff.json"))).unwrap_or_default());
         assert_ne!(row["standIn"], true, "{status}\n{stderr}");
-        row["module"].as_str().unwrap().to_owned()
+        module.to_owned()
     }).collect()
 }
 
@@ -1436,6 +1492,12 @@ fn simp_local_thm_after_defeq_replace() {
     check_project(&[("CompPoly", include_str!("fixtures/simp_local_thm_after_defeq_replace.lean"))]);
 }
 
+/// An erased simp theorem is out of the set Lean code's simp calls use.
+#[test]
+fn simp_erase_reaches_lean_state() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_erase_lean_state.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
@@ -1526,6 +1588,12 @@ fn exposed_body_hides_definitions() {
 #[test]
 fn infer_type_cache_keeps_transparency() {
     check_project(&[("Aeneas", include_str!("fixtures/infer_type_cache_transparency.lean"))]);
+}
+
+/// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
+#[test]
+fn prop_former_inductive_has_no_no_confusion() {
+    check_project(&[("CompPoly", include_str!("fixtures/prop_former_inductive_no_confusion.lean"))]);
 }
 
 /// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
@@ -1784,11 +1852,24 @@ fn extra_mod_uses_of_simp_sets_and_attributes() {
     ]);
 }
 
+/// `method_specs` on a definition whose type is not a class names that type, as `getMethodSpecsInfo` does.
+#[test]
+fn method_specs_non_class() {
+    check_project(&[("CompPoly", include_str!("fixtures/method_specs_non_class.lean"))]);
+}
+
 /// Mathlib's `letI` records the macro of Lean's `letI`, which it evaluates, as an exported dependency in an exposed
 /// definition's body.
 #[test]
 fn extra_mod_uses_of_mathlib_leti() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mathlib_leti.lean"))]);
+}
+
+/// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
+/// metavariable occurs (grind's pointer-keyed tables rely on it).
+#[test]
+fn instantiate_mvars_sharing() {
+    check_project(&[("CompPoly", include_str!("fixtures/instantiate_mvars_sharing.lean"))]);
 }
 
 /// `inferType` of a free variable outside the local context throws: a variable that escaped its `withLetDecl` has no type.
@@ -1801,4 +1882,27 @@ fn infer_fvar_scope() {
 #[test]
 fn match_leaf_goal_context() {
     check_project(&[("CompPoly", include_str!("fixtures/match_leaf_goal_context.lean"))]);
+}
+
+/// A native operation Lean code calls traces in Lean code's trace options, before Lean code's next own trace node.
+#[test]
+fn native_call_traces() {
+    check_project(&[("Aeneas", include_str!("fixtures/native_call_traces.lean"))]);
+}
+
+#[test]
+fn native_binding_uses_the_core_name_generator() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/native_binding_mvar_names.lean"))]);
+}
+
+/// `pp.macroStack` adds the macro stack an error was thrown under to its message.
+#[test]
+fn macro_stack() {
+    check_project(&[("CompPoly", include_str!("fixtures/macro_stack.lean"))]);
+}
+
+/// A syntax-extending command traces the commands it expands to and their definitions' bodies.
+#[test]
+fn syntax_command_traces() {
+    check_project(&[("Aeneas", include_str!("fixtures/syntax_command_traces.lean"))]);
 }
