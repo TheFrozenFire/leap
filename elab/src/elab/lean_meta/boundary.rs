@@ -1987,6 +1987,11 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
             Obj::string(before), expr(&mut rt.host, *lhs), Obj::string(between), expr(&mut rt.host, *rhs),
         ], 0),
         MsgData::LevelList(ls) => Obj::ctor(23, [Obj::array(ls.iter().map(|&l| super::handles::level(&mut rt.host, l)))], 0),
+        MsgData::UniverseConstraint { entry, stuck, .. } => {
+            let message = Obj::ctor(24, [super::postponed::encode_entry(rt, entry, None)?], 1);
+            unsafe { *ctor_scalar(message.borrow().raw(), 1, 0) = u8::from(*stuck); }
+            message
+        }
     })
 }
 

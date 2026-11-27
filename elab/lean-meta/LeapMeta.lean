@@ -652,6 +652,7 @@ inductive NativeMsg where
   | exprList (es : Array Expr)
   | exprDiff (before : String) (lhs : Expr) (between : String) (rhs : Expr)
   | levelList (ls : Array Level)
+  | universeConstraint (entry : Meta.PostponedEntry) (stuck : Bool)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -696,6 +697,8 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
       let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
       return m!"{before}{indentExpr lhs}{between}{indentExpr rhs}"
   | .levelList ls => pure (Lean.toMessageData ls.toList)
+  | .universeConstraint entry stuck =>
+    if stuck then Meta.mkLevelStuckErrorMessage entry else Meta.mkLevelErrorMessage entry
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
