@@ -13,7 +13,9 @@ ancestry, as git bisect does, until one commit is left: the first one the item f
 sides together fail). Writes OUT/culprits.txt (each culprit with the branch it landed from, the landing merge it came
 through and its items, then the items that fail at the previous revision too, and those that passed at OUT's revision
 in a focused run, neither bisected) and prints one line per culprit. When the time runs out, the landing merge that
-brought in all of an item's remaining candidates stands for them. Probe outputs go to OUT/bisect/."""
+brought in all of an item's remaining candidates stands for them. A performance item (8-core span, peak memory) is
+bisected only when the head's probe shows its change at NOISE_PERCENT or more, the probes' noise being about 2%; the
+others are reported as within probe noise. Probe outputs go to OUT/bisect/."""
 import json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -143,6 +145,23 @@ def spec(group):
     ] + ([f'fixtures:{",".join(sorted(tests))}'] if tests else [])
 
 
+# A performance item's probes vary by about 2% from VM to VM and from run to run: an item is bisected only when the
+# head's probe shows its change at NOISE_PERCENT or more against the reference measured on the same VM (validation
+# flags smaller ones too), and a probed commit has the change when it shows at least half the head's.
+NOISE_PERCENT = 3
+measured = {}  # (commit, item): the probe's performance Change
+
+
+def percent(change):
+    return 100 * (change.increase - change.allowed) / change.before
+
+
+def slowed(commit, item):
+    """Whether the performance item's probe at commit shows the change."""
+    change, at_head = measured[(commit, item)], measured.get((head, item))
+    return regression(change) if commit in (head, prev) or at_head is None else percent(change) >= percent(at_head) / 2
+
+
 def probe(commit, group, slot):
     """The items of group that fail at commit, and whether commit built, from a probe in round position SLOT."""
     d = out / 'bisect' / commit[:12]
@@ -164,7 +183,8 @@ def probe(commit, group, slot):
         guards = {i.split()[1] for i in performance if i.split()[0] not in PROJECT_METRIC}
         changes = {c.item: c for c in project_changes(d / 'reference' / 'performance', d / 'performance', guards, costs)}
         changes.update((c.item, c) for c in full_changes(d / 'reference', d, full, costs))
-        bad.update(i for i in performance & changes.keys() if regression(changes[i]))
+        measured.update(((commit, i), c) for i, c in changes.items())
+        bad.update(i for i in performance & changes.keys() if slowed(commit, i))
     return bad, True, performance - changes.keys()
 
 
@@ -268,7 +288,7 @@ def branch(c):
 
 # unresolved, unbuildable: (candidate commits, items) left open; inside: landings that stand for the candidates
 # their unfinished bisection still had.
-culprits, unreproduced, broken, via, own_merge, unresolved, unbuildable, inside = {}, [], set(), {}, set(), [], [], set()
+culprits, unreproduced, noise, broken, via, own_merge, unresolved, unbuildable, inside = {}, [], [], set(), {}, set(), [], [], set()
 data, prev_broken = [], False
 if (newer := passing_again()):
     stopped = f'{newer} shows the items passing again'
@@ -283,6 +303,8 @@ elif commits and reps:
         unresolved.append((commits, sorted(missing)))
     unreproduced = sorted(set(reps) - failing - missing)
     failing -= missing
+    noise = sorted(i for i in failing if (head, i) in measured and percent(measured[(head, i)]) < NOISE_PERCENT)
+    failing -= set(noise)
     prev_failing, prev_broken = ends[prev][0], not ends[prev][1]
     if not prev_broken:
         data = sorted(failing & prev_failing)
@@ -348,6 +370,9 @@ if behind:
 if unreproduced:
     lines.append(f'passing at {head[:12]} in a focused run, not bisected:')
     lines += [f'  {i}' for i in unreproduced]
+if noise:
+    lines.append(f'within probe noise at {head[:12]} (below {NOISE_PERCENT}% in a focused run), not bisected:')
+    lines += [f'  {i} ({percent(measured[(head, i)]):+.1f}%)' for i in noise]
     print(f'{len(unreproduced)} newly failing items of {out.name} pass in a focused run')
 # The probes read the shared data of their generation; a regeneration since the validation can account for a change.
 validated = re.search(r'^shared data generation (\S+)', (out / 'timing.txt').read_text(), re.M)
