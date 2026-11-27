@@ -22,11 +22,8 @@ Lean.Compiler.NameMangling
 Lean.PrettyPrinter.Delaborator.Builtins
 Lean.Elab.PatternVar
 Lean.Widget.InteractiveCode
-Lean.Widget.InteractiveDiagnostic
-Lean.Widget.UserWidget
 Lean.Elab.ConfigEval.Instances
 Lean.Meta.Tactic.Simp.BuiltinSimprocs.SInt
-Lean.Server.FileWorker.WidgetRequests
 Lean.Server.Test.Refs
 Lean.Elab.Inductive
 Lean.Meta.LevelDefEq

@@ -452,25 +452,15 @@ impl<C: Core> Elab<C> {
                 let t = self.m.instantiate_mvars(t);
                 if self.m.st_ref().has_mvar(t) {
                     self.try_postpone()?;
-                    // `withExistingLocalDecls altLHS.fvarDecls`.
-                    let saved = self.m.lctx();
-                    let mut c = saved;
-                    for &y in &l.fvar_decls {
-                        let name = self.m.fdecl(y).name;
-                        c = self.m.ctx_push(c, y, name);
-                    }
-                    self.m.set_lctx(c);
-                    let r = (|| {
-                        self.run_pending_tactics_at(t)?;
-                        let t = self.m.instantiate_mvars(t);
-                        if self.m.st_ref().has_mvar(t) {
-                            let xe = self.m.st().fvar(x);
-                            return self.throw_mvar_error(crate::md!["Invalid match expression: The type of pattern variable '", xe, "' contains metavariables:", MsgData::Indent(t)]);
+                    self.with_existing_local_decls(&l.fvar_decls, |me| {
+                        me.run_pending_tactics_at(t)?;
+                        let t = me.m.instantiate_mvars(t);
+                        if me.m.st_ref().has_mvar(t) {
+                            let xe = me.m.st().fvar(x);
+                            return me.throw_mvar_error(crate::md!["Invalid match expression: The type of pattern variable '", xe, "' contains metavariables:", MsgData::Indent(t)]);
                         }
                         Ok(())
-                    })();
-                    self.m.set_lctx(saved);
-                    r?;
+                    })?;
                 }
             }
             let mut pats = Vec::new();
@@ -479,7 +469,9 @@ impl<C: Core> Elab<C> {
                 let e = self.pattern_expr(&p);
                 if self.m.st_ref().has_mvar(e) {
                     self.try_postpone()?;
-                    return self.throw_mvar_error(crate::md!["Invalid match expression: This pattern contains metavariables:", MsgData::Indent(e)]);
+                    return self.with_existing_local_decls(&l.fvar_decls, |me| {
+                        me.throw_mvar_error(crate::md!["Invalid match expression: This pattern contains metavariables:", MsgData::Indent(e)])
+                    });
                 }
                 pats.push(p);
             }
