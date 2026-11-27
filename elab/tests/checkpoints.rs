@@ -361,6 +361,18 @@ fn heartbeats_stay_within_stock_limits() {
     check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
 }
 
+/// Attribute expansion and generated equations accept Lean's unbounded recursion-depth option.
+#[test]
+fn unbounded_recursion_depth_in_attributes() {
+    check_project(&[("CompPoly", include_str!("fixtures/unbounded_rec_depth_attributes.lean"))]);
+}
+
+/// `simp +arith` normalizes natural coefficients larger than a machine word.
+#[test]
+fn simp_arith_unbounded_nat_coefficients() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_arith_unbounded_nat_coefficients.lean"))]);
+}
+
 /// Two modules whose environments do not have each other realize the same equation of an imported definition, each
 /// its own copy (Lean merges them on import), and a module importing both sees one.
 #[test]
