@@ -1033,18 +1033,20 @@ enum Forked {
 /// does. The child ends with its parent, and when its client closes the connection.
 fn fork_worker(name: &str) -> Result<Forked, String> {
     use std::os::linux::net::SocketAddrExt;
-    // fork() copies only the calling thread.
-    let threads = std::fs::read_dir("/proc/self/task").map_err(|e| e.to_string())?.count();
-    if threads != 1 { return Err(format!("forking a kernel worker with {threads} threads")); }
+    // fork() copies only the calling thread, so no other may run: the process's main thread waits for this one (the
+    // stack thread, `crate::stack::run`) to end and holds no lock meanwhile.
+    let (me, main) = (unsafe { libc::gettid() }, unsafe { libc::getpid() });
+    let threads: Vec<libc::pid_t> = std::fs::read_dir("/proc/self/task").map_err(|e| e.to_string())?.flatten()
+        .filter_map(|t| t.file_name().to_str()?.parse().ok()).collect();
+    if !threads.iter().all(|&t| t == me || t == main) { return Err(format!("forking a kernel worker with threads {threads:?}")); }
     let addr = std::os::unix::net::SocketAddr::from_abstract_name(name).map_err(|e| e.to_string())?;
     let listener = std::os::unix::net::UnixListener::bind_addr(&addr).map_err(|e| format!("{name}: {e}"))?;
     // No one waits for a forked worker: the kernel reaps it.
     unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
-    let parent = unsafe { libc::getpid() };
     match unsafe { libc::fork() } {
         -1 => Err(format!("fork a kernel worker: {}", std::io::Error::last_os_error())),
         0 => {
-            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 || unsafe { libc::getppid() } != parent {
+            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 || unsafe { libc::getppid() } != main {
                 unsafe { libc::_exit(1) };
             }
             crate::instr::after_fork();
@@ -1424,7 +1426,9 @@ fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {
 
 pub fn serve() {
     let result = run(Box::new(BufReader::new(std::io::stdin().lock())), Box::new(BufWriter::new(std::io::stdout().lock())));
+    // A forked worker has no main thread to return to.
     if let Err(e) = result { eprintln!("{e}"); std::process::exit(1); }
+    std::process::exit(0);
 }
 
 #[cfg(test)]
