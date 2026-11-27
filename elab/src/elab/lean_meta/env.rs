@@ -548,6 +548,8 @@ pub struct Exts {
     persistent_registry: Option<PersistentRegistry>,
     pub base: ExtensionStates,
     realizations: realize::Scopes,
+    /// The import roots running programs' `importModules` made (`import_modules`), which number the next one's name.
+    import_roots: usize,
     version_scopes: Vec<usize>,
     /// The record-log revisions each version's states hold the module's records through (`sync_version`).
     version_records: Vec<Marks>,
@@ -952,22 +954,8 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     };
     let exts = rt.host.exts.forwarded_exts.as_ref().map_or_else(
         || rt.host.exts.version_object(0), |states| states.clone().into_object());
-    let empty_phm = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64])? as O;
-    let diag = mk(0, &[empty_phm], 1);
     let header = header(rt, module)?.into_object();
-    // `Kernel.Environment`: constants, diagnostics, const2ModIdx, extensions, irBaseExts, header; quotInit.
-    let ir_exts = unsafe { alloc_external(K_IR_EXTS, 0) };
-    let kenv = mk(0, &[consts, diag, unsafe { alloc_external(realize::K_MODULES, 0) }, exts, ir_exts, header], 1);
-    unsafe { *ctor_scalar(kenv, 6, 0) = 1 };
-    let f = rt.find_str("Lean.Environment.ofKernelEnv").expect("empty asynchronous environment");
-    let env = rt.call_borrowing(f, &[kenv as u64])? as O;
-    dec(kenv);
-    // `ofKernelEnv` leaves `asyncConstsMap` empty; this environment's collections are the module's constants.
-    unsafe {
-        dec(ctor_get(env, 3));
-        ctor_set(env, 3, async_consts::async_consts_map(&mut rt.host.exts, consts, bx(0)));
-    }
-    let env = State(env);
+    let env = State(new_environment(rt, consts, exts, header)?);
     let is_module = unsafe { *ctor_scalar(header, 7, 4) != 0 };
     let level = if !is_module {
         OLeanLevel::Private
@@ -990,6 +978,26 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     let env = realize::initialize(rt, module, initial.0)?;
     let env = State(env);
     rt.host.exts.envs.insert(module.0, env.clone());
+    Ok(env)
+}
+
+/// A fresh `Environment` (`Environment.ofKernelEnv`) of the constants `consts`, extension states `exts` and header
+/// `header` (all consumed), its `asyncConstsMap` the constants' collections.
+fn new_environment<C: Core>(rt: &mut Rt<H<C>>, consts: O, exts: O, header: O) -> R<O> {
+    let empty_phm = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64])? as O;
+    let diag = mk(0, &[empty_phm], 1);
+    // `Kernel.Environment`: constants, diagnostics, const2ModIdx, extensions, irBaseExts, header; quotInit.
+    let ir_exts = unsafe { alloc_external(K_IR_EXTS, 0) };
+    let kenv = mk(0, &[consts, diag, unsafe { alloc_external(realize::K_MODULES, 0) }, exts, ir_exts, header], 1);
+    unsafe { *ctor_scalar(kenv, 6, 0) = 1 };
+    let f = rt.find_str("Lean.Environment.ofKernelEnv").expect("empty asynchronous environment");
+    let env = rt.call_borrowing(f, &[kenv as u64])? as O;
+    dec(kenv);
+    // `ofKernelEnv` leaves `asyncConstsMap` empty; this environment's collections are the module's constants.
+    unsafe {
+        dec(ctor_get(env, 3));
+        ctor_set(env, 3, async_consts::async_consts_map(&mut rt.host.exts, consts, bx(0)));
+    }
     Ok(env)
 }
 
@@ -4708,20 +4716,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     rt.host.exts.epochs.begin_module();
     rt.host.exts.preliminary_consts.clear();
     rt.host.exts.diagnostic_env = None;
-    module_indices(rt);
-    let mut visible = FxHashMap::default();
-    let mut missing = None;
-    let mut project = Vec::new();
-    for (n, private) in view {
-        let Some(&i) = rt.host.exts.module_indices.get(n) else {
-            project.push((rt.host.exts.intern_module(n), *private));
-            if !super::file_build() && missing.is_none() {
-                missing = Some(format!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's"));
-            }
-            continue;
-        };
-        visible.insert(i, *private);
-    }
+    let (visible, project, missing) = view_modules(rt, view);
     rt.host.exts.module_error = missing;
     let same_order = rt.host.exts.order.len() == order.len() && rt.host.exts.order.iter().zip(order).all(|((id, private), (name, other))| {
         private == other && rt.host.exts.module_names.names[id.0 as usize].as_ref() == name
@@ -4767,6 +4762,27 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
         rt.host.hs.collect_lasting();
         rt.host.exts.realizations.end_module();
     }
+}
+
+/// A module view (`Meta::module_view`) as the extension states take it: the images it sees, by index, each with
+/// whether it sees the private part; the build's modules it sees; and, outside file builds, the error for a module
+/// that is neither.
+fn view_modules<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) -> (FxHashMap<usize, bool>, Vec<(ModuleId, bool)>, Option<String>) {
+    module_indices(rt);
+    let mut visible = FxHashMap::default();
+    let mut missing = None;
+    let mut project = Vec::new();
+    for (n, private) in view {
+        let Some(&i) = rt.host.exts.module_indices.get(n) else {
+            project.push((rt.host.exts.intern_module(n), *private));
+            if !super::file_build() && missing.is_none() {
+                missing = Some(format!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's"));
+            }
+            continue;
+        };
+        visible.insert(i, *private);
+    }
+    (visible, project, missing)
 }
 
 /// Forget the extension states and constant forms computed for the current module.
@@ -7067,6 +7083,66 @@ lean_rt::prim! {
     }
 }
 
+lean_rt::prim! {
+    /// `importModules (imports) (opts) (trustLevel) (plugins) (leakEnv) (loadExts) (level) (arts)` in a running program:
+    /// the environment of `imports` among the build's modules, a context of its own ([`realize::import_root_environment`]).
+    /// There are no `.olean` files to load: plugins and import artifacts are refused, and no region is mapped, so
+    /// `Environment.freeRegions` frees none.
+    fn import_modules[C: Core](rt: H<C>, imports: Obj, opts: Obj, trust_level: u32, plugins: Obj, _leak_env: u8,
+        load_exts: u8, level: u8, arts: Obj, _w: Erased) -> Obj<lean_rt::view::IoResult<Any>> {
+        let (imports, opts, plugins, arts) = (imports.borrow().raw(), opts.borrow().raw(), plugins.borrow().raw(), arts.borrow().raw());
+        import_modules_in(rt, imports, opts, trust_level, plugins, load_exts != 0, level, arts)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_level: u32, plugins: O, load_exts: bool, level: u8,
+    arts: O) -> R<Obj<lean_rt::view::IoResult<Any>>> {
+    let fail = |message: String| Ok(Obj::<lean_rt::view::IoResult<Any>>::error(unsafe {
+        let e = alloc_ctor(18, 1, 0);
+        ctor_set(e, 0, mk_string(&message));
+        Obj::from_raw(e)
+    }));
+    if unsafe { array_size(plugins) } != 0 {
+        return fail("importModules: leap loads no plugins".into());
+    }
+    if !is_scalar(arts) {
+        return fail("importModules: leap reads no import artifacts".into());
+    }
+    let level = match level {
+        0 => OLeanLevel::Exported,
+        2 => OLeanLevel::Private,
+        _ => return fail("importModules: leap imports at the exported and private levels".into()),
+    };
+    let mut list = Vec::new();
+    for i in 0..unsafe { array_size(imports) } {
+        let import = unsafe { array_get(imports, i) };
+        let module = unsafe { ctor_get(import, 0) };
+        if is_scalar(module) {
+            return fail("import failed, trying to import module with anonymous name".into());
+        }
+        let (all, exported, meta) = unsafe { (*ctor_scalar(import, 1, 0) != 0, *ctor_scalar(import, 1, 1) != 0, *ctor_scalar(import, 1, 2) != 0) };
+        list.push((native_name(&mut rt.host, module), exported, all, meta));
+    }
+    rt.host.exts.import_roots += 1;
+    let root_name = lean_rt::images::mk_name(&format!("_leap_import_root_{}", rt.host.exts.import_roots));
+    let root = native_name(&mut rt.host, root_name);
+    dec(root_name);
+    let import_root = match rt.elab().m.import_root(root, &list, level != OLeanLevel::Private) {
+        Ok(r) => r,
+        Err(m) => {
+            let m = rt.elab().m.st_ref().names.display(m);
+            return fail(format!("unknown module '{m}': not among the build's modules"));
+        }
+    };
+    let names = |rt: &mut Rt<H<C>>, v: &[(Name, bool)]| -> Vec<(String, bool)> {
+        v.iter().map(|&(n, private)| (rt.elab().m.st_ref().names.display(n), private)).collect()
+    };
+    let (view, order) = (names(rt, &import_root.view), names(rt, &import_root.order));
+    let env = realize::import_root_environment(rt, root, import_root.environment, &view, &order, trust_level, opts, load_exts)?;
+    Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(unsafe { Obj::from_raw(env) }))
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     compiler::register(rt);
     let ps: &[(&str, Typed<H<C>>)] = &[
@@ -7074,6 +7150,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.grindExtensions", grind_extensions::<C>()),
         ("Lean.Environment.find?", find::<C>()),
         ("Lean.Kernel.Environment.find?", kernel_find::<C>()),
+        ("Lean.importModules", import_modules::<C>()),
         ("Lean.Environment.contains", contains::<C>()),
         ("Lean.Environment.findConstVal?", find_const_val::<C>()),
         ("Lean.Environment.findTask", find_task::<C>()),

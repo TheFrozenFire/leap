@@ -233,6 +233,38 @@ impl Meta {
         }
     }
 
+    /// The environment Lean's `importModules` of a program makes: the view of `root`, a module of no constants whose
+    /// imports are the program's ([`crate::modules::Modules::add_module`]), as the environment after import is its
+    /// module's (`realization_environment(true)`). The root's import closure does not have the build's current module,
+    /// whose constants and instances come after the import's.
+    pub fn import_root_environment(&mut self, root: Name) -> Environment {
+        let modules = self.modules.as_ref().expect("an import root without the build's modules");
+        let r = modules.index(root).expect("an import root among the modules");
+        let (visible, loaded) = (modules.visible(r), modules.loaded(r));
+        if let Some(current) = modules.current {
+            assert!(!loaded.contains(current), "an import of the module the program is");
+        }
+        let import_all_modules = modules.view(&visible).into_iter()
+            .filter_map(|(n, _)| (n != root && visible.private(modules.index(n).expect("visible module"))).then_some(n)).collect();
+        let rank = modules.import_rank(r).into();
+        let mut info = self.info.clone_module_view(&self.st.names, modules, &visible, self.local.base);
+        info.instances.truncate(self.local.base);
+        let mut local = super::localinst::LocalInsts::imported(&info);
+        local.base = info.instances.len();
+        let trie = info.inst_trie.clone();
+        let xcands = self.xcands.environment(info.instances.len());
+        Environment {
+            exporting: false, revision: self.env.revision(), constants: self.env.len(),
+            visible_constants: Some(visible.clone()),
+            xcache: self.xcache.environment(), xcands, local, info, modules: self.modules.clone(),
+            wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank, trie,
+            visible: Some(visible), loaded: Some(loaded),
+            hidden: Vec::new(), hidden_instances: Default::default(), import_all_modules,
+            aux: super::aux::Snapshot::default(), opts: self.project_opts, active: Vec::new(),
+            unification_hint_scope: Default::default(), hint_overlay: None, local_instances: Vec::new(), erased: Vec::new(),
+        }
+    }
+
     /// An engine of this one's known constants that holds nothing else ([`crate::core::Core::vacant`]).
     pub fn vacant(&self) -> Meta {
         Meta::with_known(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone())

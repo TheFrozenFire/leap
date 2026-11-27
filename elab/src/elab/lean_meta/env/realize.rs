@@ -542,19 +542,102 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool, template: 
         super::super::RECORDS.with(|r| r.replace(outer_records));
         view.swap(&mut rt.host.exts);
     }
-    let id = rt.host.exts.realizations.free_contexts.pop()
-        .unwrap_or(rt.host.exts.realizations.contexts.len() + 1);
     let epoch = env_epoch(env);
     let realization_barriers = if imported { Vec::new() } else { rt.elab().realization_barriers.clone() };
-    let context = Rc::new(Context { module, module_file, native, records, view, realization_barriers,
-        epoch, template, built: Default::default(),
-        _slot: ContextSlot { id, expired: rt.host.exts.realizations.expired.clone() } });
-    if id <= rt.host.exts.realizations.contexts.len() {
-        rt.host.exts.realizations.contexts[id - 1] = Rc::downgrade(&context);
+    Ok(register_context(rt, |_slot| Context { module, module_file, native, records, view, realization_barriers,
+        epoch, template, built: Default::default(), _slot }))
+}
+
+/// A new context in a free slot of the registry, which holds it weakly.
+fn register_context<C: Core>(rt: &mut Rt<H<C>>, context: impl FnOnce(ContextSlot) -> Context) -> Rc<Context> {
+    let scopes = &mut rt.host.exts.realizations;
+    let id = scopes.free_contexts.pop().unwrap_or(scopes.contexts.len() + 1);
+    let context = Rc::new(context(ContextSlot { id, expired: scopes.expired.clone() }));
+    if id <= scopes.contexts.len() {
+        scopes.contexts[id - 1] = Rc::downgrade(&context);
     } else {
-        rt.host.exts.realizations.contexts.push(Rc::downgrade(&context));
+        scopes.contexts.push(Rc::downgrade(&context));
     }
-    Ok(context)
+    context
+}
+
+/// The environment a running program's `Lean.importModules` makes, of import root `root` (`Core::import_root`), whose
+/// native environment is `native` and whose module view is `view`, `order` its import order (`Meta::module_view`,
+/// `Meta::module_import_order` of the root). It is a context of its own, as an environment after import is: its view
+/// the root's imports' (as `freeze_context` makes the imported view of the current module), with the records of the
+/// modules it sees and no extension state yet, which it builds in itself (`context_state`). Its header has the trust
+/// level `trust_level` and no main module, and its realizations the options `opts` (borrowed). With `load_exts`, the
+/// `[init]` declarations of the build's modules it imports run first, as Lean's `runInitAttrs` does at import.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, native: crate::meta::realize::Environment,
+    view: &[(String, bool)], order: &[(String, bool)], trust_level: u32, opts: O, load_exts: bool) -> R<O> {
+    let header = unsafe {
+        let h = copy_ctor(header(rt, root)?.0);
+        dec(ctor_get(h, 0));
+        ctor_set(h, 0, bx(0));
+        *(ctor_scalar(h, 7, 0) as *mut u32) = trust_level;
+        h
+    };
+    let consts = constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at);
+    let exts = rt.host.exts.version_object(0);
+    let fresh = State(new_environment(rt, consts, exts, header)?);
+    let template = environment_template(fresh.0);
+    let mut root_view = View::capture(&rt.host.exts);
+    root_view.forwarded_prefix = None;
+    root_view.forwarded_exts = None;
+    root_view.record_layers = Default::default();
+    root_view.layered_bases = Default::default();
+    let (visible, project, missing) = view_modules(rt, view);
+    root_view.visible = Some(visible.into());
+    root_view.project = project.into();
+    root_view.module_error = missing;
+    let order: Vec<(ModuleId, bool)> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();
+    root_view.main_module = order.last().map(|&(m, _)| m);
+    root_view.order = order.into();
+    root_view.base.clear();
+    root_view.initial.clear();
+    root_view.replay_local.clear();
+    for (_, (p, _)) in root_view.applied.drain() { dec(p); }
+    root_view.carried.clear();
+    root_view.scope_log = Default::default();
+    root_view.scope_seen = Default::default();
+    root_view.record_module = None;
+    root_view.layers_ready = false;
+    let seen: FxHashSet<&str> = view.iter().map(|(m, _)| m.as_str()).collect();
+    let mut records = super::super::RECORDS.with(|r| r.borrow().clone());
+    records.retain(|m, _| seen.contains(m.as_str()));
+    root_view.swap(&mut rt.host.exts);
+    let outer_records = super::super::RECORDS.with(|r| r.replace(records.clone()));
+    ensure_import_layers(rt);
+    super::super::RECORDS.with(|r| r.replace(outer_records));
+    root_view.swap(&mut rt.host.exts);
+    let epoch = rt.host.exts.current_epoch;
+    let module_file = rt.elab().module_file;
+    let context = register_context(rt, |_slot| Context { module: root, module_file, native, records, view: root_view,
+        realization_barriers: Vec::new(), epoch, template, built: Default::default(), _slot });
+    let id = context._slot.id;
+    // As `finalizeImport` makes it: the environment's own realization context, of its frozen self, its options and an
+    // empty realization map.
+    let f = rt.host.fns.realization_helpers[1];
+    let map = helper(rt, f, &[bx(0)])?;
+    let saved = frozen_environment(rt, id, context.template.0, epoch);
+    inc(opts);
+    inc(map);
+    let realization = mk(0, &[saved, opts, unsafe { alloc_cell(REF, map, bx(0)) }], 0);
+    let env = unsafe {
+        let env = frozen_environment(rt, id, context.template.0, epoch);
+        dec(ctor_get(env, 5));
+        ctor_set(env, 5, some(realization));
+        dec(ctor_get(env, 6));
+        ctor_set(env, 6, map);
+        env
+    };
+    let env = State(env);
+    if load_exts {
+        with_scope(rt, id, |rt| run_initializers(rt, root))?;
+    }
+    drop(context);
+    Ok(env.into_object())
 }
 
 /// The environment fields not supplied by the saved native view. The template stays internal until
