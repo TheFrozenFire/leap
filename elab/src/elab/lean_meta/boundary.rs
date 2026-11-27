@@ -1719,6 +1719,7 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = entered_try!(rt, ms_ref, old, super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) }));
     let trees0 = rt.elab().info.trees.len();
+    let realized0 = realization_marks(rt);
     // `evalTactic`'s `withRef` falls back to the caller's reference when the tactic has no position.
     let outer_ref = if stx.head_pos().is_none() {
         let core_ref = super::fun(rt, "Leap.coreReference");
@@ -1742,6 +1743,7 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let roots: Vec<Expr> = goals.iter().map(|&g| rt.elab().m.st().mvar(g)).collect();
     leave(rt, ms_ref, old, &roots)?;
+    hand_realizations(rt, realized0, a[8] as O);
     hand_info_trees(rt, trees0, a[8] as O, ms_ref)?;
     let gl = super::lean_goals(&mut rt.host, &goals);
     unsafe {
@@ -2235,8 +2237,12 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
                     // In the caller's environment's scope, public when it `isExporting` (`withExporting`).
                     let exporting = el.exporting();
                     let outer = std::mem::replace(&mut el.command_exporting, super::env::exporting(unsafe { ctor_get(state.0, 0) }));
+                    // The forwarded command publishes its own namespaces to the caller's environment.
+                    let mut outer_namespaces = std::mem::take(&mut el.new_namespaces);
                     let r = elaborate_forwarded(rt, a, stx, entry).map_err(crate::meta::Ex::trap);
                     let el = rt.elab();
+                    outer_namespaces.append(&mut el.new_namespaces);
+                    el.new_namespaces = outer_namespaces;
                     el.command_exporting = outer;
                     el.set_exporting(exporting);
                     if let Err(ex) = r? {
