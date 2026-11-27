@@ -8,57 +8,30 @@ use super::{syntax, MetaHost};
 use crate::core::Core;
 use crate::elab::{Elab, OpenDecl, Scope, command::OuterScope};
 use crate::name::Name;
-use lean_rt::{interp::{R, Rt}, obj::*};
+use lean_rt::{interp::{R, Rt, trap}, obj::{Obj, Ref}, typed::{Erased, Fun}, view::{Array, IoResult, List, Str}, views::{self as lean, OpenDeclView, ScopeParts}};
 
 type H<C> = MetaHost<C>;
 
-fn cons(x: O, l: O) -> O {
-    unsafe {
-        let c = alloc_ctor(1, 2, 0);
-        ctor_set(c, 0, x);
-        ctor_set(c, 1, l);
-        c
-    }
-}
-
-fn name_list<C: Core>(h: &mut H<C>, ns: &[Name]) -> O {
-    ns.iter().rev().fold(bx(0), |l, &n| cons(syntax::lean_name(h, n), l))
+fn name_list<C: Core>(h: &mut H<C>, ns: &[Name]) -> Obj<List<lean::Name>> {
+    ns.iter().rev().fold(Obj::list_of(std::iter::empty()), |l, &n| Obj::<List<lean::Name>>::cons(syntax::lean_name_owned(h, n), l))
 }
 
 /// Lean's `openDecls` (newest first) of the native `opens` (oldest first).
-pub(super) fn open_decls<C: Core>(h: &mut H<C>, opens: &[OpenDecl]) -> O {
-    let mut l = bx(0);
+pub(super) fn open_decls<C: Core>(h: &mut H<C>, opens: &[OpenDecl]) -> Obj<List<lean::OpenDecl>> {
+    let mut l = Obj::list_of(std::iter::empty());
     for o in opens {
-        let d = unsafe {
-            match o {
-                OpenDecl::Simple(ns, exs) => {
-                    let ex = name_list(h, exs);
-                    let d = alloc_ctor(0, 2, 0);
-                    ctor_set(d, 0, syntax::lean_name(h, *ns));
-                    ctor_set(d, 1, ex);
-                    d
-                }
-                OpenDecl::Explicit(id, decl) => {
-                    let d = alloc_ctor(1, 2, 0);
-                    ctor_set(d, 0, syntax::lean_name(h, *id));
-                    ctor_set(d, 1, syntax::lean_name(h, *decl));
-                    d
-                }
-            }
+        let d = match o {
+            OpenDecl::Simple(ns, exs) => Obj::simple(syntax::lean_name_owned(h, *ns), name_list(h, exs)),
+            OpenDecl::Explicit(id, decl) => Obj::explicit(syntax::lean_name_owned(h, *id), syntax::lean_name_owned(h, *decl)),
         };
-        l = cons(d, l);
+        l = Obj::<List<lean::OpenDecl>>::cons(d, l);
     }
     l
 }
 
 /// The names of the Lean `List Name` `l` (borrowed).
-pub(super) fn names_of<C: Core>(h: &mut H<C>, mut l: O) -> Vec<Name> {
-    let mut out = Vec::new();
-    while !is_scalar(l) {
-        out.push(syntax::native_name(h, unsafe { ctor_get(l, 0) }));
-        l = unsafe { ctor_get(l, 1) };
-    }
-    out
+pub(super) fn names_of<C: Core>(h: &mut H<C>, l: Ref<List<lean::Name>>) -> Vec<Name> {
+    l.iter().map(|n| syntax::native_name_ref(h, n)).collect()
 }
 
 /// The header a scope was opened with as Lean has it: the component (`namespace A.B` opens `A`, then `B`).
@@ -67,22 +40,19 @@ fn header_string<C: Core>(h: &mut H<C>, header: Name) -> String {
 }
 
 /// Lean's `Scope` of the native `scope`, opened with `header`.
-fn to_lean<C: Core>(rt: &mut Rt<H<C>>, header: Name, scope: &Scope) -> R<O> {
-    let f = rt.find_str("Leap.mkScope").expect("Leap.mkScope");
+fn to_lean<C: Core>(rt: &mut Rt<H<C>>, header: Name, scope: &Scope) -> R<Obj<lean::CommandScope>> {
+    let f: Fun<_, Obj<lean::CommandScope>> = rt.typed_fn(rt.find_str("Leap.mkScope").expect("Leap.mkScope"));
     let h = header_string(&mut rt.host, header);
     let opts = super::options::of_scope(rt, &scope.options)?;
-    let ns = syntax::lean_name(&mut rt.host, scope.ns);
+    let ns = syntax::lean_name_owned(&mut rt.host, scope.ns);
     let opens = open_decls(&mut rt.host, &scope.opens);
-    let levels = super::frame::encode_levels(rt, &scope.univs);
-    let decls: Vec<O> = scope.var_decls.iter().map(|d| syntax::to_lean(&mut rt.host, d)).collect();
-    let uids: Vec<O> = scope.var_uids.iter().map(|&u| syntax::lean_name(&mut rt.host, u)).collect();
+    let levels = scope.univs.iter().fold(Obj::list_of(std::iter::empty()), |l, &n| Obj::<List<lean::Name>>::cons(syntax::lean_name_owned(&mut rt.host, n), l));
+    let decls = Obj::<Array<lean_rt::obj::Any>>::array_of(scope.var_decls.iter().map(|d| syntax::to_lean_owned(&mut rt.host, d)));
+    let uids = Obj::<Array<lean::Name>>::array_of(scope.var_uids.iter().map(|&u| syntax::lean_name_owned(&mut rt.host, u)));
     let included = name_list(&mut rt.host, &scope.includes);
     let omitted = name_list(&mut rt.host, &scope.omits);
-    let args = [mk_string(&h), opts, ns, opens, levels, lean_rt::prims::array::mk_array(&decls), lean_rt::prims::array::mk_array(&uids),
-        included, omitted];
-    let mut args: Vec<u64> = args.iter().map(|&o| o as u64).collect();
-    args.extend([scope.noncomputable, scope.public, scope.meta, scope.expose].map(|b| b as u64));
-    Ok(rt.call(f, &args)? as O)
+    rt.call_fn(f, (Obj::<Str>::string_of(&h), opts, ns, opens, levels, decls, uids, included, omitted,
+        scope.noncomputable, scope.public, scope.meta, scope.expose))
 }
 
 /// The header of the native current scope.
@@ -97,46 +67,31 @@ pub(super) fn current_header_string<C: Core>(rt: &mut Rt<H<C>>) -> String {
 }
 
 /// The scopes around the native current one, innermost first: the tail of Lean's `scopes`. Made once per scope stack.
-pub(super) fn outer<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
+pub(super) fn outer<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj<List<lean::CommandScope>>> {
     let generation = rt.elab().scope_generation;
-    if let Some((g, l)) = rt.host.outer_scopes && g == generation {
-        inc(l);
-        return Ok(l);
+    if let Some((g, l)) = &rt.host.outer_scopes && *g == generation {
+        return Ok(l.clone());
     }
     let stack: Vec<(Name, Scope)> = {
         let e = rt.elab();
         (0..e.scopes.len()).map(|d| (if d == 0 { Name::ANON } else { e.scopes[d - 1].header }, e.scopes[d].saved.clone())).collect()
     };
-    let mut l = bx(0);
+    let mut l = Obj::list_of(std::iter::empty());
     for (header, scope) in &stack {
         let s = to_lean(rt, *header, scope)?;
-        l = cons(s, l);
+        l = Obj::<List<lean::CommandScope>>::cons(s, l);
     }
-    inc(l);
-    if let Some((_, old)) = rt.host.outer_scopes.replace((generation, l)) {
-        dec(old);
-    }
+    rt.host.outer_scopes = Some((generation, l.clone()));
     Ok(l)
 }
 
 /// Lean's `scopes` of the native stack, innermost first.
-pub(super) fn all<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
+pub(super) fn all<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj<List<lean::CommandScope>>> {
     let header = current_header(rt);
     let scope = rt.elab().scope.clone();
     let current = to_lean(rt, header, &scope)?;
     let rest = outer(rt)?;
-    Ok(cons(current, rest))
-}
-
-/// The components of the tuple `o` of `n` (`a × b × …`).
-fn tuple(mut o: O, n: usize) -> Vec<O> {
-    let mut out = Vec::with_capacity(n);
-    for _ in 1..n {
-        out.push(unsafe { ctor_get(o, 0) });
-        o = unsafe { ctor_get(o, 1) };
-    }
-    out.push(o);
-    out
+    Ok(Obj::<List<lean::CommandScope>>::cons(current, rest))
 }
 
 /// The native scope stack at a command frame's entry. A forwarded command may replace it
@@ -165,15 +120,10 @@ impl CommandFrame {
 }
 
 /// The native stack of Lean's `scopes` (`list`, borrowed, innermost first).
-pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::R<()>> {
-    let f = rt.find_str("Leap.scopeParts").expect("Leap.scopeParts");
-    let base = super::env::State(super::options::of_scope(rt, &Default::default())?);
-    let mut lean = Vec::new();
-    let mut l = list;
-    while !is_scalar(l) {
-        lean.push(unsafe { ctor_get(l, 0) });
-        l = unsafe { ctor_get(l, 1) };
-    }
+pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: Ref<List<lean::CommandScope>>) -> R<crate::meta::R<()>> {
+    let f: Fun<_, Obj<IoResult<ScopeParts>>> = rt.typed_fn(rt.find_str("Leap.scopeParts").expect("Leap.scopeParts"));
+    let base = super::options::of_scope(rt, &Default::default())?;
+    let mut lean: Vec<_> = list.iter().collect();
     lean.reverse();
     let old: Vec<Scope> = {
         let e = rt.elab();
@@ -181,11 +131,18 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
     };
     let mut stack: Vec<(Name, Scope)> = Vec::new();
     for (d, &s) in lean.iter().enumerate() {
-        let out = rt.call_borrowing(f, &[base.0 as u64, s as u64, bx(0) as u64])? as O;
-        let t = super::env::State(super::env::est_value(rt, out, "command scope")?);
-        let p = tuple(t.0, 13);
+        let out = rt.call_fn(f, (base.clone(), s.to_owned(), Erased))?;
+        let p = match out.into_result() {
+            Ok(parts) => parts,
+            Err(error) => {
+                let to_string: Fun<_, Obj<Str>> = rt.typed_fn(rt.host.fns.io_error_to_string);
+                let message = rt.call_fn(to_string, (error,))?;
+                return trap(format!("building command scope failed: {}", message.borrow().as_str()));
+            }
+        };
+        let p = p.borrow();
         let h = &mut rt.host;
-        let header = unsafe { str_ref(p[0]) }.to_string();
+        let header = p.header().as_str().to_string();
         let header = if header.is_empty() { Name::ANON } else { h.elab_held().m.st().names.str(Name::ANON, &header) };
         let mut scope = match old.get(d) {
             Some(s) => s.clone(),
@@ -195,40 +152,29 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
                 s
             }
         };
-        let opts = unsafe { ctor_get(p[1], 0) };
-        let changes = unsafe { ctor_get(p[1], 1) };
-        let entries = (0..unsafe { array_size(changes) }).map(|i| unsafe {
-            let kv = array_get(changes, i);
-            (str_ref(ctor_get(kv, 0)).to_string(), str_ref(ctor_get(kv, 1)).to_string())
-        }).collect();
-        scope.options = super::ScopeOptions::forwarded(opts, entries);
-        scope.ns = syntax::native_name(h, p[2]);
+        let entries = p.changes().iter().map(|kv| (kv.fst().as_str().to_string(), kv.snd().as_str().to_string())).collect();
+        scope.options = super::ScopeOptions::forwarded(p.opts(), entries);
+        scope.ns = syntax::native_name_ref(h, p.curr_namespace());
         let mut opens = Vec::new();
-        let mut o = p[3];
-        while !is_scalar(o) {
-            let d = unsafe { ctor_get(o, 0) };
-            opens.push(unsafe {
-                if tag(d) == 0 {
-                    OpenDecl::Simple(syntax::native_name(h, ctor_get(d, 0)), names_of(h, ctor_get(d, 1)))
-                } else {
-                    OpenDecl::Explicit(syntax::native_name(h, ctor_get(d, 0)), syntax::native_name(h, ctor_get(d, 1)))
-                }
+        for o in p.open_decls().iter() {
+            opens.push(match o.view() {
+                OpenDeclView::Simple(v) => OpenDecl::Simple(syntax::native_name_ref(h, v.ns()), names_of(h, v.except())),
+                OpenDeclView::Explicit(v) => OpenDecl::Explicit(syntax::native_name_ref(h, v.id()), syntax::native_name_ref(h, v.decl_name())),
             });
-            o = unsafe { ctor_get(o, 1) };
         }
         opens.reverse();
         scope.opens = std::rc::Rc::new(opens);
-        let mut univs = names_of(h, p[4]);
+        let mut univs = names_of(h, p.level_names());
         univs.reverse();
         scope.univs = univs;
-        scope.var_decls = (0..unsafe { array_size(p[5]) }).map(|i| syntax::of_lean(h, unsafe { Ref::from_raw(array_get(p[5], i)) })).collect::<R<_>>()?;
-        scope.var_uids = (0..unsafe { array_size(p[6]) }).map(|i| syntax::native_name(h, unsafe { array_get(p[6], i) })).collect();
-        scope.includes = names_of(h, p[7]);
-        scope.omits = names_of(h, p[8]);
-        scope.noncomputable = unbx(p[9]) != 0;
-        scope.public = unbx(p[10]) != 0;
-        scope.meta = unbx(p[11]) != 0;
-        scope.expose = unbx(p[12]) != 0;
+        scope.var_decls = p.var_decls().iter().map(|v| syntax::of_lean(h, v.erase())).collect::<R<_>>()?;
+        scope.var_uids = p.var_u_ids().iter().map(|v| syntax::native_name_ref(h, v)).collect();
+        scope.includes = names_of(h, p.included_vars());
+        scope.omits = names_of(h, p.omitted_vars());
+        scope.noncomputable = p.is_noncomputable();
+        scope.public = p.is_public();
+        scope.meta = p.is_meta();
+        scope.expose = p.expose();
         let (decls, uids) = (scope.var_decls.clone(), scope.var_uids.clone());
         scope.vars = match h.elab_held().vars_of_decls(&decls, &uids) {
             Ok(v) => v,

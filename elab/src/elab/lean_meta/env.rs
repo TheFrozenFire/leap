@@ -6639,7 +6639,7 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Vec<crate::elab::decl::Au
         let (t, v) = unsafe { if tag(d) == 5 { (1, ctor_get(x, 0)) } else { (tag(d), ctor_get(d, 0)) } };
         let cv = unsafe { ctor_get(v, 0) };
         let name = native_name(&mut rt.host, unsafe { ctor_get(cv, 0) });
-        let lparams = super::scopes::names_of(&mut rt.host, unsafe { ctor_get(cv, 1) });
+        let lparams = super::scopes::names_of(&mut rt.host, unsafe { Ref::from_raw(ctor_get(cv, 1)).cast() });
         let ty = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(cv) }.field(2))?;
         // `AxiomVal`: object toConstantVal, scalar isUnsafe; an axiom has no value.
         let value = if t == 0 { ty } else { super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(v) }.field(1))? };
@@ -6648,8 +6648,8 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Vec<crate::elab::decl::Au
         // `all`: field 3 of a `DefinitionVal`, field 2 of a `TheoremVal` or `OpaqueVal`.
         let all = match t {
             0 => crate::env::Block::Alone,
-            1 => crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { ctor_get(v, 3) })),
-            _ => crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { ctor_get(v, 2) })),
+            1 => crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { Ref::from_raw(ctor_get(v, 3)).cast() })),
+            _ => crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { Ref::from_raw(ctor_get(v, 2)).cast() })),
         };
         let kind = match t {
             0 => {
