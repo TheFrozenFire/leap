@@ -1445,7 +1445,7 @@ fn exposed_body_hides_definitions() {
 /// `withInferTypeConfig` puts in force.
 #[test]
 fn infer_type_cache_keeps_transparency() {
-    check_project(&[("CompPoly", include_str!("fixtures/infer_type_cache_transparency.lean"))]);
+    check_project(&[("Aeneas", include_str!("fixtures/infer_type_cache_transparency.lean"))]);
 }
 
 /// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
