@@ -108,8 +108,44 @@ pub(super) fn same(a: O, b: O) -> bool {
     objects(a, b, Role::Data, false, &mut FxHashSet::default(), &mut |_, _| unreachable!())
 }
 
-/// Compilation adds suffixes such as _redArg and _boxed to declarations. An imported
-/// declaration's known renaming also applies to a reference with the same suffix.
+/// ReduceArity uses `Name.append`, which inserts `_redArg` before macro scopes.
+/// Recover the declaration name with its full scope suffix intact.
+fn without_red_arg(name: NameKey) -> Option<Obj> {
+    let mut prefix = name.0;
+    let mut scopes = smallvec::SmallVec::<[O; 12]>::new();
+    unsafe {
+        while !is_scalar(prefix) && tag(prefix) == 2 {
+            scopes.push(prefix);
+            prefix = ctor_get(prefix, 0);
+        }
+        if !scopes.is_empty() {
+            if is_scalar(prefix) || str_bytes(ctor_get(prefix, 1)) != b"_hyg" {
+                return None;
+            }
+            loop {
+                if is_scalar(prefix) { return None; }
+                scopes.push(prefix);
+                let marker = tag(prefix) == 1 && str_bytes(ctor_get(prefix, 1)) == b"_@";
+                prefix = ctor_get(prefix, 0);
+                if marker { break; }
+            }
+        }
+        if is_scalar(prefix) || tag(prefix) != 1 || str_bytes(ctor_get(prefix, 1)) != b"_redArg" {
+            return None;
+        }
+        let mut base = ctor_get(prefix, 0);
+        inc(base);
+        for node in scopes.into_iter().rev() {
+            let component = ctor_get(node, 1);
+            inc(component);
+            base = lean_rt::name::name_node(base, component, tag(node));
+        }
+        Some(Obj::from_raw(base))
+    }
+}
+
+/// An imported declaration's known renaming applies through the same enclosing name
+/// components, including the outer `_boxed` added by `Name.mkStr`.
 pub(super) fn same_import(mut ours: NameKey, mut stock: NameKey, map: &FxHashMap<NameKey, NameKey>) -> bool {
     if map.is_empty() { return ours == stock; }
     loop {
@@ -120,6 +156,12 @@ pub(super) fn same_import(mut ours: NameKey, mut stock: NameKey, map: &FxHashMap
             return ours == stock;
         }
         unsafe {
+            if (tag(stock.0) == 2 || tag(ours.0) == 2)
+                && let Some(base) = without_red_arg(stock)
+                && let Some(&expected) = map.get(&NameKey(base.borrow().raw()))
+            {
+                return without_red_arg(ours).is_some_and(|name| NameKey(name.borrow().raw()) == expected);
+            }
             if tag(ours.0) != tag(stock.0) || !same(ctor_get(ours.0, 1), ctor_get(stock.0, 1)) {
                 return false;
             }
@@ -425,6 +467,32 @@ mod tests {
         let stock = [call("f", old.clone()), constant(old, 4)];
         let ours = [call("f", new.clone()), constant(new, 5)];
         assert!(compare(&ours, &stock).is_none());
+    }
+
+    #[test]
+    fn ir_imported_reduced_arity_with_macro_scopes() {
+        use lean_rt::name::{mk_name_num, mk_name_str};
+        let scoped = |base, context, scope, boxed| {
+            let scope_tail = mk_name_num(mk_name_num(lean_rt::images::mk_name(base), context), 4);
+            let scope_tail = mk_name_str(mk_name_str(scope_tail, "B"), "_hyg");
+            let symbol = mk_name_num(scope_tail, scope);
+            unsafe { Obj::from_raw(if boxed { mk_name_str(symbol, "_boxed") } else { symbol }) }
+        };
+        let key = |n: &Obj| NameKey(n.borrow().raw());
+        let old = scoped("f._@.A", 20, 1, false);
+        let new = scoped("f._@.A", 32, 2, false);
+        let aliases = FxHashMap::from_iter([(key(&old), key(&new))]);
+        for boxed in [false, true] {
+            let old_wrapper = scoped("f._redArg._@.A", 20, 1, boxed);
+            let new_wrapper = scoped("f._redArg._@.A", 32, 2, boxed);
+            let equal = |other| same_import(key(other), key(&old_wrapper), &aliases);
+            assert!(equal(&new_wrapper));
+            assert!(!equal(&old_wrapper));
+            assert!(!equal(&scoped("f._redArg._@.A", 32, 1, boxed)));
+            assert!(!equal(&scoped("f._redArg._@.A", 32, 2, !boxed)));
+            assert!(!equal(&scoped("f._other._@.A", 32, 2, boxed)));
+            assert!(!equal(&scoped("f._redArg._@.Other", 32, 2, boxed)));
+        }
     }
 
     #[test]
