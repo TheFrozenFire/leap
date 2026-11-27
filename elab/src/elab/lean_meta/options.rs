@@ -337,9 +337,8 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     // The records of what Lean code dropped with an environment the caller went back from (`SavedState.restore`) leave
     // before the work, which takes its records in a layer of its own; the engine does not see its constants
     // (`enter_caller`).
-    let env = unsafe { ctor_get(*cell_val(state), 0) };
-    if env::engine_environment(env) {
-        super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
+    let engine = super::layers::prepare_caller(rt, state)?;
+    if engine {
         super::take_up_before_native(rt, state)?;
     }
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
@@ -349,7 +348,6 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     super::frame::take_macro_scope(state)?;
     // In the environment of the caller's Core state.
     let env = unsafe { ctor_get(*cell_val(state), 0) };
-    let engine = env::engine_environment(env);
     if engine {
         env::select_constants_epoch(rt, env);
     }

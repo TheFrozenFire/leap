@@ -12,8 +12,8 @@ use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use crate::core::Core;
 use crate::record::RecordLayer;
-use lean_rt::interp::Rt;
-use lean_rt::obj::O;
+use lean_rt::interp::{R, Rt, Trap};
+use lean_rt::obj::{O, cell_val, ctor_get};
 
 type H<C> = MetaHost<C>;
 
@@ -22,6 +22,16 @@ pub(super) struct Entered {
     layer: RecordLayer,
     entries: (RecordLayer, bool),
     engine: (RecordLayer, bool),
+}
+
+/// Drop the record layers the Lean caller's Core state no longer sees.
+pub(super) fn prepare_caller<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<bool> {
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    if !env::engine_environment(env) {
+        return Ok(false);
+    }
+    drop_unseen(rt, 0, env).map_err(Trap)?;
+    Ok(true)
 }
 
 /// Take the records of native work Lean code entered in a layer of their own.
