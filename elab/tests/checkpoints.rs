@@ -1883,6 +1883,18 @@ fn extra_mod_uses_skip_norm_cast_down_proofs() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mod_cast.lean"))]);
 }
 
+/// A macro is recorded by its declaration's name, a component of which may contain a dot (`Rat.«…term_/.__1»`).
+#[test]
+fn extra_mod_uses_of_dotted_macro_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dotted_macro.lean"))]);
+}
+
+/// `match` expands the macros of every alternative of an overloaded pattern before collecting its variables.
+#[test]
+fn extra_mod_uses_of_pattern_choice_alternatives() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_pattern_choice.lean"))]);
+}
+
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
 /// metavariable occurs (grind's pointer-keyed tables rely on it).
 #[test]
