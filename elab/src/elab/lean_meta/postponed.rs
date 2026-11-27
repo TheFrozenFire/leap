@@ -96,14 +96,10 @@ impl<C: Core> super::super::Elab<C> {
 }
 
 pub(super) fn read_state<C: Core>(rt: &mut Rt<MetaHost<C>>, state: Ref<'_, StRef<lean::MetaState>>) -> R<Vec<Postponed>> {
-    let entries = {
-        let saved = state.get_owned();
-        let entries = saved.borrow().postponed();
-        if entries.size().small() == Some(0) {
-            return Ok(Vec::new());
-        }
-        entries.to_owned()
-    };
+    let Some(entries) = state.with_value(rt, |saved| {
+        let entries = saved.postponed();
+        (entries.size().small() != Some(0)).then(|| entries.to_owned())
+    }) else { return Ok(Vec::new()) };
     let entries = rt.call_fn(rt.host.fns.postponed.expect("postponed functions").to_array, (entries.borrow(),))?;
     decode(rt, entries.borrow())
 }
@@ -112,7 +108,7 @@ pub(super) fn write_state<C: Core>(
     rt: &mut Rt<MetaHost<C>>, state: Ref<'_, StRef<lean::MetaState>>, entries: &[Postponed],
     core_ctx: Ref<'_, lean::CoreContext>, meta_ctx: Ref<'_, lean::MetaContext>,
 ) -> R<()> {
-    if entries.is_empty() && state.get_owned().borrow().postponed().size().small() == Some(0) {
+    if entries.is_empty() && state.with_value(rt, |saved| saved.postponed().size().small() == Some(0)) {
         return Ok(());
     }
     let reference = if entries.iter().any(|entry| matches!(entry.origin.as_ref(), PostponedOrigin::Native { .. })) {
