@@ -3772,13 +3772,13 @@ lean_rt::prim! {
         let epoch = rt.host.exts.enter_constants_epoch(module, dest_epoch, &installations);
         // `replayKernel` runs each extension's `replay?` on the copied constants: the records of the realizations
         // among them are the result's (a map declaration extension's entries for those names, `congrKindsExt`'s
-        // among them), at its epoch.
+        // among them), at its epoch, which sees none of the layers holding them (`dest` does not see `new_env`).
         let realized: Vec<Name> = names.into_iter()
             .filter(|n| rt.elab().realized_by.get(n).is_some_and(|r| !r.records.is_empty())).collect();
         if !realized.is_empty() {
             let entered = super::layers::enter(rt);
             for n in realized {
-                rt.elab().replay_realization_records(n);
+                rt.elab().copy_realization_records(n);
             }
             if let Some(layer) = super::layers::leave(rt, entered) {
                 bind_record_layer_at(rt, layer, epoch);
