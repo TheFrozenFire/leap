@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""leapmeta-key.py rev REV | dir REV: REV's LeapMeta source key, or the name of the complete artifact toolchain set it
+reads (~/code/leap-scratch/deps/leap/DIR). The source key, which leap-elab's build computes from the same files and
+compares with a set's leapmeta-key before it runs on the set, is the lowercase hex SHA-256 over
+elab/lean-meta/LeapMeta.lean and every elab/lean-meta/LeapMeta/**/*.lean in REV's tree, in the order of their paths
+relative to elab/lean-meta ('/'-separated, sorted by UTF-8 bytes), each framed as its path, a NUL, its length in decimal
+ASCII, a NUL and its bytes. The set's name is the SHA-256 of the source key, a NUL and REV's artifact format key
+(artifact-format.py), so that a set of another artifact format is another directory."""
+import hashlib, subprocess, sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent.parent
+ROOT = b'elab/lean-meta/'
+
+
+def git(*a):
+    return subprocess.run(['git', '-C', str(REPO), *a], capture_output=True, check=True).stdout
+
+
+def source_key(rev):
+    names = git('ls-tree', '-r', '-z', '--name-only', rev, '--', 'elab/lean-meta/LeapMeta.lean', 'elab/lean-meta/LeapMeta').split(b'\0')
+    digest = hashlib.sha256()
+    for path in sorted(n[len(ROOT):] for n in names if n.endswith(b'.lean')):
+        data = git('cat-file', 'blob', f'{rev}:'.encode() + ROOT + path)
+        digest.update(path + b'\0' + str(len(data)).encode() + b'\0' + data)
+    return digest.hexdigest()
+
+
+def set_name(rev):
+    artifact = subprocess.run([sys.executable, '-B', str(REPO / 'bench/remote/artifact-format.py'), 'key', rev],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    return hashlib.sha256(f'{source_key(rev)}\0{artifact}'.encode()).hexdigest()
+
+
+if __name__ == '__main__':
+    print({'rev': source_key, 'dir': set_name}[sys.argv[1]](sys.argv[2]))

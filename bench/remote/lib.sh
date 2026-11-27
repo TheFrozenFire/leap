@@ -908,10 +908,14 @@ shared_adopt() {
   done
 }
 
-# shared_validation_check SHA: the full validation trains on the pinned snapshots as well as reading the exports.
+# shared_validation_check SHA: the full validation trains on the pinned snapshots as well as reading the exports, and
+# its selfhost part runs on the complete artifact toolchain of SHA's LeapMeta (deps/leap/DIR).
 shared_validation_check() {
   shared_format_check "$1" || return 1
-  local want have
+  local want have set
+  set=$(python3 -B "$REMOTE_DIR/leapmeta-key.py" dir "$1") || return 1
+  [ -s "$GENERATIONS/$SHARED_PINNED/deps/leap/$set/format" ] ||
+    { say "${1:0:12} reads the artifact toolchain deps/leap/$set; generation $SHARED_PINNED has none"; return 1; }
   want=$(python3 -B "$REMOTE_DIR/snap-schema.py" rev "$1") || return 1
   have=$(python3 -B "$REMOTE_DIR/snap-schema.py" published "$GENERATIONS/$SHARED_PINNED") || return 1
   [ "$want" = "$have" ] ||

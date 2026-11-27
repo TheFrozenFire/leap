@@ -11,7 +11,8 @@
 # (export-format.py), it re-exports them and rebuilds the four shared snapshots (export-snapshots.sh), and otherwise,
 # when it changes the snapshot's data types, rebuilds the snapshots whole from the published exports (snap-rebuild.sh),
 # with the candidate, under the shared data's write lock (shared-write's) before the push, and publishes the generation
-# right after it. When it changes the module artifacts' format (artifact-format.py), it makes the projects' dependency
+# right after it; so too for the complete artifact toolchain set its LeapMeta reads (deps/leap/DIR, leapmeta-key.py's,
+# refreshed from main's by leap-refresh.sh). When it changes the module artifacts' format (artifact-format.py), it makes the projects' dependency
 # sets with the candidate before the guard (deps-sets.sh, hours), which the guard's builds read, and publishes them in
 # that generation too. Needs a clean checkout: the guard sees what the checkout has,
 # the push only what is committed. Exits nonzero, saying why, on a merge conflict, a failed check or
@@ -79,10 +80,10 @@ if python3 -B "$remote/artifact-format.py" changed "$checked" HEAD; then
 fi
 guard
 # fingerprint REV: what of the shared data REV reads that a landing may change: the module exports' format, the
-# snapshot schema and the module artifacts' format.
+# snapshot schema, the module artifacts' format and the complete artifact toolchain set (leapmeta-key.py dir).
 fingerprint() {
-  printf '%s %s %s\n' "$(python3 -B "$remote/export-format.py" rev "$1")" "$(python3 -B "$remote/snap-schema.py" rev "$1")" \
-    "$(python3 -B "$remote/artifact-format.py" key "$1")"
+  printf '%s %s %s %s\n' "$(python3 -B "$remote/export-format.py" rev "$1")" "$(python3 -B "$remote/snap-schema.py" rev "$1")" \
+    "$(python3 -B "$remote/artifact-format.py" key "$1")" "$(python3 -B "$remote/leapmeta-key.py" dir "$1")"
 }
 # regenerate: the shared data HEAD reads, made with HEAD in the working copy, under the write lock (descriptor 6) that
 # land holds until it publishes after the push; regenerated records HEAD's fingerprint.
@@ -106,6 +107,19 @@ regenerate() {
   if [ -n "$staged" ]; then
     [ "$(cat "$staged/format-key")" = "$(python3 -B "$remote/artifact-format.py" key "$head")" ] || sets "$head"
     "$remote/deps-publish.sh" "$staged" || { echo "land: copying the dependency sets into the shared data failed (above); run land again" >&2; exit 1; }
+  fi
+  # The complete artifact toolchain HEAD's LeapMeta and artifact format read (deps/leap/DIR), refreshed from merged
+  # main's set (leap-refresh.sh, whose producer is that set's) unless the working copy has it.
+  local leap previous refresh
+  leap=$(python3 -B "$remote/leapmeta-key.py" dir "$head")
+  if [ ! -s "$HOME/code/leap-scratch/deps/leap/$leap/format" ]; then
+    previous=$HOME/code/leap-scratch/deps/leap/$(python3 -B "$remote/leapmeta-key.py" dir "$checked")
+    refresh=$HOME/code/leap-scratch/leap-refresh/$leap
+    echo "land: ${head:0:12} reads another artifact toolchain set; refreshing deps/leap/$leap from $previous with it before the push" >&2
+    rm -rf "$refresh"
+    env -u REMOTE_VM REMOTE_EXCLUSIVE=1 REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 "$remote/remote-run" bench/remote/leap-refresh.sh "$refresh" "$previous" &&
+      "$remote/leap-publish.sh" "$refresh/leapmeta/set" "$leap" ||
+      { echo "land: refreshing the artifact toolchain failed (above; $refresh); run land again" >&2; exit 1; }
   fi
   regenerated=$(fingerprint "$head")
 }

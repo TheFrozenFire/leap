@@ -9,7 +9,7 @@
 # gets the part's directory (OUT/leapmeta: set, summary.json, statuses), OUT/native.log, and the set's tags:
 # leapmeta-key (the digest of LeapMeta's sources the runtime checks), leapmeta-revision and producer-revision (both this checkout's
 # HEAD: its leap-elab runs on the set, the next refresh's producer), written before that check. Exits nonzero when a step fails or a LeapMeta module is not
-# compatible; bench/remote/leap-publish.sh publishes OUT/leapmeta/set as deps/leap.
+# compatible; bench/remote/leap-publish.sh publishes OUT/leapmeta/set as deps/leap/DIR (leapmeta-key.py dir).
 set -euo pipefail
 out=$1 previous=$2
 producer=$(cat "$previous/producer-revision")
@@ -35,18 +35,9 @@ s = json.load(open(sys.argv[1]))
 if not (s.get('complete') and s.get('compatibleOnOwnImports') == s.get('expected')):
     sys.exit(f'LeapMeta not compatible: {s}')
 PY
-# The set's leapmeta-key: SHA-256 over LeapMeta.lean and LeapMeta/**/*.lean, each framed as its path under elab/lean-meta, NUL,
-# its length in decimal, NUL, its bytes, in path order (bench/remote/leapmeta-key.py's), which the runtime compares with
-# its own sources' before it runs on the set.
-python3 - "$tree/elab/lean-meta" > "$out/leapmeta/set/leapmeta-key" <<'PY'
-import hashlib, pathlib, sys
-root = pathlib.Path(sys.argv[1])
-h = hashlib.sha256()
-for f in sorted([root / 'LeapMeta.lean', *(root / 'LeapMeta').rglob('*.lean')], key=lambda f: f.relative_to(root).as_posix()):
-    b = f.read_bytes()
-    h.update(f.relative_to(root).as_posix().encode() + b'\0' + str(len(b)).encode() + b'\0' + b)
-print(h.hexdigest())
-PY
+# The set's leapmeta-key: the digest of this checkout's LeapMeta sources (leapmeta-key.py rev), which the runtime
+# compares with its own sources' before it runs on the set.
+python3 -B "$tree/bench/remote/leapmeta-key.py" rev HEAD > "$out/leapmeta/set/leapmeta-key"
 git -C "$tree" rev-parse HEAD > "$out/leapmeta/set/leapmeta-revision"
 cp "$out/leapmeta/set/leapmeta-revision" "$out/leapmeta/set/producer-revision"
 (cd "$tree/elab" && LEAP_TOOLCHAIN=$out/leapmeta/set ./native.sh target/release/leap-elab) > "$out/native.log" 2>&1
