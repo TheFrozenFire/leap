@@ -521,8 +521,8 @@ pub struct Elab<C: Core> {
     /// The declarations Lean's elaboration gives an implementation (`setImplementedBy`), set before the command's
     /// definitions are compiled.
     pub implemented_by: Vec<(Name, Name)>,
-    /// The parser entries Lean's parser extension takes up once the command's definitions are compiled.
-    pub after_compile_parsers: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
+    /// Parser entries and their position among attributes applied after compilation.
+    pub after_compile_parsers: Vec<(usize, crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
     pub marked_meta: rustc_hash::FxHashSet<Name>,
     /// The `extraModUses` entries `recordExtraModUseFromDecl` makes, by module, declaration, `isMeta` and the exporting

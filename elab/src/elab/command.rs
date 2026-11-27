@@ -409,17 +409,26 @@ impl<C: Core> Elab<C> {
     }
 
     /// What Lean does once a declaration is added and its attributes applied, inside the environment it was added to
-    /// (an `example`'s, before `withoutModifyingEnv` drops it): compile, then the parser entries and attributes that
-    /// apply after compilation (`AttributeApplicationTime.afterCompilation`), and the class definition checks.
+    /// (an `example`'s, before `withoutModifyingEnv` drops it): compile, then attributes and parser entries in their
+    /// declaration order (`AttributeApplicationTime.afterCompilation`), and the class definition checks.
     pub(super) fn after_compilation(&mut self) -> R<()> {
         let ranges = std::mem::take(&mut self.after_compile_ranges);
         self.lean_meta_compile()?;
-        let parsers = std::mem::take(&mut self.after_compile_parsers);
-        self.lean_meta_parser_entries(&parsers)?;
         self.publish_pending_entries();
         // Each in the context it was applied in, a declaration's continuing its name generator.
+        let mut parsers = std::mem::take(&mut self.after_compile_parsers).into_iter().peekable();
+        let mut register_parsers = |me: &mut Self, position: usize| -> R<()> {
+            let mut ready = Vec::new();
+            while parsers.peek().is_some_and(|(at, _, _)| *at <= position) {
+                let (_, entry, kind) = parsers.next().expect("a queued parser entry");
+                ready.push((entry, kind));
+            }
+            if !ready.is_empty() { me.lean_meta_parser_entries(&ready)?; }
+            Ok(())
+        };
         let mut last: Option<(Name, Vec<usize>, usize)> = None;
-        for (decl, inst, ctx) in std::mem::take(&mut self.after_compile) {
+        for (position, (decl, inst, ctx)) in std::mem::take(&mut self.after_compile).into_iter().enumerate() {
+            register_parsers(self, position)?;
             let idx = match &last {
                 Some((b, p, i)) if *b == ctx.aux_name_base && *p == ctx.aux_name_parents => (*i).max(ctx.aux_name_idx),
                 _ => ctx.aux_name_idx,
@@ -444,6 +453,7 @@ impl<C: Core> Elab<C> {
             r?;
             self.publish_pending_entries();
         }
+        register_parsers(self, usize::MAX)?;
         for (decl, reference) in std::mem::take(&mut self.class_def_checks) {
             self.with_ref(&reference, |me| me.check_class_definition(decl))?;
         }
