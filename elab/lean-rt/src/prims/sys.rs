@@ -50,7 +50,8 @@ pub(crate) fn stored<H: Host>(rt: &mut Rt<H>, target: O, value: O) -> R<O> {
     // A cell reachable from a cached global constant outlives every native invocation.
     if unsafe { !is_persistent(target) && cell_context(target) == H::cell_context(rt) } { return Ok(value); }
     let previous = unsafe { *cell_val(target) };
-    let previous = if previous.is_null() { bx(0) } else { previous };
+    // An emptied cell (`ST.Ref.take`) replaces what was taken from it.
+    let previous = if previous.is_null() { rt.taken.remove(&(target as usize)).unwrap_or(bx(0)) } else { previous };
     let result = retain_stored(rt, value, previous);
     unsafe { set_cell_context(target, ESCAPED_CONTEXT); }
     result
@@ -84,7 +85,8 @@ crate::prim! {
 /// Store an owned value with the same escaped-cell handling as `ST.Prim.Ref.put`.
 pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: O, value: O) -> R<()> {
     if unsafe { shared_ref(reference) } {
-        let value = retain_stored(rt, value, bx(0))?;
+        let previous = rt.taken.remove(&(reference as usize)).unwrap_or(bx(0));
+        let value = retain_stored(rt, value, previous)?;
         unsafe { put_shared_ref(reference, value); }
         return Ok(());
     }
@@ -119,7 +121,11 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_take(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
-        o(unsafe { read_ref(r.raw(), true) })
+        let cell = r.raw();
+        let value = unsafe { read_ref(cell, true) };
+        // A converted cell's next write replaces what this takes (`Ref.modify` takes, then puts).
+        if unsafe { shared_ref(cell) || cell_context(cell) == ESCAPED_CONTEXT } { rt.taken.insert(cell as usize, value); }
+        o(value)
     }
 }
 crate::prim! {
