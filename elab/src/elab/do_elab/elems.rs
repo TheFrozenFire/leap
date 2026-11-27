@@ -592,7 +592,9 @@ impl<C: Core> Elab<C> {
                 let term = if h.nargs() == 0 {
                     Syntax::node(me.k.term_if_then_else, vec![Syntax::atom("if"), c, Syntax::atom("then"), t, Syntax::atom("else"), e])
                 } else {
-                    let ifs = vec![Syntax::atom("if"), h.arg(0), Syntax::atom(":"), c, Syntax::atom("then"), t, Syntax::atom("else"), e];
+                    // `doIfProp`'s binder is the identifier or hole itself, the term's a `Lean.binderIdent` node.
+                    let h = Syntax::node(me.k.binder_ident, vec![h.arg(0)]);
+                    let ifs = vec![Syntax::atom("if"), h, Syntax::atom(":"), c, Syntax::atom("then"), t, Syntax::atom("else"), e];
                     Syntax::node(me.k.term_dep_if_then_else, ifs)
                 };
                 me.elab_ensuring(&term, Some(mg))
