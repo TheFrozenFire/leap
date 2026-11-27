@@ -330,13 +330,9 @@ impl<C: Core> Elab<C> {
                         // `solveMono` on a synthetic opaque goal.
                         let h = self.m.new_mvar(goal, MKind::SyntheticOpaque);
                         let hid = self.mvar_id(h);
-                        self.solve_mono(hid).map_err(|ex| match ex {
-                            crate::meta::Ex::Error(m) => {
-                                let m = self.error_text(&m).to_owned();
-                                crate::meta::Ex::Error(format!("Could not prove '{}' to be monotone in its recursive calls:\n{m}", self.m.st_ref().names.display(p.name)).into())
-                            }
-                            ex => ex,
-                        })?;
+                        let name = crate::meta::msg_data::MsgData::Name(p.name);
+                        let prefix = crate::md!["Could not prove '", name, "' to be monotone in its recursive calls:"];
+                        self.prepend_error(prefix, |me| me.solve_mono(hid))?;
                         self.m.instantiate_mvars(h)
                     }
                 };

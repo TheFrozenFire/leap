@@ -84,10 +84,8 @@ impl<C: Core> Elab<C> {
         let n = self.m.n(c);
         let e = self.const_fresh(n);
         let cfg = crate::elab::tactic::ApplyConfig { synth_assigned_instances: false, ..Default::default() };
-        self.apply_core_cfg(g, e, cfg, crate::meta::ApplySubject::Constant).map_err(|ex| match ex {
-            Ex::Error(m) => Ex::Error(format!("Could not apply {c}:\n{}", self.error_text(&m)).into()),
-            ex => ex,
-        })
+        let prefix = crate::md!["Could not apply ", MsgData::ConstName(n), ":"];
+        self.prepend_error(prefix, |me| me.apply_core_cfg(g, e, cfg, crate::meta::ApplySubject::Constant))
     }
 
     /// A synthetic opaque goal of the `monotone α inst_α β inst_β f` goal type `t` with the function `f2` for `f`.
