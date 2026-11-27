@@ -52,7 +52,10 @@ else:
         print(f'  {t}: passes on the reference, fails here: {str(row.get("reason") or row.get("status") or "not built")[:200]}')
     bad += len(broken)
 
-for name, d in (('lean core', 'dependencies'), ('lean', 'dependencies-lean')):
+for name, d in (('lean core', 'dependencies'), ('lean', 'dependencies-lean'), ('mathlib', 'dependencies-mathlib')):
+    # The Mathlib step runs when the guard set has Mathlib modules (guard-run.sh's modules.txt).
+    if d == 'dependencies-mathlib' and not (out / d / 'modules.txt').is_file():
+        continue
     path = out / d / 'status.jsonl'
     core = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
     if not core:

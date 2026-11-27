@@ -13,7 +13,7 @@ import json, re, subprocess, sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from run import checkpoint_rows, shard_targets
+from run import checkpoint_rows, pile_dir, shard_targets
 
 out = Path(sys.argv[1]).resolve()
 repo = Path(__file__).resolve().parent.parent.parent
@@ -71,7 +71,6 @@ def compared(rows):
 
 
 ours = build_rows(out)
-src = scratch / 'lean4-src/tests'
 lines = ['# Lean 4.35 test suite through leap', '']
 complete = all(n == count for n, count in shards)
 if shards:
@@ -91,7 +90,7 @@ deviations = dict(l.split('\t', 1) for l in (Path(__file__).parent / 'deviations
 fails = [r for r in ours if not r['pass'] and f'{r["dir"]}/{r["name"]}.lean' not in deviations]
 by_kind, by_msg, example = Counter(), Counter(), {}
 for r in fails:
-    want = (src / r['dir'] / f'{r["name"]}.lean.out.expected')
+    want = (pile_dir(r['dir']) / f'{r["name"]}.lean.out.expected')
     want = want.read_text() if want.exists() else ''
     if r['status'] == 'failed':
         kind = f'{r["stage"]}: {r["kind"]}'
