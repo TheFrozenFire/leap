@@ -890,7 +890,7 @@ pub fn ordered_records(names: &crate::name::Names, stock: &serde_json::Value, ou
 /// The check of the elaboration-data records, JSON lines compared as values, stock's names renamed as the constants'
 /// check renamed them; a record that mentions an auxiliary constant of its side the renaming pairs with none of the
 /// other's does not count, nor the namespace record of a namespace only auxiliary constants are in, nor an additional
-/// import dependency (`extraModUses`).
+/// import dependency (`extraModUses`, and `indirectModUseExt`'s attributes on other modules' declarations).
 pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Report) {
     let to = RecordRenaming::new(names, &r.renamed);
     let set = |s: &str, side: usize| -> FxHashMap<String, usize> {
@@ -901,7 +901,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
         for l in s.lines().filter(|l| !l.is_empty()) {
             let v: serde_json::Value = crate::json::J::parse(l).to_value();
             if mentions(&v, &one_sided) || v.get("namespace").is_some_and(|n| namespaces.contains(&canonical(n)))
-                || v.get("extraModUse").is_some()
+                || v.get("extraModUse").is_some() || v.get("indirectModUse").is_some()
             {
                 continue;
             }

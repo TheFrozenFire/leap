@@ -1209,6 +1209,28 @@ impl<T> Clone for Obj<T> {
     }
 }
 
+/// An object identity that owns its reference, so its address cannot be reused while it is a key.
+pub struct Identity<T>(Obj<T>);
+
+impl<T> Identity<T> {
+    #[inline(always)]
+    pub fn new(value: Obj<T>) -> Self { Self(value) }
+    #[inline(always)]
+    pub fn borrow(&self) -> Ref<'_, T> { self.0.borrow() }
+}
+
+impl<T> PartialEq for Identity<T> {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool { self.borrow().same(other.borrow()) }
+}
+
+impl<T> Eq for Identity<T> {}
+
+impl<T> std::hash::Hash for Identity<T> {
+    #[inline(always)]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) { state.write_usize(self.borrow().addr()) }
+}
+
 /// A Lean value of type `T` borrowed for `'a`: neither released nor kept past it.
 #[repr(transparent)]
 pub struct Ref<'a, T = Any>(O, std::marker::PhantomData<(&'a Obj, fn() -> T)>);
@@ -1341,6 +1363,11 @@ impl<'a, T> Ref<'a, T> {
     #[inline(always)]
     pub fn is_shared(self) -> bool {
         unsafe { is_shared(self.0) }
+    }
+    /// Whether this heap object lives for the process lifetime.
+    #[inline(always)]
+    pub fn is_persistent(self) -> bool {
+        !self.is_scalar() && unsafe { is_persistent(self.0) }
     }
     /// The object's address, which identifies it while it lives.
     #[inline(always)]
