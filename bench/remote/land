@@ -102,6 +102,14 @@ regenerate() {
   # that is not keyed changes (late: written since the last publication, published after the push). A set of another
   # artifact format is not a refresh's (the previous producer writes its own format): the artifacts worker makes it.
   leap=$(python3 -B "$remote/leapmeta-key.py" dir "$head")
+  if [ ! -s "$HOME/code/leap-scratch/deps/leap/$leap/format" ] && [ -n "$late" ]; then
+    # A re-merge needs a new set while data that is not keyed is written and unpublished: the working copy goes back to
+    # the published generation and the whole regeneration runs again, the set first; the push waits for it.
+    echo "land: the merge needs another artifact toolchain set; putting the shared data back to its published generation and regenerating again" >&2
+    (source "$remote/lib.sh" && shared_restore) ||
+      { echo "land: putting the shared data back failed (above); not pushing" >&2; exit 1; }
+    late=
+  fi
   if [ ! -s "$HOME/code/leap-scratch/deps/leap/$leap/format" ]; then
     if [ -n "$staged" ]; then
       echo "land: ${head:0:12} changes the module artifacts' format, and leap-refresh.sh cannot carry the artifact toolchain set across formats: have the artifacts worker make and publish deps/leap/$leap for it, then run land again" >&2
@@ -114,7 +122,7 @@ regenerate() {
     env -u REMOTE_VM REMOTE_EXCLUSIVE=1 REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 "$remote/remote-run" bench/remote/leap-refresh.sh "$refresh" "$previous" &&
       "$remote/leap-publish.sh" "$refresh/leapmeta/set" "$leap" ||
       { echo "land: refreshing the artifact toolchain failed (above; $refresh); run land again" >&2; exit 1; }
-    [ -n "$late" ] || (source "$remote/lib.sh" && shared_publish "land ${head:0:12}'s toolchain set, before its push" && say "published shared data generation $(shared_generation)")
+    (source "$remote/lib.sh" && shared_publish "land ${head:0:12}'s toolchain set, before its push" && say "published shared data generation $(shared_generation)")
   fi
   if [ "$(python3 -B "$remote/export-format.py" rev "$checked")" != "$(python3 -B "$remote/export-format.py" rev "$head")" ]; then
     echo "land: ${head:0:12} changes the module exports' format; re-exporting them (the projects', with their snapshots, and the Lean test suite's) with it before the push" >&2
