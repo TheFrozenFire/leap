@@ -458,9 +458,14 @@ crate::prim! {
         if n == 0 {
             return ok(mk_byte_array(&[]));
         }
+        // A buffer of `n` bytes that cannot be had is an out-of-memory error, as stock's allocation reports it.
+        let mut buf: Vec<u8> = Vec::new();
+        if buf.try_reserve_exact(n).is_err() {
+            return fail(io_error(libc::ENOMEM, None));
+        }
         let (buf, eof, e) = crate::tasks::blocking(rt, move || {
             let fp = fp.as_ptr();
-            let mut buf = vec![0u8; n];
+            buf.resize(n, 0);
             let m = unsafe { libc::fread(buf.as_mut_ptr() as *mut libc::c_void, 1, n, fp) };
             buf.truncate(m);
             let eof = m == 0 && unsafe { libc::feof(fp) } != 0;
