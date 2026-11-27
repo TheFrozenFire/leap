@@ -1043,6 +1043,7 @@ fn fork_worker(name: &str) -> Result<Forked, String> {
     let listener = std::os::unix::net::UnixListener::bind_addr(&addr).map_err(|e| format!("{name}: {e}"))?;
     // No one waits for a forked worker: the kernel reaps it.
     unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
+    crate::build::memory::release_file_pages();
     match unsafe { libc::fork() } {
         -1 => Err(format!("fork a kernel worker: {}", std::io::Error::last_os_error())),
         0 => {
