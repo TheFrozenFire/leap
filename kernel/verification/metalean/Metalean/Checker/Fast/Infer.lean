@@ -27,7 +27,7 @@ variable (F : FEnv) (ℓ : Nat) (hints : PArray Export.Hints)
 
 include hints accel
 
-def caseFnTypeOf (ι : IndSig) (I : FInductive) (pos : Nat) (ls : Array FLevel)
+def caseFnTypeOf (ι : IndSig) (I : FInductive) (h0 : ι.nnested = 0) (pos : Nat) (ls : Array FLevel)
     (ps ms : FCtx) (n : Nat) (hctorsLt : ∀ t : Fin ι.nsorts, t.val < I.ctors.size)
     (hctorLt : ∀ (t : Fin ι.nsorts) (c : Fin (ι.nctors t)),
       c.val < (I.ctors[t.val]'(hctorsLt t)).size)
@@ -37,9 +37,9 @@ def caseFnTypeOf (ι : IndSig) (I : FInductive) (pos : Nat) (ls : Array FLevel)
     (hmsLt : ∀ t : Fin ι.nsorts, t.val < ms.size)
     (t : Fin ι.nsorts) (c : Fin (ι.nctors t)) : FExpr :=
   ((I.ctors[t.val]'(hctorsLt t))[c.val]'(hctorLt t c)).caseFnType pos t.val c.val ls ps n
-    (fun r => ((ι.ctors t c).recursiveTarget (r.cast (hrecs t c))).val)
-    (fun r => ms[((ι.ctors t c).recursiveTarget (r.cast (hrecs t c))).val]'
-      (hmsLt ((ι.ctors t c).recursiveTarget (r.cast (hrecs t c)))))
+    (fun r => (sortIdxVal h0 ((ι.ctors t c).recursiveTarget (r.cast (hrecs t c)))).val)
+    (fun r => ms[(sortIdxVal h0 ((ι.ctors t c).recursiveTarget (r.cast (hrecs t c)))).val]'
+      (hmsLt (sortIdxVal h0 ((ι.ctors t c).recursiveTarget (r.cast (hrecs t c))))))
     (ms[t.val]'(hmsLt t))
 
 structure KTarget (ι : IndSig) (I : FInductive) (s : Nat) : Prop where
@@ -339,7 +339,7 @@ partial def inferCore (G : FCtx) :
           have ⟨_, η₀, hη₀, ht⟩ := FEnv.Denotes.constType (E := ⟨_, _⟩) hfe hct hS.env
           cases hη.symm.trans hη₀
           exact ⟨_, _, .const hls hη hls', ((ht.instL hls hls').wkClosed _),
-            .constDF ((hS.wf.entryWF η₀).constType _).choose_spec⟩⟩
+            .constDF ((hS.wf.constEntryWF η₀).constType _).choose_spec⟩⟩
       | none => throw (.reject .shape)
     | none => throw .internal
   | .proj pos s idx e => do
@@ -350,7 +350,7 @@ partial def inferCore (G : FCtx) :
       match hfe : F[pos]? with
       | some (.inductive ι I) => do
         let ⟨hsame⟩ ← guardProofOr (pos₂ = pos ∧ s₂ = s) (.reject .shape)
-        let ⟨hstruct⟩ ← guardProofOr (I.isStructure s 0 = true) (.reject .shape)
+        let ⟨hstruct⟩ ← guardProofOr (I.isStructure ι.nlevels s 0 = true) (.reject .shape)
         let ⟨hsc⟩ ← guardProofOr (s < I.ctors.size) (.reject .shape)
         let ⟨hcc⟩ ← guardProofOr (0 < (I.ctors[s]'hsc).size) (.reject .shape)
         let ⟨hidx⟩ ← guardProofOr (idx < ((I.ctors[s]'hsc)[0]'hcc).ordinary.size) (.reject .shape)
@@ -392,19 +392,19 @@ partial def inferCore (G : FCtx) :
           have ⟨η₀, hη₀, hI⟩ := hS.env.inductive hfe
           cases hη.symm.trans hη₀
           subst hs'
-          have hB := (hS.wf.entryWF η₀).block
+          have hB := hS.wf.inductiveWF η₀
           have ⟨_, hl, hleq⟩ := hI.levelInst hls hls'
           have ⟨eps, hepsD, hepsT⟩ := TypedSpec.fixArgs hS hps'
             (fts := fun p => I.paramType ls ps p.val (by omega))
             (fun e p => (E.get η₀).block.paramType (⟦ls' ·⟧) e p) hps''
             (fun e he p => hI.paramType hls hls' ⟨hps', he⟩ p)
-            (fun e p h => Inductive.paramType_isType hB p h)
+            (fun e p h => hB.paramType_isType p h)
             (fun p => hpsT.down ⟨p.val, by omega⟩)
           have ⟨eis, heisD, heisT⟩ := TypedSpec.fixArgs hS his'
             (fts := fun i => I.indexType ls ps _ hs is i.val (by omega))
             (fun e i => (E.get η₀).block.indexType (⟦ls' ·⟧) s' eps e i) his''
             (fun e he i => hI.indexType hls hls' ⟨hps', hepsD⟩ _ ⟨his', he⟩ i)
-            (fun e i h => Inductive.indexType_isType (hB.indices _) i hS.ctxWF hepsT h)
+            (fun e i h => hB.indexType_isType i hS.ctxWF hepsT h)
             (fun i => hisT.down ⟨i.val, by omega⟩)
           refine ⟨_, _, .ind hls hps' his' hη rfl hls' hepsD heisD, .sort hl, ?_⟩
           rw [hleq]
@@ -413,6 +413,7 @@ partial def inferCore (G : FCtx) :
   | .ctor pos s c ls ps fds recFds =>
     match hfe : F[pos]? with
     | some (.inductive ι I) => do
+      let ⟨h0⟩ ← guardProofOr (ι.nnested = 0) (.decline .nested)
       let ⟨hs⟩ ← guardProofOr (s < ι.nsorts) (.reject .shape)
       let ⟨hc⟩ ← guardProofOr (c < ι.nctors ⟨s, hs⟩) (.reject .shape)
       let ⟨hsc⟩ ← guardProofOr (s < I.ctors.size) (.reject .shape)
@@ -440,7 +441,7 @@ partial def inferCore (G : FCtx) :
       let ⟨hrecFdsT⟩ ← Fin.sequenceM fun r : Fin (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nrecFields =>
         checkTyped G (recFds[r.val]'(hrecFdsLt r))
           (ctor.recursiveFieldExpr pos ls ps fds G.size
-            ((ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).recursiveTarget r).val r.val (hrecLt r))
+            (sortIdxVal h0 ((ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).recursiveTarget r)).val r.val (hrecLt r))
       pure ⟨.ind pos s ls ps (ctor.instTargetIndices ls ps fds), by
         intro ζ E _ Γ _ hS hden
         have hn := hS.size
@@ -452,12 +453,11 @@ partial def inferCore (G : FCtx) :
         obtain rfl : _ = (⟨s, hs⟩ : Fin ι.nsorts) := Fin.ext hs'
         obtain rfl : _ = (⟨c, hc⟩ : Fin (ι.nctors ⟨s, hs⟩)) := Fin.ext hc'
         have hcd := hI.ctors ⟨s, hs⟩ ⟨c, hc⟩
-        have hB := (hS.wf.entryWF η₀).block
-        have hctor := hB.ctors ⟨s, hs⟩ ⟨c, hc⟩
+        have hB := hS.wf.inductiveWF η₀
         have ⟨eps, hepsD, hepsT⟩ := TypedSpec.fixArgs hS hps'
           (fun e p => (E.get η₀).block.paramType (⟦ls' ·⟧) e p) hps''
           (fun e he p => hI.paramType hls hls' ⟨hps', he⟩ p)
-          (fun e p h => Inductive.paramType_isType hB p h)
+          (fun e p h => hB.paramType_isType p h)
           (fun p => hpsT.down ⟨p.val, by omega⟩)
         have hpsA : ArgsDenote ⟨_, _⟩ ps _ := ⟨hps', hepsD⟩
         have ⟨efds, hefdsD, hefdsT⟩ := TypedSpec.fixArgs hS hfds'
@@ -465,22 +465,22 @@ partial def inferCore (G : FCtx) :
           (fun e f => ((E.get η₀).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).ordinaryFieldExpr (⟦ls' ·⟧) eps e f)
           hfds''
           (fun e he f => hcd.ordinaryFieldExpr hls hls' hpsA ⟨hfds', he⟩ f)
-          (fun e f h => ⟨_, hctor.ordinaryFieldExpr_congr hB.params f hepsT h⟩)
+          (fun e f h => ⟨_, hB.ordinaryFieldExpr_congr _ _ f hepsT h⟩)
           (fun f => hfdsT f)
         have hfdsA : ArgsDenote ⟨_, _⟩ fds _ := ⟨hfds', hefdsD⟩
         have ⟨erec, herecD, herecT⟩ := TypedSpec.fixArgs hS hrecFds'
-          (fun _ r => ((E.get η₀).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).recursiveFieldExpr η₀
+          (fun _ r => ((E.get η₀).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).recursiveFieldExpr (E.get η₀).block η₀
             (⟦ls' ·⟧) eps efds r)
           hrecFds''
-          (fun _ _ r => hcd.recursiveFieldExpr hls hls' hpsA hfdsA hη r)
-          (fun _ r _ => ⟨_, (hctor.recursiveFieldExpr_congr hB.params rfl r hepsT
+          (fun _ _ r => hcd.recursiveFieldExpr hls hls' hpsA hfdsA h0 hη r)
+          (fun _ r _ => ⟨_, (hB.recursiveFieldExpr_congr _ _ r hepsT
             hefdsT).choose_spec⟩)
           (fun r => hrecFdsT r)
         have hindD : FExpr.Denotes ⟨_, _⟩ 0 (.ind pos s ls ps (ctor.instTargetIndices ls ps fds)) _ :=
           .ind hls hps' hcd.instTargetIndices_size hη rfl hls' hepsD
             (hcd.instTargetIndices hls hls' hpsA hfdsA)
         have hind' := Defeq.indDF hepsT fun i =>
-          hctor.targetIndex_congr hB.params i hepsT hefdsT
+          hB.targetIndex_congr _ _ i hepsT hefdsT
         exact ⟨_, _, .ctor hls hps' hfds' hrecFds' hη rfl rfl hls' hepsD hefdsD herecD, hindD,
           .ctorDF (fieldLevels := fun f => (hefdsT f).regular.choose)
             (recFieldLevels := fun r => (herecT r).regular.choose) hepsT hefdsT herecT
@@ -490,6 +490,7 @@ partial def inferCore (G : FCtx) :
   | .recr pos s ls l ps ms mins is maj =>
     match hfe : F[pos]? with
     | some (.inductive ι I) => do
+      let ⟨h0⟩ ← guardProofOr (ι.nnested = 0) (.decline .nested)
       let ⟨hrec⟩ ← I.checkRecAllowed ℓ ls l
       let ⟨hs⟩ ← guardProofOr (s < ι.nsorts) (.reject .shape)
       let ⟨hIi⟩ ← guardProofOr (I.indices.size = ι.nsorts) (.reject .shape)
@@ -522,7 +523,7 @@ partial def inferCore (G : FCtx) :
       have hmsLt : ∀ t : Fin ι.nsorts, t.val < ms.size := fun t => by omega
       let ⟨hminsT⟩ ← Fin.sequenceM fun t : Fin ι.nsorts => Fin.sequenceM fun c : Fin (ι.nctors t) =>
         checkTyped G (mins[(minorIndex ι t c).val]'(hminLt t c))
-          (caseFnTypeOf ι I pos ls ps ms G.size hctorsLt hctorLt hrecs hmsLt t c)
+          (caseFnTypeOf ι I h0 pos ls ps ms G.size hctorsLt hctorLt hrecs hmsLt t c)
       let hisT ← Fin.sequenceM fun i : Fin is.size =>
         checkTyped G (is[i.val]'i.isLt) (I.indexType ls ps s (by omega) is i.val (by omega))
       let ⟨hmaj⟩ ← checkTyped G maj (.ind pos s ls ps is)
@@ -530,43 +531,57 @@ partial def inferCore (G : FCtx) :
       pure ⟨FExpr.motiveResult (ms[s]'hsLt) is maj, fun {ζ E n Γ _} hS hden => by
         have hn := hS.size
         subst hn
-        have .recr (ls' := ls') (l' := l') hls hps' hms' hmins' his' hη hs' hls' hl hps'' hms''
+        have .recr (ls' := ls') (l' := l') hls hps' hms' hmins' his' hη _ hs' hls' hl hps'' hms''
           hmins'' his'' hmajd := hden
         have ⟨η₀, hη₀, hI⟩ := hS.env.inductive hfe
         cases hη.symm.trans hη₀
         obtain rfl : _ = (⟨s, hs⟩ : Fin ι.nsorts) := Fin.ext hs'
-        have hB := (hS.wf.entryWF η₀).block
+        have hB := hS.wf.inductiveWF η₀
         have ⟨eps, hepsD, hepsT⟩ := TypedSpec.fixArgs hS hps'
           (fts := fun p => I.paramType ls ps p.val (by omega))
           (fun e p => (E.get η₀).block.paramType (⟦ls' ·⟧) e p) hps''
           (fun e he p => hI.paramType hls hls' ⟨hps', he⟩ p)
-          (fun e p h => Inductive.paramType_isType hB p h)
+          (fun e p h => hB.paramType_isType p h)
           (fun p => hpsT.down ⟨p.val, by omega⟩)
         have hpsA : ArgsDenote ⟨_, _⟩ ps _ := ⟨hps', hepsD⟩
         have ⟨ems, hemsD, hemsT⟩ := TypedSpec.fixArgs hS hms'
           (fts := fun t => I.motiveType pos ls ps G.size t.val (by omega) l)
-          (fun _ t => (E.get η₀).block.motiveType η₀ (⟦ls' ·⟧) eps ⟦l'⟧ t) hms''
+          (fun _ t => E.allMotiveType η₀ (⟦ls' ·⟧) eps ⟦l'⟧ (.inl t)) hms''
           (fun _ _ t => hI.motiveType hls hls' hpsA hη t hl)
-          (fun _ t _ => (Inductive.motiveType_congr hB hS.ctxWF hepsT).left)
+          (fun _ t _ => (hB.allMotiveType_congr (.inl t) hS.ctxWF hepsT).left)
           (fun t => hmsT.down t)
+        let ems' : ι.SortIdx → Expr ζ ℓ G.size :=
+          fun t => match t with | .inl t => ems t | .inr a => Fin.elim0 (a.cast h0)
+        have hemsT' : ∀ t : ι.SortIdx,
+            E[Γ] ⊢ ems' t : E.allMotiveType η₀ (⟦ls' ·⟧) eps ⟦l'⟧ t := fun t => by
+          cases t with
+          | inl t => exact hemsT t
+          | inr a => exact Fin.elim0 (a.cast h0)
         have ⟨emins, heminsD, heminsT⟩ := TypedSpec.fixArgs hS hmins'
-          (fts := fun j => caseFnTypeOf ι I pos ls ps ms G.size hctorsLt hctorLt hrecs hmsLt
+          (fts := fun j => caseFnTypeOf ι I h0 pos ls ps ms G.size hctorsLt hctorLt hrecs hmsLt
             (Fin.decodeSigma ι.nctors j).1 (Fin.decodeSigma ι.nctors j).2)
           (e₀ := fun j => _)
-          (fun _ j => (E.get η₀).block.caseFnType η₀ (⟦ls' ·⟧) eps ems
-            (Fin.decodeSigma ι.nctors j).1 (Fin.decodeSigma ι.nctors j).2)
+          (fun _ j => E.allCaseFnType η₀ (⟦ls' ·⟧) eps ems'
+            (.inl (Fin.decodeSigma ι.nctors j).1) (Fin.decodeSigma ι.nctors j).2)
           (fun j => by
             simpa using hmins'' (Fin.decodeSigma ι.nctors j).1 (Fin.decodeSigma ι.nctors j).2)
-          (fun _ _ j => (hI.ctors _ _).caseFnType hls hls' hpsA hη (fun r => rfl)
-            (fun r => hemsD _) (hemsD _))
-          (fun _ j _ => (Inductive.caseFnType_congr hB hS.ctxWF hepsT hemsT).left)
+          (fun _ _ j => (hI.ctors _ _).caseFnType hls hls' hpsA hη h0 (fun r => rfl)
+            (fun r =>
+              have hrt (x : ι.SortIdx) :
+                  FExpr.Denotes ⟨ζ, E⟩ 0 (ms[(sortIdxVal h0 x).val]'(hmsLt (sortIdxVal h0 x))) (ems' x) := by
+                cases x with
+                | inl t => exact hemsD t
+                | inr a => exact Fin.elim0 (a.cast h0)
+              hrt _)
+            (hemsD _))
+          (fun _ j _ => (hB.allCaseFnType_congr (.inl _) _ hS.ctxWF hepsT hemsT').left)
           (fun j => by
             simpa [minorIndex] using hminsT (Fin.decodeSigma ι.nctors j).1 (Fin.decodeSigma ι.nctors j).2)
         have ⟨eis, heisD, heisT⟩ := TypedSpec.fixArgs hS his'
           (fts := fun i => I.indexType ls ps s (by omega) is i.val (by omega))
           (fun e i => (E.get η₀).block.indexType (⟦ls' ·⟧) ⟨s, hs⟩ eps e i) his''
           (fun e he i => hI.indexType hls hls' hpsA _ ⟨his', he⟩ i)
-          (fun e i h => Inductive.indexType_isType (hB.indices _) i hS.ctxWF hepsT h)
+          (fun e i h => hB.indexType_isType i hS.ctxWF hepsT h)
           (fun i => hisT.down ⟨i.val, by omega⟩)
         have hindD₀ : FExpr.Denotes ⟨_, _⟩ 0 (.ind pos s ls ps is) _ :=
           .ind hls hps' his' hη rfl hls' hps'' his''
@@ -576,22 +591,27 @@ partial def inferCore (G : FCtx) :
         have ⟨_, hTty⟩ := hmty.regular
         have hmaj' := (TypeEq.ofDefEq (FExpr.Denotes.defeq hS.wf hS.ctxWF hTD hindD hTty
           (Defeq.indDF hepsT heisT))).conv hmty
+        let emins' : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ G.size :=
+          fun t => match t with
+          | .inl t => fun c => emins (Fin.encodeSigma ι.nctors ⟨t, c⟩)
+          | .inr a => Fin.elim0 (a.cast h0)
         have hminsD (t : Fin ι.nsorts) (c : Fin (ι.nctors t)) :=
           heminsD (Fin.encodeSigma ι.nctors ⟨t, c⟩)
-        have hminsT' (t : Fin ι.nsorts) (c : Fin (ι.nctors t)) :
-            E[Γ] ⊢ emins (Fin.encodeSigma ι.nctors ⟨t, c⟩) :
-              (E.get η₀).block.caseFnType η₀ (⟦ls' ·⟧) eps ems t c := by
-          have := heminsT (Fin.encodeSigma ι.nctors ⟨t, c⟩)
-          generalize hx : Fin.decodeSigma ι.nctors (Fin.encodeSigma ι.nctors ⟨t, c⟩) = x at this
-          rw [Fin.decodeSigma_encodeSigma] at hx
-          subst hx
-          exact this
+        have hminsT' (t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
+            E[Γ] ⊢ emins' t c : E.allCaseFnType η₀ (⟦ls' ·⟧) eps ems' t c := by
+          cases t with
+          | inl t =>
+            have := heminsT (Fin.encodeSigma ι.nctors ⟨t, c⟩)
+            generalize hx : Fin.decodeSigma ι.nctors (Fin.encodeSigma ι.nctors ⟨t, c⟩) = x at this
+            rw [Fin.decodeSigma_encodeSigma] at hx
+            subst hx
+            exact this
+          | inr a => exact Fin.elim0 (a.cast h0)
         have hresD := (hemsD ⟨s, hs⟩).motiveResult his' heisD hmajD
-        have hres' := hB.motiveResult_congr hS.ctxWF hepsT hemsT heisT hmaj'
-        exact ⟨.recr η₀ ⟨s, hs⟩ _ _ eps ems
-            (fun t c => emins (Fin.encodeSigma ι.nctors ⟨t, c⟩)) eis _, _,
-          .recr hls hps' hms' hmins' his' hη rfl hls' hl hepsD hemsD hminsD heisD hmajD, hresD,
-          .recrDF (hrec hls hI hls' hl) hepsT hemsT hminsT' heisT hmaj' hres'⟩⟩
+        have hres' := hB.motiveResult_congr (.inl ⟨s, hs⟩) hS.ctxWF hepsT (hemsT' (.inl _)) heisT hmaj'
+        exact ⟨.recr η₀ (.inl ⟨s, hs⟩) _ _ eps ems' emins' eis _, _,
+          .recr hls hps' hms' hmins' his' hη h0 rfl hls' hl hepsD hemsD hminsD heisD hmajD, hresD,
+          .recrDF (hrec hls hI hls' hl) hepsT hemsT' hminsT' heisT hmaj' hres'⟩⟩
     | _ => throw (.reject .shape)
   | .quot pos l α r => do
     let ⟨hα⟩ ← checkTyped G α (.sort l)
@@ -740,10 +760,10 @@ partial def inferOnlyCore (G : FCtx) :
         have hcd := hI.ctors ⟨s, hs⟩ ⟨c, hc⟩
         have hpsA : ArgsDenote ⟨_, _⟩ ps _ := ⟨hps', hps''⟩
         have hfdsA : ArgsDenote ⟨_, _⟩ fds _ := ⟨hfds', hfds''⟩
-        have hB := (hS.wf.entryWF η₀).block
+        have hB := hS.wf.inductiveWF η₀
         have ⟨_, _, _, hpsw, hfdsw, _, _, ht⟩ := he.ctor_inv
         have hind := Defeq.indDF hpsw fun i =>
-          (hB.ctors _ _).targetIndex_congr hB.params i hpsw hfdsw
+          hB.targetIndex_congr _ _ i hpsw hfdsw
         exact ⟨_, .ind hls hps' hcd.instTargetIndices_size hη rfl hls' hps''
             (hcd.instTargetIndices hls hls' hpsA hfdsA),
           (ht.trans (.ofDefEq hind)).conv he⟩⟩
@@ -751,12 +771,12 @@ partial def inferOnlyCore (G : FCtx) :
   | .recr pos s ls l ps ms mins is maj => do
     let ⟨hsLt⟩ ← guardProofOr (s < ms.size) (.reject .shape)
     pure ⟨FExpr.motiveResult (ms[s]'hsLt) is maj, fun {_ _ _ _ _ _} hS hden he => by
-      have .recr (η := η) (s' := s') hls hps' hms' hmins' his' hη hs' hls' hl hps'' hms'' hmins''
+      have .recr (η := η) (s' := s') hls hps' hms' hmins' his' hη _ hs' hls' hl hps'' hms'' hmins''
         his'' hmajd := hden
       subst hs'
-      have hB := (hS.wf.entryWF η).block
+      have hB := hS.wf.inductiveWF η
       have ⟨_, _, _, _, _, _, hpsw, hmsw, _, hisw, hmajw, _, ht⟩ := he.recr_inv
-      have hres := hB.motiveResult_congr hS.ctxWF hpsw hmsw hisw hmajw
+      have hres := hB.motiveResult_congr (.inl s') hS.ctxWF hpsw (hmsw (.inl s')) hisw hmajw
       exact ⟨_, (hms'' s').motiveResult his' his'' hmajd,
         (ht.trans (.ofDefEq hres)).conv he⟩⟩
   | .quot pos l α r =>
@@ -1134,8 +1154,8 @@ partial def toCtorWhenK (G : FCtx) (pos s : Nat) (maj : FExpr) :
             have hmajT := (TypeEq.ofDefEq hTc).conv hty
             have ⟨_, hindTy⟩ := hmajT.regular
             have ⟨_, _, hpsw, _, hsortEq⟩ := hindTy.ind_inv
-            have hB := (hS.wf.entryWF η₀).block
-            have hpsT p := Inductive.paramType_conv hB p hpsw
+            have hB := hS.wf.inductiveWF η₀
+            have hpsT p := hB.paramType_conv p hpsw
             have hpsA : ArgsDenote ⟨_, _⟩ ps _ := ⟨hps', hps''⟩
             have hfdsA : ArgsDenote ⟨ζ, E⟩ (#[] : Array FExpr)
                 (fun f => hfE.elim f : Fin _ → Expr ζ ℓ n) :=
@@ -1180,8 +1200,8 @@ partial def majorToCtor (G : FCtx) (pos s : Nat) (ls : Array FLevel) :
 partial def etaMajor (G : FCtx) (pos s : Nat) (ls : Array FLevel) (maj : FExpr) :
     CheckM F ℓ {maj' : FExpr // RedSpec F ℓ G maj maj'} := do
   match F[pos]? with
-  | some (.inductive _ I) =>
-    if maj matches .ctor .. || !I.isStructure s 0 then
+  | some (.inductive ι I) =>
+    if maj matches .ctor .. || !I.isStructure ι.nlevels s 0 then
       return ⟨maj, RedSpec.refl maj⟩
     if !I.level{ls}.nonZeroWhenPositive then return ⟨maj, RedSpec.refl maj⟩
     match ← etaStruct G maj with
@@ -1202,7 +1222,7 @@ partial def etaStructCore (G : FCtx) (fe₁ : FExpr) :
   | .ind pos s ls ps is =>
     match hfe : F[pos]? with
     | some (.inductive ι I) => do
-      let ⟨hstruct⟩ ← guardProofOr (I.isStructure s 0 = true) (Failure.reject .notDefEq)
+      let ⟨hstruct⟩ ← guardProofOr (I.isStructure ι.nlevels s 0 = true) (Failure.reject .notDefEq)
       let ⟨hsc⟩ ← guardProofOr (s < I.ctors.size) (Failure.reject .notDefEq)
       let ⟨hcc⟩ ← guardProofOr (0 < (I.ctors[s]'hsc).size) (Failure.reject .notDefEq)
       let ctor := (I.ctors[s]'hsc)[0]'hcc
@@ -1226,7 +1246,7 @@ partial def etaStructCore (G : FCtx) (fe₁ : FExpr) :
           have hind := (TypeEq.ofDefEq hc).conv hty
           have ⟨_, hindTy⟩ := hind.regular
           have ⟨_, _, hpsw, _, _⟩ := hindTy.ind_inv
-          have hpsT' p := Inductive.paramType_conv (hS.wf.entryWF η₀).block p hpsw
+          have hpsT' p := (hS.wf.inductiveWF η₀).paramType_conv p hpsw
           have heta := Slow.structure_eta hstruct' hS.wf hS.ctxWF hpsT' hind
           exact ⟨_, FCtor.Denotes.rebuildTerm hls hls' hpsA hη hstruct' hd₁ hcd,
             Defeq.retype hS.wf hS.ctxWF heta he₁⟩⟩
@@ -1260,7 +1280,7 @@ partial def isDefEqUnitLike (G : FCtx) (fe₁ fe₂ : FExpr) :
   | .ind pos s ls ps is =>
     match hfe : F[pos]? with
     | some (.inductive ι I) => do
-      let ⟨hstruct⟩ ← guardProofOr (I.isStructure s 0 = true) (Failure.reject .notDefEq)
+      let ⟨hstruct⟩ ← guardProofOr (I.isStructure ι.nlevels s 0 = true) (Failure.reject .notDefEq)
       let ⟨hsc⟩ ← guardProofOr (s < I.ctors.size) (Failure.reject .notDefEq)
       let ⟨hcc⟩ ← guardProofOr (0 < (I.ctors[s]'hsc).size) (Failure.reject .notDefEq)
       let ctor := (I.ctors[s]'hsc)[0]'hcc
@@ -1289,7 +1309,7 @@ partial def isDefEqUnitLike (G : FCtx) (fe₁ fe₂ : FExpr) :
         have hind₁ := (TypeEq.ofDefEq hc).conv hty₁
         have ⟨_, hindTy⟩ := hind₁.regular
         have ⟨_, _, hpsw, _, _⟩ := hindTy.ind_inv
-        have hpsT' p := Inductive.paramType_conv (hS.wf.entryWF η₀).block p hpsw
+        have hpsT' p := (hS.wf.inductiveWF η₀).paramType_conv p hpsw
         have hteq' := hteq hS hdt₁ hdt₂ hty₁.regular hty₂.regular
         have hind₂ := (TypeEq.ofDefEq hc).conv (hteq'.symm.conv hty₂)
         have h := Slow.unit_like_eta hstruct' hfields' hS.wf hS.ctxWF hpsT' hind₁ hind₂
@@ -1519,7 +1539,7 @@ partial def isDefEqCtor (G : FCtx) (pos₁ s₁ c₁ : Nat) (ls₁ : Array FLeve
     obtain rfl := Fin.ext (hs₁'.trans hs₂'.symm)
     obtain rfl := Fin.ext (hc₁'.trans hc₂'.symm)
     rw [← hl hls₁ hls₂ hls₁' hls₂'] at he₂ ⊢
-    have hB := (hS.wf.entryWF η).block
+    have hB := hS.wf.inductiveWF η
     have ⟨_, _, _, hpsw₁, hfdsw₁, hrecFdsw₁, hindw₁, _⟩ := he₁.ctor_inv
     have ⟨_, _, _, hpsw₂, hfdsw₂, hrecFdsw₂, _, _⟩ := he₂.ctor_inv
     have hps p := (hpsw₁ p).trans (hpsD.down ⟨p.val, by omega⟩ hS (hps₁'' p) (hps₂'' p)
@@ -1528,14 +1548,13 @@ partial def isDefEqCtor (G : FCtx) (pos₁ s₁ c₁ : Nat) (ls₁ : Array FLeve
       (hfdsw₁ f).right (hfdsw₂ f).right)
     have hrecFds r := (hrecFdsw₁ r).trans (hrecFdsD.down ⟨r.val, by omega⟩ hS (hrecFds₁'' r)
       (hrecFds₂'' r) (hrecFdsw₁ r).right (hrecFdsw₂ r).right)
-    have hctor := hB.ctors s c
     have hleft := hindw₁.ctorDF hpsw₁ hfdsw₁ hrecFdsw₁
-      (fun f => (hctor.ordinaryFieldExpr_congr hB.params f hpsw₁ (fun g _ => hfdsw₁ g)))
-      (fun r => (hctor.recursiveFieldExpr_congr hB.params rfl r hpsw₁ hfdsw₁).choose_spec)
+      (fun f => hB.ordinaryFieldExpr_congr s c f hpsw₁ (fun g _ => hfdsw₁ g))
+      (fun r => (hB.recursiveFieldExpr_congr s c r hpsw₁ hfdsw₁).choose_spec)
     have hright := (Defeq.indDF hps fun i =>
-      hctor.targetIndex_congr hB.params i hps hfds).ctorDF hps hfds hrecFds
-      (fun f => (hctor.ordinaryFieldExpr_congr hB.params f hps (fun g _ => hfds g)))
-      (fun r => (hctor.recursiveFieldExpr_congr hB.params rfl r hps hfds).choose_spec)
+      hB.targetIndex_congr s c i hps hfds).ctorDF hps hfds hrecFds
+      (fun f => hB.ordinaryFieldExpr_congr s c f hps (fun g _ => hfds g))
+      (fun r => (hB.recursiveFieldExpr_congr s c r hps hfds).choose_spec)
     exact Defeq.retype hS.wf hS.ctxWF (hleft.symm.trans hright) he₁⟩
 
 partial def isDefEqRecr (G : FCtx) (pos₁ s₁ : Nat) (ls₁ : Array FLevel) (l₁ : FLevel) (ps₁ ms₁ mins₁ is₁ : FCtx)
@@ -1555,33 +1574,47 @@ partial def isDefEqRecr (G : FCtx) (pos₁ s₁ : Nat) (ls₁ : Array FLevel) (l
   let hminsD ← isDefEqArr G mins₁ mins₂ hmins₂
   let hisD ← isDefEqArr G is₁ is₂ his₂
   let ⟨hmajD⟩ ← isDefEq G maj₁ maj₂
-  pure ⟨fun {_ _ _ _ _ _ _ _} hS hd₁ hd₂ he₁ he₂ => by
-    have .recr (ι := ι) (η := η) hls₁ hps₁' hms₁' hmins₁' his₁' hη₁ hs₁' hls₁' hl₁ hps₁''
+  pure ⟨fun {_ E _ Γ _ _ _ _} hS hd₁ hd₂ he₁ he₂ => by
+    have .recr (ι := ι) (η := η) (s' := s') (ls' := ls₁') (l' := l₁')
+      hls₁ hps₁' hms₁' hmins₁' his₁' hη₁ h0 hs₁' hls₁' hl₁ hps₁''
       hms₁'' hmins₁'' his₁'' hmaj₁ := hd₁
-    have .recr hls₂ hps₂' hms₂' hmins₂' his₂' hη₂ hs₂' hls₂' hl₂ hps₂'' hms₂'' hmins₂'' his₂''
+    have .recr (ms' := ms₂') (mins' := mins₂')
+      hls₂ hps₂' hms₂' hmins₂' his₂' hη₂ _ hs₂' hls₂' hl₂ hps₂'' hms₂'' hmins₂'' his₂''
       hmaj₂ := hd₂
     cases hη₁.symm.trans hη₂
     obtain rfl := Fin.ext (hs₁'.trans hs₂'.symm)
     rw [← hl hls₁ hls₂ hls₁' hls₂', ← hlv hl₁ hl₂] at he₂ ⊢
-    have hB := (hS.wf.entryWF η).block
-    have ⟨_, _, _, _, _, hallowed, hpsw₁, hmsw₁, hminsw₁, hisw₁, hmajw₁, hresw₁, _⟩ :=
+    have hB := hS.wf.inductiveWF η
+    have ⟨w_ps₁, w_ms₁, w_mins₁, _, _, hallowed, hpsw₁, hmsw₁, hminsw₁, hisw₁, hmajw₁, hresw₁, _⟩ :=
       he₁.recr_inv
     have ⟨_, _, _, _, _, _, hpsw₂, hmsw₂, hminsw₂, hisw₂, hmajw₂, _, _⟩ :=
       he₂.recr_inv
     have hps p := (hpsw₁ p).trans (hpsD.down ⟨p.val, by omega⟩ hS (hps₁'' p) (hps₂'' p)
       (hpsw₁ p).right (hpsw₂ p).right)
-    have hms t := (hmsw₁ t).trans (hmsD.down ⟨t.val, by omega⟩ hS (hms₁'' t) (hms₂'' t)
-      (hmsw₁ t).right (hmsw₂ t).right)
-    have hmins t c := (hminsw₁ t c).trans
-      (hminsD.down ⟨(Fin.encodeSigma ι.nctors ⟨t, c⟩).val,
-        by have := (Fin.encodeSigma ι.nctors ⟨t, c⟩).isLt; omega⟩ hS
-        (hmins₁'' t c) (hmins₂'' t c) (hminsw₁ t c).right (hminsw₂ t c).right)
-    have his i := (hisw₁ i).trans (hisD.down ⟨i.val, by omega⟩ hS (his₁'' i) (his₂'' i)
+    have hms : ∀ t : ι.SortIdx,
+        E[Γ] ⊢ w_ms₁ t ≡ ms₂' t : E.allMotiveType η (⟦ls₁' ·⟧) w_ps₁ ⟦l₁'⟧ t := by
+      intro t
+      cases t with
+      | inl t =>
+        exact (hmsw₁ (.inl t)).trans (hmsD.down ⟨t.val, by omega⟩ hS (hms₁'' t) (hms₂'' t)
+          (hmsw₁ (.inl t)).right (hmsw₂ (.inl t)).right)
+      | inr a => exact Fin.elim0 (a.cast h0)
+    have hmins : ∀ (t : ι.SortIdx) (c : Fin (ι.allNctors t)),
+        E[Γ] ⊢ w_mins₁ t c ≡ mins₂' t c : E.allCaseFnType η (⟦ls₁' ·⟧) w_ps₁ w_ms₁ t c := by
+      intro t c
+      cases t with
+      | inl t =>
+        exact (hminsw₁ (.inl t) c).trans
+          (hminsD.down ⟨(Fin.encodeSigma ι.nctors ⟨t, c⟩).val,
+            by have := (Fin.encodeSigma ι.nctors ⟨t, c⟩).isLt; omega⟩ hS
+            (hmins₁'' t c) (hmins₂'' t c) (hminsw₁ (.inl t) c).right (hminsw₂ (.inl t) c).right)
+      | inr a => exact Fin.elim0 (a.cast h0)
+    have his (i : Fin (ι.nindices s')) := (hisw₁ i).trans (hisD.down ⟨i.val, by omega⟩ hS (his₁'' i) (his₂'' i)
       (hisw₁ i).right (hisw₂ i).right)
     have hmaj := hmajw₁.trans (hmajD hS hmaj₁ hmaj₂ hmajw₁.right hmajw₂.right)
-    have hleft := Defeq.recrDF hallowed hpsw₁ hmsw₁ hminsw₁ hisw₁ hmajw₁ hresw₁
-    have hright := Defeq.recrDF hallowed hps hms hmins his hmaj
-      (hB.motiveResult_congr hS.ctxWF hps hms his hmaj)
+    have hleft := Defeq.recrDF (s := .inl s') hallowed hpsw₁ hmsw₁ hminsw₁ hisw₁ hmajw₁ hresw₁
+    have hright := Defeq.recrDF (s := .inl s') hallowed hps hms hmins his hmaj
+      (hB.motiveResult_congr (.inl s') hS.ctxWF hps (hms (.inl s')) his hmaj)
     exact Defeq.retype hS.wf hS.ctxWF (hleft.symm.trans hright) he₁⟩
 
 partial def isDefEqCore (G : FCtx) :

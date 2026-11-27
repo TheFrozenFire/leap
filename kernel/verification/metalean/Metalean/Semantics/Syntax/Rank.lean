@@ -7,6 +7,7 @@ module
 
 public import Mathlib.Algebra.BigOperators.Group.Finset.Defs
 public import Mathlib.Data.Finset.Lattice.Fold
+public import Mathlib.Data.Fintype.Sum
 public import Metalean.Typing.Env.Defs
 import Mathlib.Algebra.Order.BigOperators.Group.Finset
 
@@ -15,6 +16,9 @@ import Mathlib.Algebra.Order.BigOperators.Group.Finset
 namespace Metalean
 
 open CategoryTheory
+
+instance (ι : IndSig) : Fintype ι.SortIdx :=
+  inferInstanceAs (Fintype (Fin ι.nsorts ⊕ Fin ι.nnested))
 
 variable {ζ ζ₁ ζ₂ : Sigs} {ℓ ℓ₁ n : Nat} {sig : Sig}
 
@@ -98,6 +102,90 @@ theorem headRank_le_length (e : Expr ζ ℓ n) : e.headRank ≤ 2 * ζ.length :=
   induction k with
   | zero => rfl
   | succ k ih => simpa! [wk, wkFrom] using ih
+
+theorem headRank_mapHead_le (r : HeadRen ζ₁ ζ₂) (B : Nat)
+    (hr : ∀ {sig} (x : Head ζ₁ sig), (r.apply x).rank ≤ B) (e : Expr ζ₁ ℓ n) :
+    (e.mapHead r).headRank ≤ B := by
+  induction e <;> simp! [hr, (Nat.sub_le _ _).trans (hr _), *]
+
+theorem headRank_instSelf_liftSelf_le {ζ₀ : Sigs} {ι : IndSig}
+    (pre : ζ₀ ⟶ ζ) (η : Head ζ (.inductive ι))
+    (hη : 2 * ζ₀.length ≤ η.rank - 1)
+    (e : Expr (ζ₀.snoc (.inductive ι)) ℓ n) (hno : e.NoSelfCtorRecr) :
+    ((e.mapHead (pre.toHeadRen.liftSelf (.inductive ι))).instSelf η).headRank ≤ η.rank - 1 := by
+  induction e with
+  | var _ | sort _ => exact Nat.zero_le _
+  | const x _ =>
+    cases x with
+    | there x' =>
+      simpa [Expr.headRank, Expr.instSelf, Expr.mapHead, HeadRen.liftSelf, HeadRen.install,
+        Sigs.Prefix.toHeadRen] using x'.rank_le_length.trans hη
+  | ind x s ls ps is ihp ihi =>
+    rcases hno with ⟨hp, hi⟩
+    refine max_le ?_ (max_le (Finset.sup_le fun p _ => ihp p (hp p))
+      (Finset.sup_le fun i _ => ihi i (hi i)))
+    cases x with
+    | here =>
+      simp [HeadRen.liftSelf, HeadRen.install]
+    | there x' =>
+      simpa [Expr.headRank, Expr.instSelf, Expr.mapHead, HeadRen.liftSelf, HeadRen.install,
+        Sigs.Prefix.toHeadRen] using (Nat.sub_le _ _).trans (x'.rank_le_length.trans hη)
+  | ctor x s c ls ps fds recFds ihp ihf ihr =>
+    cases x with
+    | here => exact False.elim hno
+    | there x' =>
+      rcases hno with ⟨hp, hf, hr⟩
+      refine max_le ?_ (max_le (Finset.sup_le fun p _ => ihp p (hp p))
+        (max_le (Finset.sup_le fun f _ => ihf f (hf f))
+          (Finset.sup_le fun f _ => ihr f (hr f))))
+      simpa [Expr.headRank, Expr.instSelf, Expr.mapHead, HeadRen.liftSelf, HeadRen.install,
+        Sigs.Prefix.toHeadRen] using (Nat.sub_le _ _).trans (x'.rank_le_length.trans hη)
+  | recr x s ls l ps ms mins is maj ihp ihm ihc ihi ihj =>
+    cases x with
+    | here => exact False.elim hno
+    | there x' =>
+      rcases hno with ⟨hp, hm, hc, hi, hj⟩
+      refine max_le ?_ (max_le (Finset.sup_le fun p _ => ihp p (hp p))
+        (max_le (Finset.sup_le fun t _ => ihm t (hm t))
+          (max_le (Finset.sup_le fun t _ => Finset.sup_le fun c _ => ihc t c (hc t c))
+            (max_le (Finset.sup_le fun i _ => ihi i (hi i)) (ihj hj)))))
+      simpa [Expr.headRank, Expr.instSelf, Expr.mapHead, HeadRen.liftSelf, HeadRen.install,
+        Sigs.Prefix.toHeadRen] using x'.rank_le_length.trans hη
+  | quot x u α r ihα ihr =>
+    cases x with
+    | there x' =>
+      rcases hno with ⟨hα, hr⟩
+      exact max_le (by simpa [Expr.headRank, Expr.instSelf, Expr.mapHead, HeadRen.liftSelf,
+        HeadRen.install, Sigs.Prefix.toHeadRen] using x'.rank_le_length.trans hη)
+        (max_le (ihα hα) (ihr hr))
+  | quotMk x u α r a ihα ihr iha =>
+    cases x with
+    | there x' =>
+      rcases hno with ⟨hα, hr, ha⟩
+      exact max_le (by simpa [Expr.headRank, Expr.instSelf, Expr.mapHead, HeadRen.liftSelf,
+        HeadRen.install, Sigs.Prefix.toHeadRen] using x'.rank_le_length.trans hη)
+        (max_le (ihα hα) (max_le (ihr hr) (iha ha)))
+  | quotLift x u v α r β f h a ihα ihr ihβ ihf ihh iha =>
+    cases x with
+    | there x' =>
+      rcases hno with ⟨hα, hr, hβ, hf, hh, ha⟩
+      exact max_le (by simpa [Expr.headRank, Expr.instSelf, Expr.mapHead, HeadRen.liftSelf,
+        HeadRen.install, Sigs.Prefix.toHeadRen] using x'.rank_le_length.trans hη)
+        (max_le (ihα hα) (max_le (ihr hr) (max_le (ihβ hβ) (max_le (ihf hf)
+          (max_le (ihh hh) (iha ha))))))
+  | quotInd x u α r β f a ihα ihr ihβ ihf iha =>
+    cases x with
+    | there x' =>
+      rcases hno with ⟨hα, hr, hβ, hf, ha⟩
+      exact max_le (by simpa [Expr.headRank, Expr.instSelf, Expr.mapHead, HeadRen.liftSelf,
+        HeadRen.install, Sigs.Prefix.toHeadRen] using x'.rank_le_length.trans hη)
+        (max_le (ihα hα) (max_le (ihr hr) (max_le (ihβ hβ) (max_le (ihf hf) (iha ha)))))
+  | app f e ihf ihe =>
+    exact max_le (ihf hno.1) (ihe hno.2)
+  | lam t e' iht ihe' | forallE t e' iht ihe' =>
+    exact max_le (iht hno.1) (ihe' hno.2)
+  | letE t e e' iht ihe ihe' =>
+    exact max_le (iht hno.1) (max_le (ihe hno.2.1) (ihe' hno.2.2))
 
 theorem headRank_subst_le {m : Nat} (e : Expr ζ ℓ n) (σ : Subst ζ ℓ n m)
     (k : Nat) (he : e.headRank ≤ k) (hσ : ∀ v, (σ v).headRank ≤ k) :
@@ -212,6 +300,15 @@ theorem measure_lt_of_mem {m k : Nat} {e : Expr ζ ℓ n} (g : Fin k → Expr ζ
     ((Finset.single_le_sum (fun _ _ => Nat.zero_le _)
       (Finset.mem_univ i)).trans_lt hsize)
 
+theorem measure_lt_of_mem_fintype {α : Type} [Fintype α] {m : Nat} {e : Expr ζ ℓ n}
+    (g : α → Expr ζ ℓ m) (i : α)
+    (hrank : Finset.univ.sup (fun j => (g j).headRank) ≤ e.headRank)
+    (hsize : Finset.univ.sum (fun j => (g j).size) < e.size) :
+    Prod.Lex (· < ·) (· < ·) (g i).measure e.measure :=
+  measure_lt ((Finset.le_sup (Finset.mem_univ i)).trans hrank)
+    ((Finset.single_le_sum (fun _ _ => Nat.zero_le _)
+      (Finset.mem_univ i)).trans_lt hsize)
+
 theorem measure_ctorField {ι : IndSig} (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts)
     (c : Fin (ι.nctors s)) (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
     (fds : Fin (ι.ctors s c).nfields → Expr ζ ℓ n)
@@ -232,27 +329,29 @@ theorem measure_ctorField {ι : IndSig} (η : Head ζ (.inductive ι)) (s : Fin 
 section
 
 variable {ι : IndSig} (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts)
+  (sAll : ι.SortIdx)
   (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
-  (ms : Fin ι.nsorts → Expr ζ ℓ n)
-  (mins : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ ℓ n)
-  (is : Fin (ι.nindices s) → Expr ζ ℓ n) (maj : Expr ζ ℓ n)
+  (ms : ι.SortIdx → Expr ζ ℓ n)
+  (mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n)
+  (is : Fin (ι.nindices s) → Expr ζ ℓ n)
+  (isAll : Fin (ι.allNindices sAll) → Expr ζ ℓ n) (maj : Expr ζ ℓ n)
 
 theorem measure_ind_param (i : Fin ι.nparams) :
     Prod.Lex (· < ·) (· < ·) (ps i).measure (ind η s ls ps is).measure :=
   measure_lt_of_mem ps i (le_max_of_le_right (le_max_left _ _)) (by simp only [size, sizeWith]; omega)
 
 theorem measure_recr_param (i : Fin ι.nparams) :
-    Prod.Lex (· < ·) (· < ·) (ps i).measure (recr η s ls l ps ms mins is maj).measure :=
+    Prod.Lex (· < ·) (· < ·) (ps i).measure (recr η sAll ls l ps ms mins isAll maj).measure :=
   measure_lt_of_mem ps i (le_max_of_le_right (le_max_left _ _)) (by simp only [size, sizeWith]; omega)
 
-theorem measure_recr_motive (i : Fin ι.nsorts) :
-    Prod.Lex (· < ·) (· < ·) (ms i).measure (recr η s ls l ps ms mins is maj).measure :=
-  measure_lt_of_mem ms i (le_max_of_le_right (le_max_of_le_right (le_max_left _ _)))
+theorem measure_recr_motive (i : ι.SortIdx) :
+    Prod.Lex (· < ·) (· < ·) (ms i).measure (recr η sAll ls l ps ms mins isAll maj).measure :=
+  measure_lt_of_mem_fintype ms i (le_max_of_le_right (le_max_of_le_right (le_max_left _ _)))
     (by simp only [size, sizeWith]; omega)
 
-theorem measure_recr_case (s₁ : Fin ι.nsorts) (c : Fin (ι.nctors s₁)) :
+theorem measure_recr_case (s₁ : ι.SortIdx) (c : Fin (ι.allNctors s₁)) :
     Prod.Lex (· < ·) (· < ·) (mins s₁ c).measure
-      (recr η s ls l ps ms mins is maj).measure :=
+      (recr η sAll ls l ps ms mins isAll maj).measure :=
   measure_lt_of_mem (mins s₁) c
     ((Finset.le_sup (f := fun s₂ => Finset.univ.sup fun c => (mins s₂ c).headRank)
       (Finset.mem_univ s₁)).trans (le_max_of_le_right (le_max_of_le_right (le_max_of_le_right
@@ -260,13 +359,13 @@ theorem measure_recr_case (s₁ : Fin ι.nsorts) (c : Fin (ι.nctors s₁)) :
     ((Finset.single_le_sum (f := fun s₂ => Finset.univ.sum fun c => (mins s₂ c).size)
       (fun _ _ => Nat.zero_le _) (Finset.mem_univ s₁)).trans_lt (by simp only [size, sizeWith]; omega))
 
-theorem measure_recr_index (i : Fin (ι.nindices s)) :
-    Prod.Lex (· < ·) (· < ·) (is i).measure (recr η s ls l ps ms mins is maj).measure :=
-  measure_lt_of_mem is i (le_max_of_le_right (le_max_of_le_right (le_max_of_le_right
+theorem measure_recr_index (i : Fin (ι.allNindices sAll)) :
+    Prod.Lex (· < ·) (· < ·) (isAll i).measure (recr η sAll ls l ps ms mins isAll maj).measure :=
+  measure_lt_of_mem isAll i (le_max_of_le_right (le_max_of_le_right (le_max_of_le_right
     (le_max_of_le_right (le_max_left _ _))))) (by simp only [size, sizeWith]; omega)
 
 theorem measure_recr_major :
-    Prod.Lex (· < ·) (· < ·) maj.measure (recr η s ls l ps ms mins is maj).measure := by
+    Prod.Lex (· < ·) (· < ·) maj.measure (recr η sAll ls l ps ms mins isAll maj).measure := by
   refine measure_lt (le_max_of_le_right (le_max_of_le_right (le_max_of_le_right (le_max_of_le_right
     (le_max_right _ _))))) ?_
   simp only [size, sizeWith]
@@ -288,6 +387,10 @@ theorem headRank_le_length (Γ : Ctx ζ ℓ a b) : Γ.headRank ≤ 2 * ζ.length
   induction Γ with
   | nil => exact Nat.zero_le _
   | snoc Γ t ih => exact max_le ih t.headRank_le_length
+
+@[simp] theorem headRank_castEnd {b₁ b₂ : Nat} (h : b₁ = b₂) (Γ : Ctx ζ ℓ a b₁) :
+    Ctx.headRank (Γ.castEnd h) = Γ.headRank := by
+  subst h; rfl
 
 @[simp] theorem headRank_map (pre : ζ₁ ⟶ ζ₂) (Γ : Ctx ζ₁ ℓ a b) :
     (Γ.map pre).headRank = Γ.headRank := by
@@ -319,28 +422,38 @@ theorem headRank_le_length (Γ : Ctx ζ ℓ a b) : Γ.headRank ≤ 2 * ζ.length
     rw [ih]
     simp!
 
+theorem headRank_instSelf_liftSelf_le {ζ₀ : Sigs} {ι : IndSig}
+    (pre : ζ₀ ⟶ ζ) (η : Head ζ (.inductive ι))
+    (hη : 2 * ζ₀.length ≤ η.rank - 1)
+    (Δ : Ctx (ζ₀.snoc (.inductive ι)) ℓ a b)
+    (hno : Δ.Forall fun _ t => t.NoSelfCtorRecr) :
+    ((Δ.mapHead (pre.toHeadRen.liftSelf (.inductive ι))).instSelf η).headRank ≤ η.rank - 1 := by
+  induction Δ with
+  | nil => exact Nat.zero_le _
+  | snoc Δ t ih =>
+    cases hno with
+    | snoc hΔ ht =>
+      exact max_le (ih hΔ) (Expr.headRank_instSelf_liftSelf_le pre η hη t ht)
+
 end Ctx
 
 variable {ι : IndSig} {s : Fin ι.nsorts} {nfields : Nat}
-  {csig : CtorSig ι.nsorts}
+  {csig : CtorSig ι.nsorts ι.nnested}
 
 def Field.headRank (fd : Field ζ ι nfields) : Nat :=
   fd.type.headRank
 
-def RecField.headRank {arity : Nat} {target : Fin ι.nsorts}
+/-- Primary head rank of a recursive field measures only its predecessor-scoped `tele`
+(excluding `indices`, which live in `ζ.snoc (.inductive ι)` and are bounded separately by
+`Env.get_block_recField_indices_headRank_le`). -/
+def RecField.headRank {arity : Nat} {target : ι.SortIdx}
     (fd : RecField ζ ι nfields arity target) : Nat :=
-  max fd.tele.headRank (Finset.univ.sup fun i => (fd.indices i).headRank)
+  fd.tele.headRank
 
-theorem RecField.tele_headRank_le {arity : Nat} {target : Fin ι.nsorts}
+theorem RecField.tele_headRank_le {arity : Nat} {target : ι.SortIdx}
     (fd : RecField ζ ι nfields arity target) :
     fd.tele.headRank ≤ fd.headRank :=
-  le_max_left _ _
-
-theorem RecField.indices_headRank_le {arity : Nat} {target : Fin ι.nsorts}
-    (fd : RecField ζ ι nfields arity target) (i : Fin (ι.nindices target)) :
-    (fd.indices i).headRank ≤ fd.headRank :=
-  (Finset.le_sup (f := fun i => (fd.indices i).headRank) (Finset.mem_univ i)).trans
-    (le_max_right fd.tele.headRank _)
+  le_rfl
 
 def Ctor.headRank (ctor : Ctor ζ ι s csig) : Nat :=
   max (Finset.univ.sup fun f => (ctor.ordinary f).headRank)
@@ -367,11 +480,10 @@ theorem Field.headRank_le_length (fd : Field ζ ι nfields) :
     fd.headRank ≤ 2 * ζ.length :=
   fd.type.headRank_le_length
 
-theorem RecField.headRank_le_length {arity : Nat} {target : Fin ι.nsorts}
+theorem RecField.headRank_le_length {arity : Nat} {target : ι.SortIdx}
     (fd : RecField ζ ι nfields arity target) :
     fd.headRank ≤ 2 * ζ.length :=
-  max_le fd.tele.headRank_le_length
-    (Finset.sup_le fun i _ => (fd.indices i).headRank_le_length)
+  fd.tele.headRank_le_length
 
 theorem Ctor.headRank_le_length (ctor : Ctor ζ ι s csig) : ctor.headRank ≤ 2 * ζ.length :=
   max_le (Finset.sup_le fun f _ => (ctor.ordinary f).headRank_le_length)
@@ -397,11 +509,10 @@ theorem Inductive.headRank_le_length (I : Inductive ζ ι) : I.headRank ≤ 2 * 
     (fd : Field ζ₁ ι nfields) : (fd.map pre).headRank = fd.headRank :=
   Expr.headRank_map pre fd.type
 
-@[simp] theorem RecField.headRank_map {arity : Nat} {target : Fin ι.nsorts}
+@[simp] theorem RecField.headRank_map {arity : Nat} {target : ι.SortIdx}
     (pre : ζ₁ ⟶ ζ₂) (fd : RecField ζ₁ ι nfields arity target) :
     (fd.map pre).headRank = fd.headRank :=
-  congrArg₂ max (Ctx.headRank_map pre fd.tele)
-    (Finset.sup_congr rfl fun i _ => Expr.headRank_map pre (fd.indices i))
+  Ctx.headRank_map pre fd.tele
 
 @[simp] theorem Ctor.headRank_map (pre : ζ₁ ⟶ ζ₂) (ctor : Ctor ζ₁ ι s csig) :
     (ctor.map pre).headRank = ctor.headRank :=
@@ -430,6 +541,137 @@ theorem Env.get_block_headRank_lt (E : Env ζ) (η : Head ζ (.inductive ι)) :
         exact Nat.lt_succ_of_le I.headRank_le_length
     | there η =>
       simpa! [Env.get] using ih η
+
+theorem Env.get_block_recField_indices_headRank_le (E : Env ζ) (η : Head ζ (.inductive ι))
+    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields)
+    (i : Fin (ι.allNindices ((ι.ctors s c).recursiveTarget f))) :
+    ((((E.get η).block.ctors s c).recursive f).indices i |>.instSelf η).headRank ≤ η.rank - 1 := by
+  induction E with
+  | nil => cases η
+  | @snoc ζ _ E entry ih =>
+    cases η with
+    | here =>
+      cases entry with
+      | «inductive» I =>
+        change (((((I.ctors s c).recursive f).indices i).mapHead
+          ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf .here).headRank ≤ _
+        exact Expr.headRank_instSelf_liftSelf_le (.step .refl) .here (by simp [Head.rank])
+          _ (((I.ctors s c).recursive f).indices_noSelf i)
+    | there η =>
+      specialize ih η
+      rw [Env.get]
+      generalize E.get η = ent at ih ⊢
+      cases ent with
+      | «inductive» I =>
+        change (((((I.ctors s c).recursive f).indices i).mapHead
+          ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf
+          (η.map (.step .refl))).headRank ≤ _
+        rw [← Expr.map_instSelf, Expr.headRank_map]
+        exact ih
+
+theorem Env.get_block_auxHead_rank_lt (E : Env ζ) (η : Head ζ (.inductive ι))
+    (a : Fin ι.nnested) :
+    ((E.get η).block.auxSorts a).head.rank < η.rank - 1 := by
+  induction E with
+  | nil => cases η
+  | @snoc ζ _ E entry ih =>
+    cases η with
+    | here =>
+      cases entry with
+      | «inductive» I =>
+        change ((I.auxSorts a).head.map (.step .refl)).rank < 2 * ζ.length + 1
+        rw [Head.rank_map]
+        exact Nat.lt_succ_of_le (I.auxSorts a).head.rank_le_length
+    | there η =>
+      specialize ih η
+      rw [Env.get]
+      generalize E.get η = ent at ih ⊢
+      cases ent with
+      | «inductive» I =>
+        change (((I.auxSorts a).head).map (.step .refl)).rank < _
+        rw [Head.rank_map]
+        exact ih
+
+theorem Env.get_block_auxParams_headRank_le (E : Env ζ) (η : Head ζ (.inductive ι))
+    (a : Fin ι.nnested) (q : Fin ((E.get η).block.auxSorts a).containerSig.nparams) :
+    ((((E.get η).block.auxSorts a).params q).instSelf η).headRank ≤ η.rank - 1 := by
+  induction E with
+  | nil => cases η
+  | @snoc ζ _ E entry ih =>
+    cases η with
+    | here =>
+      cases entry with
+      | «inductive» I =>
+        change ((((I.auxSorts a).params q).mapHead
+          ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf .here).headRank ≤ _
+        exact Expr.headRank_instSelf_liftSelf_le (.step .refl) .here (by simp [Head.rank])
+          _ ((I.auxSorts a).params_noSelf q)
+    | there η =>
+      specialize ih η
+      revert q
+      rw [Env.get]
+      generalize E.get η = ent at ih ⊢
+      cases ent with
+      | «inductive» I =>
+        intro q
+        change ((((I.auxSorts a).params q).mapHead
+          ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf
+          (η.map (.step .refl))).headRank ≤ _
+        rw [← Expr.map_instSelf, Expr.headRank_map]
+        exact ih q
+
+theorem Env.get_block_auxIhTele_headRank_le (E : Env ζ) (η : Head ζ (.inductive ι))
+    (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)) (f : Fin (ι.auxCtors a c).nIhs) :
+    (((((E.get η).block.auxSorts a).ctors c).ihTele f).instSelf η).headRank ≤ η.rank - 1 := by
+  induction E with
+  | nil => cases η
+  | @snoc ζ _ E entry ih =>
+    cases η with
+    | here =>
+      cases entry with
+      | «inductive» I =>
+        change (((((I.auxSorts a).ctors c).ihTele f).mapHead
+          ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf .here).headRank ≤ _
+        exact Ctx.headRank_instSelf_liftSelf_le (.step .refl) .here (by simp [Head.rank])
+          _ (((I.auxSorts a).ctors c).ihTele_noSelf f)
+    | there η =>
+      specialize ih η
+      rw [Env.get]
+      generalize E.get η = ent at ih ⊢
+      cases ent with
+      | «inductive» I =>
+        change (((((I.auxSorts a).ctors c).ihTele f).mapHead
+          ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf
+          (η.map (.step .refl))).headRank ≤ _
+        rw [← Ctx.map_instSelf, Ctx.headRank_map]
+        exact ih
+
+theorem Env.get_block_auxIhIndices_headRank_le (E : Env ζ) (η : Head ζ (.inductive ι))
+    (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)) (f : Fin (ι.auxCtors a c).nIhs)
+    (i : Fin (ι.allNindices ((ι.auxCtors a c).ihTarget f))) :
+    (((((E.get η).block.auxSorts a).ctors c).ihIndices f i).instSelf η).headRank ≤ η.rank - 1 := by
+  induction E with
+  | nil => cases η
+  | @snoc ζ _ E entry ih =>
+    cases η with
+    | here =>
+      cases entry with
+      | «inductive» I =>
+        change (((((I.auxSorts a).ctors c).ihIndices f i).mapHead
+          ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf .here).headRank ≤ _
+        exact Expr.headRank_instSelf_liftSelf_le (.step .refl) .here (by simp [Head.rank])
+          _ (((I.auxSorts a).ctors c).ihIndices_noSelf f i)
+    | there η =>
+      specialize ih η
+      rw [Env.get]
+      generalize E.get η = ent at ih ⊢
+      cases ent with
+      | «inductive» I =>
+        change (((((I.auxSorts a).ctors c).ihIndices f i).mapHead
+          ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf
+          (η.map (.step .refl))).headRank ≤ _
+        rw [← Expr.map_instSelf, Expr.headRank_map]
+        exact ih
 
 theorem Env.get_defValue_headRank_lt {nlevels : Nat} (E : Env ζ)
     (η : Head ζ (.const .def nlevels)) : (E.get η).defValue.headRank < η.rank := by
@@ -545,109 +787,268 @@ theorem Ctor.headRank_targetIndices_le (ctor : Ctor ζ ι s csig) (i : Fin (ι.n
   (Finset.le_sup (f := fun i => (ctor.targetIndices i).headRank) (Finset.mem_univ i)).trans
     ((le_max_right _ _).trans (le_max_right _ _))
 
-variable {arity : Nat} {target : Fin ι.nsorts} {fd : RecField ζ ι nfields arity target}
-  {ls : Fin ι.nlevels → Level ℓ} {σ : Subst ζ ℓ (ι.nparams + nfields) n}
+theorem Inductive.headRank_recursive_le (I : Inductive ζ ι) (s : Fin ι.nsorts)
+    (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields) :
+    ((I.ctors s c).recursive f).headRank ≤ I.headRank :=
+  ((I.ctors s c).headRank_recursive_le f).trans (I.headRank_ctors_le s c)
 
-theorem RecField.headRank_instantiatedTelescope_le (hfd : fd.headRank ≤ r)
-    (hσ : ∀ v, (σ v).headRank ≤ r) : (fd.instantiatedTelescope ls σ).headRank ≤ r :=
-  Ctx.headRank_substN_le σ (by simpa using fd.tele_headRank_le.trans hfd) hσ
+/-! ### Independent-Ceiling Rank Bounds (Lemma 3.5(3)) -/
 
-theorem RecField.headRank_instantiatedIndices_le (hfd : fd.headRank ≤ r)
-    (hσ : ∀ v, (σ v).headRank ≤ r) (i : Fin (ι.nindices target)) :
-    (fd.instantiatedIndices ls σ i).headRank ≤ r :=
-  Expr.headRank_subst_le _ _ r (by simpa using (fd.indices_headRank_le i).trans hfd)
-    (Subst.headRank_liftN_le hσ arity)
+section Ceiling
 
-theorem RecField.headRank_instantiatedType_le {η : Head ζ (.inductive ι)}
-    {ps : Fin ι.nparams → Expr ζ ℓ n} (hfd : fd.headRank ≤ r) (hη : η.rank - 1 ≤ r)
-    (hps : ∀ p, (ps p).headRank ≤ r) (hσ : ∀ v, (σ v).headRank ≤ r) :
-    (fd.instantiatedType η ls ps σ).headRank ≤ r := by
+variable {E : Env ζ} {η : Head ζ (.inductive ι)} {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
+  {ps : Fin ι.nparams → Expr ζ ℓ n} {ms : ι.SortIdx → Expr ζ ℓ n}
+
+theorem Env.headRank_auxParams_le (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
+    (a : Fin ι.nnested) (q : Fin ((E.get η).block.auxSorts a).containerSig.nparams) :
+    ((E.get η).block.auxParams η a ls ps q).headRank ≤ r :=
+  Expr.headRank_subst_le _ ps r
+    (by simpa using (E.get_block_auxParams_headRank_le η a q).trans hη) hps
+
+theorem Env.headRank_sortType_le (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
+    (s : ι.SortIdx) {is : Fin (ι.allNindices s) → Expr ζ ℓ n}
+    (his : ∀ i, (is i).headRank ≤ r) :
+    ((E.get η).block.sortType η s ls ps is).headRank ≤ r := by
+  cases s with
+  | inl s₀ => exact Expr.headRank_ind_le hη hps his
+  | inr a =>
+    exact Expr.headRank_ind_le
+      ((Nat.sub_le _ _).trans ((E.get_block_auxHead_rank_lt η a).le.trans hη))
+      (E.headRank_auxParams_le hη hps a)
+      fun i => his (i.cast ((E.get η).block.auxSorts a).nindices_eq)
+
+theorem Env.headRank_auxCtorTerm_le (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
+    (a : Fin ι.nnested) (c : Fin (ι.auxNctors a))
+    {fds : Fin (ι.auxCtors a c).ctorNfields → Expr ζ ℓ n}
+    {recFds : Fin (ι.auxCtors a c).ctorNrecFields → Expr ζ ℓ n}
+    (hfds : ∀ f, (fds f).headRank ≤ r) (hrecFds : ∀ f, (recFds f).headRank ≤ r) :
+    ((E.get η).block.auxCtorTerm η ls ps a c fds recFds).headRank ≤ r :=
+  Expr.headRank_ctor_le
+    ((Nat.sub_le _ _).trans ((E.get_block_auxHead_rank_lt η a).le.trans hη))
+    (E.headRank_auxParams_le hη hps a)
+    (fun _ => hfds _) (fun _ => hrecFds _)
+
+theorem Env.headRank_allIndexTele_le (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
+    (s : ι.SortIdx) :
+    (E.allIndexTele η ls s ps).headRank ≤ r := by
+  cases s with
+  | inl s₀ =>
+    exact Ctx.headRank_substN_le ps
+      (by simpa using (((E.get η).block.headRank_indices_le s₀).trans
+        ((E.get_block_headRank_lt η).le.trans hη))) hps
+  | inr a =>
+    rw [Env.allIndexTele, Ctx.headRank_castEnd]
+    exact Ctx.headRank_substN_le _
+      (by simpa using (((E.get ((E.get η).block.auxSorts a).head).block.headRank_indices_le _).trans
+        ((E.get_block_headRank_lt _).le.trans
+          ((Nat.sub_le _ _).trans ((E.get_block_auxHead_rank_lt η a).le.trans hη)))))
+      (E.headRank_auxParams_le hη hps a)
+
+theorem Env.headRank_allMotiveTele_le (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
+    (s : ι.SortIdx) :
+    (E.allMotiveTele η ls ps s).headRank ≤ r :=
+  max_le (E.headRank_allIndexTele_le hη hps s)
+    (E.headRank_sortType_le hη (fun p => by simpa using hps p) s fun _ => Expr.headRank_var_le _)
+
+theorem Env.headRank_allMotiveType_le (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
+    (s : ι.SortIdx) :
+    (E.allMotiveType η ls ps l s).headRank ≤ r := by
+  rw [Env.allMotiveType, Ctx.headRank_pi]
+  exact max_le (E.headRank_allMotiveTele_le hη hps s) (Nat.zero_le _)
+
+theorem Env.headRank_recField_instantiatedTelescope_le (hη : η.rank - 1 ≤ r)
+    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields)
+    {σ : Subst ζ ℓ (ι.nparams + (ι.ctors s c).nfields) n}
+    (hσ : ∀ v, (σ v).headRank ≤ r) :
+    ((((E.get η).block.ctors s c).recursive f).instantiatedTelescope ls σ).headRank ≤ r :=
+  Ctx.headRank_substN_le σ
+    (by simpa [RecField.headRank] using (((E.get η).block.headRank_recursive_le s c f).trans
+      ((E.get_block_headRank_lt η).le.trans hη))) hσ
+
+theorem Env.headRank_recField_instantiatedIndices_le (hη : η.rank - 1 ≤ r)
+    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields)
+    {σ : Subst ζ ℓ (ι.nparams + (ι.ctors s c).nfields) n}
+    (hσ : ∀ v, (σ v).headRank ≤ r)
+    (i : Fin (ι.allNindices ((ι.ctors s c).recursiveTarget f))) :
+    ((((E.get η).block.ctors s c).recursive f).instantiatedIndices η ls σ i).headRank ≤ r :=
+  Expr.headRank_subst_le _ _ r
+    (by simpa using (E.get_block_recField_indices_headRank_le η s c f i).trans hη)
+    (Subst.headRank_liftN_le hσ _)
+
+theorem Env.headRank_recField_instantiatedType_le (hη : η.rank - 1 ≤ r)
+    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields)
+    (hps : ∀ p, (ps p).headRank ≤ r)
+    {σ : Subst ζ ℓ (ι.nparams + (ι.ctors s c).nfields) n}
+    (hσ : ∀ v, (σ v).headRank ≤ r) :
+    ((((E.get η).block.ctors s c).recursive f).instantiatedType (E.get η).block η ls ps σ).headRank ≤ r := by
   rw [RecField.instantiatedType, Ctx.headRank_pi]
-  exact max_le (headRank_instantiatedTelescope_le hfd hσ)
-    (Expr.headRank_ind_le hη (fun p => by simpa using hps p) (headRank_instantiatedIndices_le hfd hσ))
+  exact max_le (E.headRank_recField_instantiatedTelescope_le hη s c f hσ)
+    (E.headRank_sortType_le hη (fun p => by simpa using hps p) _
+      (E.headRank_recField_instantiatedIndices_le hη s c f hσ))
 
-theorem RecField.headRank_ihType_le {ms : Fin ι.nsorts → Expr ζ ℓ n} {e : Expr ζ ℓ n}
-    (hfd : fd.headRank ≤ r) (hms : ∀ t, (ms t).headRank ≤ r) (hσ : ∀ v, (σ v).headRank ≤ r)
-    (he : e.headRank ≤ r) : (fd.ihType ls ms σ e).headRank ≤ r := by
+theorem Env.headRank_recField_ihType_le (hη : η.rank - 1 ≤ r)
+    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields)
+    (hms : ∀ t, (ms t).headRank ≤ r)
+    {σ : Subst ζ ℓ (ι.nparams + (ι.ctors s c).nfields) n}
+    (hσ : ∀ v, (σ v).headRank ≤ r) {e : Expr ζ ℓ n} (he : e.headRank ≤ r) :
+    ((((E.get η).block.ctors s c).recursive f).ihType η ls ms σ e).headRank ≤ r := by
   rw [RecField.ihType, Ctx.headRank_pi]
-  exact max_le (headRank_instantiatedTelescope_le hfd hσ)
-    (Expr.headRank_motiveResult_le (by simpa using hms target)
-      (headRank_instantiatedIndices_le hfd hσ) (by simpa using he))
+  exact max_le (E.headRank_recField_instantiatedTelescope_le hη s c f hσ)
+    (Expr.headRank_motiveResult_le (by simpa using hms _)
+      (E.headRank_recField_instantiatedIndices_le hη s c f hσ) (by simpa using he))
 
-variable {I : Inductive ζ ι} {η : Head ζ (.inductive ι)} {l : Level ℓ}
-  {c : Fin (ι.nctors s)} {ps : Fin ι.nparams → Expr ζ ℓ n} {ms : Fin ι.nsorts → Expr ζ ℓ n}
-  (hI : I.headRank ≤ r) (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
-  (hms : ∀ t, (ms t).headRank ≤ r)
+theorem Env.headRank_auxCtor_instantiatedIhTele_le (hη : η.rank - 1 ≤ r)
+    (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)) (f : Fin (ι.auxCtors a c).nIhs)
+    {σ : Subst ζ ℓ (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields) n}
+    (hσ : ∀ v, (σ v).headRank ≤ r) :
+    ((((E.get η).block.auxSorts a).ctors c).instantiatedIhTele η ls σ f).headRank ≤ r :=
+  Ctx.headRank_substN_le σ
+    (by simpa using (E.get_block_auxIhTele_headRank_le η a c f).trans hη) hσ
 
-include hI
+theorem Env.headRank_auxCtor_instantiatedIhIndices_le (hη : η.rank - 1 ≤ r)
+    (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)) (f : Fin (ι.auxCtors a c).nIhs)
+    {σ : Subst ζ ℓ (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields) n}
+    (hσ : ∀ v, (σ v).headRank ≤ r)
+    (i : Fin (ι.allNindices ((ι.auxCtors a c).ihTarget f))) :
+    ((((E.get η).block.auxSorts a).ctors c).instantiatedIhIndices η ls σ f i).headRank ≤ r :=
+  Expr.headRank_subst_le _ _ r
+    (by simpa using (E.get_block_auxIhIndices_headRank_le η a c f i).trans hη)
+    (Subst.headRank_liftN_le hσ _)
 
-theorem Inductive.headRank_recursive_le (f : Fin (ι.ctors s c).nrecFields) :
-    ((I.ctors s c).recursive f).headRank ≤ r :=
-  ((I.ctors s c).headRank_recursive_le f).trans ((I.headRank_ctors_le s c).trans hI)
+theorem Env.headRank_auxCtor_ihTypeWith_le (hη : η.rank - 1 ≤ r)
+    (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)) (f : Fin (ι.auxCtors a c).nIhs)
+    (hps : ∀ p, (ps p).headRank ≤ r) (hms : ∀ t, (ms t).headRank ≤ r)
+    {fds : Fin (ι.auxCtors a c).ctorNfields → Expr ζ ℓ n}
+    {recFds : Fin (ι.auxCtors a c).ctorNrecFields → Expr ζ ℓ n}
+    (hfds : ∀ g, (fds g).headRank ≤ r) (hrecFds : ∀ g, (recFds g).headRank ≤ r) :
+    ((((E.get η).block.auxSorts a).ctors c).ihTypeWith η ls ps ms fds recFds f).headRank ≤ r := by
+  rw [AuxCtor.ihTypeWith, Ctx.headRank_pi]
+  have hσ := Fin.headRank_append_le (Fin.headRank_append_le hps hfds) hrecFds
+  exact max_le (E.headRank_auxCtor_instantiatedIhTele_le hη a c f hσ)
+    (Expr.headRank_motiveResult_le (by simpa using hms _)
+      (E.headRank_auxCtor_instantiatedIhIndices_le hη a c f hσ)
+      (by simpa using Fin.headRank_append_le hfds hrecFds _))
 
-include hps in
-theorem Inductive.headRank_indexTele_le : (I.indexTele ls s ps).headRank ≤ r :=
-  Ctx.headRank_substN_le ps (by simpa using (I.headRank_indices_le s).trans hI) hps
-
-include hη hps in
-theorem Inductive.headRank_motiveTele_le : (I.motiveTele η ls ps s).headRank ≤ r :=
-  max_le (headRank_indexTele_le hI hps)
-    (Expr.headRank_ind_le hη (fun p => by simpa using hps p) fun _ => Expr.headRank_var_le _)
-
-include hη hps in
-theorem Inductive.headRank_motiveType_le : (I.motiveType η ls ps l s).headRank ≤ r := by
-  rw [Inductive.motiveType, Ctx.headRank_pi]
-  exact max_le (headRank_motiveTele_le hI hη hps) (Nat.zero_le _)
-
-include hη hps in
-theorem Inductive.headRank_fieldTele_le : ((I.ctors s c).fieldTele η ls ps).headRank ≤ r := by
+theorem Env.headRank_primaryFieldTele_le (hη : η.rank - 1 ≤ r)
+    (hps : ∀ p, (ps p).headRank ≤ r) (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
+    (((E.get η).block.ctors s c).fieldTele (E.get η).block η ls ps).headRank ≤ r := by
   refine Ctx.headRank_append_le (Ctx.headRank_substN_le ps ?_ hps) ?_
-  · simpa using ((I.ctors s c).headRank_ordinaryTeleAux_le _ _).trans ((I.headRank_ctors_le s c).trans hI)
-  · exact Ctx.headRank_ofTypes_le fun f => RecField.headRank_instantiatedType_le
-      (headRank_recursive_le hI _) hη (fun p => by simpa using hps p)
-      (Fin.headRank_append_le (fun p => by simpa using hps p)
-        fun _ => by simp! [Expr.boundVars])
+  · simpa using (((E.get η).block.ctors s c).headRank_ordinaryTeleAux_le _ _).trans
+      (((E.get η).block.headRank_ctors_le s c).trans ((E.get_block_headRank_lt η).le.trans hη))
+  · exact Ctx.headRank_ofTypes_le fun f =>
+      E.headRank_recField_instantiatedType_le hη s c f
+        (fun p => by simpa using hps p)
+        (Fin.headRank_append_le (fun p => by simpa using hps p)
+          fun _ => by simp! [Expr.boundVars])
 
-include hη hps hms in
-theorem Inductive.headRank_caseFnType_le : (I.caseFnType η ls ps ms s c).headRank ≤ r := by
-  have hparams (p : Fin ι.nparams) : ((ι.ctors s c).fieldParams ps p).headRank ≤ r := by
-    simpa [CtorSig.fieldParams] using hps p
-  have hsubst (v : Fin (ι.nparams + (ι.ctors s c).nfields)) :
-      (Fin.append ((ι.ctors s c).fieldParams ps) (ι.ctors s c).fieldOrdinary v).headRank ≤ r :=
-    Fin.headRank_append_le hparams (fun _ => by simp! [CtorSig.fieldOrdinary]) v
-  have hcase (v : Fin (ι.nparams + (ι.ctors s c).nfields)) :
-      (Fin.append ((ι.ctors s c).caseParams ps) (ι.ctors s c).caseOrdinary v).headRank ≤ r :=
-    Fin.headRank_append_le (fun p => by simpa [CtorSig.caseParams] using hparams p)
-      (fun _ => by simp! [CtorSig.caseOrdinary, CtorSig.fieldOrdinary]) v
-  have hindex (i : Fin (ι.nindices s)) :
-      ((I.ctors s c).targetIndex ls ((ι.ctors s c).caseParams ps) (ι.ctors s c).caseOrdinary i).headRank ≤
-        r := by
-    refine Expr.headRank_subst_le _ _ r ?_ hcase
-    simpa using ((I.ctors s c).headRank_targetIndices_le i).trans ((I.headRank_ctors_le s c).trans hI)
-  have hih (f : Fin (ι.ctors s c).nrecFields) : ((I.ctors s c).ihType ls ps ms f).headRank ≤ r := by
-    unfold Ctor.ihType Ctor.ihTypeWith
-    exact RecField.headRank_ihType_le (headRank_recursive_le hI f) (fun t => by simpa using hms t) hsubst
+theorem Env.headRank_allFieldTele_le (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
+    (s : ι.SortIdx) (c : Fin (ι.allNctors s)) :
+    (E.allFieldTele η ls ps s c).headRank ≤ r := by
+  cases s with
+  | inl s₀ => exact E.headRank_primaryFieldTele_le hη hps s₀ c
+  | inr a =>
+    rw [Env.allFieldTele, Ctx.headRank_castEnd]
+    exact E.headRank_primaryFieldTele_le
+      ((Nat.sub_le _ _).trans ((E.get_block_auxHead_rank_lt η a).le.trans hη))
+      (E.headRank_auxParams_le hη hps a) _ _
+
+theorem Env.headRank_allTargetIndex_le (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
+    (s : ι.SortIdx) (c : Fin (ι.allNctors s))
+    {fds : Fin (ι.allCtorNfields s c) → Expr ζ ℓ n}
+    (hfds : ∀ f, (fds f).headRank ≤ r) (i : Fin (ι.allNindices s)) :
+    (E.allTargetIndex η ls ps s c fds i).headRank ≤ r := by
+  cases s with
+  | inl s₀ =>
+    refine Expr.headRank_subst_le _ _ r ?_ (Fin.headRank_append_le hps hfds)
+    simpa using (((E.get η).block.ctors s₀ c).headRank_targetIndices_le i).trans
+      (((E.get η).block.headRank_ctors_le s₀ c).trans ((E.get_block_headRank_lt η).le.trans hη))
+  | inr a =>
+    refine Expr.headRank_subst_le _ _ r ?_
+      (Fin.headRank_append_le (E.headRank_auxParams_le hη hps a) fun f => hfds _)
+    simpa using (((E.get ((E.get η).block.auxSorts a).head).block.ctors _ _).headRank_targetIndices_le _).trans
+      ((((E.get ((E.get η).block.auxSorts a).head).block.headRank_ctors_le _ _)).trans
+        ((E.get_block_headRank_lt _).le.trans
+          ((Nat.sub_le _ _).trans ((E.get_block_auxHead_rank_lt η a).le.trans hη))))
+
+theorem Env.headRank_allIhTele_le (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
+    (hms : ∀ t, (ms t).headRank ≤ r) (s : ι.SortIdx) (c : Fin (ι.allNctors s)) :
+    (E.allIhTele η ls ps ms s c).headRank ≤ r := by
+  cases s with
+  | inl s₀ =>
+    refine Ctx.headRank_ofTypes_le fun f => ?_
+    rw [Ctor.ihType]
+    exact E.headRank_recField_ihType_le hη s₀ c f (fun t => by simpa using hms t)
+      (Fin.headRank_append_le (fun p => by simpa [CtorSig.fieldParams] using hps p)
+        fun _ => by simp! [CtorSig.fieldOrdinary])
       (Expr.headRank_var_le _)
-  rw [Inductive.caseFnType, Ctx.headRank_pi]
-  refine max_le (Ctx.headRank_append_le (headRank_fieldTele_le hI hη hps)
-    (Ctx.headRank_ofTypes_le fun f => hih _)) (Expr.headRank_motiveResult_le (by simpa using hms s) hindex
-      (Expr.headRank_ctor_le hη (fun p => by simpa [CtorSig.caseParams] using hparams p)
-        (fun _ => by simp! [CtorSig.caseOrdinary, CtorSig.fieldOrdinary])
-        fun _ => by simp! [CtorSig.caseRecursive, CtorSig.fieldRecursive]))
+  | inr a =>
+    exact Ctx.headRank_ofTypes_le fun f =>
+      E.headRank_auxCtor_ihTypeWith_le hη a c f
+        (fun p => by simpa [AuxCtorSig.fieldParams] using hps p)
+        (fun t => by simpa using hms t)
+        (fun _ => by simp! [AuxCtorSig.fieldOrdinary])
+        (fun _ => by simp! [AuxCtorSig.fieldRecursive])
 
-include hη in
-theorem Inductive.headRank_recrTele_le : (I.recrTele η s ls l).headRank ≤ r := by
+theorem Env.headRank_allCaseTele_le (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
+    (hms : ∀ t, (ms t).headRank ≤ r) (s : ι.SortIdx) (c : Fin (ι.allNctors s)) :
+    (E.allCaseTele η ls ps ms s c).headRank ≤ r :=
+  Ctx.headRank_append_le (E.headRank_allFieldTele_le hη hps s c)
+    (E.headRank_allIhTele_le hη hps hms s c)
+
+theorem Env.headRank_allCaseType_le (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
+    (hms : ∀ t, (ms t).headRank ≤ r) (s : ι.SortIdx) (c : Fin (ι.allNctors s)) :
+    (E.allCaseType η ls ps ms s c).headRank ≤ r := by
+  cases s with
+  | inl s₀ =>
+    exact Expr.headRank_motiveResult_le (by simpa using hms (.inl s₀))
+      (fun i => E.headRank_allTargetIndex_le hη
+        (fun p => by simpa [CtorSig.caseParams, CtorSig.fieldParams] using hps p) (.inl s₀) c
+        (fun _ => by simp! [CtorSig.caseOrdinary, CtorSig.fieldOrdinary]) i)
+      (Expr.headRank_ctor_le hη
+        (fun p => by simpa [CtorSig.caseParams, CtorSig.fieldParams] using hps p)
+        (fun _ => by simp! [CtorSig.caseOrdinary, CtorSig.fieldOrdinary])
+        (fun _ => by simp! [CtorSig.caseRecursive, CtorSig.fieldRecursive]))
+  | inr a =>
+    exact Expr.headRank_motiveResult_le (by simpa using hms (.inr a))
+      (fun i => E.headRank_allTargetIndex_le hη
+        (fun p => by simpa [AuxCtorSig.caseParams, AuxCtorSig.fieldParams] using hps p) (.inr a) c
+        (fun _ => by simp! [AuxCtorSig.caseOrdinary, AuxCtorSig.fieldOrdinary]) i)
+      (E.headRank_auxCtorTerm_le hη
+        (fun p => by simpa [AuxCtorSig.caseParams, AuxCtorSig.fieldParams] using hps p) a c
+        (fun _ => by simp! [AuxCtorSig.caseOrdinary, AuxCtorSig.fieldOrdinary])
+        (fun _ => by simp! [AuxCtorSig.caseRecursive, AuxCtorSig.fieldRecursive]))
+
+theorem Env.headRank_allCaseFnType_le (hη : η.rank - 1 ≤ r) (hps : ∀ p, (ps p).headRank ≤ r)
+    (hms : ∀ t, (ms t).headRank ≤ r) (s : ι.SortIdx) (c : Fin (ι.allNctors s)) :
+    (E.allCaseFnType η ls ps ms s c).headRank ≤ r := by
+  rw [Env.allCaseFnType, Ctx.headRank_pi]
+  exact max_le (E.headRank_allCaseTele_le hη hps hms s c)
+    (E.headRank_allCaseType_le hη hps hms s c)
+
+theorem Env.headRank_allRecrTele_le (hη : η.rank - 1 ≤ r) (s : ι.SortIdx) :
+    (E.allRecrTele η s ls l).headRank ≤ r := by
   refine max_le (Ctx.headRank_append_le (Ctx.headRank_append_le (Ctx.headRank_append_le
-    (by simpa using I.headRank_params_le.trans hI) ?_) ?_) ?_) ?_
-  · exact Ctx.headRank_ofTypes_le fun t =>
-      headRank_motiveType_le hI hη fun _ => Expr.headRank_var_le _
+    (Ctx.headRank_append_le (Ctx.headRank_append_le
+      (by simpa using ((E.get η).block.headRank_params_le.trans
+        ((E.get_block_headRank_lt η).le.trans hη))) ?_) ?_) ?_) ?_) ?_) ?_
+  · exact Ctx.headRank_ofTypes_le fun s₀ =>
+      E.headRank_allMotiveType_le hη (fun _ => Expr.headRank_var_le _) (.inl s₀)
+  · exact Ctx.headRank_ofTypes_le fun a =>
+      E.headRank_allMotiveType_le hη (fun _ => Expr.headRank_var_le _) (.inr a)
   · refine Ctx.headRank_ofTypes_le fun tag => ?_
-    obtain ⟨⟨t, c⟩, rfl⟩ : ∃ point, Fin.encodeSigma ι.nctors point = tag :=
-      ⟨_, Fin.encodeSigma_decodeSigma ..⟩
-    exact headRank_caseFnType_le hI hη (fun _ => Expr.headRank_var_le _)
-      fun _ => Expr.headRank_var_le _
-  · exact headRank_indexTele_le hI fun _ => Expr.headRank_var_le _
-  · exact Expr.headRank_ind_le hη (fun p => by simp!) fun _ => Expr.headRank_var_le _
+    cases Fin.decodeSigma ι.nctors tag with
+    | mk s₀ c =>
+      exact E.headRank_allCaseFnType_le hη (fun _ => Expr.headRank_var_le _)
+        (fun t => by cases t <;> exact Expr.headRank_var_le _) (.inl s₀) c
+  · refine Ctx.headRank_ofTypes_le fun tag => ?_
+    cases Fin.decodeSigma ι.auxNctors tag with
+    | mk a c =>
+      exact E.headRank_allCaseFnType_le hη (fun _ => Expr.headRank_var_le _)
+        (fun t => by cases t <;> exact Expr.headRank_var_le _) (.inr a) c
+  · exact E.headRank_allIndexTele_le hη (fun _ => Expr.headRank_var_le _) s
+  · exact E.headRank_sortType_le hη (fun _ => by simp!) s fun _ => Expr.headRank_var_le _
+
+end Ceiling
 
 end RecursorRank
 

@@ -207,7 +207,7 @@ impl MsgData {
         match self {
             MsgData::UniverseConstraint { entry, .. } => matches!(
                 entry.origin.as_ref(),
-                super::PostponedOrigin::Lean { context, .. } if !lean_rt::obj::is_scalar(context.borrow().raw()),
+                super::PostponedOrigin::Lean { context, .. } if context.borrow().get().is_some(),
             ),
             MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.has_lean_universe_context(),
             MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().any(MsgData::has_lean_universe_context),

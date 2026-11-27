@@ -11,7 +11,7 @@ import Metalean.Syntax.Substitution
 
 @[expose] public section
 
-namespace Metalean.Defeq
+namespace Metalean.DefeqR
 
 variable {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n}
   {e t t₁ α r β f a α₂ r₂ β₂ f₂ h₂ a₂ : Expr ζ ℓ n}
@@ -91,7 +91,7 @@ theorem const_inv {kind nlevels}
     hgen (Or.inl rfl)
   intro n Γ e₁ e₂ t he h
   induction h with
-  | delta htype _ _ ih =>
+  | delta htype _ _ _ ih =>
     rcases he with he | he
     · cases he
       exact .ofDefEq htype
@@ -108,13 +108,15 @@ section Inductive
 
 variable {ι : IndSig} {η : Head ζ (.inductive ι)}
   {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
+  {sAll : ι.SortIdx}
   {ls : Fin ι.nlevels → Level ℓ}
   {ps₂ : Fin ι.nparams → Expr ζ ℓ n}
   {is₂ : Fin (ι.nindices s) → Expr ζ ℓ n}
+  {isAll₂ : Fin (ι.allNindices sAll) → Expr ζ ℓ n}
   {fds₂ : Fin (ι.ctors s c).nfields → Expr ζ ℓ n}
   {recFds₂ : Fin (ι.ctors s c).nrecFields → Expr ζ ℓ n}
-  {ms₂ : Fin ι.nsorts → Expr ζ ℓ n}
-  {mins₂ : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ ℓ n}
+  {ms₂ : ι.SortIdx → Expr ζ ℓ n}
+  {mins₂ : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n}
   {maj₂ : Expr ζ ℓ n}
 
 theorem ctor_inv :
@@ -130,7 +132,7 @@ theorem ctor_inv :
             fds₁ (previous.castLE f.isLt.le))) ∧
       (∀ f, E[Γ] ⊢ recFds₁ f ≡ recFds₂ f :
         (((E.get η).block.ctors s c).recursive f).instantiatedType
-          η ls ps₁
+          (E.get η).block η ls ps₁
           (Fin.append ps₁ fds₁)) ∧
       E[Γ] ⊢ .ind η s ls ps₁
           (fun i => ((E.get η).block.ctors s c).targetIndex
@@ -159,7 +161,7 @@ theorem ctor_inv :
               fds₁ (previous.castLE f.isLt.le))) ∧
         (∀ f, E[Γ] ⊢ recFds₁ f ≡ recFds₂ f :
           (((E.get η).block.ctors s c).recursive f).instantiatedType
-            η ls ps₁
+            (E.get η).block η ls ps₁
             (Fin.append ps₁ fds₁)) ∧
         E[Γ] ⊢ .ind η s ls ps₁
             (fun i => ((E.get η).block.ctors s c).targetIndex
@@ -191,57 +193,58 @@ theorem ctor_inv :
   | _ => rigid he
 
 theorem recr_inv :
-    E[Γ] ⊢ .recr η s ls l ps₂ ms₂ mins₂ is₂ maj₂ : t →
+    E[Γ] ⊢ .recr η sAll ls l ps₂ ms₂ mins₂ isAll₂ maj₂ : t →
     ∃ (ps₁ : Fin ι.nparams → Expr ζ ℓ n)
-      (ms₁ : Fin ι.nsorts → Expr ζ ℓ n)
-      (mins₁ : (s : Fin ι.nsorts) →
-        Fin (ι.nctors s) → Expr ζ ℓ n)
-      (is₁ : Fin (ι.nindices s) → Expr ζ ℓ n)
+      (ms₁ : ι.SortIdx → Expr ζ ℓ n)
+      (mins₁ : (t : ι.SortIdx) →
+        Fin (ι.allNctors t) → Expr ζ ℓ n)
+      (is₁ : Fin (ι.allNindices sAll) → Expr ζ ℓ n)
       (maj₁ : Expr ζ ℓ n),
       (E.get η).block.RecAllowed ls l ∧
       (∀ p, E[Γ] ⊢ ps₁ p ≡ ps₂ p :
         (E.get η).block.paramType ls ps₁ p) ∧
-      (∀ s, E[Γ] ⊢ ms₁ s ≡ ms₂ s :
-        (E.get η).block.motiveType η ls ps₁ l s) ∧
-      (∀ s c,
-        E[Γ] ⊢ mins₁ s c ≡ mins₂ s c :
-          (E.get η).block.caseFnType η ls ps₁ ms₁ s c) ∧
-      (∀ i, E[Γ] ⊢ is₁ i ≡ is₂ i :
-        (E.get η).block.indexType ls s ps₁ is₁ i) ∧
-      E[Γ] ⊢ maj₁ ≡ maj₂ : .ind η s ls ps₁ is₁ ∧
-      E[Γ] ⊢ Inductive.motiveResult (ms₁ s) is₁ maj₁ ≡
-        Inductive.motiveResult (ms₂ s) is₂ maj₂ : .sort l ∧
+      (∀ t, E[Γ] ⊢ ms₁ t ≡ ms₂ t :
+        E.allMotiveType η ls ps₁ l t) ∧
+      (∀ t c,
+        E[Γ] ⊢ mins₁ t c ≡ mins₂ t c :
+          E.allCaseFnType η ls ps₁ ms₁ t c) ∧
+      (∀ i, E[Γ] ⊢ is₁ i ≡ isAll₂ i :
+        E.allIndexType η ls sAll ps₁ is₁ i) ∧
+      E[Γ] ⊢ maj₁ ≡ maj₂ : (E.get η).block.sortType η sAll ls ps₁ is₁ ∧
+      E[Γ] ⊢ Inductive.motiveResult (ms₁ sAll) is₁ maj₁ ≡
+        Inductive.motiveResult (ms₂ sAll) isAll₂ maj₂ : .sort l ∧
       E[Γ] ⊢ t ≡
-        Inductive.motiveResult (ms₁ s) is₁ maj₁ typ := by
+        Inductive.motiveResult (ms₁ sAll) is₁ maj₁ typ := by
   suffices hgen : ∀ {n : Nat} {Γ : Ctx ζ ℓ 0 n} {e₁ e₂ t : Expr ζ ℓ n}
-      {ps₂ : Fin ι.nparams → Expr ζ ℓ n} {ms₂ : Fin ι.nsorts → Expr ζ ℓ n}
-      {mins₂ : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ ℓ n}
-      {is₂ : Fin (ι.nindices s) → Expr ζ ℓ n} {maj₂ : Expr ζ ℓ n},
-      e₁ = .recr η s ls l ps₂ ms₂ mins₂ is₂ maj₂ ∨ e₂ = .recr η s ls l ps₂ ms₂ mins₂ is₂ maj₂ →
+      {ps₂ : Fin ι.nparams → Expr ζ ℓ n} {ms₂ : ι.SortIdx → Expr ζ ℓ n}
+      {mins₂ : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n}
+      {isAll₂ : Fin (ι.allNindices sAll) → Expr ζ ℓ n} {maj₂ : Expr ζ ℓ n},
+      e₁ = .recr η sAll ls l ps₂ ms₂ mins₂ isAll₂ maj₂ ∨
+        e₂ = .recr η sAll ls l ps₂ ms₂ mins₂ isAll₂ maj₂ →
       E[Γ] ⊢ e₁ ≡ e₂ : t →
       ∃ (ps₁ : Fin ι.nparams → Expr ζ ℓ n)
-        (ms₁ : Fin ι.nsorts → Expr ζ ℓ n)
-        (mins₁ : (s : Fin ι.nsorts) →
-          Fin (ι.nctors s) → Expr ζ ℓ n)
-        (is₁ : Fin (ι.nindices s) → Expr ζ ℓ n)
+        (ms₁ : ι.SortIdx → Expr ζ ℓ n)
+        (mins₁ : (t : ι.SortIdx) →
+          Fin (ι.allNctors t) → Expr ζ ℓ n)
+        (is₁ : Fin (ι.allNindices sAll) → Expr ζ ℓ n)
         (maj₁ : Expr ζ ℓ n),
         (E.get η).block.RecAllowed ls l ∧
         (∀ p, E[Γ] ⊢ ps₁ p ≡ ps₂ p :
           (E.get η).block.paramType ls ps₁ p) ∧
-        (∀ s, E[Γ] ⊢ ms₁ s ≡ ms₂ s :
-          (E.get η).block.motiveType η ls ps₁ l s) ∧
-        (∀ s c,
-          E[Γ] ⊢ mins₁ s c ≡ mins₂ s c :
-            (E.get η).block.caseFnType η ls ps₁ ms₁ s c) ∧
-        (∀ i, E[Γ] ⊢ is₁ i ≡ is₂ i :
-          (E.get η).block.indexType ls s ps₁ is₁ i) ∧
-        E[Γ] ⊢ maj₁ ≡ maj₂ : .ind η s ls ps₁ is₁ ∧
-        E[Γ] ⊢ Inductive.motiveResult (ms₁ s) is₁ maj₁ ≡
-          Inductive.motiveResult (ms₂ s) is₂ maj₂ : .sort l ∧
+        (∀ t, E[Γ] ⊢ ms₁ t ≡ ms₂ t :
+          E.allMotiveType η ls ps₁ l t) ∧
+        (∀ t c,
+          E[Γ] ⊢ mins₁ t c ≡ mins₂ t c :
+            E.allCaseFnType η ls ps₁ ms₁ t c) ∧
+        (∀ i, E[Γ] ⊢ is₁ i ≡ isAll₂ i :
+          E.allIndexType η ls sAll ps₁ is₁ i) ∧
+        E[Γ] ⊢ maj₁ ≡ maj₂ : (E.get η).block.sortType η sAll ls ps₁ is₁ ∧
+        E[Γ] ⊢ Inductive.motiveResult (ms₁ sAll) is₁ maj₁ ≡
+          Inductive.motiveResult (ms₂ sAll) isAll₂ maj₂ : .sort l ∧
         E[Γ] ⊢ t ≡
-          Inductive.motiveResult (ms₁ s) is₁ maj₁ typ from
+          Inductive.motiveResult (ms₁ sAll) is₁ maj₁ typ from
     hgen (Or.inl rfl)
-  intro n Γ e₁ e₂ t ps₂ ms₂ mins₂ is₂ maj₂ he h
+  intro n Γ e₁ e₂ t ps₂ ms₂ mins₂ isAll₂ maj₂ he h
   induction h with
   | recrDF hallowed hps hms hmins his hmaj hresult =>
     rcases he with he | he <;> cases he
@@ -430,7 +433,7 @@ theorem quotLift_prem :
     exact ⟨α₁, r₁, β₁, f₁, h₁, a₁, hα,
       hr, hβ, he, hcompat, ha,
       (TypeEq.ofDefEq ht).symm.trans hT⟩
-  | quotIota hα hr hβ he hcompat ha _ _ _ _ _ _ _ _ _ ih =>
+  | quotIota hα hr hβ he hcompat ha _ _ _ _ _ _ _ _ _ _ ih =>
     rcases he with he | he
     · cases he
       exact ⟨_, _, _, _, _, _,
@@ -507,7 +510,7 @@ theorem app_inv :
     hgen (Or.inl rfl)
   intro n Γ e₁ e₂ t f e hd h
   induction h with
-  | etaStruct _ _ _ _ _ ih _ =>
+  | etaStruct _ _ _ _ _ _ ih _ =>
     rcases hd with hd | hd
     · simp [Inductive.IsStructure.rebuildTerm] at hd
     · exact ih (Or.inl hd)
@@ -556,7 +559,7 @@ theorem letE_inv {v : Expr ζ ℓ n} :
     · cases he
       exact ⟨_, ⟨_, ht⟩, hv, hbody, .ofDefEq htype⟩
     · exact ihresult (Or.inl he) hΓ
-  | etaStruct _ _ _ _ _ ih _ =>
+  | etaStruct _ _ _ _ _ _ ih _ =>
     rcases he with he | he
     · simp [Inductive.IsStructure.rebuildTerm] at he
     · exact ih (Or.inl he) hΓ
@@ -582,7 +585,7 @@ theorem lam_inv :
   | var | sortDF | constDF | indDF | ctorDF | recrDF | appDF | forallEDF
   | quotDF | quotMkDF | quotLiftDF | quotIndDF | quotIota | delta =>
     simp_all
-  | etaStruct _ _ _ _ _ ih _ =>
+  | etaStruct _ _ _ _ _ _ ih _ =>
     rcases he with he | he
     · simp [Inductive.IsStructure.rebuildTerm] at he
     · exact ih (Or.inl he) hΓ
@@ -615,7 +618,7 @@ theorem lam_inv :
         rwa [Expr.inst_wkFrom_last] at he'
       exact ⟨t', he', .ofDefEq (forallEDF ht₁ ht' ht')⟩
     · exact ih (Or.inl he) hΓ
-  | trans | proofIrrel | iota => rigid he
+  | trans | proofIrrel | iota | auxIota => rigid he
 
 section QuotTyped
 
@@ -662,5 +665,14 @@ theorem quotInd_typed :
     (TypeEq.ofDefEq hquot).conv ha.right⟩
 
 end QuotTyped
+
+end Metalean.DefeqR
+
+namespace Metalean.Defeq
+
+export DefeqR (var_inv sort_inv forallE_ty_inv const_inv ctor_inv recr_inv ind_inv
+  quot_inv quotInd_prem quotMk_prem quotLift_prem quotMk_inv quotLift_inv
+  forallE_inv quot_formation_inv app_inv letE_inv lam_inv
+  quotMk_typed quotLift_typed quotInd_typed)
 
 end Metalean.Defeq
