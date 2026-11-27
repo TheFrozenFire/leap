@@ -60,6 +60,11 @@ pub fn lean_name<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
     o
 }
 
+/// An owned reference to the Lean name of `n` held in the host's name cache.
+pub(super) fn lean_name_owned<C: Core>(h: &mut MetaHost<C>, n: Name) -> Obj<lean_rt::views::Name> {
+    unsafe { Ref::from_raw(lean_name(h, n)).cast::<lean_rt::views::Name>() }.to_owned()
+}
+
 /// The size of `MetaHost`'s name memos, direct-mapped tables: 4096 entries each.
 pub(super) const NAME_MEMO_BITS: u32 = 12;
 
