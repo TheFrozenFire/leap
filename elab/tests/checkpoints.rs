@@ -290,6 +290,12 @@ fn auto_try_message_goal() {
     check_project(&[("CompPoly", include_str!("fixtures/auto_try_message_goal.lean"))]);
 }
 
+/// The proof of an async theorem records the body and its binders under `AsyncBodyInfo`.
+#[test]
+fn async_proof_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/async_proof_info.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]

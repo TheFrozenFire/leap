@@ -928,7 +928,8 @@ impl<C: Core> Elab<C> {
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)), all: el.all, partial: false },
         };
         // An asynchronous theorem's outer registration uses the command's option.
-        let export = if el.kind == super::decl::DeclKind::Theorem && self.branch_decls.contains(&name) {
+        let async_theorem = el.kind == super::decl::DeclKind::Theorem && self.branch_decls.contains(&name);
+        let export = if async_theorem {
             self.private_decl_export(name).unwrap_or(el.exported)
         } else {
             el.exported
@@ -1012,7 +1013,9 @@ impl<C: Core> Elab<C> {
                         self.add_doc_comment(*name, doc.clone(), binders.clone())?;
                     }
                     self.apply_decl_attrs_at(*name, attrs, true)?;
-                    if let Some((cmd, _)) = source(*name) {
+                    if let Some((cmd, _)) = source(*name)
+                        && !(async_theorem && *name == names[0])
+                    {
                         let selection = self.declaration_selection_ref(&cmd.arg(1));
                         self.add_decl_binder_info(&selection, *name, true)?;
                     }
