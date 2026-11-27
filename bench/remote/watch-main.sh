@@ -49,7 +49,8 @@ spend() {
   [ "$(date -u +%H)" -ge 3 ] || python3 -B "$repo/bench/remote/spend.py" "$(date -ud yesterday +%F)" > /dev/null || true
 }
 
-# mathlib_check: the Mathlib check (mathlib-check-lane.py, as user unit mathlib-check) of origin/main's head, when none
+# mathlib_check: the Mathlib check (mathlib-check-lane.py, as user unit mathlib-check; isolated, -I, so that
+# bench/remote's bisect.py does not stand in for the standard library's) of origin/main's head, when none
 # runs and the last one checked another head (heads that come meanwhile are skipped, not queued); while the day's Boat
 # spend runs above $72 a day (spend.py's table), only when the head is two landings or more past the last one checked.
 mathlib_check() {
@@ -64,7 +65,7 @@ mathlib_check() {
     return 0
   fi
   systemd-run --user --unit=mathlib-check --collect -q -p RuntimeMaxSec=14400 -E PATH="$PATH" -E HOME="$HOME" \
-    python3 -B "$repo/bench/remote/mathlib-check-lane.py" "$head" || true
+    python3 -I -B "$repo/bench/remote/mathlib-check-lane.py" "$head" || true
 }
 
 main() {
