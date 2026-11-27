@@ -370,7 +370,7 @@ impl StructuredMessage {
         let options = deferred.inherited.with(|| options::caller_scope(rt, &deferred.options))?;
         let environment = env::own_diagnostic_environment(rt, deferred.environment.clone(), deferred.module, &ctx.auxiliary)?;
         let namespace = env::State(syntax::lean_name(&mut rt.host, deferred.namespace));
-        let opens = env::State(super::scopes::open_decls(&mut rt.host, &deferred.opens));
+        let opens = env::State(super::scopes::open_decls(&mut rt.host, &deferred.opens).into_raw());
         let reference = env::State(syntax::to_lean(&mut rt.host, &deferred.reference));
         let pending = Captured {
             file: deferred.file.clone(),

@@ -329,7 +329,7 @@ pub struct MetaHost<C: Core> {
     /// owned, with the variables they were made from (`frame::section_variables`).
     section_vars: Option<((Vec<crate::syntax::Syntax>, Vec<crate::name::Name>), [O; 2])>,
     /// The scopes around the native current one as Lean's list, for the scope stack of `Elab::scope_generation`.
-    outer_scopes: Option<(u64, O)>,
+    outer_scopes: Option<(u64, Obj<lean_rt::view::List<lean_rt::views::CommandScope>>)>,
     scope_frame: Option<scopes::CommandFrame>,
     /// Function ids of the closures making up `Macro.Methods`.
     macro_methods: [u32; 5],
@@ -2031,7 +2031,7 @@ impl<C: Core> Meta<C> {
             if is_scalar(scopes) {
                 scope_frame.restore(rt.elab());
             } else {
-                let applied = scopes::set_native(rt, ctor_get(scopes, 0))
+                let applied = scopes::set_native(rt, Ref::from_raw(ctor_get(scopes, 0)).cast())
                     .map_err(tr).and_then(|r| r.map_err(|e| format!("{e:?}")));
                 if let Err(error) = applied {
                     dec(r);
@@ -5542,7 +5542,7 @@ impl<C: Core> Elab<C> {
 /// The scope's `open`s as Lean's `List OpenDecl` (`simple ns except`, `explicit id declName`), the latest first.
 fn open_decls<C: Core>(h: &mut MetaHost<C>) -> O {
     let opens = h.elab_held().scope.opens.clone();
-    scopes::open_decls(h, &opens)
+    scopes::open_decls(h, &opens).into_raw()
 }
 
 // `Macro.Methods`, as closures over the elaborator. Each takes its arguments owned, then the macro

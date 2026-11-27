@@ -270,6 +270,11 @@ pub fn to_lean<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> O {
     }
 }
 
+/// A native syntax tree owned by the Lean caller.
+pub(super) fn to_lean_owned<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> Obj {
+    unsafe { Obj::from_raw(to_lean(h, s)) }
+}
+
 /// The `rawVal` of an identifier of name `n` without source text (the name's text as a substring), memoized by name
 /// in a direct-mapped table: the identifiers Lean code receives repeat a few names many times.
 fn ident_raw<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
