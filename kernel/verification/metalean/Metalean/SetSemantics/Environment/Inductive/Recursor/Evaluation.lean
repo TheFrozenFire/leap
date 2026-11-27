@@ -30,9 +30,9 @@ variable (model : StrongInductiveModel E₁ ε₁ I ls)
 
 theorem recGraph_congr_key
     (hdecl : SemDecls E₁ ε₁ ![]) (hrule : SemDeclRules E₁ ε₁ ![])
-    (hE : EnvWF E₁) (hB : InductiveWF E₁ I)
+    (hE : EnvWF E₁) (hB : InductiveBlockWF E₁ I)
     (hsubsingleton : I.Subsingleton) (hlevel : model.toModel.level = 0)
-    (s : Fin ι.nsorts) (l : Level 0) (γ : RecSlots ι s)
+    (s : Fin ι.nsorts) (l : Level 0) (γ : RecSlots ι (.inl s))
     (hγ : Reachable ⊤ (model.recrTeleSem s l) γ.valuation)
     {left right : ZFSet}
     (hleft : left ∈ model.toModel.block (RecSlots.params γ))
@@ -50,7 +50,7 @@ theorem recGraph_congr_key
       (hargs : args ∈ (model.codeOf s₁ c).argSet block vps) :
       app graph (entry ((model.codeOf s₁ c).targetIndex vps args) (tagOf s₁ c) args) =
         (model.codeOf s₁ c).applyMinor model.toModel.level graph vps
-          (γ.cases s₁ c)
+          (γ.cases (.inl s₁) c)
           args :=
     recGraph_iota hmaps hstep hargs
   have hclosed : indOp model.toModel.codes vps good ⊆ good := by
@@ -77,12 +77,12 @@ theorem recGraph_congr_key
   exact (mem_sep.mp (hblock hleft)).2 right hright hkeys
 
 noncomputable def recLeaf (s : Fin ι.nsorts) (l : Level 0) :
-    RecSlots ι s → ZFSet :=
+    RecSlots ι (.inl s) → ZFSet :=
   fun γ => propVal (l.eval ![]) (app (model.recrGraph s γ) (model.recrState s γ))
 
-theorem recLeaf_mem (s : Fin ι.nsorts) (l : Level 0) (γ : RecSlots ι s)
+theorem recLeaf_mem (s : Fin ι.nsorts) (l : Level 0) (γ : RecSlots ι (.inl s))
     (hγ : Reachable ⊤ (model.recrTeleSem s l) γ.valuation) :
-    model.recLeaf s l γ ∈ ε₂[γ]⟦ι.recrBody s⟧ := by
+    model.recLeaf s l γ ∈ ε₂[γ]⟦ι.recrBody (.inl s)⟧ := by
   rw [model.recrBody_denotes s l γ hγ]
   have hmaps := model.mapsTo (RecSlots.params γ)
   refine propVal_mem_propSet ((recGraph_isApprox hmaps).app_mem ?_)
@@ -91,9 +91,9 @@ theorem recLeaf_mem (s : Fin ι.nsorts) (l : Level 0) (γ : RecSlots ι s)
 
 theorem recLeaf_iota
     (hdecl : SemDecls E₁ ε₁ ![]) (hrule : SemDeclRules E₁ ε₁ ![])
-    (hE : EnvWF E₁) (hB : InductiveWF E₁ I)
+    (hE : EnvWF E₁) (hB : InductiveBlockWF E₁ I)
     (s : Fin ι.nsorts) (l : Level 0)
-    (hallowed : I.RecAllowed ls l) (γ : RecSlots ι s)
+    (hallowed : I.RecAllowed ls l) (γ : RecSlots ι (.inl s))
     (hγ : Reachable ⊤ (model.recrTeleSem s l) γ.valuation)
     (c : Fin (ι.nctors s)) {vargs : ZFSet}
     (hargs : vargs ∈ (model.codeOf s c).argSet
@@ -104,7 +104,7 @@ theorem recLeaf_iota
       propVal model.toModel.level (entryValue (tagOf s c) vargs)) :
     model.recLeaf s l γ =
       (model.codeOf s c).applyMinor model.toModel.level (model.recrGraph s γ) (RecSlots.params γ)
-        (RecSlots.cases γ s c)
+        (RecSlots.cases γ (.inl s) c)
         vargs := by
   have hmaps := model.mapsTo (RecSlots.params γ)
   have hstep := model.recrStepSound s l γ hγ
@@ -117,21 +117,21 @@ theorem recLeaf_iota
   have hiota : app (model.recrGraph s γ)
       (pair (sortKey s.val (encode (RecSlots.indices γ))) (entryValue (tagOf s c) vargs)) =
       (model.codeOf s c).applyMinor model.toModel.level (model.recrGraph s γ) (RecSlots.params γ)
-        (RecSlots.cases γ s c)
+        (RecSlots.cases γ (.inl s) c)
         vargs := by
     rw [← htarget]
     exact recGraph_iota hmaps hstep hargs
   have hcoherent :
-      fibreOp (model.recrCaseMotive γ.params γ.motives)
+      fibreOp (model.recrCaseMotive γ.params (fun t => γ.motives (.inl t)))
         (pair (sortKey s.val (encode γ.indices)) (entryValue (tagOf s c) vargs)) =
-      fibreOp (model.recrCaseMotive γ.params γ.motives) (model.recrState s γ) := by
+      fibreOp (model.recrCaseMotive γ.params (fun t => γ.motives (.inl t))) (model.recrState s γ) := by
     rw [recrCaseMotive, fibre_bundleMotive_propVal hentry,
       fibre_bundleMotive_propVal hstateMem]
     simp only [recrState, fst_pair, snd_pair]
     rw [← hmaj, model.propVal_recrMajorOf s l γ hγ]
   have hmem : app (model.recrGraph s γ)
       (pair (sortKey s.val (encode γ.indices)) (entryValue (tagOf s c) vargs)) ∈
-      fibreOp (model.recrCaseMotive γ.params γ.motives) (model.recrState s γ) := by
+      fibreOp (model.recrCaseMotive γ.params (fun t => γ.motives (.inl t))) (model.recrState s γ) := by
     rw [← hcoherent]
     exact (recGraph_isApprox hmaps).app_mem (by rwa [dom_recGraph hmaps hstep])
   have hsorted := model.recrMotiveResult_mem_sort s l γ hγ
@@ -149,7 +149,7 @@ theorem recLeaf_iota
     rw [hmaj] at h
     simpa [propVal_of_ne_zero hlevel] using h]
 
-theorem recLeaf_eq_recGraph_app (s : Fin ι.nsorts) (l : Level 0) (γ : RecSlots ι s)
+theorem recLeaf_eq_recGraph_app (s : Fin ι.nsorts) (l : Level 0) (γ : RecSlots ι (.inl s))
     (hγ : Reachable ⊤ (model.recrTeleSem s l) γ.valuation) :
     model.recLeaf s l γ = app (model.recrGraph s γ) (model.recrState s γ) := by
   have hmaps := model.mapsTo γ.params

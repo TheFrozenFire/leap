@@ -18,15 +18,27 @@ namespace Metalean.CoherentShape
 
 open CategoryTheory Presheaf CodeAssignment
 
-variable {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} {pre : E₁.as ⟶ E₂.as} {ℓ : Nat}
-  {ι : IndSig} {I : Inductive ζ₁ ι} {η : Head ζ₂ (.inductive ι)}
+variable {ζ₀ ζ₂ : Sigs} {E₀ : Env ζ₀} {E₂ : Env ζ₂} {ℓ : Nat}
+  {ι : IndSig} {I₀ : Inductive ζ₀ ι} {pre₀ : (E₀.snoc (.inductive I₀)).as ⟶ E₂.as}
+  {η : Head ζ₂ (.inductive ι)}
   {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {ls : Fin ι.nlevels → Level ℓ}
   {Γ₁ Γ₂ : CtxCat E₂ ℓ} {ps : Fin ι.nparams → Expr ζ₂ ℓ Γ₁.as.len} {maj : Expr ζ₂ ℓ Γ₁.as.len}
 
+private abbrev stepIndEval (I₀ : Inductive ζ₀ ι) :
+    E₀.as ⟶ (E₀.snoc (.inductive I₀)).as :=
+  Env.Prefix.step Env.Prefix.refl
+
+private theorem block_eq_map_eval {η : Head ζ₂ (.inductive ι)}
+    (hη : η = Head.here.map pre₀.sigs) :
+    (E₂.get η).block = I₀.map (stepIndEval I₀ ≫ pre₀).sigs := by
+  subst hη
+  rw [Env.get_block_eq_map pre₀]
+  rfl
+
 theorem rawInterpret_structure_projection_of_previous
-    (hsound : RawSound E₂ ℓ pre) (hI : InductiveWF E₁ I)
-    (hblock : (E₂.get η).block = I.map pre.sigs)
-    (hs : (E₂.get η).block.IsStructure s c) (hB : InductiveWF E₂ (E₂.get η).block)
+    (hsoundF : RawSoundR E₂ ℓ .noRec pre₀) (hE₀ : EnvWF E₀) (hI₀ : InductiveBlockWF E₀ I₀)
+    (hη : η = Head.here.map pre₀.sigs)
+    (hs : (E₂.get η).block.IsStructure s c) (hB : InductiveWF E₂ η)
     (hR : RawTeleProperties E₂ .nil Γ₁.as.ctx)
     (pps : ∀ p, RawTyped Γ₁ (ps p) ((E₂.get η).block.paramType ls ps p))
     (pmaj : RawTyped Γ₁ maj (.ind η s ls ps hs.indices))
@@ -35,11 +47,12 @@ theorem rawInterpret_structure_projection_of_previous
     (rawInterpret (piLimit E₂ ℓ) Γ₁ (hs.projTerm η ls ps f maj)).app _ σ₁.op ρ =
       RawValue.proj ⟨η, s, c⟩ (Fin.castAdd _ f)
         ((rawInterpret (piLimit E₂ ℓ) Γ₁ maj).app _ σ₁.op ρ) := by
+  have hblock := block_eq_map_eval hη
   have hps (p : Fin ι.nparams) := (pps p).typed
   have pparams (p : Fin ι.nparams) := (pps p).term
   have fparams (p : Fin ι.nparams) :
       HasFixedness Γ₁ (ps p) ((E₂.get η).block.paramType ls ps p) := (pps p).fixed
-  have pfields := structure_field_telescope_properties hsound hI hblock hB hps pparams fparams
+  have pfields := structure_field_telescope_properties hsoundF.pred hI₀ hblock hB hps pparams fparams
     (s := s) (c := c)
   have hcurrent (g : Fin f.val) := hprev g hR pps pmaj
   cases hcarrier : Level.rel ((E₂.get η).block.level{ls}) with
@@ -53,15 +66,15 @@ theorem rawInterpret_structure_projection_of_previous
     simp
     rfl
   | true =>
-    have hΔ := (hB.ctors s c).ordinaryFieldTele (η := η) hps
+    have hΔ := hB.ordinaryFieldTele s c hps
     have hpctx := hB.paramClosedWF ls
-    have hd := ((hB.ctors s c).ordinaryTeleAux _ le_rfl).instLevel (Q := fun _ => True) ls fun _ => trivial
-    have ppctx := hsound.paramTeleProperties hI hblock ls
-    have ppfields := hsound.ordinaryTeleProperties η hI hblock s c ls
-    have ppbody := hsound.ctorFieldProperties η hI hblock s c ls
+    have hd := (hB.ordinaryTeleAux s c _ le_rfl).instLevel (Q := fun _ => True) ls fun _ => trivial
+    have ppctx := RawSound.paramTeleProperties hsoundF.pred hI₀ hblock ls
+    have ppfields := RawSound.ordinaryTeleProperties η hsoundF.pred hI₀ hblock s c ls
+    have ppbody := RawSound.ctorFieldProperties η hsoundF.pred hI₀ hblock s c ls
     have pfn (d : Fin (ι.nctors s)) : HasIdeality (CtxCat.nil E₂ ℓ)
         ((E₂.get η).block.ctorTypeFn s d){ls} :=
-      (hsound.ctorTypeFnProperties η hI hblock s d ls).ideal
+      (RawSound.ctorTypeFnProperties η hsoundF.pred hI₀ hblock s d ls).ideal
     have hf (g : Fin (ι.ctors s c).nfields) : E₂[Γ₁.as.ctx] ⊢ hs.projTerm η ls ps g maj :
         ((E₂.get η).block.ctors s c).ordinaryFieldExpr ls ps (fun g => hs.projTerm η ls ps g maj) g := by
       rw [← hs.projType_eq]
@@ -132,7 +145,7 @@ theorem rawInterpret_structure_projection_of_previous
     simp only [← hs.projType_eq] at hfixed
     cases hrel : Level.rel ((((E₂.get η).block.ctors s c).ordinary f).level{ls}) with
     | false =>
-      have pt := structure_projection_type_properties hsound hI hblock hs hB pps f
+      have pt := structure_projection_type_properties hsoundF.pred hI₀ hblock hs hB pps f
         fun g => (hcurrent g).toRawTyped
       have hp := pt.fixed
       have ht := pt.typed
@@ -145,9 +158,9 @@ theorem rawInterpret_structure_projection_of_previous
     | true =>
       have hn g := (hnames' g).symm.trans (congrFun hnames g)
       simp only [← hs.projType_eq] at hn
-      have hargs := structure_projection_recrArgs hsound hI hblock hs hB hR pps pmaj f hrel hprev
+      have hargs := structure_projection_recrArgs hsoundF hE₀ hI₀ hη hs hB hR pps pmaj f hrel hprev
       have pbody :=
-        (structure_projection_body_properties hsound hI hblock hs hB hR pps pmaj f hprev).term
+        (structure_projection_body_properties hsoundF.pred hI₀ hblock hs hB hR pps pmaj f hprev).term
       let h := RecTyping.structure_projection hs hB hps pmaj.typed f
       have hpr := hs.projection_spec hB Γ₁.as.wf hps pmaj.typed f
       have hlabel : Tm.label Γ₁.as h.typed = Tm.label Γ₁.as hpr.term := by
@@ -176,7 +189,8 @@ theorem rawInterpret_structure_projection_of_previous
       rw [← rawInterpret_ctxLam, ← hs.projectionCases_self (η := η) (ls := ls) (ps := ps) (f := f) (ms := hs.projectionMotives η ls ps f)] at hb
       rw [show σ₂ ≫ RawCtx.toCtx.map (RawCtx.Hom.teleProjection hΔ) = σ₁ from hover] at hb
       simp [Expr.boundVars, RawFamily.lookup] at hb
-      have he := RawSound.recr_structural hsound hI hblock hs h hrel (structure_carrier_relevant hs f hrel) (fun v => (hargs v).1) (fun v => (hargs v).2)
+      have he := RawSoundR.recr_structural hsoundF hE₀ hI₀ hη hs h hrel
+        (structure_carrier_relevant hs f hrel) (fun v => (hargs v).1) (fun v => (hargs v).2)
         σ₁ ρ hρ
       rw [HasEquality.structure_projection_motive_beta hs hps pmaj f pbody.ideal pbody.subst σ₁ ρ hρ, hlabel, hns,
         hvals, rawApps_append_no_recursive hs] at he

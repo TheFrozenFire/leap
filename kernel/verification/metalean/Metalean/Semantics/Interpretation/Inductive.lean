@@ -40,21 +40,21 @@ namespace IndTyping
 variable {ls : Fin ι.nlevels → Level ℓ} {ps₁ ps₂ : Fin ι.nparams → Expr ζ ℓ Γ₁.as.len}
   {is₁ is₂ : Fin (ι.nindices s) → Expr ζ ℓ Γ₁.as.len}
 
-theorem ofTyping (hB : InductiveWF E (E.get η).block) {t : Expr ζ ℓ Γ₁.as.len}
+theorem ofTyping (hB : InductiveWF E η) {t : Expr ζ ℓ Γ₁.as.len}
     (h : E[Γ₁.as.ctx] ⊢ .ind η s ls ps₁ is₁ : t) : IndTyping Γ₁ η s ls ps₁ is₁ :=
   have ⟨_, _, hps, his, _⟩ := Defeq.ind_inv h
-  ⟨fun p => Inductive.paramType_conv hB p hps, fun i => Inductive.indexType_conv hB i hps his⟩
+  ⟨fun p => hB.paramType_conv p hps, fun i => hB.indexType_conv i hps his⟩
 
 theorem left (hps : ∀ p, E[Γ₁.as.ctx] ⊢ ps₁ p ≡ ps₂ p : (E.get η).block.paramType ls ps₁ p)
     (his : ∀ i, E[Γ₁.as.ctx] ⊢ is₁ i ≡ is₂ i : (E.get η).block.indexType ls s ps₁ is₁ i) :
     IndTyping Γ₁ η s ls ps₁ is₁ :=
   ⟨fun p => (hps p).left, fun i => (his i).left⟩
 
-theorem right (hB : InductiveWF E (E.get η).block)
+theorem right (hB : InductiveWF E η)
     (hps : ∀ p, E[Γ₁.as.ctx] ⊢ ps₁ p ≡ ps₂ p : (E.get η).block.paramType ls ps₁ p)
     (his : ∀ i, E[Γ₁.as.ctx] ⊢ is₁ i ≡ is₂ i : (E.get η).block.indexType ls s ps₁ is₁ i) :
     IndTyping Γ₁ η s ls ps₂ is₂ :=
-  ⟨fun p => Inductive.paramType_conv hB p hps, fun i => Inductive.indexType_conv hB i hps his⟩
+  ⟨fun p => hB.paramType_conv p hps, fun i => hB.indexType_conv i hps his⟩
 
 theorem subst (h : IndTyping Γ₁ η s ls ps₁ is₁) (σ : Γ₂.as ⟶ Γ₁.as) :
     IndTyping Γ₂ η s ls (fun p => (ps₁ p).subst σ.subst) fun i => (is₁ i).subst σ.subst where
@@ -74,16 +74,16 @@ theorem code_rel (h : IndTyping Γ₁ η s ls ps₁ is₁) :
     h.code.rel = Level.rel ((E.get η).block.level{ls}) :=
   rfl
 
-theorem code_congr (hB : InductiveWF E (E.get η).block)
+theorem code_congr (hB : InductiveWF E η)
     (hps : ∀ p, E[Γ₁.as.ctx] ⊢ ps₁ p ≡ ps₂ p : (E.get η).block.paramType ls ps₁ p)
     (his : ∀ i, E[Γ₁.as.ctx] ⊢ is₁ i ≡ is₂ i : (E.get η).block.indexType ls s ps₁ is₁ i)
     (h₁ : IndTyping Γ₁ η s ls ps₁ is₁) (h₂ : IndTyping Γ₁ η s ls ps₂ is₂) : h₁.code = h₂.code := by
   simp only [code]
   congr 1
   · funext p
-    exact Tm.label_eq (Inductive.paramType_congr hB p hps) (hps p)
+    exact Tm.label_eq (hB.paramType_congr p hps) (hps p)
   · funext i
-    exact Tm.label_eq (Inductive.indexType_congr hB i hps his) (his i)
+    exact Tm.label_eq (hB.indexType_congr i hps his) (his i)
 
 end IndTyping
 
@@ -94,7 +94,7 @@ structure CtorTyping (Γ : CtxCat E ℓ) (η : Head ζ (.inductive ι)) (s : Fin
   ordinary (f : Fin (ι.ctors s c).nfields) :
     E[Γ.as.ctx] ⊢ fds f : ((E.get η).block.ctors s c).ordinaryFieldExpr ls ps fds f
   recursive (f : Fin (ι.ctors s c).nrecFields) :
-    E[Γ.as.ctx] ⊢ recFds f : ((E.get η).block.ctors s c).recursiveFieldExpr η ls ps fds f
+    E[Γ.as.ctx] ⊢ recFds f : ((E.get η).block.ctors s c).recursiveFieldExpr (E.get η).block η ls ps fds f
 
 noncomputable def CtorTyping.names {c : Fin (ι.nctors s)} {ls : Fin ι.nlevels → Level ℓ}
     {ps : Fin ι.nparams → Expr ζ ℓ Γ₁.as.len} {fds : Fin (ι.ctors s c).nfields → Expr ζ ℓ Γ₁.as.len}
@@ -116,7 +116,7 @@ theorem left
     (hfields : ∀ f, E[Γ₁.as.ctx] ⊢ fds₁ f ≡ fds₂ f :
       ((E.get η).block.ctors s c).ordinaryFieldExpr ls₁ ps₁ fds₁ f)
     (hrecFields : ∀ f, E[Γ₁.as.ctx] ⊢ recFds₁ f ≡ recFds₂ f :
-      ((E.get η).block.ctors s c).recursiveFieldExpr η ls₁ ps₁ fds₁ f) :
+      ((E.get η).block.ctors s c).recursiveFieldExpr (E.get η).block η ls₁ ps₁ fds₁ f) :
     CtorTyping Γ₁ η s c ls₁ ps₁ fds₁ recFds₁ :=
   ⟨fun f => (hfields f).left, fun f => (hrecFields f).left⟩
 
@@ -124,13 +124,13 @@ theorem right
     (hfields : ∀ f, E[Γ₁.as.ctx] ⊢ fds₁ f ≡ fds₂ f :
       ((E.get η).block.ctors s c).ordinaryFieldExpr ls₁ ps₁ fds₁ f)
     (hrecFields : ∀ f, E[Γ₁.as.ctx] ⊢ recFds₁ f ≡ recFds₂ f :
-      ((E.get η).block.ctors s c).recursiveFieldExpr η ls₁ ps₁ fds₁ f)
+      ((E.get η).block.ctors s c).recursiveFieldExpr (E.get η).block η ls₁ ps₁ fds₁ f)
     (hfieldTypes : ∀ f, E[Γ₁.as.ctx] ⊢
       ((E.get η).block.ctors s c).ordinaryFieldExpr ls₁ ps₁ fds₁ f ≡
       ((E.get η).block.ctors s c).ordinaryFieldExpr ls₂ ps₂ fds₂ f : .sort (fieldLevels f))
     (hrecFieldTypes : ∀ f, E[Γ₁.as.ctx] ⊢
-      ((E.get η).block.ctors s c).recursiveFieldExpr η ls₁ ps₁ fds₁ f ≡
-      ((E.get η).block.ctors s c).recursiveFieldExpr η ls₂ ps₂ fds₂ f : .sort (recFieldLevels f)) :
+      ((E.get η).block.ctors s c).recursiveFieldExpr (E.get η).block η ls₁ ps₁ fds₁ f ≡
+      ((E.get η).block.ctors s c).recursiveFieldExpr (E.get η).block η ls₂ ps₂ fds₂ f : .sort (recFieldLevels f)) :
     CtorTyping Γ₁ η s c ls₂ ps₂ fds₂ recFds₂ :=
   ⟨fun f => (TypeEq.ofDefEq (hfieldTypes f)).conv (hfields f).right,
     fun f => (TypeEq.ofDefEq (hrecFieldTypes f)).conv (hrecFields f).right⟩
@@ -156,13 +156,13 @@ theorem names_congr
     (hfields : ∀ f, E[Γ₁.as.ctx] ⊢ fds₁ f ≡ fds₂ f :
       ((E.get η).block.ctors s c).ordinaryFieldExpr ls₁ ps₁ fds₁ f)
     (hrecFields : ∀ f, E[Γ₁.as.ctx] ⊢ recFds₁ f ≡ recFds₂ f :
-      ((E.get η).block.ctors s c).recursiveFieldExpr η ls₁ ps₁ fds₁ f)
+      ((E.get η).block.ctors s c).recursiveFieldExpr (E.get η).block η ls₁ ps₁ fds₁ f)
     (hfieldTypes : ∀ f, E[Γ₁.as.ctx] ⊢
       ((E.get η).block.ctors s c).ordinaryFieldExpr ls₁ ps₁ fds₁ f ≡
       ((E.get η).block.ctors s c).ordinaryFieldExpr ls₂ ps₂ fds₂ f : .sort (fieldLevels f))
     (hrecFieldTypes : ∀ f, E[Γ₁.as.ctx] ⊢
-      ((E.get η).block.ctors s c).recursiveFieldExpr η ls₁ ps₁ fds₁ f ≡
-      ((E.get η).block.ctors s c).recursiveFieldExpr η ls₂ ps₂ fds₂ f : .sort (recFieldLevels f))
+      ((E.get η).block.ctors s c).recursiveFieldExpr (E.get η).block η ls₁ ps₁ fds₁ f ≡
+      ((E.get η).block.ctors s c).recursiveFieldExpr (E.get η).block η ls₂ ps₂ fds₂ f : .sort (recFieldLevels f))
     (h : CtorTyping Γ₁ η s c ls₁ ps₁ fds₁ recFds₁) (h₁ : CtorTyping Γ₁ η s c ls₂ ps₂ fds₂ recFds₂) :
     h.names = h₁.names := by
   funext i

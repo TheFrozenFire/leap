@@ -475,51 +475,13 @@ impl<C: Core> Elab<C> {
     /// guard).
     pub(super) fn cbv_reduce_rec_matcher(&mut self, cbv: &Cbv, cx: &mut SimpCx<'_, C>, e: Expr) -> R<SymRes> {
         let t = self.m.transparency();
-        let r = self.with_cbv_guard(cbv, t, |me| me.cbv_reduce_rec_matcher_core(e))?;
+        let r = self.with_cbv_guard(cbv, t, |me| me.m.reduce_rec_matcher(e))?;
         match r {
             Some(e2) => {
                 let h = self.sym_eq_refl(cx.sym, e2)?;
                 Ok(SymRes::step(e2, h))
             }
             None => Ok(SymRes::RFL),
-        }
-    }
-
-    /// Lean's `reduceRecMatcher?`.
-    fn cbv_reduce_rec_matcher_core(&mut self, e: Expr) -> R<Option<Expr>> {
-        let e = self.sym_consume_mdata(e);
-        if !matches!(self.m.st_ref().get(e), E::App(..)) {
-            return Ok(None);
-        }
-        if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e)? {
-            return Ok(Some(r));
-        }
-        let c = crate::or_none!(self.m.st_ref().head_const(e));
-        match self.m.const_kind(c).cloned() {
-            Some(crate::env::Kind::Rec { .. }) => self.reduce_rec_once(e),
-            Some(crate::env::Kind::Quot(k)) => {
-                let (major_pos, arg_pos) = match k {
-                    2 => (5, 3),
-                    3 => (4, 3),
-                    _ => return Ok(None),
-                };
-                let (_, args) = self.m.st_ref().app_args(e);
-                if major_pos >= args.len() {
-                    return Ok(None);
-                }
-                let major = self.m.whnf(args[major_pos])?;
-                let (mf, margs) = self.m.st_ref().app_args(major);
-                let mc = crate::or_none!(self.m.st_ref().const_name(mf));
-                if !matches!(self.m.const_kind(mc), Some(crate::env::Kind::Quot(1))) || margs.len() != 3 {
-                    return Ok(None);
-                }
-                let r = self.m.st().app(args[arg_pos], margs[2]);
-                Ok(Some(self.m.st().apps(r, &args[major_pos + 1..])))
-            }
-            Some(crate::env::Kind::Def { .. }) if self.m.info().aux_recursors.contains(&c) || self.m.info().no_confusion.contains(&c) => {
-                self.m.with_transparency(T::All, |m| m.unfold_definition(e))
-            }
-            _ => Ok(None),
         }
     }
 

@@ -2,7 +2,7 @@
 //! what a build of M sees.
 use super::Meta;
 use crate::info::ALWAYS;
-use crate::env::{Const, Kind, RecRule};
+use crate::env::{Const, Kind, NestedRecursors, RecRule};
 use crate::expr::Expr;
 use crate::modules::Exported;
 use crate::name::Name;
@@ -28,8 +28,11 @@ impl Meta {
     /// The constant named `n` as the current declaration sees it (with `--module-env`, as a build of its module
     /// does: maybe not at all, or as an axiom), without noting the lookup as `find` does.
     #[inline]
-    pub(crate) fn seen(&self, n: Name) -> Option<&crate::env::Const> {
+    pub(crate) fn seen<const KERNEL: bool>(&self, n: Name) -> Option<&crate::env::Const> {
         let (i, c) = self.env.get_indexed(n)?;
+        if self.is_kernel_only(i) {
+            return KERNEL.then_some(c);
+        }
         if self.exported_lookup {
             return self.modules.as_ref().expect("a module's exported view").as_public(self.visible_constants.as_ref(), i, c);
         }
@@ -41,6 +44,13 @@ impl Meta {
             return self.public_scope_seen(i, seen);
         }
         seen
+    }
+
+    /// The declaring module adds only `Declaration.getNames` to its elaboration environment. After import, its
+    /// private module data brings the other kernel constants into the elaboration environment as well.
+    pub(crate) fn is_kernel_only(&self, i: usize) -> bool {
+        self.env.is_kernel_only(i)
+            && self.modules.as_ref().is_none_or(|modules| modules.current == Some(modules.of_const(i)))
     }
     /// A definition in the native public scope: its axiom when its module exports it as one. Out of line, as
     /// `module_seen`.
@@ -125,7 +135,7 @@ impl Meta {
     /// kernel, and with the kernel's error.
     /// The module's constants before the block are declared first, as Lean's `addDecl` has checked them at their
     /// commands.
-    pub fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
+    pub fn declare_inductive(&mut self, block: &[Const], nested: NestedRecursors) -> Result<(), String> {
         self.select_kernel_branch();
         let kernel = self.kernel.as_mut().ok_or("no kernel")?;
         let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n).cloned()).collect();
@@ -135,7 +145,14 @@ impl Meta {
         self.name_inductive_recursors(&mut checked)?;
         let start = self.env.len();
         for c in checked {
-            self.add_const(c, Exported::AsIs);
+            let kernel_only = nested == NestedRecursors::Kernel && matches!(c.kind, Kind::Rec { .. })
+                && !block.iter().any(|decl| matches!(decl.kind, Kind::Induct { .. })
+                    && self.st.names.find_str(decl.name, "rec") == Some(c.name));
+            let i = self.env.len();
+            self.add_const(c, if kernel_only { Exported::Absent } else { Exported::AsIs });
+            if kernel_only {
+                self.env.mark_kernel_only(i);
+            }
         }
         self.kernel.as_mut().expect("an inductive checked by the kernel").published_inductive(&self.env, start);
         self.kernel_pending.clear();
@@ -408,6 +425,76 @@ impl Meta {
         self.initialize_instance_view();
         self.synth.view = 0;
         self.synth.change_view(m);
+    }
+}
+
+impl Meta {
+    /// Lean's refusal of the current module's imports (`importModules`' `throwAlreadyImported`): a name two modules of
+    /// its import closure both declare, in the forms it sees them, where neither copy subsumes the other. Lean adds the
+    /// closure's modules in import order and keeps a copy that subsumes the one before it; the message names the
+    /// module whose copy was refused and the module that first declared the name.
+    pub fn import_conflict(&self) -> Option<String> {
+        let modules = self.modules.as_ref().expect("import_conflict without the snapshot's modules");
+        let m = modules.current.expect("import_conflict before enter_module");
+        let visible = self.visible.as_ref().expect("import_conflict before enter_module");
+        let rank = modules.import_rank(m);
+        let mut conflicts = Vec::new();
+        for (name, is) in self.env.repeated() {
+            let mut copies: Vec<(u32, u32, &Const)> = is.iter().filter_map(|&i| {
+                let owner = modules.of_const(i as usize);
+                let r = rank[owner as usize];
+                if owner == m || r == u32::MAX { return None; }
+                modules.as_seen(visible, i as usize, self.env.at(i as usize)).map(|c| (r, owner, c))
+            }).collect();
+            // One copy per module, its last: a module that declares a name again after the kernel refused it (or
+            // independently realizes it twice) exports one constant of the name, as Lean's import sees it.
+            copies.sort_by_key(|&(r, _, _)| r);
+            copies.dedup_by(|later, earlier| {
+                if later.1 == earlier.1 { std::mem::swap(later, earlier); true } else { false }
+            });
+            let Some(&(_, first, mut kept)) = copies.first() else { continue };
+            for &(r, owner, c) in &copies[1..] {
+                if self.subsumes(c, kept) {
+                    kept = c;
+                } else if !self.subsumes(kept, c) {
+                    conflicts.push((r, owner, name, first));
+                    break;
+                }
+            }
+        }
+        // Lean stops at the first module of the import order whose constant it refuses.
+        let (_, owner, name, first) = conflicts.into_iter().min_by_key(|&(r, _, n, _)| (r, self.st.names.display(n)))?;
+        let names = &self.st.names;
+        Some(format!("import {} failed, environment already contains '{}' from {}",
+            names.display(modules.name(owner)), names.display(name), names.display(modules.name(first))))
+    }
+
+    /// Lean's `subsumesInfo`: whether importing `a` over `b`, of one name, keeps `a` without a conflict.
+    fn subsumes(&self, a: &Const, b: &Const) -> bool {
+        a.name == b.name && a.lparams == b.lparams && alpha_eq(&self.st, a.ty, b.ty, &mut Default::default()) && match (&a.kind, &b.kind) {
+            (Kind::Thm { .. }, Kind::Thm { .. }) => a.all() == b.all(),
+            (Kind::Thm { .. }, Kind::Axiom) => a.all() == [b.name] && !b.unsafe_,
+            (Kind::Axiom, Kind::Axiom) => a.unsafe_ == b.unsafe_ && self.is_prop_cheap(a.ty),
+            _ => false,
+        }
+    }
+
+    /// Lean's `isPropCheap`: whether `ty` is `∀ ..., p xs...` where `p`'s type is `∀ args..., Prop` with as many `args`
+    /// as `xs`.
+    fn is_prop_cheap(&self, ty: Expr) -> bool {
+        use crate::expr::E;
+        let mut ty = ty;
+        while let E::Pi(_, _, _, body) = self.st.get(ty) { ty = body; }
+        let mut args = 0;
+        while let E::App(f, _) = self.st.get(ty) { ty = f; args += 1; }
+        let E::Const(n, _) = self.st.get(ty) else { return false };
+        let Some(decl) = self.env.get(n) else { return false };
+        let mut p = decl.ty;
+        for _ in 0..args {
+            let E::Pi(_, _, _, body) = self.st.get(p) else { return false };
+            p = body;
+        }
+        matches!(self.st.get(p), E::Sort(l) if self.st.lv.is_zero(l))
     }
 }
 

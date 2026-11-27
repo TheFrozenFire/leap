@@ -123,6 +123,8 @@ pub struct AuxDecl {
     pub unsafe_: bool,
     /// A definition of Lean's `DefinitionSafety.partial` (a `partial` definition's `_unsafe_rec`).
     pub partial: bool,
+    /// The synchronous kernel's checked axiom when elaboration keeps the refused constant.
+    pub kernel_replacement: Option<Box<crate::env::Const>>,
     /// The mutual block (Lean's `all`).
     pub all: crate::env::Block,
 }
@@ -272,7 +274,15 @@ impl<C: Core> Elab<C> {
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }
-        self.add_preliminary_aux(d.constant(), d.exported);
+        let c = d.constant();
+        let st = self.m.st_ref();
+        if let Some(axiom) = &d.kernel_replacement
+            && std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e))
+        {
+            self.m.add_aux((**axiom).clone(), d.exported);
+        } else {
+            self.add_preliminary_aux(c, d.exported);
+        }
         self.aux_decls.push(d);
     }
 
@@ -280,7 +290,7 @@ impl<C: Core> Elab<C> {
     /// declaration retains its original terms for `addDecl` and its diagnostic.
     pub(super) fn add_preliminary_aux(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported) {
         let st = self.m.st_ref();
-        if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e)) {
+        if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
             c = self.provisional_malformed_const(&c).0;
         }
         self.m.add_aux(c, exported);
@@ -318,8 +328,8 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`
-    /// (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
+    /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`,
+    /// re-privatized under this module when private (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
     /// runs on a branch (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past
     /// one. What it logs is reported in a snapshot task of the command's (`realizeAndReport`).
     pub(in crate::elab) fn realize_const<T>(&mut self, owner: Name, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
@@ -333,7 +343,10 @@ impl<C: Core> Elab<C> {
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
         let start = self.realization_start();
-        let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(key, realize)));
+        // A private constant's auxiliary declarations are named under the realizing module, as Lean re-privatizes the
+        // prefix: two modules that realize it independently declare distinct auxiliaries, which an importer of both takes.
+        let base = if self.m.st_ref().names.is_private(key) { self.mk_private_name(key) } else { key };
+        let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(base, realize)));
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
@@ -451,12 +464,78 @@ impl<C: Core> Elab<C> {
         self.add_term_info(&stx, e, None, Some(crate::meta::Ctx(0)), super::info_tree::Elaborator::Anonymous, false);
     }
 
+    /// Check a synchronous `addDecl` from term elaboration in the kernel's tentative environment.
+    pub(super) fn check_staged_aux(&mut self, cs: &[&crate::env::Const], mutual: bool) -> R<()> {
+        if self.aux_decls.is_empty() {
+            return self.m.check_staged_declaration_batch(&[], cs, mutual);
+        }
+        let by_name: rustc_hash::FxHashMap<_, _> = self.aux_decls.iter().enumerate()
+            .filter(|(_, d)| !self.m.branch_hides(d.name))
+            .map(|(i, d)| (d.name, i)).collect();
+        let mut reached = rustc_hash::FxHashSet::default();
+        let mut todo: Vec<_> = cs.iter().flat_map(|c| std::iter::once(c.ty).chain(c.value())).collect();
+        let mut names = Vec::new();
+        while let Some(e) = todo.pop() {
+            self.m.st_ref().find_const(e, &mut |name| {
+                if by_name.contains_key(&name) {
+                    names.push(name);
+                }
+                false
+            });
+            while let Some(name) = names.pop() {
+                let Some(&i) = by_name.get(&name) else { continue };
+                if !reached.insert(i) {
+                    continue;
+                }
+                let d = &self.aux_decls[i];
+                if let Some(axiom) = &d.kernel_replacement {
+                    todo.push(axiom.ty);
+                } else {
+                    todo.push(d.ty);
+                    if d.kind != AuxKind::Axiom {
+                        todo.push(d.value);
+                    }
+                    if let crate::env::Block::Mutual(all) = &d.all {
+                        names.extend(all);
+                    }
+                }
+            }
+        }
+        let mut reached: Vec<_> = reached.into_iter().collect();
+        reached.sort_unstable();
+        let prefix: Vec<_> = reached.into_iter().map(|i| {
+            let d = &self.aux_decls[i];
+            if let Some(axiom) = &d.kernel_replacement {
+                return (**axiom).clone();
+            }
+            let c = d.constant();
+            let st = self.m.st_ref();
+            if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
+                let (preliminary, _, axiom) = self.provisional_malformed_const(&c);
+                axiom.unwrap_or(preliminary)
+            } else {
+                c
+            }
+        }).collect();
+        let prefix: Vec<_> = prefix.iter().collect();
+        self.m.check_staged_declaration_batch(&prefix, cs, mutual)
+    }
+
     /// Lean's `addAsAxiom` after the kernel refused a declaration: for a single definition or theorem a safe axiom at
     /// its type (`at_type`), else `axiom n : sorryAx.{1} Prop true` for the first of its names (`Declaration.getNames`)
     /// the kernel accepts one for. The accepted axiom, checked as a tentative layer.
     pub(crate) fn add_as_axiom(&mut self, names: &[Name], at_type: Option<crate::env::Const>) -> Option<crate::env::Const> {
+        self.add_as_axiom_with(names, at_type, |me, a| me.m.check_declarations(&[a]).is_ok())
+    }
+
+    pub(super) fn add_as_axiom_with(
+        &mut self,
+        names: &[Name],
+        at_type: Option<crate::env::Const>,
+        mut check: impl FnMut(&mut Self, &crate::env::Const) -> bool,
+    ) -> Option<crate::env::Const> {
         use crate::env::{Const, Kind};
-        if let Some(a) = at_type.filter(|a| self.m.check_declarations(&[a]).is_ok()) {
+        if let Some(a) = at_type.filter(|a| check(self, a)) {
             return Some(a);
         }
         let st = self.m.st();
@@ -468,7 +547,7 @@ impl<C: Core> Elab<C> {
         let tt = st.cnst(tt, &[]);
         let ty = st.apps(f, &[prop, tt]);
         names.iter().map(|&name| Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false })
-            .find(|a| self.m.check_declarations(&[a]).is_ok())
+            .find(|a| check(self, a))
     }
 
     /// `addAsAxiom` for a rejected mutual declaration with no preliminary constant.
@@ -498,16 +577,21 @@ impl<C: Core> Elab<C> {
         if decls.len() == 1 {
             let (c, export) = decls.into_iter().next().expect("one declaration");
             self.publish_lean_const(c, export)?;
-            let ty = self.m.st().persist(axiom.ty).expect("the persistent segment is full");
-            let last = self.effects.consts.iter().rposition(|c| c.name == axiom.name).expect("the published declaration's entry");
-            let axiom = Const { ty, ..axiom };
-            self.effects.consts[last] = axiom.clone();
-            self.m.kernel_holds(axiom);
-            self.refused_consts.push(name);
+            self.keep_refused_kernel_form(axiom);
         } else {
             self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
         }
         Ok(Some(name))
+    }
+
+    /// The kernel and the module artifact use the axiom after refusal. The elaborator retains its constant.
+    pub(super) fn keep_refused_kernel_form(&mut self, mut axiom: crate::env::Const) {
+        axiom.ty = self.m.st().persist(axiom.ty).expect("the persistent segment is full");
+        let name = axiom.name;
+        let published = self.effects.consts.iter_mut().rfind(|c| c.name == name).expect("the published declaration's entry");
+        *published = axiom.clone();
+        self.m.kernel_holds(axiom);
+        self.refused_consts.push(name);
     }
 
     /// Whether a declaration would be exposed in this scope, without an explicit attribute.
@@ -1380,16 +1464,34 @@ impl<C: Core> Elab<C> {
         }
         // Retain the instantiated body for consumers of the info tree.
         self.with_incremental_body(val, |me| me.with_body_info(&body, |me| {
-            // Elaborate an exposed body with the definitions visible to its importers.
-            let view = if me.module_file && me.exporting() { me.m.enter_public_view() } else { None };
-            let result = (|| {
+            me.with_public_def_view(|me| {
                 let value = me.elab_ensuring(&body, Some(ty))?;
                 me.synthesize(Postpone::No)?;
                 Ok(me.m.instantiate_mvars(value))
-            })();
-            me.m.leave_view(view);
-            result
+            })
         }))
+    }
+
+    /// In an exporting scope, elaborate public headers and exposed bodies with only exposed definitions reducible.
+    pub(super) fn with_public_def_view<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let view = if self.module_file && self.exporting() { self.m.enter_public_view() } else { None };
+        let result = f(self);
+        self.m.leave_view(view);
+        result
+    }
+
+    /// `elabFunValues` checks the inferred type of a public definition elaborated in the private scope.
+    pub(super) fn check_inferred_def_type(&mut self, decl_id: &Syntax, ty: Expr) -> R<()> {
+        if !self.module_file || self.exporting() || self.in_example || self.m.st_ref().names.is_private(self.decl_name) {
+            return Ok(());
+        }
+        let view = self.m.enter_view(true);
+        let result = self.with_ref(decl_id, |me| {
+            let ty = me.m.instantiate_mvars(ty);
+            me.m.check(ty)
+        });
+        self.m.leave_view(view);
+        result
     }
 
     fn elab_decl_core(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
@@ -1451,13 +1553,15 @@ impl<C: Core> Elab<C> {
         let decl_name = self.decl_name;
         let header_ref = self.header_ref(decl);
         let short = [self.decl_short];
-        let (((binder_ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound_forbidding(&short, |me| me.elab_binders_ex_then(&binders, |me, xs| {
-            let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
-            let ty = me.elab_def_header_type(ty_stx.as_ref(), val)?;
-            me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
-            me.synthesize(Postpone::No)?;
-            Ok(((binder_ids, bfvars), ty))
-        })))))?;
+        let (((binder_ids, bfvars), ty), autos) = self.with_public_def_view(|me| {
+            me.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound_forbidding(&short, |me| me.elab_binders_ex_then(&binders, |me, xs| {
+                let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
+                let ty = me.elab_def_header_type(ty_stx.as_ref(), val)?;
+                me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
+                me.synthesize(Postpone::No)?;
+                Ok(((binder_ids, bfvars), ty))
+            })))))
+        })?;
         let mut ty = ty;
         let mut bfvars = self.add_auto_bound_inferring_names(autos, bfvars, std::slice::from_mut(&mut ty))?;
         let mut ty = self.m.instantiate_mvars(ty);
@@ -1584,6 +1688,12 @@ impl<C: Core> Elab<C> {
                 let r = me.with_reuse_context(val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
                     me.elab_fun_value(kind, val, unsafe_, header, ty)
                 }));
+                let r = r.and_then(|value| {
+                    if ty_stx.is_none() {
+                        me.check_inferred_def_type(decl_id, ty)?;
+                    }
+                    Ok(value)
+                });
                 (me.async_branch, me.async_proof) = saved;
                 (r, me.aux_name_idx)
             }));

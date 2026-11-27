@@ -11,6 +11,7 @@ mod compiler_worker;
 mod diagnostics;
 mod do_handlers;
 mod env;
+pub(super) use env::State as PreliminaryConstant;
 mod frame;
 mod image_index;
 mod externs;
@@ -159,6 +160,8 @@ pub struct HostFns {
     realization_state: [u32; 4],
     unfold_queries: [u32; 2],
     discr: Option<discr_tree::Functions>,
+    /// Filled when the Lean image loads; the initial host has no resolved function table.
+    postponed: Option<postponed::Functions>,
     never_extract_attr: u32,
     no_fallback_attr: u32,
     has_tag: u32,
@@ -1553,6 +1556,7 @@ impl<C: Core> Meta<C> {
             extra_mod_uses_of_decl: fun(&mut rt, "Leap.extraModUsesOfDecl"),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             discr: Some(discr_tree::Functions::resolve(&mut rt)),
+            postponed: Some(postponed::Functions::resolve(&mut rt)),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
             no_fallback_attr: fun(&mut rt, "Lean.Elab.Tactic.noFallbackAttr"),
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
@@ -2127,11 +2131,8 @@ impl<C: Core> Meta<C> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}"));
         let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.elab().m.st().mvar(g)).collect();
-        let g0 = goals.iter().copied().find(|&g| !rt.elab().m.is_assigned(g));
-        let c = match g0 {
-            Some(g) => rt.elab().m.mdecl(g).lctx,
-            None => rt.elab().m.lctx(),
-        };
+        let elab = rt.elab();
+        let c = elab.tactic_lctx.unwrap_or_else(|| elab.m.lctx());
         let epoch0 = rt.host.exts.epoch();
         let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: reference.into_raw(), command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
@@ -2607,6 +2608,10 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.source = source;
     let r = set_source_file(rt, file, source)
         .and_then(|()| options::prepare_import(rt, settings))
+        .map(|()| {
+            let server = options::in_server(rt);
+            rt.elab().m.set_server_level(module, server);
+        })
         .and_then(|()| traces::begin_profile(rt))
         .and_then(|()| env::run_initializers(rt, module))
         .and_then(|()| env::environment(rt, module))
@@ -2916,9 +2921,13 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
 fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
     TOOLCHAIN.with(|t| t.get_or_init(|| {
         let dir = std::env::var_os("LEAP_TOOLCHAIN")?;
-        let set = crate::build::deps::DependencySet::load(std::path::Path::new(&dir));
+        let dir = std::path::Path::new(&dir);
+        let set = crate::build::deps::DependencySet::load(dir);
         let complete = set.names().any(|m| m == "LeapMeta");
         if complete {
+            let path = dir.join("leapmeta-key");
+            let key = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert_eq!(key.trim(), env!("LEAP_META_KEY"), "{}: LeapMeta source key differs from this binary's", path.display());
             for module in &set.modules {
                 assert_eq!(module.header.origin, crate::artifact::Origin::Built, "{}: stand-in in the artifact toolchain", module.header.module);
             }
@@ -4615,7 +4624,7 @@ impl<C: Core> Elab<C> {
         for e in [d.ty, d.value] {
             let e = self.m.instantiate_mvars(e);
             let st = self.m.st_ref();
-            if st.has_mvar(e) {
+            if st.ex.has_any_mvar(e) {
                 return Some((3, e));
             }
             if st.has_fvar(e) {
@@ -4628,7 +4637,7 @@ impl<C: Core> Elab<C> {
     fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, export: LeanExport) -> R<(crate::env::Const, crate::modules::Exported)> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
         let st = self.m.st_ref();
-        if [ty, value].iter().any(|&e| st.has_fvar(e) || st.has_mvar(e)) {
+        if [ty, value].iter().any(|&e| st.has_fvar(e) || st.ex.has_any_mvar(e)) {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));
         }
         let kind = d.const_kind(value);
@@ -4699,6 +4708,11 @@ impl<C: Core> Elab<C> {
         let text = kernel_exception::decl_term_text(rt, 3, c.name, term, opts.0).map_err(crate::meta::Ex::trap)?;
         let info = env::preliminary_constant(rt, c).map_err(crate::meta::Ex::trap)?;
         Ok(Some((text, info)))
+    }
+
+    pub(super) fn preliminary_decl_info(&mut self, c: &crate::env::Const) -> R<env::State> {
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
+        env::preliminary_constant(&mut meta.rt, c).map_err(crate::meta::Ex::trap)
     }
 
     pub(super) fn retain_preliminary_decl(&mut self, n: Name, info: env::State, exported: crate::modules::Exported) -> R<()> {
@@ -5043,7 +5057,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Publish a kernel-checked inductive block in the current environment.
-    pub(super) fn declare_inductive(&mut self, block: &[crate::env::Const]) -> Result<(), String> {
+    pub(super) fn declare_inductive(&mut self, block: &[crate::env::Const], nested: crate::env::NestedRecursors) -> Result<(), String> {
         use crate::env::Kind;
         if block.iter().any(|c| self.m.branch_hides(c.name)) {
             let mut names: Vec<_> = block.iter().map(|c| c.name).collect();
@@ -5062,7 +5076,7 @@ impl<C: Core> Elab<C> {
             }
             self.supersede_hidden_names(&names).map_err(|e| format!("{e:?}"))?;
         }
-        self.m.declare_inductive(block)
+        self.m.declare_inductive(block, nested)
     }
 
     /// Lean's `addDecl` of an inductive block from a dependency's command elaborator: types `(name, type, ctors)` of
@@ -5105,7 +5119,7 @@ impl<C: Core> Elab<C> {
                 self.register_name_prefixes(rec)?;
             }
         }
-        self.declare_inductive(&block).map_err(crate::meta::Ex::error)?;
+        self.declare_inductive(&block, crate::env::NestedRecursors::Kernel).map_err(crate::meta::Ex::error)?;
         let mut names: Vec<crate::name::Name> = block.iter().map(|c| c.name).collect();
         for &t in &all {
             names.push(self.m.st().names.str(t, "rec"));

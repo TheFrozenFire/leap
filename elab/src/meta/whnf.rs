@@ -284,7 +284,7 @@ impl Meta {
         let E::Const(c, us) = self.st.get(h) else { return Ok(e) };
         let Some(ci) = self.find(c) else { return Ok(e) };
         match &ci.kind {
-            Kind::Rec { .. } => match self.reduce_rec(c, us, &args)? {
+            Kind::Rec { .. } => match self.reduce_rec::<true>(c, us, &args)? {
                 Some(r) => {
                     self.record_unfold(c);
                     self.whnf_core(r)
@@ -407,7 +407,7 @@ impl Meta {
         }
     }
 
-    fn reduce_rec(&mut self, rec: Name, us: crate::level::Levels, args: &[Expr]) -> R<Option<Expr>> {
+    fn reduce_rec<const BETA: bool>(&mut self, rec: Name, us: crate::level::Levels, args: &[Expr]) -> R<Option<Expr>> {
         let ci = crate::or_none!(self.find(rec));
         let Kind::Rec { nparams, nindices, nmotives, nminors, k, .. } = ci.kind else { return Ok(None) };
         let nlp = ci.lparams.len();
@@ -456,7 +456,7 @@ impl Meta {
         rule_args.extend_from_slice(&args[major_idx + 1..]);
         // whnfCore's next step consumes a literal lambda's original binder prefix.
         // Pass it the arguments directly so the temporary application spine never enters the store.
-        Ok(Some(if !self.cfg.no_beta && matches!(self.st.get(rhs), E::Lam(..)) {
+        Ok(Some(if BETA && !self.cfg.no_beta && matches!(self.st.get(rhs), E::Lam(..)) {
             self.st.beta(rhs, &rule_args)
         } else {
             self.st.apps(rhs, &rule_args)
@@ -680,6 +680,38 @@ impl Meta {
         }
         let r = self.st.app(args[arg_pos], margs[2]);
         Ok(Some(self.st.apps(r, &args[major_pos + 1..])))
+    }
+
+    /// Lean's `reduceRecMatcher?` takes one step, leaving the result for the caller to visit.
+    pub fn reduce_rec_matcher(&mut self, mut e: Expr) -> R<Option<Expr>> {
+        while let E::MData(_, inner) = self.st.get(e) { e = inner; }
+        if !matches!(self.st.get(e), E::App(..)) {
+            return Ok(None);
+        }
+        if let Matcher::Reduced(r) = self.reduce_matcher(e)? {
+            return Ok(Some(r));
+        }
+        let E::Const(c, us) = self.st.get(self.st.app_fn(e)) else { return Ok(None) };
+        let Some(info) = self.find(c) else { return Ok(None) };
+        let r = match info.kind {
+            Kind::Rec { .. } => {
+                let (_, args) = self.st.app_args(e);
+                self.reduce_rec::<false>(c, us, &args)?
+            }
+            Kind::Quot(k) => {
+                let (_, args) = self.st.app_args(e);
+                self.reduce_quot(k, &args)?
+            }
+            Kind::Def { .. } if self.info.aux_recursors.contains(&c) => {
+                let (_, args) = self.st.app_args(e);
+                self.delta_beta(c, us, &args, e)
+            }
+            _ => None,
+        };
+        if r.is_some() {
+            self.record_unfold(c);
+        }
+        Ok(r)
     }
 
     pub fn reduce_matcher(&mut self, mut e: Expr) -> R<Matcher> {
@@ -979,7 +1011,7 @@ impl Meta {
         }
         let n = self.st.names.str(c, "_sunfold");
         // The declaration's own `_sunfold` shadows the hidden stock one.
-        let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen(n).is_some())).then_some(n);
+        let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen::<false>(n).is_some())).then_some(n);
         self.caches.sunfold.insert(c, r);
         r
     }

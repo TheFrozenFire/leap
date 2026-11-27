@@ -30,7 +30,7 @@ so here we only need to prove well formedness
 -/
 
 variable (E) in
-theorem Eq.wf : InductiveWF E Eq.block where
+theorem Eq.wf : InductiveBlockWF E Eq.block where
   params := .snoc
     (.snoc .nil ⟨_, trivial, .sortDF⟩)
     ⟨_, trivial, .var .sortDF⟩
@@ -40,10 +40,11 @@ theorem Eq.wf : InductiveWF E Eq.block where
     recursive f := Fin.elim0 f
     targetIndices | ⟨0, _⟩ => .var (.var .sortDF)
   }
+  auxSorts a := Fin.elim0 a
 
 namespace Iff
 
-@[reducible] def ctorSig : CtorSig 1 where
+@[reducible] def ctorSig : CtorSig 1 0 where
   nfields := 2
   nrecFields := 0
   recursiveArity := ![]
@@ -53,9 +54,13 @@ namespace Iff
   nlevels := 0
   nparams := 2
   nsorts := 1
+  nnested := 0
   nindices _ := 0
   nctors _ := 1
   ctors _ _ := ctorSig
+  auxNindices := Fin.elim0
+  auxNctors := Fin.elim0
+  auxCtors a := Fin.elim0 a
 
 /-- `Iff (a b : Prop) : Prop` -/
 @[reducible] def block : Inductive ζ sig where
@@ -69,26 +74,29 @@ namespace Iff
     recursive f := Fin.elim0 f
     targetIndices := ![]
   }
+  auxSorts a := Fin.elim0 a
 
 @[simp] theorem block_map (pre : ζ₁ ⟶ ζ₂) :
     (@block ζ₁).map pre = @block ζ₂ := by
-  dsimp [Inductive.map]
-  congr
-  funext s c
-  refine Fin.cases ?_ (fun i => Fin.elim0 i) s
-  refine Fin.cases ?_ (fun i => Fin.elim0 i) c
-  dsimp [Ctor.map, Field.map]
-  congr
-  · funext f
-    refine Fin.cases ?_ (fun f => ?_) f
-    · simp
-    · refine Fin.cases ?_ (fun i => Fin.elim0 i) f
-      simp
-  · exact Subsingleton.elim _ _
-  · exact Subsingleton.elim _ _
+  dsimp [Inductive.map, block]
+  congr 1
+  · funext s c
+    refine Fin.cases ?_ (fun i => Fin.elim0 i) s
+    refine Fin.cases ?_ (fun i => Fin.elim0 i) c
+    dsimp [Ctor.map, Field.map]
+    congr
+    · funext f
+      refine Fin.cases ?_ (fun f => ?_) f
+      · simp
+      · refine Fin.cases ?_ (fun i => Fin.elim0 i) f
+        simp
+    · exact Subsingleton.elim _ _
+    · exact Subsingleton.elim _ _
+  · funext a
+    exact Fin.elim0 a
 
 variable (E) in
-theorem wf : InductiveWF E block :=
+theorem wf : InductiveBlockWF E block :=
   ⟨.snoc (.snoc .nil ⟨_, trivial, .sortDF⟩) ⟨_, trivial, .sortDF⟩,
     fun _ => .nil,
     fun _ _ => {
@@ -97,23 +105,22 @@ theorem wf : InductiveWF E block :=
           ⟨by
               refine .defeqDF (l := .succ .zero) ?_ (.forallEDF (.var .sortDF) (.var .sortDF) (.var .sortDF))
               rw [Level.imax_zero]
-              exact .sortDF,
-            Inductive.levelOK_of_zero _ rfl⟩
+              exact .sortDF⟩
         | ⟨1, _⟩ =>
           ⟨by
               refine .defeqDF (l := .succ .zero) ?_ (.forallEDF (.var .sortDF) (.var .sortDF) (.var .sortDF))
               rw [Level.imax_zero]
-              exact .sortDF,
-            Inductive.levelOK_of_zero _ rfl⟩
+              exact .sortDF⟩
       recursive f := Fin.elim0 f
       targetIndices i := Fin.elim0 i
-    }⟩
+    },
+    fun a => Fin.elim0 a⟩
 
 end Iff
 
 namespace Nonempty
 
-@[reducible] def ctorSig : CtorSig 1 where
+@[reducible] def ctorSig : CtorSig 1 0 where
   nfields := 1
   nrecFields := 0
   recursiveArity := ![]
@@ -123,9 +130,13 @@ namespace Nonempty
   nlevels := 1
   nparams := 1
   nsorts := 1
+  nnested := 0
   nindices _ := 0
   nctors _ := 1
   ctors _ _ := ctorSig
+  auxNindices := Fin.elim0
+  auxNctors := Fin.elim0
+  auxCtors a := Fin.elim0 a
 
 /-- `Nonempty.{u} (α : Sort u) : Prop` -/
 @[reducible] def block : Inductive ζ sig where
@@ -138,28 +149,31 @@ namespace Nonempty
     recursive f := Fin.elim0 f
     targetIndices := ![]
   }
+  auxSorts a := Fin.elim0 a
 
 @[simp] theorem block_map (pre : ζ₁ ⟶ ζ₂) :
     (@block ζ₁).map pre = @block ζ₂ := by
-  dsimp [Inductive.map]
-  congr
-  funext s c
-  refine Fin.cases ?_ (fun i => Fin.elim0 i) s
-  refine Fin.cases ?_ (fun i => Fin.elim0 i) c
-  dsimp [Ctor.map]
-  congr <;> exact Subsingleton.elim _ _
+  dsimp [Inductive.map, block]
+  congr 1
+  · funext s c
+    refine Fin.cases ?_ (fun i => Fin.elim0 i) s
+    refine Fin.cases ?_ (fun i => Fin.elim0 i) c
+    dsimp [Ctor.map]
+    congr <;> exact Subsingleton.elim _ _
+  · funext a
+    exact Fin.elim0 a
 
 variable (E) in
-theorem wf : InductiveWF E block :=
+theorem wf : InductiveBlockWF E block :=
   ⟨.snoc .nil ⟨_, trivial, .sortDF⟩,
     fun _ => .nil,
     fun ⟨0, _⟩ ⟨0, _⟩ => {
       ordinary
-        | ⟨0, _⟩ =>
-          ⟨.var .sortDF, Inductive.levelOK_of_zero block rfl⟩
+        | ⟨0, _⟩ => ⟨.var .sortDF⟩
       recursive f := Fin.elim0 f
       targetIndices i := Fin.elim0 i
-    }⟩
+    },
+    fun a => Fin.elim0 a⟩
 
 end Nonempty
 

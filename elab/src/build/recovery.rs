@@ -277,6 +277,15 @@ pub(super) enum Fork {
     Lane(usize),
 }
 
+/// Lower the calling thread's scheduling priority below the zygote's and its kernel zygote's, once forked as a lane or a
+/// lane's kernel worker, while single-threaded (the threads it starts inherit it): the zygote installs, releases and
+/// forks serially for every lane, and a lane that shares its CPU otherwise holds up every lane waiting to be forked.
+pub(crate) fn yield_to_zygote() {
+    if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10) } != 0 {
+        panic!("lower a lane's priority: {}", std::io::Error::last_os_error());
+    }
+}
+
 static IN_LANE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether this process is a lane forked by [`fork_lanes`].
@@ -329,6 +338,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     unsafe { libc::_exit(1) };
                 }
                 IN_LANE.store(true, std::sync::atomic::Ordering::Relaxed);
+                yield_to_zygote();
                 // Each lane writes its own log, which the build's log takes whole once the lanes end: lanes writing to
                 // one log interleave within lines.
                 let log = fs::File::options().create(true).append(true).open(lanes.root.join(format!("{i}.log"))).expect("open a lane's log");

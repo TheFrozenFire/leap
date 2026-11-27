@@ -18,7 +18,7 @@ variable {ζ : Sigs} {ℓ n m : Nat} {ι : IndSig}
   (η : Head ζ (.inductive ι))
   (ls : Fin ι.nlevels → Level ℓ)
   (ps : Fin ι.nparams → Expr ζ ℓ n)
-  (ms : Fin ι.nsorts → Expr ζ ℓ n)
+  (ms : ι.SortIdx → Expr ζ ℓ n)
   (f : Fin (ι.ctors s c).nfields)
   (maj : Expr ζ ℓ n)
   (σ : Subst ζ ℓ n m)
@@ -53,19 +53,33 @@ theorem IsStructure.projection_subst :
     · simp only [Expr.subst]
       congr 1
       · funext other
-        have hs := h.sort_unique other
-        subst other
-        simp [ms, ihMotiveTerm]
+        cases other with
+        | inr a => exact Fin.elim0 (a.cast h.no_nested)
+        | inl other =>
+          have hs := h.sort_unique other
+          subst other
+          simp [ms, ihMotiveTerm]
       · funext other otherCtor
-        have hs := h.sort_unique other
-        subst other
-        have hc := h.ctor_unique otherCtor
-        subst otherCtor
-        rw [Ctx.lam_subst₃]
-        change Ctx.lam
-            (((ι.ctors s c).caseOrdinary f).subst
-              ((ι.ctors s c).liftCaseSubst σ)) _ = _
-        simp [ms, ihMotiveTerm]
+        cases other with
+        | inr a => exact Fin.elim0 (a.cast h.no_nested)
+        | inl other =>
+          have hs := h.sort_unique other
+          subst other
+          have hc := h.ctor_unique otherCtor
+          subst otherCtor
+          rw [Ctx.lam_subst₃]
+          change Ctx.lam
+              (((ι.ctors s c).caseOrdinary f).subst
+                ((ι.ctors s c).liftCaseSubst σ)) _ = _
+          simp [ms]
+          congr 2
+          funext s₁
+          cases s₁ with
+          | inr a => exact Fin.elim0 (a.cast h.no_nested)
+          | inl s₁ =>
+            have hs := h.sort_unique s₁
+            subst s₁
+            simp [ihMotiveTerm]
       · exact funext h.no_indices.elim
 
 theorem IsStructure.motiveTeleHead :
@@ -151,7 +165,7 @@ theorem IsStructure.projectionMotiveLam :
     congr(Expr.lam (n := $(by omega)) $(h.motiveTeleHead η ls ps) $hbody)
 
 theorem IsStructure.projectionMotives_self :
-    h.projectionMotives η ls ps f s =
+    h.projectionMotives η ls ps f (.inl s) =
       .lam (.ind η s ls ps h.indices)
         (h.projType η ls (fun p => (ps p).wk) f (.var (Fin.last n))) := by
   change Ctx.lam _ _ = _
@@ -186,7 +200,7 @@ theorem IsStructure.caseOrdinaryField :
   · exact (Fin.heq_ext_iff (by omega)).2 rfl
 
 theorem IsStructure.projectionCases_self :
-    h.projectionCases η ls ps f ms s c =
+    h.projectionCases η ls ps f ms (.inl s) c =
       Ctx.lam (Expr.boundVars n (ι.ctors s c).nfields 0 f)
         ((I.ctors s c).ordinaryFieldTele η ls ps) :=
   have hnr := Fin.eq_zero_of_isEmpty h.no_recursive
@@ -219,7 +233,7 @@ theorem IsStructure.projType_eq :
         f (maj.subst σ) :=
   congrArg Prod.snd (h.projection_subst η ls ps f maj σ)
 
-theorem IsStructure.projectionMotives_subst (other : Fin ι.nsorts) :
+theorem IsStructure.projectionMotives_subst (other : ι.SortIdx) :
     (h.projectionMotives η ls ps f other).subst σ =
       h.projectionMotives η ls (fun param => (ps param).subst σ) f other := by
   have he := h.projTerm_subst η ls ps f (.sort .zero) σ
@@ -227,7 +241,7 @@ theorem IsStructure.projectionMotives_subst (other : Fin ι.nsorts) :
   injection he with _ _ _ _ _ _ _ hms
   exact congrFun hms other
 
-theorem IsStructure.projectionMotives_wkN (k : Nat) (other : Fin ι.nsorts) :
+theorem IsStructure.projectionMotives_wkN (k : Nat) (other : ι.SortIdx) :
     (h.projectionMotives η ls ps f other).wkN k =
       h.projectionMotives η ls (fun param => (ps param).wkN k) f other := by
   rw [Expr.wkN_eq_subst, h.projectionMotives_subst]
