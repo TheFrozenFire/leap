@@ -19,6 +19,7 @@ pub mod write;
 /// What follows a build's OUT argument: `--parser-bootstrap EXPORT`, `--lake-workspace DIR`, and the modules to build.
 pub struct Targets<'a> {
     pub only: Vec<String>,
+    /// The stock parser export for a stage-0 build of Lean core.
     pub parser_bootstrap: Option<&'a std::path::Path>,
     pub lake_workspace: Option<&'a std::path::Path>,
     /// The build is of the toolchain (`--toolchain`): every module is stock's, stood in, as the toolchain's prebuilt

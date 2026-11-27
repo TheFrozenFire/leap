@@ -1977,6 +1977,7 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
         MsgData::ExprDiff { before, lhs, between, rhs } => Obj::ctor(22, [
             Obj::string(before), expr(&mut rt.host, *lhs), Obj::string(between), expr(&mut rt.host, *rhs),
         ], 0),
+        MsgData::LevelList(ls) => Obj::ctor(23, [Obj::array(ls.iter().map(|&l| super::handles::level(&mut rt.host, l)))], 0),
     })
 }
 
