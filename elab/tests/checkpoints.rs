@@ -1,6 +1,16 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+// The parser lives in the binary. Use its lexer and token table to stage the fixture's import graph.
+#[path = "../src/parse/chars.rs"]
+mod chars;
+#[allow(dead_code)]
+#[path = "../src/parse/lex.rs"]
+mod lex;
+#[allow(dead_code)]
+#[path = "../src/parse/tokens.rs"]
+mod tokens;
+
 /// A fixture project's directory, and the pinned project whose dependency data it builds on.
 struct Project(PathBuf, &'static str);
 
@@ -1152,7 +1162,7 @@ struct HeaderImport {
 /// and its `meta` import unless it says `prelude`, then each explicit import. Use Lean's lexer so that comments and
 /// whitespace between tokens do not affect the dependency graph.
 fn header(source: &str) -> (bool, Vec<HeaderImport>) {
-    use leap_elab::parse::{lex::{Kind, Lexer}, tokens::TokenTable};
+    use crate::{lex::{Kind, Lexer}, tokens::TokenTable};
 
     let mut keywords = TokenTable::default();
     for keyword in ["module", "prelude", "public", "meta", "import", "all"] {
