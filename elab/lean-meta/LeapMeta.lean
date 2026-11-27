@@ -4403,10 +4403,28 @@ def cbvData (env : Environment) : String :=
       else acc.push (Json.arr #[nameToJson e.declName, toJson phase, Json.arr (e.keys.map (Json.str ∘ keyToString))])
   record [("opaque", Json.arr opaques), ("eval", Json.arr eval), ("simprocs", Json.arr procs)]
 
-/-! The IR comparison's normalization: IR declarations compared up to the numbering of their variables, the order of
-each join point's parameters (and those its body does not use), and the order within runs of increments or of
-releases. The compiler takes reference-count operations from hash-ordered sets of free variables, whose names
-follow the file's name generator. -/
+/-!
+## Normal form for jump arguments
+
+Each join point uses one parameter order at its definition and every jump. The body's first
+uses determine the order, with the type, borrow flag and ownership uses ordering parameters
+used only for reference counting. Equal slots are ordered by their input columns across all
+jumps. The compiler's `JoinPointContextExtender` collects free variables in a map keyed by
+`FVarId`, so its order depends on the hashes of fresh compiler names.
+
+At a jump, a terminal run of unboxes and their attached reference-count operations can move
+as groups keyed by input. Every cast result must be a jump argument, and each distinct input
+must already be bound outside the run. Order groups by the first jump slot they produce and
+keep the casts and ownership operations within a group in their original order. A repeated
+input must be released after its last cast. When a run contains ownership operations, the
+first operation attached to each group must release an owned reference. An ownership operation
+outside a cast group, or any other instruction, is a barrier between groups.
+
+After assigning local IDs, order contiguous increments and contiguous releases by variable.
+A release is a decrement or `del`, which frees a unique cell without releasing its fields.
+Keep every operation's kind, count and flags, and keep their order for each variable. An
+increment or any other non-release instruction ends a release run.
+-/
 
 namespace IRCanon
 open Lean.IR
@@ -4467,10 +4485,6 @@ where
 section
 attribute [local instance] lexOrd
 
-/-- Order parameters by their first use outside reference counting. `JoinPointContextExtender`
-adds parameters in the iteration order of a map keyed by `FVarId`, so the order follows the
-hashes of fresh compiler names. A parameter used solely for reference counting is ordered
-by its type and its uses in the runs. -/
 private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
   let uses := usesBody {} v
   let indices := Array.range xs.size
@@ -4544,42 +4558,42 @@ private def jumpArgPositions (args : Array Arg) : Uses := Id.run do
       positions := positions.insertIfNew x.idx i
   return positions
 
-/-- Reorder a run of argument casts with their jump. A cast reads a distinct input that has
-already been bound, and its result is passed in the original parameter order. When the run
-contains reference-count operations, every cast must already own its input, as witnessed by
-a decrement with no preceding increment in its group. The operations on that input stay
-with its cast in their original order. -/
-private def sortJumpCasts (before after : Uses) (casts : Array JumpCast) : Array JumpCast := Id.run do
+private def orderJumpInputs (before after : Uses) (casts : Array JumpCast) :
+    Array JumpCast := Id.run do
   if casts.size < 2 then return casts
   let touchesRefs := casts.any fun c => !c.refs.isEmpty
-  let mut seen : Std.HashSet Nat := {}
-  let mut previous : Option Nat := none
+  let mut byInput : Std.HashMap Nat (Array JumpCast) := {}
   for c in casts do
-    let some i := before[c.output.idx]? | return casts
-    if (previous.any (· ≥ i)) || !after.contains c.output.idx || before.contains c.input.idx ||
-        seen.contains c.input.idx then return casts
+    if !before.contains c.output.idx || !after.contains c.output.idx || before.contains c.input.idx then
+      return casts
+    byInput := byInput.insert c.input.idx ((byInput[c.input.idx]?.getD #[]).push c)
+  let mut ordered : Array (Nat × Array JumpCast) := #[]
+  for (_, group) in byInput do
     if touchesRefs then
-      let some first := c.refs[0]? | return casts
+      let some first := group.findSome? (·.refs[0]?) | return casts
       if first.increment || first.count == 0 then return casts
-    previous := some i
-    seen := seen.insert c.input.idx
-  return casts.qsort fun a b => after[a.output.idx]! < after[b.output.idx]!
+    let position := group.foldl (init := after[group[0]!.output.idx]!) fun i c => min i after[c.output.idx]!
+    ordered := ordered.push (position, group)
+  return (ordered.qsort fun a b => a.1 < b.1).foldl (fun acc (_, group) => acc ++ group) #[]
 
-/-- Refcount operations on other values separate runs. All instructions outside the terminal
-preparation sequence keep their positions. -/
-private def permuteJumpPreparation (ops : Array JumpPreparation) (before after : Array Arg) :
+private def normalizeJumpPreparation (ops : Array JumpPreparation) (before after : Array Arg) :
     Array JumpPreparation := Id.run do
   let before := jumpArgPositions before
   let after := jumpArgPositions after
   let mut result := #[]
   let mut casts := #[]
+  let mut released : Std.HashSet Nat := {}
   for op in ops do
     match op with
-    | .cast c => casts := casts.push c
-    | .refcount _ =>
-      result := (result ++ (sortJumpCasts before after casts).map JumpPreparation.cast).push op
+    | .cast c =>
+      if released.contains c.input.idx then return ops
+      if c.refs.any (!·.increment) then released := released.insert c.input.idx
+      casts := casts.push c
+    | .refcount rc =>
+      if !rc.increment then released := released.insert rc.input.idx
+      result := (result ++ (orderJumpInputs before after casts).map JumpPreparation.cast).push op
       casts := #[]
-  return result ++ (sortJumpCasts before after casts).map JumpPreparation.cast
+  return result ++ (orderJumpInputs before after casts).map JumpPreparation.cast
 
 /-- Apply the chosen order to a join point's parameters and all the jumps in its scope. -/
 private partial def canonBody (orderFor : JoinPointId → Array Param → FnBody → Option (Array Nat))
@@ -4596,7 +4610,7 @@ private partial def canonBody (orderFor : JoinPointId → Array Param → FnBody
     let (ops, rest) := takeJumpPreparation b
     let tail := canonBody orderFor perms rest
     let ops := match rest, tail with
-      | .jmp _ before, .jmp _ after => permuteJumpPreparation ops before after
+      | .jmp _ before, .jmp _ after => normalizeJumpPreparation ops before after
       | _, _ => ops
     ops.foldr JumpPreparation.attach tail
   | .vdecl x t e b => .vdecl x t e (canonBody orderFor perms b)
@@ -4680,52 +4694,48 @@ private def orderTiedJoins (d : IR.Decl) : IR.Decl :=
     else (IR.Decl.fdecl f xs ty (canonBody (fun j _ _ => orders[j]?) {} b) info).normalizeIds
   | _ => d
 
-private def releaseRun (ops : Array (Nat × Nat × FnBody)) : FnBody → Array (Nat × Nat × FnBody) × FnBody
-  | op@(.dec x _ _ _ tail) | op@(.del x tail) => releaseRun (ops.push (x.idx, ops.size, op)) tail
+private def ownershipRun (increment : Bool) (ops : Array (Nat × Nat × FnBody)) :
+    FnBody → Array (Nat × Nat × FnBody) × FnBody
+  | op@(.inc x _ _ _ tail) =>
+    if increment then ownershipRun increment (ops.push (x.idx, ops.size, op)) tail else (ops, op)
+  | op@(.dec x _ _ _ tail) | op@(.del x tail) =>
+    if increment then (ops, op) else ownershipRun increment (ops.push (x.idx, ops.size, op)) tail
   | tail => (ops, tail)
 
-/-- The compiler inserts reference-count instructions in hash order. Order each run of increments and each
-run of releases by variable. `del` frees a unique cell without releasing its fields, so it commutes with
-releases of other variables in the same run. Retain each variable's release order. -/
-private partial def sortRC : FnBody → FnBody
-  | .inc x n c p b =>
-    let rec incs (acc : Array (VarId × Nat × Bool × Bool)) : FnBody → Array (VarId × Nat × Bool × Bool) × FnBody
-      | .inc x n c p b => incs (acc.push (x, n, c, p)) b
-      | b => (acc, b)
-    let (incs, rest) := incs #[(x, n, c, p)] b
-    let incs := incs.qsort fun a b => a.1.idx < b.1.idx
-    incs.foldr (fun (x, n, c, p) b => .inc x n c p b) (sortRC rest)
-  | b@(.dec ..) | b@(.del ..) =>
-    let (ops, rest) := releaseRun #[] b
+private partial def normalizeOwnershipRuns : FnBody → FnBody
+  | b@(.inc ..) | b@(.dec ..) | b@(.del ..) =>
+    let (ops, rest) := ownershipRun (b matches .inc ..) #[] b
     let ops := ops.qsort fun (x, i, _) (y, j, _) => x < y || (x == y && i < j)
-    ops.foldr (fun (_, _, op) tail => op.setBody tail) (sortRC rest)
-  | .jdecl j xs v b => .jdecl j xs (sortRC v) (sortRC b)
-  | .vdecl x t e b => .vdecl x t e (sortRC b)
-  | .set x i y b => .set x i y (sortRC b)
-  | .setTag x i b => .setTag x i (sortRC b)
-  | .uset x i y b => .uset x i y (sortRC b)
-  | .sset x i o y t b => .sset x i o y t (sortRC b)
+    ops.foldr (fun (_, _, op) tail => op.setBody tail) (normalizeOwnershipRuns rest)
+  | .jdecl j xs v b => .jdecl j xs (normalizeOwnershipRuns v) (normalizeOwnershipRuns b)
+  | .vdecl x t e b => .vdecl x t e (normalizeOwnershipRuns b)
+  | .set x i y b => .set x i y (normalizeOwnershipRuns b)
+  | .setTag x i b => .setTag x i (normalizeOwnershipRuns b)
+  | .uset x i y b => .uset x i y (normalizeOwnershipRuns b)
+  | .sset x i o y t b => .sset x i o y t (normalizeOwnershipRuns b)
   | .case tid x t cs => .case tid x t (cs.map fun c => match c with
-    | .ctor i b => .ctor i (sortRC b)
-    | .default b => .default (sortRC b))
+    | .ctor i b => .ctor i (normalizeOwnershipRuns b)
+    | .default b => .default (normalizeOwnershipRuns b))
   | b => b
 
 private def canonParams (params : Array Param) : Array Param :=
   params.mapIdx fun i param => { param with x := ⟨i + 1⟩ }
 
-end IRCanon
-
-/-- IR declaration `d` with its join points' used parameters ordered by first use, its variables numbered as
-`Decl.normalizeIds` numbers them, and its runs of increments and of releases ordered by variable. -/
-def canonIRDecl (d : IR.Decl) : IR.Decl :=
+private def normalizeArgumentSchedule (d : IR.Decl) : IR.Decl :=
   match d with
   | .fdecl f xs ty b info =>
-    let b := IRCanon.canonBody (fun _ xs v => some (IRCanon.paramOrder xs v)) {} b
+    let b := canonBody (fun _ xs v => some (paramOrder xs v)) {} b
     let normalized := (IR.Decl.fdecl f xs ty b info).normalizeIds
-    match IRCanon.orderTiedJoins normalized with
-    | .fdecl f xs ty b info => .fdecl f (IRCanon.canonParams xs) ty (IRCanon.sortRC b) info
+    match orderTiedJoins normalized with
+    | .fdecl f xs ty b info => .fdecl f (canonParams xs) ty (normalizeOwnershipRuns b) info
     | d => d
-  | .extern f xs ty ext => .extern f (IRCanon.canonParams xs) ty ext
+  | .extern f xs ty ext => .extern f (canonParams xs) ty ext
+
+end IRCanon
+
+/-- Put `d` in the IR comparator's jump-argument normal form. -/
+def canonIRDecl (d : IR.Decl) : IR.Decl :=
+  IRCanon.normalizeArgumentSchedule d
 
 namespace IRCanon
 open Lean.IR

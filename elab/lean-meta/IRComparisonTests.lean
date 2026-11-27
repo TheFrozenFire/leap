@@ -102,3 +102,25 @@ run_meta do
   let checked (k : FnBody) := FnBody.dec p.x 1 false false k
   if canon (dec (checked (del ret))) == canon (checked (dec (del ret))) then
     throwError "the order of releases of the same variable was lost"
+
+private def repeatedCastDecl (swap : Bool) (releaseEarly := false) : IR.Decl :=
+  let a : Param := ⟨⟨1⟩, false, .tobject⟩
+  let b : Param := ⟨⟨2⟩, false, .tobject⟩
+  let p : Param := ⟨⟨3⟩, false, .usize⟩
+  let q : Param := ⟨⟨4⟩, false, .usize⟩
+  let r : Param := ⟨⟨5⟩, false, .usize⟩
+  let j : JoinPointId := ⟨6⟩
+  let readA (output : Nat) (k : FnBody) := FnBody.vdecl ⟨output⟩ .usize (.unbox a.x) k
+  let readB (k : FnBody) := FnBody.vdecl ⟨8⟩ .usize (.unbox b.x) (.dec b.x 1 true false k)
+  let releaseA (k : FnBody) := FnBody.dec a.x 1 true false k
+  let jump := FnBody.jmp j (if swap then #[.var ⟨8⟩, .var ⟨7⟩, .var ⟨9⟩] else #[.var ⟨7⟩, .var ⟨8⟩, .var ⟨9⟩])
+  let finalA := if releaseEarly then releaseA (readA 9 jump) else readA 9 (releaseA jump)
+  let body := if swap then readB (readA 7 finalA) else readA 7 (readB finalA)
+  let result := FnBody.vdecl ⟨10⟩ .usize (.fap `combine #[.var p.x, .var q.x, .var r.x]) (.ret (.var ⟨10⟩))
+  .fdecl `repeatedCast #[a, b] .usize (.jdecl j (if swap then #[q, p, r] else #[p, q, r]) result body) {}
+
+run_meta do
+  unless canonicalBody (repeatedCastDecl false) == canonicalBody (repeatedCastDecl true) do
+    throwError "permuting independent inputs of a repeated cast changed canonical IR"
+  if canonicalBody (repeatedCastDecl false) == canonicalBody (repeatedCastDecl true true) then
+    throwError "a release moved before the last cast of its input"
