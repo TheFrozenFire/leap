@@ -1388,7 +1388,8 @@ impl<C: Core> Elab<C> {
     /// `withAutoBoundImplicit` pass for its section variables.
     pub(super) fn with_section_vars<T>(&mut self, vars: &[Var], f: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
         let auto_implicit = self.m.opts().auto_implicit;
-        let (var_fvars, var_autos) = self.elab_section_vars(vars, vars.len())?;
+        // Under `elabDeclaration`'s `withExporting (isExporting := scope.isPublic)`, before the declaration's own view.
+        let (var_fvars, var_autos) = self.with_exporting(self.scope.public, |me| me.elab_section_vars(vars, vars.len()))?;
         let depth = if auto_implicit { var_autos.len() + 1 } else { 0 };
         self.with_section_depth(depth, |me| {
             let var_fvars = me.add_auto_bound_inferring_names(var_autos, var_fvars, &mut [])?;
