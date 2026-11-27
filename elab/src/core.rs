@@ -918,9 +918,7 @@ impl Core for Meta {
         let pending = self.kernel_pending.iter().map(|&n| {
             self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
-        kernel.check_tentative_with_prefix(&self.st, &self.env, &pending, prefix, cs, mutual).map_err(crate::meta::Ex::error)?;
-        let names: Vec<_> = prefix.iter().chain(cs).map(|c| c.name).collect();
-        self.retract_declarations(&names)
+        kernel.probe_declarations(&mut self.st, &self.env, &pending, prefix, cs, mutual).map_err(crate::meta::Ex::error)
     }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())

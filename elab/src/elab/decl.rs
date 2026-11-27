@@ -487,7 +487,17 @@ impl<C: Core> Elab<C> {
         reached.sort_unstable();
         let prefix: Vec<_> = reached.into_iter().map(|i| {
             let d = &self.aux_decls[i];
-            d.kernel_replacement.as_deref().cloned().unwrap_or_else(|| d.constant())
+            if let Some(axiom) = &d.kernel_replacement {
+                return (**axiom).clone();
+            }
+            let c = d.constant();
+            let st = self.m.st_ref();
+            if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
+                let (preliminary, _, axiom) = self.provisional_malformed_const(&c);
+                axiom.unwrap_or(preliminary)
+            } else {
+                c
+            }
         }).collect();
         let prefix: Vec<_> = prefix.iter().collect();
         self.m.check_staged_declaration_batch(&prefix, cs, mutual)
