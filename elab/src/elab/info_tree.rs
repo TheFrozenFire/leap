@@ -36,8 +36,8 @@ pub enum Info {
     PartialTerm { elaborator: Elaborator, stx: Syntax, lctx: Ctx, expected: Option<Expr> },
     /// `CommandInfo`.
     Command { elaborator: Elaborator, stx: Syntax },
-    /// `TacticInfo`: the goals before and after the tactic (metavariables).
-    Tactic { elaborator: Elaborator, stx: Syntax, goals_before: Vec<u32>, goals_after: Vec<u32> },
+    /// `TacticInfo`: the goals and their contexts at both boundaries of the tactic.
+    Tactic { elaborator: Elaborator, stx: Syntax, before: TacticState, after: TacticState },
     /// `MacroExpansionInfo`.
     MacroExpansion { lctx: Ctx, stx: Syntax, output: Syntax },
     /// `CompletionInfo.fieldId` for a structure literal field.
@@ -66,6 +66,18 @@ pub enum Info {
     UnusedSimpArgs { stx: Syntax, mask: Vec<bool> },
     /// `Term.CoeExpansionTrace`: the instances unfolded when elaborating a coercion.
     CoeExpansion { stx: Syntax, declarations: Vec<Name> },
+}
+
+#[derive(Clone, Debug)]
+pub struct TacticState {
+    pub(crate) goals: Vec<u32>,
+    pub(super) version: crate::meta::projection::TacticVersion,
+}
+
+impl TacticState {
+    pub(super) fn capture(m: &mut impl Core, goals: Vec<u32>) -> Self {
+        Self { goals, version: m.tactic_version() }
+    }
 }
 
 /// `PartialContextInfo`.
@@ -460,20 +472,6 @@ impl<C: Core> Elab<C> {
                 |_| Info::Body { stx: stx.clone(), value: None },
             )
         })
-    }
-
-    /// `runTactic`'s `withTacticInfoContext tacticCode`: the info node of the `by` block `stx` solving goal `m`.
-    pub(crate) fn with_by_info<T>(&mut self, m: u32, stx: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        if !self.info.enabled {
-            return f(self);
-        }
-        self.push_info_frame();
-        let r = f(self);
-        let after = if self.m.is_assigned(m) { Vec::new() } else { vec![m] };
-        let children = self.pop_info_frame();
-        let info = Info::Tactic { elaborator: Elaborator::Anonymous, stx: stx.clone(), goals_before: vec![m], goals_after: after };
-        self.info.trees.push(Tree::Node(info, children));
-        r
     }
 
     /// The trees recorded so far made Lean's, before the declaration whose terms they refer to ends, those of the

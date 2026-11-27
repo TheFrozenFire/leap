@@ -2050,7 +2050,7 @@ impl<C: Core> Meta<C> {
 
     /// Run one interpreted tactic elaborator. Unsupported syntax declines this entry; an exception that escapes its
     /// `tryCatch` (a runtime error's) is the error.
-    fn run_tactic(&mut self, f: u32, stx: O, goals: &Goals) -> R<Option<TacticOut>> {
+    fn run_tactic(&mut self, f: u32, stx: O, reference: O, goals: &Goals) -> R<Option<TacticOut>> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}"));
         let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.elab().m.st().mvar(g)).collect();
@@ -2059,9 +2059,8 @@ impl<C: Core> Meta<C> {
             Some(g) => rt.elab().m.mdecl(g).lctx,
             None => rt.elab().m.lctx(),
         };
-        inc(stx);
         let epoch0 = rt.host.exts.epoch();
-        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
+        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: reference, command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let tac = closure(rt, f).map_err(tr)?;
         let elaborator = rt.name_of(f);
@@ -2901,6 +2900,7 @@ pub fn forget_terms<C: Core>() {
         }
         m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
+        m.rt.host.frozen_mctxs.forget_tactics();
         m.rt.host.term_states.clear();
         m.rt.host.macro_stacks.clear();
     }

@@ -249,6 +249,8 @@ pub trait Core: 'static {
     // Local contexts.
     fn diagnostic_reader(&mut self) -> crate::meta::projection::DiagnosticReader;
     fn project_diagnostic(&mut self, reader: &crate::meta::projection::DiagnosticReader, roots: &[Expr]) -> crate::meta::projection::DiagnosticContext;
+    fn tactic_version(&mut self) -> crate::meta::projection::TacticVersion;
+    fn project_tactic_version(&mut self, version: &crate::meta::projection::TacticVersion, history: &mut crate::meta::projection::History, roots: Vec<Expr>, locals: &[Ctx]) -> crate::meta::projection::Metavariables;
     fn lctx(&self) -> Ctx;
     fn set_lctx(&mut self, c: Ctx);
     fn fdecl(&self, x: u32) -> &FVarDecl;
@@ -1054,6 +1056,12 @@ impl Core for Meta {
     }
     fn project_diagnostic(&mut self, reader: &crate::meta::projection::DiagnosticReader, roots: &[Expr]) -> crate::meta::projection::DiagnosticContext {
         reader.project(self, roots)
+    }
+    fn tactic_version(&mut self) -> crate::meta::projection::TacticVersion {
+        crate::meta::projection::TacticVersion::capture(self)
+    }
+    fn project_tactic_version(&mut self, version: &crate::meta::projection::TacticVersion, history: &mut crate::meta::projection::History, roots: Vec<Expr>, locals: &[Ctx]) -> crate::meta::projection::Metavariables {
+        version.project(self, history, roots, locals)
     }
     fn lctx(&self) -> Ctx {
         self.lctx
