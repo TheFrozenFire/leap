@@ -701,7 +701,7 @@ impl CtxNode {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MVarDecl {
     pub ty: Expr,
     pub lctx: Ctx,
@@ -1076,7 +1076,7 @@ pub fn timeout_message(site: &str, option: &str, max: u64) -> String {
     format!("(deterministic) timeout at `{site}`, maximum number of heartbeats ({max}) has been reached\n\nNote: Use `set_option {option} <num>` to set the limit.\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.")
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Delayed {
     pub fvars: Vec<u32>,
     pub pending: u32,

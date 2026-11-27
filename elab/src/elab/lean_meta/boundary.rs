@@ -208,20 +208,10 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     if let Err(x) = e.commit_aux_since(mark) {
         return Ok(Err(x));
     }
-    // Their records (`Match.Extension`, the sparse `casesOn` extensions, reducibility), logged when they were made, in
-    // force at once, in the layer of the constants' epoch.
+    // Their records are in force at once, in the layers that logged them.
     let recs = e.new_entries.split_off(queued);
-    let layer = super::layers::enter(rt);
-    let e = rt.elab();
-    for rec in recs {
-        e.m.add_logged_entry(&rec);
-        e.effects.entries.push(rec);
-    }
-    let layer = super::layers::leave(rt, layer);
-    let epoch = super::env::added_constants(rt, &names, core_ref).expect("an epoch for the auxiliary declarations");
-    if let Some(layer) = layer {
-        super::env::bind_record_layer_at(rt, layer, epoch);
-    }
+    e.publish_entries(recs);
+    super::env::added_constants(rt, &names, core_ref);
     if !super::file_build() { return Ok(Ok(())); }
     // A Lean caller can compile code using these constants before the command ends.
     let e = rt.elab();
@@ -474,6 +464,11 @@ pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, roo
 
 /// Publish against the supplied (owned) entry context, even if a callback changed Lean's current context.
 pub(super) fn leave_from<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, roots: &[Expr], m: O) -> R<()> {
+    // The call's Meta traces join the caller's at its end, before the caller's next own trace node.
+    if let Err(e) = emit_meta_traces(rt, old.core_ctx) {
+        dec(m);
+        return Err(e);
+    }
     let mut roots = std::borrow::Cow::Borrowed(roots);
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     if let Err(e) = exit_config(rt, ms_ref, old) {
@@ -673,9 +668,38 @@ fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<Option<O>> {
     }
 }
 
+/// An inductive type at the head has no reduction rule. Its arguments are not
+/// inspected by weak-head normalization, so a saved context need not be imported.
+fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<Option<u64>> {
+    let state = unsafe { *cell_val(a[2] as O) };
+    let mctx = unsafe { ctor_get(state, 0) };
+    if !rt.host.frozen_mctxs.is_frozen(mctx) { return Ok(None); }
+    let core = a[3] as O;
+    if unsafe { *ctor_scalar(core, 3, 0) } != 0 { return Ok(None); }
+    let term = unsafe { Ref::from_raw(a[0] as O).cast::<lean::Expr>() };
+    let mut head = term;
+    while let ExprView::App(app) = head.view(rt)? { head = app.fn_(rt)?; }
+    let ExprView::Const(constant) = head.view(rt)? else { return Ok(None) };
+    let name = constant.decl_name(rt)?;
+    let env = unsafe { Ref::from_raw(ctor_get(*cell_val(a[4] as O), 0)) };
+    let Some(info) = super::env::lookup_constant_info(rt, env, name)? else { return Ok(None) };
+    if !matches!(info.borrow().view(), lean::ConstantInfoView::InductInfo(_)) { return Ok(None); }
+    let name = super::syntax::native_name(&mut rt.host, name.raw());
+    let info = rt.elab().m.info();
+    if info.matchers.contains_key(&name) || info.projections.contains_key(&name) { return Ok(None); }
+    let mut depth = core_recursion_depth(core);
+    if let Err(error) = depth.enter(0) { return ex_error(rt, error).map(Some); }
+    let label = unsafe { Obj::<Any>::from_raw(mk_string("whnf")) };
+    let checked = check_system(rt, &[label.borrow().raw() as u64, a[3], a[4]])? as O;
+    if unsafe { tag(checked) } != 0 { return Ok(Some(checked as u64)); }
+    dec(checked);
+    ok(term.to_owned().into_raw()).map(Some)
+}
+
 // `whnf (e) (ctx) (sref) (cctx) (csref) (world)`.
 pub(super) fn whnf_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if let Some(e) = whnf_value(rt, a[0] as O)? { return ok(e); }
+    if let Some(value) = whnf_frozen_inductive(rt, a)? { return Ok(value); }
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     let e = entered_try!(rt, a[2] as O, old, to_expr_here(rt, a[0] as O));
     let r = rt.elab().m.whnf(e);
@@ -1042,15 +1066,22 @@ fn traced_meta<C: Core, T>(rt: &mut Rt<H<C>>, core: O, action: impl FnOnce(&mut 
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[core as u64])? as O;
     super::options::with_native(rt, opts, |rt| {
         let result = action(rt);
-        let events = rt.elab().m.take_meta_traces();
-        if !events.is_empty() {
-            let f = super::fun(rt, "Leap.coreReference");
-            let reference = super::env::State(rt.call_borrowing(f, &[core as u64])? as O);
-            let reference = super::syntax::of_lean(&mut rt.host, reference.0)?;
-            super::traces::emit_meta(rt, &reference, events)?;
-        }
+        emit_meta_traces(rt, core)?;
         result
     })?
+}
+
+/// The engine's Meta trace events so far, in the trace state of the caller with Core context `core` at its reference.
+fn emit_meta_traces<C: Core>(rt: &mut Rt<H<C>>, core: O) -> R<()> {
+    let events = rt.elab().m.take_meta_traces();
+    if events.is_empty() {
+        return Ok(());
+    }
+    let f = super::fun(rt, "Leap.coreReference");
+    let reference = super::env::State(rt.call_borrowing(f, &[core as u64])? as O);
+    let reference = super::syntax::of_lean(&mut rt.host, reference.0)?;
+    super::traces::emit_meta(rt, &reference, events)?;
+    Ok(())
 }
 
 /// `synthPending (mvarId)` and the Meta and Core contexts and state references (borrowed): Lean's `synthPendingImp`,
@@ -1134,15 +1165,37 @@ pub(super) fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
     if (handles::expr_flags(rt, unsafe { arg(a, 1) })? >> 41) & 3 == 0 {
         return unchanged_instantiation(m, a[1] as O);
     }
-    state::sync(rt, m)?;
-    let h = match handles::known_expr(&mut rt.host, unsafe { arg(a, 1) })? {
-        Some(e) => {
-            let r = rt.elab().m.instantiate_mvars(e);
-            expr(&mut rt.host, r).into_raw()
+    let mctx = unsafe { Ref::from_raw(m).cast() };
+    let h = if rt.host.frozen_mctxs.is_frozen(m) {
+        terms::instantiate_frozen_mvars(rt, mctx, unsafe { arg(a, 1).cast() })?.into_raw()
+    } else {
+        state::sync(rt, m)?;
+        // Once Lean code assigned values of its own, a term Lean code made takes the assignments of Lean's context
+        // first: a value Lean code assigned is that very term wherever it is substituted, as Lean's
+        // `instantiateMVars` gives it (grind's pointer-keyed tables rely on it). What is left is the engine's to
+        // instantiate when it knows the term, else Lean's context's (its delayed assignments over Lean code's own
+        // variables).
+        let mut term = unsafe { arg(a, 1) }.to_owned();
+        let mut lean_first = None;
+        if rt.host.hs.lean_assigned_values && !term.borrow().is_external() {
+            // Lean's context's assignments alone, as a materialized context is read.
+            let lean = terms::instantiate_frozen_mvars(rt, mctx, unsafe { term.borrow().cast() })?;
+            if lean.borrow().raw() != term.borrow().raw() {
+                lean_first = Some(terms::instantiate_mvars_in(rt, mctx, lean.borrow())?.into_raw());
+            } else {
+                term = lean.erase();
+            }
         }
-        // A term of Lean code's own variables stays Lean's, instantiated under Lean's metavariable context (its
-        // delayed assignments over those variables too).
-        None => terms::instantiate_mvars_in(rt, unsafe { Ref::from_raw(m).cast() }, unsafe { arg(a, 1).cast() })?.into_raw(),
+        match lean_first {
+            Some(h) => h,
+            None => match handles::known_expr(&mut rt.host, term.borrow())? {
+                Some(e) => {
+                    let r = rt.elab().m.instantiate_mvars(e);
+                    expr(&mut rt.host, r).into_raw()
+                }
+                None => terms::instantiate_mvars_in(rt, mctx, unsafe { term.borrow().cast() })?.into_raw(),
+            },
+        }
     };
     inc(m);
     unsafe {
@@ -1169,10 +1222,14 @@ pub(super) fn instantiate_lmvars_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<
         handles::level_data(rt, unsafe { Ref::from_raw(l) })?
     } else { unsafe { *(ctor_scalar(l, ctor_num_objs(l), 0) as *const u64) } };
     if data & (1 << 32) == 0 { return unchanged_instantiation(m, l); }
-    state::sync(rt, m)?;
-    let l = to_level(&mut rt.host, unsafe { arg(a, 1) })?;
-    let r = rt.elab().m.instantiate_level(l);
-    let h = level(&mut rt.host, r).into_raw();
+    let h = if rt.host.frozen_mctxs.is_frozen(m) {
+        terms::instantiate_frozen_level(rt, unsafe { Ref::from_raw(m).cast() }, unsafe { arg(a, 1).cast() })?.into_raw()
+    } else {
+        state::sync(rt, m)?;
+        let l = to_level(&mut rt.host, unsafe { arg(a, 1) })?;
+        let r = rt.elab().m.instantiate_level(l);
+        level(&mut rt.host, r).into_raw()
+    };
     inc(m);
     unsafe {
         let p = alloc_ctor(0, 2, 0);
@@ -1669,6 +1726,7 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = entered_try!(rt, ms_ref, old, super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) }));
     let trees0 = rt.elab().info.trees.len();
+    let realized0 = realization_marks(rt);
     // `evalTactic`'s `withRef` falls back to the caller's reference when the tactic has no position.
     let outer_ref = if stx.head_pos().is_none() {
         let core_ref = super::fun(rt, "Leap.coreReference");
@@ -1692,6 +1750,7 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let roots: Vec<Expr> = goals.iter().map(|&g| rt.elab().m.st().mvar(g)).collect();
     leave(rt, ms_ref, old, &roots)?;
+    hand_realizations(rt, realized0, a[8] as O);
     hand_info_trees(rt, trees0, a[8] as O, ms_ref)?;
     let gl = super::lean_goals(&mut rt.host, &goals);
     unsafe {
@@ -2190,8 +2249,12 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
                     // In the caller's environment's scope, public when it `isExporting` (`withExporting`).
                     let exporting = el.exporting();
                     let outer = std::mem::replace(&mut el.command_exporting, super::env::exporting(unsafe { ctor_get(state.0, 0) }));
+                    // The forwarded command publishes its own namespaces to the caller's environment.
+                    let mut outer_namespaces = std::mem::take(&mut el.new_namespaces);
                     let r = elaborate_forwarded(rt, a, stx, entry).map_err(crate::meta::Ex::trap);
                     let el = rt.elab();
+                    outer_namespaces.append(&mut el.new_namespaces);
+                    el.new_namespaces = outer_namespaces;
                     el.command_exporting = outer;
                     el.set_exporting(exporting);
                     if let Err(ex) = r? {
@@ -2683,7 +2746,20 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], o: crate::meta::binding::Bindi
             *cell_val(cs_ref) = st2;
         }
     }
+    let before = rt.elab().m.num_mvars();
     let r = rt.elab().m.mk_binding_vars(&bound, e, o, &fresh);
+    let after = rt.elab().m.num_mvars();
+    if after > before {
+        let ngen = unsafe { ctor_get(*cell_val(cs_ref), 2) };
+        let prefix = unsafe { ctor_get(ngen, 0) };
+        let first = entered_try!(rt, a[ctx + 1] as O, old, super::nat::<usize>(unsafe { ctor_get(ngen, 1) }, "name generator index out of range"));
+        for i in before..after {
+            inc(prefix);
+            let name = lean_rt::name::mk_cached_name_num(prefix, first + i - before);
+            rt.host.hs.binding_mvar_name(i as u32, name);
+        }
+        entered_try!(rt, a[ctx + 1] as O, old, advance_ngen(rt, cs_ref, (after - before) as u64));
+    }
     leave(rt, a[ctx + 1] as O, old, r.as_ref().ok().copied().as_slice())?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e).into_raw()),

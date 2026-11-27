@@ -201,8 +201,7 @@ pub struct MetaHost<C: Core> {
     info_epoch: usize,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
-    /// The metavariable contexts the current top-level command's info tree conversions made, which its frozen trees
-    /// keep (`info::frozen_mctx_in`).
+    /// Metavariable contexts made by info tree conversion, while Lean code can still read them.
     frozen_mctxs: info::FrozenContexts,
     /// The `[deprecated_arg]` entries of the declarations whose applications named arguments so far in the module.
     pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
@@ -3465,8 +3464,6 @@ impl<C: Core> Elab<C> {
             meta.rt.host.linter_time[1] += converted_time.elapsed();
             r
         })();
-        // The command's trees end with its linters.
-        meta.rt.host.frozen_mctxs.clear();
         drop(meta);
         match result {
             Ok(Some(records)) => self.take_records(records),
@@ -4389,6 +4386,14 @@ impl<C: Core> Elab<C> {
         let result = records::local_simp(&mut meta.rt, set, record);
         drop(meta);
         result.or_else(|Trap(t)| err(format!("local simp entry: {t}")))
+    }
+
+    /// A native erasure of declaration `decl` from simp set `set` mirrored in Lean's local extension state.
+    pub(super) fn lean_meta_erase_local_simp(&mut self, set: crate::name::Name, decl: crate::name::Name) -> R<()> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let result = records::erase_local_simp(&mut meta.rt, set, decl);
+        drop(meta);
+        result.or_else(|Trap(t)| err(format!("local simp erasure: {t}")))
     }
 
     /// A `local` entry (`record`) mirrored in its extension's local scope in the current module's Lean environment by

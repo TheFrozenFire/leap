@@ -2846,6 +2846,20 @@ unsafe def addLocalSimpEntry (env : Environment) (set : Name) (entries : Array R
     | throw <| IO.userError "unexpected namespace on a local simp entry"
   return (ext.addLocalEntry env e, ext.ext.toEnvExtension.idx)
 
+/-- The simp attribute's `erase` of declaration `decl` from simp set `set` in the current scope (`SimpTheorems.erase`
+under `ext.modifyState`), without the warning for a declaration that is no simp theorem, which the native erasure
+gives. -/
+unsafe def eraseLocalSimp (env : Environment) (set decl : Name) : IO (Environment × Nat) := do
+  let ext ← simpSetExt set
+  let d := ext.getState env
+  let thmId : Origin := .decl decl
+  let d :=
+    if d.isLemma thmId || d.isDeclToUnfold decl || d.toUnfoldThms.contains decl then d.eraseCore thmId
+    else match thmId.converse with
+      | some thmId' => if d.isLemma thmId' then d.eraseCore thmId' else d
+      | none => d
+  return (ext.modifyState env fun _ => d, ext.ext.toEnvExtension.idx)
+
 /-- A `grind` attribute `attr`'s entry: `cases decl eager` (0), `ext decl` (1), `funCC decl` (2), or the injectivity
 theorem `decl` (3) proved by `proof` about the functions `symbols`. -/
 unsafe def grindEntries (env : Environment) (attr : Name) (kind : Nat) (decl : Name) (eager : Bool) (proof : Name)
@@ -4168,6 +4182,9 @@ def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarA
 
 def bodyInfo (stx : Syntax) (value? : Option Expr) : Elab.Info := Term.mkBodyInfo stx value?
 
+def asyncBodyInfo (stx : Syntax) : Elab.Info :=
+  .ofCustomInfo { stx, value := Dynamic.mk (α := Term.AsyncBodyInfo) {} }
+
 def coeExpansionInfo (stx : Syntax) (decls : Array Name) : Elab.Info :=
   .ofCustomInfo { stx, value := Dynamic.mk (Term.CoeExpansionTrace.mk decls.toList) }
 
@@ -4745,5 +4762,85 @@ def canonIRDecl (d : IR.Decl) : IR.Decl :=
     | .fdecl f xs ty b info => .fdecl f (IRCanon.canonParams xs) ty (IRCanon.sortRC b) info
     | d => d
   | .extern f xs ty ext => .extern f (IRCanon.canonParams xs) ty ext
+
+namespace IRCanon
+open Lean.IR
+
+private abbrev ClosureOrders := Std.HashMap Name (Array Nat)
+
+private partial def directCalls (b : FnBody) (calls : Array (Name × Nat)) :
+    Array (Name × Nat) :=
+  match b with
+  | .vdecl _ _ (.fap f args) b | .vdecl _ _ (.pap f args) b =>
+    directCalls b (calls.push (f, args.size))
+  | .jdecl _ _ v b => directCalls b (directCalls v calls)
+  | .case _ _ _ alts => alts.foldl (fun calls alt => directCalls alt.body calls) calls
+  | b => if b.isTerminal then calls else directCalls b.body calls
+
+private def permutePrefix (order : Array Nat) (args : Array α) : Array α :=
+  if order.isEmpty then args
+  else args.mapIdx fun i arg => (order[i]?.bind fun j => args[j]?).getD arg
+
+private partial def reorderClosureCalls (orders : ClosureOrders) (b : FnBody) : FnBody :=
+  let reorder (f : Name) (args : Array Arg) :=
+    match orders[f]? with
+    | some order => permutePrefix order args
+    | none => args
+  match b with
+  | .vdecl x ty (.fap f args) b => .vdecl x ty (.fap f (reorder f args)) (reorderClosureCalls orders b)
+  | .vdecl x ty (.pap f args) b => .vdecl x ty (.pap f (reorder f args)) (reorderClosureCalls orders b)
+  | .jdecl j xs v b => .jdecl j xs (reorderClosureCalls orders v) (reorderClosureCalls orders b)
+  | .case t x ty alts => .case t x ty (alts.map (·.modifyBody (reorderClosureCalls orders)))
+  | b => if b.isTerminal then b else b.setBody (reorderClosureCalls orders b.body)
+
+private partial def closureOrder (bodies : Std.HashMap Name Decl) (bounds : Std.HashMap Name Nat)
+    (active : Std.HashSet Name) (f : Name) : StateM ClosureOrders Unit := do
+  let some bound := bounds[f]? | return ()
+  if bound < 2 || active.contains f || (← get).contains f then return ()
+  let .fdecl _ _ _ body _ := bodies[f]! | return ()
+  let active := active.insert f
+  for (callee, _) in directCalls body #[] do
+    closureOrder bodies bounds active callee
+  let reordered := bodies[f]!.updateBody! (reorderClosureCalls (← get) body)
+  let .fdecl _ params _ body _ := canonIRDecl reordered | return ()
+  let uses := usesBody {} body
+  -- Keep unused and reference-count-only parameters in their existing slots.
+  let identity := Array.range bound
+  let slots := identity.filter fun i => uses.contains params[i]!.x.idx
+  let sorted := slots.qsort fun i j => uses[params[i]!.x.idx]! < uses[params[j]!.x.idx]!
+  let order := if slots == sorted then #[] else
+    (slots.zip sorted).foldl (fun order (i, j) => order.set! i j) identity
+  modify (·.insert f order)
+
+end IRCanon
+
+/-- Normalize the captured prefixes of compiler-generated, module-local functions in `eligible`.
+The first `JoinPointContextExtender` pass precedes lambda lifting. A lifted function can
+therefore inherit the hash order of fresh `FVarId`s when its free variables are collected
+from jump arguments. Only slots supplied at every direct reference can move. The
+paired function's remaining parameters keep their positions, and each parameter
+carries its type and borrow flag through the permutation. -/
+def canonIRClosures (decls : Array IR.Decl) (eligible : Array Name) : Array IR.Decl := Id.run do
+  let bodies := decls.foldl (fun (map : Std.HashMap Name IR.Decl) d => map.insert d.name d) {}
+  let mut bounds : Std.HashMap Name Nat := {}
+  for f in eligible do
+    if let some d := bodies[f]? then
+      bounds := bounds.insert f d.params.size
+  let mut referenced : Std.HashSet Name := {}
+  for d in decls do
+    if let .fdecl _ _ _ body _ := d then
+      for (f, arity) in IRCanon.directCalls body #[] do
+        if let some bound := bounds[f]? then
+          bounds := bounds.insert f (min bound arity)
+          referenced := referenced.insert f
+  bounds := bounds.filter fun f _ => referenced.contains f
+  let orders := (eligible.forM (IRCanon.closureOrder bodies bounds {}) |>.run {}).2
+  return decls.map fun d =>
+    match d with
+    | .fdecl f xs ty b info =>
+      let b := IRCanon.reorderClosureCalls orders b
+      let xs := IRCanon.permutePrefix (orders[f]?.getD #[]) xs
+      canonIRDecl (.fdecl f xs ty b info)
+    | d => canonIRDecl d
 
 end Leap

@@ -12,6 +12,7 @@
 use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
 use super::handles::{expr, fvar_name, mvar_name, to_expr};
+use super::phm::Keys as _;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
 use crate::expr::{E, Expr};
@@ -1367,6 +1368,52 @@ pub(super) fn assign_field(m: O, field: usize, id: O, value: O) -> O {
     }
 }
 
+/// Erase the binding of `id` (borrowed) from `field` of `m` (owned).
+pub(super) fn erase_field(m: O, field: usize, id: O) -> O {
+    unsafe {
+        let m = exclusive(m);
+        let id = Ref::from_raw(id);
+        let hash = IdKeys.hash(id).unwrap();
+        let map = Obj::from_raw(ctor_get(m, field)).cast();
+        let Ok(map) = super::phm::phm_erase::<Any, Any, _>(&mut IdKeys, map, hash, id);
+        ctor_set(m, field, map.into_raw());
+        m
+    }
+}
+
+pub(super) fn add_user_name(m: O, user_name: O, id: O) -> O {
+    unsafe {
+        let m = exclusive(m);
+        inc(id);
+        insert_field(m, mctx::USER_NAMES, NameKeys, user_name, id);
+        m
+    }
+}
+
+/// Use the user-name table of `source` (borrowed) in `m` (owned).
+pub(super) fn with_user_names(m: O, source: O) -> O {
+    unsafe {
+        let m = exclusive(m);
+        let field = mctx::USER_NAMES;
+        let names = ctor_get(source, field);
+        inc(names);
+        dec(ctor_get(m, field));
+        ctor_set(m, field, names);
+        m
+    }
+}
+
+pub(super) fn with_depth(m: O, depth: u32) -> O {
+    unsafe {
+        let depth = bx(depth as usize);
+        if ctor_get(m, mctx::DEPTH) == depth { return m; }
+        let m = exclusive(m);
+        dec(ctor_get(m, mctx::DEPTH));
+        ctor_set(m, mctx::DEPTH, depth);
+        m
+    }
+}
+
 /// Insert the level declaration of `id` (borrowed) into `m` (owned) at its original depth and index.
 pub(super) fn add_level_decl(m: O, id: O, depth: u32, index: usize) -> O {
     unsafe {
@@ -1391,12 +1438,9 @@ fn num_scope_args(d: O) -> R<u32> {
 pub(super) fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize, depth: u32, index: usize) -> O {
     unsafe {
         let m = exclusive(m);
-        // `MetavarDecl`: userName, lctx, type, depth, localInstances, numScopeArgs, index; kind in the scalar area.
-        let decl = alloc_ctor(0, 7, 1);
-        for (i, v) in [user_name, lctx, ty, bx(depth as usize), insts, bx(num_scope_args), bx(index)].into_iter().enumerate() { ctor_set(decl, i, v); }
-        *ctor_scalar(decl, 7, 0) = kind;
         let anonymous = is_scalar(user_name);
         if !anonymous { inc(user_name); }
+        let decl = expr_decl(user_name, lctx, insts, ty, kind, num_scope_args, depth, index);
         inc(id);
         insert_field(m, mctx::DECLS, IdKeys, id, decl);
         if !anonymous {
@@ -1404,6 +1448,16 @@ pub(super) fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O,
             insert_field(m, mctx::USER_NAMES, NameKeys, user_name, id);
         }
         m
+    }
+}
+
+pub(super) fn expr_decl(user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize, depth: u32, index: usize) -> O {
+    unsafe {
+        // `MetavarDecl`: userName, lctx, type, depth, localInstances, numScopeArgs, index; kind in the scalar area.
+        let decl = alloc_ctor(0, 7, 1);
+        for (i, v) in [user_name, lctx, ty, bx(depth as usize), insts, bx(num_scope_args), bx(index)].into_iter().enumerate() { ctor_set(decl, i, v); }
+        *ctor_scalar(decl, 7, 0) = kind;
+        decl
     }
 }
 
@@ -1930,6 +1984,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             return trap(format!("assignment of unknown metavariable {}", name_string(k)));
         };
         let ctx = rt.elab().m.mdecl(j).lctx;
+        rt.host.hs.lean_assigned_values |= !unsafe { Ref::from_raw(v) }.is_external();
         let v = to_expr_moved(rt, ctx, v, &moved)?;
         rt.elab().m.set_assignment(j, v);
         open.remove(&j);

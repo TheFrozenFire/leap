@@ -88,10 +88,19 @@ find "$out/files" -mindepth 2 -type l -delete
 # of DEPS. OUT/dependencies and OUT/dependencies-lean keep the statuses.
 mapfile -t core < <(grep -v '^#' "$here/core-guards.txt" | grep -E '^(Init|Std)(\.|$)')
 mapfile -t lean < <(grep -v '^#' "$here/core-guards.txt" | grep -E '^(Lean|Lake)(\.|$)')
-echo "guards: ${#core[@]} Init and Std modules and ${#lean[@]} Lean modules on own imports"
+mapfile -t mathlib < <(grep -v '^#' "$here/core-guards.txt" | grep -E '^Mathlib(\.|$)')
+echo "guards: ${#core[@]} Init and Std modules, ${#lean[@]} Lean modules and ${#mathlib[@]} Mathlib modules on own imports"
 python3 -B "$here/dependencies.py" "$work/dependencies" core "${core[@]}" > "$out/dependencies.log" 2>&1 || true
 python3 -B "$here/dependencies.py" --deps "$deps/core" "$work/dependencies-lean" lean "${lean[@]}" > "$out/dependencies-lean.log" 2>&1 || true
-for d in dependencies dependencies-lean; do
+# The Mathlib ones with their closures in Mathlib and its packages, over DEPS's toolchain set (as the dependency lane's
+# mathlib part builds them); OUT/dependencies-mathlib/modules.txt lists them.
+if [ "${#mathlib[@]}" -gt 0 ]; then
+  mkdir -p "$out/dependencies-mathlib"
+  printf '%s\n' "${mathlib[@]}" > "$out/dependencies-mathlib/modules.txt"
+  python3 -B "$here/dependencies.py" --deps "$deps/lean" "$work/dependencies-mathlib" mathlib "${mathlib[@]}" > "$out/dependencies-mathlib.log" 2>&1 || true
+fi
+for d in dependencies dependencies-lean dependencies-mathlib; do
+  [ "$d" != dependencies-mathlib ] || [ "${#mathlib[@]}" -gt 0 ] || continue
   mkdir -p "$out/$d"
   for f in summary.json build/status.jsonl; do [ ! -e "$work/$d/$f" ] || cp "$work/$d/$f" "$out/$d/"; done
 done

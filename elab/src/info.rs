@@ -1418,13 +1418,19 @@ fn project_prefix(parent: u64, module: Name, private: bool, added: usize, instan
 impl Info {
     /// The modules whose entries declare namespace `n` (`namespacesExt`'s imported entries), in load order.
     pub fn namespace_modules(&mut self, n: Name) -> &[u32] {
+        self.index_namespaces();
+        self.namespace_modules.get(&n).map_or(&[], |ms| ms.as_slice())
+    }
+
+    /// Index the namespace entries added so far for [`Info::namespace_modules`]. A lanes build's zygote indexes them
+    /// before it forks, so that each lane's process inherits the index instead of building it.
+    pub fn index_namespaces(&mut self) {
         for i in self.namespace_indexed..self.added.len() {
             if let (m, Added::Namespace(x)) = &self.added[i] {
                 self.namespace_modules.entry(*x).or_default().push(*m);
             }
         }
         self.namespace_indexed = self.added.len();
-        self.namespace_modules.get(&n).map_or(&[], |ms| ms.as_slice())
     }
     fn capture_view(&self) -> View {
         View {
