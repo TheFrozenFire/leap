@@ -11,12 +11,13 @@
 # (export-format.py), it re-exports them and rebuilds the four shared snapshots (export-snapshots.sh), and otherwise,
 # when it changes the snapshot's data types, rebuilds the snapshots whole from the published exports (snap-rebuild.sh),
 # with the candidate, under the shared data's write lock (shared-write's) before the push, and publishes the generation
-# right after it; so too for the complete artifact toolchain set its LeapMeta reads (deps/leap/DIR, leapmeta-key.py's,
-# refreshed from main's by leap-refresh.sh). When it changes the module artifacts' format (artifact-format.py), it makes the projects' dependency
-# sets with the candidate before the guard (deps-sets.sh, hours), which the guard's builds read, and publishes them in
-# that generation too. Needs a clean checkout: the guard sees what the checkout has,
-# the push only what is committed. Exits nonzero, saying why, on a merge conflict, a failed check or
-# a push rejected for another reason.
+# right after it. The complete artifact toolchain set its LeapMeta reads (deps/leap/DIR, leapmeta-key.py's) is
+# refreshed from main's by leap-refresh.sh and, keyed beside main's, published before the push when it is all the
+# landing changes; a landing that changes the artifact format needs that set made by the artifacts worker first. When
+# it changes the module artifacts' format (artifact-format.py), it makes the projects' dependency sets with the
+# candidate before the guard (deps-sets.sh, hours), which the guard's builds read, and publishes them in that
+# generation too. Needs a clean checkout: the guard sees what the checkout has, the push only what is committed. Exits
+# nonzero, saying why, on a merge conflict, a failed check or a push rejected for another reason.
 # The whole script is one compound command, which bash reads in full before running it: an update of this file
 # (a pull, a merge) then cannot change what a running copy executes next.
 # It runs on the caller's own VM (REMOTE_VM, remote-run's), and refuses to run without one.
@@ -64,7 +65,7 @@ sets() {
 err=$(mktemp)
 # A landing that regenerated the shared data and did not publish it (it failed after) puts the working copy back to the
 # published generation, which main reads, and lets go of the write lock.
-regenerated= published=
+regenerated= published= late=
 trap 'rm -f "$err"; if [ -n "$regenerated" ] && [ -z "$published" ]; then echo "land: putting the shared data back to its published generation" >&2; (source "$remote/lib.sh" && shared_restore); fi' EXIT
 # A landing's builds take about 30 GB on the VM: one with less free fails partway, after an hour.
 # (lib.sh in a subshell: its functions would replace land's.)
@@ -109,10 +110,17 @@ regenerate() {
     "$remote/deps-publish.sh" "$staged" || { echo "land: copying the dependency sets into the shared data failed (above); run land again" >&2; exit 1; }
   fi
   # The complete artifact toolchain HEAD's LeapMeta and artifact format read (deps/leap/DIR), refreshed from merged
-  # main's set (leap-refresh.sh, whose producer is that set's) unless the working copy has it.
+  # main's set (leap-refresh.sh, whose producer is that set's) unless the working copy has it. Sets are keyed, so a new
+  # one beside main's breaks no reader: when it is all this landing changes in the shared data, its generation is
+  # published now, before the push. A set of another artifact format is not a refresh's (the previous producer writes
+  # its own format): the artifacts worker makes and publishes that one first.
   local leap previous refresh
   leap=$(python3 -B "$remote/leapmeta-key.py" dir "$head")
   if [ ! -s "$HOME/code/leap-scratch/deps/leap/$leap/format" ]; then
+    if [ -n "$staged" ]; then
+      echo "land: ${head:0:12} changes the module artifacts' format, and leap-refresh.sh cannot carry the artifact toolchain set across formats: have the artifacts worker make and publish deps/leap/$leap for it, then run land again" >&2
+      exit 1
+    fi
     previous=$HOME/code/leap-scratch/deps/leap/$(python3 -B "$remote/leapmeta-key.py" dir "$checked")
     refresh=$HOME/code/leap-scratch/leap-refresh/$leap
     echo "land: ${head:0:12} reads another artifact toolchain set; refreshing deps/leap/$leap from $previous with it before the push" >&2
@@ -120,6 +128,11 @@ regenerate() {
     env -u REMOTE_VM REMOTE_EXCLUSIVE=1 REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 "$remote/remote-run" bench/remote/leap-refresh.sh "$refresh" "$previous" &&
       "$remote/leap-publish.sh" "$refresh/leapmeta/set" "$leap" ||
       { echo "land: refreshing the artifact toolchain failed (above; $refresh); run land again" >&2; exit 1; }
+  fi
+  if [ -z "$late" ] && [ "$(fingerprint "$checked" | cut -d' ' -f1-3)" = "$(fingerprint "$head" | cut -d' ' -f1-3)" ]; then
+    (source "$remote/lib.sh" && shared_publish "land ${head:0:12}, before its push" && say "published shared data generation $(shared_generation)")
+  else
+    late=1
   fi
   regenerated=$(fingerprint "$head")
 }
@@ -147,8 +160,10 @@ while ! git push -q origin HEAD:main 2> "$err"; do
   [ "$now" = "$(fingerprint "$checked")" ] || [ "$now" = "$regenerated" ] || regenerate
 done
 landed=$(git rev-parse HEAD)
-if [ -n "$regenerated" ]; then
+if [ -n "$late" ]; then
   (source "$remote/lib.sh" && shared_publish "land ${landed:0:12}" && say "published shared data generation $(shared_generation)")
+fi
+if [ -n "$regenerated" ]; then
   published=1
   exec 6>&-
 fi
