@@ -1274,6 +1274,30 @@ fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
     e
 }
 
+/// A projection of Lean term `o` (borrowed) whose index does not fit in 32 bits, the width of the engine's
+/// projection indices: no structure has that many fields.
+pub(super) fn wide_projection(o: Ref) -> Option<Ref> {
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut todo = vec![o];
+    while let Some(o) = todo.pop() {
+        if o.is_external() || (o.is_shared() && !seen.insert(o.addr())) { continue }
+        let f = |i| o.field(i);
+        match o.tag() as usize {
+            tags::APP => todo.extend([f(0), f(1)]),
+            tags::LAM | tags::FORALL => todo.extend([f(1), f(2)]),
+            tags::LET => todo.extend([f(1), f(2), f(3)]),
+            tags::MDATA => todo.push(f(1)),
+            tags::PROJ => {
+                let index = f(1);
+                if !index.is_scalar() || u32::try_from(index.unbox()).is_err() { return Some(o) }
+                todo.push(f(2));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, Expr>) -> R<Expr> {
     if o.is_external() {
         let (k, _) = live(o)?;

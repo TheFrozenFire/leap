@@ -171,7 +171,19 @@ impl<C: Core> Elab<C> {
         let outer = std::mem::replace(&mut self.in_example, true);
         let r = f(self);
         let r = r.and_then(|()| self.after_compilation());
+        // The declaration still has a kernel checking task, even though the example's environment is discarded.
+        let check = self.scope_option("debug.skipKernelTC").as_deref() != Some("true");
+        let r = r.and_then(|()| {
+            if !check {
+                Ok(())
+            } else if self.m.opts().elab_async {
+                self.in_task_log(|me| me.report_command_kernel_refusals(0))
+            } else {
+                self.report_command_kernel_refusals(0)
+            }
+        });
         let made: Vec<Name> = self.effects.consts.iter().map(|c| c.name).chain(self.aux_decls.iter().map(|d| d.name)).collect();
+        let r = r.and(self.m.retract_declarations(&made));
         let r = r.and(branch.map_or(Ok(()), |epoch| self.retire_discarded(&made, epoch)));
         self.freeze_info_trees();
         self.freeze_diagnostics();
