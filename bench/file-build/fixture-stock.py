@@ -5,7 +5,7 @@ LEAP_FIXTURE_STOCK_REQUESTS set (a key, the pinned project, the fixture modules 
 each key not yet in OUT is made into OUT/KEY, written whole or not at all. A key's modules are compiled by stock Lean in
 order, each as that module of the project's pinned environment (verif-elab/PROJECT-env) on the stock oleans of the ones
 before it; then the module exporter (leapexport), the stock metadata exporter (TermElab.lean meta) and the parser export
-(ParseExport.lean) write, per module, MODULE.bin, MODULE.jsonl, MODULE.visibility.json (its visibility.jsonl row) and
+(ParseExport.lean) write, per module and from that module's own import closure, MODULE.bin, MODULE.jsonl, MODULE.visibility.json (its visibility.jsonl row) and
 MODULE.parser.json (its parser-extension entries). A module stock Lean rejects (its compile fails) ends the key with
 MODULE.rejected, stock's messages, in place of its export. Runs where stock Lean is installed: a VM, not the host."""
 import json, os, shutil, subprocess, sys, tempfile
@@ -54,17 +54,20 @@ def make(request, out):
                 publish(result, out, key)
                 print(f'fixture-stock: {key} ({project}: stock rejects {module})', flush=True)
                 return
-        subprocess.run([EXPORTER / '.lake/build/bin/leapexport', f"--modules={tmp / 'export'}", *names, '--', *names], env=env, check=True)
-        subprocess.run([LEAN, '--run', REPO / 'bench/term-elab/TermElab.lean', 'meta', tmp / 'meta', *names, '--', *names], env=env, check=True)
-        subprocess.run([LEAN, '--run', HERE / 'ParseExport.lean', tmp / 'parse.jsonl', *names], env=env, check=True)
-        order = (tmp / 'export/modules.txt').read_text().splitlines()
-        visibility = (tmp / 'export/visibility.jsonl').read_text().splitlines()
-        parse = {'.'.join(map(str, row['module'])): row['entries']
-                 for row in map(json.loads, (tmp / 'parse.jsonl').read_text().splitlines()[1:])}
+        # Each module's export is of its own import closure, as stock compiles it: two fixture modules may declare one
+        # name, which an environment importing both refuses.
         for module in names:
-            k = order.index(module)
-            shutil.copy(tmp / 'export' / f'{k}.bin', result / f'{module}.bin')
-            shutil.copy(tmp / 'meta' / f'{k}.jsonl', result / f'{module}.jsonl')
+            m = tmp / 'exports' / module
+            m.mkdir(parents=True)
+            subprocess.run([EXPORTER / '.lake/build/bin/leapexport', f"--modules={m / 'export'}", module, '--', module], env=env, check=True)
+            subprocess.run([LEAN, '--run', REPO / 'bench/term-elab/TermElab.lean', 'meta', m / 'meta', module, '--', module], env=env, check=True)
+            subprocess.run([LEAN, '--run', HERE / 'ParseExport.lean', m / 'parse.jsonl', module], env=env, check=True)
+            k = (m / 'export/modules.txt').read_text().splitlines().index(module)
+            visibility = (m / 'export/visibility.jsonl').read_text().splitlines()
+            parse = {'.'.join(map(str, row['module'])): row['entries']
+                     for row in map(json.loads, (m / 'parse.jsonl').read_text().splitlines()[1:])}
+            shutil.copy(m / 'export' / f'{k}.bin', result / f'{module}.bin')
+            shutil.copy(m / 'meta' / f'{k}.jsonl', result / f'{module}.jsonl')
             (result / f'{module}.visibility.json').write_text(visibility[k] + '\n')
             (result / f'{module}.parser.json').write_text(json.dumps(parse[module]) + '\n')
         publish(result, out, key)
