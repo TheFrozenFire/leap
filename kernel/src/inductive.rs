@@ -2100,6 +2100,12 @@ impl Nested {
         let mut idx = 0;
         while idx < self.ctors.len() {
             let c = self.ctors[idx].clone();
+            // As Lean's nested elimination consumes each constructor's
+            // parameters: a missing parameter binder is a parameter count
+            // error, before any nested occurrence is examined.
+            if pi_arity(&input.t, c.d.ty) < self.params.len() {
+                return Err("invalid inductive datatype declaration, incorrect number of parameters".into());
+            }
             let ty = self.instantiate_params(input, c.d.ty, &self.params)?;
             let ty = self.replace(input, ty)?;
             self.ctors[idx].d.ty = self.bind(input, ty, false);
