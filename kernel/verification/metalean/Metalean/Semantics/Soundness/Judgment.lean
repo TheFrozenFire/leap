@@ -74,6 +74,11 @@ theorem of_append {a b c : Nat} {Γ : Ctx ζ₂ ℓ 0 a}
     rw [Tele.append_assoc]
     exact h.last
 
+theorem castEnd {a b₁ b₂ : Nat} {Γ : Ctx ζ₂ ℓ 0 a} {Δ : Ctx ζ₂ ℓ a b₁}
+    (h : b₁ = b₂) (p : RawTeleProperties E₂ Γ Δ) :
+    RawTeleProperties E₂ Γ (Δ.castEnd h) := by
+  subst h; exact p
+
 end RawTeleProperties
 
 structure RawJudgment (Γ₁ : CtxCat E₂ ℓ) (e₁ e₂ t : Expr ζ₂ ℓ Γ₁.as.len) : Prop where
@@ -181,19 +186,42 @@ end RawJudgment
 
 end CoherentShape
 
-def RawSound (E₂ : Env ζ₂) (ℓ : Nat) (pre : E₁.as ⟶ E₂.as) : Prop :=
+def RawSoundR (E₂ : Env ζ₂) (ℓ : Nat) (K : HeadRuleSet ζ₁) (pre : E₁.as ⟶ E₂.as) : Prop :=
   ∀ {n : Nat} {Δ₁ : Ctx ζ₁ ℓ 0 n} {e₁ e₂ t : Expr ζ₁ ℓ n},
-  E₁[Δ₁] ⊢ e₁ ≡ e₂ : t →
+  E₁[Δ₁] ⊢[K] e₁ ≡ e₂ : t →
   ∀ (hΔ₂ : E₂[Δ₁.map pre.sigs] ⊢ ok), RawTeleProperties E₂ .nil (Δ₁.map pre.sigs) →
   RawJudgment ⟨Δ₁.map pre.sigs, hΔ₂⟩ (e₁.map pre.sigs) (e₂.map pre.sigs) (t.map pre.sigs)
 
-theorem RawSound.properties (hsound : RawSound E₂ ℓ pre)
-    {Δ₁ : Ctx ζ₁ ℓ 0 n} (hΔ₁ : E₁[Δ₁] ⊢ ok)
-    {e₁ e₂ t : Expr ζ₁ ℓ n} (d : E₁[Δ₁] ⊢ e₁ ≡ e₂ : t) :
-    RawJudgment ⟨Δ₁.map pre.sigs, CtxWF.map pre hΔ₁⟩
-      (e₁.map pre.sigs) (e₂.map pre.sigs) (t.map pre.sigs) := by
-  refine hsound d _ ?_
-  clear d e₁ e₂ t
+abbrev RawSound (E₂ : Env ζ₂) (ℓ : Nat) (pre : E₁.as ⟶ E₂.as) : Prop :=
+  RawSoundR E₂ ℓ .all pre
+
+theorem RawSoundR.mono {K₁ K₂ : HeadRuleSet ζ₁} (hK : K₁.Le K₂)
+    (hsound : RawSoundR E₂ ℓ K₂ pre) : RawSoundR E₂ ℓ K₁ pre :=
+  fun d hΔ₂ hR => hsound (d.mono hK) hΔ₂ hR
+
+theorem RawSoundR.comap {ζ₀ : Sigs} {E₀ : Env ζ₀} {K₀ : HeadRuleSet ζ₀} {K : HeadRuleSet ζ₁}
+    (pre₁ : E₀.as ⟶ E₁.as) (hK : K₀.MapsTo pre₁.sigs K) (hsound : RawSoundR E₂ ℓ K pre) :
+    RawSoundR E₂ ℓ K₀ (pre₁ ≫ pre) := by
+  intro n Δ₀ e₁ e₂ t d hΔ₂ hR
+  have hsigs : (pre₁ ≫ pre).sigs = pre₁.sigs.trans pre.sigs := Env.forget.map_comp pre₁ pre
+  have hctx : (Δ₀.map pre₁.sigs).map pre.sigs = Δ₀.map (pre₁ ≫ pre).sigs := by
+    rw [hsigs]; exact ((Ctx.functor ℓ 0 n).map_comp_apply pre₁.sigs pre.sigs Δ₀).symm
+  have he (x : Expr ζ₀ ℓ n) : (x.map pre₁.sigs).map pre.sigs = x.map (pre₁ ≫ pre).sigs := by
+    rw [hsigs]; exact ((Expr.functor ℓ n).map_comp_apply pre₁.sigs pre.sigs x).symm
+  have hΔ' : E₂[(Δ₀.map pre₁.sigs).map pre.sigs] ⊢ ok := hctx.symm ▸ hΔ₂
+  have hR' : RawTeleProperties E₂ .nil ((Δ₀.map pre₁.sigs).map pre.sigs) := hctx.symm ▸ hR
+  have hj := hsound (d.map pre₁ hK) hΔ' hR'
+  convert hj using 1 <;> first | exact congrArg (fun c => (⟨c, _⟩ : CtxCat E₂ ℓ)) hctx.symm | exact (he _).symm
+
+theorem RawSoundR.pred {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    {pre : (E₀.snoc (.inductive I)).as ⟶ E₂.as}
+    (hsound : RawSoundR E₂ ℓ .noRec pre) :
+    RawSound E₂ ℓ (.step .refl ≫ pre) :=
+  hsound.comap (.step .refl) (fun _ _ _ => trivial)
+
+theorem RawSoundR.ctxProperties {K : HeadRuleSet ζ₁} (hsound : RawSoundR E₂ ℓ K pre)
+    {Δ₁ : Ctx ζ₁ ℓ 0 n} (hΔ₁ : CtxWFR E₁ K Δ₁) :
+    RawTeleProperties E₂ .nil (Δ₁.map pre.sigs) := by
   induction hΔ₁ with
   | nil => exact .nil
   | @snoc _ Δ₁ t hΔ₁ ht ih =>
@@ -201,5 +229,33 @@ theorem RawSound.properties (hsound : RawSound E₂ ℓ pre)
     refine .snoc ih ?_
     rw [Tele.nil_append]
     exact fun wf => (hsound ht wf ih).left
+
+theorem RawSoundR.properties {K : HeadRuleSet ζ₁} (hsound : RawSoundR E₂ ℓ K pre)
+    {Δ₁ : Ctx ζ₁ ℓ 0 n} (hΔ₁ : CtxWFR E₁ K Δ₁)
+    {e₁ e₂ t : Expr ζ₁ ℓ n} (d : E₁[Δ₁] ⊢[K] e₁ ≡ e₂ : t) :
+    RawJudgment ⟨Δ₁.map pre.sigs, CtxWFR.map pre (HeadRuleSet.MapsTo.all_right _ _) hΔ₁⟩
+      (e₁.map pre.sigs) (e₂.map pre.sigs) (t.map pre.sigs) :=
+  hsound d _ (hsound.ctxProperties hΔ₁)
+
+theorem RawSound.properties (hsound : RawSound E₂ ℓ pre)
+    {Δ₁ : Ctx ζ₁ ℓ 0 n} (hΔ₁ : E₁[Δ₁] ⊢ ok)
+    {e₁ e₂ t : Expr ζ₁ ℓ n} (d : E₁[Δ₁] ⊢ e₁ ≡ e₂ : t) :
+    RawJudgment ⟨Δ₁.map pre.sigs, CtxWF.map pre hΔ₁⟩
+      (e₁.map pre.sigs) (e₂.map pre.sigs) (t.map pre.sigs) :=
+  RawSoundR.properties hsound hΔ₁ d
+
+theorem RawSoundR.typeEq {K : HeadRuleSet ζ₁} (hsound : RawSoundR E₂ ℓ K pre)
+    {Δ₁ : Ctx ζ₁ ℓ 0 n} {t₁ t₂ : Expr ζ₁ ℓ n} (h : TypeEqR E₁ K Δ₁ t₁ t₂)
+    (hΔ₂ : E₂[Δ₁.map pre.sigs] ⊢ ok) (hR : RawTeleProperties E₂ .nil (Δ₁.map pre.sigs)) :
+    RawInterpretationProperties (⟨Δ₁.map pre.sigs, hΔ₂⟩ : CtxCat E₂ ℓ) (t₁.map pre.sigs) ∧
+      RawInterpretationProperties (⟨Δ₁.map pre.sigs, hΔ₂⟩ : CtxCat E₂ ℓ) (t₂.map pre.sigs) ∧
+      HasEquality (⟨Δ₁.map pre.sigs, hΔ₂⟩ : CtxCat E₂ ℓ) (t₁.map pre.sigs) (t₂.map pre.sigs) := by
+  induction h using Relation.TransGen.trans_induction_on with
+  | single h =>
+    have ⟨_, h⟩ := h
+    have hj := hsound h hΔ₂ hR
+    exact ⟨hj.left, hj.right, hj.equal⟩
+  | trans _ _ ih₁ ih₂ =>
+    exact ⟨ih₁.1, ih₂.2.1, ih₁.2.2.trans ih₂.2.2⟩
 
 end Metalean

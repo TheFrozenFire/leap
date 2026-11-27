@@ -45,7 +45,7 @@ noncomputable def ctorFieldTypes {Γ₂ : CtxCat E₂ ℓ}
       rw [RawFamily.closedApps_value]
       exact rawApps_isDirected ⟨_, pfn d _ _ (.nil _ _)⟩ _ fun p => ⟨_, hps p⟩)
 
-theorem HasIdeality.ind (h : IndTyping Γ₁ η s ls ps₁ is₁) (hB : InductiveWF E₂ (E₂.get η).block)
+theorem HasIdeality.ind (h : IndTyping Γ₁ η s ls ps₁ is₁) (hB : InductiveWF E₂ η)
     (hfn : ∀ c : Fin (ι.nctors s), HasIdeality (CtxCat.nil E₂ ℓ)
       ((E₂.get η).block.ctorTypeFn s c){ls})
     (hp : ∀ p, HasIdeality Γ₁ (ps₁ p)) :
@@ -55,7 +55,7 @@ theorem HasIdeality.ind (h : IndTyping Γ₁ η s ls ps₁ is₁) (hB : Inductiv
     exact RawValue.ind_isDirected _ fun c =>
       (ctorFieldTypes hfn (fun p => Tm.label Γ₁.as (h.param p)) σ ρ (fun p => hp p σ ρ hρ) c).property
 
-theorem HasSubstitution.ind (h : IndTyping Γ₁ η s ls ps₁ is₁) (hB : InductiveWF E₂ (E₂.get η).block)
+theorem HasSubstitution.ind (h : IndTyping Γ₁ η s ls ps₁ is₁) (hB : InductiveWF E₂ η)
     (hp : ∀ p, HasSubstitution Γ₁ (ps₁ p)) :
     HasSubstitution Γ₁ (.ind η s ls ps₁ is₁) := by
   intro Γ₂ Γ₃ σ₁ σ₂ ρs ρt hsub hρ
@@ -75,7 +75,7 @@ theorem HasSubstitution.ind (h : IndTyping Γ₁ η s ls ps₁ is₁) (hB : Indu
     · funext p
       exact hp p σ₁ σ₂ ρs ρt hsub hρ
 
-theorem HasFixedness.ind (h : IndTyping Γ₁ η s ls ps₁ is₁) (hB : InductiveWF E₂ (E₂.get η).block) :
+theorem HasFixedness.ind (h : IndTyping Γ₁ η s ls ps₁ is₁) (hB : InductiveWF E₂ η) :
     HasFixedness Γ₁ (.ind η s ls ps₁ is₁) (.sort (E₂.get η).block.level{ls}) := by
   intro _ _ σ₁ ρ _
   rw [rawInterpret_sort, rawInterpret_ind_typed _ h hB]
@@ -88,7 +88,7 @@ theorem HasFixedness.ind (h : IndTyping Γ₁ η s ls ps₁ is₁) (hB : Inducti
     refine Shape.IsCode.of_le hle (.ind _ ?_)
     rw [IndCode.rel_map, IndCode.rel_map, h.code_rel]
 
-theorem RawJudgment.indDF (hB : InductiveWF E₂ (E₂.get η).block)
+theorem RawJudgment.indDF (hB : InductiveWF E₂ η)
     (pfn : ∀ c : Fin (ι.nctors s), RawInterpretationProperties (CtxCat.nil E₂ ℓ)
       ((E₂.get η).block.ctorTypeFn s c){ls}) :
     (∀ p, RawJudgment Γ₁ (ps₁ p) (ps₂ p) ((E₂.get η).block.paramType ls ps₁ p)) →
@@ -115,7 +115,7 @@ theorem RawJudgment.indDF (hB : InductiveWF E₂ (E₂.get η).block)
       congr 1
       · funext p
         exact congrArg ((Tm E₂ ℓ).map σ.op)
-          (Tm.label_eq (Inductive.paramType_congr hB p hps) (hps p))
+          (Tm.label_eq (hB.paramType_congr p hps) (hps p))
       · funext p
         exact (pps p).equal σ ρ hρ
     fixed := HasFixedness.ind h₁ hB }
@@ -150,20 +150,36 @@ theorem RawInterpretationProperties.ctor (h : CtorTyping Γ₁ η s c ls ps₁ f
         | left f => simpa using (pf f).subst σ₁ σ₂ ρs ρt hσ₁ hρ
         | right f => simpa using (pr f).subst σ₁ σ₂ ρs ρt hσ₁ hρ
 
-theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveWF E₁ I)
-    (hblock : (E₂.get η).block = I.map pre.sigs) (hB : InductiveWF E₂ (E₂.get η).block)
+private theorem recursiveFieldExpr_eq_ind_zero
+    {nfields arity : Nat} {target : ι.SortIdx} {s' : Fin ι.nsorts}
+    (fd : RecField ζ₂ ι nfields arity target)
+    (ht : target = .inl s') (ha : arity = 0)
+    (ls : Fin ι.nlevels → Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ₂ ℓ Γ₁.as.len)
+    (σ : Subst ζ₂ ℓ (ι.nparams + nfields) Γ₁.as.len) :
+    ∃ is : Fin (ι.nindices s') → Expr ζ₂ ℓ Γ₁.as.len,
+      fd.instantiatedType (E₂.get η).block η ls ps σ = .ind η s' ls ps is := by
+  subst ht ha
+  refine ⟨fun i => (fd.indices i).instSelf η |>.instL ls |>.subst (σ.liftN 0), ?_⟩
+  unfold RecField.instantiatedType RecField.instantiatedTelescope RecField.instantiatedIndices
+  cases htele : fd.tele
+  · simp [Inductive.sortType, Ctx.substN, Ctx.pi, Tele.foldr, Expr.wkN]
+
+theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E₁ I)
+    (hblock : (E₂.get η).block = I.map pre.sigs) (hB : InductiveWF E₂ η)
     (pps : ∀ p, RawTyped Γ₁ (ps₁ p) ((E₂.get η).block.paramType ls ps₁ p))
     (pf : ∀ f, RawTyped Γ₁ (fds₁ f) (((E₂.get η).block.ctors s c).ordinaryFieldExpr ls ps₁ fds₁ f))
-    (pr : ∀ f, RawTyped Γ₁ (recFds₁ f) (((E₂.get η).block.ctors s c).recursiveFieldExpr η ls ps₁ fds₁ f)) :
+    (pr : ∀ f, RawTyped Γ₁ (recFds₁ f)
+      (((E₂.get η).block.ctors s c).recursiveFieldExpr (E₂.get η).block η ls ps₁ fds₁ f)) :
     RawTyped Γ₁ (.ctor η s c ls ps₁ fds₁ recFds₁)
       (.ind η s ls ps₁ fun i => ((E₂.get η).block.ctors s c).targetIndex ls ps₁ fds₁ i) := by
   have hps := fun p => (pps p).typed
   have h₁ : CtorTyping Γ₁ η s c ls ps₁ fds₁ recFds₁ := ⟨fun f => (pf f).typed, fun f => (pr f).typed⟩
   have hT : IndTyping Γ₁ η s ls ps₁ (((E₂.get η).block.ctors s c).targetIndex ls ps₁ fds₁) :=
-    ⟨hps, fun i => (hB.ctors s c).targetIndex i (Ctor.forall_ordinarySubst le_rfl hps h₁.ordinary)⟩
+    ⟨hps, fun i => hB.targetIndex s c i (Ctor.forall_ordinarySubst le_rfl hps h₁.ordinary)⟩
   refine ⟨.ctorDF hps h₁.ordinary h₁.recursive
-      (fun f => (hB.ctors s c).ordinaryFieldExpr f hps h₁.ordinary)
-      (fun f => ((hB.ctors s c).recursiveFieldExpr rfl f Γ₁.as.wf hps h₁.ordinary).choose_spec)
+      (fun f => hB.ordinaryFieldExpr s c f hps h₁.ordinary)
+      (fun f => (hB.recursiveFieldExpr s c f Γ₁.as.wf hps h₁.ordinary).choose_spec)
       (.indDF hT.param hT.index),
     ⟨HasIdeality.ind hT hB (fun d => (hsound.ctorTypeFnProperties η hI hblock s d ls).ideal)
       (fun p => (pps p).term.ideal), HasSubstitution.ind hT hB fun p => (pps p).term.subst⟩,
@@ -173,7 +189,7 @@ theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveWF E₁ I)
     exact rawExtend_bottom_payload piLimit_isPayloadStrict _ _
   by_cases hs : (E₂.get η).block.IsStructure s c
   · have hctx := hB.paramClosedWF ls
-    have hΔ := ((hB.ctors s c).ordinaryTeleAux _ le_rfl).instLevel (Q := fun _ => True) ls fun _ => trivial
+    have hΔ := (hB.ordinaryTeleAux s c _ le_rfl).instLevel (Q := fun _ => True) ls fun _ => trivial
     have pctx := hsound.paramTeleProperties hI hblock ls
     have pfields := hsound.ordinaryTeleProperties η hI hblock s c ls
     have pbody := hsound.ctorFieldProperties η hI hblock s c ls hctx
@@ -293,31 +309,37 @@ theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveWF E₁ I)
     cases i using Fin.addCases with
     | left f => simp
     | right f =>
-      simp only [CtorHead.projectFields, Fin.append_right]
-      cases harity : (ι.ctors s c).recursiveArity f with
-      | succ => exact ite_eq_right (Nat.succ_ne_zero _)
-      | zero =>
-        have ⟨is, hrec⟩ :=
-          ((E₂.get η).block.ctors s c).recursiveFieldExpr_eq_ind η ls ps₁ fds₁ f harity
-        have hfix := (pr f).fixed (pr f).typed σ ρ hρ
-        have ⟨v, hty⟩ := (hB.ctors s c).recursiveFieldExpr rfl f Γ₁.as.wf hps h₁.ordinary
-        rw [hrec] at hty
-        conv_lhs at hfix =>
-          arg 2
-          rw [hrec, rawInterpret_ind_typed _ (IndTyping.ofTyping hB hty) hB, RawFamily.ind_value]
-        rwa [piLimit_rawExtend_indValue_of_nonstructural _ (hrel' _) (hns' _)] at hfix
+      simp only [CtorHead.projectFields_natAdd, Fin.append_right]
+      cases ht : (ι.ctors s c).recursiveTarget f with
+      | inr a => rfl
+      | inl s' =>
+        cases harity : (ι.ctors s c).recursiveArity f with
+        | succ => simp
+        | zero =>
+          simp only [↓reduceIte]
+          have ⟨is, hrec⟩ :=
+            recursiveFieldExpr_eq_ind_zero (((E₂.get η).block.ctors s c).recursive f)
+              ht harity ls ps₁ (Fin.append ps₁ fds₁)
+          change (((E₂.get η).block.ctors s c).recursiveFieldExpr (E₂.get η).block η ls ps₁ fds₁ f) = _ at hrec
+          have hfix := (pr f).fixed (pr f).typed σ ρ hρ
+          have ⟨v, hty⟩ := hB.recursiveFieldExpr s c f Γ₁.as.wf hps h₁.ordinary
+          rw [hrec] at hty
+          conv_lhs at hfix =>
+            arg 2
+            rw [hrec, rawInterpret_ind_typed _ (IndTyping.ofTyping hB hty) hB, RawFamily.ind_value]
+          rwa [piLimit_rawExtend_indValue_of_nonstructural _ (hrel' _) (hns' _)] at hfix
 
-theorem RawJudgment.ctorDF (hsound : RawSound E₂ ℓ pre) (hI : InductiveWF E₁ I)
-    (hblock : (E₂.get η).block = I.map pre.sigs) (hB : InductiveWF E₂ (E₂.get η).block) :
+theorem RawJudgment.ctorDF (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E₁ I)
+    (hblock : (E₂.get η).block = I.map pre.sigs) (hB : InductiveWF E₂ η) :
     (∀ p, RawJudgment Γ₁ (ps₁ p) (ps₂ p) ((E₂.get η).block.paramType ls ps₁ p)) →
     (∀ f, RawJudgment Γ₁ (fds₁ f) (fds₂ f)
       (((E₂.get η).block.ctors s c).ordinaryFieldExpr ls ps₁ fds₁ f)) →
     (∀ f, RawJudgment Γ₁ (recFds₁ f) (recFds₂ f)
-      (((E₂.get η).block.ctors s c).recursiveFieldExpr η ls ps₁ fds₁ f)) →
+      (((E₂.get η).block.ctors s c).recursiveFieldExpr (E₂.get η).block η ls ps₁ fds₁ f)) →
     (∀ f, E₂[Γ₁.as.ctx] ⊢ ((E₂.get η).block.ctors s c).ordinaryFieldExpr ls ps₁ fds₁ f ≡
       ((E₂.get η).block.ctors s c).ordinaryFieldExpr ls ps₂ fds₂ f : .sort (fieldLevels f)) →
-    (∀ f, E₂[Γ₁.as.ctx] ⊢ ((E₂.get η).block.ctors s c).recursiveFieldExpr η ls ps₁ fds₁ f ≡
-      ((E₂.get η).block.ctors s c).recursiveFieldExpr η ls ps₂ fds₂ f : .sort (recFieldLevels f)) →
+    (∀ f, E₂[Γ₁.as.ctx] ⊢ ((E₂.get η).block.ctors s c).recursiveFieldExpr (E₂.get η).block η ls ps₁ fds₁ f ≡
+      ((E₂.get η).block.ctors s c).recursiveFieldExpr (E₂.get η).block η ls ps₂ fds₂ f : .sort (recFieldLevels f)) →
     RawJudgment Γ₁
       (.ind η s ls ps₁ fun i => ((E₂.get η).block.ctors s c).targetIndex ls ps₁ fds₁ i)
       (.ind η s ls ps₂ fun i => ((E₂.get η).block.ctors s c).targetIndex ls ps₂ fds₂ i)

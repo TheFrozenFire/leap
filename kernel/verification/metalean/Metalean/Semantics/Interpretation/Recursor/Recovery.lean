@@ -19,8 +19,8 @@ open CategoryTheory Presheaf
 variable {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {Γ₁ Γ₂ Γ₃ Γ₄ : CtxCat E ℓ}
   {ι : IndSig} {η : Head ζ (.inductive ι)}
   {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ} {ps : Fin ι.nparams → Expr ζ ℓ Γ₁.as.len}
-  {ms : Fin ι.nsorts → Expr ζ ℓ Γ₁.as.len}
-  {mins : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ ℓ Γ₁.as.len}
+  {ms : ι.SortIdx → Expr ζ ℓ Γ₁.as.len}
+  {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ Γ₁.as.len}
 
 noncomputable def recoveredField (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts)
     (c : Fin (ι.nctors s)) (ls : Fin ι.nlevels → Level ℓ)
@@ -84,7 +84,7 @@ noncomputable def proofConstructor (h : RecData Γ₁ η ls l ps ms mins) (s : F
     (indices : Fin (ι.nindices s) → RawValue Γ₂) : RawValue Γ₂ where
   app σ₂ := {
     carrier := {y | y ≤ ⊥ ∨ ∃ (c : Fin (ι.nctors s))
-      (sect : CtorSection h s c (σ₂ ≫ σ₁)),
+      (sect : CtorSection h (.inl s) c (σ₂ ≫ σ₁)),
       RecoveryNames η s c ls (fun i => (Tm E ℓ).map σ₂.op (indexNames i)) sect.names ∧
         (y ∈ (RawValue.ctor ⟨η, s, c⟩ sect.names
           (recoveredField η s c ls fun i => (indices i).pullback σ₂)).app (𝟙 _))}
@@ -97,10 +97,11 @@ noncomputable def proofConstructor (h : RecData Γ₁ η ls l ps ms mins) (s : F
     · exact Or.inl (Le.reindex σ₃ hy)
     · refine Or.inr ⟨c, (sect.pullback σ₃).congr (Category.assoc σ₃ σ₂ σ₁).symm, ?_, ?_⟩
       · simpa using hn.map σ₃
-      · have hy' := (RawValue.ctor ⟨η, s, c⟩ sect.names
+      · let ns : Fin (CtorHead.mk η s c).arity → Tm_ _ := sect.names
+        have hy' := (RawValue.ctor ⟨η, s, c⟩ ns
           (recoveredField η s c ls fun i => (indices i).pullback σ₂)).natural (𝟙 _) σ₃ y hy
         rw [← ΩLower.presheaf_map_mem_id, RawValue.pullback_ctor] at hy'
-        simpa [pullback_recoveredField] using hy'
+        simpa [ns, pullback_recoveredField] using hy'
   bottom _ := Or.inl bot_le
 
 theorem proofConstructor_mono (h : RecData Γ₁ η ls l ps ms mins) (s : Fin ι.nsorts)
@@ -124,26 +125,29 @@ theorem pullback_proofConstructor (h : RecData Γ₁ η ls l ps ms mins) (s : Fi
   rw [Category.assoc]
   simp
 
-noncomputable def recoverMajor (h : RecData Γ₁ η ls l ps ms mins) (s : Fin ι.nsorts)
-    (source : Γ₂ ⟶ Γ₁) (indexNames : Fin (ι.nindices s) → Tm_ Γ₂)
-    (indices : Fin (ι.nindices s) → RawFamily Γ₂) (major : RawFamily Γ₂) : RawFamily Γ₂ :=
-  if Level.rel ((E.get η).block.level{ls}) then major else {
-    app _ σ := Preord.ofHom {
-      toFun ρ := proofConstructor h s (σ.unop ≫ source)
-        (fun i => (Tm E ℓ).map σ (indexNames i)) fun i => (indices i).app _ σ ρ
-      monotone' _ _ hρ := proofConstructor_mono h s _ _
-        fun i => ((indices i).app _ σ).hom.monotone hρ }
-    naturality σ₂ σ₁ := Preord.ext fun ρ => by
-      change proofConstructor h s ((σ₂.unop ≫ σ₁.unop) ≫ source)
-        (fun i => (Tm E ℓ).map (σ₁ ≫ σ₂) (indexNames i))
-        (fun i => (indices i).app _ (σ₁ ≫ σ₂) (ρ.pullback σ₂.unop)) =
-        (proofConstructor h s (σ₁.unop ≫ source)
-          (fun i => (Tm E ℓ).map σ₁ (indexNames i))
-          fun i => (indices i).app _ σ₁ ρ).pullback σ₂.unop
-      simp only [pullback_proofConstructor, Category.assoc, Functor.map_comp_apply]
-      congr 1
-      funext i
-      exact ((indices i).app_pullback σ₁ σ₂.unop ρ).symm }
+noncomputable def recoverMajor (h : RecData Γ₁ η ls l ps ms mins) (s : ι.SortIdx)
+    (source : Γ₂ ⟶ Γ₁) (indexNames : Fin (ι.allNindices s) → Tm_ Γ₂)
+    (indices : Fin (ι.allNindices s) → RawFamily Γ₂) (major : RawFamily Γ₂) : RawFamily Γ₂ :=
+  match s with
+  | .inl s₀ =>
+    if Level.rel ((E.get η).block.level{ls}) then major else {
+      app _ σ := Preord.ofHom {
+        toFun ρ := proofConstructor h s₀ (σ.unop ≫ source)
+          (fun i => (Tm E ℓ).map σ (indexNames i)) fun i => (indices i).app _ σ ρ
+        monotone' _ _ hρ := proofConstructor_mono h s₀ _ _
+          fun i => ((indices i).app _ σ).hom.monotone hρ }
+      naturality σ₂ σ₁ := Preord.ext fun ρ => by
+        change proofConstructor h s₀ ((σ₂.unop ≫ σ₁.unop) ≫ source)
+          (fun i => (Tm E ℓ).map (σ₁ ≫ σ₂) (indexNames i))
+          (fun i => (indices i).app _ (σ₁ ≫ σ₂) (ρ.pullback σ₂.unop)) =
+          (proofConstructor h s₀ (σ₁.unop ≫ source)
+            (fun i => (Tm E ℓ).map σ₁ (indexNames i))
+            fun i => (indices i).app _ σ₁ ρ).pullback σ₂.unop
+        simp only [pullback_proofConstructor, Category.assoc, Functor.map_comp_apply]
+        congr 1
+        funext i
+        exact ((indices i).app_pullback σ₁ σ₂.unop ρ).symm }
+  | .inr _ => major
 
 private theorem recoveredField_eventually {α : Type*} {L : Filter α} {s : Fin ι.nsorts}
     {c : Fin (ι.nctors s)} {indices : Fin (ι.nindices s) → RawValue Γ₁}
@@ -186,16 +190,20 @@ private theorem proofConstructor_eventually {α : Type*} {L : Filter α}
     refine he.mono fun a ha => Or.inr ⟨c, sect, hn, fields, ?_, hy⟩
     simpa using ha
 
-theorem recoverMajor_isFinitary (h : RecData Γ₁ η ls l ps ms mins) (s : Fin ι.nsorts)
-    (source : Γ₂ ⟶ Γ₁) (indexNames : Fin (ι.nindices s) → Tm_ Γ₂)
-    (indices : Fin (ι.nindices s) → RawFamily Γ₂) (major : RawFamily Γ₂)
+theorem recoverMajor_isFinitary (h : RecData Γ₁ η ls l ps ms mins) (s : ι.SortIdx)
+    (source : Γ₂ ⟶ Γ₁) (indexNames : Fin (ι.allNindices s) → Tm_ Γ₂)
+    (indices : Fin (ι.allNindices s) → RawFamily Γ₂) (major : RawFamily Γ₂)
     (hi : ∀ i, (indices i).IsFinitary) (hm : major.IsFinitary) :
     (recoverMajor h s source indexNames indices major).IsFinitary := by
-  intro Γ₃ σ i ρ
-  by_cases hrel : Level.rel ((E.get η).block.level{ls}) = true
-  · simpa only [recoverMajor, hrel, ↓reduceIte] using hm σ i ρ
-  · simp only [recoverMajor, hrel]
-    exact ΩLower.IsFinitary.of_eventually fun I _ hy =>
-      proofConstructor_eventually h s _ _ (fun j {_} hx => RawFamily.IsFinitary.eventually (hi j) σ i ρ I hx) hy
+  cases s with
+  | inl s₀ =>
+    intro Γ₃ σ i ρ
+    by_cases hrel : Level.rel ((E.get η).block.level{ls}) = true
+    · simpa only [recoverMajor, hrel, ↓reduceIte] using hm σ i ρ
+    · simp only [recoverMajor, hrel]
+      exact ΩLower.IsFinitary.of_eventually fun I _ hy =>
+        proofConstructor_eventually h s₀ _ _
+          (fun j {_} hx => RawFamily.IsFinitary.eventually (hi j) σ i ρ I hx) hy
+  | inr _ => exact hm
 
 end Metalean.CoherentShape

@@ -181,19 +181,29 @@ theorem RawFamily.ctxLam_isDirected {b m : Nat} {P : Level ℓ → Prop}
 
 end CoherentShape
 
-theorem RawSound.teleProperties (hsound : RawSound E₂ ℓ pre) {Δ : Ctx ζ₁ ℓ 0 n} (hΔ : E₁[Δ] ⊢ ok)
-    {P : Level ℓ → Prop} {m : Nat} {Θ : Ctx ζ₁ ℓ n m} (hΘ : TeleWF E₁ P Δ Θ) :
+theorem RawSoundR.teleProperties_of_ctx {K : HeadRuleSet ζ₁} (hsound : RawSoundR E₂ ℓ K pre)
+    {Δ : Ctx ζ₁ ℓ 0 n} (hΔ₂ : E₂[Δ.map pre.sigs] ⊢ ok)
+    (pΔ : RawTeleProperties E₂ .nil (Δ.map pre.sigs))
+    {P : Level ℓ → Prop} {m : Nat} {Θ : Ctx ζ₁ ℓ n m} (hΘ : TeleWFR E₁ K P Δ Θ) :
     RawTeleProperties E₂ (Δ.map pre.sigs) (Θ.map pre.sigs) := by
   induction hΘ with
   | nil => exact .nil
   | @snoc m Θ t hΘ ht ih =>
     have ⟨u, _, ht⟩ := ht
     exact .snoc ih fun wf => by
+      have pΘ : RawTeleProperties E₂ .nil ((Δ ++ Θ).map pre.sigs) := by
+        rw [Ctx.map_append]
+        exact pΔ.append (by simpa [Tele.nil_append] using ih)
       revert wf
       rw [← Ctx.map_append]
-      exact fun _ => (hsound.properties (TeleWF.appendCtxWF hΘ hΔ) ht).left
+      exact fun wf => (hsound ht wf pΘ).left
 
-theorem RawSound.paramTeleProperties (hsound : RawSound E₂ ℓ pre) (hB : InductiveWF E₁ I)
+theorem RawSound.teleProperties (hsound : RawSound E₂ ℓ pre) {Δ : Ctx ζ₁ ℓ 0 n} (hΔ : E₁[Δ] ⊢ ok)
+    {P : Level ℓ → Prop} {m : Nat} {Θ : Ctx ζ₁ ℓ n m} (hΘ : TeleWF E₁ P Δ Θ) :
+    RawTeleProperties E₂ (Δ.map pre.sigs) (Θ.map pre.sigs) :=
+  hsound.teleProperties_of_ctx (CtxWF.map pre hΔ) (hsound.ctxProperties hΔ) hΘ
+
+theorem RawSound.paramTeleProperties (hsound : RawSound E₂ ℓ pre) (hB : InductiveBlockWF E₁ I)
     (hblock : (E₂.get η).block = I.map pre.sigs) (ls : Fin ι.nlevels → Level ℓ) :
     RawTeleProperties E₂ .nil (E₂.get η).block.params{ls} := by
   have hp := hsound.teleProperties (.nil : E₁[(#t[] : Ctx ζ₁ ℓ 0 0)] ⊢ ok)

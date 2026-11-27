@@ -14,35 +14,36 @@ import Metalean.Syntax.Structure.Projection
 
 namespace Metalean
 
-variable {ζ : Sigs} (E : Env ζ) {ℓ n m : Nat}
+variable {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ) {ℓ n m : Nat}
   (Γ₁ : Ctx ζ ℓ 0 n) (Γ₂ : Ctx ζ ℓ 0 m) (σ : Subst ζ ℓ n m)
 
 private inductive SubstImage (v : Var n) : Prop where
-  | typed (h : E[Γ₂] ⊢ σ v : (Γ₁.get v).subst σ)
+  | typed (h : E[Γ₂] ⊢[K] σ v : (Γ₁.get v).subst σ)
   | renamed (w : Var m) (hσ : σ v = .var w)
       (htype : Γ₂.get w = (Γ₁.get v).subst σ)
 
 private def SubstRen : Prop :=
-  ∀ v : Var n, SubstImage E Γ₁ Γ₂ σ v
+  ∀ v : Var n, SubstImage E K Γ₁ Γ₂ σ v
 
-variable {E Γ₁ Γ₂ σ} {σ₁ σ₂ : Subst ζ ℓ n m} {σ' σ₁' σ₂' : Subst ζ ℓ (n + 1) m} {Γ : Ctx ζ ℓ 0 m}
+variable {E K Γ₁ Γ₂ σ} {σ₁ σ₂ : Subst ζ ℓ n m} {σ' σ₁' σ₂' : Subst ζ ℓ (n + 1) m}
+  {Γ : Ctx ζ ℓ 0 m}
 
-namespace Defeq
+namespace DefeqR
 
 private theorem substOf
     (P : ∀ {n m : Nat}, Ctx ζ ℓ 0 n → Ctx ζ ℓ 0 m → Subst ζ ℓ n m → Prop)
     (image : ∀ {n m : Nat} {Γ₁ : Ctx ζ ℓ 0 n} {Γ₂ : Ctx ζ ℓ 0 m} {σ : Subst ζ ℓ n m},
-      P Γ₁ Γ₂ σ → SubstRen E Γ₁ Γ₂ σ)
+      P Γ₁ Γ₂ σ → SubstRen E K Γ₁ Γ₂ σ)
     (lift : ∀ {n m : Nat} {Γ₁ : Ctx ζ ℓ 0 n} {Γ₂ : Ctx ζ ℓ 0 m} {σ : Subst ζ ℓ n m}
       {t : Expr ζ ℓ n}, P Γ₁ Γ₂ σ → P (Γ₁.snoc t) (Γ₂.snoc (t.subst σ)) σ.lift)
     {n : Nat} {Γ₁ : Ctx ζ ℓ 0 n} {Γ₂ : Ctx ζ ℓ 0 m} {e₁ e₂ t : Expr ζ ℓ n}
     {σ : Subst ζ ℓ n m} (hσ : P Γ₁ Γ₂ σ) :
-    E[Γ₁] ⊢ e₁ ≡ e₂ : t →
-    E[Γ₂] ⊢ e₁.subst σ ≡ e₂.subst σ : t.subst σ := by
+    E[Γ₁] ⊢[K] e₁ ≡ e₂ : t →
+    E[Γ₂] ⊢[K] e₁.subst σ ≡ e₂.subst σ : t.subst σ := by
   intro h
   induction h generalizing m Γ₂ with
     try simp! [Expr.inst_subst, Fin.fun_vecCons, Fin.fun_vecEmpty,
-      Fin.const_fin_one] at *
+      Fin.const_fin_one, -Sum.forall] at *
   | var _ ih =>
     cases image hσ _ with
     | typed d => exact d
@@ -52,18 +53,16 @@ private theorem substOf
   | symm _ ih => exact .symm (ih hσ)
   | trans _ _ ih₁ ih₂ => exact .trans (ih₁ hσ) (ih₂ hσ)
   | sortDF => exact .sortDF
-  | constDF _ ihtype =>
-    exact .constDF (ihtype hσ)
-  | indDF _ _ ihps ihis =>
-    exact .indDF (ihps · hσ) (ihis · hσ)
-  | ctorDF _ _ _ _ _ _ ihps ihfields ihrecFields ihfieldTypes ihrecFieldTypes ihtype =>
+  | constDF _ hr ihtype =>
+    exact .constDF (ihtype hσ) hr
+  | indDF _ _ hr ihps ihis =>
+    exact .indDF (ihps · hσ) (ihis · hσ) hr
+  | ctorDF _ _ _ _ _ _ hr ihps ihfields ihrecFields ihfieldTypes ihrecFieldTypes ihtype =>
     exact .ctorDF (ihps · hσ) (ihfields · hσ) (ihrecFields · hσ)
-      (ihfieldTypes · hσ) (ihrecFieldTypes · hσ) (ihtype hσ)
-  | @recrDF _ _ ι head target ls u ps _ ms₁ ms₂ mins₁ mins₂
-      is _ maj _ hallowed _ _ _ _ _ _ ihps ihms ihmins
-      ihis ihmaj ihresult =>
+      (ihfieldTypes · hσ) (ihrecFieldTypes · hσ) (ihtype hσ) hr
+  | recrDF hallowed _ _ _ _ _ _ hr ihps ihms ihmins ihis ihmaj ihresult =>
     exact .recrDF hallowed (ihps · hσ) (ihms · hσ)
-      (ihmins · · hσ) (ihis · hσ) (ihmaj hσ) (ihresult hσ)
+      (ihmins · · hσ) (ihis · hσ) (ihmaj hσ) (ihresult hσ) hr
   | appDF _ _ _ _ _ iht iht' ihf ihe ihres =>
     exact .appDF
       (iht hσ) (iht' (lift hσ)) (ihf hσ) (ihe hσ) (ihres hσ)
@@ -95,48 +94,54 @@ private theorem substOf
         simp! [Expr.wkFrom_subst σ.lift.lift] at dewk
         rwa [hlift, ← Expr.subst_wkFrom σ.lift] at dewk)
       (ihe hσ)
-  | etaStruct h _ _ _ ihps ihmaj ihrebuild =>
+  | etaStruct h _ _ _ hr ihps ihmaj ihrebuild =>
     exact .etaStruct h
       (fun p => ihps p hσ)
       (ihmaj hσ)
       (ihrebuild hσ)
+      hr
   | proofIrrel _ _ _ ihp ihh ihh' =>
     exact .proofIrrel (ihp hσ) (ihh hσ) (ihh' hσ)
-  | iota hallowed _ _ _ _ _ _ _ _ ihps ihms ihmins ihfields ihrecFields ihtype ihlhs ihrhs =>
+  | iota hallowed _ _ _ _ _ _ _ _ hr ihps ihms ihmins ihfields ihrecFields ihtype ihlhs ihrhs =>
     exact .iota hallowed (ihps · hσ) (ihms · hσ) (ihmins · · hσ)
-      (ihfields · hσ) (ihrecFields · hσ) (ihtype hσ) (ihlhs hσ) (ihrhs hσ)
-  | quotDF _ _ iht ihr =>
-    exact .quotDF (iht hσ) (ihr hσ)
-  | quotMkDF _ _ _ ihα ihr iha =>
-    exact .quotMkDF (ihα hσ) (ihr hσ) (iha hσ)
-  | quotLiftDF _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
-    exact .quotLiftDF (ihα hσ) (ihr hσ) (ihβ hσ) (ihf hσ) (ihh hσ) (iha hσ)
-  | quotIndDF _ _ _ _ _ _ ihα ihr ihβ ihf iha ihresult =>
-    exact .quotIndDF (ihα hσ) (ihr hσ) (ihβ hσ) (ihf hσ) (iha hσ) (ihresult hσ)
-  | quotIota _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha ihlhs ihrhs =>
+      (ihfields · hσ) (ihrecFields · hσ) (ihtype hσ) (ihlhs hσ) (ihrhs hσ) hr
+  | auxIota hallowed _ _ _ _ _ _ _ _ hr ihps ihms ihmins ihfields ihrecFields ihtype ihlhs ihrhs =>
+    exact .auxIota hallowed (ihps · hσ) (ihms · hσ) (ihmins · · hσ)
+      (fun f => by simpa [Inductive.auxParams_subst, Fin.append_comp] using ihfields f hσ)
+      (fun f => by simpa [Inductive.auxParams_subst, Fin.append_comp] using ihrecFields f hσ)
+      (ihtype hσ) (ihlhs hσ) (ihrhs hσ) hr
+  | quotDF _ _ hr iht ihr =>
+    exact .quotDF (iht hσ) (ihr hσ) hr
+  | quotMkDF _ _ _ hr ihα ihr iha =>
+    exact .quotMkDF (ihα hσ) (ihr hσ) (iha hσ) hr
+  | quotLiftDF _ _ _ _ _ _ hr ihα ihr ihβ ihf ihh iha =>
+    exact .quotLiftDF (ihα hσ) (ihr hσ) (ihβ hσ) (ihf hσ) (ihh hσ) (iha hσ) hr
+  | quotIndDF _ _ _ _ _ _ hr ihα ihr ihβ ihf iha ihresult =>
+    exact .quotIndDF (ihα hσ) (ihr hσ) (ihβ hσ) (ihf hσ) (iha hσ) (ihresult hσ) hr
+  | quotIota _ _ _ _ _ _ _ _ hr ihα ihr ihβ ihf ihh iha ihlhs ihrhs =>
     exact .quotIota (ihα hσ) (ihr hσ) (ihβ hσ) (ihf hσ) (ihh hσ)
-      (iha hσ) (ihlhs hσ) (ihrhs hσ)
-  | delta _ _ ihtype ihvalue =>
-    exact .delta (ihtype hσ) (ihvalue hσ)
+      (iha hσ) (ihlhs hσ) (ihrhs hσ) hr
+  | delta _ _ hr ihtype ihvalue =>
+    exact .delta (ihtype hσ) (ihvalue hσ) hr
 
 theorem wkFrom {cut n : Nat} {e₁ e₂ t : Expr ζ ℓ n}
     (Γ₀ : Ctx ζ ℓ 0 cut) (Δ : Ctx ζ ℓ cut n) (t₁ : Expr ζ ℓ cut) :
-    E[Γ₀ ++ Δ] ⊢ e₁ ≡ e₂ : t →
-    E[Γ₀.insert t₁ Δ] ⊢ e₁.wkFrom cut ≡ e₂.wkFrom cut : t.wkFrom cut := by
+    E[Γ₀ ++ Δ] ⊢[K] e₁ ≡ e₂ : t →
+    E[Γ₀.insert t₁ Δ] ⊢[K] e₁.wkFrom cut ≡ e₂.wkFrom cut : t.wkFrom cut := by
   simpa [Expr.wkFrom_eq_subst] using
     substOf Subst.Renames
       (fun hσ v => have ⟨w, hw, htype⟩ := hσ v; .renamed w hw htype)
       Subst.Renames.lift (Subst.renames_wkFrom Γ₀ t₁ Δ)
 
 theorem wk {e₁ e₂ t : Expr ζ ℓ m} (t₁ : Expr ζ ℓ m) :
-    E[Γ] ⊢ e₁ ≡ e₂ : t →
-    E[Γ.snoc t₁] ⊢ e₁.wk ≡ e₂.wk : t.wk :=
+    E[Γ] ⊢[K] e₁ ≡ e₂ : t →
+    E[Γ.snoc t₁] ⊢[K] e₁.wk ≡ e₂.wk : t.wk :=
   wkFrom Γ #t[] t₁
 
-end Defeq
+end DefeqR
 
-private theorem SubstRen.lift {t : Expr ζ ℓ n} (h : SubstRen E Γ₁ Γ₂ σ) :
-    SubstRen E (Γ₁.snoc t) (Γ₂.snoc (t.subst σ)) σ.lift := fun v => by
+private theorem SubstRen.lift {t : Expr ζ ℓ n} (h : SubstRen E K Γ₁ Γ₂ σ) :
+    SubstRen E K (Γ₁.snoc t) (Γ₂.snoc (t.subst σ)) σ.lift := fun v => by
   cases v using Fin.lastCases with
   | last =>
     exact .renamed (Fin.last m) (Subst.lift_last σ)
@@ -152,16 +157,16 @@ private theorem SubstRen.lift {t : Expr ζ ℓ n} (h : SubstRen E Γ₁ Γ₂ σ
       · simp
         exact congrArg Expr.wk htype
 
-private theorem SubstRen.liftN (h : SubstRen E Γ₁ Γ₂ σ)
+private theorem SubstRen.liftN (h : SubstRen E K Γ₁ Γ₂ σ)
     (k : Nat) (Δ : Ctx ζ ℓ n (n + k)) :
-    SubstRen E (Γ₁ ++ Δ) (Γ₂ ++ Ctx.substN σ k Δ) (σ.liftN k) := by
+    SubstRen E K (Γ₁ ++ Δ) (Γ₂ ++ Ctx.substN σ k Δ) (σ.liftN k) := by
   induction Δ using Tele.addInduction with
   | nil => exact h
   | snoc k Δ t ih => simpa! [Ctx.substN] using ih.lift
 
 private theorem SubstRen.inst
-    {t e : Expr ζ ℓ m} (he : E[Γ] ⊢ e : t) :
-    SubstRen E (Γ.snoc t) Γ (Subst.id.extend e) := fun v => by
+    {t e : Expr ζ ℓ m} (he : E[Γ] ⊢[K] e : t) :
+    SubstRen E K (Γ.snoc t) Γ (Subst.id.extend e) := fun v => by
   cases v using Fin.lastCases with
   | last =>
     exact .typed (by simpa [Expr.wk_subst_extend] using he)
@@ -171,47 +176,48 @@ private theorem SubstRen.inst
     change _ = (Γ.get v).wk.inst e
     simp
 
-namespace Defeq
+namespace DefeqR
 
 private theorem substRen {e₁ e₂ t : Expr ζ ℓ n} :
-    SubstRen E Γ₁ Γ₂ σ →
-    E[Γ₁] ⊢ e₁ ≡ e₂ : t →
-    E[Γ₂] ⊢ e₁.subst σ ≡ e₂.subst σ : t.subst σ :=
-  substOf (SubstRen E) id SubstRen.lift
+    SubstRen E K Γ₁ Γ₂ σ →
+    E[Γ₁] ⊢[K] e₁ ≡ e₂ : t →
+    E[Γ₂] ⊢[K] e₁.subst σ ≡ e₂.subst σ : t.subst σ :=
+  substOf (SubstRen E K) id SubstRen.lift
 
 theorem substitution {e₁ e₂ t : Expr ζ ℓ n} :
-    E[Γ₂] ⊢ σ ⊣ Γ₁ →
-    E[Γ₁] ⊢ e₁ ≡ e₂ : t →
-    E[Γ₂] ⊢ e₁.subst σ ≡ e₂.subst σ : t.subst σ :=
+    SubstWFR E K Γ₁ Γ₂ σ →
+    E[Γ₁] ⊢[K] e₁ ≡ e₂ : t →
+    E[Γ₂] ⊢[K] e₁.subst σ ≡ e₂.subst σ : t.subst σ :=
   fun hσ h => h.substRen fun v => .typed (hσ v)
 
 theorem inst_congr {e₁ e₂ t : Expr ζ ℓ m} {e' t' : Expr ζ ℓ (m + 1)} :
-    E[Γ.snoc t] ⊢ e' : t' →
-    E[Γ] ⊢ e₁ ≡ e₂ : t →
-    E[Γ] ⊢ e'.inst e₁ ≡ e'.inst e₂ : t'.inst e₁ := by
-  intro he' he
-  have ⟨u, ht⟩ := he.regular
-  have ⟨v, ht'⟩ := he'.regular
+    E[Γ.snoc t] ⊢[K] e' : t' →
+    E[Γ] ⊢[K] e₁ ≡ e₂ : t →
+    (hK : K.QuotRegular := by exact HeadRuleSet.all_quotRegular) →
+    E[Γ] ⊢[K] e'.inst e₁ ≡ e'.inst e₂ : t'.inst e₁ := by
+  intro he' he hK
+  have ⟨u, ht⟩ := he.regular hK
+  have ⟨v, ht'⟩ := he'.regular hK
   have he₁ := he.left
   have he₂ := he.right
-  have hte₁' : E[Γ] ⊢ t'.inst e₁ : .sort v := ht'.substRen (SubstRen.inst he₁)
-  have hte₂' : E[Γ] ⊢ t'.inst e₂ : .sort v := ht'.substRen (SubstRen.inst he₂)
+  have hte₁' : E[Γ] ⊢[K] t'.inst e₁ : .sort v := ht'.substRen (SubstRen.inst he₁)
+  have hte₂' : E[Γ] ⊢[K] t'.inst e₂ : .sort v := ht'.substRen (SubstRen.inst he₂)
   have hte' :=
-    (Defeq.beta ht .sortDF ht' he₁ .sortDF hte₁').symm.trans
-      ((Defeq.appDF ht .sortDF (.lamDF ht .sortDF .sortDF ht' ht') he .sortDF).trans
+    (DefeqR.beta ht .sortDF ht' he₁ .sortDF hte₁').symm.trans
+      ((DefeqR.appDF ht .sortDF (.lamDF ht .sortDF .sortDF ht' ht') he .sortDF).trans
         (.beta ht .sortDF ht' he₂ .sortDF hte₂'))
-  exact (Defeq.beta ht ht' he' he₁ hte₁' (he'.substRen (SubstRen.inst he₁))).symm.trans
-    ((Defeq.appDF ht ht' (.lamDF ht ht' ht' he' he') he hte').trans
+  exact (DefeqR.beta ht ht' he' he₁ hte₁' (he'.substRen (SubstRen.inst he₁))).symm.trans
+    ((DefeqR.appDF ht ht' (.lamDF ht ht' ht' he' he') he hte').trans
       (.defeqDF hte'.symm (.beta ht ht' he' he₂ hte₂'
         (he'.substRen (SubstRen.inst he₂)))))
 
 theorem snocConv {t₁ t₂ : Expr ζ ℓ m} {l : Level ℓ}
     {e₁' e₂' t' : Expr ζ ℓ (m + 1)} :
-    E[Γ] ⊢ t₁ ≡ t₂ : .sort l →
-    E[Γ.snoc t₁] ⊢ e₁' ≡ e₂' : t' →
-    E[Γ.snoc t₂] ⊢ e₁' ≡ e₂' : t' := by
+    E[Γ] ⊢[K] t₁ ≡ t₂ : .sort l →
+    E[Γ.snoc t₁] ⊢[K] e₁' ≡ e₂' : t' →
+    E[Γ.snoc t₂] ⊢[K] e₁' ≡ e₂' : t' := by
   intro ht d
-  have hσ : SubstRen E (Γ.snoc t₁) (Γ.snoc t₂) Subst.id := fun v => by
+  have hσ : SubstRen E K (Γ.snoc t₁) (Γ.snoc t₂) Subst.id := fun v => by
     cases v using Fin.lastCases with
     | last =>
       refine .typed ?_
@@ -228,54 +234,121 @@ theorem snocConv {t₁ t₂ : Expr ζ ℓ m} {l : Level ℓ}
           Γ.get_snoc t₁ v.castSucc (Nat.ne_of_lt v.isLt)]
   simpa using d.substRen hσ
 
+theorem inst_congr₂ {t e₁ e₂ : Expr ζ ℓ m} {e₁' e₂' t' : Expr ζ ℓ (m + 1)} :
+    E[Γ.snoc t] ⊢[K] e₁' ≡ e₂' : t' →
+    E[Γ] ⊢[K] e₁ ≡ e₂ : t →
+    (hK : K.QuotRegular := by exact HeadRuleSet.all_quotRegular) →
+    E[Γ] ⊢[K] e₁'.inst e₁ ≡ e₂'.inst e₂ : t'.inst e₁ :=
+  fun he' h hK => (he'.substRen (SubstRen.inst h.left)).trans
+    (he'.right.inst_congr h hK)
+
+end DefeqR
+
+namespace Defeq
+
+theorem wkFrom {cut n : Nat} {e₁ e₂ t : Expr ζ ℓ n}
+    (Γ₀ : Ctx ζ ℓ 0 cut) (Δ : Ctx ζ ℓ cut n) (t₁ : Expr ζ ℓ cut) :
+    E[Γ₀ ++ Δ] ⊢ e₁ ≡ e₂ : t →
+    E[Γ₀.insert t₁ Δ] ⊢ e₁.wkFrom cut ≡ e₂.wkFrom cut : t.wkFrom cut :=
+  DefeqR.wkFrom Γ₀ Δ t₁
+
+theorem wk {e₁ e₂ t : Expr ζ ℓ m} (t₁ : Expr ζ ℓ m) :
+    E[Γ] ⊢ e₁ ≡ e₂ : t →
+    E[Γ.snoc t₁] ⊢ e₁.wk ≡ e₂.wk : t.wk :=
+  DefeqR.wk t₁
+
+theorem substitution {e₁ e₂ t : Expr ζ ℓ n} :
+    E[Γ₂] ⊢ σ ⊣ Γ₁ →
+    E[Γ₁] ⊢ e₁ ≡ e₂ : t →
+    E[Γ₂] ⊢ e₁.subst σ ≡ e₂.subst σ : t.subst σ :=
+  DefeqR.substitution
+
+theorem inst_congr {e₁ e₂ t : Expr ζ ℓ m} {e' t' : Expr ζ ℓ (m + 1)} :
+    E[Γ.snoc t] ⊢ e' : t' →
+    E[Γ] ⊢ e₁ ≡ e₂ : t →
+    E[Γ] ⊢ e'.inst e₁ ≡ e'.inst e₂ : t'.inst e₁ :=
+  fun he' he => DefeqR.inst_congr he' he HeadRuleSet.all_quotRegular
+
+theorem snocConv {t₁ t₂ : Expr ζ ℓ m} {l : Level ℓ}
+    {e₁' e₂' t' : Expr ζ ℓ (m + 1)} :
+    E[Γ] ⊢ t₁ ≡ t₂ : .sort l →
+    E[Γ.snoc t₁] ⊢ e₁' ≡ e₂' : t' →
+    E[Γ.snoc t₂] ⊢ e₁' ≡ e₂' : t' :=
+  DefeqR.snocConv
+
+theorem inst_congr₂ {t e₁ e₂ : Expr ζ ℓ m} {e₁' e₂' t' : Expr ζ ℓ (m + 1)} :
+    E[Γ.snoc t] ⊢ e₁' ≡ e₂' : t' →
+    E[Γ] ⊢ e₁ ≡ e₂ : t →
+    E[Γ] ⊢ e₁'.inst e₁ ≡ e₂'.inst e₂ : t'.inst e₁ :=
+  fun he' he => DefeqR.inst_congr₂ he' he HeadRuleSet.all_quotRegular
+
 end Defeq
+
+theorem IsTypeR.substitution {t : Expr ζ ℓ n} :
+    IsTypeR E K Γ₁ t →
+    SubstWFR E K Γ₁ Γ₂ σ →
+    IsTypeR E K Γ₂ (t.subst σ) :=
+  fun ⟨u, ht⟩ hσ => ⟨u, ht.substitution hσ⟩
 
 theorem IsType.substitution {t : Expr ζ ℓ n} :
     E[Γ₁] ⊢ t typ →
     E[Γ₂] ⊢ σ ⊣ Γ₁ →
     E[Γ₂] ⊢ t.subst σ typ :=
-  fun ⟨u, ht⟩ hσ => ⟨u, ht.substitution hσ⟩
+  IsTypeR.substitution
 
-theorem Defeq.inst_congr₂ {t e₁ e₂ : Expr ζ ℓ m} {e₁' e₂' t' : Expr ζ ℓ (m + 1)} :
-    E[Γ.snoc t] ⊢ e₁' ≡ e₂' : t' →
-    E[Γ] ⊢ e₁ ≡ e₂ : t →
-    E[Γ] ⊢ e₁'.inst e₁ ≡ e₂'.inst e₂ : t'.inst e₁ :=
-  fun he' h => (he'.substRen (SubstRen.inst h.left)).trans
-    (he'.right.inst_congr h)
+theorem SubstEqR.nil {σ₁ σ₂ : Subst ζ ℓ 0 m} :
+    SubstEqR E K #t[] Γ σ₁ σ₂ := nofun
 
 theorem SubstEq.nil {σ₁ σ₂ : Subst ζ ℓ 0 m} :
     E[Γ] ⊢ σ₁ ≡ σ₂ ⊣ #t[] := nofun
 
-theorem SubstEq.extend {t : Expr ζ ℓ n} {e₁ e₂ : Expr ζ ℓ m} :
-    E[Γ₂] ⊢ e₁ ≡ e₂ : t.subst σ₁ →
-    E[Γ₂] ⊢ σ₁ ≡ σ₂ ⊣ Γ₁ →
-    E[Γ₂] ⊢ σ₁.extend e₁ ≡ σ₂.extend e₂ ⊣ Γ₁.snoc t := by
+theorem SubstEqR.extend {t : Expr ζ ℓ n} {e₁ e₂ : Expr ζ ℓ m} :
+    E[Γ₂] ⊢[K] e₁ ≡ e₂ : t.subst σ₁ →
+    SubstEqR E K Γ₁ Γ₂ σ₁ σ₂ →
+    SubstEqR E K (Γ₁.snoc t) Γ₂ (σ₁.extend e₁) (σ₂.extend e₂) := by
   intro he hσ v
   cases v using Fin.lastCases with
   | last => simpa [Expr.wk_subst_extend]
   | cast v => simpa [Expr.wk_subst_extend] using hσ v
 
+theorem SubstEq.extend {t : Expr ζ ℓ n} {e₁ e₂ : Expr ζ ℓ m} :
+    E[Γ₂] ⊢ e₁ ≡ e₂ : t.subst σ₁ →
+    E[Γ₂] ⊢ σ₁ ≡ σ₂ ⊣ Γ₁ →
+    E[Γ₂] ⊢ σ₁.extend e₁ ≡ σ₂.extend e₂ ⊣ Γ₁.snoc t :=
+  SubstEqR.extend
+
+theorem SubstEqR.wk_comp {t : Expr ζ ℓ n} :
+    SubstEqR E K (Γ₁.snoc t) Γ₂ σ₁' σ₂' →
+    SubstEqR E K Γ₁ Γ₂ (Subst.wk.comp σ₁') (Subst.wk.comp σ₂') :=
+  fun hσ v => by simpa [Expr.wk_subst] using hσ v.castSucc
+
 theorem SubstEq.wk_comp {t : Expr ζ ℓ n} :
     E[Γ₂] ⊢ σ₁' ≡ σ₂' ⊣ Γ₁.snoc t →
     E[Γ₂] ⊢ Subst.wk.comp σ₁' ≡ Subst.wk.comp σ₂' ⊣ Γ₁ :=
-  fun hσ v => by simpa [Expr.wk_subst] using hσ v.castSucc
+  SubstEqR.wk_comp
 
-theorem TeleWF.substitution {k : Nat} {P : Level ℓ → Prop} {Δ : Ctx ζ ℓ n (n + k)} :
-    E[Γ₂] ⊢ σ ⊣ Γ₁ →
-    TeleWF E P Γ₁ Δ →
-    TeleWF E P Γ₂ (Δ.substN σ k) := by
+theorem TeleWFR.substitution {k : Nat} {P : Level ℓ → Prop} {Δ : Ctx ζ ℓ n (n + k)} :
+    SubstWFR E K Γ₁ Γ₂ σ →
+    TeleWFR E K P Γ₁ Δ →
+    TeleWFR E K P Γ₂ (Δ.substN σ k) := by
   intro hσ hΔ
   induction Δ using Tele.addInduction with
   | nil => exact .nil
   | snoc k Δ t ih =>
-    have hren : SubstRen E Γ₁ Γ₂ σ := fun v => .typed (hσ v)
+    have hren : SubstRen E K Γ₁ Γ₂ σ := fun v => .typed (hσ v)
     have .snoc hΔ ⟨u, hu, ht⟩ := hΔ
     exact .snoc (ih hΔ) ⟨u, hu, ht.substRen (hren.liftN k Δ)⟩
 
-theorem SubstWF.lift {t : Expr ζ ℓ n} :
-    E[Γ₁] ⊢ t typ →
+theorem TeleWF.substitution {k : Nat} {P : Level ℓ → Prop} {Δ : Ctx ζ ℓ n (n + k)} :
     E[Γ₂] ⊢ σ ⊣ Γ₁ →
-    E[Γ₂.snoc (t.subst σ)] ⊢ σ.lift ⊣ Γ₁.snoc t := by
+    TeleWF E P Γ₁ Δ →
+    TeleWF E P Γ₂ (Δ.substN σ k) :=
+  TeleWFR.substitution
+
+theorem SubstWFR.lift {t : Expr ζ ℓ n} :
+    IsTypeR E K Γ₁ t →
+    SubstWFR E K Γ₁ Γ₂ σ →
+    SubstWFR E K (Γ₁.snoc t) (Γ₂.snoc (t.subst σ)) σ.lift := by
   intro ⟨u, ht⟩ hσ v
   cases v using Fin.lastCases with
   | last =>
@@ -285,15 +358,27 @@ theorem SubstWF.lift {t : Expr ζ ℓ n} :
       simpa [Expr.wk] using (ht.substitution hσ).wk (t.subst σ)
   | cast v => simpa using (hσ v).wk (t.subst σ)
 
-theorem SubstWF.liftN {k : Nat} {P : Level ℓ → Prop} {Δ : Ctx ζ ℓ n (n + k)}
-    (hΔ : TeleWF E P Γ₁ Δ) :
+theorem SubstWF.lift {t : Expr ζ ℓ n} :
+    E[Γ₁] ⊢ t typ →
     E[Γ₂] ⊢ σ ⊣ Γ₁ →
-    E[Γ₂ ++ Ctx.substN σ k Δ] ⊢ σ.liftN k ⊣ Γ₁ ++ Δ := by
+    E[Γ₂.snoc (t.subst σ)] ⊢ σ.lift ⊣ Γ₁.snoc t :=
+  SubstWFR.lift
+
+theorem SubstWFR.liftN {k : Nat} {P : Level ℓ → Prop} {Δ : Ctx ζ ℓ n (n + k)}
+    (hΔ : TeleWFR E K P Γ₁ Δ) :
+    SubstWFR E K Γ₁ Γ₂ σ →
+    SubstWFR E K (Γ₁ ++ Δ) (Γ₂ ++ Ctx.substN σ k Δ) (σ.liftN k) := by
   intro hσ
   induction Δ using Tele.addInduction with
   | nil => exact hσ
   | snoc k Δ t ih =>
     have .snoc hΔ ⟨u, _, ht⟩ := hΔ
     exact (ih hΔ).lift ⟨u, ht⟩
+
+theorem SubstWF.liftN {k : Nat} {P : Level ℓ → Prop} {Δ : Ctx ζ ℓ n (n + k)}
+    (hΔ : TeleWF E P Γ₁ Δ) :
+    E[Γ₂] ⊢ σ ⊣ Γ₁ →
+    E[Γ₂ ++ Ctx.substN σ k Δ] ⊢ σ.liftN k ⊣ Γ₁ ++ Δ :=
+  SubstWFR.liftN hΔ
 
 end Metalean
