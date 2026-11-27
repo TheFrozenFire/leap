@@ -74,6 +74,10 @@ pub trait Core: 'static {
     fn fresh_name(&mut self, base: &str) -> Name;
     /// A constant visible to the elaborator (not the declaration being elaborated).
     fn find(&self, n: Name) -> Option<&Const>;
+    /// The same lookup in the kernel's environment, including kernel-only installations.
+    fn find_kernel(&self, n: Name) -> Option<&Const>;
+    /// Whether installation `i` is kernel-only in the current module.
+    fn is_kernel_only(&self, i: usize) -> bool;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
     fn is_hidden(&self, n: Name) -> bool;
     /// See `Meta::branch_hides`.
@@ -158,7 +162,7 @@ pub trait Core: 'static {
     /// Lean's `addDecl` of an inductive block (its types and constructors): checked by the kernel at once, then its
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
-    fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String>;
+    fn declare_inductive(&mut self, block: &[Const], nested: crate::env::NestedRecursors) -> Result<(), String>;
     /// Lean's `computeSynthOrder` of the instance `decl` (see `Meta::compute_synth_order`).
     fn compute_synth_order(&mut self, decl: Name, strict: bool, trace: bool) -> R<crate::meta::synth_order::SynthOrder>;
     /// Lean's synchronous `addDecl` check of declarations a command publishes next, with a kernel attached: checked
@@ -714,6 +718,12 @@ impl Core for Meta {
     fn find(&self, n: Name) -> Option<&Const> {
         Meta::find(self, n)
     }
+    fn find_kernel(&self, n: Name) -> Option<&Const> {
+        Meta::find_kernel(self, n)
+    }
+    fn is_kernel_only(&self, i: usize) -> bool {
+        Meta::is_kernel_only(self, i)
+    }
     fn const_kind(&self, n: Name) -> Option<&Kind> {
         Meta::const_kind(self, n)
     }
@@ -908,8 +918,8 @@ impl Core for Meta {
     fn compute_synth_order(&mut self, decl: Name, strict: bool, trace: bool) -> R<crate::meta::synth_order::SynthOrder> {
         Meta::compute_synth_order(self, decl, strict, trace)
     }
-    fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
-        Meta::declare_inductive(self, block)
+    fn declare_inductive(&mut self, block: &[Const], nested: crate::env::NestedRecursors) -> Result<(), String> {
+        Meta::declare_inductive(self, block, nested)
     }
     fn retract_declarations(&mut self, names: &[Name]) -> R<()> {
         if let Some(kernel) = self.kernel.as_mut() {
