@@ -3715,6 +3715,8 @@ fn expose_query_head<C: Core>(m: &mut C, mut e: crate::expr::Expr) -> crate::met
     }
 }
 
+/// Indices outside the kernel's field-index type cannot reduce or typecheck. Handle
+/// syntactically stuck heads and structural equality before sending queries to the kernel.
 fn query_projection<C: Core>(m: &mut C, terms: &mut [crate::expr::Expr], op: crate::kernel::Op) -> Option<Result<crate::kernel::Answer, KernelRefusal>> {
     use crate::expr::{E, ProjIndex};
     use crate::kernel::{Answer, Op};

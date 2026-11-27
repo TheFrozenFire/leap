@@ -495,7 +495,7 @@ impl Meta {
             if prop && !self.is_prop(dom)? {
                 return failed(self);
             }
-            args.push(self.st().mk(E::Proj(s, ProjIndex::Small(k as u32), r.expr)));
+            args.push(self.st().proj(s, k as u32, r.expr));
             ct = body;
             last = dom;
         }

@@ -3715,13 +3715,10 @@ impl<C: Core> Elab<C> {
             (E::Const(c, _), E::Const(d, _)) => crate::level::name_lt(&st.names, c, d),
             (E::Nat(x), E::Nat(y)) => x < y,
             (E::Nat(_) | E::BigNat(_), E::Str(_)) => true,
-            (E::Proj(_, i, x), E::Proj(_, j, y)) => {
-                if i != j {
-                    self.m.st_ref().ex.proj_index_cmp(i, j).is_lt()
-                } else {
-                    return self.lpo_lt(x, y, reduce);
-                }
-            }
+            (E::Proj(_, i, x), E::Proj(_, j, y)) => match self.m.st_ref().ex.proj_index_cmp(i, j) {
+                std::cmp::Ordering::Equal => return self.lpo_lt(x, y, reduce),
+                order => order.is_lt(),
+            },
             (E::App(..), E::App(..)) => return self.lt_app(a, b, reduce),
             (E::Lam(_, _, d1, e1), E::Lam(_, _, d2, e2)) | (E::Pi(_, _, d1, e1), E::Pi(_, _, d2, e2)) => return self.lt_pair(d1, e1, d2, e2, reduce),
             (E::Let(_, _, v1, e1, _), E::Let(_, _, v2, e2, _)) => return self.lt_pair(v1, e1, v2, e2, reduce),
