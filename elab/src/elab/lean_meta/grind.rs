@@ -10,6 +10,7 @@ mod maps;
 mod ematch;
 pub(super) use ematch::Functions as EMatchFunctions;
 mod simprocs;
+pub(super) use simprocs::Functions as SimprocFunctions;
 pub(super) use simprocs::Simprocs;
 mod nodes;
 mod timestamps;

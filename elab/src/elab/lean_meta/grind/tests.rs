@@ -152,12 +152,12 @@
                         0 => { let old = ctor_get(cold, 2); ctor_set(cold, 2, copy_ctor(old)); dec(old); }
                         1 => { let old = ctor_get(state, 0); ctor_set(state, 0, copy_ctor(old)); dec(old); }
                         2 => {
-                            let helper = rt.host.grind_simprocs.helpers.unwrap()[2];
+                            let helper = super::super::fun(rt, "Lean.Meta.Simp.builtinSimprocDeclsRef");
                             let cell = rt.call(helper, &[]).unwrap() as O;
                             let old = *cell_val(cell); *cell_val(cell) = copy_ctor(old); dec(old);
                         }
                         _ => {
-                            let old = rt.host.grind_simprocs.last.as_ref().unwrap().inputs[1];
+                            let old = rt.host.grind_simprocs.last.as_ref().unwrap().declarations.borrow().raw();
                             let copy = copy_ctor(old); mark_persistent(copy);
                             let idx = *rt.host.exts.base.iter().find(|(_, value)| value.0 == old).unwrap().0;
                             rt.host.exts.base.insert(idx, State(copy));
@@ -171,8 +171,8 @@
                     assert_eq!(ctor_get(next, 0), ctor_get(repeated, 0));
                     dec(repeated); dec(previous); previous = next;
                 }
-                let read = rt.host.grind_simprocs.last.as_ref().unwrap().constants.iter().find(|read| read.value.is_none()).expect("builtin simproc without a native declaration").name;
-                let name = super::super::syntax::native_name(&mut rt.host, read);
+                let read = rt.host.grind_simprocs.last.as_ref().unwrap().constants.iter().find(|read| read.value.is_none()).expect("builtin simproc without a native declaration").name.clone();
+                let name = super::super::syntax::native_name(&mut rt.host, read.borrow().raw());
                 let ty = rt.elab().m.st.prop();
                 rt.elab().m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
                 super::super::env::added_constants(rt, &[name], core_state);

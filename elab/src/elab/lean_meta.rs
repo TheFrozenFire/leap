@@ -157,8 +157,8 @@ pub struct HostFns {
     no_fallback_attr: u32,
     has_tag: u32,
     head_beta: u32,
-    ematch: [u32; 9],
-    ematch_typed: Option<grind::EMatchFunctions>,
+    ematch: grind::EMatchFunctions,
+    grind_simprocs: grind::SimprocFunctions,
     grind_root: u32,
 }
 
@@ -1491,18 +1491,8 @@ impl<C: Core> Meta<C> {
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
             head_beta: fun(&mut rt, "Lean.Expr.headBeta"),
             grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
-            ematch: [
-                "Lean.Meta.Grind.isPatternDontCare",
-                "Lean.Meta.Grind.groundPattern?",
-                "Lean.Meta.Grind.isOffsetPattern?",
-                "Lean.Meta.Grind.isGenPattern?",
-                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.saveSource",
-                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign?",
-                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern",
-                "Lean.Meta.Grind.GenPatternInfo.assign?",
-                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?",
-            ].map(|n| fun(&mut rt, n)),
-            ematch_typed: Some(grind::EMatchFunctions::resolve(&mut rt)),
+            ematch: grind::EMatchFunctions::resolve(&mut rt),
+            grind_simprocs: grind::SimprocFunctions::resolve(&mut rt),
         };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
