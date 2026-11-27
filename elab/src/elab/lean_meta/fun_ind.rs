@@ -1,4 +1,5 @@
 //! Re-entry for source-defined functional principles. Imported recursion metadata stays in Lean's extension states.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use super::syntax::{lean_name_owned, native_name_ref};
 use crate::core::Core;
@@ -20,7 +21,7 @@ fn get_fun_induct_in<C: Core>(
     let hidden = env::hidden(rt, state.borrow().env().raw(), native_name);
     drop(state);
     if hidden {
-        return Ok(Obj::ok(Obj::none()));
+        return Ok(Obj::<IoResult<Opt<lean::Name>>>::ok(Obj::none()));
     }
     let cases_enabled = cases != 0;
     let native = {
@@ -61,7 +62,7 @@ fn get_fun_induct_in<C: Core>(
     env::added_constants(rt, &added, csref.raw());
     env::replayed_constants(rt, &replays, csref.raw());
     let result = if success { Obj::some(lean_name_owned(&mut rt.host, principle)) } else { Obj::none() };
-    Ok(Obj::ok(result))
+    Ok(Obj::<IoResult<Opt<lean::Name>>>::ok(result))
 }
 
 lean_rt::prim! {
