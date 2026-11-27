@@ -525,9 +525,13 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                 let source = std::fs::read(&layout.files[k]).unwrap_or_default();
                 let imports: Vec<crate::artifact::Hash> = layout.imports[k].iter()
                     .map(|&(j, _)| if j < layout.deps { set_hashes[j] } else { cx.artifacts.hash(j) }).collect();
-                super::user_cache::UserCache::key(m, &source, settings.as_deref().map_or("", |raw| raw.get()), &imports)
+                super::user_cache::UserCache::key(&base, m, &source, settings.as_deref().map_or("", |raw| raw.get()), &imports)
             });
-            let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| cache.lookup(key, &cx.artifacts.dir));
+            let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
+                let entry = cache.lookup(key)?;
+                cache.fetch(&entry.artifact, &cx.artifacts.dir);
+                Some(entry)
+            });
             let restored = hit.filter(|entry| {
                 recovery.enter(m, Phase::Restore);
                 let restored = super::checkpoint::restore_artifact(&mut cx, k, m, &entry.artifact).is_some();
