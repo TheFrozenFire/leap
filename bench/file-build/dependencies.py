@@ -143,97 +143,35 @@ def prune_checkpoints(checkpoints, key):
     (checkpoints / 'key').write_text(key)
 
 
-def parallel_build(cmd, env, build, names, owners, first, deps):
-    """Run the native build's import-ordered workers against one module checkpoint store. The build's modules have
-    checkpoint indices from `first`, the number of its dependency set's modules it loads. A checkpoint is reused
-    when the build's inputs are the ones it was made with (a run resumed after its VM was lost); otherwise only the
-    modules that passed are, so that a rebuild after a fix builds again every module that failed, stood in or was
-    built on a stand-in, rather than report its old result."""
+def checkpointed_build(cmd, env, build, names, owners, first, deps):
+    """Run the native build against one module checkpoint store: in lanes, each module in a process of its own forked
+    from the zygote, which holds the modules the lanes published. The build's modules have checkpoint indices from
+    `first`, the number of its dependency set's modules it loads. A checkpoint is reused when the build's inputs are the
+    ones it was made with (a run resumed after its VM was lost); otherwise only the modules that passed are, so that a
+    rebuild after a fix builds again every module that failed, stood in or was built on a stand-in, rather than report
+    its old result. A build that ends abnormally is resumed once from the checkpoints."""
     checkpoints = Path(env['LEAP_BUILD_CHECKPOINTS'])
     prune_checkpoints(checkpoints, build_key(cmd, deps))
     modules = [name for name in names if name in owners]
-
-    # Reserve room for the VM and concurrent compiler processes. When pressure grows,
-    # keep committed modules and restart with fewer workers.
-    def proc_value(table, field):
-        with open('/proc/' + table) as info:
-            return next(int(row.split()[1]) for row in info if row.split()[0] == field)
-
-    gib = 1024 * 1024  # /proc/meminfo is in KiB
-    memory = proc_value('meminfo', 'MemTotal:')
-    workers = max(1, min(len(os.sched_getaffinity(0)), (memory - 4 * gib) // (10 * gib)))
-    build.mkdir()
-    # The build's artifacts are the workers' shared store, as a build in lanes has them.
-    (checkpoints / 'artifacts').mkdir(exist_ok=True)
-    (build / 'artifacts').symlink_to(checkpoints / 'artifacts')
     start = time.monotonic()
-    while True:
-        # A lane takes back only the claims of its own index: the claims of a set of lanes that stopped would hold
-        # their unpublished modules from the next set forever.
-        for entry in checkpoints.iterdir():
-            if entry.name.startswith('claim-'):
-                entry.unlink()
-        print(f'Building {len(modules)} modules with {workers} workers', flush=True)
-        jobs = []
-        restarted = set()
-        pressure = False
-        available = proc_value('meminfo', 'MemAvailable:')
-        low_samples = 0
-
-        def launch(index):
-            command = list(map(str, cmd))
-            command[cmd.index(build)] = str(build / f'worker-{index}')
-            return subprocess.Popen(command, env=dict(env, LEAP_BUILD_STRIPE=f'{index}/{workers}'))
-
-        try:
-            for index in range(workers):
-                jobs.append(launch(index))
-            completed = -1
-            report = 0
-            while True:
-                running = False
-                for index, job in enumerate(jobs):
-                    code = job.poll()
-                    if code is None:
-                        running = True
-                    elif code != 0:
-                        # Native supervisors report active module faults themselves. A lost
-                        # supervisor can be restarted in place while its peers keep building.
-                        if index in restarted:
-                            raise RuntimeError(f'build supervisor {index} exited {code} after restart')
-                        print(f'Build supervisor {index} exited {code}; restarting from checkpoints', flush=True)
-                        restarted.add(index)
-                        jobs[index] = launch(index)
-                        running = True
-                if not running:
-                    break
-                memory_now = proc_value('meminfo', 'MemAvailable:')
-                available = min(available, memory_now)
-                low_samples = low_samples + 1 if memory_now < 2 * gib else 0
-                if workers > 1 and low_samples >= 3:
-                    pressure = True
-                    break
-                if time.monotonic() >= report:
-                    count = sum(entry.name.isdecimal() for entry in checkpoints.iterdir())
-                    if count != completed:
-                        print(f'{count}/{len(modules)} modules checkpointed after {time.monotonic() - start:.0f}s', flush=True)
-                        completed = count
-                    report = time.monotonic() + 30
-                time.sleep(1)
-        finally:
-            for job in jobs:
-                if job.poll() is None:
-                    job.terminate()
-            for job in jobs:
-                try:
-                    job.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    job.kill()
-                    job.wait()
-        if not pressure:
+    for attempt in range(2):
+        print(f'Building {len(modules)} modules in lanes', flush=True)
+        job = subprocess.Popen(list(map(str, cmd)), env=env)
+        completed = -1
+        while job.poll() is None:
+            count = sum(entry.name.isdecimal() for entry in checkpoints.iterdir())
+            if count != completed:
+                print(f'{count}/{len(modules)} modules checkpointed after {time.monotonic() - start:.0f}s', flush=True)
+                completed = count
+            try:
+                job.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                pass
+        if job.returncode == 0:
             break
-        workers -= 1
-        print('Reducing worker count to fit available memory', flush=True)
+        if attempt:
+            raise RuntimeError(f'build exited {job.returncode} after resuming from checkpoints')
+        print(f'Build exited {job.returncode}; resuming from checkpoints', flush=True)
 
     with (build / 'status.jsonl').open('w') as status:
         for index, module in enumerate(modules, first):
@@ -241,8 +179,7 @@ def parallel_build(cmd, env, build, names, owners, first, deps):
             if json.loads(row)['module'] != module:
                 raise ValueError(f'checkpoint {index} does not match {module}')
             status.write(row)
-    print(f'{len(modules)}/{len(modules)} modules checkpointed after {time.monotonic() - start:.0f}s'
-          f', minimum available memory {available / gib:.1f} GiB', flush=True)
+    print(f'{len(modules)}/{len(modules)} modules checkpointed after {time.monotonic() - start:.0f}s', flush=True)
 
 
 def main():
@@ -380,7 +317,7 @@ def main():
             # The build loads the set's modules its export lists (`DependencySet::within`), its first indices.
             listed = set((inputs / 'modules' / 'modules.txt').read_text().splitlines())
             loaded = [line.split(' ')[0] for line in (deps / 'modules.txt').read_text().splitlines()]
-            parallel_build(build_cmd, env, build, names, owners, sum(m in listed for m in loaded), deps)
+            checkpointed_build(build_cmd, env, build, names, owners, sum(m in listed for m in loaded), deps)
         else:
             run(build_cmd, env)
     finally:
