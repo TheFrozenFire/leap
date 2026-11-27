@@ -623,7 +623,8 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) held_records: rustc_hash::FxHashMap<Name, command::TaggedEntries>,
     /// The constant each realized constant was realized for (`realizeConst`'s `forConst`), and the realized constants
     /// of each: a realization lives in the context of its constant, and leaves with it.
-    pub(in crate::elab) realized_for: rustc_hash::FxHashMap<Name, Name>,
+    pub(in crate::elab) realized_for: rustc_hash::FxHashMap<Name, Vec<(Option<usize>, RealizationOwner)>>,
+    pub(in crate::elab) realization_owners_generation: u64,
     pub(in crate::elab) realizations_of: rustc_hash::FxHashMap<Name, Vec<Name>>,
     /// The constants of the realizations asked for since a Lean caller asked, made now or found made: Lean's
     /// `realizeConst` replays a memoized realization into the caller's environment.
@@ -886,6 +887,7 @@ impl<C: Core> Elab<C> {
             held_realizations: Default::default(),
             held_records: Default::default(),
             realized_for: Default::default(),
+            realization_owners_generation: 0,
             realizations_of: Default::default(),
             replayed: Vec::new(),
             async_branch: false,
@@ -2706,6 +2708,12 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::elab) struct RealizationOwner {
+    name: Name,
+    installation: Option<u32>,
+}
+
 /// A memoized realization: the constants it made (its nested realizations' among them) and the records it took, one
 /// unit that a request replays into the caller's environment.
 #[derive(Clone)]
@@ -2806,9 +2814,25 @@ impl<C: Core> Elab<C> {
 
     /// Realized constant `n` lives in the context of constant `owner`.
     pub(in crate::elab) fn note_realization_owner(&mut self, n: Name, owner: Name) {
-        if n == owner || self.realized_for.contains_key(&n) { return; }
-        self.realized_for.insert(n, owner);
-        self.realizations_of.entry(owner).or_default().push(n);
+        if n == owner { return; }
+        let owner = RealizationOwner { name: owner, installation: self.m.engine().branch_installation(owner) };
+        let installation = self.m.env().index_of(n).filter(|_| !self.m.branch_hides(n));
+        let owners = self.realized_for.entry(n).or_default();
+        if let Some((_, previous)) = owners.iter_mut().find(|entry| entry.0 == installation) {
+            if previous.name != owner.name || *previous == owner { return; }
+            *previous = owner;
+        } else {
+            owners.push((installation, owner));
+            let owned = self.realizations_of.entry(owner.name).or_default();
+            if !owned.contains(&n) { owned.push(n); }
+        }
+        self.realization_owners_generation += 1;
+    }
+
+    fn realization_owner(&self, n: Name, installation: Option<usize>) -> Option<RealizationOwner> {
+        let owners = self.realized_for.get(&n)?;
+        owners.iter().find(|&&(at, _)| at == installation)
+            .or_else(|| owners.iter().find(|&&(at, _)| at.is_none())).map(|&(_, owner)| owner)
     }
 
     /// The realized constants that leave with constants `gone`: those realized for them, and so on.
@@ -2835,8 +2859,13 @@ impl<C: Core> Elab<C> {
             self.held_realizations.remove(n);
             self.held_records.remove(n);
             self.realized_by.remove(n);
-            if let Some(o) = self.realized_for.remove(n) && let Some(v) = self.realizations_of.get_mut(&o) {
-                v.retain(|x| x != n);
+            if let Some(owners) = self.realized_for.remove(n) {
+                self.realization_owners_generation += 1;
+                for (_, owner) in owners {
+                    if let Some(v) = self.realizations_of.get_mut(&owner.name) {
+                        v.retain(|x| x != n);
+                    }
+                }
             }
         }
         self.realized_by.retain(|_, r| !r.consts.iter().any(|m| left.contains(m)));
