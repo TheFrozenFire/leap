@@ -328,8 +328,8 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`
-    /// (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
+    /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`,
+    /// re-privatized under this module when private (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
     /// runs on a branch (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past
     /// one. What it logs is reported in a snapshot task of the command's (`realizeAndReport`).
     pub(in crate::elab) fn realize_const<T>(&mut self, owner: Name, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
@@ -343,7 +343,10 @@ impl<C: Core> Elab<C> {
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
         let start = self.realization_start();
-        let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(key, realize)));
+        // A private constant's auxiliary declarations are named under the realizing module, as Lean re-privatizes the
+        // prefix: two modules that realize it independently declare distinct auxiliaries, which an importer of both takes.
+        let base = if self.m.st_ref().names.is_private(key) { self.mk_private_name(key) } else { key };
+        let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(base, realize)));
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();

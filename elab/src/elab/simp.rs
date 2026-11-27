@@ -3443,11 +3443,11 @@ impl<C: Core> Elab<C> {
             let g = self.m.new_mvar_named(ty, crate::meta::MKind::SyntheticOpaque, tag);
             let mut gs = vec![self.mvar_id(g)];
             let lctx = self.m.lctx();
-            let ok = self.backtracking(&mut gs, |me, gs| {
+            let ok = self.with_tactic_context(lctx, |me| me.backtracking(&mut gs, |me, gs| {
                 me.eval_tactic(&tac, gs)?;
                 me.prune(gs);
                 if gs.is_empty() { Ok(()) } else { err("discharger: unsolved goals") }
-            });
+            }));
             self.m.set_lctx(lctx);
             // A proof that still has metavariables is no discharge.
             let proof = self.m.instantiate_mvars(g);
