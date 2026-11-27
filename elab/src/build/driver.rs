@@ -365,7 +365,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let lane_out;
     let out: &Path = if let Some(lanes) = lanes {
         assert!(kernel_worker.is_none() && memory.is_none(), "the lanes' parent forks before starting a kernel worker or a sampler");
-        crate::elab::lean_meta::freeze_import_state();
+        crate::elab::lean_meta::freeze_import_layers();
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let index = match recovery::fork_lanes(lanes, out, shared) {
             recovery::Fork::Parent(code) => return Some(code),

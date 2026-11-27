@@ -161,9 +161,8 @@ impl ImportLayers {
     }
 }
 
-pub(super) fn freeze_import_state<C: Core>(rt: &mut Rt<H<C>>) {
+pub(super) fn freeze_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.imports.freeze();
-    rt.host.exts.realizations.freeze_published();
 }
 
 /// The accumulator of `ScopedEnvExtension.addImportedFn`, before `finalizeImport` runs. Keeping the raw
