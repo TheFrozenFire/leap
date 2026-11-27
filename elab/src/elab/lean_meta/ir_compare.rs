@@ -525,7 +525,7 @@ mod tests {
         for boxed in [false, true] {
             let old_wrapper = scoped("f._redArg._@.A", 20, 1, boxed);
             let new_wrapper = scoped("f._redArg._@.A", 32, 2, boxed);
-            let equal = |other| same_import(key(other), key(&old_wrapper), &aliases);
+            let equal = |other: &Obj| same_import(key(other), key(&old_wrapper), &aliases);
             assert!(equal(&new_wrapper));
             assert!(!equal(&old_wrapper));
             assert!(!equal(&scoped("f._redArg._@.A", 32, 1, boxed)));
