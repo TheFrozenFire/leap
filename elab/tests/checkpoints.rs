@@ -1919,6 +1919,12 @@ fn extra_mod_uses_of_dynamic_quotations() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dynamic_quot.lean"))]);
 }
 
+/// Native code Lean code calls runs in the caller's exporting view, `withoutExporting` included.
+#[test]
+fn extra_mod_uses_in_lean_callers_exporting_view() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_lean_without_exporting.lean"))]);
+}
+
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
 /// metavariable occurs (grind's pointer-keyed tables rely on it).
 #[test]
