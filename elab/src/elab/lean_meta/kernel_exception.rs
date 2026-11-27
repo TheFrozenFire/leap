@@ -86,7 +86,7 @@ impl Reader<'_> {
             }
             Term::Proj(s, j, y) => {
                 let y = self.term(m, y);
-                m.st().mk(E::Proj(self.names[s as usize], j, y))
+                m.st().proj(self.names[s as usize], j, y)
             }
             Term::Nat(s) => {
                 let n: num_bigint::BigUint = s.parse().expect("a natural number literal");

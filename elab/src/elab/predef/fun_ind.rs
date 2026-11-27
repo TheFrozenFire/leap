@@ -356,7 +356,11 @@ impl<C: Core> Elab<C> {
                 let x = self.fold_and_collect(st, old, new, rc, x)?;
                 // `PProd` projections can change type (to `And`): their arguments re-inferred.
                 if self.m.st_ref().names.display(s) == "PProd" {
-                    return if i == 0 { self.mk_pprod_fst_m(x) } else { self.mk_pprod_snd_m(x) };
+                    match i.small() {
+                        Some(0) => return self.mk_pprod_fst_m(x),
+                        Some(1) => return self.mk_pprod_snd_m(x),
+                        _ => {}
+                    }
                 }
                 Ok(self.m.st().mk(E::Proj(s, i, x)))
             }
@@ -1434,7 +1438,7 @@ impl<C: Core> Elab<C> {
             }
             _ => {}
         }
-        if let E::Proj(_, i, x) = self.m.st_ref().get(f)
+        if let E::Proj(_, crate::expr::ProjIndex::Small(i @ 0..=1), x) = self.m.st_ref().get(f)
             && is(self, x, "PSigma.mk", 4)
         {
             let (_, xy) = self.m.st_ref().app_args(x);

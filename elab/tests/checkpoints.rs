@@ -1537,6 +1537,12 @@ fn syntax_command_scope_options() {
     check_project(&[("CompPoly", include_str!("fixtures/local_notation_scope_options.lean"))]);
 }
 
+/// An instance's generated name elaborates its type as the declaration does, on the command's name generator.
+#[test]
+fn instance_name_private_matcher() {
+    check_project(&[("CompPoly", include_str!("fixtures/instance_name_private_matcher.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
@@ -1650,6 +1656,13 @@ fn lean_dsimp_uses_backward_defeq_lemmas() {
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/dsimp_backward_producer.lean")),
         ("CompPoly", include_str!("fixtures/dsimp_backward_consumer.lean")),
     ]);
+}
+
+/// `SizeOf`'s auxiliary lemmas recurse under `withIncRecDepth`, and their recursion limit is not prefixed as a failure
+/// to generate the instance.
+#[test]
+fn size_of_aux_lemma_counts_recursion_depth() {
+    check_project(&[("CompPoly", include_str!("fixtures/size_of_aux_lemma_rec_depth.lean"))]);
 }
 
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
@@ -1997,6 +2010,18 @@ fn extra_mod_uses_in_lean_callers_exporting_view() {
 #[test]
 fn extra_mod_uses_skip_wf_preprocessing() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_wf_preprocess.lean"))]);
+}
+
+/// A priority is evaluated by expanding its macros, which records them.
+#[test]
+fn extra_mod_uses_of_priority_macros() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_eval_prio.lean"))]);
+}
+
+/// A declaration elaborates the section variables in the scope's exporting view.
+#[test]
+fn extra_mod_uses_of_public_section_variables() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_section_vars.lean"))]);
 }
 
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the

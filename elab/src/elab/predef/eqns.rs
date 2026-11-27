@@ -236,6 +236,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `prependError prefix x`: an error of `f` as `prefix` followed by it, indented, at its own position.
     pub(in crate::elab) fn prepend_error<T>(&mut self, prefix: MsgData, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         match f(self) {
+            // Lean's `tryCatch` lets runtime exceptions (heartbeats, `maxRecDepth`) through.
+            Err(e) if e.is_runtime() => Err(e),
             Err(crate::meta::Ex::Error(e)) => {
                 let reference = e.reference().cloned();
                 let mut m = self.msg(MsgData::Compose(vec![prefix, MsgData::indent_d(MsgData::Captured(e))]));

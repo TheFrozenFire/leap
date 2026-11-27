@@ -252,10 +252,7 @@ impl<C: Core> Elab<C> {
             let header_ref = self.header_ref(&v.decl);
             let (((ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound_forbidding(&shorts, |me| me.elab_binders_ex_then(&binders, |me, xs| {
                 let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
-                let ty = match &ty_stx {
-                    Some(t) => me.elab_type(t)?,
-                    None => me.m.new_type_mvar(),
-                };
+                let ty = me.elab_def_header_type(ty_stx.as_ref(), &v.val)?;
                 me.register_def_type_error(ty, &v.decl, ty_stx.as_ref(), v.kind);
                 me.synthesize(Postpone::No)?;
                 Ok(((ids, bfvars), ty))

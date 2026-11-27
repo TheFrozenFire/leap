@@ -243,7 +243,8 @@ for wt in [l[len('worktree '):] for l in out.splitlines() if l.startswith('workt
             dirs[:] = []
         else:
             dirs[:] = [d for d in dirs if d != '.git']
-protect = set(os.environ['SHARED_ROOTS'].split()) | {'heavy-run'}
+# The kernel data (KERNEL_DATA and the kernel gate's exports, a kernel VM's seed) is not shared data and stays too.
+protect = set(os.environ['SHARED_ROOTS'].split()) | {'heavy-run', 'kernel-data'}
 CACHES = ('build-cache', 'env-cache')  # dependency snapshots, one entry per project and inputs
 for n in os.listdir(S):
     p = f'{S}/{n}'
