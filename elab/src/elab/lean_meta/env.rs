@@ -6486,7 +6486,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let kind = x.const_kind(x.value);
             let needs_reservation = {
                 let elab = rt.elab();
-                elab.module_file && (elab.async_proof || elab.m.st_ref().names.is_private(x.name))
+                elab.in_file && (elab.async_proof || elab.module_file && elab.m.st_ref().names.is_private(x.name))
             };
             let lean_reserved = if needs_reservation {
                 let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
