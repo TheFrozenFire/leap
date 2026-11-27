@@ -9,7 +9,7 @@ use crate::name::{Name, Part};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 enum Component { Str(String), Num(u64) }
@@ -101,6 +101,9 @@ enum Request {
     /// definitions (one, or two to compare) closed over the given number of leading local binders.
     KernelQuery(#[serde(with = "bytes")] Vec<u8>, u32, bool),
     Declared(WireName),
+    /// Fork a worker of this kernel for another client, which connects to the abstract unix socket of the name: outside
+    /// any module. Answers the forked worker's pid.
+    Fork(String),
     Quit,
 }
 
@@ -201,13 +204,32 @@ impl BuildKernel {
             Ok(())
         }); }
         let mut child = command.spawn().map_err(|e| format!("start kernel worker: {e}"))?;
-        let mut worker = Worker {
-            output: BufReader::new(child.stdout.take().expect("piped stdout")),
-            input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, deferred_failure: None,
-            kept: Kept::default(), branch: None, report: None, refused: Vec::new(), refused_before: Default::default(),
-        };
-        worker.read_done()??;
-        Ok(Self::Background(worker))
+        let (input, output) = (child.stdin.take().expect("piped stdin"), child.stdout.take().expect("piped stdout"));
+        Worker::ready(Some(child), Box::new(input), Box::new(output))
+    }
+
+    /// Have this kernel's worker fork one for another process, which takes it with [`BuildKernel::connect`] at the
+    /// abstract socket `name`: the forked worker's pid.
+    pub fn fork(&mut self, name: &str) -> Result<u32, String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                w.request(&Request::Fork(name.to_owned()));
+                let pid = w.done()?;
+                Ok(u32::from_le_bytes(pid.try_into().map_err(|_| "a forked kernel worker's pid".to_string())?))
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// The kernel worker another process forked for this one at the abstract socket `name` ([`BuildKernel::fork`]).
+    pub fn connect(name: &str) -> Result<Self, String> {
+        use std::os::linux::net::SocketAddrExt;
+        let addr = std::os::unix::net::SocketAddr::from_abstract_name(name).map_err(|e| e.to_string())?;
+        let stream = std::os::unix::net::UnixStream::connect_addr(&addr).map_err(|e| format!("connect to kernel worker {name}: {e}"))?;
+        let reader = stream.try_clone().map_err(|e| e.to_string())?;
+        Worker::ready(None, Box::new(stream), Box::new(reader))
     }
 
     pub fn check(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
@@ -582,9 +604,10 @@ impl BuildKernel {
 }
 
 pub struct Worker {
-    child: Child,
-    input: BufWriter<ChildStdin>,
-    output: BufReader<ChildStdout>,
+    /// The worker's process, when this process started it; a worker another forked for it ends with its connection.
+    child: Option<Child>,
+    input: BufWriter<Box<dyn Write + Send>>,
+    output: BufReader<Box<dyn Read + Send>>,
     /// The submitted batch awaiting its reply: each declaration's name, key and wire name.
     pending: Option<Vec<(Name, Option<Confirmed>, WireName)>>,
     deferred_failure: Option<String>,
@@ -715,6 +738,16 @@ impl Worker {
     }
     // A transport failure loses the kernel environment. Panic in the active module or stand-in
     // so the build supervisor replays the checked prefix with a fresh kernel worker.
+    /// The worker on these pipes, once it reports that it is ready.
+    fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>) -> Result<BuildKernel, String> {
+        let mut worker = Worker {
+            output: BufReader::new(output), input: BufWriter::new(input), child, pending: None, deferred_failure: None,
+            kept: Kept::default(), branch: None, report: None, refused: Vec::new(), refused_before: Default::default(),
+        };
+        worker.read_done()??;
+        Ok(BuildKernel::Background(worker))
+    }
+
     fn request(&mut self, request: &Request) {
         // Any other request makes the open tentative layers part of the module, as the worker does.
         if settles(request) { self.kept.settle(); }
@@ -915,7 +948,7 @@ impl Kept {
 
 /// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
-    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Quit)
+    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Fork(_) | Request::Quit)
 }
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
@@ -946,8 +979,11 @@ impl Drop for Worker {
             self.read_done()??;
             Ok(())
         };
-        if std::thread::panicking() || shutdown().is_err() { let _ = self.child.kill(); }
-        let _ = self.child.wait();
+        let failed = std::thread::panicking() || shutdown().is_err();
+        if let Some(child) = &mut self.child {
+            if failed { let _ = child.kill(); }
+            let _ = child.wait();
+        }
     }
 }
 
@@ -957,22 +993,77 @@ fn decode(st: &mut Option<Store>, bytes: &[u8]) -> Vec<Const> {
     cs
 }
 
-fn run(input: &mut impl Read, output: &mut impl Write) -> Result<(), String> {
+fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
+    let (mut input, mut output) = (input, output);
     // The cycle counter starts with the worker.
     crate::instr::cycles_with_threads();
-    let start = crate::instr::count_with_threads();
+    let mut start = crate::instr::count_with_threads();
     // Every module the build imports arrives as a section, its dependencies' as their bootstrap sections.
     let mut kernel = Kernel::empty(std::num::NonZeroUsize::MIN);
     // Retain declarations and handles beside the elaborator, without bootstrap value caches or freed pages.
     kernel.input.flush().map_err(|e| e.to_string())?;
     release_checking_memory(&mut kernel)?;
-    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times(), cycles: crate::instr::cycles_with_threads() })?;
-    requests(&mut kernel, input, output, start)?;
+    let done = |start: u64, result: Result<Vec<u8>, String>| Response { result, report: None, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times(), cycles: crate::instr::cycles_with_threads() };
+    send(&mut output, &done(start, Ok(Vec::new())))?;
+    while let Some(name) = requests(&mut kernel, &mut input, &mut output, start)? {
+        match fork_worker(&name)? {
+            // The forked worker serves its client from the kernel as it was, its counters from zero.
+            Forked::Child(stream) => {
+                crate::instr::cycles_with_threads();
+                start = crate::instr::count_with_threads();
+                input = Box::new(BufReader::new(stream.try_clone().map_err(|e| e.to_string())?));
+                output = Box::new(BufWriter::new(stream));
+                send(&mut output, &done(start, Ok(Vec::new())))?;
+            }
+            Forked::Parent(pid) => send(&mut output, &done(start, Ok(pid.to_le_bytes().to_vec())))?,
+        }
+    }
     drop(kernel);
-    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times(), cycles: crate::instr::cycles_with_threads() })
+    send(&mut output, &done(start, Ok(Vec::new())))
 }
 
-fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, start: u64) -> Result<(), String> {
+enum Forked {
+    /// In the forked worker: its client's connection.
+    Child(std::os::unix::net::UnixStream),
+    /// In the worker that forked it: its pid.
+    Parent(u32),
+}
+
+/// Fork a worker of this one for a client that connects at `name`, an abstract unix socket the child listens on until it
+/// does. The child ends with its parent, and when its client closes the connection.
+fn fork_worker(name: &str) -> Result<Forked, String> {
+    use std::os::linux::net::SocketAddrExt;
+    // fork() copies only the calling thread, so no other may run: the process's main thread waits for this one (the
+    // stack thread, `crate::stack::run`) to end and holds no lock meanwhile.
+    let (me, main) = (unsafe { libc::gettid() }, unsafe { libc::getpid() });
+    let threads: Vec<libc::pid_t> = std::fs::read_dir("/proc/self/task").map_err(|e| e.to_string())?.flatten()
+        .filter_map(|t| t.file_name().to_str()?.parse().ok()).collect();
+    if !threads.iter().all(|&t| t == me || t == main) { return Err(format!("forking a kernel worker with threads {threads:?}")); }
+    let addr = std::os::unix::net::SocketAddr::from_abstract_name(name).map_err(|e| e.to_string())?;
+    let listener = std::os::unix::net::UnixListener::bind_addr(&addr).map_err(|e| format!("{name}: {e}"))?;
+    // No one waits for a forked worker: the kernel reaps it.
+    unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
+    match unsafe { libc::fork() } {
+        -1 => Err(format!("fork a kernel worker: {}", std::io::Error::last_os_error())),
+        0 => {
+            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 || unsafe { libc::getppid() } != main {
+                unsafe { libc::_exit(1) };
+            }
+            crate::instr::after_fork();
+            // The parent's channel is its client's alone.
+            let null = std::fs::File::options().read(true).write(true).open("/dev/null").map_err(|e| e.to_string())?;
+            for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO] {
+                if unsafe { libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&null), fd) } < 0 { return Err(std::io::Error::last_os_error().to_string()); }
+            }
+            let (stream, _) = listener.accept().map_err(|e| format!("{name}: {e}"))?;
+            Ok(Forked::Child(stream))
+        }
+        pid => Ok(Forked::Parent(pid as u32)),
+    }
+}
+
+/// Serve requests until `Quit`, or until a `Fork`, whose socket name it answers.
+fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, start: u64) -> Result<Option<String>, String> {
     let mut initial = Store::empty();
     // The decoder's zero level and empty level list survive request-local arena resets.
     initial.lv.checkpoint();
@@ -1045,7 +1136,11 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 let st = store.as_mut().unwrap();
                 tentative.layer(kernel, |kernel| kernel.inductive(st, &block)).map(|out| Writer::transport(st, &out.iter().collect::<Vec<_>>()))
             }
-            Request::Quit => return Ok(()),
+            Request::Fork(name) => {
+                if module.0.is_some() { return Err("forking a kernel worker inside a module".into()); }
+                return Ok(Some(name));
+            }
+            Request::Quit => return Ok(None),
         };
         let report = kernel.take_report().filter(|_| result.is_err());
         reset_request_terms(kernel, store.as_mut().unwrap());
@@ -1330,8 +1425,10 @@ fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {
 }
 
 pub fn serve() {
-    let result = run(&mut BufReader::new(std::io::stdin().lock()), &mut BufWriter::new(std::io::stdout().lock()));
+    let result = run(Box::new(BufReader::new(std::io::stdin().lock())), Box::new(BufWriter::new(std::io::stdout().lock())));
+    // A forked worker has no main thread to return to.
     if let Err(e) = result { eprintln!("{e}"); std::process::exit(1); }
+    std::process::exit(0);
 }
 
 #[cfg(test)]
