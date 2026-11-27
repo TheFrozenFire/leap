@@ -95,9 +95,7 @@ fn check_goal_tags() {
         let decl = copy_ctor(declaration(fresh));
         dec(ctor_get(decl, 1));
         ctor_set(decl, 1, lean_extended);
-        inc(name);
-        insert_field(changed, mctx::DECLS, IdKeys, name, decl);
-        changed
+        assign_field(Obj::from_raw(changed).cast(), mctx::DECLS, name, decl).into_raw()
     };
     sync(rt, context_only).unwrap();
     assert_eq!(elab.m.mdecl(first).lctx, extended);
@@ -696,12 +694,12 @@ fn imported_declarations_start_without_native_assignments() {
         elab.m.assign_delayed(delayed, vec![], pending);
         layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
-        let base = record_base(rt).unwrap().into_raw();
+        let base = record_base(rt).unwrap();
         let solved_name = mvar_name(&mut rt.host, solved);
         let delayed_name = mvar_name(&mut rt.host, delayed);
         let imported = add_decl(rt, base, solved, 0).unwrap();
         let imported = add_decl(rt, imported, delayed, 1).unwrap();
-        sync(rt, imported).unwrap();
+        sync(rt, imported.borrow().raw()).unwrap();
         let top = rt.host.sync.versions.last().unwrap();
         for (original, name) in [(solved, solved_name), (delayed, delayed_name)] {
             let id = rt.host.hs.mvar_of[&NameKey(name.borrow().raw())];
@@ -712,7 +710,7 @@ fn imported_declarations_start_without_native_assignments() {
         }
         assert_eq!(elab.m.assignment(solved), Some(prop));
         assert!(elab.m.delayed(delayed).is_some());
-        dec(imported);
+        drop(imported);
         rt.host.sync.end_declaration();
         rt.host.hs.end_declaration();
         rt.host.set_test_elab(std::ptr::null_mut());
