@@ -7,7 +7,7 @@ use crate::core::Core;
 use crate::expr::Expr;
 use crate::meta::Ctx;
 use lean_rt::{interp::{R, Rt}, obj::*};
-use lean_rt::views::{EstOut, EstOutView, ExceptView, FrameOut, FrameSpec};
+use lean_rt::views::{EstOut, EstOutView, ExceptView, FrameOut, FrameSpec, MetavarContext};
 
 type H<C> = MetaHost<C>;
 
@@ -35,7 +35,7 @@ pub(super) fn callback_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<Obj
     spec_with(rt, input, state::callback_context)
 }
 
-fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<O>) -> R<Obj<FrameSpec>> {
+fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<Obj<MetavarContext>>) -> R<Obj<FrameSpec>> {
     let f = rt.host.fns.mk_frame_spec;
     // Lean code can inspect a local's type or let value even when the expression it
     // received contains only the free variable. Project assignments reachable there too.
@@ -128,7 +128,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         e.ignore_tc_failures, e.holes_as_synthetic_opaque];
     let env = super::env::environment(rt, module_n)?;
     let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
-        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, bx(first_name) as u64, input.ref_stx as u64, lctx.into_raw() as u64, insts as u64, mctx as u64,
+        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, bx(first_name) as u64, input.ref_stx as u64, lctx.into_raw() as u64, insts as u64, mctx.into_raw() as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
     args.push(super::term_reader::macro_stack(rt) as u64);

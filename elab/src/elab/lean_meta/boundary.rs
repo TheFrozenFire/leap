@@ -475,7 +475,7 @@ pub(super) fn leave_from<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta
         dec(m);
         return Err(e);
     }
-    let m2 = state::write_back(rt, m, &roots)?;
+    let m2 = state::write_back(rt, m, &roots)?.into_raw();
     if m2 == unsafe { ctor_get(*cell_val(ms_ref), 0) } {
         dec(m2);
         return Ok(());
@@ -3737,7 +3737,7 @@ mod expression_tests {
             let context = rt.call(ctx_init, &[]).unwrap() as O;
             let state = rt.call(st_init, &[]).unwrap() as O;
             let initial = state::initial(rt, &[]).unwrap();
-            let state = unsafe { let s = copy_ctor(state); dec(ctor_get(s, 0)); ctor_set(s, 0, initial); s };
+            let state = unsafe { let s = copy_ctor(state); dec(ctor_get(s, 0)); ctor_set(s, 0, initial.into_raw()); s };
             let reference = unsafe { alloc_cell(REF, state, bx(0)) };
             let prop = elab.m.st.prop();
             let bound = elab.m.st.bvar(0);

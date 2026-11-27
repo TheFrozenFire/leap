@@ -70,7 +70,7 @@ fn check_goal_tags() {
     mark_persistent(name);
     let tag = lean_rt::images::mk_name("branch.x");
     mark_persistent(tag);
-    let base = initial(rt, &[]).unwrap();
+    let base = initial(rt, &[]).unwrap().into_raw();
     let f = rt.host.sync.f;
     let lctx = lean_lctx(rt, elab.m.lctx()).unwrap().into_raw();
     let insts = lean_insts(rt, elab.m.lctx()).unwrap();
@@ -136,7 +136,7 @@ fn check_goal_tags() {
 
     // Re-emit native declarations into a new Lean context, rather than reusing Lean's original records.
     let goal = elab.m.st.mvar(second);
-    let round_trip = initial(rt, &[goal]).unwrap();
+    let round_trip = initial(rt, &[goal]).unwrap().into_raw();
     assert_eq!(lean_rt::name::name_string(unsafe { ctor_get(declaration(round_trip), 0) }), "branch.y");
     assert_eq!(unsafe { ctor_get(declaration(round_trip), 6) }, unsafe { ctor_get(declaration(fresh), 6) });
     restore_version(rt, first_version);
@@ -347,10 +347,10 @@ fn declaration_indices_survive_partial_and_nested_projections() {
         let outer_hole = hole(&mut elab.m);
         elab.m.enter_depth();
         let holes = [outer_hole, hole(&mut elab.m)];
-        let outer = initial(rt, &[holes[1]]).unwrap();
+        let outer = initial(rt, &[holes[1]]).unwrap().into_raw();
         for index in [1, 0, 1] {
             let caller = rt.host.sync.suspend();
-            let ctx = initial(rt, &[holes[index]]).unwrap();
+            let ctx = initial(rt, &[holes[index]]).unwrap().into_raw();
             let expr_decl = declaration(ctx);
             let id = rt.host.hs.lmvar_name[&(index as u32)];
             let level_decl = super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(ctx, mctx::LDECLS)).cast() }, unsafe { Ref::from_raw(id).cast() }).unwrap().raw();
@@ -392,7 +392,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
         let rt = &mut layer.rt;
         let universe_name = super::super::handles::lmvar_name(&mut rt.host, universe_id).borrow().raw();
         let mut all = roots.clone(); all.push(sort);
-        let base = initial(rt, &all).unwrap();
+        let base = initial(rt, &all).unwrap().into_raw();
         let version = rt.host.sync.versions.len() - 1;
         let get_expr = super::super::fun(rt, "Lean.MetavarContext.getExprAssignmentCore?");
         let get_delayed = super::super::fun(rt, "Lean.MetavarContext.getDelayedMVarAssignmentCore?");
@@ -401,7 +401,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
             restore_version(rt, version);
             for _ in 0..3 {
                 inc(base);
-                let quiet = write_back(rt, base, &[]).unwrap();
+                let quiet = write_back(rt, base, &[]).unwrap().into_raw();
                 assert_eq!(quiet, base);
                 dec(quiet);
             }
@@ -411,7 +411,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
                 _ => elab.m.lassign_set(universe_id, crate::level::Level(0)),
             }
             inc(base);
-            let out = write_back(rt, base, &[]).unwrap();
+            let out = write_back(rt, base, &[]).unwrap().into_raw();
             let (query, name) = match kind {
                 0 => (get_expr, mvar_name(&mut rt.host, ids[0]).borrow().raw()),
                 1 => (get_delayed, mvar_name(&mut rt.host, ids[1]).borrow().raw()),
@@ -446,7 +446,7 @@ fn lazy_native_terms_declare_reachable_universes_before_returning_to_lean() {
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
         layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
-        let empty = initial(rt, &[]).unwrap();
+        let empty = initial(rt, &[]).unwrap().into_raw();
         let u = rt.elab().m.new_lmvar();
         let sort = rt.elab().m.st.sort(u);
         assert!(rt.host.hs.lmvar_log.is_empty());
@@ -490,13 +490,13 @@ fn released_sync_contexts_are_collected_and_pinned_contexts_restore() {
         let E::MVar(id) = elab.m.st.get(root) else { unreachable!() };
         layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
-        let base = initial(rt, &[root]).unwrap();
+        let base = initial(rt, &[root]).unwrap().into_raw();
         let pinned = rt.host.sync.versions.len() - 1;
         inc(base);
         // Retain the base checkpoint just as a callback holding a version index does.
         let pin = base;
         elab.m.assign(id, prop);
-        let assigned = write_back(rt, base, &[root]).unwrap();
+        let assigned = write_back(rt, base, &[root]).unwrap().into_raw();
         let released = rt.host.sync.versions.len() - 1;
         let other = elab.m.new_mvar(ty, MKind::Natural);
         let mut current = hand_over(rt, assigned, &[other]).unwrap();
@@ -595,7 +595,7 @@ fn check_native_updates() {
     layer.rt.host.set_test_elab(&mut elab);
     let rt = &mut layer.rt;
     let f = rt.host.sync.f;
-    let base = initial(rt, &[]).unwrap();
+    let base = initial(rt, &[]).unwrap().into_raw();
     let lctx = lean_lctx(rt, elab.m.lctx()).unwrap().into_raw();
     let insts = lean_insts(rt, elab.m.lctx()).unwrap();
     let ty = expr(&mut rt.host, elab.m.st.prop()).into_raw();
@@ -654,10 +654,10 @@ fn held_contexts_restore_after_an_earlier_one() {
         let E::MVar(id) = elab.m.st.get(root) else { unreachable!() };
         layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
-        let base = initial(rt, &[root]).unwrap();
+        let base = initial(rt, &[root]).unwrap().into_raw();
         inc(base);
         elab.m.assign(id, prop);
-        let assigned = write_back(rt, base, &[root]).unwrap();
+        let assigned = write_back(rt, base, &[root]).unwrap().into_raw();
         let hidden = elab.m.new_mvar(ty, MKind::Natural);
         let E::MVar(hidden) = elab.m.st.get(hidden) else { unreachable!() };
         elab.m.assign(hidden, prop);
@@ -788,13 +788,13 @@ fn callback_frames_continue_while_the_engine_grew() {
             super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(m, field)).cast() }, unsafe { name.borrow().cast() }).is_some()
         };
         let outer = rt.host.sync.suspend();
-        let c1 = callback_context(rt, &[first, other]).unwrap();
+        let c1 = callback_context(rt, &[first, other]).unwrap().into_raw();
         assert!(!has(rt, c1, mctx::EASSIGNMENT, a));
         sync(rt, c1).unwrap();
         stash_callback(rt, outer);
         elab.m.assign(a, prop);
         let outer = rt.host.sync.suspend();
-        let c2 = callback_context(rt, &[first]).unwrap();
+        let c2 = callback_context(rt, &[first]).unwrap().into_raw();
         assert!(has(rt, c2, mctx::EASSIGNMENT, a), "the assignment the engine made between the callbacks");
         assert!(has(rt, c2, mctx::DECLS, b), "the last callback's declaration");
         assert_eq!(rt.host.sync.versions.len(), 2);
@@ -807,12 +807,12 @@ fn callback_frames_continue_while_the_engine_grew() {
         let c = id_of(&mut elab, third);
         elab.m.assign(c, prop);
         let outer = rt.host.sync.suspend();
-        let c3 = callback_context(rt, &[third]).unwrap();
+        let c3 = callback_context(rt, &[third]).unwrap().into_raw();
         assert!(has(rt, c3, mctx::DECLS, b));
         stash_callback(rt, outer);
         elab.m.restore(saved);
         let outer = rt.host.sync.suspend();
-        let c4 = callback_context(rt, &[first]).unwrap();
+        let c4 = callback_context(rt, &[first]).unwrap().into_raw();
         assert!(!has(rt, c4, mctx::DECLS, b), "a frame of its own declares what its roots reach");
         assert!(has(rt, c4, mctx::EASSIGNMENT, a));
         stash_callback(rt, outer);
@@ -820,20 +820,20 @@ fn callback_frames_continue_while_the_engine_grew() {
         let temporary = elab.m.new_mvar(ty, MKind::Natural);
         let temporary_id = id_of(&mut elab, temporary);
         let outer = rt.host.sync.suspend();
-        let inner = callback_context(rt, &[temporary]).unwrap();
+        let inner = callback_context(rt, &[temporary]).unwrap().into_raw();
         assert!(has(rt, inner, mctx::DECLS, temporary_id));
         stash_callback(rt, outer);
         elab.m.exit_depth_scope(scope);
         let sibling = elab.m.enter_depth_scope();
         let outer = rt.host.sync.suspend();
-        let next = callback_context(rt, &[first]).unwrap();
+        let next = callback_context(rt, &[first]).unwrap().into_raw();
         assert!(!has(rt, next, mctx::DECLS, temporary_id), "sibling depth scopes do not share declarations");
         assert!(has(rt, next, mctx::EASSIGNMENT, a));
         stash_callback(rt, outer);
         elab.m.exit_depth_scope(sibling);
         for o in [c1, c2, c3, c4, inner, next] { dec(o); }
 
-        let entry = initial(rt, &[first]).unwrap();
+        let entry = initial(rt, &[first]).unwrap().into_raw();
         run_entered(rt, 0);
         let advanced = hand_over(rt, entry, &[first]).unwrap();
         dec(advanced);

@@ -658,7 +658,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     let realizing = std::mem::take(&mut rt.host.realizing);
     let adds_native = rt.host.adds_native.take();
     let result = super::super::state::initial(rt, &[]).and_then(|initial| {
-        dec(initial);
+        drop(initial);
         f(rt)
     });
     super::super::messages::freeze(rt);
@@ -1249,7 +1249,7 @@ mod tests {
             rt.host.sync.end_declaration();
             rt.host.exts.end_declaration();
             rt.elab().m.reset();
-            dec(super::super::super::state::initial(rt, &[]).unwrap());
+            drop(super::super::super::state::initial(rt, &[]).unwrap());
             let (env, key, result, level) = unsafe {
                 let tail = ctor_get(retained, 1);
                 let result = ctor_get(tail, 1);
@@ -1264,7 +1264,7 @@ mod tests {
             rt.host.sync.end_declaration();
             rt.host.exts.end_declaration();
             rt.elab().m.reset();
-            dec(super::super::super::state::initial(rt, &[]).unwrap());
+            drop(super::super::super::state::initial(rt, &[]).unwrap());
             let third = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.third")).unwrap();
             let out = rt.call_borrowing(third, &[env as u64, name as u64, key as u64, bx(0) as u64]).unwrap() as O;
             dec(est_value(rt, out, "late mutable realization result").unwrap());

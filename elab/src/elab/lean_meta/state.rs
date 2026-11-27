@@ -22,6 +22,7 @@ use std::{cell::RefCell, rc::Rc};
 use lean_rt::interp::{R, Rt, trap};
 use lean_rt::name::{NameKey, name_string};
 use lean_rt::obj::*;
+use lean_rt::views as lean;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// `MetavarContext`'s fields.
@@ -1078,7 +1079,7 @@ fn isolate<C: Core, T>(rt: &mut Rt<MetaHost<C>>, swap: fn(&mut super::handles::H
     swap(&mut rt.host.hs, &mut names);
     let fresh = Sync::new(rt.host.sync.f);
     let outer = std::mem::replace(&mut rt.host.sync, fresh);
-    let result = initial(rt, &[]).and_then(|base| { dec(base); f(rt) });
+    let result = initial(rt, &[]).and_then(|base| { drop(base); f(rt) });
     rt.host.sync.end_declaration();
     rt.host.sync = outer;
     swap(&mut rt.host.hs, &mut names);
@@ -1132,7 +1133,7 @@ pub(super) fn stash_callback<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVer
 /// save point now, and the synchronized depth. The top version stays at its depth, which the callbacks after the
 /// attempt continue. Also returns the synchronized depth before, which the caller's frame goes back to when the
 /// callback ends.
-fn at_engine_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<(O, usize)> {
+fn at_engine_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<(Obj<lean::MetavarContext>, usize)> {
     let before = rt.host.sync.depth;
     let depth = rt.elab().m.mctx_depth() as usize;
     let current = match meta_depth(m, mctx::DEPTH) {
@@ -1141,7 +1142,7 @@ fn at_engine_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<(O, usize)> {
     };
     if current >= depth {
         rt.host.sync.depth = depth;
-        return Ok((m, before));
+        return Ok((unsafe { Obj::from_raw(m).cast() }, before));
     }
     let c = unsafe {
         let c = copy_ctor(m);
@@ -1152,7 +1153,7 @@ fn at_engine_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<(O, usize)> {
     if let Err(e) = record_now(rt, c) { dec(c); return Err(e); }
     // The native caller has already raised the engine's depth.
     rt.host.sync.depth = depth;
-    Ok((c, before))
+    Ok((unsafe { Obj::from_raw(c).cast() }, before))
 }
 
 /// The metavariable context of a native simp callback's frame: the newest a callback left that the engine still
@@ -1161,7 +1162,7 @@ fn at_engine_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<(O, usize)> {
 /// context is that one with what the engine added since that the roots reach, at the engine's depth
 /// (`at_engine_depth`), as a version of its own. The continued context is no version of the frame: Lean code that kept
 /// it gives it as a context made from nothing, as with a frame of its own.
-pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
+pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<Obj<lean::MetavarContext>> {
     debug_assert!(rt.host.sync.versions.is_empty(), "a callback's frame starts in a suspended caller's");
     let (el, sync) = rt.host.elab_and_sync();
     let Some(last) = sync.callbacks.newest(&el.m) else { return initial(rt, roots) };
@@ -1262,6 +1263,7 @@ pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize
     let m = run_continued(rt, env);
     let r = hand_over(rt, m, roots)?;
     let (r, depth) = at_engine_depth(rt, r)?;
+    let r = r.into_raw();
     let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
     Ok((r, CallbackCheckpoint { depth, seq }))
 }
@@ -1292,7 +1294,7 @@ pub(super) fn run_dropped<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) {
 }
 
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
-pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
+pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<Obj<lean::MetavarContext>> {
     let m = record_base(rt)?;
     write_back(rt, m, roots)
 }
@@ -2044,7 +2046,7 @@ pub fn truncate<C: Core>(rt: &mut Rt<MetaHost<C>>, n: usize) {
 /// (assignments Lean code does not reach, which the native step still relies on).
 pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
     let n0 = rt.host.sync.versions.len();
-    let r = write_back(rt, m, roots)?;
+    let r = write_back(rt, m, roots)?.into_raw();
     if rt.host.sync.versions.len() > n0 {
         return Ok(r);
     }
@@ -2083,7 +2085,7 @@ pub(super) fn with_counters(m: O, exprs: usize, levels: usize) -> O {
 }
 
 /// After an engine call, add what the caller reaches while retaining each declaration's index.
-pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
+pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<Obj<lean::MetavarContext>> {
     let t = rt.profile.is_some().then(crate::instr::count);
     // The native metavariables the step made take their indices after those of the context it ran in and of the last
     // context the engine synchronized (Lean code the step called may have made metavariables since its entry context).
@@ -2099,7 +2101,7 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<
         with_counters(m, sync.expr_indices.reserve_step(exprs, counter, |i| el.m.undone_mvar(i)),
             sync.level_indices.reserve_step(levels, lcounter, |i| el.m.undone_lmvar(i)))
     };
-    let r = write_back_go(rt, m, roots)?;
+    let r = write_back_go(rt, m, roots)?.into_raw();
     // A version stands for the engine's term state as well (restoring a context Lean saved brings back the pending
     // synthetic metavariables it was saved with): a call that changed only the term state gives the caller a context
     // of its own.
@@ -2120,10 +2122,10 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<
         r
     };
     if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
-    Ok(r)
+    Ok(unsafe { Obj::from_raw(r).cast() })
 }
 
-fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
+fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<Obj<lean::MetavarContext>> {
     let top = rt.host.sync.versions.len() - 1;
     let revision = rt.elab().m.assignment_revision();
     let scanned = rt.host.sync.scanned_revision == Some(revision);
@@ -2164,7 +2166,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let mut levels_new = rt.host.hs.lmvar_log.len() > rt.host.sync.versions[top].llog || !lfresh.is_empty();
     if fresh.is_empty() && !levels_new { rt.host.sync.scanned_revision = Some(revision); }
     if fresh.is_empty() && !levels_new && roots.iter().all(|&e| !rt.elab().m.st_ref().ex.has_any_mvar(e)) {
-        return Ok(m);
+        return Ok(unsafe { Obj::from_raw(m).cast() });
     }
     let (reach, universe) = reachable(rt, roots, &fresh);
     // Native handles project their fields lazily. Declare universes before Lean can project a level
@@ -2180,7 +2182,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     decls.retain(|&i| rt.elab().m.mdecl(i).declared());
     decls.sort_unstable();
     if decls.is_empty() && fresh.is_empty() && !levels_new {
-        return Ok(m);
+        return Ok(unsafe { Obj::from_raw(m).cast() });
     }
     let (mut open, lv) = {
         let v = &rt.host.sync.versions[top];
@@ -2224,7 +2226,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let pending = pending_of(rt);
     rt.host.sync.record(Version { obj: m, point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, llog, depth, declared, renamed, pending });
     rt.host.sync.scanned_revision = None;
-    Ok(m)
+    Ok(unsafe { Obj::from_raw(m).cast() })
 }
 
 
