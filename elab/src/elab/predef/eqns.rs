@@ -102,14 +102,12 @@ impl<C: Core> Elab<C> {
     pub fn unfold_eqn_for(&mut self, c: Name, non_rec: bool) -> R<Option<Name>> {
         let name = self.eq_like_name(c, "eq_def");
         let realizes = self.realizes(name);
-        let replay = realizes && self.memoized_realization(name).is_some();
         let start = self.realization_start();
         let r = self.in_empty_lctx(|me| me.with_exporting(false, |me| {
             me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec))
         }))?;
         if realizes && r.is_some() {
-            if replay { self.replay_native_realization(name, 1)?; }
-            else { self.realized_on_branch(name, start); }
+            self.realized_on_branch(name, start);
         } else if !realizes {
             self.note_replay(name);
         }
@@ -485,8 +483,7 @@ impl<C: Core> Elab<C> {
         let eq1 = self.eq_like_name(c, "eq_1");
         if self.m.find(eq1).is_some() {
             let start = self.realizes(eq1).then(|| self.realization_start());
-            let replay = start.is_some() && self.memoized_realization(eq1).is_some();
-            if start.is_some() && !replay {
+            if start.is_some() {
                 self.eqn_realization_value(|me| me.eqn_statements(c))?;
             }
             let mut eqs = vec![eq1];
@@ -497,11 +494,7 @@ impl<C: Core> Elab<C> {
                 }
                 eqs.push(n);
             }
-            if replay {
-                self.replay_native_realization(eq1, eqs.len())?;
-            } else {
-                self.finish_generated_eqns(&eqs, start);
-            }
+            self.finish_generated_eqns(&eqs, start);
             return Ok(Some(eqs));
         }
         if let Some(result) = self.registered_eqns(c) {
@@ -518,14 +511,9 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn generate_eqns(&mut self, c: Name) -> R<Option<Vec<Name>>> {
         let eq1 = self.eq_like_name(c, "eq_1");
         let start = self.realizes(eq1).then(|| self.realization_start());
-        let replay = start.is_some() && self.memoized_realization(eq1).is_some();
         let result = self.generate_eqns_core(c, eq1)?;
         if let Some(eqs) = &result {
-            if replay && eqs.contains(&eq1) {
-                self.replay_native_realization(eq1, eqs.len())?;
-            } else {
-                self.finish_generated_eqns(eqs, start);
-            }
+            self.finish_generated_eqns(eqs, start);
         }
         Ok(result)
     }
