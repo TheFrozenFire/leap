@@ -82,6 +82,24 @@ pub fn run_once<H: Host>(rt: &mut Rt<H>) -> R<bool> {
     }
 }
 
+/// Dispatch ready I/O callbacks without sleeping while another runtime may complete a task.
+pub(crate) fn poll_nowait<H: Host>(rt: &mut Rt<H>) -> R<()> {
+    if inside_run() {
+        return crate::interp::trap("a task blocked inside an event callback");
+    }
+    crate::tasks::run_event_completions(rt)?;
+    if !LOOP.with(|l| l.get().is_null()) && unsafe { uv_loop_alive(uv_loop()) } != 0 {
+        let previous = CURRENT.with(|c| c.replace(rt as *mut Rt<H> as *mut c_void));
+        unsafe { uv_run(uv_loop(), UV_RUN_NOWAIT) };
+        CURRENT.with(|c| c.set(previous));
+        if let Some(error) = FAILURE.with(|f| f.borrow_mut().take()) {
+            return Err(error);
+        }
+        crate::tasks::run_event_completions(rt)?;
+    }
+    Ok(())
+}
+
 /// Run `f` with the runtime running the loop, from a callback; its failure ends the run.
 pub(crate) fn in_callback<H: Host>(f: impl FnOnce(&mut Rt<H>) -> R<()>) {
     let rt = CURRENT.with(|c| c.get()) as *mut Rt<H>;

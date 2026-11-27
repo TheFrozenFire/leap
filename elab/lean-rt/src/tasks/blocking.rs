@@ -1,8 +1,8 @@
 //! Completion of work on another thread is delivered by the owner's event loop.
-use super::{block, complete, running, spawn};
+use super::{block, complete, pending_task, running, spawn};
 use crate::interp::{Host, R, Rt, trap};
 use crate::prims::uv::{self, ffi::*};
-use crate::obj::{Obj, TASK, bx};
+use crate::obj::Obj;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -104,8 +104,7 @@ pub fn background_task<H: Host, T: Send + 'static>(
     rt: &mut Rt<H>, value: impl FnOnce(&mut Rt<H>, T) -> R<Obj> + 'static,
 ) -> R<(WorkSender<T>, Obj)> {
     let (send, receive) = background_work::<T>()?;
-    let task = super::cell(rt, TASK, std::ptr::null_mut(), bx(0));
-    let task = unsafe { Obj::from_raw(task) };
+    let task = pending_task(rt, Obj::scalar(0));
     let host = H::task_context(rt);
     let holding = task.borrow().to_owned();
     rt.background_tasks.push(Completion {
