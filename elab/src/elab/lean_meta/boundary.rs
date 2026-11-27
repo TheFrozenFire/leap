@@ -370,6 +370,13 @@ pub(super) fn core_recursion_depth(ctx: O) -> crate::core::RecursionDepth {
     }
 }
 
+/// The heartbeat budget of a Lean call (`Core.Context.Cold.initHeartbeats` and `maxHeartbeats`), which
+/// `withCurrHeartbeats` restarts, as [`crate::core::Core::replace_core_budget`] takes it.
+pub(super) fn core_heartbeat_budget(ctx: O) -> (u64, u64) {
+    let nat = |o| unsafe { Ref::from_raw(o).cast::<Nat>() }.to_machine().unwrap_or(u64::MAX);
+    unsafe { (nat(ctor_get(ctor_get(ctx, 0), 6)), nat(ctor_get(ctor_get(ctx, 0), 7))) }
+}
+
 /// Continue in an existing Core reader at the native caller's current recursion depth.
 pub(super) fn core_at_depth(ctx: O, depth: u32) -> O {
     let depth = bx(depth as usize);
@@ -701,7 +708,7 @@ pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         (ctor_get(cold, 10), ctor_get(cold, 7), ctor_get(cold, 6))
     };
     // `checkInterrupted`: a cancellation token that is set (`IO.CancelToken.setRef`).
-    if !is_scalar(cancel) && unsafe { *cell_val(ctor_get(ctor_get(cancel, 0), 1)) } != bx(0) {
+    if cancel_token_is_set(cancel) {
         return lean_throw(rt, "Leap.throwInterrupt", &[], &a[1..3]);
     }
     // `checkMaxHeartbeats`.
@@ -713,6 +720,16 @@ pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return lean_throw(rt, "Leap.throwHeartbeats", &[a[0], max as u64], &a[1..3]);
     }
     ok(bx(0))
+}
+
+/// Read the flag of an `Option IO.CancelToken`, including one shared with another Lean task.
+pub(super) fn cancel_token_is_set(cancel: O) -> bool {
+    if is_scalar(cancel) { return false; }
+    let cell = unsafe { ctor_get(ctor_get(cancel, 0), 1) };
+    let value = unsafe { read_ref(cell, false) };
+    let set = value != bx(0);
+    unsafe { dec(value); }
+    set
 }
 
 /// The exception Lean's `thrower` (`CoreM` or `MetaM`) makes, on the borrowed arguments, contexts and state references.
@@ -2391,6 +2408,18 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let let_recs = if r.is_ok() { let_recs } else { Vec::new() };
     let mut roots: Vec<Expr> = r.as_ref().ok().copied().into_iter().collect();
+    // The trees handed to the caller name their terms' metavariables in its context, where they are read: with the
+    // assignments its later work makes, as Lean's own trees are.
+    {
+        let e = rt.elab();
+        let trees = std::mem::take(&mut e.info.trees);
+        let mut terms = Vec::new();
+        for t in trees.get(trees0..).unwrap_or_default() {
+            t.terms(&mut |g| e.m.st().mvar(g), &mut terms);
+        }
+        e.info.trees = trees;
+        roots.extend(terms.into_iter().filter(|&t| e.m.st_ref().ex.has_any_mvar(t)));
+    }
     for l in let_recs.iter().flatten() {
         let mvar = rt.elab().m.st().mvar(l.mvar);
         roots.extend([l.ty, l.val, mvar]);
