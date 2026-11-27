@@ -2024,6 +2024,12 @@ fn extra_mod_uses_of_public_section_variables() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_section_vars.lean"))]);
 }
 
+/// An example elaborates the section variables in the scope's universe names, a `universe` among them.
+#[test]
+fn example_section_variables_take_scope_universes() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_section_universe.lean"))]);
+}
+
 /// The `ext` attribute evaluates `default` as its priority when it has none, which records the macro.
 #[test]
 fn extra_mod_uses_of_ext_default_priority() {
