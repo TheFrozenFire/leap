@@ -949,11 +949,14 @@ shared_generation_for() {
   return 1
 }
 
-# shared_build_check SHA: whether the pinned generation's module exports have the format SHA's exporter writes and its
-# dependency sets the module artifacts' format SHA reads (artifact-format.py), which file builds over them need.
+# shared_build_check SHA: whether the pinned generation's module exports have the format SHA's exporter writes, its
+# dependency sets the module artifacts' format SHA reads (artifact-format.py), which file builds over them need, and the
+# artifact toolchain set of SHA's LeapMeta (deps/leap/DIR), which the closure check's Mathlib build is over.
 shared_build_check() {
   shared_format_check "$1" || return 1
-  local want have
+  local want have set
+  set=$(python3 -B "$REMOTE_DIR/leapmeta-key.py" dir "$1") && [[ $set =~ ^[0-9a-f]{64}$ ]] &&
+    [ -s "$GENERATIONS/$SHARED_PINNED/deps/leap/$set/format" ] || return 1
   want=$(python3 -B "$REMOTE_DIR/artifact-format.py" key "$1") || return 1
   have=$(cat "$GENERATIONS/$SHARED_PINNED/deps/lean/format" 2> /dev/null) || return 1
   [[ $have == "$want"* ]] || { say "${1:0:12} reads artifact format $want; generation $SHARED_PINNED has $have"; return 1; }
