@@ -64,6 +64,7 @@ for p in "${parts[@]}"; do
 done
 echo "total: $(( $(date +%s) - start )) s" >> "$out/timing.txt"
 python3 -B "$board" "$out"
+[ ! -e "$out/mathlib-all.done" ] || python3 -I -B "$REMOTE_DIR/mathlib-check-adapt.py" "$out" || true
 ! deps_stale || "$REMOTE_DIR/shared-write" "$REMOTE_DIR/deps-publish.sh" "$out"
 if [ "$(wc -l < "$out/complete.txt")" -ne "${#parts[@]}" ]; then
   exit 1
