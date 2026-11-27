@@ -333,6 +333,14 @@ fn reset_extra_mod_uses_allows_recording_again() {
     assert_eq!(extra_mod_use_modules(include_str!("fixtures/reset_extra_mod_uses.lean")), ["Init.Data.List.Basic"]);
 }
 
+/// A forwarded declaration gives the module an epoch of its own before `include_str` evaluates a path in a
+/// temporary environment.
+#[test]
+fn evaluated_file_paths_discard_their_records() {
+    let modules = extra_mod_use_modules(include_str!("fixtures/extra_mod_uses_include_str.lean"));
+    assert!(!modules.iter().any(|module| module == "Init.System.FilePath"), "{modules:?}");
+}
+
 fn extra_mod_use_modules(source: &str) -> Vec<String> {
     let project = check_project(&[("CompPoly", source)]);
     let metadata = std::fs::read_to_string(project.0.join("out/CompPoly.jsonl")).unwrap();
@@ -1534,6 +1542,12 @@ fn syntax_command_scope_options() {
     check_project(&[("CompPoly", include_str!("fixtures/local_notation_scope_options.lean"))]);
 }
 
+/// An instance's generated name elaborates its type as the declaration does, on the command's name generator.
+#[test]
+fn instance_name_private_matcher() {
+    check_project(&[("CompPoly", include_str!("fixtures/instance_name_private_matcher.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
@@ -1624,6 +1638,36 @@ fn exposed_body_hides_definitions() {
 #[test]
 fn infer_type_cache_keeps_transparency() {
     check_project(&[("Aeneas", include_str!("fixtures/infer_type_cache_transparency.lean"))]);
+}
+
+/// Unification's quick check compares terms as Lean's `Expr.eqv` does, up to binder names: one `Meta.isDefEq` node.
+#[test]
+fn defeq_quick_ignores_binder_names() {
+    check_project(&[("Aeneas", include_str!("fixtures/defeq_quick_binder_names.lean"))]);
+}
+
+/// A declaration's body context strips its locals' type annotations under the same FVarIds, so instance answers the
+/// header found are cached for the body, with the header's binder names.
+#[test]
+fn synth_cache_spans_cleaned_locals() {
+    check_project(&[("Aeneas", include_str!("fixtures/synth_cache_cleaned_locals.lean"))]);
+}
+
+/// Lean code's `dsimp` rewrites with an imported `@[backward_defeq]` equation lemma, added to the local simp set, only
+/// under `backward.defeqAttrib.useBackward`.
+#[test]
+fn lean_dsimp_uses_backward_defeq_lemmas() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/dsimp_backward_producer.lean")),
+        ("CompPoly", include_str!("fixtures/dsimp_backward_consumer.lean")),
+    ]);
+}
+
+/// `SizeOf`'s auxiliary lemmas recurse under `withIncRecDepth`, and their recursion limit is not prefixed as a failure
+/// to generate the instance.
+#[test]
+fn size_of_aux_lemma_counts_recursion_depth() {
+    check_project(&[("CompPoly", include_str!("fixtures/size_of_aux_lemma_rec_depth.lean"))]);
 }
 
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
@@ -1949,7 +1993,7 @@ fn extra_mod_uses_of_simproc_nested_simps() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_simproc_nested_simp.lean"))]);
 }
 
-/// `syntax` evaluates its priority in the command's exporting view.
+/// `syntax` evaluates its priority in its exporting view, `macro` and `notation` theirs at the command's.
 #[test]
 fn extra_mod_uses_of_syntax_priorities() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_syntax_prio.lean"))]);
@@ -1971,6 +2015,18 @@ fn extra_mod_uses_in_lean_callers_exporting_view() {
 #[test]
 fn extra_mod_uses_skip_wf_preprocessing() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_wf_preprocess.lean"))]);
+}
+
+/// A priority is evaluated by expanding its macros, which records them.
+#[test]
+fn extra_mod_uses_of_priority_macros() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_eval_prio.lean"))]);
+}
+
+/// A declaration elaborates the section variables in the scope's exporting view.
+#[test]
+fn extra_mod_uses_of_public_section_variables() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_section_vars.lean"))]);
 }
 
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
@@ -2013,4 +2069,18 @@ fn macro_stack() {
 #[test]
 fn syntax_command_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/syntax_command_traces.lean"))]);
+}
+
+/// Lean code's `Kernel.check` runs the kernel on the term itself, and a refusal is the kernel's structured exception
+/// (`Kernel.Exception.invalidProj` for an out-of-range projection), as `addDecl`'s is.
+#[test]
+fn kernel_check_exception() {
+    check_project(&[("CompPoly", include_str!("fixtures/kernel_check_exception.lean"))]);
+}
+
+/// Constants Lean code copies from a branch with `Environment.replayConsts` keep their realizations' records
+/// (`congrKindsExt`'s argument kinds of a congruence theorem) in the export, as `replayKernel` replays them.
+#[test]
+fn replayed_constants_keep_realization_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/replayed_realization_records.lean"))]);
 }

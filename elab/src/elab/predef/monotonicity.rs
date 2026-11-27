@@ -223,7 +223,7 @@ impl<C: Core> Elab<C> {
             };
             return Ok(Some(self.app_opt_m("Lean.Order.monotone_apply", &[Some(gamma), Some(delta), Some(alpha), Some(inst_alpha), Some(inst2), Some(arg), None, Some(hmono)])?));
         }
-        if let E::Proj(_, i, b) = self.m.st_ref().get(e) {
+        if let E::Proj(_, crate::expr::ProjIndex::Small(i @ 0..=1), b) = self.m.st_ref().get(e) {
             let Some(hmono) = self.solve_mono_call(alpha, inst_alpha, b)? else { return Ok(None) };
             let ht = self.m.infer(hmono)?;
             let Some([_, _, _, inst, _]) = self.monotone_args(ht) else {

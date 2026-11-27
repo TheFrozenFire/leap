@@ -1,6 +1,7 @@
 //! A dependency set: the artifacts of the modules a build takes as its dependencies, in `artifacts/`, with
 //! `modules.txt`, one line per module in build order (its name and artifact hash), `head.jsonl`, the toolchain's
-//! builtin elaboration entries (Lean's builtin simprocs), which every declaration sees, and `format`, the artifact
+//! builtin elaboration entries (Lean's builtin simprocs), which every declaration sees, `builtin-parser.jsonl`
+//! ([`BUILTIN_PARSER`]), the toolchain's builtin parser state, and `format`, the artifact
 //! toolchain identity (`artifact::toolchain`) of the binary that made it, which a binary reading the set must share. A build reads its
 //! dependencies from their artifacts alone: their constants, elaboration data, parser entries, visibility and import
 //! graph, and their kernel sections.
@@ -8,6 +9,11 @@ use super::module_data::ModuleData;
 use crate::artifact::{Artifact, Hash, Header, Section};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+
+/// The set's file of the toolchain's builtin parser state, as a parser export's first line has it (`ParseExport.lean`):
+/// the parser initializers of Lean's own initialization and the tokens, node kinds and categories they register, named
+/// as stock's toolchain names them.
+pub const BUILTIN_PARSER: &str = "builtin-parser.jsonl";
 
 pub struct DependencySet {
     pub dir: PathBuf,
@@ -156,7 +162,7 @@ impl DependencySet {
     }
 
     /// Write the dependency set `dir`: the set `base` followed by `modules`, each a module and its artifact in `store`,
-    /// with `head` as its `head.jsonl`. An artifact is a hard link to its source on the same filesystem, a copy across
+    /// with `head` as its `head.jsonl` and the base's builtin parser state. An artifact is a hard link to its source on the same filesystem, a copy across
     /// filesystems (a set built in a job's scratch over one in the shared data).
     pub fn write(dir: &Path, base: &DependencySet, store: &Path, modules: &[(String, Hash)], head: &Path) {
         // Written beside its place and renamed into it, so that a set exists only complete.
@@ -185,6 +191,7 @@ impl DependencySet {
             manifest.push_str(&format!("{module} {}\n", crate::artifact::hex(hash)));
         }
         std::fs::copy(head, staging.join("head.jsonl")).expect("copy head.jsonl");
+        std::fs::copy(base.dir.join(BUILTIN_PARSER), staging.join(BUILTIN_PARSER)).expect("copy the builtin parser state");
         std::fs::write(staging.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
         std::fs::write(staging.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
         DependencySet::load(&staging);
@@ -216,12 +223,15 @@ pub fn from_build(out: &Path, base: &Path, set: &Path) {
     DependencySet::write(set, &base, &out.join("artifacts"), &modules, &base.dir.join("head.jsonl"));
 }
 
-/// `deps-empty HEAD SET`: the empty dependency set SET, of a build whose modules import nothing outside it (Lean core's
-/// first), with HEAD as its `head.jsonl`.
-pub fn empty(head: &Path, set: &Path) {
+/// `deps-empty HEAD PARSE SET`: the empty dependency set SET, of a build whose modules import nothing outside it (Lean
+/// core's first), with HEAD as its `head.jsonl` and the builtin state of the parser export PARSE.
+pub fn empty(head: &Path, parse: &Path, set: &Path) {
     std::fs::create_dir_all(set.join("artifacts")).expect("create the dependency set");
     std::fs::write(set.join("modules.txt"), "").expect("write the dependency set's modules.txt");
     std::fs::copy(head, set.join("head.jsonl")).expect("copy head.jsonl");
+    let export = std::fs::read_to_string(parse).unwrap_or_else(|e| panic!("{}: {e}", parse.display()));
+    let builtin = export.lines().next().filter(|l| l.starts_with(r#"{"builtin":"#)).unwrap_or_else(|| panic!("{}: no builtin state", parse.display()));
+    std::fs::write(set.join(BUILTIN_PARSER), format!("{builtin}\n")).expect("write the builtin parser state");
     std::fs::write(set.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
 }
 

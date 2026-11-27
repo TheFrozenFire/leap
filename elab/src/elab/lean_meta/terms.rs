@@ -421,7 +421,7 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
             }
             (ExprView::Mdata(x), ExprView::Mdata(y)) => todo.push((x.expr(rt)?, y.expr(rt)?)),
             (ExprView::Proj(x), ExprView::Proj(y)) => {
-                if !name_eq(x.type_name(rt)?, y.type_name(rt)?) || !x.idx(rt)?.same(y.idx(rt)?) {
+                if !name_eq(x.type_name(rt)?, y.type_name(rt)?) || !x.idx(rt)?.eq(y.idx(rt)?) {
                     return Ok(false);
                 }
                 todo.push((x.struct_(rt)?, y.struct_(rt)?));

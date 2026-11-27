@@ -161,7 +161,7 @@ impl<C: Core> Elab<C> {
                     let pc = self.m.st().apps(pc, &params);
                     self.m.st().app(pc, major)
                 }
-                None => self.m.st().mk(E::Proj(ind, i, major)),
+                None => self.m.st().proj(ind, i, major),
             };
             r = self.m.st().app(r, p);
         }

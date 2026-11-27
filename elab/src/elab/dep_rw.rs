@@ -38,7 +38,7 @@ enum Head {
     Const(Name),
     FVar(u32),
     MVar(u32),
-    Proj(Name, u32),
+    Proj(Name, crate::expr::ProjIndex),
     Sort,
     Lam,
     Pi,
