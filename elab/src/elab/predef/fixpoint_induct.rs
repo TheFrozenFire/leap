@@ -83,7 +83,7 @@ impl<C: Core> Elab<C> {
 
     /// Specialize fixpoint induction to motives that hold whenever a computation returns `some r`.
     pub(in crate::elab) fn derive_partial_correctness(&mut self, name: Name, theorem: Name, mutual: bool) -> R<()> {
-        self.realize_const(theorem, |me| {
+        self.realize_const(name, theorem, |me| {
             let suffix = if mutual { "mutual_fixpoint_induct" } else { "fixpoint_induct" };
             let induct = me.m.st().names.str(name, suffix);
             if me.m.find(induct).is_none() {
@@ -209,7 +209,7 @@ impl<C: Core> Elab<C> {
             (FixpointType::Partial, false, false) => "fixpoint_induct",
         };
         let induct = self.m.st().names.str(name, suffix);
-        self.realize_const(induct, |me| me.fixpoint_induction(&info, idx, induct, mutual, strong))
+        self.realize_const(name, induct, |me| me.fixpoint_induction(&info, idx, induct, mutual, strong))
     }
 
     fn fixpoint_induction(&mut self, info: &EqnInfo, idx: usize, induct: Name, mutual: bool, strong: bool) -> R<()> {

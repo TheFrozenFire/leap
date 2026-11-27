@@ -379,9 +379,13 @@ mod tests {
             let (a, b, private_b) = (entry(0), entry(1), entry(2));
             let empty = State(lean_rt::prims::array::mk_array(&[]));
             rt.host.exts.module_indices = FxHashMap::from_iter([("A".into(), 0), ("Gap".into(), 1), ("B".into(), 2)]);
-            rt.host.im.set_entry_directory(FxHashMap::from_iter([(name.as_str().into(), vec![
-                (0, [a.0, a.0]), (1, [empty.0, empty.0]), (2, [b.0, private_b.0]),
-            ])]));
+            for entry in [&a, &b, &private_b, &empty] { mark_persistent(entry.0); }
+            // SAFETY: the fixture arrays and their entries are persistent.
+            unsafe {
+                rt.host.im.set_entry_directory(FxHashMap::from_iter([(name.as_str().into(), vec![
+                    (0, [a.0, a.0]), (1, [empty.0, empty.0]), (2, [b.0, private_b.0]),
+                ])]));
+            }
             let views = [
                 ("First", vec![("A", false), ("B", false)], vec![a.0, b.0]),
                 ("Alias", vec![("A", true), ("Gap", false), ("B", false)], vec![a.0, b.0]),

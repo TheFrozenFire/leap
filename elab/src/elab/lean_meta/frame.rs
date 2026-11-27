@@ -295,6 +295,12 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O,
         // its auxiliary definition) leaves now, before a later kernel request makes it part of the module.
         if rt.host.exts.epoch() != epoch0 {
             super::forget_unseen(rt, epoch0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
+            let out_env = ctor_get(out, OUT_ENV);
+            let env = rt.host.core_state.get().map_or(out_env, |state| ctor_get(*cell_val(state), 0));
+            if super::env::engine_environment(env) {
+                let view = super::env::hidden_constants(rt, env);
+                rt.elab().m.engine().refresh_branch_view(view);
+            }
         }
         if super::file_build() && rt.host.realizing.is_empty() {
             let recs = super::take_up_environment(rt, env0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
