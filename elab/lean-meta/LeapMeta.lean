@@ -9,6 +9,7 @@ import all Lean.Environment
 import all Lean.CoreM
 import all Lean.ExtraModUses
 import all Lean.Elab.StructInst
+import Lean.Meta.Native
 import Lean.Meta.PPBinder
 import Lean.Elab.DeprecatedSyntax
 import Lean.Util.ProfilerServer
