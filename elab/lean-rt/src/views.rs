@@ -4162,6 +4162,52 @@ impl Obj<NameGenerator> {
     pub fn into_mut(self) -> NameGeneratorMut { NameGeneratorMut(self.unshared_obj()) }
 }
 
+/// `Lean.Compiler.LCNF.CompilerM.State`
+pub enum CompilerMState {}
+
+impl<'a> Ref<'a, CompilerMState> {
+    /// `lctx : Lean.Compiler.LCNF.LCtx`
+    #[inline(always)]
+    pub fn lctx(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `next_idx : Nat`
+    #[inline(always)]
+    pub fn next_idx(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<CompilerMState> {
+    /// `Lean.Compiler.LCNF.CompilerM.State.mk`
+    pub fn new(lctx: Obj<Any>, next_idx: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [lctx.erase(), next_idx.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Compiler.LCNF.CompilerM.State.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct CompilerMStateMut(Obj<CompilerMState>);
+
+impl CompilerMStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, CompilerMState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<CompilerMState> { self.0 }
+    /// `lctx : Lean.Compiler.LCNF.LCtx`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_lctx(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_lctx(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `next_idx : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_next_idx(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_next_idx(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<CompilerMState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> CompilerMStateMut { CompilerMStateMut(self.unshared_obj()) }
+}
+
 /// `_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult`
 pub enum QuickResult {}
 
@@ -7123,6 +7169,7 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.LBool.true", cidx: 1, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.undef", cidx: 2, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.NameGenerator.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Compiler.LCNF.CompilerM.State.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.no", cidx: 0, size: 0, usize: 0, ssize: 0 },
     Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.proof", cidx: 1, size: 0, usize: 0, ssize: 0 },
     Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.decidable", cidx: 2, size: 0, usize: 0, ssize: 0 },
