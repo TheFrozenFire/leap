@@ -963,7 +963,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = match r {
         Ok(r) => r,
         Err(err) => {
-            dec(v0);
+            drop(v0);
             return boundary::abort(rt, a[5] as O, old, err);
         }
     };
@@ -971,7 +971,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         Ok(res) => std::iter::once(res.expr).chain(res.proof).collect(),
         Err(_) => Vec::new(),
     };
-    boundary::leave_from(rt, a[5] as O, old, &roots, unsafe { Obj::from_raw(v0).cast() })?;
+    boundary::leave_from(rt, a[5] as O, old, &roots, v0)?;
     rt.host.simp_counts.native.0 += 1;
     let d = crate::instr::count() - t;
     rt.host.simp_counts.native.1 += d;
@@ -1756,7 +1756,7 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
     // native simp tactic's through its callback frames. The caller then goes on from what they left of it.
     enum Callers {
         Run(usize),
-        Frames(usize, O, u64),
+        Frames(usize, Obj<lean_rt::views::MetavarContext>, u64),
     }
     let callers = match unsafe { (*ctx).lean_env.as_ref().map(|e| e.0.id()) } {
         Some(run) => {
@@ -1766,8 +1766,7 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
         None => {
             let n = rt.host.sync.versions.len();
             // The entry checkpoint, pinned while the step adds versions after it.
-            let v0 = rt.host.sync.versions[n - 1].obj;
-            inc(v0);
+            let v0 = rt.host.sync.versions[n - 1].context().to_owned();
             Callers::Frames(n, v0, state::continue_caller_in_callbacks(rt))
         }
     };
@@ -1780,13 +1779,13 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
         Callers::Frames(n, v0, caller) => {
             state::truncate(rt, n);
             match state::callback_context_after(rt, caller) {
-                Some(m) => { dec(v0); m }
+                Some(m) => { drop(v0); m }
                 None => v0,
             }
         }
     };
     let rs = r.as_ref().map(&roots).unwrap_or_default();
-    boundary::leave_from(rt, a[5] as O, old, &rs, unsafe { Obj::from_raw(m).cast() })?;
+    boundary::leave_from(rt, a[5] as O, old, &rs, m)?;
     Ok(r)
 }
 
