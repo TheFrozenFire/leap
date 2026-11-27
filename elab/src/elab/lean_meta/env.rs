@@ -6565,11 +6565,6 @@ lean_rt::prim! {
 lean_rt::prim! {
     fn add_decl[C: Core](rt: H<C>, decl: Obj, force_expose: u8, core_context: Ref, core_state: Ref, _w: Erased) -> Obj {
         let a = [decl.borrow().raw() as u64, force_expose as u64, core_context.raw() as u64, core_state.raw() as u64, bx(0) as u64];
-        // Lean's own `addDecl` in an environment Lean's own elaborator elaborates in, which reaches the kernel through
-        // `addDeclCheck` on that environment.
-        if !elaborates_natively(rt, unsafe { ctor_get(*cell_val(core_state.raw()), 0) }) {
-            return owned(rt.fallback(&a));
-        }
         owned(add_decl_in(rt, &a))
     }
 }
