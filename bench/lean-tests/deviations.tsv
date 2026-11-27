@@ -7,3 +7,4 @@ elab/inductive_rec_proj.lean	Our kernel refuses projections out of indexed famil
 elab/kernelProjSname.lean	Our kernel installs no unchecked declarations, which the test relies on.
 elab/KyleAlg.lean	DAG sizes measured by pointer identity depend on the runtime's sharing, not on Lean's semantics.
 elab/snapshotTree.lean	The language server's incremental snapshot tree, an internal structure of Lean's frontend, not of the language.
+elab/ack.lean	The kernel caches delta unfold results differently, so diagnostic unfold counts differ from stock Lean's.
