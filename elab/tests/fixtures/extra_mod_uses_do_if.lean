@@ -17,8 +17,8 @@ meta def dumpExtraModUses : CoreM Unit := do
 def doIfProbe (b : Bool) : IO Unit := do
   if b then pure ()
 
-def doDiteProbe (n : Nat) : IO Unit := do
-  if _ : n = 0 then pure () else pure ()
+def doDiteProbe (p : Prop) [Decidable p] : IO Unit := do
+  if _ : p then pure () else pure ()
 
 end
 
@@ -29,6 +29,8 @@ Init.Data.List.Basic false false
 Init.Data.ToString.Macro false false
 Init.Notation false false
 Init.Notation true false
+Init.Prelude true false
+Init.System.ST true false
 -/
 #guard_msgs in
 #eval dumpExtraModUses
