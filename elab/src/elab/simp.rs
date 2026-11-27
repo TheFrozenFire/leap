@@ -1006,11 +1006,11 @@ impl<C: Core> Elab<C> {
         if !ctx.cfg.iota || !matches!(self.m.st_ref().get(e), E::App(..)) {
             return Ok(None);
         }
-        let (f, args) = self.m.st_ref().app_args(e);
-        let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
-        if let Some(r) = self.simp_reduce_rec_matcher(c, e)? {
+        if let Some(r) = self.with_simp_reductions(ctx.cfg, false, |me| me.m.reduce_rec_matcher(e))? {
             return Ok(Some(SRes::same(r)));
         }
+        let (f, args) = self.m.st_ref().app_args(e);
+        let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
         let Some(mi) = self.m.info().matchers.get(&c).cloned() else { return Ok(None) };
         let arity = mi.num_params as usize + 1 + mi.num_discrs as usize + mi.alt_num_params.len();
         if args.len() < arity {
@@ -1050,23 +1050,6 @@ impl<C: Core> Elab<C> {
             return Ok(result);
         }
         self.try_theorem(ctx, e, proof, false, rfl, extra as u32, &label)
-    }
-
-    /// `reduceRecMatcher?` at simp's transparency: a matcher or recursor application of `c` reduced, or an auxiliary
-    /// recursor (`casesOn`, `recOn`, `brecOn`) or `noConfusion` application unfolded for the recursor step to follow.
-    fn simp_reduce_rec_matcher(&mut self, c: Name, e: Expr) -> R<Option<Expr>> {
-        if self.m.info().matchers.contains_key(&c)
-            || matches!(self.m.const_kind(c), Some(crate::env::Kind::Rec { .. } | crate::env::Kind::Quot(2 | 3)))
-        {
-            let r = self.m.with_transparency(T::Reducible, |m| m.whnf_core(e))?;
-            if r != e {
-                return Ok(Some(r));
-            }
-        }
-        if self.m.info().aux_recursors.contains(&c) || self.m.info().no_confusion.contains(&c) {
-            return self.m.with_transparency(T::All, |m| m.unfold_definition(e));
-        }
-        Ok(None)
     }
 
     /// Lean's `simpMatchDiscrs?`: the matcher application with each discriminant simplified, or `dsimp`ed when later
@@ -1338,15 +1321,16 @@ impl<C: Core> Elab<C> {
                 return Ok(v);
             }
         }
+        if ctx.cfg.proj && let E::Const(c, _) = self.m.st_ref().get(f)
+            && let Some(proj) = self.m.info().projections.get(&c).copied()
+            && let Some(r) = self.simp_reduce_proj_fn(ctx, e, c, &args, proj)?
+        {
+            return Ok(r);
+        }
+        if ctx.cfg.iota && let Some(r) = self.m.reduce_rec_matcher(e)? {
+            return Ok(r);
+        }
         if let E::Const(c, _) = self.m.st_ref().get(f) {
-            if ctx.cfg.proj && let Some(proj) = self.m.info().projections.get(&c).copied()
-                && let Some(r) = self.simp_reduce_proj_fn(ctx, e, c, &args, proj)?
-            {
-                return Ok(r);
-            }
-            if ctx.cfg.iota && let Some(r) = self.simp_reduce_rec_matcher(c, e)? {
-                return Ok(r);
-            }
             if ctx.cfg.auto_unfold {
                 if let Some(r) = self.simp_auto_unfold(ctx, c, e)? {
                     self.trace_unfold(ctx, c, e, r)?;
@@ -3459,11 +3443,11 @@ impl<C: Core> Elab<C> {
             let g = self.m.new_mvar_named(ty, crate::meta::MKind::SyntheticOpaque, tag);
             let mut gs = vec![self.mvar_id(g)];
             let lctx = self.m.lctx();
-            let ok = self.backtracking(&mut gs, |me, gs| {
+            let ok = self.with_tactic_context(lctx, |me| me.backtracking(&mut gs, |me, gs| {
                 me.eval_tactic(&tac, gs)?;
                 me.prune(gs);
                 if gs.is_empty() { Ok(()) } else { err("discharger: unsolved goals") }
-            });
+            }));
             self.m.set_lctx(lctx);
             // A proof that still has metavariables is no discharge.
             let proof = self.m.instantiate_mvars(g);

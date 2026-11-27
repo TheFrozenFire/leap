@@ -89,36 +89,44 @@ theorem indIdeal_idempotent (target : IndHead ζ) (X : Domain Γ₁) :
 theorem indMap_ctorMap (head : CtorHead ζ) (names : Fin head.arity → Tm_ Γ₁)
     (fields : Fin head.arity → CoherentShape Γ₁) :
     indMap head.toIndHead (ctorMap head names fields) =
-      ctorMap head names (head.projectFields fields fun f =>
-        indMap ⟨head.η, head.sig.recursiveTarget f⟩ (fields (Fin.natAdd head.sig.nfields f))) := by
+      ctorMap head names (head.projectFields fields fun f s' =>
+        indMap ⟨head.η, s'⟩ (fields (Fin.natAdd head.sig.nfields f))) := by
   refine Subtype.ext ?_
   simp only [indMap, ctorMap, Shape.indProjection, ↓reduceIte]
   exact congrArg _ (funext (head.projectFields_rel₂
-    (R := fun (x : Shape Γ₁) (y : CoherentShape Γ₁) => x = y.1) (fun _ => rfl) fun _ _ => rfl))
+    (R := fun (x : Shape Γ₁) (y : CoherentShape Γ₁) => x = y.1) (fun _ => rfl) fun _ _ _ _ => rfl))
 
 namespace RawValue
 
 theorem indProjection_ctor (head : CtorHead ζ) (names : Fin head.arity → Tm_ Γ₁)
     (Xs : Fin head.arity → RawValue Γ₁) :
     indProjection head.toIndHead (ctor head names Xs) =
-      ctor head names (head.projectFields Xs fun f =>
-        indProjection ⟨head.η, head.sig.recursiveTarget f⟩
+      ctor head names (head.projectFields Xs fun f s' =>
+        indProjection ⟨head.η, s'⟩
           (Xs (Fin.natAdd head.sig.nfields f))) := by
   ext Γ₂ σ y
   constructor
   · intro ⟨x, ⟨xs, hxs, hx⟩, hy⟩
     exact ⟨_, head.projectFields_rel₂ (R := fun (X : RawValue Γ₁) x => (x ∈ X.app σ)) hxs
-        fun _ _ => (mem_indProjection _ _ _ _).mpr ⟨_, hxs _, le_rfl⟩,
+        fun _ _ _ _ => (mem_indProjection _ _ _ _).mpr ⟨_, hxs _, le_rfl⟩,
       hy.trans ((indMap_mono _ hx).trans_eq (indMap_ctorMap head _ xs))⟩
   · intro ⟨zs, hzs, hy⟩
     have hrs (f : Fin head.sig.nrecFields) : ∃ r, (r ∈ (Xs (Fin.natAdd head.sig.nfields f)).app σ) ∧
-        zs (Fin.natAdd head.sig.nfields f) ≤ if head.sig.recursiveArity f = 0 then
-          indMap ⟨head.η, head.sig.recursiveTarget f⟩ r else r := by
+        zs (Fin.natAdd head.sig.nfields f) ≤
+          match head.sig.recursiveTarget f with
+          | .inl s' => if head.sig.recursiveArity f = 0 then indMap ⟨head.η, s'⟩ r else r
+          | .inr _ => r := by
       have h := hzs (Fin.natAdd head.sig.nfields f)
       rw [CtorHead.projectFields_natAdd] at h
-      split_ifs at h ⊢
-      · exact (mem_indProjection _ _ _ _).mp h
-      · exact ⟨_, h, le_rfl⟩
+      cases ht : head.sig.recursiveTarget f with
+      | inl s' =>
+        rw [ht] at h
+        split_ifs at h ⊢
+        · exact (mem_indProjection _ _ _ _).mp h
+        · exact ⟨_, h, le_rfl⟩
+      | inr _ =>
+        rw [ht] at h
+        exact ⟨_, h, le_rfl⟩
     choose rs hrs hle using hrs
     let xs := Fin.append (fun f => zs (f.castAdd head.sig.nrecFields)) rs
     refine ⟨ctorMap head _ xs, ⟨xs, fun i => ?_, le_rfl⟩, ?_⟩
@@ -128,7 +136,7 @@ theorem indProjection_ctor (head : CtorHead ζ) (names : Fin head.arity → Tm_ 
     · refine hy.trans ((ctorMap_mono _ _ fun i => ?_).trans_eq (indMap_ctorMap head _ xs).symm)
       refine Fin.addCases (fun f => ?_) (fun f => ?_) i
       · simp [xs]
-      · simpa [xs] using hle f
+      · cases ht : head.sig.recursiveTarget f <;> simpa [xs, ht] using hle f
 
 end RawValue
 

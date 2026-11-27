@@ -137,6 +137,7 @@ pub struct Code {
 }
 
 /// The parts of a `Decl` object every function needs before its body is decoded.
+#[derive(Clone)]
 pub struct DeclHead {
     pub name: O,
     pub params: Vec<Param>,
@@ -151,7 +152,7 @@ pub struct DeclHead {
 pub struct Head {
     // Bit zero distinguishes immutable image sources and the already-decoded signature (the scalar zero).
     source: std::num::NonZeroUsize,
-    decoded: std::cell::OnceCell<Box<DeclHead>>,
+    decoded: std::sync::OnceLock<std::sync::Arc<DeclHead>>,
 }
 
 impl Head {
@@ -176,6 +177,21 @@ impl Head {
         if address == 1 { bx(0) } else { (address & !1) as O }
     }
 
+    /// Make the declaration backing this signature safe to decode from another runtime.
+    pub(crate) fn mark_shared(&self) {
+        if self.source.get() & 1 == 0 {
+            mark_mt(self.source());
+        } else if self.source.get() == 1 {
+            let decoded = self.decoded.get().expect("a decoded signature");
+            mark_mt(decoded.name);
+            mark_mt(decoded.body);
+        }
+    }
+
+    pub(crate) fn needs_sharing(&self) -> bool {
+        self.source.get() & 1 == 0 || self.source.get() == 1
+    }
+
     pub fn extern_symbols(&self) -> Option<&[String]> {
         if self.is_extern() { self.ext.as_deref() } else { None }
     }
@@ -183,21 +199,28 @@ impl Head {
 
 impl From<DeclHead> for Head {
     fn from(head: DeclHead) -> Self {
-        Self { source: std::num::NonZeroUsize::MIN, decoded: std::cell::OnceCell::from(Box::new(head)) }
+        Self { source: std::num::NonZeroUsize::MIN, decoded: std::sync::OnceLock::from(std::sync::Arc::new(head)) }
+    }
+}
+
+impl Clone for Head {
+    fn clone(&self) -> Self {
+        if self.source.get() & 1 == 0 { inc(self.source()); }
+        Self { source: self.source, decoded: self.decoded.clone() }
     }
 }
 
 impl std::ops::Deref for Head {
     type Target = DeclHead;
     fn deref(&self) -> &DeclHead {
-        self.decoded.get_or_init(|| Box::new(unsafe { decode_head(self.source()) }))
+        self.decoded.get_or_init(|| std::sync::Arc::new(unsafe { decode_head(self.source()) }))
     }
 }
 
 impl std::ops::DerefMut for Head {
     fn deref_mut(&mut self) -> &mut DeclHead {
         let _ = std::ops::Deref::deref(self);
-        self.decoded.get_mut().expect("decoded signature")
+        std::sync::Arc::make_mut(self.decoded.get_mut().expect("decoded signature"))
     }
 }
 
@@ -497,6 +520,10 @@ mod tests {
             let decoded = &**head.decoded.get().unwrap() as *const DeclHead;
             head.ret = Ty::Erased;
             assert_eq!(decoded, &*head as *const DeclHead);
+            assert!(!head.ret.is_obj());
+            let mut changed = head.clone();
+            changed.ret = Ty::Object;
+            assert!(changed.ret.is_obj());
             assert!(!head.ret.is_obj());
         }
     }

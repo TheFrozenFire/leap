@@ -17,7 +17,10 @@ namespace Metalean
 
 open CategoryTheory
 
-variable {nsorts : Nat}
+variable {nsorts nnested : Nat}
+
+/-- Unified sort index: primary sorts (`Fin nsorts`) and auxiliary container views (`Fin nnested`). -/
+abbrev SortIdx (nsorts nnested : Nat) : Type := Fin nsorts ⊕ Fin nnested
 
 inductive ConstKind where
   | «axiom»
@@ -29,11 +32,23 @@ deriving DecidableEq, Repr
 This is the "shape" of a constructor, consisting of only numeric data.
 It tells you in what ways you can legally index into it
 -/
-structure CtorSig (nsorts : Nat) where
+structure CtorSig (nsorts : Nat) (nnested : Nat := 0) where
   nfields : Nat
   nrecFields : Nat
   recursiveArity : Fin nrecFields → Nat
-  recursiveTarget : Fin nrecFields → Fin nsorts
+  recursiveTarget : Fin nrecFields → SortIdx nsorts nnested
+deriving DecidableEq
+
+/--
+Numeric shape of an auxiliary container constructor's recursion slots.
+-/
+structure AuxCtorSig (nsorts nnested : Nat) where
+  ctorNfields : Nat
+  ctorNrecFields : Nat
+  nIhs : Nat
+  ihFieldPos : Fin nIhs → Fin (ctorNfields + ctorNrecFields)
+  ihArity : Fin nIhs → Nat
+  ihTarget : Fin nIhs → SortIdx nsorts nnested
 deriving DecidableEq
 
 /--
@@ -44,34 +59,95 @@ structure IndSig where
   nlevels : Nat
   nparams : Nat
   nsorts : Nat
+  nnested : Nat := 0
   nindices (s : Fin nsorts) : Nat
   nctors (s : Fin nsorts) : Nat
-  ctors (s : Fin nsorts) (c : Fin (nctors s)) : CtorSig nsorts
+  ctors (s : Fin nsorts) (c : Fin (nctors s)) : CtorSig nsorts nnested
+  auxNindices (a : Fin nnested) : Nat
+  auxNctors (a : Fin nnested) : Nat
+  auxCtors (a : Fin nnested) (c : Fin (auxNctors a)) : AuxCtorSig nsorts nnested
 deriving DecidableEq
 
 namespace IndSig
 
-@[reducible] def motivesEnd (ι : IndSig) : Nat := ι.nparams + ι.nsorts
-@[reducible] def casesEnd (ι : IndSig) : Nat := ι.motivesEnd + Fin.sum ι.nctors
-@[reducible] def recrEnd (ι : IndSig) (s : Fin ι.nsorts) : Nat := ι.casesEnd + ι.nindices s + 1
+abbrev SortIdx (ι : IndSig) : Type := Metalean.SortIdx ι.nsorts ι.nnested
+
+@[reducible] def totalSorts (ι : IndSig) : Nat := ι.nsorts + ι.nnested
+
+@[reducible] def allNindices (ι : IndSig) : ι.SortIdx → Nat
+  | .inl s => ι.nindices s
+  | .inr a => ι.auxNindices a
+
+@[reducible] def allNctors (ι : IndSig) : ι.SortIdx → Nat
+  | .inl s => ι.nctors s
+  | .inr a => ι.auxNctors a
+
+@[reducible] def allCtorNfields (ι : IndSig) : (s : ι.SortIdx) → Fin (ι.allNctors s) → Nat
+  | .inl s, c => (ι.ctors s c).nfields
+  | .inr a, c => (ι.auxCtors a c).ctorNfields
+
+@[reducible] def allCtorNrecFields (ι : IndSig) : (s : ι.SortIdx) → Fin (ι.allNctors s) → Nat
+  | .inl s, c => (ι.ctors s c).nrecFields
+  | .inr a, c => (ι.auxCtors a c).ctorNrecFields
+
+@[reducible] def allCtorArity (ι : IndSig) (s : ι.SortIdx) (c : Fin (ι.allNctors s)) : Nat :=
+  ι.allCtorNfields s c + ι.allCtorNrecFields s c
+
+@[reducible] def allCtorNIhs (ι : IndSig) : (s : ι.SortIdx) → Fin (ι.allNctors s) → Nat
+  | .inl s, c => (ι.ctors s c).nrecFields
+  | .inr a, c => (ι.auxCtors a c).nIhs
+
+@[reducible] def allCtorIhArity (ι : IndSig) :
+    (s : ι.SortIdx) → (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → Nat
+  | .inl s, c, f => (ι.ctors s c).recursiveArity f
+  | .inr a, c, f => (ι.auxCtors a c).ihArity f
+
+@[reducible] def allCtorIhTarget (ι : IndSig) :
+    (s : ι.SortIdx) → (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → ι.SortIdx
+  | .inl s, c, f => (ι.ctors s c).recursiveTarget f
+  | .inr a, c, f => (ι.auxCtors a c).ihTarget f
+
+@[reducible] def allCtorIhFieldPos (ι : IndSig) :
+    (s : ι.SortIdx) → (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) →
+      Fin (ι.allCtorArity s c)
+  | .inl s, c, f => Fin.natAdd (ι.ctors s c).nfields f
+  | .inr a, c, f => (ι.auxCtors a c).ihFieldPos f
+
+@[reducible] def motivesEnd (ι : IndSig) : Nat := ι.nparams + ι.nsorts + ι.nnested
+@[reducible] def casesEnd (ι : IndSig) : Nat :=
+  ι.motivesEnd + Fin.sum ι.nctors + Fin.sum ι.auxNctors
+@[reducible] def recrEnd (ι : IndSig) (s : ι.SortIdx) : Nat :=
+  ι.casesEnd + ι.allNindices s + 1
 
 /-- It is sometimes convenient to defer addition of bounds -/
-inductive RecrBinder (ι : IndSig) (s : Fin ι.nsorts) where
+inductive RecrBinder (ι : IndSig) (s : ι.SortIdx) where
   | param (p : Fin ι.nparams)
-  | motive (t : Fin ι.nsorts)
-  | case (t : Fin ι.nsorts) (c : Fin (ι.nctors t))
-  | index (i : Fin (ι.nindices s))
+  | motive (t : ι.SortIdx)
+  | case (t : ι.SortIdx) (c : Fin (ι.allNctors t))
+  | index (i : Fin (ι.allNindices s))
   | major
 
 namespace RecrBinder
 
-variable {ι : IndSig} {s : Fin ι.nsorts}
+variable {ι : IndSig} {s : ι.SortIdx}
 
 /-- Reify the bound -/
 @[simp] abbrev resolve : RecrBinder ι s → Fin (ι.recrEnd s)
-  | .param p => (((p.castAdd ι.nsorts).castAdd (Fin.sum ι.nctors)).castAdd (ι.nindices s)).castSucc
-  | .motive t => (((t.natAdd ι.nparams).castAdd (Fin.sum ι.nctors)).castAdd (ι.nindices s)).castSucc
-  | .case t c => (((Fin.encodeSigma ι.nctors ⟨t, c⟩).natAdd ι.motivesEnd).castAdd (ι.nindices s)).castSucc
+  | .param p =>
+      (((((p.castAdd ι.nsorts).castAdd ι.nnested).castAdd
+        (Fin.sum ι.nctors)).castAdd (Fin.sum ι.auxNctors)).castAdd (ι.allNindices s)).castSucc
+  | .motive (.inl t) =>
+      (((((t.natAdd ι.nparams).castAdd ι.nnested).castAdd
+        (Fin.sum ι.nctors)).castAdd (Fin.sum ι.auxNctors)).castAdd (ι.allNindices s)).castSucc
+  | .motive (.inr a) =>
+      ((((a.natAdd (ι.nparams + ι.nsorts)).castAdd
+        (Fin.sum ι.nctors)).castAdd (Fin.sum ι.auxNctors)).castAdd (ι.allNindices s)).castSucc
+  | .case (.inl t) c =>
+      ((((Fin.encodeSigma ι.nctors ⟨t, c⟩).natAdd ι.motivesEnd).castAdd
+        (Fin.sum ι.auxNctors)).castAdd (ι.allNindices s)).castSucc
+  | .case (.inr a) c =>
+      (((Fin.encodeSigma ι.auxNctors ⟨a, c⟩).natAdd
+        (ι.motivesEnd + Fin.sum ι.nctors)).castAdd (ι.allNindices s)).castSucc
   | .index i => (i.natAdd ι.casesEnd).castSucc
   | .major => Fin.last _
 
@@ -81,17 +157,26 @@ theorem resolve_surjective : Function.Surjective (@resolve ι s) := by
   | last => exact ⟨.major, rfl⟩
   | cast v =>
     cases v using Fin.addCases with
+    | right i => exact ⟨.index i, rfl⟩
     | left v =>
       cases v using Fin.addCases with
+      | right tag =>
+        obtain ⟨⟨a, c⟩, rfl⟩ : ∃ point, Fin.encodeSigma ι.auxNctors point = tag :=
+          ⟨_, Fin.encodeSigma_decodeSigma ..⟩
+        exact ⟨.case (.inr a) c, rfl⟩
       | left v =>
         cases v using Fin.addCases with
-        | left p => exact ⟨.param p, rfl⟩
-        | right t => exact ⟨.motive t, rfl⟩
-      | right tag =>
-        obtain ⟨⟨t, c⟩, rfl⟩ : ∃ point, Fin.encodeSigma ι.nctors point = tag :=
-          ⟨_, Fin.encodeSigma_decodeSigma ..⟩
-        exact ⟨.case t c, rfl⟩
-    | right i => exact ⟨.index i, rfl⟩
+        | right tag =>
+          obtain ⟨⟨t, c⟩, rfl⟩ : ∃ point, Fin.encodeSigma ι.nctors point = tag :=
+            ⟨_, Fin.encodeSigma_decodeSigma ..⟩
+          exact ⟨.case (.inl t) c, rfl⟩
+        | left v =>
+          cases v using Fin.addCases with
+          | right a => exact ⟨.motive (.inr a), rfl⟩
+          | left v =>
+            cases v using Fin.addCases with
+            | left p => exact ⟨.param p, rfl⟩
+            | right t => exact ⟨.motive (.inl t), rfl⟩
 
 end RecrBinder
 
@@ -99,7 +184,7 @@ end IndSig
 
 namespace Eq
 
-@[reducible] def ctorSig : CtorSig 1 where
+@[reducible] def ctorSig : CtorSig 1 0 where
   nfields := 0
   nrecFields := 0
   recursiveArity := ![]
@@ -109,9 +194,13 @@ namespace Eq
   nlevels := 1
   nparams := 2
   nsorts := 1
+  nnested := 0
   nindices _ := 1
   nctors _ := 1
   ctors _ _ := ctorSig
+  auxNindices := Fin.elim0
+  auxNctors := Fin.elim0
+  auxCtors a := a.elim0
 
 end Eq
 
@@ -206,5 +295,91 @@ def unstep {sig sig₁ : Sig} {ζ : Sigs} :
   | .there η => some η
 
 end Head
+
+/-- Total kind-preserving head renaming between signature lists. -/
+@[ext] structure HeadRen (ζ₁ ζ₂ : Sigs) : Type where
+  apply : ∀ {sig : Sig}, Head ζ₁ sig → Head ζ₂ sig
+
+namespace HeadRen
+
+variable {ζ ζ₁ ζ₂ ζ₃ : Sigs} {sig₀ : Sig}
+
+def id : HeadRen ζ ζ := ⟨fun η => η⟩
+
+def comp (r₂ : HeadRen ζ₂ ζ₃) (r₁ : HeadRen ζ₁ ζ₂) : HeadRen ζ₁ ζ₃ :=
+  ⟨fun η => r₂.apply (r₁.apply η)⟩
+
+def liftSelf (r : HeadRen ζ₁ ζ₂) (sig₀ : Sig) : HeadRen (ζ₁.snoc sig₀) (ζ₂.snoc sig₀) :=
+  ⟨@fun _ h => match h with
+    | .here => .here
+    | .there η => .there (r.apply η)⟩
+
+def install (r : HeadRen ζ₁ ζ₂) (η₀ : Head ζ₂ sig₀) : HeadRen (ζ₁.snoc sig₀) ζ₂ :=
+  ⟨@fun _ h => match h with
+    | .here => η₀
+    | .there η => r.apply η⟩
+
+@[simp] theorem id_apply {sig : Sig} (η : Head ζ sig) : HeadRen.id.apply η = η := rfl
+
+@[simp] theorem comp_apply (r₂ : HeadRen ζ₂ ζ₃) (r₁ : HeadRen ζ₁ ζ₂) {sig : Sig}
+    (η : Head ζ₁ sig) : (r₂.comp r₁).apply η = r₂.apply (r₁.apply η) := rfl
+
+@[simp] theorem liftSelf_here (r : HeadRen ζ₁ ζ₂) (sig₀ : Sig) :
+    (r.liftSelf sig₀).apply (.here : Head (ζ₁.snoc sig₀) sig₀) = .here := rfl
+
+@[simp] theorem liftSelf_there (r : HeadRen ζ₁ ζ₂) (sig₀ : Sig) {sig : Sig} (η : Head ζ₁ sig) :
+    (r.liftSelf sig₀).apply (.there η) = .there (r.apply η) := rfl
+
+@[simp] theorem install_here (r : HeadRen ζ₁ ζ₂) (η₀ : Head ζ₂ sig₀) :
+    (r.install η₀).apply (.here : Head (ζ₁.snoc sig₀) sig₀) = η₀ := rfl
+
+@[simp] theorem install_there (r : HeadRen ζ₁ ζ₂) (η₀ : Head ζ₂ sig₀) {sig : Sig} (η : Head ζ₁ sig) :
+    (r.install η₀).apply (.there η) = r.apply η := rfl
+
+@[simp] theorem liftSelf_id (sig₀ : Sig) :
+    (HeadRen.id (ζ := ζ)).liftSelf sig₀ = HeadRen.id := by
+  ext sig η
+  cases η <;> rfl
+
+theorem liftSelf_comp (r₂ : HeadRen ζ₂ ζ₃) (r₁ : HeadRen ζ₁ ζ₂) (sig₀ : Sig) :
+    (r₂.comp r₁).liftSelf sig₀ = (r₂.liftSelf sig₀).comp (r₁.liftSelf sig₀) := by
+  ext sig η
+  cases η <;> rfl
+
+theorem install_comp_liftSelf (r : HeadRen ζ₁ ζ₂) (η₁ : Head ζ₁ sig₀) :
+    (HeadRen.id.install (r.apply η₁)).comp (r.liftSelf sig₀) = r.comp (HeadRen.id.install η₁) := by
+  ext sig η
+  cases η <;> rfl
+
+end HeadRen
+
+def Sigs.Prefix.toHeadRen {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) : HeadRen ζ₁ ζ₂ :=
+  ⟨fun η => η.map pre⟩
+
+@[simp] theorem Sigs.Prefix.toHeadRen_apply {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) {sig : Sig}
+    (η : Head ζ₁ sig) : pre.toHeadRen.apply η = η.map pre := rfl
+
+@[simp] theorem Sigs.Prefix.toHeadRen_id {ζ : Sigs} :
+    (𝟙 ζ : ζ ⟶ ζ).toHeadRen = HeadRen.id := by
+  ext sig η
+  rfl
+
+theorem Sigs.Prefix.toHeadRen_comp {ζ₁ ζ₂ ζ₃ : Sigs} (p₁ : ζ₁ ⟶ ζ₂) (p₂ : ζ₂ ⟶ ζ₃) :
+    (p₁ ≫ p₂).toHeadRen = p₂.toHeadRen.comp p₁.toHeadRen := by
+  ext sig η
+  exact ConcreteCategory.congr_hom ((Head.functor sig).map_comp p₁ p₂) η
+
+theorem HeadRen.install_prefix_liftSelf {ζ₀ ζ₂ : Sigs} {sig₀ : Sig}
+    (pre₀ : ζ₀.snoc sig₀ ⟶ ζ₂) :
+    (HeadRen.id.install (Head.here.map pre₀)).comp
+        (((Sigs.Prefix.step .refl).trans pre₀).toHeadRen.liftSelf sig₀) =
+      pre₀.toHeadRen := by
+  ext sig η
+  cases η with
+  | here => rfl
+  | there η =>
+    change η.map ((Sigs.Prefix.step .refl).trans pre₀) = (Head.there η).map pre₀
+    exact ConcreteCategory.congr_hom
+      ((Head.functor sig).map_comp (Sigs.Prefix.step .refl : ζ₀ ⟶ ζ₀.snoc sig₀) pre₀) η
 
 end Metalean

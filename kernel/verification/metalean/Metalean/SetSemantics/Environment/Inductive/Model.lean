@@ -109,21 +109,25 @@ structure StrongInductiveModel
     (E₁ : Env ζ₁) (ε₁ : Atom ζ₁ 0 → ZFSet.{u})
     (I : Inductive ζ₁ ι) (ls : Fin ι.nlevels → Level 0) :
     Type (u + 1) where
+  noNested : ι.nnested = 0
   params : StrongTeleModel E₁ ε₁ ![] I.params{ls}
   indicesBound (s : Fin ι.nsorts) : Nat
   indices (s : Fin ι.nsorts) :
     StrongTeleExtension E₁ ε₁ ![] params (I.indices s){ls} (indicesBound s)
   ctors (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
-    StrongCtorModel E₁ ε₁ I ls (I.ctors s c) params
+    StrongCtorModel E₁ ε₁ I noNested ls (I.ctors s c) params
 
-theorem InductiveWF.model (hdecl : SemDecls E₁ ε₁ ![])
-    (hrule : SemDeclRules E₁ ε₁ ![]) (hE : EnvWF E₁) (hB : InductiveWF E₁ I) :
+theorem InductiveBlockWF.model (hdecl : SemDecls E₁ ε₁ ![])
+    (hrule : SemDeclRules E₁ ε₁ ![]) (hE : EnvWF E₁) (hB : InductiveBlockWF E₁ I)
+    (hsmall : I.SetSmall E₁) :
     Nonempty (StrongInductiveModel E₁ ε₁ I ls) := by
+  rcases hsmall with ⟨h0, hordSmall, hrecReg⟩
   have ⟨params⟩ := (hB.params.instLevel ls fun _ => trivial).model hdecl hrule hE
   let indices (s) := Classical.choice
     ((hB.indices s).instLevel ls (fun _ => trivial) |>.modelExtension hdecl hrule hE params)
-  exact ⟨params, fun s => (indices s).1, fun s => (indices s).2,
-    fun s c => Classical.choice ((hB.ctors s c).model hdecl hrule hE params (indices s).2)⟩
+  exact ⟨h0, params, fun s => (indices s).1, fun s => (indices s).2,
+    fun s c => Classical.choice ((hB.ctors s c).model hdecl hrule hE
+      (hordSmall s c) (hrecReg s c) params (indices s).2)⟩
 
 namespace StrongInductiveModel
 
@@ -260,9 +264,9 @@ theorem recursiveField_apply
     (f : Fin (ι.ctors s c).nrecFields)
     (γ : Slots (ι.nparams + (ι.ctors s c).nfields +
       (ι.ctors s c).recursiveArity f)) :
-    model.toModel.sortValue ((ι.ctors s c).recursiveTarget f)
+    model.toModel.sortValue (ι.primarySort model.noNested ((ι.ctors s c).recursiveTarget f))
       (fun param : Fin ι.nparams => γ (param.castLE (by omega)))
-      (ε₁[γ]⟦((I.ctors s c).recursive f).indices{ls} ·⟧) =
+      (ε₁[γ]⟦((model.ctors s c).source.recursive f).idx₀{ls} ·⟧) =
       propSet model.toModel.level (fibreOp (model.toModel.block
         fun param => γ (param.castLE (by omega)))
         ((StrongRecursiveFieldSource.code ((I.ctors s c).recursive f)
@@ -358,7 +362,7 @@ theorem ordinarySemCtx
 
 theorem ordinary_eq_proof
     (hdecl : SemDecls E₁ ε₁ ![]) (hrule : SemDeclRules E₁ ε₁ ![])
-    (hE : EnvWF E₁) (hB : InductiveWF E₁ I)
+    (hE : EnvWF E₁) (hB : InductiveBlockWF E₁ I)
     (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (vps : Slots ι.nparams)
     (hps : Reachable ⊤ model.paramsSem vps)
     (slots : Slots (ι.nparams + (ι.ctors s c).nfields))
@@ -376,7 +380,7 @@ theorem ordinary_eq_proof
 
 theorem large_ordinary_eq
     (hdecl : SemDecls E₁ ε₁ ![]) (hrule : SemDeclRules E₁ ε₁ ![])
-    (hE : EnvWF E₁) (hB : InductiveWF E₁ I)
+    (hE : EnvWF E₁) (hB : InductiveBlockWF E₁ I)
     {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
     (heligible : (I.ctors s c).Eligible I.level)
     (vps : Slots ι.nparams)
@@ -444,7 +448,7 @@ def Inductive.RulesSound (E₁ : Env ζ₁) (ε₁ : Atom ζ₁ 0 → ZFSet.{u})
     (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level 0) : Prop :=
   ∀ {ζ₂ : Sigs} {E₂ : Env ζ₂} {ε₂ : Atom ζ₂ 0 → ZFSet.{u}}
     (pre : E₁.as ⟶ E₂.as), AtomsMap pre.sigs ε₁ ε₂ →
-    Inductive.SemRules ε₂ ![] (E₂.get (η.map pre.sigs)).block (η.map pre.sigs) ls
+    Inductive.SemRules E₂ ε₂ ![] (η.map pre.sigs) ls
 
 theorem Inductive.RulesSound.map (h : Inductive.RulesSound E₁ ε₁ η ls)
     (pre : E₁.as ⟶ E₂.as) (hatoms₁ : AtomsMap pre.sigs ε₁ ε₂) :

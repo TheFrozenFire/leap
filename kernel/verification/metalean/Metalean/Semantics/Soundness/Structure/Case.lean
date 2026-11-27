@@ -21,11 +21,25 @@ namespace Metalean.CoherentShape
 
 open CategoryTheory Presheaf CodeAssignment
 
-variable {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} {pre : E₁.as ⟶ E₂.as} {ℓ : Nat}
-  {ι : IndSig} {I : Inductive ζ₁ ι} {η : Head ζ₂ (.inductive ι)}
+variable {ζ₀ ζ₁ ζ₂ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+  {pre : E₁.as ⟶ E₂.as} {ℓ : Nat}
+  {ι : IndSig} {I : Inductive ζ₁ ι} {I₀ : Inductive ζ₀ ι}
+  {pre₀ : (E₀.snoc (.inductive I₀)).as ⟶ E₂.as}
+  {η : Head ζ₂ (.inductive ι)}
   {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {ls : Fin ι.nlevels → Level ℓ}
   {Γ₁ Γ₂ : CtxCat E₂ ℓ} {ps : Fin ι.nparams → Expr ζ₂ ℓ Γ₁.as.len}
-  {ms : Fin ι.nsorts → Expr ζ₂ ℓ Γ₁.as.len} {maj : Expr ζ₂ ℓ Γ₁.as.len}
+  {ms : ι.SortIdx → Expr ζ₂ ℓ Γ₁.as.len} {maj : Expr ζ₂ ℓ Γ₁.as.len}
+
+private abbrev stepIndStruct (I₀ : Inductive ζ₀ ι) :
+    E₀.as ⟶ (E₀.snoc (.inductive I₀)).as :=
+  Env.Prefix.step Env.Prefix.refl
+
+private theorem block_eq_map_struct {η : Head ζ₂ (.inductive ι)}
+    (hη : η = Head.here.map pre₀.sigs) :
+    (E₂.get η).block = I₀.map (stepIndStruct I₀ ≫ pre₀).sigs := by
+  subst hη
+  rw [Env.get_block_eq_map pre₀]
+  rfl
 
 theorem HasEquality.structure_projection_motive_beta
     (hs : (E₂.get η).block.IsStructure s c)
@@ -37,7 +51,7 @@ theorem HasEquality.structure_projection_motive_beta
     (pbodyS : HasSubstitution (CtxCat.extension Γ₁ (hs.indType pps))
       (hs.projType η ls (fun p => (ps p).wk) f (.var (Fin.last Γ₁.as.len)))) :
     HasEquality Γ₁
-      (Inductive.motiveResult (hs.projectionMotives η ls ps f s) hs.indices maj)
+      (Inductive.motiveResult (hs.projectionMotives η ls ps f (.inl s)) hs.indices maj)
       (hs.projType η ls ps f maj) := by
   rw [hs.projectionMotives_self, Inductive.motiveResult,
     Expr.apps_eq_self_of_zero (Fin.eq_zero_of_isEmpty hs.no_indices),
@@ -72,14 +86,13 @@ theorem structure_carrier_relevant (hs : (E₂.get η).block.IsStructure s c)
     Level.rel (E₂.get η).block.level{ls} = true := by
   by_contra hn
   have hz : (E₂.get η).block.level{ls} = .zero := by simpa using hn
-  have hzero : (E₂.get η).block.level{ls}.eval (fun _ => 0) = 0 := by rw [hz]; rfl
-  have hfield := hs.ordinaryLevel_eq_zero_of_eval_zero ls hzero f
+  have hfield := hs.ordinaryLevel_inst_eq_zero_of_eq_zero ls hz f
   simp only [hfield, Level.rel, decide_eq_true_eq] at hf
   exact hf rfl
 
-theorem structure_projection_body_properties (hsound : RawSound E₂ ℓ pre) (hI : InductiveWF E₁ I)
+theorem structure_projection_body_properties (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E₁ I)
     (hblock : (E₂.get η).block = I.map pre.sigs) (hs : (E₂.get η).block.IsStructure s c)
-    (hB : InductiveWF E₂ (E₂.get η).block) (hR : RawTeleProperties E₂ .nil Γ₁.as.ctx)
+    (hB : InductiveWF E₂ η) (hR : RawTeleProperties E₂ .nil Γ₁.as.ctx)
     (pps : ∀ p, RawTyped Γ₁ (ps p) ((E₂.get η).block.paramType ls ps p))
     (pmaj : RawTyped Γ₁ maj (.ind η s ls ps hs.indices))
     (f : Fin (ι.ctors s c).nfields) (hprev : StructureProjection.Prev hs ls f) :
@@ -99,27 +112,30 @@ theorem structure_projection_body_properties (hsound : RawSound E₂ ℓ pre) (h
   exact structure_projection_type_properties hsound hI hblock hs hB ppsw f
     fun g => (hprevw g).toRawTyped
 
-theorem RawTyped.structure_projection_case (hsound : RawSound E₂ ℓ pre) (hI : InductiveWF E₁ I)
-    (hblock : (E₂.get η).block = I.map pre.sigs) (hs : (E₂.get η).block.IsStructure s c)
-    (hB : InductiveWF E₂ (E₂.get η).block) (hR : RawTeleProperties E₂ .nil Γ₁.as.ctx)
+theorem RawTyped.structure_projection_case
+    (hsoundF : RawSoundR E₂ ℓ .noRec pre₀) (hE₀ : EnvWF E₀) (hI₀ : InductiveBlockWF E₀ I₀)
+    (hη : η = Head.here.map pre₀.sigs) (hs : (E₂.get η).block.IsStructure s c)
+    (hB : InductiveWF E₂ η) (hR : RawTeleProperties E₂ .nil Γ₁.as.ctx)
     (pps : ∀ p, RawTyped Γ₁ (ps p) ((E₂.get η).block.paramType ls ps p))
     (f : Fin (ι.ctors s c).nfields)
     (hrel : Level.rel (((E₂.get η).block.ctors s c).ordinary f).level{ls} = true)
-    (pms : ∀ t, RawTyped Γ₁ (hs.projectionMotives η ls ps f t)
-      ((E₂.get η).block.motiveType η ls ps (((E₂.get η).block.ctors s c).ordinary f).level{ls} t))
+    (pms : ∀ t : ι.SortIdx, RawTyped Γ₁ (hs.projectionMotives η ls ps f t)
+      (E₂.allMotiveType η ls ps (((E₂.get η).block.ctors s c).ordinary f).level{ls} t))
     (hprev : StructureProjection.Prev hs ls f) :
-    RawTyped Γ₁ (hs.projectionCases η ls ps f (hs.projectionMotives η ls ps f) s c)
-      ((E₂.get η).block.caseFnType η ls ps (hs.projectionMotives η ls ps f) s c) := by
+    RawTyped Γ₁ (hs.projectionCases η ls ps f (hs.projectionMotives η ls ps f) (.inl s) c)
+      (E₂.allCaseFnType η ls ps (hs.projectionMotives η ls ps f) (.inl s) c) := by
+  have hblock := block_eq_map_struct hη
   let ms := hs.projectionMotives η ls ps f
   have hps (p : Fin ι.nparams) := (pps p).typed
-  have hms (t : Fin ι.nsorts) := (pms t).typed
+  have hms (t : ι.SortIdx) := (pms t).typed
   have hcarrier := structure_carrier_relevant hs f hrel
   have hdata : IndData Γ₁ η ls ps := ⟨hB, hps⟩
-  have hΔ := hB.caseTele (s := s) (c := c) Γ₁.as.wf hps hms
-  have pΔ := hsound.caseTeleProperties hI hblock s c hdata hR (fun p => (pps p)) pms
-  let Γ₁' := CtxCat.extendTele Γ₁ ((E₂.get η).block.caseTele η ls ps ms s c) hΔ
+  have hΔ := hB.allCaseTele (.inl s) c Γ₁.as.wf hps hms
+  have pΔ := hsoundF.allCaseTeleProperties hE₀ hI₀ hη (.inl s) c hdata hR pps pms
+  let Γ₁' := CtxCat.extendTele Γ₁ (E₂.allCaseTele η ls ps ms (.inl s) c) hΔ
   have hR' : RawTeleProperties E₂ .nil Γ₁'.as.ctx := hR.append (by simpa using pΔ)
-  have pps' (p : Fin ι.nparams) : RawTyped Γ₁' ((ι.ctors s c).caseParams ps p) ((E₂.get η).block.paramType ls ((ι.ctors s c).caseParams ps) p) := by
+  have pps' (p : Fin ι.nparams) : RawTyped Γ₁' ((ι.ctors s c).caseParams ps p)
+      ((E₂.get η).block.paramType ls ((ι.ctors s c).caseParams ps) p) := by
     convert (SemanticHom.teleProjection hΔ).typed (pps p) using 1 <;>
       simp [RawCtx.Hom.teleProjection, CtorSig.caseParams,
         CtorSig.fieldParams, Expr.wkN_eq_rename]
@@ -130,9 +146,9 @@ theorem RawTyped.structure_projection_case (hsound : RawSound E₂ ℓ pre) (hI 
       rfl
   have hctx (k : Nat) (hk : k ≤ (ι.ctors s c).nfields) := hB.ordinaryClosedWF s c ls k hk
   have pctx (k : Nat) (hk : k ≤ (ι.ctors s c).nfields) :=
-      hsound.ordinaryPrefixProperties η hI hblock s c ls k hk
+    RawSound.ordinaryPrefixProperties η hsoundF.pred hI₀ hblock s c ls k hk
   have pfield (g : Fin (ι.ctors s c).nfields) :=
-      hsound.ordinaryTypeJudgment η hI hblock s c ls g
+    RawSound.ordinaryTypeJudgment η hsoundF.pred hI₀ hblock s c ls g
   have pfvar (g : Fin (ι.ctors s c).nfields) : RawTyped Γ₁' ((ι.ctors s c).caseOrdinary g)
       (((E₂.get η).block.ctors s c).ordinaryFieldExpr ls ((ι.ctors s c).caseParams ps)
         (ι.ctors s c).caseOrdinary g) := by
@@ -141,10 +157,10 @@ theorem RawTyped.structure_projection_case (hsound : RawSound E₂ ℓ pre) (hI 
       (fieldVar hdata s c (Fin.castAdd (ι.ctors s c).nrecFields g))).toRawTyped
     rw [CtxCat.ctorFields_get_ordinary] at pv
     have q := (SemanticHom.teleProjection
-      ((hB.ctors s c).ihTele hB Γ₁.as.wf hps hms)).typed pv
+      (hB.allIhTele (.inl s) c Γ₁.as.wf hps hms)).typed pv
     simp only [Ctor.ordinaryFieldExpr_subst, RawCtx.Hom.teleProjection, Expr.subst_vars] at q
     convert q using 1 <;>
-      simp [Γ₁', Inductive.caseTele, ms,
+      simp [Γ₁', Env.allCaseTele, Env.allFieldTele, Env.allIhTele, Inductive.caseTele, ms,
         Tele.append_assoc, CtorSig.caseOrdinary, CtorSig.fieldOrdinary]
     · rfl
     congr 2 <;> funext v <;>
@@ -154,13 +170,14 @@ theorem RawTyped.structure_projection_case (hsound : RawSound E₂ ℓ pre) (hI 
   have hord (g) := (pfvar g).typed
   have hidx : ((E₂.get η).block.ctors s c).targetIndex ls ((ι.ctors s c).caseParams ps)
       (ι.ctors s c).caseOrdinary = hs.indices := funext hs.no_indices.elim
-  have pmaj' := RawTyped.ctor (recFds₁ := hs.recursive) hsound hI hblock hB pps' pfvar hs.no_recursive.elim
+  have pmaj' := RawTyped.ctor (recFds₁ := hs.recursive) hsoundF.pred hI₀ hblock hB pps' pfvar
+    hs.no_recursive.elim
   rw [hidx] at pmaj'
   have hmaj' := pmaj'.typed
-  have pbody' := structure_projection_body_properties hsound hI hblock hs hB hR' pps' pmaj' f hprev
+  have pbody' := structure_projection_body_properties hsoundF.pred hI₀ hblock hs hB hR' pps' pmaj' f hprev
   have hprev' (g : Fin f.val) := hprev g hR' pps' pmaj'
   have hmsw : (E₂.get η).block.caseType η ls ps ms s c =
-      Inductive.motiveResult (hs.projectionMotives η ls ((ι.ctors s c).caseParams ps) f s) hs.indices
+      Inductive.motiveResult (hs.projectionMotives η ls ((ι.ctors s c).caseParams ps) f (.inl s)) hs.indices
         (.ctor η s c ls ((ι.ctors s c).caseParams ps) (ι.ctors s c).caseOrdinary hs.recursive) := by
     unfold Inductive.caseType
     rw [hs.projectionMotives_wkN, hs.projectionMotives_wkN, hs.projectionMotives_wkN]
@@ -176,8 +193,7 @@ theorem RawTyped.structure_projection_case (hsound : RawSound E₂ ℓ pre) (hI 
     have hres := (hs.projection_spec hB Γ₁'.as.wf hparams hmaj' f).result
     rw [hs.projType_eq] at hres
     rw [hmsw]
-    exact hres.trans (Inductive.IsStructure.projTypeWith_congr (I := (E₂.get η).block) hB
-      (hB.ctors s c) hparams hiota)
+    exact hres.trans (Inductive.IsStructure.projTypeWith_congr hB hparams hiota)
   have hteq : HasEquality Γ₁' ((E₂.get η).block.caseType η ls ps ms s c)
       (((E₂.get η).block.ctors s c).ordinaryFieldExpr ls ((ι.ctors s c).caseParams ps)
         (ι.ctors s c).caseOrdinary f) := by
@@ -214,47 +230,55 @@ theorem RawTyped.structure_projection_case (hsound : RawSound E₂ ℓ pre) (hI 
     exact HasSubstitution.congrImages (pfield f (hctx _ _)).left.subst (pctx _ _) σ₁ σ₂ hσ
       (fun v => (hv v).1.ideal) (fun v => (hv v).1.subst) (fun v => (hv v).2.1.subst)
       (fun v => (hv v).2.2.2) (fun v => (hv v).2.2.1) σ ρ hρ
-  change RawTyped Γ₁ (Ctx.lam ((ι.ctors s c).caseOrdinary f) ((E₂.get η).block.caseTele η ls ps ms s c))
-    (Ctx.pi ((E₂.get η).block.caseType η ls ps ms s c) ((E₂.get η).block.caseTele η ls ps ms s c))
+  change RawTyped Γ₁ (Ctx.lam ((ι.ctors s c).caseOrdinary f) (E₂.allCaseTele η ls ps ms (.inl s) c))
+    (Ctx.pi (E₂.allCaseType η ls ps ms (.inl s) c) (E₂.allCaseTele η ls ps ms (.inl s) c))
   exact RawTyped.ctxLam _ hΔ pΔ ⟨.defeqDF hresult.symm (hord f),
-    hsound.caseTypeProperties hI hblock hdata pps pms s c Γ₁'.as.wf,
+    hsoundF.allCaseTypeProperties hE₀ hI₀ hη hdata hR pps pms (.inl s) c Γ₁'.as.wf,
     (pfvar f).term, (pfvar f).fixed.convert (.ofDefEq hresult.symm) hteq.symm⟩
 
-theorem structure_projection_recrArgs (hsound : RawSound E₂ ℓ pre) (hI : InductiveWF E₁ I)
-    (hblock : (E₂.get η).block = I.map pre.sigs) (hs : (E₂.get η).block.IsStructure s c)
-    (hB : InductiveWF E₂ (E₂.get η).block) (hR : RawTeleProperties E₂ .nil Γ₁.as.ctx)
+theorem structure_projection_recrArgs
+    (hsoundF : RawSoundR E₂ ℓ .noRec pre₀) (hE₀ : EnvWF E₀) (hI₀ : InductiveBlockWF E₀ I₀)
+    (hη : η = Head.here.map pre₀.sigs) (hs : (E₂.get η).block.IsStructure s c)
+    (hB : InductiveWF E₂ η) (hR : RawTeleProperties E₂ .nil Γ₁.as.ctx)
     (pps : ∀ p, RawTyped Γ₁ (ps p) ((E₂.get η).block.paramType ls ps p))
     (pmaj : RawTyped Γ₁ maj (.ind η s ls ps hs.indices))
     (f : Fin (ι.ctors s c).nfields)
     (hrel : Level.rel (((E₂.get η).block.ctors s c).ordinary f).level{ls} = true)
-    (hprev : StructureProjection.Prev hs ls f) (v : Fin (ι.recrEnd s)) :
+    (hprev : StructureProjection.Prev hs ls f) (v : Fin (ι.recrEnd (.inl s))) :
     RawInterpretationProperties Γ₁ (Inductive.recrSubst ps (hs.projectionMotives η ls ps f)
         (hs.projectionCases η ls ps f (hs.projectionMotives η ls ps f)) hs.indices maj v) ∧
       HasFixedness Γ₁ (Inductive.recrSubst ps (hs.projectionMotives η ls ps f)
           (hs.projectionCases η ls ps f (hs.projectionMotives η ls ps f)) hs.indices maj v)
-        ((Ctx.get v ((E₂.get η).block.recrTele η s ls
+        ((Ctx.get v (E₂.allRecrTele η (.inl s) ls
             (((E₂.get η).block.ctors s c).ordinary f).level{ls})).subst
           (Inductive.recrSubst ps (hs.projectionMotives η ls ps f)
             (hs.projectionCases η ls ps f (hs.projectionMotives η ls ps f)) hs.indices maj)) := by
+  have hblock := block_eq_map_struct hη
   have hps (p : Fin ι.nparams) := (pps p).typed
   have hA := hs.indType (η := η) hps
-  have pbody := structure_projection_body_properties hsound hI hblock hs hB hR pps pmaj f hprev
-  have pms (t : Fin ι.nsorts) : RawTyped Γ₁ (hs.projectionMotives η ls ps f t)
-      ((E₂.get η).block.motiveType η ls ps
+  have pbody := structure_projection_body_properties hsoundF.pred hI₀ hblock hs hB hR pps pmaj f hprev
+  have pms (t : ι.SortIdx) : RawTyped Γ₁ (hs.projectionMotives η ls ps f t)
+      (E₂.allMotiveType η ls ps
         (((E₂.get η).block.ctors s c).ordinary f).level{ls} t) := by
-    obtain rfl := hs.sort_unique t
-    rw [hs.projectionMotives_self, hs.motiveType_self]
-    exact pbody.lam hA pmaj.type
-  refine Inductive.forall_recrSubst
+    cases t with
+    | inr a => exact Fin.elim0 (a.cast hs.no_nested)
+    | inl t =>
+      obtain rfl := hs.sort_unique t
+      rw [hs.projectionMotives_self, Env.allMotiveType_inl, hs.motiveType_self]
+      exact pbody.lam hA pmaj.type
+  refine Env.forall_recrSubst (s := .inl s)
     (motive := fun _ e₁ _ t => RawInterpretationProperties Γ₁ e₁ ∧ HasFixedness Γ₁ e₁ t)
     (ps₂ := ps) (ms₂ := hs.projectionMotives η ls ps f)
     (mins₂ := hs.projectionCases η ls ps f (hs.projectionMotives η ls ps f))
     (is₂ := hs.indices) (maj₂ := maj)
     (fun p => ⟨(pps p).term, (pps p).fixed⟩) (fun t => ⟨(pms t).term, (pms t).fixed⟩)
     (fun t d => ?_) hs.no_indices.elim ⟨pmaj.term, pmaj.fixed⟩ v
-  obtain rfl := hs.sort_unique t
-  obtain rfl := hs.ctor_unique d
-  have pc := RawTyped.structure_projection_case hsound hI hblock hs hB hR pps f hrel pms hprev
-  exact ⟨pc.term, pc.fixed⟩
+  cases t with
+  | inr a => exact Fin.elim0 (a.cast hs.no_nested)
+  | inl t =>
+    obtain rfl := hs.sort_unique t
+    obtain rfl := hs.ctor_unique d
+    have pc := RawTyped.structure_projection_case hsoundF hE₀ hI₀ hη hs hB hR pps f hrel pms hprev
+    exact ⟨pc.term, pc.fixed⟩
 
 end Metalean.CoherentShape

@@ -19,18 +19,19 @@ variable {ζ : Sigs}
 
 public noncomputable def Env.Model.addInductive {pre : Env ζ} {ι : IndSig}
     {I : Inductive ζ ι} (m : Env.Model.{u} pre) (hE : EnvWF pre)
-    (hwf : EntryWF pre (.inductive I)) :
+    (hwf : EntryWF pre (.inductive I)) (hsmall : I.SetSmall pre) :
     Env.Model.{u} (pre.snoc (.inductive I)) := by
-  have hblock : InductiveWF pre I :=
+  have hblock : InductiveBlockWF pre I :=
     have .inductive hblock := hwf
     hblock
   let model (ls) : StrongInductiveModel pre m.atoms I ls :=
-    Classical.choice (hblock.model m.semDecls m.semDeclRules hE)
+    Classical.choice (hblock.model m.semDecls m.semDeclRules hE hsmall)
   let fresh : Atom (.snoc ζ (.inductive ι)) 0 → ZFSet.{u}
     | .ind .here s ls vps vis => (model ls).toModel.sortValue s vps vis
     | .ctor .here s c ls vps vfds vrecFds => (model ls).ctorResult s c vps vfds vrecFds
-    | .recr .here s ls l vps vms vmins vis vmaj =>
-      (model ls).recLeaf s l (RecSlots.mk vps vms vmins vis vmaj)
+    | .recr .here (.inl s) ls l vps vms vmins vis vmaj =>
+      (model ls).recLeaf s l (RecSlots.mk (s := .inl s) vps vms vmins vis vmaj)
+    | .recr .here (.inr a) _ _ _ _ _ _ _ => Fin.elim0 (a.cast hsmall.choose)
     | _ => ∅
   let step : pre.as ⟶ (pre.snoc (.inductive I)).as := .step .refl
   have hatoms : AtomsMap step.sigs m.atoms (atomBelow m.atoms fresh) :=
@@ -61,9 +62,9 @@ public noncomputable def Env.Model.addInductive {pre : Env ζ} {ι : IndSig}
             current.ctorResult s c vps vfds vrecFds :=
         congrFun hatoms₁ (.ctor .here s c ls vps vfds vrecFds)
       have hrecrAt (s l vps vms vmins vis vmaj) :
-          ε₂ (.recr (Head.map suffix.sigs .here) s ls l vps vms vmins vis vmaj) =
-            current.recLeaf s l (RecSlots.mk vps vms vmins vis vmaj) :=
-        congrFun hatoms₁ (.recr .here s ls l vps vms vmins vis vmaj)
+          ε₂ (.recr (Head.map suffix.sigs .here) (.inl s) ls l vps vms vmins vis vmaj) =
+            current.recLeaf s l (RecSlots.mk (s := .inl s) vps vms vmins vis vmaj) :=
+        congrFun hatoms₁ (.recr .here (.inl s) ls l vps vms vmins vis vmaj)
       { ind :=
           current.indRuleSound (step ≫ suffix) (hblockAt suffix)
             hsortsAt
@@ -71,13 +72,14 @@ public noncomputable def Env.Model.addInductive {pre : Env ζ} {ι : IndSig}
           current.ctorRuleSound (step ≫ suffix) (hatomsAt suffix hatoms₁) (hblockAt suffix)
             hsortsAt
             hctorsAt
-        recr := fun {n ρ s u ps₁ ps₂ ms₁ ms₂ cases cases' is₁ is₂ maj₁ maj₂} hallowed hps hms hmins his hmaj =>
-          SemDefeq.recr (E := E₂) (ε := ε₂)
-            (by
-              rw [hblockAt suffix]
-              exact current.recrTeleRealizes (step ≫ suffix) (hatomsAt suffix hatoms₁)
-                hsortsAt hctorsAt s u)
-            (current.recLeaf_mem s u) (hrecrAt s u) hps hms hmins his hmaj
+        recr := fun {n ρ s u ps₁ ps₂ ms₁ ms₂ cases cases' is₁ is₂ maj₁ maj₂} hallowed hps hms hmins his hmaj => by
+          cases s with
+          | inl s₀ =>
+            exact SemDefeq.recr (E := E₂) (ε := ε₂)
+              (current.recrTeleRealizes (step ≫ suffix) (hatomsAt suffix hatoms₁)
+                (hblockAt suffix) hsortsAt hctorsAt s₀ u)
+              (current.recLeaf_mem s₀ u) (hrecrAt s₀ u) hps hms hmins his hmaj
+          | inr a => exact Fin.elim0 (a.cast current.noNested)
         iota := fun {n ρ u ps ms mins s c fds recFds}
             hallowed hps hms hmins hfields hrecFields =>
           current.iotaRuleSound m.semDecls m.semDeclRules hblock
@@ -86,6 +88,7 @@ public noncomputable def Env.Model.addInductive {pre : Env ζ} {ι : IndSig}
             hctorsAt
             hrecrAt
             hallowed hE hps hms hmins hfields hrecFields
+        auxIota := fun {n ρ u ps ms mins a} => Fin.elim0 (a.cast current.noNested)
         etaStruct := fun {n γ s c ps is maj} hstruct =>
           current.etaStructRuleSound m.semDecls m.semDeclRules hblock
             (step ≫ suffix) (hatomsAt suffix hatoms₁) (hblockAt suffix)

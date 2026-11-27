@@ -51,7 +51,7 @@ abbrev IndCode.ctorHead (code : IndCode Γ₁) (c : Fin code.toIndHead.nctors) :
     CtorHead ζ :=
   ⟨code.η, code.s, c⟩
 
-abbrev CtorHead.sig (head : CtorHead ζ) : CtorSig head.ι.nsorts := head.ι.ctors head.s head.c
+abbrev CtorHead.sig (head : CtorHead ζ) : CtorSig head.ι.nsorts head.ι.nnested := head.ι.ctors head.s head.c
 
 abbrev CtorHead.arity (head : CtorHead ζ) : Nat := head.sig.nfields + head.sig.nrecFields
 

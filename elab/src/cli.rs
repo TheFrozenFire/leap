@@ -6,15 +6,17 @@
 //!   toolchain's base dependency set with no stock input (`build --plan`). The modules' messages print as Lake prints
 //!   them; the exit status is 1 when a module failed. Once the user's cache has every module of the workspace's other
 //!   packages, their set over the base set is built over instead ([`Workspace::dependency_set`]). The built modules
-//!   and the set built over make the workspace's set, `.lake/leap/set`. An executable target also gets its file, which runs its root's `main` from the workspace's set
-//!   with its arguments ([`run_main`]).
-//! - `leap exe NAME [ARG…]`: executable NAME built and its root's `main` run from the workspace's set with ARG…: the
-//!   program's output, then its exit status.
+//!   and the set built over make the workspace's set, `.lake/leap/set`. An executable target also gets its file, a
+//!   program executable (`crate::launch`) that runs its root's `main` from the workspace's set with its arguments.
+//! - `leap exe NAME [ARG…]`: executable NAME built, its file written and run with ARG…: the program's output, then its
+//!   exit status.
 //! - `leap lean FILE`: the workspace module whose source is FILE built, its messages printed.
 //!
 //! `-d DIR` before the command names the workspace's directory, the current directory otherwise. The toolchain is
-//! leap's ([`TOOLCHAIN`]), installed by elan, as Lake's is the one it comes with; its base dependency set (Lean core,
-//! built by leap) is `~/.cache/leap/toolchains/NAME`, NAME the toolchain's directory name under elan's.
+//! leap's ([`TOOLCHAIN`]), installed by elan, as Lake's is the one it comes with; its base dependency set, Lean core and
+//! the meta layer's LeapMeta built by leap, is the set installed at `~/.cache/leap/toolchains/NAME`, NAME the
+//! toolchain's directory name under elan's: every build and program runs on it ([`use_toolchain`]), and the runtime
+//! refuses a set whose LeapMeta is not the binary's.
 use crate::build::plan::Plan;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -39,7 +41,7 @@ pub fn main(args: &[String]) -> i32 {
             let failed = report(&ws, &plan, &out);
             if !failed {
                 for exe in plan.targets.iter().filter_map(|t| t.exe.as_ref()) {
-                    ws.launcher(exe, &plan);
+                    ws.launcher(exe);
                 }
             }
             if failed { 1 } else { 0 }
@@ -49,7 +51,8 @@ pub fn main(args: &[String]) -> i32 {
             let Some(exe) = plan.targets[0].exe.as_ref() else { fail(&format!("`{name}` is not an executable")) };
             let out = ws.build(&plan, &[exe.root.clone()]);
             if report(&ws, &plan, &out) { return 1; }
-            run_main(&ws.set(), &exe.root, rest)
+            ws.launcher(exe);
+            crate::launch::run_program(&ws.dir.join(&exe.file), rest)
         }
         [cmd, file] if cmd == "lean" => {
             let module = module_of(Path::new(file));
@@ -58,6 +61,28 @@ pub fn main(args: &[String]) -> i32 {
             if report(&ws, &plan, &out) { 1 } else { 0 }
         }
         _ => fail("expected `build [TARGET…]`, `exe NAME [ARG…]` or `lean FILE`"),
+    }
+}
+
+/// elan's directory name of [`TOOLCHAIN`] (`leanprover/lean4:v4.35.0` is `leanprover--lean4---v4.35.0`).
+fn toolchain_name() -> String {
+    TOOLCHAIN.replace(':', "---").replace('/', "--")
+}
+
+/// The toolchain's base dependency set, installed for leap: `~/.cache/leap/toolchains/NAME`, NAME [`toolchain_name`].
+pub(crate) fn toolchain_set() -> PathBuf {
+    let base = crate::elab::lean_meta::cache_dir().join("toolchains").join(toolchain_name());
+    if !base.join("modules.txt").is_file() { fail(&format!("no base dependency set for {TOOLCHAIN} at {}", base.display())); }
+    base
+}
+
+/// Make the toolchain set `set` the one every build and program this process starts runs on (`LEAP_TOOLCHAIN`): its
+/// Lean core's and LeapMeta's images and code from its artifacts, and no stock file (`LEAP_LEAN_PATH`).
+pub(crate) fn use_toolchain(set: &Path) {
+    // SAFETY: the command line's process has one thread; what it starts inherits the environment.
+    unsafe {
+        std::env::set_var("LEAP_TOOLCHAIN", set);
+        std::env::remove_var("LEAP_LEAN_PATH");
     }
 }
 
@@ -93,13 +118,11 @@ struct Workspace {
 
 impl Workspace {
     fn new(dir: PathBuf) -> Workspace {
-        // elan's directory name of a toolchain (`leanprover/lean4:v4.35.0` is `leanprover--lean4---v4.35.0`).
-        let name = TOOLCHAIN.replace(':', "---").replace('/', "--");
         let elan = std::env::var_os("ELAN_HOME").map_or_else(|| PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".elan"), PathBuf::from);
-        let prefix = elan.join("toolchains").join(&name);
+        let prefix = elan.join("toolchains").join(toolchain_name());
         if !prefix.is_dir() { fail(&format!("toolchain {TOOLCHAIN} is not installed at {}", prefix.display())); }
-        let base = crate::elab::lean_meta::cache_dir().join("toolchains").join(&name);
-        if !base.join("modules.txt").is_file() { fail(&format!("no base dependency set for {TOOLCHAIN} at {}", base.display())); }
+        let base = toolchain_set();
+        use_toolchain(&base);
         let state = dir.join(".lake/leap");
         std::fs::create_dir_all(&state).unwrap_or_else(|e| fail(&format!("{}: {e}", state.display())));
         Workspace { dir, prefix, base, state }
@@ -112,7 +135,16 @@ impl Workspace {
         let _ = std::fs::remove_file(&path);
         let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string()];
         args.extend(targets.iter().cloned());
-        if run_program(&resolver(&self.base), "LakeOptions", &args, &self.dir) != 0 { std::process::exit(1); }
+        // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
+        let leap = std::env::current_exe().expect("this executable");
+        let resolver = resolver(&self.base);
+        // Lake's configuration caches (`.lake/config/N/lakefile.olean`) carry the toolchain's githash in their trace:
+        // with the resolver's key there (Lake's `LEAN_GITHASH`), the resolver imports only the caches it wrote and
+        // elaborates a lakefile whose cache another toolchain wrote, stock's included.
+        let key = resolver.parent().and_then(Path::file_name).expect("the resolver's key").to_string_lossy();
+        // SAFETY: the command line's process has one thread; what it starts inherits the environment.
+        unsafe { std::env::set_var("LEAN_GITHASH", format!("leap-{key}")); }
+        if run_main(&resolver, "LakeOptions", &args, &leap, &self.dir) != 0 { std::process::exit(1); }
         Plan::load(&path)
     }
 
@@ -170,19 +202,15 @@ impl Workspace {
         self.state.join("set")
     }
 
-    /// The executable `exe`'s file: it runs the root's `main` from the workspace's set with its arguments.
-    fn launcher(&self, exe: &crate::build::plan::Exe, plan: &Plan) {
-        use std::os::unix::fs::PermissionsExt;
-        let name = plan.targets.iter().find(|t| t.exe.as_ref().is_some_and(|e| e.root == exe.root)).expect("the executable's target").target.clone();
-        let file = self.dir.join(&exe.file);
-        let quote = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
-        // This binary, run as `leap`.
-        let leap = std::env::current_exe().expect("this executable");
-        let script = format!("#!/usr/bin/env bash\nexec {} run-main {} {} \"$@\"\n", quote(&leap.display().to_string()),
-            quote(&self.set().display().to_string()), quote(&exe.root));
-        std::fs::create_dir_all(file.parent().expect("the executable's directory")).expect("create the executable's directory");
-        std::fs::write(&file, script).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("make the executable executable");
+    /// The executable `exe`'s file: a program executable (`crate::launch`) that runs the root's `main` from the
+    /// workspace's set with its arguments, on the toolchain's base set.
+    fn launcher(&self, exe: &crate::build::plan::Exe) {
+        let modules = std::fs::read_to_string(self.set().join("modules.txt"))
+            .unwrap_or_else(|e| fail(&format!("{}: {e}", self.set().join("modules.txt").display())));
+        let toolchain = crate::build::deps::DependencySet::load(&self.base);
+        let runtime = std::env::current_exe().expect("this executable").display().to_string();
+        crate::launch::write_executable(&self.dir.join(&exe.file), &crate::launch::Payload {
+            runtime, toolchain: crate::artifact::hex(&toolchain.key()), root: exe.root.clone(), modules });
     }
 }
 
@@ -308,16 +336,11 @@ fn built_modules(out: &Path) -> Vec<(String, crate::artifact::Hash)> {
     }).collect()
 }
 
-/// `leap-elab run-main SET MODULE [ARG…]`: module MODULE's `main` run from the dependency set SET with the arguments
-/// ARG…, in the current directory ([`run_program`]).
-pub fn run_main(set: &Path, module: &str, args: &[String]) -> i32 {
-    run_program(set, module, args, &std::env::current_dir().expect("the current directory"))
-}
-
 /// Module `module`'s `main` run from the dependency set `set` with the arguments `args` in the directory `cwd`, as its
-/// executable runs: the build of a module that imports `module` alone over `set` runs it (`--run-main`), `module` from
-/// its artifact. The program's output, then its exit status; standard input is the program's.
-fn run_program(set: &Path, module: &str, args: &[String], cwd: &Path) -> i32 {
+/// executable `app` runs (`IO.appPath`): the build of a module that imports `module` alone over `set` runs it
+/// (`--run-main`), `module` from its artifact. The program's output, then its exit status; standard input is the
+/// program's.
+pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path) -> i32 {
     let dir = std::env::temp_dir().join(format!("leap-run-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create the run's directory");
     // The program's module, named apart from every workspace's (`Leap` names leap's own).
@@ -330,7 +353,8 @@ fn run_program(set: &Path, module: &str, args: &[String], cwd: &Path) -> i32 {
     std::fs::write(dir.join("plan.json"), plan.to_string()).expect("write the run's plan");
     let out = dir.join("build");
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
-    build.arg("build").arg("--plan").arg(dir.join("plan.json")).arg(set).arg(&out).arg("Leap.RunMain").arg("--run-main").args(args);
+    build.arg("build").arg("--plan").arg(dir.join("plan.json")).arg(set).arg(&out).arg("Leap.RunMain").arg("--app-path").arg(app)
+        .arg("--run-main").args(args);
     quiet_build(build.current_dir(cwd).stdin(Stdio::inherit()), &out, &dir.join("build.log"));
     let row: serde_json::Value = serde_json::from_str(std::fs::read_to_string(out.join("status.jsonl")).expect("the run's status").trim())
         .expect("the run's status row");

@@ -30,31 +30,29 @@ theorem rawInterpret_ctxLam (D : CodeAssignment E ℓ) {Γ : CtxCat E ℓ}
 variable {ι : IndSig} {η : Head ζ (.inductive ι)} {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
 
 theorem recursor_unfold (D : CodeAssignment E ℓ) (hd : RecDecl E η ls l)
-    (s : Fin ι.nsorts) :
+    (s : ι.SortIdx) :
     recursor D hd s =
-      RawFamily.ctxLam D (fun Γ e _ => rawInterpret D Γ e) (CtxCat.nil E ℓ) _ hd.block.recrTele
-        (recrTele_headRank_lt η ls s)
+      RawFamily.ctxLam D (fun Γ e _ => rawInterpret D Γ e) (CtxCat.nil E ℓ) _
+        (hd.block.allRecrTele s) (recrTele_headRank_lt η ls s)
         (recursorBody D (fun Γ e _ => rawInterpret D Γ e) hd (recursor D hd) s) :=
   congrFun (recursorWith_unfold D _ hd).symm s
 
 theorem recursorHyp_eq (D : CodeAssignment E ℓ) (hd : RecDecl E η ls l) (hrel : l.rel = true)
-    (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
-    (f : Fin (ι.ctors s c).nrecFields) :
+    (s : ι.SortIdx) (c : Fin (ι.allNctors s))
+    (f : Fin (ι.allCtorNIhs s c)) :
     recursorHyp D (fun Γ e _ => rawInterpret D Γ e) hd (recursor D hd) s c f =
       RawFamily.ctxLam D (fun Γ e _ => rawInterpret D Γ e) (CtxCat.recr hd s) _
-        (((RecTyping.generic hd s).block.ctors s c).fieldTele rfl
-          (CtxCat.recr hd s).as.wf (RecTyping.generic hd s).param)
-        (fieldTele_headRank_lt (CtxCat.recr hd s) (fun p => .var (RecrBinder.param p).resolve)
+        ((RecTyping.generic hd s).block.allFieldTele s c (CtxCat.recr hd s).as.wf
+          (RecTyping.generic hd s).param)
+        (allFieldTele_headRank_lt (CtxCat.recr hd s) (fun p => .var (RecrBinder.param p).resolve)
           (fun _ => Expr.headRank_var_le _) s c)
-        (rawInterpret D (CtxCat.ctorFields (RecTyping.generic hd s).toIndData s c)
-          ((CtorInstance.generic (RecTyping.generic hd s).toIndData s c).ih l
-            (fun t => ((Expr.var (RecrBinder.motive t).resolve).wkN (ι.ctors s c).nfields).wkN
-              (ι.ctors s c).nrecFields)
-            (fun t c₁ => ((Expr.var (RecrBinder.case t c₁).resolve).wkN (ι.ctors s c).nfields).wkN
-              (ι.ctors s c).nrecFields) f)) := by
-  rw [CtorInstance.generic_ih_eq_lam, rawInterpret_ctxLam D _ (fieldTelescope_wf _ s c f)
-      (fieldTelescope_headRank_lt _ (fun _ => Expr.headRank_var_le _) s c f),
-    rawInterpret_recr D ((RecTyping.generic hd s).toRecData.ihTyping s c f) hrel]
+        (rawInterpret D (CtxCat.allCtorFields (RecTyping.generic hd s).toIndData s c)
+          (genericIH (RecTyping.generic hd s).toIndData l
+            (fun t => .var (RecrBinder.motive t).resolve)
+            (fun t c₁ => .var (RecrBinder.case t c₁).resolve) s c f)) := by
+  rw [genericIH_eq_lam, rawInterpret_ctxLam D _ (allFieldTelescope_wf _ s c f)
+      (allFieldTelescope_headRank_lt _ (fun _ => Expr.headRank_var_le _) s c f),
+    rawInterpret_recr D ((RecTyping.generic hd s).toRecData.allIhTyping s c f) hrel]
   rfl
 
 end Metalean.CoherentShape
