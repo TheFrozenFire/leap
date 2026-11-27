@@ -7150,7 +7150,35 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_leve
         let (all, exported, meta) = unsafe { (*ctor_scalar(import, 1, 0) != 0, *ctor_scalar(import, 1, 1) != 0, *ctor_scalar(import, 1, 2) != 0) };
         list.push((native_name(&mut rt.host, module), exported, all, meta));
     }
-    let key = (list, level == OLeanLevel::Private, trust_level, load_exts);
+    // As Lean's `withImporting` runs the import: with the importing flag set, and the initializers' permission
+    // (`enableInitializersExecution`) used up, whatever the import's outcome.
+    let refs = [super::fun(rt, "_private.Lean.ImportingFlag.0.Lean.importingRef"),
+        super::fun(rt, "_private.Lean.ImportingFlag.0.Lean.runInitializersRef")]
+        .map(|f| rt.call(f, &[]).map(|r| unsafe { Obj::<Any>::from_raw(r as O) }));
+    let [importing, run_initializers] = refs;
+    let (importing, run_initializers) = (importing?, run_initializers?);
+    let enabled = unsafe {
+        let v = read_ref(run_initializers.borrow().raw(), false);
+        let enabled = unbx(v) != 0;
+        dec(v);
+        enabled
+    };
+    if load_exts && !enabled {
+        return fail("`enableInitializersExecution` must be run before calling `importModules (loadExts := true)`".into());
+    }
+    lean_rt::prims::sys::ref_set(rt, importing.borrow().raw(), bx(1))?;
+    let result = import_root_of(rt, (list, level == OLeanLevel::Private, trust_level, load_exts), opts);
+    lean_rt::prims::sys::ref_set(rt, importing.borrow().raw(), bx(0))?;
+    lean_rt::prims::sys::ref_set(rt, run_initializers.borrow().raw(), bx(0))?;
+    match result? {
+        Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(unsafe { Obj::from_raw(env) })),
+        Err(message) => fail(message),
+    }
+}
+
+/// The environment of import root `key` (`import_modules`): its context's again, or a new root's; an import Lean
+/// reports as an error, as its message.
+fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) -> R<Result<O, String>> {
     let env = match realize::reused_import_root(rt, &key, opts)? {
         Some(env) => env,
         None => {
@@ -7162,11 +7190,11 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_leve
                 Ok(r) => r,
                 Err(crate::core::ImportRootError::Unknown(m)) => {
                     let m = rt.elab().m.st_ref().names.display(m);
-                    return fail(format!("unknown module '{m}': not among the build's modules"));
+                    return Ok(Err(format!("unknown module '{m}': not among the build's modules")));
                 }
                 Err(crate::core::ImportRootError::Current(m)) => {
                     let m = rt.elab().m.st_ref().names.display(m);
-                    return fail(format!("importModules: the imports reach {m}, the module the program is"));
+                    return Ok(Err(format!("importModules: the imports reach {m}, the module the program is")));
                 }
             };
             let names = |rt: &mut Rt<H<C>>, v: &[(Name, bool)]| -> Vec<(String, bool)> {
@@ -7176,7 +7204,7 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_leve
             realize::import_root_environment(rt, root, import_root.environment, &view, &order, key, opts)?
         }
     };
-    Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(unsafe { Obj::from_raw(env) }))
+    Ok(Ok(env))
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {

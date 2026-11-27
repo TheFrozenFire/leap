@@ -14,8 +14,8 @@ def programOwnName : Nat := 1
 /-- info: (true, false) -/
 #guard_msgs in
 #eval show IO Unit from do
-  enableInitializersExecution
   let unloaded ← importModules #[{ module := `Lean.Meta.Instances }] {}
+  enableInitializersExecution
   let loaded ← importModules (loadExts := true) #[{ module := `Lean.Meta.Instances }] {}
   IO.println ((Meta.instanceExtension.getState unloaded).instanceNames.isEmpty,
     (Meta.instanceExtension.getState loaded).instanceNames.isEmpty)
@@ -30,7 +30,8 @@ def programOwnName : Nat := 1
 /-- info: ([], true) -/
 #guard_msgs in
 #eval show IO Unit from do
+  enableInitializersExecution
   let env ← importModules (loadExts := true) #[{ module := `Lean }] {}
   let inputCtx := Parser.mkInputContext "def leapFoo := 1\ntheorem leapFooEq : leapFoo = 1 := rfl\n" "<input>"
-  let s ← IO.processCommands inputCtx {} (Elab.Command.mkState env {} {})
+  let s ← Elab.IO.processCommands inputCtx {} (Elab.Command.mkState env {} {})
   IO.println ((← s.commandState.messages.toList.mapM (·.toString)), s.commandState.env.contains `leapFoo)
