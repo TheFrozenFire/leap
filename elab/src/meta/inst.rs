@@ -11,7 +11,8 @@ use smallvec::SmallVec;
 pub struct Caches {
     pub whnf: super::termcache::TermCache<Expr>,
     pub diagnostic_whnf: super::termcache::DiagnosticWhnf,
-    pub infer: FxHashMap<Expr, Expr>,
+    /// Inferred types by term and whether `inferType`'s transparency is `all` (at least `default` otherwise).
+    pub infer: FxHashMap<(Expr, bool), Expr>,
     pub const_type: FxHashMap<(Name, Levels), Expr>,
     pub const_value: FxHashMap<(Name, Levels), Expr>,
     /// The inductive head of the major binder in a recursor telescope.

@@ -45,7 +45,8 @@ impl<C: Core> Elab<C> {
         let info = using.filter(|_| self.info.enabled).map(|(using_tk, _)| {
             let span = Syntax::node(self.k.null, vec![stx.arg(0), using_tk.clone()]);
             let before = crate::tactic_dump::selected(&span).then(|| crate::tactic_dump::goals(self, &[g]));
-            (span, g, before)
+            let state = super::info_tree::TacticState::capture(&mut self.m, vec![g]);
+            (span, state, before)
         });
         let initial_goal = g;
         let (target, stats) = self.simp_goal(ctx, g, true, &[], SimpStats::default())?;
@@ -54,10 +55,10 @@ impl<C: Core> Elab<C> {
             return Ok(SimpStats::default());
         };
         goals[0] = g;
-        if let Some((span, initial, dump_before)) = info {
+        if let Some((span, before, dump_before)) = info {
             let info = Info::Tactic {
                 elaborator: Elaborator::TacticKind(stx.kind()), stx: span,
-                goals_before: vec![initial], goals_after: vec![g],
+                before, after: super::info_tree::TacticState::capture(&mut self.m, vec![g]),
             };
             if let Some(before) = dump_before {
                 let after = crate::tactic_dump::goals(self, &[g]);
