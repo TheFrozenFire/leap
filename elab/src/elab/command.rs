@@ -1425,7 +1425,7 @@ impl<C: Core> Elab<C> {
         command_lctx: crate::meta::Ctx, before_aux: usize,
     ) -> R<()> {
         let name = names[0];
-        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = block;
+        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters, section_lctx } = block;
         self.commit_aux_since(before_aux)?;
         let block = if coinductive { self.flat_inductive(block)? } else { block };
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
@@ -1529,7 +1529,7 @@ impl<C: Core> Elab<C> {
         self.enable_inductive_realizations(realization_names)?;
         self.set_exporting(command_view);
         if coinductive {
-            self.elab_coinductive(cmds, &users, &types, &attrs, exported)?;
+            self.elab_coinductive(cmds, &users, &types, &attrs, exported, section_lctx)?;
             return self.postprocess_inductives(cmds, users, attrs);
         }
         if ds.iter().any(|d| d.kind() != self.k.structure && d.arg(5).nargs() > 0) {
