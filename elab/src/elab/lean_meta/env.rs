@@ -5497,11 +5497,11 @@ fn persistent_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
     Ok(rt.host.exts.persistent_descriptor(pexts.0, i))
 }
 
-/// The state of extension `ext` among the IR extension states (`irBaseExts`): its initial state with each imported
-/// module's entries in its IR data (`setImportedEntries` on the IR data, read by `getModuleIREntries`).
-fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
+/// The state of extension `ext` among the IR extension states (`irBaseExts`) of module `module`'s environment: its
+/// initial state with each imported module's entries in its IR data (`setImportedEntries` on the IR data, read by
+/// `getModuleIREntries`).
+fn ir_state<C: Core>(rt: &mut Rt<H<C>>, module: Name, ext: O) -> R<O> {
     let i = ext_idx(ext);
-    let module = rt.elab().module;
     if let Some(s) = rt.host.exts.ir_states.get(&(module.0, i)) {
         return Ok(s.0);
     }
@@ -5649,7 +5649,11 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
 fn state_from_array<C: Core>(rt: &mut Rt<H<C>>, ext: O, exts: O) -> R<State> {
     if !is_scalar(exts) && unsafe { tag(exts) } == EXTERNAL {
         match unsafe { external_kind(exts) } {
-            K_IR_EXTS => return Ok(State::retain(ir_state(rt, ext)?)),
+            // The IR states of the environment's context, by its module (`frozen_kernel`).
+            K_IR_EXTS => {
+                let module = realize::context_module(rt, unsafe { external_data(exts) });
+                return Ok(State::retain(ir_state(rt, module, ext)?));
+            }
             K_SERVER_EXTS => return server_state(rt, ext, unsafe { external_data(exts) }),
             _ => {}
         }

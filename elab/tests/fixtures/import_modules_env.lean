@@ -23,6 +23,6 @@ def programOwnName : Nat := 1
 /-- info: true -/
 #guard_msgs in
 #eval show IO Unit from do
-  match ← (importModules #[{ module := `CompPoly }] {}).toBaseIO with
+  match ← (importModules #[{ module := `AeneasMeta }] {}).toBaseIO with
   | .ok _ => IO.println false
   | .error _ => IO.println true

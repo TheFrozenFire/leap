@@ -425,6 +425,11 @@ pub(super) fn active_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> Op
     (context.module == module).then(|| State(frozen_environment(rt, id, context.template.0, context.epoch)))
 }
 
+/// The module of context `id`'s environments: the build's current one for none (0).
+pub(super) fn context_module<C: Core>(rt: &mut Rt<H<C>>, id: usize) -> Name {
+    if id == 0 { rt.elab().module } else { rt.host.exts.realizations.context(id).module }
+}
+
 /// Whether context `id` is of an import root's environment ([`import_root_environment`]): the root's own, or a branch
 /// Lean code made of it, of the root's module.
 pub(super) fn in_import_root<C: Core>(rt: &Rt<H<C>>, id: usize) -> bool {
@@ -713,6 +718,8 @@ fn frozen_kernel<C: Core>(rt: &mut Rt<H<C>>, id: usize, kenv: O, epoch: usize) -
         ctor_set(kcopy, 2, rt.host.exts.realizations.modules(id));
         dec(ctor_get(kcopy, 3));
         ctor_set(kcopy, 3, rt.host.exts.version_object(FROZEN | id));
+        dec(ctor_get(kcopy, 4));
+        ctor_set(kcopy, 4, alloc_external(K_IR_EXTS, id));
         kcopy
     }
 }

@@ -181,7 +181,7 @@ fn import_env_takes_declarations_of_its_own() {
 /// and an import of the importing module itself is an error.
 #[test]
 fn import_modules_is_the_environment_of_its_imports() {
-    check_project(&[("CompPoly", include_str!("fixtures/import_modules_env.lean"))]);
+    check_project(&[("AeneasMeta", include_str!("fixtures/import_modules_env.lean"))]);
 }
 
 /// An attribute's handler that adds a declaration under `Elab.async := false` gets the kernel's refusal as an exception
