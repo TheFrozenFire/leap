@@ -15,14 +15,19 @@ elab "epoch_add " n:ident : tactic => do
 /-- Lean code around native work that backtracks: what it sees and adds after the native `first`. -/
 elab "epoch_around " n:ident t:tacticSeq : tactic => do
   evalTactic t
-  if (← getEnv).contains `epochDropped then throwError "sees a constant of the alternative `first` dropped"
+  let env ← getEnv
+  for suffix in ["dropped", "droppedB", "droppedC"] do
+    let dropped := Name.str n.getId.getPrefix suffix
+    if env.contains dropped then throwError "sees a constant of the alternative `first` dropped"
   addDecl (natDecl n.getId 2)
 
+-- The theorem body can add declarations under the theorem's prefix.
 theorem epochDropping : True := by
-  epoch_around epochKept (first | (epoch_add epochDropped; fail) | skip)
+  epoch_around epochDropping.kept (first | (epoch_add epochDropping.dropped; fail) | skip)
   trivial
 
 theorem epochDroppingTwice : True := by
-  epoch_around epochKept2 (first | (epoch_add epochDropped; fail) | (epoch_add epochDroppedB; fail) | skip)
-  epoch_around epochKept3 (first | (epoch_add epochDroppedC; fail) | skip)
+  epoch_around epochDroppingTwice.kept
+    (first | (epoch_add epochDroppingTwice.dropped; fail) | (epoch_add epochDroppingTwice.droppedB; fail) | skip)
+  epoch_around epochDroppingTwice.keptAgain (first | (epoch_add epochDroppingTwice.droppedC; fail) | skip)
   trivial

@@ -4167,6 +4167,9 @@ def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarA
 
 def bodyInfo (stx : Syntax) (value? : Option Expr) : Elab.Info := Term.mkBodyInfo stx value?
 
+def asyncBodyInfo (stx : Syntax) : Elab.Info :=
+  .ofCustomInfo { stx, value := Dynamic.mk (α := Term.AsyncBodyInfo) {} }
+
 def coeExpansionInfo (stx : Syntax) (decls : Array Name) : Elab.Info :=
   .ofCustomInfo { stx, value := Dynamic.mk (Term.CoeExpansionTrace.mk decls.toList) }
 

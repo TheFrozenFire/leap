@@ -44,6 +44,7 @@ pub struct Fns {
     error_name_info: u32,
     fvar_alias_info: u32,
     body_info: u32,
+    async_body_info: u32,
     unused_simp_args_info: u32,
     coe_expansion_info: u32,
     command_ctx: u32,
@@ -84,6 +85,7 @@ impl Fns {
             error_name_info: f("Leap.errorNameInfo"),
             fvar_alias_info: f("Leap.fvarAliasInfo"),
             body_info: f("Leap.bodyInfo"),
+            async_body_info: f("Leap.asyncBodyInfo"),
             unused_simp_args_info: f("Leap.unusedSimpArgsInfo"),
             coe_expansion_info: f("Leap.coeExpansionInfo"),
             command_ctx: f("Leap.commandCtx"),
@@ -689,6 +691,10 @@ impl Conv {
                 let stx = self.syntax(rt, stx);
                 let value = self.opt_term(rt, *value)?;
                 call(rt, f.body_info, &[stx as u64, value as u64])
+            }
+            Info::AsyncBody { stx } => {
+                let stx = self.syntax(rt, stx);
+                call(rt, f.async_body_info, &[stx as u64])
             }
             Info::CoeExpansion { stx, declarations } => {
                 let stx = self.syntax(rt, stx);

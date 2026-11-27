@@ -190,6 +190,9 @@ pub struct Handles {
     pub fvar_decl: FxHashMap<u32, Obj>,
     pub mvar_name: FxHashMap<u32, O>,
     pub mvar_of: FxHashMap<NameKey, u32>,
+    /// Whether the declaration's synchronizations took up a value Lean code assigned to a metavariable: until one
+    /// has, no term Lean code instantiates can hold a value of its own whose identity Lean's `instantiateMVars` keeps.
+    pub lean_assigned_values: bool,
     pub lmvar_name: FxHashMap<u32, O>,
     pub lmvar_of: FxHashMap<NameKey, u32>,
     /// The engine's universe metavariables in the order the running Lean task first named them, and those it named.
@@ -323,6 +326,7 @@ impl Handles {
         crate::shared::clear_map(&mut self.fvar_decl);
         crate::shared::clear_map(&mut self.mvar_name);
         crate::shared::clear_map(&mut self.mvar_of);
+        self.lean_assigned_values = false;
         crate::shared::clear_map(&mut self.lmvar_name);
         crate::shared::clear_map(&mut self.lmvar_of);
         crate::shared::clear_vec(&mut self.lmvar_log);
