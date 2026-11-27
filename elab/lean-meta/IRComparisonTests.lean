@@ -124,3 +124,19 @@ run_meta do
     throwError "permuting independent inputs of a repeated cast changed canonical IR"
   if canonicalBody (repeatedCastDecl false) == canonicalBody (repeatedCastDecl true true) then
     throwError "a release moved before the last cast of its input"
+
+run_meta do
+  let a : Param := ⟨⟨1⟩, false, .tobject⟩
+  let b : Param := ⟨⟨2⟩, false, .tobject⟩
+  let p : Param := ⟨⟨3⟩, false, .tobject⟩
+  let q : Param := ⟨⟨4⟩, false, .tobject⟩
+  let j : JoinPointId := ⟨5⟩
+  let ret := FnBody.ret .erased
+  let jump := FnBody.jmp j #[.var a.x, .var b.x]
+  let canon (dest : FnBody) :=
+    canonicalBody (.fdecl `joinReleases #[a, b] .void (.jdecl j #[p, q] dest jump) {})
+  let original := canon (.del p.x (.del q.x ret))
+  unless original == canon (.del q.x (.del p.x ret)) do
+    throwError "reordering releases changed the jump's parameter order"
+  if original == canon (.dec p.x 1 true false (.del q.x ret)) then
+    throwError "a decrement and a deletion compared equal"

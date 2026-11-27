@@ -4444,14 +4444,13 @@ private def usesExpr (acc : Uses) : IR.Expr → Uses
   | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => useVar acc x
   | .lit _ => acc
 
-/-- The variables used by the body outside increment and decrement instructions,
-in first-use order. -/
+/-- The variables used outside ownership instructions, in first-use order. -/
 private partial def usesBody (acc : Uses) : FnBody → Uses
   | .vdecl _ _ e b => usesBody (usesExpr acc e) b
   | .jdecl _ _ v b => usesBody (usesBody acc v) b
   | .set x _ y b => usesBody (useArg (useVar acc x) y) b
-  | .setTag x _ b | .del x b => usesBody (useVar acc x) b
-  | .inc _ _ _ _ b | .dec _ _ _ _ b => usesBody acc b
+  | .setTag x _ b => usesBody (useVar acc x) b
+  | .inc _ _ _ _ b | .dec _ _ _ _ b | .del _ b => usesBody acc b
   | .uset x _ y b | .sset x _ _ y _ b => usesBody (useVar (useVar acc x) y) b
   | .case _ x _ cs => cs.foldl (init := useVar acc x) fun acc c => match c with
     | .ctor _ b | .default b => usesBody acc b
@@ -4459,26 +4458,32 @@ private partial def usesBody (acc : Uses) : FnBody → Uses
   | .jmp _ ys => ys.foldl useArg acc
   | .unreachable => acc
 
-private abbrev RCUses := Std.HashMap Nat (List (Nat × Nat × Bool × Bool))
+private inductive OwnershipKind where
+  | inc | dec | del
+  deriving BEq, Ord
 
-/-- Record the runs of consecutive increments or decrements that use each parameter,
-including the operation's count and flags. The run index is independent of the order
+private abbrev RCUses := Std.HashMap Nat (List (Nat × OwnershipKind × Nat × Bool × Bool))
+
+/-- Record the runs of ownership instructions that use each parameter, including each
+operation's kind, count and flags. The run index is independent of the order
 of the operations within the run. -/
 private partial def rcUses (track : Nat → Bool) (b : FnBody) (previous : Option Bool := none) :
     StateM (Nat × RCUses) Unit := do
   match b with
-  | .inc x n c p b => visit true x n c p b
-  | .dec x n c p b => visit false x n c p b
+  | .inc x n c p b => visit .inc x n c p b
+  | .dec x n c p b => visit .dec x n c p b
+  | .del x b => visit .del x 0 false false b
   | .jdecl _ _ v b =>
     rcUses track v
     rcUses track b
   | .case _ _ _ alts => alts.forM fun alt => rcUses track alt.body
   | b => unless b.isTerminal do rcUses track b.body
 where
-  visit (increment : Bool) (x : VarId) (n : Nat) (c p : Bool) (next : FnBody) : StateM (Nat × RCUses) Unit := do
+  visit (kind : OwnershipKind) (x : VarId) (n : Nat) (c p : Bool) (next : FnBody) : StateM (Nat × RCUses) Unit := do
     let (run, uses) ← get
+    let increment := kind == .inc
     let run := if previous == some increment then run else run + 1
-    let uses := if track x.idx then uses.insert x.idx ((run, n, c, p) :: (uses[x.idx]?.getD [])) else uses
+    let uses := if track x.idx then uses.insert x.idx ((run, kind, n, c, p) :: (uses[x.idx]?.getD [])) else uses
     set (run, uses)
     rcUses track next (some increment)
 
@@ -4631,8 +4636,7 @@ private structure JoinTies where
   groups : Array (Nat × Nat)
   jumps : Array (Array Arg) := #[]
 
-/-- Equal contiguous slots after `paramOrder`, restricted to parameters used only by reference
-counting. These slots must have the same IR type, borrow flag, and operations in every run. -/
+/-- Contiguous ownership-only slots tied by `paramOrder`. -/
 private def tiedParams (xs : Array Param) (v : FnBody) : Array (Nat × Nat) := Id.run do
   if xs.size < 2 then return #[]
   let uses := usesBody {} v
