@@ -248,6 +248,10 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     let snap = deps.join("snap");
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
     let _cache_lease = deps_snapshot(&set, &snap, cache_source);
+    // `leap build`'s cache of module artifacts across builds, from which a plan's build takes the modules it has; a
+    // program's run builds its one module afresh.
+    let cache = (matches!(inputs, super::Inputs::Plan { .. }) && run_main.is_none()).then(super::user_cache::UserCache::open);
+    let set_hashes: Vec<crate::artifact::Hash> = set.modules.iter().map(|m| m.hash).collect();
     startup_phase("dependency snapshot", &mut phase);
     // The dependencies' environment is their dependency set's.
     let base = set.key();
@@ -494,6 +498,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         let cycles_start = [crate::instr::cycles_with_threads(), crate::instr::background_cycles()];
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
+        // Whether the module came from the user's cache.
+        let mut from_cache = false;
         let prior_fault = failure.and_then(|f| f.build.as_ref().or(f.stand_in.as_ref()));
         let cached_stand_in = cached.as_ref().filter(|r| r["standIn"] == true);
         let s = if let Some(j) = blocker {
@@ -513,24 +519,50 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         } else if layout.sourceless[k] {
             Status::Failed { stage: "stand-in", command: None, line: None, kind: None, reason: "a probe's import without source: stock's".into() }
         } else {
-            recovery.enter(m, Phase::Build);
-            // Messages Lean code logged outside a module's commands are not the module's.
-            drop(cx.e.take_module_messages());
             let settings = settings.remove(m);
-            let s = module(&mut cx, &layout.files[k], m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), &mut stages);
-            cx.e.leave_local_simp_scope(0);
-            // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
-            let msgs = cx.e.take_module_messages();
-            if !msgs.is_empty() {
-                std::fs::write(cx.out.join(format!("{m}.messages")), msgs.join("\n") + "\n").expect("module messages");
+            // The module's key in the user's cache, and the cache's artifact of it.
+            let key = cache.as_ref().map(|_| {
+                let source = std::fs::read(&layout.files[k]).unwrap_or_default();
+                let imports: Vec<crate::artifact::Hash> = layout.imports[k].iter()
+                    .map(|&(j, _)| if j < layout.deps { set_hashes[j] } else { cx.artifacts.hash(j) }).collect();
+                super::user_cache::UserCache::key(m, &source, settings.as_deref().map_or("", |raw| raw.get()), &imports)
+            });
+            let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| cache.lookup(key, &cx.artifacts.dir));
+            let restored = hit.filter(|entry| {
+                recovery.enter(m, Phase::Restore);
+                let restored = super::checkpoint::restore_artifact(&mut cx, k, m, &entry.artifact).is_some();
+                recovery.leave();
+                restored
+            });
+            if let Some(entry) = restored {
+                if !entry.messages.is_empty() {
+                    std::fs::write(cx.out.join(format!("{m}.messages")), &entry.messages).expect("module messages");
+                }
+                from_cache = true;
+                Status::Built { compared: None }
+            } else {
+                recovery.enter(m, Phase::Build);
+                // Messages Lean code logged outside a module's commands are not the module's.
+                drop(cx.e.take_module_messages());
+                let s = module(&mut cx, &layout.files[k], m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), &mut stages);
+                cx.e.leave_local_simp_scope(0);
+                // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
+                let msgs = cx.e.take_module_messages();
+                let messages = if msgs.is_empty() { String::new() } else { msgs.join("\n") + "\n" };
+                if !messages.is_empty() {
+                    std::fs::write(cx.out.join(format!("{m}.messages")), &messages).expect("module messages");
+                }
+                if let (Some(cache), Some(key), Status::Built { .. }) = (&cache, &key, &s) {
+                    cache.record(key, &cx.artifacts.hash(k), &messages, &cx.artifacts.dir);
+                }
+                // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
+                if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
+                    && matches!(s, Status::Built { .. } | Status::Incompatible { .. })
+                {
+                    run_module_main(&mut cx, m, args, &rerun);
+                }
+                s
             }
-            // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
-            if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
-                && matches!(s, Status::Built { .. } | Status::Incompatible { .. })
-            {
-                run_module_main(&mut cx, m, args, &rerun);
-            }
-            s
         };
         held.present[k] = matches!(s, Status::Built { .. });
         // A build with no stock reference stands nothing in: a module that failed is discarded, and its importers are
@@ -599,6 +631,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             Status::Blocked { by } => json!({"module": m, "status": "blocked", "by": by}),
         };
         let mut line = line;
+        if from_cache { line["cached"] = json!(true); }
         held.on_stand_ins[k] = upstream || matches!(stood_in, Some(None));
         if let Some(r) = stood_in {
             line["standIn"] = match r {
