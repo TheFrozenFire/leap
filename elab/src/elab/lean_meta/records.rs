@@ -169,8 +169,10 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
             call(rt, "Leap.simpUnfoldEntries", None, args, true)?
         }
         Record::SimpThm { set, thm, proof, level_params, inv, keys: ks, priority, post, perm, rfl, scope } => {
+            // `mkSimpTheoremCore`'s `backwardRfl`: a `rfl` proof, or a proof by a `@[backward_defeq]` theorem.
+            let backward_rfl = *rfl || proof.is_some_and(|p| rt.elab().m.info().backward_defeq.contains(&p));
             let args = vec![nm(rt, *set), opt(rt, *thm), opt(rt, *proof), names(rt, level_params), keys(rt, ks)?,
-                nat(*priority), A::B(*post), A::B(*perm), A::B(*inv), A::B(*rfl), opt(rt, *scope)];
+                nat(*priority), A::B(*post), A::B(*perm), A::B(*inv), A::B(*rfl), A::B(backward_rfl), opt(rt, *scope)];
             call(rt, "Leap.simpThmEntries", Some(env), args, true)?
         }
         Record::GrindCases { set, cases, eager, scope } => grind(rt, env, *set, 0, *cases, *eager, bx(0), Vec::new(), &[], *scope)?,

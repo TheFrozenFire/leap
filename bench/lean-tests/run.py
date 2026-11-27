@@ -41,13 +41,16 @@ class Pile(NamedTuple):
     and whether a file's test is its `main`'s run (compile, compile_bench: the binary `lean --c` and `leanc` make, then
     `lean --run`, each with the shell arguments, exit status and environment of the file's `.init.sh`, its output
     checked), rather than its elaboration's messages. A pile of `cases` (docparse: `*.txt`) has one program,
-    `run_test.lean` (PROGRAM), and a test per case file: `lean --run run_test.lean CASE`, its output checked."""
+    `run_test.lean` (PROGRAM), and a test per case file: `lean --run run_test.lean CASE`, its output checked. A pile of
+    `packages` (pkg) has a Lake package per directory, its test the package's own run_test.sh: Lake builds and runs it
+    (lake-shim.py, for ours)."""
     path: str
     exit: int
     options: dict
     root: bool
     runs: bool
     cases: str | None = None
+    packages: bool = False
 
 
 COMMON = {'printMessageEndPos': True, 'linter.all': False, 'Elab.inServer': True}
@@ -63,6 +66,18 @@ PILES = {
     'compile': Pile('tests/compile', 0, RUN, False, True),
     'compile_bench': Pile('tests/compile_bench', 0, RUN, False, True),
     'docparse': Pile('tests/docparse', 0, {'linter.all': False}, False, True, '*.txt'),
+    'pkg': Pile('tests/pkg', 0, {}, False, True, packages=True),
+}
+# The packages of tests/pkg the lane leaves out, with the reason (README.md).
+PKG_EXCLUDED = {
+    'mod_clash': 'tests Lake\'s dependency resolution', 'ver_clash': 'tests Lake\'s dependency resolution',
+    'def_clash': 'a workspace of several packages, which the lane builds one package at a time',
+    'rebuild': 'tests Lake\'s rebuild detection', 'setup': 'tests `lean --setup`', 'path with spaces': 'tests Lake on paths',
+    'con-leche': 'an external kernel checker', 'con-ron': 'an external kernel checker', 'lean4lean': 'an external kernel checker',
+    'nanoda': 'an external kernel checker', 'leanchecker': 'the leanchecker tool',
+    'user_plugin': 'a native plugin loaded into `lean`',
+    'signal': 'excluded by Lean\'s suite (flaky)', 'test_extern': 'excluded by Lean\'s suite (flaky)',
+    'user_ext': 'excluded by Lean\'s suite (nondeterministic)',
 }
 # A case pile's program.
 PROGRAM = 'run_test'
@@ -76,8 +91,8 @@ def pile_dir(d):
 
 
 def test_file(d, name):
-    """Test NAME's file in pile `d`: a case pile's case file NAME, else NAME.lean."""
-    return pile_dir(d) / (name if PILES[d].cases else f'{name}.lean')
+    """Test NAME's file in pile `d`: a package pile's package directory, a case pile's case file NAME, else NAME.lean."""
+    return pile_dir(d) / (name if PILES[d].cases or PILES[d].packages else f'{name}.lean')
 
 
 def test_rel(d, name):
@@ -98,6 +113,8 @@ def lakefile():
     """The test checkout's lakefile.toml: a library per pile, with the runner's options for its files."""
     out = ['name = "leanTests"']
     for d, pile in PILES.items():
+        if pile.packages:
+            continue
         opts = pile.options
         # Bare dotted keys: Lake reads `linter.all` as the option's hierarchical name (a quoted key is one component).
         table = ', '.join(f'{k} = {str(v).lower()}' for k, v in opts.items())
@@ -105,7 +122,6 @@ def lakefile():
     return '\n'.join(out) + '\n'
 # The directories of tests/ the lane leaves out, with the reason (README.md).
 SKIPPED_DIRS = {
-    'pkg': 'Lake packages, which the lane does not build yet',
     'server': 'the language server', 'server_interactive': 'the language server',
     'lake': 'Lake\'s own test suite', 'misc': 'the `lean` executable\'s command line',
     'misc_dir': 'a native plugin, a C program on lean.h and the language server',
@@ -213,6 +229,11 @@ def selection(files):
     """(dir, name, skip reason or None) for each test file."""
     items = []
     for d, pile in PILES.items():
+        if pile.packages:
+            for f in sorted(x for x in pile_dir(d).iterdir() if (x / 'run_test.sh').is_file()):
+                if not files or f'{d}/{f.name}' in files:
+                    items.append((d, f.name, PKG_EXCLUDED.get(f.name)))
+            continue
         if pile.cases:
             for f in sorted(pile_dir(d).glob(pile.cases)):
                 if not files or f'{d}/{f.name}' in files:
@@ -304,6 +325,9 @@ def run_stock(item):
     d, name, _ = item
     path = test_file(d, name)
     want = expected(path)
+    if PILES[d].packages:
+        return run_package(d, name, dict(os.environ, PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}'),
+                           PREP.with_name('inputs.new') / 'pkg-stock' / name)
     if PILES[d].cases:
         return run_stock_case(d, name, want)
     if PILES[d].runs:
@@ -332,6 +356,31 @@ def run_stock_case(d, name, want):
                                       None, subprocess.DEVNULL, program=True)
     ok = status == 0 and (want is None or out == want)
     return {'dir': d, 'name': name, 'exit': status, 'pass': ok, 'instructions': instr, 'output': out[:4000]}
+
+
+def run_package(d, name, env, built=None):
+    """Package NAME's test as Lean's suite runs a test directory (`with_env.sh` on its run_test.sh, util.sh's helpers),
+    in a copy of the package, `lake` and `lean` the first on `env`'s PATH: it passes when the script succeeds. Stock's
+    run keeps the build its test leaves (`.lake/build/lib/lean`) in `built`: our runs' programs import those modules at
+    run time (Lean's `importModules` reads `.olean` files, which leap does not write)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / name
+        shutil.copytree(pile_dir(d) / name, copy, symlinks=True)
+        shutil.rmtree(copy / '.lake', ignore_errors=True)
+        # with_env.sh exports `$TEST_VARS`, CMake's test environment: a variable of the lane's own (an empty one would
+        # make it `export`, which prints the environment).
+        env = dict(env, TEST_DIR=str(SRC / 'tests'), TEST_VARS='LEAN_TESTS_LANE=1')
+        status, out, instr = stat_run(['bash', SRC / 'tests/with_env.sh.in', './run_test.sh'], copy, env, subprocess.DEVNULL,
+                                      program=True)
+        if built is not None and (copy / '.lake/build/lib/lean').is_dir():
+            shutil.copytree(copy / '.lake/build/lib/lean', built)
+    return {'dir': d, 'name': name, 'exit': status, 'pass': status == 0, 'instructions': instr, 'output': out[-4000:]}
+
+
+def package_modules(root):
+    """The modules of the package checked out at `root`: its Lean files but the Lake configuration's and Lake's own."""
+    return {'.'.join(f.relative_to(root).with_suffix('').parts): f for f in sorted(root.rglob('*.lean'))
+            if '.lake' not in f.relative_to(root).parts and f.name != 'lakefile.lean'}
 
 
 def run_stock_main(d, name, path, want):
@@ -409,8 +458,10 @@ def prepare():
         stock = list(ex.map(run_stock, todo))
     (tmp / 'stock.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in stock))
     print(f'stock passes {sum(r["pass"] for r in stock)} of {len(stock)}', flush=True)
-    # The modules the passing tests build: a case pile's program once.
-    passing = list(dict.fromkeys((r['dir'], module_name(r['dir'], r['name'])) for r in stock if r['pass']))
+    # The modules the passing tests build: a case pile's program once; a package's, its own headers and export.
+    passing = list(dict.fromkeys((r['dir'], module_name(r['dir'], r['name'])) for r in stock
+                                 if r['pass'] and not PILES[r['dir']].packages))
+    passing_packages = [(r['dir'], r['name']) for r in stock if r['pass'] and PILES[r['dir']].packages]
     ph, phb, inputs = tmp / 'header', tmp / 'header-build', tmp / 'inputs'
     for d, name in passing:
         for base in (ph, phb):
@@ -429,9 +480,60 @@ def prepare():
     (tmp / 'header-failed.txt').write_text(''.join(f'{d}/{name}.lean\n' for (d, name), ok in built.items() if not ok))
     (ph / 'LeanTestsAll.lean').write_text(''.join(f'import «{d}».«{n}»\n' for d, n in (m.split('.', 1) for m in modules)))
     run([LEAN, '-R', ph, '-o', phb / 'LeanTestsAll.olean', ph / 'LeanTestsAll.lean'], env)
+    for d, name in passing_packages:
+        package_headers(tmp, d, name)
     make_exports(tmp)
     shutil.rmtree(PREP, ignore_errors=True)
     tmp.rename(PREP)
+
+
+def package_headers(base, d, name):
+    """BASE/pkg-header/NAME and BASE/pkg-header-build/NAME: the import headers of package NAME's modules, stock's
+    reference for each (as a test file's; `--header-references`), built by stock in import order. Headers, unlike the
+    modules, import together: a package's modules may clash (code_quality_log's libraries each define `hidden`)."""
+    ph, phb = base / 'pkg-header' / name, base / 'pkg-header-build' / name
+    todo = {}
+    for m, f in package_modules(pile_dir(d) / name).items():
+        target = ph / f.relative_to(pile_dir(d) / name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(header(f))
+        todo[m] = target
+    env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}')
+    # A header imports the package's other modules: each pass builds those whose imports are built. A header stock
+    # cannot build (its imports clash, as the module's test checks) leaves its module out of the export.
+    while todo:
+        built = []
+        for m, f in todo.items():
+            olean = phb / f.relative_to(ph).with_suffix('.olean')
+            olean.parent.mkdir(parents=True, exist_ok=True)
+            if subprocess.run([str(LEAN), '-R', str(ph), '-o', str(olean), str(f)], env=env, capture_output=True).returncode == 0:
+                built.append(m)
+        if not built:
+            for f in todo.values():
+                f.unlink()
+            break
+        for m in built:
+            del todo[m]
+
+
+def export_package(base, d, name):
+    """BASE/inputs/pkg/NAME: stock's export of Lean and package NAME's headers (BASE/pkg-header-build/NAME), as a build
+    of the package builds on it; a file identical to the tests' export's is a relative symbolic link to it (copies of
+    the shared data keep links, which hard links across the copy from a VM do not stay)."""
+    phb, out = base / 'pkg-header-build' / name, base / 'inputs/pkg' / name
+    modules = sorted(package_modules(base / 'pkg-header' / name))
+    env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}')
+    out.mkdir(parents=True)
+    exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
+    run([exporter, f'--modules={out / "modules"}', 'Lean', *modules], env)
+    run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', out / 'meta', 'Lean', *modules], env)
+    run([LEAN, '--run', ROOT / 'bench/file-build/ParseExport.lean', out / 'parse.jsonl', *modules], env)
+    for part in ('modules', 'meta'):
+        for f in (out / part).iterdir():
+            shared = base / 'inputs' / part / f.name
+            if shared.is_file() and f.is_file() and shared.stat().st_size == f.stat().st_size and shared.read_bytes() == f.read_bytes():
+                f.unlink()
+                f.symlink_to(Path('../../../..') / 'inputs' / part / f.name)
 
 
 def make_exports(base):
@@ -446,6 +548,10 @@ def make_exports(base):
     run([exporter, f'--modules={inputs / "modules"}', 'Lean', 'LeanTestsAll'], env)
     run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', inputs / 'meta', 'Lean', 'LeanTestsAll'], env)
     run([LEAN, '--run', ROOT / 'bench/file-build/ParseExport.lean', inputs / 'parse.jsonl', 'LeanTestsAll'], env)
+    for d, pile in PILES.items():
+        if pile.packages and (base / 'pkg-header').is_dir():
+            for package in sorted(p.name for p in (base / 'pkg-header').iterdir()):
+                export_package(base, d, package)
     # The export names modules as Lean prints them (`elab.«1058»`), and leap-elab finds a module's files by that name:
     # stock's build of each gets links under it (build() links the sources likewise).
     for q in (inputs / 'modules/modules.txt').read_text().split():
@@ -468,7 +574,7 @@ def exports():
     stage = PREP.with_name('exports.new')
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir()
-    for d in ('header', 'header-build'):
+    for d in ('header', 'header-build', 'pkg-header', 'pkg-header-build'):
         (stage / d).symlink_to(PREP / d)
     make_exports(stage)
     shutil.rmtree(PREP / 'inputs')
@@ -481,20 +587,23 @@ def exports():
 def shard_targets(prep, shard, shards, files=()):
     """The tests of shard SHARD of SHARDS (of `files`, PILE/FILE each, if any): a module `PILE.NAME`, or a case pile's
     program and case `PILE.run_test@CASE` for each case stock passes."""
-    cases = {}
+    cases, packages = {}, []
     for r in map(json.loads, (prep / 'stock.jsonl').read_text().splitlines()):
         if r['dir'] in PILES and PILES[r['dir']].cases and r['pass']:
             cases.setdefault(r['dir'], []).append(r['name'])
+        if r['dir'] in PILES and PILES[r['dir']].packages and r['pass'] and (prep / 'inputs/pkg' / r['name']).is_dir():
+            packages.append(f'{r["dir"]}.{r["name"]}')
     targets = []
     for q in (prep / 'inputs/modules/modules.txt').read_text().split():
         d = q.split('.')[0]
         if '.' in q and d in DIRS:
             targets += [f'{q}@{c}' for c in cases.get(d, [])] if PILES[d].cases else [q]
+    targets += packages
     if files:
         def rel(t):
             q, _, case = t.replace('«', '').replace('»', '').partition('@')
             d, name = q.split('.', 1)
-            return f'{d}/{case}' if case else f'{d}/{name}.lean'
+            return test_rel(d, case or name)
         targets = [t for t in targets if rel(t) in set(files)]
     return targets[shard::shards]
 
@@ -552,7 +661,7 @@ def build_shard(work, targets, checkpoints, results):
     oom_retry = checkpoints is not None and os.environ.get('LEAP_TEST_OOM_RETRY') == '1'
     src, phb, inputs = work / 'src', PREP / 'header-build', PREP / 'inputs'
     src.mkdir(parents=True)
-    for q in dict.fromkeys(t.partition('@')[0] for t in targets):
+    for q in dict.fromkeys(t.partition('@')[0] for t in targets if not PILES[t.split('.')[0]].packages):
         d, n = q.split('.', 1)
         (src / d).mkdir(parents=True, exist_ok=True)
         (src / d / f'{n}.lean').symlink_to(pile_dir(d) / f'{n.replace("«", "").replace("»", "")}.lean')
@@ -608,6 +717,26 @@ def build_shard(work, targets, checkpoints, results):
                 active.remove(child.pid)
             child.wait()
 
+    # A package's test runs its script with lake-shim.py as `lake`, over the package's stock export.
+    shim = work / 'lake-shim'
+    shim.mkdir()
+    (shim / 'lake').write_text(f'#!/bin/sh\nexec {sys.executable} {HERE / "lake-shim.py"} "$@"\n')
+    (shim / 'lake').chmod(0o755)
+    resolver = ROOT / 'elab/lean-meta/.lake/build/bin/leap-lake-options'
+
+    def package_row(d, name):
+        # A program that imports the package's modules at run time reads stock's build of them (run_package).
+        package_env = dict(env, PATH=f'{shim}:{TOOLCHAIN / "bin"}:{os.environ["PATH"]}',
+                           LEAN_PATH=f'{PREP / "pkg-stock" / name}:{LIB}',
+                           LEAP_SHIM_ELAB=str(ROOT / 'elab/target/release/leap-elab'), LEAP_SHIM_DEPS=str(SCRATCH / 'deps/lean'),
+                           LEAP_SHIM_EXPORT=str(inputs / 'pkg' / name), LEAP_SHIM_RESOLVER=str(resolver),
+                           LEAP_SHIM_PREFIX=str(TOOLCHAIN))
+        r = run_package(d, name, package_env)
+        last = next((l for l in reversed(r['output'].splitlines()) if l.strip()), '')
+        return {'dir': d, 'name': name, 'status': 'built' if r['pass'] else 'failed', 'stage': None, 'kind': None,
+                'command': None, 'line': None, 'reason': None if r['pass'] else last, 'exit': r['exit'], 'pass': r['pass'],
+                'passIgnoringEndPos': r['pass'], 'output': r['output'], 'instructions': r['instructions']}
+
     def oom_kills():
         return next(line.split()[1] for line in Path('/proc/vmstat').read_text().splitlines()
                     if line.startswith('oom_kill '))
@@ -617,6 +746,8 @@ def build_shard(work, targets, checkpoints, results):
         logfile = build.with_suffix('.log')
         oom = oom_kills() if checkpoints else None
         d, module = q.replace('«', '').replace('»', '').split('.', 1)
+        if PILES[d].packages:
+            return package_row(d, module)
         name = case or module
         runs = PILES[d].runs
         # A run pile's test runs the module's `main` once it builds, with its `.init.sh`'s arguments and environment;
@@ -628,7 +759,9 @@ def build_shard(work, targets, checkpoints, results):
             status = run_build(
                 # The tests import Lean core alone: the published set of Lean core's Init, Std, Lean and Lake.
                 [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'), str(inputs / 'modules'),
-                 str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), q, *(['--run-main', *run_args] if runs else [])], log,
+                 # A test's reference is its import header (prepare).
+                 str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), '--header-references', q,
+                 *(['--run-main', *run_args] if runs else [])], log,
                 # In the test's directory, as Lean's test runner runs it: what a test reads by a relative path is there.
                 cwd, run_env)
         if runs:

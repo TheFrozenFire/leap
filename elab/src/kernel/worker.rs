@@ -93,7 +93,7 @@ enum Request {
     Check(#[serde(with = "bytes")] Vec<u8>),
     Inductive(#[serde(with = "bytes")] Vec<u8>),
     /// Check a batch and keep it installed as a tentative layer: the elaborator publishes it next, or retracts it.
-    Tentative(#[serde(with = "bytes")] Vec<u8>),
+    Tentative(#[serde(with = "bytes")] Vec<u8>, Option<usize>),
     /// Roll back the tentative layers from this depth on.
     Retract(u32),
     /// Lean's `Kernel.whnf`, `Kernel.isDefEq` or `Kernel.check`: auxiliary declarations, then the query's terms as
@@ -246,7 +246,8 @@ impl BuildKernel {
     /// with the pending declarations it depends on, and keeps it installed as a layer, which `retract` takes back
     /// until the module ends, for an environment restored to before the batch (Lean code may retry with other
     /// declarations of the same names). A refused batch leaves nothing installed.
-    pub fn check_tentative(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const]) -> Result<(), String> {
+    pub fn check_tentative(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const], mutual: bool) -> Result<(), String> {
+        let mutual = mutual.then_some(candidates.len());
         match self {
             Self::Background(w) => {
                 w.finish()?;
@@ -261,7 +262,7 @@ impl BuildKernel {
                 if batch.is_empty() {
                     return Ok(());
                 }
-                w.request(&Request::Tentative(Writer::transport(st, &batch)));
+                w.request(&Request::Tentative(Writer::transport(st, &batch), mutual));
                 w.done()?;
                 for c in &pending { w.kept.parked.remove(&c.name); }
                 w.kept.add_layer(env, &batch);
@@ -271,7 +272,7 @@ impl BuildKernel {
             Self::Local(k) => {
                 let mut batch = pending.to_vec();
                 batch.extend_from_slice(candidates);
-                validate(k, st, &batch)
+                validate(k, st, &batch, mutual)
             }
         }
     }
@@ -1079,10 +1080,12 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 tentative.layer(kernel, |kernel| check_recovering(kernel, st, &cs.iter().collect::<Vec<_>>()))
                     .map(|refused| if refused.is_empty() { Vec::new() } else { bincode::serialize(&refused).expect("serialize refusals") })
             }
-            Request::Tentative(bytes) => {
+            Request::Tentative(bytes, mutual) => {
                 let cs = decode(&mut store, &bytes);
                 drop(bytes);
-                tentative.check(kernel, store.as_ref().unwrap(), &cs.iter().collect::<Vec<_>>()).map(|()| Vec::new())
+                let st = store.as_ref().unwrap();
+                let cs: Vec<_> = cs.iter().collect();
+                tentative.layer(kernel, |kernel| kernel.check_finished_batch(st, &cs, mutual)).map(|()| Vec::new())
             }
             Request::Retract(depth) => tentative.retract(kernel, depth as usize).map(|()| Vec::new()),
             Request::KernelQuery(bytes, nlocals, op) => {
@@ -1143,9 +1146,9 @@ impl ModuleCheckpoint {
 }
 
 #[cfg(test)]
-fn validate(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String> {
+fn validate(kernel: &mut Kernel, st: &Store, cs: &[&Const], mutual: Option<usize>) -> Result<(), String> {
     let checkpoint = ModuleCheckpoint::new(kernel)?;
-    let result = kernel.to.declare(st, &mut kernel.input, cs)
+    let result = kernel.to.declare_batch(st, &mut kernel.input, cs, mutual)
         .and_then(|()| kernel.input.flush().map_err(|e| e.to_string()));
     let rollback = kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string());
     kernel.to.rollback(checkpoint.memo);
@@ -1287,9 +1290,6 @@ fn attempt(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<Result<(), 
 struct Tentative(Vec<ModuleCheckpoint>);
 
 impl Tentative {
-    fn check(&mut self, kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String> {
-        self.layer(kernel, |kernel| kernel.check_finished(st, cs))
-    }
     /// What `install` installs, as a layer of its own: kept when it succeeds, rolled back when it fails.
     fn layer<T>(&mut self, kernel: &mut Kernel, install: impl FnOnce(&mut Kernel) -> Result<T, String>) -> Result<T, String> {
         let checkpoint = ModuleCheckpoint::new(kernel)?;
@@ -1679,8 +1679,8 @@ mod tests {
         let packet = |c: &Const| Writer::transport(&st, &[c]);
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
-        for request in [register(1), Request::BeginModule(native(1)), Request::Tentative(packet(&bad)), Request::Tentative(packet(&good)),
-            Request::Retract(0), declared(&good), Request::Tentative(packet(&good)), Request::Tentative(packet(&other)),
+        for request in [register(1), Request::BeginModule(native(1)), Request::Tentative(packet(&bad), None), Request::Tentative(packet(&good), None),
+            Request::Retract(0), declared(&good), Request::Tentative(packet(&good), None), Request::Tentative(packet(&other), None),
             // A checked batch is a layer too: retracting it keeps the earlier ones.
             Request::Retract(1), declared(&other), declared(&good), Request::Check(packet(&after)), Request::Retract(1),
             Request::CommitModule(Provenance::Source), declared(&good), declared(&other), declared(&after), Request::Quit] {
@@ -1718,7 +1718,7 @@ mod tests {
         let mut input = Vec::new();
         for request in [register(0), register(1),
             Request::BeginModule(native(0)), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source),
-            Request::BeginModule(native(1)), Request::Tentative(packet(&x)), Request::Tentative(packet(&other)), Request::Retract(1),
+            Request::BeginModule(native(1)), Request::Tentative(packet(&x), None), Request::Tentative(packet(&other), None), Request::Retract(1),
             Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
