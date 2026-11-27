@@ -785,7 +785,7 @@ fn levels<C: Core>(h: &mut MetaHost<C>, ls: Levels) -> Obj {
     let v: Vec<Level> = h.elab_held().m.st_ref().lv.list_get(ls).to_vec();
     let mut l = Obj::scalar(0);
     for u in v.into_iter().rev() {
-        l = Obj::ctor(1, [level(h, u), l], 0);
+        l = Obj::ctor(1, [level(h, u).erase(), l], 0);
     }
     if h.elab_held().m.st_ref().lv.list_is_lasting(ls) {
         h.hs.lists.insert(ls.0, l.clone());
@@ -982,9 +982,9 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<Obj> 
             let n = h.elab_held().m.st_ref().get(e);
             Ok(match (n, i) {
                 (E::BVar(j), 0) => Obj::scalar(j as usize),
-                (E::FVar(x), 0) => fvar_name(h, x),
-                (E::MVar(m), 0) => mvar_name(h, m),
-                (E::Sort(l), 0) => level(h, l),
+                (E::FVar(x), 0) => fvar_name(h, x).erase(),
+                (E::MVar(m), 0) => mvar_name(h, m).erase(),
+                (E::Sort(l), 0) => level(h, l).erase(),
                 (E::Const(c, _), 0) => name_obj(h, c),
                 (E::Const(_, us), 1) => levels(h, us),
                 (E::App(f, _), 0) => expr(h, f),
@@ -1008,8 +1008,8 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<Obj> 
         K_LEVEL => {
             let l = Level(id);
             Ok(match (h.elab_held().m.st_ref().lv.get(l), i) {
-                (LNode::Succ(u), 0) | (LNode::Max(u, _), 0) | (LNode::IMax(u, _), 0) => level(h, u),
-                (LNode::Max(_, v), 1) | (LNode::IMax(_, v), 1) => level(h, v),
+                (LNode::Succ(u), 0) | (LNode::Max(u, _), 0) | (LNode::IMax(u, _), 0) => level(h, u).erase(),
+                (LNode::Max(_, v), 1) | (LNode::IMax(_, v), 1) => level(h, v).erase(),
                 (LNode::Param(n), 0) => name_obj(h, n),
                 (LNode::MVar(m), 0) => lmvar_name(h, m),
                 (n, _) => return trap(format!("field {i} of level {n:?}")),
@@ -2052,7 +2052,7 @@ mod tests {
             let mut memo = FxHashMap::default();
             for (kind, ids) in [(K_LEVEL, levels.iter().map(|u| u.0).collect::<Vec<_>>()), (K_EXPR, terms.iter().map(|e| e.0).collect())] {
                 for id in ids {
-                    let handle = if kind == K_EXPR { expr(&mut rt.host, Expr(id)) } else { level(&mut rt.host, Level(id)) };
+                    let handle = if kind == K_EXPR { expr(&mut rt.host, Expr(id)) } else { level(&mut rt.host, Level(id)).erase() };
                     let handle = handle.into_raw();
                     let r = unsafe { Ref::from_raw(handle) };
                     if kind == K_LEVEL && Level(id) == crate::level::LevelStore::ZERO {

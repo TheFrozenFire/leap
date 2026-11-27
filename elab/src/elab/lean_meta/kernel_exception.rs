@@ -217,7 +217,7 @@ fn release<C: Core>(rt: &mut Rt<H<C>>, r: Read) {
 pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64> {
     let r = read(rt, rep);
     let lctx_native = rt.elab().m.lctx();
-    let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
+    let lctx = env::State(state::lean_lctx(rt, lctx_native)?.into_raw());
     let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
     let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
     let module = rt.elab().module;
@@ -239,7 +239,7 @@ pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>,
     let env_root = env::environment(rt, module)?;
     let f = super::fun(rt, "Leap.kernelException");
     let Some(rep) = rep else {
-        let lctx = env::State::retain(state::lean_lctx(rt, crate::meta::Ctx::default())?);
+        let lctx = env::State(state::lean_lctx(rt, crate::meta::Ctx::default())?.into_raw());
         let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&[])), env::State(lean_rt::prims::array::mk_array(&[])));
         let msg = env::State(mk_string(text));
         return rt.call_borrowing(f, &[env_root.0 as u64, lctx.0 as u64, bx(12) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64]).map(|o| o as O);
@@ -247,7 +247,7 @@ pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>,
     let r = read(rt, rep);
     let out = (|| {
         let lctx_native = rt.elab().m.lctx();
-        let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
+        let lctx = env::State(state::lean_lctx(rt, lctx_native)?.into_raw());
         let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
         let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
         let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
@@ -265,7 +265,7 @@ pub(super) fn decl_term_exception<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name:
     let env_root = env::environment(rt, module)?;
     let f = super::fun(rt, "Leap.kernelException");
     let lctx_native = rt.elab().m.lctx();
-    let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
+    let lctx = env::State(state::lean_lctx(rt, lctx_native)?.into_raw());
     let exprs = env::State(lean_rt::prims::array::mk_array(&[handles::expr(&mut rt.host, e).into_raw()]));
     let names = env::State(lean_rt::prims::array::mk_array(&[syntax::lean_name(&mut rt.host, name)]));
     let msg = env::State(mk_string(""));
@@ -327,7 +327,7 @@ pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, refere
         let out = (|| -> crate::meta::R<()> {
             let module = rt.elab().module;
             let env_root = env::environment(rt, module).map_err(crate::meta::Ex::trap)?;
-            let lctx = env::State::retain(state::lean_lctx(rt, lctx_native).map_err(crate::meta::Ex::trap)?);
+            let lctx = env::State(state::lean_lctx(rt, lctx_native).map_err(crate::meta::Ex::trap)?.into_raw());
             let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
             let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
             let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));

@@ -576,10 +576,10 @@ fn call<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32, args: &[u64]) -> R<O> {
     rt.call(f, args).map(|r| r as O)
 }
 
-/// The Lean `LocalContext` of engine context `c` (borrowed: the cache holds it).
-pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
+/// The Lean `LocalContext` of engine context `c`, owned independently of the cache.
+pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj> {
     if let Some(&o) = rt.host.sync.lctx_of.get(&c.0) {
-        return Ok(o);
+        return Ok(unsafe { Ref::from_raw(o) }.to_owned());
     }
     let f = rt.host.sync.f;
     let mut suffix = Vec::new();
@@ -643,7 +643,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
     }
     rt.host.sync.lctx_of.insert(c.0, l);
     rt.host.sync.cache_context(l, c);
-    Ok(l)
+    Ok(unsafe { Ref::from_raw(l) }.to_owned())
 }
 
 /// The Lean `LocalInstances` of engine context `c` (borrowed).
@@ -1522,7 +1522,7 @@ fn add_delayed_value<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate:
         .collect();
     let pending = mvar_name(&mut rt.host, d.pending);
     let name = mvar_name(&mut rt.host, i);
-    let da = Obj::ctor(0, [Obj::array(xs.into_iter()), pending], 0).into_raw();
+    let da = Obj::ctor(0, [Obj::array(xs.into_iter()), pending.erase()], 0).into_raw();
     let beq = call(rt, f.beq_mvar, &[])?;
     let hash = call(rt, f.hash_mvar, &[])?;
     unsafe {
@@ -1551,9 +1551,8 @@ fn add_captured_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate:
     let lctx = lean_lctx(rt, d.lctx)?;
     let insts = lean_insts(rt, d.lctx)?;
     let ty = expr(&mut rt.host, d.ty).into_raw();
-    inc(lctx);
     inc(insts);
-    Ok(add_expr_decl(m, name.borrow().raw(), un, lctx, insts, ty, kind_byte(d.kind) as u8, d.num_scope_args as usize, d.depth, index))
+    Ok(add_expr_decl(m, name.borrow().raw(), un, lctx.into_raw(), insts, ty, kind_byte(d.kind) as u8, d.num_scope_args as usize, d.depth, index))
 }
 
 /// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value);
@@ -2249,7 +2248,7 @@ mod prefix_tests {
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let empty = lean_lctx(rt, Ctx(0)).unwrap();
-            assert!(local_decls(empty).is_empty());
+            assert!(local_decls(empty.borrow().raw()).is_empty());
             let mut xs = Vec::new();
             let mut contexts = Vec::new();
             for i in 0..64 {
@@ -2260,23 +2259,23 @@ mod prefix_tests {
                 let c = rt.elab().m.lctx;
                 contexts.push(c);
                 let l = lean_lctx(rt, c).unwrap();
-                let decls = local_decls(l);
+                let decls = local_decls(l.borrow().raw());
                 assert_eq!(decls.len(), xs.len());
                 for (&d, &x) in decls.iter().zip(&xs) {
-                    assert!(unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(d, 1)), fvar_name(&mut rt.host, x).borrow()) });
+                    assert!(unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(d, 1)), fvar_name(&mut rt.host, x).borrow().erase()) });
                 }
-                assert_eq!(to_ctx(rt, l).unwrap(), c);
+                assert_eq!(to_ctx(rt, l.borrow().raw()).unwrap(), c);
                 assert_eq!(rt.host.sync.converted.len(), xs.len());
             }
             let mut c = Ctx(0);
             for &x in &xs { let n = rt.elab().m.fdecl(x).name; c = rt.elab().m.ctx_push(c, x, n); }
-            assert_eq!(lean_lctx(rt, c).unwrap(), lean_lctx(rt, *contexts.last().unwrap()).unwrap());
+            assert!(lean_lctx(rt, c).unwrap().borrow().same(lean_lctx(rt, *contexts.last().unwrap()).unwrap().borrow()));
             assert_eq!(rt.host.sync.converted.len(), xs.len());
             let c = rt.elab().m.ctx_erase(c, &[xs[20]]);
             let l = lean_lctx(rt, c).unwrap();
-            let ds = local_decls(l);
+            let ds = local_decls(l.borrow().raw());
             assert_eq!(ds.len(), 63);
-            assert!(!ds.iter().any(|&d| unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(d, 1)), fvar_name(&mut rt.host, xs[20]).borrow()) }));
+            assert!(!ds.iter().any(|&d| unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(d, 1)), fvar_name(&mut rt.host, xs[20]).borrow().erase()) }));
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
@@ -2298,8 +2297,7 @@ mod prefix_tests {
             }
             let c0 = rt.elab().m.lctx;
             // Lean code declares new variables in the converted context, past the persistent array's first tail.
-            let mut l = lean_lctx(rt, c0).unwrap();
-            inc(l);
+            let mut l = lean_lctx(rt, c0).unwrap().into_raw();
             let mut ids = Vec::new();
             for i in 0..30 {
                 let id = lean_rt::images::mk_name(&format!("prefixTest.y{i}"));
