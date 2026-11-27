@@ -927,8 +927,15 @@ impl Kernel {
             let mut declarations: Vec<&Const> = aux.iter().collect();
             declarations.push(&query);
             self.to.declare(st, &mut self.input, &declarations)?;
-            // No candidate auxiliary may be trusted without its original proof passing full checking.
-            self.input.flush().map_err(|e| e.to_string())
+            // No candidate auxiliary may be trusted without its original proof passing full checking. A refusal has
+            // its structured exception for `take_report`, made before the rollback.
+            match self.input.flush() {
+                Ok(()) => Ok(()),
+                Err(e) => {
+                    self.to.report = Some(self.to.report_of(st, &self.input, &e));
+                    Err(e.to_string())
+                }
+            }
         })();
         let back = self.input.rollback(cp).map_err(|e| e.to_string());
         self.to.rollback(memo);
@@ -961,13 +968,23 @@ impl Kernel {
             let terms: Vec<kt::Expr> = queries.iter().map(|&q| self.to.expr(st, &mut self.input, q)).collect();
             match (op, terms.as_slice()) {
                 (Op::Whnf, &[e]) => {
-                    let w = self.input.whnf_under(params, e, nlocals).map_err(|e| e.to_string())?;
+                    let w = match self.input.whnf_under(params, e, nlocals) {
+                        Ok(w) => w,
+                        Err(e) => {
+                            self.to.report = Some(self.to.report_of(st, &self.input, &e));
+                            return Err(e.to_string());
+                        }
+                    };
                     // Read back before the rollback invalidates the reduct's handles.
                     Ok(Answer::Whnf(fk.expr(st, &mut self.input, w)))
                 }
-                (Op::IsDefEq, &[a, b]) => {
-                    self.input.is_def_eq_under(params, a, b, nlocals).map(Answer::IsDefEq).map_err(|e| e.to_string())
-                }
+                (Op::IsDefEq, &[a, b]) => match self.input.is_def_eq_under(params, a, b, nlocals) {
+                    Ok(b) => Ok(Answer::IsDefEq(b)),
+                    Err(e) => {
+                        self.to.report = Some(self.to.report_of(st, &self.input, &e));
+                        Err(e.to_string())
+                    }
+                },
                 _ => Err(format!("a kernel query of {} terms for {op:?}", terms.len())),
             }
         })();

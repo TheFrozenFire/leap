@@ -3681,6 +3681,7 @@ lean_rt::prim! {
 
 fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) -> R<u64> {
     check_env(a[0] as O)?;
+    drop(rt.elab().m.take_kernel_report());
     let n = if matches!(op, crate::kernel::Op::Whnf) { 1 } else { 2 };
     let saved = rt.elab().m.lctx();
     let result = (|| {
@@ -3695,8 +3696,11 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
         Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e).into_raw()], 0) as u64,
         Ok(crate::kernel::Answer::IsDefEq(b)) => mk(1, &[bx(usize::from(b))], 0) as u64,
         Err(e) => {
+            // The kernel's structured exception of the refusal, as `addDecl`'s (`Kernel.Exception.other` with the
+            // text only when the refusal is the engine's).
             let text = super::messages::ex_text(rt, &e);
-            let ex = super::kernel_exception::exception_object(rt, None, &text)?;
+            let report = rt.elab().m.take_kernel_report();
+            let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
             mk(0, &[ex], 0) as u64
         }
     })
@@ -3711,6 +3715,7 @@ lean_rt::prim! {
 
 fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u64> {
     check_env(env)?;
+    drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
     let result = (|| {
         let ctx = super::state::to_ctx(rt, lctx)?;
@@ -3738,17 +3743,20 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
                 _ => {}
             }
         }
-        rt.elab().m.check_with_kernel(e).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))
+        Ok(rt.elab().m.check_with_kernel(e))
     })();
     rt.elab().m.set_lctx(saved);
     if rt.trace_frames {
         eprintln!("[kernel] check {}", if result.is_ok() { "passed" } else { "rejected" });
     }
-    Ok(match result {
+    Ok(match result? {
         Ok(ty) => mk(1, &[expr(&mut rt.host, ty).into_raw()], 0) as u64,
         Err(e) => {
-            // `Kernel.Exception.other` preserves the native diagnostic without inventing Lean expressions for it.
-            let ex = mk(12, &[mk_string(&e.0)], 0);
+            // The kernel's structured exception of the refusal, as `addDecl`'s (`Kernel.Exception.other` with the
+            // text only when the refusal is the engine's).
+            let text = super::messages::ex_text(rt, &e);
+            let report = rt.elab().m.take_kernel_report();
+            let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
             mk(0, &[ex], 0) as u64
         }
     })
