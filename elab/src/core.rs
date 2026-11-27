@@ -155,7 +155,11 @@ pub trait Core: 'static {
     fn compute_synth_order(&mut self, decl: Name, strict: bool, trace: bool) -> R<crate::meta::synth_order::SynthOrder>;
     /// Lean's synchronous `addDecl` check of declarations a command publishes next, with a kernel attached: checked
     /// once and kept by the kernel unless `retract_declarations` takes them back (`BuildKernel::check_tentative`).
-    fn check_declarations(&mut self, cs: &[&Const]) -> R<()>;
+    fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
+        self.check_declaration_batch(cs, false)
+    }
+    /// Check and keep a batch. An explicit mutual block contains precisely the submitted definitions.
+    fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool) -> R<()>;
     /// Take back declarations `check_declarations` checked that will not be published.
     fn retract_declarations(&mut self, names: &[Name]) -> R<()>;
     /// The current module's constants `names`, which Lean code that went back from their environments declares again:
@@ -887,7 +891,7 @@ impl Core for Meta {
             kernel.hold(&self.env, replacement.name, replacement);
         }
     }
-    fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
+    fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
         // without a kernel base. Both can elaborate commands that publish declarations.
         self.select_kernel_branch();
@@ -895,7 +899,7 @@ impl Core for Meta {
         let pending = self.kernel_pending.iter().map(|&n| {
             self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
-        kernel.check_tentative(&self.st, &self.env, &pending, cs).map_err(crate::meta::Ex::error)
+        kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual).map_err(crate::meta::Ex::error)
     }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())

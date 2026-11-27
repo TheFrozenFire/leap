@@ -2047,3 +2047,10 @@ fn syntax_command_traces() {
 fn kernel_check_exception() {
     check_project(&[("CompPoly", include_str!("fixtures/kernel_check_exception.lean"))]);
 }
+
+/// Constants Lean code copies from a branch with `Environment.replayConsts` keep their realizations' records
+/// (`congrKindsExt`'s argument kinds of a congruence theorem) in the export, as `replayKernel` replays them.
+#[test]
+fn replayed_constants_keep_realization_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/replayed_realization_records.lean"))]);
+}
