@@ -832,6 +832,8 @@ pub struct Opts {
     pub simprocs: bool,
     pub dsimp_instances: bool,
     pub exponentiation_threshold: u64,
+    /// `debug.moduleNameAtTimeout`: a timeout message names where it struck.
+    pub module_name_at_timeout: bool,
     /// `diagnostics`
     pub diagnostics: bool,
     /// `linter.unusedSimpArgs` and `linter.all`, when set (`Linter.getLinterValue`).
@@ -914,6 +916,7 @@ impl Default for Opts {
             simprocs: true,
             dsimp_instances: false,
             exponentiation_threshold: 256,
+            module_name_at_timeout: true,
             diagnostics: false,
             linter_unused_simp_args: None,
             linter_all: None,
@@ -1027,6 +1030,7 @@ impl Opts {
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
             "simprocs" => self.simprocs = on,
             "diagnostics" => self.diagnostics = on,
+            "debug.moduleNameAtTimeout" => self.module_name_at_timeout = on,
             "linter.unusedSimpArgs" => self.linter_unused_simp_args = Some(on),
             "linter.all" => self.linter_all = Some(on),
             "warn.sorry" => self.warn_sorry = on,
@@ -1047,12 +1051,12 @@ pub struct Heartbeats {
     charged: u64,
 }
 
-/// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges.
-pub(crate) const DEFEQ_STEP_HEARTBEATS: u64 = 1;
-/// The heartbeats a `whnf` past its easy cases charges.
-pub(crate) const WHNF_STEP_HEARTBEATS: u64 = 1000;
-/// The heartbeats an instance's resolution against a goal (`tryResolve`) charges.
-pub(crate) const RESOLVE_HEARTBEATS: u64 = 0;
+/// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
+/// allocations for the step beyond the engine's new terms, about three quarters of what stock spends on the cheapest
+/// such steps (unfolding a recursive definition level by level, a typeclass loop's instance step), so that a budget
+/// stock's work fits in ours does too.
+pub(crate) const DEFEQ_STEP_HEARTBEATS: u64 = 160;
+pub(crate) const WHNF_STEP_HEARTBEATS: u64 = 35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timeout {
@@ -1063,9 +1067,10 @@ pub enum Timeout {
     RecDepth,
 }
 
-/// Lean's `throwMaxHeartbeat` message, at `site` for the limit `option` (`max` in thousands).
-pub fn timeout_message(site: &str, option: &str, max: u64) -> String {
-    format!("(deterministic) timeout at `{site}`, maximum number of heartbeats ({max}) has been reached\n\nNote: Use `set_option {option} <num>` to set the limit.\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.")
+/// Lean's `throwMaxHeartbeat` message, at `site` when given, for the limit `option` (`max` in thousands).
+pub fn timeout_message(site: Option<&str>, option: &str, max: u64) -> String {
+    let at = site.map_or(String::new(), |site| format!(" at `{site}`"));
+    format!("(deterministic) timeout{at}, maximum number of heartbeats ({max}) has been reached\n\nNote: Use `set_option {option} <num>` to set the limit.\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.")
 }
 
 #[derive(Clone, Debug)]

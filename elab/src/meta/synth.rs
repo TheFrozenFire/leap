@@ -885,9 +885,10 @@ impl Meta {
         let timeout = self.hb.timeout.take();
         let r = self.tc_main(ty);
         let r = match r {
+            // `throwError "failed to synthesize{indentExpr type}\n{ex.toMessageData}{useDiagnosticMsg}"`.
             Err(Ex::Error(m)) if self.hb.timeout.is_some() || m.native_text().contains("maximum recursion depth") => {
-                Err(Ex::Error(format!("failed to synthesize\n  {}\n{}\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.",
-                    crate::pp::pp(self, ty, 8), m.native_text()).into()))
+                let tail = format!("\n{}\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.", m.native_text());
+                Err(Ex::Error(self.message_from_parts(vec![MsgData::Text("failed to synthesize".into()), MsgData::Indent(ty), MsgData::Text(tail)])))
             }
             r => r,
         };
@@ -1014,7 +1015,6 @@ impl Meta {
     }
 
     fn try_resolve(&mut self, mvar: Expr, inst: &Cand, us: Vec<Level>) -> R<Option<Vec<Expr>>> {
-        self.hb.charged += super::RESOLVE_HEARTBEATS;
         if let CandVal::Const(name, _) = inst.val {
             self.record_instance(name);
         }
