@@ -1,0 +1,329 @@
+/-
+Copyright (c) 2026 Jeremy Chen. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Jeremy Chen
+-/
+module
+
+public import Metalean.Syntax.Inductive.Ctor
+
+@[expose] public section
+
+namespace Metalean
+
+open CategoryTheory
+
+variable {ζ₁ ζ₂ : Sigs} {ℓ ℓ' n nfields nsorts arity k : Nat}
+  {ι : IndSig} {s target : Fin ι.nsorts} {csig : CtorSig ι.nsorts}
+
+variable (recFd : RecField ζ₁ ι nfields arity target)
+  (ctor : Ctor ζ₁ ι s csig)
+  (I : Inductive ζ₁ ι)
+  (pre : ζ₁ ⟶ ζ₂)
+  (η : Head ζ₁ (.inductive ι))
+  (ls : Fin ι.nlevels → Level ℓ)
+  (l : Level ℓ)
+  (ps : Fin ι.nparams → Expr ζ₁ ℓ n)
+  (ms : Fin ι.nsorts → Expr ζ₁ ℓ n)
+  (fieldSubst : Subst ζ₁ ℓ (ι.nparams + nfields) n)
+  (r : Expr ζ₁ ℓ n)
+  (ls' : Param ℓ → Level ℓ')
+
+namespace Inductive
+
+def motiveResult (motive : Expr ζ₁ ℓ n)
+    (is : Fin k → Expr ζ₁ ℓ n) (maj : Expr ζ₁ ℓ n) : Expr ζ₁ ℓ n :=
+  .app (motive.apps is) maj
+
+@[simp] theorem motiveResult_map
+    (motive : Expr ζ₁ ℓ n) (is : Fin k → Expr ζ₁ ℓ n)
+    (maj : Expr ζ₁ ℓ n) :
+    (motiveResult motive is maj).map pre =
+      motiveResult (motive.map pre)
+        (fun i => (is i).map pre) (maj.map pre) :=
+  congrArg (Expr.app · (maj.map pre))
+    ((Expr.appHom.finFold k).naturality_apply pre ⟨motive, is⟩).symm
+
+attribute [local instance] Level.category in
+@[simp] theorem motiveResult_instL
+    (motive : Expr ζ₁ ℓ n)
+    (is : Fin k → Expr ζ₁ ℓ n) (maj : Expr ζ₁ ℓ n) :
+    (motiveResult motive is maj){ls'} =
+      motiveResult motive{ls'} is{ls'} maj{ls'} :=
+  congrArg (Expr.app · maj{ls'})
+    ((Expr.appLevelHom.finFold k).naturality_apply ls' ⟨motive, is⟩).symm
+
+end Inductive
+
+namespace RecField
+
+/-- Induction hypothesis for a recursive field BEFORE earlier binders weaken it -/
+def ihType : Expr ζ₁ ℓ n :=
+  (recFd.instantiatedTelescope ls fieldSubst).pi
+    (Inductive.motiveResult ((ms target).wkN arity)
+      (recFd.instantiatedIndices ls fieldSubst) (r.applyBound arity))
+
+@[simp] theorem ihType_map :
+    (recFd.ihType ls ms fieldSubst r).map pre =
+      (recFd.map pre).ihType ls
+        (fun s => (ms s).map pre)
+        (fieldSubst.map pre) (r.map pre) := by
+  refine (Ctx.map_pi pre _ _).trans (congrArg₂ Ctx.pi ?_ ?_)
+  · simp [instantiatedIndices]
+    rfl
+  · exact instantiatedTelescope_map pre recFd ls fieldSubst
+
+@[simp] theorem ihType_instL :
+    (recFd.ihType ls ms fieldSubst r){ls'} =
+      recFd.ihType ls{ls'} ms{ls'} fieldSubst{ls'} r{ls'} := by
+  simp! [ihType, InstLevel.inst_tuple]
+
+end RecField
+
+namespace Ctor
+
+def ihTypeWith
+    (ps : Fin ι.nparams → Expr ζ₁ ℓ n)
+    (fds : Fin csig.nfields → Expr ζ₁ ℓ n)
+    (recFds : Fin csig.nrecFields → Expr ζ₁ ℓ n)
+    (f : Fin csig.nrecFields) : Expr ζ₁ ℓ n :=
+  (ctor.recursive f).ihType ls ms (Fin.append ps fds) (recFds f)
+
+def ihType
+    (f : Fin csig.nrecFields) :
+    Expr ζ₁ ℓ (n + csig.nfields + csig.nrecFields) :=
+  ctor.ihTypeWith ls
+    (fun s => ((ms s).wkN csig.nfields).wkN csig.nrecFields)
+    (csig.fieldParams ps) csig.fieldOrdinary csig.fieldRecursive f
+
+@[simp] theorem ihType_map
+    (f : Fin csig.nrecFields) :
+    (ctor.ihType ls ps ms f).map pre =
+      (ctor.map pre).ihType ls
+        (fun i => (ps i).map pre)
+        (fun s => (ms s).map pre) f := by
+  simp [ihType, ihTypeWith, map]
+
+@[simp] theorem ihType_instL
+    (f : Fin csig.nrecFields) :
+    (ctor.ihType ls ps ms f){ls'} =
+      ctor.ihType ls{ls'} ps{ls'} ms{ls'} f := by
+  simp [ihType, ihTypeWith]
+  congr 2 <;> (funext i; simp)
+
+def ihTele :
+    Ctx ζ₁ ℓ (n + csig.nfields + csig.nrecFields)
+      (n + csig.nfields + csig.nrecFields + csig.nrecFields) :=
+  Ctx.ofTypes (ctor.ihType ls ps ms)
+
+@[simp] theorem ihTele_map :
+    (ctor.ihTele ls ps ms).map pre =
+      (ctor.map pre).ihTele ls
+        (fun i => (ps i).map pre)
+        fun s => (ms s).map pre := by
+  simp [ihTele]
+
+@[simp] theorem ihTele_instL :
+    (ctor.ihTele ls ps ms){ls'} =
+      ctor.ihTele ls{ls'} ps{ls'} ms{ls'} := by
+  simp [ihTele, InstLevel.inst_tuple]
+
+end Ctor
+
+namespace Inductive
+
+def motiveTele (s : Fin ι.nsorts) :
+    Ctx ζ₁ ℓ n (n + ι.nindices s + 1) :=
+  (I.indexTele ls s ps).snoc
+    (.ind η s ls (fun i => (ps i).wkN (ι.nindices s))
+      fun index => .var ⟨n + index.val, by omega⟩)
+
+def motiveType (l : Level ℓ)
+    (s : Fin ι.nsorts) : Expr ζ₁ ℓ n :=
+  (I.motiveTele η ls ps s).pi (.sort l)
+
+@[simp] theorem motiveTele_instL
+    (s : Fin ι.nsorts) :
+    (I.motiveTele η ls ps s){ls'} =
+      I.motiveTele η ls{ls'} ps{ls'} s := by
+  unfold motiveTele
+  simp [funext_iff]
+
+@[simp] theorem motiveType_instL
+    (l : Level ℓ) (s : Fin ι.nsorts) :
+    (I.motiveType η ls ps l s){ls'} =
+      I.motiveType η ls{ls'} ps{ls'} l{ls'} s := by
+  simp! [motiveType]
+
+@[simp] theorem motiveTele_map (s : Fin ι.nsorts) :
+    (I.motiveTele η ls ps s).map pre =
+      (I.map pre).motiveTele (η.map pre) ls
+        (fun i => (ps i).map pre) s := by
+  simp! [motiveTele]
+
+@[simp] theorem motiveType_map (l : Level ℓ) (s : Fin ι.nsorts) :
+    (I.motiveType η ls ps l s).map pre =
+      (I.map pre).motiveType (η.map pre) ls (fun i => (ps i).map pre) l s := by
+  simp! [motiveType]
+
+def caseTele (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
+    Ctx ζ₁ ℓ n (n + (ι.ctors s c).nfields + (ι.ctors s c).nrecFields + (ι.ctors s c).nrecFields) :=
+  let C := I.ctors s c
+  C.fieldTele η ls ps ++ C.ihTele ls ps ms
+
+@[simp] theorem caseTele_map (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
+    (I.caseTele η ls ps ms s c).map pre =
+      (I.map pre).caseTele (η.map pre) ls
+        (fun i => (ps i).map pre) (fun s => (ms s).map pre) s c :=
+  (Ctx.map_append pre _ _).trans
+    congr(Tele.append
+      $(Ctor.fieldTele_map _ pre η ls ps)
+      $(Ctor.ihTele_map _ pre ls ps ms))
+
+@[simp] theorem caseTele_instL (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
+    (I.caseTele η ls ps ms s c){ls'} =
+      I.caseTele η ls{ls'} ps{ls'} ms{ls'} s c := by
+  simp [caseTele]
+  rw [Ctor.fieldTele_instL]
+
+end Inductive
+
+namespace CtorSig
+
+def caseParams {ι : IndSig} (csig : CtorSig ι.nsorts)
+    (ps : Fin ι.nparams → Expr ζ₁ ℓ n) :
+    Fin ι.nparams →
+      Expr ζ₁ ℓ (n + csig.nfields + csig.nrecFields + csig.nrecFields) :=
+  fun i => (csig.fieldParams ps i).wkN csig.nrecFields
+
+def caseOrdinary (csig : CtorSig nsorts) :
+    Fin csig.nfields → Expr ζ₁ ℓ (n + csig.nfields + csig.nrecFields + csig.nrecFields) :=
+  fun f => (csig.fieldOrdinary f).wkN csig.nrecFields
+
+def caseRecursive (csig : CtorSig nsorts) :
+    Fin csig.nrecFields → Expr ζ₁ ℓ (n + csig.nfields + csig.nrecFields + csig.nrecFields) :=
+  fun f => (csig.fieldRecursive f).wkN csig.nrecFields
+
+@[simp] theorem caseParams_map {ι : IndSig} (csig : CtorSig ι.nsorts)
+    (pre : ζ₁ ⟶ ζ₂) (ps : Fin ι.nparams → Expr ζ₁ ℓ n)
+    (i : Fin ι.nparams) :
+    (csig.caseParams ps i).map pre =
+      csig.caseParams (fun i => (ps i).map pre) i := by
+  simp [caseParams]
+
+@[simp] theorem caseOrdinary_map (csig : CtorSig nsorts)
+    (pre : ζ₁ ⟶ ζ₂) (i : Fin csig.nfields) :
+    (csig.caseOrdinary (ζ₁ := ζ₁) (ℓ := ℓ) (n := n) i).map pre =
+      csig.caseOrdinary i := by
+  simp [caseOrdinary]
+
+@[simp] theorem caseRecursive_map (csig : CtorSig nsorts)
+    (pre : ζ₁ ⟶ ζ₂) (i : Fin csig.nrecFields) :
+    (csig.caseRecursive (ζ₁ := ζ₁) (ℓ := ℓ) (n := n) i).map pre =
+      csig.caseRecursive i := by
+  simp [caseRecursive]
+
+@[simp] theorem caseParams_instL {ι : IndSig} (csig : CtorSig ι.nsorts)
+    (ps : Fin ι.nparams → Expr ζ₁ ℓ n)
+    (i : Fin ι.nparams) :
+    (csig.caseParams ps i){ls'} = csig.caseParams ps{ls'} i := by
+  simp [caseParams]
+
+@[simp] theorem caseOrdinary_instL (csig : CtorSig nsorts)
+    (i : Fin csig.nfields) :
+    (csig.caseOrdinary (ζ₁ := ζ₁) (ℓ := ℓ) (n := n) i){ls'} =
+      csig.caseOrdinary i := by
+  simp [caseOrdinary]
+
+@[simp] theorem caseRecursive_instL (csig : CtorSig nsorts)
+    (i : Fin csig.nrecFields) :
+    (csig.caseRecursive (ζ₁ := ζ₁) (ℓ := ℓ) (n := n) i){ls'} =
+      csig.caseRecursive i := by
+  simp [caseRecursive]
+
+end CtorSig
+
+namespace Inductive
+
+def caseType (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
+    Expr ζ₁ ℓ (n + (ι.ctors s c).nfields + (ι.ctors s c).nrecFields + (ι.ctors s c).nrecFields) :=
+  letI csig := ι.ctors s c
+  motiveResult
+    ((((ms s).wkN csig.nfields).wkN csig.nrecFields).wkN csig.nrecFields)
+    (fun i => (I.ctors s c).targetIndex ls (csig.caseParams ps) csig.caseOrdinary i)
+    (.ctor η s c ls (csig.caseParams ps) csig.caseOrdinary csig.caseRecursive)
+
+@[simp] theorem caseType_map
+    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
+    (I.caseType η ls ps ms s c).map pre =
+      (I.map pre).caseType (η.map pre) ls
+        (fun i => (ps i).map pre)
+        (fun s => (ms s).map pre) s c := by
+  simp [caseType]
+  congr 2
+
+@[simp] theorem caseType_instL
+    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
+    (I.caseType η ls ps ms s c){ls'} =
+      I.caseType η ls{ls'} ps{ls'} ms{ls'} s c := by
+  simp! [caseType, InstLevel.inst_tuple]
+
+def caseFnType (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) : Expr ζ₁ ℓ n :=
+  (I.caseTele η ls ps ms s c).pi (I.caseType η ls ps ms s c)
+
+@[simp] theorem caseFnType_map
+    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
+    (I.caseFnType η ls ps ms s c).map pre =
+      (I.map pre).caseFnType (η.map pre) ls
+        (fun i => (ps i).map pre)
+        (fun s => (ms s).map pre) s c :=
+  (Ctx.map_pi pre _ _).trans
+    (congrArg₂ Ctx.pi (I.caseType_map pre η ls ps ms s c)
+      (I.caseTele_map pre η ls ps ms s c))
+
+@[simp] theorem caseFnType_instL (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
+    (I.caseFnType η ls ps ms s c){ls'} =
+      I.caseFnType η ls{ls'} ps{ls'} ms{ls'} s c := by
+  simp [caseFnType]
+
+def motiveBinders : Ctx ζ₁ ℓ ι.nparams (ι.nparams + ι.nsorts) :=
+  Ctx.ofTypes (I.motiveType η ls Expr.var l)
+
+def caseBinders :
+    Ctx ζ₁ ℓ (ι.nparams + ι.nsorts)
+      (ι.nparams + ι.nsorts + Fin.sum ι.nctors) :=
+  Ctx.ofTypes fun tag =>
+    let ⟨s, c⟩ := Fin.decodeSigma ι.nctors tag
+    I.caseFnType η ls
+      (fun param => Expr.var (param.castAdd ι.nsorts))
+      (fun s => Expr.var (Fin.natAdd ι.nparams s)) s c
+
+def recrTele (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) :
+    Ctx ζ₁ ℓ 0 (ι.nparams + ι.nsorts + Fin.sum ι.nctors + ι.nindices s + 1) :=
+  letI casesEnd := ι.nparams + ι.nsorts + Fin.sum ι.nctors
+  let ps : Fin ι.nparams → Expr ζ₁ ℓ casesEnd :=
+    fun param => .var (param.castLE (by omega))
+  let maj := Expr.ind η s ls
+    (fun param => (ps param).wkN (ι.nindices s))
+    fun index : Fin (ι.nindices s) =>
+      .var ⟨casesEnd + index.val, by omega⟩
+  I.params{ls} ++
+    I.motiveBinders η ls l ++
+    I.caseBinders η ls ++
+    I.indexTele ls s ps |>.snoc
+    maj
+
+end Inductive
+
+namespace IndSig
+
+def recrBody (ι : IndSig) (s : Fin ι.nsorts) :
+    Expr ζ₁ ℓ (ι.nparams + ι.nsorts + Fin.sum ι.nctors + ι.nindices s + 1) :=
+  Inductive.motiveResult
+    (.var (RecrBinder.motive s).resolve)
+    (fun index => .var (RecrBinder.index index).resolve)
+    (.var RecrBinder.major.resolve)
+
+end IndSig
+
+end Metalean
