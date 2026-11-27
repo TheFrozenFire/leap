@@ -1183,6 +1183,10 @@ impl<C: Core> Elab<C> {
                 return self.throw_msg(crate::md!["Invalid `⟨...⟩` notation: The expected type", MsgData::InlineExpr(et), "has more than one constructor", note()]);
             }
         };
+        if self.is_inaccessible_private(ctor)? {
+            let E::Const(ind, _) = self.m.st().get(h) else { unreachable!("the expected type's head is an inductive type") };
+            return self.throw_msg(crate::md!["Invalid `⟨...⟩` notation: Constructor for `", MsgData::Name(ind), "` is marked as private"]);
+        }
         let Some(crate::env::Kind::Ctor { nparams, .. }) = self.m.const_kind(ctor).cloned() else { return err("constructor expected") };
         let ct = self.m.find(ctor).expect("a constructor").ty;
         let saved = self.m.lctx();
