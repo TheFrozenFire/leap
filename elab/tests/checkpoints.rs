@@ -373,6 +373,12 @@ fn simp_arith_unbounded_nat_coefficients() {
     check_project(&[("CompPoly", include_str!("fixtures/simp_arith_unbounded_nat_coefficients.lean"))]);
 }
 
+/// A simp theorem with declaration origin uses the proof stored in its theorem entry.
+#[test]
+fn simp_decl_origin_stored_proof() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_decl_origin_stored_proof.lean"))]);
+}
+
 /// Two modules whose environments do not have each other realize the same equation of an imported definition, each
 /// its own copy (Lean merges them on import), and a module importing both sees one.
 #[test]
