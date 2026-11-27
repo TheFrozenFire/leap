@@ -2185,8 +2185,12 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
                     // In the caller's environment's scope, public when it `isExporting` (`withExporting`).
                     let exporting = el.exporting();
                     let outer = std::mem::replace(&mut el.command_exporting, super::env::exporting(unsafe { ctor_get(state.0, 0) }));
+                    // The forwarded command publishes its own namespaces to the caller's environment.
+                    let mut outer_namespaces = std::mem::take(&mut el.new_namespaces);
                     let r = elaborate_forwarded(rt, a, stx, entry).map_err(crate::meta::Ex::trap);
                     let el = rt.elab();
+                    outer_namespaces.append(&mut el.new_namespaces);
+                    el.new_namespaces = outer_namespaces;
                     el.command_exporting = outer;
                     el.set_exporting(exporting);
                     if let Err(ex) = r? {
