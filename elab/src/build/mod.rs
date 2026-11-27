@@ -15,6 +15,7 @@ pub(crate) mod memory;
 pub(crate) mod options;
 pub(crate) mod plan;
 pub(crate) mod recovery;
+mod user_cache;
 pub mod write;
 
 use std::path::{Path, PathBuf};
