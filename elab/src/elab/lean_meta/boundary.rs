@@ -1122,12 +1122,12 @@ pub(super) fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
         return unchanged_instantiation(m, a[1] as O);
     }
     state::sync(rt, m)?;
-    // A term Lean code made takes the assignments of Lean's context first: a value Lean code assigned is that very
-    // term wherever it is substituted, as Lean's `instantiateMVars` gives it (grind's pointer-keyed tables rely on
-    // it). What is left is the engine's to instantiate when it knows the term, else Lean's context's (its delayed
+    // Once Lean code assigned values of its own, a term Lean code made takes the assignments of Lean's context
+    // first: a value Lean code assigned is that very term wherever it is substituted, as Lean's `instantiateMVars`
+    // gives it (grind's pointer-keyed tables rely on it). What is left is the engine's to instantiate when it knows the term, else Lean's context's (its delayed
     // assignments over Lean code's own variables).
     let mut term = unsafe { arg(a, 1) }.to_owned();
-    if !term.borrow().is_external() {
+    if rt.host.hs.lean_assigned_values && !term.borrow().is_external() {
         let lean = terms::instantiate_lean_assigned_in(rt, unsafe { Ref::from_raw(m).cast() }, unsafe { term.borrow().cast() })?;
         if lean.borrow().raw() != term.borrow().raw() {
             let h = terms::instantiate_mvars_in(rt, unsafe { Ref::from_raw(m).cast() }, lean.borrow())?.into_raw();
