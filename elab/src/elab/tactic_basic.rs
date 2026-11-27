@@ -230,19 +230,31 @@ impl<C: Core> Elab<C> {
         self.rename_hyps(g, &fvars, &renames)
     }
 
-    /// The goal `g` with the hypotheses `renames` renamed, by reverting from the first of them and introducing again.
+    /// The goal `g` with the hypotheses `renames` renamed, retaining each free-variable identity.
     fn rename_hyps(&mut self, g: u32, fvars: &[u32], renames: &[(u32, Name)]) -> R<u32> {
         let Some(first) = fvars.iter().position(|x| renames.iter().any(|(y, _)| y == x)) else {
             return Ok(g);
         };
-        // Revert from the first renamed variable on and reintroduce, renamed.
-        let tail: Vec<u32> = fvars[first..].to_vec();
-        // The reverted variables' names in the goal's context.
-        let lctx0 = self.m.mdecl(g).lctx;
-        let (reverted, g2) = self.revert_clearing_aux(g, &tail, true)?;
-        let new_names: Vec<Name> = reverted.iter().map(|x| renames.iter().find(|(y, _)| y == x).map(|&(_, n)| n).unwrap_or(self.m.local_name(lctx0, *x))).collect();
-        let (_, g3) = self.intro_n(g2, reverted.len(), &new_names, false, true)?;
-        Ok(g3)
+        let decl = self.m.mdecl(g);
+        let (mut ctx, ty) = (decl.lctx, decl.ty);
+        let mut suffix = Vec::with_capacity(fvars.len() - first);
+        for &x in fvars[first..].iter().rev() {
+            let (prev, local) = self.m.ctx_tail(ctx).expect("goal local context");
+            assert_eq!(local, x);
+            let name = renames.iter().find(|(y, _)| *y == x)
+                .map_or_else(|| self.m.local_name(ctx, x), |&(_, name)| name);
+            suffix.push((x, name, self.m.local_bi(ctx, x)));
+            ctx = prev;
+        }
+        for (x, name, bi) in suffix.into_iter().rev() {
+            ctx = self.m.ctx_push_bi(ctx, x, name, bi);
+        }
+        let outer = self.m.lctx();
+        self.m.set_lctx(ctx);
+        let next = self.new_goal_of(g, ty);
+        self.m.set_lctx(outer);
+        self.m.assign(g, next);
+        Ok(self.mvar_id(next))
     }
 
     /// `getCaseGoals`' `notFound`: the error for the missing tag `tag` (written `tag_stx`), with the goals' tags as
