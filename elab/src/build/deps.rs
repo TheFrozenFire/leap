@@ -83,8 +83,13 @@ impl DependencySet {
 
     /// The set's identity: its modules' artifact hashes in build order.
     pub fn key(&self) -> Hash {
+        Self::key_of(self.modules.iter().map(|m| &m.hash))
+    }
+
+    /// The identity of a set of the modules whose artifacts are `hashes`, in build order ([`DependencySet::key`]).
+    pub fn key_of<'a>(hashes: impl IntoIterator<Item = &'a Hash>) -> Hash {
         let mut h = blake3::Hasher::new();
-        for m in &self.modules { h.update(&m.hash); }
+        for hash in hashes { h.update(hash); }
         *h.finalize().as_bytes()
     }
 

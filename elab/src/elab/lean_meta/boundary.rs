@@ -281,7 +281,7 @@ fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O
 
 fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool, branch: crate::meta::BranchState) -> R<EnteredMeta> {
     sync_context(rt, meta_ctx, ms_ref)?;
-    let pending = super::postponed::read_state(rt, ms_ref)?;
+    let pending = super::postponed::read_state(rt, unsafe { Ref::from_raw(ms_ref).cast() })?;
     let mut zeta_set = rustc_hash::FxHashSet::default();
     if !is_scalar(unsafe { ctor_get(meta_ctx, MCTX_ZETA_DELTA_SET) }) {
         inc(meta_ctx);
@@ -447,7 +447,7 @@ pub(super) struct EnteredMeta {
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
 fn enter_independent<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O) -> R<EnteredMeta> {
     sync_context(rt, meta_ctx, ms_ref)?;
-    let pending = super::postponed::read_state(rt, ms_ref)?;
+    let pending = super::postponed::read_state(rt, unsafe { Ref::from_raw(ms_ref).cast() })?;
     let pending = rt.elab().m.replace_postponed_levels(pending);
     Ok(EnteredMeta { config: None, pending, core_ctx, meta_ctx, reduction: None,
         outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None })
@@ -516,7 +516,8 @@ pub(super) fn abort<C: Core, T>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, 
 fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, publish: bool) -> R<()> {
     if let Some(outer) = old.branch { super::leave_caller(rt, outer); }
     let pending = rt.elab().m.replace_postponed_levels(old.pending);
-    let written = if publish { super::postponed::write_state(rt, ms_ref, &pending, old.core_ctx, old.meta_ctx) } else { Ok(()) };
+    let written = if publish { super::postponed::write_state(rt, unsafe { Ref::from_raw(ms_ref).cast() }, &pending,
+        unsafe { Ref::from_raw(old.core_ctx).cast() }, unsafe { Ref::from_raw(old.meta_ctx).cast() }) } else { Ok(()) };
     let Some(config) = old.config else { return written };
     let engine = &mut rt.elab().m;
     engine.exit_smart_unfolding(old.smart_unfolding);
@@ -2044,7 +2045,7 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
         ], 0),
         MsgData::LevelList(ls) => Obj::ctor(23, [Obj::array(ls.iter().map(|&l| super::handles::level(&mut rt.host, l).erase()))], 0),
         MsgData::UniverseConstraint { entry, stuck, .. } => {
-            let message = Obj::ctor(24, [super::postponed::encode_entry(rt, entry, None)?], 1);
+            let message = Obj::ctor(24, [super::postponed::encode_entry(rt, entry, None)?.erase()], 1);
             unsafe { *ctor_scalar(message.borrow().raw(), 1, 0) = u8::from(*stuck); }
             message
         }
@@ -2533,13 +2534,12 @@ fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_re
             let (fvar, mvar) = { let st = rt.elab().m.st(); (st.fvar(l.fvar), st.mvar(l.mvar)) };
             let lctx = state::lean_lctx(rt, l.lctx)?;
             let insts = state::lean_insts(rt, l.lctx)?;
-            inc(insts);
             let attrs = Obj::array(l.attrs.iter().map(|s| stx(rt, s)).collect::<Vec<_>>().into_iter());
             let parent = if l.parent_name.is_anon() { unsafe { Obj::from_raw(bx(0)) } } else { Obj::ctor(1, [name(rt, l.parent_name)], 0) };
             let doc = match &l.doc { None => unsafe { Obj::from_raw(bx(0)) }, Some(d) => Obj::ctor(1, [stx(rt, d)], 0) };
             let fields = [
                 stx(rt, &l.ref_), expr(&mut rt.host, fvar), attrs, name(rt, l.short), name(rt, l.decl_name), parent,
-                lctx, unsafe { Obj::from_raw(insts) }, expr(&mut rt.host, l.ty),
+                lctx, insts.erase(), expr(&mut rt.host, l.ty),
                 expr(&mut rt.host, l.val), expr(&mut rt.host, mvar), stx(rt, &l.termination.ref_),
                 unsafe { Obj::from_raw(bx(l.termination.extra_params)) }, stx(rt, &l.binders), doc,
             ];

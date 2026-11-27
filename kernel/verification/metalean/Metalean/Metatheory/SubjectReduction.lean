@@ -64,8 +64,8 @@ theorem WHRed.delta_defeq {nlevels : Nat} {η : Head ζ (.const .def nlevels)}
     EnvWF E →
     E[Γ] ⊢ .const η ls : t ⤳ (E.get η).defValue{ls}.wkClosed := by
   intro hE hty
-  have ⟨u, htype⟩ := (hE.entryWF η).constType (Γ := Γ) ls
-  exact hty.const_inv.symm.conv (.delta htype ((hE.entryWF η).defValue ls))
+  have ⟨u, htype⟩ := (hE.constEntryWF η).constType (Γ := Γ) ls
+  exact hty.const_inv.symm.conv (.delta htype ((hE.constEntryWF η).defValue ls))
 
 theorem WHRed.quotIota_defeq
     {η : Head ζ .quot} {l₁ lq l₂ : Level ℓ}
@@ -145,18 +145,18 @@ theorem WHRed.quotIndIota_defeq {η : Head ζ .quot}
 theorem WHRed.iota_defeq
     {ι : IndSig} {η : Head ζ (.inductive ι)}
     {ls₁ ls₂ : Fin ι.nlevels → Level ℓ} {u : Level ℓ}
-    {ps₁ ps₂ : Fin ι.nparams → Expr ζ ℓ n} {ms : Fin ι.nsorts → Expr ζ ℓ n}
-    {mins : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ ℓ n}
+    {ps₁ ps₂ : Fin ι.nparams → Expr ζ ℓ n} {ms : ι.SortIdx → Expr ζ ℓ n}
+    {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n}
     {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
     {is : Fin (ι.nindices s) → Expr ζ ℓ n}
     {fds : Fin (ι.ctors s c).nfields → Expr ζ ℓ n}
     {recFds : Fin (ι.ctors s c).nrecFields → Expr ζ ℓ n} :
     EnvWF E →
     E[Γ] ⊢ ok →
-    E[Γ] ⊢ .recr η s ls₁ u ps₁ ms mins is (.ctor η s c ls₂ ps₂ fds recFds) : t ⤳
+    E[Γ] ⊢ .recr η (.inl s) ls₁ u ps₁ ms mins is (.ctor η s c ls₂ ps₂ fds recFds) : t ⤳
       (E.get η).block.iotaRhs η ls₁ u ps₁ ms mins s c fds recFds := by
   intro hE hΓ hty
-  have hB := (hE.entryWF η).block
+  have hB := hE.inductiveWF η
   have ⟨ps', ms', mins', is', maj',
     hallowed, hps, hms, hmins, his, hmaj, hresult, ht⟩ :=
     Defeq.recr_inv hty
@@ -168,41 +168,145 @@ theorem WHRed.iota_defeq
   have hpsc' p := (hpsInj p).choose_spec.retype hE hΓ (hps p).left
   have hisc' i := (hisInj i).choose_spec.retype hE hΓ (his i).left
   have hpscps p := ((hpsc' p).symm.trans (hps p)).retype hE hΓ (hpsc p).left
-  have hps₂ps₁ p := ((hpsc p).symm.trans (hpscps p)).retype hE hΓ (Inductive.paramType_conv hB p hpsc)
-  have hfds f := ((hB.ctors s c).ordinaryFieldExpr_congr
-    hB.params f hpsc (fun g _ => hfdsc g)).defeqDF (hfdsc f).right
-  have hrecFds f := ((hB.ctors s c).recursiveFieldExpr_congr
-    hB.params rfl f hpsc hfdsc).choose_spec.defeqDF (hrecFdsc f).right
-  have hordFd f := ((hB.ctors s c).ordinaryFieldExpr_congr hB.params f hps₂ps₁ (fun g _ => hfds g))
-  have hrecFd f := ((hB.ctors s c).recursiveFieldExpr_congr hB.params rfl f hps₂ps₁ hfds).choose_spec
+  have hps₂ps₁ p := ((hpsc p).symm.trans (hpscps p)).retype hE hΓ (hB.paramType_conv p hpsc)
+  have hfds f := (hB.ordinaryFieldExpr_congr s c f hpsc (fun g _ => hfdsc g)).defeqDF (hfdsc f).right
+  have hrecFds f := (hB.recursiveFieldExpr_congr s c f hpsc hfdsc).choose_spec.defeqDF (hrecFdsc f).right
+  have hordFd f := hB.ordinaryFieldExpr_congr s c f hps₂ps₁ (fun g _ => hfds g)
+  have hrecFd f := (hB.recursiveFieldExpr_congr s c f hps₂ps₁ hfds).choose_spec
   have hctor := (Defeq.indDF hps₂ps₁ fun i =>
-    (hB.ctors s c).targetIndex_congr hB.params i hps₂ps₁ hfds).ctorDF
+    hB.targetIndex_congr s c i hps₂ps₁ hfds).ctorDF
       hps₂ps₁ hfds hrecFds hordFd hrecFd
   have hmaj' := hmaj.trans (.retype hE hΓ hctor hmaj.right)
   have his' i := (hisc' i).trans (.retype hE hΓ
-    ((hB.ctors s c).targetIndex_congr hB.params i hpscps hfdsc) (hisc' i).right)
-  have hresult' := hB.motiveResult_congr hΓ hps hms his' hmaj'
-  have hpsu p := Inductive.paramType_conv hB p hps
-  have hmsu x := (Inductive.motiveType_congr hB hΓ hps).conv (hms x).right
-  have hminsu x y := Inductive.caseFnType_conv hB hΓ hps hms (hmins x y)
+    (hB.targetIndex_congr s c i hpscps hfdsc) (hisc' i).right)
+  have hresult' := hB.motiveResult_congr (.inl s) hΓ hps (hms (.inl s)) his' hmaj'
+  have hpsu p := hB.paramType_conv p hps
+  have hmsu x := (hB.allMotiveType_congr x hΓ hps).conv (hms x).right
+  have hminsu x y := hB.allCaseFnType_conv x y hΓ hps hms (hmins x y)
   have hfdsu f := (hordFd f).defeqDF (hfds f)
   have hrecFdsu f := (hrecFd f).defeqDF (hrecFds f)
   have hσ := Ctor.forall_ordinarySubst le_rfl hpsu hfdsu
-  have hisu index := (hB.ctors s c).targetIndex index hσ
+  have hisu index := hB.targetIndex s c index hσ
   have hmaju := Defeq.ctorDF hpsu hfdsu hrecFdsu
-    (fun f => (hB.ctors s c).ordinaryFieldExpr f hpsu hfdsu)
-    (fun f => ((hB.ctors s c).recursiveFieldExpr rfl f hΓ hpsu hfdsu).choose_spec)
+    (fun f => hB.ordinaryFieldExpr s c f hpsu hfdsu)
+    (fun f => (hB.recursiveFieldExpr s c f hΓ hpsu hfdsu).choose_spec)
     (.indDF hpsu hisu)
-  have htypeu := hB.motiveResult_congr hΓ hpsu hmsu hisu hmaju
+  have htypeu := hB.motiveResult_congr (.inl s) hΓ hpsu (hmsu (.inl s)) hisu hmaju
   have hiota := Defeq.iota hallowed hpsu hmsu hminsu hfdsu hrecFdsu htypeu
-    (Inductive.iotaLhs_hasType (hB.ctors s c) hallowed hΓ hpsu hmsu hminsu hfdsu hrecFdsu hσ htypeu)
-    (hB.iotaRhs_hasType hallowed hΓ hpsu hmsu hminsu hfdsu hrecFdsu)
-  have hleft : E[Γ] ⊢ .recr η s ls₁ u ps' ms' mins' is' maj' ≡
-      .recr η s ls₁ u ps₁ ms mins is (.ctor η s c ls₁ ps₂ fds recFds) :
-        Inductive.motiveResult (ms' s) is' maj' :=
+    (hB.iotaLhs_hasType s c hallowed hΓ hpsu hmsu hminsu hfdsu hrecFdsu hσ htypeu)
+    (hB.iotaRhs_hasType s c hallowed hΓ hpsu hmsu hminsu hfdsu hrecFdsu)
+  have hleft : E[Γ] ⊢ .recr η (.inl s) ls₁ u ps' ms' mins' is' maj' ≡
+      .recr η (.inl s) ls₁ u ps₁ ms mins is (.ctor η s c ls₁ ps₂ fds recFds) :
+        Inductive.motiveResult (ms' (.inl s)) is' maj' :=
     .recrDF hallowed hps hms hmins his hmaj hresult
   exact ht.symm.conv (hleft.symm.trans
-    ((Defeq.recrDF hallowed hps hms hmins his' hmaj' hresult').trans
+    ((Defeq.recrDF (s := .inl s) hallowed hps hms hmins his' hmaj' hresult').trans
+      (.defeqDF hresult'.symm hiota)))
+
+theorem WHRed.auxIota_defeq
+    {ι : IndSig} {η : Head ζ (.inductive ι)}
+    {ls₁ : Fin ι.nlevels → Level ℓ} {u : Level ℓ}
+    {ps₁ : Fin ι.nparams → Expr ζ ℓ n} {ms : ι.SortIdx → Expr ζ ℓ n}
+    {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n}
+    {a : Fin ι.nnested} {c : Fin (ι.auxNctors a)}
+    {is : Fin (ι.auxNindices a) → Expr ζ ℓ n}
+    {ls₂ : Fin ((E.get η).block.auxSorts a).containerSig.nlevels → Level ℓ}
+    {ps₂ : Fin ((E.get η).block.auxSorts a).containerSig.nparams → Expr ζ ℓ n}
+    {fds : Fin (((E.get η).block.auxSorts a).containerSig.ctors
+      ((E.get η).block.auxSorts a).sort
+      (c.cast ((E.get η).block.auxSorts a).nctors_eq.symm)).nfields → Expr ζ ℓ n}
+    {recFds : Fin (((E.get η).block.auxSorts a).containerSig.ctors
+      ((E.get η).block.auxSorts a).sort
+      (c.cast ((E.get η).block.auxSorts a).nctors_eq.symm)).nrecFields → Expr ζ ℓ n} :
+    EnvWF E →
+    E[Γ] ⊢ ok →
+    E[Γ] ⊢ .recr η (.inr a) ls₁ u ps₁ ms mins is
+        (.ctor ((E.get η).block.auxSorts a).head ((E.get η).block.auxSorts a).sort
+          (c.cast ((E.get η).block.auxSorts a).nctors_eq.symm) ls₂ ps₂ fds recFds) : t ⤳
+      (E.get η).block.auxIotaRhs η ls₁ u ps₁ ms mins a c
+        (fun f => fds (f.cast (((E.get η).block.auxSorts a).ctorArity_eq c).1.symm))
+        (fun f => recFds (f.cast (((E.get η).block.auxSorts a).ctorArity_eq c).2.symm)) := by
+  intro hE hΓ hty
+  let I := (E.get η).block
+  let aux := I.auxSorts a
+  let c' := c.cast aux.nctors_eq.symm
+  let fds' : Fin (ι.auxCtors a c).ctorNfields → Expr ζ ℓ n :=
+    fun f => fds (f.cast (aux.ctorArity_eq c).1.symm)
+  let recFds' : Fin (ι.auxCtors a c).ctorNrecFields → Expr ζ ℓ n :=
+    fun f => recFds (f.cast (aux.ctorArity_eq c).2.symm)
+  have hB := hE.inductiveWF η
+  have hB_a := hB.auxInductiveWF a
+  have ⟨ps', ms', mins', is', maj',
+    hallowed, hps, hms, hmins, his, hmaj, hresult, ht⟩ :=
+    Defeq.recr_inv hty
+  have ⟨psc, fdsc, recFdsc, hpsc, hfdsc, hrecFdsc, _, htc⟩ :=
+    hmaj.right.ctor_inv
+  have ⟨_, htc_typed⟩ := htc.sort_uniq hE hΓ
+  have hauxPs' q := hB.auxParams_typed a q (fun p => (hps p).left)
+  have his'_a (i : Fin (aux.containerSig.nindices aux.sort)) :
+      E[Γ] ⊢ is' (i.cast aux.nindices_eq) :
+        (E.get aux.head).block.indexType (I.auxLevels a ls₁) aux.sort (I.auxParams η a ls₁ ps')
+          (fun j => is' (j.cast aux.nindices_eq)) i := by
+    simpa [Env.allIndexType, I, aux] using (his (i.cast aux.nindices_eq)).left
+  have hindSelf := Defeq.indDF hauxPs' his'_a
+  obtain ⟨rfl, hpsInj, hisInj⟩ := (htc_typed.retype hE hΓ hindSelf).ind_inj hE hΓ
+  have hpsc' q := (hpsInj q).choose_spec.retype hE hΓ (hauxPs' q)
+  have hisc' i := (hisInj i).choose_spec.retype hE hΓ (his'_a i)
+  have hauxPs q := hB.auxParams_congr a q hps
+  have hpscps q := ((hpsc' q).symm.trans (hauxPs q)).retype hE hΓ (hpsc q).left
+  have hps₂ps₁ q := ((hpsc q).symm.trans (hpscps q)).retype hE hΓ (hB_a.paramType_conv q hpsc)
+  have hfds f := (hB_a.ordinaryFieldExpr_congr aux.sort c' f hpsc (fun g _ => hfdsc g)).defeqDF (hfdsc f).right
+  have hrecFds f := (hB_a.recursiveFieldExpr_congr aux.sort c' f hpsc hfdsc).choose_spec.defeqDF (hrecFdsc f).right
+  have hordFd f := hB_a.ordinaryFieldExpr_congr aux.sort c' f hps₂ps₁ (fun g _ => hfds g)
+  have hrecFd f := (hB_a.recursiveFieldExpr_congr aux.sort c' f hps₂ps₁ hfds).choose_spec
+  have hctor := (Defeq.indDF hps₂ps₁ fun i =>
+    hB_a.targetIndex_congr aux.sort c' i hps₂ps₁ hfds).ctorDF
+      hps₂ps₁ hfds hrecFds hordFd hrecFd
+  have hmaj' : E[Γ] ⊢ maj' ≡ I.auxCtorTerm η ls₁ ps₁ a c fds' recFds' :
+      I.sortType η (.inr a) ls₁ ps' is' := by
+    have hm := hmaj.trans (.retype hE hΓ hctor hmaj.right)
+    simpa [Inductive.auxCtorTerm, fds', recFds', I, aux, c'] using hm
+  have his' (i : Fin (ι.auxNindices a)) :
+      E[Γ] ⊢ is' i ≡ E.allTargetIndex η ls₁ ps₁ (.inr a) c fds' i :
+        E.allIndexType η ls₁ (.inr a) ps' is' i := by
+    have hi := (hisc' (i.cast aux.nindices_eq.symm)).trans (.retype hE hΓ
+      (hB_a.targetIndex_congr aux.sort c' (i.cast aux.nindices_eq.symm) hpscps hfdsc)
+      (hisc' (i.cast aux.nindices_eq.symm)).right)
+    simpa [Env.allTargetIndex, Env.allIndexType, Ctor.targetIndex, fds', I, aux, c'] using hi
+  have hresult' := hB.motiveResult_congr (.inr a) hΓ hps (hms (.inr a)) his' hmaj'
+  have hpsu p := hB.paramType_conv p hps
+  have hmsu x := (hB.allMotiveType_congr x hΓ hps).conv (hms x).right
+  have hminsu x y := hB.allCaseFnType_conv x y hΓ hps hms (hmins x y)
+  have hfdsu f := (hordFd f).defeqDF (hfds f)
+  have hrecFdsu f := (hrecFd f).defeqDF (hrecFds f)
+  have hfdsu' : ∀ f : Fin (ι.auxCtors a c).ctorNfields,
+      let I_a := (E.get aux.head).block
+      E[Γ] ⊢ fds' f :
+        ((I_a.ctors aux.sort c').ordinary (f.cast (aux.ctorArity_eq c).1.symm)).type{I.auxLevels a ls₁}.subst
+          (Fin.append (I.auxParams η a ls₁ ps₁) fun previous : Fin f.val =>
+            fds' (previous.castLE f.isLt.le)) := by
+    intro f
+    simpa [Ctor.ordinaryFieldExpr, fds', I, aux, c'] using hfdsu (f.cast (aux.ctorArity_eq c).1.symm)
+  have hrecFdsu' : ∀ f : Fin (ι.auxCtors a c).ctorNrecFields,
+      let I_a := (E.get aux.head).block
+      E[Γ] ⊢ recFds' f :
+        ((I_a.ctors aux.sort c').recursive (f.cast (aux.ctorArity_eq c).2.symm)).instantiatedType
+          I_a aux.head (I.auxLevels a ls₁) (I.auxParams η a ls₁ ps₁)
+          (Fin.append (I.auxParams η a ls₁ ps₁) fun g => fds' (g.cast (aux.ctorArity_eq c).1)) := by
+    intro f
+    simpa [Ctor.recursiveFieldExpr, fds', recFds', I, aux, c'] using
+      hrecFdsu (f.cast (aux.ctorArity_eq c).2.symm)
+  have htypeu := hB.auxIotaType_isType a c hΓ hpsu (hmsu (.inr a)) hfdsu' hrecFdsu'
+  have hiota := Defeq.auxIota hallowed hpsu hmsu hminsu hfdsu' hrecFdsu' htypeu
+    (hB.auxIotaLhs_hasType a c hallowed hΓ hpsu hmsu hminsu hfdsu' hrecFdsu')
+    (hB.auxIotaRhs_hasType a c hallowed hΓ hpsu hmsu hminsu hfdsu' hrecFdsu')
+  have hleft : E[Γ] ⊢ .recr η (.inr a) ls₁ u ps' ms' mins' is' maj' ≡
+      .recr η (.inr a) ls₁ u ps₁ ms mins is
+        (.ctor aux.head aux.sort c' (I.auxLevels a ls₁) ps₂ fds recFds) :
+        Inductive.motiveResult (ms' (.inr a)) is' maj' :=
+    .recrDF hallowed hps hms hmins his hmaj hresult
+  exact ht.symm.conv (hleft.symm.trans
+    ((Defeq.recrDF (s := .inr a) hallowed hps hms hmins his' hmaj' hresult').trans
       (.defeqDF hresult'.symm hiota)))
 
 theorem Inductive.IsStructure.projTerm_ctor_defeq
@@ -215,7 +319,7 @@ theorem Inductive.IsStructure.projTerm_ctor_defeq
     E[Γ] ⊢ ok →
     E[Γ] ⊢ h.projTerm η ls ps f (.ctor η s c ls₂ ps₂ fds recFds) : t ⤳ fds f := by
   intro hE hΓ hty
-  have hB := (hE.entryWF η).block
+  have hB := hE.inductiveWF η
   have hty' := hty
   rw [Inductive.IsStructure.projTerm_eq_recr] at hty'
   have ⟨ps', _, _, is', maj', _, hps, _, _, his, hmaj, _, _⟩ :=
@@ -228,18 +332,15 @@ theorem Inductive.IsStructure.projTerm_ctor_defeq
   have hpsc' p := (hpsInj p).choose_spec.retype hE hΓ (hps p).left
   have hpscps p := ((hpsc' p).symm.trans (hps p)).retype hE hΓ (hpsc p).left
   have hps₂ps p :=
-    ((hpsc p).symm.trans (hpscps p)).retype hE hΓ (Inductive.paramType_conv hB p hpsc)
-  have hfds f := ((hB.ctors s c).ordinaryFieldExpr_congr
-    hB.params f hpsc (fun g _ => hfdsc g)).defeqDF (hfdsc f).right
-  have hrecFds f := ((hB.ctors s c).recursiveFieldExpr_congr
-    hB.params rfl f hpsc hfdsc).choose_spec.defeqDF (hrecFdsc f).right
-  have hordFd f := ((hB.ctors s c).ordinaryFieldExpr_congr hB.params f hps₂ps (fun g _ => hfds g))
-  have hrecFd f :=
-    ((hB.ctors s c).recursiveFieldExpr_congr hB.params rfl f hps₂ps hfds).choose_spec
+    ((hpsc p).symm.trans (hpscps p)).retype hE hΓ (hB.paramType_conv p hpsc)
+  have hfds f := (hB.ordinaryFieldExpr_congr s c f hpsc (fun g _ => hfdsc g)).defeqDF (hfdsc f).right
+  have hrecFds f := (hB.recursiveFieldExpr_congr s c f hpsc hfdsc).choose_spec.defeqDF (hrecFdsc f).right
+  have hordFd f := hB.ordinaryFieldExpr_congr s c f hps₂ps (fun g _ => hfds g)
+  have hrecFd f := (hB.recursiveFieldExpr_congr s c f hps₂ps hfds).choose_spec
   have hctor := (Defeq.indDF hps₂ps fun i =>
-    (hB.ctors s c).targetIndex_congr hB.params i hps₂ps hfds).ctorDF
+    hB.targetIndex_congr s c i hps₂ps hfds).ctorDF
       hps₂ps hfds hrecFds hordFd hrecFd
-  have hpsu p := Inductive.paramType_conv hB p hps
+  have hpsu p := hB.paramType_conv p hps
   have hind : E[Γ] ⊢ .ind η s ls ps' is' ≡ .ind η s ls ps h.indices typ :=
     .ofDefEq (Defeq.indDF hps fun i => h.no_indices.elim i)
   have hmaj₂ := hind.conv hmaj.right
@@ -270,7 +371,7 @@ theorem Inductive.IsStructure.projTerm_congr_defeq
   intro hE hΓ hty₁ hty₂ hmajD
   obtain rfl := h₁.ctor_unique c₂
   obtain rfl := Fin.ext hf
-  have hB := (hE.entryWF η).block
+  have hB := hE.inductiveWF η
   have hty₁' := hty₁
   have hty₂' := hty₂
   rw [Inductive.IsStructure.projTerm_eq_recr] at hty₁' hty₂'
@@ -278,8 +379,8 @@ theorem Inductive.IsStructure.projTerm_congr_defeq
     Defeq.recr_inv hty₁'
   have ⟨ps₂', _, _, is₂', _, _, hps₂, _, _, _, hmaj₂, _, _⟩ :=
     Defeq.recr_inv hty₂'
-  have hpsu₁ p := Inductive.paramType_conv hB p hps₁
-  have hpsu₂ p := Inductive.paramType_conv hB p hps₂
+  have hpsu₁ p := hB.paramType_conv p hps₁
+  have hpsu₂ p := hB.paramType_conv p hps₂
   have hind₁ : E[Γ] ⊢ .ind η s ls₁ ps₁' is₁' ≡ .ind η s ls₁ ps₁ h₁.indices typ :=
     .ofDefEq (Defeq.indDF hps₁ fun i => h₁.no_indices.elim i)
   have hind₂ : E[Γ] ⊢ .ind η s ls₂ ps₂' is₂' ≡ .ind η s ls₂ ps₂ h₁.indices typ :=
@@ -311,7 +412,7 @@ theorem Frame.plug_defeq (K : Frame ζ ℓ n) :
     exact ht.symm.conv
       ((Defeq.recrDF hallowed hps hms hmins his hmaj hresult).symm.trans
         (.recrDF hallowed hps hms hmins his hmaj₂
-          ((hE.entryWF η).block.motiveResult_congr hΓ hps hms his hmaj₂)))
+          ((hE.inductiveWF η).motiveResult_congr s hΓ hps (hms s) his hmaj₂)))
   | quotLift η l₁ l₂ α r β f h =>
     have ⟨_, _, _, _, _, _, hα, hr, hβ, hf, hh, ha, ht⟩ := hty.quotLift_prem
     exact ht.symm.conv
@@ -339,6 +440,7 @@ theorem WHRed.defeq :
   | delta => exact WHRed.delta_defeq hE h
   | recrMajor _ ih => exact (Frame.recr ..).plug_defeq hE hΔ (ih hΔ) h
   | iota => exact WHRed.iota_defeq hE hΔ h
+  | auxIota => exact WHRed.auxIota_defeq hE hΔ h
   | quotIota => exact WHRed.quotIota_defeq hE hΔ h
   | quotIndIota => exact WHRed.quotIndIota_defeq hE hΔ h
 
@@ -357,8 +459,8 @@ theorem WHRedS.defeq :
 theorem WHRed.klike_defeq
     {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts}
     {c : Fin (ι.nctors s)} {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
-    {ps : Fin ι.nparams → Expr ζ ℓ n} {ms : Fin ι.nsorts → Expr ζ ℓ n}
-    {mins : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ ℓ n}
+    {ps : Fin ι.nparams → Expr ζ ℓ n} {ms : ι.SortIdx → Expr ζ ℓ n}
+    {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n}
     {is : Fin (ι.nindices s) → Expr ζ ℓ n} {maj t : Expr ζ ℓ n}
     {fds : Fin (ι.ctors s c).nfields → Expr ζ ℓ n}
     {recFds : Fin (ι.ctors s c).nrecFields → Expr ζ ℓ n} :
@@ -367,11 +469,124 @@ theorem WHRed.klike_defeq
     E[Γ] ⊢ .ind η s ls ps is : .prop →
     E[Γ] ⊢ maj : .ind η s ls ps is →
     E[Γ] ⊢ .ctor η s c ls ps fds recFds : .ind η s ls ps is →
-    E[Γ] ⊢ .recr η s ls l ps ms mins is maj : t ⤳
+    E[Γ] ⊢ .recr η (.inl s) ls l ps ms mins is maj : t ⤳
       (E.get η).block.iotaRhs η ls l ps ms mins s c fds recFds := by
   intro hE hΓ hprop hmaj hctor hrec
   have hm := Defeq.proofIrrel hprop hmaj hctor
-  have hr := (Frame.recr η s ls l ps ms mins is).plug_defeq hE hΓ (hm.retype hE hΓ) hrec
+  have hr := (Frame.recr η (.inl s) ls l ps ms mins is).plug_defeq hE hΓ (hm.retype hE hΓ) hrec
   exact hr.trans (WHRed.iota_defeq hE hΓ hr.right)
+
+theorem WHRed.klike_aux_defeq
+    {ι : IndSig} {η : Head ζ (.inductive ι)} {a : Fin ι.nnested}
+    {c : Fin (ι.auxNctors a)} {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
+    {ps : Fin ι.nparams → Expr ζ ℓ n} {ms : ι.SortIdx → Expr ζ ℓ n}
+    {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n}
+    {is : Fin (ι.auxNindices a) → Expr ζ ℓ n} {maj t : Expr ζ ℓ n}
+    {fds : Fin (ι.auxCtors a c).ctorNfields → Expr ζ ℓ n}
+    {recFds : Fin (ι.auxCtors a c).ctorNrecFields → Expr ζ ℓ n} :
+    EnvWF E →
+    E[Γ] ⊢ ok →
+    E[Γ] ⊢ (E.get η).block.sortType η (.inr a) ls ps is : .prop →
+    E[Γ] ⊢ maj : (E.get η).block.sortType η (.inr a) ls ps is →
+    E[Γ] ⊢ (E.get η).block.auxCtorTerm η ls ps a c fds recFds :
+      (E.get η).block.sortType η (.inr a) ls ps is →
+    E[Γ] ⊢ .recr η (.inr a) ls l ps ms mins is maj : t ⤳
+      (E.get η).block.auxIotaRhs η ls l ps ms mins a c fds recFds := by
+  intro hE hΓ hprop hmaj hctor hrec
+  have hm := Defeq.proofIrrel hprop hmaj hctor
+  have hr := (Frame.recr η (.inr a) ls l ps ms mins is).plug_defeq hE hΓ (hm.retype hE hΓ) hrec
+  have hiota := WHRed.auxIota_defeq (c := c) hE hΓ hr.right
+  simpa [Frame.plug] using hr.trans hiota
+
+/-- Unified constructor term across primary and auxiliary sorts. -/
+def Inductive.allCtorTerm {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
+    (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n) :
+    (s : ι.SortIdx) → (c : Fin (ι.allNctors s)) →
+    (Fin (ι.allCtorNfields s c) → Expr ζ ℓ n) →
+    (Fin (ι.allCtorNrecFields s c) → Expr ζ ℓ n) → Expr ζ ℓ n
+  | .inl s₀, c, fds, recFds => .ctor η s₀ c ls ps fds recFds
+  | .inr a, c, fds, recFds => I.auxCtorTerm η ls ps a c fds recFds
+
+/-- Unified iota right-hand side across primary and auxiliary sorts. -/
+def Inductive.allIotaRhs {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
+    (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
+    (ms : ι.SortIdx → Expr ζ ℓ n)
+    (mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n) :
+    (s : ι.SortIdx) → (c : Fin (ι.allNctors s)) →
+    (Fin (ι.allCtorNfields s c) → Expr ζ ℓ n) →
+    (Fin (ι.allCtorNrecFields s c) → Expr ζ ℓ n) → Expr ζ ℓ n
+  | .inl s₀, c, fds, recFds => I.iotaRhs η ls l ps ms mins s₀ c fds recFds
+  | .inr a, c, fds, recFds => I.auxIotaRhs η ls l ps ms mins a c fds recFds
+
+/-- Theorem 2.9: K-like reduction for any `Prop`-valued primary or auxiliary sort `s : ι.SortIdx`. -/
+theorem WHRed.klike_all_defeq
+    {ι : IndSig} {η : Head ζ (.inductive ι)} {s : ι.SortIdx}
+    {c : Fin (ι.allNctors s)} {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
+    {ps : Fin ι.nparams → Expr ζ ℓ n} {ms : ι.SortIdx → Expr ζ ℓ n}
+    {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n}
+    {is : Fin (ι.allNindices s) → Expr ζ ℓ n} {maj t : Expr ζ ℓ n}
+    {fds : Fin (ι.allCtorNfields s c) → Expr ζ ℓ n}
+    {recFds : Fin (ι.allCtorNrecFields s c) → Expr ζ ℓ n} :
+    EnvWF E →
+    E[Γ] ⊢ ok →
+    E[Γ] ⊢ (E.get η).block.sortType η s ls ps is : .prop →
+    E[Γ] ⊢ maj : (E.get η).block.sortType η s ls ps is →
+    E[Γ] ⊢ (E.get η).block.allCtorTerm η ls ps s c fds recFds :
+      (E.get η).block.sortType η s ls ps is →
+    E[Γ] ⊢ .recr η s ls l ps ms mins is maj : t ⤳
+      (E.get η).block.allIotaRhs η ls l ps ms mins s c fds recFds :=
+  match s with
+  | .inl _ => WHRed.klike_defeq
+  | .inr _ => WHRed.klike_aux_defeq
+
+theorem WHRed.structAuxIota_defeq
+    {ι : IndSig} {η : Head ζ (.inductive ι)} {a : Fin ι.nnested}
+    {c : Fin (ι.auxNctors a)}
+    (hs : (E.get ((E.get η).block.auxSorts a).head).block.IsStructure
+      ((E.get η).block.auxSorts a).sort (c.cast ((E.get η).block.auxSorts a).nctors_eq.symm))
+    {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
+    {ps : Fin ι.nparams → Expr ζ ℓ n} {ms : ι.SortIdx → Expr ζ ℓ n}
+    {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n}
+    {is : Fin (ι.auxNindices a) → Expr ζ ℓ n} {maj t : Expr ζ ℓ n} :
+    EnvWF E →
+    E[Γ] ⊢ ok →
+    E[Γ] ⊢ .recr η (.inr a) ls l ps ms mins is maj : t ⤳
+      (E.get η).block.auxIotaRhs η ls l ps ms mins a c
+        (fun f => hs.projTerm ((E.get η).block.auxSorts a).head
+          ((E.get η).block.auxLevels a ls) ((E.get η).block.auxParams η a ls ps)
+          (f.cast (((E.get η).block.auxSorts a).ctorArity_eq c).1.symm) maj)
+        (fun f => hs.no_recursive.elim
+          (f.cast (((E.get η).block.auxSorts a).ctorArity_eq c).2.symm)) := by
+  intro hE hΓ hrec
+  let I := (E.get η).block
+  let aux := I.auxSorts a
+  let c' := c.cast aux.nctors_eq.symm
+  have hB := hE.inductiveWF η
+  have hB_a := hB.auxInductiveWF a
+  have ⟨ps', _, _, is', _, _, hps, _, _, _, hmaj, _, _⟩ := Defeq.recr_inv hrec
+  have hpsu p := hB.paramType_conv p hps
+  have hauxPs q := hB.auxParams_typed a q hpsu
+  have hind : E[Γ] ⊢ I.sortType η (.inr a) ls ps' is' ≡
+      .ind aux.head aux.sort (I.auxLevels a ls) (I.auxParams η a ls ps) hs.indices typ := by
+    have h := Defeq.indDF (is₁ := hs.indices) (is₂ := hs.indices)
+      (hB.auxParams_congr a · hps) (fun i => hs.no_indices.elim i)
+    have his' : (fun i => is' (i.cast aux.nindices_eq)) = hs.indices :=
+      funext hs.no_indices.elim
+    dsimp only [Inductive.sortType, I, aux]
+    rw [his']
+    exact .ofDefEq h
+  have hmaj_ty : E[Γ] ⊢ maj :
+      .ind aux.head aux.sort (I.auxLevels a ls) (I.auxParams η a ls ps) hs.indices :=
+    hind.conv hmaj.right
+  have hreb : E[Γ] ⊢ hs.rebuildTerm aux.head (I.auxLevels a ls) (I.auxParams η a ls ps) maj :
+      .ind aux.head aux.sort (I.auxLevels a ls) (I.auxParams η a ls ps) hs.indices :=
+    hs.rebuildTerm_hasType hB_a hs.indices hΓ hauxPs hmaj_ty
+  have heta : E[Γ] ⊢ hs.rebuildTerm aux.head (I.auxLevels a ls) (I.auxParams η a ls ps) maj ≡
+      maj : .ind aux.head aux.sort (I.auxLevels a ls) (I.auxParams η a ls ps) hs.indices :=
+    .etaStruct hs hauxPs hmaj_ty hreb
+  have hr := (Frame.recr η (.inr a) ls l ps ms mins is).plug_defeq hE hΓ
+    (heta.symm.retype hE hΓ) hrec
+  have hiota := WHRed.auxIota_defeq (c := c) hE hΓ hr.right
+  exact hr.trans hiota
 
 end Metalean

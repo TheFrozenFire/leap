@@ -221,16 +221,31 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         let aux_all = self.aux_decls.take();
         let split = aux_before.unwrap_or(aux_all.len()).min(aux_all.len());
-        let push_aux = |me: &mut Self, a: crate::elab::decl::AuxDecl, out: &mut Vec<(Const, crate::modules::Exported)>| -> R<()> {
+        let mut kernel_replacements = Vec::new();
+        let mut push_aux = |me: &mut Self, a: crate::elab::decl::AuxDecl, out: &mut Vec<(Const, crate::modules::Exported)>| -> R<()> {
             let (ty, value) = (crate::env::strip_unexported_mdata(me.m.st(), a.ty), crate::env::strip_unexported_mdata(me.m.st(), a.value));
-            if me.m.st_ref().ex.has_any_mvar(ty) || me.m.st_ref().ex.has_any_mvar(value) {
-                return Err("elaboration: an auxiliary declaration has metavariables left".into());
-            }
+            let st = me.m.st_ref();
+            let unclosed = [ty, value].iter().any(|&e| st.ex.has_any_mvar(e) || st.has_fvar(e));
             let kind = a.const_kind(value);
-            let c = Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
-            // `addDecl`'s `warnIfUsesSorry`, at the command.
-            let reference = me.get_ref().clone();
-            me.warn_if_uses_sorry(&reference, &[&c])?;
+            let mut c = Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
+            if let Some(mut axiom) = a.kernel_replacement {
+                axiom.ty = me.m.st().persist(axiom.ty).expect("the persistent segment is full");
+                let preliminary = if unclosed {
+                    let info = me.preliminary_decl_info(&c)?;
+                    c = (*axiom).clone();
+                    Some(info)
+                } else {
+                    None
+                };
+                kernel_replacements.push(super::KernelRecovery { axiom: *axiom, preliminary });
+            } else {
+                if unclosed {
+                    return Err("elaboration: an auxiliary declaration is not closed".into());
+                }
+                // `addDecl`'s `warnIfUsesSorry`, at the command.
+                let reference = me.get_ref().clone();
+                me.warn_if_uses_sorry(&reference, &[&c])?;
+            }
             out.push((c, a.exported));
             Ok(())
         };
@@ -251,7 +266,7 @@ impl<C: Core> Elab<C> {
         for a in aux_iter {
             push_aux(self, a, &mut out)?;
         }
-        Ok(super::Definition { consts: out, groups })
+        Ok(super::Definition { consts: out, kernel_replacements, groups })
     }
 
     /// The generated `meta def`'s body exposure, including its explicit declaration attributes.
@@ -461,12 +476,21 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(lctx);
             traced?;
         }
+        let mut kernel_replacements: rustc_hash::FxHashMap<_, _> =
+            out.kernel_replacements.into_iter().map(|r| (r.axiom.name, r)).collect();
         for (c, export) in out.consts {
             let name = c.name;
-            self.install_const(c.clone(), export)?;
-            self.effects.consts.push(c);
-            // `addDecl`'s `registerNamePrefixes`.
-            self.register_name_prefixes(name)?;
+            if let Some(recovery) = kernel_replacements.remove(&name) {
+                self.publish_decl(c, export, Some(recovery.axiom))?;
+                if let Some(info) = recovery.preliminary {
+                    self.retain_preliminary_decl(name, info, export)?;
+                }
+            } else {
+                self.install_const(c.clone(), export)?;
+                self.effects.consts.push(c);
+                // `addDecl`'s `registerNamePrefixes`.
+                self.register_name_prefixes(name)?;
+            }
         }
         // Each compiled as its `meta def` command is elaborated.
         let parsers: Vec<Name> = out.parser.iter().filter_map(|(e, _)| match e {

@@ -13,9 +13,10 @@ namespace Metalean
 
 open CategoryTheory
 
-variable {ζ₁ ζ₂ : Sigs} {ℓ ℓ' n nparams nsorts : Nat}
-  {ι : IndSig} {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts}
+variable {ζ₁ ζ₂ : Sigs} {ℓ ℓ' n nparams nsorts nnested : Nat}
+  {ι : IndSig} {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts ι.nnested}
   (ctor : Ctor ζ₁ ι s csig)
+  (I : Inductive ζ₁ ι)
   (pre : ζ₁ ⟶ ζ₂)
   (η : Head ζ₁ (.inductive ι))
   (ls : Fin ι.nlevels → Level ℓ)
@@ -24,58 +25,58 @@ variable {ζ₁ ζ₂ : Sigs} {ℓ ℓ' n nparams nsorts : Nat}
 
 namespace CtorSig
 
-def fieldParams {ι : IndSig} (csig : CtorSig ι.nsorts)
+def fieldParams {ι : IndSig} (csig : CtorSig ι.nsorts ι.nnested)
     (ps : Fin ι.nparams → Expr ζ₁ ℓ n) :
     Fin ι.nparams → Expr ζ₁ ℓ (n + csig.nfields + csig.nrecFields) :=
   fun i => ((ps i).wkN csig.nfields).wkN csig.nrecFields
 
-def fieldOrdinary (csig : CtorSig nsorts) :
+def fieldOrdinary (csig : CtorSig nsorts nnested) :
     Fin csig.nfields → Expr ζ₁ ℓ (n + csig.nfields + csig.nrecFields) :=
   fun f => (Expr.var (f.natAdd n)).wkN csig.nrecFields
 
-def fieldRecursive (csig : CtorSig nsorts) :
+def fieldRecursive (csig : CtorSig nsorts nnested) :
     Fin csig.nrecFields → Expr ζ₁ ℓ (n + csig.nfields + csig.nrecFields) :=
   fun f => .var (f.natAdd (n + csig.nfields))
 
-@[simp] theorem fieldParams_map {ι : IndSig} (csig : CtorSig ι.nsorts)
+@[simp] theorem fieldParams_map {ι : IndSig} (csig : CtorSig ι.nsorts ι.nnested)
     (pre : ζ₁ ⟶ ζ₂) (ps : Fin ι.nparams → Expr ζ₁ ℓ n)
     (i : Fin ι.nparams) :
     (csig.fieldParams ps i).map pre =
       csig.fieldParams (fun i => (ps i).map pre) i := by
   simp [fieldParams]
 
-@[simp] theorem fieldOrdinary_map (csig : CtorSig nsorts)
+@[simp] theorem fieldOrdinary_map (csig : CtorSig nsorts nnested)
     (pre : ζ₁ ⟶ ζ₂) (i : Fin csig.nfields) :
     (csig.fieldOrdinary (ζ₁ := ζ₁) (ℓ := ℓ) (n := n) i).map pre =
       csig.fieldOrdinary i := by
   simp! [fieldOrdinary]
 
-@[simp] theorem fieldRecursive_map (csig : CtorSig nsorts)
+@[simp] theorem fieldRecursive_map (csig : CtorSig nsorts nnested)
     (pre : ζ₁ ⟶ ζ₂) (i : Fin csig.nrecFields) :
     (csig.fieldRecursive (ζ₁ := ζ₁) (ℓ := ℓ) (n := n) i).map pre =
       csig.fieldRecursive i := by
   simp! [fieldRecursive]
 
-@[simp] theorem fieldParams_instL {ι : IndSig} (csig : CtorSig ι.nsorts)
+@[simp] theorem fieldParams_instL {ι : IndSig} (csig : CtorSig ι.nsorts ι.nnested)
     (ps : Fin ι.nparams → Expr ζ₁ ℓ n)
     (i : Fin ι.nparams) :
     (csig.fieldParams ps i){ls'} = csig.fieldParams ps{ls'} i := by
   simp [fieldParams]
 
-@[simp] theorem fieldOrdinary_instL (csig : CtorSig nsorts)
+@[simp] theorem fieldOrdinary_instL (csig : CtorSig nsorts nnested)
     (i : Fin csig.nfields) :
     (csig.fieldOrdinary (ζ₁ := ζ₁) (ℓ := ℓ) (n := n) i){ls'} =
       csig.fieldOrdinary i := by
   simp [fieldOrdinary]
 
-@[simp] theorem fieldRecursive_instL (csig : CtorSig nsorts)
+@[simp] theorem fieldRecursive_instL (csig : CtorSig nsorts nnested)
     (i : Fin csig.nrecFields) :
     (csig.fieldRecursive (ζ₁ := ζ₁) (ℓ := ℓ) (n := n) i){ls'} =
       csig.fieldRecursive i := by
   simp! [fieldRecursive]
 
 @[simp] theorem targetSubst_boundVars {ι : IndSig}
-    (csig : CtorSig ι.nsorts) :
+    (csig : CtorSig ι.nsorts ι.nnested) :
     Fin.append
         (fun param => (.var (param.castLE (Nat.le_add_right _ _)) :
           Expr ζ₁ ℓ (ι.nparams + csig.nfields)))
@@ -87,7 +88,7 @@ def fieldRecursive (csig : CtorSig nsorts) :
   | right f => simp; rfl
 
 theorem fieldParams_vars {ι : IndSig}
-    (csig : CtorSig ι.nsorts) :
+    (csig : CtorSig ι.nsorts ι.nnested) :
     csig.fieldParams (fun i => (.var i : Expr ζ₁ ℓ ι.nparams)) =
       fun param => (.var (param.castLE (by omega)) :
         Expr ζ₁ ℓ (ι.nparams + csig.nfields + csig.nrecFields)) := by
@@ -96,7 +97,7 @@ theorem fieldParams_vars {ι : IndSig}
   rw [Expr.wkN_eq_rename, Expr.wkN_eq_rename]
   rfl
 
-theorem targetSubst_fields {ι : IndSig} (csig : CtorSig ι.nsorts)
+theorem targetSubst_fields {ι : IndSig} (csig : CtorSig ι.nsorts ι.nnested)
     (ps : Fin ι.nparams → Expr ζ₁ ℓ n) :
     Fin.append (csig.fieldParams ps) csig.fieldOrdinary =
       Subst.rename (Ren.wkN csig.nrecFields)
@@ -111,6 +112,53 @@ theorem targetSubst_fields {ι : IndSig} (csig : CtorSig ι.nsorts)
 
 end CtorSig
 
+namespace AuxCtorSig
+
+def fieldParams {ι : IndSig} (asig : AuxCtorSig ι.nsorts ι.nnested)
+    (ps : Fin ι.nparams → Expr ζ₁ ℓ n) :
+    Fin ι.nparams → Expr ζ₁ ℓ (n + asig.ctorNfields + asig.ctorNrecFields) :=
+  fun i => ((ps i).wkN asig.ctorNfields).wkN asig.ctorNrecFields
+
+def fieldOrdinary (asig : AuxCtorSig nsorts nnested) :
+    Fin asig.ctorNfields → Expr ζ₁ ℓ (n + asig.ctorNfields + asig.ctorNrecFields) :=
+  fun f => (Expr.var (f.natAdd n)).wkN asig.ctorNrecFields
+
+def fieldRecursive (asig : AuxCtorSig nsorts nnested) :
+    Fin asig.ctorNrecFields → Expr ζ₁ ℓ (n + asig.ctorNfields + asig.ctorNrecFields) :=
+  fun f => .var (f.natAdd (n + asig.ctorNfields))
+
+@[simp] theorem fieldParams_map {ι : IndSig} (asig : AuxCtorSig ι.nsorts ι.nnested)
+    (pre : ζ₁ ⟶ ζ₂) (ps : Fin ι.nparams → Expr ζ₁ ℓ n) (i : Fin ι.nparams) :
+    (asig.fieldParams ps i).map pre = asig.fieldParams (fun i => (ps i).map pre) i := by
+  simp [fieldParams]
+
+@[simp] theorem fieldOrdinary_map (asig : AuxCtorSig nsorts nnested)
+    (pre : ζ₁ ⟶ ζ₂) (i : Fin asig.ctorNfields) :
+    (asig.fieldOrdinary (ζ₁ := ζ₁) (ℓ := ℓ) (n := n) i).map pre = asig.fieldOrdinary i := by
+  simp! [fieldOrdinary]
+
+@[simp] theorem fieldRecursive_map (asig : AuxCtorSig nsorts nnested)
+    (pre : ζ₁ ⟶ ζ₂) (i : Fin asig.ctorNrecFields) :
+    (asig.fieldRecursive (ζ₁ := ζ₁) (ℓ := ℓ) (n := n) i).map pre = asig.fieldRecursive i := by
+  simp! [fieldRecursive]
+
+@[simp] theorem fieldParams_instL {ι : IndSig} (asig : AuxCtorSig ι.nsorts ι.nnested)
+    (ps : Fin ι.nparams → Expr ζ₁ ℓ n) (i : Fin ι.nparams) :
+    (asig.fieldParams ps i){ls'} = asig.fieldParams ps{ls'} i := by
+  simp [fieldParams]
+
+@[simp] theorem fieldOrdinary_instL (asig : AuxCtorSig nsorts nnested)
+    (i : Fin asig.ctorNfields) :
+    (asig.fieldOrdinary (ζ₁ := ζ₁) (ℓ := ℓ) (n := n) i){ls'} = asig.fieldOrdinary i := by
+  simp [fieldOrdinary]
+
+@[simp] theorem fieldRecursive_instL (asig : AuxCtorSig nsorts nnested)
+    (i : Fin asig.ctorNrecFields) :
+    (asig.fieldRecursive (ζ₁ := ζ₁) (ℓ := ℓ) (n := n) i){ls'} = asig.fieldRecursive i := by
+  simp! [fieldRecursive]
+
+end AuxCtorSig
+
 namespace Ctor
 
 def ordinaryFieldExpr
@@ -122,7 +170,7 @@ def ordinaryFieldExpr
 def recursiveFieldExpr
     (fds : Fin csig.nfields → Expr ζ₁ ℓ n)
     (field : Fin csig.nrecFields) : Expr ζ₁ ℓ n :=
-  (ctor.recursive field).instantiatedType η ls ps (Fin.append ps fds)
+  (ctor.recursive field).instantiatedType I η ls ps (Fin.append ps fds)
 
 @[simp] theorem ordinaryFieldExpr_map
     (fds : Fin csig.nfields → Expr ζ₁ ℓ n)
@@ -136,8 +184,8 @@ def recursiveFieldExpr
 @[simp] theorem recursiveFieldExpr_map
     (fds : Fin csig.nfields → Expr ζ₁ ℓ n)
     (field : Fin csig.nrecFields) :
-    (ctor.recursiveFieldExpr η ls ps fds field).map pre =
-      (ctor.map pre).recursiveFieldExpr (η.map pre) ls
+    (ctor.recursiveFieldExpr I η ls ps fds field).map pre =
+      (ctor.map pre).recursiveFieldExpr (I.map pre) (η.map pre) ls
         (fun i => (ps i).map pre)
         (fun i => (fds i).map pre) field := by
   simp [recursiveFieldExpr, map]
@@ -153,31 +201,31 @@ def recursiveFieldExpr
 @[simp] theorem recursiveFieldExpr_instL
     (fds : Fin csig.nfields → Expr ζ₁ ℓ n)
     (field : Fin csig.nrecFields) :
-    (ctor.recursiveFieldExpr η ls ps fds field){ls'} =
-      ctor.recursiveFieldExpr η ls{ls'} ps{ls'} fds{ls'} field := by
+    (ctor.recursiveFieldExpr I η ls ps fds field){ls'} =
+      ctor.recursiveFieldExpr I η ls{ls'} ps{ls'} fds{ls'} field := by
   simp [recursiveFieldExpr]
 
 theorem recursiveFieldExpr_eq
     (fds : Fin csig.nfields → Expr ζ₁ ℓ n)
     (field : Fin csig.nrecFields) :
-    ctor.recursiveFieldExpr η ls ps fds field =
+    ctor.recursiveFieldExpr I η ls ps fds field =
       Ctx.pi
-        (.ind η (csig.recursiveTarget field) ls
+        (I.sortType η (csig.recursiveTarget field) ls
           (fun i => (ps i).wkN (csig.recursiveArity field))
-          ((ctor.recursive field).instantiatedIndices ls
+          ((ctor.recursive field).instantiatedIndices η ls
             (Fin.append ps fds)))
         ((ctor.recursive field).instantiatedTelescope ls
           (Fin.append ps fds)) :=
   rfl
 
-theorem recursiveFieldExpr_eq_ind
+theorem recursiveFieldExpr_eq_sortType
     (fds : Fin csig.nfields → Expr ζ₁ ℓ n)
     (field : Fin csig.nrecFields)
     (h : csig.recursiveArity field = 0) :
-    ∃ is : Fin (ι.nindices (csig.recursiveTarget field)) → Expr ζ₁ ℓ n,
-      ctor.recursiveFieldExpr η ls ps fds field =
-        .ind η (csig.recursiveTarget field) ls ps is :=
-  (ctor.recursive field).instantiatedType_of_arity_eq_zero h η ls ps _
+    ∃ is : Fin (ι.allNindices (csig.recursiveTarget field)) → Expr ζ₁ ℓ n,
+      ctor.recursiveFieldExpr I η ls ps fds field =
+        I.sortType η (csig.recursiveTarget field) ls ps is :=
+  (ctor.recursive field).instantiatedType_of_arity_eq_zero h I η ls ps _
 
 def targetIndex
     (fds : Fin csig.nfields → Expr ζ₁ ℓ n)
@@ -235,18 +283,18 @@ def ordinaryFieldTele : Ctx ζ₁ ℓ n (n + csig.nfields) :=
 def recursiveFieldTeleAux (fds : Fin csig.nfields → Expr ζ₁ ℓ n)
     (count : Nat) (hcount : count ≤ csig.nrecFields) : Ctx ζ₁ ℓ n (n + count) :=
   Ctx.ofTypes fun f : Fin count =>
-    (ctor.recursive (f.castLE hcount)).instantiatedType η ls ps (Fin.append ps fds)
+    (ctor.recursive (f.castLE hcount)).instantiatedType I η ls ps (Fin.append ps fds)
 
 abbrev recursiveFieldTele
     (fds : Fin csig.nfields → Expr ζ₁ ℓ n) :
     Ctx ζ₁ ℓ n (n + csig.nrecFields) :=
-  ctor.recursiveFieldTeleAux η ls ps fds csig.nrecFields le_rfl
+  ctor.recursiveFieldTeleAux I η ls ps fds csig.nrecFields le_rfl
 
 def fieldTele
     (stop : Fin (csig.nrecFields + 1) := ⟨csig.nrecFields, Nat.lt_succ_self _⟩) :
     Ctx ζ₁ ℓ n (n + csig.nfields + stop.val) :=
   ctor.ordinaryFieldTele η ls ps ++ ctor.recursiveFieldTeleAux
-    η ls (fun i => (ps i).wkN csig.nfields) (Expr.boundVars n csig.nfields 0)
+    I η ls (fun i => (ps i).wkN csig.nfields) (Expr.boundVars n csig.nfields 0)
     stop.val (Nat.le_of_lt_succ stop.isLt)
 
 @[simp] theorem ordinaryFieldTeleAux_map (count : Nat)
@@ -267,8 +315,8 @@ def fieldTele
 @[simp] theorem recursiveFieldTeleAux_map
     (fds : Fin csig.nfields → Expr ζ₁ ℓ n) (count : Nat)
     (hcount : count ≤ csig.nrecFields) :
-    (ctor.recursiveFieldTeleAux η ls ps fds count hcount).map pre =
-      (ctor.map pre).recursiveFieldTeleAux (η.map pre) ls
+    (ctor.recursiveFieldTeleAux I η ls ps fds count hcount).map pre =
+      (ctor.map pre).recursiveFieldTeleAux (I.map pre) (η.map pre) ls
         (fun i => (ps i).map pre)
         (fun i => (fds i).map pre) count hcount := by
   refine (Ctx.ofTypes_map _ pre).trans ?_
@@ -276,13 +324,13 @@ def fieldTele
 
 @[simp] theorem fieldTele_map
     (stop : Fin (csig.nrecFields + 1) := ⟨csig.nrecFields, Nat.lt_succ_self _⟩) :
-    (ctor.fieldTele η ls ps stop).map pre =
-      (ctor.map pre).fieldTele (η.map pre) ls
+    (ctor.fieldTele I η ls ps stop).map pre =
+      (ctor.map pre).fieldTele (I.map pre) (η.map pre) ls
         (fun i => (ps i).map pre) stop :=
   (Ctx.map_append pre _ _).trans
     (congrArg₂ Tele.append
       (ctor.ordinaryFieldTele_map pre η ls ps)
-      ((ctor.recursiveFieldTeleAux_map pre η ls _ _ _ _).trans (by simp)))
+      ((ctor.recursiveFieldTeleAux_map I pre η ls _ _ _ _).trans (by simp)))
 
 @[simp] theorem ordinaryFieldTeleAux_instL
     (count : Nat) (hcount : count ≤ csig.nfields) :
@@ -299,14 +347,14 @@ def fieldTele
 @[simp] theorem recursiveFieldTeleAux_instL
     (fds : Fin csig.nfields → Expr ζ₁ ℓ n)
     (count : Nat) (hcount : count ≤ csig.nrecFields) :
-    (ctor.recursiveFieldTeleAux η ls ps fds count hcount){ls'} =
-      ctor.recursiveFieldTeleAux η ls{ls'} ps{ls'} fds{ls'} count hcount := by
+    (ctor.recursiveFieldTeleAux I η ls ps fds count hcount){ls'} =
+      ctor.recursiveFieldTeleAux I η ls{ls'} ps{ls'} fds{ls'} count hcount := by
   simp [recursiveFieldTeleAux, InstLevel.inst_tuple, Fin.append_comp]
 
 @[simp] theorem fieldTele_instL
     (stop : Fin (csig.nrecFields + 1) := ⟨csig.nrecFields, Nat.lt_succ_self _⟩) :
-    (ctor.fieldTele η ls ps stop){ls'} =
-      ctor.fieldTele η ls{ls'} ps{ls'} stop := by
+    (ctor.fieldTele I η ls ps stop){ls'} =
+      ctor.fieldTele I η ls{ls'} ps{ls'} stop := by
   simp [fieldTele, InstLevel.inst_tuple]
   congr 1
 

@@ -42,7 +42,7 @@ pub struct Module {
 }
 
 /// Lean's `Import`.
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Import {
     pub module: String,

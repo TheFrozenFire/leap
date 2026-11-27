@@ -17,7 +17,7 @@ Hard to even explain what this code is doing
 
 namespace Metalean
 
-variable {ζ : Sigs} {ι : IndSig} {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts}
+variable {ζ : Sigs} {ι : IndSig} {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts ι.nnested}
 
 namespace Ctor
 

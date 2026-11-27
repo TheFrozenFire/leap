@@ -11,10 +11,10 @@ public import Metalean.Syntax.Env
 
 namespace Metalean
 
-variable {ζ : Sigs} {ι : IndSig} {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts}
+variable {ζ : Sigs} {ι : IndSig} {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts ι.nnested}
 
 structure PreCtorDecl (ζ : Sigs) (ι : IndSig) (s : Fin ι.nsorts)
-    (csig : CtorSig ι.nsorts) where
+    (csig : CtorSig ι.nsorts ι.nnested) where
   ordinary (f : Fin csig.nfields) :
     Expr ζ ι.nlevels (ι.nparams + f.val)
   recursive (f : Fin csig.nrecFields) :
@@ -29,6 +29,7 @@ structure PreInductive (ζ : Sigs) (ι : IndSig) where
   level : Level ι.nlevels
   ctors (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
     PreCtorDecl ζ ι s (ι.ctors s c)
+  auxSorts (a : Fin ι.nnested) : AuxSort ζ ι a
 
 def PreCtorDecl.ordinaryTeleAux (pre : PreCtorDecl ζ ι s csig) (count : Nat)
     (hcount : count ≤ csig.nfields) :
@@ -55,6 +56,7 @@ def PreInductive.withLevels (pre : PreInductive ζ ι)
   indices := pre.indices
   level := pre.level
   ctors s c := (pre.ctors s c).withLevels (levels s c)
+  auxSorts := pre.auxSorts
 
 @[simp] theorem PreCtorDecl.withLevels_ordinaryTeleAux (pre : PreCtorDecl ζ ι s csig)
     (levels : Fin csig.nfields → Level ι.nlevels) (count : Nat)
