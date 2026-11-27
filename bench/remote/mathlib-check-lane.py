@@ -20,6 +20,8 @@ from pathlib import Path
 REPO = Path.home() / 'code/leap'
 REMOTE = REPO / 'bench/remote'
 BASE = Path.home() / 'code/leap-scratch/mathlib-check'
+# What the check's Mathlib build is over (mathlib-check.sh): our own Lean core, the checkout's artifact toolchain set.
+BASE_CORE = 'leap'
 sys.path.insert(0, str(REPO / 'bench/file-build'))
 from dependencies import LIBRARIES, SCRATCH, library_modules
 
@@ -131,11 +133,14 @@ def ours(row):
 
 
 def previous(sha, out):
-    """The closest earlier finished check of an ancestor of SHA that has its statuses."""
+    """The closest earlier finished check of an ancestor of SHA that has its statuses and was built over the same base
+    (OUT/base: our own Lean core, the artifact toolchain set), so that a change of base is not a regression."""
     runs = []
     for d in BASE.iterdir() if BASE.is_dir() else []:
         r = d / 'revision'
-        if d == out or not (d / 'finished').exists() or not r.exists() or not (d / 'status.jsonl').is_file():
+        base = d / 'base'
+        if (d == out or not (d / 'finished').exists() or not r.exists() or not (d / 'status.jsonl').is_file()
+                or not base.is_file() or base.read_text().strip() != BASE_CORE):
             continue
         rev = r.read_text().strip()
         if subprocess.run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', rev, sha]).returncode == 0:
@@ -148,6 +153,7 @@ def main():
     out = BASE / f"{time.strftime('%m%d-%H%M')}-{sha[:9]}"
     out.mkdir(parents=True)
     (out / 'revision').write_text(sha + '\n')
+    (out / 'base').write_text(BASE_CORE + '\n')
     now = check(sha, sha, targets(sha), out, True)
     for part in ('core', 'mathlib'):
         if (out / part / 'status.jsonl').is_file():
