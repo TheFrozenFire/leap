@@ -457,27 +457,19 @@ fn enter_independent<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ct
 /// `Meta.State`.
 pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, roots: &[Expr]) -> R<()> {
     let st = unsafe { *cell_val(ms_ref) };
-    let m = unsafe { ctor_get(st, 0) };
-    inc(m);
+    let m = unsafe { Ref::from_raw(st).cast::<lean_rt::views::MetaState>() }.mctx().to_owned();
     leave_from(rt, ms_ref, old, roots, m)
 }
 
 /// Publish against the supplied (owned) entry context, even if a callback changed Lean's current context.
-pub(super) fn leave_from<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, roots: &[Expr], m: O) -> R<()> {
+pub(super) fn leave_from<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, roots: &[Expr], m: Obj<lean_rt::views::MetavarContext>) -> R<()> {
     // The call's Meta traces join the caller's at its end, before the caller's next own trace node.
-    if let Err(e) = emit_meta_traces(rt, old.core_ctx) {
-        dec(m);
-        return Err(e);
-    }
+    emit_meta_traces(rt, old.core_ctx)?;
     let mut roots = std::borrow::Cow::Borrowed(roots);
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
-    if let Err(e) = exit_config(rt, ms_ref, old) {
-        dec(m);
-        return Err(e);
-    }
-    let m2 = state::write_back(rt, m, &roots)?.into_raw();
-    if m2 == unsafe { ctor_get(*cell_val(ms_ref), 0) } {
-        dec(m2);
+    exit_config(rt, ms_ref, old)?;
+    let m2 = state::write_back(rt, m, &roots)?;
+    if m2.borrow().raw() == unsafe { ctor_get(*cell_val(ms_ref), 0) } {
         return Ok(());
     }
     unsafe {
@@ -487,7 +479,7 @@ pub(super) fn leave_from<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta
             dec(st);
         }
         dec(ctor_get(st2, 0));
-        ctor_set(st2, 0, m2);
+        ctor_set(st2, 0, m2.into_raw());
         *cell_val(ms_ref) = st2;
     }
     Ok(())

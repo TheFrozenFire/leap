@@ -360,7 +360,7 @@ impl StructuredMessage {
         let recursive_locals = std::mem::replace(&mut rt.elab().aux_rec_decls, deferred.recursive_locals.clone());
         let context = (|| {
             Ok::<_, Trap>((
-                env::State(state::captured_context(rt, &ctx)?),
+                env::State(state::captured_context(rt, &ctx)?.into_raw()),
                 state::lean_insts(rt, ctx.local)?,
                 state::lean_lctx(rt, ctx.local)?,
             ))

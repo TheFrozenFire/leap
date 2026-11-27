@@ -952,7 +952,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         Ok(res) => std::iter::once(res.expr).chain(res.proof).collect(),
         Err(_) => Vec::new(),
     };
-    boundary::leave_from(rt, a[5] as O, old, &roots, v0)?;
+    boundary::leave_from(rt, a[5] as O, old, &roots, unsafe { Obj::from_raw(v0).cast() })?;
     rt.host.simp_counts.native.0 += 1;
     let d = crate::instr::count() - t;
     rt.host.simp_counts.native.1 += d;
@@ -1748,7 +1748,7 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
         }
     };
     let rs = r.as_ref().map(&roots).unwrap_or_default();
-    boundary::leave_from(rt, a[5] as O, old, &rs, m)?;
+    boundary::leave_from(rt, a[5] as O, old, &rs, unsafe { Obj::from_raw(m).cast() })?;
     Ok(r)
 }
 

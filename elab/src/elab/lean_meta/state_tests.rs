@@ -401,7 +401,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
             restore_version(rt, version);
             for _ in 0..3 {
                 inc(base);
-                let quiet = write_back(rt, base, &[]).unwrap().into_raw();
+                let quiet = write_back(rt, unsafe { Obj::from_raw(base).cast() }, &[]).unwrap().into_raw();
                 assert_eq!(quiet, base);
                 dec(quiet);
             }
@@ -411,7 +411,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
                 _ => elab.m.lassign_set(universe_id, crate::level::Level(0)),
             }
             inc(base);
-            let out = write_back(rt, base, &[]).unwrap().into_raw();
+            let out = write_back(rt, unsafe { Obj::from_raw(base).cast() }, &[]).unwrap().into_raw();
             let (query, name) = match kind {
                 0 => (get_expr, mvar_name(&mut rt.host, ids[0]).borrow().raw()),
                 1 => (get_delayed, mvar_name(&mut rt.host, ids[1]).borrow().raw()),
@@ -450,7 +450,7 @@ fn lazy_native_terms_declare_reachable_universes_before_returning_to_lean() {
         let u = rt.elab().m.new_lmvar();
         let sort = rt.elab().m.st.sort(u);
         assert!(rt.host.hs.lmvar_log.is_empty());
-        let ctx = hand_over(rt, empty, &[sort]).unwrap();
+        let ctx = hand_over(rt, unsafe { Obj::from_raw(empty).cast() }, &[sort]).unwrap().into_raw();
         assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 1);
         let returned = expr(&mut rt.host, sort).into_raw();
         let level = super::super::handles::proj(rt, unsafe { Ref::from_raw(returned) }, 0).unwrap().raw();
@@ -463,12 +463,12 @@ fn lazy_native_terms_declare_reachable_universes_before_returning_to_lean() {
         let v = rt.elab().m.new_lmvar();
         let ty = rt.elab().m.st.sort(v);
         let term = rt.elab().m.new_mvar(ty, MKind::Natural);
-        let ctx = hand_over(rt, ctx, &[term]).unwrap();
+        let ctx = hand_over(rt, unsafe { Obj::from_raw(ctx).cast() }, &[term]).unwrap().into_raw();
         assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 2);
         let w = rt.elab().m.new_lmvar();
         let crate::level::LNode::MVar(i) = rt.elab().m.st.lv.get(u) else { unreachable!() };
         rt.elab().m.lassign_set(i, w);
-        let ctx = hand_over(rt, ctx, &[]).unwrap();
+        let ctx = hand_over(rt, unsafe { Obj::from_raw(ctx).cast() }, &[]).unwrap().into_raw();
         assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 3);
         dec(ctx);
         rt.host.set_test_elab(std::ptr::null_mut());
@@ -496,12 +496,12 @@ fn released_sync_contexts_are_collected_and_pinned_contexts_restore() {
         // Retain the base checkpoint just as a callback holding a version index does.
         let pin = base;
         elab.m.assign(id, prop);
-        let assigned = write_back(rt, base, &[root]).unwrap().into_raw();
+        let assigned = write_back(rt, unsafe { Obj::from_raw(base).cast() }, &[root]).unwrap().into_raw();
         let released = rt.host.sync.versions.len() - 1;
         let other = elab.m.new_mvar(ty, MKind::Natural);
-        let mut current = hand_over(rt, assigned, &[other]).unwrap();
+        let mut current = hand_over(rt, unsafe { Obj::from_raw(assigned).cast() }, &[other]).unwrap().into_raw();
         // Cross the periodic collection boundary while Lean retains a rollback checkpoint.
-        for _ in 0..4096 { current = hand_over(rt, current, &[]).unwrap(); }
+        for _ in 0..4096 { current = hand_over(rt, unsafe { Obj::from_raw(current).cast() }, &[]).unwrap().into_raw(); }
         assert!(rt.host.sync.versions[pinned].point.is_some());
         assert!(rt.host.sync.versions[released].point.is_none());
         assert!(is_scalar(rt.host.sync.versions[released].obj));
@@ -611,19 +611,19 @@ fn check_native_updates() {
         let kind = (i % 3) as u64;
         for o in [lctx, insts, ty, user, lctx, insts, ty, user] { inc(o); }
         lean = call(rt, f.add_mvar_decl, &[lean as u64, id as u64, user as u64, lctx as u64, insts as u64, ty as u64, kind, bx(i % 2) as u64]).unwrap();
-        native = add_expr_decl(native, id, user, lctx, insts, ty, kind as u8, i % 2, 0, i);
+        native = add_expr_decl(unsafe { Obj::from_raw(native).cast() }, id, user, lctx, insts, ty, kind as u8, i % 2, 0, i).into_raw();
         let lid = lean_rt::images::mk_name(&format!("native.lmvar{i}"));
         mark_persistent(lid);
         lean = call(rt, f.add_lmvar_decl, &[lean as u64, lid as u64]).unwrap();
-        native = add_level_decl(native, lid, 0, i);
-        native = with_counters(native, i + 1, i + 1);
+        native = add_level_decl(unsafe { Obj::from_raw(native).cast() }, lid, 0, i).into_raw();
+        native = with_counters(unsafe { Obj::from_raw(native).cast() }, i + 1, i + 1).into_raw();
         if i % 2 == 0 {
             for o in [ty, ty] { inc(o); }
             lean = call(rt, f.assign, &[lean as u64, id as u64, ty as u64]).unwrap();
-            native = assign_field(native, mctx::EASSIGNMENT, id, ty);
+            native = assign_field(unsafe { Obj::from_raw(native).cast() }, mctx::EASSIGNMENT, id, ty).into_raw();
             for o in [level, level] { inc(o); }
             lean = call(rt, f.assign_level, &[lean as u64, lid as u64, level as u64]).unwrap();
-            native = assign_field(native, mctx::LASSIGNMENT, lid, level);
+            native = assign_field(unsafe { Obj::from_raw(native).cast() }, mctx::LASSIGNMENT, lid, level).into_raw();
         }
         assert!(same_value(lean, native), "contexts differ after update {i}");
     }
@@ -657,11 +657,11 @@ fn held_contexts_restore_after_an_earlier_one() {
         let base = initial(rt, &[root]).unwrap().into_raw();
         inc(base);
         elab.m.assign(id, prop);
-        let assigned = write_back(rt, base, &[root]).unwrap().into_raw();
+        let assigned = write_back(rt, unsafe { Obj::from_raw(base).cast() }, &[root]).unwrap().into_raw();
         let hidden = elab.m.new_mvar(ty, MKind::Natural);
         let E::MVar(hidden) = elab.m.st.get(hidden) else { unreachable!() };
         elab.m.assign(hidden, prop);
-        let newer = hand_over(rt, assigned, &[]).unwrap();
+        let newer = hand_over(rt, unsafe { Obj::from_raw(assigned).cast() }, &[]).unwrap().into_raw();
         for _ in 0..2 {
             sync(rt, base).unwrap();
             assert_eq!((elab.m.assignment(id), elab.m.assignment(hidden)), (None, None));
@@ -696,7 +696,7 @@ fn imported_declarations_start_without_native_assignments() {
         elab.m.assign_delayed(delayed, vec![], pending);
         layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
-        let base = record_base(rt).unwrap();
+        let base = record_base(rt).unwrap().into_raw();
         let solved_name = mvar_name(&mut rt.host, solved);
         let delayed_name = mvar_name(&mut rt.host, delayed);
         let imported = add_decl(rt, base, solved, 0).unwrap();
@@ -835,7 +835,7 @@ fn callback_frames_continue_while_the_engine_grew() {
 
         let entry = initial(rt, &[first]).unwrap().into_raw();
         run_entered(rt, 0);
-        let advanced = hand_over(rt, entry, &[first]).unwrap();
+        let advanced = hand_over(rt, unsafe { Obj::from_raw(entry).cast() }, &[first]).unwrap().into_raw();
         dec(advanced);
         rt.host.sync.collect_versions();
         let resumed = run_left(rt, 0);
@@ -846,7 +846,7 @@ fn callback_frames_continue_while_the_engine_grew() {
         let scope = elab.m.enter_depth_scope();
         let (first_context, checkpoint) = run_callback_context(rt, 1, &[first]).unwrap();
         let made = elab.m.new_mvar(ty, MKind::Natural);
-        let changed = hand_over(rt, first_context, &[made]).unwrap();
+        let changed = hand_over(rt, unsafe { Obj::from_raw(first_context).cast() }, &[made]).unwrap().into_raw();
         dec(changed);
         run_callback_left(rt, 1, checkpoint, true);
         assert_eq!(rt.host.sync.depth, 0);
