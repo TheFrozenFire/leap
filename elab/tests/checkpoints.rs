@@ -212,6 +212,12 @@ fn async_steps_report_after_their_command() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
 }
 
+/// Parallel tactic suggestions can share pending task results through references across runtimes.
+#[test]
+fn parallel_tactic_suggestions_share_pending_tasks() {
+    check_project(&[("CompPoly", include_str!("fixtures/parallel_tactic_pending_tasks.lean"))]);
+}
+
 /// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
 #[test]
 fn nested_command_returns_async_messages_to_lean() {
