@@ -9,7 +9,7 @@ use crate::env::Env;
 use crate::expr::Exprs;
 use crate::meta::Meta;
 use crate::name::{Name, Names};
-use crate::parse::engine::{Ctx, PInfo, Pid, St};
+use crate::parse::engine::{Ctx, Graph, LeanParser, PInfo, Pid, St};
 use crate::parse::eval::NsScope;
 use crate::parse::parsers::Host;
 
@@ -68,9 +68,12 @@ impl Host for Elab<Meta> {
     fn runs_lean(&self) -> bool {
         true
     }
-    fn lean_eval(&mut self, decl: Name, args: &[Pid]) -> Result<(u32, PInfo), String> {
-        let objs = args.iter().map(|&p| lp::native_parser(self, p)).collect::<Result<Vec<_>, _>>()?;
-        lp::eval_parser(self, decl, &objs)
+    fn lean_eval(&mut self, parser: LeanParser, args: &[Pid], graph: &mut Graph) -> Result<(u32, PInfo), String> {
+        let objs = args.iter().map(|&p| {
+            let info = matches!(parser, LeanParser::Alias(_)).then(|| graph.info(p));
+            lp::native_parser(self, p, info.as_deref())
+        }).collect::<Result<Vec<_>, _>>()?;
+        lp::eval_parser(self, parser, &objs)
     }
     fn lean_run(&mut self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(&mut dyn Host, Pid, &str, &Ctx, &mut St)) -> Result<(), String> {
         lp::run_parser_fn(self, h, input, "", c, s, &mut Native(native))

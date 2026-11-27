@@ -856,6 +856,15 @@ fn self_referential_parser_fn_reads() {
     check_project(&[("AeneasMeta", include_str!("fixtures/recursive_parser_fn.lean"))]);
 }
 
+/// An import's initializer supplies the aliases used by native syntax elaboration and parsing.
+#[test]
+fn parser_aliases_registered_by_import_initializers() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/parser_alias_producer.lean")),
+        ("CompPoly", include_str!("fixtures/parser_alias_importer.lean")),
+    ]);
+}
+
 /// The formatter and parenthesizer the parser attribute hooks generate for a parser compile with the `where` helper
 /// they call.
 #[test]
