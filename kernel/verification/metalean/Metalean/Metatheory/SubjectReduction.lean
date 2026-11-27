@@ -498,6 +498,47 @@ theorem WHRed.klike_aux_defeq
   have hiota := WHRed.auxIota_defeq (c := c) hE hΓ hr.right
   simpa [Frame.plug] using hr.trans hiota
 
+/-- Unified constructor term across primary and auxiliary sorts. -/
+def Inductive.allCtorTerm {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
+    (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n) :
+    (s : ι.SortIdx) → (c : Fin (ι.allNctors s)) →
+    (Fin (ι.allCtorNfields s c) → Expr ζ ℓ n) →
+    (Fin (ι.allCtorNrecFields s c) → Expr ζ ℓ n) → Expr ζ ℓ n
+  | .inl s₀, c, fds, recFds => .ctor η s₀ c ls ps fds recFds
+  | .inr a, c, fds, recFds => I.auxCtorTerm η ls ps a c fds recFds
+
+/-- Unified iota right-hand side across primary and auxiliary sorts. -/
+def Inductive.allIotaRhs {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
+    (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
+    (ms : ι.SortIdx → Expr ζ ℓ n)
+    (mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n) :
+    (s : ι.SortIdx) → (c : Fin (ι.allNctors s)) →
+    (Fin (ι.allCtorNfields s c) → Expr ζ ℓ n) →
+    (Fin (ι.allCtorNrecFields s c) → Expr ζ ℓ n) → Expr ζ ℓ n
+  | .inl s₀, c, fds, recFds => I.iotaRhs η ls l ps ms mins s₀ c fds recFds
+  | .inr a, c, fds, recFds => I.auxIotaRhs η ls l ps ms mins a c fds recFds
+
+/-- Theorem 2.9: K-like reduction for any `Prop`-valued primary or auxiliary sort `s : ι.SortIdx`. -/
+theorem WHRed.klike_all_defeq
+    {ι : IndSig} {η : Head ζ (.inductive ι)} {s : ι.SortIdx}
+    {c : Fin (ι.allNctors s)} {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
+    {ps : Fin ι.nparams → Expr ζ ℓ n} {ms : ι.SortIdx → Expr ζ ℓ n}
+    {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n}
+    {is : Fin (ι.allNindices s) → Expr ζ ℓ n} {maj t : Expr ζ ℓ n}
+    {fds : Fin (ι.allCtorNfields s c) → Expr ζ ℓ n}
+    {recFds : Fin (ι.allCtorNrecFields s c) → Expr ζ ℓ n} :
+    EnvWF E →
+    E[Γ] ⊢ ok →
+    E[Γ] ⊢ (E.get η).block.sortType η s ls ps is : .prop →
+    E[Γ] ⊢ maj : (E.get η).block.sortType η s ls ps is →
+    E[Γ] ⊢ (E.get η).block.allCtorTerm η ls ps s c fds recFds :
+      (E.get η).block.sortType η s ls ps is →
+    E[Γ] ⊢ .recr η s ls l ps ms mins is maj : t ⤳
+      (E.get η).block.allIotaRhs η ls l ps ms mins s c fds recFds :=
+  match s with
+  | .inl _ => WHRed.klike_defeq
+  | .inr _ => WHRed.klike_aux_defeq
+
 theorem WHRed.structAuxIota_defeq
     {ι : IndSig} {η : Head ζ (.inductive ι)} {a : Fin ι.nnested}
     {c : Fin (ι.auxNctors a)}
