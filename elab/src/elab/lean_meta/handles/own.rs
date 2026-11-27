@@ -408,7 +408,7 @@ impl Objects {
                 }
                 let children = &node.children;
                 // Immutable nodes need a shell only when a child changes or a cycle needs its address.
-                if node.shell.is_null() && !(unchanged && stable)
+                if node.shell.is_null() && !unchanged
                     && matches!(node.shape, Shape::Ctor | Shape::Array | Shape::Closure) {
                     node.shell = shell(o);
                     *values.get_mut(&o).unwrap() = (node.shell, false);
@@ -447,7 +447,7 @@ impl Objects {
                             super::super::env::own_extension_version(rt, self, o)?;
                             inc(o); o
                         }
-                        _ if unchanged && stable => { inc(o); o }
+                        _ if unchanged && (stable || node.shell.is_null()) => { inc(o); o }
                         Shape::Ctor => {
                             let copy = node.shell; inc(copy);
                             for (i, &child) in children.iter().enumerate() {
@@ -544,6 +544,39 @@ mod tests {
             assert!(!published.nodes.contains(&address));
             assert!(published.nodes.contains(&next.borrow().raw()));
         }
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn unchanged_unstable_compound_reuses_its_pointer_and_revisits_its_cell() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.set_test_elab(&mut elab);
+            let rt = &mut layer.rt;
+            let mut objects = Objects::default();
+            unsafe {
+                let cell = alloc_cell(REF, bx(0), bx(0));
+                let graph = alloc_ctor(0, 1, 0);
+                ctor_set(graph, 0, cell);
+                let first = copy(&mut objects, rt, graph).unwrap();
+                let second = copy(&mut objects, rt, first).unwrap();
+                assert_eq!((first, second), (graph, graph));
+
+                let term = rt.elab().m.st().nat_lit(19);
+                *cell_val(cell) = expr(&mut rt.host, term).into_raw();
+                set_cell_context(cell, 17);
+                let third = copy(&mut objects, rt, graph).unwrap();
+                assert_eq!(third, graph);
+                assert_eq!(cell_context(cell), ESCAPED_CONTEXT);
+                assert_eq!(tag(*cell_val(cell)), EXTERNAL);
+                assert_eq!(external_kind(*cell_val(cell)), K_EXPR);
+                dec(third); dec(second); dec(first); dec(graph);
+            }
+            rt.host.set_test_elab(std::ptr::null_mut());
+        }).unwrap().join().unwrap();
     }
 
     #[test]

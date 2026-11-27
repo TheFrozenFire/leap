@@ -937,6 +937,17 @@ pub unsafe fn task_mark_result_converted(o: O) {
     unsafe { task_context(o).expect("a local task has a context").fetch_or(CONVERTED_TASK_RESULT, Ordering::Release); }
 }
 
+/// A completed task with a result owned by the runtime that created it.
+pub unsafe fn completed_task(value: O, owner: usize) -> O {
+    assert!(owner > 0 && owner < usize::MAX / 4, "a completed task has a runtime owner");
+    let task = unsafe { alloc_cell(TASK, value, bx(0)) };
+    unsafe {
+        set_cell_context(task, owner << 2);
+        if is_scalar(value) || (!value.is_null() && is_persistent(value)) { task_mark_result_converted(task); }
+    }
+    task
+}
+
 pub unsafe fn task_result_stable(o: O) -> bool {
     let result = unsafe { task_result(o) };
     !result.is_null() && (is_scalar(result) || unsafe {

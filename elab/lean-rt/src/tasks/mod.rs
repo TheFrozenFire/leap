@@ -494,9 +494,8 @@ pub(super) fn pending_task<H: Host>(rt: &mut Rt<H>, action: Obj) -> Obj {
 }
 
 fn pure_task<H: Host>(rt: &mut Rt<H>, result: O) -> O {
-    let task = cell(rt, TASK, result, bx(0));
+    let task = unsafe { completed_task(result, rt.tasks.id) };
     unsafe {
-        set_cell_context(task, rt.tasks.id << 2);
         if lasting_without_conversion(rt, result) { task_mark_result_converted(task); }
     }
     task
