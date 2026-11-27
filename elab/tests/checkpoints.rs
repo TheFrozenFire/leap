@@ -1615,3 +1615,9 @@ fn lean_code_elaborates_in_its_namespace() {
 fn delaborated_syntax_with_large_positions() {
     check_project(&[("Aeneas", include_str!("fixtures/delab_large_positions.lean"))]);
 }
+
+/// `trivial` and `<;>` expand as Lean's macros where their nodes show: each step's `Elab.step` trace node.
+#[test]
+fn trivial_expands_as_its_macro() {
+    check_project(&[("CompPoly", include_str!("fixtures/trivial_macro_steps.lean"))]);
+}
