@@ -872,7 +872,10 @@ impl<C: Core> Elab<C> {
                     self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
                 } else {
                     let (simp, depth) = (self.m.n("simp"), self.scopes.len());
-                    if !self.m.erase_simp(simp, decl, depth) {
+                    if self.m.erase_simp(simp, decl, depth) {
+                        // Lean code's `getSimpTheorems` reads the extension state the attribute's `erase` modifies.
+                        self.lean_meta_erase_local_simp(simp, decl)?;
+                    } else {
                         let key = self.m.st_ref().names.display(decl);
                         self.log_at(ident, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
                     }

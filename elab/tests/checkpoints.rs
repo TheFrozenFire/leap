@@ -1478,6 +1478,12 @@ fn simp_local_thm_after_defeq_replace() {
     check_project(&[("CompPoly", include_str!("fixtures/simp_local_thm_after_defeq_replace.lean"))]);
 }
 
+/// An erased simp theorem is out of the set Lean code's simp calls use.
+#[test]
+fn simp_erase_reaches_lean_state() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_erase_lean_state.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
