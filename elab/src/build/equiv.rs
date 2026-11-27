@@ -830,11 +830,34 @@ impl RecordRenaming {
             let serde_json::Value::Array(key) = crate::run::name_json(names, a) else { unreachable!("a name array"); };
             (key, crate::run::name_json(names, b))
         }).collect();
-        let heads = pairs.iter().map(|&(a, b)| (names.display(a), names.display(b))).collect();
+        let spelling = |n| crate::pretty::names::to_string_escaped(names, n);
+        let heads = pairs.iter().map(|&(a, b)| (spelling(a), spelling(b))).collect();
         Self { names: arrays, heads }
     }
 
     pub(crate) fn is_empty(&self) -> bool { self.names.is_empty() }
+
+    fn key(&self, key: &str) -> Option<String> {
+        let (kind, body) = key.split_once(':')?;
+        let (head, _) = body.rsplit_once(':')?;
+        let head = match kind {
+            "const" => head,
+            "proj" => head.rsplit_once(':')?.0,
+            _ => return None,
+        };
+        let name = self.heads.get(head)?;
+        Some(format!("{kind}:{name}{}", &body[head.len()..]))
+    }
+
+    fn rename_keys(&self, keys: &mut [serde_json::Value]) {
+        for key in keys {
+            if let Some(nested) = key.as_array_mut() {
+                self.rename_keys(nested);
+            } else if let Some(renamed) = key.as_str().and_then(|s| self.key(s)) {
+                *key = serde_json::Value::String(renamed);
+            }
+        }
+    }
 
     pub(crate) fn apply(&self, v: serde_json::Value) -> serde_json::Value {
         use serde_json::Value;
@@ -847,13 +870,7 @@ impl RecordRenaming {
             }
             Value::Object(o) => Value::Object(o.into_iter().map(|(k, mut x)| {
                 if k == "keys" && let Some(keys) = x.as_array_mut() {
-                    for key in keys {
-                        if let Some((head, arity)) = key.as_str().and_then(|s| s.strip_prefix("const:")).and_then(|s| s.rsplit_once(':'))
-                            && let Some(renamed) = self.heads.get(head)
-                        {
-                            *key = Value::String(format!("const:{renamed}:{arity}"));
-                        }
-                    }
+                    self.rename_keys(keys);
                 } else {
                     x = self.apply(x);
                 }
@@ -1392,6 +1409,24 @@ fn show_level(st: &Store, l: crate::level::Level) -> String {
 #[cfg(test)]
 mod diagnostic_tests {
     use super::*;
+
+    #[test]
+    fn record_renaming_uses_escaped_constant_and_projection_keys() {
+        use serde_json::json;
+        let mut names = crate::name::Names::new();
+        let prefix = names.str(Name::ANON, "Packet:wire.v2");
+        let scoped = names.str(prefix, "_@");
+        let stock = names.num(scoped, 1);
+        let ours = names.num(scoped, 2);
+        let other = "const:«Packet:wire.v2».«_@».3:1";
+        let literal = r#"lit:"const:«Packet:wire.v2».«_@».1:1""#;
+        let stock_record = json!({"keys": ["const:«Packet:wire.v2».«_@».1:1", "proj:«Packet:wire.v2».«_@».1:0:2", other, literal]});
+        let ours_record = json!({"keys": ["const:«Packet:wire.v2».«_@».2:1", "proj:«Packet:wire.v2».«_@».2:0:2", other, literal]});
+        let renaming = RecordRenaming::new(&names, &[(stock, ours)]);
+        assert_eq!(renaming.apply(stock_record.clone()), ours_record);
+        let nested = |r: serde_json::Value| json!({"keys": [r["keys"]], "noIndex": ["theorem"]});
+        assert_eq!(renaming.apply(nested(stock_record)), nested(ours_record));
+    }
 
     #[test]
     fn unsafe_helpers_are_numbered_and_nested_in_a_private_name() {
