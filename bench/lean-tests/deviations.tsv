@@ -1,3 +1,4 @@
+elab/815b.lean	Its long trace lines break where the digits of `?m.N` push them past the width, before the runner shortens the names; matching stock's metavariable numbering is not a goal.
 elab/inductive_pred.lean	Its trace prints the structural matcher application with simp's proof terms, whose shapes are not a goal.
 elab/inductive_rec_proj.lean	Our kernel refuses projections out of indexed families (Gregor's decision, lean4#14977).
 elab/kernelProjSname.lean	Our kernel installs no unchecked declarations, which the test relies on.

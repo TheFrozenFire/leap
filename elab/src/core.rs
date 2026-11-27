@@ -223,6 +223,8 @@ pub trait Core: 'static {
     fn exit_smart_unfolding(&mut self, saved: Option<Box<crate::meta::SmartUnfoldingSaved>>);
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction;
     fn cfg_mut(&mut self) -> &mut Cfg;
+    /// Whether the trace class `class` is on.
+    fn trace_enabled(&self, class: crate::meta::trace::Class) -> bool;
     /// `Meta::trace_open`.
     fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize>;
     /// `Meta::trace_close`.
@@ -470,6 +472,8 @@ pub trait Core: 'static {
     fn with_exported_lookup<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T;
     /// Look constants up in the exported view or the declaration's until `leave_view` (`Meta::enter_view`).
     fn enter_view(&mut self, exported: bool) -> Option<crate::meta::ViewSaved>;
+    /// Elaborate natively in the public scope until `leave_view` (`Meta::enter_public_view`).
+    fn enter_public_view(&mut self) -> Option<crate::meta::ViewSaved>;
     fn leave_view(&mut self, saved: Option<crate::meta::ViewSaved>);
     fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool>;
@@ -793,6 +797,8 @@ impl Core for Meta {
             None => self.env.forget(n),
         }
         self.environment_generation += 1;
+        // The caches keyed by the name or by terms naming it answer for the constant that left.
+        self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
             kernel.park(retracted);
         }
@@ -824,6 +830,8 @@ impl Core for Meta {
             self.env.unlist(n, |i| i < imported);
         }
         retracted.retain(|n| !names.contains(n));
+        // The caches keyed by the names or by terms naming them answer for the constants that left.
+        self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
             kernel.discard_parked(&names);
             kernel.park(retracted);
@@ -856,6 +864,8 @@ impl Core for Meta {
     }
     fn supersede_consts(&mut self, names: &[Name]) -> R<()> {
         self.kernel_pending.retain(|n| !names.contains(n));
+        // The caches keyed by the names or by terms naming them answer for the constants declared again.
+        self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
             let retracted = kernel.retract(names);
             kernel.park(retracted.into_iter().chain(names.iter().copied()));
@@ -995,6 +1005,9 @@ impl Core for Meta {
     }
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction {
         &mut self.reduction_diagnostics
+    }
+    fn trace_enabled(&self, class: crate::meta::trace::Class) -> bool {
+        Meta::trace_enabled(self, class)
     }
     fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize> {
         Meta::trace_open(self, class)
@@ -1502,6 +1515,9 @@ impl Core for Meta {
     }
     fn enter_view(&mut self, exported: bool) -> Option<crate::meta::ViewSaved> {
         Meta::enter_view(self, exported)
+    }
+    fn enter_public_view(&mut self) -> Option<crate::meta::ViewSaved> {
+        Meta::enter_public_view(self)
     }
     fn leave_view(&mut self, saved: Option<crate::meta::ViewSaved>) {
         Meta::leave_view(self, saved)

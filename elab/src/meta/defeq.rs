@@ -251,7 +251,7 @@ impl Meta {
                     Ok(false)
                 }
                 Err(e) => {
-                    self.restore(saved);
+                    self.restore_after(saved, &e);
                     Err(e)
                 }
             },
@@ -260,7 +260,7 @@ impl Meta {
                 Ok(false)
             }
             Err(e) => {
-                self.restore(saved);
+                self.restore_after(saved, &e);
                 Err(e)
             }
         }

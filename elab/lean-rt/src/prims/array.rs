@@ -135,6 +135,33 @@ pub fn push(a: Obj, v: Obj) -> Obj {
         Obj::from_raw(r)
     }
 }
+/// `Array.insertIdx`: insert `v` at `i`, moving the suffix right (both consumed).
+pub fn insert_core(arr: Obj, i: usize, v: Obj) -> Obj {
+    assert!(i <= arr.borrow().array_size(), "an insertion index of the array");
+    unsafe {
+        let r = exclusive(arr.into_raw(), 1);
+        let n = array_size(r);
+        let data = array_data(r);
+        if i < n { std::ptr::copy(data.add(i), data.add(i + 1), n - i); }
+        *data.add(i) = v.into_raw();
+        set_array_size(r, n + 1);
+        Obj::from_raw(r)
+    }
+}
+/// `Array.eraseIdx`: remove element `i` and hand its reference to the caller (consumes `arr`).
+pub fn remove_core(arr: Obj, i: usize) -> (Obj, Obj) {
+    assert!(i < arr.borrow().array_size(), "an element of the array");
+    unsafe {
+        let r = exclusive(arr.into_raw(), 0);
+        let n = array_size(r);
+        let data = array_data(r);
+        let value = *data.add(i);
+        if i + 1 < n { std::ptr::copy(data.add(i + 1), data.add(i), n - i - 1); }
+        *data.add(n - 1) = bx(0);
+        set_array_size(r, n - 1);
+        (Obj::from_raw(r), Obj::from_raw(value))
+    }
+}
 /// `arr` with element `i` replaced by `v` (all consumed), or as it is when out of bounds.
 pub fn set_core(arr: Obj, i: usize, v: Obj) -> Obj {
     if i >= arr.borrow().array_size() {
@@ -259,5 +286,51 @@ crate::prim! {
     /// `Array.markLinear (xs : Array α)`.
     pub(crate) fn a_mark_linear(rt, _a: Erased, xs: Obj) -> Obj {
         Ok(unsafe { Obj::from_raw(super::string::mark_linear(xs.into_raw(), exclusive)) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::Array;
+
+    #[test]
+    fn insert_remove_moves_shared_elements_once() {
+        let first = Obj::ctor(0, [Obj::scalar(1)], 0);
+        let last = Obj::ctor(0, [Obj::scalar(2)], 0);
+        let array = Obj::<Array<Any>>::array_of([first.clone(), last.clone()].into_iter());
+        let shared = array.clone();
+        let array = array.insert(1, first.clone());
+        assert_eq!(array.borrow().len(), 3);
+        assert_eq!(array.borrow().get(1).unwrap().raw(), first.borrow().raw());
+        assert_eq!(array.borrow().get(2).unwrap().raw(), last.borrow().raw());
+        assert_eq!(unsafe { ref_count(first.borrow().raw()) }, 4);
+        let (array, removed) = array.remove(1);
+        assert_eq!(removed.borrow().raw(), first.borrow().raw());
+        assert_eq!(array.borrow().len(), 2);
+        assert_eq!(array.borrow().get(1).unwrap().raw(), last.borrow().raw());
+        drop((array, removed, shared));
+        assert_eq!(unsafe { ref_count(first.borrow().raw()) }, 1);
+        assert_eq!(unsafe { ref_count(last.borrow().raw()) }, 1);
+    }
+
+    #[test]
+    fn insert_respects_linear_mark() {
+        if std::env::var_os("LEAP_ARRAY_LINEAR_CHILD").is_some() {
+            let array = Obj::<Array<Any>>::array_of([Obj::scalar(1)].into_iter());
+            let marked: Obj<Array<Any>> = unsafe { Obj::from_raw(super::super::string::mark_linear(array.into_raw(), exclusive)).cast() };
+            let shared = marked.clone();
+            let _ = marked.insert(0, Obj::scalar(2));
+            std::hint::black_box(shared);
+            panic!("shared linear array was inserted into");
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("insert_respects_linear_mark")
+            .env("LEAP_ARRAY_LINEAR_CHILD", "1")
+            .env("LEAN_ABORT_ON_NONLINEAR", "1")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("array marked by `Array.markLinear` was used non-linearly"));
     }
 }
