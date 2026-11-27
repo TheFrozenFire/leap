@@ -92,6 +92,16 @@ impl Meta {
     pub(super) fn is_export_module(&self) -> bool {
         self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| ms.is_module(c)))
     }
+    /// Lean's `getDefaultInstances`: the default instances of `class` with their priorities, oldest first; in the
+    /// public scope only those the public environment has, so that a privately imported one does not leak into it.
+    pub fn default_instances(&self, class: Name) -> Vec<(Name, u32)> {
+        let Some(defs) = self.info.default_instances.get(&class) else { return Vec::new() };
+        if self.public_scope() {
+            defs.iter().filter(|&&(n, _)| self.contains_public(n)).copied().collect()
+        } else {
+            defs.clone()
+        }
+    }
     /// Lean's `contains` in the public environment: an axiom export exists even without an exposed body. A
     /// constant the current declaration added (not indexed until it ends) is public unless private, as `addDecl`
     /// exports it.
