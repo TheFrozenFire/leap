@@ -1913,6 +1913,12 @@ fn extra_mod_uses_of_syntax_priorities() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_syntax_prio.lean"))]);
 }
 
+/// A dynamic quotation names its parser without exporting, as a term and as a syntax match's pattern.
+#[test]
+fn extra_mod_uses_of_dynamic_quotations() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dynamic_quot.lean"))]);
+}
+
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
 /// metavariable occurs (grind's pointer-keyed tables rely on it).
 #[test]
