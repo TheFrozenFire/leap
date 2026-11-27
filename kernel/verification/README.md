@@ -22,6 +22,7 @@ Paper proofs and designs are idea pages in [`ideas/`](../../ideas):
 - [Metatheory of nested inductives](../../ideas/nested-inductive-metatheory.md): the extension of metalean's rules and domain model to nested inductive blocks, and what a kernel must establish about a nested declaration.
 - [The calculus boundary](../../ideas/calculus-boundary.md): which Lean features are rules of the calculus and which the kernel translates away, with the core syntax changes that follow.
 - [The kernel contract](../../ideas/kernel-contract.md): what each kernel operation must establish for a derivation to exist, the invariant on stored values and caches, the disciplines a kernel must enforce, and which checks they make removable.
+- [A set model for nested inductive blocks](../../ideas/nested-inductive-consistency.md): consistency for nested blocks, the positivity and universe conditions it needs, and what a kernel's declaration checks establish towards them.
 
 ## Working rules
 
