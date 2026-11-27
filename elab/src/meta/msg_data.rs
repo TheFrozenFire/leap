@@ -14,6 +14,8 @@ pub enum MsgData {
     Level(crate::level::Level),
     /// `MessageData.ofList` over universe levels.
     LevelList(Vec<crate::level::Level>),
+    /// A failed or stuck universe constraint and the equality that produced it.
+    UniverseConstraint { entry: super::Postponed, stuck: bool, roots: Vec<Expr> },
     /// `MessageData.ofGoal` of a metavariable.
     Goal(u32),
     /// `MessageData.ofConstName`.
@@ -179,6 +181,7 @@ impl MsgData {
             MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::InlineExprTrailing(e) | MsgData::Indent(e) => out.push(*e),
             MsgData::Level(l) => out.push(st.sort(*l)),
             MsgData::LevelList(ls) => out.extend(ls.iter().map(|&l| st.sort(l))),
+            MsgData::UniverseConstraint { roots, .. } => out.extend(roots),
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
             MsgData::ExprDiff { lhs, rhs, .. } => out.extend([*lhs, *rhs]),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
@@ -200,6 +203,18 @@ impl MsgData {
         }
     }
 
+    pub(crate) fn has_lean_universe_context(&self) -> bool {
+        match self {
+            MsgData::UniverseConstraint { entry, .. } => matches!(
+                entry.origin.as_ref(),
+                super::PostponedOrigin::Lean { context, .. } if !lean_rt::obj::is_scalar(context.borrow().raw()),
+            ),
+            MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.has_lean_universe_context(),
+            MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().any(MsgData::has_lean_universe_context),
+            _ => false,
+        }
+    }
+
     /// The engine's rendering, for its own error matching and debugging: terms shown by `show`.
     pub fn render(&self, show: &mut impl FnMut(Expr) -> String, st: &crate::env::Store, out: &mut String) {
         let names = &st.names;
@@ -217,6 +232,12 @@ impl MsgData {
                     out.push_str(&st.lv.display(names, l));
                 }
                 out.push(']');
+            }
+            MsgData::UniverseConstraint { entry, stuck, .. } => {
+                let header = if *stuck { "stuck at solving" } else { "failed to solve" };
+                let lhs = st.lv.display(names, entry.lhs);
+                let rhs = st.lv.display(names, entry.rhs);
+                out.push_str(&format!("{header} universe constraint\n  {lhs} =?= {rhs}"));
             }
             MsgData::InlineExpr(e) => {
                 out.push_str(" `");

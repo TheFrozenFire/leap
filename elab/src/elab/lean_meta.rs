@@ -2081,12 +2081,6 @@ impl<C: Core> Meta<C> {
         Ok(unsafe { str_ref(value.0) }.to_owned())
     }
 
-    fn goals_message(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
-        let roots: Vec<_> = goals.iter().map(|&g| self.rt.elab().m.st().mvar(g)).collect();
-        let lctx = self.rt.elab().m.mdecl(goals[0]).lctx;
-        self.render_string(entry, lctx, &roots, |host| lean_goals(host, goals))
-    }
-
     /// Run one interpreted tactic elaborator. Unsupported syntax declines this entry; an exception that escapes its
     /// `tryCatch` (a runtime error's) is the error.
     fn run_tactic(&mut self, f: u32, stx: Obj, reference: Obj, goals: &Goals) -> R<Option<TacticOut>> {
@@ -2283,6 +2277,65 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
 }
 
 /// Keep the planned import graph shared when build lanes add their own module views.
+/// This process's file mappings (images, artifacts' regions, libraries), by address.
+fn file_mappings() -> Vec<(usize, usize)> {
+    let mut files: Vec<(usize, usize)> = std::fs::read_to_string("/proc/self/maps").expect("this process's mappings").lines()
+        .filter(|l| l.split_whitespace().nth(5).is_some_and(|p| p.starts_with('/')))
+        .map(|l| {
+            let (a, b) = l.split_whitespace().next().expect("a mapping's range").split_once('-').expect("a mapping's range");
+            (usize::from_str_radix(a, 16).expect("a mapping's start"), usize::from_str_radix(b, 16).expect("a mapping's end"))
+        }).collect();
+    files.sort_unstable();
+    files
+}
+
+fn in_ranges(ranges: &[(usize, usize)], a: usize) -> bool {
+    let i = ranges.partition_point(|r| r.0 <= a);
+    i > 0 && a < ranges[i - 1].1
+}
+
+thread_local! {
+    /// A forked process's file mappings at the fork: those it shares with its zygote.
+    static INHERITED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Build the meta layer's import caches that depend only on the images (`env::build_image_caches`): in the build's
+/// zygote, before it forks.
+pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
+    let Some(mut meta) = Meta::enter(e) else { return };
+    env::build_image_caches(&mut meta.rt).unwrap_or_else(|e| panic!("the images' import caches: {}", e.0));
+}
+
+/// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
+pub fn begin_learning() {
+    INHERITED.with(|m| *m.borrow_mut() = file_mappings());
+    if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() { meta.rt.begin_learning(); }
+}
+
+/// Leave what this forked process learned, building `module`, in `dir` for its zygote ([`absorb_learned`]).
+pub fn save_learned(dir: &std::path::Path, module: &str) {
+    let Some(meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
+    // Only a declaration in a file mapped at the fork is the zygote's object at the same address.
+    let learned: Vec<_> = INHERITED.with(|m| {
+        let m = m.borrow();
+        meta.rt.learned().into_iter().map(|(n, a)| (n, if in_ranges(&m, a) { a } else { 0 })).collect()
+    });
+    let bytes = bincode::serialize(&learned).expect("encode what a process learned");
+    std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    let path = dir.join(format!("{module}.bin"));
+    let tmp = dir.join(format!("{module}.tmp"));
+    std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+}
+
+/// Take what the processes forked from this one learned (their [`save_learned`] rows): the declarations and prepared
+/// code the processes forked next inherit. Returns the declarations added and the functions prepared.
+pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned]) -> (usize, usize) {
+    let Some(mut meta) = Meta::enter(e) else { return (0, 0) };
+    // A declaration in a file this process mapped is the same object in every process forked from it.
+    let files = file_mappings();
+    meta.rt.absorb(learned, &mut |o| in_ranges(&files, o as usize))
+}
+
 pub fn freeze_import_layers() {
     if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() {
         env::freeze_import_layers(&mut meta.rt);
@@ -2705,6 +2758,12 @@ pub fn native_env(args: &[String]) {
         lean_native::build_env(&images, &image_hash, profile, indirect, &cache.join("native"), &lib).unwrap_or_else(|e| panic!("{e}"));
     }
     lean_native::prune_libraries(dir, std::time::Duration::from_secs(3600));
+}
+
+/// Run the module's `main` with the shell arguments `args`, as `lean --run` does after elaborating it: its exit code.
+pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String]) -> Result<u32, String> {
+    let mut meta = Meta::enter(e).ok_or("running `main` needs the meta layer")?;
+    env::run_module_main(&mut meta.rt, args).map_err(|lean_rt::interp::Trap(msg)| msg)
 }
 
 /// Install the entries of a stand-in this process just installed, from its artifact.
@@ -3761,7 +3820,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn with_message_hint(
-        &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
+        &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: crate::meta::msg_data::MsgData, suggestions: Vec<crate::meta::HintSuggestion>,
     ) -> crate::meta::ErrMsg {
         let hint = crate::meta::DiagnosticHint { reference, text, suggestions };
         let msg = self.capture_message(msg, |msg| messages::NativeAction::Hint(msg.clone(), hint));
@@ -4008,6 +4067,38 @@ impl<C: Core> Elab<C> {
         Ok(unbx(value.0) != 0)
     }
 
+    pub(super) fn decide_config(&mut self, cfg: &Stx, goals: &[u32], native: bool) -> R<super::tactic_basic::DecideConfig> {
+        use super::tactic_basic::DecideConfig;
+        if cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0 {
+            return Ok(DecideConfig::default());
+        }
+        let elaborator = if native { "Leap.nativeDecideConfig" } else { "Leap.decideConfig" };
+        let value = self.eval_tactic_config(cfg, goals, elaborator)?;
+        Ok(unsafe {
+            let rest = ctor_get(value.0, 1);
+            DecideConfig {
+                kernel: unbx(ctor_get(value.0, 0)) != 0,
+                native: unbx(ctor_get(rest, 0)) != 0,
+                revert: unbx(ctor_get(rest, 1)) != 0,
+            }
+        })
+    }
+
+    pub(super) fn native_decide_proof(&mut self, name: Name, target: crate::expr::Expr, dec: crate::expr::Expr) -> R<crate::expr::Expr> {
+        let reference = self.get_ref().clone();
+        let lctx = self.m.lctx();
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("native decision requires the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let value = messages::run_frame(rt, &reference, lctx, &[target, dec], |rt, spec| {
+            let f = fun(rt, "Leap.nativeDecideProof");
+            let name = env::State(syntax::lean_name(&mut rt.host, name));
+            let target = handles::expr(&mut rt.host, target);
+            let dec = handles::expr(&mut rt.host, dec);
+            rt.call_borrowing(f, &[spec as u64, name.0 as u64, target.borrow().raw() as u64, dec.borrow().raw() as u64, bx(0) as u64])
+        })?;
+        handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(value.0) }).map_err(crate::meta::Ex::trap)
+    }
+
     pub(super) fn omega_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::omega_tac::OmegaConfig> {
         use super::omega_tac::OmegaConfig;
         if cfg.nargs() == 0 || (cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0) {
@@ -4091,15 +4182,23 @@ impl<C: Core> Elab<C> {
         result.map_err(|e| crate::meta::Ex::Error(e.into()))
     }
 
+    /// Render the tactic dump's textual goals with Lean's standard delaborator.
     pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
-        self.render_goals(goals, "Leap.diagnosticGoalsMessage")
+        let lctx = self.m.mdecl(goals[0]).lctx;
+        let roots: Vec<_> = goals.iter().map(|&goal| self.m.st().mvar(goal)).collect();
+        let mut meta = Meta::enter(self).ok_or("goal rendering requires the Lean meta layer")?;
+        meta.render_string("Leap.diagnosticGoalsMessage", lctx, &roots, |host| lean_goals(host, goals))
     }
 
-    pub(super) fn render_goals(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
-        let mut meta = Meta::enter(self).ok_or("goal rendering requires the Lean meta layer")?;
-        let r = meta.goals_message(goals, entry);
-        drop(meta);
-        r
+    /// The exception Lean's synchronous `addDecl` raises for a kernel refusal.
+    pub(super) fn kernel_refusal_exception(&mut self, report: &crate::kernel::report::Report) -> R<crate::meta::Ex> {
+        use crate::meta::Ex;
+
+        let mut meta = Meta::enter(self).ok_or_else(|| Ex::error("kernel exception rendering requires the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let options = env::State(options::caller(rt).map_err(Ex::trap)? as O);
+        let error = env::State(kernel_exception::kernel_error(rt, Some(report), "", options.0).map_err(Ex::trap)? as O);
+        frame::exception(rt, unsafe { ctor_get(error.0, 0) }).map_err(Ex::trap)
     }
 
     pub(super) fn simp_loop_linter_enabled(&mut self) -> R<bool> {

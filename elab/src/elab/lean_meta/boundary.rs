@@ -2016,7 +2016,7 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
     }
     let edits = suggestions.into_iter().map(State::into_object).collect::<Vec<_>>();
     let mut args = vec![k, State(super::syntax::to_lean(&mut rt.host, &hint.reference)),
-        State(mk_string(&hint.text)), State(lean_rt::prims::array::mk_array(&edits))];
+        State(native_msg(rt, &hint.text)?.into_raw()), State(lean_rt::prims::array::mk_array(&edits))];
     meta_action(rt, "Leap.throwWithHint", &mut args)
 }
 
@@ -2059,6 +2059,11 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
             Obj::string(before), expr(&mut rt.host, *lhs), Obj::string(between), expr(&mut rt.host, *rhs),
         ], 0),
         MsgData::LevelList(ls) => Obj::ctor(23, [Obj::array(ls.iter().map(|&l| super::handles::level(&mut rt.host, l)))], 0),
+        MsgData::UniverseConstraint { entry, stuck, .. } => {
+            let message = Obj::ctor(24, [super::postponed::encode_entry(rt, entry, None)?], 1);
+            unsafe { *ctor_scalar(message.borrow().raw(), 1, 0) = u8::from(*stuck); }
+            message
+        }
     })
 }
 
@@ -2750,7 +2755,7 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], o: crate::meta::binding::Bindi
         let first = entered_try!(rt, a[ctx + 1] as O, old, super::nat::<usize>(unsafe { ctor_get(ngen, 1) }, "name generator index out of range"));
         for i in before..after {
             inc(prefix);
-            let name = lean_rt::name::mk_cached_name_num(prefix, first + i - before);
+            let name = lean_rt::name::mk_name_num(prefix, first + i - before);
             rt.host.hs.binding_mvar_name(i as u32, name);
         }
         entered_try!(rt, a[ctx + 1] as O, old, advance_ngen(rt, cs_ref, (after - before) as u64));

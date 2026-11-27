@@ -145,16 +145,16 @@ impl Stages {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn build(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, toolchain: bool) {
-    build_with(project, deps_set, export, meta, parse, out, only, parser_bootstrap, lake_workspace, toolchain, None);
+pub fn build(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, targets: &super::Targets) {
+    build_with(project, deps_set, export, meta, parse, out, targets, None);
 }
 
 /// Build in `lanes` forked from this process once it has loaded the dependencies, which the lanes then share: the
 /// build's exit code. A lane process ends inside, with its own.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_lanes(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, toolchain: bool, lanes: &recovery::Lanes) -> i32 {
+pub(super) fn build_lanes(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, targets: &super::Targets, lanes: &recovery::Lanes) -> i32 {
     let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        build_with(project, deps_set, export, meta, parse, out, only, parser_bootstrap, lake_workspace, toolchain, Some(lanes))
+        build_with(project, deps_set, export, meta, parse, out, targets, Some(lanes))
     }));
     match built {
         Ok(Some(code)) => code,
@@ -169,7 +169,9 @@ pub(super) fn build_lanes(project: &Path, deps_set: &Path, export: &Path, meta: 
 /// A build; with `lanes`, the shared dependency load of lanes forked from this process, whose exit code it returns,
 /// and in each lane, its share of the modules.
 #[allow(clippy::too_many_arguments)]
-fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, toolchain: bool, lanes: Option<&recovery::Lanes>) -> Option<i32> {
+fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, targets: &super::Targets, lanes: Option<&recovery::Lanes>) -> Option<i32> {
+    let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, run_main } = targets;
+    let (only, parser_bootstrap, lake_workspace, toolchain, run_main) = (only.as_slice(), *parser_bootstrap, *lake_workspace, *toolchain, *run_main);
     let mut startup = crate::instr::count_with_workers();
     let mut startup_cycles = crate::instr::cycles_with_workers();
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
@@ -378,6 +380,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         crate::elab::lean_meta::freeze_import_layers();
+        crate::elab::lean_meta::build_image_caches(&mut cx.e);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, project, lanes, &mut held);
         let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
@@ -389,6 +392,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         crate::instr::after_fork();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
         lean_rt::obj::after_fork();
+        crate::elab::lean_meta::begin_learning();
         startup = crate::instr::count_with_workers();
         startup_cycles = crate::instr::cycles_with_workers();
         lane_out = lanes.root.join(index.to_string());
@@ -422,6 +426,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let mut installed = held.present.clone();
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     let mut sequential = order.clone().into_iter();
+    // The module this process built last: a lane's process leaves what it learned under its name.
+    let mut built_module: Option<String> = None;
     while let Some(k) = match (&stripe, &mut lane) { (Some(stripe), Some(lane)) => lane.next(stripe), _ => sequential.next() } {
         let m = &layout.names[k];
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
@@ -448,6 +454,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             }
         }
         if profiling { profile_module(m, true); }
+        built_module = Some(m.clone());
         let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
@@ -485,6 +492,10 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             let msgs = cx.e.take_module_messages();
             if !msgs.is_empty() {
                 std::fs::write(cx.out.join(format!("{m}.messages")), msgs.join("\n") + "\n").expect("module messages");
+            }
+            // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
+            if let Some(args) = run_main && matches!(s, Status::Built { .. } | Status::Incompatible { .. }) {
+                run_module_main(&mut cx, m, args);
             }
             s
         };
@@ -600,6 +611,9 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     }
     status.flush().expect("write status");
     drop(status);
+    if recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
+        crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
+    }
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let mut externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
@@ -1652,4 +1666,44 @@ fn mentioned(st: &crate::env::Store, cs: &[crate::env::Const]) -> Vec<crate::nam
         }
     }
     out.into_iter().collect()
+}
+
+/// Run module `m`'s `main` with the shell arguments `args` (`--run-main`) in a child process forked from the build,
+/// as its own program: its standard output and error, both, in OUT/M.run, and its exit status in OUT/M.run-exit (128
+/// plus the signal that ended it, as a shell reports it; a trap of the runtime's instead: `trap: MESSAGE`). The process
+/// exit, panic or crash of a program ends the child alone.
+fn run_module_main(cx: &mut Cx, m: &str, args: &[String]) {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    let exit_file = cx.out.join(format!("{m}.run-exit"));
+    let output = std::fs::File::create(cx.out.join(format!("{m}.run"))).expect("the run's output");
+    let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    match unsafe { libc::fork() } {
+        -1 => panic!("fork the run of {m}'s main: {}", std::io::Error::last_os_error()),
+        0 => {
+            unsafe {
+                libc::dup2(output.as_raw_fd(), 1);
+                libc::dup2(output.as_raw_fd(), 2);
+            }
+            let code = match crate::elab::lean_meta::run_main(&mut cx.e, args) {
+                Ok(code) => code as i32,
+                Err(trap) => {
+                    std::fs::write(&exit_file, format!("trap: {trap}\n")).expect("the run's trap");
+                    1
+                }
+            };
+            let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+            unsafe { libc::_exit(code) }
+        }
+        child => {
+            let mut status = 0;
+            if unsafe { libc::waitpid(child, &mut status, 0) } != child {
+                panic!("wait for the run of {m}'s main: {}", std::io::Error::last_os_error());
+            }
+            let code = if libc::WIFSIGNALED(status) { 128 + libc::WTERMSIG(status) } else { libc::WEXITSTATUS(status) };
+            if !exit_file.exists() {
+                std::fs::write(&exit_file, format!("{code}\n")).expect("the run's exit status");
+            }
+        }
+    }
 }
