@@ -3126,7 +3126,9 @@ impl Meta {
             self.caches.defeq.clear();
             self.caches.defeq_closed.clear();
             self.caches.binding.clear();
+            self.caches.infer.clear();
             self.whnf_memo = empty_whnf_memo();
+            self.infer_memo = empty_infer_memo();
             self.dq.transient.clear();
             self.xcache.clear_answers();
             self.xcands.clear();

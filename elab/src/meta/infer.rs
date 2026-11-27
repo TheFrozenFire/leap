@@ -123,6 +123,8 @@ impl Meta {
                 // Keyed by the configuration `withInferTypeConfig` puts in force, as Lean's `mkExprConfigCacheKey`:
                 // its transparency is at least `default`, so `all` is what tells the results apart.
                 let all = self.transparency == super::Transparency::All;
+                // Inference unfolds as reducibility has it: a status changed since clears the caches.
+                self.sync_reducibility();
                 if cache {
                     if let Some(&t) = self.caches.infer.get(&(e, all)) {
                         return Ok(t);
