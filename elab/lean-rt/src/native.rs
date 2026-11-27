@@ -68,7 +68,7 @@ pub(crate) unsafe fn decode_name_temp(p: *const u8) -> O {
 
 /// Whether [`encode_name`]'s bytes at `p` are `name`. Components arrive in root-first order, while Lean names link
 /// toward the root: short names are read inline, then compared in Lean's order.
-unsafe fn encoded_is(p: *const u8, mut name: O) -> bool {
+pub(crate) unsafe fn encoded_is(p: *const u8, mut name: O) -> bool {
     unsafe {
         let count = u32::from_le(p.cast::<u32>().read_unaligned());
         let mut p = p.add(4);

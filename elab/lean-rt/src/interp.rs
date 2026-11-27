@@ -214,7 +214,7 @@ impl Stack {
     #[inline(always)]
     fn push(&mut self, n: u32) -> R<*mut u64> {
         if self.top + n as usize > self.cap {
-            return trap("the interpreter's stack is exhausted");
+            crate::segv::stack_overflow();
         }
         let fp = unsafe { self.base.add(self.top) };
         self.top += n as usize;
@@ -737,6 +737,8 @@ pub struct Rt<H: Host> {
     pub(crate) native: Option<Box<crate::native::State>>,
     /// Prepared code kept across runs ([`Rt::open_prepared`]).
     pub(crate) prepared: Option<Box<crate::prepared::Store>>,
+    /// What this forked process learns for its parent ([`crate::learned`]).
+    pub(crate) learning: Option<Box<crate::learned::Learning>>,
     /// The key of the function directory the imports were numbered by, when they come from or go to the directory
     /// cache: runs under the same key number every imported function alike.
     pub(crate) directory_key: Option<blake3::Hash>,
@@ -744,7 +746,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), background_tasks: Vec::new(), native: None, prepared: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), background_tasks: Vec::new(), native: None, prepared: None, learning: None, directory_key: None }
     }
 
     /// Take the imported constants' process-wide initialized values for another runtime.
@@ -962,6 +964,7 @@ impl<H: Host> Rt<H> {
             self.signature_errors.push(format!("primitive {}: {e}", name_string(name)));
         }
         self.native_for_added(id, d);
+        self.learn_decl(id, d);
     }
 
     /// Install `d` (a `Lean.IR.Decl`) in place of the declaration of the same name, its decoded code and constant
@@ -1118,6 +1121,9 @@ impl<H: Host> Rt<H> {
         v.sort();
         v
     }
+
+    /// Prepare `f`'s code now ([`crate::learned`]).
+    pub(crate) fn code_of(&mut self, f: u32) { self.code(f); }
 
     fn code(&mut self, f: u32) -> &'static Prog {
         if let Some(c) = self.fns[f as usize].code {
@@ -1560,7 +1566,14 @@ impl<H: Host> Rt<H> {
                 let a = ctor_get(r, 0);
                 inc(a);
                 dec(r);
-                a as u64
+                // The initializer's `IO α` boxes a scalar `α`; the declaration holds it unboxed, as EmitC's
+                // initialization unboxes it.
+                let ret = &self.fns[f as usize].head.as_ref().unwrap().ret;
+                if ret.is_obj() { a as u64 } else {
+                    let v = unbox_scalar(ret, a);
+                    dec(a);
+                    v
+                }
             }
         } else if let Some(n) = self.fns[f as usize].native && !self.trace {
             self.call_native(n.adapter, &[])?

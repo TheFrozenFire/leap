@@ -391,6 +391,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         crate::elab::lean_meta::freeze_import_layers();
+        crate::elab::lean_meta::build_image_caches(&mut cx.e);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, project, lanes, &mut held);
         let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
@@ -402,6 +403,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         crate::instr::after_fork();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
         lean_rt::obj::after_fork();
+        crate::elab::lean_meta::begin_learning();
         startup = crate::instr::count_with_workers();
         startup_cycles = crate::instr::cycles_with_workers();
         lane_out = lanes.root.join(index.to_string());
@@ -435,6 +437,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let mut installed = held.present.clone();
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     let mut sequential = order.clone().into_iter();
+    // The module this process built last: a lane's process leaves what it learned under its name.
+    let mut built_module: Option<String> = None;
     while let Some(k) = match (&stripe, &mut lane) { (Some(stripe), Some(lane)) => lane.next(stripe), _ => sequential.next() } {
         let m = &layout.names[k];
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
@@ -461,6 +465,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             }
         }
         if profiling { profile_module(m, true); }
+        built_module = Some(m.clone());
         let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
@@ -617,6 +622,9 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     }
     status.flush().expect("write status");
     drop(status);
+    if recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
+        crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
+    }
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let mut externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
@@ -1354,7 +1362,7 @@ struct CommandParser {
 struct ParserJournal {
     start: crate::parse::module::Saved,
     entries: usize,
-    applied: Vec<crate::elab::command::ParserEffect>,
+    applied: Vec<(crate::elab::command::ParserEffect, bool)>,
 }
 
 impl CommandParser {
@@ -1373,27 +1381,29 @@ impl crate::elab::ParserFrontend<crate::meta::Meta> for CommandParser {
     fn apply(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
         let (fe, entries) = unsafe { (&*self.fe, &*self.entries) };
         let journal = self.journal.get_or_insert_with(|| ParserJournal { start: fe.save(), entries: entries.len(), applied: Vec::new() });
-        journal.applied.extend(effects.iter().cloned());
+        journal.applied.extend(effects.iter().cloned().map(|effect| (effect, true)));
         self.run(e, effects)
     }
 
-    fn drop_layers(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, dropped: &dyn Fn(crate::record::RecordLayer) -> bool) -> Result<(), String> {
+    fn select_layers(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> Result<(), String> {
         let Some(journal) = &mut self.journal else { return Ok(()) };
-        if !journal.applied.iter().any(|p| dropped(p.layer())) {
+        if !journal.applied.iter().any(|(p, visible)| visibility(p.layer()).is_some_and(|v| v != *visible)) {
             return Ok(());
         }
-        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut journal.applied).into_iter().partition(|p| dropped(p.layer()));
         let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
-        // A dropped parser's declaration is gone with its layer: a later one of the name is read anew.
-        for p in &gone {
-            if let crate::elab::command::ParserEffect::Register(crate::parse::state::Entry::Parser { decl, .. }, ..) = p {
+        for (effect, visible) in &mut journal.applied {
+            let Some(selected) = visibility(effect.layer()) else { continue };
+            if *visible && !selected
+                && let crate::elab::command::ParserEffect::Register(crate::parse::state::Entry::Parser { decl, .. }, ..) = effect
+            {
                 ps.forget_decl(*decl);
             }
+            *visible = selected;
         }
         fe.restore(&journal.start);
         entries.truncate(journal.entries);
-        journal.applied = kept.clone();
-        self.run(e, kept)
+        let selected = journal.applied.iter().filter(|(_, visible)| *visible).map(|(effect, _)| effect.clone()).collect();
+        self.run(e, selected)
     }
 }
 

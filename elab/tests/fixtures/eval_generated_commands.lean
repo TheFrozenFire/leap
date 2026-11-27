@@ -41,10 +41,18 @@ run_cmd do
   elabCommand (← `(@[expose] def $value:ident : Nat := 1))
   elabCommand (← `(theorem $proof:ident : $value = 1 := rfl))
   let first ← getEnv
+  unless backwardDefeqAttr.hasTag first proof.getId do
+    throwError "the quoted `rfl` theorem did not get its attribute"
   setEnv start
   elabCommand (← `(def $value:ident : Bool := true))
+  if backwardDefeqAttr.hasTag (← getEnv) proof.getId then
+    throwError "the other branch inherited the theorem's attribute"
+  unless backwardDefeqAttr.hasTag first proof.getId do
+    throwError "the saved environment lost the theorem's attribute"
   setEnv first
   elabCommand (← `(theorem $restored:ident : $value = 1 := $proof))
+  unless backwardDefeqAttr.hasTag (← getEnv) proof.getId do
+    throwError "the resumed environment lost the theorem's attribute"
 
 example : branchValue = 1 := restoredBranchProof
 
