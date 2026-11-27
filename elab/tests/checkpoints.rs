@@ -1576,6 +1576,12 @@ fn infer_type_cache_keeps_transparency() {
     check_project(&[("Aeneas", include_str!("fixtures/infer_type_cache_transparency.lean"))]);
 }
 
+/// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
+#[test]
+fn prop_former_inductive_has_no_no_confusion() {
+    check_project(&[("CompPoly", include_str!("fixtures/prop_former_inductive_no_confusion.lean"))]);
+}
+
 /// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
 /// goals left.
 #[test]
