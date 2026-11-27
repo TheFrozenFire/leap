@@ -5,7 +5,7 @@ use crate::expr::Expr;
 use lean_rt::interp::R as RuntimeResult;
 
 impl<C: Core> Elab<C> {
-    pub(in crate::elab) fn stuck_match_message(&mut self, problem: &Problem) -> Result<String, String> {
+    pub(in crate::elab) fn throw_stuck_match(&mut self, problem: &Problem) -> R<()> {
         let reference = self.get_ref().clone();
         let lctx = self.m.mdecl(problem.g).lctx;
         let mut roots = vec![self.m.st().mvar(problem.g)];
@@ -25,16 +25,14 @@ impl<C: Core> Elab<C> {
         for example in &problem.examples {
             example_roots(&mut roots, example);
         }
-        let mut meta = Meta::enter(self).ok_or("match problem rendering requires the Lean meta layer")?;
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("match problem rendering requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, &reference, lctx, &roots, |rt, spec| {
             let problem = lean_problem(rt, problem)?;
-            let f = fun(rt, "Leap.stuckMatchMessage");
-            rt.call_borrowing(f, &[spec as u64, problem.borrow().raw() as u64, bx(0) as u64])
+            let f = fun(rt, "Leap.throwStuckMatch");
+            rt.call_borrowing(f, &[spec.raw() as u64, problem.borrow().raw() as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         });
-        let result = result.map(|value| unsafe { str_ref(value.0) }.to_owned()).map_err(|ex| messages::ex_text(rt, &ex));
-        drop(meta);
-        result
+        result.map(|_| ())
     }
 }
 

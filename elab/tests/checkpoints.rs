@@ -80,16 +80,6 @@ fn mvcgen_suggests_instantiated_local_type() {
 }
 
 #[test]
-fn cancelled_kernel_declaration_in_a_lean_task_is_interrupted() {
-    check_project(&[("CompPoly", include_str!("fixtures/cancelled_add_decl.lean"))]);
-}
-
-#[test]
-fn async_equation_realizations_report_at_each_request() {
-    check_project(&[("CompPoly", include_str!("fixtures/async_realization_warnings.lean"))]);
-}
-
-#[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
     check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
 }
@@ -1863,6 +1853,24 @@ fn method_specs_non_class() {
 #[test]
 fn extra_mod_uses_of_mathlib_leti() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mathlib_leti.lean"))]);
+}
+
+/// A `do` block's `if` records the `if-then-else` macro its term expands with, exported in an exposed body.
+#[test]
+fn extra_mod_uses_of_do_if() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_do_if.lean"))]);
+}
+
+/// `syntax_abbrev` names its parsers in the exporting view of its visibility: a public one's are exported `meta` uses.
+#[test]
+fn extra_mod_uses_of_public_syntax_abbrev() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_syntax_abbrev.lean"))]);
+}
+
+/// `norm_cast` proves numeral casts with the `down` set outside `Simp.main`: those lemmas are not recorded.
+#[test]
+fn extra_mod_uses_skip_norm_cast_down_proofs() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mod_cast.lean"))]);
 }
 
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the

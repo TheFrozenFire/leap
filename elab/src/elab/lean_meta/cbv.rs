@@ -17,17 +17,17 @@ impl<C: Core> Elab<C> {
             let n = syntax::lean_name(&mut rt.host, name);
             let e = frame::Owned(handles::expr(&mut rt.host, e).into_raw());
             let steps = frame::Owned(lean_rt::prims::num::mk_nat_u64(max_steps));
-            rt.call_borrowing(f, &[spec as u64, n as u64, e.0 as u64, steps.0 as u64, bx(0) as u64])
-        }, |rt, value| unsafe {
-            let (step, rest) = (ctor_get(value, 0), ctor_get(value, 1));
-            let done = unbx(ctor_get(rest, 0)) != 0;
-            let cd = unbx(ctor_get(rest, 1)) != 0;
-            let step = if is_scalar(step) {
+            rt.call_borrowing(f, &[spec.raw() as u64, n as u64, e.0 as u64, steps.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+        }, |rt, value| {
+            let (step, rest) = (value.field(0), value.field(1));
+            let done = rest.field(0).unbox() != 0;
+            let cd = rest.field(1).unbox() != 0;
+            let step = if step.is_scalar() {
                 None
             } else {
-                let p = ctor_get(step, 0);
-                let e = handles::to_expr(&mut rt.host, Ref::from_raw(ctor_get(p, 0)))?;
-                let h = handles::to_expr(&mut rt.host, Ref::from_raw(ctor_get(p, 1)))?;
+                let p = step.field(0);
+                let e = handles::to_expr(&mut rt.host, p.field(0))?;
+                let h = handles::to_expr(&mut rt.host, p.field(1))?;
                 Some((e, h))
             };
             Ok((step, done, cd))

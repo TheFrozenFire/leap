@@ -335,7 +335,7 @@ pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, refere
             let kind = r.kind;
             super::messages::run_frame(rt, reference, lctx_native, &r.exprs, |rt, spec| {
                 let f = super::fun(rt, "Leap.nativeKernelMessage");
-                rt.call_borrowing(f, &[spec as u64, env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64, bx(0) as u64])
+                rt.call_borrowing(f, &[spec.raw() as u64, env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
             }).map(drop)
         })();
         release(rt, r);
@@ -362,7 +362,7 @@ mod tests {
             let rt = &mut layer.rt;
             let spec = env::State(super::super::frame::spec(rt, super::super::frame::FrameIn {
                 lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: false,
-            }).unwrap());
+            }).unwrap().into_raw());
             let f = super::super::fun(rt, "Leap.FrameSpec.coreContext");
             let out = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
             let core_ctx = env::State(env::est_value(rt, out, "core context").unwrap());

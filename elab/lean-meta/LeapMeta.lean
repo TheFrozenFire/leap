@@ -9,6 +9,7 @@ import all Lean.Environment
 import all Lean.CoreM
 import all Lean.ExtraModUses
 import all Lean.Elab.StructInst
+import Lean.Meta.Native
 import Lean.Meta.PPBinder
 import Lean.Elab.DeprecatedSyntax
 import Lean.Util.ProfilerServer
@@ -652,6 +653,7 @@ inductive NativeMsg where
   | exprList (es : Array Expr)
   | exprDiff (before : String) (lhs : Expr) (between : String) (rhs : Expr)
   | levelList (ls : Array Level)
+  | universeConstraint (entry : Meta.PostponedEntry) (stuck : Bool)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -696,6 +698,8 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
       let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
       return m!"{before}{indentExpr lhs}{between}{indentExpr rhs}"
   | .levelList ls => pure (Lean.toMessageData ls.toList)
+  | .universeConstraint entry stuck =>
+    if stuck then Meta.mkLevelStuckErrorMessage entry else Meta.mkLevelErrorMessage entry
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -723,10 +727,12 @@ def throwCalcTransInstance (type : Expr) : MetaM Unit :=
 def throwData (m : NativeMsg) : MetaM Unit := do throwError (← m.toMessageData)
 
 /-- Add a hint to the original diagnostic while recording its edits in the caller's info state. -/
-def throwWithHint (base : MetaM Unit) (ref : Syntax) (hint : String)
+def throwWithHint (base : MetaM Unit) (ref : Syntax) (hint : NativeMsg)
     (suggestions : Array Hint.Suggestion) : MetaM Unit := do
   try base catch
-    | .error errRef msg => throw <| .error errRef (msg ++ (← MessageData.hint hint suggestions (ref? := ref)))
+    | .error errRef msg =>
+      let hint ← MessageData.hint (← hint.toMessageData) suggestions (ref? := ref)
+      throw <| .error errRef (msg ++ hint)
     | ex => throw ex
 
 /-- The kernel exception of constructor index `kind` (`Kernel.Exception`'s order) with the name `names[0]`, the terms
@@ -1549,13 +1555,6 @@ def throwSubstInvalidEq (goal type : Expr) : MetaM Unit :=
   throwTacticEx `subst goal.mvarId!
     m!"invalid equality proof, it is not of the form (x = t) or (t = x){indentExpr type}"
 
-/-- The goals at the end of a tactic exception, in the active printing and naming context. -/
-def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
-  runFrame s do
-    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
-      (← addMessageContext (goalsToMessageData goals))
-    msg.toString
-
 /-- Add native inference events to the diagnostics of its Lean caller. -/
 def addNativeDiagnostics (s : Meta.State) (events : NativeDiagnostics) : Meta.State :=
   let addCounts (m : PHashMap Name Nat) (counts : Array (Name × Nat)) :=
@@ -1639,13 +1638,11 @@ def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out Strin
         (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
       msg.toString
 
-/-- Render a native match problem in the contexts of its goal and alternatives. -/
-def stuckMatchMessage (s : FrameSpec) (p : Meta.Match.Problem) : IO (Out String) :=
+/-- Report a native match problem in the contexts of its goal and alternatives. -/
+def throwStuckMatch (s : FrameSpec) (p : Meta.Match.Problem) : IO (Out Unit) :=
   runFrame s do
     let problem ← p.toMessageData
-    let msg ← addMessageContext m!"Failed to compile pattern matching: Stuck at{indentD problem}"
-    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls } msg
-    msg.toString
+    throwError "Failed to compile pattern matching: Stuck at{indentD problem}"
 
 /-- The conditional-equation prover's two SplitIf operations, using the goal's decidable instance. -/
 def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic fun g => do
@@ -1701,6 +1698,24 @@ def constructorFirst (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recov
     let run := Tactic.elabConstructorConfig cfg
     let config ← run.run { elaborator := ``Tactic.evalConstructor, recover } |>.run' { goals }
     return config.first
+
+private def decideConfigCore (elaborator : Name) (s : FrameSpec) (cfg : Syntax)
+    (goals : List MVarId) (recover : Bool) : IO (Out (Bool × Bool × Bool)) :=
+  runFrame s do
+    let run := Tactic.elabDecideConfig cfg
+    let config ← run.run { elaborator, recover } |>.run' { goals }
+    return (config.kernel, config.native, config.revert)
+
+def decideConfig := decideConfigCore ``Tactic.evalDecide
+
+def nativeDecideConfig := decideConfigCore ``Tactic.evalNativeDecide
+
+def nativeDecideProof (s : FrameSpec) (tacticName : Name) (target dec : Expr) : IO (Out Expr) :=
+  runFrame s do
+    match ← Meta.nativeEqTrue tacticName dec (axiomDeclRange? := s.ref) with
+    | .success proof => return proof
+    | .notTrue =>
+      throwError "Tactic `{tacticName}` evaluated that the proposition{indentExpr target}\nis false"
 
 def omegaConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
     IO (Out (Bool × Bool × Bool × Bool)) :=

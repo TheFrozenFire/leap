@@ -19,7 +19,7 @@ impl<C: Core> crate::elab::Elab<C> {
         let query = super::fun(rt, "Leap.queryEqns");
         let result = super::messages::run_frame(rt, &reference, crate::meta::Ctx(0), &[], |rt, spec| {
             let name = lean_name(&mut rt.host, name);
-            rt.call_borrowing(query, &[spec as u64, name as u64, bx(0) as u64])
+            rt.call_borrowing(query, &[spec.raw() as u64, name as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         }).map(|out| {
             if is_scalar(out.0) { return None; }
             let names = unsafe { ctor_get(out.0, 0) };
@@ -44,7 +44,7 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         marks = (e.effects.consts.len(), e.aux_decls.len(), e.replayed.len());
         let saved_ctx = e.m.lctx();
         let saved_transparency = e.m.transparency();
-        let saved_reference = reference.head_pos().map(|_| std::mem::replace(&mut e.reference, reference.clone()));
+        let saved_reference = reference.head_pos().map(|_| e.replace_ref(reference.clone()));
         e.m.set_lctx(crate::meta::Ctx(0));
         e.m.set_transparency(crate::meta::Transparency::Default);
         e.m.enter_depth();
@@ -52,7 +52,7 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         e.m.exit_depth();
         e.m.set_lctx(saved_ctx);
         e.m.set_transparency(saved_transparency);
-        if let Some(outer) = saved_reference { e.reference = outer; }
+        if let Some(outer) = saved_reference { e.replace_ref(outer); }
         r
     })?;
     let (consts, aux, replayed) = marks;
