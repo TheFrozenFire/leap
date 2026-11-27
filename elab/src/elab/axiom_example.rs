@@ -153,6 +153,8 @@ impl<C: Core> Elab<C> {
     /// in a discarded environment branch; its messages (compiler traces) stay, its constants and code go with the
     /// branch.
     pub(super) fn with_example_env(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        // The example's separate kernel queue can refer to declarations the enclosing command has published.
+        self.m.submit_pending_kernel_declarations()?;
         self.set_exporting(false);
         let entries = self.new_entries.len();
         let effects = std::mem::take(&mut self.effects);
