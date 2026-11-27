@@ -12,7 +12,7 @@ enum LB {
 
 /// Why `retry_postponed` failed: the constraint `lhs =?= rhs` does not hold, or constraints are left stuck.
 pub enum PostponedFailure {
-    Constraint(Level, Level),
+    Constraint(super::Postponed),
     Stuck,
 }
 
@@ -273,12 +273,6 @@ impl Meta {
         }
         Ok(true)
     }
-    /// Retry postponed level constraints; with `may_postpone`, constraints
-    /// still stuck stay postponed, otherwise they fail.
-    pub fn process_postponed(&mut self, may_postpone: bool) -> R<bool> {
-        Ok(self.retry_postponed(may_postpone)?.is_ok())
-    }
-
     /// Lean's `processPostponed`: retry the postponed level constraints while that makes progress. A constraint
     /// that fails is the error (`exceptionOnFailure` reports it); without `may_postpone`, constraints left stuck fail.
     pub fn retry_postponed(&mut self, may_postpone: bool) -> R<Result<(), PostponedFailure>> {
@@ -291,12 +285,10 @@ impl Meta {
             for p in ps {
                 let start = self.postponed.len();
                 if !self.is_level_defeq(p.lhs, p.rhs)? {
-                    return Ok(Err(PostponedFailure::Constraint(p.lhs, p.rhs)));
+                    return Ok(Err(PostponedFailure::Constraint(p)));
                 }
-                if let Some(origin) = p.origin {
-                    for entry in &mut self.postponed[start..] {
-                        entry.origin = Some(origin.clone());
-                    }
+                for entry in &mut self.postponed[start..] {
+                    entry.origin = p.origin.clone();
                 }
             }
             if self.postponed.len() >= n {

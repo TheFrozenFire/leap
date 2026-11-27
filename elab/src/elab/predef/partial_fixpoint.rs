@@ -2,14 +2,14 @@
 //! the functions of a clique as the fixpoint of their monotone body, `Order.fix` in a chain-complete partial order or
 //! `Order.lfp_monotone` in a complete lattice of predicates; their unfolding equation (`PartialFixpoint.Eqns`) and
 //! their (co)induction principles (`PartialFixpoint.Induction`).
-use super::fixed_params::{FixedParamPerms, pick_fixed, pick_varying};
+use super::fixed_params::{FixedParamPerms, build_args, pick_fixed, pick_varying};
 use super::{PreDef, DeclKind};
 use super::super::Elab;
 use crate::core::Core;
 use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, LevelStore};
-use crate::meta::{MKind, R, err};
+use crate::meta::{MKind, R, err, msg_data::MsgData};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -205,6 +205,73 @@ impl<C: Core> Elab<C> {
         Ok(r)
     }
 
+    /// `partialFixpoint`'s failure hook, in terms of the user's recursive functions.
+    fn report_fixpoint_monotonicity(
+        &mut self, clique: &[PreDef], perms: &FixedParamPerms, fixed: &[Expr], f: Expr, thms: &[Name],
+    ) -> R<Vec<u32>> {
+        // `unReplaceRecApps` substitutes the functions' provisional constants for the packed parameter.
+        let E::Lam(_, _, _, body) = self.m.st_ref().get(f) else {
+            return self.throw_msg(crate::md!["Expected lambda:", MsgData::Indent(f)]);
+        };
+        let mut functions = Vec::with_capacity(clique.len());
+        for (predef, perm) in clique.iter().zip(&perms.perms) {
+            let value = self.fixed_instantiate_lambda(perm, predef.value, fixed)?;
+            let saved = self.m.lctx();
+            let (varying, _) = self.lambda_telescope(value);
+            let args = build_args(perm, fixed, &varying);
+            let levels: Vec<_> = predef.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+            let c = self.m.st().cnst(predef.name, &levels);
+            let call = self.m.st().apps(c, &args);
+            let fun = self.m.mk_lambda(&varying, call);
+            self.m.set_lctx(saved);
+            functions.push(self.sym_eta_reduce(fun?));
+        }
+        let packed = self.pprod_mk(LevelStore::ZERO, &functions)?;
+        let body = self.m.st().instantiate1(body, packed);
+        let body = self.reduce_pprod_projs(body);
+        let body = self.beta_reduce(body);
+
+        let extra = if thms.is_empty() {
+            MsgData::from("")
+        } else {
+            let names = MsgData::and_list(thms.iter().map(|&n| crate::md!["'", MsgData::ConstName(n), "'"]).collect());
+            let mono_bind = self.m.n("Lean.Order.MonoBind");
+            crate::md![
+                "Tried to apply ", names, ", but failed.\nPossible cause: A missing `",
+                MsgData::ConstName(mono_bind), "` instance.\nUse `set_option trace.Elab.Tactic.monotonicity true` to debug.",
+            ]
+        };
+        if let Some(reference) = self.first_recursive_call(body) {
+            self.with_ref(&reference, |me| me.throw_msg(crate::md![
+                "Cannot eliminate recursive call `", MsgData::Syntax(reference.clone()), "` enclosed in",
+                MsgData::Indent(body), "\n", extra,
+            ]))
+        } else {
+            self.throw_msg(crate::md!["Cannot eliminate recursive call in", MsgData::Indent(body), "\n", extra])
+        }
+    }
+
+    /// The first `hasRecAppSyntax` match in `Expr.find?`'s traversal order.
+    fn first_recursive_call(&mut self, body: Expr) -> Option<Syntax> {
+        let mut todo = vec![body];
+        let mut seen = rustc_hash::FxHashSet::default();
+        while let Some(e) = todo.pop() {
+            if !seen.insert(e) { continue; }
+            match self.m.st_ref().get(e) {
+                E::MData(kv, body) => {
+                    if let Some(reference) = self.rec_app_syntax(kv) { return Some(reference); }
+                    todo.push(body);
+                }
+                E::Proj(_, _, body) => todo.push(body),
+                E::App(f, a) => todo.extend([a, f]),
+                E::Lam(_, _, ty, body) | E::Pi(_, _, ty, body) => todo.extend([body, ty]),
+                E::Let(_, ty, value, body, _) => todo.extend([body, value, ty]),
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// The order instance of one function (Lean's `insts` in `partialFixpoint`): over the function's parameters, the
     /// complete lattice of predicates (`ReverseImplicationOrder` for a coinductive fixpoint, `ImplicationOrder` for an
     /// inductive one), or the type's `CCPO` instance, else the flat order on a classical inhabitant.
@@ -260,7 +327,8 @@ impl<C: Core> Elab<C> {
         }
         let mut insts = Vec::new();
         for (p, h) in clique.iter().zip(&hints) {
-            insts.push(self.fixpoint_instance(p, h.0)?);
+            let reference = p.termination.partial_fixpoint.as_ref().expect("a fixpoint hint");
+            insts.push(self.with_ref(reference, |me| me.fixpoint_instance(p, h.0))?);
         }
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
         self.add_rec_funs_as_axioms(clique);
@@ -330,9 +398,10 @@ impl<C: Core> Elab<C> {
                         // `solveMono` on a synthetic opaque goal.
                         let h = self.m.new_mvar(goal, MKind::SyntheticOpaque);
                         let hid = self.mvar_id(h);
-                        let name = crate::meta::msg_data::MsgData::Name(p.name);
-                        let prefix = crate::md!["Could not prove '", name, "' to be monotone in its recursive calls:"];
-                        self.prepend_error(prefix, |me| me.solve_mono(hid))?;
+                        let prefix = crate::md!["Could not prove '", MsgData::Name(p.name), "' to be monotone in its recursive calls:"];
+                        self.prepend_error(prefix, |me| {
+                            me.solve_mono(hid, |me, f, thms| me.report_fixpoint_monotonicity(clique, &perms, &fixed, f, thms))
+                        })?;
                         self.m.instantiate_mvars(h)
                     }
                 };

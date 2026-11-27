@@ -305,6 +305,17 @@ impl<C: Core> Elab<C> {
         let result = self.inductive_headers(views);
         self.auto_bound_forbidden.truncate(forbidden);
         let checked = result?;
+        if views.iter().any(|view| view.d.kind() == self.k.coinductive) {
+            let saved = self.m.lctx();
+            for (view, header) in views.iter().zip(&checked) {
+                let result = self.m.forall_telescope_reducing(header.ty);
+                self.m.set_lctx(saved);
+                let (_, body) = result?;
+                if !matches!(self.m.st_ref().get(body), E::Sort(l) if l == crate::level::LevelStore::ZERO) {
+                    return self.with_ref(&view.d.arg(1), |_| err("`coinductive` keyword can only be used to define predicates"));
+                }
+            }
+        }
         let user_univs = self.level_names.clone();
         let (params, _) = self.forall_bounded(checked[0].ty, checked[0].params.len())?;
         let mut inds = Vec::with_capacity(views.len());

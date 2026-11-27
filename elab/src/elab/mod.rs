@@ -1628,11 +1628,7 @@ impl<C: Core> Elab<C> {
         }
         r?;
         if postpone == Postpone::No {
-            let stuck: Vec<_> = self.m.postponed_levels().iter().map(|p| (p.lhs, p.rhs)).collect();
-            if !self.m.process_postponed(false) {
-                // Lean's `mkLevelStuckErrorMessage` for the constraints left.
-                return err(self.universe_constraint_message("stuck at solving universe constraint", &stuck));
-            }
+            self.finish_universe_constraints(false)?;
         }
         Ok(())
     }
@@ -1641,19 +1637,53 @@ impl<C: Core> Elab<C> {
     /// stuck staying postponed and one that fails the error (`mkLevelErrorMessage`).
     pub(super) fn universe_constraints_checkpoint<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let r = f(self)?;
-        if let Some(failed) = self.m.retry_postponed_levels() {
-            return err(self.universe_constraint_message("failed to solve universe constraint", &[failed]));
-        }
+        self.finish_universe_constraints(true)?;
         Ok(r)
     }
 
-    /// `header` and the level constraints `constraints`, one per line, as Lean's level error messages show them.
-    fn universe_constraint_message(&mut self, header: &str, constraints: &[(crate::level::Level, crate::level::Level)]) -> String {
-        let shown: Vec<String> = constraints.iter().map(|&(l, r)| {
-            let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
-            format!("{} =?= {}", self.show(l), self.show(r))
-        }).collect();
-        format!("{header}\n  {}", shown.join("\n  "))
+    /// Lean's `processPostponedUniverseConstraints`: raise a failed constraint at its original reference, or
+    /// report each distinct stuck pair before raising the first one.
+    fn finish_universe_constraints(&mut self, may_postpone: bool) -> R<()> {
+        use crate::meta::levels::PostponedFailure;
+
+        let (entry, stuck) = match self.m.retry_postponed_levels(may_postpone)? {
+            Ok(()) => return Ok(()),
+            Err(PostponedFailure::Constraint(entry)) => (entry, false),
+            Err(PostponedFailure::Stuck) => {
+                let entries = self.m.postponed_levels().to_vec();
+                let mut unique: Vec<crate::meta::Postponed> = Vec::new();
+                let levels = &self.m.st_ref().lv;
+                for entry in entries {
+                    let same = |a, b| levels.same_level(a, b);
+                    if !unique.iter().any(|p| {
+                        (same(p.lhs, entry.lhs) && same(p.rhs, entry.rhs))
+                            || (same(p.lhs, entry.rhs) && same(p.rhs, entry.lhs))
+                    }) {
+                        unique.push(entry);
+                    }
+                }
+                let mut unique = unique.into_iter();
+                let first = unique.next().expect("a stuck constraint remains postponed");
+                for entry in unique {
+                    let (reference, msg) = self.universe_constraint_error(entry, true)?;
+                    self.log_at(&reference, log::Severity::Error, msg)?;
+                }
+                (first, true)
+            }
+        };
+        let (_, msg) = self.universe_constraint_error(entry, stuck)?;
+        Err(Ex::Error(msg))
+    }
+
+    fn universe_constraint_error(
+        &mut self, entry: crate::meta::Postponed, stuck: bool,
+    ) -> R<(Syntax, log::MessageData)> {
+        let reference = self.universe_constraint_reference(&entry)?;
+        let mut roots = std::borrow::Cow::Borrowed(&[][..]);
+        entry.extend_roots(&mut self.m, &mut roots);
+        let data = crate::meta::msg_data::MsgData::UniverseConstraint { entry, stuck, roots: roots.into_owned() };
+        let msg = self.with_ref(&reference, |e| Ok(e.msg(data)))?;
+        Ok((reference, msg))
     }
 
     /// `synthesizeSyntheticMVarsUsingDefault`: synthesize with postponement, then apply default instances while

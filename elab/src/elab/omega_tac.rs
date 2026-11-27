@@ -1191,8 +1191,8 @@ impl<C: Core> Elab<C> {
         if st.problem.constraints.is_empty() {
             return err(concat!(
                 "omega could not prove the goal:\n",
-                "No usable constraints found. You may need to unfold definitions so `omega` can see\n",
-                "linear arithmetic facts about `Nat` and `Int`, which may also involve multiplication,\n",
+                "No usable constraints found. You may need to unfold definitions so `omega` can see ",
+                "linear arithmetic facts about `Nat` and `Int`, which may also involve multiplication, ",
                 "division, and modular remainder by constants.",
             ));
         }
@@ -1340,54 +1340,55 @@ impl<C: Core> Elab<C> {
         Ok((g1, x1, g2, x2))
     }
 
-    /// Lean's `falseOrByContra`: a goal `False` with the negated target as hypothesis.
-    fn false_or_by_contra(&mut self, g: u32) -> R<u32> {
+    /// `MVarId.falseOrByContra` with its default preference for a decidable proof.
+    fn false_or_by_contra(&mut self, g: u32) -> R<Option<u32>> {
+        use super::tactic::ApplyConfig;
+        use crate::meta::ApplySubject;
+
         let ty = self.goal_type(g);
         if self.trace_omega {
-            let t = self.m.instantiate_mvars(ty);
-            eprintln!("omega goal: {} (prop {})", self.show(t), self.m.is_prop(t)?);
+            eprintln!("omega goal: {} (prop {})", self.show(ty), self.m.is_prop(ty)?);
         }
         let ty = self.m.whnf_r(ty)?;
         if self.m.st_ref().is_const_of(ty, self.m.k().false_) {
-            return Ok(g);
+            return Ok(Some(g));
         }
-        let (hd, _) = self.head_args(ty);
-        if matches!(self.m.st_ref().get(ty), E::Pi(..)) || hd == "Not" {
-            // `intro1P` (the binder's name kept), at default transparency, as Lean's does (for a `simp`
-            // discharger's reducible one).
+        let not = self.m.n("Not");
+        if matches!(self.m.st_ref().get(ty), E::Pi(..))
+            || matches!(self.m.st_ref().get(ty), E::App(f, _) if self.m.st_ref().is_const_of(f, not))
+        {
             let old = self.m.transparency();
-            self.m.set_transparency(crate::meta::Transparency::Default);
+            self.m.set_transparency(T::Default);
             let r = self.intro_n(g, 1, &[], false, true);
             self.m.set_transparency(old);
-            let (_, g2) = r?;
-            return self.false_or_by_contra(g2);
+            let (_, g) = r?;
+            return self.false_or_by_contra(g);
         }
-        if self.m.is_prop(ty)? {
-            let dec = self.mk_const_app("Decidable", &[], &[ty]);
-            let (c, args) = match self.m.synth_instance(dec)? {
-                Some(inst) => ("Decidable.byContradiction", vec![ty, inst]),
-                None => ("Classical.byContradiction", vec![ty]),
-            };
-            let f = self.m.n("False");
-            let fe = self.m.st().cnst(f, &[]);
-            let not = self.mk_const_app("Not", &[], &[ty]);
-            let hn = self.m.n("h");
-            let nt = self.m.st().pi(hn, BI::Default, not, fe);
-            let ng = self.m.new_mvar(nt, MKind::SyntheticOpaque);
-            let mut all = args;
-            all.push(ng);
-            let v = self.mk_const_app(c, &[], &all);
-            self.m.assign(g, v);
-            let (_, g2) = self.intro_n(self.mvar_id(ng), 1, &[], false, false)?;
-            return Ok(g2);
+
+        let apply = |me: &mut Self, name: &str| {
+            let n = me.m.n(name);
+            let e = me.const_fresh(n);
+            me.apply_core_cfg(g, e, ApplyConfig::default(), ApplySubject::Constant)
+        };
+        let proposition = self.m.is_prop(ty)?;
+        let goals = if proposition {
+            let saved = self.save_elab();
+            match apply(self, "Decidable.byContradiction") {
+                Err(e) if !e.is_runtime() => {
+                    self.restore_elab(&saved);
+                    apply(self, "Classical.byContradiction")
+                }
+                result => result,
+            }
+        } else {
+            apply(self, "False.elim")
+        }?;
+        match goals.as_slice() {
+            [] => Ok(None),
+            &[g] if proposition => Ok(Some(self.intro1(g, None)?)),
+            &[g] => Ok(Some(g)),
+            _ => err("falseOrByContra: expected at most one subgoal"),
         }
-        let f = self.m.n("False");
-        let fe = self.m.st().cnst(f, &[]);
-        let ng = self.m.new_mvar(fe, MKind::SyntheticOpaque);
-        let u = self.m.get_level(ty)?;
-        let v = self.mk_const_app("False.elim", &[u], &[ty, ng]);
-        self.m.assign(g, v);
-        Ok(self.mvar_id(ng))
     }
 
     /// `omega`.
@@ -1399,7 +1400,10 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         self.enter_goal(g);
-        let main = self.false_or_by_contra(g)?;
+        let Some(main) = self.false_or_by_contra(g)? else {
+            goals.remove(0);
+            return Ok(());
+        };
         // Lean's `omegaTactic`: in the goal's context (`withContext`), its hypotheses (`getLocalHyps`), the problem
         // proved for a fresh goal of the same type, whose proof becomes an auxiliary theorem (`mkAuxTheorem` with
         // `zetaDelta`).

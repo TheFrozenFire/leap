@@ -729,7 +729,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `PProdN.reduceProjs`: `⟨x, y⟩.1` and `⟨x, y⟩.fst` redexes of `PProd` and `And` reduced, bottom-up.
-    fn reduce_pprod_projs(&mut self, e: Expr) -> Expr {
+    pub(super) fn reduce_pprod_projs(&mut self, e: Expr) -> Expr {
         let ns = ["PProd.fst", "And.left", "PProd.snd", "And.right", "PProd.mk", "And.intro"].map(|s| self.m.n(s));
         let mut cache = rustc_hash::FxHashMap::default();
         self.reduce_pprod_projs_go(e, &ns, &mut cache)
