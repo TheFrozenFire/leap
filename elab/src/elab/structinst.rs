@@ -1148,18 +1148,23 @@ impl<C: Core> Elab<C> {
     /// abbreviation or has binders, a type, equations or `private` written `x := v`), else
     /// `expandStructInstExpectedType` (`{ … : T }` as `({ … } : T)`); `None` when neither applies.
     pub(in crate::elab) fn struct_inst_macro(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
-        if let Some(expanded) = self.expand_struct_inst_fields(stx)? {
+        let scope = self.fresh_macro_scope();
+        if let Some(expanded) = self.with_macro_scope(scope, |me| me.expand_struct_inst_fields(stx))? {
             return Ok(Some(expanded));
         }
+
+        // Each builtin macro attempt has its own scope, even when it declines.
+        let scope = self.fresh_macro_scope();
         let ascr = stx.arg(4);
         if ascr.nargs() == 0 {
             return Ok(None);
         }
         let inner = stx.set_arg(4, Syntax::node(self.k.null, vec![]));
-        Ok(Some(self.stx_with_info(stx.synth_info(),
+        let expanded = self.with_macro_scope(scope, |me| me.stx_with_info(stx.synth_info(),
             r#"(Lean.Parser.Term.typeAscription (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) $e ":" (null $t) ")")"#,
-            &[("e", super::stx_tmpl::Bind::One(inner)), ("t", super::stx_tmpl::Bind::One(ascr.arg(1)))],
-        )))
+            &[("e", One(inner)), ("t", One(ascr.arg(1)))],
+        ));
+        Ok(Some(expanded))
     }
 
     fn expand_struct_inst_fields(&mut self, stx: &Syntax) -> R<Option<Syntax>> {

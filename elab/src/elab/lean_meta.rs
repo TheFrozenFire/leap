@@ -1638,7 +1638,7 @@ impl<C: Core> Meta<C> {
     }
 
     /// `Macro.Context` for a macro expansion at `stx`.
-    fn macro_context(&mut self, stx: O) -> O {
+    fn macro_context(&mut self, stx: O, scope: usize) -> O {
         unsafe {
             let methods = alloc_ctor(0, 5, 0);
             for (i, &f) in self.rt.host.macro_methods.iter().enumerate() {
@@ -1650,7 +1650,7 @@ impl<C: Core> Meta<C> {
             let ctx = alloc_ctor(0, 6, 0);
             ctor_set(ctx, 0, methods);
             ctor_set(ctx, 1, syntax::lean_name(&mut self.rt.host, qctx));
-            ctor_set(ctx, 2, bx(crate::elab::hygiene::next_scope() as usize));
+            ctor_set(ctx, 2, bx(scope));
             ctor_set(ctx, 3, bx(0));
             ctor_set(ctx, 4, bx(512));
             ctor_set(ctx, 5, stx);
@@ -1658,10 +1658,10 @@ impl<C: Core> Meta<C> {
         }
     }
 
-    fn macro_state(&mut self) -> O {
+    fn macro_state(&mut self, next_scope: usize) -> O {
         unsafe {
             let s = alloc_ctor(0, 3, 0);
-            ctor_set(s, 0, bx((crate::elab::hygiene::next_scope() as usize) + 1));
+            ctor_set(s, 0, bx(next_scope));
             ctor_set(s, 1, bx(0));
             ctor_set(s, 2, bx(0));
             s
@@ -1855,17 +1855,24 @@ impl<C: Core> Meta<C> {
 
     /// Expand `stx` (consumed) with the macro `f`: `Ok(None)` when it throws `unsupportedSyntax`.
     fn expand_one(&mut self, f: u32, stx: O) -> Result<Option<O>, MacroError> {
+        self.expand_one_in(f, stx, super::hygiene::QuotationScope::Fresh)
+    }
+
+    fn expand_one_in(&mut self, f: u32, stx: O, scope: super::hygiene::QuotationScope) -> Result<Option<O>, MacroError> {
+        let (current, next) = scope.current_and_next();
         inc(stx);
-        let ctx = self.macro_context(stx);
-        let st = self.macro_state();
+        let ctx = self.macro_context(stx, current);
+        let st = self.macro_state(next);
         inc(stx);
         let r = self.rt.call(f, &[stx as u64, ctx as u64, st as u64]).map_err(|Trap(t)| MacroError { message: format!("meta layer: {t}"), at: None })? as O;
         dec(ctx);
         unsafe {
             let (v, s) = (ctor_get(r, 0), ctor_get(r, 1));
-            // `liftMacroM`'s `setNextMacroScope`: the scopes the expansion took (`withFreshMacroScope`'s, the context's
-            // current one, and those it took itself) are taken.
-            if let Err(Trap(message)) = advance_macro_scope(ctor_get(s, 0)) {
+            // `expandMacroImpl?` catches unsupported syntax inside `MacroM` and retains its fresh scopes.
+            // `adaptMacro` lifts one tactic macro directly, so `liftMacroM` commits only a successful run.
+            if (tag(r) == 0 || matches!(scope, super::hygiene::QuotationScope::Fresh))
+                && let Err(Trap(message)) = advance_macro_scope(ctor_get(s, 0))
+            {
                 dec(r);
                 dec(stx);
                 return Err(MacroError { message, at: None });
@@ -2114,7 +2121,7 @@ impl<C: Core> Meta<C> {
             None => rt.elab().m.lctx(),
         };
         let epoch0 = rt.host.exts.epoch();
-        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: reference.into_raw(), command: false }).map_err(tr)?;
+        let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: reference.into_raw(), command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let tac = closure(rt, f).map_err(tr)?;
         let elaborator = rt.fns[f as usize].name;
@@ -5528,13 +5535,11 @@ fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx
     if unexpanded.contains(k) || super::syntax_cmds::quot::is_quotation_kind(&e.m.st_ref().names, *k) {
         return Ok(s.clone());
     }
-    match e.lean_meta_expand_macro(s) {
-        Some(Ok(x)) => return expand_go(e, unexpanded, &x),
-        Some(Err(m)) => return Err(m),
-        None => {}
+    if let Some(expanded) = e.with_ref(s, |me| me.lean_meta_expand_macro(s).transpose())? {
+        return expand_go(e, unexpanded, &expanded);
     }
     let args = args.iter().map(|a| expand_go(e, unexpanded, a)).collect::<Result<Vec<_>, _>>()?;
-    Ok(Syntax::node(*k, args))
+    Ok(Syntax::with_info(Node::Node(*k, args), s.1))
 }
 
 /// A native simp origin as Lean's `Simp.Origin` (owned).

@@ -63,26 +63,26 @@ impl<C: Core> Elab<C> {
         Ok(steps)
     }
 
-    fn annotate_first_hole(&mut self, term: &Syntax, ty: Expr) -> Syntax {
+    fn annotate_first_hole(&mut self, term: &Syntax, ty: Expr) -> R<Syntax> {
         // Empty nodes have no token. A token other than the hole stops the search.
-        fn visit<C: Core>(el: &mut Elab<C>, t: &Syntax, ty: Expr) -> Option<Syntax> {
+        fn visit<C: Core>(el: &mut Elab<C>, t: &Syntax, ty: Expr) -> R<Option<Syntax>> {
             if t.kind() == el.k.hole {
-                let ts = el.expr_syntax(ty);
-                return Some(Syntax::with_info(Node::Node(el.k.type_ascription,
-                    vec![Syntax::atom("("), t.clone(), Syntax::atom(":"), Syntax::node(el.k.null, vec![ts]), Syntax::atom(")")]), t.synth_info()));
+                let ts = el.expr_to_syntax(ty)?;
+                return Ok(Some(Syntax::with_info(Node::Node(el.k.type_ascription,
+                    vec![Syntax::atom("("), t.clone(), Syntax::atom(":"), Syntax::node(el.k.null, vec![ts]), Syntax::atom(")")]), t.synth_info())));
             }
             if let Node::Node(_, args) = &*t.0 {
                 for (i, child) in args.iter().enumerate() {
-                    if let Some(s) = visit(el, child, ty) {
-                        return Some(if std::rc::Rc::ptr_eq(&child.0, &s.0) { t.clone() } else { t.set_arg(i, s) });
+                    if let Some(s) = visit(el, child, ty)? {
+                        return Ok(Some(if std::rc::Rc::ptr_eq(&child.0, &s.0) { t.clone() } else { t.set_arg(i, s) }));
                     }
                 }
-                None
+                Ok(None)
             } else {
-                Some(t.clone())
+                Ok(Some(t.clone()))
             }
         }
-        visit(self, term, ty).unwrap_or_else(|| term.clone())
+        Ok(visit(self, term, ty)?.unwrap_or_else(|| term.clone()))
     }
 
     pub(super) fn calc_relation(&self, ty: Expr) -> Option<(Expr, Expr, Expr)> {
@@ -98,7 +98,7 @@ impl<C: Core> Elab<C> {
         for step in steps {
             let term = if let Some(rhs) = prev {
                 let ty = self.m.infer(rhs)?;
-                self.annotate_first_hole(&step.term, ty)
+                self.annotate_first_hole(&step.term, ty)?
             } else { step.term.clone() };
             let ty = self.elab_type(&term)?;
             let (_, lhs, rhs) = self.with_ref(&step.term, |me| {
