@@ -1027,7 +1027,7 @@ mod tests {
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let graph = mk(0, &[mk_string("command-local conversion memo")], 0);
-            let retained = owned(rt, graph).unwrap();
+            let retained = owned(rt, unsafe { Ref::from_raw(graph) }).unwrap().into_raw();
             dec(graph);
             assert!(!unsafe { is_exclusive(retained) });
             rt.host.exts.forget_file_terms();
@@ -1054,7 +1054,7 @@ mod tests {
             let version = rt.host.exts.push_version(states, 0);
             let index = exts_version(version).unwrap();
             let root = mk(0, &[version], 0);
-            let retained = owned(rt, root).unwrap();
+            let retained = owned(rt, unsafe { Ref::from_raw(root) }).unwrap().into_raw();
             dec(root);
             rt.host.exts.realizations.end_declaration();
             rt.host.exts.collect_versions();
@@ -1096,7 +1096,7 @@ mod tests {
                 inc(key);
                 let graph = mk(0, &[reference, key], 0);
                 inc(graph); *cell_val(reference) = graph;
-                let copy = owned(rt, graph).unwrap();
+                let copy = owned(rt, Ref::from_raw(graph)).unwrap().into_raw();
                 assert_ne!(copy, graph);
                 assert_eq!(ctor_get(copy, 0), reference);
                 assert_eq!(*cell_val(reference), copy);
@@ -1190,7 +1190,7 @@ mod tests {
             let constants = unsafe { ctor_get(ctor_get(ctor_get(frozen, 0), 0), 0) };
             inc(constants);
             let root = mk(0, &[constants], 0);
-            dec(owned(rt, root).unwrap());
+            drop(owned(rt, unsafe { Ref::from_raw(root) }).unwrap());
             dec(root);
             dec(frozen);
             rt.host.exts.forget_file_terms();
@@ -1243,7 +1243,7 @@ mod tests {
             let args = [env as u64, name as u64, key as u64, bx(0) as u64];
             let out = rt.call_borrowing(first, &args).unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames())) as O;
             let out = est_value(rt, out, "realization first phase").unwrap();
-            let retained = owned(rt, out).unwrap();
+            let retained = owned(rt, unsafe { Ref::from_raw(out) }).unwrap().into_raw();
             dec(out);
             rt.host.hs.end_declaration();
             rt.host.sync.end_declaration();
