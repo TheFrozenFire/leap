@@ -333,12 +333,7 @@ impl<C: Core> Elab<C> {
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
         let start = self.realization_start();
-        // Its records are the module's, as its constants are: in the engine and among the command's effects.
-        let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
-        let entries_layer = self.effects.entries.enter_layer(crate::record::MODULE_LAYER);
         let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(key, realize)));
-        self.effects.entries.leave_layer(entries_layer);
-        self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
@@ -359,7 +354,7 @@ impl<C: Core> Elab<C> {
         // The memoized realization replayed here: one a branch the environment left made is the module's again,
         // whether a Lean caller or the native elaborator asked.
         for &n in replayed.iter().flat_map(|made| made.iter()) {
-            self.restore_realization(n);
+            self.restore_held_realization(n);
         }
         r
     }
@@ -872,7 +867,10 @@ impl<C: Core> Elab<C> {
                     self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
                 } else {
                     let (simp, depth) = (self.m.n("simp"), self.scopes.len());
-                    if !self.m.erase_simp(simp, decl, depth) {
+                    if self.m.erase_simp(simp, decl, depth) {
+                        // Lean code's `getSimpTheorems` reads the extension state the attribute's `erase` modifies.
+                        self.lean_meta_erase_local_simp(simp, decl)?;
+                    } else {
                         let key = self.m.st_ref().names.display(decl);
                         self.log_at(ident, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
                     }

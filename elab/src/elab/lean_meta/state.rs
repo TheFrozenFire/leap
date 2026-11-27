@@ -1984,6 +1984,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             return trap(format!("assignment of unknown metavariable {}", name_string(k)));
         };
         let ctx = rt.elab().m.mdecl(j).lctx;
+        rt.host.hs.lean_assigned_values |= !unsafe { Ref::from_raw(v) }.is_external();
         let v = to_expr_moved(rt, ctx, v, &moved)?;
         rt.elab().m.set_assignment(j, v);
         open.remove(&j);

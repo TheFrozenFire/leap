@@ -4360,6 +4360,14 @@ impl<C: Core> Elab<C> {
         result.or_else(|Trap(t)| err(format!("local simp entry: {t}")))
     }
 
+    /// A native erasure of declaration `decl` from simp set `set` mirrored in Lean's local extension state.
+    pub(super) fn lean_meta_erase_local_simp(&mut self, set: crate::name::Name, decl: crate::name::Name) -> R<()> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let result = records::erase_local_simp(&mut meta.rt, set, decl);
+        drop(meta);
+        result.or_else(|Trap(t)| err(format!("local simp erasure: {t}")))
+    }
+
     /// A `local` entry (`record`) mirrored in its extension's local scope in the current module's Lean environment by
     /// `add_local` (`Leap.addLocalInstanceEntry`, `Leap.addLocalExtEntry`).
     pub(super) fn lean_meta_local_entry(&mut self, record: &crate::record::Record, add_local: &str) -> R<()> {
