@@ -137,6 +137,7 @@ pub struct Code {
 }
 
 /// The parts of a `Decl` object every function needs before its body is decoded.
+#[derive(Clone)]
 pub struct DeclHead {
     pub name: O,
     pub params: Vec<Param>,
@@ -151,7 +152,7 @@ pub struct DeclHead {
 pub struct Head {
     // Bit zero distinguishes immutable image sources and the already-decoded signature (the scalar zero).
     source: std::num::NonZeroUsize,
-    decoded: std::cell::OnceCell<Box<DeclHead>>,
+    decoded: std::sync::OnceLock<Box<DeclHead>>,
 }
 
 impl Head {
@@ -176,6 +177,17 @@ impl Head {
         if address == 1 { bx(0) } else { (address & !1) as O }
     }
 
+    /// Make the declaration backing this signature safe to decode from another runtime.
+    pub(crate) fn mark_shared(&self) {
+        if self.source.get() & 1 == 0 {
+            mark_mt(self.source());
+        } else if self.source.get() == 1 {
+            let decoded = self.decoded.get().expect("a decoded signature");
+            mark_mt(decoded.name);
+            mark_mt(decoded.body);
+        }
+    }
+
     pub fn extern_symbols(&self) -> Option<&[String]> {
         if self.is_extern() { self.ext.as_deref() } else { None }
     }
@@ -183,7 +195,14 @@ impl Head {
 
 impl From<DeclHead> for Head {
     fn from(head: DeclHead) -> Self {
-        Self { source: std::num::NonZeroUsize::MIN, decoded: std::cell::OnceCell::from(Box::new(head)) }
+        Self { source: std::num::NonZeroUsize::MIN, decoded: std::sync::OnceLock::from(Box::new(head)) }
+    }
+}
+
+impl Clone for Head {
+    fn clone(&self) -> Self {
+        if self.source.get() & 1 == 0 { inc(self.source()); }
+        Self { source: self.source, decoded: self.decoded.clone() }
     }
 }
 

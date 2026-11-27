@@ -373,10 +373,22 @@ pub enum Kind<H: Host> {
     Missing,
 }
 
+impl<H: Host> Clone for Kind<H> {
+    fn clone(&self) -> Self {
+        match *self {
+            Self::Ir => Self::Ir,
+            Self::Prim(f, own) => Self::Prim(f, own),
+            Self::Alias(id) => Self::Alias(id),
+            Self::Expand(id) => Self::Expand(id),
+            Self::Missing => Self::Missing,
+        }
+    }
+}
+
 pub struct Fun<H: Host> {
     pub name: O,
     /// Name-based primitive classification, independent of the declaration's ownership ABI.
-    primitive_builtin: std::cell::OnceCell<Option<Bi>>,
+    primitive_builtin: std::sync::OnceLock<Option<Bi>>,
     pub head: Option<Head>,
     pub kind: Kind<H>,
     /// The decoded body, kept for the process.
@@ -393,27 +405,73 @@ impl<H: Host> Fun<H> {
     }
 }
 
+impl<H: Host> Clone for Fun<H> {
+    fn clone(&self) -> Self {
+        Self { name: self.name, primitive_builtin: self.primitive_builtin.clone(), head: self.head.clone(),
+            kind: self.kind.clone(), code: self.code, host: self.host, native: self.native }
+    }
+}
+
+struct ImportedFunctions<H: Host> {
+    fns: Box<[Fun<H>]>,
+    /// Imported names from heap declarations remain live for the directory's lifetime.
+    _held_names: Vec<Obj>,
+}
+
+/// An imported function directory whose reachable Lean objects have shared reference counts.
+pub struct SharedFunctions<H: Host>(std::sync::Arc<ImportedFunctions<H>>);
+
+// SAFETY: `Functions::share_imported` marks reachable Lean objects before making this value.
+// The directory never changes after `finish_imports`; lazy signature and primitive caches use OnceLock.
+unsafe impl<H: Host> Send for SharedFunctions<H> {}
+
 /// IR function IDs address the imported directory followed by declarations linked during execution.
 /// Adding a declaration leaves the much larger imported table in place.
 pub struct Functions<H: Host> {
-    imported: Box<[Fun<H>]>,
+    imported: std::sync::Arc<ImportedFunctions<H>>,
+    changed: Vec<Option<Box<Fun<H>>>>,
     added: Vec<Fun<H>>,
 }
 
 impl<H: Host> Functions<H> {
-    fn new() -> Self { Self { imported: Box::default(), added: Vec::new() } }
+    fn new() -> Self { Self { imported: std::sync::Arc::new(ImportedFunctions { fns: Box::default(), _held_names: Vec::new() }),
+        changed: Vec::new(), added: Vec::new() } }
 
     pub(crate) fn finish_imports(&mut self) {
-        debug_assert!(self.imported.is_empty());
-        self.imported = std::mem::take(&mut self.added).into_boxed_slice();
+        debug_assert!(self.imported.fns.is_empty());
+        let fns = std::mem::take(&mut self.added).into_boxed_slice();
+        let held_names = fns.iter().filter_map(|f| {
+            (!is_scalar(f.name) && unsafe { !is_persistent(f.name) })
+                .then(|| unsafe { Ref::from_raw(f.name) }.to_owned())
+        }).collect();
+        self.changed = (0..fns.len()).map(|_| None).collect();
+        self.imported = std::sync::Arc::new(ImportedFunctions { fns, _held_names: held_names });
     }
 
-    pub fn len(&self) -> usize { self.imported.len() + self.added.len() }
+    pub fn len(&self) -> usize { self.imported.fns.len() + self.added.len() }
     /// The imported functions are the first this many.
-    pub(crate) fn imported_len(&self) -> usize { self.imported.len() }
-    pub fn is_empty(&self) -> bool { self.imported.is_empty() && self.added.is_empty() }
+    pub(crate) fn imported_len(&self) -> usize { self.imported.fns.len() }
+    pub fn is_empty(&self) -> bool { self.imported.fns.is_empty() && self.added.is_empty() }
     pub fn iter(&self) -> impl Iterator<Item = &Fun<H>> {
-        self.imported.iter().chain(&self.added)
+        (0..self.imported_len()).map(|id| &self[id]).chain(self.added.iter())
+    }
+
+    fn share_imported(&self) -> SharedFunctions<H> {
+        for fun in self.imported.fns.iter() {
+            mark_mt(fun.name);
+            if let Some(head) = &fun.head {
+                head.mark_shared();
+            }
+        }
+        SharedFunctions(self.imported.clone())
+    }
+
+    fn install_shared(&mut self, shared: SharedFunctions<H>) {
+        assert_eq!(self.imported_len(), shared.0.fns.len(), "shared function directories differ");
+        for (mine, theirs) in self.imported.fns.iter().zip(shared.0.fns.iter()) {
+            assert!(unsafe { crate::name::name_eq_raw(mine.name, theirs.name) }, "shared function names differ");
+        }
+        self.imported = shared.0;
     }
 }
 
@@ -421,16 +479,19 @@ impl<H: Host> std::ops::Index<usize> for Functions<H> {
     type Output = Fun<H>;
     #[inline]
     fn index(&self, id: usize) -> &Fun<H> {
-        let n = self.imported.len();
-        if id < n { &self.imported[id] } else { &self.added[id - n] }
+        let n = self.imported_len();
+        if id < n { self.changed[id].as_deref().unwrap_or(&self.imported.fns[id]) } else { &self.added[id - n] }
     }
 }
 
 impl<H: Host> std::ops::IndexMut<usize> for Functions<H> {
     #[inline]
     fn index_mut(&mut self, id: usize) -> &mut Fun<H> {
-        let n = self.imported.len();
-        if id < n { &mut self.imported[id] } else { &mut self.added[id - n] }
+        let n = self.imported_len();
+        if id < n {
+            if self.changed[id].is_none() { self.changed[id] = Some(Box::new(self.imported.fns[id].clone())); }
+            self.changed[id].as_deref_mut().unwrap()
+        } else { &mut self.added[id - n] }
     }
 }
 
@@ -754,6 +815,14 @@ pub struct Rt<H: Host> {
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
         Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+    }
+
+    /// Share the immutable import directory with a runtime loaded from the same images.
+    pub fn shared_functions(&self) -> SharedFunctions<H> { self.fns.share_imported() }
+
+    /// Keep local function changes while replacing the import base with the shared directory.
+    pub fn install_shared_functions(&mut self, shared: SharedFunctions<H>) {
+        self.fns.install_shared(shared);
     }
 
     /// Take the imported constants' process-wide initialized values for another runtime.
@@ -3150,6 +3219,32 @@ mod tests {
         drop(linked);
         drop(rt);
         for name in [a, b, c] { dec(name); }
+    }
+
+    #[test]
+    fn shared_import_base_keeps_runtime_changes_local() {
+        use crate::images::mk_name;
+        let mut owner = Rt::new(TestHost);
+        let name = mk_name("Shared.import");
+        owner.install_head(name, None, Kind::Ir, false);
+        owner.fns.finish_imports();
+        let imported = &owner.fns[0] as *const _ as usize;
+        let shared = owner.shared_functions();
+        let copied = std::thread::spawn(move || {
+            let mut worker = Rt::new(TestHost);
+            let worker_name = mk_name("Shared.import");
+            worker.install_head(worker_name, None, Kind::Ir, false);
+            worker.fns.finish_imports();
+            worker.install_shared_functions(shared);
+            let base = &worker.fns[0] as *const _ as usize;
+            worker.fns[0].kind = Kind::Missing;
+            assert!(matches!(worker.fns[0].kind, Kind::Missing));
+            dec(worker_name);
+            base
+        }).join().unwrap();
+        assert_eq!(imported, copied);
+        assert!(matches!(owner.fns[0].kind, Kind::Ir));
+        dec(name);
     }
 
     #[test]
