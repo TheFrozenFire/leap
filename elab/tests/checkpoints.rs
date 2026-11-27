@@ -212,6 +212,12 @@ fn async_steps_report_after_their_command() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
 }
 
+/// Parallel tactic suggestions can share pending task results through references across runtimes.
+#[test]
+fn parallel_tactic_suggestions_share_pending_tasks() {
+    check_project(&[("CompPoly", include_str!("fixtures/parallel_tactic_pending_tasks.lean"))]);
+}
+
 /// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
 #[test]
 fn nested_command_returns_async_messages_to_lean() {
@@ -360,6 +366,24 @@ fn simproc_callbacks_continue_the_run_metavariable_context() {
 #[test]
 fn heartbeats_stay_within_stock_limits() {
     check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
+}
+
+/// Attribute expansion and generated equations accept Lean's unbounded recursion-depth option.
+#[test]
+fn unbounded_recursion_depth_in_attributes() {
+    check_project(&[("CompPoly", include_str!("fixtures/unbounded_rec_depth_attributes.lean"))]);
+}
+
+/// `simp +arith` normalizes natural coefficients larger than a machine word.
+#[test]
+fn simp_arith_unbounded_nat_coefficients() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_arith_unbounded_nat_coefficients.lean"))]);
+}
+
+/// A simp theorem with declaration origin uses the proof stored in its theorem entry.
+#[test]
+fn simp_decl_origin_stored_proof() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_decl_origin_stored_proof.lean"))]);
 }
 
 /// Two modules whose environments do not have each other realize the same equation of an imported definition, each
