@@ -265,6 +265,9 @@ struct Watch {
     oom_before: Option<u64>,
 }
 
+/// A lane process's exit status after the module it built: the zygote forks the lane again for its next one.
+pub(super) const NEXT_MODULE: i32 = 75;
+
 pub(super) enum Fork {
     /// The lanes' parent, once every lane ended: the build's exit code.
     Parent(i32),
@@ -367,6 +370,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64)) -> Fork
         let replay = replay_after(result, watch[i].stopped, watch[i].oom_before, &works[i].join("panic.txt"), &works[i].join("active.json"),
             &mut failures[i], &lanes.root.join(i.to_string())).expect("supervise a lane");
         match replay {
+            Some(NEXT_MODULE) => if let Some(i) = fork(i, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); },
             Some(code) => {
                 if code != 0 {
                     let stripe = super::checkpoint::Stripe::lane(lanes.checkpoints.clone(), i, lanes.count);
@@ -439,9 +443,9 @@ mod lanes {
     use std::{fs, path::Path};
 
     const MAX_LANES: usize = 8;
-    /// The memory a lane needs: the largest of the three projects' full builds at 8 lanes, CompStark's, takes 21.3 GiB
-    /// of the machine's memory at its peak, 2.7 GiB a lane.
-    const LANE_MEMORY: u64 = 2765 << 20;
+    /// The memory a lane needs: the largest of the three projects' full builds at 8 lanes, CompStark's, peaks at 9.5 GiB
+    /// of Pss with a process per module, 1.2 GiB a lane, and its heaviest module's working set is 2.3 GiB more.
+    const LANE_MEMORY: u64 = 1536 << 20;
 
     /// How many lanes build: `LEAP_BUILD_LANES` when set, otherwise as many as the cores, the available memory and the
     /// modules to build allow, up to [`MAX_LANES`].
@@ -507,14 +511,14 @@ mod lanes {
         code
     }
 
-    /// The lanes' `trace.jsonl` as one: the shared load the lanes are forked after, first, as `startup`; the largest
-    /// lane's own setup, charged per core as `lane-startup`; each module's units from the lane that built it, the last
+    /// The lanes' `trace.jsonl` as one: the shared load the lanes are forked after, first, as `startup`; a lane process's
+    /// own setup, the median of theirs, charged to every module as `lane-startup`; each module's units from the lane that built it, the last
     /// it wrote of each (a lane that faulted after writing a module's units writes them again when it replays), and a
     /// unit without cost for each that another waits on and no lane wrote (a module whose lane ended for good in it);
     /// and each restored module's cost, the lane restore of median instructions, with its cycles.
     fn merge_traces(root: &Path, out: &Path, lanes: usize) {
         use serde_json::Value;
-        let mut startup: Option<Value> = None;
+        let mut startups: Vec<(u64, u64)> = Vec::new();
         let mut units = Vec::new();
         let mut restores: std::collections::BTreeMap<String, Vec<(u64, u64)>> = Default::default();
         for i in 0..lanes {
@@ -522,11 +526,8 @@ mod lanes {
             for line in text.lines() {
                 let unit: Value = serde_json::from_str(line).expect("lane trace unit");
                 match unit["stage"].as_str() {
-                    Some("startup") => if startup.as_ref().is_none_or(|s| s["instructions"].as_u64() < unit["instructions"].as_u64()) {
-                        let mut unit = unit;
-                        unit["unit"] = "lane-startup".into();
-                        startup = Some(unit);
-                    },
+                    Some("startup") => startups.push((unit["instructions"].as_u64().expect("startup instructions"),
+                        unit["cycles"].as_u64().expect("startup cycles"))),
                     Some("restore") => restores.entry(unit["module"].as_str().expect("restored module").to_owned()).or_default()
                         .push((unit["instructions"].as_u64().expect("restore instructions"), unit["cycles"].as_u64().expect("restore cycles"))),
                     _ => units.push(unit),
@@ -548,6 +549,10 @@ mod lanes {
             units.push(serde_json::json!({"unit": name, "module": module, "stage": stage, "instructions": 0, "cycles": 0,
                 "after": [], "resource": null}));
         }
+        startups.sort_unstable();
+        let startup = startups.get(startups.len() / 2).map(|&(instructions, cycles)| serde_json::json!({"unit": "lane-startup",
+            "module": null, "stage": "startup", "instructions": instructions, "cycles": cycles, "after": [], "resource": null,
+            "perModule": true}));
         for unit in startup.into_iter().chain(units) { text += &format!("{unit}\n"); }
         for (module, mut costs) in restores {
             costs.sort_unstable();

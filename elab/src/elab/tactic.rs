@@ -131,6 +131,7 @@ impl<C: Core> Elab<C> {
         if leaving {
             self.set_exporting(false);
         }
+        let view = if leaving { self.m.enter_view(false) } else { None };
         let r = (|| {
             let remaining = self.tactic_run(goal, &by.arg(1), kind)?;
             if !remaining.is_empty() {
@@ -175,6 +176,7 @@ impl<C: Core> Elab<C> {
             })(),
             r => r,
         };
+        self.m.leave_view(view);
         if leaving {
             self.set_exporting(true);
         }
@@ -293,6 +295,12 @@ impl<C: Core> Elab<C> {
         let r = self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.eval_tactic_step(stx, goals)));
         self.tac_incremental = incremental;
         r
+    }
+
+    /// Whether a tactic macro's expansion leaves nodes to observe: info trees, or `Elab.step` traces. A native tactic that
+    /// takes the place of a Lean macro expands it then.
+    fn macro_nodes_observed(&self) -> bool {
+        self.info.enabled || self.m.trace_enabled(crate::meta::trace::Class::ElabStep)
     }
 
     /// `evalTactic`'s `withTraceNode `Elab.step` with the tactic as its message, for a tactic other than a macro's
@@ -603,6 +611,11 @@ impl<C: Core> Elab<C> {
             return self.tac_contradiction(goals);
         }
         if k == kk.tactic_trivial {
+            // `trivial` is a macro of alternatives, run as Lean's `expandEval` runs them where its nodes show
+            // (`macro_nodes_observed`); else natively, the same alternatives in order.
+            if self.macro_nodes_observed() && let Some(r) = self.lean_meta_tactic(stx, goals) {
+                return r;
+            }
             return self.tac_trivial(goals);
         }
         if k == kk.tactic_conv {
@@ -771,7 +784,11 @@ impl<C: Core> Elab<C> {
             return self.tac_dsimp(stx, goals);
         }
         if k == kk.tactic_then_all {
-            // `t <;> u`: `focus (t; all_goals u)`.
+            // `t <;> u` is the macro `focus (t; with_annotate_state "<;>" skip; all_goals u)`, expanded where its nodes
+            // show (`macro_nodes_observed`).
+            if self.macro_nodes_observed() && let Some(r) = self.lean_meta_tactic(stx, goals) {
+                return r;
+            }
             let g = self.main_goal(goals)?;
             let mut inner = vec![g];
             self.eval_tactic(&stx.arg(0), &mut inner)?;

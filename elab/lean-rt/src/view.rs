@@ -328,12 +328,15 @@ impl<'a> Ref<'a, Str> {
 }
 
 impl<'a, T> Ref<'a, StRef<T>> {
-    /// The value the cell holds, borrowed while the runtime is: nothing replaces it while no Lean code runs.
+    /// The value of a thread-local reference, borrowed while its runtime is.
     #[inline(always)]
     pub fn get<'r, H: Host>(self, _rt: &'r Rt<H>) -> Ref<'r, T> where 'a: 'r {
         #[cfg(feature = "rc-check")]
         assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == REF, "a cell view of another value");
-        unsafe { Ref::from_raw(*cell_val(self.raw())).cast() }
+        unsafe {
+            assert!(!shared_ref(self.raw()), "a shared reference requires an owning read");
+            Ref::from_raw(*cell_val(self.raw())).cast()
+        }
     }
 
     /// Replace the cell's value, taking ownership of the reference the cell held.
@@ -396,6 +399,23 @@ impl<A, B> Obj<Prod<A, B>> {
     pub fn pair(a: Obj<A>, b: Obj<B>) -> Self {
         unsafe { Obj::ctor(0, [a.erase(), b.erase()], 0).cast() }
     }
+
+    /// The exclusive pair cell, sharing its fields only when this pair was shared.
+    pub fn into_mut(self) -> ProdMut<A, B> {
+        ProdMut(self.unshared_obj())
+    }
+}
+
+/// An exclusive pair whose fields can be moved out and replaced.
+pub struct ProdMut<A, B>(Obj<Prod<A, B>>);
+
+impl<A, B> ProdMut<A, B> {
+    pub fn get(&self) -> Ref<'_, Prod<A, B>> { self.0.borrow() }
+    pub fn into_obj(self) -> Obj<Prod<A, B>> { self.0 }
+    pub fn take_fst(&mut self) -> Obj<A> { unsafe { self.0.take_field(0).cast() } }
+    pub fn set_fst(&mut self, v: Obj<A>) { unsafe { self.0.set_field(0, v.erase()) } }
+    pub fn take_snd(&mut self) -> Obj<B> { unsafe { self.0.take_field(1).cast() } }
+    pub fn set_snd(&mut self, v: Obj<B>) { unsafe { self.0.set_field(1, v.erase()) } }
 }
 
 impl<T> Obj<Array<T>> {
@@ -428,6 +448,15 @@ impl<T> Obj<Array<T>> {
     /// `Array.push`: in place when exclusive.
     pub fn push(self, v: Obj<T>) -> Self {
         unsafe { crate::prims::array::push(self.erase(), v.erase()).cast() }
+    }
+    /// `Array.insertIdx`: insert `v` at `i`, moving the suffix right.
+    pub fn insert(self, i: usize, v: Obj<T>) -> Self {
+        unsafe { crate::prims::array::insert_core(self.erase(), i, v.erase()).cast() }
+    }
+    /// `Array.eraseIdx`: remove element `i` and return its owned reference.
+    pub fn remove(self, i: usize) -> (Self, Obj<T>) {
+        let (array, value) = crate::prims::array::remove_core(self.erase(), i);
+        unsafe { (array.cast(), value.cast()) }
     }
     /// `Array.set!` without its panic: element `i` replaced by `v` (in place when exclusive) when the array has one.
     pub fn set(self, i: usize, v: Obj<T>) -> Self {

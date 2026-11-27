@@ -23,6 +23,9 @@ struct Builder {
     names: Vec<Name>,
     levels: Vec<Level>,
     exprs: Vec<Expr>,
+    /// Whether the terms, levels and literals are made in the store's persistent segment, as an environment's
+    /// constants keep them, instead of the declaration's own and persisted when added.
+    persist: bool,
 }
 
 /// A cursor over the export.
@@ -100,7 +103,13 @@ impl Builder {
     }
     fn mk(&mut self, e: E) -> Expr {
         let n = Node::of(e);
+        if self.persist {
+            return self.st.ex.intern_persisted(&self.st.lv, n).expect("the persistent segment is full");
+        }
         self.st.ex.intern(&self.st.lv, n)
+    }
+    fn lasting_level(&mut self, l: Level) -> Level {
+        if self.persist { self.st.lv.persist(l).expect("the persistent segment is full") } else { l }
     }
     fn add(&mut self, c: Const) {
         if let Some(&j) = self.index.get(&c.name) {
@@ -145,6 +154,7 @@ impl Builder {
                     _ => LNode::Param(self.name(r)),
                 };
                 let l = self.st.lv.mk(l);
+                let l = self.lasting_level(l);
                 self.levels.push(l);
             }
             t @ 10..=21 => {
@@ -264,31 +274,38 @@ impl Builder {
                     (key, value)
                 }).collect::<Vec<_>>();
                 let kv = KV(self.st.ex.kvs.intern(entries.into_boxed_slice()));
+                let kv = if self.persist { self.st.ex.persist_kv(kv) } else { kv };
                 E::MData(kv, child)
             }
             // The export keeps one kind of metadata as the annotated expression, the compiler's `borrowed` annotation
             // (`@&`); `noindex` comes with its entries.
             10 => {
                 let x = self.expr(r);
-                return self.st.mark_borrowed(x);
+                let e = self.st.mark_borrowed(x);
+                return if self.persist { self.st.persist(e).expect("the persistent segment is full") } else { e };
             }
             11 => E::BVar(r.u32()),
             12 => {
                 let n = r.big();
                 match u64::try_from(&n) {
                     Ok(k) => E::Nat(k),
-                    Err(_) => E::BigNat(self.st.ex.bignats.intern(n)),
+                    Err(_) => {
+                        let i = self.st.ex.bignats.intern(n);
+                        E::BigNat(if self.persist { self.st.ex.persist_bignat(i) } else { i })
+                    }
                 }
             }
             13 => {
                 let s = r.str().into();
-                E::Str(self.st.ex.strs.intern(s))
+                let i = self.st.ex.strs.intern(s);
+                E::Str(if self.persist { self.st.ex.persist_str(i) } else { i })
             }
             14 => E::Sort(self.level(r)),
             15 => {
                 let n = self.decl_name(r);
                 let us: Vec<Level> = (0..r.u()).map(|_| self.level(r)).collect();
-                E::Const(n, self.st.lv.list(&us))
+                let us = self.st.lv.list(&us);
+                E::Const(n, if self.persist { self.st.lv.persist_list(us).expect("the persistent segment is full") } else { us })
             }
             16 => E::App(self.expr(r), self.expr(r)),
             17 | 18 => {
@@ -340,7 +357,7 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
     let wf = old_wf.unwrap_or_default().into_iter().filter(|(_, w)| (w.module as usize) < keep).collect();
     let structural = old_structural.unwrap_or_default().into_iter().filter(|(_, x)| (x.module as usize) < keep).collect();
     let dups = crate::env::read_dups(snap).into_iter().filter(|[m, _]| (*m as usize) < keep).collect();
-    let mut b = Builder { st, module: 0, renamed: FxHashMap::default(), wf, structural, consts, index, dups, names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
+    let mut b = Builder { st, module: 0, renamed: FxHashMap::default(), wf, structural, consts, index, dups, names: Vec::new(), levels: Vec::new(), exprs: Vec::new(), persist: false };
     for i in keep..n {
         b.module = i as u32;
         (b.names, b.levels) = (vec![Name::ANON], vec![LevelStore::ZERO]);
@@ -381,7 +398,17 @@ pub fn read_module(st: Store, bytes: &[u8]) -> (Store, Vec<Const>) {
 
 /// The constants and recursion equation metadata (`wf`, `structural`) of one module's export `bytes`.
 pub fn read_module_rec(st: Store, module: u32, bytes: &[u8], renamed: FxHashMap<Name, Name>) -> (Store, Vec<Const>, FxHashMap<Name, crate::env::WfEqnInfo>, FxHashMap<Name, crate::env::StructuralEqnInfo>) {
-    let mut b = Builder { st, module, renamed, wf: FxHashMap::default(), structural: FxHashMap::default(), consts: Vec::new(), index: FxHashMap::default(), dups: Vec::new(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new() };
+    read_module_with(st, module, bytes, renamed, false)
+}
+
+/// [`read_module_rec`] with its terms, levels and literals made in the store's persistent segment: the module's
+/// constants (a restored module's, a stand-in's) join the environment, which keeps them, so each is interned once.
+pub fn read_module_persisted(st: Store, module: u32, bytes: &[u8], renamed: FxHashMap<Name, Name>) -> (Store, Vec<Const>, FxHashMap<Name, crate::env::WfEqnInfo>, FxHashMap<Name, crate::env::StructuralEqnInfo>) {
+    read_module_with(st, module, bytes, renamed, true)
+}
+
+fn read_module_with(st: Store, module: u32, bytes: &[u8], renamed: FxHashMap<Name, Name>, persist: bool) -> (Store, Vec<Const>, FxHashMap<Name, crate::env::WfEqnInfo>, FxHashMap<Name, crate::env::StructuralEqnInfo>) {
+    let mut b = Builder { st, module, renamed, wf: FxHashMap::default(), structural: FxHashMap::default(), consts: Vec::new(), index: FxHashMap::default(), dups: Vec::new(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new(), persist };
     let mut r = R { b: bytes, at: 0 };
     while r.at < bytes.len() {
         b.record(&mut r);
@@ -423,7 +450,7 @@ mod structural_source_tests {
         };
         let constant = Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
         let bytes = crate::build::write::Writer::module(&st, &[&constant], &FxHashMap::from_iter([(name, info.clone())]));
-        let mut b = Builder { st, module: 0, renamed: FxHashMap::default(), wf: FxHashMap::default(), structural: FxHashMap::default(), consts: vec![], index: FxHashMap::default(), dups: vec![], names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: vec![] };
+        let mut b = Builder { st, module: 0, renamed: FxHashMap::default(), wf: FxHashMap::default(), structural: FxHashMap::default(), consts: vec![], index: FxHashMap::default(), dups: vec![], names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: vec![], persist: false };
         let mut r = R { b: &bytes, at: 0 };
         while r.at < bytes.len() { b.record(&mut r); }
         let actual = &b.structural[&name];
