@@ -26,7 +26,7 @@
 #                   free lists' integrity checked where cells are freed and taken, native code's inline allocation
 #                   included): OUT/heap-check/P, heap-check/P.log, and heap-check/P.report when the run reported a double
 #                   free or a write to a freed cell (it aborts the build) or a segmentation fault in the meta layer
-#   selfhost [TEST...] the toolchain leap builds itself (deps/leap, LEAP_TOOLCHAIN), and over
+#   selfhost [TEST...] the toolchain leap builds itself (deps/leap/DIR, leapmeta-key.py's, LEAP_TOOLCHAIN), and over
 #                   it the Lean-test sample TESTs and Lean core's guard modules: OUT/selfhost/{tests,core}, or
 #                   OUT/selfhost/report when the toolchain did not build.
 #   interp          the interpreter as the reference tier: Aeneas's verification lines and the file build of Aeneas's
@@ -185,11 +185,15 @@ PY
     d=$out/selfhost
     rm -rf "$d"
     mkdir -p "$d"
-    if [ ! -s "$s/deps/leap/format" ]; then
-      echo "no published artifact toolchain (deps/leap)" > "$d/report"
+    # The set of this checkout's LeapMeta and artifact format (leapmeta-key.py dir).
+    name=$(python3 -B "$tree/bench/remote/leapmeta-key.py" dir "$(git -C "$tree" rev-parse HEAD)")
+    [[ $name =~ ^[0-9a-f]{64}$ ]]
+    set=$s/deps/leap/$name
+    if [ ! -s "$set/format" ]; then
+      echo "no published artifact toolchain for this checkout ($set)" > "$d/report"
       exit 0
     fi
-    export LEAP_TOOLCHAIN=$s/deps/leap
+    export LEAP_TOOLCHAIN=$set
     if ! (cd "$tree/elab" && ./native.sh "$bin") > "$d/native.log" 2>&1; then
       echo "the native library did not build from the set (native.log)" > "$d/report"
       exit 0
