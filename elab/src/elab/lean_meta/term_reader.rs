@@ -1,18 +1,46 @@
 //! The lexical part of a term reader across postponement and native/interpreted calls.
 use crate::elab::lean_meta::lend::Lend as _;
-use super::{MetaHost, env::State, frame, options, syntax};
+use super::{MetaHost, frame, options, syntax};
 use crate::core::Core;
 use crate::elab::{OpenDecl, SavedTermContext};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use lean_rt::interp::{R, Rt};
-use lean_rt::obj::*;
+use lean_rt::obj::{Any, Obj, Ref};
+use lean_rt::typed::Fun;
+use lean_rt::view::{Array, List, Opt, Prod};
+use lean_rt::views as lean;
 use std::rc::Rc;
+
+type ReaderFields = Prod<Opt<lean::Name>, Prod<List<lean::OpenDecl>, Prod<List<lean::ElabMacroStackElem>, Prod<Array<Any>, Any>>>>;
+
+/// Lean functions that supply the interpreted caller's lexical reader.
+#[derive(Clone, Copy)]
+pub(super) struct Functions {
+    fields: Fun<(Ref<'static, lean::TermContext>, Ref<'static, lean::CoreContext>), Obj<ReaderFields>>,
+    checks_deprecation: Fun<(Ref<'static, lean::TermContext>,), bool>,
+    namespace: Fun<(Ref<'static, lean::CoreContext>,), Obj<lean::Name>>,
+    section_fvars: Fun<(Ref<'static, lean::TermContext>,), Obj<Array<Prod<lean::Name, lean::Expr>>>>,
+}
+
+impl Functions {
+    pub(super) fn resolve<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Self {
+        fn typed<C: Core, A: lean_rt::typed::Args, T: lean_rt::typed::Param>(rt: &mut Rt<MetaHost<C>>, name: &str) -> Fun<A, T> {
+            rt.typed_fn(rt.find_str(name).unwrap_or_else(|| panic!("meta layer: no function {name}")))
+        }
+        Self {
+            fields: typed(rt, "Leap.termReaderFields"),
+            checks_deprecation: typed(rt, "Leap.termChecksDeprecation"),
+            namespace: typed(rt, "Leap.coreNamespace"),
+            section_fvars: typed(rt, "Leap.termSectionFVars"),
+        }
+    }
+}
 
 /// Interpreted fixed elaborators carry Lean closures. Native expansions extend the caller's macro stack.
 #[derive(Clone, Default)]
 pub(in crate::elab) struct TermReader {
-    macros: Option<Rc<State>>,
+    macros: Option<Rc<Obj<List<lean::ElabMacroStackElem>>>>,
     pub(in crate::elab) fixed: crate::elab::do_elab::FixedScope,
     pub(in crate::elab) expansions: im::Vector<(Syntax, Syntax)>,
 }
@@ -24,82 +52,64 @@ impl std::fmt::Debug for TermReader {
 }
 
 impl TermReader {
-    fn from_lean(macros: O, fixed: O) -> Self {
-        let macros = (!is_scalar(macros)).then(|| Rc::new(State::retain(macros)));
-        let fixed = crate::elab::do_elab::FixedScope::from_lean(unsafe { Ref::from_raw(fixed) });
+    fn from_lean(macros: Ref<'_, List<lean::ElabMacroStackElem>>, fixed: Ref<'_, Array<Any>>) -> Self {
+        let macros = (!macros.is_scalar()).then(|| Rc::new(macros.to_owned()));
+        let fixed = crate::elab::do_elab::FixedScope::from_lean(fixed.erase());
         Self { macros, fixed, expansions: Default::default() }
     }
 }
 
-fn decl_name<C: Core>(host: &mut MetaHost<C>, name: O) -> Name {
-    if is_scalar(name) { Name::ANON } else { syntax::native_name(host, unsafe { ctor_get(name, 0) }) }
+fn decl_name<C: Core>(host: &mut MetaHost<C>, name: Ref<'_, Opt<lean::Name>>) -> Name {
+    name.get().map_or(Name::ANON, |name| syntax::native_name(host, name.raw()))
 }
 
-fn open_decls<C: Core>(host: &mut MetaHost<C>, mut list: O) -> Vec<OpenDecl> {
-    let mut result = Vec::new();
-    while !is_scalar(list) {
-        unsafe {
-            let d = ctor_get(list, 0);
-            let name = syntax::native_name(host, ctor_get(d, 0));
-            let arg = ctor_get(d, 1);
-            result.push(if tag(d) == 0 {
-                let mut hidden = Vec::new();
-                let mut tail = arg;
-                while !is_scalar(tail) {
-                    hidden.push(syntax::native_name(host, ctor_get(tail, 0)));
-                    tail = ctor_get(tail, 1);
-                }
-                OpenDecl::Simple(name, hidden)
-            } else {
-                OpenDecl::Explicit(name, syntax::native_name(host, arg))
-            });
-            list = ctor_get(list, 1);
-        }
-    }
+fn open_decls<C: Core>(host: &mut MetaHost<C>, list: Ref<'_, List<lean::OpenDecl>>) -> Vec<OpenDecl> {
+    let mut result = list.iter().map(|d| match d.view() {
+        lean::OpenDeclView::Simple(simple) => OpenDecl::Simple(
+            syntax::native_name(host, simple.ns().raw()),
+            simple.except().iter().map(|n| syntax::native_name(host, n.raw())).collect(),
+        ),
+        lean::OpenDeclView::Explicit(explicit) => OpenDecl::Explicit(
+            syntax::native_name(host, explicit.id().raw()),
+            syntax::native_name(host, explicit.decl_name().raw()),
+        ),
+    }).collect::<Vec<_>>();
     result.reverse();
     result
 }
 
 /// Take the fields from the synthetic metavariable's own `Term.SavedContext`.
-pub(super) fn saved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: O) -> R<Rc<SavedTermContext>> {
-    unsafe {
-        let opts = ctor_get(ctx, 1);
-        inc(opts);
-        let mut result = options::with_native(rt, opts, |rt| rt.elab().save_term_context())?;
-        result.decl_name = decl_name(&mut rt.host, ctor_get(ctx, 0));
-        result.opens = Rc::new(open_decls(&mut rt.host, ctor_get(ctx, 2)));
-        result.reader = TermReader::from_lean(ctor_get(ctx, 3), ctor_get(ctx, 5));
-        result.level_names = frame::decode_levels(rt, ctor_get(ctx, 4));
-        result.err_to_sorry = *ctor_scalar(ctx, ctor_num_objs(ctx), 0) != 0;
-        Ok(Rc::new(result))
-    }
+pub(super) fn saved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, lean::TermSavedContext>) -> R<Rc<SavedTermContext>> {
+    let mut result = options::with_native(rt, ctx.options().to_owned().into_raw(), |rt| rt.elab().save_term_context())?;
+    result.decl_name = decl_name(&mut rt.host, ctx.decl_name());
+    result.opens = Rc::new(open_decls(&mut rt.host, ctx.open_decls()));
+    result.reader = TermReader::from_lean(ctx.macro_stack(), ctx.fixed_term_elabs());
+    result.level_names = frame::decode_levels(rt, ctx.level_names().raw());
+    result.err_to_sorry = ctx.err_to_sorry();
+    Ok(Rc::new(result))
 }
 
 /// Install an interpreted caller's term reader around native `elabTerm`.
-pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: O, core: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> R<T> {
-    let fields = super::fun(rt, "Leap.termReaderFields");
-    let fields = State(rt.call_borrowing(fields, &[term as u64, core as u64])? as O);
-    let (name, opens, reader, flags) = unsafe {
-        let pair = ctor_get(fields.0, 1);
-        let rest = ctor_get(pair, 1);
-        let fixed_and_flags = ctor_get(rest, 1);
-        (decl_name(&mut rt.host, ctor_get(fields.0, 0)), open_decls(&mut rt.host, ctor_get(pair, 0)),
-            TermReader::from_lean(ctor_get(rest, 0), ctor_get(fixed_and_flags, 0)), super::nat::<u8>(ctor_get(fixed_and_flags, 1), "term reader flags out of range")?)
-    };
-    let check = super::fun(rt, "Leap.termChecksDeprecation");
-    let check = rt.call_borrowing(check, &[term as u64])? != 0;
+pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: Ref<'_, lean::TermContext>, core: Ref<'_, lean::CoreContext>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> R<T> {
+    let fns = rt.host.fns.term_reader.expect("term reader functions");
+    let fields = rt.call_fn(fns.fields, (term, core))?;
+    let pair = fields.borrow().snd();
+    let rest = pair.snd();
+    let fixed_and_flags = rest.snd();
+    let name = decl_name(&mut rt.host, fields.borrow().fst());
+    let opens = open_decls(&mut rt.host, pair.fst());
+    let reader = TermReader::from_lean(rest.fst(), fixed_and_flags.fst());
+    let flags = super::nat::<u8>(fixed_and_flags.snd().raw(), "term reader flags out of range")?;
+    let check = rt.call_fn(fns.checks_deprecation, (term,))?;
     // `Core.Context.currNamespace`: the caller's names resolve in its namespace, as its `openDecls` do.
-    let ns = super::fun(rt, "Leap.coreNamespace");
-    let ns = State(rt.call_borrowing(ns, &[core as u64])? as O);
-    let ns = syntax::native_name(&mut rt.host, ns.0);
+    let ns = rt.call_fn(fns.namespace, (core,))?;
+    let ns = syntax::native_name(&mut rt.host, ns.borrow().raw());
     // `Term.Context.sectionFVars`: a quotation's identifier pre-resolved to a section variable's unique name captures
     // the caller's local for it (`resolveName`).
-    let section = super::fun(rt, "Leap.termSectionFVars");
-    let section = State(rt.call_borrowing(section, &[term as u64])? as O);
-    let section = (0..unsafe { array_size(section.0) }).map(|i| unsafe {
-        let pair = Ref::from_raw(section.0).array_get(i);
-        let uid = syntax::native_name(&mut rt.host, ctor_get(pair.raw(), 0));
-        Ok((uid, super::handles::to_expr(&mut rt.host, Ref::from_raw(ctor_get(pair.raw(), 1)))?))
+    let section = rt.call_fn(fns.section_fvars, (term,))?;
+    let section = section.borrow().iter().map(|pair| {
+        let uid = syntax::native_name(&mut rt.host, pair.fst().raw());
+        Ok((uid, super::handles::to_expr(&mut rt.host, pair.snd().erase())?))
     }).collect::<R<Vec<_>>>()?;
     let e = rt.elab();
     let section = std::mem::replace(&mut e.section_fvars, section);
@@ -128,22 +138,16 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: O, core: O
 /// identity: the same syntax over the same base and source.
 #[derive(Default)]
 pub(super) struct MacroStacks {
-    base: Option<Rc<State>>,
+    base: Option<Rc<Obj<List<lean::ElabMacroStackElem>>>>,
     source: usize,
-    nodes: Vec<((Syntax, Syntax), O)>,
+    nodes: Vec<((Syntax, Syntax), Obj<List<lean::ElabMacroStackElem>>)>,
 }
 
 impl MacroStacks {
     pub(super) fn clear(&mut self) {
-        for (_, o) in self.nodes.drain(..) {
-            dec(o);
-        }
+        self.nodes.clear();
         self.base = None;
     }
-}
-
-impl Drop for MacroStacks {
-    fn drop(&mut self) { self.clear(); }
 }
 
 impl<C: Core> crate::elab::Elab<C> {
@@ -152,13 +156,9 @@ impl<C: Core> crate::elab::Elab<C> {
     pub(in crate::elab) fn latest_macro_befores(&mut self, n: usize) -> crate::meta::R<Vec<Syntax>> {
         let mut out: Vec<Syntax> = self.term_reader.expansions.iter().rev().take(n).map(|(before, _)| before.clone()).collect();
         if out.len() < n && let Some(base) = self.term_reader.macros.clone() && let Some(mut meta) = super::Meta::enter(self) {
-            let mut list = base.0;
-            while out.len() < n && !is_scalar(list) {
-                unsafe {
-                    out.push(syntax::of_lean(&mut meta.rt.host, unsafe { Ref::from_raw(ctor_get(ctor_get(list, 0), 0)) })
-                        .map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?);
-                    list = ctor_get(list, 1);
-                }
+            for entry in base.borrow().iter().take(n - out.len()) {
+                out.push(syntax::of_lean(&mut meta.rt.host, entry.before())
+                    .map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?);
             }
         }
         Ok(out)
@@ -170,7 +170,7 @@ fn same_syntax(a: &Syntax, b: &Syntax) -> bool {
 }
 
 /// The macro stack of a new interpreted frame, owned by the caller.
-pub(super) fn macro_stack<C: Core>(rt: &mut Rt<MetaHost<C>>) -> O {
+pub(super) fn macro_stack<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Obj<List<lean::ElabMacroStackElem>> {
     let reader = rt.elab().term_reader.clone();
     let source = rt.host.source as usize;
     let memo = &mut rt.host.macro_stacks;
@@ -186,19 +186,17 @@ pub(super) fn macro_stack<C: Core>(rt: &mut Rt<MetaHost<C>>) -> O {
     }
     let kept = memo.nodes.iter().zip(reader.expansions.iter())
         .take_while(|(((b, a), _), (before, after))| same_syntax(b, before) && same_syntax(a, after)).count();
-    for (_, o) in memo.nodes.drain(kept..) {
-        dec(o);
-    }
+    memo.nodes.truncate(kept);
     let mut stack = match memo.nodes.last() {
-        Some(&(_, o)) => o,
-        None => reader.macros.as_ref().map_or(bx(0), |base| base.0),
+        Some((_, o)) => o.clone(),
+        None => reader.macros.as_ref().map_or_else(|| Obj::<List<lean::ElabMacroStackElem>>::list_of(std::iter::empty()), |base| base.as_ref().clone()),
     };
-    inc(stack);
     for (before, after) in reader.expansions.iter().skip(kept) {
-        let entry = syntax::mk(0, &[syntax::to_lean(&mut rt.host, before), syntax::to_lean(&mut rt.host, after)]);
-        stack = syntax::mk(1, &[entry, stack]);
-        inc(stack);
-        rt.host.macro_stacks.nodes.push(((before.clone(), after.clone()), stack));
+        let before_obj = syntax::to_lean_owned(&mut rt.host, before);
+        let after_obj = syntax::to_lean_owned(&mut rt.host, after);
+        let entry = Obj::<lean::ElabMacroStackElem>::new(before_obj, after_obj);
+        stack = Obj::<List<lean::ElabMacroStackElem>>::cons(entry, stack);
+        rt.host.macro_stacks.nodes.push(((before.clone(), after.clone()), stack.clone()));
     }
     stack
 }
@@ -222,18 +220,17 @@ mod tests {
             rt.elab().term_reader.expansions.push_back((a.clone(), b.clone()));
             let one = macro_stack(rt);
             let again = macro_stack(rt);
-            assert_eq!(one, again);
+            assert!(one.borrow().same(again.borrow()));
             rt.elab().term_reader.expansions.push_back((b.clone(), c.clone()));
             let two = macro_stack(rt);
-            assert_eq!(unsafe { ctor_get(two, 1) }, one);
+            assert!(two.borrow().uncons().expect("a macro stack entry").1.same(one.borrow()));
             // Equal syntax that is another object converts again.
             rt.elab().term_reader.expansions.pop_back();
             rt.elab().term_reader.expansions.pop_back();
             rt.elab().term_reader.expansions.push_back((Syntax::atom("a"), b));
             let other = macro_stack(rt);
-            assert_ne!(other, one);
+            assert!(!other.borrow().same(one.borrow()));
             assert_eq!(rt.host.macro_stacks.nodes.len(), 1);
-            for o in [one, again, two, other] { dec(o); }
             rt.host.macro_stacks.clear();
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
