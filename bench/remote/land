@@ -87,34 +87,20 @@ fingerprint() {
     "$(python3 -B "$remote/artifact-format.py" key "$1")" "$(python3 -B "$remote/leapmeta-key.py" dir "$1")"
 }
 # regenerate: the shared data HEAD reads, made with HEAD in the working copy, under the write lock (descriptor 6) that
-# land holds until it publishes after the push; regenerated records HEAD's fingerprint.
+# land holds until it publishes (a new toolchain set before the push, the rest after it); regenerated records HEAD's
+# fingerprint.
 regenerate() {
-  local head
+  local head leap previous refresh
   head=$(git rev-parse HEAD)
   if [ -z "$regenerated" ]; then
     exec 6>> "$HOME/code/leap-scratch/remote/shared-write.lock"
     flock -n 6 || { echo "land: waiting for the regeneration of the shared data that runs" >&2; flock 6; }
   fi
-  if [ "$(python3 -B "$remote/export-format.py" rev "$checked")" != "$(python3 -B "$remote/export-format.py" rev "$head")" ]; then
-    echo "land: ${head:0:12} changes the module exports' format; re-exporting them (the projects', with their snapshots, and the Lean test suite's) with it before the push" >&2
-    # The checkout's own copies: export-snapshots.sh and run.py export and build from the checkout they are in.
-    env -u REMOTE_VM REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 bash -euc '"$1/bench/remote/export-snapshots.sh"; cd "$1"; "$1/bench/remote/remote-run" python3 -B bench/lean-tests/run.py exports' _ "$PWD" ||
-      { echo "land: the re-export failed (above); run land again" >&2; exit 1; }
-  elif [ "$(python3 -B "$remote/snap-schema.py" rev "$checked")" != "$(python3 -B "$remote/snap-schema.py" rev "$head")" ]; then
-    echo "land: ${head:0:12} changes the snapshots' data types; rebuilding the four shared snapshots with it before the push" >&2
-    env -u REMOTE_VM REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 "$remote/snap-rebuild.sh" "$head" ||
-      { echo "land: the snapshot rebuild failed (above); run land again" >&2; exit 1; }
-  fi
-  if [ -n "$staged" ]; then
-    [ "$(cat "$staged/format-key")" = "$(python3 -B "$remote/artifact-format.py" key "$head")" ] || sets "$head"
-    "$remote/deps-publish.sh" "$staged" || { echo "land: copying the dependency sets into the shared data failed (above); run land again" >&2; exit 1; }
-  fi
-  # The complete artifact toolchain HEAD's LeapMeta and artifact format read (deps/leap/DIR), refreshed from merged
-  # main's set (leap-refresh.sh, whose producer is that set's) unless the working copy has it. Sets are keyed, so a new
-  # one beside main's breaks no reader: when it is all this landing changes in the shared data, its generation is
-  # published now, before the push. A set of another artifact format is not a refresh's (the previous producer writes
-  # its own format): the artifacts worker makes and publishes that one first.
-  local leap previous refresh
+  # First the complete artifact toolchain HEAD's LeapMeta and artifact format read (deps/leap/DIR), refreshed from
+  # merged main's set (leap-refresh.sh, whose producer is that set's) unless the working copy has it. Sets are keyed, so
+  # a new one beside main's breaks no reader: its generation is published now, before the push and before any data
+  # that is not keyed changes (late: written since the last publication, published after the push). A set of another
+  # artifact format is not a refresh's (the previous producer writes its own format): the artifacts worker makes it.
   leap=$(python3 -B "$remote/leapmeta-key.py" dir "$head")
   if [ ! -s "$HOME/code/leap-scratch/deps/leap/$leap/format" ]; then
     if [ -n "$staged" ]; then
@@ -128,11 +114,24 @@ regenerate() {
     env -u REMOTE_VM REMOTE_EXCLUSIVE=1 REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 "$remote/remote-run" bench/remote/leap-refresh.sh "$refresh" "$previous" &&
       "$remote/leap-publish.sh" "$refresh/leapmeta/set" "$leap" ||
       { echo "land: refreshing the artifact toolchain failed (above; $refresh); run land again" >&2; exit 1; }
+    [ -n "$late" ] || (source "$remote/lib.sh" && shared_publish "land ${head:0:12}'s toolchain set, before its push" && say "published shared data generation $(shared_generation)")
   fi
-  if [ -z "$late" ] && [ "$(fingerprint "$checked" | cut -d' ' -f1-3)" = "$(fingerprint "$head" | cut -d' ' -f1-3)" ]; then
-    (source "$remote/lib.sh" && shared_publish "land ${head:0:12}, before its push" && say "published shared data generation $(shared_generation)")
-  else
+  if [ "$(python3 -B "$remote/export-format.py" rev "$checked")" != "$(python3 -B "$remote/export-format.py" rev "$head")" ]; then
+    echo "land: ${head:0:12} changes the module exports' format; re-exporting them (the projects', with their snapshots, and the Lean test suite's) with it before the push" >&2
     late=1
+    # The checkout's own copies: export-snapshots.sh and run.py export and build from the checkout they are in.
+    env -u REMOTE_VM REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 bash -euc '"$1/bench/remote/export-snapshots.sh"; cd "$1"; "$1/bench/remote/remote-run" python3 -B bench/lean-tests/run.py exports' _ "$PWD" ||
+      { echo "land: the re-export failed (above); run land again" >&2; exit 1; }
+  elif [ "$(python3 -B "$remote/snap-schema.py" rev "$checked")" != "$(python3 -B "$remote/snap-schema.py" rev "$head")" ]; then
+    echo "land: ${head:0:12} changes the snapshots' data types; rebuilding the four shared snapshots with it before the push" >&2
+    late=1
+    env -u REMOTE_VM REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 "$remote/snap-rebuild.sh" "$head" ||
+      { echo "land: the snapshot rebuild failed (above); run land again" >&2; exit 1; }
+  fi
+  if [ -n "$staged" ]; then
+    late=1
+    [ "$(cat "$staged/format-key")" = "$(python3 -B "$remote/artifact-format.py" key "$head")" ] || sets "$head"
+    "$remote/deps-publish.sh" "$staged" || { echo "land: copying the dependency sets into the shared data failed (above); run land again" >&2; exit 1; }
   fi
   regenerated=$(fingerprint "$head")
 }
