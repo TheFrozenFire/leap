@@ -2127,11 +2127,8 @@ impl<C: Core> Meta<C> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}"));
         let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.elab().m.st().mvar(g)).collect();
-        let g0 = goals.iter().copied().find(|&g| !rt.elab().m.is_assigned(g));
-        let c = match g0 {
-            Some(g) => rt.elab().m.mdecl(g).lctx,
-            None => rt.elab().m.lctx(),
-        };
+        let elab = rt.elab();
+        let c = elab.tactic_lctx.unwrap_or_else(|| elab.m.lctx());
         let epoch0 = rt.host.exts.epoch();
         let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: reference.into_raw(), command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);

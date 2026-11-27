@@ -700,12 +700,13 @@ impl<C: Core> Elab<C> {
         let saved_pending = std::mem::take(&mut self.pending);
         let saved_run = std::mem::replace(&mut self.run_tactics, false);
         let mut goals = goals;
-        let r = (|| {
+        let lctx = goals.first().map_or(saved_lctx, |&g| self.m.mdecl(g).lctx);
+        let r = self.with_tactic_context(lctx, |me| {
             for t in tacs {
-                self.eval_tactic(t, &mut goals)?;
+                me.eval_tactic(t, &mut goals)?;
             }
-            self.synthesize(super::super::Postpone::No)
-        })();
+            me.synthesize(super::super::Postpone::No)
+        });
         self.run_tactics = saved_run;
         let new = std::mem::replace(&mut self.pending, saved_pending);
         self.pending.extend(new);

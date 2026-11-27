@@ -1720,7 +1720,10 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let recover = unsafe { *ctor_scalar(a[1] as O, 1, 0) != 0 };
     let outer_recover = std::mem::replace(&mut rt.elab().tactic_recover, recover);
     let r = super::term_reader::with_caller(rt, a[3] as O, a[7] as O, |rt| with_error_recovery(rt, a[3] as O, |rt|
-        super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)))).and_then(|r| r);
+        super::options::with_core(rt, a[7] as O, a[8] as O, |e| {
+            let lctx = e.m.lctx();
+            e.with_tactic_context(lctx, |e| e.eval_tactic(&stx, &mut goals))
+        }))).and_then(|r| r);
     if let Some(reference) = outer_ref { rt.elab().reference = reference; }
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O, a[8] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().tactic_recover = outer_recover;

@@ -67,6 +67,11 @@ fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
 }
 
 #[test]
+fn lean_tactic_handlers_keep_their_ambient_context() {
+    check_project(&[("CompPoly", include_str!("fixtures/tactic_ambient_context.lean"))]);
+}
+
+#[test]
 fn runtime_pointer_sharing_references_floats_and_eval_errors() {
     for (module, source) in [
         ("CompPoly", include_str!("fixtures/runtime_sharecommon_state.lean")),
