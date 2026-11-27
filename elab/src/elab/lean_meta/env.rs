@@ -6309,14 +6309,18 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, a[3] as O)? {
         return super::boundary::ex_error(rt, e);
     }
+    drop(rt.elab().m.take_kernel_report());
     match rt.elab().add_lean_inductive(lparams, nparams, types, unsafe_) {
         Ok(names) => {
             added_constants(rt, &names, a[3] as O);
             Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
         }
         Err(e) => {
-            let msg = super::messages::ex_text(rt, &e);
-            super::boundary::meta_error(rt, &msg)
+            let Some(report) = rt.elab().m.take_kernel_report() else {
+                return super::boundary::ex_error(rt, e);
+            };
+            let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
+            super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0)
         }
     }
 }
