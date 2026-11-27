@@ -1868,7 +1868,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_term_step(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
-        let scope = self.elab_term_scopes(stx);
+        let scope = self.fresh_macro_scope();
         self.with_macro_scope(scope, |me| {
             if me.check_deprecated {
                 me.check_deprecated_syntax(stx)?;
@@ -1895,24 +1895,35 @@ impl<C: Core> Elab<C> {
     /// declares one for it (Lean's own macros of a kind are the native elaborator's fallback); `None` for `by`
     /// blocks and the kinds the native elaborator takes as written (parentheses and type ascriptions).
     fn term_macro_expansion(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
-        let k = stx.kind();
-        let kk = &self.k;
+        let kind = stx.kind();
         if !matches!(&*stx.0, crate::syntax::Node::Node(..))
-            || [kk.by_tactic, kk.by_tactic_, kk.paren, kk.type_ascription].contains(&k)
+            || kind == self.k.by_tactic || kind == self.k.by_tactic_
         {
             return Ok(None);
         }
-        match self.lean_meta_expand_dependency_macro(stx) {
-            Some(Ok(x)) => Ok(Some(x)),
-            Some(Err(e)) => Err(e),
-            None if k == self.k.assumption_term || k == self.k.tuple => self.lean_meta_expand_imported_macro(stx).transpose(),
-            None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
-            None if k == self.k.struct_inst => self.struct_inst_macro(stx),
-            None if k == self.k.show_term => {
+        if kind == self.k.paren || kind == self.k.type_ascription {
+            self.fresh_macro_scope();
+            return Ok(None);
+        }
+        if let Some(result) = self.lean_meta_expand_dependency_macro(stx) {
+            return result;
+        }
+
+        // These native term paths account for their builtin macro's attempt here. The interpreted
+        // dispatcher takes its own scopes when it receives the term.
+        let k = &self.k;
+        if [k.forall, k.fun_, k.explicit, k.show].contains(&kind) {
+            self.fresh_macro_scope();
+        }
+        match kind {
+            kind if kind == self.k.assumption_term || kind == self.k.tuple => self.lean_meta_expand_imported_macro(stx).transpose(),
+            kind if kind == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
+            kind if kind == self.k.struct_inst => self.struct_inst_macro(stx),
+            kind if kind == self.k.show_term => {
                 let term = Syntax::node(self.k.show_term_impl, stx.args().to_vec());
                 Ok(Some(Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), term])))
             }
-            None => Ok(None),
+            _ => Ok(None),
         }
     }
 

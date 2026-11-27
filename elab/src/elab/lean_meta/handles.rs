@@ -813,6 +813,12 @@ fn var_name(map: &mut FxHashMap<u32, O>, back: &mut FxHashMap<NameKey, u32>, gen
     o
 }
 impl Handles {
+    /// Probe the metavariable maps. Their keys remain alive in `generated_names` or `variable_names`.
+    pub(super) fn known_mvar(&self, name: Ref<'_, lean_rt::views::Name>, level: bool) -> Option<u32> {
+        let map = if level { &self.lmvar_of } else { &self.mvar_of };
+        map.get(&NameKey(name.raw())).copied()
+    }
+
     /// Whether `name` is the name the engine gave its metavariable `i`.
     pub fn generated_mvar_name(&self, i: u32, name: Ref) -> bool {
         self.generated_names[1].get(&i).is_some_and(|&o| unsafe { lean_rt::name::name_eq(Ref::from_raw(o), name) })
