@@ -26,3 +26,11 @@ def programOwnName : Nat := 1
   match ← (importModules #[{ module := `AeneasMeta }] {}).toBaseIO with
   | .ok _ => IO.println false
   | .error _ => IO.println true
+
+/-- info: ([], true) -/
+#guard_msgs in
+#eval show IO Unit from do
+  let env ← importModules (loadExts := true) #[{ module := `Lean }] {}
+  let inputCtx := Parser.mkInputContext "def leapFoo := 1\ntheorem leapFooEq : leapFoo = 1 := rfl\n" "<input>"
+  let s ← IO.processCommands inputCtx {} (Elab.Command.mkState env {} {})
+  IO.println ((← s.commandState.messages.toList.mapM (·.toString)), s.commandState.env.contains `leapFoo)
