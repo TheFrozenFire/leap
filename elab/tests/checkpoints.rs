@@ -1482,5 +1482,8 @@ fn extra_mod_uses_of_ext_iff_proofs_are_private() {
 /// attribute.
 #[test]
 fn extra_mod_uses_of_simp_sets_and_attributes() {
-    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_simp_set.lean"))]);
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/extra_mod_uses_attribute_producer.lean")),
+        ("CompPoly", include_str!("fixtures/extra_mod_uses_simp_set.lean")),
+    ]);
 }

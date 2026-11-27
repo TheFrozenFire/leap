@@ -7,6 +7,12 @@ meta import Lean.CoreM
 /-! An `@[ext]` theorem's `ext_iff` is proved outside the exporting context (`realizeExtIffTheorem`'s
 `withoutExporting`), so the tactics of its proof record private dependencies. -/
 
+open Lean in
+meta def dumpExtraModUses : CoreM Unit := do
+  let es := (extraModUses.getState (← getEnv)).toList.map fun e => s!"{e.module} {e.isExported} {e.isMeta}"
+  for e in es.toArray.qsort (· < ·) do
+    IO.println e
+
 public structure ExtIffProbe where
   x : Nat
   y : Nat
@@ -15,14 +21,13 @@ public structure ExtIffProbe where
   cases p; cases q; cases hx; cases hy; rfl
 
 /--
-info: Init.Ext false false
+info: Init.Coe false false
+Init.Data.List.Basic false false
+Init.Data.ToString.Macro false false
+Init.Ext false false
 Init.Notation false false
 Init.Notation true false
 Init.Tactics false false
 -/
 #guard_msgs in
-open Lean in
-#eval show CoreM Unit from do
-  let es := (extraModUses.getState (← getEnv)).toList.map fun e => s!"{e.module} {e.isExported} {e.isMeta}"
-  for e in es.toArray.qsort (· < ·) do
-    IO.println e
+#eval dumpExtraModUses
