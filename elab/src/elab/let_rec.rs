@@ -232,11 +232,16 @@ impl<C: Core> Elab<C> {
 
     fn head_lambdas(&self, mut e: Expr) -> usize {
         let mut n = 0;
-        while let E::Lam(_, _, _, b) = self.m.st_ref().get(e) {
-            n += 1;
-            e = b;
+        loop {
+            match self.m.st_ref().get(e) {
+                E::Lam(_, _, _, b) => {
+                    n += 1;
+                    e = b;
+                }
+                E::MData(_, b) => e = b,
+                _ => return n,
+            }
         }
-        n
     }
 
     /// The `let rec` functions registered so far, in Lean's `letRecsToLift` order (blocks registered later first).
@@ -548,14 +553,7 @@ impl<C: Core> Elab<C> {
     fn let_rec_closure_for(&mut self, lr: LetRecToLift, free_vars: &[u32], zeta: &mut FxHashSet<u32>) -> R<LetRecClosure> {
         self.m.set_lctx(lr.lctx);
         let arity = self.head_lambdas(lr.val);
-        let mut xs = Vec::new();
-        let mut t = lr.ty;
-        for _ in 0..arity {
-            let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { break };
-            let h = self.m.push_local(x, d, None, bi, false);
-            xs.push(h);
-            t = self.m.st().instantiate1(b, h);
-        }
+        let (xs, t) = self.forall_bounded(lr.ty, arity)?;
         let val = self.m.st().beta(lr.val, &xs);
         let order = self.m.ctx_fvars(self.m.lctx());
         let pos = |x: u32| order.iter().position(|&y| y == x).unwrap_or(0);
