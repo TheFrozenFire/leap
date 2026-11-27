@@ -19,6 +19,10 @@ pub(super) struct Stripe {
 }
 
 impl Stripe {
+    /// Where a lane's process leaves what it learned about the runtime's functions for the zygote
+    /// (`lean_rt::learned`): a file per module, under the checkpoints.
+    pub(super) fn learned_dir(&self) -> PathBuf { self.dir.join("learned") }
+
     pub(super) fn from_env() -> Option<Self> {
         let text = std::env::var("LEAP_BUILD_STRIPE").ok()?;
         let (index, count) = text.split_once('/').expect("stripe INDEX/COUNT");
@@ -229,6 +233,8 @@ pub(super) struct Zygote<'a> {
     trace: fs::File,
     /// The kernel workers it forked.
     kernels: usize,
+    /// The modules whose processes' learned functions it took.
+    learned: rustc_hash::FxHashSet<String>,
 }
 
 impl<'a> Zygote<'a> {
@@ -237,7 +243,7 @@ impl<'a> Zygote<'a> {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
         let (_, lane) = stripe.plan(layout, selected, project, &held.present);
         let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
-        Zygote { cx, layout, stripe, lane, held, settled: vec![false; layout.names.len()], trace, kernels: 0 }
+        Zygote { cx, layout, stripe, lane, held, settled: vec![false; layout.names.len()], trace, kernels: 0, learned: Default::default() }
     }
 
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.
@@ -266,6 +272,34 @@ impl<'a> Zygote<'a> {
         }
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
         if installed { self.cx.e.m.st.ex.release_file_pages(); }
+        self.absorb_learned();
+    }
+
+    /// Take what the processes that finished since learned about the runtime's functions, so that the processes forked
+    /// next inherit their declarations and prepared code instead of each resolving and preparing them again.
+    fn absorb_learned(&mut self) {
+        let dir = self.stripe.learned_dir();
+        let Ok(files) = fs::read_dir(&dir) else { return };
+        let mut modules = Vec::new();
+        let mut learned = Vec::new();
+        for file in files {
+            let path = file.expect("a learned file").path();
+            let Some(m) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "bin")) else { continue };
+            if self.learned.contains(m) { continue; }
+            let bytes = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let rows: Vec<lean_rt::learned::Learned> = bincode::deserialize(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            learned.extend(rows);
+            self.learned.insert(m.to_string());
+            modules.push(m.to_string());
+        }
+        if modules.is_empty() { return; }
+        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+        let (added, prepared) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned);
+        let unit = serde_json::json!({"unit": format!("learned-{}", self.learned.len()), "module": null, "stage": "restore",
+            "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
+            "after": modules.iter().map(|m| format!("{m}/write")).collect::<Vec<_>>(), "resource": "zygote"});
+        std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+        eprintln!("[learned] {} modules' processes: {added} declarations, {prepared} functions prepared", modules.len());
     }
 
     /// Claim for lane `lane` the ready module of highest priority whose imports are settled: false when there is none.

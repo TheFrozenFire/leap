@@ -6,6 +6,7 @@ pub mod load;
 pub mod ir;
 pub mod name;
 pub mod native;
+pub mod learned;
 pub mod prepared;
 pub mod prepstat;
 pub mod images;

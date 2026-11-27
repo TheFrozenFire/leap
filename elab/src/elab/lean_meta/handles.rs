@@ -216,6 +216,16 @@ struct Application {
     result: O,
 }
 
+/// Take what the processes forked from this one learned (`lean_rt::learned`): declarations in an immutable image or a
+/// published module's entry region, which this process mapped before forking them.
+pub(super) fn absorb_learned<C: Core>(rt: &mut Rt<MetaHost<C>>, learned: &[lean_rt::learned::Learned]) -> (usize, usize) {
+    let mut ranges = std::mem::take(&mut rt.host.hs.images);
+    ranges.update(&rt.host.im);
+    let absorbed = rt.absorb(learned, &mut |o| ranges.contains(o as usize));
+    rt.host.hs.images = ranges;
+    absorbed
+}
+
 impl Handles {
     pub(super) fn register_export(&mut self, region: lean_rt::region::Region) {
         self.images.insert_export(region.begin, region.size);
