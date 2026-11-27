@@ -56,7 +56,8 @@ fn command() {
                 traces => (None, traces),
             };
             tactic_dump::init(&build::layout::source(p(2), &args[8]), p(7), args[9].parse().expect("START"), args[10].parse().expect("END"), traces);
-            let targets = build::Targets { only: args[8..9].to_vec(), parser_bootstrap: bootstrap, lake_workspace: None, toolchain: false, run_main: None };
+            let targets = build::Targets { only: args[8..9].to_vec(), parser_bootstrap: bootstrap, lake_workspace: None, toolchain: false,
+                header_references: false, run_main: None };
             build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &targets);
         }
         Some("measure-memory") => {
@@ -84,7 +85,8 @@ fn command() {
         }
         Some("build-worker") => {
             lean_rt::obj::prepare_file_build_allocator();
-            // build PROJECT DEPS EXPORT META PARSE OUT [--parser-bootstrap EXPORT] [--toolchain] [MODULE…] [--run-main ARG…]: build every
+            // build PROJECT DEPS EXPORT META PARSE OUT [--parser-bootstrap EXPORT] [--toolchain] [--header-references] [MODULE…]
+            // [--run-main ARG…]: build every
             // module of the project checked out at PROJECT over the dependency set DEPS, or the named ones and the
             // project modules they import (build/driver.rs); with --toolchain, each module is stock's, stood in.
             let p = |i: usize| std::path::Path::new(&args[i]);
