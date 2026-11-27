@@ -16,6 +16,7 @@ use crate::meta::msg_data::MsgData;
 use crate::meta::{MKind, R, Transparency, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
+use smallvec::SmallVec;
 
 /// The result of `wfRecursion` for `addPreDefinitions`: the non-recursive unary function and the functions defined
 /// from it.
@@ -611,10 +612,9 @@ impl<C: Core> Elab<C> {
             };
             groups[fidx].push(g);
         }
-        let clean = Syntax::node(self.m.n("tacticClean_wf"), vec![Syntax::atom("clean_wf")]);
-        // `applyCleanWfTactic`: `all_goals clean_wf` before a `decreasing_by` tactic, which gets all the goals.
-        let clean_all = Syntax::node(self.k.tactic_all_goals, vec![Syntax::atom("all_goals"), clean.clone()]);
+        let clean = self.clean_wf_tactic();
         let dec = Syntax::node(self.m.n("tacticDecreasing_tactic"), vec![Syntax::atom("decreasing_tactic")]);
+        let default_tactics: SmallVec<[&Syntax; 2]> = clean.iter().chain(std::iter::once(&dec)).collect();
         // Each function's goals under its `withDeclName`, each goal's type without its annotation (`setType
         // mdataExpr!`).
         for ((gs, decreasing_by), &fun_name) in groups.into_iter().zip(decr).zip(fun_names) {
@@ -630,7 +630,7 @@ impl<C: Core> Elab<C> {
                             return me.throw_msg(crate::md!["MVar not annotated as a recursive call:", MsgData::indent_expr(t)]);
                         };
                         me.set_goal_type(g, inner);
-                        me.with_ref(&reference, |me| me.run_tactics_reporting(vec![g], &[&clean, &dec]))?;
+                        me.with_ref(&reference, |me| me.run_tactics_reporting(vec![g], &default_tactics))?;
                     }
                     Ok(())
                 }
@@ -640,11 +640,22 @@ impl<C: Core> Elab<C> {
                         let E::MData(_, inner) = me.m.st_ref().get(t) else { unreachable!("grouped goals are annotated") };
                         me.set_goal_type(g, inner);
                     }
-                    me.run_tactics_reporting(gs, &[&clean_all, &d.arg(1)])
+                    let tactic = d.arg(1);
+                    let tactics: SmallVec<[&Syntax; 2]> = clean.iter().chain(std::iter::once(&tactic)).collect();
+                    me.run_tactics_reporting(gs, &tactics)
                 }),
             })?;
         }
         Ok(self.m.instantiate_mvars(value))
+    }
+
+    /// Lean's `applyCleanWfTactic`.
+    pub(super) fn clean_wf_tactic(&mut self) -> Option<Syntax> {
+        if self.m.opts().raw_decreasing_by_goal {
+            return None;
+        }
+        let clean = Syntax::node(self.m.n("tacticClean_wf"), vec![Syntax::atom("clean_wf")]);
+        Some(Syntax::node(self.k.tactic_all_goals, vec![Syntax::atom("all_goals"), clean]))
     }
 
     /// `MVarId.setType`: the goal `g` with type `ty`.
@@ -758,7 +769,7 @@ impl<C: Core> Elab<C> {
                 me.fork_on_add_axioms(1);
                 let (v, made) = me.without_modifying_env(|me| {
                     let value = me.mk_fix(&processed, &fixed, &ap, rel, &names, &decr)?;
-                    Ok((me.erase_rec_app_syntax(value), me.m.extra_mod_uses()))
+                    Ok((me.erase_rec_app_syntax(value), me.extra_mod_uses_in_scope()?))
                 });
                 // `withoutModifyingEnv'`'s `setEnv`, then `copyExtraModUses`: the dependencies the discarded
                 // environment's tactics recorded are kept, both `modifyEnv`s in `MetaM`.
@@ -766,7 +777,7 @@ impl<C: Core> Elab<C> {
                 let (v, recorded) = v?;
                 me.m.meta_env_modified();
                 for (module, exported, meta) in recorded {
-                    me.record_extra_mod_use_core(module, exported, meta);
+                    me.record_extra_mod_use_core(module, exported, meta)?;
                 }
                 Ok((v, made))
             })?;

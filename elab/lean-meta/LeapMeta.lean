@@ -651,6 +651,7 @@ inductive NativeMsg where
   | level (l : Level)
   | exprList (es : Array Expr)
   | exprDiff (before : String) (lhs : Expr) (between : String) (rhs : Expr)
+  | levelList (ls : Array Level)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -694,6 +695,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
     pure <| MessageData.ofLazyM (es := #[lhs, rhs]) do
       let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
       return m!"{before}{indentExpr lhs}{between}{indentExpr rhs}"
+  | .levelList ls => pure (Lean.toMessageData ls.toList)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -1525,6 +1527,11 @@ def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
     let stx ← withOptions (pp.mvars.set · false) <| PrettyPrinter.delab value
     pure (← PrettyPrinter.ppCategory `term stx).pretty
 
+/-- The term as it appears in diagnostics and trace tables. -/
+def diagnosticTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
+  runFrame s do
+    pure (← ppExpr value).pretty
+
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
     (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
@@ -1914,6 +1921,15 @@ def simpStateWith (s : Simp.State) (used : Array Meta.Origin) (usedCounts triedC
       congrThmCounter := congrCounts.foldl add s.diag.congrThmCounter
       thmsWithBadKeys := badKeys.foldl (fun thms (origin, keys, proof) =>
         thms.push { origin, keys, proof, rfl := false, backwardRfl := false }) s.diag.thmsWithBadKeys } }
+
+/-- The declaration origins in the order `recordSimpUses` visits them. -/
+def simpUseDecls (origins : Array Meta.Origin) : Array Name := Id.run do
+  let used := origins.foldl Simp.UsedSimps.insert {}
+  let mut decls := #[]
+  for (origin, _) in used.map do
+    if let .decl decl .. := origin then
+      decls := decls.push decl
+  return decls
 
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
@@ -2882,6 +2898,16 @@ unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
 unsafe def extraModUseEntries (module : Name) (isExported isMeta : Bool) : IO (Array RecordEntry) :=
   return #[recordEntry extraModUses.name ({ module, isExported, isMeta } : ExtraModUse)]
 
+/-- The extension whose live state supplies the module's extra dependencies. -/
+def extraModUsesName : Name := extraModUses.name
+
+def hasExtraModUse (env : Environment) (module : Name) (isExported isMeta : Bool) : Bool :=
+  (extraModUses.getState (asyncMode := .local) env).contains { module, isExported, isMeta }
+
+def extraModUsesIn (env : Environment) : Array (Name × Bool × Bool) :=
+  (extraModUses.getEntries (asyncMode := .local) env).toArray.map fun e =>
+    (e.module, e.isExported, e.isMeta)
+
 /-- Attribute `kind` the module gave `declName`, a declaration of another module (`indirectModUseExt`). -/
 unsafe def indirectModUseEntries (declName : Name) (kind : String) : IO (Array RecordEntry) :=
   return #[recordEntry indirectModUseExt.name ({ kind, declName } : IndirectModUse)]
@@ -3101,7 +3127,7 @@ unsafe def recordsExportUnsafe (env : Environment)
 
 
 /-- The names of the extensions `newRecords` takes records from. -/
-def recordExtensions : IO (Array Name) := do
+def recordExtensions (isFileBuild : Bool) : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[classExtension.name, instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
@@ -3112,8 +3138,9 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name, indirectModUseExt.name] ++
-      (← grindExtensions).map (·.2.ext.name)
+      Structural.eqnInfoExt.name, declRangeExt.name, indirectModUseExt.name] ++
+      (← grindExtensions).map (·.2.ext.name) ++
+      (if isFileBuild then #[] else #[extraModUses.name])
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
 unsafe def tagStateUnsafe (ext : Name) (env : Environment) : IO NameSet := do
@@ -3487,9 +3514,10 @@ run the Lean code calls: the records of the entries `newRecords` finds in the ex
 sets'), with the entries `recent` of the records logged since the command began and `held` those `env` holds; the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
 `env₀`, local, scoped and activated ones too; and the namespaces whose scoped entries `env` activated beyond `env₀`'s
 (`activateScoped`, as `open … in` does). -/
-unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry) : IO (Array String) := do
+unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry)
+    (isFileBuild : Bool) : IO (Array String) := do
   let sets ← simpSets
-  let changed := changed.filter fun n => !sets.any (·.2.ext.name == n)
+  let changed := changed.filter fun n => !sets.any (·.2.ext.name == n) && !(isFileBuild && n == extraModUses.name)
   let mut out := (← newRecords env₀ env changed recent held).map (·.1)
   for (attr, ext) in sets do
     let s₀ := ext.getState env₀
