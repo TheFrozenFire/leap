@@ -2040,3 +2040,10 @@ fn macro_stack() {
 fn syntax_command_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/syntax_command_traces.lean"))]);
 }
+
+/// Lean code's `Kernel.check` runs the kernel on the term itself, and a refusal is the kernel's structured exception
+/// (`Kernel.Exception.invalidProj` for an out-of-range projection), as `addDecl`'s is.
+#[test]
+fn kernel_check_exception() {
+    check_project(&[("CompPoly", include_str!("fixtures/kernel_check_exception.lean"))]);
+}

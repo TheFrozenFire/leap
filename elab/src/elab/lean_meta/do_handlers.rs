@@ -164,7 +164,7 @@ impl<C: Core> Elab<C> {
             let field = value.field(0);
             match value.tag() {
                 2 => decode_expr(rt, field).map(DoElemResult::Value),
-                3 => env::retain_value(rt, field.raw()).map(|entry| DoElemResult::Postponed(env::State(entry))),
+                3 => env::retain_value(rt, field).map(|entry| DoElemResult::Postponed(env::State(entry.into_raw()))),
                 _ => unreachable!("invalid registered do elaborator result"),
             }
         })
@@ -281,7 +281,7 @@ fn decode_reader<C: Core>(rt: &mut Rt<MetaHost<C>>, reader: Ref) -> RuntimeResul
     let v: Level = handles::to_level(&mut rt.host, mi.field(2))?;
     let muts = boundary::objs(reader.field(1).raw()).iter().map(|&mv| {
         let mv = unsafe { Ref::from_raw(mv) };
-        let ident = syntax::of_lean(&mut rt.host, mv.field(0).raw())?;
+        let ident = syntax::of_lean(&mut rt.host, mv.field(0))?;
         let name = ident.ident_name().ok_or_else(|| Trap("do mutable binding is missing its identifier".into()))?;
         let base_id = mv.field(1);
         let base = match rt.host.hs.fvar_of.get(&super::NameKey(base_id.raw())) {

@@ -1524,7 +1524,7 @@ fn native_origin<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<crate::elab::simp_stats:
                 Some(&x) => Origin::Fvar(x),
                 None => Origin::Other(native_name(&mut rt.host, n)),
             },
-            2 => Origin::Stx { id: native_name(&mut rt.host, n), stx: super::syntax::of_lean(&mut rt.host, ctor_get(o, 1))? },
+            2 => Origin::Stx { id: native_name(&mut rt.host, n), stx: super::syntax::of_lean(&mut rt.host, Ref::from_raw(ctor_get(o, 1)))? },
             _ => Origin::Other(native_name(&mut rt.host, n)),
         })
     }
