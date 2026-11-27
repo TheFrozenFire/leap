@@ -77,6 +77,9 @@ def signatures(items):
                 gates[p] = {r['name']: r for d in dirs for r in lines_of(d / 'gate.jsonl')}
             r = gates[p].get(name, {})
             sig[item] = (kind, p, r.get('stage'), normal(r.get('reason')))
+        elif kind == 'selfhost':
+            # The part builds the toolchain and runs its sample and core modules at once: one bisection for all.
+            sig[item] = ('selfhost',)
         else:
             sig[item] = (kind, rest)
     return sig
@@ -131,6 +134,8 @@ def spec(group):
             parts.add(kind)
         elif kind == 'fixture':
             tests.add(rest)
+        elif kind == 'selfhost':
+            parts.add('selfhost')
         elif kind in PROJECT_METRIC:
             full.add(rest)
             measurements.add(f'full-pss-{rest}')

@@ -91,6 +91,15 @@ if runs:
             if (d / 'fixtures' / 'results.jsonl').exists() else []
         ran = {r['test'] for r in tests(prev)}
         before |= {f'fixture {r["test"]}' for r in tests(out) if r['test'] not in ran}
+    # The selfhost part's Lean-test sample follows the latest daily Lean-test run, and its core modules the guard set: a
+    # sample test or core module this run did not run is not lost (when the toolchain did not build, none ran, and all
+    # are).
+    for kind, rows, key in (('selfhost test', 'tests/ours-0.jsonl', lambda r: f'{r["dir"]}/{r["name"]}'),
+                            ('selfhost core', 'core/build/status.jsonl', lambda r: r['module'])):
+        path = out / 'selfhost' / rows
+        if 'selfhost' not in missing and path.exists():
+            ran = {f'{kind} {key(r)}' for r in map(json.loads, path.read_text().splitlines())}
+            before = {x for x in before if not x.startswith(kind + ' ') or x in ran}
     def report(item):
         kind, rest = item.split(' ', 1)
         if kind == 'fixture':
