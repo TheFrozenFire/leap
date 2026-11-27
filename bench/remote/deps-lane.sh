@@ -36,8 +36,8 @@ printf '%s\n' "${parts[@]}" > "$out/parts.txt"
 rm -f "$out"/*.ended
 start=$(date +%s)
 
-# mathlib, the Mathlib closure Aeneas end to end waits on, takes the `deps` VM (remote-run); the other xlarge parts
-# take `worker-xl` VMs.
+# mathlib, the Mathlib closure Aeneas end to end waits on, takes the `deps` VM (remote-run); lean and mathlib-all take
+# the `daily-xl` VMs (remote-run), compstark-deps `worker-xl` ones.
 for p in "${parts[@]}"; do
   case $p in
     toolchain) part toolchain '' REMOTE_EXCLUSIVE=1 & ;;
