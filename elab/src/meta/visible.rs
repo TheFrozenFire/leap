@@ -250,12 +250,12 @@ impl Meta {
     /// built on instances dropped.
     pub fn add_entry(&mut self, r: &crate::record::Record) {
         self.log_entry(r);
-        self.add_logged_entry(r);
+        self.add_logged_entry(self.record_layer, r);
     }
     /// Log record `r` for the meta layer's states of the current module (`crate::elab::lean_meta::log_record`) in
     /// the current layer, which has taken an entry once a Lean layer: Lean code sees its entries from now on, as
     /// Lean's `modifyEnv` on an extension puts them in the environment it makes.
-    pub fn log_entry(&mut self, r: &crate::record::Record) {
+    pub fn log_entry(&mut self, r: &crate::record::Record) -> crate::record::RecordLayer {
         let (names, modules) = (&self.st.names, self.modules.as_ref());
         crate::elab::lean_meta::log_record(|| {
             let modules = modules.expect("log_entry outside a module");
@@ -264,13 +264,14 @@ impl Meta {
         if self.record_layer != crate::record::MODULE_LAYER {
             self.layer_used = true;
         }
+        self.record_layer
     }
     /// `add_entry` of a record `log_entry` logged: in force for the rest of the run.
-    pub fn add_logged_entry(&mut self, r: &crate::record::Record) {
+    pub fn add_logged_entry(&mut self, layer: crate::record::RecordLayer, r: &crate::record::Record) {
         if let Some(added) = self.overlay_entries.last_mut() {
-            added.push((self.record_layer, r.clone()));
+            added.push((layer, r.clone()));
         }
-        self.add_held_entry(r);
+        self.take_entry(layer, r);
     }
     /// `add_entry` of a record whose entry Lean's extension state already holds (Lean code made it): in force
     /// natively, and not logged for the meta layer's states.
