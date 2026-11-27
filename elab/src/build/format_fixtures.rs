@@ -74,7 +74,7 @@ fn constants() {
     let x = n(&mut st, "x");
     let b0 = st.bvar(0);
     let body = st.mk(E::Let(x, nat_ty, small, b0, true));
-    let proj = st.mk(E::Proj(nat, 1, b0));
+    let proj = st.proj(nat, 1, b0);
     let app = st.app(proj, big);
     let app = st.app(app, text);
     let lam = st.lam(x, BI::Implicit, nat_ty, body);

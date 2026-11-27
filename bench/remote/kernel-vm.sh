@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # kernel-vm.sh ID: give VM ID (role `kernel`) what the kernel session's jobs read outside its worktrees: Lake's
 # artifact cache (~/.cache/rk-lake), the Rust toolchain Charon builds with, the Charon and Aeneas binaries
-# (~/code/aeneas-pp) and the kernel gate's inputs (~/bench/arena/_build/tests/{init,mathlib}.ndjson, con-leche). Run once, and
+# (~/code/aeneas-pp) and the kernel gate's inputs (~/code/leap-scratch/kernel-data/arena/_build/tests/{init,mathlib}.ndjson,
+# con-leche). Run once, and
 # again when these change.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
@@ -21,7 +22,7 @@ python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt"
   awk -F. 'NR == FNR {k[$1]; next} $1 in k {printf "artifacts/%s\0", $0}' "$R/rk-keep.txt" -; }) > "$R/rk-lake-files.$$"
 vm_rsync "$id" -a --ignore-existing --from0 --files-from="$R/rk-lake-files.$$" "$HOME/.cache/rk-lake/" "$id:/home/agent/rk-lake/"
 rm -f "$R/rk-lake-files.$$"
-vm_ssh "$id" ". /home/agent/.remote-env && rustup toolchain install --profile minimal nightly-2026-09-17 --component rustc-dev,llvm-tools,rust-src,miri && mkdir -p /home/agent/code/aeneas-pp/charon /home/agent/bench/arena/_build/tests"
+vm_ssh "$id" ". /home/agent/.remote-env && rustup toolchain install --profile minimal nightly-2026-09-17 --component rustc-dev,llvm-tools,rust-src,miri && mkdir -p /home/agent/code/aeneas-pp/charon /home/agent/code/leap-scratch/kernel-data/arena/_build/tests"
 vm_rsync "$id" -a "$HOME/code/aeneas-pp/bin" "$id:/home/agent/code/aeneas-pp/"
 vm_rsync "$id" -a "$HOME/code/aeneas-pp/charon/bin" "$id:/home/agent/code/aeneas-pp/charon/"
 # The kernel gate's (kernel/tests/gate.sh) regression run reads con-leche's sources from a copy outside the worktrees.
@@ -29,4 +30,4 @@ c=/home/agent/code/con-leche
 vm_ssh "$id" "mkdir -p $(dirname $c)"
 vm_rsync "$id" -aH "$c/" "$id:$c/"
 sync_kernel_data "$id"
-vm_rsync "$id" -a "$HOME/bench/arena/_build/tests/init.ndjson" "$HOME/bench/arena/_build/tests/mathlib.ndjson" "$id:/home/agent/bench/arena/_build/tests/"
+vm_rsync "$id" -a /home/agent/code/leap-scratch/kernel-data/arena/_build/tests/init.ndjson /home/agent/code/leap-scratch/kernel-data/arena/_build/tests/mathlib.ndjson "$id:/home/agent/code/leap-scratch/kernel-data/arena/_build/tests/"

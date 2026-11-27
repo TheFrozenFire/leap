@@ -28,7 +28,7 @@ enum HeadIndex {
     FVar(u32),
     MVar(u32),
     Const(Name),
-    Projection(Name, u32),
+    Projection(Name, crate::expr::ProjIndex),
     Literal(Expr),
     Sort,
     Lambda,

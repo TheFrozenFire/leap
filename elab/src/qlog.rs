@@ -374,10 +374,16 @@ impl QLog {
                         o.bytes(m.st.ex.strs[i as usize].as_bytes());
                     }
                 }
-                E::Proj(n, i, x) => {
+                E::Proj(n, crate::expr::ProjIndex::Small(i), x) => {
                     o.b(12);
                     o.u(n.0 as u64);
                     o.u(i as u64);
+                    o.u(x.0 as u64);
+                }
+                E::Proj(n, crate::expr::ProjIndex::Big(i), x) => {
+                    o.b(14);
+                    o.u(n.0 as u64);
+                    o.bytes(&m.st.ex.bignats[i as usize].to_bytes_le());
                     o.u(x.0 as u64);
                 }
                 E::MData(kv, x) => {
@@ -984,7 +990,7 @@ fn term_hash(m: &Meta, e: Expr, memo: &mut FxHashMap<Expr, u64>) -> u64 {
         E::Nat(k) => mix(20, k),
         E::BigNat(i) => mix(21, m.st.ex.bignats[i as usize].iter_u64_digits().fold(0, mix)),
         E::Str(i) => mix(22, m.st.ex.strs[i as usize].bytes().fold(0u64, |h, b| mix(h, b as u64))),
-        E::Proj(n, i, x) => mix(mix(mix(23, n.0 as u64), i as u64), term_hash(m, x, memo)),
+        E::Proj(n, i, x) => mix(mix(mix(23, n.0 as u64), m.st.ex.proj_index_hash(i)), term_hash(m, x, memo)),
         E::MData(kv, x) => mix(mix(24, kv_hash(m, kv)), term_hash(m, x, memo)),
     };
     memo.insert(e, h);
@@ -1021,7 +1027,7 @@ fn canon_hash(m: &Meta, e: Expr, vars: &mut Vec<(bool, u32)>) -> u64 {
             let hv = canon_hash(m, v, vars);
             mix(mix(mix(19, ht), hv), canon_hash(m, b, vars))
         }
-        E::Proj(n, i, x) => mix(mix(mix(23, n.0 as u64), i as u64), canon_hash(m, x, vars)),
+        E::Proj(n, i, x) => mix(mix(mix(23, n.0 as u64), m.st.ex.proj_index_hash(i)), canon_hash(m, x, vars)),
         E::MData(kv, x) => mix(mix(24, kv_hash(m, kv)), canon_hash(m, x, vars)),
         _ => term_hash(m, e, &mut FxHashMap::default()),
     }
@@ -1297,7 +1303,7 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
                 12 => {
                     let n = ids.name(d.u32());
                     let i = d.u32();
-                    E::Proj(n, i, ids.expr(d.u32()))
+                    E::Proj(n, crate::expr::ProjIndex::Small(i), ids.expr(d.u32()))
                 }
                 13 => {
                     let es: Vec<(Name, KVal)> = (0..d.u())
@@ -1319,6 +1325,11 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
                         })
                         .collect();
                     E::MData(m.st.kv(&es), ids.expr(d.u32()))
+                }
+                14 => {
+                    let n = ids.name(d.u32());
+                    let i = m.st.ex.proj_index(BigUint::from_bytes_le(d.bytes()));
+                    E::Proj(n, i, ids.expr(d.u32()))
                 }
                 _ => unreachable!("query log: bad term tag"),
             };

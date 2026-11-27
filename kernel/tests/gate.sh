@@ -6,7 +6,7 @@ set -uo pipefail
 K=$1
 O=$2
 B=$O/base-worktree
-T=/home/agent/bench/arena/_build/tests
+T=/home/agent/code/leap-scratch/kernel-data/arena/_build/tests
 CAP=(nice -n 10 systemd-run --user --scope -q --slice=kp.slice -p MemoryMax=12G -p MemorySwapMax=0)
 mkdir -p "$O"
 cd "$K" && "${CAP[@]}" cargo test --release 2>&1 | grep -E "test result|FAILED|panicked|^error" | sort | uniq -c > "$O/test.txt"
