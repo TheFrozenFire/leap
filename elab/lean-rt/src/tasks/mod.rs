@@ -10,6 +10,8 @@
 //!
 //! A `TASK` cell holds a value (null until resolved) and an action (its source, function and priority). A failed task
 //! publishes its error string as the value with a scalar failure marker in the action field.
+//! A task result is converted to a lasting host value before storage, since a completed task can be shared between
+//! runtimes after completion.
 //! While its action runs, or while its promise is unresolved, the action field holds `Unit`. A pending task waiting on another is one of its dependents ([`Tasks::dependents`]); resolving a task
 //! runs its `sync` dependents at once and queues the others, as stock's `resolve` does.
 pub(crate) mod fiber;
