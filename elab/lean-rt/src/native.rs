@@ -744,6 +744,18 @@ impl<H: Host> Rt<H> {
         }
     }
 
+    /// The function named `name` (borrowed, in memory that may be unmapped later), registered under a copy of the name
+    /// if it is new.
+    pub(crate) fn fun_of_name_in_region(&mut self, name: O) -> u32 {
+        match self.find(name) {
+            Some(f) => f,
+            None => {
+                let encoded = encode_name(name);
+                self.fun_id(unsafe { decode_name(encoded.as_ptr()) })
+            }
+        }
+    }
+
     /// The function named by the slot name at `p` ([`encode_slot_name`]), registered if it is new.
     fn slot_fun(&mut self, p: *const u8) -> u32 {
         let lean_hash = u64::from_le(unsafe { p.cast::<u64>().read_unaligned() });
