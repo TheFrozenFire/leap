@@ -1537,6 +1537,12 @@ fn syntax_command_scope_options() {
     check_project(&[("CompPoly", include_str!("fixtures/local_notation_scope_options.lean"))]);
 }
 
+/// An instance's generated name elaborates its type as the declaration does, on the command's name generator.
+#[test]
+fn instance_name_private_matcher() {
+    check_project(&[("CompPoly", include_str!("fixtures/instance_name_private_matcher.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
@@ -2016,6 +2022,18 @@ fn extra_mod_uses_of_priority_macros() {
 #[test]
 fn extra_mod_uses_of_public_section_variables() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_section_vars.lean"))]);
+}
+
+/// The `ext` attribute evaluates `default` as its priority when it has none, which records the macro.
+#[test]
+fn extra_mod_uses_of_ext_default_priority() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_ext_default_prio.lean"))]);
+}
+
+/// The `ext` attribute proves `ext_iff` by elaborating Lean's tactic script, which records the macros it expands.
+#[test]
+fn extra_mod_uses_of_ext_iff_scripts() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_ext_iff_script.lean"))]);
 }
 
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
