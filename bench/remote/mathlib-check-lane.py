@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""mathlib-check-lane.py SHA: the Mathlib check of main's commit SHA: bench/file-build/mathlib-check.txt's modules with
-their import closures on own imports (mathlib-check.sh, on the deps VM) into ~/code/leap-scratch/mathlib-check/
-MMDD-HHMM-SHORT (build/: statuses). Against the previous check of an ancestor of SHA, a module whose own build is not
+"""mathlib-check-lane.py SHA: the closure check of main's commit SHA: every module of Init and Std, every module of
+Aeneas's import closure in Mathlib and the packages below it, and bench/file-build/mathlib-check.txt's modules (the
+adaptive roots, mathlib-check-adapt.py's), each with its import closure on own imports (mathlib-check.sh, on the
+closure VM), into ~/code/leap-scratch/mathlib-check/MMDD-HHMM-SHORT: status.jsonl, and core/ and mathlib/ laid out as
+the dependency lane's parts, with core.done and mathlib.done, so that the end-to-end board (closure-board.py) takes
+its modules from the newest check. Against the previous check of an ancestor of SHA, a module whose own build is not
 ours now (built and compatible with stock) and was ours there is a regression; the commit that made it is found by
 checking the regressed modules at commits between, as git bisect does on the commit graph (landing merges and the
 branch commits they bring in alike): a module not ours at a probed commit narrows its candidates to that commit's
 ancestry, ours there removes it; a commit that does not build says nothing and another is probed. Every probe runs
 SHA's bench/remote and bench/file-build over the probed commit's tree, up to SPLIT per range at once in large VMs'
 slots (OUT/bisect/SHORT). OUT/culprits.txt names each culprit, its branch, the landing it came in through and its
-regressed modules; OUT/finished marks the end. watch-main.sh runs it for the newest main head when the previous check
-has finished."""
+regressed modules; OUT/finished marks the end, and the dashboard is collected again. watch-main.sh runs it for the
+newest main head when the previous check has finished."""
 import json, os, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -17,6 +20,17 @@ from pathlib import Path
 REPO = Path.home() / 'code/leap'
 REMOTE = REPO / 'bench/remote'
 BASE = Path.home() / 'code/leap-scratch/mathlib-check'
+sys.path.insert(0, str(REPO / 'bench/file-build'))
+from dependencies import LIBRARIES, SCRATCH, library_modules
+
+
+def targets(sha):
+    """The closure check's modules at SHA: Init and Std, Aeneas's closure in the packages, and the adaptive roots."""
+    roots = [l.strip() for l in git('show', f'{sha}:bench/file-build/mathlib-check.txt').splitlines()
+             if l.strip() and not l.startswith('#')]
+    tops = set(LIBRARIES.values())
+    aeneas = [m for m in (SCRATCH / 'verif-elab/aeneas-env/modules/modules.txt').read_text().split() if m.split('.')[0] in tops]
+    return library_modules('init') + library_modules('std') + sorted(set(aeneas) | set(roots))
 
 
 def git(*a):
@@ -114,7 +128,7 @@ def previous(sha, out):
     runs = []
     for d in BASE.iterdir() if BASE.is_dir() else []:
         r = d / 'revision'
-        if d == out or not (d / 'finished').exists() or not r.exists() or not (d / 'build/status.jsonl').is_file():
+        if d == out or not (d / 'finished').exists() or not r.exists() or not (d / 'status.jsonl').is_file():
             continue
         rev = r.read_text().strip()
         if subprocess.run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', rev, sha]).returncode == 0:
@@ -127,17 +141,18 @@ def main():
     out = BASE / f"{time.strftime('%m%d-%H%M')}-{sha[:9]}"
     out.mkdir(parents=True)
     (out / 'revision').write_text(sha + '\n')
-    modules = [l.strip() for l in git('show', f'{sha}:bench/file-build/mathlib-check.txt').splitlines()
-               if l.strip() and not l.startswith('#')]
-    now = check(sha, sha, modules, out / 'build', True)
+    now = check(sha, sha, targets(sha), out, True)
+    for part in ('core', 'mathlib'):
+        if (out / part / 'status.jsonl').is_file():
+            (out / f'{part}.done').touch()
     lines = []
     prev = previous(sha, out)
     if not now:
-        lines.append(f'the check did not build (see {out}/build/log)')
+        lines.append(f'the check did not build (see {out}/core/log and {out}/mathlib/log)')
     elif prev is None:
         lines.append('no earlier check to compare with')
     else:
-        before = {r['module']: r for r in map(json.loads, (prev / 'build/status.jsonl').read_text().splitlines())}
+        before = {r['module']: r for r in map(json.loads, (prev / 'status.jsonl').read_text().splitlines())}
         base = (prev / 'revision').read_text().strip()
         regressed = sorted(m for m, r in now.items() if not ours(r) and ours(before.get(m)))
         lines.append(f'against {prev.name}: {sum(map(ours, now.values()))}/{len(now)} ours, {len(regressed)} regressed')
@@ -157,6 +172,7 @@ def main():
     (out / 'culprits.txt').write_text('\n'.join(lines) + '\n')
     (out / 'finished').touch()
     print('\n'.join(lines))
+    subprocess.run([sys.executable, '-B', str(REPO / 'bench/dashboard/collect.py')])
 
 
 if __name__ == '__main__':
