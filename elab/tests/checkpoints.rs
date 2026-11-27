@@ -83,6 +83,14 @@ fn local_simp_entries_end_with_their_module() {
 }
 
 #[test]
+fn coercion_unfolding_tags_reach_lean_importers() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/coe_decl_producer.lean")),
+        ("CompPoly", include_str!("fixtures/coe_decl_consumer.lean")),
+    ]);
+}
+
+#[test]
 fn instance_reducibility_is_visible_from_header_onward() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_header_reducibility.lean"))]);
 }
@@ -1631,6 +1639,13 @@ fn key_names_read_back() {
     check_project(&[("Aeneas", include_str!("fixtures/key_name_escapes.lean"))]);
 }
 
+/// An `#eval`'s matcher is gone with the environment `#eval` goes back from: the next `#eval` makes its own under the
+/// same name.
+#[test]
+fn eval_matcher_reuse() {
+    check_project(&[("CompPoly", include_str!("fixtures/eval_matcher_reuse.lean"))]);
+}
+
 /// An erased variable without a type ascription: `withErasedProj` instantiates its carried binding's type.
 #[test]
 fn erased_variable_without_ascription() {
@@ -1641,4 +1656,16 @@ fn erased_variable_without_ascription() {
 #[test]
 fn lean_code_elaborates_in_its_namespace() {
     check_project(&[("Aeneas", include_str!("fixtures/caller_namespace.lean"))]);
+}
+
+/// The delaborator's syntax, whose synthetic positions grow beyond 32 bits with a term's depth, elaborates.
+#[test]
+fn delaborated_syntax_with_large_positions() {
+    check_project(&[("Aeneas", include_str!("fixtures/delab_large_positions.lean"))]);
+}
+
+/// `trivial` and `<;>` expand as Lean's macros where their nodes show: each step's `Elab.step` trace node.
+#[test]
+fn trivial_expands_as_its_macro() {
+    check_project(&[("CompPoly", include_str!("fixtures/trivial_macro_steps.lean"))]);
 }
