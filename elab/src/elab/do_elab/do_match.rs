@@ -208,7 +208,6 @@ impl<C: Core> Elab<C> {
                 let els = e.set_arg(3, rhs);
                 let alts = Syntax::node(alts.kind(), vec![me.null(new_alts), els]);
                 let term = Syntax::node(me.k.match_expr, vec![Syntax::atom("match_expr"), discr.clone(), Syntax::atom("with"), alts]);
-                let term = me.expand_term_macros(&term)?;
                 let mg = me.monad_app(ctx, ctx.block_ty)?;
                 me.elab(&term, Some(mg))
             })
