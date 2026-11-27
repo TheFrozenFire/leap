@@ -3768,8 +3768,22 @@ lean_rt::prim! {
         names.sort_unstable();
         let names: Vec<Name> = names.into_iter().map(|(_, n)| n).collect();
         let module = rt.elab().module;
-        let names = installed(rt, names.iter().copied());
-        let epoch = rt.host.exts.enter_constants_epoch(module, dest_epoch, &names);
+        let installations = installed(rt, names.iter().copied());
+        let epoch = rt.host.exts.enter_constants_epoch(module, dest_epoch, &installations);
+        // `replayKernel` runs each extension's `replay?` on the copied constants: the records of the realizations
+        // among them are the result's (a map declaration extension's entries for those names, `congrKindsExt`'s
+        // among them), at its epoch.
+        let realized: Vec<Name> = names.into_iter()
+            .filter(|n| rt.elab().realized_by.get(n).is_some_and(|r| !r.records.is_empty())).collect();
+        if !realized.is_empty() {
+            let entered = super::layers::enter(rt);
+            for n in realized {
+                rt.elab().replay_realization_records(n);
+            }
+            if let Some(layer) = super::layers::leave(rt, entered) {
+                bind_record_layer_at(rt, layer, epoch);
+            }
+        }
         Ok(unsafe { Obj::from_raw(with_epoch(rt, dest_raw, epoch)) })
     }
 }
