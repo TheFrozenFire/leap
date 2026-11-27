@@ -23,5 +23,5 @@ initialize register_parser_alias fixtureBinary
 
 initialize do
   Parser.registerAlias `fixtureCaptured ``fixtureConst (symbolNoAntiquot "captured-token")
-  PrettyPrinter.Formatter.registerAlias `fixtureCaptured (symbolNoAntiquot.formatter "captured-token")
-  PrettyPrinter.Parenthesizer.registerAlias `fixtureCaptured (symbolNoAntiquot.parenthesizer "captured-token")
+  PrettyPrinter.Formatter.registerAlias `fixtureCaptured (PrettyPrinter.Formatter.symbolNoAntiquot.formatter "captured-token")
+  PrettyPrinter.Parenthesizer.registerAlias `fixtureCaptured (PrettyPrinter.Parenthesizer.symbolNoAntiquot.parenthesizer "captured-token")
