@@ -1534,6 +1534,13 @@ fn defeq_quick_ignores_binder_names() {
     check_project(&[("Aeneas", include_str!("fixtures/defeq_quick_binder_names.lean"))]);
 }
 
+/// A declaration's body context strips its locals' type annotations under the same FVarIds, so instance answers the
+/// header found are cached for the body, with the header's binder names.
+#[test]
+fn synth_cache_spans_cleaned_locals() {
+    check_project(&[("Aeneas", include_str!("fixtures/synth_cache_cleaned_locals.lean"))]);
+}
+
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
 #[test]
 fn prop_former_inductive_has_no_no_confusion() {
