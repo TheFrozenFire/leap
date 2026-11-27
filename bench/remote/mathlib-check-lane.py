@@ -110,11 +110,11 @@ def ours(row):
 
 
 def previous(sha, out):
-    """The closest earlier finished check of an ancestor of SHA."""
+    """The closest earlier finished check of an ancestor of SHA that has its statuses."""
     runs = []
     for d in BASE.iterdir() if BASE.is_dir() else []:
         r = d / 'revision'
-        if d == out or not (d / 'finished').exists() or not r.exists():
+        if d == out or not (d / 'finished').exists() or not r.exists() or not (d / 'build/status.jsonl').is_file():
             continue
         rev = r.read_text().strip()
         if subprocess.run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', rev, sha]).returncode == 0:
@@ -127,7 +127,7 @@ def main():
     out = BASE / f"{time.strftime('%m%d-%H%M')}-{sha[:9]}"
     out.mkdir(parents=True)
     (out / 'revision').write_text(sha + '\n')
-    modules = [l.strip() for l in (REPO / 'bench/file-build/mathlib-check.txt').read_text().splitlines()
+    modules = [l.strip() for l in git('show', f'{sha}:bench/file-build/mathlib-check.txt').splitlines()
                if l.strip() and not l.startswith('#')]
     now = check(sha, sha, modules, out / 'build', True)
     lines = []

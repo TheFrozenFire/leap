@@ -6270,6 +6270,11 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64
     let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
+            let mutual = unsafe { tag(d) } == 5;
+            if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
+                let ex = super::kernel_exception::exception_object(rt, Some(&report), "")?;
+                return Ok(mk(0, &[ex], 0) as u64);
+            }
             // The kernel's check of the declarations' terms.
             if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
                 let ex = super::kernel_exception::decl_term_exception(rt, kind, name, e)?;
@@ -6283,7 +6288,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64
                 let export = super::LeanExport { exporting, force: false, private_in_public: false };
                 let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
                 if check {
-                    elab.m.check_declarations(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>())?;
+                    elab.m.check_declaration_batch(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>(), mutual)?;
                 }
                 for (c, export) in decls {
                     if let Err(e) = elab.publish_lean_const(c, export) {
@@ -6513,6 +6518,34 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Vec<crate::elab::decl::Au
     Ok(aux)
 }
 
+/// A raw mutual declaration has one safety annotation and one list of universe parameters for the block.
+/// Check the headers before encoding the kernel request, whose constants have unique names.
+fn mutual_header_error<C: Core>(elab: &crate::elab::Elab<C>, defs: &[crate::elab::decl::AuxDecl]) -> Option<crate::kernel::report::Report> {
+    use crate::kernel::report::{Exception, Report};
+    let invalid = |text: &str| Some(Report::without_terms(Exception::Other(text.into())));
+    let Some(first) = defs.first() else { return invalid("invalid empty mutual definition") };
+    if !first.unsafe_ && !first.partial {
+        return invalid("invalid mutual definition, declaration is not tagged as unsafe/partial");
+    }
+    let names = &elab.m.st_ref().names;
+    let mut seen = FxHashSet::default();
+    for def in defs {
+        if (def.unsafe_, def.partial) != (first.unsafe_, first.partial) {
+            return invalid("invalid mutual definition, declarations must have the same safety annotation");
+        }
+        if def.lparams != first.lparams {
+            return invalid("invalid mutual definition, declarations must have the same universe level parameters");
+        }
+        if !seen.insert(def.name) {
+            return invalid(&format!("invalid mutual definition, duplicate declaration name '{}'", names.display(def.name)));
+        }
+        if elab.m.sees_name_in_view(def.name) {
+            return Some(Report::already_declared(names, def.name));
+        }
+    }
+    None
+}
+
 fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let d = a[0] as O;
     match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
@@ -6526,6 +6559,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
     }
     let aux = decode_decls(rt, d)?;
+    let mutual = unsafe { tag(d) } == 5;
     // Constants of these names that an environment Lean code went back from has stay for the environments that have
     // them, superseded where these are bound.
     let added: Vec<Name> = aux.iter().map(|x| x.name).collect();
@@ -6574,17 +6608,43 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let private_in_public = super::options::bool_value(opts.0, key.0, 0) != 0;
         let export = super::LeanExport { exporting, force, private_in_public };
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
+        // addDecl rejects an existing name before it starts a singleton's check.
+        if mutual && let [name] = names.as_slice() && rt.elab().m.sees_name_in_view(*name) {
+            let report = crate::kernel::report::Report::already_declared(&rt.elab().m.st_ref().names, *name);
+            return super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0);
+        }
+        let header_error = mutual.then(|| mutual_header_error(rt.elab(), &aux)).flatten();
+        if let Some(report) = &header_error && !async_check {
+            let recovered = match rt.elab().publish_refused_mutual(&names) {
+                Ok(name) => name,
+                Err(e) => return super::boundary::ex_error(rt, e),
+            };
+            if let Some(name) = recovered {
+                added_constants(rt, &[name], state);
+            }
+            return super::kernel_exception::kernel_error(rt, Some(report), "", opts.0);
+        }
         // The kernel refuses a declaration whose terms have metavariables or free variables: now when checking now,
         // else after the command, as `addDeclCore`'s checking task does, the elaborator going on with its preliminary
         // constant and the kernel taking `addAsAxiom`'s replacement.
-        if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
-            if !async_check {
-                return super::kernel_exception::decl_term_error(rt, kind, name, e, opts.0);
+        let term_fault = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e)));
+        if let Some(text) = match (header_error, term_fault) {
+            (Some(report), _) => match report.exception {
+                crate::kernel::report::Exception::Other(text) => Some(text),
+                _ => return super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0),
+            },
+            (None, Some((name, kind, e))) => {
+                if !async_check {
+                    return super::kernel_exception::decl_term_error(rt, kind, name, e, opts.0);
+                }
+                Some(super::kernel_exception::decl_term_text(rt, kind, name, e, opts.0)?)
             }
-            let text = super::kernel_exception::decl_term_text(rt, kind, name, e, opts.0)?;
+            _ => None,
+        } {
             let d = aux.into_iter().next().expect("one declaration checked after its command");
+            let name = d.name;
             let elab = rt.elab();
-            let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export);
+            let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export, mutual);
             if let Err(e) = elab.publish_lean_const(c, export) {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
@@ -6599,9 +6659,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
-                if let Err(e) = elab.m.check_declarations(&batch) {
+                if let Err(e) = elab.m.check_declaration_batch(&batch, mutual) {
                     let report = elab.m.take_kernel_report();
-                    let recovered = elab.publish_refused(decls)?;
+                    let recovered = elab.publish_refused(decls, mutual)?;
                     refused = Some((report, recovered));
                     return Err(e);
                 }
@@ -6626,6 +6686,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
         added_constants(rt, &names, state);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+    }
+    if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
+        let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
+        return super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0);
     }
     // Earlier declarations' realizations are module constants in a file build, retaining their original proofs.
     let mut bindings = Vec::with_capacity(aux.len());
