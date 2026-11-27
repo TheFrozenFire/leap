@@ -83,6 +83,14 @@ fn local_simp_entries_end_with_their_module() {
 }
 
 #[test]
+fn coercion_unfolding_tags_reach_lean_importers() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/coe_decl_producer.lean")),
+        ("CompPoly", include_str!("fixtures/coe_decl_consumer.lean")),
+    ]);
+}
+
+#[test]
 fn instance_reducibility_is_visible_from_header_onward() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_header_reducibility.lean"))]);
 }
@@ -1434,6 +1442,13 @@ fn offset_check_leaves_the_right_side_alone() {
     check_project(&[("CompPoly", include_str!("fixtures/offset_stuck_instance.lean"))]);
 }
 
+/// An exposed declaration's body is elaborated in the public scope, where a definition whose body is not exposed does
+/// not unfold.
+#[test]
+fn exposed_body_hides_definitions() {
+    check_project(&[("CompPoly", include_str!("fixtures/exposed_body_hides_definitions.lean"))]);
+}
+
 /// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
 /// goals left.
 #[test]
@@ -1621,6 +1636,12 @@ fn let_rec_parameter_info() {
 #[test]
 fn key_names_read_back() {
     check_project(&[("Aeneas", include_str!("fixtures/key_name_escapes.lean"))]);
+}
+
+/// An erased variable without a type ascription: `withErasedProj` instantiates its carried binding's type.
+#[test]
+fn erased_variable_without_ascription() {
+    check_project(&[("CompPoly", include_str!("fixtures/erased_unannotated.lean"))]);
 }
 
 /// Lean code's `elabTerm` resolves names in its Core reader's `currNamespace`.
