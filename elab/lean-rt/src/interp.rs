@@ -438,10 +438,14 @@ impl<H: Host> std::ops::IndexMut<usize> for Functions<H> {
 pub trait Host: Sized {
     /// Whether this runtime is building the toolchain from its bootstrap parsers.
     fn is_stage0(&self) -> bool { false }
+    /// Whether values returned by host primitives can contain handles local to the current elaboration.
+    fn can_hold_local_handles(&self) -> bool;
     /// Native context in which newly allocated mutable cells may retain external handles.
     fn cell_context(_: &mut Rt<Self>) -> usize { 0 }
-    /// An owned value that can outlive the current native context, from a borrowed value about to replace `previous`
-    /// (borrowed, a scalar when the cell is empty), the cell's value it retained before.
+    /// An owned value that can outlive the current native context, from a borrowed value about to replace `previous`:
+    /// the cell's value it retained before, or for a cell emptied by `ST.Ref.take` the value last taken from it, which
+    /// may since have been freed (a scalar when there is neither). A host reads `previous` only once it has certified
+    /// it itself: its identity alone vouches for nothing.
     fn retain_cell_value(_: &mut Rt<Self>, value: O, _previous: O) -> R<O> { inc(value); Ok(value) }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> R<usize>;
     /// Field `i` of an external object, as a value the object keeps alive.
@@ -737,6 +741,9 @@ pub struct Rt<H: Host> {
     pub(crate) native: Option<Box<crate::native::State>>,
     /// Prepared code kept across runs ([`Rt::open_prepared`]).
     pub(crate) prepared: Option<Box<crate::prepared::Store>>,
+    /// The value last taken from each converted cell (an escaped or shared one, `ST.Ref.take`), unowned, by the cell's
+    /// address: the cell's next write offers it to the host as the value it replaces ([`Host::retain_cell_value`]).
+    pub(crate) taken: rustc_hash::FxHashMap<usize, O>,
     /// What this forked process learns for its parent ([`crate::learned`]).
     pub(crate) learning: Option<Box<crate::learned::Learning>>,
     /// The key of the function directory the imports were numbered by, when they come from or go to the directory
@@ -746,7 +753,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, learning: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
     }
 
     /// Take the imported constants' process-wide initialized values for another runtime.
@@ -1551,7 +1558,7 @@ impl<H: Host> Rt<H> {
             Entry::ConstShared(v) => { inc(v as O); return Ok(v); }
             _ => {}
         }
-        let v = if let Some(&init) = self.inits.get(&f) {
+        let mut v = if let Some(&init) = self.inits.get(&f) {
             self.initializing += 1;
             let r = self.call(init, &[bx(0) as u64]);
             self.initializing -= 1;
@@ -1583,6 +1590,13 @@ impl<H: Host> Rt<H> {
         };
         let ret_obj = self.fns[f as usize].head.as_ref().unwrap().ret.is_obj();
         if ret_obj {
+            if self.host.can_hold_local_handles() && !is_scalar(v as O) && !(v as O).is_null()
+                && !unsafe { is_persistent(v as O) } {
+                let old = v as O;
+                let lasting = H::retain_cell_value(self, old, bx(0));
+                dec(old);
+                v = lasting? as u64;
+            }
             mark_persistent(v as O);
         }
         self.entry[f as usize] = if ret_obj && !is_scalar(v as O) && !(v as O).is_null() && unsafe { is_mt(v as O) } {
@@ -2385,6 +2399,7 @@ mod tests {
 
     struct TestHost;
     impl Host for TestHost {
+        fn can_hold_local_handles(&self) -> bool { false }
         fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
         fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
         fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
@@ -2886,6 +2901,7 @@ mod tests {
     fn reference_writes_retain_escaped_values_and_propagate_retention_errors() {
         struct Retaining { calls: usize, fail: bool }
         impl Host for Retaining {
+            fn can_hold_local_handles(&self) -> bool { false }
             fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
             fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
             fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
@@ -3502,6 +3518,7 @@ mod tests {
     fn projection_pairs_preserve_dependencies_external_views_and_ownership_fusion() {
         struct ProjectionHost(Vec<usize>);
         impl Host for ProjectionHost {
+            fn can_hold_local_handles(&self) -> bool { false }
             fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
             fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O> {
                 rt.host.0.push(i);
@@ -4186,6 +4203,7 @@ mod tests {
     fn expression_intrinsics_read_external_views_without_materializing_them() {
         struct ViewHost;
         impl Host for ViewHost {
+            fn can_hold_local_handles(&self) -> bool { false }
             fn ext_tag(_: &mut Rt<Self>, e: O) -> R<usize> {
                 Ok(unsafe { tag(external_data(e) as O) } as usize)
             }
@@ -4266,6 +4284,7 @@ mod tests {
     fn expression_query_intrinsics_preserve_borrowed_views_and_metadata_boundaries() {
         struct ViewHost;
         impl Host for ViewHost {
+            fn can_hold_local_handles(&self) -> bool { false }
             fn ext_tag(_: &mut Rt<Self>, e: O) -> R<usize> { Ok(unsafe { tag(external_data(e) as O) } as usize) }
             fn ext_proj(_: &mut Rt<Self>, e: O, i: usize) -> R<O> { Ok(unsafe { ctor_get(external_data(e) as O, i) }) }
             fn ext_sproj(_: &mut Rt<Self>, e: O, _: usize, _: usize) -> R<u64> {

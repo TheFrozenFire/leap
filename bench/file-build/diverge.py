@@ -30,10 +30,11 @@ def dependency_set(project, metadata, out):
     and stock's stand in for its imports the set lacks): the published set below the project's own modules
     (bench/file-build.md); for Mathlib and the packages below it, the mathlib part's set (published as the projects'
     deps/comppoly), which has the Mathlib modules the projects import; for Lean core's Init and Std, the empty set
-    with the environment's builtin entries (`metadata`'s head.jsonl)."""
+    with the environment's builtin entries (`metadata`'s head.jsonl) and builtin parser state (its parser export's)."""
     if project in ('init', 'std'):
         deps = out / 'deps'
-        subprocess.run([str(ROOT / 'elab/target/release/leap-elab'), 'deps-empty', str(metadata / 'head.jsonl'), str(deps)], check=True)
+        subprocess.run([str(ROOT / 'elab/target/release/leap-elab'), 'deps-empty', str(metadata / 'head.jsonl'),
+                        str(out / 'environment/parse.jsonl'), str(deps)], check=True)
         return deps
     if project in ('lean', 'lake'):
         return SCRATCH / 'deps/core'
@@ -481,7 +482,7 @@ def run(args):
         command, checkout, modules, metadata = prepare_environment(out, project, args.module, source, envdir, parser_export, env)
         env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
         native = out / 'native'
-        parser_args = ['--parser-bootstrap', str(envdir / 'modules')] if args.project in CORE_PACKAGES else []
+        parser_args = ['--parser-bootstrap', env.get('LEAP_TOOLCHAIN', str(SCRATCH / 'deps/ours'))] if args.project in CORE_PACKAGES else []
         with (out / 'native.log').open('w') as log:
             result = subprocess.run([str(binary), 'tactic-dump', str(checkout), str(dependency_set(args.project, metadata, out)), str(modules),
                                      str(metadata), str(out / 'environment/parse.jsonl'),

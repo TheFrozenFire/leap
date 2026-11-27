@@ -218,6 +218,11 @@ fn parallel_tactic_suggestions_share_pending_tasks() {
     check_project(&[("CompPoly", include_str!("fixtures/parallel_tactic_pending_tasks.lean"))]);
 }
 
+#[test]
+fn lazy_expression_constant_lasts_across_commands() {
+    check_project(&[("CompPoly", include_str!("fixtures/lazy_expr_constant_lasts.lean"))]);
+}
+
 /// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
 #[test]
 fn nested_command_returns_async_messages_to_lean() {
@@ -1537,6 +1542,12 @@ fn syntax_command_scope_options() {
     check_project(&[("CompPoly", include_str!("fixtures/local_notation_scope_options.lean"))]);
 }
 
+/// An instance's generated name elaborates its type as the declaration does, on the command's name generator.
+#[test]
+fn instance_name_private_matcher() {
+    check_project(&[("CompPoly", include_str!("fixtures/instance_name_private_matcher.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
@@ -1652,6 +1663,20 @@ fn lean_dsimp_uses_backward_defeq_lemmas() {
     ]);
 }
 
+/// `SizeOf`'s auxiliary lemmas recurse under `withIncRecDepth`, and their recursion limit is not prefixed as a failure
+/// to generate the instance.
+#[test]
+fn size_of_aux_lemma_counts_recursion_depth() {
+    check_project(&[("CompPoly", include_str!("fixtures/size_of_aux_lemma_rec_depth.lean"))]);
+}
+
+/// `instantiateMVars` and `instantiateLevelMVars` rebuild a level Lean code made with the C++ `mk_max`, which keeps
+/// `max 1 (u+1)`.
+#[test]
+fn instantiate_level_mvars_keeps_cpp_max() {
+    check_project(&[("Aeneas", include_str!("fixtures/instantiate_level_mvars_cpp_max.lean"))]);
+}
+
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
 #[test]
 fn prop_former_inductive_has_no_no_confusion() {
@@ -1663,6 +1688,11 @@ fn prop_former_inductive_has_no_no_confusion() {
 #[test]
 fn tactics_start_on_the_unsolved_goals() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
+}
+
+#[test]
+fn fin_cases_names_goals_by_index() {
+    check_project(&[("CompPoly", include_str!("fixtures/fin_cases_tags.lean"))]);
 }
 
 /// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
@@ -1997,6 +2027,42 @@ fn extra_mod_uses_in_lean_callers_exporting_view() {
 #[test]
 fn extra_mod_uses_skip_wf_preprocessing() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_wf_preprocess.lean"))]);
+}
+
+/// A priority is evaluated by expanding its macros, which records them.
+#[test]
+fn extra_mod_uses_of_priority_macros() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_eval_prio.lean"))]);
+}
+
+/// A declaration elaborates the section variables in the scope's exporting view.
+#[test]
+fn extra_mod_uses_of_public_section_variables() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_section_vars.lean"))]);
+}
+
+/// An example elaborates the section variables in the scope's universe names, a `universe` among them.
+#[test]
+fn example_section_variables_take_scope_universes() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_section_universe.lean"))]);
+}
+
+/// The `ext` attribute evaluates `default` as its priority when it has none, which records the macro.
+#[test]
+fn extra_mod_uses_of_ext_default_priority() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_ext_default_prio.lean"))]);
+}
+
+/// The `ext` attribute proves `ext_iff` by elaborating Lean's tactic script, which records the macros it expands.
+#[test]
+fn extra_mod_uses_of_ext_iff_scripts() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_ext_iff_script.lean"))]);
+}
+
+/// `unfold` records the `eq_def` it rewrote with, as `Simp.tryTheorem?` does.
+#[test]
+fn extra_mod_uses_of_unfold_equations() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_unfold_eq_def.lean"))]);
 }
 
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the

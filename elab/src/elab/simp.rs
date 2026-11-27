@@ -12,7 +12,7 @@ use super::lean_meta::traces::Part as TracePart;
 use crate::meta::trace::Class as TraceClass;
 use crate::syntax::Syntax;
 use crate::core::Core;
-use crate::expr::{BI, E, Expr};
+use crate::expr::{BI, E, Expr, ProjIndex};
 use crate::level::{Level, Levels};
 use crate::meta::defeq::Cfg;
 use crate::meta::discr::{SimpMatch, SimpMatchTree, Trie};
@@ -1226,9 +1226,7 @@ impl<C: Core> Elab<C> {
             for eqn in eqns {
                 let proof = LocalProof::Const(eqn);
                 let rfl = self.rfl_or_backward(self.m.info().defeq.contains(&eqn), false, proof);
-                let origin = super::simp_stats::Origin::decl(eqn);
                 if let Some(result) = self.try_theorem_with_arity(ctx, e, proof, false, rfl, RewriteArity::TryExtra(eqn), &ThmLabel::decl(eqn))? {
-                    self.record_simp_theorem(ctx, origin);
                     if ctx.ground_trace == Some(true) {
                         self.capture_trace(GROUND_TRACE, &[TracePart::Text("unfolded, "), TracePart::Expr(e),
                             TracePart::Text(" => "), TracePart::Expr(result.expr)])?;
@@ -1317,7 +1315,7 @@ impl<C: Core> Elab<C> {
         };
         let Some(unfolded) = unfolded else { return Ok(None) };
         let (f, args) = self.m.st_ref().app_args(unfolded);
-        let E::Proj(_, i, major) = self.m.st_ref().get(f) else { return Ok(None) };
+        let E::Proj(_, ProjIndex::Small(i), major) = self.m.st_ref().get(f) else { return Ok(None) };
         let v = self.m.project(major, i)?;
         Ok(v.map(|v| self.m.st().apps(v, &args)))
     }
@@ -1326,7 +1324,7 @@ impl<C: Core> Elab<C> {
         let (f, args) = self.m.st_ref().app_args(e);
         if matches!(self.m.st_ref().get(f), E::MVar(_)) { return Ok(self.m.instantiate_mvars(e)); }
         if ctx.cfg.beta && !args.is_empty() && self.m.st_ref().is_beta_fn(f) { return Ok(self.m.st().beta(f, &args)); }
-        if ctx.cfg.proj && let E::Proj(_, i, s) = self.m.st_ref().get(e) {
+        if ctx.cfg.proj && let E::Proj(_, ProjIndex::Small(i), s) = self.m.st_ref().get(e) {
             if let Some(v) = self.m.project(s, i)? {
                 return Ok(v);
             }
@@ -1556,7 +1554,9 @@ impl<C: Core> Elab<C> {
     fn simp_proj(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         let E::Proj(sn, i, s) = self.m.st_ref().get(e) else { unreachable!() };
         let c = self.m.with_transparency(T::Reducible, |m| m.whnf(s))?;
-        if let Some(v) = self.m.project_core(c, i)? {
+        if let Some(i) = i.small()
+            && let Some(v) = self.m.project_core(c, i)?
+        {
             return Ok(SRes::same(v));
         }
         let st = self.m.infer(s)?;
@@ -2701,7 +2701,6 @@ impl<C: Core> Elab<C> {
                     if let Some(r) = self.try_theorem_with_arity(ctx, e, LocalProof::Const(proof), perm, rfl, arity, &label)? {
                         if backward_only { self.trace_backward_defeq(&o, e)?; }
                         self.record_unindexed_match(ctx, e, post, Some(set), i, &o, LocalProof::Const(proof))?;
-                        self.record_simp_theorem(ctx, o);
                         return Ok(Some(r));
                     }
                     if mvar_free && self.simp_last_unify_failed {
@@ -2722,7 +2721,6 @@ impl<C: Core> Elab<C> {
                     if let Some(r) = self.try_theorem_with_arity(ctx, e, proof, perm, rfl, arity, &label)? {
                         if backward_only { self.trace_backward_defeq(&origin, e)?; }
                         self.record_unindexed_match(ctx, e, post, None, i, &origin, proof)?;
-                        self.record_simp_theorem(ctx, origin);
                         return Ok(Some(r));
                     }
                 }
@@ -2829,6 +2827,8 @@ impl<C: Core> Elab<C> {
         for a in extra_args {
             r = self.congr_fun_res(r, a)?;
         }
+        // `tryTheoremCore`'s `recordSimpTheorem` of the theorem it rewrote with.
+        self.record_simp_theorem(ctx, label.origin.clone());
         Ok(Some(r))
     }
 
@@ -3137,8 +3137,8 @@ impl<C: Core> Elab<C> {
             }
             ("And", 2) => {
                 let and = self.m.n("And");
-                let l = self.m.st().mk(E::Proj(and, 0, e));
-                let r = self.m.st().mk(E::Proj(and, 1, e));
+                let l = self.m.st().proj(and, 0, e);
+                let r = self.m.st().proj(and, 1, e);
                 self.preprocess_go(l, args[0], inv, global, out)?;
                 return self.preprocess_go(r, args[1], inv, global, out);
             }
@@ -3713,13 +3713,10 @@ impl<C: Core> Elab<C> {
             (E::Const(c, _), E::Const(d, _)) => crate::level::name_lt(&st.names, c, d),
             (E::Nat(x), E::Nat(y)) => x < y,
             (E::Nat(_) | E::BigNat(_), E::Str(_)) => true,
-            (E::Proj(_, i, x), E::Proj(_, j, y)) => {
-                if i != j {
-                    i < j
-                } else {
-                    return self.lpo_lt(x, y, reduce);
-                }
-            }
+            (E::Proj(_, i, x), E::Proj(_, j, y)) => match self.m.st_ref().ex.proj_index_cmp(i, j) {
+                std::cmp::Ordering::Equal => return self.lpo_lt(x, y, reduce),
+                order => order.is_lt(),
+            },
             (E::App(..), E::App(..)) => return self.lt_app(a, b, reduce),
             (E::Lam(_, _, d1, e1), E::Lam(_, _, d2, e2)) | (E::Pi(_, _, d1, e1), E::Pi(_, _, d2, e2)) => return self.lt_pair(d1, e1, d2, e2, reduce),
             (E::Let(_, _, v1, e1, _), E::Let(_, _, v2, e2, _)) => return self.lt_pair(v1, e1, v2, e2, reduce),

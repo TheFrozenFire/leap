@@ -6,7 +6,8 @@ Each module's own build comes from the newest result that built it: the project'
 validation whose file build of the project completed (validate/RUN/files/PROJECT/status.jsonl), and every dependency
 module from the newest completed dependency part whose plan owns it (core: Init and Std; lean: Init, Std, Lean and
 Lake; small: the libraries below Mathlib; mathlib: Mathlib's import closure of the projects), in any run under
-validate-deps named MMDD-HHMM-SHA with the lane's layout (RUN/revision; RUN/PART/summary.json and
+validate-deps, or of the closure check under mathlib-check (its core: Init and Std; its mathlib: Aeneas's closure and
+the check's roots), named MMDD-HHMM-SHA with the lane's layout (RUN/revision; RUN/PART/summary.json and
 RUN/PART/packages/PACKAGE/status.jsonl, as deps-part.sh writes them; RUN/PART.done):
 the part built at the newest revision (by its commit time), and among parts of one revision the last to complete.
 A part builds on stock's outputs below its own layer, so a module is ours when its own build is built and compatible
@@ -47,12 +48,13 @@ def completed_parts():
     """(time, run, part, revision) of every completed dependency part under validate-deps: done (RUN/PART.done or
     listed in RUN/complete.txt) with a complete summary; its time is its summary's."""
     result = []
-    for d in sorted((SCRATCH / 'validate-deps').iterdir()):
+    for d in sorted([*(SCRATCH / 'validate-deps').iterdir(), *(SCRATCH / 'mathlib-check').glob('*')]):
         if not RUN.match(d.name):
             continue
         done = set(text(d / 'complete.txt').split()) | {p.stem for p in d.glob('*.done')}
         revision = text(d / 'revision').strip()
-        result += [(iso(d / p / 'summary.json'), d.name, p, revision) for p in PARTS
+        run = d.name if d.parent.name == 'validate-deps' else f'mathlib-check/{d.name}'
+        result += [(iso(d / p / 'summary.json'), run, p, revision) for p in PARTS
                    if p in done and revision and json.loads(text(d / p / 'summary.json') or '{}').get('complete')]
     return sorted(result)
 
@@ -76,10 +78,15 @@ def commit_time(revision, times={}):
     return times[revision]
 
 
+def part_dir(run, part):
+    """A completed part's directory: RUN is a dependency run's name, or mathlib-check/NAME for a closure check."""
+    return SCRATCH / (run if '/' in run else f'validate-deps/{run}') / part
+
+
 def part_modules(run, part):
     """Module -> (package, status row) of one dependency part: its packages' status.jsonl (a complete part recorded
     every module of its plan)."""
-    return {m: (path.parent.name, r) for path in sorted((SCRATCH / 'validate-deps' / run / part / 'packages').glob('*/status.jsonl'))
+    return {m: (path.parent.name, r) for path in sorted((part_dir(run, part) / 'packages').glob('*/status.jsonl'))
             for m, r in statuses(path).items()}
 
 

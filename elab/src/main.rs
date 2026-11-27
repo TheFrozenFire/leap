@@ -1,5 +1,6 @@
 use leap_elab::artifact;
 mod build;
+mod cli;
 mod shared;
 mod elab;
 mod env;
@@ -38,6 +39,10 @@ fn main() {
 
 fn command() {
     let args: Vec<String> = std::env::args().collect();
+    // Run as `leap`, the command line that replaces Lake's.
+    if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "leap") {
+        std::process::exit(cli::main(&args[1..]));
+    }
     let command = args.get(1).map(String::as_str);
     if matches!(command, Some("build" | "build-worker" | "kernel-worker")) {
         unsafe extern "C" { fn leap_configure_build_allocator(); }
@@ -47,7 +52,7 @@ fn command() {
         Some("kernel-worker") => kernel::worker::serve(),
         Some("native-env") => elab::lean_meta::native_env(&args[2..]),
         Some("tactic-dump") => {
-            // tactic-dump PROJECT DEPS EXPORT META PARSE OUT MODULE START END [--parser-bootstrap EXPORT] [TRACE…]:
+            // tactic-dump PROJECT DEPS EXPORT META PARSE OUT MODULE START END [--parser-bootstrap SET] [TRACE…]:
             // MODULE's tactic trace in a build of MODULE and the project modules it imports over the dependency set DEPS.
             lean_rt::obj::prepare_file_build_allocator();
             let p = |i: usize| std::path::Path::new(&args[i]);
@@ -58,7 +63,12 @@ fn command() {
             tactic_dump::init(&build::layout::source(p(2), &args[8]), p(7), args[9].parse().expect("START"), args[10].parse().expect("END"), traces);
             let targets = build::Targets { only: args[8..9].to_vec(), parser_bootstrap: bootstrap, lake_workspace: None, toolchain: false,
                 header_references: false, run_main: None };
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &targets);
+            let (inputs, _) = build::Inputs::parse(&args[2..]);
+            build::driver::build(&inputs, p(7), &targets);
+        }
+        Some("run-main") => {
+            // run-main SET MODULE [ARG…]: MODULE's `main` run from the dependency set SET (cli.rs).
+            std::process::exit(cli::run_main(std::path::Path::new(&args[2]), &args[3], &args[4..]));
         }
         Some("measure-memory") => {
             assert!(args.len() >= 4, "measure-memory OUT PROGRAM [ARG…]");
@@ -75,8 +85,9 @@ fn command() {
             println!("{}", artifact::hex(&artifact::toolchain()));
         }
         Some("deps-empty") => {
-            // deps-empty HEAD SET: the empty dependency set, with HEAD as its head.jsonl (build/deps.rs).
-            build::deps::empty(std::path::Path::new(&args[2]), std::path::Path::new(&args[3]));
+            // deps-empty HEAD PARSE SET: the empty dependency set, with HEAD as its head.jsonl and the parser export
+            // PARSE's builtin state (build/deps.rs).
+            build::deps::empty(std::path::Path::new(&args[2]), std::path::Path::new(&args[3]), std::path::Path::new(&args[4]));
         }
         Some("deps-set") => {
             // deps-set OUT BASE SET: the dependency set of the build in OUT over its dependency set BASE (build/deps.rs).
@@ -85,13 +96,13 @@ fn command() {
         }
         Some("build-worker") => {
             lean_rt::obj::prepare_file_build_allocator();
-            // build PROJECT DEPS EXPORT META PARSE OUT [--parser-bootstrap EXPORT] [--toolchain] [--header-references] [MODULE…]
-            // [--run-main ARG…]: build every
-            // module of the project checked out at PROJECT over the dependency set DEPS, or the named ones and the
-            // project modules they import (build/driver.rs); with --toolchain, each module is stock's, stood in.
-            let p = |i: usize| std::path::Path::new(&args[i]);
-            let t = build::targets(&args[8..]);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &t);
+            // build INPUTS OUT [--parser-bootstrap EXPORT] [--toolchain] [--header-references] [MODULE…] [--run-main ARG…]:
+            // build every module of the project INPUTS name (build::Inputs: PROJECT DEPS EXPORT META PARSE, or --plan
+            // PLAN DEPS) over its dependency set, or the named ones and the project modules they import
+            // (build/driver.rs); with --toolchain, each module is stock's, stood in.
+            let (inputs, rest) = build::Inputs::parse(&args[2..]);
+            let t = build::targets(&rest[1..]);
+            build::driver::build(&inputs, std::path::Path::new(&rest[0]), &t);
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]

@@ -639,25 +639,13 @@ impl<C: Core> Elab<C> {
         h
     }
 
-    /// The value of a `prio` (Lean's `evalPrio`): a numeral, `default`, `low`, `mid`, `high`, sums,
-    /// differences and parentheses.
-    pub(super) fn priority(&self, stx: &Syntax) -> R<u32> {
-        if let Some(a) = stx.atom_val() {
-            return match a {
-                "default" => Ok(1000),
-                "low" => Ok(100),
-                "mid" => Ok(500),
-                "high" => Ok(10000),
-                _ => a.parse().map_err(|_| crate::meta::Ex::Error(format!("invalid priority {a}").into())),
-            };
-        }
-        let args = stx.args();
-        match args {
-            [x] => self.priority(x),
-            [l, op, r] if op.atom_val() == Some("+") => Ok(self.priority(l)? + self.priority(r)?),
-            [l, op, r] if op.atom_val() == Some("-") => Ok(self.priority(l)?.saturating_sub(self.priority(r)?)),
-            [open, x, close] if open.atom_val() == Some("(") && close.atom_val() == Some(")") => self.priority(x),
-            _ => err("invalid priority"),
+    /// Lean's `evalPrio`: the priority `stx` with its macros expanded (`expandMacros`, which records them), a numeral.
+    pub(super) fn priority(&mut self, stx: &Syntax) -> R<u32> {
+        let e = self.expand_term_macros(stx)?;
+        let value = (e.kind() == self.k.num).then(|| e.arg(0).atom_val().and_then(super::syntax_cmds::decode_nat_lit)).flatten();
+        match value.and_then(|v| u32::try_from(v).ok()) {
+            Some(v) => Ok(v),
+            None => self.with_ref(&e, |_| err("unexpected priority")),
         }
     }
 
@@ -1409,11 +1397,24 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    /// `elabHeaders` elaborates a hole at the declaration value's reference when the result type is omitted.
+    pub(super) fn elab_def_header_type(&mut self, ty: Option<&Syntax>, value: &Syntax) -> R<Expr> {
+        match ty {
+            Some(ty) => self.elab_type(ty),
+            None => {
+                let token = Syntax::with_info(crate::syntax::Node::Atom("_".into()), value.synth_info());
+                let hole = Syntax::node(self.k.hole, vec![token]);
+                self.elab_type(&hole)
+            }
+        }
+    }
+
     /// Lean's `runTermElabM` runs the declaration inside the successful
     /// `withAutoBoundImplicit` pass for its section variables.
     pub(super) fn with_section_vars<T>(&mut self, vars: &[Var], f: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
         let auto_implicit = self.m.opts().auto_implicit;
-        let (var_fvars, var_autos) = self.elab_section_vars(vars, vars.len())?;
+        // Under `elabDeclaration`'s `withExporting (isExporting := scope.isPublic)`, before the declaration's own view.
+        let (var_fvars, var_autos) = self.with_exporting(self.scope.public, |me| me.elab_section_vars(vars, vars.len()))?;
         let depth = if auto_implicit { var_autos.len() + 1 } else { 0 };
         self.with_section_depth(depth, |me| {
             let var_fvars = me.add_auto_bound_inferring_names(var_autos, var_fvars, &mut [])?;
@@ -1451,10 +1452,7 @@ impl<C: Core> Elab<C> {
         let short = [self.decl_short];
         let (((binder_ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound_forbidding(&short, |me| me.elab_binders_ex_then(&binders, |me, xs| {
             let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
-            let ty = match &ty_stx {
-                Some(t) => me.elab_type(t)?,
-                None => me.m.new_type_mvar(),
-            };
+            let ty = me.elab_def_header_type(ty_stx.as_ref(), val)?;
             me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
             me.synthesize(Postpone::No)?;
             Ok(((binder_ids, bfvars), ty))

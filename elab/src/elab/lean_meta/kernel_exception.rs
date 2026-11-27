@@ -86,7 +86,7 @@ impl Reader<'_> {
             }
             Term::Proj(s, j, y) => {
                 let y = self.term(m, y);
-                m.st().mk(E::Proj(self.names[s as usize], j, y))
+                m.st().proj(self.names[s as usize], j, y)
             }
             Term::Nat(s) => {
                 let n: num_bigint::BigUint = s.parse().expect("a natural number literal");
@@ -220,8 +220,8 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
     let lctx = env::State(state::lean_lctx(rt, lctx_native)?.into_raw());
     let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
     let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
-    let module = rt.elab().module;
-    let env_root = env::environment(rt, module)?;
+    // The kernel's view of the environment, as stock's exception carries `Environment.checked`.
+    let env_root = env::checked_environment(rt)?;
     let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
     let msg = env::State(mk_string(&r.msg));
     let kind = r.kind;
@@ -235,8 +235,8 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
 /// The Lean `Kernel.Exception` of `rep` (`Leap.kernelException`), or of the kernel's message `text` when it has no
 /// structured exception (`Kernel.Exception.other`).
 pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str) -> R<O> {
-    let module = rt.elab().module;
-    let env_root = env::environment(rt, module)?;
+    // The kernel's view of the environment, as stock's exception carries `Environment.checked`.
+    let env_root = env::checked_environment(rt)?;
     let f = super::fun(rt, "Leap.kernelException");
     let Some(rep) = rep else {
         let lctx = env::State(state::lean_lctx(rt, crate::meta::Ctx::default())?.into_raw());
@@ -261,8 +261,8 @@ pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>,
 /// The kernel's `invalidProj` exception for the Lean projection `proj` in the Lean local context `lctx` (both borrowed):
 /// `Leap.kernelException`, owned.
 pub(super) fn invalid_projection<C: Core>(rt: &mut Rt<H<C>>, lctx: O, proj: O) -> R<O> {
-    let module = rt.elab().module;
-    let env_root = env::environment(rt, module)?;
+    // The kernel's view of the environment, as stock's exception carries `Environment.checked`.
+    let env_root = env::checked_environment(rt)?;
     let f = super::fun(rt, "Leap.kernelException");
     inc(proj);
     let exprs = env::State(lean_rt::prims::array::mk_array(&[proj]));
@@ -274,8 +274,8 @@ pub(super) fn invalid_projection<C: Core>(rt: &mut Rt<H<C>>, lctx: O, proj: O) -
 /// The kernel's exception for a declaration `name` whose term `e` has metavariables (`declHasMVars`, `kind` 3) or free
 /// variables (`declHasFVars`, 4): `Leap.kernelException`, owned.
 pub(super) fn decl_term_exception<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr) -> R<O> {
-    let module = rt.elab().module;
-    let env_root = env::environment(rt, module)?;
+    // The kernel's view of the environment, as stock's exception carries `Environment.checked`.
+    let env_root = env::checked_environment(rt)?;
     let f = super::fun(rt, "Leap.kernelException");
     let lctx_native = rt.elab().m.lctx();
     let lctx = env::State(state::lean_lctx(rt, lctx_native)?.into_raw());
@@ -338,8 +338,7 @@ pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, refere
         let r = read(rt, rep);
         let lctx_native = rt.elab().m.lctx();
         let out = (|| -> crate::meta::R<()> {
-            let module = rt.elab().module;
-            let env_root = env::environment(rt, module).map_err(crate::meta::Ex::trap)?;
+            let env_root = env::checked_environment(rt).map_err(crate::meta::Ex::trap)?;
             let lctx = env::State(state::lean_lctx(rt, lctx_native).map_err(crate::meta::Ex::trap)?.into_raw());
             let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
             let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();

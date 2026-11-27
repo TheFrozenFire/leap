@@ -1,6 +1,6 @@
-//! File builds (bench/file-build.md): our stack builds every module of a project from its source, against the stock
-//! export of the project's dependencies and our own outputs of its imports, and the equivalence check compares each
-//! module's output with stock's.
+//! File builds (bench/file-build.md): our stack builds every module of a project from its source, over the dependency
+//! set of the project's dependencies and our own outputs of its imports. A build of the file-build boards compares
+//! each module's output with stock's (the equivalence check); `leap build`'s builds a Lake plan with no stock input.
 mod artifacts;
 pub(crate) mod deps;
 pub(crate) mod cache;
@@ -12,15 +12,70 @@ mod format_fixtures;
 pub mod layout;
 pub(crate) mod module_data;
 pub(crate) mod memory;
-mod options;
+pub(crate) mod options;
+pub(crate) mod plan;
 pub(crate) mod recovery;
+pub(crate) mod user_cache;
 pub mod write;
 
-/// What follows a build's OUT argument: `--parser-bootstrap EXPORT`, `--lake-workspace DIR`, `--toolchain`,
+use std::path::{Path, PathBuf};
+
+/// A build's inputs, its arguments before OUT: `PROJECT DEPS EXPORT META PARSE` for a build of the project checked out
+/// at PROJECT over the dependency set DEPS compared with stock's build of the project (its export, elaboration data
+/// and parser export), or `--plan PLAN DEPS` for a build of the Lake plan PLAN (`leap-lake-options plan`) over DEPS,
+/// with no stock input.
+pub enum Inputs {
+    Stock { project: PathBuf, deps: PathBuf, export: PathBuf, meta: PathBuf, parse: PathBuf },
+    Plan { plan: PathBuf, deps: PathBuf },
+}
+
+impl Inputs {
+    /// The inputs `args` begins with, and the arguments after them (OUT first).
+    pub fn parse(args: &[String]) -> (Inputs, &[String]) {
+        let p = |i: usize| PathBuf::from(&args[i]);
+        if args[0] == "--plan" {
+            (Inputs::Plan { plan: p(1), deps: p(2) }, &args[3..])
+        } else {
+            (Inputs::Stock { project: p(0), deps: p(1), export: p(2), meta: p(3), parse: p(4) }, &args[5..])
+        }
+    }
+
+    /// The inputs as [`Inputs::parse`] reads them, each path absolute.
+    pub fn args(&self) -> Vec<String> {
+        let path = |p: &Path| std::path::absolute(p).expect("an absolute path").display().to_string();
+        match self {
+            Inputs::Stock { project, deps, export, meta, parse } => [project, deps, export, meta, parse].map(|p| path(p)).to_vec(),
+            Inputs::Plan { plan, deps } => vec!["--plan".into(), path(plan), path(deps)],
+        }
+    }
+
+    pub fn deps(&self) -> &Path {
+        match self { Inputs::Stock { deps, .. } | Inputs::Plan { deps, .. } => deps }
+    }
+
+    /// The build's dependency set, the modules of DEPS the build imports, and its layout over them.
+    pub fn layout(&self) -> (deps::DependencySet, layout::Layout) {
+        let set = deps::DependencySet::load(self.deps());
+        match self {
+            Inputs::Stock { project, export, .. } => {
+                let set = set.within(export);
+                let layout = layout::Layout::new(&set, export, project);
+                (set, layout)
+            }
+            // The set is the toolchain's, whose frontend's builtin initializers the parser runs whatever a module imports.
+            Inputs::Plan { plan, .. } => {
+                let layout = layout::Layout::plan(&set, &plan::Plan::load(plan));
+                (set, layout)
+            }
+        }
+    }
+}
+
+/// What follows a build's OUT argument: `--parser-bootstrap SET`, `--lake-workspace DIR`, `--toolchain`,
 /// `--header-references`, the modules to build, and last `--run-main ARG…`.
 pub struct Targets<'a> {
     pub only: Vec<String>,
-    /// The stock parser export for a stage-0 build of Lean core.
+    /// The artifact set used to bootstrap the parser for a build of Lean core.
     pub parser_bootstrap: Option<&'a std::path::Path>,
     pub lake_workspace: Option<&'a std::path::Path>,
     /// The build is of the toolchain (`--toolchain`): every module is stock's, stood in, as the toolchain's prebuilt

@@ -1,7 +1,7 @@
 //! Weak head normalization (Lean's `WHNF.lean`).
-use super::{Meta, Transparency as T, R};
+use super::{ErrMsg, Ex, LeanThrow, Meta, Msg, Transparency as T, R};
 use crate::env::{Hints, Kind};
-use crate::expr::{E, Expr};
+use crate::expr::{E, Expr, ProjIndex};
 use crate::info::Red;
 use crate::level::Level;
 use crate::name::Name;
@@ -204,7 +204,7 @@ impl Meta {
             // An annotated term goes through the application path, which looks through it.
             E::App(..) | E::MData(..) => self.whnf_core_app(e),
             E::Proj(..) if self.cfg.proj_none => Ok(e),
-            E::Proj(_, i, c) => {
+            E::Proj(_, ProjIndex::Small(i), c) => {
                 let c2 = if self.cfg.proj_yes {
                     self.whnf_core(c)?
                 } else if self.cfg.proj_i {
@@ -217,6 +217,7 @@ impl Meta {
                     None => Ok(e),
                 }
             }
+            E::Proj(..) => Ok(e),
         }
     }
 
@@ -658,7 +659,7 @@ impl Meta {
                 let pc = self.st.apps(pc, params);
                 self.st.app(pc, major)
             }
-            None => self.st.mk(E::Proj(ind, i, major)),
+            None => self.st.proj(ind, i, major),
         }
     }
 
@@ -852,7 +853,7 @@ impl Meta {
         let (_, args) = self.st.app_args(e);
         let r = crate::or_none!(self.delta_beta(c, us, &args, e));
         let (rf, rargs) = self.st.app_args(r);
-        let E::Proj(_, i, s) = self.st.get(rf) else { return Ok(None) };
+        let E::Proj(_, ProjIndex::Small(i), s) = self.st.get(rf) else { return Ok(None) };
         let s2 = self.with_transparency(T::Instances, |m| m.whnf(s))?;
         let p = crate::or_none!(self.project_core(s2, i)?);
         let r = self.st.apps(p, &rargs);
@@ -881,16 +882,27 @@ impl Meta {
     }
 
     fn unfold_definition_core(&mut self, e: Expr, ignore_transparency: bool) -> R<Option<Expr>> {
-        // With `ignoreTransparency`, any definition or theorem (Lean's `env.find?` and `hasValue`).
-        let unfoldable = |me: &mut Self, c: Name| if ignore_transparency { matches!(me.find(c).map(|k| &k.kind), Some(Kind::Def { .. } | Kind::Thm { .. })) } else { me.unfoldable_value(c).is_some() };
         match self.st.get(e) {
             E::App(..) => {
                 let f = self.st.app_fn(e);
                 let E::Const(c, us) = self.st.get(f) else { return Ok(None) };
-                if !unfoldable(self, c) {
-                    if ignore_transparency && self.opts.diagnostics && matches!(self.const_kind(c), Some(Kind::Axiom)) {
-                        self.record_unfold_axiom(c);
+                // `matchConstAux` uses `getUnfoldableConst?` for applications, which throws on a missing head.
+                // With `ignoreTransparency` it instead uses the optional environment lookup.
+                let unfoldable = match self.find(c).map(|decl| &decl.kind) {
+                    None if !ignore_transparency => {
+                        let text = format!("Unknown constant `{}`", self.st.names.display(c));
+                        let msg = Msg::Throw { lean: LeanThrow::UnknownConstant(c), args: Vec::new() };
+                        return Err(Ex::Error(ErrMsg::deferred_throw(text, msg)));
                     }
+                    Some(Kind::Def { .. }) => ignore_transparency || self.can_unfold_name(c),
+                    Some(Kind::Thm { .. }) => ignore_transparency,
+                    Some(Kind::Axiom) if ignore_transparency => {
+                        self.record_unfold_axiom(c);
+                        false
+                    }
+                    _ => false,
+                };
+                if !unfoldable {
                     if matches!(self.transparency, T::Instances | T::Implicit) {
                         return self.unfold_proj_inst(e);
                     }
@@ -924,7 +936,7 @@ impl Meta {
                 self.record_unfold(c);
                 if self.opts.reducible_class_field && self.transparency == T::Reducible && self.is_proj_inst(c) {
                     let (rf, rargs) = self.st.app_args(r);
-                    if let E::Proj(_, i, s) = self.st.get(rf) {
+                    if let E::Proj(_, ProjIndex::Small(i), s) = self.st.get(rf) {
                         let s2 = self.with_transparency(T::Instances, |m| m.whnf(s))?;
                         if let Some(p) = self.project_core(s2, i)? {
                             let r2 = self.st.apps(p, &rargs);
@@ -935,7 +947,12 @@ impl Meta {
                 Ok(Some(r))
             }
             E::Const(c, us) => {
-                if !unfoldable(self, c) {
+                let unfoldable = if ignore_transparency {
+                    matches!(self.find(c).map(|decl| &decl.kind), Some(Kind::Def { .. } | Kind::Thm { .. }))
+                } else {
+                    self.unfoldable_value(c).is_some()
+                };
+                if !unfoldable {
                     if self.opts.diagnostics && matches!(self.const_kind(c), Some(Kind::Axiom)) {
                         self.record_unfold_axiom(c);
                     }
@@ -1700,7 +1717,7 @@ mod tests {
     #[test]
     fn smart_unfolding_shares_inert_applications_and_visits_each_binder_occurrence() {
         let (mut m, x) = nat_variable();
-        let projected = m.st.mk(E::Proj(m.k.nat, 0, x));
+        let projected = m.st.proj(m.k.nat, 0, x);
         let mut dag = mark(&mut m, "noindex", projected);
         for _ in 0..64 {
             dag = m.st.app(dag, dag);
@@ -1919,4 +1936,18 @@ mod tests {
         assert_eq!(m.whnf(app).unwrap(), arg);
     }
 
+    #[test]
+    fn whnf_throws_for_an_applied_unknown_constant() {
+        let (mut m, x) = nat_variable();
+        let name = m.n("unknown");
+        let function = m.st.cnst(name, &[]);
+        let application = m.st.app(function, x);
+
+        assert_eq!(m.whnf(function).unwrap(), function);
+        assert_eq!(m.unfold_definition_any(application).unwrap(), None);
+        let Err(Ex::Error(error)) = m.whnf(application) else {
+            panic!("whnf should reject an application of an unknown constant");
+        };
+        assert!(matches!(error.deferred(), Some(Msg::Throw { lean: LeanThrow::UnknownConstant(n), .. }) if *n == name));
+    }
 }

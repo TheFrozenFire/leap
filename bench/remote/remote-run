@@ -49,9 +49,9 @@ fi
 if [ "$role" = worker-xl ] && [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && { [ "$3" = lean ] || [ "$3" = mathlib-all ]; }; then
   role=daily-xl
 fi
-# The Mathlib check of each main head (mathlib-check-lane.py) takes the deps VM too.
+# The closure check of each main head (mathlib-check-lane.py) takes the closure VM.
 if [ "$role" = worker-xl ] && [ "${1##*/}" = mathlib-check.sh ]; then
-  role=deps
+  role=closure
 fi
 sha=$(git -C "$top" rev-parse HEAD)
 key=$(echo "$top" | sha256sum | cut -c1-16)
