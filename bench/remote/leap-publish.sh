@@ -6,8 +6,11 @@ set -euo pipefail
 set=$1 key=$2 d=$HOME/code/leap-scratch/deps
 python3 - "$set" "$d" "$key" <<'PY'
 import os, shutil, sys
-import glob
+import glob, re
 src, d, key = sys.argv[1:]
+# KEY names one directory under deps/leap: a hex digest, never empty, so that the replacement below stays inside it.
+if not re.fullmatch(r'[0-9a-f]{16,128}', key):
+    sys.exit(f'leap-publish.sh: {key!r} is not a set key (a hex digest)')
 new, dest = f'{d}/leap/{key}.new', f'{d}/leap/{key}'
 shutil.rmtree(new, ignore_errors=True)
 os.makedirs(f'{new}/artifacts')
