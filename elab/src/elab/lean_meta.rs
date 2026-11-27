@@ -11,6 +11,7 @@ mod compiler_worker;
 mod diagnostics;
 mod do_handlers;
 mod env;
+pub(super) use env::State as PreliminaryConstant;
 mod frame;
 mod image_index;
 mod externs;
@@ -4619,7 +4620,7 @@ impl<C: Core> Elab<C> {
         for e in [d.ty, d.value] {
             let e = self.m.instantiate_mvars(e);
             let st = self.m.st_ref();
-            if st.has_mvar(e) {
+            if st.ex.has_any_mvar(e) {
                 return Some((3, e));
             }
             if st.has_fvar(e) {
@@ -4632,7 +4633,7 @@ impl<C: Core> Elab<C> {
     fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, export: LeanExport) -> R<(crate::env::Const, crate::modules::Exported)> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
         let st = self.m.st_ref();
-        if [ty, value].iter().any(|&e| st.has_fvar(e) || st.has_mvar(e)) {
+        if [ty, value].iter().any(|&e| st.has_fvar(e) || st.ex.has_any_mvar(e)) {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));
         }
         let kind = d.const_kind(value);
@@ -4703,6 +4704,11 @@ impl<C: Core> Elab<C> {
         let text = kernel_exception::decl_term_text(rt, 3, c.name, term, opts.0).map_err(crate::meta::Ex::trap)?;
         let info = env::preliminary_constant(rt, c).map_err(crate::meta::Ex::trap)?;
         Ok(Some((text, info)))
+    }
+
+    pub(super) fn preliminary_decl_info(&mut self, c: &crate::env::Const) -> R<env::State> {
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
+        env::preliminary_constant(&mut meta.rt, c).map_err(crate::meta::Ex::trap)
     }
 
     pub(super) fn retain_preliminary_decl(&mut self, n: Name, info: env::State, exported: crate::modules::Exported) -> R<()> {
