@@ -1037,6 +1037,7 @@ fn fork_worker(name: &str) -> Result<Forked, String> {
                 unsafe { libc::_exit(1) };
             }
             crate::instr::after_fork();
+            crate::build::recovery::yield_to_zygote();
             // The parent's channel is its client's alone.
             let null = std::fs::File::options().read(true).write(true).open("/dev/null").map_err(|e| e.to_string())?;
             for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO] {
