@@ -1,7 +1,7 @@
 //! Weak head normalization (Lean's `WHNF.lean`).
 use super::{Meta, Transparency as T, R};
 use crate::env::{Hints, Kind};
-use crate::expr::{E, Expr};
+use crate::expr::{E, Expr, ProjIndex};
 use crate::info::Red;
 use crate::level::Level;
 use crate::name::Name;
@@ -204,7 +204,7 @@ impl Meta {
             // An annotated term goes through the application path, which looks through it.
             E::App(..) | E::MData(..) => self.whnf_core_app(e),
             E::Proj(..) if self.cfg.proj_none => Ok(e),
-            E::Proj(_, i, c) => {
+            E::Proj(_, ProjIndex::Small(i), c) => {
                 let c2 = if self.cfg.proj_yes {
                     self.whnf_core(c)?
                 } else if self.cfg.proj_i {
@@ -217,6 +217,7 @@ impl Meta {
                     None => Ok(e),
                 }
             }
+            E::Proj(..) => Ok(e),
         }
     }
 
@@ -658,7 +659,7 @@ impl Meta {
                 let pc = self.st.apps(pc, params);
                 self.st.app(pc, major)
             }
-            None => self.st.mk(E::Proj(ind, i, major)),
+            None => self.st.proj(ind, i, major),
         }
     }
 
@@ -852,7 +853,7 @@ impl Meta {
         let (_, args) = self.st.app_args(e);
         let r = crate::or_none!(self.delta_beta(c, us, &args, e));
         let (rf, rargs) = self.st.app_args(r);
-        let E::Proj(_, i, s) = self.st.get(rf) else { return Ok(None) };
+        let E::Proj(_, ProjIndex::Small(i), s) = self.st.get(rf) else { return Ok(None) };
         let s2 = self.with_transparency(T::Instances, |m| m.whnf(s))?;
         let p = crate::or_none!(self.project_core(s2, i)?);
         let r = self.st.apps(p, &rargs);
@@ -924,7 +925,7 @@ impl Meta {
                 self.record_unfold(c);
                 if self.opts.reducible_class_field && self.transparency == T::Reducible && self.is_proj_inst(c) {
                     let (rf, rargs) = self.st.app_args(r);
-                    if let E::Proj(_, i, s) = self.st.get(rf) {
+                    if let E::Proj(_, ProjIndex::Small(i), s) = self.st.get(rf) {
                         let s2 = self.with_transparency(T::Instances, |m| m.whnf(s))?;
                         if let Some(p) = self.project_core(s2, i)? {
                             let r2 = self.st.apps(p, &rargs);
@@ -1700,7 +1701,7 @@ mod tests {
     #[test]
     fn smart_unfolding_shares_inert_applications_and_visits_each_binder_occurrence() {
         let (mut m, x) = nat_variable();
-        let projected = m.st.mk(E::Proj(m.k.nat, 0, x));
+        let projected = m.st.proj(m.k.nat, 0, x);
         let mut dag = mark(&mut m, "noindex", projected);
         for _ in 0..64 {
             dag = m.st.app(dag, dag);

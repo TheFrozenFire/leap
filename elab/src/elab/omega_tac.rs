@@ -475,7 +475,7 @@ impl<C: Core> Elab<C> {
             }
             E::Proj(_, i, s) => {
                 let k = self.canon_key_go(cache, s)?;
-                mix(i as u64, k)
+                mix(self.m.st_ref().ex.proj_index_hash(i), k)
             }
         };
         if cacheable { cache.insert(e, key); }

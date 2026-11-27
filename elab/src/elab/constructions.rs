@@ -89,7 +89,7 @@ impl<C: Core> Elab<C> {
         let major = self.m.push_local(mn, self_ty, None, mbi, false);
         let motive = xs[np];
         let minor = xs[np + 1];
-        let fields: Vec<Expr> = (0..nfields).map(|i| self.m.st().mk(E::Proj(ind, i, major))).collect();
+        let fields: Vec<Expr> = (0..nfields).map(|i| self.m.st().proj(ind, i, major)).collect();
         let mut ys = xs[..np].to_vec();
         ys.extend([motive, major, minor]);
         let body = self.m.st().app(motive, major);

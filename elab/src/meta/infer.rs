@@ -250,7 +250,7 @@ impl Meta {
         r
     }
 
-    fn infer_proj(&mut self, s: Name, i: u32, x: Expr) -> R<Expr> {
+    fn infer_proj(&mut self, s: Name, i: crate::expr::ProjIndex, x: Expr) -> R<Expr> {
         let t = self.infer(x)?;
         let t = self.whnf(t)?;
         let (tf, targs) = self.st.app_args(t);
@@ -260,6 +260,7 @@ impl Meta {
             let parts = vec![Text("invalid projection".into()), Indent(projection), Text("\nfrom type".into()), Indent(t)];
             Ex::Error(me.message_from_parts(parts))
         };
+        let Some(i) = i.small() else { return Err(invalid(self)) };
         let E::Const(c, us) = self.st.get(tf) else { return Err(invalid(self)) };
         let Some(Kind::Induct { nparams, nindices, .. }) = self.const_kind(c) else { return Err(invalid(self)) };
         if s != c || targs.len() != *nparams as usize + *nindices as usize {
@@ -282,7 +283,7 @@ impl Meta {
             ct = if self.st.ex.closed(b) {
                 b
             } else {
-                let p = self.st.mk(E::Proj(s, k, x));
+                let p = self.st.proj(s, k, x);
                 self.st.instantiate1(b, p)
             };
         }

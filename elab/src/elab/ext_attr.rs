@@ -334,8 +334,8 @@ impl<C: Core> Elab<C> {
             if i + 1 == hyps.len() {
                 parts.push(rest);
             } else {
-                parts.push(self.m.st().mk(E::Proj(and, 0, rest)));
-                rest = self.m.st().mk(E::Proj(and, 1, rest));
+                parts.push(self.m.st().proj(and, 0, rest));
+                rest = self.m.st().proj(and, 1, rest);
             }
         }
         let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
