@@ -4,12 +4,12 @@ open Lean
 /-- A constant of this module alone. -/
 def programOwnName : Nat := 1
 
-/-- info: (false, false, 0, true) -/
+/-- info: (false, (false, (0, true))) -/
 #guard_msgs in
 #eval show IO Unit from do
   let env ← importModules #[{ module := `Lean.Data.Json.Basic }] {}
   IO.println (env.contains ``programOwnName, (env.find? ``programOwnName).isSome, env.constants.map₂.toList.length,
-    env.contains ``Lean.Json.compress)
+    env.contains ``Lean.Json)
 
 /-- info: (true, false) -/
 #guard_msgs in
