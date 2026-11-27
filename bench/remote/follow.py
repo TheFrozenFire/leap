@@ -16,19 +16,26 @@ config, vm, jobdir = sys.argv[1:]
 lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib.sh')
 
 
-# Checkpoints are immutable after the worker renames their numeric directory into
-# place. Completed checkpoint files reach the host even if the VM fails later.
+# The host's checkpoint store follows the job's: the job prunes the checkpoints its inputs must not reuse (dependencies.py's
+# prune_checkpoints) and writes its inputs' key, then adds checkpoints, each renamed into place once complete. The
+# copy mirrors the checkpoints and artifacts, pruned ones deleted, and then the key, so that the host's key never
+# vouches for checkpoints of other inputs; completed checkpoints reach the host even if the VM fails later.
 checkpoint = os.environ.get('REMOTE_DEPS_CHECKPOINT') if jobdir.endswith('/current') else None
 copy = None
 next_copy = 0
 
 
 def copy_checkpoints():
-    return subprocess.Popen([
-        'rsync', '-az', '--delay-updates', '--ignore-existing', '--timeout=120',
-        '--include=/[0-9]*/***', '--include=/artifacts/', '--include=/artifacts/*.leap', '--exclude=*',
-        '-e', f'ssh -F {shlex.quote(config)}', f'{vm}:{jobdir}/checkpoints/', checkpoint + '/',
-    ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    ssh = shlex.quote(f'ssh -F {shlex.quote(config)}')
+    src, dst = shlex.quote(f'{vm}:{jobdir}/checkpoints/'), shlex.quote(checkpoint + '/')
+    # Only once the job has pruned the store and written its key (ssh's `test` exits 1 without it): before that the
+    # job's store is the host's.
+    return subprocess.Popen(['bash', '-c',
+        f"ssh -F {shlex.quote(config)} {vm} test -e {shlex.quote(jobdir + '/checkpoints/key')}; case $? in "
+        f"0) rsync -az --delay-updates --delete --timeout=120 --include='/[0-9]*/***' --include=/artifacts/ "
+        f"--include='/artifacts/*.leap' --exclude='*' -e {ssh} {src} {dst} && "
+        f"rsync -azc --timeout=120 --include=/key --exclude='*' -e {ssh} {src} {dst} ;; 1) ;; *) exit 1 ;; esac"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 
 
 @atexit.register
