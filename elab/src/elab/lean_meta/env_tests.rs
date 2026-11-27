@@ -212,7 +212,7 @@ fn check_attribute_declarations() {
     // A command's Core context and state, the state in the module's environment.
     let spec = State(super::super::frame::spec(rt, super::super::frame::FrameIn {
         lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: true,
-    }).unwrap());
+    }).unwrap().into_raw());
     let f = super::super::fun(rt, "Leap.FrameSpec.coreContext");
     let out = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
     let core_ctx = State(est_value(rt, out, "core context").unwrap());

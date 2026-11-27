@@ -109,7 +109,11 @@ def expected(path):
     if Path(f'{path}.out.ignored').exists():
         return None
     p = Path(f'{path}.out.expected')
-    return p.read_text().replace('\r\n', '\n') if p.exists() else ''
+    if not p.exists():
+        return ''
+    # Bytes as written: a lone `\r` of a program's output stays (Python's universal newlines would make it `\n`).
+    with open(p, newline='') as f:
+        return f.read().replace('\r\n', '\n')
 
 
 GUARD_FAILED = '❌️ Docstring on `#guard_msgs` does not match generated message:'
@@ -285,6 +289,14 @@ def run_stock(item):
     return {'dir': d, 'name': name, 'exit': status, 'pass': ok, 'instructions': instr, 'output': out[:4000]}
 
 
+def scratch_pile(d, tmp):
+    """A copy of run pile `d`'s directory in `tmp`, which a run reads and writes as its directory: a program writes files
+    beside it (`compact_closure`'s olean, the `incr_*` tests' sources), which must not reach the pinned source."""
+    copy = Path(tmp) / d
+    shutil.copytree(pile_dir(d), copy, symlinks=True)
+    return copy
+
+
 def run_stock_main(d, name, path, want):
     """A run pile's file as its runner runs it, in each of its modes: compiled (`lean --c` with
     `compiler.postponeCompile` off, `leanc -O3 -DNDEBUG` against the shared runtime, the binary run) and interpreted
@@ -295,21 +307,22 @@ def run_stock_main(d, name, path, want):
     env = dict(os.environ, **run_env)
     ok, instr, outs, status = True, None, [], None
     with tempfile.TemporaryDirectory() as tmp:
+        cwd = scratch_pile(d, tmp)
         for mode in run_modes(path):
             if mode == 'compile':
                 c, binary = Path(tmp) / f'{name}.c', Path(tmp) / f'{name}.out'
-                built, log, i0 = stat_run([LEAN, f'--c={c}', '-Dcompiler.postponeCompile=false', f'{name}.lean'], pile_dir(d), env)
+                built, log, i0 = stat_run([LEAN, f'--c={c}', '-Dcompiler.postponeCompile=false', f'{name}.lean'], cwd, env)
                 if built == 0:
                     built, log2, _ = stat_run([TOOLCHAIN / 'bin/leanc', '-O3', '-DNDEBUG', '-o', binary, c, '-leanshared',
-                                               '-lleanshared', f'-Wl,-rpath,{LIB}'], pile_dir(d), env)
+                                               '-lleanshared', f'-Wl,-rpath,{LIB}'], cwd, env)
                     log += log2
                 if built != 0:
                     ok, status, outs = False, built, outs + [log]
                     continue
-                status, out, i1 = stat_run([binary, *args], pile_dir(d), env, subprocess.DEVNULL, program=True)
+                status, out, i1 = stat_run([binary, *args], cwd, env, subprocess.DEVNULL, program=True)
                 instr = instr if instr is not None else (i0 or 0) + (i1 or 0)
             else:
-                status, out, instr = stat_run([LEAN, '-Dlinter.all=false', '--run', f'{name}.lean', *args], pile_dir(d), env,
+                status, out, instr = stat_run([LEAN, '-Dlinter.all=false', '--run', f'{name}.lean', *args], cwd, env,
                                               subprocess.DEVNULL, program=True)
             out = normalize_measurements(out)
             outs.append(out)
@@ -555,13 +568,17 @@ def build_shard(work, targets, checkpoints, results):
         runs = PILES[d].runs
         # A run pile's test runs the module's `main` once it builds, with its `.init.sh`'s arguments and environment.
         run_args, want_exit, run_env = run_settings(pile_dir(d) / f'{name}.lean') if runs else ([], None, {})
+        # A run pile's program runs in a copy of the pile's directory (scratch_pile).
+        cwd = scratch_pile(d, build.with_suffix('.pile')) if runs else pile_dir(d)
         with logfile.open('w') as log:
             status = run_build(
                 # The tests import Lean core alone: the published set of Lean core's Init, Std, Lean and Lake.
                 [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'), str(inputs / 'modules'),
                  str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), q, *(['--run-main', *run_args] if runs else [])], log,
                 # In the test's directory, as Lean's test runner runs it: what a test reads by a relative path is there.
-                pile_dir(d), run_env)
+                cwd, run_env)
+        if runs:
+            shutil.rmtree(build.with_suffix('.pile'), ignore_errors=True)
         exhausted = False
         if checkpoints:
             log = logfile.read_text(errors='replace')
@@ -579,7 +596,8 @@ def build_shard(work, targets, checkpoints, results):
                     msgs = mf.read_text().splitlines() if mf.is_file() else []
                     rf, ef = build / f'{row["module"]}.run', build / f'{row["module"]}.run-exit'
                     if runs and ef.is_file():
-                        run = (normalize_measurements(rf.read_text(errors='replace')), ef.read_text().strip())
+                        with open(rf, newline='', errors='replace') as f:
+                            run = (normalize_measurements(f.read()), ef.read_text().strip())
         shutil.rmtree(build, ignore_errors=True)
         if checkpoints:
             logfile.unlink()

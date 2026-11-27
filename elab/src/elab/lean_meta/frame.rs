@@ -8,6 +8,7 @@ use crate::elab::hygiene::QuotationScope;
 use crate::expr::Expr;
 use crate::meta::Ctx;
 use lean_rt::{interp::{R, Rt}, obj::*};
+use lean_rt::views::{EstOut, EstOutView, ExceptView, FrameOut, FrameSpec};
 
 type H<C> = MetaHost<C>;
 
@@ -25,25 +26,25 @@ pub(super) struct FrameIn<'a> {
 }
 
 /// `Leap.mkFrameSpec` for the current module and the native elaborator's scope, declaration and term settings.
-pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
+pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<Obj<FrameSpec>> {
     let scope = if input.command { QuotationScope::Current(rt.elab().command_scope) } else { QuotationScope::Fresh };
     spec_with(rt, input, state::initial, scope)
 }
 
 /// Run Lean code in the scope of its native caller. Tactic dispatch has already reserved the
 /// scope of `evalTactic`, and diagnostics and extension queries run in their surrounding scope.
-pub(super) fn current_scope_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
+pub(super) fn current_scope_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<Obj<FrameSpec>> {
     let scope = QuotationScope::Current(rt.elab().command_scope);
     spec_with(rt, input, state::initial, scope)
 }
 
 /// `spec` for a native simp callback, whose metavariable context continues the last callback's
 /// (`state::callback_context`).
-pub(super) fn callback_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
+pub(super) fn callback_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<Obj<FrameSpec>> {
     spec_with(rt, input, state::callback_context, QuotationScope::Fresh)
 }
 
-fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<O>, scope: QuotationScope) -> R<O> {
+fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<O>, scope: QuotationScope) -> R<Obj<FrameSpec>> {
     let f = rt.host.fns.mk_frame_spec;
     // Lean code can inspect a local's type or let value even when the expression it
     // received contains only the free variable. Project assignments reachable there too.
@@ -155,7 +156,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     let postponed = if input.command { Vec::new() } else { rt.elab().m.postponed_levels().to_vec() };
     args.push(super::postponed::encode(rt, &postponed, None)?.into_raw() as u64);
     args.extend(flags.iter().map(|&b| b as u64));
-    Ok(rt.call(f, &args)? as O)
+    Ok(unsafe { Obj::from_raw(rt.call(f, &args)? as O).cast() })
 }
 
 /// Export the lexical callback array to the term reader without copying an interpreted prefix
@@ -227,10 +228,20 @@ fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> [O; 2] {
 
 /// What a run left, taken up by the native elaborator: its macro scope, metavariable context and trace messages; the
 /// value or what it threw.
-pub(super) struct Ran {
-    /// The run's `Out`, whose remaining fields the entry reads.
-    pub out: Owned,
-    pub result: Result<O, crate::meta::Ex>,
+pub(super) struct Ran<T> {
+    /// The run's Out, whose remaining fields the entry reads.
+    pub out: Obj<FrameOut<T>>,
+    exception: Option<crate::meta::Ex>,
+}
+
+impl<T> Ran<T> {
+    /// The result borrows from Out, so its owner stays alive for the borrow.
+    pub fn result(&self) -> Result<Ref<'_, T>, &crate::meta::Ex> {
+        match self.out.borrow().result().view() {
+            ExceptView::Ok(v) => Ok(v.field0()),
+            ExceptView::Error(_) => Err(self.exception.as_ref().expect("a converted frame exception")),
+        }
+    }
 }
 
 /// An owned Lean object, released when dropped.
@@ -242,19 +253,8 @@ impl Drop for Owned {
     }
 }
 
-/// `FrameSpec.env`, the environment a run starts in.
 /// The `_uniq` indices of each Lean run: run `R` names from `R * RUN_NAMES`.
 pub(super) const RUN_NAMES: usize = 1 << 32;
-pub(super) const SPEC_ENV: usize = 0;
-
-/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees, postponed, diagnostics?, traces.
-pub(super) const OUT_ENV: usize = 1;
-pub(super) const OUT_LEVEL_NAMES: usize = 4;
-pub(super) const OUT_PENDING: usize = 5;
-pub(super) const OUT_INFO_TREES: usize = 6;
-const OUT_POSTPONED: usize = 7;
-const OUT_DIAGNOSTICS: usize = 8;
-const OUT_TRACES: usize = 9;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
 pub(super) fn take_macro_scope(state: O) -> R<()> {
@@ -283,46 +283,52 @@ pub(super) fn give_macro_scope(state: O) {
 /// environment's extensions (in a file build, as a command's are taken up: Lean code shares one environment with the code
 /// it calls), the metavariable context, the info trees, and the value (borrowed from `Ran.out`) or the exception
 /// (`exception`).
-pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O, epoch0: usize) -> R<Ran> {
-    let out = unsafe { ctor_get(r, 0) };
-    inc(out);
-    dec(r);
-    let owned_out = Owned(out);
-    let ran = |result| Ran { out: owned_out, result };
-    unsafe {
-        super::advance_macro_scope(ctor_get(out, 3))?;
-        super::env::frame_ended(rt, ctor_get(out, OUT_ENV));
-        // What the frame added and dropped with its environment (`withoutModifyingEnv`, as `nativeEqTrue` does with
-        // its auxiliary definition) leaves now, before a later kernel request makes it part of the module.
-        if rt.host.exts.epoch() != epoch0 {
-            super::forget_unseen(rt, epoch0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
-            let out_env = ctor_get(out, OUT_ENV);
-            let env = rt.host.core_state.get().map_or(out_env, |state| ctor_get(*cell_val(state), 0));
-            if super::env::engine_environment(env) {
-                let view = super::env::hidden_constants(rt, env);
-                rt.elab().m.engine().refresh_branch_view(view);
-            }
+pub(super) fn finish<C: Core, T>(
+    rt: &mut Rt<H<C>>, env0: &super::env::State,
+    r: Obj<EstOut<Any, Any, FrameOut<T>>>, epoch0: usize,
+) -> R<Ran<T>> {
+    let out = match r.borrow().view() {
+        EstOutView::Ok(v) => v.field0().to_owned(),
+        EstOutView::Error(v) => {
+            let error = v.field0().to_owned();
+            drop(r);
+            let message = unsafe { Obj::from_raw(rt.call(rt.host.fns.io_error_to_string, &[error.into_raw() as u64])? as O) };
+            return lean_rt::interp::trap(format!("building frame runner failed: {}", message.borrow().str()));
         }
-        if super::file_build() && rt.host.realizing.is_empty() {
-            let recs = super::take_up_environment(rt, env0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
-            rt.elab().take_records(recs).map_err(|x| lean_rt::interp::Trap(format!("{x:?}")))?;
+    };
+    drop(r);
+    let out_ref = out.borrow();
+    super::advance_macro_scope(out_ref.next_macro_scope().raw())?;
+    super::env::frame_ended(rt, out_ref.env().raw());
+    // What the frame added and dropped with its environment (`withoutModifyingEnv`, as `nativeEqTrue` does with
+    // its auxiliary definition) leaves now, before a later kernel request makes it part of the module.
+    if rt.host.exts.epoch() != epoch0 {
+        super::forget_unseen(rt, epoch0, out_ref.env().raw()).map_err(lean_rt::interp::Trap)?;
+        let out_env = out_ref.env().raw();
+        let env = rt.host.core_state.get().map_or(out_env, |state| unsafe { ctor_get(*cell_val(state), 0) });
+        if super::env::engine_environment(env) {
+            let view = super::env::hidden_constants(rt, env);
+            rt.elab().m.engine().refresh_branch_view(view);
         }
-        state::sync(rt, ctor_get(out, 2))?;
-        let levels = super::postponed::decode(rt, Ref::from_raw(ctor_get(out, OUT_POSTPONED)))?;
-        rt.elab().m.replace_postponed_levels(levels);
-        super::diagnostics::collect(rt, ctor_get(out, OUT_DIAGNOSTICS))?;
-        // The info trees the run recorded, the native elaborator's where it ran the code.
-        let trees = super::info::lean_trees(ctor_get(out, OUT_INFO_TREES));
-        rt.elab().push_lean_info_trees(trees);
-        // The traces the run added, the command's until it ends.
-        super::traces::retain_frame_traces(rt, ctor_get(out, OUT_TRACES))?;
-        let result = ctor_get(out, 0);
-        if tag(result) == 1 {
-            return Ok(ran(Ok(ctor_get(result, 0))));
-        }
-        let ex = ctor_get(result, 0);
-        Ok(ran(Err(exception(rt, ex)?)))
     }
+    if super::file_build() && rt.host.realizing.is_empty() {
+        let recs = super::take_up_environment(rt, env0, out_ref.env().raw()).map_err(lean_rt::interp::Trap)?;
+        rt.elab().take_records(recs).map_err(|x| lean_rt::interp::Trap(format!("{x:?}")))?;
+    }
+    state::sync(rt, out_ref.mctx().raw())?;
+    let levels = super::postponed::decode(rt, out_ref.postponed().erase())?;
+    rt.elab().m.replace_postponed_levels(levels);
+    super::diagnostics::collect(rt, out_ref.diagnostics().raw())?;
+    // The info trees the run recorded, the native elaborator's where it ran the code.
+    let trees = super::info::lean_trees(out_ref.info_trees().raw());
+    rt.elab().push_lean_info_trees(trees);
+    // The traces the run added, the command's until it ends.
+    super::traces::retain_frame_traces(rt, out_ref.traces().raw())?;
+    let exception = match out_ref.result().view() {
+        ExceptView::Ok(_) => None,
+        ExceptView::Error(v) => Some(exception(rt, v.field0().raw())?),
+    };
+    Ok(Ran { out, exception })
 }
 
 /// The Lean exception `ex` (borrowed) as the native elaborator's, as `Leap.exceptionInfo` classifies it: an error
@@ -358,5 +364,28 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex>
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::elab::Elab;
+    use crate::env::{Env, Store};
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
+    fn frame_runner_io_error_becomes_a_trap() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut el = Elab::new(crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            let mut meta = super::super::Meta::enter(&mut el).expect("Lean runtime");
+            let rt = &mut meta.rt;
+            let error = lean_rt::prims::sys::io_error_msg("frame runner failed");
+            let error: Obj<EstOut<Any, Any, FrameOut<Any>>> = unsafe { Obj::from_raw(error).cast() };
+            let initial = super::super::env::State(bx(0));
+            let Err(lean_rt::interp::Trap(message)) = finish(rt, &initial, error, 0) else { panic!("an IO error must trap") };
+            assert!(message.contains("frame runner failed"), "{message}");
+        }).unwrap().join().unwrap();
     }
 }
