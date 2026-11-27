@@ -4558,13 +4558,17 @@ impl<C: Core> Elab<C> {
     /// an axiom at its type, which the elaborator goes on with, and `addAsAxiom`'s replacement for the kernel (the
     /// same axiom for a definition or a theorem whose type the kernel takes, else `axiom n : sorryAx.{1} Prop true`,
     /// which is also the preliminary constant when the type itself is refused).
-    pub(super) fn provisional_lean_const(&mut self, d: super::decl::AuxDecl, export: LeanExport)
+    fn provisional_lean_const(&mut self, d: super::decl::AuxDecl, export: LeanExport, mutual: bool)
         -> (crate::env::Const, crate::modules::Exported, crate::kernel::worker::Fallback, Option<crate::env::Const>)
     {
         let export = self.lean_const_export(&d, export);
         let mut decl = d.constant();
         decl.ty = self.m.instantiate_mvars(decl.ty);
-        let (c, fallback, replacement) = self.provisional_malformed_const(&decl);
+        let (c, mut fallback, mut replacement) = self.provisional_malformed_const(&decl);
+        if mutual && fallback == crate::kernel::worker::Fallback::AtType {
+            fallback = crate::kernel::worker::Fallback::Sorry;
+            replacement = Some(self.sorry_axiom(decl.name));
+        }
         (c, export, fallback, replacement)
     }
 
