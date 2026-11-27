@@ -290,6 +290,12 @@ fn auto_try_message_goal() {
     check_project(&[("CompPoly", include_str!("fixtures/auto_try_message_goal.lean"))]);
 }
 
+/// The proof of an async theorem records the body and its binders under `AsyncBodyInfo`.
+#[test]
+fn async_proof_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/async_proof_info.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]
@@ -1486,6 +1492,12 @@ fn simp_local_thm_after_defeq_replace() {
     check_project(&[("CompPoly", include_str!("fixtures/simp_local_thm_after_defeq_replace.lean"))]);
 }
 
+/// An erased simp theorem is out of the set Lean code's simp calls use.
+#[test]
+fn simp_erase_reaches_lean_state() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_erase_lean_state.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
@@ -1853,6 +1865,13 @@ fn extra_mod_uses_of_mathlib_leti() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mathlib_leti.lean"))]);
 }
 
+/// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
+/// metavariable occurs (grind's pointer-keyed tables rely on it).
+#[test]
+fn instantiate_mvars_sharing() {
+    check_project(&[("CompPoly", include_str!("fixtures/instantiate_mvars_sharing.lean"))]);
+}
+
 /// `inferType` of a free variable outside the local context throws: a variable that escaped its `withLetDecl` has no type.
 #[test]
 fn infer_fvar_scope() {
@@ -1869,6 +1888,11 @@ fn match_leaf_goal_context() {
 #[test]
 fn native_call_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/native_call_traces.lean"))]);
+}
+
+#[test]
+fn native_binding_uses_the_core_name_generator() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/native_binding_mvar_names.lean"))]);
 }
 
 /// `pp.macroStack` adds the macro stack an error was thrown under to its message.

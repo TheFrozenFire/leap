@@ -62,6 +62,8 @@ pub enum Info {
     FVarAlias { user_name: Name, id: u32, base: u32 },
     /// `Term.BodyInfo` (a `CustomInfo`): a definition's body, `None` when it failed to elaborate.
     Body { stx: Syntax, value: Option<Expr> },
+    /// `Term.AsyncBodyInfo`: the information recorded by a theorem's proof task.
+    AsyncBody { stx: Syntax },
     /// `Tactic.UnusedSimpArgsInfo` (a `CustomInfo`): which arguments of the `simp` call `stx` a run used.
     UnusedSimpArgs { stx: Syntax, mask: Vec<bool> },
     /// `Term.CoeExpansionTrace`: the instances unfolded when elaborating a coercion.
