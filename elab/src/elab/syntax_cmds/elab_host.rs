@@ -127,6 +127,9 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
         self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)).map_err(super::Error::from))
     }
+    fn has_cdot(&self, stx: &Stx) -> bool {
+        self.e.has_cdot(&stx.to_syntax(), None)
+    }
     fn expand_cdot(&mut self, e: &Stx, info: Option<Name>) -> R<Option<Stx>> {
         Ok(self.e.expand_cdot(&e.to_syntax(), info)?.map(|s| Stx::of_syntax(&s)))
     }

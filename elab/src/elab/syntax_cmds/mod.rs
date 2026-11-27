@@ -128,6 +128,8 @@ pub trait Host {
     /// notation), its error logged.
     fn precheck_notation(&mut self, qrhs: &Stx, local: bool) -> R<()>;
     /// `Term.expandCDot? e info`: `e`'s `·`s of the hygiene info `info` as a function, `None` when it has none.
+    /// Whether a `·` in the syntax is available to a surrounding anonymous-function binder.
+    fn has_cdot(&self, stx: &Stx) -> bool;
     fn expand_cdot(&mut self, e: &Stx, info: Option<Name>) -> R<Option<Stx>>;
 }
 

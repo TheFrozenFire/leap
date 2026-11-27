@@ -608,7 +608,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `hasCDot`: a `·` for `info`, the search delimited by `·` binders.
-    fn has_cdot(&self, s: &Syntax, info: Option<Name>) -> bool {
+    pub(super) fn has_cdot(&self, s: &Syntax, info: Option<Name>) -> bool {
         if s.nargs() == 0 && s.atom_val().is_some() || s.ident_name().is_some() {
             return false;
         }

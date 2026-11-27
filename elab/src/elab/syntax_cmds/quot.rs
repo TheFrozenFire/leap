@@ -289,6 +289,10 @@ impl<'a, H: Host> Q<'a, H> {
                     return Ok(stx.to_syntax());
                 }
                 if self.is_quot(stx) || kind == "Lean.Parser.Tactic.quotSeq" {
+                    // The enclosing parenthesis expands its `·`s before the quotation adds its own binders.
+                    if self.h.has_cdot(stx) {
+                        return Ok(stx.to_syntax());
+                    }
                     return self.expand_quotation(stx, H::quot_vars);
                 }
                 if kind == "Lean.Parser.Term.match"
