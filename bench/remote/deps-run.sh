@@ -61,3 +61,5 @@ mv "$pending.tmp" "$pending"
 
 "$repo/bench/remote/deps-lane.sh" "$tree" "$out" "$@"
 unlink "$pending"
+# Older runs' dependency sets and checkpoints go: the two latest runs of each part keep theirs.
+python3 -B "$repo/bench/remote/deps-prune.py"
