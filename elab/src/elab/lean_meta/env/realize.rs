@@ -309,8 +309,9 @@ pub(super) fn version_state_value<C: Core>(rt: &mut Rt<H<C>>, v: usize, o: O) ->
     Ok(lasting)
 }
 
-pub(in crate::elab::lean_meta) fn owned<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O> {
-    owned_state(rt, o).map(|(value, _)| value)
+/// Make a borrowed value lasting, preserving immutable or persistent objects and copying shared mutable objects.
+pub(in crate::elab::lean_meta) fn owned<C: Core, T>(rt: &mut Rt<H<C>>, value: Ref<'_, T>) -> R<Obj<T>> {
+    owned_state(rt, value.raw()).map(|(value, _)| unsafe { Obj::from_raw(value).cast() })
 }
 
 fn owned_state<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<(O, bool)> {
@@ -865,20 +866,20 @@ pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         || unsafe { tag(env) != 0 || ctor_num_objs(env) != 8 } { return rt.fallback(a); }
     let key_index = a.len() - 3;
     let action_index = a.len() - 2;
-    let key = owned(rt, a[key_index] as O)?;
+    let key = owned(rt, unsafe { Ref::from_raw(a[key_index] as O) })?;
     let action = a[action_index] as O;
     let f = rt.host.fns.realization_helpers[4];
     let closure = unsafe { alloc_closure(f as usize, 4, 1) };
     inc(action);
     unsafe { *closure_args(closure) = action; }
     let mut args = a.to_vec();
-    args[key_index] = key as u64;
+    args[key_index] = key.borrow().raw() as u64;
     args[action_index] = closure as u64;
     let declared = with_declared_context(rt, env, a[a.len() - 4] as O)?;
     if let Some(env) = declared { args[a.len() - 5] = env as u64; }
     // Lean selects the declaration-time context, owns the promise map, and resets the heartbeat count.
     let result = rt.fallback(&args);
-    dec(key); dec(closure);
+    drop(key); dec(closure);
     if let Some(env) = declared { dec(env); }
     result
 }
@@ -896,21 +897,21 @@ fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: O, opts: O) -> R<u64>
     if id == 0 { return trap("a realization needs a declaration-time environment"); }
     // The cache retains the result, not the action. Copy captured local handles only on a miss, while
     // their caller's native name maps are still active.
-    let action = owned(rt, action)?;
+    let action = owned(rt, unsafe { Ref::from_raw(action) })?;
     let result = isolated_scope(rt, id, |rt| {
         let hygiene = rt.elab().m.opts().hygiene;
         *rt.elab().m.opts_mut() = native_options(rt, opts)?;
         rt.elab().m.opts_mut().hygiene = hygiene;
         inc(opts);
         super::super::options::with_inherited(rt, opts, |rt| {
-            inc(action); inc(env); inc(opts);
-            let result = rt.apply(action, &[env, opts, bx(0)])?;
-            let result_owned = owned(rt, result);
+            inc(action.borrow().raw()); inc(env); inc(opts);
+            let result = rt.apply(action.borrow().raw(), &[env, opts, bx(0)])?;
+            let result_owned = owned(rt, unsafe { Ref::from_raw(result) });
             dec(result);
-            result_owned.map(|x| x as u64)
+            result_owned.map(|x| x.into_raw() as u64)
         })
     });
-    dec(action);
+    drop(action);
     result
 }
 

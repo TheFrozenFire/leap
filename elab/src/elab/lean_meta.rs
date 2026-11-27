@@ -1872,7 +1872,7 @@ impl<C: Core> Meta<C> {
                 if !is_scalar(traces) {
                     inc(traces);
                     let traces = env::State(traces);
-                    let reference = match syntax::of_lean(&mut self.rt.host, stx) {
+                    let reference = match syntax::of_lean(&mut self.rt.host, unsafe { Ref::from_raw(stx) }) {
                         Ok(reference) => reference,
                         Err(Trap(message)) => {
                             dec(r);
@@ -1901,7 +1901,7 @@ impl<C: Core> Meta<C> {
             let out = if is_scalar(v) {
                 Ok(None)
             } else {
-                match syntax::of_lean(&mut self.rt.host, ctor_get(v, 0)) {
+                match syntax::of_lean(&mut self.rt.host, Ref::from_raw(ctor_get(v, 0))) {
                     Ok(at) => Err(MacroError { message: str_ref(ctor_get(v, 1)).to_string(), at: Some(at) }),
                     Err(Trap(message)) => Err(MacroError { message, at: None }),
                 }
@@ -2172,13 +2172,13 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
         let mut reference = None;
         let kind = match unsafe { tag(p) } {
             0 => {
-                reference = Some(syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) })?);
+                reference = Some(syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?);
                 let opt = unsafe { Ref::from_raw(ctor_get(p, 2)) };
                 let note = if is_scalar(opt.raw()) {
                     None
                 } else {
-                    let data = env::retain_value(rt, opt.field(0).raw())?;
-                    Some(crate::meta::InstanceNote::Lean(unsafe { Obj::from_raw(data) }))
+                    let data = env::retain_value(rt, opt.field(0))?;
+                    Some(crate::meta::InstanceNote::Lean(data))
                 };
                 crate::elab::SynthKind::TypeClass { note }
             }
@@ -2194,7 +2194,7 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
             }
             2 => {
                 // The `by` block (`tacticCode`).
-                let code = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) })?;
+                let code = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?;
                 let kind = unsafe { ctor_get(p, 2) };
                 let kind = if is_scalar(kind) {
                     super::tactic::TacticKind::Term
@@ -2208,7 +2208,7 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 crate::elab::SynthKind::Tactic { stx: code, lctx, context, kind, delay_on_mvars }
             }
             _ => {
-                let stx = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) })?;
+                let stx = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?;
                 let context = term_reader::saved(rt, unsafe { ctor_get(p, 2) })?;
                 crate::elab::SynthKind::Postponed { stx, lctx, context }
             }
@@ -5172,7 +5172,7 @@ impl<C: Core> Elab<C> {
         let lstx = syntax::to_lean(&mut meta.rt.host, stx);
         let (out, decl) = match meta.expand(lstx) {
             Ok(Some((e, decl))) => {
-                let s = syntax::of_lean(&mut meta.rt.host, e);
+                let s = syntax::of_lean(&mut meta.rt.host, unsafe { Ref::from_raw(e) });
                 dec(e);
                 (Some(s.map_err(|Trap(message)| crate::meta::Ex::error(message))), decl)
             }

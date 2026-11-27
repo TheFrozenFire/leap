@@ -66,8 +66,8 @@ pub(super) fn collect<C: Core>(rt: &mut Rt<MetaHost<C>>, reduction: O) -> lean_r
         let mut pending = Vec::with_capacity(array_size(failures));
         for i in 0..array_size(failures) {
             let pair = array_get(failures, i);
-            let ty = Obj::from_raw(env::retain_value(rt, ctor_get(pair, 0))?);
-            let message = Obj::from_raw(env::retain_value(rt, ctor_get(pair, 1))?);
+            let ty = env::retain_value(rt, Ref::from_raw(ctor_get(pair, 0)))?;
+            let message = env::retain_value(rt, Ref::from_raw(ctor_get(pair, 1)))?;
             pending.push(PendingFailure::Lean(ty, message));
         }
         let native = rt.elab().m.reduction_diagnostics();
