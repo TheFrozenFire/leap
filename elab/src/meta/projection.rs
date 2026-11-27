@@ -2,18 +2,22 @@
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
-use super::{Ctx, Delayed, MVarDecl, Meta, diagnostic_state::{Bindings, Version}};
+use super::{Ctx, Delayed, MVarDecl, Meta, diagnostic_state::{Bindings, Variable, Version}};
+pub(crate) use super::diagnostic_state::History;
 use rustc_hash::FxHashSet;
 
 pub(crate) fn reachable<C: Core>(
     m: &mut C, roots: Vec<Expr>, fresh: &[u32], include: impl Fn(u32) -> bool,
 ) -> (FxHashSet<u32>, FxHashSet<u32>) {
-    reachable_at(m, roots, fresh, include, None)
+    reachable_at(m, roots, &[], fresh, |var| match var {
+        Variable::Expr(i) => include(i),
+        Variable::Level(_) => true,
+    }, None, |_, _, _| {})
 }
 
 fn reachable_at<C: Core>(
-    m: &mut C, roots: Vec<Expr>, fresh: &[u32], include: impl Fn(u32) -> bool,
-    bindings: Option<&Bindings>,
+    m: &mut C, roots: Vec<Expr>, locals: &[Ctx], fresh: &[u32], include: impl Fn(Variable) -> bool,
+    mut bindings: Option<&mut Bindings>, mut read: impl FnMut(&C, Variable, &mut Bindings),
 ) -> (FxHashSet<u32>, FxHashSet<u32>) {
     let mut stack = roots;
     let mut out = FxHashSet::default();
@@ -26,6 +30,9 @@ fn reachable_at<C: Core>(
     }
     let mut seen = FxHashSet::default();
     let mut ctxs = FxHashSet::default();
+    for &c in locals {
+        context_roots(m, c, &mut ctxs, &mut stack);
+    }
     while let Some(e) = stack.pop() {
         if !m.st_ref().ex.has_any_mvar(e) || !seen.insert(e) {
             continue;
@@ -33,18 +40,15 @@ fn reachable_at<C: Core>(
         match m.st_ref().get(e) {
             E::MVar(j) => {
                 // An undeclared metavariable is Lean's own, declared in Lean's context.
-                if !include(j) { continue; }
+                let variable = Variable::Expr(j);
+                if !include(variable) { continue; }
+                if let Some(b) = &mut bindings { read(m, variable, b); }
+                let bindings = bindings.as_deref();
                 let decl = bindings.and_then(|b| b.decls.get(&j)).unwrap_or_else(|| m.mdecl(j));
                 if decl.declared() && out.insert(j) {
-                    let (ty, mut c) = (decl.ty, decl.lctx);
+                    let (ty, c) = (decl.ty, decl.lctx);
                     stack.push(ty);
-                    while ctxs.insert(c.0) {
-                        let Some((prev, x)) = m.ctx_tail(c) else { break; };
-                        let d = m.fdecl(x);
-                        stack.push(d.ty);
-                        stack.extend(d.val);
-                        c = prev;
-                    }
+                    context_roots(m, c, &mut ctxs, &mut stack);
                     if let Some(v) = bindings.and_then(|b| b.assignments.get(&j)).copied().unwrap_or_else(|| m.assignment(j)) {
                         stack.push(v);
                     }
@@ -69,8 +73,11 @@ fn reachable_at<C: Core>(
         if !m.st_ref().lv.has_mvar(l) || !seen_levels.insert(l) { continue; }
         match m.st_ref().lv.get(l) {
             LNode::MVar(i) => {
+                let variable = Variable::Level(i);
+                if !include(variable) { continue; }
                 universe.insert(i);
-                levels.extend(bindings.and_then(|b| b.level_assignments.get(&i)).copied().unwrap_or_else(|| m.lassignment(i)));
+                if let Some(b) = &mut bindings { read(m, variable, b); }
+                levels.extend(bindings.as_deref().and_then(|b| b.level_assignments.get(&i)).copied().unwrap_or_else(|| m.lassignment(i)));
             }
             LNode::Succ(l) => levels.push(l),
             LNode::Max(a, b) | LNode::IMax(a, b) => levels.extend([a, b]),
@@ -78,6 +85,71 @@ fn reachable_at<C: Core>(
         }
     }
     (out, universe)
+}
+
+fn context_roots(m: &impl Core, mut c: Ctx, seen: &mut FxHashSet<u32>, out: &mut Vec<Expr>) {
+    while seen.insert(c.0) {
+        let Some((prev, x)) = m.ctx_tail(c) else { break; };
+        let d = m.fdecl(x);
+        out.push(d.ty);
+        out.extend(d.val);
+        c = prev;
+    }
+}
+
+/// A tactic state's engine bindings. A retained bookmark follows the state's branch when the engine rolls back.
+#[derive(Clone, Debug)]
+pub(crate) struct TacticVersion {
+    depth: u32,
+    version: Version,
+    exprs: u32,
+    levels: u32,
+}
+
+impl TacticVersion {
+    pub(crate) fn capture(m: &mut Meta) -> Self {
+        Self { depth: m.depth, version: m.diagnostic_versions.capture(m.trail.len()),
+            exprs: m.mvars.len() as u32, levels: m.lmvars.len() as u32 }
+    }
+
+    pub(crate) fn project(&self, m: &mut Meta, history: &mut History, roots: Vec<Expr>, locals: &[Ctx]) -> Metavariables {
+        if roots.is_empty() && locals.is_empty() {
+            return Metavariables { depth: self.depth, exprs: Vec::new(), levels: Vec::new() };
+        }
+        let indexed = self.version.indexed(m, history);
+        let mut bindings = Bindings::default();
+        let existing = |var| match var {
+            Variable::Expr(i) => i < self.exprs,
+            Variable::Level(i) => i < self.levels,
+        };
+        let (exprs, levels) = reachable_at(m, roots, locals, &[], existing, Some(&mut bindings), |m, v, b| indexed.read(m, v, b));
+        Metavariables::from_bindings(m, self.depth, bindings, exprs, levels)
+    }
+}
+
+pub(crate) struct Metavariables {
+    pub depth: u32,
+    pub exprs: Vec<(u32, MVarDecl, Option<Expr>, Option<Delayed>)>,
+    pub levels: Vec<(u32, u32, Option<Level>)>,
+}
+
+impl Metavariables {
+    fn from_bindings(m: &Meta, depth: u32, mut bindings: Bindings, exprs: FxHashSet<u32>, levels: FxHashSet<u32>) -> Self {
+        let mut exprs: Vec<_> = exprs.into_iter().map(|i| {
+            let decl = bindings.decls.remove(&i).unwrap_or_else(|| m.mdecl(i).clone());
+            let value = bindings.assignments.remove(&i).unwrap_or_else(|| m.assignment(i));
+            let delayed = bindings.delayed.remove(&i).unwrap_or_else(|| Core::delayed(m, i).cloned());
+            (i, decl, value, delayed)
+        }).collect();
+        let mut levels: Vec<_> = levels.into_iter().map(|i| {
+            let depth = bindings.level_depths.remove(&i).unwrap_or_else(|| m.lmvar_depth(i));
+            let value = bindings.level_assignments.remove(&i).unwrap_or_else(|| m.lassignment(i));
+            (i, depth, value)
+        }).collect();
+        exprs.sort_unstable_by_key(|d| d.0);
+        levels.sort_unstable_by_key(|d| d.0);
+        Self { depth, exprs, levels }
+    }
 }
 
 /// The parts of a native reader that a diagnostic names. The local telescope and term
@@ -109,27 +181,15 @@ impl DiagnosticReader {
     }
 
     pub(crate) fn project(&self, m: &mut Meta, roots: &[Expr]) -> DiagnosticContext {
-        let bindings = self.version.bindings(m);
+        let mut bindings = self.version.bindings(m);
         let mut roots = roots.to_vec();
         for x in m.ctx_fvars(self.local) {
             let decl = m.fdecl(x);
             roots.push(decl.ty);
             roots.extend(decl.val);
         }
-        let (exprs, levels) = reachable_at(m, roots, &[], |_| true, Some(&bindings));
-        let mut exprs = exprs.into_iter().map(|i| {
-            let decl = bindings.decls.get(&i).unwrap_or_else(|| m.mdecl(i)).clone();
-            let value = bindings.assignments.get(&i).copied().unwrap_or_else(|| m.assignment(i));
-            let delayed = bindings.delayed.get(&i).map_or_else(|| Core::delayed(m, i), Option::as_ref).cloned();
-            (i, decl, value, delayed)
-        }).collect::<Vec<_>>();
-        let mut levels = levels.into_iter().map(|i| {
-            let depth = bindings.level_depths.get(&i).copied().unwrap_or_else(|| m.lmvar_depth(i));
-            let value = bindings.level_assignments.get(&i).copied().unwrap_or_else(|| m.lassignment(i));
-            (i, depth, value)
-        }).collect::<Vec<_>>();
-        exprs.sort_unstable_by_key(|d| d.0);
-        levels.sort_unstable_by_key(|d| d.0);
+        let (exprs, levels) = reachable_at(m, roots, &[], &[], |_| true, Some(&mut bindings), |_, _, _| {});
+        let Metavariables { exprs, levels, .. } = Metavariables::from_bindings(m, self.depth, bindings, exprs, levels);
         let mut seen = FxHashSet::default();
         let auxiliary = self.auxiliary.iter().rev().filter(|entry| seen.insert(entry.constant.name)).filter_map(|entry| {
             let constant = entry.get(self.exporting)?.clone();
@@ -171,5 +231,53 @@ impl super::Meta {
         let ctx = DiagnosticReader::capture(self);
         let data = crate::elab::lean_meta::StructuredMessage::native(ctx, msg);
         super::ErrMsg::from(text).with_structure(data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{env::{Env, Store}, meta::MKind};
+
+    #[test]
+    fn tactic_projections_follow_their_branches() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let u = m.new_lmvar();
+        let LNode::MVar(level) = m.st.lv.get(u) else { unreachable!() };
+        let sort = m.st.sort(u);
+        let value = m.new_mvar(sort, MKind::Natural);
+        let E::MVar(id) = m.st.get(value) else { unreachable!() };
+        let delayed = m.new_mvar(sort, MKind::SyntheticOpaque);
+        let E::MVar(delayed_id) = m.st.get(delayed) else { unreachable!() };
+        let before = TacticVersion::capture(&mut m);
+        let branch = m.save();
+        let one = m.st.lv.succ(Level(0));
+        m.lassign_set(level, one);
+        m.assign(id, prop);
+        m.assign_delayed(delayed_id, vec![], id);
+        let after = TacticVersion::capture(&mut m);
+        m.restore(branch);
+        m.lassign_set(level, Level(0));
+        m.set_kind(id, MKind::Synthetic);
+        let sibling = TacticVersion::capture(&mut m);
+
+        let mut history = History::default();
+        let mut project = |version: &TacticVersion| version.project(&mut m, &mut history, vec![value, delayed], &[]);
+        let sibling = project(&sibling);
+        assert_eq!(sibling.levels[0].2, Some(Level(0)));
+        assert_eq!(sibling.exprs[0].1.kind, MKind::Synthetic);
+        assert!(sibling.exprs[0].2.is_none());
+        assert!(sibling.exprs[1].3.is_none());
+        let after = project(&after);
+        assert_eq!(after.levels[0].2, Some(one));
+        assert_eq!(after.exprs[0].1.kind, MKind::Natural);
+        assert_eq!(after.exprs[0].2, Some(prop));
+        assert_eq!(after.exprs[1].3.as_ref().unwrap().pending, id);
+        let before = project(&before);
+        assert!(before.levels[0].2.is_none());
+        assert_eq!(before.exprs[0].1.kind, MKind::Natural);
+        assert!(before.exprs[0].2.is_none());
+        assert!(before.exprs[1].3.is_none());
     }
 }
