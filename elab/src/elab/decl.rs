@@ -463,25 +463,40 @@ impl<C: Core> Elab<C> {
 
     /// Check a synchronous `addDecl` from term elaboration in the kernel's tentative environment.
     pub(super) fn check_staged_aux(&mut self, cs: &[&crate::env::Const], mutual: bool) -> R<()> {
-        let by_name: rustc_hash::FxHashMap<_, _> =
-            self.aux_decls.iter().enumerate().map(|(i, d)| (d.name, i)).collect();
+        if self.aux_decls.is_empty() {
+            return self.m.check_staged_declaration_batch(&[], cs, mutual);
+        }
+        let by_name: rustc_hash::FxHashMap<_, _> = self.aux_decls.iter().enumerate()
+            .filter(|(_, d)| !self.m.branch_hides(d.name))
+            .map(|(i, d)| (d.name, i)).collect();
         let mut reached = rustc_hash::FxHashSet::default();
         let mut todo: Vec<_> = cs.iter().flat_map(|c| std::iter::once(c.ty).chain(c.value())).collect();
+        let mut names = Vec::new();
         while let Some(e) = todo.pop() {
             self.m.st_ref().find_const(e, &mut |name| {
-                if let Some(&i) = by_name.get(&name) && reached.insert(i) {
-                    let d = &self.aux_decls[i];
-                    if let Some(axiom) = &d.kernel_replacement {
-                        todo.push(axiom.ty);
-                    } else {
-                        todo.push(d.ty);
-                        if d.kind != AuxKind::Axiom {
-                            todo.push(d.value);
-                        }
-                    }
+                if by_name.contains_key(&name) {
+                    names.push(name);
                 }
                 false
             });
+            while let Some(name) = names.pop() {
+                let Some(&i) = by_name.get(&name) else { continue };
+                if !reached.insert(i) {
+                    continue;
+                }
+                let d = &self.aux_decls[i];
+                if let Some(axiom) = &d.kernel_replacement {
+                    todo.push(axiom.ty);
+                } else {
+                    todo.push(d.ty);
+                    if d.kind != AuxKind::Axiom {
+                        todo.push(d.value);
+                    }
+                    if let crate::env::Block::Mutual(all) = &d.all {
+                        names.extend(all);
+                    }
+                }
+            }
         }
         let mut reached: Vec<_> = reached.into_iter().collect();
         reached.sort_unstable();
