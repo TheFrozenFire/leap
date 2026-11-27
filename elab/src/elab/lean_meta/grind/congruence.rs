@@ -25,7 +25,7 @@ pub(super) fn named(mut name: Ref<lean::Name>, parts: &[&[u8]]) -> bool {
 
 /// `e` with its annotations removed (`cleanupAnnotations`), borrowed from `e`.
 fn cleanup<'a, C: Core>(rt: &mut Rt<H<C>>, e: Term<'a>) -> R<Term<'a>> {
-    rt.cleanup_annotations_borrowed(e.raw()).map(|o| unsafe { Ref::from_raw(o).cast() })
+    e.cleanup_annotations(rt)
 }
 
 fn pattern<'a, C: Core>(rt: &mut Rt<H<C>>, expr: Term<'a>) -> R<Pattern<'a>> {
@@ -50,18 +50,18 @@ fn pattern<'a, C: Core>(rt: &mut Rt<H<C>>, expr: Term<'a>) -> R<Pattern<'a>> {
     }
 }
 
-fn fun_cc(map: Ref, expr: Term) -> bool {
-    nodes::entry(map.raw(), expr.raw()).is_some_and(|n| unsafe { *ctor_scalar(n, 12, 5) != 0 })
+fn fun_cc(map: Ref<nodes::NodeMap>, expr: Term) -> bool {
+    nodes::entry(map, expr).is_some_and(|node| node.fun_c_c())
 }
 
 lean_rt::prim! {
-    fn congr_hash[C: Core](rt: H<C>, map: Ref, expr: Obj<lean::Expr>) -> u64 {
+    fn congr_hash[C: Core](rt: H<C>, map: Ref<nodes::NodeMap>, expr: Obj<lean::Expr>) -> u64 {
         congr_hash_of(rt, map, expr.borrow())
     }
 }
 
-fn congr_hash_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, expr: Term) -> R<u64> {
-    let hash = |e: Term| nodes::root_hash(map.raw(), e.raw());
+fn congr_hash_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref<nodes::NodeMap>, expr: Term) -> R<u64> {
+    let hash = |e: Term| nodes::root_hash(map, e);
     Ok(match pattern(rt, expr)? {
         Pattern::Forall(domain, body) => mix_hash(hash(domain), hash(body)),
         Pattern::Proof(p) => hash(p),
@@ -85,13 +85,13 @@ fn congr_hash_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, expr: Term) -> R<u64> {
 }
 
 lean_rt::prim! {
-    fn congr_eq[C: Core](rt: H<C>, map: Ref, lhs: Obj<lean::Expr>, rhs: Obj<lean::Expr>) -> bool {
+    fn congr_eq[C: Core](rt: H<C>, map: Ref<nodes::NodeMap>, lhs: Obj<lean::Expr>, rhs: Obj<lean::Expr>) -> bool {
         congr_eq_of(rt, map, lhs.borrow(), rhs.borrow())
     }
 }
 
-fn congr_eq_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, lhs: Term, rhs: Term) -> R<bool> {
-    let same = |l: Term, r: Term| nodes::equal_roots(map.raw(), l.raw(), r.raw());
+fn congr_eq_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref<nodes::NodeMap>, lhs: Term, rhs: Term) -> R<bool> {
+    let same = |l: Term, r: Term| nodes::equal_roots(map, l, r);
     let equal = match pattern(rt, lhs)? {
         Pattern::Forall(d, b) => match rhs.view(rt)? {
             ExprView::ForallE(v) => same(d, v.binder_type(rt)?) && same(b, v.body(rt)?),
@@ -125,89 +125,4 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use super::super::super as boundary;
-    use boundary::frame::Owned;
-
-    type Native = crate::meta::Meta;
-    use super::super::super::handles::tags::{APP, CONST, FORALL};
-
-    fn apply(rt: &mut Rt<H<Native>>, mut head: O, args: &[O], terms: &mut Vec<Owned>) -> O {
-        for arg in args {
-            head = rt.call_borrowing(rt.host.hs.expr_ctor[APP], &[head as u64, *arg as u64]).unwrap() as O;
-            terms.push(Owned(head));
-        }
-        head
-    }
-
-    #[test]
-    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
-    fn congruence_keys_match_ir_on_annotated_and_heterogeneous_classes() {
-        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| unsafe {
-            boundary::set_imports(&["Lean".into()]);
-            let mut layer = boundary::Meta::<Native>::load().expect("meta image");
-            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            let name = elab.m.st().names.of("outer");
-            let atom = elab.m.st().cnst(name, &[]);
-            let outer = elab.m.st().app(atom, atom);
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let [hash, equal] = ["congrHash", "isCongruent"].map(|name| {
-                let id = boundary::fun(rt, &format!("_private.Lean.Meta.Tactic.Grind.Types.0.Lean.Meta.Grind.{name}"));
-                rt.fns[id as usize].kind = lean_rt::interp::Kind::Ir;
-                rt.fns[id as usize].host = false;
-                id
-            });
-            let mut expressions = Vec::new();
-            let [eq, proof, decidable, fun, a, b, c, out_param, auto_param] =
-                ["Eq", "Lean.Grind.nestedProof", "Lean.Grind.nestedDecidable", "f", "a", "b", "c", "outParam", "autoParam"].map(|name| {
-                    let name = lean_rt::images::mk_name(name);
-                    let term = rt.call(rt.host.hs.expr_ctor[CONST], &[name as u64, bx(0) as u64]).unwrap() as O;
-                    expressions.push(Owned(term));
-                    term
-                });
-            let outer = boundary::handles::expr(&mut rt.host, outer).into_raw();
-            expressions.push(Owned(outer));
-            for head in [eq, proof, decidable, fun, outer] {
-                for args in [[a, b, c], [a, c, b], [b, b, a]] {
-                    let term = apply(rt, head, &args, &mut expressions);
-                    apply(rt, term, &[b], &mut expressions);
-                    let meta = rt.call_borrowing(rt.host.hs.expr_ctor[10], &[bx(0) as u64, term as u64]).unwrap() as O;
-                    expressions.push(Owned(meta));
-                    apply(rt, out_param, &[term], &mut expressions);
-                    apply(rt, auto_param, &[term, c], &mut expressions);
-                }
-            }
-            let meta_eq = rt.call_borrowing(rt.host.hs.expr_ctor[10], &[bx(0) as u64, eq as u64]).unwrap() as O;
-            expressions.push(Owned(meta_eq));
-            apply(rt, meta_eq, &[a, b, c], &mut expressions);
-            let binder = rt.call_borrowing(rt.host.hs.expr_ctor[FORALL], &[bx(0) as u64, a as u64, b as u64, 0]).unwrap() as O;
-            expressions.push(Owned(binder));
-            let init = boundary::fun(rt, "Lean.Meta.Grind.instInhabitedENode");
-            let prototype = Owned(rt.call(init, &[]).unwrap() as O);
-            let empty = alloc_ctor(0, 1, 0);
-            ctor_set(empty, 0, lean_rt::prims::array::mk_array(&[bx(2); 32]));
-            let mut map = empty;
-            for (i, e) in expressions.iter().enumerate() {
-                if i % 4 == 0 { continue; }
-                let n = copy_ctor(prototype.0);
-                let root = if i % 3 == 0 { a } else { e.0 };
-                dec(ctor_get(n, 2)); inc(root); ctor_set(n, 2, root);
-                *ctor_scalar(n, 12, 5) = (i % 5 == 0) as u8;
-                inc(e.0);
-                map = nodes::insert_entry(map, e.0, n).unwrap();
-            }
-            let map = Owned(map);
-            for (i, lhs) in expressions.iter().enumerate() {
-                let args = [map.0 as u64, lhs.0 as u64];
-                assert_eq!(congr_hash_of(rt, unsafe { Ref::from_raw(map.0) }, unsafe { Ref::from_raw(lhs.0).cast() }).unwrap(), rt.call_borrowing(hash, &args).unwrap(), "hash {i}");
-                for (j, rhs) in expressions.iter().enumerate() {
-                    let args = [map.0 as u64, lhs.0 as u64, rhs.0 as u64];
-                    let r = |o: O| unsafe { Ref::from_raw(o) };
-                    assert_eq!(congr_eq_of(rt, r(map.0), r(lhs.0).cast(), r(rhs.0).cast()).unwrap() as u64, rt.call_borrowing(equal, &args).unwrap(), "congruence {i} {j}");
-                }
-            }
-        }).unwrap().join().unwrap();
-    }
-}
+mod tests;

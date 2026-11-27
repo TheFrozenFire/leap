@@ -1358,7 +1358,7 @@ unsafe fn insert_field<K: super::phm::Keys<Any, Error = std::convert::Infallible
 
 /// `MetavarContext.assignExp` / `assignLevelMVarExp`: `field` (`eAssignment` or `lAssignment`) of `m` (owned) maps `id`
 /// (borrowed) to `value` (owned).
-fn assign_field(m: O, field: usize, id: O, value: O) -> O {
+pub(super) fn assign_field(m: O, field: usize, id: O, value: O) -> O {
     unsafe {
         let m = exclusive(m);
         inc(id);
@@ -1368,7 +1368,7 @@ fn assign_field(m: O, field: usize, id: O, value: O) -> O {
 }
 
 /// Insert the level declaration of `id` (borrowed) into `m` (owned) at its original depth and index.
-fn add_level_decl(m: O, id: O, depth: u32, index: usize) -> O {
+pub(super) fn add_level_decl(m: O, id: O, depth: u32, index: usize) -> O {
     unsafe {
         let m = exclusive(m);
         let decl = alloc_ctor(0, 2, 0);
@@ -1388,7 +1388,7 @@ fn num_scope_args(d: O) -> R<u32> {
     super::nat(unsafe { ctor_get(d, 5) }, "metavariable scope argument count out of range")
 }
 
-fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize, depth: u32, index: usize) -> O {
+pub(super) fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize, depth: u32, index: usize) -> O {
     unsafe {
         let m = exclusive(m);
         // `MetavarDecl`: userName, lctx, type, depth, localInstances, numScopeArgs, index; kind in the scalar area.
@@ -2010,7 +2010,7 @@ fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: O) -> R<()> {
 }
 
 /// `m` (consumed) with the counters `exprs` and `levels`.
-fn with_counters(m: O, exprs: usize, levels: usize) -> O {
+pub(super) fn with_counters(m: O, exprs: usize, levels: usize) -> O {
     unsafe {
         if nat_is(ctor_get(m, mctx::MVAR_COUNTER), exprs) && nat_is(ctor_get(m, mctx::LMVAR_COUNTER), levels) {
             return m;

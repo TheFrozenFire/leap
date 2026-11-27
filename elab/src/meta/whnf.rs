@@ -1441,6 +1441,12 @@ impl Meta {
         Ok(v)
     }
 
+    /// Lean's `checkSystem` where Lean calls it on every step (`evalTactic`'s "tactic execution"): whether the core
+    /// heartbeat budget and the native recursion stack allow going on, checked now rather than every so many ticks.
+    pub fn check_system(&mut self) -> bool {
+        self.hb.timeout != Some(super::Timeout::RecDepth) && crate::stack::ok() && !self.over_heartbeats()
+    }
+
     /// Check Lean's heartbeat budget and the native recursion stack periodically.
     pub fn tick(&mut self) -> bool {
         if self.hb.timeout == Some(super::Timeout::RecDepth) {

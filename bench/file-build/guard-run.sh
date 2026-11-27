@@ -83,13 +83,18 @@ done
 # OUT/files keeps each project's statuses.
 find "$out/files" -mindepth 2 -type f ! -name status.jsonl -delete
 find "$out/files" -mindepth 2 -type l -delete
-# dependencies.py builds Lean core's guard modules (core-guards.txt) and their import closure from source on own
-# imports; OUT/dependencies keeps the statuses.
-mapfile -t core < <(grep -v '^#' "$here/core-guards.txt")
-echo "guards: ${#core[@]} Lean core modules on own imports"
+# dependencies.py builds Lean core's guard modules (core-guards.txt) and their import closures from source on own
+# imports: the Init and Std ones with theirs, and the Lean and Lake ones with theirs in Lean and Lake, over the core set
+# of DEPS. OUT/dependencies and OUT/dependencies-lean keep the statuses.
+mapfile -t core < <(grep -v '^#' "$here/core-guards.txt" | grep -E '^(Init|Std)(\.|$)')
+mapfile -t lean < <(grep -v '^#' "$here/core-guards.txt" | grep -E '^(Lean|Lake)(\.|$)')
+echo "guards: ${#core[@]} Init and Std modules and ${#lean[@]} Lean modules on own imports"
 python3 -B "$here/dependencies.py" "$work/dependencies" core "${core[@]}" > "$out/dependencies.log" 2>&1 || true
-mkdir -p "$out/dependencies"
-for f in summary.json build/status.jsonl; do [ ! -e "$work/dependencies/$f" ] || cp "$work/dependencies/$f" "$out/dependencies/"; done
+python3 -B "$here/dependencies.py" --deps "$deps/core" "$work/dependencies-lean" lean "${lean[@]}" > "$out/dependencies-lean.log" 2>&1 || true
+for d in dependencies dependencies-lean; do
+  mkdir -p "$out/$d"
+  for f in summary.json build/status.jsonl; do [ ! -e "$work/$d/$f" ] || cp "$work/$d/$f" "$out/$d/"; done
+done
 # The sample on this checkout, and on BASE once per KEY; guard-results.py fails on a test that passes on BASE and not
 # here.
 if [ "${#tests[@]}" -gt 0 ]; then
