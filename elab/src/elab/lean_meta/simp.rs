@@ -393,6 +393,8 @@ const EXPR_CONST: u8 = 4;
 
 enum MappedThm {
     Decl((Name, bool, bool, u32)),
+    /// A declaration's preprocessed theorem, whose auxiliary constant needs fresh universe levels at each use.
+    Aux(crate::elab::simp::LocalThm),
     /// A theorem with declaration origin whose stored proof and index are specific to this entry.
     Stored { proof: env::State, levels: Vec<Name>, post: bool, perm: bool, rfl: bool, backward_rfl: bool,
         name: Name, inv: bool, keys: Vec<Key>, prio: u32 },
@@ -631,6 +633,17 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
                     if decls.insert((n, inv, post)) {
                         entries.push(MappedThm::Decl((n, inv, post, prio)));
                     }
+                } else if unsafe { tag(proof) } == EXPR_CONST {
+                    let aux = native_name(&mut rt.host, unsafe { ctor_get(proof, 0) });
+                    let ks = unsafe { ctor_get(th, 0) };
+                    let mut keys = Vec::new();
+                    for j in 0..unsafe { array_size(ks) } {
+                        keys.push(native_key(rt, unsafe { array_get(ks, j) })?);
+                    }
+                    let (perm, rfl) = unsafe { (*ctor_scalar(th, 5, 1) != 0, *ctor_scalar(th, 5, 2) != 0) };
+                    let origin = crate::elab::simp_stats::Origin::Decl { name: n, post, inv };
+                    let proof = crate::elab::simp::LocalProof::Const(aux);
+                    entries.push(MappedThm::Aux(crate::elab::simp::LocalThm { proof, post, perm, rfl, backward_rfl: false, origin, keys, prio }));
                 } else {
                     let ks = unsafe { ctor_get(th, 0) };
                     let mut keys = Vec::new();
@@ -1118,9 +1131,11 @@ fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 6] {
 fn install_mapped_theorems<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped) -> crate::meta::R<()> {
     let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0).into());
     let mut decls = Vec::new();
+    let mut aux = Vec::new();
     for entry in &m.added {
         match entry {
             MappedThm::Decl(decl) => decls.push(*decl),
+            MappedThm::Aux(thm) => aux.push(thm.clone()),
             MappedThm::Stored { proof, levels, post, perm, rfl, backward_rfl, name, inv, keys, prio } => {
                 if !decls.is_empty() {
                     rt.elab().add_local_thms(&mut m.ctx, &decls)?;
@@ -1153,6 +1168,10 @@ fn install_mapped_theorems<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped) -> crate:
     }
     if !decls.is_empty() {
         rt.elab().add_local_thms(&mut m.ctx, &decls)?;
+    }
+    // Auxiliary constants are added after declarations, whose index can be cached for a context without locals.
+    for thm in aux {
+        rt.elab().apply_simp_entry(&mut m.ctx, crate::elab::simp_args::SimpEntry::Thm(thm));
     }
     m.ctx.erased.extend(m.erased.iter().copied());
     Ok(())
