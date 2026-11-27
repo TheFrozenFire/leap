@@ -8,7 +8,7 @@ use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use std::alloc::{Layout, alloc, dealloc};
 use std::ptr;
-use std::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicUsize, Ordering};
 use crate::layout;
 
 #[repr(C)]
@@ -868,6 +868,44 @@ pub unsafe fn cell_fun(o: O) -> *mut O {
     unsafe { (o as *mut u8).add(layout::CELL_FUN as usize) as *mut O }
 }
 
+/// A task's result and action are published between schedulers. Pending tasks have shared counts from creation.
+pub unsafe fn task_result(o: O) -> O {
+    unsafe { AtomicPtr::from_ptr(cell_val(o)).load(Ordering::Acquire) }
+}
+
+pub unsafe fn task_publish(o: O, value: O) {
+    unsafe { AtomicPtr::from_ptr(cell_val(o)).store(value, Ordering::Release); }
+}
+
+pub unsafe fn task_try_publish(o: O, value: O) -> bool {
+    unsafe { AtomicPtr::from_ptr(cell_val(o)).compare_exchange(ptr::null_mut(), value, Ordering::AcqRel, Ordering::Acquire).is_ok() }
+}
+
+pub unsafe fn task_action(o: O) -> O {
+    unsafe { AtomicPtr::from_ptr(cell_fun(o)).load(Ordering::Acquire) }
+}
+
+pub unsafe fn task_replace_action(o: O, value: O) -> O {
+    unsafe { AtomicPtr::from_ptr(cell_fun(o)).swap(value, Ordering::AcqRel) }
+}
+
+/// A pending task's context word holds its owning runtime and whether another runtime can observe its completion.
+unsafe fn task_owner_word(o: O) -> *mut AtomicUsize {
+    unsafe { (o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut AtomicUsize }
+}
+
+pub unsafe fn task_owner(o: O) -> usize {
+    unsafe { (*task_owner_word(o)).load(Ordering::Acquire) >> 1 }
+}
+
+pub unsafe fn task_observe(o: O) {
+    unsafe { (*task_owner_word(o)).fetch_or(1, Ordering::Release); }
+}
+
+pub unsafe fn task_has_foreign_observer(o: O) -> bool {
+    unsafe { (*task_owner_word(o)).load(Ordering::Acquire) & 1 != 0 }
+}
+
 /// Read a thunk's published value. Once a thunk has a value, it owns it for the remainder of its lifetime.
 pub unsafe fn thunk_value(o: O) -> O {
     unsafe {
@@ -1052,7 +1090,7 @@ impl<T> PublishedObj<T> {
     /// # Safety
     /// The caller owns every positive-count object that marking visits. All reachable
     /// host payloads and closures must be meaningful on the receiver and safe to drop
-    /// there. Pending tasks and promises belong to the creating scheduler.
+    /// there. A pending task's result can be awaited by another runtime.
     pub unsafe fn new(object: Obj<T>) -> Self {
         mark_mt(object.borrow().raw());
         Self(object)
@@ -1303,6 +1341,7 @@ impl<'a> Ref<'a> {
         unsafe {
             let value = match tag(self.0) {
                 THUNK => thunk_value(self.0),
+                TASK => task_result(self.0),
                 REF => {
                     assert!(!shared_ref(self.0), "a shared reference requires an owning read");
                     *cell_val(self.0)
@@ -1470,13 +1509,30 @@ pub unsafe fn sole_reference(o: O) -> bool {
 /// Share `o` and everything it reaches between threads (`lean_mark_mt`): their counts become atomic. The traversal
 /// stops at persistent objects and at objects already shared. The calling thread owns every object it marks, and
 /// publishes `o` to another thread only after marking it, through a release/acquire handoff. Reference cells
-/// synchronize access to their payloads and thunks publish their evaluation once. Promises and unfinished tasks
-/// belong to one scheduler.
+/// synchronize access to their payloads and thunks publish their evaluation once. Pending tasks already have shared
+/// counts; a promise's result task is shared from creation.
 /// An `EXTERNAL_FIELDS` object's carried tag and
 /// fields are a cache its host fills, borrowed from the host's tables, so a shared one carries none: native code asks
 /// the host of the thread it runs on.
-pub fn mark_mt(o: O) {
-    if is_scalar(o) || o.is_null() || unsafe { ref_count(o) <= 0 } { return; }
+pub fn mark_mt(o: O) { mark_mt_inner(o, true); }
+
+/// A task's action may run on another thread, but its references are not published as results.
+pub fn mark_mt_task_action(o: O) { mark_mt_inner(o, false); }
+
+fn mark_mt_inner(o: O, observe_tasks: bool) {
+    if is_scalar(o) || o.is_null() { return; }
+    if unsafe { ref_count(o) <= 0 } {
+        if observe_tasks && unsafe { ref_count(o) < 0 } {
+            unsafe {
+                if tag(o) == TASK && task_result(o).is_null() { task_observe(o); }
+                if tag(o) == PROMISE {
+                    let task = *cell_val(o);
+                    if task_result(task).is_null() { task_observe(task); }
+                }
+            }
+        }
+        return;
+    }
     let mut todo = vec![o];
     while let Some(o) = todo.pop() {
         if is_scalar(o) || o.is_null() {
@@ -1485,12 +1541,22 @@ pub fn mark_mt(o: O) {
         unsafe {
             let count = ref_count(o);
             if count <= 0 {
+                if observe_tasks && count < 0 {
+                    if tag(o) == TASK && task_result(o).is_null() { task_observe(o); }
+                    if tag(o) == PROMISE {
+                        let task = *cell_val(o);
+                        if task_result(task).is_null() { task_observe(task); }
+                    }
+                }
                 continue;
             }
             match (*o).tag {
                 REF | THUNK => set_cell_context(o, ESCAPED_CONTEXT),
-                PROMISE => panic!("mark_mt: a promise belongs to its scheduler"),
-                TASK if (*cell_val(o)).is_null() => panic!("mark_mt: an unfinished task belongs to its scheduler"),
+                PROMISE if observe_tasks => {
+                    let task = *cell_val(o);
+                    if task_result(task).is_null() { task_observe(task); }
+                }
+                TASK if task_result(o).is_null() => panic!("mark_mt: an unfinished task belongs to its scheduler"),
                 EXTERNAL => retire_external_fields(o),
                 _ => {}
             }
@@ -1557,7 +1623,11 @@ pub unsafe fn children(o: O, out: &mut Vec<O>) {
                 }
                 REF if shared_ref(o) => {}
                 THUNK if ref_count(o) <= 0 => out.push(thunk_value(o)),
-                PROMISE | REF | THUNK | TASK => {
+                TASK => {
+                    out.push(task_result(o));
+                    out.push(task_action(o));
+                }
+                PROMISE | REF | THUNK => {
                     out.push(*cell_val(o));
                     out.push(*cell_fun(o));
                 }
@@ -1658,13 +1728,13 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
                 PROMISE | REF | THUNK | TASK => {
                     if t == PROMISE {
                         let task = *cell_val(o);
-                        if (*cell_val(task)).is_null() {
-                            *cell_val(task) = bx(0);
+                        if task_try_publish(task, bx(0)) {
                             DROPPED_PROMISES.with(|d| d.borrow_mut().push(task as usize));
+                            crate::tasks::notify_shared_completion();
                         }
                     }
-                    rel(*cell_val(o), todo);
-                    rel(*cell_fun(o), todo);
+                    rel(if t == TASK { task_result(o) } else { *cell_val(o) }, todo);
+                    rel(if t == TASK { task_action(o) } else { *cell_fun(o) }, todo);
                 }
                 _ => {}
             }
@@ -2105,13 +2175,14 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "belongs to its scheduler")]
-    fn marking_refuses_a_pending_promise() {
+    fn marking_a_promise_keeps_its_pending_task_shared() {
         unsafe {
-            let cell = alloc_ctor(0, 0, 8);
-            (*cell).tag = PROMISE;
-            *cell_val(cell) = bx(0);
-            mark_mt(cell);
+            let task = alloc_cell(TASK, std::ptr::null_mut(), bx(0));
+            (*task).rc = -1;
+            let promise = alloc_cell(PROMISE, task, bx(0));
+            mark_mt(promise);
+            assert_eq!((ref_count(promise), ref_count(task)), (-1, -1));
+            dec(promise);
         }
     }
 

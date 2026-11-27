@@ -212,6 +212,12 @@ fn async_steps_report_after_their_command() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
 }
 
+/// Parallel tactic suggestions can share pending task results through references across runtimes.
+#[test]
+fn parallel_tactic_suggestions_share_pending_tasks() {
+    check_project(&[("CompPoly", include_str!("fixtures/parallel_tactic_pending_tasks.lean"))]);
+}
+
 /// A goal a task closes stays closed when Lean code runs a `MetaM` on a fresh metavariable context before or after
 /// the task and then restores the task's state (`try?` with `exact?` indexing the module's constants).
 #[test]

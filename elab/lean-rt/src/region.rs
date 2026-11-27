@@ -290,6 +290,8 @@ impl Compactor {
                             value
                         } else if t == THUNK {
                             thunk_value(o)
+                        } else if t == TASK {
+                            task_result(o)
                         } else {
                             *cell_val(o)
                         };
