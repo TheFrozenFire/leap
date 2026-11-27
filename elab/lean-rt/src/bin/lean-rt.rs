@@ -77,13 +77,12 @@ fn main() {
     let rest = &args[3..];
     let split = rest.iter().position(|a| a == "--").unwrap_or(rest.len());
     let roots: Vec<O> = rest[..split].iter().map(|m| mk_name(m)).collect();
-    let mut im = Images::new(search);
     let t = std::time::Instant::now();
-    im.load(&roots, &mut |_| None).unwrap_or_else(|e| panic!("{e}"));
+    let im = Images::imported(search, &roots, &mut |_| None).unwrap_or_else(|e| panic!("{e}"));
     let mut decls = 0;
     let mut externs = 0;
     let mut by_name = std::collections::HashMap::new();
-    for m in &im.modules {
+    for m in im.modules() {
         if let Some(ds) = Images::entries(m.ir.root, "Lean.IR.declMapExt") {
             for i in 0..unsafe { array_size(ds) } {
                 let d = unsafe { array_get(ds, i) };
@@ -95,9 +94,9 @@ fn main() {
             }
         }
     }
-    eprintln!("{} modules, {decls} IR declarations ({externs} extern) in {:?}", im.modules.len(), t.elapsed());
+    eprintln!("{} modules, {decls} IR declarations ({externs} extern) in {:?}", im.modules().len(), t.elapsed());
     if args[1] == "entries" {
-        let i = im.modules.len() - 1;
+        let i = im.modules().len() - 1;
         let show = |root: O, what: &str| unsafe {
             let es = ctor_get(root, 4);
             for k in 0..array_size(es) {
@@ -105,7 +104,7 @@ fn main() {
                 println!("{what} {} {}", name_string(ctor_get(p, 0)), array_size(ctor_get(p, 1)));
             }
         };
-        show(im.modules[i].ir.root, "ir");
+        show(im.modules()[i].ir.root, "ir");
         let parts = im.olean(i).unwrap();
         for (k, p) in parts.iter().enumerate() {
             show(p.root, ["olean", "server", "private"][k]);

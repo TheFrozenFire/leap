@@ -82,7 +82,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
         return Ok(a.clone());
     }
     let changed = super::env::changed_overlay_extensions(rt, env0.0, env)?;
-    let names: Vec<O> = changed.iter().map(|&(_, n, _)| { inc(n); n }).collect();
+    let names: Vec<O> = changed.iter().map(|(_, n, _)| { inc(n.0); n.0 }).collect();
     let names = lean_rt::prims::array::mk_array(&names);
     let since = rt.elab().command_records;
     let recent = super::env::recent_entries(rt, since, env);

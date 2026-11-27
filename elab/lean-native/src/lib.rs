@@ -42,7 +42,7 @@ pub fn build_env(images: &Images, image_hash: &dyn Fn(&str, &Path) -> Result<[u8
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let id = compiler_id();
     let bin = tools();
-    let modules: Vec<(String, O, std::path::PathBuf, (usize, usize), Vec<O>)> = images.modules.iter().filter_map(|m| {
+    let modules: Vec<(String, O, std::path::PathBuf, (usize, usize), Vec<O>)> = images.modules().iter().filter_map(|m| {
         let decls = Images::entries(m.ir.root, "Lean.IR.declMapExt")?;
         let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|i| unsafe { array_get(decls, i) }).collect();
         (!decls.is_empty()).then(|| (name_string(m.name), m.name, m.path.clone(), (m.ir.begin, m.ir.size), decls))
