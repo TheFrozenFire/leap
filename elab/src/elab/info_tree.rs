@@ -8,7 +8,7 @@
 use super::{Elab, R};
 use crate::core::Core;
 use crate::expr::{E, Expr};
-use crate::meta::Ctx;
+use crate::meta::{Ctx, Ex};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use lean_rt::obj::{O, dec};
@@ -357,6 +357,7 @@ impl<C: Core> Elab<C> {
         let (stx, output) = (stx.clone(), output.clone());
         self.term_reader.expansions.push_back((stx.clone(), output.clone()));
         let r = self.with_info_tree_context(f, |me, cs| Tree::Node(Info::MacroExpansion { lctx: me.m.lctx(), stx, output }, cs));
+        let r = self.add_macro_stack(r);
         self.term_reader.expansions.pop_back();
         r
     }
@@ -366,8 +367,34 @@ impl<C: Core> Elab<C> {
     pub(crate) fn with_macro_stack_entry<T>(&mut self, stx: &Syntax, output: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.term_reader.expansions.push_back((stx.clone(), output.clone()));
         let r = f(self);
+        let r = self.add_macro_stack(r);
         self.term_reader.expansions.pop_back();
         r
+    }
+
+    /// The error contexts' `addMacroStack` under `pp.macroStack`: an error thrown under macro expansions gets the
+    /// innermost expansion's result and each expansion's syntax, innermost first. The error gets the stack it was
+    /// thrown under once, where it leaves the innermost expansion or where it is logged inside it.
+    pub(crate) fn add_macro_stack<T>(&mut self, r: R<T>) -> R<T> {
+        use crate::meta::msg_data::MsgData;
+        match r {
+            Err(Ex::Error(e)) if self.m.opts().pp_macro_stack && !e.has_macro_stack() && !self.term_reader.expansions.is_empty() => {
+                let reference = e.reference().cloned();
+                let stack: Vec<(Syntax, Syntax)> = self.term_reader.expansions.iter().rev().cloned().collect();
+                let indent = |m: MsgData| MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, m])));
+                let top = stack[0].1.clone();
+                let mut parts = vec![MsgData::Captured(e), MsgData::Line, "with resulting expansion".into(), indent(MsgData::Syntax(top))];
+                for (before, _) in stack {
+                    parts.extend([MsgData::Line, "while expanding".into(), indent(MsgData::Syntax(before))]);
+                }
+                let mut msg = self.msg(MsgData::Compose(parts)).with_macro_stack();
+                if let Some(reference) = reference {
+                    msg.set_ref(&reference);
+                }
+                Err(Ex::Error(msg))
+            }
+            r => r,
+        }
     }
 
     /// `isTacticOrPostponedHole?`: the metavariable `e` is when a tactic block or a postponed term fills it later.
