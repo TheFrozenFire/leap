@@ -725,7 +725,7 @@ pub struct Exts {
     checked_env: Option<CheckedEnvironment>,
     /// The environment layers of native work Lean code entered that took records Lean code can still drop, each
     /// with the constants epoch of the Lean environment it is in (`bind_record_layer`).
-    record_layers: Shared<Vec<(RecordLayer, usize)>>,
+    record_layers: Shared<Vec<BoundRecordLayer>>,
     /// The last layer made, and the last one whose records are the module's (`settle_record_layers`).
     last_record_layer: RecordLayer,
     settled_record_layer: RecordLayer,
@@ -2443,7 +2443,15 @@ pub(super) fn new_record_layer<C: Core>(rt: &mut Rt<H<C>>) -> RecordLayer {
 
 /// The records of `layer` are in the Lean environments at constants epoch `epoch`.
 pub(super) fn bind_record_layer_at<C: Core>(rt: &mut Rt<H<C>>, layer: RecordLayer, epoch: usize) {
-    rt.host.exts.record_layers.push((layer, epoch));
+    rt.host.exts.record_layers.push(BoundRecordLayer { layer, epoch, caller: None });
+}
+
+/// A committed record layer and the Core state that can replace its environment while a frame is running.
+#[derive(Clone)]
+struct BoundRecordLayer {
+    layer: RecordLayer,
+    epoch: usize,
+    caller: Option<State>,
 }
 
 /// Native work for the Lean caller with the Core state reference `state_ref` took records in `layer`: a new constants
@@ -2453,21 +2461,26 @@ pub(super) fn bind_record_layer<C: Core>(rt: &mut Rt<H<C>>, layer: RecordLayer, 
     let module = rt.elab().module;
     let epoch = rt.host.exts.enter_constants_epoch(module, parent, &[]);
     set_state_epoch(rt, state_ref, epoch);
-    bind_record_layer_at(rt, layer, epoch);
+    rt.host.exts.record_layers.push(BoundRecordLayer { layer, epoch, caller: Some(State::retain(state_ref)) });
 }
 
-/// The layers bound after constants epoch `epoch0` that environment `env` (borrowed) does not see, each with the epoch
-/// it was bound at: Lean code went back to an environment before them. They leave the registry.
-pub(super) fn unseen_record_layers<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> Vec<(RecordLayer, usize)> {
+/// The layers in `scope` that environment `env` (borrowed) does not see, each with its binding epoch.
+/// They leave the registry.
+pub(super) fn unseen_record_layers<C: Core>(rt: &mut Rt<H<C>>, env: O, scope: super::layers::Discard) -> Vec<(RecordLayer, usize)> {
     if rt.host.exts.record_layers.is_empty() {
         return Vec::new();
     }
     let seen = env_epoch(env);
     let exts = &rt.host.exts;
-    let unseen = |&(_, epoch): &(RecordLayer, usize)| epoch > epoch0 && !exts.sees_epoch(seen, epoch);
-    let dropped: Vec<(RecordLayer, usize)> = exts.record_layers.iter().filter(|b| unseen(b)).copied().collect();
+    let selected = |b: &BoundRecordLayer| match scope {
+        super::layers::Discard::After(epoch) => b.epoch > epoch,
+        super::layers::Discard::Caller(state) => b.caller.as_ref().is_some_and(|caller| caller.0 == state),
+    };
+    let dropped: Vec<_> = exts.record_layers.iter()
+        .filter(|b| selected(b) && !exts.sees_epoch(seen, b.epoch))
+        .map(|b| (b.layer, b.epoch)).collect();
     if !dropped.is_empty() {
-        rt.host.exts.record_layers.retain(|b| !dropped.contains(b));
+        rt.host.exts.record_layers.retain(|b| !dropped.contains(&(b.layer, b.epoch)));
     }
     dropped
 }
@@ -6355,7 +6368,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         // does not see its constants (`enter_caller`).
         select_constants_epoch(rt, env);
         if env_epoch(env) != rt.host.exts.epoch() {
-            super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
+            super::layers::drop_unseen(rt, env, super::layers::Discard::After(0)).map_err(lean_rt::interp::Trap)?;
         }
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.

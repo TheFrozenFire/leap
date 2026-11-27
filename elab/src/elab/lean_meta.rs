@@ -2328,7 +2328,7 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// (`layers`), as with the environment that had them.
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
     forget_unseen_constants(rt, epoch0, env)?;
-    layers::drop_unseen(rt, epoch0, env)
+    layers::drop_unseen(rt, env, layers::Discard::After(epoch0))
 }
 
 /// Native work for Lean code whose Core state reference is `state` (borrowed) begins: the engine sees the module's

@@ -30,7 +30,7 @@ pub(super) fn prepare_caller<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<bool> {
     if !env::engine_environment(env) {
         return Ok(false);
     }
-    drop_unseen(rt, 0, env).map_err(Trap)?;
+    drop_unseen(rt, env, Discard::Caller(state)).map_err(Trap)?;
     Ok(true)
 }
 
@@ -59,9 +59,16 @@ pub(super) fn leave_into<C: Core>(rt: &mut Rt<H<C>>, entered: Entered, state_ref
     }
 }
 
-/// Drop the records of the layers bound after constants epoch `epoch0` that environment `env` (borrowed) does not see.
-pub(super) fn drop_unseen<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    let layers = env::unseen_record_layers(rt, epoch0, env);
+pub(super) enum Discard {
+    /// A writable frame is selecting the environment it leaves.
+    After(usize),
+    /// A callback may read a saved environment in its own Core state. It can discard only its own state's records.
+    Caller(O),
+}
+
+/// Drop the records of the selected layers that environment `env` (borrowed) does not see.
+pub(super) fn drop_unseen<C: Core>(rt: &mut Rt<H<C>>, env: O, scope: Discard) -> Result<(), String> {
+    let layers = env::unseen_record_layers(rt, env, scope);
     if layers.is_empty() {
         return Ok(());
     }
