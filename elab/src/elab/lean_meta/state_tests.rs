@@ -73,9 +73,8 @@ fn check_goal_tags() {
     let base = initial(rt, &[]).unwrap().into_raw();
     let f = rt.host.sync.f;
     let lctx = lean_lctx(rt, elab.m.lctx()).unwrap().into_raw();
-    let insts = lean_insts(rt, elab.m.lctx()).unwrap();
+    let insts = lean_insts(rt, elab.m.lctx()).unwrap().into_raw();
     inc(base);
-    inc(insts);
     let ty_obj = expr(&mut rt.host, ty).into_raw();
     let fresh = call(rt, f.add_mvar_decl, &[base as u64, name as u64, tag as u64, lctx as u64, insts as u64, ty_obj as u64, kind_byte(MKind::SyntheticOpaque), bx(0) as u64]).unwrap();
     sync(rt, fresh).unwrap();
@@ -598,7 +597,7 @@ fn check_native_updates() {
     let f = rt.host.sync.f;
     let base = initial(rt, &[]).unwrap().into_raw();
     let lctx = lean_lctx(rt, elab.m.lctx()).unwrap().into_raw();
-    let insts = lean_insts(rt, elab.m.lctx()).unwrap();
+    let insts = lean_insts(rt, elab.m.lctx()).unwrap().into_raw();
     let ty = expr(&mut rt.host, elab.m.st.prop()).into_raw();
     let level = super::super::handles::level(&mut rt.host, crate::level::Level(0)).into_raw();
     let (mut lean, mut native) = (base, base);

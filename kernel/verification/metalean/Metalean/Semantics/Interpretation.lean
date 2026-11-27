@@ -31,7 +31,7 @@ noncomputable def rawInterpret (Γ₁ : CtxCat E ℓ) : Expr ζ ℓ Γ₁.as.len
   | .const (kind := .opaque) _ _ => ⊥
   | .ind η s ls ps is =>
       ⨆ h : IndTyping Γ₁ η s ls ps is,
-        ⨆ _hB : InductiveWF E (E.get η).block,
+        ⨆ _hB : InductiveWF E η,
           RawFamily.ind h.code fun c =>
             RawFamily.closedApps
               (rawInterpret (CtxCat.nil E ℓ) ((E.get η).block.ctorTypeFn s c){ls})
@@ -126,16 +126,17 @@ variable {l}
 
 section
 
-variable {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
+variable {ι : IndSig} {η : Head ζ (.inductive ι)} {s₀ : Fin ι.nsorts} {c : Fin (ι.nctors s₀)}
+  {s : ι.SortIdx}
   {ls : Fin ι.nlevels → Level ℓ} {ps : Fin ι.nparams → Expr ζ ℓ Γ₁.as.len}
-  {ms : Fin ι.nsorts → Expr ζ ℓ Γ₁.as.len}
-  {mins : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ ℓ Γ₁.as.len}
-  {is : Fin (ι.nindices s) → Expr ζ ℓ Γ₁.as.len} {maj : Expr ζ ℓ Γ₁.as.len}
-  {fds : Fin (ι.ctors s c).nfields → Expr ζ ℓ Γ₁.as.len}
-  {recFds : Fin (ι.ctors s c).nrecFields → Expr ζ ℓ Γ₁.as.len}
+  {ms : ι.SortIdx → Expr ζ ℓ Γ₁.as.len}
+  {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ Γ₁.as.len}
+  {is : Fin (ι.allNindices s) → Expr ζ ℓ Γ₁.as.len} {maj : Expr ζ ℓ Γ₁.as.len}
+  {fds : Fin (ι.ctors s₀ c).nfields → Expr ζ ℓ Γ₁.as.len}
+  {recFds : Fin (ι.ctors s₀ c).nrecFields → Expr ζ ℓ Γ₁.as.len}
 
 theorem rawInterpret_ctor_prop (hrel : Level.rel (E.get η).block.level{ls} = false) :
-    rawInterpret D Γ₁ (.ctor η s c ls ps fds recFds) = ⊥ := by
+    rawInterpret D Γ₁ (.ctor η s₀ c ls ps fds recFds) = ⊥ := by
   rw [rawInterpret, hrel]
 
 theorem rawInterpret_recr_prop (hrel : l.rel = false) :
@@ -183,7 +184,7 @@ theorem rawInterpret_forallE
 theorem rawInterpret_ind_typed {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts}
     {ls : Fin ι.nlevels → Level ℓ} {ps : Fin ι.nparams → Expr ζ ℓ Γ₁.as.len}
     {is : Fin (ι.nindices s) → Expr ζ ℓ Γ₁.as.len} (h : IndTyping Γ₁ η s ls ps is)
-    (hB : InductiveWF E (E.get η).block) :
+    (hB : InductiveWF E η) :
     rawInterpret D Γ₁ (.ind η s ls ps is) =
       RawFamily.ind h.code fun c =>
         RawFamily.closedApps
@@ -207,11 +208,11 @@ noncomputable abbrev recursor {ι : IndSig} {η : Head ζ (.inductive ι)} {ls :
     {l : Level ℓ} (hd : RecDecl E η ls l) : RecApprox E ℓ ι :=
   recursorWith D (fun Γ₁ e _ => rawInterpret D Γ₁ e) hd
 
-theorem rawInterpret_recr {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts}
+theorem rawInterpret_recr {ι : IndSig} {η : Head ζ (.inductive ι)} {s : ι.SortIdx}
     {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ} {ps : Fin ι.nparams → Expr ζ ℓ Γ₁.as.len}
-    {ms : Fin ι.nsorts → Expr ζ ℓ Γ₁.as.len}
-    {mins : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ ℓ Γ₁.as.len}
-    {is : Fin (ι.nindices s) → Expr ζ ℓ Γ₁.as.len} {maj : Expr ζ ℓ Γ₁.as.len}
+    {ms : ι.SortIdx → Expr ζ ℓ Γ₁.as.len}
+    {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ Γ₁.as.len}
+    {is : Fin (ι.allNindices s) → Expr ζ ℓ Γ₁.as.len} {maj : Expr ζ ℓ Γ₁.as.len}
     (h : RecTyping Γ₁ η s ls l ps ms mins is maj) (hrel : l.rel = true) :
     rawInterpret D Γ₁ (.recr η s ls l ps ms mins is maj) =
       RawFamily.closedApps (recursor D h.toRecDecl s) (fun v => Tm.label Γ₁.as (h.recrHom.typed v))

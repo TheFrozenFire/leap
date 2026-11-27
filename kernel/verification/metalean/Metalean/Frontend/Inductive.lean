@@ -78,15 +78,15 @@ structure CtorShape (nsorts : Nat) where
   recs : List (RecField nsorts)
   resultIndices : List Export.Expr
 
-def CtorShape.toSig (shape : CtorShape nsorts) : CtorSig nsorts where
+def CtorShape.toSig (shape : CtorShape nsorts) : CtorSig nsorts 0 where
   nfields := shape.ords.length
   nrecFields := shape.recs.length
   recursiveArity r := (shape.recs[r.val]'r.isLt).bindersRev.length
-  recursiveTarget r := (shape.recs[r.val]'r.isLt).target
+  recursiveTarget r := .inl (shape.recs[r.val]'r.isLt).target
 
-def CtorShape.toSigCached (shape : CtorShape nsorts) : CtorSig nsorts :=
+def CtorShape.toSigCached (shape : CtorShape nsorts) : CtorSig nsorts 0 :=
   let arity := (shape.recs.map (·.bindersRev.length)).toArray
-  let target := (shape.recs.map (·.target)).toArray
+  let target := (shape.recs.map (fun r => Sum.inl r.target)).toArray
   { nfields := shape.ords.length
     nrecFields := shape.recs.length
     recursiveArity := fun r => arity[r.val]'(by simp [arity])
@@ -170,28 +170,38 @@ def indSigOf (nlevels nparams nsorts : Nat) (sd : Fin nsorts → SortData nsorts
   nlevels := nlevels
   nparams := nparams
   nsorts := nsorts
+  nnested := 0
   nindices s := (sd s).indicesRev.length
   nctors s := (sd s).shapes.length
   ctors s c := ((sd s).shapes[c.val]'c.isLt).toSig
+  auxNindices := Fin.elim0
+  auxNctors := Fin.elim0
+  auxCtors a := Fin.elim0 a
 
 def indSigOfCached (nlevels nparams nsorts : Nat) (sd : Fin nsorts → SortData nsorts) : IndSig :=
   let nindices := Array.ofFn fun s => (sd s).indicesRev.length
   let ctors := Array.ofFn fun s => ((sd s).shapes.map CtorShape.toSig).toArray
-  { nlevels, nparams, nsorts
+  { nlevels, nparams, nsorts, nnested := 0
     nindices := fun s => nindices[s.val]'(by simp [nindices])
     nctors := fun s => (ctors[s.val]'(by simp [ctors])).size
-    ctors := fun s c => (ctors[s.val]'(by simp [ctors]))[c.val]'c.isLt }
+    ctors := fun s c => (ctors[s.val]'(by simp [ctors]))[c.val]'c.isLt
+    auxNindices := Fin.elim0
+    auxNctors := Fin.elim0
+    auxCtors := fun a => Fin.elim0 a }
 
 @[csimp] theorem indSigOf_eq_cached : @indSigOf = @indSigOfCached := by
   funext nlevels nparams nsorts sd
-  simp! [indSigOf, indSigOfCached]
-  apply Function.hfunext rfl
-  intro s₁ s₂ hs
-  cases hs
-  apply Function.hfunext (by simp)
-  intro c₁ c₂ hc
-  have hc' : c₁.val = c₂.val := (Fin.heq_ext_iff (by simp)).mp hc
-  simp [hc']
+  unfold indSigOf indSigOfCached
+  congr 1
+  · funext s; simp
+  · funext s; simp
+  · apply Function.hfunext rfl
+    intro s₁ s₂ hs
+    cases hs
+    apply Function.hfunext (by simp)
+    intro c₁ c₂ hc
+    have hc' : c₁.val = c₂.val := (Fin.heq_ext_iff (by simp)).mp hc
+    simp [hc']
 
 structure BlockResult (P : IndSig → Type) where
   ι : IndSig
@@ -220,11 +230,12 @@ def buildFrom {m : Nat} (base : Ctx ζ lps.length 0 m) (ρ : Scope m) :
 def preRecField (nparams : Nat) (sd : Fin nsorts → SortData nsorts) (ords : List OrdField)
     (nfields : Nat) (Γ : Ctx ζ lps.length 0 (nparams + nfields)) (rf : RecField nsorts) :
     Except Failure (Metalean.RecField ζ (indSigOf lps.length nparams nsorts sd) nfields
-      rf.bindersRev.length rf.target) := do
+      rf.bindersRev.length (.inl rf.target)) := do
   let ρ := fieldScope ords nparams rf.leanPos (nparams + nfields)
   let telescope ← buildFrom leanElim E table lps project Γ ρ rf.bindersRev
   let is ← rf.indices.mapM (translate leanElim E table lps project (Γ ++ telescope) (ρ.pushN rf.bindersRev.length))
-  pure ⟨telescope, ← tupleOf (sd rf.target).indicesRev.length is⟩
+  let is' ← tupleOf (sd rf.target).indicesRev.length is
+  pure ⟨telescope, fun i => (is' i).map (.step .refl), fun _ => Expr.NoSelfCtorRecr.of_step⟩
 
 def ordinaryFields (nparams : Nat) (params : Ctx ζ lps.length 0 nparams)
     (shape : CtorShape nsorts) :
@@ -248,7 +259,7 @@ def preCtorOf (nparams : Nat) (params : Ctx ζ lps.length 0 nparams)
   let recursive : (r : Fin shape.recs.length) →
       Metalean.RecField ζ (indSigOf lps.length nparams nsorts sd) shape.ords.length
         (shape.recs[r.val]'r.isLt).bindersRev.length
-        (shape.recs[r.val]'r.isLt).target ←
+        (.inl (shape.recs[r.val]'r.isLt).target) ←
     Fin.mapM fun r =>
       preRecField leanElim E table lps project nparams sd shape.ords shape.ords.length (params ++ fields)
         (shape.recs[r.val]'r.isLt)
@@ -309,7 +320,7 @@ def analyzeBlock (leanElim : Bool) (E : Env ζ) (table : Table) (project : Proje
       preCtorOf leanElim E table lps project paramBindersRev.length params sd s ((sd s).shapes[c.val]'c.isLt)
   pure {
     ι := indSigOf lps.length paramBindersRev.length types.length sd
-    pre := { params, indices, level, ctors := preCtors }
+    pre := { params, indices, level, ctors := preCtors, auxSorts := fun a => Fin.elim0 a }
     sortNames := types.map (·.name)
     ctorNames := types.map (·.ctors)
     metaOrders := List.ofFn fun s : Fin types.length =>

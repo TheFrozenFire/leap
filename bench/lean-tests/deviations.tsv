@@ -11,3 +11,4 @@ elab/snapshotTree.lean	The language server's incremental snapshot tree, an inter
 elab/ack.lean	The kernel caches delta unfold results differently, so diagnostic unfold counts differ from stock Lean's.
 elab/due_to_metavariables.lean	The stuck typeclass and application mismatch diagnostics expose numeric metavariable IDs in `#guard_msgs`.
 elab/match1.lean	The unresolved pattern-variable diagnostic and recovered term expose numeric metavariable IDs in `#guard_msgs`.
+elab/isDefEqProjIssue.lean	A free variable outside a kernel query's local context is refused; stock answers when its conversion never reads the variable's type, which depends on the order our kernel compares terms in.
