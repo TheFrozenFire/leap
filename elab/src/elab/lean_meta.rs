@@ -158,6 +158,7 @@ pub struct HostFns {
     has_tag: u32,
     head_beta: u32,
     ematch: [u32; 9],
+    ematch_typed: Option<grind::EMatchFunctions>,
     grind_root: u32,
 }
 
@@ -1501,6 +1502,7 @@ impl<C: Core> Meta<C> {
                 "Lean.Meta.Grind.GenPatternInfo.assign?",
                 "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?",
             ].map(|n| fun(&mut rt, n)),
+            ematch_typed: Some(grind::EMatchFunctions::resolve(&mut rt)),
         };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.

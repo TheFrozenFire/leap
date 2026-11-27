@@ -1,5 +1,70 @@
 //! Lean core E-matching argument dispatch.
 use super::*;
+use lean_rt::typed::{Arg, Args, Fun, Param};
+use lean_rt::view::{Array, Bool, Nat, Prod};
+
+/// The ten borrowed GoalM context and state arguments after an E-matching function's own arguments.
+#[derive(Clone, Copy)]
+struct GoalArgs<'a> {
+    values: [Ref<'a>; 10],
+}
+
+trait WithGoal<'a>: Sized {
+    type Args: Args;
+    fn goal(self, context: GoalArgs<'a>) -> Self::Args;
+}
+
+macro_rules! with_goal {
+    ($($a:ident),*) => {
+        impl<'a, $($a: Arg),*> WithGoal<'a> for ($($a,)*) {
+            type Args = ($($a,)* Ref<'a>, Ref<'a>, Ref<'a>, Ref<'a>, Ref<'a>, Ref<'a>, Ref<'a>, Ref<'a>, Ref<'a>, Ref<'a>, Erased);
+            #[allow(non_snake_case)]
+            fn goal(self, context: GoalArgs<'a>) -> Self::Args {
+                let ($($a,)*) = self;
+                let [x0, x1, x2, x3, x4, x5, x6, x7, x8, x9] = context.values;
+                ($($a,)* x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, Erased)
+            }
+        }
+    };
+}
+with_goal!(A0, A1);
+with_goal!(A0, A1, A2);
+
+type GoalFn<A, T> = Fun<<A as WithGoal<'static>>::Args, Obj<IoResult<T>>>;
+
+/// Lean E-matching helpers, validated once when the meta image is loaded.
+#[derive(Clone, Copy)]
+pub(in crate::elab::lean_meta) struct Functions {
+    dontcare: Fun<(Ref<'static, lean::Expr>,), bool>,
+    ground: Fun<(Ref<'static, lean::Expr>,), Obj<Opt<lean::Expr>>>,
+    offset: Fun<(Ref<'static, lean::Expr>,), Obj<Opt<Prod<lean::Expr, Nat>>>>,
+    generated: Fun<(Ref<'static, lean::Expr>,), Obj<Opt<Prod<Any, lean::Expr>>>>,
+    save_source: GoalFn<(Obj<lean::GrindEMatchChoice>, Obj<lean::Expr>), lean::GrindEMatchChoice>,
+    assign: GoalFn<(Obj<lean::GrindEMatchChoice>, Obj<Nat>, Obj<lean::Expr>), Opt<lean::GrindEMatchChoice>>,
+    match_ground: GoalFn<(Obj<lean::Expr>, Obj<lean::Expr>), Bool>,
+    assign_generated: GoalFn<(Obj<Any>, Obj<lean::GrindEMatchChoice>, Obj<lean::Expr>), Opt<lean::GrindEMatchChoice>>,
+    match_arg: GoalFn<(Obj<lean::GrindEMatchChoice>, Obj<lean::Expr>, Obj<lean::Expr>), Opt<lean::GrindEMatchChoice>>,
+}
+
+impl Functions {
+    pub(in crate::elab::lean_meta) fn resolve<C: Core>(rt: &mut Rt<H<C>>) -> Self {
+        fn typed<C: Core, A: Args, T: Param>(rt: &mut Rt<H<C>>, name: &str) -> Fun<A, T> {
+            let f = super::super::fun(rt, name);
+            rt.typed_fn(f)
+        }
+        Self {
+            dontcare: typed(rt, "Lean.Meta.Grind.isPatternDontCare"),
+            ground: typed(rt, "Lean.Meta.Grind.groundPattern?"),
+            offset: typed(rt, "Lean.Meta.Grind.isOffsetPattern?"),
+            generated: typed(rt, "Lean.Meta.Grind.isGenPattern?"),
+            save_source: typed(rt, "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.saveSource"),
+            assign: typed(rt, "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign?"),
+            match_ground: typed(rt, "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern"),
+            assign_generated: typed(rt, "Lean.Meta.Grind.GenPatternInfo.assign?"),
+            match_arg: typed(rt, "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?"),
+        }
+    }
+}
 
 fn call<C: Core>(rt: &mut Rt<H<C>>, index: usize, values: &[u64], context: &[u64]) -> R<O> {
     let mut args = [0; 14];
