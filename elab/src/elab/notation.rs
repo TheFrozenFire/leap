@@ -494,12 +494,18 @@ impl<C: Core> Elab<C> {
     /// kind without elaborators, which `errToSorry` does not turn into `sorry`. `saved` is the state to postpone from;
     /// the expansion is elaborated with the term's `catch_postpone` and `implicit_lambda`, as `elabTermAux` passes them.
     pub(super) fn elab_term_without_builtin(&mut self, stx: &Syntax, expected: Option<Expr>, saved: Option<&super::app::ElabSaved<C>>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
+        let k = stx.kind();
         match self.lean_meta_expand_macro(stx) {
-            Some(Ok(x)) => return self.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda)),
+            // `withTermInfoContext' decl stx <| withMacroExpansion stx stxNew`.
+            Some(Ok(x)) => {
+                let el = super::info_tree::Elaborator::TermKind(k);
+                return self.with_term_info_context(el, stx, expected, |me| {
+                    me.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda))
+                });
+            }
             Some(Err(e)) => return Err(e),
             None => {}
         }
-        let k = stx.kind();
         let kind = if stx.is_ident() { self.m.st().names.of("ident") } else { k };
         let r = self.with_term_info_context(super::info_tree::Elaborator::TermKind(kind), stx, expected, |me| {
             match (me.lean_meta_term(stx, expected), saved) {
