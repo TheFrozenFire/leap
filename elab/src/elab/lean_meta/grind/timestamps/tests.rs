@@ -1,4 +1,9 @@
 use super::*;
+use lean_rt::interp::Own;
+
+unsafe fn unique(o: O) -> O {
+    unsafe { if is_exclusive(o) { o } else { let copy = copy_ctor(o); dec(o); copy } }
+}
 
 const E_NODE_MAP: usize = 1;
 const PARENTS: usize = 3;

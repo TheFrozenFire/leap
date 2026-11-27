@@ -157,7 +157,7 @@ pub(super) struct View {
     applied: Shared<Retained<(O, usize)>>,
     found: super::Found,
     checked_env: Option<CheckedEnvironment>,
-    record_layers: Shared<Vec<(crate::record::RecordLayer, usize)>>,
+    record_layers: Shared<Vec<super::BoundRecordLayer>>,
     layered_bases: Shared<FxHashMap<usize, (State, usize, usize)>>,
 }
 
