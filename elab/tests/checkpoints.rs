@@ -57,6 +57,11 @@ fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
 }
 
 #[test]
+fn native_simp_preserves_callback_import_dependencies() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_callback_import_dependencies.lean"))]);
+}
+
+#[test]
 fn runtime_pointer_sharing_references_floats_and_eval_errors() {
     for (module, source) in [
         ("CompPoly", include_str!("fixtures/runtime_sharecommon_state.lean")),
