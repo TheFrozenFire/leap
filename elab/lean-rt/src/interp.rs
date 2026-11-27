@@ -415,7 +415,9 @@ impl<H: Host> Clone for Fun<H> {
 struct ImportedFunctions<H: Host> {
     fns: Box<[Fun<H>]>,
     /// Imported names from heap declarations remain live for the directory's lifetime.
-    _held_names: Vec<Obj>,
+    held_names: Vec<Obj>,
+    /// Heads backed by heap declarations or directly decoded signatures.
+    shared_heads: Vec<u32>,
 }
 
 /// An imported function directory whose reachable Lean objects have shared reference counts.
@@ -434,18 +436,24 @@ pub struct Functions<H: Host> {
 }
 
 impl<H: Host> Functions<H> {
-    fn new() -> Self { Self { imported: std::sync::Arc::new(ImportedFunctions { fns: Box::default(), _held_names: Vec::new() }),
+    fn new() -> Self { Self { imported: std::sync::Arc::new(ImportedFunctions { fns: Box::default(), held_names: Vec::new(), shared_heads: Vec::new() }),
         changed: Vec::new(), added: Vec::new() } }
 
     pub(crate) fn finish_imports(&mut self) {
         debug_assert!(self.imported.fns.is_empty());
         let fns = std::mem::take(&mut self.added).into_boxed_slice();
-        let held_names = fns.iter().filter_map(|f| {
-            (!is_scalar(f.name) && unsafe { !is_persistent(f.name) })
-                .then(|| unsafe { Ref::from_raw(f.name) }.to_owned())
-        }).collect();
+        let mut held_names = Vec::new();
+        let mut shared_heads = Vec::new();
+        for (id, fun) in fns.iter().enumerate() {
+            if !is_scalar(fun.name) && unsafe { !is_persistent(fun.name) } {
+                held_names.push(unsafe { Ref::from_raw(fun.name) }.to_owned());
+            }
+            if fun.head.as_ref().is_some_and(Head::needs_sharing) {
+                shared_heads.push(id as u32);
+            }
+        }
         self.changed = (0..fns.len()).map(|_| None).collect();
-        self.imported = std::sync::Arc::new(ImportedFunctions { fns, _held_names: held_names });
+        self.imported = std::sync::Arc::new(ImportedFunctions { fns, held_names, shared_heads });
     }
 
     pub fn len(&self) -> usize { self.imported.fns.len() + self.added.len() }
@@ -457,11 +465,11 @@ impl<H: Host> Functions<H> {
     }
 
     fn share_imported(&self) -> SharedFunctions<H> {
-        for fun in self.imported.fns.iter() {
-            mark_mt(fun.name);
-            if let Some(head) = &fun.head {
-                head.mark_shared();
-            }
+        for name in &self.imported.held_names {
+            mark_mt(name.borrow().raw());
+        }
+        for &id in &self.imported.shared_heads {
+            self.imported.fns[id as usize].head.as_ref().unwrap().mark_shared();
         }
         SharedFunctions(self.imported.clone())
     }
