@@ -628,7 +628,7 @@ pub struct ZetaTrackSaved {
     caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64)]>,
+    infer_memo: Box<[(u32, u32, u64, bool)]>,
 }
 
 /// A custom unfolding predicate on definitions (`Meta::can_unfold_custom`), which the engine lends itself to for the
@@ -640,7 +640,7 @@ pub struct CanUnfoldSaved {
     p: Option<CanUnfold>,
     caches: Box<inst::Caches>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64)]>,
+    infer_memo: Box<[(u32, u32, u64, bool)]>,
 }
 
 /// The configuration and caches `exit_zeta_delta` restores.
@@ -1125,8 +1125,8 @@ fn empty_whnf_memo() -> Box<[(u32, u32, u64, Transparency)]> {
     unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
 }
 
-fn empty_infer_memo() -> Box<[(u32, u32, u64)]> {
-    // Every field is an integer and epoch zero is invalid.
+fn empty_infer_memo() -> Box<[(u32, u32, u64, bool)]> {
+    // Every field is an integer or a flag, and epoch zero is invalid.
     unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
 }
 
@@ -1312,7 +1312,7 @@ pub struct TaskCaches {
     caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
     whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64)]>,
+    infer_memo: Box<[(u32, u32, u64, bool)]>,
 }
 
 impl TaskRegisters {
@@ -1353,7 +1353,7 @@ pub struct SmartUnfoldingSaved {
 pub struct ViewState {
     caches: Box<inst::Caches>,
     whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64)]>,
+    infer_memo: Box<[(u32, u32, u64, bool)]>,
     dq: defeq::DefEqState,
     zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
     synth: Box<synth::State>,
@@ -1376,10 +1376,12 @@ pub enum View {
     Public,
 }
 
-/// The view `Meta::enter_view` left, and its `exporting`.
+/// The view `Meta::enter_view` or `Meta::enter_public_view` left, its `exporting` and whether it was in a public
+/// scope.
 pub struct ViewSaved {
     view: View,
     exporting: bool,
+    public_scope: bool,
 }
 
 /// How the engine's work for a Lean environment sees constants of the module that environment does not see as the
@@ -1398,6 +1400,9 @@ pub struct BranchState {
 pub struct Meta {
     /// The view in force.
     view: View,
+    /// In the native elaboration of an exposed body (`enter_public_view`): `exporting` decides between the public
+    /// view and the declaration's (`set_exporting`).
+    in_public_scope: bool,
     /// Look constants up in the module's exported view (`view` is `View::Exported`).
     exported_lookup: bool,
     /// Each view's reduction state while another is in force, with the stamp it was valid at: a later switch to the
@@ -1550,7 +1555,7 @@ pub struct Meta {
     /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
     whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
     /// Results of `infer` for terms with free variables or metavariables, valid in their epoch.
-    infer_memo: Box<[(u32, u32, u64)]>,
+    infer_memo: Box<[(u32, u32, u64, bool)]>,
     pub trace_tc: bool,
     pub trace_defeq: bool,
     pub trace_tc_stats: bool,
@@ -1670,6 +1675,7 @@ impl Meta {
         let mut m = Meta {
             exported_lookup: false,
             view: View::Declaration,
+            in_public_scope: false,
             stashed_views: [None, None, None],
             declaration_qlog: None,
             view_epoch: 0,
@@ -3128,7 +3134,9 @@ impl Meta {
             self.caches.defeq.clear();
             self.caches.defeq_closed.clear();
             self.caches.binding.clear();
+            self.caches.infer.clear();
             self.whnf_memo = empty_whnf_memo();
+            self.infer_memo = empty_infer_memo();
             self.dq.transient.clear();
             self.xcache.clear_answers();
             self.xcands.clear();
@@ -3341,7 +3349,7 @@ impl Meta {
         (r, self.exit_zeta_tracking(saved))
     }
     /// Fresh reduction caches (whnf, inference, defeq), returning the ones in force.
-    fn reset_reduction_caches(&mut self) -> (Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>, Box<[(u32, u32, u64)]>) {
+    fn reset_reduction_caches(&mut self) -> (Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>, Box<[(u32, u32, u64, bool)]>) {
         let ticks = self.caches.ticks;
         let caches = std::mem::take(&mut self.caches);
         self.caches.ticks = ticks;
@@ -3365,20 +3373,23 @@ impl Meta {
         if self.view == view || exported && !self.is_export_module() {
             return None;
         }
-        let saved = ViewSaved { view: self.view, exporting: self.exporting };
+        let saved = ViewSaved { view: self.view, exporting: self.exporting, public_scope: self.in_public_scope };
         self.switch_view(view);
         self.exporting = exported;
+        self.in_public_scope = false;
         Some(saved)
     }
 
-    /// Elaborate natively in a `module` file's public scope until `leave_view`: a definition whose body is not
-    /// exposed is seen as its axiom.
+    /// Elaborate natively in a `module` file's public scope until `leave_view`: while `exporting`, a definition whose
+    /// body is not exposed is seen as its axiom; leaving the exporting context (`withoutExporting`) puts the
+    /// declaration's view back in force until `exporting` is set again (`set_exporting`).
     pub fn enter_public_view(&mut self) -> Option<ViewSaved> {
-        if self.view == View::Public || !self.is_export_module() {
+        if self.in_public_scope || !self.is_export_module() {
             return None;
         }
-        let saved = ViewSaved { view: self.view, exporting: self.exporting };
-        self.switch_view(View::Public);
+        let saved = ViewSaved { view: self.view, exporting: self.exporting, public_scope: self.in_public_scope };
+        self.in_public_scope = true;
+        self.switch_view(if self.exporting { View::Public } else { View::Declaration });
         Some(saved)
     }
 
@@ -3387,20 +3398,33 @@ impl Meta {
         let Some(saved) = saved else { return };
         self.switch_view(saved.view);
         self.exporting = saved.exporting;
+        self.in_public_scope = saved.public_scope;
+    }
+
+    /// Lean's `setExporting`. In a public scope the view follows: the public view while exporting, the
+    /// declaration's otherwise.
+    pub fn set_exporting(&mut self, exporting: bool) {
+        self.exporting = exporting;
+        if self.in_public_scope {
+            self.switch_view(if exporting { View::Public } else { View::Declaration });
+        }
     }
 
     /// Put `view` in force. Each view has its own reduction state, kept while another is in force and taken up
-    /// again while what it depends on stays (`ViewStamp`); the replay log stays with the declaration's view.
+    /// again while what it depends on stays (`ViewStamp`); the replay log stays with the declaration's view. The
+    /// declaration's view and the public one share the instance synthesis state: synthesis unfolds at `instances`
+    /// transparency, where a definition whose body is not exposed does not unfold in either.
     fn switch_view(&mut self, view: View) {
         if self.view == view {
             return;
         }
+        let shared = matches!((self.view, view), (View::Declaration, View::Public) | (View::Public, View::Declaration));
         let stamp = self.view_stamp();
         let state = match self.stashed_views[view as usize].take() {
             Some((at, state)) if at == stamp => state,
-            _ => Box::new(self.fresh_view_state()),
+            _ => Box::new(self.fresh_view_state(shared)),
         };
-        let left = self.swap_view_state(state);
+        let left = self.swap_view_state(state, !shared);
         self.stashed_views[self.view as usize] = Some((stamp, left));
         if self.view == View::Declaration {
             self.declaration_qlog = self.qlog.take();
@@ -3418,26 +3442,35 @@ impl Meta {
             self.entries_version, settings)
     }
 
-    fn fresh_view_state(&self) -> ViewState {
+    /// A view's reduction state, before any reduction; with `shared`, its synthesis state is a placeholder, the shared
+    /// one staying in force.
+    fn fresh_view_state(&self, shared: bool) -> ViewState {
+        let (xcache, xcands) = if shared {
+            Default::default()
+        } else {
+            (self.xcache.environment(), self.xcands.environment(self.info.instances.len()))
+        };
         ViewState {
             caches: Default::default(), whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo(), dq: Default::default(),
-            zeta_stash: [None, None], synth: Default::default(), xcache: self.xcache.environment(),
-            xcands: self.xcands.environment(self.info.instances.len()),
+            zeta_stash: [None, None], synth: Default::default(), xcache, xcands,
         }
     }
 
     /// Put `state` in force, the caches' tick count and the synthesis depth going on: the state it replaced.
-    fn swap_view_state(&mut self, mut state: Box<ViewState>) -> Box<ViewState> {
+    /// Put `state` in force, its synthesis state with `instances`: the state it replaced.
+    fn swap_view_state(&mut self, mut state: Box<ViewState>, instances: bool) -> Box<ViewState> {
         std::mem::swap(&mut state.caches, &mut self.caches);
         std::mem::swap(&mut state.whnf_memo, &mut self.whnf_memo);
         std::mem::swap(&mut state.infer_memo, &mut self.infer_memo);
         std::mem::swap(&mut state.dq, &mut self.dq);
         std::mem::swap(&mut state.zeta_stash, &mut self.zeta_stash);
-        std::mem::swap(&mut state.synth, &mut self.synth);
-        std::mem::swap(&mut state.xcache, &mut self.xcache);
-        std::mem::swap(&mut state.xcands, &mut self.xcands);
         self.caches.ticks = state.caches.ticks;
-        self.synth.pending_depth = state.synth.pending_depth;
+        if instances {
+            std::mem::swap(&mut state.synth, &mut self.synth);
+            std::mem::swap(&mut state.xcache, &mut self.xcache);
+            std::mem::swap(&mut state.xcands, &mut self.xcands);
+            self.synth.pending_depth = state.synth.pending_depth;
+        }
         state
     }
     /// Record that `whnf` unfolded the let variable `x`, when tracked (`trackZetaDelta`), undone by `restore`.
