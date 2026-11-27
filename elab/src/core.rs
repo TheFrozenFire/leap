@@ -235,6 +235,8 @@ pub trait Core: 'static {
     fn trace_data(&mut self, class: crate::meta::trace::Class, data: crate::meta::msg_data::MsgData);
     /// Periodic checks of Lean's heartbeat budget and the native recursion stack.
     fn tick(&mut self) -> bool;
+    /// The same checks now: Lean's `checkSystem` where Lean calls it on every step.
+    fn check_system(&mut self) -> bool;
     /// The error of a heartbeat or recursion check at `site`.
     fn limit_error(&self, site: &str) -> crate::meta::Ex;
     /// `IO.getNumHeartbeats`, and the start of a command's heartbeat budget.
@@ -388,6 +390,9 @@ pub trait Core: 'static {
     fn recursion_depth(&self) -> RecursionDepth;
     /// Install the caller's recursion context and return the enclosing context.
     fn replace_recursion_depth(&mut self, depth: RecursionDepth) -> RecursionDepth;
+    /// The core heartbeat budget (`Core.Context.initHeartbeats` and `maxHeartbeats`, in heartbeats) replaced, the
+    /// earlier one returned: a Lean caller's, which `withCurrHeartbeats` may have restarted.
+    fn replace_core_budget(&mut self, budget: (u64, u64)) -> (u64, u64);
     fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
     fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
     /// Change the current depth without saving or restoring metavariable state.
@@ -1030,6 +1035,9 @@ impl Core for Meta {
     fn tick(&mut self) -> bool {
         Meta::tick(self)
     }
+    fn check_system(&mut self) -> bool {
+        Meta::check_system(self)
+    }
     fn limit_error(&self, site: &str) -> crate::meta::Ex {
         Meta::limit_error(self, site)
     }
@@ -1296,6 +1304,12 @@ impl Core for Meta {
     }
     fn replace_recursion_depth(&mut self, depth: RecursionDepth) -> RecursionDepth {
         std::mem::replace(&mut self.recursion_depth, depth)
+    }
+    fn replace_core_budget(&mut self, budget: (u64, u64)) -> (u64, u64) {
+        let outer = (self.hb.core_init, self.opts.max_heartbeats * 1000);
+        self.hb.core_init = budget.0;
+        self.opts.max_heartbeats = budget.1 / 1000;
+        outer
     }
     fn exit_depth(&mut self) {
         self.depth -= 1;
@@ -1724,7 +1738,7 @@ impl Core for Meta {
         self.exporting
     }
     fn set_exporting(&mut self, exporting: bool) {
-        self.exporting = exporting;
+        Meta::set_exporting(self, exporting)
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {
         Meta::visible_entry(self, m, n)
