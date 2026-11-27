@@ -649,6 +649,7 @@ inductive NativeMsg where
   | inlineExprTrailing (e : Expr)
   | level (l : Level)
   | exprList (es : Array Expr)
+  | exprDiff (before : String) (lhs : Expr) (between : String) (rhs : Expr)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -688,6 +689,10 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .inlineExprTrailing e => pure (Lean.inlineExprTrailing e)
   | .level l => pure (.ofLevel l)
   | .exprList es => pure (Lean.toMessageData es.toList)
+  | .exprDiff before lhs between rhs =>
+    pure <| MessageData.ofLazyM (es := #[lhs, rhs]) do
+      let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
+      return m!"{before}{indentExpr lhs}{between}{indentExpr rhs}"
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -814,6 +819,39 @@ def addMVarErrorInfos (s : Term.State) (infos : Array Term.MVarErrorInfo) (argNa
   { s with
     mvarErrorInfos := infos.foldl (fun l i => i :: l) s.mvarErrorInfos
     mvarArgNames := argNames.foldl (fun m (e, n) => m.insert e.mvarId! n) s.mvarArgNames }
+
+/-- A `let rec` function the native term elaborator registered (its `registerLetRecsToLift`): its attribute instances
+and its `Termination.suffix` as written, the number of parameters its value takes after the `:`. -/
+structure NativeLetRec where
+  ref : Syntax
+  fvar : Expr
+  attrs : Array Syntax
+  shortDeclName : Name
+  declName : Name
+  parentName? : Option Name
+  lctx : LocalContext
+  localInstances : LocalInstances
+  type : Expr
+  val : Expr
+  mvar : Expr
+  termination : Syntax
+  extraParams : Nat
+  binders : Syntax
+  docString? : Option Syntax
+
+/-- The `let rec` blocks `blocks` the native term elaborator registered as Lean code's `elabTerm` ran it, in
+registration order, in the term state, as `registerLetRecsToLift` adds them there for the caller's `elabMutualDef`. -/
+def registerNativeLetRecs (blocks : Array (Array NativeLetRec)) : TermElabM Unit := do
+  for block in blocks do
+    let toLift ← block.mapM fun r => do
+      let termination ← elabTerminationHints ⟨r.termination⟩
+      return ({
+        ref := r.ref, fvarId := r.fvar.fvarId!, attrs := ← r.attrs.mapM elabAttr, shortDeclName := r.shortDeclName
+        declName := r.declName, parentName? := r.parentName?, lctx := r.lctx, localInstances := r.localInstances
+        type := r.type, val := r.val, mvarId := r.mvar.mvarId!
+        termination := { termination with extraParams := r.extraParams }, binders := r.binders
+        docString? := r.docString?.map (⟨·⟩) } : Term.LetRecToLift)
+    modify fun s => { s with letRecsToLift := toLift.toList ++ s.letRecsToLift }
 
 def mvarErrorHole (mvar : Expr) (ref : Syntax) : Term.MVarErrorInfo :=
   { mvarId := mvar.mvarId!, ref, kind := .hole }
@@ -954,6 +992,9 @@ def postponedToArray (entries : PersistentArray Meta.PostponedEntry) : Array Met
   entries.toArray
 
 def coreReference (context : Core.Context) : Syntax := context.ref
+
+/-- `getCurrNamespace` of a Core reader: the namespace its names resolve in. -/
+def coreNamespace (context : Core.Context) : Name := context.currNamespace
 
 def FrameSpec.metaState (s : FrameSpec) : Meta.State :=
   { mctx := s.mctx, postponed := postponedFromArray s.postponed }
@@ -1483,23 +1524,6 @@ def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
     let stx ← withOptions (pp.mvars.set · false) <| PrettyPrinter.delab value
     pure (← PrettyPrinter.ppCategory `term stx).pretty
 
-def throwDefEqAttr (privateCheck : Bool) (lhs rhs : Expr) : MetaM Unit := do
-  let explanation := MessageData.ofLazyM (es := #[lhs, rhs]) do
-    let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
-    let msg := m!"Not a definitional equality: the left-hand side{indentExpr lhs}\nis \
-      not definitionally equal to the right-hand side{indentExpr rhs}"
-    if privateCheck then
-      return msg ++ .note m!"This theorem is exported from the current module. \
-        This requires that all definitions that need to be unfolded to prove this theorem must be exposed."
-    return msg
-  throwError explanation
-
-def throwInferredDefEqAttr (cause : MetaM Unit) (decl : Expr) : MetaM Unit := do
-  try cause
-  catch e =>
-    throwError m!"Theorem {decl.constName!} has a `rfl`-proof but could not be validated \
-      as a definitional equality:{indentD e.toMessageData}"
-
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
     (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
@@ -1511,19 +1535,6 @@ def throwAssumptionFailed (goal : Expr) : MetaM Unit := do
 def throwSubstInvalidEq (goal type : Expr) : MetaM Unit :=
   throwTacticEx `subst goal.mvarId!
     m!"invalid equality proof, it is not of the form (x = t) or (t = x){indentExpr type}"
-
-def throwChangeDefEq (pattern target : Expr) : MetaM Unit :=
-  throwError (MessageData.ofLazyM (es := #[pattern, target]) do
-    let (pattern, target) ← addPPExplicitToExposeDiff pattern target
-    Elab.Tactic.elabChangeDefaultError pattern target)
-
-def throwShowDefEq (many : Bool) (pattern target : Expr) : MetaM Unit :=
-  throwError (MessageData.ofLazyM (es := #[pattern, target]) do
-    let (pattern, target) ← addPPExplicitToExposeDiff pattern target
-    if many then
-      return m!"'show' tactic failed, no goals unify with the given pattern.\n\nIn the first goal, the pattern{indentExpr pattern}\nis not definitionally equal to the target{indentExpr target}\n(Errors for other goals omitted)"
-    else
-      return m!"'show' tactic failed, pattern{indentExpr pattern}\nis not definitionally equal to target{indentExpr target}")
 
 /-- The goals at the end of a tactic exception, in the active printing and naming context. -/
 def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
@@ -2168,15 +2179,18 @@ where
     | .str p s, acc => go p (Json.str s :: acc)
     | .num p k, acc => go p ((k : Json) :: acc)
 
+/-- A key as text; names are escaped component by component (`toStringWithSep`), with macro scopes too, so that
+the name reads back: `toString` leaves a name with macro scopes unescaped, a digit-only component of its module then
+reading as a number. -/
 def keyToString : DiscrTree.Key → String
-  | .const n a => s!"const:{n}:{a}"
+  | .const n a => s!"const:{n.toStringWithSep "." true}:{a}"
   | .fvar .. => "fvar"
   | .lit (.natVal v) => s!"lit:{v}"
   | .lit (.strVal v) => s!"lit:{v.quote}"
   | .star => "*"
   | .other => "other"
   | .arrow => "arrow"
-  | .proj s i n => s!"proj:{s}:{i}:{n}"
+  | .proj s i n => s!"proj:{s.toStringWithSep "." true}:{i}:{n}"
 
 abbrev InstanceLeafChange := Array String × Array (Name × Nat × Array Nat)
 
@@ -2724,7 +2738,8 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name]
+      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name,
+      Meta.coeDeclAttr.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -2937,8 +2952,7 @@ unsafe def addLocalReducibilityEntry (env : Environment) (entries : Array Record
       pure e
   return (reducibilityExtraExt.addLocalEntry env entry, reducibilityExtraExt.ext.toEnvExtension.idx)
 
-/-- Declaration `n` in a tag extension: `meta` (0), `noncomputable` (1), an auxiliary recursor (2), a constructor
-eliminator (3, `sparseCasesOnExt`), matcher-like (4), `defeq` (5) or `backward_defeq` (6). -/
+/-- Declaration `n` in a tag extension, in the order of the native bridge's `TAGS`. -/
 unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
   let ext := match kind with
     | 0 => metaExtName
@@ -2953,6 +2967,7 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 9 => Elab.Term.elabAsElim.ext.name
     | 10 => matchPatternAttr.ext.name
     | 11 => Elab.Term.elabWithoutExpectedTypeAttr.ext.name
+    | 13 => Meta.coeDeclAttr.ext.name
     | _ => Meta.recExt.name
   return #[recordEntry ext n]
 
@@ -3364,7 +3379,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
         out := out.push (record [("sparseCasesOn", nameToJson n), ("indName", nameToJson info.indName),
           ("majorPos", info.majorPos), ("arity", info.arity), ("ctors", toJson (info.insterestingCtors.map nameToJson))], entries)
   for (ext, key) in [(Elab.Term.elabAsElim.ext, "elabAsElim"),
-      (Elab.Term.elabWithoutExpectedTypeAttr.ext, "elabWithoutExpectedType")] do
+      (Elab.Term.elabWithoutExpectedTypeAttr.ext, "elabWithoutExpectedType"), (Meta.coeDeclAttr.ext, "coeDecl")] do
     if changed.contains ext.name then
       let old := ext.getState env₀
       for n in (ext.getState env).toList do
@@ -3792,23 +3807,16 @@ def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.Comm
           Term.processDefDeriving view decl
 
 open Language in
-/-- Lean's `compileDecls`, the compilation run where it is called. Under `Elab.async` Lean runs it in a task of its
-own (`wrapAsyncAsSnapshot`, on a branch of the environment whose result `promiseChecked` gives the readers that wait
-for it): the name generators fork (`mkChild`), and the task's messages, traces, output and exception make a snapshot
-task of the command's. Here it runs at once in the caller's state with a log, traces and snapshot tasks of its own, and
-the environment takes its result, which is what those readers see. -/
-def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := do
-  if !Elab.async.get (← getOptions) then
-    let _ ← traceBlock "compiler env" (← getEnv).checked
-    return (← compileDecls.doCompile decls logErrors)
-  -- The task runs once the environment's `checked` is (`BaseIO.mapTask checkAct env.checked`).
-  let _ ← IO.wait (← getEnv).checked
-  let (childNGen, parentNGen) := (← getNGen).mkChild
-  let (childDeclNGen, parentDeclNGen) := (← getDeclNGen).mkChild
-  let outer ← get
-  set { outer with ngen := childNGen, auxDeclNGen := childDeclNGen, messages := outer.messages.markAllReported,
-                   traceState := {}, snapshotTasks := #[], infoState := {} }
+/-- Compile in the task's context and turn its diagnostic state into a snapshot. -/
+def runCompileDeclsSnapshot (decls : Array Name) (logErrors : Bool) : CoreM (Option SnapshotTree) := do
   let (output, ()) ← IO.FS.withIsolatedStreams (isolateStderr := Core.stderrAsMessages.get (← getOptions)) do
+    let tid ← IO.getTID
+    modify fun st => { st with
+      messages := st.messages.markAllReported
+      traceState := { tid }
+      snapshotTasks := #[]
+      infoState := {}
+    }
     try
       withTraceNode `Elab.async (fun _ => return "Lean.compileDecls") do
         compileDecls.doCompile decls logErrors
@@ -3817,10 +3825,39 @@ def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := 
         logError e.toMessageData
     finally
       addTraceAsMessages
+  Core.mkSnapshot? output (← read) (← get) (desc := "Lean.compileDecls")
+
+/-- The module whose declarations `closedTermsBefore` holds, and for each of its compiled declarations the closed-term
+cache (`closedTermCacheExt`) before Lean compiled it: the cache of the environment `enableRealizationsForConst` saved
+for it, which Lean saves before it compiles the declaration (`mkMatcherAuxDefinition`). -/
+initialize closedTermsBefore : IO.Ref (Name × NameMap ClosedTermCache) ← IO.mkRef (.anonymous, {})
+
+/-- The closed-term caches the module's declarations `names` see as Lean compiles them, now, in `closedTermsBefore`. -/
+def recordClosedTermsBefore (names : Array Name) : CoreM (NameMap ClosedTermCache) := do
+  let module := (← getEnv).mainModule
+  let (owner, cache) ← closedTermsBefore.get
+  let before := closedTermCacheExt.getState (← getEnv)
+  let cache := names.foldl (init := if owner == module then cache else {}) fun c n => c.insert n before
+  closedTermsBefore.set (module, cache)
+  return cache
+
+/-- Run `Lean.compileDecls` in the caller's runtime. An asynchronous call forks the name generators and
+diagnostic state and publishes its compiler environment and snapshot to the calling command. -/
+def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := do
+  let _ ← recordClosedTermsBefore decls
+  if !Elab.async.get (← getOptions) then
+    let _ ← traceBlock "compiler env" (← getEnv).checked
+    return (← compileDecls.doCompile decls logErrors)
+  let _ ← IO.wait (← getEnv).checked
+  let (childNGen, parentNGen) := (← getNGen).mkChild
+  let (childDeclNGen, parentDeclNGen) := (← getDeclNGen).mkChild
+  let outer ← get
+  set { outer with ngen := childNGen, auxDeclNGen := childDeclNGen }
+  let snapshot ← runCompileDeclsSnapshot decls logErrors
   let inner ← get
   set { inner with ngen := parentNGen, auxDeclNGen := parentDeclNGen, messages := outer.messages,
                    traceState := outer.traceState, snapshotTasks := outer.snapshotTasks, infoState := outer.infoState }
-  if let some tree ← Core.mkSnapshot? output (← read) inner (desc := "Lean.compileDecls") then
+  if let some tree := snapshot then
     Core.logSnapshotTask (.finished none tree)
 
 inductive CompileErrors where
@@ -3828,20 +3865,15 @@ inductive CompileErrors where
   | ignore
   | metaOnly
 
-/-- The module whose declarations `closedTermsBefore` holds, and for each of its compiled declarations the closed-term
-cache (`closedTermCacheExt`) before Lean compiled it: the cache of the environment `enableRealizationsForConst` saved
-for it, which Lean saves before it compiles the declaration (`mkMatcherAuxDefinition`). -/
-initialize closedTermsBefore : IO.Ref (Name × NameMap ClosedTermCache) ← IO.mkRef (.anonymous, {})
-
 /-- `compileDecls names` of a realization for `forConst`, as `realizeConst` compiles it: in the closed-term cache of
 `forConst`'s environment (the imports' for an imported constant, which have none of the module's), the closed terms it
 adds then replayed into the current one (`closedTermCacheExt`'s `replay?`). -/
 def compileRealization (forConst : Name) (names : Array Name) (logErrors : Bool) (cache : NameMap ClosedTermCache) :
     CoreM Unit := do
+  -- A constant of the module's that it never compiled has no code its realization's compilation could use (the
+  -- matcher of a splitter without `bootstrap.genMatcherCode`, compiled without logging errors): the current cache.
   let saved ← if ((← getEnv).getModuleIdxFor? forConst).isSome then pure {} else
-    match cache.find? forConst with
-    | some saved => pure saved
-    | none => throwError "a realization's compilation for the module's `{forConst}`, which the module has not compiled"
+    pure ((cache.find? forConst).getD (closedTermCacheExt.getState (← getEnv)))
   let current := closedTermCacheExt.getState (← getEnv)
   modifyEnv (closedTermCacheExt.setState · saved)
   try
@@ -3871,9 +3903,6 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
   for (n, i) in impls do
     Lean.setImplementedBy n i
-  let module := (← getEnv).mainModule
-  let (owner, cache) ← closedTermsBefore.get
-  let mut cache := if owner == module then cache else {}
   for (names, errors, ref, realizedFor?) in groups do
     let logErrors ← match errors with
       | .report => pure true
@@ -3881,9 +3910,7 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       | .metaOnly => do
         let env ← getEnv
         pure (names.any (isMarkedMeta env))
-    let before := closedTermCacheExt.getState (← getEnv)
-    cache := names.foldl (init := cache) fun c n => c.insert n before
-    closedTermsBefore.set (module, cache)
+    let cache ← recordClosedTermsBefore names
     -- At the reference Lean compiles the group at (a definition's `preDef.ref`).
     withRef ref <| match realizedFor? with
       | none => compileDecls names (logErrors := logErrors)
@@ -4349,55 +4376,259 @@ private def usesExpr (acc : Uses) : IR.Expr → Uses
   | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => useVar acc x
   | .lit _ => acc
 
-/-- The variables used by the body, in first-use order. The first pass excludes the
-reference-count operations whose positions in an increment or decrement run may vary. -/
-private partial def usesBody (includeRC : Bool) (acc : Uses) : FnBody → Uses
-  | .vdecl _ _ e b => usesBody includeRC (usesExpr acc e) b
-  | .jdecl _ _ v b => usesBody includeRC (usesBody includeRC acc v) b
-  | .set x _ y b => usesBody includeRC (useArg (useVar acc x) y) b
-  | .setTag x _ b | .del x b => usesBody includeRC (useVar acc x) b
-  | .inc x _ _ _ b | .dec x _ _ _ b =>
-    usesBody includeRC (if includeRC then useVar acc x else acc) b
-  | .uset x _ y b | .sset x _ _ y _ b => usesBody includeRC (useVar (useVar acc x) y) b
+/-- The variables used by the body outside increment and decrement instructions,
+in first-use order. -/
+private partial def usesBody (acc : Uses) : FnBody → Uses
+  | .vdecl _ _ e b => usesBody (usesExpr acc e) b
+  | .jdecl _ _ v b => usesBody (usesBody acc v) b
+  | .set x _ y b => usesBody (useArg (useVar acc x) y) b
+  | .setTag x _ b | .del x b => usesBody (useVar acc x) b
+  | .inc _ _ _ _ b | .dec _ _ _ _ b => usesBody acc b
+  | .uset x _ y b | .sset x _ _ y _ b => usesBody (useVar (useVar acc x) y) b
   | .case _ x _ cs => cs.foldl (init := useVar acc x) fun acc c => match c with
-    | .ctor _ b | .default b => usesBody includeRC acc b
+    | .ctor _ b | .default b => usesBody acc b
   | .ret a => useArg acc a
   | .jmp _ ys => ys.foldl useArg acc
   | .unreachable => acc
 
-/-- Put a join point's parameters in first-use order. An increment or decrement must
-not determine the order of parameters also used by other instructions. -/
-private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
-  let uses := usesBody false {} v
-  let allUses := if xs.all (fun p => uses.contains p.x.idx) then uses else usesBody true {} v
-  let order := fun i =>
-    let x := xs[i]!.x.idx
-    (uses[x]?).getD (uses.size + allUses[x]!)
-  let used := (Array.range xs.size).filter fun i => allUses.contains xs[i]!.x.idx
-  used.qsort fun i j => order i < order j
+private abbrev RCUses := Std.HashMap Nat (List (Nat × Nat × Bool × Bool))
 
-/-- `b` with each join point's used parameters in `paramOrder` of its canonical body, the jumps to it passing those
-alike (`perms`: the orders of the join points in scope). -/
-private partial def canonBody (perms : Std.HashMap JoinPointId (Array Nat)) : FnBody → FnBody
+/-- Record the runs of consecutive increments or decrements that use each parameter,
+including the operation's count and flags. The run index is independent of the order
+of the operations within the run. -/
+private partial def rcUses (track : Nat → Bool) (b : FnBody) (previous : Option Bool := none) :
+    StateM (Nat × RCUses) Unit := do
+  match b with
+  | .inc x n c p b => visit true x n c p b
+  | .dec x n c p b => visit false x n c p b
+  | .jdecl _ _ v b =>
+    rcUses track v
+    rcUses track b
+  | .case _ _ _ alts => alts.forM fun alt => rcUses track alt.body
+  | b => unless b.isTerminal do rcUses track b.body
+where
+  visit (increment : Bool) (x : VarId) (n : Nat) (c p : Bool) (next : FnBody) : StateM (Nat × RCUses) Unit := do
+    let (run, uses) ← get
+    let run := if previous == some increment then run else run + 1
+    let uses := if track x.idx then uses.insert x.idx ((run, n, c, p) :: (uses[x.idx]?.getD [])) else uses
+    set (run, uses)
+    rcUses track next (some increment)
+
+section
+attribute [local instance] lexOrd
+
+/-- Order parameters by their first use outside reference counting. `JoinPointContextExtender`
+adds parameters in the iteration order of a map keyed by `FVarId`, so the order follows the
+hashes of fresh compiler names. A parameter used solely for reference counting is ordered
+by its type and its uses in the runs. -/
+private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
+  let uses := usesBody {} v
+  let indices := Array.range xs.size
+  if xs.all (fun p => uses.contains p.x.idx) then
+    indices.qsort fun i j => uses[xs[i]!.x.idx]! < uses[xs[j]!.x.idx]!
+  else
+    let rcParams : Std.HashSet Nat := xs.foldl (init := {}) fun acc p =>
+      if uses.contains p.x.idx then acc else acc.insert p.x.idx
+    let refs := ((rcUses rcParams.contains v).run (0, {})).2.2
+    let used := indices.filter fun i => uses.contains xs[i]!.x.idx || refs.contains xs[i]!.x.idx
+    let keys := xs.map fun p =>
+      match uses[p.x.idx]? with
+      | some first => (first, 0, false, [])
+      | none => (uses.size, p.ty.ctorIdx, p.borrow, refs[p.x.idx]?.getD [])
+    used.qsort fun i j => compare keys[i]! keys[j]! == .lt
+
+end
+
+private structure JumpRefcount where
+  input : VarId
+  count : Nat
+  check : Bool
+  persistent : Bool
+  increment : Bool
+
+private def JumpRefcount.attach (op : JumpRefcount) (b : FnBody) : FnBody :=
+  if op.increment then .inc op.input op.count op.check op.persistent b
+  else .dec op.input op.count op.check op.persistent b
+
+private def jumpRefcount? : FnBody → Option (JumpRefcount × FnBody)
+  | .inc x n c p b => some (⟨x, n, c, p, true⟩, b)
+  | .dec x n c p b => some (⟨x, n, c, p, false⟩, b)
+  | _ => none
+
+private structure JumpCast where
+  output : VarId
+  type : IRType
+  input : VarId
+  refs : Array JumpRefcount
+  deriving Inhabited
+
+private inductive JumpPreparation where
+  | cast (cast : JumpCast)
+  | refcount (op : JumpRefcount)
+
+private def JumpPreparation.attach (op : JumpPreparation) (b : FnBody) : FnBody :=
+  match op with
+  | .cast c => .vdecl c.output c.type (.unbox c.input) (c.refs.foldr JumpRefcount.attach b)
+  | .refcount rc => rc.attach b
+
+private partial def takeCastRefs (x : VarId) (b : FnBody) (ops : Array JumpRefcount := #[]) :
+    Array JumpRefcount × FnBody :=
+  match jumpRefcount? b with
+  | some (op, rest) => if op.input == x then takeCastRefs x rest (ops.push op) else (ops, b)
+  | none => (ops, b)
+
+private partial def takeJumpPreparation (b : FnBody) (ops : Array JumpPreparation := #[]) :
+    Array JumpPreparation × FnBody :=
+  match b with
+  | .vdecl y t (.unbox x) rest =>
+    let (refs, rest) := takeCastRefs x rest
+    takeJumpPreparation rest (ops.push (.cast ⟨y, t, x, refs⟩))
+  | b => match jumpRefcount? b with
+    | some (op, rest) => takeJumpPreparation rest (ops.push (.refcount op))
+    | none => (ops, b)
+
+private def jumpArgPositions (args : Array Arg) : Uses := Id.run do
+  let mut positions := {}
+  for i in [:args.size] do
+    if let .var x := args[i]! then
+      positions := positions.insertIfNew x.idx i
+  return positions
+
+/-- Reorder a run of argument casts with their jump. A cast reads a distinct input that has
+already been bound, and its result is passed in the original parameter order. When the run
+contains reference-count operations, every cast must already own its input, as witnessed by
+a decrement with no preceding increment in its group. The operations on that input stay
+with its cast in their original order. -/
+private def sortJumpCasts (before after : Uses) (casts : Array JumpCast) : Array JumpCast := Id.run do
+  if casts.size < 2 then return casts
+  let touchesRefs := casts.any fun c => !c.refs.isEmpty
+  let mut seen : Std.HashSet Nat := {}
+  let mut previous : Option Nat := none
+  for c in casts do
+    let some i := before[c.output.idx]? | return casts
+    if (previous.any (· ≥ i)) || !after.contains c.output.idx || before.contains c.input.idx ||
+        seen.contains c.input.idx then return casts
+    if touchesRefs then
+      let some first := c.refs[0]? | return casts
+      if first.increment || first.count == 0 then return casts
+    previous := some i
+    seen := seen.insert c.input.idx
+  return casts.qsort fun a b => after[a.output.idx]! < after[b.output.idx]!
+
+/-- Refcount operations on other values separate runs. All instructions outside the terminal
+preparation sequence keep their positions. -/
+private def permuteJumpPreparation (ops : Array JumpPreparation) (before after : Array Arg) :
+    Array JumpPreparation := Id.run do
+  let before := jumpArgPositions before
+  let after := jumpArgPositions after
+  let mut result := #[]
+  let mut casts := #[]
+  for op in ops do
+    match op with
+    | .cast c => casts := casts.push c
+    | .refcount _ =>
+      result := (result ++ (sortJumpCasts before after casts).map JumpPreparation.cast).push op
+      casts := #[]
+  return result ++ (sortJumpCasts before after casts).map JumpPreparation.cast
+
+/-- Apply the chosen order to a join point's parameters and all the jumps in its scope. -/
+private partial def canonBody (orderFor : JoinPointId → Array Param → FnBody → Option (Array Nat))
+    (perms : Std.HashMap JoinPointId (Array Nat)) : FnBody → FnBody
   | .jdecl j xs v b =>
-    let v := canonBody perms v
-    let order := paramOrder xs v
-    .jdecl j (order.map (xs[·]!)) v (canonBody (perms.insert j order) b)
+    let v := canonBody orderFor perms v
+    match orderFor j xs v with
+    | some order => .jdecl j (order.map (xs[·]!)) v (canonBody orderFor (perms.insert j order) b)
+    | none => .jdecl j xs v (canonBody orderFor perms b)
   | .jmp j ys => match perms[j]? with
     | some order => .jmp j (order.map (ys[·]!))
     | none => .jmp j ys
-  | .vdecl x t e b => .vdecl x t e (canonBody perms b)
-  | .set x i y b => .set x i y (canonBody perms b)
-  | .setTag x i b => .setTag x i (canonBody perms b)
-  | .uset x i y b => .uset x i y (canonBody perms b)
-  | .sset x i o y t b => .sset x i o y t (canonBody perms b)
-  | .inc x n c p b => .inc x n c p (canonBody perms b)
-  | .dec x n c p b => .dec x n c p (canonBody perms b)
-  | .del x b => .del x (canonBody perms b)
+  | b@(.vdecl _ _ (.unbox _) _) =>
+    let (ops, rest) := takeJumpPreparation b
+    let tail := canonBody orderFor perms rest
+    let ops := match rest, tail with
+      | .jmp _ before, .jmp _ after => permuteJumpPreparation ops before after
+      | _, _ => ops
+    ops.foldr JumpPreparation.attach tail
+  | .vdecl x t e b => .vdecl x t e (canonBody orderFor perms b)
+  | .set x i y b => .set x i y (canonBody orderFor perms b)
+  | .setTag x i b => .setTag x i (canonBody orderFor perms b)
+  | .uset x i y b => .uset x i y (canonBody orderFor perms b)
+  | .sset x i o y t b => .sset x i o y t (canonBody orderFor perms b)
+  | .inc x n c p b => .inc x n c p (canonBody orderFor perms b)
+  | .dec x n c p b => .dec x n c p (canonBody orderFor perms b)
+  | .del x b => .del x (canonBody orderFor perms b)
   | .case tid x t cs => .case tid x t (cs.map fun c => match c with
-    | .ctor i b => .ctor i (canonBody perms b)
-    | .default b => .default (canonBody perms b))
+    | .ctor i b => .ctor i (canonBody orderFor perms b)
+    | .default b => .default (canonBody orderFor perms b))
   | b => b
+
+private structure JoinTies where
+  size : Nat
+  groups : Array (Nat × Nat)
+  jumps : Array (Array Arg) := #[]
+
+/-- Equal contiguous slots after `paramOrder`, restricted to parameters used only by reference
+counting. These slots must have the same IR type, borrow flag, and operations in every run. -/
+private def tiedParams (xs : Array Param) (v : FnBody) : Array (Nat × Nat) := Id.run do
+  if xs.size < 2 then return #[]
+  let uses := usesBody {} v
+  let tracked : Std.HashSet Nat := xs.foldl (init := {}) fun acc p =>
+    if uses.contains p.x.idx then acc else acc.insert p.x.idx
+  if tracked.size < 2 then return #[]
+  let refs := ((rcUses tracked.contains v).run (0, {})).2.2
+  let mut groups := #[]
+  let mut start := 0
+  for stop in [1:xs.size + 1] do
+    let p := xs[start]!
+    let q := xs[stop]?.getD p
+    if stop == xs.size || !tracked.contains p.x.idx || !tracked.contains q.x.idx ||
+        p.ty != q.ty || p.borrow != q.borrow || refs[p.x.idx]? != refs[q.x.idx]? then
+      if stop > start + 1 then groups := groups.push (start, stop)
+      start := stop
+  return groups
+
+private partial def collectJoinTies (b : FnBody) : StateM (Std.HashMap JoinPointId JoinTies) Unit := do
+  match b with
+  | .jdecl j xs v b =>
+    let groups := tiedParams xs v
+    unless groups.isEmpty do modify (·.insert j { size := xs.size, groups })
+    collectJoinTies v
+    collectJoinTies b
+  | .jmp j ys => modify (·.modify j fun t => { t with jumps := t.jumps.push ys })
+  | .case _ _ _ alts => alts.forM fun a => collectJoinTies a.body
+  | b => unless b.isTerminal do collectJoinTies b.body
+
+private def argOrder : Arg → Nat
+  | .erased => 0
+  | .var x => x.idx + 1
+
+/-- Break ties by the argument columns across all jumps. The normalized variable IDs rank
+arguments by binding position. Comparing whole columns chooses one permutation for the join,
+including when two slots pass the same argument in the first jump. -/
+private def JoinTies.order (ties : JoinTies) : Array Nat := Id.run do
+  let mut order := Array.range ties.size
+  for (start, stop) in ties.groups do
+    let slots := (Array.range (stop - start)).map (· + start)
+    let ordered := slots.qsort fun i j => Id.run do
+      for args in ties.jumps do
+        let a := argOrder args[i]!
+        let b := argOrder args[j]!
+        if a != b then return a < b
+      return i < j
+    for i in [:ordered.size] do
+      order := order.set! (start + i) ordered[i]!
+  return order
+
+private def orderTiedJoins (d : IR.Decl) : IR.Decl :=
+  match d with
+  | .fdecl f xs ty b info =>
+    let ties := (collectJoinTies b |>.run {}).2
+    let orders := ties.fold (init := ({} : Std.HashMap JoinPointId (Array Nat))) fun acc j t =>
+      let order := t.order
+      if order == Array.range t.size then acc else acc.insert j order
+    if orders.isEmpty then d
+    else (IR.Decl.fdecl f xs ty (canonBody (fun j _ _ => orders[j]?) {} b) info).normalizeIds
+  | _ => d
 
 /-- `b` with each run of consecutive increments, and each of consecutive decrements, ordered by variable: they
 commute, and the compiler inserts them in the order of hash-ordered variable sets. -/
@@ -4438,7 +4669,9 @@ end IRCanon
 def canonIRDecl (d : IR.Decl) : IR.Decl :=
   match d with
   | .fdecl f xs ty b info =>
-    match (IR.Decl.fdecl f xs ty (IRCanon.canonBody {} b) info).normalizeIds with
+    let b := IRCanon.canonBody (fun _ xs v => some (IRCanon.paramOrder xs v)) {} b
+    let normalized := (IR.Decl.fdecl f xs ty b info).normalizeIds
+    match IRCanon.orderTiedJoins normalized with
     | .fdecl f xs ty b info => .fdecl f (IRCanon.canonParams xs) ty (IRCanon.sortRC b) info
     | d => d
   | .extern f xs ty ext => .extern f (IRCanon.canonParams xs) ty ext

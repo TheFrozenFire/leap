@@ -353,7 +353,7 @@ impl<C: Core> Elab<C> {
         } else {
             crate::modules::Exported::Axiom
         };
-        self.m.add_const(c, export);
+        self.install_const(c, export)?;
         self.register_name_prefixes(aux)?;
         let added = self.m.env().get(aux).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
@@ -898,7 +898,7 @@ impl<C: Core> Elab<C> {
             _ => return err("expected a definition or theorem from the declaration handler"),
         };
         let export = self.aux_export(name, kind);
-        self.m.add_const(c, export);
+        self.install_const(c, export)?;
         self.register_name_prefixes(name)?;
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);

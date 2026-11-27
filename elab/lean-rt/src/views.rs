@@ -3092,7 +3092,7 @@ pub enum MetaContext {}
 impl<'a> Ref<'a, MetaContext> {
     /// `keyed_config : Lean.Meta.ConfigWithKey`
     #[inline(always)]
-    pub fn keyed_config(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 7, 0) } }
+    pub fn keyed_config(self) -> Ref<'a, MetaConfigWithKey> { unsafe { self.obj_field(0, 7, 0) } }
     /// `track_zeta_delta : Bool`
     #[inline(always)]
     pub fn track_zeta_delta(self) -> bool { unsafe { self.scalar_at(0, 7, 7, 0) } }
@@ -3127,7 +3127,7 @@ impl<'a> Ref<'a, MetaContext> {
 
 impl Obj<MetaContext> {
     /// `Lean.Meta.Context.mk`
-    pub fn new(keyed_config: Obj<Any>, track_zeta_delta: bool, zeta_delta_set: Obj<TreeImpl<FVarId, Any>>, lctx: Obj<Any>, local_instances: Obj<Array<Any>>, def_eq_ctx: Obj<Opt<Any>>, synth_pending_depth: Obj<Nat>, custom_can_unfold_predicate: Obj<Opt<Any>>, univ_approx: bool, in_type_class_resolution: bool, cache_infer_type: bool) -> Self {
+    pub fn new(keyed_config: Obj<MetaConfigWithKey>, track_zeta_delta: bool, zeta_delta_set: Obj<TreeImpl<FVarId, Any>>, lctx: Obj<Any>, local_instances: Obj<Array<Any>>, def_eq_ctx: Obj<Opt<Any>>, synth_pending_depth: Obj<Nat>, custom_can_unfold_predicate: Obj<Opt<Any>>, univ_approx: bool, in_type_class_resolution: bool, cache_infer_type: bool) -> Self {
         let mut o = Obj::ctor::<7>(0, [keyed_config.erase(), zeta_delta_set.erase(), lctx.erase(), local_instances.erase(), def_eq_ctx.erase(), synth_pending_depth.erase(), custom_can_unfold_predicate.erase()], 4);
         o.set_scalar_field(7, 0, track_zeta_delta);
         o.set_scalar_field(7, 1, univ_approx);
@@ -3148,9 +3148,9 @@ impl MetaContextMut {
     pub fn into_obj(self) -> Obj<MetaContext> { self.0 }
     /// `keyed_config : Lean.Meta.ConfigWithKey`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_keyed_config(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    pub fn take_keyed_config(&mut self) -> Obj<MetaConfigWithKey> { unsafe { self.0.take_field(0).cast() } }
     #[inline(always)]
-    pub fn set_keyed_config(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    pub fn set_keyed_config(&mut self, v: Obj<MetaConfigWithKey>) { unsafe { self.0.set_field(0, v.erase()) } }
     #[inline(always)]
     pub fn set_track_zeta_delta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(7, 0, v) } }
     /// `zeta_delta_set : Lean.FVarIdSet`, a boxed 0 left in its place.
@@ -4207,6 +4207,1388 @@ impl Obj<QuickResult> {
     }
 }
 
+/// `Lean.Meta.Config`
+pub enum MetaConfig {}
+
+impl<'a> Ref<'a, MetaConfig> {
+    /// `fo_approx : Bool`
+    #[inline(always)]
+    pub fn fo_approx(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 0) } }
+    /// `ctx_approx : Bool`
+    #[inline(always)]
+    pub fn ctx_approx(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 1) } }
+    /// `quasi_pattern_approx : Bool`
+    #[inline(always)]
+    pub fn quasi_pattern_approx(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 2) } }
+    /// `const_approx : Bool`
+    #[inline(always)]
+    pub fn const_approx(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 3) } }
+    /// `is_def_eq_stuck_ex : Bool`
+    #[inline(always)]
+    pub fn is_def_eq_stuck_ex(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 4) } }
+    /// `unification_hints : Bool`
+    #[inline(always)]
+    pub fn unification_hints(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 5) } }
+    /// `proof_irrelevance : Bool`
+    #[inline(always)]
+    pub fn proof_irrelevance(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 6) } }
+    /// `assign_synthetic_opaque : Bool`
+    #[inline(always)]
+    pub fn assign_synthetic_opaque(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 7) } }
+    /// `offset_cnstrs : Bool`
+    #[inline(always)]
+    pub fn offset_cnstrs(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 8) } }
+    /// `transparency : Lean.Meta.TransparencyMode`
+    #[inline(always)]
+    pub fn transparency(self) -> u8 { unsafe { self.scalar_at(0, 0, 0, 9) } }
+    /// `eta_struct : Lean.Meta.EtaStructMode`
+    #[inline(always)]
+    pub fn eta_struct(self) -> u8 { unsafe { self.scalar_at(0, 0, 0, 10) } }
+    /// `univ_approx : Bool`
+    #[inline(always)]
+    pub fn univ_approx(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 11) } }
+    /// `iota : Bool`
+    #[inline(always)]
+    pub fn iota(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 12) } }
+    /// `beta : Bool`
+    #[inline(always)]
+    pub fn beta(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 13) } }
+    /// `proj : Lean.Meta.ProjReductionKind`
+    #[inline(always)]
+    pub fn proj(self) -> u8 { unsafe { self.scalar_at(0, 0, 0, 14) } }
+    /// `zeta : Bool`
+    #[inline(always)]
+    pub fn zeta(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 15) } }
+    /// `zeta_delta : Bool`
+    #[inline(always)]
+    pub fn zeta_delta(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 16) } }
+    /// `zeta_unused : Bool`
+    #[inline(always)]
+    pub fn zeta_unused(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 17) } }
+    /// `zeta_have : Bool`
+    #[inline(always)]
+    pub fn zeta_have(self) -> bool { unsafe { self.scalar_at(0, 0, 0, 18) } }
+    /// `can_unfold_predicate_config : Lean.Meta.CanUnfoldPredicateConfig`
+    #[inline(always)]
+    pub fn can_unfold_predicate_config(self) -> u8 { unsafe { self.scalar_at(0, 0, 0, 19) } }
+}
+
+impl Obj<MetaConfig> {
+    /// `Lean.Meta.Config.mk`
+    pub fn new(fo_approx: bool, ctx_approx: bool, quasi_pattern_approx: bool, const_approx: bool, is_def_eq_stuck_ex: bool, unification_hints: bool, proof_irrelevance: bool, assign_synthetic_opaque: bool, offset_cnstrs: bool, transparency: u8, eta_struct: u8, univ_approx: bool, iota: bool, beta: bool, proj: u8, zeta: bool, zeta_delta: bool, zeta_unused: bool, zeta_have: bool, can_unfold_predicate_config: u8) -> Self {
+        let mut o = Obj::ctor::<0>(0, [], 20);
+        o.set_scalar_field(0, 0, fo_approx);
+        o.set_scalar_field(0, 1, ctx_approx);
+        o.set_scalar_field(0, 2, quasi_pattern_approx);
+        o.set_scalar_field(0, 3, const_approx);
+        o.set_scalar_field(0, 4, is_def_eq_stuck_ex);
+        o.set_scalar_field(0, 5, unification_hints);
+        o.set_scalar_field(0, 6, proof_irrelevance);
+        o.set_scalar_field(0, 7, assign_synthetic_opaque);
+        o.set_scalar_field(0, 8, offset_cnstrs);
+        o.set_scalar_field(0, 9, transparency);
+        o.set_scalar_field(0, 10, eta_struct);
+        o.set_scalar_field(0, 11, univ_approx);
+        o.set_scalar_field(0, 12, iota);
+        o.set_scalar_field(0, 13, beta);
+        o.set_scalar_field(0, 14, proj);
+        o.set_scalar_field(0, 15, zeta);
+        o.set_scalar_field(0, 16, zeta_delta);
+        o.set_scalar_field(0, 17, zeta_unused);
+        o.set_scalar_field(0, 18, zeta_have);
+        o.set_scalar_field(0, 19, can_unfold_predicate_config);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Config.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaConfigMut(Obj<MetaConfig>);
+
+impl MetaConfigMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaConfig> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaConfig> { self.0 }
+    #[inline(always)]
+    pub fn set_fo_approx(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 0, v) } }
+    #[inline(always)]
+    pub fn set_ctx_approx(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 1, v) } }
+    #[inline(always)]
+    pub fn set_quasi_pattern_approx(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 2, v) } }
+    #[inline(always)]
+    pub fn set_const_approx(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 3, v) } }
+    #[inline(always)]
+    pub fn set_is_def_eq_stuck_ex(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 4, v) } }
+    #[inline(always)]
+    pub fn set_unification_hints(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 5, v) } }
+    #[inline(always)]
+    pub fn set_proof_irrelevance(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 6, v) } }
+    #[inline(always)]
+    pub fn set_assign_synthetic_opaque(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 7, v) } }
+    #[inline(always)]
+    pub fn set_offset_cnstrs(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 8, v) } }
+    #[inline(always)]
+    pub fn set_transparency(&mut self, v: u8) { unsafe { self.0.set_scalar_at(0, 9, v) } }
+    #[inline(always)]
+    pub fn set_eta_struct(&mut self, v: u8) { unsafe { self.0.set_scalar_at(0, 10, v) } }
+    #[inline(always)]
+    pub fn set_univ_approx(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 11, v) } }
+    #[inline(always)]
+    pub fn set_iota(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 12, v) } }
+    #[inline(always)]
+    pub fn set_beta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 13, v) } }
+    #[inline(always)]
+    pub fn set_proj(&mut self, v: u8) { unsafe { self.0.set_scalar_at(0, 14, v) } }
+    #[inline(always)]
+    pub fn set_zeta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 15, v) } }
+    #[inline(always)]
+    pub fn set_zeta_delta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 16, v) } }
+    #[inline(always)]
+    pub fn set_zeta_unused(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 17, v) } }
+    #[inline(always)]
+    pub fn set_zeta_have(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 18, v) } }
+    #[inline(always)]
+    pub fn set_can_unfold_predicate_config(&mut self, v: u8) { unsafe { self.0.set_scalar_at(0, 19, v) } }
+}
+
+impl Obj<MetaConfig> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaConfigMut { MetaConfigMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.ConfigWithKey`
+pub enum MetaConfigWithKey {}
+
+impl<'a> Ref<'a, MetaConfigWithKey> {
+    /// `config : Lean.Meta.Config`
+    #[inline(always)]
+    pub fn config(self) -> Ref<'a, MetaConfig> { unsafe { self.obj_field(0, 1, 0) } }
+    /// `key : UInt64`
+    #[inline(always)]
+    pub fn key(self) -> u64 { unsafe { self.scalar_at(0, 1, 1, 0) } }
+}
+
+impl Obj<MetaConfigWithKey> {
+    /// `_private.Lean.Meta.Basic.0.Lean.Meta.ConfigWithKey.mk`
+    pub fn new(config: Obj<MetaConfig>, key: u64) -> Self {
+        let mut o = Obj::ctor::<1>(0, [config.erase()], 8);
+        o.set_scalar_field(1, 0, key);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `_private.Lean.Meta.Basic.0.Lean.Meta.ConfigWithKey.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaConfigWithKeyMut(Obj<MetaConfigWithKey>);
+
+impl MetaConfigWithKeyMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaConfigWithKey> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaConfigWithKey> { self.0 }
+    /// `config : Lean.Meta.Config`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_config(&mut self) -> Obj<MetaConfig> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_config(&mut self, v: Obj<MetaConfig>) { unsafe { self.0.set_field(0, v.erase()) } }
+    #[inline(always)]
+    pub fn set_key(&mut self, v: u64) { unsafe { self.0.set_scalar_at(1, 0, v) } }
+}
+
+impl Obj<MetaConfigWithKey> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaConfigWithKeyMut { MetaConfigWithKeyMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.DiscrTree.Key`
+pub enum DiscrKey {}
+
+/// A `Lean.Meta.DiscrTree.Key` by its constructor.
+pub enum DiscrKeyView<'a> {
+    Star,
+    Other,
+    Lit(DiscrKeyLit<'a>),
+    Fvar(DiscrKeyFvar<'a>),
+    Const(DiscrKeyConst<'a>),
+    Arrow,
+    Proj(DiscrKeyProj<'a>),
+}
+
+impl<'a> Clone for DiscrKeyView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for DiscrKeyView<'a> {}
+
+/// A `Lean.Meta.DiscrTree.Key.lit`.
+pub struct DiscrKeyLit<'a>(Ref<'a, DiscrKey>);
+
+impl<'a> Clone for DiscrKeyLit<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for DiscrKeyLit<'a> {}
+
+impl<'a> DiscrKeyLit<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, DiscrKey> { self.0 }
+    /// `field0 : Lean.Literal`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Literal> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+/// A `Lean.Meta.DiscrTree.Key.fvar`.
+pub struct DiscrKeyFvar<'a>(Ref<'a, DiscrKey>);
+
+impl<'a> Clone for DiscrKeyFvar<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for DiscrKeyFvar<'a> {}
+
+impl<'a> DiscrKeyFvar<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, DiscrKey> { self.0 }
+    /// `field0 : Lean.FVarId`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, FVarId> { unsafe { self.0.obj_field(3, 2, 0) } }
+    /// `field1 : Nat`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(3, 2, 1) } }
+}
+
+/// A `Lean.Meta.DiscrTree.Key.const`.
+pub struct DiscrKeyConst<'a>(Ref<'a, DiscrKey>);
+
+impl<'a> Clone for DiscrKeyConst<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for DiscrKeyConst<'a> {}
+
+impl<'a> DiscrKeyConst<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, DiscrKey> { self.0 }
+    /// `field0 : Lean.Name`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(4, 2, 0) } }
+    /// `field1 : Nat`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(4, 2, 1) } }
+}
+
+/// A `Lean.Meta.DiscrTree.Key.proj`.
+pub struct DiscrKeyProj<'a>(Ref<'a, DiscrKey>);
+
+impl<'a> Clone for DiscrKeyProj<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for DiscrKeyProj<'a> {}
+
+impl<'a> DiscrKeyProj<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, DiscrKey> { self.0 }
+    /// `field0 : Lean.Name`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(6, 3, 0) } }
+    /// `field1 : Nat`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(6, 3, 1) } }
+    /// `field2 : Nat`
+    #[inline(always)]
+    pub fn field2(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(6, 3, 2) } }
+}
+
+impl<'a> Ref<'a, DiscrKey> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> DiscrKeyView<'a> {
+        match self.obj_tag() {
+            0 => DiscrKeyView::Star,
+            1 => DiscrKeyView::Other,
+            2 => DiscrKeyView::Lit(DiscrKeyLit(self)),
+            3 => DiscrKeyView::Fvar(DiscrKeyFvar(self)),
+            4 => DiscrKeyView::Const(DiscrKeyConst(self)),
+            5 => DiscrKeyView::Arrow,
+            6 => DiscrKeyView::Proj(DiscrKeyProj(self)),
+            t => unreachable!("a Lean.Meta.DiscrTree.Key of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<DiscrKey> {
+    /// `Lean.Meta.DiscrTree.Key.star`
+    pub fn star() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `Lean.Meta.DiscrTree.Key.other`
+    pub fn other() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `Lean.Meta.DiscrTree.Key.lit`
+    pub fn lit(field0: Obj<Literal>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [field0.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.DiscrTree.Key.fvar`
+    pub fn fvar(field0: Obj<FVarId>, field1: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<2>(3, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.DiscrTree.Key.const`
+    pub fn const_(field0: Obj<Name>, field1: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<2>(4, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.DiscrTree.Key.arrow`
+    pub fn arrow() -> Self {
+        unsafe { Obj::scalar(5).cast() }
+    }
+    /// `Lean.Meta.DiscrTree.Key.proj`
+    pub fn proj(field0: Obj<Name>, field1: Obj<Nat>, field2: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<3>(6, [field0.erase(), field1.erase(), field2.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.DiscrTree.Key`, owned and exclusive, by its constructor.
+pub enum DiscrKeyMut {
+    Star,
+    Other,
+    Lit(DiscrKeyLitMut),
+    Fvar(DiscrKeyFvarMut),
+    Const(DiscrKeyConstMut),
+    Arrow,
+    Proj(DiscrKeyProjMut),
+}
+
+/// A `Lean.Meta.DiscrTree.Key.lit`, owned and exclusive: its fields are taken and set in place.
+pub struct DiscrKeyLitMut(Obj<DiscrKey>);
+
+impl DiscrKeyLitMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DiscrKey> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DiscrKey> { self.0 }
+    /// `field0 : Lean.Literal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<Literal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Literal>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.DiscrTree.Key.fvar`, owned and exclusive: its fields are taken and set in place.
+pub struct DiscrKeyFvarMut(Obj<DiscrKey>);
+
+impl DiscrKeyFvarMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DiscrKey> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DiscrKey> { self.0 }
+    /// `field0 : Lean.FVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<FVarId> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<FVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field1(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Meta.DiscrTree.Key.const`, owned and exclusive: its fields are taken and set in place.
+pub struct DiscrKeyConstMut(Obj<DiscrKey>);
+
+impl DiscrKeyConstMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DiscrKey> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DiscrKey> { self.0 }
+    /// `field0 : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field1(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Meta.DiscrTree.Key.proj`, owned and exclusive: its fields are taken and set in place.
+pub struct DiscrKeyProjMut(Obj<DiscrKey>);
+
+impl DiscrKeyProjMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DiscrKey> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DiscrKey> { self.0 }
+    /// `field0 : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field1(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `field2 : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field2(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_field2(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<DiscrKey> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> DiscrKeyMut {
+        match self.borrow().obj_tag() {
+            0 => { drop(self); DiscrKeyMut::Star }
+            1 => { drop(self); DiscrKeyMut::Other }
+            2 => DiscrKeyMut::Lit(DiscrKeyLitMut(self.unshared_obj())),
+            3 => DiscrKeyMut::Fvar(DiscrKeyFvarMut(self.unshared_obj())),
+            4 => DiscrKeyMut::Const(DiscrKeyConstMut(self.unshared_obj())),
+            5 => { drop(self); DiscrKeyMut::Arrow }
+            6 => DiscrKeyMut::Proj(DiscrKeyProjMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Meta.DiscrTree.Key of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Meta.DiscrTree.Trie`
+pub struct DiscrTrie<T0>(PhantomData<fn() -> (T0, )>);
+
+impl<'a, T0> Ref<'a, DiscrTrie<T0>> {
+    /// `vs : Array α`
+    #[inline(always)]
+    pub fn vs(self) -> Ref<'a, Array<T0>> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `children : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie α))`
+    #[inline(always)]
+    pub fn children(self) -> Ref<'a, Array<Prod<DiscrKey, DiscrTrie<T0>>>> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl<T0> Obj<DiscrTrie<T0>> {
+    /// `Lean.Meta.DiscrTree.Trie.node`
+    pub fn new(vs: Obj<Array<T0>>, children: Obj<Array<Prod<DiscrKey, DiscrTrie<T0>>>>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [vs.erase(), children.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.DiscrTree.Trie.node`, owned and exclusive: its fields are taken and set in place.
+pub struct DiscrTrieMut<T0>(Obj<DiscrTrie<T0>>);
+
+impl<T0> DiscrTrieMut<T0> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DiscrTrie<T0>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DiscrTrie<T0>> { self.0 }
+    /// `vs : Array α`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_vs(&mut self) -> Obj<Array<T0>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_vs(&mut self, v: Obj<Array<T0>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `children : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie α))`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_children(&mut self) -> Obj<Array<Prod<DiscrKey, DiscrTrie<T0>>>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_children(&mut self, v: Obj<Array<Prod<DiscrKey, DiscrTrie<T0>>>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl<T0> Obj<DiscrTrie<T0>> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> DiscrTrieMut<T0> { DiscrTrieMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.DiscrTree`, represented as its one relevant field.
+pub type DiscrTree<T0> = PersistentHashMap<DiscrKey, DiscrTrie<T0>>;
+
+/// `Lean.Meta.SimpTheorem`
+pub enum MetaSimpTheorem {}
+
+impl<'a> Ref<'a, MetaSimpTheorem> {
+    /// `keys : Array Lean.Meta.SimpTheoremKey`
+    #[inline(always)]
+    pub fn keys(self) -> Ref<'a, Array<DiscrKey>> { unsafe { self.obj_field(0, 5, 0) } }
+    /// `level_params : Array Lean.Name`
+    #[inline(always)]
+    pub fn level_params(self) -> Ref<'a, Array<Name>> { unsafe { self.obj_field(0, 5, 1) } }
+    /// `proof : Lean.Expr`
+    #[inline(always)]
+    pub fn proof(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 5, 2) } }
+    /// `priority : Nat`
+    #[inline(always)]
+    pub fn priority(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 5, 3) } }
+    /// `post : Bool`
+    #[inline(always)]
+    pub fn post(self) -> bool { unsafe { self.scalar_at(0, 5, 5, 0) } }
+    /// `perm : Bool`
+    #[inline(always)]
+    pub fn perm(self) -> bool { unsafe { self.scalar_at(0, 5, 5, 1) } }
+    /// `origin : Lean.Meta.Origin`
+    #[inline(always)]
+    pub fn origin(self) -> Ref<'a, SimpOrigin> { unsafe { self.obj_field(0, 5, 4) } }
+    /// `rfl : Bool`
+    #[inline(always)]
+    pub fn rfl(self) -> bool { unsafe { self.scalar_at(0, 5, 5, 2) } }
+    /// `backward_rfl : Bool`
+    #[inline(always)]
+    pub fn backward_rfl(self) -> bool { unsafe { self.scalar_at(0, 5, 5, 3) } }
+}
+
+impl Obj<MetaSimpTheorem> {
+    /// `Lean.Meta.SimpTheorem.mk`
+    pub fn new(keys: Obj<Array<DiscrKey>>, level_params: Obj<Array<Name>>, proof: Obj<Expr>, priority: Obj<Nat>, post: bool, perm: bool, origin: Obj<SimpOrigin>, rfl: bool, backward_rfl: bool) -> Self {
+        let mut o = Obj::ctor::<5>(0, [keys.erase(), level_params.erase(), proof.erase(), priority.erase(), origin.erase()], 4);
+        o.set_scalar_field(5, 0, post);
+        o.set_scalar_field(5, 1, perm);
+        o.set_scalar_field(5, 2, rfl);
+        o.set_scalar_field(5, 3, backward_rfl);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.SimpTheorem.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaSimpTheoremMut(Obj<MetaSimpTheorem>);
+
+impl MetaSimpTheoremMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpTheorem> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpTheorem> { self.0 }
+    /// `keys : Array Lean.Meta.SimpTheoremKey`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_keys(&mut self) -> Obj<Array<DiscrKey>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_keys(&mut self, v: Obj<Array<DiscrKey>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `level_params : Array Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_level_params(&mut self) -> Obj<Array<Name>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_level_params(&mut self, v: Obj<Array<Name>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `proof : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_proof(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_proof(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `priority : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_priority(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_priority(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(3, v.erase()) } }
+    #[inline(always)]
+    pub fn set_post(&mut self, v: bool) { unsafe { self.0.set_scalar_at(5, 0, v) } }
+    #[inline(always)]
+    pub fn set_perm(&mut self, v: bool) { unsafe { self.0.set_scalar_at(5, 1, v) } }
+    /// `origin : Lean.Meta.Origin`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_origin(&mut self) -> Obj<SimpOrigin> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_origin(&mut self, v: Obj<SimpOrigin>) { unsafe { self.0.set_field(4, v.erase()) } }
+    #[inline(always)]
+    pub fn set_rfl(&mut self, v: bool) { unsafe { self.0.set_scalar_at(5, 2, v) } }
+    #[inline(always)]
+    pub fn set_backward_rfl(&mut self, v: bool) { unsafe { self.0.set_scalar_at(5, 3, v) } }
+}
+
+impl Obj<MetaSimpTheorem> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpTheoremMut { MetaSimpTheoremMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.SimpTheorems`
+pub enum MetaSimpTheorems {}
+
+impl<'a> Ref<'a, MetaSimpTheorems> {
+    /// `pre : Lean.Meta.SimpTheoremTree`
+    #[inline(always)]
+    pub fn pre(self) -> Ref<'a, DiscrTree<MetaSimpTheorem>> { unsafe { self.obj_field(0, 6, 0) } }
+    /// `post : Lean.Meta.SimpTheoremTree`
+    #[inline(always)]
+    pub fn post(self) -> Ref<'a, DiscrTree<MetaSimpTheorem>> { unsafe { self.obj_field(0, 6, 1) } }
+    /// `lemma_names : Lean.PHashSet Lean.Meta.Origin`
+    #[inline(always)]
+    pub fn lemma_names(self) -> Ref<'a, PersistentHashMap<SimpOrigin, Any>> { unsafe { self.obj_field(0, 6, 2) } }
+    /// `to_unfold : Lean.PHashSet Lean.Name`
+    #[inline(always)]
+    pub fn to_unfold(self) -> Ref<'a, PersistentHashMap<Name, Any>> { unsafe { self.obj_field(0, 6, 3) } }
+    /// `erased : Lean.PHashSet Lean.Meta.Origin`
+    #[inline(always)]
+    pub fn erased(self) -> Ref<'a, PersistentHashMap<SimpOrigin, Any>> { unsafe { self.obj_field(0, 6, 4) } }
+    /// `to_unfold_thms : Lean.PHashMap Lean.Name (Array Lean.Name)`
+    #[inline(always)]
+    pub fn to_unfold_thms(self) -> Ref<'a, PersistentHashMap<Name, Array<Name>>> { unsafe { self.obj_field(0, 6, 5) } }
+}
+
+impl Obj<MetaSimpTheorems> {
+    /// `Lean.Meta.SimpTheorems.mk`
+    pub fn new(pre: Obj<DiscrTree<MetaSimpTheorem>>, post: Obj<DiscrTree<MetaSimpTheorem>>, lemma_names: Obj<PersistentHashMap<SimpOrigin, Any>>, to_unfold: Obj<PersistentHashMap<Name, Any>>, erased: Obj<PersistentHashMap<SimpOrigin, Any>>, to_unfold_thms: Obj<PersistentHashMap<Name, Array<Name>>>) -> Self {
+        let mut o = Obj::ctor::<6>(0, [pre.erase(), post.erase(), lemma_names.erase(), to_unfold.erase(), erased.erase(), to_unfold_thms.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.SimpTheorems.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaSimpTheoremsMut(Obj<MetaSimpTheorems>);
+
+impl MetaSimpTheoremsMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpTheorems> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpTheorems> { self.0 }
+    /// `pre : Lean.Meta.SimpTheoremTree`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_pre(&mut self) -> Obj<DiscrTree<MetaSimpTheorem>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_pre(&mut self, v: Obj<DiscrTree<MetaSimpTheorem>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `post : Lean.Meta.SimpTheoremTree`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_post(&mut self) -> Obj<DiscrTree<MetaSimpTheorem>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_post(&mut self, v: Obj<DiscrTree<MetaSimpTheorem>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `lemma_names : Lean.PHashSet Lean.Meta.Origin`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_lemma_names(&mut self) -> Obj<PersistentHashMap<SimpOrigin, Any>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_lemma_names(&mut self, v: Obj<PersistentHashMap<SimpOrigin, Any>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `to_unfold : Lean.PHashSet Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_unfold(&mut self) -> Obj<PersistentHashMap<Name, Any>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_to_unfold(&mut self, v: Obj<PersistentHashMap<Name, Any>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `erased : Lean.PHashSet Lean.Meta.Origin`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_erased(&mut self) -> Obj<PersistentHashMap<SimpOrigin, Any>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_erased(&mut self, v: Obj<PersistentHashMap<SimpOrigin, Any>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `to_unfold_thms : Lean.PHashMap Lean.Name (Array Lean.Name)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_unfold_thms(&mut self) -> Obj<PersistentHashMap<Name, Array<Name>>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_to_unfold_thms(&mut self, v: Obj<PersistentHashMap<Name, Array<Name>>>) { unsafe { self.0.set_field(5, v.erase()) } }
+}
+
+impl Obj<MetaSimpTheorems> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpTheoremsMut { MetaSimpTheoremsMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Origin`
+pub enum SimpOrigin {}
+
+/// A `Lean.Meta.Origin` by its constructor.
+pub enum SimpOriginView<'a> {
+    Decl(SimpOriginDecl<'a>),
+    Fvar(SimpOriginFvar<'a>),
+    Stx(SimpOriginStx<'a>),
+    Other(SimpOriginOther<'a>),
+}
+
+impl<'a> Clone for SimpOriginView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for SimpOriginView<'a> {}
+
+/// A `Lean.Meta.Origin.decl`.
+pub struct SimpOriginDecl<'a>(Ref<'a, SimpOrigin>);
+
+impl<'a> Clone for SimpOriginDecl<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for SimpOriginDecl<'a> {}
+
+impl<'a> SimpOriginDecl<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, SimpOrigin> { self.0 }
+    /// `decl_name : Lean.Name`
+    #[inline(always)]
+    pub fn decl_name(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(0, 1, 0) } }
+    /// `post : optParam Bool Bool.true`
+    #[inline(always)]
+    pub fn post(self) -> u8 { unsafe { self.0.scalar_at(0, 1, 1, 0) } }
+    /// `inv : optParam Bool Bool.false`
+    #[inline(always)]
+    pub fn inv(self) -> u8 { unsafe { self.0.scalar_at(0, 1, 1, 1) } }
+}
+
+/// A `Lean.Meta.Origin.fvar`.
+pub struct SimpOriginFvar<'a>(Ref<'a, SimpOrigin>);
+
+impl<'a> Clone for SimpOriginFvar<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for SimpOriginFvar<'a> {}
+
+impl<'a> SimpOriginFvar<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, SimpOrigin> { self.0 }
+    /// `fvar_id : Lean.FVarId`
+    #[inline(always)]
+    pub fn fvar_id(self) -> Ref<'a, FVarId> { unsafe { self.0.obj_field(1, 1, 0) } }
+}
+
+/// A `Lean.Meta.Origin.stx`.
+pub struct SimpOriginStx<'a>(Ref<'a, SimpOrigin>);
+
+impl<'a> Clone for SimpOriginStx<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for SimpOriginStx<'a> {}
+
+impl<'a> SimpOriginStx<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, SimpOrigin> { self.0 }
+    /// `id : Lean.Name`
+    #[inline(always)]
+    pub fn id(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(2, 2, 0) } }
+    /// `ref_ : Lean.Syntax`
+    #[inline(always)]
+    pub fn ref_(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(2, 2, 1) } }
+}
+
+/// A `Lean.Meta.Origin.other`.
+pub struct SimpOriginOther<'a>(Ref<'a, SimpOrigin>);
+
+impl<'a> Clone for SimpOriginOther<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for SimpOriginOther<'a> {}
+
+impl<'a> SimpOriginOther<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, SimpOrigin> { self.0 }
+    /// `name : Lean.Name`
+    #[inline(always)]
+    pub fn name(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(3, 1, 0) } }
+}
+
+impl<'a> Ref<'a, SimpOrigin> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> SimpOriginView<'a> {
+        match self.obj_tag() {
+            0 => SimpOriginView::Decl(SimpOriginDecl(self)),
+            1 => SimpOriginView::Fvar(SimpOriginFvar(self)),
+            2 => SimpOriginView::Stx(SimpOriginStx(self)),
+            3 => SimpOriginView::Other(SimpOriginOther(self)),
+            t => unreachable!("a Lean.Meta.Origin of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<SimpOrigin> {
+    /// `Lean.Meta.Origin.decl`
+    pub fn decl(decl_name: Obj<Name>, post: u8, inv: u8) -> Self {
+        let mut o = Obj::ctor::<1>(0, [decl_name.erase()], 2);
+        o.set_scalar_field(1, 0, post);
+        o.set_scalar_field(1, 1, inv);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Origin.fvar`
+    pub fn fvar(fvar_id: Obj<FVarId>) -> Self {
+        let mut o = Obj::ctor::<1>(1, [fvar_id.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Origin.stx`
+    pub fn stx(id: Obj<Name>, ref_: Obj<Any>) -> Self {
+        let mut o = Obj::ctor::<2>(2, [id.erase(), ref_.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Origin.other`
+    pub fn other(name: Obj<Name>) -> Self {
+        let mut o = Obj::ctor::<1>(3, [name.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Origin`, owned and exclusive, by its constructor.
+pub enum SimpOriginMut {
+    Decl(SimpOriginDeclMut),
+    Fvar(SimpOriginFvarMut),
+    Stx(SimpOriginStxMut),
+    Other(SimpOriginOtherMut),
+}
+
+/// A `Lean.Meta.Origin.decl`, owned and exclusive: its fields are taken and set in place.
+pub struct SimpOriginDeclMut(Obj<SimpOrigin>);
+
+impl SimpOriginDeclMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, SimpOrigin> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<SimpOrigin> { self.0 }
+    /// `decl_name : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_decl_name(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_decl_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    #[inline(always)]
+    pub fn set_post(&mut self, v: u8) { unsafe { self.0.set_scalar_at(1, 0, v) } }
+    #[inline(always)]
+    pub fn set_inv(&mut self, v: u8) { unsafe { self.0.set_scalar_at(1, 1, v) } }
+}
+
+/// A `Lean.Meta.Origin.fvar`, owned and exclusive: its fields are taken and set in place.
+pub struct SimpOriginFvarMut(Obj<SimpOrigin>);
+
+impl SimpOriginFvarMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, SimpOrigin> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<SimpOrigin> { self.0 }
+    /// `fvar_id : Lean.FVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_fvar_id(&mut self) -> Obj<FVarId> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_fvar_id(&mut self, v: Obj<FVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.Origin.stx`, owned and exclusive: its fields are taken and set in place.
+pub struct SimpOriginStxMut(Obj<SimpOrigin>);
+
+impl SimpOriginStxMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, SimpOrigin> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<SimpOrigin> { self.0 }
+    /// `id : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_id(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_id(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `ref_ : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ref(&mut self) -> Obj<Any> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_ref(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Meta.Origin.other`, owned and exclusive: its fields are taken and set in place.
+pub struct SimpOriginOtherMut(Obj<SimpOrigin>);
+
+impl SimpOriginOtherMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, SimpOrigin> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<SimpOrigin> { self.0 }
+    /// `name : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_name(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<SimpOrigin> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> SimpOriginMut {
+        match self.borrow().obj_tag() {
+            0 => SimpOriginMut::Decl(SimpOriginDeclMut(self.unshared_obj())),
+            1 => SimpOriginMut::Fvar(SimpOriginFvarMut(self.unshared_obj())),
+            2 => SimpOriginMut::Stx(SimpOriginStxMut(self.unshared_obj())),
+            3 => SimpOriginMut::Other(SimpOriginOtherMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Meta.Origin of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Meta.SimpEntry`
+pub enum MetaSimpEntry {}
+
+/// A `Lean.Meta.SimpEntry` by its constructor.
+pub enum MetaSimpEntryView<'a> {
+    Thm(MetaSimpEntryThm<'a>),
+    ToUnfold(MetaSimpEntryToUnfold<'a>),
+    ToUnfoldThms(MetaSimpEntryToUnfoldThms<'a>),
+}
+
+impl<'a> Clone for MetaSimpEntryView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MetaSimpEntryView<'a> {}
+
+/// A `Lean.Meta.SimpEntry.thm`.
+pub struct MetaSimpEntryThm<'a>(Ref<'a, MetaSimpEntry>);
+
+impl<'a> Clone for MetaSimpEntryThm<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MetaSimpEntryThm<'a> {}
+
+impl<'a> MetaSimpEntryThm<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MetaSimpEntry> { self.0 }
+    /// `field0 : Lean.Meta.SimpTheorem`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, MetaSimpTheorem> { unsafe { self.0.obj_field(0, 1, 0) } }
+}
+
+/// A `Lean.Meta.SimpEntry.toUnfold`.
+pub struct MetaSimpEntryToUnfold<'a>(Ref<'a, MetaSimpEntry>);
+
+impl<'a> Clone for MetaSimpEntryToUnfold<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MetaSimpEntryToUnfold<'a> {}
+
+impl<'a> MetaSimpEntryToUnfold<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MetaSimpEntry> { self.0 }
+    /// `field0 : Lean.Name`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(1, 1, 0) } }
+}
+
+/// A `Lean.Meta.SimpEntry.toUnfoldThms`.
+pub struct MetaSimpEntryToUnfoldThms<'a>(Ref<'a, MetaSimpEntry>);
+
+impl<'a> Clone for MetaSimpEntryToUnfoldThms<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MetaSimpEntryToUnfoldThms<'a> {}
+
+impl<'a> MetaSimpEntryToUnfoldThms<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MetaSimpEntry> { self.0 }
+    /// `field0 : Lean.Name`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(2, 2, 0) } }
+    /// `field1 : Array Lean.Name`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, Array<Name>> { unsafe { self.0.obj_field(2, 2, 1) } }
+}
+
+impl<'a> Ref<'a, MetaSimpEntry> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> MetaSimpEntryView<'a> {
+        match self.obj_tag() {
+            0 => MetaSimpEntryView::Thm(MetaSimpEntryThm(self)),
+            1 => MetaSimpEntryView::ToUnfold(MetaSimpEntryToUnfold(self)),
+            2 => MetaSimpEntryView::ToUnfoldThms(MetaSimpEntryToUnfoldThms(self)),
+            t => unreachable!("a Lean.Meta.SimpEntry of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<MetaSimpEntry> {
+    /// `Lean.Meta.SimpEntry.thm`
+    pub fn thm(field0: Obj<MetaSimpTheorem>) -> Self {
+        let mut o = Obj::ctor::<1>(0, [field0.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.SimpEntry.toUnfold`
+    pub fn to_unfold(field0: Obj<Name>) -> Self {
+        let mut o = Obj::ctor::<1>(1, [field0.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.SimpEntry.toUnfoldThms`
+    pub fn to_unfold_thms(field0: Obj<Name>, field1: Obj<Array<Name>>) -> Self {
+        let mut o = Obj::ctor::<2>(2, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.SimpEntry`, owned and exclusive, by its constructor.
+pub enum MetaSimpEntryMut {
+    Thm(MetaSimpEntryThmMut),
+    ToUnfold(MetaSimpEntryToUnfoldMut),
+    ToUnfoldThms(MetaSimpEntryToUnfoldThmsMut),
+}
+
+/// A `Lean.Meta.SimpEntry.thm`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaSimpEntryThmMut(Obj<MetaSimpEntry>);
+
+impl MetaSimpEntryThmMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpEntry> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpEntry> { self.0 }
+    /// `field0 : Lean.Meta.SimpTheorem`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<MetaSimpTheorem> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<MetaSimpTheorem>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.SimpEntry.toUnfold`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaSimpEntryToUnfoldMut(Obj<MetaSimpEntry>);
+
+impl MetaSimpEntryToUnfoldMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpEntry> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpEntry> { self.0 }
+    /// `field0 : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.SimpEntry.toUnfoldThms`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaSimpEntryToUnfoldThmsMut(Obj<MetaSimpEntry>);
+
+impl MetaSimpEntryToUnfoldThmsMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpEntry> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpEntry> { self.0 }
+    /// `field0 : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : Array Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field1(&mut self) -> Obj<Array<Name>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<Array<Name>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<MetaSimpEntry> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpEntryMut {
+        match self.borrow().obj_tag() {
+            0 => MetaSimpEntryMut::Thm(MetaSimpEntryThmMut(self.unshared_obj())),
+            1 => MetaSimpEntryMut::ToUnfold(MetaSimpEntryToUnfoldMut(self.unshared_obj())),
+            2 => MetaSimpEntryMut::ToUnfoldThms(MetaSimpEntryToUnfoldThmsMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Meta.SimpEntry of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Meta.Simp.SimprocOLeanEntry`
+pub enum MetaSimpSimprocOLeanEntry {}
+
+impl<'a> Ref<'a, MetaSimpSimprocOLeanEntry> {
+    /// `decl_name : Lean.Name`
+    #[inline(always)]
+    pub fn decl_name(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `post : Bool`
+    #[inline(always)]
+    pub fn post(self) -> bool { unsafe { self.scalar_at(0, 2, 2, 0) } }
+    /// `keys : Array Lean.Meta.SimpTheoremKey`
+    #[inline(always)]
+    pub fn keys(self) -> Ref<'a, Array<DiscrKey>> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<MetaSimpSimprocOLeanEntry> {
+    /// `Lean.Meta.Simp.SimprocOLeanEntry.mk`
+    pub fn new(decl_name: Obj<Name>, post: bool, keys: Obj<Array<DiscrKey>>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [decl_name.erase(), keys.erase()], 1);
+        o.set_scalar_field(2, 0, post);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Simp.SimprocOLeanEntry.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaSimpSimprocOLeanEntryMut(Obj<MetaSimpSimprocOLeanEntry>);
+
+impl MetaSimpSimprocOLeanEntryMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpSimprocOLeanEntry> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpSimprocOLeanEntry> { self.0 }
+    /// `decl_name : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_decl_name(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_decl_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    #[inline(always)]
+    pub fn set_post(&mut self, v: bool) { unsafe { self.0.set_scalar_at(2, 0, v) } }
+    /// `keys : Array Lean.Meta.SimpTheoremKey`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_keys(&mut self) -> Obj<Array<DiscrKey>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_keys(&mut self, v: Obj<Array<DiscrKey>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<MetaSimpSimprocOLeanEntry> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpSimprocOLeanEntryMut { MetaSimpSimprocOLeanEntryMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Simp.SimprocEntry`
+pub enum MetaSimpSimprocEntry {}
+
+impl<'a> Ref<'a, MetaSimpSimprocEntry> {
+    /// `to_simproc_o_lean_entry : Lean.Meta.Simp.SimprocOLeanEntry`
+    #[inline(always)]
+    pub fn to_simproc_o_lean_entry(self) -> Ref<'a, MetaSimpSimprocOLeanEntry> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `proc : Sum Lean.Meta.Simp.Simproc Lean.Meta.Simp.DSimproc`
+    #[inline(always)]
+    pub fn proc(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<MetaSimpSimprocEntry> {
+    /// `Lean.Meta.Simp.SimprocEntry.mk`
+    pub fn new(to_simproc_o_lean_entry: Obj<MetaSimpSimprocOLeanEntry>, proc: Obj<Any>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [to_simproc_o_lean_entry.erase(), proc.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Simp.SimprocEntry.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaSimpSimprocEntryMut(Obj<MetaSimpSimprocEntry>);
+
+impl MetaSimpSimprocEntryMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpSimprocEntry> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpSimprocEntry> { self.0 }
+    /// `to_simproc_o_lean_entry : Lean.Meta.Simp.SimprocOLeanEntry`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_simproc_o_lean_entry(&mut self) -> Obj<MetaSimpSimprocOLeanEntry> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_to_simproc_o_lean_entry(&mut self, v: Obj<MetaSimpSimprocOLeanEntry>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `proc : Sum Lean.Meta.Simp.Simproc Lean.Meta.Simp.DSimproc`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_proc(&mut self) -> Obj<Any> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_proc(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<MetaSimpSimprocEntry> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpSimprocEntryMut { MetaSimpSimprocEntryMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Simp.Simprocs`
+pub enum MetaSimpSimprocs {}
+
+impl<'a> Ref<'a, MetaSimpSimprocs> {
+    /// `pre : Lean.Meta.Simp.SimprocTree`
+    #[inline(always)]
+    pub fn pre(self) -> Ref<'a, DiscrTree<MetaSimpSimprocEntry>> { unsafe { self.obj_field(0, 4, 0) } }
+    /// `post : Lean.Meta.Simp.SimprocTree`
+    #[inline(always)]
+    pub fn post(self) -> Ref<'a, DiscrTree<MetaSimpSimprocEntry>> { unsafe { self.obj_field(0, 4, 1) } }
+    /// `simproc_names : Lean.PHashSet Lean.Name`
+    #[inline(always)]
+    pub fn simproc_names(self) -> Ref<'a, PersistentHashMap<Name, Any>> { unsafe { self.obj_field(0, 4, 2) } }
+    /// `erased : Lean.PHashSet Lean.Name`
+    #[inline(always)]
+    pub fn erased(self) -> Ref<'a, PersistentHashMap<Name, Any>> { unsafe { self.obj_field(0, 4, 3) } }
+}
+
+impl Obj<MetaSimpSimprocs> {
+    /// `Lean.Meta.Simp.Simprocs.mk`
+    pub fn new(pre: Obj<DiscrTree<MetaSimpSimprocEntry>>, post: Obj<DiscrTree<MetaSimpSimprocEntry>>, simproc_names: Obj<PersistentHashMap<Name, Any>>, erased: Obj<PersistentHashMap<Name, Any>>) -> Self {
+        let mut o = Obj::ctor::<4>(0, [pre.erase(), post.erase(), simproc_names.erase(), erased.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Simp.Simprocs.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaSimpSimprocsMut(Obj<MetaSimpSimprocs>);
+
+impl MetaSimpSimprocsMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpSimprocs> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpSimprocs> { self.0 }
+    /// `pre : Lean.Meta.Simp.SimprocTree`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_pre(&mut self) -> Obj<DiscrTree<MetaSimpSimprocEntry>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_pre(&mut self, v: Obj<DiscrTree<MetaSimpSimprocEntry>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `post : Lean.Meta.Simp.SimprocTree`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_post(&mut self) -> Obj<DiscrTree<MetaSimpSimprocEntry>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_post(&mut self, v: Obj<DiscrTree<MetaSimpSimprocEntry>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `simproc_names : Lean.PHashSet Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_simproc_names(&mut self) -> Obj<PersistentHashMap<Name, Any>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_simproc_names(&mut self, v: Obj<PersistentHashMap<Name, Any>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `erased : Lean.PHashSet Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_erased(&mut self) -> Obj<PersistentHashMap<Name, Any>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_erased(&mut self, v: Obj<PersistentHashMap<Name, Any>>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+impl Obj<MetaSimpSimprocs> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpSimprocsMut { MetaSimpSimprocsMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.InstanceEntry`
+pub enum MetaInstanceEntry {}
+
+impl<'a> Ref<'a, MetaInstanceEntry> {
+    /// `keys : Array Lean.Meta.InstanceKey`
+    #[inline(always)]
+    pub fn keys(self) -> Ref<'a, Array<DiscrKey>> { unsafe { self.obj_field(0, 5, 0) } }
+    /// `val : Lean.Expr`
+    #[inline(always)]
+    pub fn val(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 5, 1) } }
+    /// `priority : Nat`
+    #[inline(always)]
+    pub fn priority(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 5, 2) } }
+    /// `global_name : Option Lean.Name`
+    #[inline(always)]
+    pub fn global_name(self) -> Ref<'a, Opt<Name>> { unsafe { self.obj_field(0, 5, 3) } }
+    /// `synth_order : Array Nat`
+    #[inline(always)]
+    pub fn synth_order(self) -> Ref<'a, Array<Nat>> { unsafe { self.obj_field(0, 5, 4) } }
+    /// `attr_kind : Lean.AttributeKind`
+    #[inline(always)]
+    pub fn attr_kind(self) -> u8 { unsafe { self.scalar_at(0, 5, 5, 0) } }
+}
+
+impl Obj<MetaInstanceEntry> {
+    /// `Lean.Meta.InstanceEntry.mk`
+    pub fn new(keys: Obj<Array<DiscrKey>>, val: Obj<Expr>, priority: Obj<Nat>, global_name: Obj<Opt<Name>>, synth_order: Obj<Array<Nat>>, attr_kind: u8) -> Self {
+        let mut o = Obj::ctor::<5>(0, [keys.erase(), val.erase(), priority.erase(), global_name.erase(), synth_order.erase()], 1);
+        o.set_scalar_field(5, 0, attr_kind);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.InstanceEntry.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaInstanceEntryMut(Obj<MetaInstanceEntry>);
+
+impl MetaInstanceEntryMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaInstanceEntry> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaInstanceEntry> { self.0 }
+    /// `keys : Array Lean.Meta.InstanceKey`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_keys(&mut self) -> Obj<Array<DiscrKey>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_keys(&mut self, v: Obj<Array<DiscrKey>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `val : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_val(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_val(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `priority : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_priority(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_priority(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `global_name : Option Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_global_name(&mut self) -> Obj<Opt<Name>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_global_name(&mut self, v: Obj<Opt<Name>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `synth_order : Array Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_synth_order(&mut self) -> Obj<Array<Nat>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_synth_order(&mut self, v: Obj<Array<Nat>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    #[inline(always)]
+    pub fn set_attr_kind(&mut self, v: u8) { unsafe { self.0.set_scalar_at(5, 0, v) } }
+}
+
+impl Obj<MetaInstanceEntry> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaInstanceEntryMut { MetaInstanceEntryMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Instances`
+pub enum MetaInstances {}
+
+impl<'a> Ref<'a, MetaInstances> {
+    /// `discr_tree : Lean.Meta.InstanceTree`
+    #[inline(always)]
+    pub fn discr_tree(self) -> Ref<'a, DiscrTree<MetaInstanceEntry>> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `instance_names : Lean.PHashMap Lean.Name Lean.Meta.InstanceEntry`
+    #[inline(always)]
+    pub fn instance_names(self) -> Ref<'a, PersistentHashMap<Name, MetaInstanceEntry>> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `erased : Lean.PHashSet Lean.Name`
+    #[inline(always)]
+    pub fn erased(self) -> Ref<'a, PersistentHashMap<Name, Any>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<MetaInstances> {
+    /// `Lean.Meta.Instances.mk`
+    pub fn new(discr_tree: Obj<DiscrTree<MetaInstanceEntry>>, instance_names: Obj<PersistentHashMap<Name, MetaInstanceEntry>>, erased: Obj<PersistentHashMap<Name, Any>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [discr_tree.erase(), instance_names.erase(), erased.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Instances.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct MetaInstancesMut(Obj<MetaInstances>);
+
+impl MetaInstancesMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaInstances> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaInstances> { self.0 }
+    /// `discr_tree : Lean.Meta.InstanceTree`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_discr_tree(&mut self) -> Obj<DiscrTree<MetaInstanceEntry>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_discr_tree(&mut self, v: Obj<DiscrTree<MetaInstanceEntry>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `instance_names : Lean.PHashMap Lean.Name Lean.Meta.InstanceEntry`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_instance_names(&mut self) -> Obj<PersistentHashMap<Name, MetaInstanceEntry>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_instance_names(&mut self, v: Obj<PersistentHashMap<Name, MetaInstanceEntry>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `erased : Lean.PHashSet Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_erased(&mut self) -> Obj<PersistentHashMap<Name, Any>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_erased(&mut self, v: Obj<PersistentHashMap<Name, Any>>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<MetaInstances> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaInstancesMut { MetaInstancesMut(self.unshared_obj()) }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -4301,4 +5683,28 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.proof", cidx: 1, size: 0, usize: 0, ssize: 0 },
     Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.decidable", cidx: 2, size: 0, usize: 0, ssize: 0 },
     Layout { name: "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult.undef", cidx: 3, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Config.mk", cidx: 0, size: 0, usize: 0, ssize: 20 },
+    Layout { name: "_private.Lean.Meta.Basic.0.Lean.Meta.ConfigWithKey.mk", cidx: 0, size: 1, usize: 0, ssize: 8 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.star", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.other", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.lit", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.fvar", cidx: 3, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.const", cidx: 4, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.arrow", cidx: 5, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Key.proj", cidx: 6, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.DiscrTree.Trie.node", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.SimpTheorem.mk", cidx: 0, size: 5, usize: 0, ssize: 4 },
+    Layout { name: "Lean.Meta.SimpTheorems.mk", cidx: 0, size: 6, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Origin.decl", cidx: 0, size: 1, usize: 0, ssize: 2 },
+    Layout { name: "Lean.Meta.Origin.fvar", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Origin.stx", cidx: 2, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Origin.other", cidx: 3, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.SimpEntry.thm", cidx: 0, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.SimpEntry.toUnfold", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.SimpEntry.toUnfoldThms", cidx: 2, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Simp.SimprocOLeanEntry.mk", cidx: 0, size: 2, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Meta.Simp.SimprocEntry.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Simp.Simprocs.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.InstanceEntry.mk", cidx: 0, size: 5, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Meta.Instances.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
 ];

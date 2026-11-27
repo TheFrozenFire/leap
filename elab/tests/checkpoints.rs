@@ -57,6 +57,19 @@ fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
 }
 
 #[test]
+fn runtime_pointer_sharing_references_floats_and_eval_errors() {
+    for (module, source) in [
+        ("CompPoly", include_str!("fixtures/runtime_sharecommon_state.lean")),
+        ("Aeneas", include_str!("fixtures/runtime_sharecommon_mpz.lean")),
+        ("CompPoly", include_str!("fixtures/runtime_st_ref_identity.lean")),
+        ("CompPoly", include_str!("fixtures/runtime_float_nan_bits.lean")),
+        ("Aeneas", include_str!("fixtures/runtime_eval_const_sorry.lean")),
+    ] {
+        check_project(&[(module, source)]);
+    }
+}
+
+#[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
     check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
 }
@@ -66,6 +79,14 @@ fn local_simp_entries_end_with_their_module() {
     check_project(&[
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/local_simp_producer.lean")),
         ("CompPoly", include_str!("fixtures/local_simp_consumer.lean")),
+    ]);
+}
+
+#[test]
+fn coercion_unfolding_tags_reach_lean_importers() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/coe_decl_producer.lean")),
+        ("CompPoly", include_str!("fixtures/coe_decl_consumer.lean")),
     ]);
 }
 
@@ -508,7 +529,7 @@ fn sequential_trace_orders_modules_by_imports() {
     assert_eq!(statuses(&out, &stderr), ["CompPoly.Bivariate.Bytes", "CompPoly"]);
     let units = trace(&out);
     assert_eq!(units[0]["unit"], "startup");
-    assert!(units[0].get("perCore").is_none());
+    assert!(units[0].get("perModule").is_none());
     assert!(units[0]["instructions"].as_u64().unwrap() > 0);
     let unit = |name: &str| units.iter().find(|u| u["unit"] == name).unwrap_or_else(|| panic!("{name}: {units:?}"));
     assert_eq!(unit("CompPoly.Bivariate.Bytes/elaborate")["after"], serde_json::json!(["startup"]));
@@ -548,7 +569,7 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
     assert!(!stderr.contains("checkpoint restore"), "{stderr}");
     assert_eq!(statuses(&second, &stderr), ["CompPoly.Data.Bytes.Bias", "CompPoly"], "LawfulBEq is restored, not elaborated");
     let units = trace(&second);
-    assert_eq!(units[0]["perCore"], true);
+    assert_eq!(units[0]["perModule"], true);
     let restores: Vec<_> = units.iter().filter(|u| u["stage"] == "restore").collect();
     assert_eq!(restores.len(), 1, "{units:?}");
     assert_eq!(restores[0]["module"], "CompPoly.Data.Classes.LawfulBEq");
@@ -785,8 +806,9 @@ fn lanes_build_each_module_once() {
     // whole: no line of one lane runs into another's.
     let loaded: Vec<&str> = stderr.lines().filter(|l| l.contains("dependencies loaded:")).collect();
     assert_eq!(loaded.len(), 1, "{stderr}");
+    // A process per module: one for each of the three modules, and each lane's last, which finds none left.
     let built_lines: Vec<&str> = stderr.lines().filter(|l| l.contains("file build: ")).collect();
-    assert_eq!(built_lines.len(), 2, "{stderr}");
+    assert_eq!(built_lines.len(), 3 + 2, "{stderr}");
     for line in built_lines {
         let rest = line.strip_prefix("file build: ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
         assert!(rest.strip_suffix(" G instructions").is_some_and(|g| g.parse::<f64>().is_ok()), "{line}");
@@ -795,11 +817,11 @@ fn lanes_build_each_module_once() {
     built.sort();
     assert_eq!(built, ["CompPoly", "CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"]);
     let units = trace(&out);
-    // The shared load once, then the largest lane's own setup, charged per core.
+    // The shared load once, then a lane process's own setup, charged to every module.
     assert_eq!(units[0]["unit"], "startup");
-    assert_eq!(units[0].get("perCore"), None);
+    assert_eq!(units[0].get("perModule"), None);
     assert_eq!(units[1]["unit"], "lane-startup");
-    assert_eq!(units[1]["perCore"], true);
+    assert_eq!(units[1]["perModule"], true);
     for module in ["CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq", "CompPoly"] {
         for stage in ["elaborate", "check", "compile", "write"] {
             let name = format!("{module}/{stage}");
@@ -1160,6 +1182,13 @@ fn const2modidx_reads_as_a_map() {
     check_project(&[("CompPoly", include_str!("fixtures/const2modidx_keys.lean"))]);
 }
 
+/// The splitter of a matcher Lean code made and compiled (a linear `BEq`'s `match_on_same_ctor`) compiles in that
+/// matcher's realization environment.
+#[test]
+fn linear_beq_splitter_compiles() {
+    check_project(&[("CompPoly", include_str!("fixtures/linear_beq_splitter.lean"))]);
+}
+
 /// Compiled code that applies an erased proof gets the erased value back.
 #[test]
 fn erased_proof_application() {
@@ -1318,10 +1347,22 @@ fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
 }
 
+/// `omega` splits disjunctions as deep as they nest.
+#[test]
+fn omega_splits_without_a_depth_bound() {
+    check_project(&[("CompPoly", include_str!("fixtures/omega_deep_case_splits.lean"))]);
+}
+
 /// `norm_cast` changes a hypothesis in place when its new type is definitionally equal.
 #[test]
 fn norm_cast_replaces_defeq_hypotheses_in_place() {
     check_project(&[("CompPoly", include_str!("fixtures/norm_cast_defeq_hyp_in_place.lean"))]);
+}
+
+/// A hypothesis simp rewrites definitionally stays the same local theorem at its new type for the later locations.
+#[test]
+fn simp_local_thm_after_defeq_replace() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_local_thm_after_defeq_replace.lean"))]);
 }
 
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
@@ -1400,6 +1441,13 @@ fn by_cases_refines_with_implicit_lambda() {
 #[test]
 fn offset_check_leaves_the_right_side_alone() {
     check_project(&[("CompPoly", include_str!("fixtures/offset_stuck_instance.lean"))]);
+}
+
+/// An exposed declaration's body is elaborated in the public scope, where a definition whose body is not exposed does
+/// not unfold.
+#[test]
+fn exposed_body_hides_definitions() {
+    check_project(&[("CompPoly", include_str!("fixtures/exposed_body_hides_definitions.lean"))]);
 }
 
 /// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
@@ -1546,6 +1594,18 @@ fn partial_fixpoint_hint_outside_parameters() {
     check_project(&[("CompPoly", include_str!("fixtures/partial_fixpoint_hint_context.lean"))]);
 }
 
+/// `#guard_msgs` around an `#eval` that derives the instance it needs restores the scope state the deriving added.
+#[test]
+fn guard_msgs_eval_deriving() {
+    check_project(&[("CompPoly", include_str!("fixtures/guard_msgs_eval_deriving.lean"))]);
+}
+
+/// The native elaborator's info trees name their universe metavariables `_uniq.n`, as Lean's name generator does.
+#[test]
+fn info_tree_variables_take_uniq_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/info_tree_uniq_names.lean"))]);
+}
+
 /// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
 #[test]
 fn mk_iff_of_inductive_prop_traces() {
@@ -1557,4 +1617,55 @@ fn mk_iff_of_inductive_prop_traces() {
 #[test]
 fn is_def_eq_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/is_def_eq_traces.lean"))]);
+}
+
+/// `#eval` of a term with `let rec`s: Lean code's `elabTerm` runs the native `let rec` elaborator, which registers
+/// them in Lean code's term state for its `elabMutualDef` to lift.
+#[test]
+fn eval_let_rec() {
+    check_project(&[("CompPoly", include_str!("fixtures/eval_let_rec.lean"))]);
+}
+
+/// A `let rec`'s parameters are the variables its value uses, for the unused variables linter.
+#[test]
+fn let_rec_parameter_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/let_rec_parameter_info.lean"))]);
+}
+
+/// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only
+/// component included: its instances are found.
+#[test]
+fn key_names_read_back() {
+    check_project(&[("Aeneas", include_str!("fixtures/key_name_escapes.lean"))]);
+}
+
+/// An `#eval`'s matcher is gone with the environment `#eval` goes back from: the next `#eval` makes its own under the
+/// same name.
+#[test]
+fn eval_matcher_reuse() {
+    check_project(&[("CompPoly", include_str!("fixtures/eval_matcher_reuse.lean"))]);
+}
+
+/// An erased variable without a type ascription: `withErasedProj` instantiates its carried binding's type.
+#[test]
+fn erased_variable_without_ascription() {
+    check_project(&[("CompPoly", include_str!("fixtures/erased_unannotated.lean"))]);
+}
+
+/// Lean code's `elabTerm` resolves names in its Core reader's `currNamespace`.
+#[test]
+fn lean_code_elaborates_in_its_namespace() {
+    check_project(&[("Aeneas", include_str!("fixtures/caller_namespace.lean"))]);
+}
+
+/// The delaborator's syntax, whose synthetic positions grow beyond 32 bits with a term's depth, elaborates.
+#[test]
+fn delaborated_syntax_with_large_positions() {
+    check_project(&[("Aeneas", include_str!("fixtures/delab_large_positions.lean"))]);
+}
+
+/// `trivial` and `<;>` expand as Lean's macros where their nodes show: each step's `Elab.step` trace node.
+#[test]
+fn trivial_expands_as_its_macro() {
+    check_project(&[("CompPoly", include_str!("fixtures/trivial_macro_steps.lean"))]);
 }

@@ -131,6 +131,7 @@ impl<C: Core> Elab<C> {
         if leaving {
             self.set_exporting(false);
         }
+        let view = if leaving { self.m.enter_view(false) } else { None };
         let r = (|| {
             let remaining = self.tactic_run(goal, &by.arg(1), kind)?;
             if !remaining.is_empty() {
@@ -175,6 +176,7 @@ impl<C: Core> Elab<C> {
             })(),
             r => r,
         };
+        self.m.leave_view(view);
         if leaving {
             self.set_exporting(true);
         }
@@ -298,6 +300,12 @@ impl<C: Core> Elab<C> {
         let r = self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.eval_tactic_step(stx, goals)));
         self.tac_incremental = incremental;
         r
+    }
+
+    /// Whether a tactic macro's expansion leaves nodes to observe: info trees, or `Elab.step` traces. A native tactic that
+    /// takes the place of a Lean macro expands it then.
+    fn macro_nodes_observed(&self) -> bool {
+        self.info.enabled || self.m.trace_enabled(crate::meta::trace::Class::ElabStep)
     }
 
     /// `evalTactic`'s `withTraceNode `Elab.step` with the tactic as its message, for a tactic other than a macro's
@@ -608,6 +616,11 @@ impl<C: Core> Elab<C> {
             return self.tac_contradiction(goals);
         }
         if k == kk.tactic_trivial {
+            // `trivial` is a macro of alternatives, run as Lean's `expandEval` runs them where its nodes show
+            // (`macro_nodes_observed`); else natively, the same alternatives in order.
+            if self.macro_nodes_observed() && let Some(r) = self.lean_meta_tactic(stx, goals) {
+                return r;
+            }
             return self.tac_trivial(goals);
         }
         if k == kk.tactic_conv {
@@ -777,7 +790,11 @@ impl<C: Core> Elab<C> {
             return self.tac_dsimp(stx, goals);
         }
         if k == kk.tactic_then_all {
-            // `t <;> u`: `focus (t; all_goals u)`.
+            // `t <;> u` is the macro `focus (t; with_annotate_state "<;>" skip; all_goals u)`, expanded where its nodes
+            // show (`macro_nodes_observed`).
+            if self.macro_nodes_observed() && let Some(r) = self.lean_meta_tactic(stx, goals) {
+                return r;
+            }
             let g = self.main_goal(goals)?;
             let mut inner = vec![g];
             self.eval_tactic(&stx.arg(0), &mut inner)?;
@@ -787,18 +804,17 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_first {
             let alts = stx.arg(1);
-            let Some((last, earlier)) = alts.args().split_last() else { return err("first: no alternatives") };
+            let Some((last, earlier)) = alts.args().split_last() else { return Err(Ex::UnsupportedSyntax) };
             for alt in earlier {
-                let result = self.without_recover(|me| {
-                    me.discarding(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&alt.arg(1), gs)))
-                });
-                if result.is_ok() { return Ok(()); }
+                if self.eval_tactic_alternative(&alt.arg(1), goals)? {
+                    return Ok(());
+                }
             }
             return self.eval_tactic(&last.arg(1), goals);
         }
         if k == kk.tactic_try {
             // `first | tac | skip`.
-            let _ = self.discarding(|me| me.without_recover(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs))));
+            self.eval_tactic_alternative(&stx.arg(1), goals)?;
             return Ok(());
         }
         if k == kk.tactic_all_goals {
@@ -978,6 +994,24 @@ impl<C: Core> Elab<C> {
             self.repeat_prime(t, g2, out)?;
         }
         Ok(())
+    }
+
+    /// Lean's `Tactic.orElse`: restore the state on a catchable failure. Resource errors and interrupts
+    /// carry the messages logged by the tactic to the enclosing handler.
+    fn eval_tactic_alternative(&mut self, stx: &Syntax, goals: &mut Goals) -> R<bool> {
+        let saved = self.save_elab();
+        let saved_goals = goals.clone();
+        let lctx = self.m.lctx();
+        match self.without_recover(|me| me.discarding(|me| me.eval_tactic(stx, goals))) {
+            Ok(()) => Ok(true),
+            Err(ex) if ex.is_runtime() || matches!(&ex, Ex::Internal(e) if e.is_interrupt()) => Err(ex),
+            Err(_) => {
+                self.restore_elab(&saved);
+                *goals = saved_goals;
+                self.m.set_lctx(lctx);
+                Ok(false)
+            }
+        }
     }
 
     /// Run `f` on the goals; on failure restore the state and the goals (Lean's tactic

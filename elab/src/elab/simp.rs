@@ -1290,39 +1290,50 @@ impl<C: Core> Elab<C> {
         self.with_simp_reductions(ctx.cfg, false, |me| me.reduce_step_core(ctx, e))
     }
 
+    /// Lean's `reduceProjFn?`: unfold the projection function, then reduce the resulting kernel projection.
+    fn simp_reduce_proj_fn(&mut self, ctx: &mut SimpCtx, e: Expr, c: Name, args: &[Expr], proj: crate::info::ProjInfo) -> R<Option<Expr>> {
+        let unfolded = if proj.from_class {
+            if ctx.unfold.contains(&c) {
+                let r = self.m.with_transparency(T::Instances, |m| m.unfold_definition(e))?;
+                if r.is_some() {
+                    self.record_simp_theorem(ctx, super::simp_stats::Origin::decl(c));
+                }
+                return Ok(r);
+            }
+            let Some(&major) = args.get(proj.nparams as usize) else { return Ok(None) };
+            if self.m.is_constructor_app(major).is_none() || self.m.info().red(c) == crate::info::Red::Irreducible {
+                return Ok(None);
+            }
+            let r = self.m.unfold_definition_any(e)?;
+            // With reducible class fields, unfolding can already consume the projection node.
+            if self.m.opts().reducible_class_field {
+                return Ok(r);
+            }
+            r
+        } else {
+            self.m.unfold_definition(e)?
+        };
+        let Some(unfolded) = unfolded else { return Ok(None) };
+        let (f, args) = self.m.st_ref().app_args(unfolded);
+        let E::Proj(_, i, major) = self.m.st_ref().get(f) else { return Ok(None) };
+        let v = self.m.project(major, i)?;
+        Ok(v.map(|v| self.m.st().apps(v, &args)))
+    }
+
     fn reduce_step_core(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Expr> {
         let (f, args) = self.m.st_ref().app_args(e);
         if matches!(self.m.st_ref().get(f), E::MVar(_)) { return Ok(self.m.instantiate_mvars(e)); }
         if ctx.cfg.beta && !args.is_empty() && self.m.st_ref().is_beta_fn(f) { return Ok(self.m.st().beta(f, &args)); }
-        if ctx.cfg.proj && let E::Proj(_, i, s) = self.m.st_ref().get(f) {
-            let s2 = self.m.with_transparency(T::Reducible, |m| m.whnf(s))?;
-            if let Some(v) = self.m.project_core(s2, i)? {
-                return Ok(self.m.st().apps(v, &args));
+        if ctx.cfg.proj && let E::Proj(_, i, s) = self.m.st_ref().get(e) {
+            if let Some(v) = self.m.project(s, i)? {
+                return Ok(v);
             }
         }
         if let E::Const(c, _) = self.m.st_ref().get(f) {
-            if ctx.cfg.proj && let Some(p) = self.m.info().projections.get(&c).copied() {
-                // Class projections reduce only on constructor applications; structure projections
-                // as their definitions do.
-                // A class projection the user asked to unfold unfolds at instances transparency
-                // even off a constructor (`unfoldProjInst?`).
-                if p.from_class && ctx.unfold.contains(&c) {
-                    if let Some(r) = self.m.with_transparency(T::Instances, |m| m.unfold_definition(e))? {
-                        self.trace_unfold(ctx, c, e, r)?;
-                        self.record_simp_theorem(ctx, super::simp_stats::Origin::decl(c));
-                        return Ok(r);
-                    }
-                }
-                if (args.len() as u32) > p.nparams {
-                    let major = args[p.nparams as usize];
-                    let reduce = !p.from_class || self.m.is_constructor_app(major).is_some();
-                    if reduce {
-                        let major = self.m.with_transparency(T::Reducible, |m| m.whnf(major))?;
-                        if let Some(v) = self.m.project_core(major, p.i)? {
-                            return Ok(self.m.st().apps(v, &args[p.nparams as usize + 1..]));
-                        }
-                    }
-                }
+            if ctx.cfg.proj && let Some(proj) = self.m.info().projections.get(&c).copied()
+                && let Some(r) = self.simp_reduce_proj_fn(ctx, e, c, &args, proj)?
+            {
+                return Ok(r);
             }
             if ctx.cfg.iota && let Some(r) = self.simp_reduce_rec_matcher(c, e)? {
                 return Ok(r);
@@ -4953,6 +4964,17 @@ impl<C: Core> Elab<C> {
                         let (s2, g2) = self.replace_local_defeq(cur, x2, t)?;
                         for v in sub.values_mut() {
                             *v = self.fsub_apply(&s2, *v);
+                        }
+                        // A local theorem proved by a replaced hypothesis is that hypothesis in Lean, the same
+                        // `FVarId` with its new type: its proof is the new variable here (its keys stay).
+                        for i in 0..ctx.local.len() {
+                            if let LocalProof::Term(e, ps) = ctx.local[i].proof {
+                                let e2 = self.fsub_apply(&s2, e);
+                                if e2 != e {
+                                    ctx.local[i].proof = LocalProof::Term(e2, ps);
+                                    ctx.overlay_version += 1;
+                                }
+                            }
                         }
                         for (k, v) in s2 {
                             sub.entry(k).or_insert(v);

@@ -486,9 +486,9 @@ crate::prim! {
     }
 }
 crate::prim! {
-    /// `Float.ofBits` and `Float.toBits`: the same 64 bits.
+    /// `Float.ofBits` and `Float.toBits` use the canonical quiet NaN bit pattern.
     pub(crate) fn fof_bits(rt, x: u64) -> u64 {
-        Ok(x)
+        Ok(if f64::from_bits(x).is_nan() { 0x7ff8_0000_0000_0000 } else { x })
     }
 }
 crate::prim! {
@@ -687,8 +687,10 @@ crate::prim! { pub(crate) fn f32_beq(rt, x: f32, y: f32) -> bool { Ok(x == y) } 
 crate::prim! { pub(crate) fn f32_lt(rt, x: f32, y: f32) -> bool { Ok(x < y) } }
 crate::prim! { pub(crate) fn f32_le(rt, x: f32, y: f32) -> bool { Ok(x <= y) } }
 crate::prim! {
-    /// `lean_float32_of_bits` and `lean_float32_to_bits`: the same 32 bits.
-    pub(crate) fn f32_bits(rt, x: u32) -> u32 { Ok(x) }
+    /// `Float32.ofBits` and `Float32.toBits` use the canonical quiet NaN bit pattern.
+    pub(crate) fn f32_bits(rt, x: u32) -> u32 {
+        Ok(if f32::from_bits(x).is_nan() { 0x7fc0_0000 } else { x })
+    }
 }
 crate::prim! {
     pub(crate) fn f32_to_string(rt, x: f32) -> Obj {

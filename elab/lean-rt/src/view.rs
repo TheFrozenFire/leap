@@ -328,12 +328,15 @@ impl<'a> Ref<'a, Str> {
 }
 
 impl<'a, T> Ref<'a, StRef<T>> {
-    /// The value the cell holds, borrowed while the runtime is: nothing replaces it while no Lean code runs.
+    /// The value of a thread-local reference, borrowed while its runtime is.
     #[inline(always)]
     pub fn get<'r, H: Host>(self, _rt: &'r Rt<H>) -> Ref<'r, T> where 'a: 'r {
         #[cfg(feature = "rc-check")]
         assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == REF, "a cell view of another value");
-        unsafe { Ref::from_raw(*cell_val(self.raw())).cast() }
+        unsafe {
+            assert!(!shared_ref(self.raw()), "a shared reference requires an owning read");
+            Ref::from_raw(*cell_val(self.raw())).cast()
+        }
     }
 
     /// Replace the cell's value, taking ownership of the reference the cell held.
@@ -396,15 +399,64 @@ impl<A, B> Obj<Prod<A, B>> {
     pub fn pair(a: Obj<A>, b: Obj<B>) -> Self {
         unsafe { Obj::ctor(0, [a.erase(), b.erase()], 0).cast() }
     }
+
+    /// The exclusive pair cell, sharing its fields only when this pair was shared.
+    pub fn into_mut(self) -> ProdMut<A, B> {
+        ProdMut(self.unshared_obj())
+    }
+}
+
+/// An exclusive pair whose fields can be moved out and replaced.
+pub struct ProdMut<A, B>(Obj<Prod<A, B>>);
+
+impl<A, B> ProdMut<A, B> {
+    pub fn get(&self) -> Ref<'_, Prod<A, B>> { self.0.borrow() }
+    pub fn into_obj(self) -> Obj<Prod<A, B>> { self.0 }
+    pub fn take_fst(&mut self) -> Obj<A> { unsafe { self.0.take_field(0).cast() } }
+    pub fn set_fst(&mut self, v: Obj<A>) { unsafe { self.0.set_field(0, v.erase()) } }
+    pub fn take_snd(&mut self) -> Obj<B> { unsafe { self.0.take_field(1).cast() } }
+    pub fn set_snd(&mut self, v: Obj<B>) { unsafe { self.0.set_field(1, v.erase()) } }
 }
 
 impl<T> Obj<Array<T>> {
+    pub fn empty_with_capacity(capacity: usize) -> Self {
+        unsafe { Obj::from_raw(alloc_array(0, capacity)).cast() }
+    }
+
+    /// Append borrowed elements, reserving room for the whole source before copying.
+    pub fn extend_from(self, values: Ref<'_, Array<T>>) -> Self {
+        let n = values.len();
+        if n == 0 { return self; }
+        let source = unsafe { array_data(values.raw()) };
+        let array = unsafe { crate::prims::array::exclusive(self.into_raw(), n) };
+        unsafe {
+            let offset = array_size(array);
+            let target = array_data(array).add(offset);
+            for i in 0..n {
+                let value = *source.add(i);
+                inc(value);
+                *target.add(i) = value;
+            }
+            set_array_size(array, offset + n);
+            Obj::from_raw(array).cast()
+        }
+    }
+
     pub fn array_of(items: impl ExactSizeIterator<Item = Obj<T>>) -> Self {
         unsafe { Obj::array(items.map(Obj::erase)).cast() }
     }
     /// `Array.push`: in place when exclusive.
     pub fn push(self, v: Obj<T>) -> Self {
         unsafe { crate::prims::array::push(self.erase(), v.erase()).cast() }
+    }
+    /// `Array.insertIdx`: insert `v` at `i`, moving the suffix right.
+    pub fn insert(self, i: usize, v: Obj<T>) -> Self {
+        unsafe { crate::prims::array::insert_core(self.erase(), i, v.erase()).cast() }
+    }
+    /// `Array.eraseIdx`: remove element `i` and return its owned reference.
+    pub fn remove(self, i: usize) -> (Self, Obj<T>) {
+        let (array, value) = crate::prims::array::remove_core(self.erase(), i);
+        unsafe { (array.cast(), value.cast()) }
     }
     /// `Array.set!` without its panic: element `i` replaced by `v` (in place when exclusive) when the array has one.
     pub fn set(self, i: usize, v: Obj<T>) -> Self {
@@ -534,4 +586,61 @@ pub fn check_layout(info: &crate::ir::CtorInfo) {
     assert!((info.cidx, info.size, info.usize, info.ssize) == (l.cidx, l.size, l.usize, l.ssize),
         "the IR builds {name} as constructor {} with {} object fields, {} USize fields and {} scalar bytes; the host reads it as constructor {} with {}, {} and {}",
         info.cidx, info.size, info.usize, info.ssize, l.cidx, l.size, l.usize, l.ssize);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn array_extend_from_preserves_aliases_capacity_and_element_counts() {
+        let child = Obj::ctor::<0>(0, [], 0);
+        let item = child.borrow().raw();
+        let count = || unsafe { (*item).rc };
+
+        let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let source = array.clone();
+        let original = source.borrow().raw();
+        let appended = array.extend_from(source.borrow());
+        assert_ne!(appended.borrow().raw(), original);
+        assert_eq!(source.borrow().len(), 1);
+        assert_eq!(appended.borrow().len(), 2);
+        assert!(appended.borrow().iter().all(|value| value.raw() == item));
+        assert_eq!(count(), 4);
+        drop(source);
+        drop(appended);
+        assert_eq!(count(), 1);
+
+        let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let held = array.clone();
+        let source = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let appended = array.extend_from(source.borrow());
+        assert_ne!(appended.borrow().raw(), held.borrow().raw());
+        assert_eq!(held.borrow().len(), 1);
+        assert_eq!(appended.borrow().len(), 2);
+        assert_eq!(count(), 5);
+        drop(held);
+        drop(source);
+        drop(appended);
+        assert_eq!(count(), 1);
+
+        let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter()).push(child.clone());
+        let original = array.borrow().raw();
+        let source = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let appended = array.extend_from(source.borrow());
+        assert_eq!(appended.borrow().raw(), original);
+        assert_eq!(appended.borrow().len(), 3);
+        assert_eq!(count(), 5);
+        drop(source);
+        drop(appended);
+        assert_eq!(count(), 1);
+
+        let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let empty = Obj::<Array<Any>>::array_of(std::iter::empty());
+        let original = array.borrow().raw();
+        let unchanged = array.extend_from(empty.borrow());
+        assert_eq!(unchanged.borrow().raw(), original);
+        drop(unchanged);
+        assert_eq!(count(), 1);
+    }
 }
