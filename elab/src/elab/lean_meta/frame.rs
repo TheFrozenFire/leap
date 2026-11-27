@@ -30,8 +30,9 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     spec_with(rt, input, state::initial, scope)
 }
 
-/// A tactic elaborator runs in the scope of the `evalTactic` call selecting it.
-pub(super) fn tactic_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
+/// Run Lean code in the scope of its native caller. Tactic dispatch has already reserved the
+/// scope of `evalTactic`, and diagnostics and extension queries run in their surrounding scope.
+pub(super) fn current_scope_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let scope = QuotationScope::Current(rt.elab().command_scope);
     spec_with(rt, input, state::initial, scope)
 }

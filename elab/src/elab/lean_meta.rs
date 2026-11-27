@@ -2118,7 +2118,7 @@ impl<C: Core> Meta<C> {
             None => rt.elab().m.lctx(),
         };
         let epoch0 = rt.host.exts.epoch();
-        let spec = frame::tactic_spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: reference.into_raw(), command: false }).map_err(tr)?;
+        let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: reference.into_raw(), command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let tac = closure(rt, f).map_err(tr)?;
         let elaborator = rt.name_of(f);
