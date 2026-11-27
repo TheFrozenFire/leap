@@ -6,9 +6,9 @@ Lean and through leap-elab.
 under `perf stat`: exit, output, pass, instructions), and for the files stock passes, each file's import header built
 by stock (stock's reference for the module: stock writes no .olean for a file with errors, and only our messages and
 status are read) and stock's exports of Init, Std, Lean and those headers. They depend on the toolchain, the pinned
-tests and the exporter (PREP/key.json), not on the commit; run it under shared-write. `run.py exports` makes only the
-exports again, from the headers already in PREP (what `land` runs, under the same shared-write as the projects'
-re-export, when the export identity changes).
+tests and the exporter (PREP/key.json), not on the commit; run it under shared-write. `run.py exports STAGE` makes only
+the exports again, from the headers already in PREP, into STAGE (a remote-run job; what `land` runs when the export
+identity changes, before it takes the write lock), and `run.py exchange STAGE` puts them in PREP's place (under it).
 
 `run.py build OUT K/N [PILE/NAME.lean...]` builds shard K of N of those files (of the files named, if any) with this
 checkout's leap-elab into OUT/ours-K.jsonl: each file a project module `PILE.NAME` of a checkout of links to the test
@@ -501,15 +501,18 @@ def make_exports(base):
                                                                      'bench/file-build/ParseExport.lean', 'bench/lean-tests/run.py')}) + '\n')
 
 
-def exports():
-    """PREP's exports made again with this checkout's exporters (make_exports), into a new directory renamed into
-    place, its stock results and headers kept."""
-    stage = PREP.with_name('exports.new')
+def exports(stage):
+    """PREP's exports made again with this checkout's exporters (make_exports) into STAGE (STAGE/inputs and
+    STAGE/key.json), from PREP's stock results and headers."""
     shutil.rmtree(stage, ignore_errors=True)
-    stage.mkdir()
+    stage.mkdir(parents=True)
     for d in ('header', 'header-build'):
         (stage / d).symlink_to(PREP / d)
     make_exports(stage)
+
+
+def exchange(stage):
+    """STAGE's exports (exports) in PREP's place."""
     shutil.rmtree(PREP / 'inputs')
     (stage / 'inputs').rename(PREP / 'inputs')
     (PREP / 'key.json').unlink(missing_ok=True)
@@ -785,7 +788,9 @@ if __name__ == '__main__':
     if sys.argv[1] == 'prepare':
         prepare()
     elif sys.argv[1] == 'exports':
-        exports()
+        exports(Path(sys.argv[2]).resolve())
+    elif sys.argv[1] == 'exchange':
+        exchange(Path(sys.argv[2]).resolve())
     else:
         k, n = map(int, sys.argv[3].split('/'))
         try:

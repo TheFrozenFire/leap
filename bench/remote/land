@@ -7,17 +7,18 @@
 # (elab/tests/checkpoints.rs) and the unit tests on each validated head. If main moves, merges again and repeats the
 # compile check when the new commits change source or build files. Speed and memory are not landing checks: validation
 # measures each batch of landings, and its bisector names the commit behind a regression.
-# Main never expects shared data that no published generation has: when the landing changes the module exports' format
-# (export-format.py), it re-exports them and rebuilds the four shared snapshots (export-snapshots.sh), and otherwise,
-# when it changes the snapshot's data types, rebuilds the snapshots whole from the published exports (snap-rebuild.sh),
-# with the candidate, under the shared data's write lock (shared-write's) before the push, and publishes the generation
-# right after it. The complete artifact toolchain set its LeapMeta reads (deps/leap/DIR, leapmeta-key.py's) is
-# refreshed from main's by leap-refresh.sh and, keyed beside main's, published before the push when it is all the
-# landing changes; a landing that changes the artifact format needs that set made by the artifacts worker first. When
-# it changes the module artifacts' format (artifact-format.py), it makes the projects' dependency sets with the
-# candidate before the guard (deps-sets.sh, hours), which the guard's builds read, and publishes them in that
-# generation too. Needs a clean checkout: the guard sees what the checkout has, the push only what is committed. Exits
-# nonzero, saying why, on a merge conflict, a failed check or a push rejected for another reason.
+# Main never expects shared data that no published generation has, and a landing never holds the shared data's write
+# lock (shared-write's) while it waits for a VM: what its candidate reads that main's generation does not have is made
+# first, without the lock, in ~/code/leap-scratch/land-stage/CHECKOUT (the complete artifact toolchain set its LeapMeta
+# reads, deps/leap/DIR by leapmeta-key.py, refreshed from main's by leap-refresh.sh; for a change of the module
+# exports' format the re-exported modules, metadata and snapshots, export-snapshots.sh stage, and the Lean tests'
+# exports; for a change of the snapshot's data types the four snapshots rebuilt, snap-rebuild.sh), then put in the
+# working copy under the lock: the toolchain set, keyed beside main's, is published at once, before the push, the rest
+# right after the push. A landing that changes the artifact format needs its toolchain set made by the artifacts worker
+# first. When it changes the module artifacts' format (artifact-format.py), it makes the projects' dependency sets with
+# the candidate before the guard (deps-sets.sh, hours), which the guard's builds read, and publishes them with the
+# rest. Needs a clean checkout: the guard sees what the checkout has, the push only what is committed. Exits nonzero,
+# saying why, on a merge conflict, a failed check or a push rejected for another reason.
 # The whole script is one compound command, which bash reads in full before running it: an update of this file
 # (a pull, a merge) then cannot change what a running copy executes next.
 # It runs on the caller's own VM (REMOTE_VM, remote-run's), and refuses to run without one.
@@ -86,95 +87,122 @@ fingerprint() {
   printf '%s %s %s %s\n' "$(python3 -B "$remote/export-format.py" rev "$1")" "$(python3 -B "$remote/snap-schema.py" rev "$1")" \
     "$(python3 -B "$remote/artifact-format.py" key "$1")" "$(python3 -B "$remote/leapmeta-key.py" dir "$1")"
 }
-# regenerate: the shared data HEAD reads, made with HEAD in the working copy, under the write lock (descriptor 6) that
-# land holds until it publishes (a new toolchain set before the push, the rest after it); regenerated records HEAD's
-# fingerprint.
-regenerate() {
-  local head leap previous refresh
+s=$HOME/code/leap-scratch
+stage=$s/land-stage/$(basename "$PWD")
+# stage: the shared data HEAD reads where it differs from merged main's, made with HEAD in STAGE without the write lock
+# (its jobs wait for VMs like any): the complete artifact toolchain set (stage/leap, leap-refresh.sh from main's set,
+# whose producer is that set's), the re-exported modules, metadata and snapshots with the Lean tests' exports
+# (stage/export, stage/tests) or the rebuilt snapshots (stage/snap). A set of another artifact format is not a
+# refresh's (the previous producer writes its own format): the artifacts worker makes and publishes it first.
+stage() {
+  local head leap
   head=$(git rev-parse HEAD)
-  if [ -z "$regenerated" ]; then
-    exec 6>> "$HOME/code/leap-scratch/remote/shared-write.lock"
-    flock -n 6 || { echo "land: waiting for the regeneration of the shared data that runs" >&2; flock 6; }
-  fi
-  # First the complete artifact toolchain HEAD's LeapMeta and artifact format read (deps/leap/DIR), refreshed from
-  # merged main's set (leap-refresh.sh, whose producer is that set's) unless the working copy has it. Sets are keyed, so
-  # a new one beside main's breaks no reader: its generation is published now, before the push and before any data
-  # that is not keyed changes (late: written since the last publication, published after the push). A set of another
-  # artifact format is not a refresh's (the previous producer writes its own format): the artifacts worker makes it.
+  rm -rf "$stage"
+  mkdir -p "$stage"
   leap=$(python3 -B "$remote/leapmeta-key.py" dir "$head")
-  if [ ! -s "$HOME/code/leap-scratch/deps/leap/$leap/format" ] && [ -n "$late" ]; then
-    # A re-merge needs a new set while data that is not keyed is written and unpublished: the working copy goes back to
-    # the published generation and the whole regeneration runs again, the set first; the push waits for it.
-    echo "land: the merge needs another artifact toolchain set; putting the shared data back to its published generation and regenerating again" >&2
-    (source "$remote/lib.sh" && shared_restore) ||
-      { echo "land: putting the shared data back failed (above); not pushing" >&2; exit 1; }
-    late=
-  fi
-  if [ ! -s "$HOME/code/leap-scratch/deps/leap/$leap/format" ]; then
+  if [ ! -s "$s/deps/leap/$leap/format" ]; then
     if [ -n "$staged" ]; then
       echo "land: ${head:0:12} changes the module artifacts' format, and leap-refresh.sh cannot carry the artifact toolchain set across formats: have the artifacts worker make and publish deps/leap/$leap for it, then run land again" >&2
       exit 1
     fi
-    previous=$HOME/code/leap-scratch/deps/leap/$(python3 -B "$remote/leapmeta-key.py" dir "$checked")
-    refresh=$HOME/code/leap-scratch/leap-refresh/$leap
-    echo "land: ${head:0:12} reads another artifact toolchain set; refreshing deps/leap/$leap from $previous with it before the push" >&2
-    rm -rf "$refresh"
-    env -u REMOTE_VM REMOTE_EXCLUSIVE=1 REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 "$remote/remote-run" bench/remote/leap-refresh.sh "$refresh" "$previous" &&
-      "$remote/leap-publish.sh" "$refresh/leapmeta/set" "$leap" ||
-      { echo "land: refreshing the artifact toolchain failed (above; $refresh); run land again" >&2; exit 1; }
-    (source "$remote/lib.sh" && shared_publish "land ${head:0:12}'s toolchain set, before its push" && say "published shared data generation $(shared_generation)")
+    echo "land: ${head:0:12} reads another artifact toolchain set; refreshing deps/leap/$leap with it" >&2
+    env -u REMOTE_VM REMOTE_EXCLUSIVE=1 "$remote/remote-run" bench/remote/leap-refresh.sh "$stage/leap" "$s/deps/leap/$(python3 -B "$remote/leapmeta-key.py" dir "$checked")" ||
+      { echo "land: refreshing the artifact toolchain failed (above; $stage/leap); run land again" >&2; exit 1; }
+    echo "$leap" > "$stage/leap/name"
   fi
   if [ "$(python3 -B "$remote/export-format.py" rev "$checked")" != "$(python3 -B "$remote/export-format.py" rev "$head")" ]; then
-    echo "land: ${head:0:12} changes the module exports' format; re-exporting them (the projects', with their snapshots, and the Lean test suite's) with it before the push" >&2
-    late=1
-    # The checkout's own copies: export-snapshots.sh and run.py export and build from the checkout they are in.
-    env -u REMOTE_VM REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 bash -euc '"$1/bench/remote/export-snapshots.sh"; cd "$1"; "$1/bench/remote/remote-run" python3 -B bench/lean-tests/run.py exports' _ "$PWD" ||
+    echo "land: ${head:0:12} changes the module exports' format; re-exporting them (the projects', with their snapshots, and the Lean test suite's) with it" >&2
+    env -u REMOTE_VM REMOTE_TYPE=xlarge "$remote/remote-run" bash -euc 'mkdir -p "$1"; exec bash bench/remote/export-snapshots.sh stage "$1" comppoly compstark aeneas mathlib' _ "$stage/export" &&
+      env -u REMOTE_VM "$remote/remote-run" python3 -B bench/lean-tests/run.py exports "$stage/tests" ||
       { echo "land: the re-export failed (above); run land again" >&2; exit 1; }
   elif [ "$(python3 -B "$remote/snap-schema.py" rev "$checked")" != "$(python3 -B "$remote/snap-schema.py" rev "$head")" ]; then
-    echo "land: ${head:0:12} changes the snapshots' data types; rebuilding the four shared snapshots with it before the push" >&2
-    late=1
-    env -u REMOTE_VM REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 "$remote/snap-rebuild.sh" "$head" ||
+    echo "land: ${head:0:12} changes the snapshots' data types; rebuilding the four shared snapshots with it" >&2
+    env -u REMOTE_VM "$remote/snap-rebuild.sh" "$head" "$stage/snap-rebuild" ||
       { echo "land: the snapshot rebuild failed (above); run land again" >&2; exit 1; }
+  fi
+  [ ! -n "$staged" ] || [ "$(cat "$staged/format-key")" = "$(python3 -B "$remote/artifact-format.py" key "$head")" ] || sets "$head"
+}
+# install: STAGE and the dependency sets in the shared data's working copy, under the write lock (descriptor 6), which
+# land holds until it publishes. The toolchain set, keyed beside main's so that it breaks no reader, is published at
+# once, before the push and before any data that is not keyed changes; that data (late) is published after the push.
+install() {
+  local p
+  exec 6>> "$s/remote/shared-write.lock"
+  flock -n 6 || { echo "land: waiting for the regeneration of the shared data that runs" >&2; flock 6; }
+  regenerated=1
+  if [ -e "$stage/leap/name" ]; then
+    "$remote/leap-publish.sh" "$stage/leap/leapmeta/set" "$(cat "$stage/leap/name")" &&
+      (source "$remote/lib.sh" && shared_publish "land ${checked:0:12}+ toolchain set, before its push" && say "published shared data generation $(shared_generation)") ||
+      { echo "land: publishing the artifact toolchain set failed (above); run land again" >&2; exit 1; }
+  fi
+  if [ -d "$stage/export" ]; then
+    late=1
+    "$remote/export-snapshots.sh" exchange "$stage/export" && python3 -B bench/lean-tests/run.py exchange "$stage/tests" ||
+      { echo "land: putting the re-exported data in place failed (above); run land again" >&2; exit 1; }
+  fi
+  if [ -d "$stage/snap-rebuild/snap" ]; then
+    late=1
+    for p in mathlib comppoly compstark aeneas; do
+      rm -rf "$s/snap/$p.old"
+      mv "$s/snap/$p" "$s/snap/$p.old"
+      mv "$stage/snap-rebuild/snap/$p" "$s/snap/$p"
+      rm -rf "$s/snap/$p.old"
+    done
   fi
   if [ -n "$staged" ]; then
     late=1
-    [ "$(cat "$staged/format-key")" = "$(python3 -B "$remote/artifact-format.py" key "$head")" ] || sets "$head"
     "$remote/deps-publish.sh" "$staged" || { echo "land: copying the dependency sets into the shared data failed (above); run land again" >&2; exit 1; }
   fi
-  regenerated=$(fingerprint "$head")
 }
-[ "$(fingerprint "$checked")" = "$(fingerprint HEAD)" ] || regenerate
 # The final step, one landing at a time on the host (land.lock): the merge of a main that moved since, its compile check
-# (and a regeneration again when the merge changed what the shared data must be) and the push, so that no other
-# landing's push moves main under the check.
-exec 7>> "$HOME/code/leap-scratch/remote/land.lock"
-if ! flock -n 7; then
-  echo "land: another landing is pushing; waiting for it" >&2
-  flock 7
-fi
-while ! git push -q origin HEAD:main 2> "$err"; do
-  git fetch -q origin
-  git merge-base --is-ancestor origin/main HEAD && { cat "$err"; echo "land: the push was rejected, not because main moved" >&2; exit 1; } >&2
-  echo "land: main moved since the merge; merging it again" >&2
-  before=$checked
-  merge
-  if git diff --name-only "$before" "$checked" | grep -qE "$sources"; then
-    check
-  else
-    echo "land: main moved without source changes; pushing again" >&2
+# and the push, so that no other landing's push moves main under the check. A merge that changes what the shared data
+# must be puts the working copy back to the published generation, lets go of both locks and stages again.
+while :; do
+  want=$(fingerprint HEAD)
+  if [ "$want" != "$(fingerprint "$checked")" ]; then
+    stage
+    install
   fi
-  now=$(fingerprint HEAD)
-  [ "$now" = "$(fingerprint "$checked")" ] || [ "$now" = "$regenerated" ] || regenerate
+  exec 7>> "$s/remote/land.lock"
+  if ! flock -n 7; then
+    echo "land: another landing is pushing; waiting for it" >&2
+    flock 7
+  fi
+  again=
+  while ! git push -q origin HEAD:main 2> "$err"; do
+    git fetch -q origin
+    git merge-base --is-ancestor origin/main HEAD && { cat "$err"; echo "land: the push was rejected, not because main moved" >&2; exit 1; } >&2
+    echo "land: main moved since the merge; merging it again" >&2
+    before=$checked
+    merge
+    if git diff --name-only "$before" "$checked" | grep -qE "$sources"; then
+      check
+    else
+      echo "land: main moved without source changes; pushing again" >&2
+    fi
+    now=$(fingerprint HEAD)
+    if [ "$now" != "$want" ] && [ "$now" != "$(fingerprint "$checked")" ]; then
+      again=1
+      break
+    fi
+  done
+  [ -n "$again" ] || break
+  echo "land: the merge changed what the shared data must be; staging it again" >&2
+  if [ -n "$regenerated" ]; then
+    (source "$remote/lib.sh" && shared_restore) || { echo "land: putting the shared data back failed (above); not pushing" >&2; exit 1; }
+    regenerated= late=
+    exec 6>&-
+  fi
+  exec 7>&-
 done
 landed=$(git rev-parse HEAD)
 if [ -n "$late" ]; then
   (source "$remote/lib.sh" && shared_publish "land ${landed:0:12}" && say "published shared data generation $(shared_generation)")
 fi
-if [ -n "$regenerated" ]; then
-  published=1
-  exec 6>&-
-fi
+published=1
+[ -z "$regenerated" ] || exec 6>&-
 echo "land: ${landed:0:12} is on main" >&2
 exec 7>&-
+rm -rf "$stage"
 exit
 }
