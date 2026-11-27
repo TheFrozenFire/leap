@@ -241,11 +241,29 @@ impl<'a> Ref<'a, Nat> {
     /// The number when it is small (a boxed scalar).
     #[inline(always)]
     pub fn small(self) -> Option<usize> {
-        self.is_scalar().then(|| self.unbox())
+        self.is_scalar().then(|| unbx(self.raw()))
     }
-}
 
-impl<'a> Ref<'a, Nat> {
+    /// The number modulo 2^64, as `UInt64.ofNat` and `USize.ofNat` (on 64-bit targets) take it; narrower wrapping
+    /// conversions (`UInt32.ofNat`, …) truncate this.
+    #[inline]
+    pub fn to_u64_wrapping(self) -> u64 {
+        match self.small() {
+            Some(value) => value as u64,
+            None => unsafe { mpz_low_u64(self.raw()) },
+        }
+    }
+
+    /// The number as a machine integer when the entire number fits, as index and size uses take it.
+    #[inline]
+    pub fn to_machine<T: TryFrom<u64>>(self) -> Option<T> {
+        let value = match self.small() {
+            Some(value) => value as u64,
+            None => unsafe { mpz_to_u64(self.raw()) }?,
+        };
+        T::try_from(value).ok()
+    }
+
     /// The number, small or big.
     pub fn big(self) -> num_bigint::BigInt {
         crate::prims::num::big(self.raw())
@@ -260,6 +278,36 @@ impl<'a> Ref<'a, Nat> {
     /// `==` on natural numbers.
     pub fn eq(self, other: Ref<'_, Nat>) -> bool {
         self.same(other) || (!self.is_scalar() && !other.is_scalar() && self.big() == other.big())
+    }
+}
+
+#[cfg(test)]
+mod nat_tests {
+    use super::*;
+    use num_bigint::BigInt;
+
+    #[test]
+    fn wide_nat_conversions_check_the_entire_value() {
+        let max_u32 = Obj::of_big(BigInt::from(u32::MAX));
+        assert_eq!(max_u32.borrow().to_machine(), Some(u32::MAX));
+
+        let more_than_u32 = Obj::of_big(BigInt::from(u32::MAX) + 1u32);
+        assert_eq!(more_than_u32.borrow().to_machine::<u32>(), None);
+        assert_eq!(more_than_u32.borrow().to_machine::<u64>(), Some(1 << 32));
+
+        let max_word = Obj::of_big(BigInt::from(usize::MAX));
+        assert_eq!(max_word.borrow().small(), None);
+        assert_eq!(max_word.borrow().to_machine(), Some(usize::MAX));
+
+        let more_than_u64 = Obj::of_big(BigInt::from(u64::MAX) + 1u32);
+        assert_eq!(more_than_u64.borrow().to_machine::<u64>(), None);
+        assert_eq!(more_than_u64.borrow().to_machine::<usize>(), None);
+        assert_eq!(more_than_u64.borrow().to_u64_wrapping(), 0);
+
+        let wide = Obj::of_big((BigInt::from(7u32) << 64u32) + 5u32);
+        assert_eq!(wide.borrow().to_u64_wrapping(), 5);
+        assert_eq!(max_word.borrow().to_u64_wrapping(), u64::MAX);
+        assert_eq!(Obj::<Nat>::small(42).borrow().to_u64_wrapping(), 42);
     }
 }
 
@@ -280,12 +328,15 @@ impl<'a> Ref<'a, Str> {
 }
 
 impl<'a, T> Ref<'a, StRef<T>> {
-    /// The value the cell holds, borrowed while the runtime is: nothing replaces it while no Lean code runs.
+    /// The value of a thread-local reference, borrowed while its runtime is.
     #[inline(always)]
     pub fn get<'r, H: Host>(self, _rt: &'r Rt<H>) -> Ref<'r, T> where 'a: 'r {
         #[cfg(feature = "rc-check")]
         assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == REF, "a cell view of another value");
-        unsafe { Ref::from_raw(*cell_val(self.raw())).cast() }
+        unsafe {
+            assert!(!shared_ref(self.raw()), "a shared reference requires an owning read");
+            Ref::from_raw(*cell_val(self.raw())).cast()
+        }
     }
 
     /// Replace the cell's value, taking ownership of the reference the cell held.
@@ -351,6 +402,29 @@ impl<A, B> Obj<Prod<A, B>> {
 }
 
 impl<T> Obj<Array<T>> {
+    pub fn empty_with_capacity(capacity: usize) -> Self {
+        unsafe { Obj::from_raw(alloc_array(0, capacity)).cast() }
+    }
+
+    /// Append borrowed elements, reserving room for the whole source before copying.
+    pub fn extend_from(self, values: Ref<'_, Array<T>>) -> Self {
+        let n = values.len();
+        if n == 0 { return self; }
+        let source = unsafe { array_data(values.raw()) };
+        let array = unsafe { crate::prims::array::exclusive(self.into_raw(), n) };
+        unsafe {
+            let offset = array_size(array);
+            let target = array_data(array).add(offset);
+            for i in 0..n {
+                let value = *source.add(i);
+                inc(value);
+                *target.add(i) = value;
+            }
+            set_array_size(array, offset + n);
+            Obj::from_raw(array).cast()
+        }
+    }
+
     pub fn array_of(items: impl ExactSizeIterator<Item = Obj<T>>) -> Self {
         unsafe { Obj::array(items.map(Obj::erase)).cast() }
     }
@@ -434,7 +508,7 @@ impl Obj<Bool> {
 impl<'a> Ref<'a, Bool> {
     #[inline(always)]
     pub fn get(self) -> bool {
-        self.unbox() != 0
+        unbx(self.raw()) != 0
     }
 }
 
@@ -486,4 +560,61 @@ pub fn check_layout(info: &crate::ir::CtorInfo) {
     assert!((info.cidx, info.size, info.usize, info.ssize) == (l.cidx, l.size, l.usize, l.ssize),
         "the IR builds {name} as constructor {} with {} object fields, {} USize fields and {} scalar bytes; the host reads it as constructor {} with {}, {} and {}",
         info.cidx, info.size, info.usize, info.ssize, l.cidx, l.size, l.usize, l.ssize);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn array_extend_from_preserves_aliases_capacity_and_element_counts() {
+        let child = Obj::ctor::<0>(0, [], 0);
+        let item = child.borrow().raw();
+        let count = || unsafe { (*item).rc };
+
+        let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let source = array.clone();
+        let original = source.borrow().raw();
+        let appended = array.extend_from(source.borrow());
+        assert_ne!(appended.borrow().raw(), original);
+        assert_eq!(source.borrow().len(), 1);
+        assert_eq!(appended.borrow().len(), 2);
+        assert!(appended.borrow().iter().all(|value| value.raw() == item));
+        assert_eq!(count(), 4);
+        drop(source);
+        drop(appended);
+        assert_eq!(count(), 1);
+
+        let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let held = array.clone();
+        let source = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let appended = array.extend_from(source.borrow());
+        assert_ne!(appended.borrow().raw(), held.borrow().raw());
+        assert_eq!(held.borrow().len(), 1);
+        assert_eq!(appended.borrow().len(), 2);
+        assert_eq!(count(), 5);
+        drop(held);
+        drop(source);
+        drop(appended);
+        assert_eq!(count(), 1);
+
+        let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter()).push(child.clone());
+        let original = array.borrow().raw();
+        let source = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let appended = array.extend_from(source.borrow());
+        assert_eq!(appended.borrow().raw(), original);
+        assert_eq!(appended.borrow().len(), 3);
+        assert_eq!(count(), 5);
+        drop(source);
+        drop(appended);
+        assert_eq!(count(), 1);
+
+        let array = Obj::<Array<Any>>::array_of([child.clone()].into_iter());
+        let empty = Obj::<Array<Any>>::array_of(std::iter::empty());
+        let original = array.borrow().raw();
+        let unchanged = array.extend_from(empty.borrow());
+        assert_eq!(unchanged.borrow().raw(), original);
+        drop(unchanged);
+        assert_eq!(count(), 1);
+    }
 }

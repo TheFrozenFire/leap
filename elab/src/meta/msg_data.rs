@@ -32,6 +32,8 @@ pub enum MsgData {
     InlineExprTrailing(Expr),
     /// `mkHasTypeButIsExpectedMsg actual expected`.
     HasTypeButIsExpected(Expr, Expr),
+    /// A pair of indented terms with `addPPExplicitToExposeDiff` applied when rendered.
+    ExprDiff { before: &'static str, lhs: Expr, between: &'static str, rhs: Expr },
     /// `MessageData.note` of the parts composed.
     Note(Vec<MsgData>),
     /// `MessageData.hint'`.
@@ -175,6 +177,7 @@ impl MsgData {
             MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::InlineExprTrailing(e) | MsgData::Indent(e) => out.push(*e),
             MsgData::Level(l) => out.push(st.sort(*l)),
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
+            MsgData::ExprDiff { lhs, rhs, .. } => out.extend([*lhs, *rhs]),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
             MsgData::ExprArray(es) | MsgData::ExprList(es) => out.extend(es),
             MsgData::OptionalExprArray(es) => out.extend(es.iter().flatten()),
@@ -227,6 +230,14 @@ impl MsgData {
             }
             MsgData::HasTypeButIsExpected(a, b) => {
                 out.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", show(*a), show(*b)));
+            }
+            MsgData::ExprDiff { before, lhs, between, rhs } => {
+                out.push_str(before);
+                out.push_str("\n  ");
+                out.push_str(&show(*lhs));
+                out.push_str(between);
+                out.push_str("\n  ");
+                out.push_str(&show(*rhs));
             }
             MsgData::Note(ms) => {
                 out.push_str("\n\nNote: ");

@@ -69,7 +69,7 @@ pub(super) fn pointer_empty<V>() -> Obj<PointerMap<V>> {
 pub(super) fn pointer_insert<V>(map: Obj<PointerMap<V>>, key: Obj<lean::Expr>, value: Obj<V>) -> Obj<PointerMap<V>> {
     type Bucket<V> = AssocList<lean::Expr, V>;
     let found = pointer_find(map.borrow(), key.borrow()).is_some();
-    let size = map.borrow().size().unbox();
+    let size = map.borrow().size().to_machine::<usize>().expect("a hash map size fits usize");
     let mut map = map.into_mut();
     let mut buckets = map.take_buckets();
     let n = buckets.borrow().len();

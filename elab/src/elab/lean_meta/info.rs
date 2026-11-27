@@ -103,9 +103,14 @@ impl Fns {
 
 /// One conversion: its materialized objects, each map holding one reference.
 pub struct Conv {
+    /// `_uniq`, the prefix of the names the conversion gives the engine's free variables, metavariables and
+    /// universe metavariables: `_uniq.n` as Lean's name generator names them, `n` in a range of each kind's own for
+    /// the conversion (`var_bases`).
     fvar_prefix: O,
     mvar_prefix: O,
     lmvar_prefix: O,
+    /// The first number of each kind's names (free variables, metavariables, universe metavariables).
+    var_bases: [u64; 3],
     keep_var_names: bool,
     /// The name generator's prefix of the trees' command contexts, which Lean code making metavariables in them
     /// (`ContextInfo.runMetaM`) uses: distinct from the names of the metavariables the context declares.
@@ -216,9 +221,9 @@ fn with_conv<C: Core, T>(rt: &mut Rt<H<C>>, f: impl FnOnce(&mut Conv, &mut Rt<H<
 }
 
 impl Conv {
-    fn new([fvar_prefix, mvar_prefix, lmvar_prefix, ngen_prefix]: [O; 4], env: O, mctx: O, live: bool, keep_var_names: bool) -> Self {
+    fn new([fvar_prefix, mvar_prefix, lmvar_prefix, ngen_prefix]: [O; 4], var_bases: [u64; 3], env: O, mctx: O, live: bool, keep_var_names: bool) -> Self {
         Self {
-            fvar_prefix, mvar_prefix, lmvar_prefix, ngen_prefix, env, mctx, live, keep_var_names,
+            fvar_prefix, mvar_prefix, lmvar_prefix, var_bases, ngen_prefix, env, mctx, live, keep_var_names,
             exprs: Default::default(), levels: Default::default(), lctxs: Default::default(),
             stxs: Default::default(), elaborators: Default::default(), lean: Default::default(),
             mvars: Vec::new(), mvars_seen: Default::default(), lmvars: Vec::new(), lmvars_seen: Default::default(),
@@ -226,9 +231,9 @@ impl Conv {
         }
     }
 
-    fn var(prefix: O, i: u32) -> O {
+    fn var(prefix: O, base: u64, i: u32) -> O {
         inc(prefix);
-        lean_rt::name::mk_name_num(prefix, i as usize)
+        lean_rt::name::mk_name_num(prefix, (base + i as u64) as usize)
     }
 
     /// Every version of a local declaration has the same Lean free-variable ID.
@@ -236,7 +241,7 @@ impl Conv {
         if self.live || self.keep_var_names {
             return handles::fvar_name(&mut rt.host, i).into_raw();
         }
-        Self::var(self.fvar_prefix, rt.elab().m.st_ref().fvar_root(i))
+        Self::var(self.fvar_prefix, self.var_bases[0], rt.elab().m.st_ref().fvar_root(i))
     }
 
     /// The conversion's name for metavariable `m`, which its context declares.
@@ -247,7 +252,7 @@ impl Conv {
         if self.mvars_seen.insert(m) {
             self.mvars.push(m);
         }
-        Self::var(self.mvar_prefix, m)
+        Self::var(self.mvar_prefix, self.var_bases[1], m)
     }
 
     /// Remember Lean object `o` materialized as `r`.
@@ -283,7 +288,7 @@ impl Conv {
                     handles::lmvar_name(&mut rt.host, m).into_raw()
                 } else {
                     if self.lmvars_seen.insert(m) { self.lmvars.push(m); }
-                    Self::var(self.lmvar_prefix, m)
+                    Self::var(self.lmvar_prefix, self.var_bases[2], m)
                 };
                 call(rt, ctor[5], &[name as u64])?
             }
@@ -804,17 +809,17 @@ impl Conv {
         let mut m = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
         for x in order {
             let parts = parts_of.remove(&x).expect("a declaration's parts");
-            let name = Self::var(self.mvar_prefix, x);
+            let name = Self::var(self.mvar_prefix, self.var_bases[1], x);
             let mut args = vec![m as u64, name as u64];
             args.extend_from_slice(&parts);
             m = call(rt, f.add_mvar_decl, &args)?;
         }
         for &l in &self.lmvars {
-            let name = Self::var(self.lmvar_prefix, l);
+            let name = Self::var(self.lmvar_prefix, self.var_bases[2], l);
             m = call(rt, f.add_lmvar_decl, &[m as u64, name as u64])?;
         }
         for (x, v) in assigns {
-            let name = Self::var(self.mvar_prefix, x);
+            let name = Self::var(self.mvar_prefix, self.var_bases[1], x);
             m = call(rt, f.assign, &[m as u64, name as u64, v as u64])?;
         }
         // The context every object of the conversion shares, which no one has read yet, takes the declarations; later
@@ -969,38 +974,41 @@ impl Conv {
 
 /// Represent a rejected declaration's preliminary terms as Lean objects that outlive their metavariable context.
 pub(super) fn preliminary_terms<C: Core>(rt: &mut Rt<H<C>>, ty: Expr, value: Option<Expr>) -> R<(env::State, Option<env::State>)> {
-    let mut conv = Conv::new([bx(0); 4], bx(0), bx(0), false, true);
+    let mut conv = Conv::new([bx(0); 4], [0; 3], bx(0), bx(0), false, true);
     let ty = env::State(conv.expr(rt, ty)?);
     let value = value.map(|e| conv.expr(rt, e).map(env::State)).transpose()?;
     Ok((ty, value))
 }
 
 /// The native holes of Lean's info tree `t` (borrowed), whose metavariable names are `prefix`'s (`Conv::var`).
-unsafe fn lean_holes(t: O, prefix: O, out: &mut Vec<u32>) {
-    unsafe fn children(n: O, prefix: O, out: &mut Vec<u32>) {
+unsafe fn lean_holes(t: O, prefix: O, base: u64, out: &mut Vec<u32>) {
+    unsafe fn children(n: O, prefix: O, base: u64, out: &mut Vec<u32>) {
         unsafe {
             let a = ctor_get(n, 0);
             for i in 0..array_size(a) {
                 let x = array_get(a, i);
-                if tag(n) == 0 { children(x, prefix, out) } else { lean_holes(x, prefix, out) }
+                if tag(n) == 0 { children(x, prefix, base, out) } else { lean_holes(x, prefix, base, out) }
             }
         }
     }
     unsafe {
         match tag(t) {
-            0 => lean_holes(ctor_get(t, 1), prefix, out),
+            0 => lean_holes(ctor_get(t, 1), prefix, base, out),
             1 => {
                 let cs = ctor_get(t, 1);
-                children(ctor_get(cs, 0), prefix, out);
+                children(ctor_get(cs, 0), prefix, base, out);
                 let tail = ctor_get(cs, 1);
                 for i in 0..array_size(tail) {
-                    lean_holes(array_get(tail, i), prefix, out);
+                    lean_holes(array_get(tail, i), prefix, base, out);
                 }
             }
             _ => {
                 let n = ctor_get(t, 0);
-                if !is_scalar(n) && tag(n) == 2 && ctor_get(n, 0) == prefix && is_scalar(ctor_get(n, 1)) {
-                    out.push(unbx(ctor_get(n, 1)) as u32);
+                if !is_scalar(n) && tag(n) == 2 && ctor_get(n, 0) == prefix
+                    && let Ok(n) = super::nat::<u64>(ctor_get(n, 1), "hole index out of range")
+                    && let Some(index) = n.checked_sub(base).and_then(|i| u32::try_from(i).ok())
+                {
+                    out.push(index);
                 }
             }
         }
@@ -1039,7 +1047,7 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
             }
             let frozen = call(rt, f.freeze_tree, &[t.0 as u64])?;
             with_conv(rt, |cv, _| {
-                unsafe { lean_holes(frozen, cv.mvar_prefix, &mut cv.holes) };
+                unsafe { lean_holes(frozen, cv.mvar_prefix, cv.var_bases[1], &mut cv.holes) };
                 Ok(())
             })?;
             Ok(frozen)
@@ -1063,11 +1071,17 @@ pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssig
 fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, mctx: O, live: bool) -> R<Vec<LeanTree>> {
     rt.host.info_epoch += 1;
     let epoch = rt.host.info_epoch;
-    let prefix = |s: &str| lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), s), epoch);
     let module = rt.elab().module;
     let env = env::environment(rt, module)?.into_object();
-    let prefixes = ["_leap_info_fvar", "_leap_info_mvar", "_leap_info_lmvar", "_leap_info_uniq"].map(prefix);
-    let outer = rt.host.info_conv.replace(Box::new(Conv::new(prefixes, env, mctx, live, false)));
+    // The variables' names are Lean's `_uniq.n`, each kind of each conversion numbered in a range of 2^32 of its own,
+    // above the ranges of Lean code's runs (`frame::RUN_NAMES`); Lean code's name generator in the trees' contexts
+    // takes a prefix of its own.
+    let uniq = lean_rt::name::mk_name_str(bx(0), "_uniq");
+    inc(uniq);
+    inc(uniq);
+    let base = |kind: u64| (1u64 << 62) | (kind << 60) | ((epoch as u64 & ((1 << 28) - 1)) << 32);
+    let ngen = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_info_uniq"), epoch);
+    let outer = rt.host.info_conv.replace(Box::new(Conv::new([uniq, uniq, uniq, ngen], [base(0), base(1), base(2)], env, mctx, live, false)));
     let r = convert_all(rt, ts, holes).and_then(|ts| if live { Ok(ts) } else { with_conv(rt, |c, rt| c.declare(rt)).map(|()| ts) });
     rt.host.info_conv = outer;
     r
@@ -1084,7 +1098,7 @@ fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) 
     while let Some(m) = with_conv(rt, |c, _| Ok(c.holes.pop()))? {
         let Some(t) = holes.get(&m) else { continue };
         if !filled.insert(m) { continue; }
-        ids.push(with_conv(rt, |c, _| Ok(Conv::var(c.mvar_prefix, m)))?);
+        ids.push(with_conv(rt, |c, _| Ok(Conv::var(c.mvar_prefix, c.var_bases[1], m)))?);
         vals.push(tree(rt, t)?);
     }
     if !ids.is_empty() {

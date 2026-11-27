@@ -54,6 +54,20 @@ pub enum Transparency {
     All,
 }
 
+impl Transparency {
+    /// Lean's `toString` of the `TransparencyMode`.
+    pub fn lean_name(self) -> &'static str {
+        match self {
+            Transparency::None => "none",
+            Transparency::Reducible => "reducible",
+            Transparency::Instances => "instances",
+            Transparency::Implicit => "implicit",
+            Transparency::Default => "default",
+            Transparency::All => "all",
+        }
+    }
+}
+
 /// An error message: its text, and for a message made of terms, its structure in the local context it was made in,
 /// from which Lean code receives the error as Lean raises it, for Lean's pretty printer to render. An exception Lean
 /// code threw keeps its `MessageData` and its reference as thrown; its text is formatted when native code reads it
@@ -211,6 +225,12 @@ impl Msg {
         use std::borrow::Cow;
         match self {
             Msg::Text | Msg::PatternCount { .. } | Msg::DeprecatedArg { .. } | Msg::InvalidNamedArg { .. } | Msg::PatternNamedArgs { .. } => Cow::Borrowed(&[]),
+            Msg::Instance { args, note: Some(InstanceNote::Numeral(_, ty)), .. } => {
+                let mut roots = Vec::with_capacity(args.len() + 1);
+                roots.extend_from_slice(args);
+                roots.push(*ty);
+                Cow::Owned(roots)
+            }
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
             Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
             Msg::Data { data, context } => {
@@ -269,9 +289,6 @@ pub enum LeanThrow {
     RewriteEquations(Name, bool),
     IntroAnnotation,
     SubstInvalidEq,
-    ChangeDefEq,
-    ShowDefEq { many: bool },
-    DefEqAttr { private: bool },
     /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
     ResolveLVal,
     DottedAtomic(Name),
@@ -375,7 +392,6 @@ impl LeanThrow {
             LeanThrow::SimpaMismatch => "Leap.throwSimpaMismatch",
             LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
             LeanThrow::SimpaClose => "Leap.throwSimpaClose",
-            LeanThrow::DefEqAttr { .. } => "Leap.throwDefEqAttr",
             LeanThrow::ResolveLVal => "Leap.throwResolveLVal",
             LeanThrow::DottedAtomic(_) => "Leap.throwDottedAtomic",
             LeanThrow::DottedNoExpectedType(_) => "Leap.throwDottedNoExpectedType",
@@ -399,8 +415,6 @@ impl LeanThrow {
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
-            LeanThrow::ChangeDefEq => "Leap.throwChangeDefEq",
-            LeanThrow::ShowDefEq { .. } => "Leap.throwShowDefEq",
         }
     }
 }
@@ -1357,6 +1371,14 @@ pub struct ViewSaved {
 /// its index position.
 pub type BranchView = std::rc::Rc<rustc_hash::FxHashMap<Name, Option<u32>>>;
 
+/// The selected constants and the auxiliary prefix at entry. Auxiliaries that native work introduces
+/// inside this view are visible even when the view hides an installation of their name.
+#[derive(Clone)]
+pub struct BranchState {
+    pub(crate) view: BranchView,
+    pub(crate) aux_revision: u64,
+}
+
 pub struct Meta {
     /// Use the module's exported constant view for a scoped comparison.
     exported_lookup: bool,
@@ -1458,6 +1480,7 @@ pub struct Meta {
     /// index has them: bound in an environment it went back from (`SavedState.restore`), they are not found, or found
     /// as the earlier constant of the name that environment has, until it sees them again.
     branch_view: BranchView,
+    branch_aux_revision: u64,
     /// Whether `branch_view` has any entry, read by every lookup.
     branch_viewing: bool,
     /// Instances instance search does not find: in a declaration replayed against its module, the instances the
@@ -1686,6 +1709,7 @@ impl Meta {
             hidden: None,
             hidden_added: Vec::new(),
             branch_view: BranchView::default(),
+            branch_aux_revision: 0,
             branch_viewing: false,
             hidden_instances: Default::default(),
             aux: aux::AuxDecls::default(),
@@ -1837,6 +1861,12 @@ impl Meta {
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
         if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
+            if let Some(entry) = self.branch_aux(n) {
+                return self.find_aux(entry);
+            }
+            if self.searching > 0 {
+                self.searched_hidden.set(true);
+            }
             return seen.map(|i| self.env.at(i as usize));
         }
         if !self.aux.is_empty()
@@ -1896,6 +1926,12 @@ impl Meta {
     pub fn branch_hides(&self, n: Name) -> bool {
         self.branch_viewing && self.branch_view.contains_key(&n)
     }
+    pub(crate) fn branch_installation(&self, n: Name) -> Option<u32> {
+        match self.branch_view.get(&n) {
+            Some(&view) if self.branch_viewing => view,
+            _ => self.env.index_of(n).map(|i| i as u32),
+        }
+    }
     /// Lookups as the constant index has them until `resume_branch_view`, for a Lean environment's own lookups: whether
     /// the view applied.
     pub fn suspend_branch_view(&mut self) -> bool {
@@ -1913,13 +1949,40 @@ impl Meta {
     }
     /// Work for Lean code with view `view` from now on; the view before. What the engine found and cached under
     /// another view is stale.
-    pub fn replace_branch_view(&mut self, view: BranchView) -> BranchView {
-        if !std::rc::Rc::ptr_eq(&view, &self.branch_view) && (!view.is_empty() || !self.branch_view.is_empty()) && view != self.branch_view {
+    pub fn replace_branch_view(&mut self, view: BranchView) -> BranchState {
+        let mut saved = BranchState { view, aux_revision: self.aux.revision() };
+        self.swap_branch_view(&mut saved);
+        saved
+    }
+
+    /// Refresh the calling branch after a nested frame adds constants to its environment. Provisional
+    /// declarations made by this branch still count as its own.
+    pub(crate) fn refresh_branch_view(&mut self, view: BranchView) {
+        let mut saved = BranchState { view, aux_revision: self.branch_aux_revision };
+        self.swap_branch_view(&mut saved);
+    }
+
+    pub fn swap_branch_view(&mut self, saved: &mut BranchState) {
+        let changed = !std::rc::Rc::ptr_eq(&saved.view, &self.branch_view) && saved.view != self.branch_view;
+        if changed || (!saved.view.is_empty() && saved.aux_revision != self.branch_aux_revision) {
             self.environment_generation += 1;
             self.branch_view_changes += 1;
+            self.synth.cache.clear();
+            self.synth.clear_scope_caches();
         }
-        self.branch_viewing = !view.is_empty();
-        std::mem::replace(&mut self.branch_view, view)
+        self.branch_viewing = !saved.view.is_empty();
+        std::mem::swap(&mut self.branch_view, &mut saved.view);
+        std::mem::swap(&mut self.branch_aux_revision, &mut saved.aux_revision);
+    }
+
+    pub(crate) fn select_kernel_branch(&mut self) {
+        if let Some(kernel) = &mut self.kernel {
+            kernel.select_branch(&self.env, self.branch_viewing.then_some(&self.branch_view));
+        }
+    }
+
+    fn branch_aux(&self, n: Name) -> Option<&aux::Entry> {
+        self.aux.entry(n).filter(|entry| entry.revision > self.branch_aux_revision)
     }
     /// The view sees the constant index's constant `n`: the work added it.
     pub fn branch_take_up(&mut self, n: Name) {
@@ -1943,10 +2006,8 @@ impl Meta {
     /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping; a later one
     /// supersedes an earlier (the axiom a recursive function is while its definition is made).
     pub fn aux_const(&self, n: Name) -> Option<&crate::env::Const> {
-        if self.branch_hides(n) {
-            return None;
-        }
-        self.aux.entry(n)?.get(self.exported_lookup)
+        let entry = if self.branch_hides(n) { self.branch_aux(n) } else { self.aux.entry(n) };
+        entry?.get(self.exported_lookup)
     }
     /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
     /// (an internal name under it, a matcher, an abstracted proof, an equation lemma, ...).

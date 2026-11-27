@@ -689,15 +689,18 @@ fn render<C: Core>(
     let result = env::State(parts as O);
     // `(severity, line, column, end position?, error name?, isSilent)`.
     let (severity, line, column, end, name, silent) = unsafe {
-        let nat = |o: O| lean_rt::prims::num::nat_u64(o) as usize;
+        let nat = |o| super::nat(o, "message position out of range");
         let rest = ctor_get(result.0, 1);
         let (line, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
         let (column, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
         let (end, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
         let (name, silent) = (ctor_get(rest, 0), ctor_get(rest, 1));
-        let end = (!is_scalar(end)).then(|| { let p = ctor_get(end, 0); (nat(ctor_get(p, 0)), nat(ctor_get(p, 1))) });
+        let end = if is_scalar(end) { None } else {
+            let p = ctor_get(end, 0);
+            Some((nat(ctor_get(p, 0))?, nat(ctor_get(p, 1))?))
+        };
         let name = (!is_scalar(name)).then(|| str_ref(ctor_get(name, 0)).to_owned());
-        (nat(ctor_get(result.0, 0)), nat(line), nat(column), end, name, unbx(silent) != 0)
+        (super::nat::<u8>(ctor_get(result.0, 0), "invalid MessageSeverity")?, nat(line)?, nat(column)?, end, name, unbx(silent) != 0)
     };
     let severity = match severity {
         0 => Severity::Information, 1 => Severity::Warning, 2 => Severity::Error,
@@ -727,26 +730,28 @@ pub(super) fn render_texts<C: Core>(rt: &mut Rt<MetaHost<C>>) {
 
 /// Lean's `MessageLog` as the native log mirrors it: `reported ++ unreported`, two `PersistentArray`s.
 mod sequence {
+    use lean_rt::interp::{R, Trap};
     use lean_rt::obj::*;
+    use super::super::nat;
 
     const BRANCH_BITS: usize = 5;
 
-    fn size(pa: O) -> usize { lean_rt::prims::num::nat_u64(unsafe { ctor_get(pa, 2) }) as usize }
-    fn tail_offset(pa: O) -> usize { lean_rt::prims::num::nat_u64(unsafe { ctor_get(pa, 3) }) as usize }
+    fn size(pa: O) -> R<usize> { nat(unsafe { ctor_get(pa, 2) }, "message log size out of range") }
+    fn tail_offset(pa: O) -> R<usize> { nat(unsafe { ctor_get(pa, 3) }, "message log tail offset out of range") }
     fn shift(pa: O) -> usize { unsafe { *(ctor_scalar(pa, 4, 0) as *const usize) } }
     fn children(node: O) -> O { unsafe { ctor_get(node, 0) } }
 
     /// Element `i` of a `PersistentArray` (borrowed).
-    fn get(pa: O, i: usize) -> O {
+    fn get(pa: O, i: usize) -> R<O> {
         unsafe {
-            let offset = tail_offset(pa);
-            if i >= offset { return array_get(ctor_get(pa, 1), i - offset); }
+            let offset = tail_offset(pa)?;
+            if i >= offset { return Ok(array_get(ctor_get(pa, 1), i - offset)); }
             let (mut node, mut shift) = (ctor_get(pa, 0), shift(pa));
             while tag(node) == 0 {
                 node = array_get(children(node), (i >> shift) & ((1 << BRANCH_BITS) - 1));
                 shift -= BRANCH_BITS;
             }
-            array_get(children(node), i & ((1 << BRANCH_BITS) - 1))
+            Ok(array_get(children(node), i & ((1 << BRANCH_BITS) - 1)))
         }
     }
 
@@ -774,42 +779,51 @@ mod sequence {
 
     /// How many leading elements the `PersistentArray`s `a` and `b` (borrowed) share: subtrees they share physically
     /// are skipped, so an array grown from another by pushes compares in logarithmic time.
-    fn array_prefix(a: O, b: O) -> usize {
+    fn array_prefix(a: O, b: O) -> R<usize> {
         if a == b { return size(a); }
-        let limit = tail_offset(a).min(tail_offset(b));
+        let limit = tail_offset(a)?.min(tail_offset(b)?);
         let (mut ra, mut sa, mut rb, mut sb) = unsafe { (ctor_get(a, 0), shift(a), ctor_get(b, 0), shift(b)) };
         // The deeper tree's leftmost subtree at the other's height holds the same leading elements.
         while sa > sb { ra = unsafe { array_get(children(ra), 0) }; sa -= BRANCH_BITS; }
         while sb > sa { rb = unsafe { array_get(children(rb), 0) }; sb -= BRANCH_BITS; }
         let mut shared = if limit == 0 { 0 } else { tree_prefix(ra, rb, sa, limit) };
-        if shared < limit { return shared; }
-        let end = size(a).min(size(b));
-        while shared < end && get(a, shared) == get(b, shared) { shared += 1; }
-        shared
+        if shared < limit { return Ok(shared); }
+        let end = size(a)?.min(size(b)?);
+        while shared < end && get(a, shared)? == get(b, shared)? { shared += 1; }
+        Ok(shared)
     }
 
     /// How many of a `MessageLog`'s (borrowed) messages are reported.
-    pub(super) fn reported_len(log: O) -> usize { unsafe { size(ctor_get(log, 0)) } }
+    pub(super) fn reported_len(log: O) -> R<usize> { unsafe { size(ctor_get(log, 0)) } }
 
     /// The length of a `MessageLog` (borrowed).
-    pub(super) fn len(log: O) -> usize { unsafe { size(ctor_get(log, 0)) + size(ctor_get(log, 1)) } }
+    pub(super) fn len(log: O) -> R<usize> {
+        unsafe { add_sizes(size(ctor_get(log, 0))?, size(ctor_get(log, 1))?) }
+    }
+
+    fn add_sizes(a: usize, b: usize) -> R<usize> {
+        a.checked_add(b).ok_or_else(|| Trap("message log size out of range".into()))
+    }
 
     /// Message `i` of a `MessageLog` (borrowed).
-    pub(super) fn message(log: O, i: usize) -> O {
+    pub(super) fn message(log: O, i: usize) -> R<O> {
         let reported = unsafe { ctor_get(log, 0) };
-        let n = size(reported);
+        let n = size(reported)?;
         if i < n { get(reported, i) } else { get(unsafe { ctor_get(log, 1) }, i - n) }
     }
 
     /// How many leading messages the logs `a` and `b` (borrowed) share.
-    pub(super) fn prefix(a: O, b: O) -> usize {
+    pub(super) fn prefix(a: O, b: O) -> R<usize> {
         let (ra, rb) = unsafe { (ctor_get(a, 0), ctor_get(b, 0)) };
-        if ra == rb { return size(ra) + array_prefix(unsafe { ctor_get(a, 1) }, unsafe { ctor_get(b, 1) }); }
-        let shared = array_prefix(ra, rb);
-        if shared < size(ra) && shared < size(rb) { return shared; }
+        if ra == rb { return add_sizes(size(ra)?, array_prefix(unsafe { ctor_get(a, 1) }, unsafe { ctor_get(b, 1) })?); }
+        let shared = array_prefix(ra, rb)?;
+        if shared < size(ra)? && shared < size(rb)? { return Ok(shared); }
         // One log's reported messages continue in the other's unreported ones (`markAllReported`, say).
-        let end = len(a).min(len(b));
-        (shared..end).find(|&i| message(a, i) != message(b, i)).unwrap_or(end)
+        let end = len(a)?.min(len(b)?);
+        for i in shared..end {
+            if message(a, i)? != message(b, i)? { return Ok(i); }
+        }
+        Ok(end)
     }
 }
 
@@ -829,20 +843,23 @@ pub(super) fn format_message<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) ->
 /// the start, keep their native entries; each later one is retained and rendered.
 fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
     let mut updated = rt.elab().messages.clone();
-    let shared = updated.lean.as_ref().map_or(0, |previous| sequence::prefix(previous.0.0, log)).min(updated.len());
+    let shared = match &updated.lean {
+        Some(previous) => sequence::prefix(previous.0.0, log)?.min(updated.len()),
+        None => 0,
+    };
     updated.truncate(shared);
     // A log's messages are its only parts that can hold declaration-local handles: lazy printers can close over them,
     // including through a saved metavariable context.
     let mut log = env::State::retain(log);
     let environment = logging_environment(rt);
-    for i in shared..sequence::len(log.0) {
-        let message = sequence::message(log.0, i);
+    for i in shared..sequence::len(log.0)? {
+        let message = sequence::message(log.0, i)?;
         let kept = env::State(env::publish_value(rt, message)?);
         if kept.0 != message {
             let index = env::State(lean_rt::prims::num::mk_nat_u64(i as u64));
             log = env::State(rt.call_borrowing(rt.host.fns.messages.set, &[log.0 as u64, index.0 as u64, kept.0 as u64])? as O);
         }
-        updated.push_shared(render(rt, kept.0, &environment, i < sequence::reported_len(log.0))?);
+        updated.push_shared(render(rt, kept.0, &environment, i < sequence::reported_len(log.0)?)?);
     }
     updated.lean = Some(LeanMessageLog(log));
     rt.elab().messages = updated;
