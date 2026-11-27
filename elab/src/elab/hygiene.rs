@@ -48,6 +48,23 @@ pub(crate) fn next_scope() -> u64 {
     QUOT.with(|q| q.borrow().next.max(FIRST_SCOPE))
 }
 
+/// A Lean entry's current scope and its share of the fresh scope supply.
+#[derive(Clone, Copy)]
+pub(super) enum QuotationScope {
+    Fresh,
+    Current(u64),
+}
+
+impl QuotationScope {
+    pub(super) fn current_and_next(self) -> (usize, usize) {
+        let next = next_scope() as usize;
+        match self {
+            Self::Fresh => (next, next + 1),
+            Self::Current(current) => (current as usize, next),
+        }
+    }
+}
+
 /// The quotation context names with macro scopes take in `module` (Lean's `quotContext`): the declaration's
 /// `module.idx._hygCtx` (`withInitQuotContext`), else the module.
 pub(crate) fn quot_context(names: &mut Names, module: Name) -> Name {
@@ -215,7 +232,7 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// Execute a quotation's caller in the scope reserved by its elaborator.
+    /// Set the current scope for `f` while keeping the fresh scope supply shared.
     pub(super) fn with_macro_scope<T>(&mut self, scope: u64, f: impl FnOnce(&mut Self) -> T) -> T {
         let outer = std::mem::replace(&mut self.command_scope, scope);
         let result = f(self);

@@ -302,7 +302,10 @@ impl<C: Core> Elab<C> {
         if incremental && !self.is_incremental_tactic(stx) {
             self.tac_incremental = false;
         }
-        let r = self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.eval_tactic_step(stx, goals)));
+        let r = self.with_ref(stx, |me| me.with_inc_rec_depth(|me| {
+            let scope = me.fresh_macro_scope();
+            me.with_macro_scope(scope, |me| me.eval_tactic_step(stx, goals))
+        }));
         self.tac_incremental = incremental;
         r
     }

@@ -573,11 +573,15 @@ impl<C: Core> Elab<C> {
     }
 
     pub(in crate::elab) fn expand_module_macro(&mut self, m: &super::native_macro::NativeMacro, stx: &crate::syntax::Syntax) -> Option<crate::syntax::Syntax> {
-        let scp = self.fresh_macro_scope();
+        let scope = self.fresh_macro_scope();
+        self.expand_module_macro_at(m, stx, scope)
+    }
+
+    pub(in crate::elab) fn expand_module_macro_at(&mut self, m: &super::native_macro::NativeMacro, stx: &crate::syntax::Syntax, scope: u64) -> Option<crate::syntax::Syntax> {
         for (p, t) in &m.alts {
             let mut binds = Vec::new();
             if super::native_macro::matches(&mut self.m.st().names, p, stx, &mut binds) {
-                return Some(super::native_macro::instantiate(t, &binds, stx.synth_info(), &mut |n| self.add_scope(n, scp)));
+                return Some(super::native_macro::instantiate(t, &binds, stx.synth_info(), &mut |n| self.add_scope(n, scope)));
             }
         }
         None

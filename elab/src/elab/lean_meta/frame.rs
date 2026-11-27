@@ -4,6 +4,7 @@
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{handles, state, syntax, MetaHost};
 use crate::core::Core;
+use crate::elab::hygiene::QuotationScope;
 use crate::expr::Expr;
 use crate::meta::Ctx;
 use lean_rt::{interp::{R, Rt}, obj::*};
@@ -25,16 +26,23 @@ pub(super) struct FrameIn<'a> {
 
 /// `Leap.mkFrameSpec` for the current module and the native elaborator's scope, declaration and term settings.
 pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
-    spec_with(rt, input, state::initial)
+    let scope = if input.command { QuotationScope::Current(rt.elab().command_scope) } else { QuotationScope::Fresh };
+    spec_with(rt, input, state::initial, scope)
+}
+
+/// A tactic elaborator runs in the scope of the `evalTactic` call selecting it.
+pub(super) fn tactic_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
+    let scope = QuotationScope::Current(rt.elab().command_scope);
+    spec_with(rt, input, state::initial, scope)
 }
 
 /// `spec` for a native simp callback, whose metavariable context continues the last callback's
 /// (`state::callback_context`).
 pub(super) fn callback_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
-    spec_with(rt, input, state::callback_context)
+    spec_with(rt, input, state::callback_context, QuotationScope::Fresh)
 }
 
-fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<O>) -> R<O> {
+fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<O>, scope: QuotationScope) -> R<O> {
     let f = rt.host.fns.mk_frame_spec;
     // Lean code can inspect a local's type or let value even when the expression it
     // received contains only the free variable. Project assignments reachable there too.
@@ -64,14 +72,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     let ns = rt.elab().scope.ns;
     let ns = syntax::lean_name(&mut rt.host, ns);
     let opens = super::open_decls(&mut rt.host);
-    // A command's code runs in the command's scope, which its `elabCommand` took (`withFreshMacroScope`); other code
-    // runs in a fresh scope of its own.
-    let (curr, next) = if input.command {
-        (rt.elab().command_scope as usize, crate::elab::hygiene::next_scope() as usize)
-    } else {
-        let k = crate::elab::hygiene::next_scope() as usize;
-        (k, k + 1)
-    };
+    let (curr, next) = scope.current_and_next();
     rt.host.runs += 1;
     let lmvars = rt.elab().m.num_lmvars() as u32;
     rt.host.run_lmvar_counts.push(lmvars);
