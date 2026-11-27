@@ -547,8 +547,8 @@ impl<'a, 'p> Renaming<'a, 'p> {
 
 /// The check of the constants: `stock` and `ours` are module outputs in the binary form of the per-module export.
 /// Stock's constants pair with ours of the same name, an auxiliary one with ours of the name the renaming gives it;
-/// one the renaming has not met pairs with our unpaired auxiliary constant of the same name if they agree, else with
-/// the first of our unpaired auxiliary constants it agrees with.
+/// one the renaming has not met pairs with an unpaired auxiliary it agrees with, preferring the same name and
+/// then the same parent.
 pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
     let (st, s) = crate::ingest::read_module(st, stock);
     let (st, o) = crate::ingest::read_module(st, ours);
@@ -582,8 +582,17 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
             rn.establish(a, b);
         }
         let mut pending: Vec<&Const> = s.iter().collect();
-        // Our auxiliary declarations' names up to their last macro scope, for the name-first pairing below.
-        let our_keys: FxHashMap<Name, String> = o.iter().filter(|d| auxiliary(&st.names, d.name)).filter_map(|d| Some((d.name, scope_key(&st.names, d.name)?))).collect();
+        let mut our_keys = FxHashMap::default();
+        let mut by_parent = FxHashMap::<Name, Vec<&Const>>::default();
+        for d in o.iter().filter(|d| auxiliary(&st.names, d.name)) {
+            if let Some(key) = scope_key(&st.names, d.name) {
+                our_keys.insert(d.name, key);
+            }
+            let parent = st.names.prefix(d.name);
+            if !parent.is_anon() {
+                by_parent.entry(parent).or_default().push(d);
+            }
+        }
         let mut one_sided = Vec::new();
         loop {
             let before = pending.len();
@@ -615,20 +624,19 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
                 break;
             }
             if pending.len() == before {
-                // An auxiliary constant no comparison has named: our unpaired one of the same name if they agree, else
-                // the first unpaired auxiliary one of ours it agrees with, if any.
                 let c = pending.remove(0);
                 let same = by_name.get(&c.name).filter(|d| !paired.contains(&d.name));
-                // Of the candidates that agree, one whose name is stock's but for its last macro scope first: families of
-                // macro-generated declarations alike up to the auxiliary names they mention (one per `declare_*` call)
-                // pair by their own names, so records about them compare with their counterparts'.
                 let key = scope_key(&st.names, c.name);
+                let siblings = by_parent.get(&st.names.prefix(c.name)).into_iter().flatten().copied();
                 let candidate = |d: &&Const| d.name != c.name && auxiliary(&st.names, d.name) && !paired.contains(&d.name)
                     && std::mem::discriminant(&d.kind) == std::mem::discriminant(&c.kind);
-                let found = same.copied().filter(|d| rn.matches_candidate(c, d, &by_name)).or_else(|| {
-                    let named = key.as_ref().and_then(|k| o.iter().filter(candidate).find(|d| our_keys.get(&d.name) == Some(k) && rn.matches_candidate(c, d, &by_name)));
-                    named.or_else(|| o.iter().filter(candidate).find(|d| rn.matches_candidate(c, d, &by_name)))
-                });
+                // Pair macro-generated families by name up to the last scope. Among otherwise identical helpers,
+                // the enclosing declaration distinguishes records on separate copies of the same proof.
+                let found = same.copied().filter(|d| rn.matches_candidate(c, d, &by_name))
+                    .or_else(|| key.as_ref().and_then(|k| o.iter().filter(candidate)
+                        .find(|d| our_keys.get(&d.name) == Some(k) && rn.matches_candidate(c, d, &by_name))))
+                    .or_else(|| siblings.filter(candidate).find(|d| rn.matches_candidate(c, d, &by_name)))
+                    .or_else(|| o.iter().filter(candidate).find(|d| rn.matches_candidate(c, d, &by_name)));
                 match found {
                     Some(d) => {
                         paired.insert(d.name);
@@ -1500,6 +1508,30 @@ mod diagnostic_tests {
         let report = declarations(&st, &stock, &ours, &[], None);
         assert!(report.differ.contains(&(a[1].name, "type")));
         assert!(!report.matched_renames.contains(&(a[1].name, x[1].name)));
+    }
+
+    #[test]
+    fn identical_auxiliary_proofs_pair_within_their_parent() {
+        let mut st = Store::empty();
+        let true_name = st.names.of("True");
+        let intro_name = st.names.of("True.intro");
+        let ty = st.cnst(true_name, &[]);
+        let value = st.cnst(intro_name, &[]);
+        let mut theorem = |name| Const {
+            name: st.names.of(name), lparams: Vec::new(), ty,
+            kind: Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false,
+        };
+        let stock = ["mul._proof_1_6", "add._proof_1_6"].map(&mut theorem);
+        let ours = ["add._proof_1_5", "mul._proof_1_5"].map(theorem);
+
+        let mut report = declarations(&st, &stock, &ours, &[], None);
+        assert!(report.renamed.contains(&(stock[0].name, ours[1].name)));
+        assert!(report.renamed.contains(&(stock[1].name, ours[0].name)));
+
+        let range = |name| crate::record::Record::DeclRanges { name, range: [1, 2, 2, 1, 13, 13], selection: [1, 2, 2, 1, 13, 13] }
+            .to_json(&st.names).to_string();
+        records(&st.names, &range(stock[1].name), &range(ours[0].name), &mut report);
+        assert!(report.first_difference(&st.names).is_none());
     }
 
     /// `declare_sint_simprocs`' shape: one macro-generated definition per call, alike up to their names, ours with

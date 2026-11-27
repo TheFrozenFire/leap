@@ -4063,6 +4063,19 @@ unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveI
       runInit env opts decl initDecl
 
 
+/-- The main module's own initializers, as the executable's `initialize` function for it runs them before `main`
+(`EmitC.emitDeclInit` with `builtin` set, over the module's declarations in order): an `IO Unit` initializer runs, and a
+declaration without parameters that has an initializer gets its result as its value. -/
+unsafe def runMainModuleInits (env : Environment) (opts : Options) : IO Unit := do
+  for decl in (IR.getDecls env).reverse do
+    let n := decl.name
+    if isIOUnitBuiltinInitFn env n || isIOUnitInitFn env n then
+      let initFn ← IO.ofExcept <| env.evalConst (checkMeta := false) (IO Unit) opts n
+      initFn
+    else if decl.params.isEmpty then
+      if let some initFn := getBuiltinInitFnNameFor? env n <|> getInitFnNameFor? env n then
+        runInit env opts n initFn
+
 /-- The functions the IR declaration `d` of `env` calls (`IR.collectUsedDecls`). -/
 def irUses (env : Environment) (d : IR.Decl) : Array Name :=
   IR.collectUsedDecls env [d]
