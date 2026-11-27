@@ -5784,6 +5784,20 @@ lean_rt::prim! {
     }
 }
 
+/// `lean --run`'s run of the module's `main` once the module is elaborated: `main` in the module's environment with the
+/// shell arguments `args`, its process exit code.
+pub(super) fn run_module_main<C: Core>(rt: &mut Rt<H<C>>, args: &[String]) -> R<u32> {
+    let module = rt.elab().module;
+    let env = environment(rt, module)?;
+    let list = args.iter().rev().fold(bx(0), |tail, a| mk(1, &[lean_rt::obj::mk_string(a), tail], 0));
+    let list = unsafe { Obj::from_raw(list) };
+    let main = unsafe { Obj::from_raw(lean_rt::images::mk_name("main")) };
+    rt.host.eval_envs.push(env.0);
+    let result = run_main_in(rt, unsafe { Ref::from_raw(env.0) }, main.borrow(), list.borrow());
+    rt.host.eval_envs.pop();
+    result
+}
+
 fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_>, args: Ref<'_>) -> R<u32> {
     let value = owned(eval_const_in(rt, env.raw(), main.raw()))?;
     if value.borrow().tag() == 0 {

@@ -139,16 +139,16 @@ impl Stages {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn build(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, toolchain: bool) {
-    build_with(project, deps_set, export, meta, parse, out, only, parser_bootstrap, lake_workspace, toolchain, None);
+pub fn build(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, targets: &super::Targets) {
+    build_with(project, deps_set, export, meta, parse, out, targets, None);
 }
 
 /// Build in `lanes` forked from this process once it has loaded the dependencies, which the lanes then share: the
 /// build's exit code. A lane process ends inside, with its own.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_lanes(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, toolchain: bool, lanes: &recovery::Lanes) -> i32 {
+pub(super) fn build_lanes(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, targets: &super::Targets, lanes: &recovery::Lanes) -> i32 {
     let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        build_with(project, deps_set, export, meta, parse, out, only, parser_bootstrap, lake_workspace, toolchain, Some(lanes))
+        build_with(project, deps_set, export, meta, parse, out, targets, Some(lanes))
     }));
     match built {
         Ok(Some(code)) => code,
@@ -163,7 +163,9 @@ pub(super) fn build_lanes(project: &Path, deps_set: &Path, export: &Path, meta: 
 /// A build; with `lanes`, the shared dependency load of lanes forked from this process, whose exit code it returns,
 /// and in each lane, its share of the modules.
 #[allow(clippy::too_many_arguments)]
-fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, toolchain: bool, lanes: Option<&recovery::Lanes>) -> Option<i32> {
+fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, targets: &super::Targets, lanes: Option<&recovery::Lanes>) -> Option<i32> {
+    let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, run_main } = targets;
+    let (only, parser_bootstrap, lake_workspace, toolchain, run_main) = (only.as_slice(), *parser_bootstrap, *lake_workspace, *toolchain, *run_main);
     let mut startup = crate::instr::count_with_workers();
     let mut startup_cycles = crate::instr::cycles_with_workers();
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
@@ -475,6 +477,10 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             let msgs = cx.e.take_module_messages();
             if !msgs.is_empty() {
                 std::fs::write(cx.out.join(format!("{m}.messages")), msgs.join("\n") + "\n").expect("module messages");
+            }
+            // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
+            if let Some(args) = run_main && matches!(s, Status::Built { .. } | Status::Incompatible { .. }) {
+                run_module_main(&mut cx, m, args);
             }
             s
         };
@@ -1642,4 +1648,28 @@ fn mentioned(st: &crate::env::Store, cs: &[crate::env::Const]) -> Vec<crate::nam
         }
     }
     out.into_iter().collect()
+}
+
+/// Run module `m`'s `main` with the shell arguments `args` (`--run-main`): its standard output and error, both, in
+/// OUT/M.run, and its exit code in OUT/M.run-exit (a trap of the runtime's instead: `trap: MESSAGE`).
+fn run_module_main(cx: &mut Cx, m: &str, args: &[String]) {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    let output = std::fs::File::create(cx.out.join(format!("{m}.run"))).expect("the run's output");
+    let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    let saved = unsafe { [libc::dup(1), libc::dup(2)] };
+    unsafe { libc::dup2(output.as_raw_fd(), 1); libc::dup2(output.as_raw_fd(), 2); }
+    let result = crate::elab::lean_meta::run_main(&mut cx.e, args);
+    let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    unsafe {
+        libc::dup2(saved[0], 1);
+        libc::dup2(saved[1], 2);
+        libc::close(saved[0]);
+        libc::close(saved[1]);
+    }
+    let exit = match result {
+        Ok(code) => code.to_string(),
+        Err(trap) => format!("trap: {trap}"),
+    };
+    std::fs::write(cx.out.join(format!("{m}.run-exit")), exit + "\n").expect("the run's exit code");
 }

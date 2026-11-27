@@ -2708,6 +2708,12 @@ pub fn native_env(args: &[String]) {
     lean_native::prune_libraries(dir, std::time::Duration::from_secs(3600));
 }
 
+/// Run the module's `main` with the shell arguments `args`, as `lean --run` does after elaborating it: its exit code.
+pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String]) -> Result<u32, String> {
+    let mut meta = Meta::enter(e).ok_or("running `main` needs the meta layer")?;
+    env::run_module_main(&mut meta.rt, args).map_err(|lean_rt::interp::Trap(msg)| msg)
+}
+
 /// Install the entries of a stand-in this process just installed, from its artifact.
 pub(crate) fn install_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
     let mut meta = Meta::enter(e).ok_or("a file build without the meta layer")?;
