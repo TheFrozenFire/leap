@@ -21,7 +21,7 @@ pub(super) fn resolve(project: &Path, workspace: Option<&Path>, deps: &Path, mod
     let prefix = Command::new("lean").current_dir(dir).arg("--print-prefix").output().expect("locate the workspace toolchain");
     assert!(prefix.status.success(), "Lean toolchain in {}: {}", dir.display(), String::from_utf8_lossy(&prefix.stderr));
     let prefix = std::str::from_utf8(&prefix.stdout).expect("Lean prefix").trim();
-    let result = Command::new(resolver()).current_dir(dir)
+    let result = Command::new(resolver()).current_dir(dir).arg("options")
         .arg(targets.canonicalize().expect("absolute target list")).arg(prefix)
         .stderr(Stdio::inherit()).output().expect("run Lake option resolver");
     assert!(result.status.success(), "Lake option resolution in {} failed: {}", dir.display(), String::from_utf8_lossy(&result.stdout));
