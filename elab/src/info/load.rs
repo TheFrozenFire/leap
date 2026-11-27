@@ -475,7 +475,7 @@ impl SimpSet {
 mod tests {
     use super::*;
 
-    /// A declaration that sees the entries of the modules listed.
+    /// The modules a declaration sees, in registration order.
     struct Sees(Vec<u32>);
 
     impl SeesEntry for Sees {
@@ -489,7 +489,7 @@ mod tests {
             rfl: false, scope: None, keys, module: 0 }
     }
 
-    /// The theorems the post tree's leaf at `keys` holds for `sees`, by priority.
+    /// The priorities at the post tree's leaf at `keys` in insertion order.
     fn leaf(info: &Info, set: Name, keys: &[Key], sees: &Sees) -> Vec<u32> {
         let view = info.simp_set(set, sees).expect("the set");
         let added = view.added_trie(true).expect("added theorems");
@@ -630,7 +630,7 @@ mod tests {
         let add = |s: &mut SimpSet, t| s.add_thm(None, t);
         info.update_simp_set(set, None, imported, add);
         info.update_simp_set(set, Some(1), thm(keys.clone(), true, 80), add);
-        let sees = Sees(vec![0, 4]);
+        let sees = Sees(vec![4, 0]);
         assert_eq!(leaf(&info, set, &keys, &sees), vec![80]);
         info.leave_local_simp_scope(1);
         assert_eq!(leaf(&info, set, &keys, &sees), vec![60]);
