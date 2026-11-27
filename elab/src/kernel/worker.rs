@@ -94,6 +94,8 @@ enum Request {
     Inductive(#[serde(with = "bytes")] Vec<u8>),
     /// Check a batch and keep it installed as a tentative layer: the elaborator publishes it next, or retracts it.
     Tentative(#[serde(with = "bytes")] Vec<u8>, Option<usize>),
+    /// Validate a staged declaration after a recoverable prefix, then discard the entire check.
+    Probe(#[serde(with = "bytes")] Vec<u8>, usize, bool),
     /// Roll back the tentative layers from this depth on.
     Retract(u32),
     /// Lean's `Kernel.whnf`, `Kernel.isDefEq` or `Kernel.check`: auxiliary declarations, then the query's terms as
@@ -273,6 +275,38 @@ impl BuildKernel {
                 let mut batch = pending.to_vec();
                 batch.extend_from_slice(candidates);
                 validate(k, st, &batch, mutual)
+            }
+        }
+    }
+
+    /// Check staged declarations within a temporary kernel branch. A predecessor awaiting asynchronous
+    /// checking contributes the same kernel form it would publish on success or recovery.
+    pub fn probe_declarations(
+        &mut self, st: &mut Store, env: &Env, pending: &[&Const], staged: &[&Const],
+        candidates: &[&Const], mutual: bool,
+    ) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                let env = Declarations::branch(env, w.branch.as_ref());
+                w.kept.resolve(env);
+                let pending = w.kept.with_parked(env, pending);
+                let forms = w.kernel_forms(env, &pending);
+                let pending: Vec<_> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
+                let mut batch = w.kept.unchecked(&pending, env);
+                batch.extend_from_slice(staged);
+                let prefix = batch.len();
+                batch.extend_from_slice(candidates);
+                w.request(&Request::Probe(Writer::transport(st, &batch), prefix, mutual));
+                w.done().map(|_| ())
+            }
+            #[cfg(test)]
+            Self::Local(k) => {
+                let mut batch = pending.to_vec();
+                batch.extend_from_slice(staged);
+                let prefix = batch.len();
+                batch.extend_from_slice(candidates);
+                probe_declarations(k, st, &batch, prefix, mutual)
             }
         }
     }
@@ -1088,6 +1122,12 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 let cs: Vec<_> = cs.iter().collect();
                 tentative.layer(kernel, |kernel| kernel.check_finished_batch(st, &cs, mutual)).map(|()| Vec::new())
             }
+            Request::Probe(bytes, prefix, mutual) => {
+                let cs = decode(&mut store, &bytes);
+                drop(bytes);
+                let st = store.as_mut().unwrap();
+                probe_declarations(kernel, st, &cs.iter().collect::<Vec<_>>(), prefix, mutual).map(|()| Vec::new())
+            }
             Request::Retract(depth) => tentative.retract(kernel, depth as usize).map(|()| Vec::new()),
             Request::KernelQuery(bytes, nlocals, op) => {
                 let mut cs = decode(&mut store, &bytes);
@@ -1144,6 +1184,22 @@ impl ModuleCheckpoint {
         let input = kernel.input.checkpoint().map_err(|e| e.to_string())?;
         Ok(Self { input, memo: kernel.to.checkpoint() })
     }
+}
+
+fn probe_declarations(
+    kernel: &mut Kernel, st: &mut Store, cs: &[&Const], prefix: usize, mutual: bool,
+) -> Result<(), String> {
+    let checkpoint = ModuleCheckpoint::new(kernel)?;
+    let (prefix, candidates) = cs.split_at(prefix);
+    let result = (|| {
+        if !prefix.is_empty() {
+            check_recovering(kernel, st, prefix)?;
+        }
+        kernel.check_finished_batch(st, candidates, mutual.then_some(candidates.len()))
+    })();
+    let rollback = kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string());
+    kernel.to.rollback(checkpoint.memo);
+    rollback.and(result)
 }
 
 #[cfg(test)]

@@ -29,6 +29,7 @@ leap-kernel = { path = "../kernel" }
 
 [build-dependencies]
 blake3 = "1"
+sha2 = "0.10"
 cc = "1"
 
 # Development builds (`cargo build --release`, `cargo test --release`): optimized, compiled in parallel and

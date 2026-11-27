@@ -298,22 +298,7 @@ pub(super) fn finish<C: Core, T>(
     drop(r);
     let out_ref = out.borrow();
     super::advance_macro_scope(out_ref.next_macro_scope().raw())?;
-    super::env::frame_ended(rt, out_ref.env().raw());
-    // What the frame added and dropped with its environment (`withoutModifyingEnv`, as `nativeEqTrue` does with
-    // its auxiliary definition) leaves now, before a later kernel request makes it part of the module.
-    if rt.host.exts.epoch() != epoch0 {
-        super::forget_unseen(rt, epoch0, out_ref.env().raw()).map_err(lean_rt::interp::Trap)?;
-        let out_env = out_ref.env().raw();
-        let env = rt.host.core_state.get().map_or(out_env, |state| unsafe { ctor_get(*cell_val(state), 0) });
-        if super::env::engine_environment(env) {
-            let view = super::env::hidden_constants(rt, env);
-            rt.elab().m.engine().refresh_branch_view(view);
-        }
-    }
-    if super::file_build() && rt.host.realizing.is_empty() {
-        let recs = super::take_up_environment(rt, env0, out_ref.env().raw()).map_err(lean_rt::interp::Trap)?;
-        rt.elab().take_records(recs).map_err(|x| lean_rt::interp::Trap(format!("{x:?}")))?;
-    }
+    finish_environment(rt, env0, out_ref.env().raw(), epoch0)?;
     state::sync(rt, out_ref.mctx().raw())?;
     let levels = super::postponed::decode(rt, out_ref.postponed().erase())?;
     rt.elab().m.replace_postponed_levels(levels);
@@ -328,6 +313,25 @@ pub(super) fn finish<C: Core, T>(
         ExceptView::Error(v) => Some(exception(rt, v.field0().raw())?),
     };
     Ok(Ran { out, exception })
+}
+
+/// Publish the constants and extension entries a Lean frame's final environment retains.
+pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, env: O, epoch0: usize) -> R<()> {
+    super::env::frame_ended(rt, env);
+    // Drop constants removed by `withoutModifyingEnv` before a later kernel request can publish them.
+    if rt.host.exts.epoch() != epoch0 {
+        super::forget_unseen(rt, epoch0, env).map_err(lean_rt::interp::Trap)?;
+        let caller = rt.host.core_state.get().map_or(env, |state| unsafe { ctor_get(*cell_val(state), 0) });
+        if super::env::engine_environment(caller) {
+            let view = super::env::hidden_constants(rt, caller);
+            rt.elab().m.engine().refresh_branch_view(view);
+        }
+    }
+    if super::file_build() && rt.host.realizing.is_empty() && env0.0 != env {
+        let recs = super::take_up_environment(rt, env0, env).map_err(lean_rt::interp::Trap)?;
+        rt.elab().take_records(recs).map_err(|x| lean_rt::interp::Trap(format!("{x:?}")))?;
+    }
+    Ok(())
 }
 
 /// The Lean exception `ex` (borrowed) as the native elaborator's, as `Leap.exceptionInfo` classifies it: an error
