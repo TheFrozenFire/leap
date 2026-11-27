@@ -174,6 +174,8 @@ pub trait Core: 'static {
     fn has_extra_mod_use(&self, module: crate::name::Name, exported: bool, meta: bool) -> bool;
     /// The current module's `extraModUses`: the dependencies' modules, whether exported and whether `meta`.
     fn extra_mod_uses(&self) -> Vec<(crate::name::Name, bool, bool)>;
+    /// Whether the current module's `indirectModUseExt` entries have attribute `kind` on declaration `decl`.
+    fn has_indirect_mod_use(&self, decl: crate::name::Name, kind: &str) -> bool;
     /// Lean's `modifyEnv` or `setEnv` in `MetaM`, which drops the `Meta` caches, the `synthInstance` cache among them.
     fn meta_env_modified(&mut self);
     /// Log a record for the meta layer's states of the current module, in force for Lean code from now on
@@ -233,6 +235,8 @@ pub trait Core: 'static {
     fn trace_data(&mut self, class: crate::meta::trace::Class, data: crate::meta::msg_data::MsgData);
     /// Periodic checks of Lean's heartbeat budget and the native recursion stack.
     fn tick(&mut self) -> bool;
+    /// The same checks now: Lean's `checkSystem` where Lean calls it on every step.
+    fn check_system(&mut self) -> bool;
     /// The error of a heartbeat or recursion check at `site`.
     fn limit_error(&self, site: &str) -> crate::meta::Ex;
     /// `IO.getNumHeartbeats`, and the start of a command's heartbeat budget.
@@ -386,6 +390,9 @@ pub trait Core: 'static {
     fn recursion_depth(&self) -> RecursionDepth;
     /// Install the caller's recursion context and return the enclosing context.
     fn replace_recursion_depth(&mut self, depth: RecursionDepth) -> RecursionDepth;
+    /// The core heartbeat budget (`Core.Context.initHeartbeats` and `maxHeartbeats`, in heartbeats) replaced, the
+    /// earlier one returned: a Lean caller's, which `withCurrHeartbeats` may have restarted.
+    fn replace_core_budget(&mut self, budget: (u64, u64)) -> (u64, u64);
     fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
     fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
     /// Change the current depth without saving or restoring metavariable state.
@@ -901,6 +908,10 @@ impl Core for Meta {
         let current = self.modules.as_ref().and_then(|m| m.current).expect("extra module uses outside a module");
         self.info.extra_mod_uses.iter().filter(|e| e.0 == current).map(|&(_, m, x, meta)| (m, x, meta)).collect()
     }
+    fn has_indirect_mod_use(&self, decl: crate::name::Name, kind: &str) -> bool {
+        let current = self.modules.as_ref().and_then(|m| m.current).expect("an indirect module use outside a module");
+        self.info.indirect_mod_uses.contains(&(current, decl, kind.to_owned()))
+    }
     fn meta_env_modified(&mut self) {
         self.environment_generation += 1;
         self.synth.change_view(("modifyEnv", self.environment_generation));
@@ -1023,6 +1034,9 @@ impl Core for Meta {
     }
     fn tick(&mut self) -> bool {
         Meta::tick(self)
+    }
+    fn check_system(&mut self) -> bool {
+        Meta::check_system(self)
     }
     fn limit_error(&self, site: &str) -> crate::meta::Ex {
         Meta::limit_error(self, site)
@@ -1290,6 +1304,12 @@ impl Core for Meta {
     }
     fn replace_recursion_depth(&mut self, depth: RecursionDepth) -> RecursionDepth {
         std::mem::replace(&mut self.recursion_depth, depth)
+    }
+    fn replace_core_budget(&mut self, budget: (u64, u64)) -> (u64, u64) {
+        let outer = (self.hb.core_init, self.opts.max_heartbeats * 1000);
+        self.hb.core_init = budget.0;
+        self.opts.max_heartbeats = budget.1 / 1000;
+        outer
     }
     fn exit_depth(&mut self) {
         self.depth -= 1;
@@ -1718,7 +1738,7 @@ impl Core for Meta {
         self.exporting
     }
     fn set_exporting(&mut self, exporting: bool) {
-        self.exporting = exporting;
+        Meta::set_exporting(self, exporting)
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {
         Meta::visible_entry(self, m, n)

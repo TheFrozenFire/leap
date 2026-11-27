@@ -325,6 +325,10 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
             let args = vec![nm(rt, *module), A::B(*exported), A::B(*meta)];
             call(rt, "Leap.extraModUseEntries", None, args, true)?
         }
+        Record::IndirectModUse { name, kind } => {
+            let args = vec![nm(rt, *name), A::O(mk_string(kind))];
+            call(rt, "Leap.indirectModUseEntries", None, args, true)?
+        }
         Record::DeclRanges { name, range, selection } => {
             let args = vec![nm(rt, *name), nats(range), nats(selection)];
             call(rt, "Leap.declRangeEntries", None, args, true)?

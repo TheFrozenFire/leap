@@ -131,7 +131,6 @@ impl<C: Core> Elab<C> {
         if leaving {
             self.set_exporting(false);
         }
-        let view = if leaving { self.m.enter_view(false) } else { None };
         let r = (|| {
             let remaining = self.tactic_run(goal, &by.arg(1), kind)?;
             if !remaining.is_empty() {
@@ -176,7 +175,6 @@ impl<C: Core> Elab<C> {
             })(),
             r => r,
         };
-        self.m.leave_view(view);
         if leaving {
             self.set_exporting(true);
         }
@@ -287,6 +285,11 @@ impl<C: Core> Elab<C> {
     /// `evalTactic`: the tactic `stx` on `goals`, under its info node (`withTacticInfoContext`) with the unsolved
     /// goals before and after it.
     pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        // `checkSystem "tactic execution"`: the heartbeats a tactic's Lean code allocated count against the next one.
+        if !self.m.check_system() {
+            // Lean's `throwMaxHeartbeat` names the site `.mkSimple "tactic execution"`, shown escaped.
+            return Err(self.m.limit_error("«tactic execution»").into());
+        }
         // `withoutTacticIncrementality` for a tactic not marked `incremental`.
         let incremental = self.tac_incremental;
         if incremental && !self.is_incremental_tactic(stx) {
@@ -915,9 +918,17 @@ impl<C: Core> Elab<C> {
             return self.refine_lift(t, goals);
         }
         if k == kk.tactic_let_i || k == kk.tactic_have_i {
-            // `letI d`/`haveI d` (as Mathlib's linter declares them): `refine_lift letI d; ?_`.
+            // `letI d`/`haveI d` (as Mathlib's linter declares them): `refine_lift letI d; ?_`. Its `runLetI` and
+            // `runHaveI` evaluate Lean's `letI`/`haveI`, whose macro `expandEval` records.
+            let (kind, kw, lean_kind) = if k == kk.tactic_let_i {
+                (kk.let_i, "letI", kk.tactic_lean_let_i)
+            } else {
+                (kk.have_i, "haveI", kk.tactic_lean_have_i)
+            };
+            if let Some((decl, true)) = self.lean_tactic_handler(lean_kind)? {
+                self.record_extra_mod_use_from_decl(decl, true)?;
+            }
             let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
-            let (kind, kw) = if k == kk.tactic_let_i { (self.k.let_i, "letI") } else { (self.k.have_i, "haveI") };
             let t = Syntax::node(kind, vec![Syntax::atom(kw), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
             return self.refine_lift(t, goals);
         }

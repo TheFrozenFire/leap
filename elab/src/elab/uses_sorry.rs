@@ -13,32 +13,38 @@ use crate::syntax::Syntax;
 impl<C: Core> Elab<C> {
     /// `addDecl`'s `warnIfUsesSorry` at `reference` for the declaration of the constants `consts`.
     pub(crate) fn warn_if_uses_sorry(&mut self, reference: &Syntax, consts: &[&Const]) -> R<()> {
-        self.warn_if_declaration_uses_sorry(reference, consts, false)
+        self.warn_if_declaration_uses_sorry(reference, consts, false).map(|_| ())
     }
 
     /// `warn_if_uses_sorry` for the constant `c` a `realizeConst` adds at the current reference: the realization
     /// starts a message log of its own (`realizeAndReport`), so the messages logged before it do not count.
     pub(crate) fn warn_if_realization_uses_sorry(&mut self, c: &Const) -> R<()> {
         let reference = self.get_ref().clone();
-        self.warn_if_declaration_uses_sorry(&reference, &[c], true)
+        if let Some(exprs) = self.warn_if_declaration_uses_sorry(&reference, &[c], true)? {
+            self.realization_warnings.push(exprs);
+        }
+        Ok(())
     }
 
-    fn warn_if_declaration_uses_sorry(&mut self, reference: &Syntax, consts: &[&Const], realized: bool) -> R<()> {
+    fn warn_if_declaration_uses_sorry(&mut self, reference: &Syntax, consts: &[&Const], realized: bool) -> R<Option<Vec<Expr>>> {
         if !self.m.opts().warn_sorry || (!realized && self.has_errors()?) {
-            return Ok(());
+            return Ok(None);
         }
         let exprs: Vec<Expr> = consts.iter().flat_map(|c| std::iter::once(c.ty).chain(c.value())).collect();
         if !exprs.iter().any(|&e| self.has_sorry(e)) {
-            return Ok(());
+            return Ok(None);
         }
         // A realization reports its messages as a snapshot task (`realizeValue`'s `logSnapshotTask`), and so does an
         // `addDecl` of a theorem, definition, opaque or axiom under `Elab.async` (`addDeclCore`'s): its log is the
         // command's as it stands now, and its messages come after the command's own (`elab_command` reports them).
         let async_decl = consts.len() == 1 && matches!(consts[0].kind, Kind::Thm { .. } | Kind::Def { .. } | Kind::Opaque { .. } | Kind::Axiom);
+        let replay = realized.then(|| exprs.clone());
         if realized || (async_decl && self.m.opts().elab_async) {
-            return self.in_task_log(|me| me.log_uses_sorry(reference, exprs));
+            self.in_task_log(|me| me.log_uses_sorry(reference, exprs))?;
+        } else {
+            self.log_uses_sorry(reference, exprs)?;
         }
-        self.log_uses_sorry(reference, exprs)
+        Ok(replay)
     }
 
     /// `f` logging into the message log of a snapshot task the command started, which `report_task_logs` reports
@@ -98,7 +104,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The warning for the first synthetic sorry of `exprs`, else their first one.
-    fn log_uses_sorry(&mut self, reference: &Syntax, exprs: Vec<Expr>) -> R<()> {
+    pub(in crate::elab) fn log_uses_sorry(&mut self, reference: &Syntax, exprs: Vec<Expr>) -> R<()> {
         // `Declaration.forEachSorryM`, each sorry with the local context it was found in.
         let saved = self.m.lctx();
         let mut found: Vec<(Expr, Ctx, bool)> = Vec::new();
