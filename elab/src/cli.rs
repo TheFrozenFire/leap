@@ -113,10 +113,12 @@ impl Workspace {
         Plan::load(&path)
     }
 
-    /// The build of `modules` in `.lake/leap/build`, its log in `.lake/leap/build.log`, and the workspace's set of what
-    /// it built.
+    /// The build of `modules` in `.lake/leap/build`, made afresh, its log in `.lake/leap/build.log`, and the workspace's
+    /// set of what it built.
     fn build(&self, modules: &[String]) -> PathBuf {
         let out = self.state.join("build");
+        // A build's directory holds that build's outputs alone: what carries over between builds is the user's cache.
+        if out.exists() { std::fs::remove_dir_all(&out).expect("remove the earlier build"); }
         let mut build = Command::new(std::env::current_exe().expect("this executable"));
         build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(&self.base).arg(&out).args(modules);
         quiet_build(build.current_dir(&self.dir).stdin(Stdio::null()), &out, &self.state.join("build.log"));
