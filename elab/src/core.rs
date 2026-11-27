@@ -627,6 +627,9 @@ pub trait Core: 'static {
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader>;
     /// Module `module` imports at the server level when `server` holds (`Modules::set_server_level`).
     fn set_server_level(&mut self, module: Name, server: bool);
+    /// Whether module `module` is in the current module's environment (`Modules::loaded`): every module, without
+    /// modules.
+    fn loads_module(&self, module: Name) -> bool;
     /// Whether a module the current one imports exportedly declares namespace `n` (`registerNamespace`'s check: the
     /// namespace's visibility is public).
     fn namespace_exported(&mut self, n: Name) -> bool;
@@ -1853,6 +1856,12 @@ impl Core for Meta {
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader> {
         let modules = self.modules.as_ref()?;
         Some(modules.header(modules.index(module)?))
+    }
+    fn loads_module(&self, module: Name) -> bool {
+        match (&self.modules, &self.loaded) {
+            (Some(ms), Some(loaded)) => ms.index(module).is_some_and(|m| loaded.contains(m)),
+            _ => true,
+        }
     }
     fn set_server_level(&mut self, module: Name, server: bool) {
         let modules = self.modules.as_mut().expect("the build's modules");

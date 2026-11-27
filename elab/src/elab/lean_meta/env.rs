@@ -359,6 +359,14 @@ impl BoundConstants {
         self.map.remove(&n)
     }
 
+    /// Drop the bindings of the modules `keep` refuses.
+    fn retain_modules(&mut self, keep: impl Fn(Name) -> bool) {
+        let gone: Vec<u32> = self.map.iter().filter(|(_, b)| !keep(b.module)).map(|(&n, _)| n).collect();
+        for n in gone {
+            self.remove(n);
+        }
+    }
+
     /// The bindings after epoch `epoch0` that environments at `seen` do not see, and whether every other binding is
     /// one they see.
     fn unseen(&self, epochs: &epochs::EpochTree, epoch0: usize, seen: usize) -> (Vec<u32>, bool) {
@@ -4756,8 +4764,12 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
 /// engine's `module_view`, Lean's import rules), `order` being `view` in the order of the current module's imports.
 /// Imported extension states and constants share their import layers; declaration-local extension versions and
 /// temporary constants belong to this view.
-pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)]) {
+/// An earlier module of the process stays bound only when the module loads it (`loads`), its constants being the
+/// module's imports. Another one's constants are not in the module's environment: a binding of it would stand for the
+/// module's own constant of the same name, which then has no epoch of its own.
+pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)], loads: impl Fn(Name) -> bool) {
     rt.host.exts.epochs.begin_module();
+    rt.host.exts.added_at.retain_modules(loads);
     rt.host.exts.preliminary_consts.clear();
     rt.host.exts.diagnostic_env = None;
     let (visible, project, missing) = view_modules(rt, view);
