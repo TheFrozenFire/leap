@@ -28,7 +28,7 @@ def source_key(rev):
 
 def set_name(rev):
     artifact = subprocess.run([sys.executable, '-B', str(REPO / 'bench/remote/artifact-format.py'), 'key', rev],
-                              capture_output=True, text=True, check=True).stdout.strip()
+                              cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
     return hashlib.sha256(f'{source_key(rev)}\0{artifact}'.encode()).hexdigest()
 
 
