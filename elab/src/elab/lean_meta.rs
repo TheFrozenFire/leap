@@ -4080,6 +4080,17 @@ impl<C: Core> Elab<C> {
         meta.render_string("Leap.diagnosticGoalsMessage", lctx, &roots, |host| lean_goals(host, goals))
     }
 
+    /// The exception Lean's synchronous `addDecl` raises for a kernel refusal.
+    pub(super) fn kernel_refusal_exception(&mut self, report: &crate::kernel::report::Report) -> R<crate::meta::Ex> {
+        use crate::meta::Ex;
+
+        let mut meta = Meta::enter(self).ok_or_else(|| Ex::error("kernel exception rendering requires the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let options = env::State(options::caller(rt).map_err(Ex::trap)? as O);
+        let error = env::State(kernel_exception::kernel_error(rt, Some(report), "", options.0).map_err(Ex::trap)? as O);
+        frame::exception(rt, unsafe { ctor_get(error.0, 0) }).map_err(Ex::trap)
+    }
+
     pub(super) fn simp_loop_linter_enabled(&mut self) -> R<bool> {
         let module = self.module;
         let Some(mut meta) = Meta::enter(self) else { return Ok(false) };

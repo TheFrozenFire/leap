@@ -1082,6 +1082,7 @@ impl<C: Core> Elab<C> {
             let mut ps = Vec::new();
             self.collect_lparams_pub(p, &mut ps);
             let lps: Vec<Name> = self.level_names.iter().copied().filter(|n| ps.contains(n)).collect();
+            let saved = self.save_env();
             let made = self.module_aux_lemmas.len();
             let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false)?;
             // `mkAuxLemma` under `Elab.async := false`: the kernel's verdict on a new lemma is the tactic's, though our
@@ -1090,8 +1091,9 @@ impl<C: Core> Elab<C> {
                 let verdict = self.m.check_declarations(&[&c]);
                 self.m.retract_declarations(&[n])?;
                 if let Err(e) = verdict {
-                    self.m.take_kernel_report();
-                    return self.decide_kernel_failure(g, d, &e);
+                    let report = self.m.take_kernel_report();
+                    self.restore_env(&saved);
+                    return self.decide_kernel_failure(g, d, e, report.as_ref());
                 }
             }
             let us: Vec<crate::level::Level> = lps.iter().map(|&l| self.m.st().lv.param(l)).collect();
@@ -1102,21 +1104,29 @@ impl<C: Core> Elab<C> {
 
     /// `doKernel`'s error when the kernel refuses the lemma: the kernel's exception when the elaborator reduces the
     /// instance to `true`, else `decide`'s diagnosis of the reduction.
-    fn decide_kernel_failure<A>(&mut self, g: u32, d: Expr, ex: &crate::meta::Ex) -> R<A> {
-        use crate::meta::msg_data::MsgData;
+    fn decide_kernel_failure<A>(
+        &mut self, g: u32, d: Expr, ex: crate::meta::Ex, report: Option<&crate::kernel::report::Report>,
+    ) -> R<A> {
+        use crate::meta::Ex;
+
         let tru = self.mk_const_app("Bool.true", &[], &[]);
-        let r = self.m.with_transparency(T::Default, |m| m.whnf(d))?;
-        if r == tru {
-            let decidable = self.m.n("Decidable");
-            let kernel = MsgData::Text(self.ex_text(ex));
-            return self.throw_msg(crate::md![
-                "Tactic `decide` failed. The elaborator is able to reduce the `", MsgData::ConstName(decidable),
-                "` instance, but the kernel fails with:\n", MsgData::indent_d(kernel)
-            ]);
+        let t = if self.m.transparency() == T::All { T::All } else { T::Default };
+        let reduced = self.m.with_transparency(t, |m| m.whnf(d));
+        if matches!(reduced, Ok(r) if r != tru) {
+            let goal = self.m.st().mvar(g);
+            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DecideFailed, args: vec![goal] };
+            return Err(Ex::Error(self.structured_message("decide: the proposition did not reduce to true".into(), msg)));
         }
-        let goal = self.m.st().mvar(g);
-        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DecideFailed, args: vec![goal] };
-        Err(crate::meta::Ex::Error(self.structured_message("decide: the proposition did not reduce to true".into(), msg)))
+        let kernel = match report {
+            Some(report) => self.kernel_refusal_exception(report)?,
+            None => ex,
+        };
+        let (Ok(_), Ex::Error(kernel)) = (reduced, &kernel) else { return Err(kernel) };
+        let decidable = self.m.n("Decidable");
+        self.throw_msg(crate::md![
+            "Tactic `decide` failed. The elaborator is able to reduce the `", MsgData::ConstName(decidable),
+            "` instance, but the kernel fails with:\n", MsgData::indent_d(MsgData::Captured(kernel.clone())),
+        ])
     }
 
     /// `generalize (h :)? e = x, … (at loc)?` (Lean's `evalGeneralize` and `generalizeHyp`): the
