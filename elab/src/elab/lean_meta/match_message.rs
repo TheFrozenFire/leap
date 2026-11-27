@@ -3,6 +3,8 @@ use super::*;
 use crate::elab::matcher::{Alt, Example, Pattern, Problem};
 use crate::expr::Expr;
 use lean_rt::interp::R as RuntimeResult;
+use lean_rt::typed::{Erased, Fun};
+use lean_rt::views::FrameSpec;
 
 impl<C: Core> Elab<C> {
     pub(in crate::elab) fn throw_stuck_match(&mut self, problem: &Problem) -> R<()> {
@@ -29,8 +31,9 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, &reference, lctx, &roots, |rt, spec| {
             let problem = lean_problem(rt, problem)?;
-            let f = fun(rt, "Leap.throwStuckMatch");
-            rt.call_borrowing(f, &[spec.raw() as u64, problem.borrow().raw() as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            let id = fun(rt, "Leap.throwStuckMatch");
+            let f: Fun<(Obj<FrameSpec>, Obj, Erased), Obj> = rt.typed_fn(id);
+            rt.call_fn(f, (spec.to_owned(), problem, Erased))
         });
         result.map(|_| ())
     }
@@ -85,7 +88,7 @@ fn lean_alt<C: Core>(rt: &mut Rt<MetaHost<C>>, alt: &Alt) -> RuntimeResult<Obj> 
     }).collect();
     let decls = Obj::list(decls?.into_iter());
     let host = &mut rt.host;
-    let reference = unsafe { Obj::from_raw(syntax::to_lean(host, &Stx::missing())) };
+    let reference = Obj::scalar(0);
     let idx = Obj::scalar(alt.idx);
     let rhs = handles::expr(host, alt.rhs);
     let patterns = Obj::list(alt.patterns.iter().map(|p| lean_pattern(host, p)));
@@ -101,7 +104,7 @@ fn lean_pattern<C: Core>(host: &mut MetaHost<C>, pattern: &Pattern) -> Obj {
         Pattern::Inaccessible(e) => Obj::ctor(0, [handles::expr(host, *e)], 0),
         Pattern::Var(x) => Obj::ctor(1, [handles::fvar_name(host, *x)], 0),
         Pattern::Ctor(name, levels, params, fields) => {
-            let name = unsafe { Obj::from_raw(syntax::lean_name(host, *name)) };
+            let name = syntax::lean_name_owned(host, *name).erase();
             let levels = Obj::list(levels.iter().map(|&u| handles::level(host, u)));
             let params = Obj::list(params.iter().map(|&e| handles::expr(host, e)));
             let fields = Obj::list(fields.iter().map(|p| lean_pattern(host, p)));
@@ -127,7 +130,7 @@ fn lean_example<C: Core>(host: &mut MetaHost<C>, e: &Example) -> Obj {
         Example::Var(x) => Obj::ctor(0, [handles::fvar_name(host, *x)], 0),
         Example::Underscore => Obj::scalar(1),
         Example::Ctor(name, fields) => {
-            let name = unsafe { Obj::from_raw(syntax::lean_name(host, *name)) };
+            let name = syntax::lean_name_owned(host, *name).erase();
             let fields = Obj::list(fields.iter().map(|e| lean_example(host, e)));
             Obj::ctor(2, [name, fields], 0)
         }
