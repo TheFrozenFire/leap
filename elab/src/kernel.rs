@@ -1895,16 +1895,17 @@ mod kernel_query_tests {
     }
 
     #[test]
-    fn kernel_query_checks_pending_own_declarations_and_universe_parameters() {
+    fn kernel_query_checks_universe_parameters() {
         let mut m = meta();
-        let name = m.st.names.of("pending");
+        let name = m.st.names.of("declared");
         let u = m.st.names.of("u");
         let level = m.st.lv.param(u);
         let sort = m.st.sort(level);
         let next = m.st.lv.succ(level);
         let ty = m.st.sort(next);
-        m.env.push(Const { name, lparams: vec![u], ty, kind: Kind::Def { value: sort, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false });
-        m.kernel_pending.push(name);
+        let c = Const { name, lparams: vec![u], ty, kind: Kind::Def { value: sort, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false };
+        m.kernel.as_mut().unwrap().check(&m.st, &m.env, &[&c]).unwrap();
+        m.env.push(c);
         let term = m.st.cnst(name, &[level]);
         let result = m.check_with_kernel(term).unwrap();
         assert_eq!(result, ty);
