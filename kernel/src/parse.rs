@@ -2138,6 +2138,7 @@ pub(crate) mod pages;
 #[path = "parse/checkers.rs"]
 mod checkers;
 pub use transaction::Checkpoint;
+pub(crate) use views::COPY;
 #[cfg(test)]
 #[path = "parse/closed_tests.rs"]
 mod closed_tests;

@@ -728,7 +728,6 @@ impl<C: Core> Elab<C> {
         self.dropped_realized.clear();
         self.branch_only_realized.clear();
         self.realized_by.clear();
-        self.realization_warnings.clear();
         self.realized_consts.clear();
         self.held_realizations.clear();
         self.file_namespaces.clear();
