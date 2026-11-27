@@ -820,6 +820,39 @@ def addMVarErrorInfos (s : Term.State) (infos : Array Term.MVarErrorInfo) (argNa
     mvarErrorInfos := infos.foldl (fun l i => i :: l) s.mvarErrorInfos
     mvarArgNames := argNames.foldl (fun m (e, n) => m.insert e.mvarId! n) s.mvarArgNames }
 
+/-- A `let rec` function the native term elaborator registered (its `registerLetRecsToLift`): its attribute instances
+and its `Termination.suffix` as written, the number of parameters its value takes after the `:`. -/
+structure NativeLetRec where
+  ref : Syntax
+  fvar : Expr
+  attrs : Array Syntax
+  shortDeclName : Name
+  declName : Name
+  parentName? : Option Name
+  lctx : LocalContext
+  localInstances : LocalInstances
+  type : Expr
+  val : Expr
+  mvar : Expr
+  termination : Syntax
+  extraParams : Nat
+  binders : Syntax
+  docString? : Option Syntax
+
+/-- The `let rec` blocks `blocks` the native term elaborator registered as Lean code's `elabTerm` ran it, in
+registration order, in the term state, as `registerLetRecsToLift` adds them there for the caller's `elabMutualDef`. -/
+def registerNativeLetRecs (blocks : Array (Array NativeLetRec)) : TermElabM Unit := do
+  for block in blocks do
+    let toLift ← block.mapM fun r => do
+      let termination ← elabTerminationHints ⟨r.termination⟩
+      return ({
+        ref := r.ref, fvarId := r.fvar.fvarId!, attrs := ← r.attrs.mapM elabAttr, shortDeclName := r.shortDeclName
+        declName := r.declName, parentName? := r.parentName?, lctx := r.lctx, localInstances := r.localInstances
+        type := r.type, val := r.val, mvarId := r.mvar.mvarId!
+        termination := { termination with extraParams := r.extraParams }, binders := r.binders
+        docString? := r.docString?.map (⟨·⟩) } : Term.LetRecToLift)
+    modify fun s => { s with letRecsToLift := toLift.toList ++ s.letRecsToLift }
+
 def mvarErrorHole (mvar : Expr) (ref : Syntax) : Term.MVarErrorInfo :=
   { mvarId := mvar.mvarId!, ref, kind := .hole }
 
