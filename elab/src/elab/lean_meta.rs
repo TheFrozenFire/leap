@@ -879,12 +879,15 @@ fn resume_logged(module: &str, restored: &[std::rc::Rc<Logged>]) {
     RECORDS.with(|r| {
         let mut records = r.borrow_mut();
         let log = records.get_mut(module).expect("a module with retained records");
-        let mut entries: Vec<_> = log.entries.iter().chain(restored).cloned().collect();
-        entries.sort_by_key(|r| r.id);
+        for record in restored {
+            if let Err(index) = log.entries.binary_search_by(|r| r.id.cmp(&record.id)) {
+                log.entries.insert(index, record.clone());
+            }
+        }
         let revision = RECORD_REVISION.get() + 1;
         RECORD_REVISION.set(revision);
-        let last = entries.last().map_or(0, |r| r.id as usize);
-        *log = RecordLog { key: RecordKey { count: entries.len(), revision }, last, entries: entries.into_iter().collect() };
+        log.last = log.entries.last().map_or(0, |r| r.id as usize);
+        log.key = RecordKey { count: log.entries.len(), revision };
     });
 }
 

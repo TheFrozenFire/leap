@@ -43,9 +43,19 @@ impl<T: Clone> LocalEntries<T> {
         &self.items
     }
 
-    pub fn push(&mut self, x: T, layer: RecordLayer) {
+    pub fn push(&mut self, item: T, layer: RecordLayer) {
+        self.push_in_view(item, layer, true);
+    }
+
+    fn push_in_view(&mut self, item: T, layer: RecordLayer, visible: bool) {
+        if self.journal.is_none() && !visible {
+            self.journal = Some(Rc::new(self.entries().collect()));
+        }
         if let Some(journal) = &mut self.journal {
-            Rc::make_mut(journal).push(LocalEntry { layer, item: x.clone(), visible: true });
+            Rc::make_mut(journal).push(LocalEntry { layer, item: item.clone(), visible });
+        }
+        if !visible {
+            return;
         }
         if layer != MODULE_LAYER || !self.layers.is_empty() {
             if self.layers.is_empty() {
@@ -53,29 +63,43 @@ impl<T: Clone> LocalEntries<T> {
             }
             Rc::make_mut(&mut self.layers).push(layer);
         }
-        Rc::make_mut(&mut self.items).push(x);
+        Rc::make_mut(&mut self.items).push(item);
     }
 
-    /// The entries from the `n`th on.
+    fn entries(&self) -> impl Iterator<Item = LocalEntry<T>> + '_ {
+        let visible = self.journal.is_none().then_some(&self.items[..]).unwrap_or_default();
+        visible.iter().enumerate()
+            .map(|(i, item)| LocalEntry {
+                layer: self.layers.get(i).copied().unwrap_or(MODULE_LAYER), item: item.clone(), visible: true,
+            }).chain(self.journal.iter().flat_map(|journal| journal.iter().cloned()))
+    }
+
+    /// Position of the next entry, including entries of suspended environments.
+    pub(super) fn mark(&self) -> usize {
+        self.journal.as_ref().map_or(self.items.len(), |journal| journal.len())
+    }
+
+    /// The entries from the saved position on.
     pub fn since(&self, n: usize) -> Self {
-        let layers = if self.layers.is_empty() { Vec::new() } else { self.layers[n..].to_vec() };
-        LocalEntries { items: Rc::new(self.items[n..].to_vec()), layers: Rc::new(layers), journal: None }
+        let mut out = Self::default();
+        for entry in self.entries().skip(n) {
+            out.push_in_view(entry.item, entry.layer, entry.visible);
+        }
+        out
     }
 
     /// Add the entries of `other` after these.
     pub fn append(&mut self, other: &Self) {
-        for (i, x) in other.items.iter().enumerate() {
-            self.push(x.clone(), other.layers.get(i).copied().unwrap_or(MODULE_LAYER));
+        for entry in other.entries() {
+            self.push_in_view(entry.item, entry.layer, entry.visible);
         }
     }
 
     /// The entries `keep` accepts, each in its layer.
     pub fn filtered(&self, keep: impl Fn(&T) -> bool) -> Self {
         let mut out = Self::default();
-        for (i, x) in self.items.iter().enumerate() {
-            if keep(x) {
-                out.push(x.clone(), self.layers.get(i).copied().unwrap_or(MODULE_LAYER));
-            }
+        for entry in self.entries().filter(|entry| keep(&entry.item)) {
+            out.push_in_view(entry.item, entry.layer, entry.visible);
         }
         out
     }
@@ -87,8 +111,7 @@ impl<T: Clone> LocalEntries<T> {
             None => self.layers.iter().any(|&layer| visibility(layer) == Some(false)),
         };
         if !changed { return; }
-        let mut journal = self.journal.take().unwrap_or_else(|| Rc::new(self.items.iter().cloned().zip(self.layers.iter().copied())
-            .map(|(item, layer)| LocalEntry { layer, item, visible: true }).collect()));
+        let mut journal = self.journal.take().unwrap_or_else(|| Rc::new(self.entries().collect()));
         for entry in Rc::make_mut(&mut journal) {
             if let Some(visible) = visibility(entry.layer) { entry.visible = visible; }
         }
