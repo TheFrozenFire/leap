@@ -25,7 +25,7 @@ pub(super) fn named(mut name: Ref<lean::Name>, parts: &[&[u8]]) -> bool {
 
 /// `e` with its annotations removed (`cleanupAnnotations`), borrowed from `e`.
 fn cleanup<'a, C: Core>(rt: &mut Rt<H<C>>, e: Term<'a>) -> R<Term<'a>> {
-    rt.cleanup_annotations_borrowed(e.raw()).map(|o| unsafe { Ref::from_raw(o).cast() })
+    e.cleanup_annotations(rt)
 }
 
 fn pattern<'a, C: Core>(rt: &mut Rt<H<C>>, expr: Term<'a>) -> R<Pattern<'a>> {
@@ -50,18 +50,18 @@ fn pattern<'a, C: Core>(rt: &mut Rt<H<C>>, expr: Term<'a>) -> R<Pattern<'a>> {
     }
 }
 
-fn fun_cc(map: Ref, expr: Term) -> bool {
-    nodes::entry(map.raw(), expr.raw()).is_some_and(|n| unsafe { *ctor_scalar(n, 12, 5) != 0 })
+fn fun_cc(map: Ref<nodes::NodeMap>, expr: Term) -> bool {
+    nodes::entry(map, expr).is_some_and(|node| node.fun_c_c())
 }
 
 lean_rt::prim! {
-    fn congr_hash[C: Core](rt: H<C>, map: Ref, expr: Obj<lean::Expr>) -> u64 {
+    fn congr_hash[C: Core](rt: H<C>, map: Ref<nodes::NodeMap>, expr: Obj<lean::Expr>) -> u64 {
         congr_hash_of(rt, map, expr.borrow())
     }
 }
 
-fn congr_hash_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, expr: Term) -> R<u64> {
-    let hash = |e: Term| nodes::root_hash(map.raw(), e.raw());
+fn congr_hash_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref<nodes::NodeMap>, expr: Term) -> R<u64> {
+    let hash = |e: Term| nodes::root_hash(map, e);
     Ok(match pattern(rt, expr)? {
         Pattern::Forall(domain, body) => mix_hash(hash(domain), hash(body)),
         Pattern::Proof(p) => hash(p),
@@ -85,13 +85,13 @@ fn congr_hash_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, expr: Term) -> R<u64> {
 }
 
 lean_rt::prim! {
-    fn congr_eq[C: Core](rt: H<C>, map: Ref, lhs: Obj<lean::Expr>, rhs: Obj<lean::Expr>) -> bool {
+    fn congr_eq[C: Core](rt: H<C>, map: Ref<nodes::NodeMap>, lhs: Obj<lean::Expr>, rhs: Obj<lean::Expr>) -> bool {
         congr_eq_of(rt, map, lhs.borrow(), rhs.borrow())
     }
 }
 
-fn congr_eq_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, lhs: Term, rhs: Term) -> R<bool> {
-    let same = |l: Term, r: Term| nodes::equal_roots(map.raw(), l.raw(), r.raw());
+fn congr_eq_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref<nodes::NodeMap>, lhs: Term, rhs: Term) -> R<bool> {
+    let same = |l: Term, r: Term| nodes::equal_roots(map, l, r);
     let equal = match pattern(rt, lhs)? {
         Pattern::Forall(d, b) => match rhs.view(rt)? {
             ExprView::ForallE(v) => same(d, v.binder_type(rt)?) && same(b, v.body(rt)?),
@@ -196,7 +196,7 @@ mod tests {
                 dec(ctor_get(n, 2)); inc(root); ctor_set(n, 2, root);
                 *ctor_scalar(n, 12, 5) = (i % 5 == 0) as u8;
                 inc(e.0);
-                map = nodes::insert_entry(map, e.0, n).unwrap();
+                map = nodes::insert_entry(Obj::from_raw(map).cast(), Obj::from_raw(e.0).cast(), Obj::from_raw(n).cast()).into_raw();
             }
             let map = Owned(map);
             for (i, lhs) in expressions.iter().enumerate() {

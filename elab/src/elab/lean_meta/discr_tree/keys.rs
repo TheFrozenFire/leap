@@ -49,7 +49,7 @@ pub(super) fn key_args_in<C: Core>(
     if !root {
         let literal = rt.call_fn(numeral, (e.to_owned(),))?;
         if let Some(lit) = literal.borrow().get() {
-            return Ok(result(Obj::lit(lit.to_owned()), Vec::new()));
+            return Ok(result(Obj::<lean::DiscrKey>::lit(lit.to_owned()), Vec::new()));
         }
     }
     let mut head = e;
@@ -59,7 +59,7 @@ pub(super) fn key_args_in<C: Core>(
         head = app.fn_(rt)?;
     }
     let key = match head.view(rt)? {
-        ExprView::Lit(lit) => Obj::lit(lit.field0(rt)?.to_owned()),
+        ExprView::Lit(lit) => Obj::<lean::DiscrKey>::lit(lit.field0(rt)?.to_owned()),
         ExprView::Const(constant) => {
             let name = constant.decl_name(rt)?;
             if m.ctx.keyed_config().config().is_def_eq_stuck_ex()
@@ -98,9 +98,9 @@ pub(super) fn key_args_in<C: Core>(
                     }
                 }
             }
-            Obj::const_(name.to_owned(), Obj::small(args.len()))
+            Obj::<lean::DiscrKey>::const_(name.to_owned(), Obj::small(args.len()))
         }
-        ExprView::Fvar(v) => Obj::fvar(v.fvar_id(rt)?.to_owned(), Obj::small(args.len())),
+        ExprView::Fvar(v) => Obj::<lean::DiscrKey>::fvar(v.fvar_id(rt)?.to_owned(), Obj::small(args.len())),
         ExprView::Mvar(v) => {
             if is_match {
                 return Ok(result(Obj::other(), Vec::new()));
@@ -124,7 +124,7 @@ pub(super) fn key_args_in<C: Core>(
         }
         ExprView::Proj(proj) => {
             args.insert(0, proj.struct_(rt)?);
-            Obj::proj(
+            Obj::<lean::DiscrKey>::proj(
                 proj.type_name(rt)?.to_owned(),
                 proj.idx(rt)?.to_owned(),
                 Obj::small(args.len() - 1),

@@ -1,63 +1,76 @@
 //! Propagate the E-matching modification time after merging congruence classes.
 use super::*;
-
-const E_NODE_MAP: usize = 1;
-const PARENTS: usize = 3;
-const EMATCH: usize = 12;
-const NODE_TIME: usize = 9;
+use lean_rt::typed::Fun;
+use lean_rt::view::{IoResult, StRef};
 
 lean_rt::prim! {
     /// `updateMT (root)` in `GoalM`: the goal reference, the grind contexts and state references, `MetaM`'s.
     /// Parent lists stay immutable for the entire walk. A node receives the current time before
     /// descending to its parents, so cycles and shared ancestors need no separate visited set.
-    fn update[C: Core](rt: H<C>, root: Ref, goal_ref: Ref, x2: Ref, x3: Ref, x4: Ref, x5: Ref, x6: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        unsafe {
-            let goal_ref = goal_ref.raw();
-            let mut state = ctor_get(*cell_val(goal_ref), 0);
-            let parent_map = ctor_get(state, PARENTS);
-            let time = ctor_get(ctor_get(state, EMATCH), 1);
-            let parents = |expr| nodes::entry(parent_map, expr).unwrap_or(bx(0));
-            let mut list = parents(root.raw());
+    fn update[C: Core](rt: H<C>, root: Ref<lean::Expr>, goal_ref: Ref<StRef<lean::GrindGoal>>, x2: Ref, x3: Ref, x4: Ref, x5: Ref, x6: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj<IoResult<Any>> {
+        let missing = goal_ref.modify(rt, |goal| {
+            let parent_map = goal.borrow().to_goal_state().parents().to_owned();
+            let time = goal.borrow().to_goal_state().ematch().gmt().to_owned();
+            let mut untouched = Some(goal);
+            let mut writable: Option<(lean::GrindGoalMut, lean::GrindGoalStateMut)> = None;
+            let mut list = nodes::entry(parent_map.borrow(), root);
             let mut pending = Vec::new();
-            let mut writable = false;
+            let mut missing = None;
             loop {
-                if is_scalar(list) {
+                let Some(current) = list else {
                     let Some(next) = pending.pop() else { break; };
-                    list = next;
+                    list = Some(next);
                     continue;
-                }
-                let parent = ctor_get(list, 0);
-                list = ctor_get(list, 1);
-                let Some(node) = nodes::entry(ctor_get(state, E_NODE_MAP), parent) else {
-                    // Keep the updates preceding this parent, then use Goal.getENode's MetaM diagnostic.
-                    let get_node = super::super::fun(rt, "Lean.Meta.Grind.Goal.getENode");
-                    let meta = [ctx, sref, cctx, csref].map(|x| x.raw() as u64);
-                    return rt.call_borrowing(get_node, &[*cell_val(goal_ref) as u64, parent as u64, meta[0], meta[1], meta[2], meta[3], bx(0) as u64])
-                        .map(|o| Obj::from_raw(o as O));
                 };
-                if !unsafe { Ref::from_raw(ctor_get(node, NODE_TIME)).cast::<lean_rt::view::Nat>() }.lt(unsafe { Ref::from_raw(time).cast() }) { continue; }
-                if !writable {
-                    let goal = unique(*cell_val(goal_ref));
-                    *cell_val(goal_ref) = goal;
-                    state = unique(ctor_get(goal, 0));
-                    ctor_set(goal, 0, state);
-                    writable = true;
+                let Some((parent, tail)) = current.uncons() else {
+                    list = None;
+                    continue;
+                };
+                list = Some(tail);
+                let node = if let Some((_, state)) = &writable {
+                    nodes::entry(state.get().enode_map(), parent)
+                } else {
+                    nodes::entry(untouched.as_ref().expect("a goal").borrow().to_goal_state().enode_map(), parent)
+                };
+                let Some(node) = node else {
+                    missing = Some(parent.to_owned());
+                    break;
+                };
+                if !node.mt().lt(time.borrow()) { continue; }
+                let node = node.to_owned();
+                if writable.is_none() {
+                    let mut goal = untouched.take().expect("a goal").into_mut();
+                    let state = goal.take_to_goal_state().into_mut();
+                    writable = Some((goal, state));
                 }
-                let node = copy_ctor(node);
-                inc(time);
-                dec(ctor_get(node, NODE_TIME));
-                ctor_set(node, NODE_TIME, time);
-                inc(parent);
-                let map = nodes::insert_entry(ctor_get(state, E_NODE_MAP), parent, node)?;
-                ctor_set(state, E_NODE_MAP, map);
-                let ancestors = parents(parent);
-                if !is_scalar(ancestors) {
-                    if !is_scalar(list) { pending.push(list); }
-                    list = ancestors;
+                let (_, state) = writable.as_mut().expect("a writable goal");
+                let mut node = node.into_mut();
+                node.set_mt(time.clone());
+                let map = nodes::insert_entry(state.take_enode_map(), parent.to_owned(), node.into_obj());
+                state.set_enode_map(map);
+                if let Some(ancestors) = nodes::entry(parent_map.borrow(), parent) {
+                    if tail.uncons().is_some() { pending.push(tail); }
+                    list = Some(ancestors);
                 }
             }
-            Ok(Obj::from_raw(lean_rt::prims::sys::io_ok(bx(0))))
+            let goal = match writable {
+                Some((mut goal, state)) => {
+                    goal.set_to_goal_state(state.into_obj());
+                    goal.into_obj()
+                }
+                None => untouched.expect("an unchanged goal"),
+            };
+            (goal, missing)
+        })?;
+        if let Some(parent) = missing {
+            // Keep the updates preceding this parent, then use Goal.getENode's MetaM diagnostic.
+            let goal = goal_ref.get(rt).to_owned();
+            let get_node = super::super::fun(rt, "Lean.Meta.Grind.Goal.getENode");
+            let get_node: Fun<(Ref<lean::GrindGoal>, Obj<lean::Expr>, Ref, Ref, Ref, Ref, Erased), Obj<IoResult<lean::GrindENode>>> = rt.typed_fn(get_node);
+            let result = rt.call_fn(get_node, (goal.borrow(), parent, ctx, sref, cctx, csref, _w))?;
+            return Ok(result.rethrow());
         }
+        Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
     }
 }
 
@@ -69,13 +82,18 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
 
+    const E_NODE_MAP: usize = 1;
+    const PARENTS: usize = 3;
+    const EMATCH: usize = 12;
+    const NODE_TIME: usize = 9;
+
     // Use the missing expression as the exception payload to observe the order of a failed walk.
     fn lookup<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         unsafe {
             let state = ctor_get(a[0] as O, 0);
             let key = a[1] as O;
-            let entry = nodes::entry(ctor_get(state, E_NODE_MAP), key);
-            let payload = entry.unwrap_or(key);
+            let entry = nodes::entry::<lean::GrindENode>(Ref::from_raw(ctor_get(state, E_NODE_MAP)).cast(), Ref::from_raw(key).cast());
+            let payload = entry.map_or(key, Ref::raw);
             let result = alloc_ctor(u8::from(entry.is_none()), 1, 0);
             inc(payload);
             ctor_set(result, 0, payload);
@@ -103,7 +121,7 @@ mod tests {
             let prototype = rt.call(init_node, &[]).unwrap() as O;
             let insert = |map, key: O, value| {
                 inc(key);
-                nodes::insert_entry(map, key, value).unwrap()
+                nodes::insert_entry(Obj::from_raw(map).cast(), Obj::from_raw(key).cast(), Obj::from_raw(value).cast()).into_raw()
             };
             let keys: Vec<_> = (0..30).map(|i| {
                 let var = alloc_ctor(1, 1, 8);
@@ -162,7 +180,7 @@ mod tests {
                     dec(reference);
                     dec(result);
                     for (i, &key) in keys.iter().enumerate() {
-                        let stamp = |goal| nodes::entry(ctor_get(ctor_get(goal, 0), E_NODE_MAP), key).map(|node| ctor_get(node, NODE_TIME));
+                        let stamp = |goal| nodes::entry::<lean::GrindENode>(Ref::from_raw(ctor_get(ctor_get(goal, 0), E_NODE_MAP)).cast(), Ref::from_raw(key).cast()).map(|node| node.mt().raw());
                         assert_eq!(stamp(*cell_val(actual)), stamp(*cell_val(expected)));
                         assert_eq!(stamp(original), (!(incomplete && matches!(i, 2 | 7))).then(|| bx(i % 5)));
                     }

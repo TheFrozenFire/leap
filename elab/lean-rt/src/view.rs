@@ -346,6 +346,17 @@ impl<'a, T> Ref<'a, StRef<T>> {
         assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
         crate::prims::sys::swap_ref(rt, cell, value.erase()).map(|v| unsafe { v.cast() })
     }
+
+    /// Move the value out of this cell, update it without running Lean code, and put it back through
+    /// `ST.Ref.set`. The cell is empty while `f` runs; it can read no runtime state.
+    pub fn modify<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(Obj<T>) -> (Obj<T>, U)) -> R<U> {
+        let cell = self.raw();
+        assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
+        let value = unsafe { Obj::from_raw(read_ref(cell, true)).cast() };
+        let (value, result) = f(value);
+        crate::prims::sys::ref_set(rt, cell, value.into_raw())?;
+        Ok(result)
+    }
 }
 
 impl<H: Host> Rt<H> {
@@ -515,6 +526,14 @@ impl<'a> Ref<'a, Bool> {
 impl Obj<Str> {
     pub fn string_of(s: &str) -> Self {
         unsafe { Obj::string(s).cast() }
+    }
+}
+
+impl<'a> Ref<'a, crate::views::Expr> {
+    /// Remove type annotations by following fields of this expression. External projections are kept alive
+    /// by their parent under `Host::ext_proj`'s contract, so the result remains borrowed from this root.
+    pub fn cleanup_annotations<H: Host>(self, rt: &mut Rt<H>) -> R<Ref<'a, crate::views::Expr>> {
+        rt.cleanup_annotations_borrowed(self.raw()).map(|o| unsafe { Ref::from_raw(o).cast() })
     }
 }
 

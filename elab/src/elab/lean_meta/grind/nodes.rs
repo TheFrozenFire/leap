@@ -2,88 +2,76 @@
 //! Keys are the addresses of hash-consed expressions. Saved goals retain their own map roots.
 use super::*;
 use super::super::phm;
+use lean_rt::view::{IoResult, Opt};
+use lean_rt::views::{Expr, GrindENode, GrindGoal, PhmNode};
 
-fn key_hash(expr: O) -> u64 {
-    (expr as usize >> 3) as u64
+pub(super) type NodeMap = PhmNode<Expr, GrindENode>;
+
+fn key_hash(expr: Ref<Expr>) -> u64 {
+    (expr.addr() >> 3) as u64
 }
 
-pub(super) fn entry(map: O, expr: O) -> Option<O> {
-    unsafe {
-        phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(map).cast() }, key_hash(expr), |key| Ok::<_, std::convert::Infallible>(key.raw() == expr))
-            .unwrap().map(|(_, value)| value.raw())
-    }
+pub(super) fn entry<'a, V>(map: Ref<'a, PhmNode<Expr, V>>, expr: Ref<Expr>) -> Option<Ref<'a, V>> {
+    phm::phm_find(map, key_hash(expr), |key| Ok::<_, std::convert::Infallible>(key.same(expr)))
+        .unwrap().map(|(_, value)| value)
 }
 
-fn root(map: O, expr: O) -> Option<O> {
-    entry(map, expr).map(|node| unsafe { ctor_get(node, 2) })
+fn root<'a>(map: Ref<'a, NodeMap>, expr: Ref<Expr>) -> Option<Ref<'a, Expr>> {
+    entry(map, expr).map(|node| node.root())
 }
 
-fn lean_option(value: Option<O>) -> O {
-    let Some(value) = value else { return bx(0); };
-    unsafe {
-        let some = alloc_ctor(1, 1, 0);
-        inc(value);
-        ctor_set(some, 0, value);
-        some
+lean_rt::prim! {
+    fn find[C: Core](rt: H<C>, map: Ref<NodeMap>, expr: Ref<Expr>) -> Obj<Opt<GrindENode>> {
+        Ok(match entry(map, expr) { Some(node) => Obj::some(node.to_owned()), None => Obj::none() })
     }
 }
 
 lean_rt::prim! {
-    fn find[C: Core](rt: H<C>, map: Ref, expr: Ref) -> Obj {
-        Ok(unsafe { Obj::from_raw(lean_option(entry(map.raw(), expr.raw()))) })
+    fn contains[C: Core](rt: H<C>, map: Ref<NodeMap>, expr: Ref<Expr>) -> bool {
+        Ok(entry(map, expr).is_some())
     }
 }
 
 lean_rt::prim! {
-    fn contains[C: Core](rt: H<C>, map: Ref, expr: Ref) -> bool {
-        Ok(entry(map.raw(), expr.raw()).is_some())
-    }
-}
-
-lean_rt::prim! {
-    fn insert[C: Core](rt: H<C>, map: Obj, key: Obj, value: Obj) -> Obj {
-        insert_entry(map.into_raw(), key.into_raw(), value.into_raw()).map(|map| unsafe { Obj::from_raw(map) })
+    fn insert[C: Core](rt: H<C>, map: Obj<NodeMap>, key: Obj<Expr>, value: Obj<GrindENode>) -> Obj<NodeMap> {
+        Ok(insert_entry(map, key, value))
     }
 }
 
 /// Insert an owned key and value into an owned E-graph map.
-pub(super) fn insert_entry(map: O, key: O, value: O) -> R<O> {
-    unsafe { phm::phm_insert::<Any, Any, _>(&mut ExprKeys, Obj::from_raw(map).cast(), key_hash(key), 1, Obj::from_raw(key), Obj::from_raw(value)).map(Obj::into_raw) }
+pub(super) fn insert_entry(map: Obj<NodeMap>, key: Obj<Expr>, value: Obj<GrindENode>) -> Obj<NodeMap> {
+    phm::phm_insert(&mut ExprKeys, map, key_hash(key.borrow()), 1, key, value).unwrap()
 }
 
-pub(super) fn root_hash(map: O, expr: O) -> u64 {
+pub(super) fn root_hash(map: Ref<NodeMap>, expr: Ref<Expr>) -> u64 {
     key_hash(root(map, expr).unwrap_or(expr))
 }
 
-pub(super) fn equal_roots(map: O, lhs: O, rhs: O) -> bool {
-    lhs == rhs || root(map, lhs).is_some_and(|l| root(map, rhs) == Some(l))
+pub(super) fn equal_roots(map: Ref<NodeMap>, lhs: Ref<Expr>, rhs: Ref<Expr>) -> bool {
+    lhs.same(rhs) || root(map, lhs).is_some_and(|l| root(map, rhs).is_some_and(|r| l.same(r)))
 }
 
 lean_rt::prim! {
-    fn hash_root[C: Core](rt: H<C>, map: Ref, expr: Ref) -> u64 {
-        Ok(root_hash(map.raw(), expr.raw()))
+    fn hash_root[C: Core](rt: H<C>, map: Ref<NodeMap>, expr: Ref<Expr>) -> u64 {
+        Ok(root_hash(map, expr))
     }
 }
 
 lean_rt::prim! {
-    fn same_root[C: Core](rt: H<C>, map: Ref, lhs: Ref, rhs: Ref) -> bool {
-        Ok(equal_roots(map.raw(), lhs.raw(), rhs.raw()))
+    fn same_root[C: Core](rt: H<C>, map: Ref<NodeMap>, lhs: Ref<Expr>, rhs: Ref<Expr>) -> bool {
+        Ok(equal_roots(map, lhs, rhs))
     }
 }
 
 lean_rt::prim! {
     /// `Goal.getENode (goal) (e)` in `MetaM`.
-    fn get_node[C: Core](rt: H<C>, goal: Ref, e: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        unsafe {
-            let state = ctor_get(goal.raw(), 0);
-            let Some(node) = entry(ctor_get(state, 1), e.borrow().raw()) else {
-                // throwNonInternalizedExpr builds the diagnostic in MetaM.
-                let a = [goal, e.borrow(), ctx, sref, cctx, csref].map(|x| x.raw() as u64);
-                return rt.fallback(&[a[0], a[1], a[2], a[3], a[4], a[5], bx(0) as u64]).map(|o| Obj::from_raw(o as O));
-            };
-            inc(node);
-            Ok(Obj::from_raw(lean_rt::prims::sys::io_ok(node)))
-        }
+    fn get_node[C: Core](rt: H<C>, goal: Ref<GrindGoal>, e: Obj<Expr>, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj<IoResult<GrindENode>> {
+        let map = goal.to_goal_state().enode_map();
+        let Some(node) = entry(map, e.borrow()) else {
+            // throwNonInternalizedExpr builds the diagnostic in MetaM.
+            return rt.fallback_fn((goal, e, ctx, sref, cctx, csref, _w));
+        };
+        Ok(Obj::<IoResult<GrindENode>>::ok(node.to_owned()))
     }
 }
 

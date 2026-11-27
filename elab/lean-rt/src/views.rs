@@ -3683,7 +3683,7 @@ pub enum AlphaShareState {}
 impl<'a> Ref<'a, AlphaShareState> {
     /// `map : Std.HashMap Lean.Meta.Sym.ExprPtr Lean.Expr`
     #[inline(always)]
-    pub fn map(self) -> Ref<'a, HashMapRaw<Expr, Expr>> { unsafe { self.obj_field(0, 2, 0) } }
+    pub fn map(self) -> Ref<'a, HashMapRaw<ExprPtr, Expr>> { unsafe { self.obj_field(0, 2, 0) } }
     /// `set : Lean.PHashSet Lean.Meta.Sym.AlphaKey`
     #[inline(always)]
     pub fn set(self) -> Ref<'a, PersistentHashMap<Expr, Any>> { unsafe { self.obj_field(0, 2, 1) } }
@@ -3691,7 +3691,7 @@ impl<'a> Ref<'a, AlphaShareState> {
 
 impl Obj<AlphaShareState> {
     /// `_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.State.mk`
-    pub fn new(map: Obj<HashMapRaw<Expr, Expr>>, set: Obj<PersistentHashMap<Expr, Any>>) -> Self {
+    pub fn new(map: Obj<HashMapRaw<ExprPtr, Expr>>, set: Obj<PersistentHashMap<Expr, Any>>) -> Self {
         let mut o = Obj::ctor::<2>(0, [map.erase(), set.erase()], 0);
         unsafe { o.cast() }
     }
@@ -3708,9 +3708,9 @@ impl AlphaShareStateMut {
     pub fn into_obj(self) -> Obj<AlphaShareState> { self.0 }
     /// `map : Std.HashMap Lean.Meta.Sym.ExprPtr Lean.Expr`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_map(&mut self) -> Obj<HashMapRaw<Expr, Expr>> { unsafe { self.0.take_field(0).cast() } }
+    pub fn take_map(&mut self) -> Obj<HashMapRaw<ExprPtr, Expr>> { unsafe { self.0.take_field(0).cast() } }
     #[inline(always)]
-    pub fn set_map(&mut self, v: Obj<HashMapRaw<Expr, Expr>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    pub fn set_map(&mut self, v: Obj<HashMapRaw<ExprPtr, Expr>>) { unsafe { self.0.set_field(0, v.erase()) } }
     /// `set : Lean.PHashSet Lean.Meta.Sym.AlphaKey`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_set(&mut self) -> Obj<PersistentHashMap<Expr, Any>> { unsafe { self.0.take_field(1).cast() } }
@@ -4718,6 +4718,1450 @@ impl<T0> Obj<DiscrTrie<T0>> {
 /// `Lean.Meta.DiscrTree`, represented as its one relevant field.
 pub type DiscrTree<T0> = PersistentHashMap<DiscrKey, DiscrTrie<T0>>;
 
+/// `Lean.Meta.Grind.ENode`
+pub enum GrindENode {}
+
+impl<'a> Ref<'a, GrindENode> {
+    /// `self_ : Lean.Expr`
+    #[inline(always)]
+    pub fn self_(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 12, 0) } }
+    /// `next : Lean.Expr`
+    #[inline(always)]
+    pub fn next(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 12, 1) } }
+    /// `root : Lean.Expr`
+    #[inline(always)]
+    pub fn root(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 12, 2) } }
+    /// `congr : Lean.Expr`
+    #[inline(always)]
+    pub fn congr(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 12, 3) } }
+    /// `target : Option Lean.Expr`
+    #[inline(always)]
+    pub fn target(self) -> Ref<'a, Opt<Expr>> { unsafe { self.obj_field(0, 12, 4) } }
+    /// `proof : Option Lean.Expr`
+    #[inline(always)]
+    pub fn proof(self) -> Ref<'a, Opt<Expr>> { unsafe { self.obj_field(0, 12, 5) } }
+    /// `flipped : Bool`
+    #[inline(always)]
+    pub fn flipped(self) -> bool { unsafe { self.scalar_at(0, 12, 12, 0) } }
+    /// `size : Nat`
+    #[inline(always)]
+    pub fn size(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 6) } }
+    /// `interpreted : Bool`
+    #[inline(always)]
+    pub fn interpreted(self) -> bool { unsafe { self.scalar_at(0, 12, 12, 1) } }
+    /// `ctor : Bool`
+    #[inline(always)]
+    pub fn ctor(self) -> bool { unsafe { self.scalar_at(0, 12, 12, 2) } }
+    /// `has_lambdas : Bool`
+    #[inline(always)]
+    pub fn has_lambdas(self) -> bool { unsafe { self.scalar_at(0, 12, 12, 3) } }
+    /// `heq_proofs : Bool`
+    #[inline(always)]
+    pub fn heq_proofs(self) -> bool { unsafe { self.scalar_at(0, 12, 12, 4) } }
+    /// `idx : Nat`
+    #[inline(always)]
+    pub fn idx(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 7) } }
+    /// `generation : Nat`
+    #[inline(always)]
+    pub fn generation(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 8) } }
+    /// `mt : Nat`
+    #[inline(always)]
+    pub fn mt(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 9) } }
+    /// `s_terms : Lean.Meta.Grind.SolverTerms`
+    #[inline(always)]
+    pub fn s_terms(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 12, 10) } }
+    /// `fun_c_c : Bool`
+    #[inline(always)]
+    pub fn fun_c_c(self) -> bool { unsafe { self.scalar_at(0, 12, 12, 5) } }
+    /// `ematch_diag_source : Lean.Meta.Grind.EMatchDiagSource`
+    #[inline(always)]
+    pub fn ematch_diag_source(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 12, 11) } }
+}
+
+impl Obj<GrindENode> {
+    /// `Lean.Meta.Grind.ENode.mk`
+    pub fn new(self_: Obj<Expr>, next: Obj<Expr>, root: Obj<Expr>, congr: Obj<Expr>, target: Obj<Opt<Expr>>, proof: Obj<Opt<Expr>>, flipped: bool, size: Obj<Nat>, interpreted: bool, ctor: bool, has_lambdas: bool, heq_proofs: bool, idx: Obj<Nat>, generation: Obj<Nat>, mt: Obj<Nat>, s_terms: Obj<Any>, fun_c_c: bool, ematch_diag_source: Obj<Any>) -> Self {
+        let mut o = Obj::ctor::<12>(0, [self_.erase(), next.erase(), root.erase(), congr.erase(), target.erase(), proof.erase(), size.erase(), idx.erase(), generation.erase(), mt.erase(), s_terms.erase(), ematch_diag_source.erase()], 6);
+        o.set_scalar_field(12, 0, flipped);
+        o.set_scalar_field(12, 1, interpreted);
+        o.set_scalar_field(12, 2, ctor);
+        o.set_scalar_field(12, 3, has_lambdas);
+        o.set_scalar_field(12, 4, heq_proofs);
+        o.set_scalar_field(12, 5, fun_c_c);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Grind.ENode.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindENodeMut(Obj<GrindENode>);
+
+impl GrindENodeMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindENode> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindENode> { self.0 }
+    /// `self_ : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_self(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_self(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `next : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_next(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_next(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `root : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_root(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_root(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `congr : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_congr(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_congr(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `target : Option Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_target(&mut self) -> Obj<Opt<Expr>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_target(&mut self, v: Obj<Opt<Expr>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `proof : Option Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_proof(&mut self) -> Obj<Opt<Expr>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_proof(&mut self, v: Obj<Opt<Expr>>) { unsafe { self.0.set_field(5, v.erase()) } }
+    #[inline(always)]
+    pub fn set_flipped(&mut self, v: bool) { unsafe { self.0.set_scalar_at(12, 0, v) } }
+    /// `size : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_size(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_size(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(6, v.erase()) } }
+    #[inline(always)]
+    pub fn set_interpreted(&mut self, v: bool) { unsafe { self.0.set_scalar_at(12, 1, v) } }
+    #[inline(always)]
+    pub fn set_ctor(&mut self, v: bool) { unsafe { self.0.set_scalar_at(12, 2, v) } }
+    #[inline(always)]
+    pub fn set_has_lambdas(&mut self, v: bool) { unsafe { self.0.set_scalar_at(12, 3, v) } }
+    #[inline(always)]
+    pub fn set_heq_proofs(&mut self, v: bool) { unsafe { self.0.set_scalar_at(12, 4, v) } }
+    /// `idx : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_idx(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(7).cast() } }
+    #[inline(always)]
+    pub fn set_idx(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(7, v.erase()) } }
+    /// `generation : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_generation(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(8).cast() } }
+    #[inline(always)]
+    pub fn set_generation(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(8, v.erase()) } }
+    /// `mt : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_mt(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(9).cast() } }
+    #[inline(always)]
+    pub fn set_mt(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(9, v.erase()) } }
+    /// `s_terms : Lean.Meta.Grind.SolverTerms`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_s_terms(&mut self) -> Obj<Any> { unsafe { self.0.take_field(10).cast() } }
+    #[inline(always)]
+    pub fn set_s_terms(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(10, v.erase()) } }
+    #[inline(always)]
+    pub fn set_fun_c_c(&mut self, v: bool) { unsafe { self.0.set_scalar_at(12, 5, v) } }
+    /// `ematch_diag_source : Lean.Meta.Grind.EMatchDiagSource`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ematch_diag_source(&mut self) -> Obj<Any> { unsafe { self.0.take_field(11).cast() } }
+    #[inline(always)]
+    pub fn set_ematch_diag_source(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(11, v.erase()) } }
+}
+
+impl Obj<GrindENode> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> GrindENodeMut { GrindENodeMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Grind.GoalState`
+pub enum GrindGoalState {}
+
+impl<'a> Ref<'a, GrindGoalState> {
+    /// `next_decl_idx : Nat`
+    #[inline(always)]
+    pub fn next_decl_idx(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 17, 0) } }
+    /// `enode_map : Lean.Meta.Grind.ENodeMap`
+    #[inline(always)]
+    pub fn enode_map(self) -> Ref<'a, PersistentHashMap<ExprPtr, GrindENode>> { unsafe { self.obj_field(0, 17, 1) } }
+    /// `exprs : Lean.PArray Lean.Expr`
+    #[inline(always)]
+    pub fn exprs(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 17, 2) } }
+    /// `parents : Lean.Meta.Grind.ParentMap`
+    #[inline(always)]
+    pub fn parents(self) -> Ref<'a, PersistentHashMap<ExprPtr, GrindParentSet>> { unsafe { self.obj_field(0, 17, 3) } }
+    /// `congr_table : Lean.Meta.Grind.CongrTable enodeMap`
+    #[inline(always)]
+    pub fn congr_table(self) -> Ref<'a, PersistentHashMap<Expr, Any>> { unsafe { self.obj_field(0, 17, 4) } }
+    /// `app_map : Lean.PHashMap Lean.HeadIndex (List Lean.Expr)`
+    #[inline(always)]
+    pub fn app_map(self) -> Ref<'a, PersistentHashMap<HeadIndex, List<Expr>>> { unsafe { self.obj_field(0, 17, 5) } }
+    /// `indices_found : Lean.PHashSet Lean.HeadIndex`
+    #[inline(always)]
+    pub fn indices_found(self) -> Ref<'a, PersistentHashMap<HeadIndex, Any>> { unsafe { self.obj_field(0, 17, 6) } }
+    /// `new_facts : Array Lean.Meta.Grind.NewFact`
+    #[inline(always)]
+    pub fn new_facts(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 17, 7) } }
+    /// `inconsistent : Bool`
+    #[inline(always)]
+    pub fn inconsistent(self) -> bool { unsafe { self.scalar_at(0, 17, 17, 0) } }
+    /// `next_idx : Nat`
+    #[inline(always)]
+    pub fn next_idx(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 17, 8) } }
+    /// `new_raw_facts : Std.Queue Lean.Meta.Grind.NewRawFact`
+    #[inline(always)]
+    pub fn new_raw_facts(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 17, 9) } }
+    /// `facts : Lean.PArray Lean.Expr`
+    #[inline(always)]
+    pub fn facts(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 17, 10) } }
+    /// `ext_thms : Lean.PHashMap Lean.Meta.Sym.ExprPtr (Array Lean.Meta.Ext.ExtTheorem)`
+    #[inline(always)]
+    pub fn ext_thms(self) -> Ref<'a, PersistentHashMap<ExprPtr, Array<Any>>> { unsafe { self.obj_field(0, 17, 11) } }
+    /// `ematch : Lean.Meta.Grind.EMatch.State`
+    #[inline(always)]
+    pub fn ematch(self) -> Ref<'a, GrindEMatchState> { unsafe { self.obj_field(0, 17, 12) } }
+    /// `inj : Lean.Meta.Grind.Injective.State`
+    #[inline(always)]
+    pub fn inj(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 17, 13) } }
+    /// `split : Lean.Meta.Grind.Split.State`
+    #[inline(always)]
+    pub fn split(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 17, 14) } }
+    /// `clean : Lean.Meta.Grind.Clean.State`
+    #[inline(always)]
+    pub fn clean(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 17, 15) } }
+    /// `sstates : Array Lean.Meta.Grind.SolverExtensionState`
+    #[inline(always)]
+    pub fn sstates(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 17, 16) } }
+}
+
+impl Obj<GrindGoalState> {
+    /// `Lean.Meta.Grind.GoalState.mk`
+    pub fn new(next_decl_idx: Obj<Nat>, enode_map: Obj<PersistentHashMap<ExprPtr, GrindENode>>, exprs: Obj<Any>, parents: Obj<PersistentHashMap<ExprPtr, GrindParentSet>>, congr_table: Obj<PersistentHashMap<Expr, Any>>, app_map: Obj<PersistentHashMap<HeadIndex, List<Expr>>>, indices_found: Obj<PersistentHashMap<HeadIndex, Any>>, new_facts: Obj<Array<Any>>, inconsistent: bool, next_idx: Obj<Nat>, new_raw_facts: Obj<Any>, facts: Obj<Any>, ext_thms: Obj<PersistentHashMap<ExprPtr, Array<Any>>>, ematch: Obj<GrindEMatchState>, inj: Obj<Any>, split: Obj<Any>, clean: Obj<Any>, sstates: Obj<Array<Any>>) -> Self {
+        let mut o = Obj::ctor::<17>(0, [next_decl_idx.erase(), enode_map.erase(), exprs.erase(), parents.erase(), congr_table.erase(), app_map.erase(), indices_found.erase(), new_facts.erase(), next_idx.erase(), new_raw_facts.erase(), facts.erase(), ext_thms.erase(), ematch.erase(), inj.erase(), split.erase(), clean.erase(), sstates.erase()], 1);
+        o.set_scalar_field(17, 0, inconsistent);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Grind.GoalState.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindGoalStateMut(Obj<GrindGoalState>);
+
+impl GrindGoalStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindGoalState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindGoalState> { self.0 }
+    /// `next_decl_idx : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_next_decl_idx(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_next_decl_idx(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `enode_map : Lean.Meta.Grind.ENodeMap`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_enode_map(&mut self) -> Obj<PersistentHashMap<ExprPtr, GrindENode>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_enode_map(&mut self, v: Obj<PersistentHashMap<ExprPtr, GrindENode>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `exprs : Lean.PArray Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_exprs(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_exprs(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `parents : Lean.Meta.Grind.ParentMap`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_parents(&mut self) -> Obj<PersistentHashMap<ExprPtr, GrindParentSet>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_parents(&mut self, v: Obj<PersistentHashMap<ExprPtr, GrindParentSet>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `congr_table : Lean.Meta.Grind.CongrTable enodeMap`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_congr_table(&mut self) -> Obj<PersistentHashMap<Expr, Any>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_congr_table(&mut self, v: Obj<PersistentHashMap<Expr, Any>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `app_map : Lean.PHashMap Lean.HeadIndex (List Lean.Expr)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_app_map(&mut self) -> Obj<PersistentHashMap<HeadIndex, List<Expr>>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_app_map(&mut self, v: Obj<PersistentHashMap<HeadIndex, List<Expr>>>) { unsafe { self.0.set_field(5, v.erase()) } }
+    /// `indices_found : Lean.PHashSet Lean.HeadIndex`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_indices_found(&mut self) -> Obj<PersistentHashMap<HeadIndex, Any>> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_indices_found(&mut self, v: Obj<PersistentHashMap<HeadIndex, Any>>) { unsafe { self.0.set_field(6, v.erase()) } }
+    /// `new_facts : Array Lean.Meta.Grind.NewFact`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_new_facts(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(7).cast() } }
+    #[inline(always)]
+    pub fn set_new_facts(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(7, v.erase()) } }
+    #[inline(always)]
+    pub fn set_inconsistent(&mut self, v: bool) { unsafe { self.0.set_scalar_at(17, 0, v) } }
+    /// `next_idx : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_next_idx(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(8).cast() } }
+    #[inline(always)]
+    pub fn set_next_idx(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(8, v.erase()) } }
+    /// `new_raw_facts : Std.Queue Lean.Meta.Grind.NewRawFact`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_new_raw_facts(&mut self) -> Obj<Any> { unsafe { self.0.take_field(9).cast() } }
+    #[inline(always)]
+    pub fn set_new_raw_facts(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(9, v.erase()) } }
+    /// `facts : Lean.PArray Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_facts(&mut self) -> Obj<Any> { unsafe { self.0.take_field(10).cast() } }
+    #[inline(always)]
+    pub fn set_facts(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(10, v.erase()) } }
+    /// `ext_thms : Lean.PHashMap Lean.Meta.Sym.ExprPtr (Array Lean.Meta.Ext.ExtTheorem)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ext_thms(&mut self) -> Obj<PersistentHashMap<ExprPtr, Array<Any>>> { unsafe { self.0.take_field(11).cast() } }
+    #[inline(always)]
+    pub fn set_ext_thms(&mut self, v: Obj<PersistentHashMap<ExprPtr, Array<Any>>>) { unsafe { self.0.set_field(11, v.erase()) } }
+    /// `ematch : Lean.Meta.Grind.EMatch.State`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ematch(&mut self) -> Obj<GrindEMatchState> { unsafe { self.0.take_field(12).cast() } }
+    #[inline(always)]
+    pub fn set_ematch(&mut self, v: Obj<GrindEMatchState>) { unsafe { self.0.set_field(12, v.erase()) } }
+    /// `inj : Lean.Meta.Grind.Injective.State`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_inj(&mut self) -> Obj<Any> { unsafe { self.0.take_field(13).cast() } }
+    #[inline(always)]
+    pub fn set_inj(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(13, v.erase()) } }
+    /// `split : Lean.Meta.Grind.Split.State`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_split(&mut self) -> Obj<Any> { unsafe { self.0.take_field(14).cast() } }
+    #[inline(always)]
+    pub fn set_split(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(14, v.erase()) } }
+    /// `clean : Lean.Meta.Grind.Clean.State`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_clean(&mut self) -> Obj<Any> { unsafe { self.0.take_field(15).cast() } }
+    #[inline(always)]
+    pub fn set_clean(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(15, v.erase()) } }
+    /// `sstates : Array Lean.Meta.Grind.SolverExtensionState`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_sstates(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(16).cast() } }
+    #[inline(always)]
+    pub fn set_sstates(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(16, v.erase()) } }
+}
+
+impl Obj<GrindGoalState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> GrindGoalStateMut { GrindGoalStateMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Grind.Goal`
+pub enum GrindGoal {}
+
+impl<'a> Ref<'a, GrindGoal> {
+    /// `to_goal_state : Lean.Meta.Grind.GoalState`
+    #[inline(always)]
+    pub fn to_goal_state(self) -> Ref<'a, GrindGoalState> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `mvar_id : Lean.MVarId`
+    #[inline(always)]
+    pub fn mvar_id(self) -> Ref<'a, MVarId> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<GrindGoal> {
+    /// `Lean.Meta.Grind.Goal.mk`
+    pub fn new(to_goal_state: Obj<GrindGoalState>, mvar_id: Obj<MVarId>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [to_goal_state.erase(), mvar_id.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Grind.Goal.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindGoalMut(Obj<GrindGoal>);
+
+impl GrindGoalMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindGoal> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindGoal> { self.0 }
+    /// `to_goal_state : Lean.Meta.Grind.GoalState`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_to_goal_state(&mut self) -> Obj<GrindGoalState> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_to_goal_state(&mut self, v: Obj<GrindGoalState>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `mvar_id : Lean.MVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_mvar_id(&mut self) -> Obj<MVarId> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_mvar_id(&mut self, v: Obj<MVarId>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<GrindGoal> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> GrindGoalMut { GrindGoalMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Grind.EMatch.State`
+pub enum GrindEMatchState {}
+
+impl<'a> Ref<'a, GrindEMatchState> {
+    /// `thm_map : Lean.Meta.Grind.EMatchTheoremsArray`
+    #[inline(always)]
+    pub fn thm_map(self) -> Ref<'a, Array<GrindTheorems<GrindEMatchTheorem>>> { unsafe { self.obj_field(0, 11, 0) } }
+    /// `gmt : Nat`
+    #[inline(always)]
+    pub fn gmt(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 11, 1) } }
+    /// `thms : Lean.PArray Lean.Meta.Grind.EMatchTheorem`
+    #[inline(always)]
+    pub fn thms(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 11, 2) } }
+    /// `new_thms : Lean.PArray Lean.Meta.Grind.EMatchTheorem`
+    #[inline(always)]
+    pub fn new_thms(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 11, 3) } }
+    /// `num_instances : Nat`
+    #[inline(always)]
+    pub fn num_instances(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 11, 4) } }
+    /// `num_delayed_instances : Nat`
+    #[inline(always)]
+    pub fn num_delayed_instances(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 11, 5) } }
+    /// `num : Nat`
+    #[inline(always)]
+    pub fn num(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 11, 6) } }
+    /// `pre_instances : Lean.Meta.Grind.PreInstanceSet`
+    #[inline(always)]
+    pub fn pre_instances(self) -> Ref<'a, PersistentHashMap<Any, Any>> { unsafe { self.obj_field(0, 11, 7) } }
+    /// `next_thm_idx : Nat`
+    #[inline(always)]
+    pub fn next_thm_idx(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 11, 8) } }
+    /// `match_eq_names : Lean.PHashSet Lean.Name`
+    #[inline(always)]
+    pub fn match_eq_names(self) -> Ref<'a, PersistentHashMap<Name, Any>> { unsafe { self.obj_field(0, 11, 9) } }
+    /// `delayed_thm_insts : Lean.PHashMap Lean.Meta.Sym.ExprPtr (List Lean.Meta.Grind.DelayedTheoremInstance)`
+    #[inline(always)]
+    pub fn delayed_thm_insts(self) -> Ref<'a, PersistentHashMap<ExprPtr, List<Any>>> { unsafe { self.obj_field(0, 11, 10) } }
+}
+
+impl Obj<GrindEMatchState> {
+    /// `Lean.Meta.Grind.EMatch.State.mk`
+    pub fn new(thm_map: Obj<Array<GrindTheorems<GrindEMatchTheorem>>>, gmt: Obj<Nat>, thms: Obj<Any>, new_thms: Obj<Any>, num_instances: Obj<Nat>, num_delayed_instances: Obj<Nat>, num: Obj<Nat>, pre_instances: Obj<PersistentHashMap<Any, Any>>, next_thm_idx: Obj<Nat>, match_eq_names: Obj<PersistentHashMap<Name, Any>>, delayed_thm_insts: Obj<PersistentHashMap<ExprPtr, List<Any>>>) -> Self {
+        let mut o = Obj::ctor::<11>(0, [thm_map.erase(), gmt.erase(), thms.erase(), new_thms.erase(), num_instances.erase(), num_delayed_instances.erase(), num.erase(), pre_instances.erase(), next_thm_idx.erase(), match_eq_names.erase(), delayed_thm_insts.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Grind.EMatch.State.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindEMatchStateMut(Obj<GrindEMatchState>);
+
+impl GrindEMatchStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindEMatchState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindEMatchState> { self.0 }
+    /// `thm_map : Lean.Meta.Grind.EMatchTheoremsArray`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_thm_map(&mut self) -> Obj<Array<GrindTheorems<GrindEMatchTheorem>>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_thm_map(&mut self, v: Obj<Array<GrindTheorems<GrindEMatchTheorem>>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `gmt : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_gmt(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_gmt(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `thms : Lean.PArray Lean.Meta.Grind.EMatchTheorem`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_thms(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_thms(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `new_thms : Lean.PArray Lean.Meta.Grind.EMatchTheorem`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_new_thms(&mut self) -> Obj<Any> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_new_thms(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `num_instances : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_instances(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_num_instances(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `num_delayed_instances : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_delayed_instances(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_num_delayed_instances(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(5, v.erase()) } }
+    /// `num : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_num(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(6, v.erase()) } }
+    /// `pre_instances : Lean.Meta.Grind.PreInstanceSet`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_pre_instances(&mut self) -> Obj<PersistentHashMap<Any, Any>> { unsafe { self.0.take_field(7).cast() } }
+    #[inline(always)]
+    pub fn set_pre_instances(&mut self, v: Obj<PersistentHashMap<Any, Any>>) { unsafe { self.0.set_field(7, v.erase()) } }
+    /// `next_thm_idx : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_next_thm_idx(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(8).cast() } }
+    #[inline(always)]
+    pub fn set_next_thm_idx(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(8, v.erase()) } }
+    /// `match_eq_names : Lean.PHashSet Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_match_eq_names(&mut self) -> Obj<PersistentHashMap<Name, Any>> { unsafe { self.0.take_field(9).cast() } }
+    #[inline(always)]
+    pub fn set_match_eq_names(&mut self, v: Obj<PersistentHashMap<Name, Any>>) { unsafe { self.0.set_field(9, v.erase()) } }
+    /// `delayed_thm_insts : Lean.PHashMap Lean.Meta.Sym.ExprPtr (List Lean.Meta.Grind.DelayedTheoremInstance)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_delayed_thm_insts(&mut self) -> Obj<PersistentHashMap<ExprPtr, List<Any>>> { unsafe { self.0.take_field(10).cast() } }
+    #[inline(always)]
+    pub fn set_delayed_thm_insts(&mut self, v: Obj<PersistentHashMap<ExprPtr, List<Any>>>) { unsafe { self.0.set_field(10, v.erase()) } }
+}
+
+impl Obj<GrindEMatchState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> GrindEMatchStateMut { GrindEMatchStateMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Grind.EMatch.Cnstr`
+pub enum GrindEMatchCnstr {}
+
+/// A `Lean.Meta.Grind.EMatch.Cnstr` by its constructor.
+pub enum GrindEMatchCnstrView<'a> {
+    Match(GrindEMatchCnstrMatch<'a>),
+    Offset(GrindEMatchCnstrOffset<'a>),
+    Continue(GrindEMatchCnstrContinue<'a>),
+}
+
+impl<'a> Clone for GrindEMatchCnstrView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for GrindEMatchCnstrView<'a> {}
+
+/// A `Lean.Meta.Grind.EMatch.Cnstr.match`.
+pub struct GrindEMatchCnstrMatch<'a>(Ref<'a, GrindEMatchCnstr>);
+
+impl<'a> Clone for GrindEMatchCnstrMatch<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for GrindEMatchCnstrMatch<'a> {}
+
+impl<'a> GrindEMatchCnstrMatch<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, GrindEMatchCnstr> { self.0 }
+    /// `gen_ : Option Lean.Meta.Grind.GenPatternInfo`
+    #[inline(always)]
+    pub fn gen_(self) -> Ref<'a, Opt<Any>> { unsafe { self.0.obj_field(0, 3, 0) } }
+    /// `pat : Lean.Expr`
+    #[inline(always)]
+    pub fn pat(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(0, 3, 1) } }
+    /// `e : Lean.Expr`
+    #[inline(always)]
+    pub fn e(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(0, 3, 2) } }
+}
+
+/// A `Lean.Meta.Grind.EMatch.Cnstr.offset`.
+pub struct GrindEMatchCnstrOffset<'a>(Ref<'a, GrindEMatchCnstr>);
+
+impl<'a> Clone for GrindEMatchCnstrOffset<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for GrindEMatchCnstrOffset<'a> {}
+
+impl<'a> GrindEMatchCnstrOffset<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, GrindEMatchCnstr> { self.0 }
+    /// `gen_ : Option Lean.Meta.Grind.GenPatternInfo`
+    #[inline(always)]
+    pub fn gen_(self) -> Ref<'a, Opt<Any>> { unsafe { self.0.obj_field(1, 4, 0) } }
+    /// `pat : Lean.Expr`
+    #[inline(always)]
+    pub fn pat(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(1, 4, 1) } }
+    /// `k : Nat`
+    #[inline(always)]
+    pub fn k(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(1, 4, 2) } }
+    /// `e : Lean.Expr`
+    #[inline(always)]
+    pub fn e(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(1, 4, 3) } }
+}
+
+/// A `Lean.Meta.Grind.EMatch.Cnstr.continue`.
+pub struct GrindEMatchCnstrContinue<'a>(Ref<'a, GrindEMatchCnstr>);
+
+impl<'a> Clone for GrindEMatchCnstrContinue<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for GrindEMatchCnstrContinue<'a> {}
+
+impl<'a> GrindEMatchCnstrContinue<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, GrindEMatchCnstr> { self.0 }
+    /// `pat : Lean.Expr`
+    #[inline(always)]
+    pub fn pat(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+impl<'a> Ref<'a, GrindEMatchCnstr> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> GrindEMatchCnstrView<'a> {
+        match self.obj_tag() {
+            0 => GrindEMatchCnstrView::Match(GrindEMatchCnstrMatch(self)),
+            1 => GrindEMatchCnstrView::Offset(GrindEMatchCnstrOffset(self)),
+            2 => GrindEMatchCnstrView::Continue(GrindEMatchCnstrContinue(self)),
+            t => unreachable!("a Lean.Meta.Grind.EMatch.Cnstr of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<GrindEMatchCnstr> {
+    /// `Lean.Meta.Grind.EMatch.Cnstr.match`
+    pub fn match_(gen_: Obj<Opt<Any>>, pat: Obj<Expr>, e: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [gen_.erase(), pat.erase(), e.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Grind.EMatch.Cnstr.offset`
+    pub fn offset(gen_: Obj<Opt<Any>>, pat: Obj<Expr>, k: Obj<Nat>, e: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<4>(1, [gen_.erase(), pat.erase(), k.erase(), e.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Grind.EMatch.Cnstr.continue`
+    pub fn continue_(pat: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [pat.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Grind.EMatch.Cnstr`, owned and exclusive, by its constructor.
+pub enum GrindEMatchCnstrMut {
+    Match(GrindEMatchCnstrMatchMut),
+    Offset(GrindEMatchCnstrOffsetMut),
+    Continue(GrindEMatchCnstrContinueMut),
+}
+
+/// A `Lean.Meta.Grind.EMatch.Cnstr.match`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindEMatchCnstrMatchMut(Obj<GrindEMatchCnstr>);
+
+impl GrindEMatchCnstrMatchMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindEMatchCnstr> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindEMatchCnstr> { self.0 }
+    /// `gen_ : Option Lean.Meta.Grind.GenPatternInfo`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_gen(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_gen(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `pat : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_pat(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_pat(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `e : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_e(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_e(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+/// A `Lean.Meta.Grind.EMatch.Cnstr.offset`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindEMatchCnstrOffsetMut(Obj<GrindEMatchCnstr>);
+
+impl GrindEMatchCnstrOffsetMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindEMatchCnstr> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindEMatchCnstr> { self.0 }
+    /// `gen_ : Option Lean.Meta.Grind.GenPatternInfo`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_gen(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_gen(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `pat : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_pat(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_pat(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `k : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_k(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_k(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `e : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_e(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_e(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+/// A `Lean.Meta.Grind.EMatch.Cnstr.continue`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindEMatchCnstrContinueMut(Obj<GrindEMatchCnstr>);
+
+impl GrindEMatchCnstrContinueMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindEMatchCnstr> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindEMatchCnstr> { self.0 }
+    /// `pat : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_pat(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_pat(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<GrindEMatchCnstr> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> GrindEMatchCnstrMut {
+        match self.borrow().obj_tag() {
+            0 => GrindEMatchCnstrMut::Match(GrindEMatchCnstrMatchMut(self.unshared_obj())),
+            1 => GrindEMatchCnstrMut::Offset(GrindEMatchCnstrOffsetMut(self.unshared_obj())),
+            2 => GrindEMatchCnstrMut::Continue(GrindEMatchCnstrContinueMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Meta.Grind.EMatch.Cnstr of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Meta.Grind.EMatch.Choice`
+pub enum GrindEMatchChoice {}
+
+impl<'a> Ref<'a, GrindEMatchChoice> {
+    /// `cnstrs : List Lean.Meta.Grind.EMatch.Cnstr`
+    #[inline(always)]
+    pub fn cnstrs(self) -> Ref<'a, List<GrindEMatchCnstr>> { unsafe { self.obj_field(0, 4, 0) } }
+    /// `gen_ : Nat`
+    #[inline(always)]
+    pub fn gen_(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 4, 1) } }
+    /// `assignment : Array Lean.Expr`
+    #[inline(always)]
+    pub fn assignment(self) -> Ref<'a, Array<Expr>> { unsafe { self.obj_field(0, 4, 2) } }
+    /// `sources : Lean.PHashSet Lean.Meta.Grind.EMatchDiagNode`
+    #[inline(always)]
+    pub fn sources(self) -> Ref<'a, PersistentHashMap<Any, Any>> { unsafe { self.obj_field(0, 4, 3) } }
+}
+
+impl Obj<GrindEMatchChoice> {
+    /// `Lean.Meta.Grind.EMatch.Choice.mk`
+    pub fn new(cnstrs: Obj<List<GrindEMatchCnstr>>, gen_: Obj<Nat>, assignment: Obj<Array<Expr>>, sources: Obj<PersistentHashMap<Any, Any>>) -> Self {
+        let mut o = Obj::ctor::<4>(0, [cnstrs.erase(), gen_.erase(), assignment.erase(), sources.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Grind.EMatch.Choice.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindEMatchChoiceMut(Obj<GrindEMatchChoice>);
+
+impl GrindEMatchChoiceMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindEMatchChoice> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindEMatchChoice> { self.0 }
+    /// `cnstrs : List Lean.Meta.Grind.EMatch.Cnstr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_cnstrs(&mut self) -> Obj<List<GrindEMatchCnstr>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_cnstrs(&mut self, v: Obj<List<GrindEMatchCnstr>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `gen_ : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_gen(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_gen(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `assignment : Array Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_assignment(&mut self) -> Obj<Array<Expr>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_assignment(&mut self, v: Obj<Array<Expr>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `sources : Lean.PHashSet Lean.Meta.Grind.EMatchDiagNode`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_sources(&mut self) -> Obj<PersistentHashMap<Any, Any>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_sources(&mut self, v: Obj<PersistentHashMap<Any, Any>>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+impl Obj<GrindEMatchChoice> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> GrindEMatchChoiceMut { GrindEMatchChoiceMut(self.unshared_obj()) }
+}
+
+/// `Lean.HeadIndex`
+pub enum HeadIndex {}
+
+/// A `Lean.HeadIndex` by its constructor.
+pub enum HeadIndexView<'a> {
+    Fvar(HeadIndexFvar<'a>),
+    Mvar(HeadIndexMvar<'a>),
+    Const(HeadIndexConst<'a>),
+    Proj(HeadIndexProj<'a>),
+    Lit(HeadIndexLit<'a>),
+    Sort,
+    Lam,
+    ForallE,
+}
+
+impl<'a> Clone for HeadIndexView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for HeadIndexView<'a> {}
+
+/// A `Lean.HeadIndex.fvar`.
+pub struct HeadIndexFvar<'a>(Ref<'a, HeadIndex>);
+
+impl<'a> Clone for HeadIndexFvar<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for HeadIndexFvar<'a> {}
+
+impl<'a> HeadIndexFvar<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, HeadIndex> { self.0 }
+    /// `fvar_id : Lean.FVarId`
+    #[inline(always)]
+    pub fn fvar_id(self) -> Ref<'a, FVarId> { unsafe { self.0.obj_field(0, 1, 0) } }
+}
+
+/// A `Lean.HeadIndex.mvar`.
+pub struct HeadIndexMvar<'a>(Ref<'a, HeadIndex>);
+
+impl<'a> Clone for HeadIndexMvar<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for HeadIndexMvar<'a> {}
+
+impl<'a> HeadIndexMvar<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, HeadIndex> { self.0 }
+    /// `mvar_id : Lean.MVarId`
+    #[inline(always)]
+    pub fn mvar_id(self) -> Ref<'a, MVarId> { unsafe { self.0.obj_field(1, 1, 0) } }
+}
+
+/// A `Lean.HeadIndex.const`.
+pub struct HeadIndexConst<'a>(Ref<'a, HeadIndex>);
+
+impl<'a> Clone for HeadIndexConst<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for HeadIndexConst<'a> {}
+
+impl<'a> HeadIndexConst<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, HeadIndex> { self.0 }
+    /// `const_name : Lean.Name`
+    #[inline(always)]
+    pub fn const_name(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+/// A `Lean.HeadIndex.proj`.
+pub struct HeadIndexProj<'a>(Ref<'a, HeadIndex>);
+
+impl<'a> Clone for HeadIndexProj<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for HeadIndexProj<'a> {}
+
+impl<'a> HeadIndexProj<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, HeadIndex> { self.0 }
+    /// `struct_name : Lean.Name`
+    #[inline(always)]
+    pub fn struct_name(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(3, 2, 0) } }
+    /// `idx : Nat`
+    #[inline(always)]
+    pub fn idx(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(3, 2, 1) } }
+}
+
+/// A `Lean.HeadIndex.lit`.
+pub struct HeadIndexLit<'a>(Ref<'a, HeadIndex>);
+
+impl<'a> Clone for HeadIndexLit<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for HeadIndexLit<'a> {}
+
+impl<'a> HeadIndexLit<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, HeadIndex> { self.0 }
+    /// `lit_val : Lean.Literal`
+    #[inline(always)]
+    pub fn lit_val(self) -> Ref<'a, Literal> { unsafe { self.0.obj_field(4, 1, 0) } }
+}
+
+impl<'a> Ref<'a, HeadIndex> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> HeadIndexView<'a> {
+        match self.obj_tag() {
+            0 => HeadIndexView::Fvar(HeadIndexFvar(self)),
+            1 => HeadIndexView::Mvar(HeadIndexMvar(self)),
+            2 => HeadIndexView::Const(HeadIndexConst(self)),
+            3 => HeadIndexView::Proj(HeadIndexProj(self)),
+            4 => HeadIndexView::Lit(HeadIndexLit(self)),
+            5 => HeadIndexView::Sort,
+            6 => HeadIndexView::Lam,
+            7 => HeadIndexView::ForallE,
+            t => unreachable!("a Lean.HeadIndex of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<HeadIndex> {
+    /// `Lean.HeadIndex.fvar`
+    pub fn fvar(fvar_id: Obj<FVarId>) -> Self {
+        let mut o = Obj::ctor::<1>(0, [fvar_id.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.HeadIndex.mvar`
+    pub fn mvar(mvar_id: Obj<MVarId>) -> Self {
+        let mut o = Obj::ctor::<1>(1, [mvar_id.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.HeadIndex.const`
+    pub fn const_(const_name: Obj<Name>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [const_name.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.HeadIndex.proj`
+    pub fn proj(struct_name: Obj<Name>, idx: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<2>(3, [struct_name.erase(), idx.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.HeadIndex.lit`
+    pub fn lit(lit_val: Obj<Literal>) -> Self {
+        let mut o = Obj::ctor::<1>(4, [lit_val.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.HeadIndex.sort`
+    pub fn sort() -> Self {
+        unsafe { Obj::scalar(5).cast() }
+    }
+    /// `Lean.HeadIndex.lam`
+    pub fn lam() -> Self {
+        unsafe { Obj::scalar(6).cast() }
+    }
+    /// `Lean.HeadIndex.forallE`
+    pub fn forall_e() -> Self {
+        unsafe { Obj::scalar(7).cast() }
+    }
+}
+
+/// A `Lean.HeadIndex`, owned and exclusive, by its constructor.
+pub enum HeadIndexMut {
+    Fvar(HeadIndexFvarMut),
+    Mvar(HeadIndexMvarMut),
+    Const(HeadIndexConstMut),
+    Proj(HeadIndexProjMut),
+    Lit(HeadIndexLitMut),
+    Sort,
+    Lam,
+    ForallE,
+}
+
+/// A `Lean.HeadIndex.fvar`, owned and exclusive: its fields are taken and set in place.
+pub struct HeadIndexFvarMut(Obj<HeadIndex>);
+
+impl HeadIndexFvarMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, HeadIndex> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<HeadIndex> { self.0 }
+    /// `fvar_id : Lean.FVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_fvar_id(&mut self) -> Obj<FVarId> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_fvar_id(&mut self, v: Obj<FVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.HeadIndex.mvar`, owned and exclusive: its fields are taken and set in place.
+pub struct HeadIndexMvarMut(Obj<HeadIndex>);
+
+impl HeadIndexMvarMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, HeadIndex> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<HeadIndex> { self.0 }
+    /// `mvar_id : Lean.MVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_mvar_id(&mut self) -> Obj<MVarId> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_mvar_id(&mut self, v: Obj<MVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.HeadIndex.const`, owned and exclusive: its fields are taken and set in place.
+pub struct HeadIndexConstMut(Obj<HeadIndex>);
+
+impl HeadIndexConstMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, HeadIndex> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<HeadIndex> { self.0 }
+    /// `const_name : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_const_name(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_const_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.HeadIndex.proj`, owned and exclusive: its fields are taken and set in place.
+pub struct HeadIndexProjMut(Obj<HeadIndex>);
+
+impl HeadIndexProjMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, HeadIndex> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<HeadIndex> { self.0 }
+    /// `struct_name : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_struct_name(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_struct_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `idx : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_idx(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_idx(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.HeadIndex.lit`, owned and exclusive: its fields are taken and set in place.
+pub struct HeadIndexLitMut(Obj<HeadIndex>);
+
+impl HeadIndexLitMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, HeadIndex> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<HeadIndex> { self.0 }
+    /// `lit_val : Lean.Literal`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_lit_val(&mut self) -> Obj<Literal> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_lit_val(&mut self, v: Obj<Literal>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<HeadIndex> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> HeadIndexMut {
+        match self.borrow().obj_tag() {
+            0 => HeadIndexMut::Fvar(HeadIndexFvarMut(self.unshared_obj())),
+            1 => HeadIndexMut::Mvar(HeadIndexMvarMut(self.unshared_obj())),
+            2 => HeadIndexMut::Const(HeadIndexConstMut(self.unshared_obj())),
+            3 => HeadIndexMut::Proj(HeadIndexProjMut(self.unshared_obj())),
+            4 => HeadIndexMut::Lit(HeadIndexLitMut(self.unshared_obj())),
+            5 => { drop(self); HeadIndexMut::Sort }
+            6 => { drop(self); HeadIndexMut::Lam }
+            7 => { drop(self); HeadIndexMut::ForallE }
+            t => unreachable!("a Lean.HeadIndex of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Meta.Grind.Origin`
+pub enum GrindOrigin {}
+
+/// A `Lean.Meta.Grind.Origin` by its constructor.
+pub enum GrindOriginView<'a> {
+    Decl(GrindOriginDecl<'a>),
+    Fvar(GrindOriginFvar<'a>),
+    Stx(GrindOriginStx<'a>),
+    Local(GrindOriginLocal<'a>),
+}
+
+impl<'a> Clone for GrindOriginView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for GrindOriginView<'a> {}
+
+/// A `Lean.Meta.Grind.Origin.decl`.
+pub struct GrindOriginDecl<'a>(Ref<'a, GrindOrigin>);
+
+impl<'a> Clone for GrindOriginDecl<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for GrindOriginDecl<'a> {}
+
+impl<'a> GrindOriginDecl<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, GrindOrigin> { self.0 }
+    /// `decl_name : Lean.Name`
+    #[inline(always)]
+    pub fn decl_name(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(0, 1, 0) } }
+}
+
+/// A `Lean.Meta.Grind.Origin.fvar`.
+pub struct GrindOriginFvar<'a>(Ref<'a, GrindOrigin>);
+
+impl<'a> Clone for GrindOriginFvar<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for GrindOriginFvar<'a> {}
+
+impl<'a> GrindOriginFvar<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, GrindOrigin> { self.0 }
+    /// `fvar_id : Lean.FVarId`
+    #[inline(always)]
+    pub fn fvar_id(self) -> Ref<'a, FVarId> { unsafe { self.0.obj_field(1, 1, 0) } }
+}
+
+/// A `Lean.Meta.Grind.Origin.stx`.
+pub struct GrindOriginStx<'a>(Ref<'a, GrindOrigin>);
+
+impl<'a> Clone for GrindOriginStx<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for GrindOriginStx<'a> {}
+
+impl<'a> GrindOriginStx<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, GrindOrigin> { self.0 }
+    /// `id : Lean.Name`
+    #[inline(always)]
+    pub fn id(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(2, 2, 0) } }
+    /// `ref_ : Lean.Syntax`
+    #[inline(always)]
+    pub fn ref_(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(2, 2, 1) } }
+}
+
+/// A `Lean.Meta.Grind.Origin.local`.
+pub struct GrindOriginLocal<'a>(Ref<'a, GrindOrigin>);
+
+impl<'a> Clone for GrindOriginLocal<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for GrindOriginLocal<'a> {}
+
+impl<'a> GrindOriginLocal<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, GrindOrigin> { self.0 }
+    /// `id : Lean.Name`
+    #[inline(always)]
+    pub fn id(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(3, 1, 0) } }
+}
+
+impl<'a> Ref<'a, GrindOrigin> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> GrindOriginView<'a> {
+        match self.obj_tag() {
+            0 => GrindOriginView::Decl(GrindOriginDecl(self)),
+            1 => GrindOriginView::Fvar(GrindOriginFvar(self)),
+            2 => GrindOriginView::Stx(GrindOriginStx(self)),
+            3 => GrindOriginView::Local(GrindOriginLocal(self)),
+            t => unreachable!("a Lean.Meta.Grind.Origin of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<GrindOrigin> {
+    /// `Lean.Meta.Grind.Origin.decl`
+    pub fn decl(decl_name: Obj<Name>) -> Self {
+        let mut o = Obj::ctor::<1>(0, [decl_name.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Grind.Origin.fvar`
+    pub fn fvar(fvar_id: Obj<FVarId>) -> Self {
+        let mut o = Obj::ctor::<1>(1, [fvar_id.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Grind.Origin.stx`
+    pub fn stx(id: Obj<Name>, ref_: Obj<Any>) -> Self {
+        let mut o = Obj::ctor::<2>(2, [id.erase(), ref_.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Grind.Origin.local`
+    pub fn local(id: Obj<Name>) -> Self {
+        let mut o = Obj::ctor::<1>(3, [id.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Grind.Origin`, owned and exclusive, by its constructor.
+pub enum GrindOriginMut {
+    Decl(GrindOriginDeclMut),
+    Fvar(GrindOriginFvarMut),
+    Stx(GrindOriginStxMut),
+    Local(GrindOriginLocalMut),
+}
+
+/// A `Lean.Meta.Grind.Origin.decl`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindOriginDeclMut(Obj<GrindOrigin>);
+
+impl GrindOriginDeclMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindOrigin> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindOrigin> { self.0 }
+    /// `decl_name : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_decl_name(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_decl_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.Grind.Origin.fvar`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindOriginFvarMut(Obj<GrindOrigin>);
+
+impl GrindOriginFvarMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindOrigin> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindOrigin> { self.0 }
+    /// `fvar_id : Lean.FVarId`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_fvar_id(&mut self) -> Obj<FVarId> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_fvar_id(&mut self, v: Obj<FVarId>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.Grind.Origin.stx`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindOriginStxMut(Obj<GrindOrigin>);
+
+impl GrindOriginStxMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindOrigin> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindOrigin> { self.0 }
+    /// `id : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_id(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_id(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `ref_ : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ref(&mut self) -> Obj<Any> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_ref(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.Meta.Grind.Origin.local`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindOriginLocalMut(Obj<GrindOrigin>);
+
+impl GrindOriginLocalMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindOrigin> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindOrigin> { self.0 }
+    /// `id : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_id(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_id(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<GrindOrigin> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> GrindOriginMut {
+        match self.borrow().obj_tag() {
+            0 => GrindOriginMut::Decl(GrindOriginDeclMut(self.unshared_obj())),
+            1 => GrindOriginMut::Fvar(GrindOriginFvarMut(self.unshared_obj())),
+            2 => GrindOriginMut::Stx(GrindOriginStxMut(self.unshared_obj())),
+            3 => GrindOriginMut::Local(GrindOriginLocalMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Meta.Grind.Origin of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Meta.Grind.EMatchTheorem`
+pub enum GrindEMatchTheorem {}
+
+impl<'a> Ref<'a, GrindEMatchTheorem> {
+    /// `level_params : Array Lean.Name`
+    #[inline(always)]
+    pub fn level_params(self) -> Ref<'a, Array<Name>> { unsafe { self.obj_field(0, 8, 0) } }
+    /// `proof : Lean.Expr`
+    #[inline(always)]
+    pub fn proof(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 8, 1) } }
+    /// `num_params : Nat`
+    #[inline(always)]
+    pub fn num_params(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 8, 2) } }
+    /// `patterns : List Lean.Expr`
+    #[inline(always)]
+    pub fn patterns(self) -> Ref<'a, List<Expr>> { unsafe { self.obj_field(0, 8, 3) } }
+    /// `symbols : List Lean.HeadIndex`
+    #[inline(always)]
+    pub fn symbols(self) -> Ref<'a, List<HeadIndex>> { unsafe { self.obj_field(0, 8, 4) } }
+    /// `origin : Lean.Meta.Grind.Origin`
+    #[inline(always)]
+    pub fn origin(self) -> Ref<'a, GrindOrigin> { unsafe { self.obj_field(0, 8, 5) } }
+    /// `kind : Lean.Meta.Grind.EMatchTheoremKind`
+    #[inline(always)]
+    pub fn kind(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 8, 6) } }
+    /// `min_indexable : Bool`
+    #[inline(always)]
+    pub fn min_indexable(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 0) } }
+    /// `cnstrs : List Lean.Meta.Grind.EMatchTheoremConstraint`
+    #[inline(always)]
+    pub fn cnstrs(self) -> Ref<'a, List<Any>> { unsafe { self.obj_field(0, 8, 7) } }
+}
+
+impl Obj<GrindEMatchTheorem> {
+    /// `Lean.Meta.Grind.EMatchTheorem.mk`
+    pub fn new(level_params: Obj<Array<Name>>, proof: Obj<Expr>, num_params: Obj<Nat>, patterns: Obj<List<Expr>>, symbols: Obj<List<HeadIndex>>, origin: Obj<GrindOrigin>, kind: Obj<Any>, min_indexable: bool, cnstrs: Obj<List<Any>>) -> Self {
+        let mut o = Obj::ctor::<8>(0, [level_params.erase(), proof.erase(), num_params.erase(), patterns.erase(), symbols.erase(), origin.erase(), kind.erase(), cnstrs.erase()], 1);
+        o.set_scalar_field(8, 0, min_indexable);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Grind.EMatchTheorem.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindEMatchTheoremMut(Obj<GrindEMatchTheorem>);
+
+impl GrindEMatchTheoremMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindEMatchTheorem> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindEMatchTheorem> { self.0 }
+    /// `level_params : Array Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_level_params(&mut self) -> Obj<Array<Name>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_level_params(&mut self, v: Obj<Array<Name>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `proof : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_proof(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_proof(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `num_params : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_params(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_num_params(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `patterns : List Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_patterns(&mut self) -> Obj<List<Expr>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_patterns(&mut self, v: Obj<List<Expr>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `symbols : List Lean.HeadIndex`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_symbols(&mut self) -> Obj<List<HeadIndex>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_symbols(&mut self, v: Obj<List<HeadIndex>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `origin : Lean.Meta.Grind.Origin`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_origin(&mut self) -> Obj<GrindOrigin> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_origin(&mut self, v: Obj<GrindOrigin>) { unsafe { self.0.set_field(5, v.erase()) } }
+    /// `kind : Lean.Meta.Grind.EMatchTheoremKind`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_kind(&mut self) -> Obj<Any> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_kind(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(6, v.erase()) } }
+    #[inline(always)]
+    pub fn set_min_indexable(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 0, v) } }
+    /// `cnstrs : List Lean.Meta.Grind.EMatchTheoremConstraint`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_cnstrs(&mut self) -> Obj<List<Any>> { unsafe { self.0.take_field(7).cast() } }
+    #[inline(always)]
+    pub fn set_cnstrs(&mut self, v: Obj<List<Any>>) { unsafe { self.0.set_field(7, v.erase()) } }
+}
+
+impl Obj<GrindEMatchTheorem> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> GrindEMatchTheoremMut { GrindEMatchTheoremMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Grind.Theorems`
+pub struct GrindTheorems<T0>(PhantomData<fn() -> (T0, )>);
+
+impl<'a, T0> Ref<'a, GrindTheorems<T0>> {
+    /// `smap : Lean.PHashMap Lean.Name (List α)`
+    #[inline(always)]
+    pub fn smap(self) -> Ref<'a, PersistentHashMap<Name, List<T0>>> { unsafe { self.obj_field(0, 4, 0) } }
+    /// `origins : Lean.PHashSet Lean.Meta.Grind.Origin`
+    #[inline(always)]
+    pub fn origins(self) -> Ref<'a, PersistentHashMap<GrindOrigin, Any>> { unsafe { self.obj_field(0, 4, 1) } }
+    /// `erased : Lean.PHashSet Lean.Meta.Grind.Origin`
+    #[inline(always)]
+    pub fn erased(self) -> Ref<'a, PersistentHashMap<GrindOrigin, Any>> { unsafe { self.obj_field(0, 4, 2) } }
+    /// `omap : Lean.PHashMap Lean.Meta.Grind.Origin (List α)`
+    #[inline(always)]
+    pub fn omap(self) -> Ref<'a, PersistentHashMap<GrindOrigin, List<T0>>> { unsafe { self.obj_field(0, 4, 3) } }
+}
+
+impl<T0> Obj<GrindTheorems<T0>> {
+    /// `_private.Lean.Meta.Tactic.Grind.Theorems.0.Lean.Meta.Grind.Theorems.mk`
+    pub fn new(smap: Obj<PersistentHashMap<Name, List<T0>>>, origins: Obj<PersistentHashMap<GrindOrigin, Any>>, erased: Obj<PersistentHashMap<GrindOrigin, Any>>, omap: Obj<PersistentHashMap<GrindOrigin, List<T0>>>) -> Self {
+        let mut o = Obj::ctor::<4>(0, [smap.erase(), origins.erase(), erased.erase(), omap.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `_private.Lean.Meta.Tactic.Grind.Theorems.0.Lean.Meta.Grind.Theorems.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct GrindTheoremsMut<T0>(Obj<GrindTheorems<T0>>);
+
+impl<T0> GrindTheoremsMut<T0> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, GrindTheorems<T0>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<GrindTheorems<T0>> { self.0 }
+    /// `smap : Lean.PHashMap Lean.Name (List α)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_smap(&mut self) -> Obj<PersistentHashMap<Name, List<T0>>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_smap(&mut self, v: Obj<PersistentHashMap<Name, List<T0>>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `origins : Lean.PHashSet Lean.Meta.Grind.Origin`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_origins(&mut self) -> Obj<PersistentHashMap<GrindOrigin, Any>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_origins(&mut self, v: Obj<PersistentHashMap<GrindOrigin, Any>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `erased : Lean.PHashSet Lean.Meta.Grind.Origin`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_erased(&mut self) -> Obj<PersistentHashMap<GrindOrigin, Any>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_erased(&mut self, v: Obj<PersistentHashMap<GrindOrigin, Any>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `omap : Lean.PHashMap Lean.Meta.Grind.Origin (List α)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_omap(&mut self) -> Obj<PersistentHashMap<GrindOrigin, List<T0>>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_omap(&mut self, v: Obj<PersistentHashMap<GrindOrigin, List<T0>>>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+impl<T0> Obj<GrindTheorems<T0>> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> GrindTheoremsMut<T0> { GrindTheoremsMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Sym.ExprPtr`, represented as its one relevant field.
+pub type ExprPtr = Expr;
+
+/// `Lean.Meta.Grind.ParentSet`, represented as its one relevant field.
+pub type GrindParentSet = List<Expr>;
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -4822,4 +6266,26 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Meta.DiscrTree.Key.arrow", cidx: 5, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.DiscrTree.Key.proj", cidx: 6, size: 3, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.DiscrTree.Trie.node", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Grind.ENode.mk", cidx: 0, size: 12, usize: 0, ssize: 6 },
+    Layout { name: "Lean.Meta.Grind.GoalState.mk", cidx: 0, size: 17, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Meta.Grind.Goal.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Grind.EMatch.State.mk", cidx: 0, size: 11, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Grind.EMatch.Cnstr.match", cidx: 0, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Grind.EMatch.Cnstr.offset", cidx: 1, size: 4, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Grind.EMatch.Cnstr.continue", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Grind.EMatch.Choice.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
+    Layout { name: "Lean.HeadIndex.fvar", cidx: 0, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.HeadIndex.mvar", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.HeadIndex.const", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.HeadIndex.proj", cidx: 3, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.HeadIndex.lit", cidx: 4, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.HeadIndex.sort", cidx: 5, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.HeadIndex.lam", cidx: 6, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.HeadIndex.forallE", cidx: 7, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Grind.Origin.decl", cidx: 0, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Grind.Origin.fvar", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Grind.Origin.stx", cidx: 2, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Grind.Origin.local", cidx: 3, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Grind.EMatchTheorem.mk", cidx: 0, size: 8, usize: 0, ssize: 1 },
+    Layout { name: "_private.Lean.Meta.Tactic.Grind.Theorems.0.Lean.Meta.Grind.Theorems.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
 ];
