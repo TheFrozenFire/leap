@@ -70,6 +70,16 @@ fn runtime_pointer_sharing_references_floats_and_eval_errors() {
 }
 
 #[test]
+fn trythis_rw_preserves_fvars() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/trythis_rw_preserves_fvars.lean"))]);
+}
+
+#[test]
+fn mvcgen_suggests_instantiated_local_type() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/mvcgen_suggests_instantiated_local_type.lean"))]);
+}
+
+#[test]
 fn cancelled_kernel_declaration_in_a_lean_task_is_interrupted() {
     check_project(&[("CompPoly", include_str!("fixtures/cancelled_add_decl.lean"))]);
 }
@@ -1822,6 +1832,12 @@ fn extra_mod_uses_of_simp_sets_and_attributes() {
     ]);
 }
 
+/// `method_specs` on a definition whose type is not a class names that type, as `getMethodSpecsInfo` does.
+#[test]
+fn method_specs_non_class() {
+    check_project(&[("CompPoly", include_str!("fixtures/method_specs_non_class.lean"))]);
+}
+
 /// Mathlib's `letI` records the macro of Lean's `letI`, which it evaluates, as an exported dependency in an exposed
 /// definition's body.
 #[test]
@@ -1839,4 +1855,16 @@ fn infer_fvar_scope() {
 #[test]
 fn match_leaf_goal_context() {
     check_project(&[("CompPoly", include_str!("fixtures/match_leaf_goal_context.lean"))]);
+}
+
+/// `pp.macroStack` adds the macro stack an error was thrown under to its message.
+#[test]
+fn macro_stack() {
+    check_project(&[("CompPoly", include_str!("fixtures/macro_stack.lean"))]);
+}
+
+/// A syntax-extending command traces the commands it expands to and their definitions' bodies.
+#[test]
+fn syntax_command_traces() {
+    check_project(&[("Aeneas", include_str!("fixtures/syntax_command_traces.lean"))]);
 }

@@ -33,6 +33,7 @@ kinds! {
     sorry = "Lean.Parser.Term.sorry",
     type_of = "Lean.Parser.Term.typeOf",
     value_of = "Lean.Parser.Term.valueOf",
+    exact_term = "Lean.Parser.Syntax.exact?",
     ensure_type_of = "Lean.Parser.Term.ensureTypeOf",
     ensure_expected_type = "Lean.Parser.Term.ensureExpectedType",
     omission = "Lean.Parser.Term.omission",

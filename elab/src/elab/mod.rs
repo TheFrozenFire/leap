@@ -335,6 +335,12 @@ pub struct AttrCtx {
     pub active: LocalEntries<Name>,
 }
 
+enum AfterCompilation {
+    Attribute(Name, Syntax, AttrCtx),
+    ParserEntries(Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>),
+    DeclarationRange(Name, Syntax, Syntax),
+}
+
 pub struct Elab<C: Core> {
     /// The lifetime of native term and local-context indices, advanced by `reset`.
     reset_generation: u64,
@@ -504,8 +510,8 @@ pub struct Elab<C: Core> {
     pub aux_decls: ModuleList<decl::AuxDecl>,
     /// Declaration groups and their compiler diagnostic policies, in elaboration order.
     compile_queue: Vec<CompileGroup>,
-    /// The declaration's `afterCompilation` attributes, in source order.
-    pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
+    /// `afterCompilation` attributes and the syntax declaration ranges that follow them.
+    after_compile: Vec<AfterCompilation>,
     /// Definition ranges to publish after the declaration's compilation and attributes.
     after_compile_ranges: smallvec::SmallVec<[(Name, Syntax); 1]>,
     /// Declarations whose class reducibility is checked after compilation-time attributes.
@@ -521,8 +527,6 @@ pub struct Elab<C: Core> {
     /// The declarations Lean's elaboration gives an implementation (`setImplementedBy`), set before the command's
     /// definitions are compiled.
     pub implemented_by: Vec<(Name, Name)>,
-    /// Parser entries and their position among attributes applied after compilation.
-    pub after_compile_parsers: Vec<(usize, crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
     pub marked_meta: rustc_hash::FxHashSet<Name>,
     /// The `extraModUses` entries `recordExtraModUseFromDecl` makes, by module, declaration, `isMeta` and the exporting
@@ -861,7 +865,6 @@ impl<C: Core> Elab<C> {
             inline_marks: Vec::new(),
             extern_decls: Default::default(),
             implemented_by: Vec::new(),
-            after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
             builtin_simprocs: Default::default(),
             extra_mod_uses_of: Default::default(),

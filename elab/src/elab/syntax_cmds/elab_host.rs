@@ -294,11 +294,31 @@ impl<C: Core> Elab<C> {
 
     /// A syntax-extending command, its effects added to the command's; `None` when `stx` is none of them.
     pub fn syntax_command(&mut self, stx: &Stx) -> Option<crate::meta::R<()>> {
+        if self.m.opts().trace_elab_command && let Some(r) = self.lean_syntax_command(stx) {
+            return Some(r);
+        }
         let ranges = self.syntax_command_ranges(stx);
         let outer = std::mem::replace(&mut self.syntax_ranges, ranges);
         let r = self.syntax_command_with_ranges(stx);
         self.syntax_ranges = outer;
         r
+    }
+
+    /// With `trace.Elab.command`, which shows the commands a syntax-extending command expands to, Lean's own
+    /// elaboration of it: the `syntax` command elaborators make their definitions' commands and the macros expand into
+    /// commands, each elaborated as a command. `None` for other commands.
+    fn lean_syntax_command(&mut self, stx: &Stx) -> Option<crate::meta::R<()>> {
+        let kind = self.m.st_ref().names.display(stx.node_kind()?);
+        let elaborator = match kind.as_str() {
+            "Lean.Parser.Command.syntax" => "Leap.elabSyntaxCommand",
+            "Lean.Parser.Command.syntaxAbbrev" => "Lean.Elab.Command.elabSyntaxAbbrev",
+            "Lean.Parser.Command.notation" | "Lean.Parser.Command.mixfix" | "Lean.Parser.Command.macro"
+            | "Lean.Parser.Command.macro_rules" | "Lean.Parser.Command.elab" | "Lean.Parser.Command.elab_rules" => {
+                return self.lean_meta_command(stx);
+            }
+            _ => return None,
+        };
+        Some(self.lean_builtin_command(elaborator, &kind, false, stx))
     }
 
     /// `SyntaxRanges` of the syntax command `stx`. `syntax`: the parser definition's range is the command's, its
@@ -404,6 +424,21 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
+        // `addPreDefinitions`' `Elab.definition.body` for the definitions of the commands this one expands to.
+        if self.m.opts().trace_definition_body {
+            let lctx = self.m.lctx();
+            self.m.set_lctx(crate::meta::Ctx(0));
+            let traced = out.metas.iter().try_for_each(|name| {
+                let Some((c, _)) = out.consts.iter().find(|(c, _)| c.name == *name) else { return Ok(()) };
+                let crate::env::Kind::Def { value, .. } = c.kind else { return Ok(()) };
+                use crate::elab::lean_meta::traces::Part;
+                self.capture_trace("Elab.definition.body", &[
+                    Part::Name(c.name), Part::Text(" : "), Part::Expr(c.ty), Part::Text(" :=\n"), Part::Expr(value),
+                ])
+            });
+            self.m.set_lctx(lctx);
+            traced?;
+        }
         for (c, export) in out.consts {
             let name = c.name;
             self.install_const(c.clone(), export)?;
@@ -411,25 +446,23 @@ impl<C: Core> Elab<C> {
             // `addDecl`'s `registerNamePrefixes`.
             self.register_name_prefixes(name)?;
         }
-        // Each compiled as its `meta def` command is elaborated, with its declaration ranges.
+        // Each compiled as its `meta def` command is elaborated.
         let parsers: Vec<Name> = out.parser.iter().filter_map(|(e, _)| match e {
             crate::parse::state::Entry::Parser { decl, .. } => Some(*decl),
             _ => None,
         }).collect();
-        for (name, range, selection) in &out.ranges {
-            self.add_declaration_ranges(*name, range, selection);
-        }
+        let mut ranges = out.ranges;
         for name in out.metas {
             self.mark_meta(name);
             self.compile_later(&[name]);
             let r = &self.syntax_ranges;
-            let ranges = match &r.category {
+            let declaration_range = match &r.category {
                 Some((decl, range, selection)) if *decl == name => Some((range.clone(), selection.clone())),
                 _ if parsers.contains(&name) => r.parser.clone(),
                 _ => r.other.clone(),
             };
-            if let Some((range, selection)) = ranges {
-                self.add_declaration_ranges(name, &range, &selection);
+            if let Some((range, selection)) = declaration_range {
+                ranges.push((name, range, selection));
             }
         }
         let previous = std::mem::replace(&mut self.decl_attrs, true);
@@ -471,13 +504,21 @@ impl<C: Core> Elab<C> {
         }
         // Otherwise Lean's parser extension takes up a parser and the node kinds it adds once the parser's
         // declaration is compiled: the parser attribute applies after compilation, and adds them.
-        if !registered {
-            let position = self.after_compile.len();
-            self.after_compile_parsers.extend(entries.into_iter().map(|(entry, kind)| (position, entry, kind)));
+        if !registered && !entries.is_empty() {
+            self.after_compile.push(crate::elab::AfterCompilation::ParserEntries(entries));
         }
         for (e, k) in out.parser {
             let layer = self.m.local_entry_layer();
             self.effects.parser.push(ParserEffect::Register(e, k, layer));
+        }
+        // The generated parser definition publishes its range after the parser attribute.
+        let mut other_ranges = Vec::new();
+        for (name, range, selection) in ranges {
+            if parsers.contains(&name) {
+                self.after_compile.push(crate::elab::AfterCompilation::DeclarationRange(name, range, selection));
+            } else {
+                other_ranges.push((name, range, selection));
+            }
         }
         // `@[macro k] decl`; a local one is not in the module's records.
         for (kind, m) in out.native_macros {
@@ -500,6 +541,9 @@ impl<C: Core> Elab<C> {
         for (c, decl, kind) in out.unexpanders {
             let inst = self.attr_instance("app_unexpander", c, kind);
             self.defer_attribute(decl, &inst);
+        }
+        for (name, range, selection) in other_ranges {
+            self.after_compile.push(crate::elab::AfterCompilation::DeclarationRange(name, range, selection));
         }
         // What the command made stays, after the errors Lean logs, each at its syntax.
         for e in out.errors {
