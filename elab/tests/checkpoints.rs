@@ -1,6 +1,16 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+// The parser lives in the binary. Use its lexer and token table to stage the fixture's import graph.
+#[path = "../src/parse/chars.rs"]
+mod chars;
+#[allow(dead_code)]
+#[path = "../src/parse/lex.rs"]
+mod lex;
+#[allow(dead_code)]
+#[path = "../src/parse/tokens.rs"]
+mod tokens;
+
 /// A fixture project's directory, and the pinned project whose dependency data it builds on.
 struct Project(PathBuf, &'static str);
 
@@ -52,8 +62,18 @@ impl Drop for Project {
 }
 
 #[test]
+fn synchronous_auxiliary_declarations_see_their_checked_prefix() {
+    check_project(&[("CompPoly", include_str!("fixtures/synchronous_auxiliary_declarations.lean"))]);
+}
+
+#[test]
 fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
     check_project(&[("CompPoly", include_str!("fixtures/wide_meta_nat.lean"))]);
+}
+
+#[test]
+fn native_simp_preserves_callback_import_dependencies() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_callback_import_dependencies.lean"))]);
 }
 
 #[test]
@@ -176,6 +196,14 @@ fn import_env_takes_declarations_of_its_own() {
     check_project(&[("CompPoly", include_str!("fixtures/import_env_replay.lean"))]);
 }
 
+/// Lean code's `importModules` is the environment of its imports alone: a constant of the importing module is neither
+/// found nor listed there, its extensions have their initial states without `loadExts` and the imported ones with it,
+/// and an import of the importing module itself is an error.
+#[test]
+fn import_modules_is_the_environment_of_its_imports() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/import_modules_env.lean"))]);
+}
+
 /// An attribute's handler that adds a declaration under `Elab.async := false` gets the kernel's refusal as an exception
 /// at once, and the corrected declaration it adds next under the same name is the constant of the name, for importers
 /// too.
@@ -216,6 +244,11 @@ fn async_steps_report_after_their_command() {
 #[test]
 fn parallel_tactic_suggestions_share_pending_tasks() {
     check_project(&[("CompPoly", include_str!("fixtures/parallel_tactic_pending_tasks.lean"))]);
+}
+
+#[test]
+fn lazy_expression_constant_lasts_across_commands() {
+    check_project(&[("CompPoly", include_str!("fixtures/lazy_expr_constant_lasts.lean"))]);
 }
 
 /// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
@@ -851,6 +884,15 @@ fn self_referential_parser_fn_reads() {
     check_project(&[("AeneasMeta", include_str!("fixtures/recursive_parser_fn.lean"))]);
 }
 
+/// An import's initializer supplies the aliases used by native syntax elaboration and parsing.
+#[test]
+fn parser_aliases_registered_by_import_initializers() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/parser_alias_producer.lean")),
+        ("CompPoly", include_str!("fixtures/parser_alias_importer.lean")),
+    ]);
+}
+
 /// The formatter and parenthesizer the parser attribute hooks generate for a parser compile with the `where` helper
 /// they call.
 #[test]
@@ -1127,30 +1169,47 @@ struct HeaderImport {
 }
 
 /// Whether a fixture's header says `module` (`HeaderSyntax.isModule`), and its imports (`HeaderSyntax.imports`): `Init`
-/// and its `meta` import unless it says `prelude`, then each import line's, exported in a file that is not a `module` or
-/// when it says `public`.
+/// and its `meta` import unless it says `prelude`, then each explicit import. Use Lean's lexer so that comments and
+/// whitespace between tokens do not affect the dependency graph.
 fn header(source: &str) -> (bool, Vec<HeaderImport>) {
-    let lines: Vec<&str> = source.lines().map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with("--"))
-        .take_while(|line| matches!(*line, "module" | "prelude") || line.split_whitespace().any(|word| word == "import"))
-        .collect();
-    let is_module = lines.contains(&"module");
+    use crate::{lex::{Kind, Lexer}, tokens::TokenTable};
+
+    let mut keywords = TokenTable::default();
+    for keyword in ["module", "prelude", "public", "meta", "import", "all"] {
+        keywords.insert(keyword);
+    }
+    let lexer = Lexer::new(source, &keywords);
+    let mut pos = lexer.whitespace(0).ok();
+    let mut tokens = std::iter::from_fn(|| {
+        let token = lexer.token(pos?).ok()?;
+        pos = Some(token.trail);
+        Some((token.kind, &source[token.start..token.stop]))
+    }).peekable();
+    let is_module = tokens.next_if_eq(&(Kind::Atom, "module")).is_some();
     let mut imports = Vec::new();
-    if !lines.contains(&"prelude") {
+    if tokens.next_if_eq(&(Kind::Atom, "prelude")).is_none() {
         imports.push(HeaderImport { module: "Init".into(), exported: true, all: false, meta: false });
         imports.push(HeaderImport { module: "Init".into(), exported: true, all: false, meta: true });
     }
-    for line in lines.iter().filter(|line| !matches!(**line, "module" | "prelude")) {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let (module, flags) = words.split_last().unwrap();
-        imports.push(HeaderImport {
-            module: (*module).to_owned(),
-            exported: flags.contains(&"public") || !is_module,
-            all: flags.contains(&"all"),
-            meta: flags.contains(&"meta"),
-        });
+    loop {
+        let public = tokens.next_if_eq(&(Kind::Atom, "public")).is_some();
+        let meta = tokens.next_if_eq(&(Kind::Atom, "meta")).is_some();
+        if tokens.next_if_eq(&(Kind::Atom, "import")).is_none() { break; }
+        let all = tokens.next_if_eq(&(Kind::Atom, "all")).is_some();
+        let Some((Kind::Ident, module)) = tokens.next() else { break };
+        imports.push(HeaderImport { module: module.to_owned(), exported: public || !is_module, all, meta });
     }
     (is_module, imports)
+}
+
+#[test]
+fn fixture_header_reads_imports_after_comments() {
+    let (is_module, imports) = header("/- Copyright /- nested -/ -/\nmodule\nprelude\n\
+        public /- import modifiers -/ meta import Lean.Elab.Command -- body follows\n\
+        import all Lean.Meta\npublic section\n/-! import Ignored -/");
+    assert!(is_module);
+    let imports: Vec<_> = imports.iter().map(|i| (i.module.as_str(), i.exported, i.all, i.meta)).collect();
+    assert_eq!(imports, [("Lean.Elab.Command", true, false, true), ("Lean.Meta", false, true, false)]);
 }
 
 /// Replace a staged file (a link into the pinned data) with `bytes`.
@@ -1665,6 +1724,22 @@ fn size_of_aux_lemma_counts_recursion_depth() {
     check_project(&[("CompPoly", include_str!("fixtures/size_of_aux_lemma_rec_depth.lean"))]);
 }
 
+/// `instantiateMVars` and `instantiateLevelMVars` rebuild a level Lean code made with the C++ `mk_max`, which keeps
+/// `max 1 (u+1)`.
+#[test]
+fn instantiate_level_mvars_keeps_cpp_max() {
+    check_project(&[("Aeneas", include_str!("fixtures/instantiate_level_mvars_cpp_max.lean"))]);
+}
+
+/// In the public scope a default instance of a privately imported module is not tried (`getDefaultInstances`).
+#[test]
+fn public_scope_skips_privately_imported_default_instances() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/default_instance_private_producer.lean")),
+        ("CompPoly", include_str!("fixtures/default_instance_private_consumer.lean")),
+    ]);
+}
+
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
 #[test]
 fn prop_former_inductive_has_no_no_confusion() {
@@ -1676,6 +1751,11 @@ fn prop_former_inductive_has_no_no_confusion() {
 #[test]
 fn tactics_start_on_the_unsolved_goals() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
+}
+
+#[test]
+fn fin_cases_names_goals_by_index() {
+    check_project(&[("CompPoly", include_str!("fixtures/fin_cases_tags.lean"))]);
 }
 
 /// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
@@ -1939,6 +2019,12 @@ fn method_specs_non_class() {
     check_project(&[("CompPoly", include_str!("fixtures/method_specs_non_class.lean"))]);
 }
 
+/// Lean tactics read the same scoped simproc erasures as native `simp`.
+#[test]
+fn scoped_simproc_erasure_is_visible_to_lean_tactics() {
+    check_project(&[("CompPoly", include_str!("fixtures/scoped_simproc_erasure.lean"))]);
+}
+
 /// Mathlib's `letI` records the macro of Lean's `letI`, which it evaluates, as an exported dependency in an exposed
 /// definition's body.
 #[test]
@@ -2022,6 +2108,12 @@ fn extra_mod_uses_of_priority_macros() {
 #[test]
 fn extra_mod_uses_of_public_section_variables() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_section_vars.lean"))]);
+}
+
+/// An example elaborates the section variables in the scope's universe names, a `universe` among them.
+#[test]
+fn example_section_variables_take_scope_universes() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_section_universe.lean"))]);
 }
 
 /// The `ext` attribute evaluates `default` as its priority when it has none, which records the macro.

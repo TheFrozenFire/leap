@@ -176,7 +176,8 @@ mod tests {
         let z = || Obj::scalar(0);
         let anonymous = Obj::<lean::Name>::anonymous_impl;
         let traces = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(0), Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil())));
-        let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), z(), z(), Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
+        let options = Obj::<lean::Options>::new(Obj::<lean::TreeImpl<lean::Name, lean::DataValue>>::leaf(), false);
+        let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), z(), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
             Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::<Opt<Any>>::none(), traces);
         Obj::<lean::CoreContext>::new(cold, Obj::small(0), z(), false, false)
     }

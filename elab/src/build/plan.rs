@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
 pub struct Plan {
+    /// The workspace's root package.
+    pub root: Option<String>,
     pub targets: Vec<Target>,
     pub modules: Vec<Module>,
 }
@@ -40,7 +42,7 @@ pub struct Module {
 }
 
 /// Lean's `Import`.
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Import {
     pub module: String,
@@ -69,5 +71,234 @@ impl Plan {
             let row = serde_json::json!({"settings": &m.settings, "package": &m.package, "precompile": m.precompile});
             (m.name.clone(), RawValue::from_string(row.to_string()).expect("a module's settings"))
         }).collect()
+    }
+}
+
+/// A module's header as Lake's build reads it (`Lean.parseImports'`, `Lean.Elab.ParseImportsFast`): whether it is a
+/// module of the module system, and its imports, Init's first unless it says `prelude`; or the error at a byte position.
+pub fn parse_imports(input: &str) -> Result<(bool, Vec<Import>), (usize, String)> {
+    let mut s = HeaderState { input, pos: 0, imports: Vec::new(), bad_modifier: false, error: None, is_module: false, is_meta: false,
+        is_exported: false, import_all: false };
+    s.whitespace();
+    s.header();
+    match s.error {
+        Some(e) => Err((s.pos, e)),
+        None => Ok((s.is_module, s.imports)),
+    }
+}
+
+/// `ParseImports.State`.
+struct HeaderState<'a> {
+    input: &'a str,
+    pos: usize,
+    imports: Vec<Import>,
+    bad_modifier: bool,
+    error: Option<String>,
+    is_module: bool,
+    // The current import's modifiers, which `module_ident` consumes.
+    is_meta: bool,
+    is_exported: bool,
+    import_all: bool,
+}
+
+impl HeaderState<'_> {
+    /// The character at byte position `i` (Lean's `String.Pos.Raw.get`: `default`, `'A'`, at the end).
+    fn at(&self, i: usize) -> char {
+        self.input[i..].chars().next().unwrap_or('A')
+    }
+
+    fn next_pos(&self, i: usize) -> usize {
+        i + self.input[i..].chars().next().map_or(1, char::len_utf8)
+    }
+
+    fn at_end(&self, i: usize) -> bool {
+        i >= self.input.len()
+    }
+
+    fn fail(&mut self, msg: &str) {
+        self.error = Some(msg.to_owned());
+    }
+
+    fn whitespace(&mut self) {
+        loop {
+            let i = self.pos;
+            if self.at_end(i) { return; }
+            let c = self.at(i);
+            if c == '\t' {
+                return self.fail("tabs are not allowed; please configure your editor to expand them");
+            } else if crate::parse::chars::is_whitespace(c) {
+                self.pos = self.next_pos(i);
+            } else if c == '-' {
+                let j = self.next_pos(i);
+                if self.at(j) != '-' { return; }
+                self.pos = self.next_pos(j);
+                while !self.at_end(self.pos) && self.at(self.pos) != '\n' { self.pos = self.next_pos(self.pos); }
+            } else if c == '/' {
+                let j = self.next_pos(i);
+                if self.at(j) != '-' { return; }
+                let k = self.next_pos(j);
+                // `/--` and `/-!`, doc comments, are tokens.
+                if matches!(self.at(k), '-' | '!') { return; }
+                self.pos = k;
+                self.finish_comment_block();
+                if self.error.is_some() { return; }
+            } else {
+                return;
+            }
+        }
+    }
+
+    fn finish_comment_block(&mut self) {
+        let mut nesting = 1;
+        loop {
+            let i = self.pos;
+            if self.at_end(i) { return self.fail("unterminated comment"); }
+            let c = self.at(i);
+            let i = self.next_pos(i);
+            if c == '-' || c == '/' {
+                if self.at_end(i) { return self.fail("unterminated comment"); }
+                let d = self.at(i);
+                if c == '-' && d == '/' {
+                    self.pos = self.next_pos(i);
+                    nesting -= 1;
+                    if nesting == 0 { return; }
+                    continue;
+                }
+                if c == '/' && d == '-' {
+                    self.pos = self.next_pos(i);
+                    nesting += 1;
+                    continue;
+                }
+            }
+            self.pos = i;
+        }
+    }
+
+    /// `keywordCore k`: whether `k` follows, then consumed with the whitespace after it.
+    fn keyword(&mut self, k: &str) -> bool {
+        if !self.input[self.pos..].starts_with(k) { return false; }
+        self.pos += k.len();
+        self.whitespace();
+        true
+    }
+
+    /// `isIdCont`.
+    fn id_cont(&self) -> bool {
+        if self.at(self.pos) != '.' { return false; }
+        let i = self.next_pos(self.pos);
+        !self.at_end(i) && (crate::parse::chars::is_id_first(self.at(i)) || self.at(i) == crate::parse::chars::ID_BEGIN_ESCAPE)
+    }
+
+    /// `moduleIdent`: a module name, the import of it with the modifiers read, and the whitespace after it.
+    fn module_ident(&mut self) {
+        use crate::parse::chars::{ID_BEGIN_ESCAPE, ID_END_ESCAPE, is_id_first, is_id_rest};
+        let mut parts: Vec<String> = Vec::new();
+        loop {
+            let i = self.pos;
+            if self.at_end(i) { return self.fail("unexpected end of input"); }
+            let c = self.at(i);
+            if c == ID_BEGIN_ESCAPE {
+                let start = self.next_pos(i);
+                let Some(len) = self.input[start..].find(ID_END_ESCAPE) else {
+                    self.pos = self.input.len();
+                    return self.fail("unterminated identifier escape");
+                };
+                // As `Name.toString` writes the component: escaped only when it is no identifier.
+                let part = &self.input[start..start + len];
+                let plain = part.chars().next().is_some_and(is_id_first) && part.chars().skip(1).all(is_id_rest);
+                parts.push(if plain { part.to_owned() } else { format!("«{part}»") });
+                self.pos = self.next_pos(start + len);
+            } else if is_id_first(c) {
+                let mut j = self.next_pos(i);
+                while !self.at_end(j) && is_id_rest(self.at(j)) { j = self.next_pos(j); }
+                parts.push(self.input[i..j].to_owned());
+                self.pos = j;
+            } else {
+                return self.fail("expected identifier");
+            }
+            if !self.id_cont() { break; }
+            self.pos = self.next_pos(self.pos);
+        }
+        self.imports.push(Import { module: parts.join("."), import_all: self.import_all, is_exported: self.is_exported, is_meta: self.is_meta });
+        self.whitespace();
+        (self.is_meta, self.import_all, self.is_exported) = (false, false, !self.is_module);
+    }
+
+    /// A modifier keyword `k`, which only a module's imports may have.
+    fn modifier(&mut self, k: &str) -> bool {
+        let present = self.keyword(k);
+        if present && !self.is_module { self.bad_modifier = true; }
+        present
+    }
+
+    /// `ParseImports.main`.
+    fn header(&mut self) {
+        self.is_module = self.keyword("module");
+        self.is_exported = !self.is_module;
+        if self.error.is_some() { return; }
+        let prelude = self.keyword("prelude");
+        if self.error.is_some() { return; }
+        if !prelude {
+            for meta in [false, true] {
+                self.imports.push(Import { module: "Init".into(), import_all: false, is_exported: true, is_meta: meta });
+            }
+        }
+        // `manyImports (atomic (public? meta? "import") >> all? >> moduleIdent)`.
+        loop {
+            let start = self.pos;
+            let public = self.modifier("public");
+            if public { self.is_exported = true; }
+            let meta = self.error.is_none() && self.modifier("meta");
+            if meta { self.is_meta = true; }
+            if self.error.is_none() && !self.keyword("import") {
+                if self.error.is_none() { self.fail("`import` expected"); }
+            }
+            if self.error.is_some() {
+                // `atomic`: the modifiers' and keyword's failure leaves the position where it was.
+                self.pos = start;
+            } else {
+                if self.modifier("all") { self.import_all = true; }
+                if self.error.is_none() { self.module_ident(); }
+            }
+            if self.error.is_some() {
+                if self.pos == start { self.error = None; self.bad_modifier = false; }
+                return;
+            }
+            if self.bad_modifier {
+                self.pos = start;
+                self.bad_modifier = false;
+                return self.fail("cannot use 'public', 'meta', or 'all' without 'module'");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_imports;
+
+    fn imports(input: &str) -> (bool, Vec<(String, String)>) {
+        let (module, is) = parse_imports(input).unwrap_or_else(|e| panic!("{e:?}"));
+        (module, is.iter().map(|i| (i.module.clone(), i.flags())).collect())
+    }
+
+    #[test]
+    fn headers() {
+        let init = || vec![("Init".to_owned(), "p".to_owned()), ("Init".to_owned(), "pm".to_owned())];
+        let with = |more: &[(&str, &str)]| init().into_iter().chain(more.iter().map(|(m, f)| (m.to_string(), f.to_string()))).collect::<Vec<_>>();
+        assert_eq!(imports("import Lean\nimport Lake.DSL\n\ndef x := 1"), (false, with(&[("Lean", "p"), ("Lake.DSL", "p")])));
+        assert_eq!(imports("prelude\nimport Init.Core"), (false, vec![("Init.Core".into(), "p".into())]));
+        assert_eq!(imports("module\n\npublic import A\nmeta import B.«c d»\nimport all C\npublic meta import «D»"),
+            (true, with(&[("A", "p"), ("B.«c d»", "m"), ("C", "a"), ("D", "pm")])));
+        assert_eq!(imports("/- a /- nested -/ comment -/ -- line\nimport A /-- doc -/ def f := 1"), (false, with(&[("A", "p")])));
+        assert_eq!(imports("/-! A module doc. -/\nimport A"), (false, init()));
+    }
+
+    #[test]
+    fn header_errors() {
+        assert_eq!(parse_imports("public import A").unwrap_err().1, "cannot use 'public', 'meta', or 'all' without 'module'");
+        assert_eq!(parse_imports("/- open").unwrap_err().1, "unterminated comment");
+        assert_eq!(parse_imports("import\tA").unwrap_err().1, "tabs are not allowed; please configure your editor to expand them");
+        assert_eq!(parse_imports("import 1").unwrap_err().1, "expected identifier");
     }
 }

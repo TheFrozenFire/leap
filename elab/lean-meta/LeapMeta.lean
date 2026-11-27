@@ -969,11 +969,26 @@ def optionLiteral? : DataValue → Option String
   | .ofString s => some s.quote
   | _ => none
 
+/-- The fields a command callback transfers to the native scope stack. -/
+structure ScopeParts where
+  header : String
+  opts : Options
+  changes : Array (String × String)
+  currNamespace : Name
+  openDecls : List OpenDecl
+  levelNames : List Name
+  varDecls : Array Syntax
+  varUIds : Array Name
+  includedVars : List Name
+  omittedVars : List Name
+  isNoncomputable : Bool
+  isPublic : Bool
+  isMeta : Bool
+  expose : Bool
+
 /-- The scope carries its typed options across command callbacks. The literal projection is only for
 native option readers, which start at the project's settings. -/
-def scopeParts (base : Options) (s : Command.Scope) : IO
-    (String × (Options × Array (String × String)) × Name × List OpenDecl × List Name × Array Syntax × Array Name × List Name ×
-      List Name × Bool × Bool × Bool × Bool) := do
+def scopeParts (base : Options) (s : Command.Scope) : IO ScopeParts := do
   let mut changes := #[]
   for (k, v) in s.opts do
     if base.find? k != some v then
@@ -983,9 +998,12 @@ def scopeParts (base : Options) (s : Command.Scope) : IO
     unless s.opts.contains k do
       if let some literal := optionLiteral? (← getOptionDecl k).defValue then
         changes := changes.push (k.toString, literal)
-  return (s.header, (s.opts, changes), s.currNamespace, s.openDecls, s.levelNames, s.varDecls.map (·.raw), s.varUIds, s.includedVars,
-    s.omittedVars, s.isNoncomputable, s.isPublic, s.isMeta,
-    s.attrs.any fun a => a matches `(Parser.Term.attrInstance| expose))
+  return {
+    header := s.header, opts := s.opts, changes := changes, currNamespace := s.currNamespace,
+    openDecls := s.openDecls, levelNames := s.levelNames, varDecls := s.varDecls.map (·.raw),
+    varUIds := s.varUIds, includedVars := s.includedVars, omittedVars := s.omittedVars,
+    isNoncomputable := s.isNoncomputable, isPublic := s.isPublic, isMeta := s.isMeta,
+    expose := s.attrs.any fun a => a matches `(Parser.Term.attrInstance| expose) }
 
 /-- `FrameSpec`'s constructor, which the native elaborator calls. -/
 def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
@@ -2156,13 +2174,39 @@ def parserInfoParts (p : Parser) : FirstTokens × List Token × Array SyntaxNode
   (p.info.firstTokens, p.info.collectTokens [], (p.info.collectKinds {}).foldl (fun ks k _ => ks.push k) #[])
 
 open Parser in
+/-- The parser aliases registered by initializers, with the information used by syntax elaboration. -/
+def parserAliasEntries (aliases : @& AliasTable Parser) :
+    IO (Array (Name × Nat × Name × Option Name × Option Nat × Bool)) := do
+  let kinds ← parserAlias2kindRef.get
+  let infos ← parserAliases2infoRef.get
+  return aliases.foldl (init := #[]) fun entries name value =>
+    let arity := match value with | .const _ => 0 | .unary _ => 1 | .binary _ => 2
+    let info := (infos.find? name).getD {}
+    entries.push (name, arity, info.declName, kinds.find? name, info.stackSz?, info.autoGroupArgs)
+
+open Parser in
+/-- Apply the parser value installed by an initializer. -/
+def applyParserAlias (name : Name) (args : Array Parser) : IO Parser := do
+  match args.size with
+  | 0 => getConstAlias parserAliasesRef name
+  | 1 => return (← getUnaryAlias parserAliasesRef name) args[0]!
+  | 2 => return (← getBinaryAlias parserAliasesRef name) args[0]! args[1]!
+  | _ => throw <| IO.userError "invalid parser alias arity"
+
+open Parser in
 /-- The parser function of the meta layer's native parser `id` (replaced by the meta layer). -/
 @[noinline] opaque nativeParserFn (id : Nat) (c : ParserContext) (s : ParserState) : ParserState := s
 
 open Parser in
-/-- The meta layer's native parser `id`, with the default info. -/
-def nativeParser (id : Nat) : Parser :=
-  { fn := nativeParserFn id }
+/-- The meta layer's native parser `id` and its registration information. -/
+def nativeParser (id : Nat) (parts : Option (FirstTokens × List Token × Array SyntaxNodeKind)) : Parser :=
+  let info := match parts with
+    | none => {}
+    | some (firstTokens, tokens, kinds) => {
+      firstTokens
+      collectTokens := (tokens ++ ·)
+      collectKinds := fun ks => kinds.foldl (fun ks kind => ks.insert kind) ks }
+  { info, fn := nativeParserFn id }
 
 /-- The module's stateful linters' states after its last command (`Command.State.prevLinterStates`) and its code quality
 entry tasks so far (`Command.State.codeQualityEntryTasks`), which its linters update and its commands read, a guarded
@@ -4423,6 +4467,21 @@ def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
           logMessage { fileName := ← getFileName, severity := .information
                        pos := (← getFileMap).toPosition (stx.getPos?.getD 0), data }) stx
   return result.map fun (env, _, infos, scopes) => (env, s.nextMacroScope, infos, scopes)
+
+/-- The messages Lean's header processing logs once the imports of the module's header `header` are loaded
+(`processHeaderCore`): an import of a deprecated module (`checkDeprecatedImports`) and a module name some operating
+system cannot have as a file name (`checkModuleNamePortability`). -/
+def runHeaderChecks (s : FrameSpec) (header : Syntax) :
+    IO (Option (Environment × Nat × Array InfoTree × Option (List Command.Scope))) :=
+  runCommand s (fun header => do
+    let env ← getEnv
+    let header : HeaderSyntax := ⟨header⟩
+    let inputCtx := Parser.mkInputContext (← getFileMap).source (← getFileName)
+    let opts ← getOptions
+    let messages := checkDeprecatedImports env header.imports opts inputCtx header.startPos (← get).messages
+      (headerStx? := some header)
+    let messages := checkModuleNamePortability env.mainModule inputCtx header.startPos messages
+    modify fun st => { st with messages }) header
 
 /-- Lean's linters for elaborating a module whose environment is `env`, as a `lean` process elaborating it has
 them: Lean's own (builtin) ones and those its imports declare. -/

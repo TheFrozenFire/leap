@@ -316,7 +316,7 @@ impl<H: Host> Descr<'_, H> {
             0 => {}
             _ => return Err(format!("ambiguous parser {}", self.h.st_ref().names.display(id)).into()),
         }
-        if self.h.alias(erased).is_some() {
+        if self.h.alias(erased).is_some_and(|alias| alias.resolves_name) {
             return Ok(Res::Alias);
         }
         Err(format!("unknown parser declaration/category/alias `{}`", self.h.st_ref().names.display(erased)).into())

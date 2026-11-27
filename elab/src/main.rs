@@ -1,6 +1,7 @@
 use leap_elab::artifact;
 mod build;
 mod cli;
+mod launch;
 mod shared;
 mod elab;
 mod env;
@@ -52,7 +53,7 @@ fn command() {
         Some("kernel-worker") => kernel::worker::serve(),
         Some("native-env") => elab::lean_meta::native_env(&args[2..]),
         Some("tactic-dump") => {
-            // tactic-dump PROJECT DEPS EXPORT META PARSE OUT MODULE START END [--parser-bootstrap EXPORT] [TRACE…]:
+            // tactic-dump PROJECT DEPS EXPORT META PARSE OUT MODULE START END [--parser-bootstrap SET] [TRACE…]:
             // MODULE's tactic trace in a build of MODULE and the project modules it imports over the dependency set DEPS.
             lean_rt::obj::prepare_file_build_allocator();
             let p = |i: usize| std::path::Path::new(&args[i]);
@@ -62,13 +63,13 @@ fn command() {
             };
             tactic_dump::init(&build::layout::source(p(2), &args[8]), p(7), args[9].parse().expect("START"), args[10].parse().expect("END"), traces);
             let targets = build::Targets { only: args[8..9].to_vec(), parser_bootstrap: bootstrap, lake_workspace: None, toolchain: false,
-                header_references: false, run_main: None };
+                header_references: false, run_main: None, app_path: None };
             let (inputs, _) = build::Inputs::parse(&args[2..]);
             build::driver::build(&inputs, p(7), &targets);
         }
-        Some("run-main") => {
-            // run-main SET MODULE [ARG…]: MODULE's `main` run from the dependency set SET (cli.rs).
-            std::process::exit(cli::run_main(std::path::Path::new(&args[2]), &args[3], &args[4..]));
+        Some("run-program") => {
+            // run-program EXECUTABLE [ARG…]: the program executable run (`launch::run_program`).
+            std::process::exit(launch::run_program(std::path::Path::new(&args[2]), &args[3..]));
         }
         Some("measure-memory") => {
             assert!(args.len() >= 4, "measure-memory OUT PROGRAM [ARG…]");

@@ -58,7 +58,7 @@ impl<C: Core> Elab<C> {
             // `realizeConst` adds it in a context of its own: the declaration's name generator does not move.
             let idx = self.aux_name_idx;
             self.branch_decls.insert(name);
-            self.push_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone }, None, None);
+            self.push_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_, partial: false, kernel_replacement: None, all: crate::env::Block::Alone }, None, None);
             self.aux_name_idx = idx;
         } else {
             self.publish_realized_const(c, exported)?;
@@ -541,9 +541,10 @@ impl<C: Core> Elab<C> {
         let saved = self.save_elab();
         let mv = self.m.new_mvar(goal, crate::meta::MKind::SyntheticOpaque);
         let g = self.mvar_id(mv);
-        if self.eqn_proof_go(g, Some(c))?.is_some() {
+        if let Some(failed) = self.eqn_proof_go(g, Some(c))? {
+            let error = self.msg(crate::md!["no progress at goal\n", crate::meta::msg_data::MsgData::Goal(failed)]);
             self.restore_elab(&saved);
-            return Ok(None);
+            return Err(crate::meta::Ex::Error(error));
         }
         self.m.set_lctx(rec_ctx);
         let p2 = self.m.instantiate_mvars(mv);

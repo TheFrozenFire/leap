@@ -55,7 +55,9 @@ impl Published {
             if DELTA && o == prior { continue; }
             let rc = unsafe { ref_count(o) };
             if rc == 0 && (images.contains(o as usize) || persistent.contains(o as usize)) { continue; }
-            if rc > 1 && self.nodes.contains(&o) { continue; }
+            // The index owns a reference to each node, so an indexed node is never exclusive: its count is above 1, or
+            // negative for one shared between threads (as a value published through a shared reference is).
+            if rc != 1 && self.nodes.contains(&o) { continue; }
             // Only the certification walk reads these slices. The root owns every visited edge.
             let (fields, count) = unsafe {
                 match tag(o) {
@@ -102,7 +104,7 @@ impl Published {
                 persistent.insert(s.0 as usize);
                 return false;
             }
-            if ref_count(s.0) == 1 { dead.push(s.0); }
+            if index_only(s.0) { dead.push(s.0); }
             true
         });
         let mut fields = Vec::new();
@@ -113,11 +115,17 @@ impl Published {
                 // Only indexed children remain alive after the parent is dropped.
                 fields.retain(|p| self.nodes.contains(p));
                 drop(root);
-                dead.extend(fields.iter().copied().filter(|&p| unsafe { ref_count(p) == 1 }));
+                dead.extend(fields.iter().copied().filter(|&p| unsafe { index_only(p) }));
             }
         }
         self.live_after_sweep = self.nodes.len();
     }
+}
+
+/// Whether only the index's reference keeps `o` (an indexed node): a count of 1, or -1 for a node shared between
+/// threads.
+unsafe fn index_only(o: O) -> bool {
+    matches!(unsafe { ref_count(o) }, 1 | -1)
 }
 
 enum Shape {
@@ -127,6 +135,8 @@ enum Shape {
     Array,
     Closure,
     Cell,
+    Task { convert: bool },
+    Promise,
     Extensions,
 }
 
@@ -284,7 +294,7 @@ impl Objects {
                     if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.nodes.contains(&o) {
                         continue;
                     }
-                    if o == prior {
+                    if o == prior && unsafe { !matches!(tag(o), TASK | PROMISE) } {
                         // A shared published subtree may still contain mutable cells.
                         inc(o);
                         values.insert(State::retain(o), (o, false));
@@ -339,7 +349,32 @@ impl Objects {
                                 for i in 0..closure_fixed(o) { children.push(*closure_args(o).add(i)); }
                                 Shape::Closure
                             }
-                            PROMISE | TASK => Shape::Plain,
+                            PROMISE => {
+                                children.push(*cell_val(o));
+                                inc(o);
+                                values.insert(State::retain(o), (o, false));
+                                Shape::Promise
+                            }
+                            TASK => {
+                                let result = task_result(o);
+                                if result.is_null() {
+                                    inc(o);
+                                    values.insert(State::retain(o), (o, false));
+                                    continue;
+                                }
+                                let convert = !task_result_converted(o);
+                                if !convert && task_result_stable(o) {
+                                    Shape::Plain
+                                } else {
+                                    if convert {
+                                        assert_eq!(task_owner(o), rt.tasks.owner_id(), "an unpublished task belongs to this runtime");
+                                    }
+                                    children.push(result);
+                                    inc(o);
+                                    values.insert(State::retain(o), (o, false));
+                                    Shape::Task { convert }
+                                }
+                            }
                             REF | THUNK if ref_count(o) <= 0 => Shape::Plain,
                             REF | THUNK => {
                                 children.extend([*cell_val(o), *cell_fun(o)]);
@@ -371,7 +406,7 @@ impl Objects {
                 node.shell = values[&o].0;
                 // Mutable cells already have their identity in the value table.
                 if matches!(node.shape, Shape::Cell) { node.shell = std::ptr::null_mut(); }
-                let mut stable = !matches!(node.shape, Shape::Cell | Shape::Extensions);
+                let mut stable = !matches!(node.shape, Shape::Cell | Shape::Promise | Shape::Extensions);
                 let mut unchanged = true;
                 for child in &mut node.children {
                     let (converted, immutable) = value(*child, &values);
@@ -381,7 +416,7 @@ impl Objects {
                 }
                 let children = &node.children;
                 // Immutable nodes need a shell only when a child changes or a cycle needs its address.
-                if node.shell.is_null() && !(unchanged && stable)
+                if node.shell.is_null() && !unchanged
                     && matches!(node.shape, Shape::Ctor | Shape::Array | Shape::Closure) {
                     node.shell = shell(o);
                     *values.get_mut(&o).unwrap() = (node.shell, false);
@@ -407,11 +442,20 @@ impl Objects {
                             inc(o);
                             o
                         }
+                        Shape::Task { convert } => {
+                            if convert {
+                                task_convert_local_result(o, rt.tasks.owner_id(), children[0], stable);
+                            } else {
+                                assert_eq!(task_result(o), children[0], "a shared task's result has lasting children");
+                            }
+                            inc(o); o
+                        }
+                        Shape::Promise => { inc(o); o }
                         Shape::Extensions => {
                             super::super::env::own_extension_version(rt, self, o)?;
                             inc(o); o
                         }
-                        _ if unchanged && stable => { inc(o); o }
+                        _ if unchanged && (stable || node.shell.is_null()) => { inc(o); o }
                         Shape::Ctor => {
                             let copy = node.shell; inc(copy);
                             for (i, &child) in children.iter().enumerate() {
@@ -493,6 +537,36 @@ mod tests {
     }
 
     #[test]
+    fn publication_skips_and_collects_thread_shared_certified_subtrees() {
+        let mut published = Published::default();
+        let mut images = super::super::ImageRanges::default();
+        let mut persistent = super::super::persistent::Persistent::default();
+        unsafe {
+            let sub = alloc_ctor(0, 1, 0);
+            ctor_set(sub, 0, bx(0));
+            let first = alloc_ctor(0, 1, 0);
+            ctor_set(first, 0, sub);
+            mark_mt(first);
+            assert!(ref_count(sub) < 0);
+            assert!(published.immutable::<false>(first, bx(0), &mut images, &mut persistent));
+            assert!(published.nodes.contains(&sub));
+            // A later root sharing the certified subtree does not walk it again: were it walked, the cell put under it
+            // here would make the root mutable.
+            ctor_set(sub, 0, alloc_cell(REF, bx(0), bx(0)));
+            inc(sub);
+            let second = alloc_ctor(0, 1, 0);
+            ctor_set(second, 0, sub);
+            mark_mt(second);
+            assert!(published.immutable::<false>(second, bx(0), &mut images, &mut persistent));
+            // Once only the index holds them, they are released.
+            dec(first);
+            dec(second);
+            published.collect(&mut persistent);
+            assert!(published.nodes.is_empty());
+        }
+    }
+
+    #[test]
     fn publication_reuses_unindexed_children_of_its_predecessor() {
         let mut published = Published::default();
         let mut images = super::super::ImageRanges::default();
@@ -508,6 +582,39 @@ mod tests {
             assert!(!published.nodes.contains(&address));
             assert!(published.nodes.contains(&next.borrow().raw()));
         }
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn unchanged_unstable_compound_reuses_its_pointer_and_revisits_its_cell() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.set_test_elab(&mut elab);
+            let rt = &mut layer.rt;
+            let mut objects = Objects::default();
+            unsafe {
+                let cell = alloc_cell(REF, bx(0), bx(0));
+                let graph = alloc_ctor(0, 1, 0);
+                ctor_set(graph, 0, cell);
+                let first = copy(&mut objects, rt, graph).unwrap();
+                let second = copy(&mut objects, rt, first).unwrap();
+                assert_eq!((first, second), (graph, graph));
+
+                let term = rt.elab().m.st().nat_lit(19);
+                *cell_val(cell) = expr(&mut rt.host, term).into_raw();
+                set_cell_context(cell, 17);
+                let third = copy(&mut objects, rt, graph).unwrap();
+                assert_eq!(third, graph);
+                assert_eq!(cell_context(cell), ESCAPED_CONTEXT);
+                assert_eq!(tag(*cell_val(cell)), EXTERNAL);
+                assert_eq!(super::super::handle_kind(*cell_val(cell)), K_EXPR);
+                dec(third); dec(second); dec(first); dec(graph);
+            }
+            rt.host.set_test_elab(std::ptr::null_mut());
+        }).unwrap().join().unwrap();
     }
 
     #[test]

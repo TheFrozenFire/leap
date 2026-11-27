@@ -121,12 +121,20 @@ impl<C: Core> Elab<C> {
         self.reset();
         let vars = self.scope.vars.clone();
         let lctx = self.m.lctx();
-        let _ = self.with_exporting(self.scope.public, |me| me.elab_section_vars(&vars, vars.len()));
+        let messages = self.messages.clone();
+        // `runTermElabM`'s universe names: the scope's.
+        let level_names = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
+        if self.with_exporting(self.scope.public, |me| me.elab_section_vars(&vars, vars.len())).is_err() {
+            self.messages = messages;
+        }
+        self.level_names = level_names;
         self.m.set_lctx(lctx);
         self.reset();
         self.m.set_hidden(&[]);
         self.decl_name = name;
+        let public = self.module_file && c.arg(0).arg(2).has_atom("public");
         self.with_example_env(|me| {
+            me.set_exporting(public);
             let vars = me.scope.vars.clone();
             let r = me.elab_declaration(&c, &vars);
             me.file_declaration_add(std::slice::from_ref(&c), &[name], &[true], r).map(|()| me.log_goals_accomplished_fork())

@@ -1,5 +1,5 @@
 //! Weak head normalization (Lean's `WHNF.lean`).
-use super::{Meta, Transparency as T, R};
+use super::{ErrMsg, Ex, LeanThrow, Meta, Msg, Transparency as T, R};
 use crate::env::{Hints, Kind};
 use crate::expr::{E, Expr, ProjIndex};
 use crate::info::Red;
@@ -882,16 +882,27 @@ impl Meta {
     }
 
     fn unfold_definition_core(&mut self, e: Expr, ignore_transparency: bool) -> R<Option<Expr>> {
-        // With `ignoreTransparency`, any definition or theorem (Lean's `env.find?` and `hasValue`).
-        let unfoldable = |me: &mut Self, c: Name| if ignore_transparency { matches!(me.find(c).map(|k| &k.kind), Some(Kind::Def { .. } | Kind::Thm { .. })) } else { me.unfoldable_value(c).is_some() };
         match self.st.get(e) {
             E::App(..) => {
                 let f = self.st.app_fn(e);
                 let E::Const(c, us) = self.st.get(f) else { return Ok(None) };
-                if !unfoldable(self, c) {
-                    if ignore_transparency && self.opts.diagnostics && matches!(self.const_kind(c), Some(Kind::Axiom)) {
-                        self.record_unfold_axiom(c);
+                // `matchConstAux` uses `getUnfoldableConst?` for applications, which throws on a missing head.
+                // With `ignoreTransparency` it instead uses the optional environment lookup.
+                let unfoldable = match self.find(c).map(|decl| &decl.kind) {
+                    None if !ignore_transparency => {
+                        let text = format!("Unknown constant `{}`", self.st.names.display(c));
+                        let msg = Msg::Throw { lean: LeanThrow::UnknownConstant(c), args: Vec::new() };
+                        return Err(Ex::Error(ErrMsg::deferred_throw(text, msg)));
                     }
+                    Some(Kind::Def { .. }) => ignore_transparency || self.can_unfold_name(c),
+                    Some(Kind::Thm { .. }) => ignore_transparency,
+                    Some(Kind::Axiom) if ignore_transparency => {
+                        self.record_unfold_axiom(c);
+                        false
+                    }
+                    _ => false,
+                };
+                if !unfoldable {
                     if matches!(self.transparency, T::Instances | T::Implicit) {
                         return self.unfold_proj_inst(e);
                     }
@@ -936,7 +947,12 @@ impl Meta {
                 Ok(Some(r))
             }
             E::Const(c, us) => {
-                if !unfoldable(self, c) {
+                let unfoldable = if ignore_transparency {
+                    matches!(self.find(c).map(|decl| &decl.kind), Some(Kind::Def { .. } | Kind::Thm { .. }))
+                } else {
+                    self.unfoldable_value(c).is_some()
+                };
+                if !unfoldable {
                     if self.opts.diagnostics && matches!(self.const_kind(c), Some(Kind::Axiom)) {
                         self.record_unfold_axiom(c);
                     }
@@ -963,7 +979,7 @@ impl Meta {
         }
         let n = self.st.names.str(c, "_sunfold");
         // The declaration's own `_sunfold` shadows the hidden stock one.
-        let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen(n).is_some())).then_some(n);
+        let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen::<false>(n).is_some())).then_some(n);
         self.caches.sunfold.insert(c, r);
         r
     }
@@ -1631,6 +1647,11 @@ mod tests {
             kind: Kind::Rec { all: vec![induct], nparams: 0, nindices: 0, nmotives: 1, nminors: 1,
                 rules: vec![crate::env::RecRule { ctor, nfields: 1, rhs }], k: false },
         });
+        // The major premise applies a declared constructor: whnf refuses an application of a missing constant.
+        m.env.push(crate::env::Const {
+            name: ctor, lparams: vec![], ty, unsafe_: false,
+            kind: Kind::Ctor { induct, cidx: 0, nparams: 0, nfields: 1 },
+        });
         let mk = m.st.cnst(ctor, &[]);
         let major = m.st.app(mk, x);
         let branch_name = m.n("branch");
@@ -1920,4 +1941,18 @@ mod tests {
         assert_eq!(m.whnf(app).unwrap(), arg);
     }
 
+    #[test]
+    fn whnf_throws_for_an_applied_unknown_constant() {
+        let (mut m, x) = nat_variable();
+        let name = m.n("unknown");
+        let function = m.st.cnst(name, &[]);
+        let application = m.st.app(function, x);
+
+        assert_eq!(m.whnf(function).unwrap(), function);
+        assert_eq!(m.unfold_definition_any(application).unwrap(), None);
+        let Err(Ex::Error(error)) = m.whnf(application) else {
+            panic!("whnf should reject an application of an unknown constant");
+        };
+        assert!(matches!(error.deferred(), Some(Msg::Throw { lean: LeanThrow::UnknownConstant(n), .. }) if *n == name));
+    }
 }

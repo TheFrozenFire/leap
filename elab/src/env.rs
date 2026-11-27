@@ -9,6 +9,13 @@ use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicPtr, Ordering};
 mod index;
 
+/// The environment in which an inductive declaration installs the kernel's generated nested recursors.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NestedRecursors {
+    Elaborator,
+    Kernel,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hints {
     Opaque,
@@ -436,6 +443,8 @@ pub struct Env {
     /// Every constant of a name that modules outside each other's import closures both define (Lean allows that),
     /// in the order they were added; the index has the one the current module sees.
     repeated: rustc_hash::FxHashMap<Name, Vec<u32>>,
+    /// Local installations kept by the kernel but absent from the declaring module's elaboration environment.
+    kernel_only: rustc_hash::FxHashSet<usize>,
 }
 
 impl Env {
@@ -455,8 +464,22 @@ impl Env {
         }
         let index_base = Arc::new(IndexBase::Constants(consts.len()));
         Env { imported: Arc::default(), consts: consts.into_iter().collect(), index, index_base, wf: Default::default(),
-            structural: Default::default(), revisions: MapVec::default(), revision: 0, last_walk: None, repeated }
+            structural: Default::default(), revisions: MapVec::default(), revision: 0, last_walk: None, repeated,
+            kernel_only: Default::default() }
     }
+
+    pub(crate) fn mark_kernel_only(&mut self, i: usize) {
+        self.kernel_only.insert(i);
+    }
+
+    pub(crate) fn is_kernel_only(&self, i: usize) -> bool {
+        self.has_kernel_only() && self.kernel_only.contains(&i)
+    }
+
+    pub(crate) fn has_kernel_only(&self) -> bool {
+        !self.kernel_only.is_empty()
+    }
+
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
     pub fn push(&mut self, c: Const) -> usize {
@@ -1137,7 +1160,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     let env = Env { imported: Arc::new(ImportedConstants::read(const_records(dir))), consts: LocalConstants::default(),
         index, index_base: Arc::new(IndexBase::File(index_file)), wf: read_wf(dir).expect("wf.bin").into(),
         structural: read_structural(dir).expect("structural.bin").into(), revisions: MapVec::default(),
-        revision: 0, last_walk: None, repeated: Default::default() };
+        revision: 0, last_walk: None, repeated: Default::default(), kernel_only: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
 
