@@ -2036,6 +2036,12 @@ fn extra_mod_uses_of_ext_iff_scripts() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_ext_iff_script.lean"))]);
 }
 
+/// `unfold` records the `eq_def` it rewrote with, as `Simp.tryTheorem?` does.
+#[test]
+fn extra_mod_uses_of_unfold_equations() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_unfold_eq_def.lean"))]);
+}
+
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
 /// metavariable occurs (grind's pointer-keyed tables rely on it).
 #[test]

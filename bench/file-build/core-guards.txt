@@ -1,8 +1,7 @@
-# Lean core's guard modules (guard-run.sh), one per line, each built with its import closure from source on own imports
-# by `dependencies.py core`: Init and Std modules in the areas that keep regressing (equation lemmas, structure
-# instances, deriving, simprocs and simp sets, grind, realized declarations, tactic macros under namespaces), about 330
-# modules. Lean and Mathlib modules are the frequent lanes' (validation of each main head, and the Mathlib check with
-# its bisection).
+# Lean core's guard modules, one per line, each built with its import closure on own imports by validation's selfhost
+# part (validate-part.sh) for each main head, over the toolchain leap builds: Init and Std modules in the areas that
+# keep regressing (equation lemmas, structure instances, deriving, simprocs and simp sets, grind, realized
+# declarations, tactic macros under namespaces), about 350 modules with their closures.
 Init.Data.List.TakeDrop
 Init.Data.Array.Lemmas
 Init.Data.Rat.Basic
