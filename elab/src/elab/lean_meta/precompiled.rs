@@ -8,7 +8,9 @@ use super::{MetaHost, NativeMode, cache_dir, native_mode};
 use crate::core::Core;
 use lean_rt::interp::Rt;
 use lean_rt::native::ModuleSource;
-use lean_rt::obj::{O, array_get, array_size};
+use lean_rt::obj::{Any, O, Ref};
+use lean_rt::view::Array;
+use lean_rt::views::Name;
 use rustc_hash::FxHashSet;
 use std::cell::RefCell;
 
@@ -26,7 +28,7 @@ pub fn set_precompiled(modules: impl IntoIterator<Item = String>) {
 
 /// Give the runtime the native code of build module `module`, of IR declarations `decls` (an array, borrowed), when
 /// Lake precompiles it.
-pub(super) fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: O, decls: O, content: [u8; 32]) {
+pub(super) fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref<'_, Name>, decls: Ref<'_, Array<Any>>, content: [u8; 32]) {
     if PRECOMPILED.with(|p| p.borrow().contains(module)) { install(rt, module, name, decls, content); }
 }
 
@@ -40,7 +42,7 @@ pub(super) fn stock_precompiled(olean: &std::path::Path, module: &str) -> bool {
 
 /// Give the runtime the native code of module `module`, of IR declarations `decls` (an array, borrowed) in entries of
 /// content hash `content`: once per process, building its library first when no process has.
-pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: O, decls: O, content: [u8; 32]) {
+pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref<'_, Name>, decls: Ref<'_, Array<Any>>, content: [u8; 32]) {
     let Some(toolchain) = rt.host.native_lib.clone() else { return };
     if native_mode() == NativeMode::Off || LOADED.with(|l| l.borrow().contains(module)) { return; }
     LOADED.with(|l| l.borrow_mut().insert(module.to_string()));
@@ -53,8 +55,8 @@ pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: O, 
     if !lean_native::used(&lib) {
         // The compile's own instructions are this thread's; its tools' (opt, llc, the linker) are charged with them.
         let (tree, own) = (crate::instr::ProcessTree::start(), crate::instr::raw());
-        let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|i| unsafe { array_get(decls, i) }).collect();
-        let code = lean_native::module_code(name, &decls, rt.not_from_ir().into_iter().collect());
+        let decls: Vec<O> = decls.iter().map(Ref::raw).collect();
+        let code = lean_native::module_code(name.raw(), &decls, rt.not_from_ir().into_iter().collect());
         std::fs::create_dir_all(lib.parent().expect("the precompiled libraries' directory"))
             .unwrap_or_else(|e| panic!("{}: {e}", lib.display()));
         lean_native::build_module(&code, &dir, &lib).unwrap_or_else(|e| panic!("native code for {module}: {e}"));
@@ -65,7 +67,7 @@ pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: O, 
                 (crate::instr::raw() - own) as f64 / 1e9, tools as f64 / 1e9);
         }
     }
-    let loaded = rt.load_native(&lib, &mut |n| (lean_rt::name::name_string(n) == module).then_some(ModuleSource::Declarations))
+    let loaded = rt.load_native(&lib, &mut |n| (n.to_string() == module).then_some(ModuleSource::Declarations))
         .unwrap_or_else(|e| panic!("native code for {module}: {e}"));
     if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
         eprintln!("[native] {module} (precompiled): {} functions installed at load", loaded.functions);
