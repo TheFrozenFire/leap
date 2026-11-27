@@ -1326,6 +1326,13 @@ impl<'a, T> Ref<'a, T> {
         inc(self.0);
         Obj(self.0, std::marker::PhantomData)
     }
+    /// A fresh exclusive copy of a borrowed constructor, sharing its fields.
+    #[inline(always)]
+    pub fn copy_ctor(self) -> Obj<T> {
+        assert!(!is_scalar(self.0) && unsafe { tag(self.0) } <= MAX_CTOR_TAG,
+            "copying a borrowed constructor of another object kind");
+        Obj(unsafe { copy_ctor(self.0) }, std::marker::PhantomData)
+    }
     /// The same value, its Lean type forgotten.
     #[inline(always)]
     pub fn erase(self) -> Ref<'a> {
@@ -1753,6 +1760,25 @@ mod tests {
         drop(copy);
         unsafe { assert_eq!((*child_raw).rc, 2) };
         drop(original);
+        unsafe { assert_eq!((*child_raw).rc, 1) };
+    }
+
+    #[test]
+    fn borrowed_constructor_copy_keeps_the_source_count_and_owns_its_fields() {
+        let child = Obj::ctor(0, [], 0);
+        let parent = Obj::ctor(0, [child.clone()], 0);
+        let original_raw = parent.borrow().raw();
+        let child_raw = child.borrow().raw();
+        let copy = parent.borrow().copy_ctor();
+        unsafe {
+            assert_eq!((*original_raw).rc, 1);
+            assert_eq!((*child_raw).rc, 3);
+        }
+        assert_ne!(copy.borrow().raw(), original_raw);
+        assert!(copy.is_exclusive());
+        drop(copy);
+        unsafe { assert_eq!((*child_raw).rc, 2) };
+        drop(parent);
         unsafe { assert_eq!((*child_raw).rc, 1) };
     }
 
