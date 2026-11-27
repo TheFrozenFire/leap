@@ -45,7 +45,7 @@ impl<C: Core> Elab<C> {
                     sep.push(d.clone());
                 } else {
                     let e = self.elab(&d.arg(1), None)?;
-                    let es = self.expr_syntax(e);
+                    let es = self.expr_to_syntax(e)?;
                     sep.push(Syntax::node(d.kind(), vec![d.arg(0), es]));
                 }
             }
@@ -208,7 +208,6 @@ impl<C: Core> Elab<C> {
                 let els = e.set_arg(3, rhs);
                 let alts = Syntax::node(alts.kind(), vec![me.null(new_alts), els]);
                 let term = Syntax::node(me.k.match_expr, vec![Syntax::atom("match_expr"), discr.clone(), Syntax::atom("with"), alts]);
-                let term = me.expand_term_macros(&term)?;
                 let mg = me.monad_app(ctx, ctx.block_ty)?;
                 me.elab(&term, Some(mg))
             })
@@ -235,11 +234,7 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let discrs = self.with_synthesize(|me| me.do_match_discrs(discr_stxs))?;
             let mut alts = alts.to_vec();
-            for alt in &mut alts {
-                for p in &mut alt.patterns {
-                    *p = self.expand_term_macros(p)?;
-                }
-            }
+            self.expand_match_patterns(&mut alts)?;
             let mg = self.monad_app(ctx, ctx.block_ty)?;
             let mt = self.dep_match_motive(&discrs, mg)?;
             let mut lhss = Vec::new();

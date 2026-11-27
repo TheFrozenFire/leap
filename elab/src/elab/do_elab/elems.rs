@@ -311,10 +311,14 @@ impl<C: Core> Elab<C> {
             let (vars2, ctx2) = (vars.clone(), ctx.clone());
             return self.with_fixed_scope(|me| {
                 let body = me.do_elab_to_syntax(ctx, move |me, _, _| me.continue_with_reassignments(&ctx2, kind, &vars2, dec.clone()));
-                let mgs = me.expr_syntax(mg);
-                let hole = Syntax::node(me.k.hole, vec![Syntax::atom("_")]);
-                let motive_ty = Syntax::node(me.k.forall, vec![Syntax::atom("∀"), me.null(vec![hole]), me.null(vec![]), Syntax::atom(","), mgs]);
-                let motive = Syntax::node(me.k.motive, vec![Syntax::atom("("), Syntax::atom("motive"), Syntax::atom(":="), motive_ty, Syntax::atom(")")]);
+                let motive = if cfg.eq.is_none() {
+                    let mgs = me.expr_to_syntax(mg)?;
+                    let hole = Syntax::node(me.k.hole, vec![Syntax::atom("_")]);
+                    let ty = Syntax::node(me.k.forall, vec![Syntax::atom("∀"), me.null(vec![hole]), me.null(vec![]), Syntax::atom(","), mgs]);
+                    Some(Syntax::node(me.k.motive, vec![Syntax::atom("("), Syntax::atom("motive"), Syntax::atom(":="), ty, Syntax::atom(")")]))
+                } else {
+                    None
+                };
                 let pat = d.arg(0);
                 let term = me.let_mvar_wait(rhs, |me, m| {
                     let s = me.mk_match_one(m.clone(), pat, body);
@@ -322,7 +326,7 @@ impl<C: Core> Elab<C> {
                     if let Some(h) = cfg.eq {
                         let name = me.null(vec![h, Syntax::atom(":")]);
                         args[3] = me.null(vec![Syntax::node(me.k.match_discr, vec![name, m])]);
-                    } else {
+                    } else if let Some(motive) = motive {
                         args[2] = me.null(vec![motive]);
                     }
                     Syntax::node(s.kind(), args)
@@ -414,7 +418,7 @@ impl<C: Core> Elab<C> {
             self.elab_ensuring(&x, given)?;
             let n = x.ident_name().unwrap();
             let t = self.local_type(n)?;
-            let ts = self.expr_syntax(t);
+            let ts = self.expr_to_syntax(t)?;
             let ty = self.null(vec![Syntax::node(self.k.type_spec, vec![Syntax::atom(":"), ts])]);
             let mut args = d.args().to_vec();
             args[2] = ty;
@@ -425,7 +429,7 @@ impl<C: Core> Elab<C> {
         let value = self.elab(&pat, None);
         self.err_to_sorry = recover;
         let t = self.m.infer(value?)?;
-        let ts = self.expr_syntax(t);
+        let ts = self.expr_to_syntax(t)?;
         let rhs = self.type_ascription(d.arg(4), ts);
         let args = vec![pat, self.null(vec![]), self.null(vec![]), Syntax::atom(":="), rhs];
         Ok(Syntax::node(self.k.let_decl, vec![Syntax::node(self.k.let_pat_decl, args)]))
@@ -508,7 +512,7 @@ impl<C: Core> Elab<C> {
                 Some(t) => t,
                 None => {
                     let t = self.local_type(x.ident_name().unwrap())?;
-                    self.expr_syntax(t)
+                    self.expr_to_syntax(t)?
                 }
             };
             let id = Syntax::node(self.k.let_id, vec![x]);
@@ -574,9 +578,10 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// `elabDoIf`: `if cond then t else e` with both branches continued by the shared continuation.
+    /// `elabDoIf`: elaborate a term `if` whose branches resume the shared continuation.
     fn elab_do_if(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let (cond, then, els) = (stx.arg(1), stx.arg(3), stx.arg(5).arg(1));
+        let ref_info = stx.synth_info();
         let ti = self.control_info_seq(&then)?;
         let ei = self.control_info_seq(&els)?;
         let info = ti.alternative(ei);
@@ -597,7 +602,7 @@ impl<C: Core> Elab<C> {
                     let ifs = vec![Syntax::atom("if"), h, Syntax::atom(":"), c, Syntax::atom("then"), t, Syntax::atom("else"), e];
                     Syntax::node(me.k.term_dep_if_then_else, ifs)
                 };
-                me.elab_ensuring(&term, Some(mg))
+                me.elab_ensuring(&Syntax(term.0, ref_info), Some(mg))
             })
         });
         self.with_duplicable_cont(ctx, dec, &info, caller)
@@ -608,7 +613,7 @@ impl<C: Core> Elab<C> {
     fn elab_do_repeat(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let seq = stx.arg(3);
         let hole = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
-        let lm = self.quoted_global("Lean.Loop.mk");
+        let lm = self.core_macro_global(self.command_scope, "Lean.Loop.mk");
         let d = Syntax::node(self.k.do_for_decl, vec![self.null(vec![]), hole, Syntax::atom("in"), lm]);
         let mut token = Syntax::atom("for");
         token.1 = stx.arg(0).synth_info();
@@ -617,7 +622,6 @@ impl<C: Core> Elab<C> {
         let unit = self.punit(ctx);
         if !info.breaks && !self.do_def_eq_guarded(dec.ty, unit) {
             let u = Syntax::node(self.k.unreachable, vec![Syntax::atom("unreachable!")]);
-            let u = self.expand_term_macros(&u)?;
             let u = Syntax::node(self.k.do_expr, vec![u]);
             expanded = Syntax::node(self.k.do_nested, vec![Syntax::atom("do"), self.do_seq(vec![expanded, u])]);
         }

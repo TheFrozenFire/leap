@@ -1379,7 +1379,7 @@ impl<C: Core> Elab<C> {
     /// (`fields[field]` of Lean's `CasesSubgoal`), as the explicit fields are numbered.
     fn cases_fields(&mut self, g: u32, h: u32, vars: &[Name], field: usize) -> R<Vec<(u32, Option<u32>)>> {
         let he = self.m.st().fvar(h);
-        let target = self.expr_syntax(he);
+        let target = self.embed_expr(he);
         let et = Syntax::node(self.k.elim_target, vec![Syntax::node(self.k.null, vec![]), target]);
         let (targets, g) = self.elim_targets(g, &Syntax::node(self.k.null, vec![et]))?;
         self.goal_type(g);

@@ -189,6 +189,13 @@ impl<'a, H: Host> Q<'a, H> {
         let basic = self.node("Lean.Parser.Term.basicFun", vec![b, t, Syntax::atom("=>"), body]);
         self.node("Lean.Parser.Term.fun", vec![Syntax::atom("fun"), basic])
     }
+
+    fn paren(&mut self, term: Syntax, scope: Name) -> Syntax {
+        let info = self.node("hygieneInfo", vec![s_ident(scope)]);
+        let open = self.node("Lean.Parser.Term.hygienicLParen", vec![Syntax::atom("("), info]);
+        self.node("Lean.Parser.Term.paren", vec![open, term, Syntax::atom(")")])
+    }
+
     /// A local binding in a quotation expansion.
     fn binding(&mut self, keyword: &str, x: Syntax, v: Syntax, b: Syntax) -> Syntax {
         let lid = self.node("Lean.Parser.Term.letId", vec![x]);
@@ -282,8 +289,11 @@ impl<'a, H: Host> Q<'a, H> {
                     return Ok(stx.to_syntax());
                 }
                 if self.is_quot(stx) || kind == "Lean.Parser.Tactic.quotSeq" {
-                    let expanded = self.stx_quot_expand(stx)?;
-                    return Ok(spanned(stx, expanded));
+                    // The enclosing parenthesis expands its `·`s before the quotation adds its own binders.
+                    if self.h.has_cdot(stx) {
+                        return Ok(stx.to_syntax());
+                    }
+                    return self.expand_quotation(stx, H::quot_vars);
                 }
                 if kind == "Lean.Parser.Term.match"
                     && let Some(r) = self.match_syntax(stx)
@@ -400,30 +410,36 @@ impl<'a, H: Host> Q<'a, H> {
     }
 
     /// `stxQuot.expand`.
-    fn stx_quot_expand(&mut self, stx: &Stx) -> R<Syntax> {
-        let stx = if stx.args().len() == 1 { arg(stx, 0) } else { stx.clone() };
+    pub(super) fn expand_quotation(&mut self, source: &Stx, binders: impl FnOnce(&mut H) -> [Name; 3]) -> R<Syntax> {
+        let stx = if source.args().len() == 1 { arg(source, 0) } else { source.clone() };
         let kind = self.quot_kind(&stx)?;
         let content = self.quot_content(&stx);
-        let outer = std::mem::replace(&mut self.qvars, self.h.quot_vars());
-        let r = self.quote_syntax(&content).and_then(|body| self.mk_syntax_quotation(body, kind));
+        let outer = std::mem::replace(&mut self.qvars, binders(self.h));
+        let result = self.quote_syntax(&content).and_then(|body| self.mk_syntax_quotation(body, kind));
         self.qvars = outer;
-        r
+        result.map(|expanded| spanned(source, expanded))
     }
 
     /// `mkSyntaxQuotation`.
     fn mk_syntax_quotation(&mut self, stx: Syntax, kind: Name) -> R<Syntax> {
         let [info, scp, ctx] = self.qvars;
+        let info_base = self.n("info");
+        let scope = self.h.st().names.strip_prefix(info_base, info).expect("quotation binder scope");
         let k = self.q_name(kind);
         let mk = self.explicit("Lean.TSyntax.mk");
         let t = self.app(mk, vec![k, stx]);
+        let t = self.paren(t, scope);
         let pure = self.capp("Pure.pure", vec![t]);
         let f3 = self.fun1(ctx, pure);
+        let f3 = self.paren(f3, scope);
         let get_ctx = self.cid("Lean.MonadQuotation.getContext");
         let b3 = self.capp("Bind.bind", vec![get_ctx, f3]);
         let f2 = self.fun1(scp, b3);
+        let f2 = self.paren(f2, scope);
         let get_scp = self.cid("Lean.MonadQuotation.getCurrMacroScope");
         let b2 = self.capp("Bind.bind", vec![get_scp, f2]);
         let f1 = self.fun1(info, b2);
+        let f1 = self.paren(f1, scope);
         let get_info = self.cid("Lean.MonadRef.mkInfoFromRefPos");
         Ok(self.capp("Bind.bind", vec![get_info, f1]))
     }

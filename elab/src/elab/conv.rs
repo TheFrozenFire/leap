@@ -164,7 +164,10 @@ impl<C: Core> Elab<C> {
 
     /// `evalTactic` on a conv tactic or sequence: under its reference and info node.
     fn eval_conv(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_conv_recorded(stx, gs))))
+        self.with_ref(stx, |me| me.with_inc_rec_depth(|me| {
+            let scope = me.fresh_macro_scope();
+            me.with_macro_scope(scope, |me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_conv_recorded(stx, gs)))
+        }))
     }
 
     /// `expandEval`'s records for a conv tactic: the handler Lean runs for its kind, a macro before its expansion
@@ -343,7 +346,8 @@ impl<C: Core> Elab<C> {
         }
         // A conv tactic written in Lean (Mathlib's conv `norm_num`, …) runs on the meta layer.
         // `expandEval`: the module's own tactic macros are the latest of their kinds.
-        if let Some(x) = self.module_macro_expand(stx) {
+        let scope = self.command_scope;
+        if let Some(x) = self.module_macros_for(k).into_iter().find_map(|m| self.expand_module_macro_at(&m, stx, scope)) {
             return self.eval_tactic(&x, goals);
         }
         if let Some(r) = self.lean_meta_tactic(stx, goals) {
