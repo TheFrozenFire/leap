@@ -174,6 +174,8 @@ pub trait Core: 'static {
     fn has_extra_mod_use(&self, module: crate::name::Name, exported: bool, meta: bool) -> bool;
     /// The current module's `extraModUses`: the dependencies' modules, whether exported and whether `meta`.
     fn extra_mod_uses(&self) -> Vec<(crate::name::Name, bool, bool)>;
+    /// Whether the current module's `indirectModUseExt` entries have attribute `kind` on declaration `decl`.
+    fn has_indirect_mod_use(&self, decl: crate::name::Name, kind: &str) -> bool;
     /// Lean's `modifyEnv` or `setEnv` in `MetaM`, which drops the `Meta` caches, the `synthInstance` cache among them.
     fn meta_env_modified(&mut self);
     /// Log a record for the meta layer's states of the current module, in force for Lean code from now on
@@ -223,6 +225,8 @@ pub trait Core: 'static {
     fn exit_smart_unfolding(&mut self, saved: Option<Box<crate::meta::SmartUnfoldingSaved>>);
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction;
     fn cfg_mut(&mut self) -> &mut Cfg;
+    /// Whether the trace class `class` is on.
+    fn trace_enabled(&self, class: crate::meta::trace::Class) -> bool;
     /// `Meta::trace_open`.
     fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize>;
     /// `Meta::trace_close`.
@@ -795,6 +799,8 @@ impl Core for Meta {
             None => self.env.forget(n),
         }
         self.environment_generation += 1;
+        // The caches keyed by the name or by terms naming it answer for the constant that left.
+        self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
             kernel.park(retracted);
         }
@@ -826,6 +832,8 @@ impl Core for Meta {
             self.env.unlist(n, |i| i < imported);
         }
         retracted.retain(|n| !names.contains(n));
+        // The caches keyed by the names or by terms naming them answer for the constants that left.
+        self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
             kernel.discard_parked(&names);
             kernel.park(retracted);
@@ -858,6 +866,8 @@ impl Core for Meta {
     }
     fn supersede_consts(&mut self, names: &[Name]) -> R<()> {
         self.kernel_pending.retain(|n| !names.contains(n));
+        // The caches keyed by the names or by terms naming them answer for the constants declared again.
+        self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
             let retracted = kernel.retract(names);
             kernel.park(retracted.into_iter().chain(names.iter().copied()));
@@ -892,6 +902,10 @@ impl Core for Meta {
     fn extra_mod_uses(&self) -> Vec<(crate::name::Name, bool, bool)> {
         let current = self.modules.as_ref().and_then(|m| m.current).expect("extra module uses outside a module");
         self.info.extra_mod_uses.iter().filter(|e| e.0 == current).map(|&(_, m, x, meta)| (m, x, meta)).collect()
+    }
+    fn has_indirect_mod_use(&self, decl: crate::name::Name, kind: &str) -> bool {
+        let current = self.modules.as_ref().and_then(|m| m.current).expect("an indirect module use outside a module");
+        self.info.indirect_mod_uses.contains(&(current, decl, kind.to_owned()))
     }
     fn meta_env_modified(&mut self) {
         self.environment_generation += 1;
@@ -997,6 +1011,9 @@ impl Core for Meta {
     }
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction {
         &mut self.reduction_diagnostics
+    }
+    fn trace_enabled(&self, class: crate::meta::trace::Class) -> bool {
+        Meta::trace_enabled(self, class)
     }
     fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize> {
         Meta::trace_open(self, class)
