@@ -4395,7 +4395,7 @@ pub(super) fn checked_environment<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
     let view = rt.host.exts.push_version(ExtensionStates::default(), 0);
     let index = exts_version(view)?;
     rt.host.exts.checked_views.insert(index, viewed);
-    Ok(State(with_env_kernel(&mut rt.host.exts, env.0, |kernel| replace_field(kernel, 3, view))))
+    Ok(State(with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), env.0, |kernel| replace_field(kernel, 3, view))))
 }
 
 /// Work that Lean's import does before any command runs, here when a command first reads an extension's state:
