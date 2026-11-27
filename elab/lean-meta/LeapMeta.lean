@@ -650,6 +650,7 @@ inductive NativeMsg where
   | level (l : Level)
   | exprList (es : Array Expr)
   | exprDiff (before : String) (lhs : Expr) (between : String) (rhs : Expr)
+  | levelList (ls : Array Level)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -693,6 +694,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
     pure <| MessageData.ofLazyM (es := #[lhs, rhs]) do
       let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
       return m!"{before}{indentExpr lhs}{between}{indentExpr rhs}"
+  | .levelList ls => pure (Lean.toMessageData ls.toList)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
