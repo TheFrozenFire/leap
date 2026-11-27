@@ -5862,7 +5862,7 @@ lean_rt::prim! {
 /// (`Leap.runMainModuleInits`; its imports' ran with the runtime), then `main` in the module's environment with the
 /// shell arguments `args`. Its process exit code; an initializer's error is an uncaught exception, as the executable
 /// reports it.
-pub(super) fn run_module_main<C: Core>(rt: &mut Rt<H<C>>, args: &[String]) -> R<u32> {
+pub(super) fn run_module_main<C: Core>(rt: &mut Rt<H<C>>, args: &[String], app_path: &str) -> R<u32> {
     let module = rt.elab().module;
     let env = environment(rt, module)?;
     let list = args.iter().rev().fold(bx(0), |tail, a| mk(1, &[lean_rt::obj::mk_string(a), tail], 0));
@@ -5872,10 +5872,13 @@ pub(super) fn run_module_main<C: Core>(rt: &mut Rt<H<C>>, args: &[String]) -> R<
     // the process rather than to the command's messages.
     let streams = rt.io.take_streams();
     let to_process = std::mem::replace(&mut rt.host.console_to_process, true);
+    // The program's own executable, which a program that runs itself again (`IO.appPath`) runs.
+    let toolchain_app = std::mem::replace(&mut rt.io.app_path, app_path.to_owned());
     rt.host.eval_envs.push(env.0);
     let result = run_inits_and_main(rt, env.0, main.borrow(), list.borrow());
     rt.host.eval_envs.pop();
     rt.host.console_to_process = to_process;
+    rt.io.app_path = toolchain_app;
     rt.io.set_streams(streams);
     result
 }
