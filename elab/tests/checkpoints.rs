@@ -2232,3 +2232,10 @@ fn kernel_check_exception() {
 fn replayed_constants_keep_realization_records() {
     check_project(&[("CompPoly", include_str!("fixtures/replayed_realization_records.lean"))]);
 }
+
+/// An instance found through a local instance whose type leaves a universe open fixes that universe (`check` in
+/// `applyAbstractResult?`), also when the answer comes from another declaration's search.
+#[test]
+fn xcache_hit_fixes_local_instance_levels() {
+    check_project(&[("CompPoly", include_str!("fixtures/xcache_hit_level_check.lean"))]);
+}
