@@ -55,9 +55,26 @@ pub enum E {
     /// A larger natural number literal, an index into the store's big numbers.
     BigNat(u32),
     Str(u32),
-    Proj(Name, u32, Expr),
+    Proj(Name, ProjIndex, Expr),
     /// A term annotated with metadata, an index into the store's metadata maps.
     MData(KV, Expr),
+}
+
+/// A projection index, inline when it fits in a word and otherwise interned in `Exprs::bignats`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ProjIndex {
+    Small(u32),
+    Big(u32),
+}
+
+impl ProjIndex {
+    #[inline]
+    pub fn small(self) -> Option<u32> {
+        match self {
+            Self::Small(i) => Some(i),
+            Self::Big(_) => None,
+        }
+    }
 }
 
 /// A metadata map: an index into [`Exprs::kvs`], whose entries keep the order they were given in.
@@ -132,7 +149,8 @@ impl Node {
             E::Nat(k) => n(T_NAT, k as u32, (k >> 32) as u32, 0, 0),
             E::BigNat(i) => n(T_BIGNAT, i, 0, 0, 0),
             E::Str(i) => n(T_STR, i, 0, 0, 0),
-            E::Proj(s, i, x) => n(T_PROJ, s.0, i, x.0, 0),
+            E::Proj(s, ProjIndex::Small(i), x) => n(T_PROJ, s.0, i, x.0, 0),
+            E::Proj(s, ProjIndex::Big(i), x) => n(T_PROJ, s.0, i, x.0, 1),
             E::MData(kv, x) => n(T_MDATA, kv.0, x.0, 0, 0),
         }
     }
@@ -177,7 +195,10 @@ trait NodeFields {
             T_NAT => E::Nat(self.a() as u64 | (self.b() as u64) << 32),
             T_BIGNAT => E::BigNat(self.a()),
             T_STR => E::Str(self.a()),
-            T_PROJ => E::Proj(Name(self.a()), self.b(), Expr(self.c())),
+            T_PROJ => {
+                let index = if self.d() == 0 { ProjIndex::Small(self.b()) } else { ProjIndex::Big(self.b()) };
+                E::Proj(Name(self.a()), index, Expr(self.c()))
+            }
             T_MDATA => E::MData(KV(self.a()), Expr(self.b())),
             _ => unreachable!("bad node tag"),
         }
@@ -232,6 +253,7 @@ pub const F_LPARAM: u32 = 8;
 pub const F_LET: u32 = 16;
 pub const F_PROJ: u32 = 32;
 pub const F_MDATA: u32 = 64;
+const F_WIDE_PROJ: u32 = 128;
 
 /// Cached data of a node: its hash and `(loose bvar range << 8) | flags`.
 #[derive(Clone, Copy, PartialEq, Eq, Pod, Zeroable, Debug, Default)]
@@ -890,6 +912,9 @@ impl Exprs {
     pub fn flags(&self, e: Expr) -> u32 {
         self.properties(e).flags()
     }
+    pub fn has_wide_projection(&self, e: Expr) -> bool {
+        self.flags(e) & F_WIDE_PROJ != 0
+    }
     pub fn has_fvar(&self, e: Expr) -> bool {
         self.flags(e) & F_FVAR != 0
     }
@@ -933,9 +958,10 @@ impl Exprs {
                 (x.lbr().max(y.lbr()).max(z.lbr().saturating_sub(1)), x.flags() | y.flags() | z.flags() | F_LET)
             }
             E::Nat(_) | E::BigNat(_) | E::Str(_) => (0, 0),
-            E::Proj(_, _, x) => {
+            E::Proj(_, index, x) => {
                 let x = self.properties(x);
-                (x.lbr(), x.flags() | F_PROJ)
+                let index_flags = if matches!(index, ProjIndex::Big(_)) { F_WIDE_PROJ } else { 0 };
+                (x.lbr(), x.flags() | F_PROJ | index_flags)
             }
             E::MData(_, x) => {
                 let x = self.properties(x);
@@ -982,7 +1008,7 @@ impl Exprs {
             T_LET => n.a < names && n.b < b && n.c < b && n.d < b,
             T_BIGNAT => n.a < nats,
             T_STR => n.a < strs,
-            T_PROJ => n.a < names && n.c < b,
+            T_PROJ => n.a < names && n.c < b && (n.d == 0 || n.b < nats),
             T_MDATA => false,
             _ => true,
         }
@@ -1075,6 +1101,52 @@ impl Exprs {
     fn persist_start(&self) -> u32 {
         self.base_len + LOCAL_CAP as u32
     }
+    /// Intern the exact index. Wide indices share the natural literal pool.
+    pub fn proj_index(&mut self, index: BigUint) -> ProjIndex {
+        match u32::try_from(&index) {
+            Ok(i) => ProjIndex::Small(i),
+            Err(_) => ProjIndex::Big(self.bignats.intern(index)),
+        }
+    }
+
+    pub fn proj_index_value(&self, index: ProjIndex) -> std::borrow::Cow<'_, BigUint> {
+        match index {
+            ProjIndex::Small(i) => std::borrow::Cow::Owned(i.into()),
+            ProjIndex::Big(i) => std::borrow::Cow::Borrowed(&self.bignats[i as usize]),
+        }
+    }
+
+    pub(crate) fn persist_proj_index(&mut self, index: ProjIndex) -> ProjIndex {
+        match index {
+            ProjIndex::Small(_) => index,
+            ProjIndex::Big(i) => ProjIndex::Big(self.persist_bignat(i)),
+        }
+    }
+
+    pub fn proj_index_hash(&self, index: ProjIndex) -> u64 {
+        match index {
+            ProjIndex::Small(i) => u64::from(i),
+            ProjIndex::Big(i) => rustc_hash::FxBuildHasher.hash_one(&self.bignats[i as usize]),
+        }
+    }
+
+    pub fn proj_index_cmp(&self, left: ProjIndex, right: ProjIndex) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (left, right) {
+            (ProjIndex::Small(i), ProjIndex::Small(j)) => i.cmp(&j),
+            (ProjIndex::Small(_), ProjIndex::Big(_)) => Ordering::Less,
+            (ProjIndex::Big(_), ProjIndex::Small(_)) => Ordering::Greater,
+            (ProjIndex::Big(i), ProjIndex::Big(j)) => self.bignats[i as usize].cmp(&self.bignats[j as usize]),
+        }
+    }
+
+    pub fn proj_index_eq(&self, left: ProjIndex, right: ProjIndex) -> bool {
+        left == right || match (left, right) {
+            (ProjIndex::Big(i), ProjIndex::Big(j)) => self.bignats[i as usize] == self.bignats[j as usize],
+            _ => false,
+        }
+    }
+
     pub(crate) fn persist_bignat(&mut self, i: u32) -> u32 {
         if i >= PERSIST_BASE || (i as usize) < self.checkpoint.1 {
             return i;
@@ -1462,6 +1534,28 @@ mod tests {
             assert!(view.at(scratch).is_none());
             assert!(view.at(later).is_none());
         }).join().unwrap();
+    }
+
+    #[test]
+    fn wide_projection_index_survives_persistence_and_substitution() {
+        let mut st = crate::env::Store::empty();
+        let structure = st.names.of("P");
+        let body = st.bvar(0);
+        let wide = BigUint::from(1u32) << 80usize;
+        let index = st.ex.proj_index(wide.clone());
+        let e = st.mk(E::Proj(structure, index, body));
+        assert_ne!(e, st.proj(structure, 0, body));
+        assert_ne!(e, st.proj(structure, u32::MAX, body));
+
+        let persisted = st.persist(e).unwrap();
+        st.ex.rewind();
+        let operand = st.nat_lit(7);
+        let substituted = st.instantiate1(persisted, operand);
+        let E::Proj(s, index, argument) = st.get(substituted) else { panic!("expected projection") };
+        assert_eq!(s, structure);
+        assert_eq!(argument, operand);
+        assert_eq!(*st.ex.proj_index_value(index), wide);
+        assert_eq!(index, st.ex.proj_index(wide));
     }
 
     #[test]

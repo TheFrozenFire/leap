@@ -903,7 +903,7 @@ mod dependency_tests {
             let app = e.m.st.app(terms[i], v);
             let binder = e.m.st.lam(Name::ANON, BI::Default, v, app);
             let let_ = e.m.st.mk(E::Let(Name::ANON, ty, v, binder, false));
-            let projection = e.m.st.mk(E::Proj(Name::ANON, 0, let_));
+            let projection = e.m.st.proj(Name::ANON, 0, let_);
             terms.extend([app, binder, let_, projection]);
             let mv = e.m.new_mvar(ty, MKind::Natural);
             let id = e.mvar_id(mv);

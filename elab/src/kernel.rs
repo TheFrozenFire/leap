@@ -231,7 +231,7 @@ impl ToKernel {
                 E::Proj(s, i, y) => {
                     let (s, repeated) = self.constant(st, k, s);
                     view |= repeated;
-                    Node::Proj(s, i, at(self, y))
+                    Node::Proj(s, i.small().expect("kernel input has in-range projection indices"), at(self, y))
                 }
                 E::Nat(n) => Node::Nat(std::sync::Arc::new(n.into())),
                 E::BigNat(i) => Node::Nat(std::sync::Arc::new(st.ex.bignats[i as usize].clone())),
@@ -281,6 +281,11 @@ impl ToKernel {
     /// (`all`) among `cs` as one mutual block, as `addAndCompileUnsafe` adds them. Other definitions, theorems and
     /// opaques are declared as themselves alone.
     pub fn declare(&mut self, st: &Store, k: &mut Input, cs: &[&Const]) -> Result<(), String> {
+        if let Some(c) = cs.iter().find(|c| st.ex.has_wide_projection(c.ty)
+            || c.value().is_some_and(|e| st.ex.has_wide_projection(e)))
+        {
+            return Err(format!("{}: invalid projection", st.names.display(c.name)));
+        }
         let by_name: FxHashMap<Name, &Const> = cs.iter().map(|c| (c.name, *c)).collect();
         let mut done = rustc_hash::FxHashSet::default();
         for c in cs {
@@ -571,7 +576,7 @@ impl FromKernel {
                 Node::Proj(s, i, y) => {
                     let y = at(&y);
                     let s = self.name(st, k, s);
-                    st.mk(E::Proj(s, i, y))
+                    st.proj(s, i, y)
                 }
                 Node::Nat(n) => match num_traits::ToPrimitive::to_u64(&*n) {
                     Some(n) => st.nat_lit(n),
@@ -920,6 +925,9 @@ impl Kernel {
     /// `aux` declared under fresh names and checked, in a transaction rolled back either way. A reduct comes back
     /// closed over the same binders as λs, naming the auxiliary constants as `aux` does.
     pub fn query(&mut self, st: &mut Store, params: &[Name], aux: &[Const], queries: &[Expr], nlocals: usize, op: Op) -> Result<Answer, String> {
+        if queries.iter().any(|&e| st.ex.has_wide_projection(e)) {
+            return Err("invalid projection".into());
+        }
         let cp = self.input.checkpoint().map_err(|e| e.to_string())?;
         let memo = self.to.checkpoint();
         let result = (|| {

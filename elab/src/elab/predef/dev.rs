@@ -10,7 +10,7 @@ use super::termination::TerminationMeasure;
 use super::{Modifiers, PreDef, TerminationHints};
 use crate::core::Core;
 use crate::env::{Block, Kind};
-use crate::expr::{E, Expr};
+use crate::expr::{E, Expr, ProjIndex};
 use crate::meta::{Meta, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
@@ -578,7 +578,7 @@ impl<C: Core> Elab<C> {
             let packed = match hn.as_deref() {
                 Some("WellFounded.Nat.fix") => args[2],
                 Some("WellFounded.fix") => {
-                    let E::Proj(_, 0, rel) = self.m.st_ref().get(args[2]) else { return err("unexpected relation") };
+                    let E::Proj(_, ProjIndex::Small(0), rel) = self.m.st_ref().get(args[2]) else { return err("unexpected relation") };
                     let (ih, iargs) = self.m.st_ref().app_args(rel);
                     if self.m.st_ref().const_name(ih).map(|n| self.m.st_ref().names.display(n)).as_deref() != Some("invImage") {
                         return err("relation is not an invImage");

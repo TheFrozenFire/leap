@@ -20,7 +20,7 @@ use images::ImageRanges;
 pub(crate) use own::Objects;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
-use crate::expr::{BI, E, Expr, KV, KVal};
+use crate::expr::{BI, E, Expr, KV, KVal, ProjIndex};
 use crate::level::{LNode, Level, Levels};
 use lean_rt::interp::{R, Rt, trap};
 use lean_rt::name::{NameKey, mk_cached_name_num, mk_cached_name_str};
@@ -998,7 +998,7 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<Obj> 
                 (E::Let(_, _, _, b, _), 3) => expr(h, b),
                 (E::Nat(_) | E::BigNat(_) | E::Str(_), 0) => literal(h, e, n),
                 (E::Proj(s, _, _), 0) => name_obj(h, s),
-                (E::Proj(_, j, _), 1) => Obj::scalar(j as usize),
+                (E::Proj(_, j, _), 1) => projection_index(h, j),
                 (E::Proj(_, _, y), 2) => expr(h, y),
                 (E::MData(kv, _), 0) => kvmap(h, kv),
                 (E::MData(_, y), 1) => expr(h, y),
@@ -1022,6 +1022,16 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<Obj> 
 /// The Lean name of `n` (`syntax::lean_name`, owned).
 fn name_obj<C: Core>(h: &mut MetaHost<C>, n: crate::name::Name) -> Obj {
     unsafe { Obj::from_raw(lean_name(h, n)) }
+}
+
+pub(super) fn projection_index<C: Core>(h: &mut MetaHost<C>, index: ProjIndex) -> Obj {
+    match index {
+        ProjIndex::Small(i) => Obj::scalar(i as usize),
+        ProjIndex::Big(i) => {
+            let n = &h.elab_held().m.st_ref().ex.bignats[i as usize];
+            unsafe { Obj::from_raw(lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(n.clone()))) }
+        }
+    }
 }
 
 pub(super) fn literal<C: Core>(h: &mut MetaHost<C>, e: Expr, n: E) -> Obj {
@@ -1268,30 +1278,6 @@ fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
     e
 }
 
-/// A projection of Lean term `o` (borrowed) whose index does not fit in 32 bits, the width of the engine's
-/// projection indices: no structure has that many fields.
-pub(super) fn wide_projection(o: Ref) -> Option<Ref> {
-    let mut seen = rustc_hash::FxHashSet::default();
-    let mut todo = vec![o];
-    while let Some(o) = todo.pop() {
-        if o.is_external() || (o.is_shared() && !seen.insert(o.addr())) { continue }
-        let f = |i| o.field(i);
-        match o.tag() as usize {
-            tags::APP => todo.extend([f(0), f(1)]),
-            tags::LAM | tags::FORALL => todo.extend([f(1), f(2)]),
-            tags::LET => todo.extend([f(1), f(2), f(3)]),
-            tags::MDATA => todo.push(f(1)),
-            tags::PROJ => {
-                let index = f(1);
-                if !index.is_scalar() || u32::try_from(index.unbox()).is_err() { return Some(o) }
-                todo.push(f(2));
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, Expr>) -> R<Expr> {
     if o.is_external() {
         let (k, _) = live(o)?;
@@ -1382,13 +1368,15 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, 
             h.elab_held().m.st().mdata(kv, x)
         }
         tags::PROJ => {
-            let index = f(1);
-            let Some(index) = index.is_scalar().then(|| index.unbox()).and_then(|i| u32::try_from(i).ok()) else {
-                return trap("projection index exceeds 32 bits");
-            };
+            let index: Ref<lean_rt::view::Nat> = unsafe { f(1).cast() };
             let s = native_name(h, f(0).raw());
             let y = to_expr_go(h, f(2), memo)?;
-            h.elab_held().m.st().mk(E::Proj(s, index, y))
+            let st = h.elab_held().m.st();
+            let index = match index.to_machine::<u32>() {
+                Some(i) => ProjIndex::Small(i),
+                None => st.ex.proj_index(lean_rt::prims::num::big(index.raw()).to_biguint().unwrap()),
+            };
+            st.mk(E::Proj(s, index, y))
         }
         _ => return trap(format!("an object with tag {t} as a term")),
     };
@@ -2060,7 +2048,7 @@ mod tests {
                         1 => st.lam(name, crate::expr::BI::Implicit, ty, body),
                         2 => st.pi(name, crate::expr::BI::Inst, ty, body),
                         3 => st.mk(E::Let(name, ty, terms[i % terms.len()], body, i % 2 == 0)),
-                        4 => st.mk(E::Proj(name, i as u32, body)),
+                        4 => st.proj(name, i as u32, body),
                         _ => st.mdata(kv, body),
                     };
                     terms.push(body);

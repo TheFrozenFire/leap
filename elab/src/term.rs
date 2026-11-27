@@ -1,6 +1,6 @@
 //! Term construction and the substitution operations on the store.
 use crate::env::{Store, TCache};
-use crate::expr::{E, Expr, KVal, KV, Node, BI, F_FVAR, F_LPARAM, F_MDATA, F_MVAR, T_APP, T_BVAR, T_FVAR, T_LAM, T_LET, T_MDATA, T_PI, T_PROJ};
+use crate::expr::{E, Expr, KVal, KV, Node, BI, F_FVAR, F_LPARAM, F_MDATA, F_MVAR, T_APP, T_BVAR, T_FVAR, T_LAM, T_LET, T_MDATA, T_PI, T_PROJ, ProjIndex};
 use crate::level::{Level, Levels};
 use crate::name::Name;
 use num_traits::ToPrimitive;
@@ -17,6 +17,29 @@ pub(crate) enum BetaMode {
 }
 
 impl Store {
+    /// The first projection whose index exceeds the kernel's field-index type.
+    pub(crate) fn wide_projection(&self, e: Expr) -> Option<Expr> {
+        if !self.ex.has_wide_projection(e) {
+            return None;
+        }
+        let mut pending = vec![e];
+        let mut seen = FxHashSet::default();
+        while let Some(e) = pending.pop() {
+            if !self.ex.has_wide_projection(e) || !seen.insert(e) {
+                continue;
+            }
+            match self.get(e) {
+                E::Proj(_, ProjIndex::Big(_), _) => return Some(e),
+                E::App(f, a) => pending.extend([a, f]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => pending.extend([b, t]),
+                E::Let(_, t, v, b, _) => pending.extend([b, v, t]),
+                E::Proj(_, _, e) | E::MData(_, e) => pending.push(e),
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// Whether `e` structurally contains the free variable `x`, without following metavariable assignments.
     pub fn contains_fvar(&mut self, e: Expr, x: u32) -> bool {
         if !self.ex.has_fvar(e) { return false; }
@@ -92,7 +115,10 @@ impl Store {
                 E::Let(x, t, v, b, nd) => E::Let(x, p(t), p(v), p(b), nd),
                 E::BigNat(i) => E::BigNat(self.ex.persist_bignat(i)),
                 E::Str(i) => E::Str(self.ex.persist_str(i)),
-                E::Proj(s, i, y) => E::Proj(s, i, p(y)),
+                E::Proj(s, i, y) => {
+                    let y = p(y);
+                    E::Proj(s, self.ex.persist_proj_index(i), y)
+                }
                 E::MData(kv, y) => {
                     let y = p(y);
                     E::MData(self.ex.persist_kv(kv), y)
@@ -107,6 +133,10 @@ impl Store {
     #[inline]
     pub fn mk(&mut self, e: E) -> Expr {
         self.ex.intern(&self.lv, Node::of(e))
+    }
+    #[inline]
+    pub fn proj(&mut self, structure: Name, index: u32, operand: Expr) -> Expr {
+        self.mk(E::Proj(structure, ProjIndex::Small(index), operand))
     }
     #[inline]
     pub fn get(&self, e: Expr) -> E {
@@ -292,7 +322,7 @@ impl Store {
                     todo.extend([(x, y), (v, w), (t, u)]);
                 }
                 (E::MData(k, x), E::MData(l, y)) if self.mdata_eqv(k, l) => todo.push((x, y)),
-                (E::Proj(n, i, x), E::Proj(m, j, y)) if n == m && i == j => todo.push((x, y)),
+                (E::Proj(n, i, x), E::Proj(m, j, y)) if n == m && self.ex.proj_index_eq(i, j) => todo.push((x, y)),
                 (x, y) if self.same_leaf(x, y) => {}
                 _ => return false,
             }
