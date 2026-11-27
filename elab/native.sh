@@ -6,4 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 bin=$(readlink -f "${1:-target/release/leap-elab}")
 cd lean-meta
+if [ -n "${LEAP_TOOLCHAIN:-}" ] && grep -q '^LeapMeta ' "$LEAP_TOOLCHAIN/modules.txt"; then
+  exec "$bin" native-env
+fi
 LEAP_LEAN_PATH="$(lean --print-libdir):$PWD/.lake/build/lib/lean" "$bin" native-env
