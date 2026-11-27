@@ -321,7 +321,7 @@ pub(in crate::elab::lean_meta) fn owned<C: Core, T>(rt: &mut Rt<H<C>>, value: Re
 
 fn owned_state<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<(O, bool)> {
     let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
-    let r = objects.copy_immutable(rt, unsafe { Ref::from_raw(o) });
+    let r = objects.copy_immutable_indexed(rt, unsafe { Ref::from_raw(o) });
     rt.host.exts.realizations.objects = objects;
     r.map(|(value, stable)| (value.into_raw(), stable))
 }
