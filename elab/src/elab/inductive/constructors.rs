@@ -112,10 +112,8 @@ impl<C: Core> Elab<C> {
             let (_, mut args) = self.m.st_ref().app_args(e);
             for (arg, &param) in args.iter_mut().zip(params) {
                 if *arg != param && !self.m.is_def_eq(param, *arg)? {
-                    let text = format!("Mismatched inductive type parameter in\n  {}\nThe provided argument\n  {}\nis not definitionally equal to the expected parameter\n  {}\n\nNote: The value of parameter `{}` must be fixed throughout the inductive declaration. Consider making this parameter an index if it must vary.",
-                        self.show(e), self.show(*arg), self.show(param), self.show(param));
                     let msg = Msg::Throw { lean: LeanThrow::InductiveParamMismatch, args: vec![e, *arg, param] };
-                    return Err(Ex::Error(self.structured_message(text, msg)));
+                    return Err(Ex::Error(self.structured_message("Mismatched inductive type parameter".into(), msg)));
                 }
                 *arg = param;
             }
