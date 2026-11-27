@@ -873,6 +873,24 @@ fn drop_logged(module: &str, dropped: &impl Fn(crate::record::RecordLayer) -> bo
     })
 }
 
+/// Restore the logged records of the layers the selected environment sees again.
+fn resume_logged(module: &str, restored: &[std::rc::Rc<Logged>]) {
+    if restored.is_empty() { return; }
+    RECORDS.with(|r| {
+        let mut records = r.borrow_mut();
+        let log = records.get_mut(module).expect("a module with retained records");
+        for record in restored {
+            if let Err(index) = log.entries.binary_search_by(|r| r.id.cmp(&record.id)) {
+                log.entries.insert(index, record.clone());
+            }
+        }
+        let revision = RECORD_REVISION.get() + 1;
+        RECORD_REVISION.set(revision);
+        log.last = log.entries.last().map_or(0, |r| r.id as usize);
+        log.key = RecordKey { count: log.entries.len(), revision };
+    });
+}
+
 /// Forget the records module `module` took up: when it ends (its importers take what it exports), and when a stand-in
 /// takes stock's in place of those its failed build made.
 pub fn drop_records(module: &str) {
@@ -2376,7 +2394,7 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// (`layers`), as with the environment that had them.
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
     forget_unseen_constants(rt, epoch0, env)?;
-    layers::drop_unseen(rt, env, layers::Discard::After(epoch0))
+    layers::select_environment(rt, env, layers::Selection::After(epoch0))
 }
 
 /// Native work for Lean code whose Core state reference is `state` (borrowed) begins: the engine sees the module's
@@ -2451,10 +2469,8 @@ fn forget_dropped<C: Core>(rt: &mut Rt<MetaHost<C>>, dropped: Vec<Name>) -> Resu
 }
 
 /// The records of the layers Lean code entered native work in so far are the module's (`Elab::take_effects`).
-pub(crate) fn settle_record_layers<C: Core>() {
-    if let Some(mut meta) = Meta::<C>::enter_alone() {
-        env::settle_record_layers(&mut meta.rt);
-    }
+pub(crate) fn settle_record_layers<C: Core>() -> bool {
+    Meta::<C>::enter_alone().is_some_and(|mut meta| env::settle_record_layers(&mut meta.rt))
 }
 
 /// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`cache_dir`), and with

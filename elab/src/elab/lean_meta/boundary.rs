@@ -745,7 +745,7 @@ pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         (ctor_get(cold, 10), ctor_get(cold, 7), ctor_get(cold, 6))
     };
     // `checkInterrupted`: a cancellation token that is set (`IO.CancelToken.setRef`).
-    if cancel_token_is_set(cancel) {
+    if !is_scalar(cancel) && unsafe { *cell_val(ctor_get(ctor_get(cancel, 0), 1)) } != bx(0) {
         return lean_throw(rt, "Leap.throwInterrupt", &[], &a[1..3]);
     }
     // `checkMaxHeartbeats`.
@@ -757,16 +757,6 @@ pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return lean_throw(rt, "Leap.throwHeartbeats", &[a[0], max as u64], &a[1..3]);
     }
     ok(bx(0))
-}
-
-/// Read the flag of an `Option IO.CancelToken`, including one shared with another Lean task.
-pub(super) fn cancel_token_is_set(cancel: O) -> bool {
-    if is_scalar(cancel) { return false; }
-    let cell = unsafe { ctor_get(ctor_get(cancel, 0), 1) };
-    let value = unsafe { read_ref(cell, false) };
-    let set = value != bx(0);
-    unsafe { dec(value); }
-    set
 }
 
 /// The exception Lean's `thrower` (`CoreM` or `MetaM`) makes, on the borrowed arguments, contexts and state references.
@@ -2223,7 +2213,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     // (`#eval` runs its action after dropping its `_eval`; the engine does not see its constants, `enter_caller`), and
     // the command's epochs descend from that environment's, so that none of them brings it back.
     super::env::select_constants_epoch(rt, unsafe { ctor_get(state.0, 0) });
-    super::layers::drop_unseen(rt, unsafe { ctor_get(state.0, 0) }, super::layers::Discard::After(0)).map_err(lean_rt::interp::Trap)?;
+    super::layers::select_environment(rt, unsafe { ctor_get(state.0, 0) }, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
     let outer_options = super::env::State(super::options::caller(rt)? as O);

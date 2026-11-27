@@ -16,6 +16,29 @@ pub type Scope = Option<Name>;
 pub type RecordLayer = u32;
 pub const MODULE_LAYER: RecordLayer = 0;
 
+/// The layers hidden by the current environment. Saved native states share the mask.
+#[derive(Clone, Default)]
+pub(crate) struct RecordLayerMask(Option<std::rc::Rc<rustc_hash::FxHashSet<RecordLayer>>>);
+
+impl RecordLayerMask {
+    pub(crate) fn sees(&self, layer: RecordLayer) -> bool {
+        self.0.as_ref().is_none_or(|layers| !layers.contains(&layer))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool { self.0.is_none() }
+
+    pub(crate) fn set(&mut self, layer: RecordLayer, visible: bool) {
+        if visible {
+            if let Some(hidden) = &mut self.0 {
+                std::rc::Rc::make_mut(hidden).remove(&layer);
+                if hidden.is_empty() { self.0 = None; }
+            }
+        } else {
+            std::rc::Rc::make_mut(self.0.get_or_insert_default()).insert(layer);
+        }
+    }
+}
+
 /// The kinds whose record is a declaration's name alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tag {
