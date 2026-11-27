@@ -79,6 +79,12 @@ impl Trace {
         trace
     }
 
+    /// A module this process restored from its artifact: published by another, so it waits for nothing here.
+    fn restore(&mut self, module: &str, instructions: u64, cycles: u64) {
+        self.write(&json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": instructions,
+            "cycles": cycles, "after": [], "resource": null}));
+    }
+
     fn write(&mut self, unit: &serde_json::Value) {
         std::io::Write::write_all(&mut self.file, format!("{unit}\n").as_bytes()).expect("write trace");
     }
@@ -411,9 +417,9 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         .open(out.join("status.jsonl")).expect("status.jsonl");
     let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup,
         crate::instr::cycles_with_workers() - startup_cycles);
-    // Stand-ins count among the project's own modules: the dependency board counts the set's. A module the zygote
-    // installed is a unit of the build's trace: its importers' units wait for it.
-    let installed = held.present.clone();
+    // Stand-ins count among the project's own modules: the dependency board counts the set's. A module installed from
+    // its artifact, by the zygote or here, is a unit of the build's trace: its importers' units wait for it.
+    let mut installed = held.present.clone();
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     let mut sequential = order.clone().into_iter();
     while let Some(k) = match (&stripe, &mut lane) { (Some(stripe), Some(lane)) => lane.next(stripe), _ => sequential.next() } {
@@ -427,9 +433,13 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             // A built module, or a stand-in, from its artifact.
             if failure.is_none_or(|f| f.restore.is_none()) {
                 recovery.enter(m, Phase::Restore);
-                let installed = stripe.as_ref().unwrap().install(&mut cx, &layout, k, row, &mut held);
+                let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+                installed[k] = stripe.as_ref().unwrap().install(&mut cx, &layout, k, row, &mut held);
                 recovery.leave();
-                if installed { continue; }
+                if installed[k] {
+                    trace.restore(m, crate::instr::count_with_workers() - start.0, crate::instr::cycles_with_workers() - start.1);
+                    continue;
+                }
             }
             if row["status"] != "built" && row["standIn"] != true {
                 cx.stock_parse.remove(m);
