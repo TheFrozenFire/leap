@@ -270,11 +270,11 @@ def lean_core_records(parts, seen):
         for module, owner in owners.items():
             row = rows[module]
             counts = packages.setdefault(owner, {'total': 0, 'declarations': 0, 'ir': 0, 'irMeasured': 0})
-            declarations = row['status'] == 'built' and row.get('compatible') is True and row.get('onStandIns') is False
+            own_imports = row['status'] == 'built' and row.get('onStandIns') is False
             ir = row.get('irCompatible')
             counts['total'] += 1
-            counts['declarations'] += declarations
-            counts['ir'] += declarations and ir is True
+            counts['declarations'] += own_imports and row.get('compatible') is True
+            counts['ir'] += own_imports and ir is True
             counts['irMeasured'] += type(ir) is bool
         yield {'source': 'lean-core', 'run': key, 'time': when, 'revision': revision, 'packages': packages}
 

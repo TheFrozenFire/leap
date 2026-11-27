@@ -19,7 +19,7 @@ impl<C: Core> crate::elab::Elab<C> {
         let query = super::fun(rt, "Leap.queryEqns");
         let result = super::messages::run_frame(rt, &reference, crate::meta::Ctx(0), &[], |rt, spec| {
             let name = lean_name(&mut rt.host, name);
-            rt.call_borrowing(query, &[spec as u64, name as u64, bx(0) as u64])
+            rt.call_borrowing(query, &[spec.raw() as u64, name as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         }).map(|out| {
             if is_scalar(out.0) { return None; }
             let names = unsafe { ctor_get(out.0, 0) };

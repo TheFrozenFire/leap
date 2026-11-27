@@ -540,17 +540,19 @@ pub(super) fn finish_core<C: Core>(rt: &mut Rt<MetaHost<C>>, initial: Resumed, c
 /// exception it threw.
 pub(super) fn run_frame<C: Core>(
     rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx, roots: &[Expr],
-    run: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<u64>,
+    run: impl FnOnce(&mut Rt<MetaHost<C>>, Ref<'_, lean_rt::views::FrameSpec>) -> RuntimeResult<Obj>,
 ) -> crate::meta::R<env::State> {
     let caller = rt.host.sync.suspend();
     let result = (|| {
         let ref_stx = syntax::to_lean(&mut rt.host, reference);
         let epoch0 = rt.host.exts.epoch();
-        let spec = env::State(frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?);
-        let out = run(rt, spec.0)? as O;
-        let env0 = env::State::retain(unsafe { ctor_get(spec.0, frame::SPEC_ENV) });
+        let spec = frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?;
+        let out = run(rt, spec.borrow())?;
+        let env0 = env::State::retain(spec.borrow().env().raw());
+        let out: Obj<lean_rt::views::EstOut<Any, Any, lean_rt::views::FrameOut<Any>>> =
+            unsafe { out.cast() };
         let ran = frame::finish(rt, &env0, out, epoch0)?;
-        Ok(ran.result.map(env::State::retain))
+        Ok(ran.result().map(|value| env::State::retain(value.raw())).map_err(Clone::clone))
     })();
     rt.host.sync.resume(caller);
     result.unwrap_or_else(|t| Err(crate::meta::Ex::trap(t)))
@@ -1112,7 +1114,7 @@ mod tests {
             let rt = &mut meta.rt;
             let spec = env::State(frame::spec(rt, frame::FrameIn {
                 lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: false,
-            }).unwrap());
+            }).unwrap().into_raw());
             let init = fun(rt, "Leap.FrameSpec.coreState");
             let state = rt.call_borrowing(init, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
             let cell = env::State(unsafe { alloc_cell(REF, state, bx(0)) });
