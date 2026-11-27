@@ -418,7 +418,8 @@ impl<C: Core> Elab<C> {
         Ok(r)
     }
 
-    /// Lean's `expandMacrosInPatterns` for term and do matches.
+    /// Lean's `expandMacrosInPatterns` for term and do matches, including every alternative of an
+    /// overloaded pattern.
     pub(super) fn expand_match_patterns(&mut self, alts: &mut [AltView]) -> R<()> {
         for alt in alts {
             for pattern in &mut alt.patterns {

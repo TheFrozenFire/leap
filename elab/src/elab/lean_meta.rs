@@ -1668,6 +1668,12 @@ impl<C: Core> Meta<C> {
     }
 
     /// The entries of `table` for `kind` whose scope is active, newest first.
+    /// The declaration of the function `f`, from its Lean name's components (its text may not parse back).
+    pub(super) fn decl_name(&mut self, f: u32) -> crate::name::Name {
+        let o = self.rt.fns[f as usize].name;
+        syntax::native_name(&mut self.rt.host, o)
+    }
+
     fn applicable(&mut self, which: Table, table: &FxHashMap<NameKey, Vec<Entry>>, kind: NameKey) -> Vec<u32> {
         let mut fs = self.build_entries(which, kind, table.get(&kind).map_or(&[][..], |es| es.as_slice()));
         let Some(es) = table.get(&kind) else { return fs };
@@ -1731,10 +1737,7 @@ impl<C: Core> Meta<C> {
             inc(stx);
             if let Some(e) = self.core_run(core, &label, |me| me.expand_one(f, stx))? {
                 dec(stx);
-                let decl = (!builtin).then(|| {
-                    let decl = self.rt.name_of(f);
-                    self.rt.elab().m.n(&decl)
-                });
+                let decl = (!builtin).then(|| self.decl_name(f));
                 return Ok(Some((e, decl)));
             }
         }
@@ -2120,8 +2123,8 @@ impl<C: Core> Meta<C> {
         let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: reference.into_raw(), command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let tac = closure(rt, f).map_err(tr)?;
-        let elaborator = rt.name_of(f);
-        let elaborator = lean_rt::images::mk_name(&elaborator);
+        let elaborator = rt.fns[f as usize].name;
+        inc(elaborator);
         if let Some(p) = &mut rt.profile {
             p.reset();
         }
@@ -3316,9 +3319,8 @@ impl<C: Core> Meta<C> {
     fn lean_meta_command_go(&mut self, kind: &str, stx: &crate::parse::stx::Stx, ms: &[u32], es: &[u32], core: bool) -> R<CommandStep> {
         use crate::parse::stx::Stx as PStx;
         for &f in ms {
-            let decl = self.rt.name_of(f);
+            let decl = self.decl_name(f);
             let el = self.rt.elab();
-            let decl = el.m.n(&decl);
             let expansion = match el.native_macro(decl) {
                 Some(native) => native(self.rt.elab(), &stx.to_syntax())?.map(|s| PStx::of_syntax(&s)),
                 None => {
@@ -4685,9 +4687,7 @@ impl<C: Core> Elab<C> {
                 t.map(|f| (f, false))
             }
         };
-        let found = found.map(|(f, is_macro)| (meta.rt.name_of(f), is_macro));
-        drop(meta);
-        Ok(found.map(|(decl, is_macro)| (self.m.n(&decl), is_macro)))
+        Ok(found.map(|(f, is_macro)| (meta.decl_name(f), is_macro)))
     }
 
     /// The entries `recordExtraModUseFromDecl decl isMeta` makes under the current exporting view, memoized.
@@ -5109,7 +5109,7 @@ impl<C: Core> Elab<C> {
         if let Some(c) = self.macro_candidates_of.get(&key) {
             return c.clone();
         }
-        let found: Vec<(u32, bool, String)> = match Meta::enter(self) {
+        let found: Vec<(u32, bool, crate::name::Name)> = match Meta::enter(self) {
             None => Vec::new(),
             Some(mut meta) => {
                 let k = NameKey(syntax::lean_name(&mut meta.rt.host, kind));
@@ -5117,13 +5117,13 @@ impl<C: Core> Elab<C> {
                 let fs = meta.applicable(Table::Macros, &table, k);
                 let found = fs.into_iter().map(|f| {
                     let builtin = table.get(&k).into_iter().flatten().any(|e| e.0 == f && e.2 == usize::MAX);
-                    (f, builtin, meta.rt.name_of(f))
+                    (f, builtin, meta.decl_name(f))
                 }).collect();
                 meta.rt.host.macros = table;
                 found
             }
         };
-        let c: std::rc::Rc<[_]> = found.into_iter().map(|(f, b, d)| (f, b, self.m.n(&d))).collect::<Vec<_>>().into();
+        let c: std::rc::Rc<[_]> = found.into();
         self.macro_candidates_of.insert(key, c.clone());
         c
     }
