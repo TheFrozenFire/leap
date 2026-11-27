@@ -2741,7 +2741,20 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], o: crate::meta::binding::Bindi
             *cell_val(cs_ref) = st2;
         }
     }
+    let before = rt.elab().m.num_mvars();
     let r = rt.elab().m.mk_binding_vars(&bound, e, o, &fresh);
+    let after = rt.elab().m.num_mvars();
+    if after > before {
+        let ngen = unsafe { ctor_get(*cell_val(cs_ref), 2) };
+        let prefix = unsafe { ctor_get(ngen, 0) };
+        let first = entered_try!(rt, a[ctx + 1] as O, old, super::nat::<usize>(unsafe { ctor_get(ngen, 1) }, "name generator index out of range"));
+        for i in before..after {
+            inc(prefix);
+            let name = lean_rt::name::mk_cached_name_num(prefix, first + i - before);
+            rt.host.hs.binding_mvar_name(i as u32, name);
+        }
+        entered_try!(rt, a[ctx + 1] as O, old, advance_ngen(rt, cs_ref, (after - before) as u64));
+    }
     leave(rt, a[ctx + 1] as O, old, r.as_ref().ok().copied().as_slice())?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e).into_raw()),

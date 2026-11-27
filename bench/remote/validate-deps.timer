@@ -1,9 +1,8 @@
 [Unit]
-Description=leap dependency validation, mathlib part, back to back
+Description=leap dependency validation, mathlib part, every three hours
 
 [Timer]
-OnActiveSec=1min
-OnUnitInactiveSec=10min
+OnCalendar=*-*-* 00/3:30:00
 
 [Install]
 WantedBy=timers.target

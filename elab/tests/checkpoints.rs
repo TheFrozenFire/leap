@@ -1890,6 +1890,11 @@ fn native_call_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/native_call_traces.lean"))]);
 }
 
+#[test]
+fn native_binding_uses_the_core_name_generator() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/native_binding_mvar_names.lean"))]);
+}
+
 /// `pp.macroStack` adds the macro stack an error was thrown under to its message.
 #[test]
 fn macro_stack() {
