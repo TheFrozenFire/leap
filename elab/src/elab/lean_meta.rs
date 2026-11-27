@@ -489,7 +489,7 @@ impl<C: Core> TaskContext<C> {
         // A task's Lean code makes its contexts from its creator's versions, or from a base, as a native frame's: a
         // creator outside native frames had none, and a task whose declaration ended has none of its own.
         if task && rt.host.sync.versions.is_empty() {
-            dec(state::record_base(rt).expect("a task's base context"));
+            drop(state::record_base(rt).expect("a task's base context"));
         }
         (!finished).then(|| {
             next.world = mine;
