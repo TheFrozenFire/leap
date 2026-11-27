@@ -3717,6 +3717,11 @@ lean_rt::prim! {
 
 fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u64> {
     check_env(env)?;
+    // The kernel refuses a projection index wider than the engine's terms hold, as no structure has that field.
+    if let Some(proj) = super::handles::wide_projection(unsafe { Ref::from_raw(term) }) {
+        let ex = super::kernel_exception::invalid_projection(rt, lctx, proj.raw())?;
+        return Ok(mk(0, &[ex], 0) as u64);
+    }
     drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
     let result = (|| {
