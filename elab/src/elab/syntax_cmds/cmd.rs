@@ -147,10 +147,10 @@ pub struct SyntaxCmd {
     /// `None` when the parser attribute failed (its error logged, as `elabAttrs` logs it): the declaration is made
     /// without its parser and node kind.
     pub kind: Option<Kind>,
-    /// `$[: $prec]?`, `$[(name := $name)]?` and `$[(priority := $prio)]?`.
+    /// `$[: $prec]?`, `$[(name := $name)]?` and the priority, already evaluated.
     pub prec: Stx,
     pub name: Stx,
-    pub prio: Stx,
+    pub prio: u32,
     /// The parser's items, as a null node.
     pub ps: Stx,
     pub cat: Name,
@@ -161,7 +161,12 @@ pub fn elab_syntax_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<Name> 
     let cat = ident(&arg(stx, 9)).ok_or("unsupported syntax")?;
     let kind = attr_kind(h, stx, 2);
     let kind = kind.map_err(|e| out.errors.push(e)).ok();
-    let cmd = SyntaxCmd { doc: arg(stx, 0), attrs: arg(stx, 1), kind, prec: arg(stx, 4), name: arg(stx, 5), prio: arg(stx, 6), ps: arg(stx, 7), cat };
+    // `elabSyntax` evaluates the priority in its exporting view (`notation` and `macro` before, at the command's).
+    let prio_stx = arg(stx, 6);
+    let outer = h.set_exporting(!matches!(kind, Some(Kind::Local)));
+    let prio = if is_none(h, &prio_stx) { Ok(1000) } else { eval_num(h, &arg(&arg(&prio_stx, 0), 3), "priority") };
+    h.set_exporting(outer);
+    let cmd = SyntaxCmd { doc: arg(stx, 0), attrs: arg(stx, 1), kind, prec: arg(stx, 4), name: arg(stx, 5), prio: prio?, ps: arg(stx, 7), cat };
     elab_syntax(h, &cmd, out)
 }
 
@@ -222,8 +227,7 @@ fn elab_syntax_exporting<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<
     } else {
         ident(&arg(&arg(&named, 0), 3)).ok_or("unsupported syntax")?
     };
-    // `evalOptPrio`, in the command's exporting view: the macros it expands are recorded there.
-    let prio = if is_none(h, &c.prio) { 1000 } else { eval_num(h, &arg(&arg(&c.prio, 0), 3), "priority")? };
+    let prio = c.prio;
     let mut node_kind = h.st().names.append(ns, name);
     if matches!(kind, Kind::Local) {
         node_kind = private_name(h, node_kind);

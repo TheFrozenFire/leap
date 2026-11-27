@@ -557,7 +557,7 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, publish: b
     if tracked.is_empty() {
         return Ok(());
     }
-    let mut ids: Vec<Obj> = tracked.into_iter().map(|x| handles::fvar_name(&mut rt.host, x)).collect();
+    let mut ids: Vec<Obj> = tracked.into_iter().map(|x| handles::fvar_name(&mut rt.host, x).erase()).collect();
     ids.sort_by_key(|o| o.borrow().addr());
     let ids = Obj::array(ids.into_iter()).into_raw();
     let st = unsafe { *cell_val(ms_ref) };
@@ -1777,9 +1777,8 @@ fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors:
             ExportedKind::Hole => call_fn(rt, "Leap.mvarErrorHole", vec![m, r])?,
             ExportedKind::ImplicitArg(ctx, app) => {
                 let lctx = super::state::lean_lctx(rt, ctx)?;
-                inc(lctx);
                 let app = expr(&mut rt.host, app);
-                call_fn(rt, "Leap.mvarErrorImplicitArg", vec![m, r, unsafe { Obj::from_raw(lctx) }, app])?
+                call_fn(rt, "Leap.mvarErrorImplicitArg", vec![m, r, lctx, app])?
             }
             ExportedKind::Custom(data) => {
                 let msg = native_msg(rt, &data)?;
@@ -2019,7 +2018,7 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
     Ok(match m {
         MsgData::Text(s) => Obj::ctor(0, [Obj::string(s)], 0),
         MsgData::Expr(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
-        MsgData::Goal(g) => Obj::ctor(2, [super::handles::mvar_name(&mut rt.host, *g)], 0),
+        MsgData::Goal(g) => Obj::ctor(2, [super::handles::mvar_name(&mut rt.host, *g).erase()], 0),
         MsgData::ConstName(n) => Obj::ctor(3, [name(rt, *n)], 0),
         MsgData::Name(n) => Obj::ctor(4, [name(rt, *n)], 0),
         MsgData::Line => Obj::scalar(5),
@@ -2043,12 +2042,12 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
         MsgData::Syntax(stx) => Obj::ctor(17, [unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, stx)) }], 0),
         MsgData::AutoImplicitFailure { name: id, expected } => Obj::ctor(18, [name(rt, *id), Obj::string(expected)], 0),
         MsgData::InlineExprTrailing(e) => Obj::ctor(19, [expr(&mut rt.host, *e)], 0),
-        MsgData::Level(l) => Obj::ctor(20, [super::handles::level(&mut rt.host, *l)], 0),
+        MsgData::Level(l) => Obj::ctor(20, [super::handles::level(&mut rt.host, *l).erase()], 0),
         MsgData::ExprList(es) => Obj::ctor(21, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
         MsgData::ExprDiff { before, lhs, between, rhs } => Obj::ctor(22, [
             Obj::string(before), expr(&mut rt.host, *lhs), Obj::string(between), expr(&mut rt.host, *rhs),
         ], 0),
-        MsgData::LevelList(ls) => Obj::ctor(23, [Obj::array(ls.iter().map(|&l| super::handles::level(&mut rt.host, l)))], 0),
+        MsgData::LevelList(ls) => Obj::ctor(23, [Obj::array(ls.iter().map(|&l| super::handles::level(&mut rt.host, l).erase()))], 0),
         MsgData::UniverseConstraint { entry, stuck, .. } => {
             let message = Obj::ctor(24, [super::postponed::encode_entry(rt, entry, None)?], 1);
             unsafe { *ctor_scalar(message.borrow().raw(), 1, 0) = u8::from(*stuck); }
@@ -2538,7 +2537,6 @@ fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_re
         for l in block {
             let (fvar, mvar) = { let st = rt.elab().m.st(); (st.fvar(l.fvar), st.mvar(l.mvar)) };
             let lctx = state::lean_lctx(rt, l.lctx)?;
-            inc(lctx);
             let insts = state::lean_insts(rt, l.lctx)?;
             inc(insts);
             let attrs = Obj::array(l.attrs.iter().map(|s| stx(rt, s)).collect::<Vec<_>>().into_iter());
@@ -2546,7 +2544,7 @@ fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_re
             let doc = match &l.doc { None => unsafe { Obj::from_raw(bx(0)) }, Some(d) => Obj::ctor(1, [stx(rt, d)], 0) };
             let fields = [
                 stx(rt, &l.ref_), expr(&mut rt.host, fvar), attrs, name(rt, l.short), name(rt, l.decl_name), parent,
-                unsafe { Obj::from_raw(lctx) }, unsafe { Obj::from_raw(insts) }, expr(&mut rt.host, l.ty),
+                lctx, unsafe { Obj::from_raw(insts) }, expr(&mut rt.host, l.ty),
                 expr(&mut rt.host, l.val), expr(&mut rt.host, mvar), stx(rt, &l.termination.ref_),
                 unsafe { Obj::from_raw(bx(l.termination.extra_params)) }, stx(rt, &l.binders), doc,
             ];
@@ -3952,7 +3950,7 @@ mod expression_tests {
             let context = unsafe { copy_ctor(empty_ctx) };
             dec(empty_ctx);
             let lctx = state::lean_lctx(rt, elab.m.lctx()).unwrap();
-            unsafe { dec(ctor_get(context, MCTX_LCTX)); inc(lctx); ctor_set(context, MCTX_LCTX, lctx); }
+            unsafe { dec(ctor_get(context, MCTX_LCTX)); ctor_set(context, MCTX_LCTX, lctx.clone().into_raw()); }
             let get_type = super::super::fun(rt, "Lean.FVarId.getType");
             let reduced = super::super::fun(rt, "Lean.FVarId.getType._redArg");
             for f in [get_type, reduced] { rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir; rt.fns[f as usize].host = false; }
@@ -3971,7 +3969,7 @@ mod expression_tests {
                 let app = rt.call_borrowing(rt.host.hs.expr_ctor[5], &[e as u64, e as u64]).unwrap() as O;
                 let ExprView::Fvar(var) = unsafe { Ref::from_raw(e).cast::<lean::Expr>() }.view(rt).unwrap() else { unreachable!("the local") };
                 let id = var.fvar_id(rt).unwrap().raw();
-                let Some(decl) = local_decl(lctx, id).unwrap() else { panic!("local lookup"); };
+                let Some(decl) = local_decl(lctx.borrow().raw(), id).unwrap() else { panic!("local lookup"); };
                 assert_eq!(unsafe { ctor_get(decl, 1) }, id);
                 for (f, input, handler) in [(get_type, id, fvar_type::<Native> as Prim<H<Native>>)] {
                     let args = [input as u64, context as u64, bx(0) as u64, core_ctx as u64, bx(0) as u64, 0];

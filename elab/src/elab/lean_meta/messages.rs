@@ -25,6 +25,7 @@ pub(super) struct Functions {
     command_tasks: u32,
     command_set_tasks: u32,
     snapshot_messages: u32,
+    append_native_task: u32,
 }
 
 impl Functions {
@@ -47,6 +48,7 @@ impl Functions {
             command_tasks: fun(rt, "Leap.commandStateSnapshotTasks"),
             command_set_tasks: fun(rt, "Leap.setCommandSnapshotTasks"),
             snapshot_messages: fun(rt, "Leap.snapshotMessages"),
+            append_native_task: fun(rt, "Leap.appendNativeSnapshotTask"),
         }
     }
 }
@@ -378,7 +380,7 @@ impl StructuredMessage {
             namespace,
             opens,
             reference,
-            lctx: env::State(env::retain_value(rt, lctx)?),
+            lctx: env::State(env::retain_value(rt, lctx.borrow().raw())?),
             insts: env::State(env::retain_value(rt, insts)?),
             mctx: env::State(env::retain_value(rt, mctx.0)?),
             config: ctx.config,
@@ -544,7 +546,7 @@ pub(super) fn run_frame<C: Core>(
     let result = (|| {
         let ref_stx = syntax::to_lean(&mut rt.host, reference);
         let epoch0 = rt.host.exts.epoch();
-        let spec = frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?;
+        let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?;
         let out = run(rt, spec.borrow())?;
         let env0 = env::State::retain(spec.borrow().env().raw());
         let out: Obj<lean_rt::views::EstOut<Any, Any, lean_rt::views::FrameOut<Any>>> =
@@ -594,8 +596,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// Isolate the log of a snapshot task, as `wrapAsyncAsSnapshot` starts one: from the log so far with its messages
-    /// reported, whose errors count for `has_errors` and which the task doesn't report again.
-    pub(in crate::elab) fn isolate_task_messages(&mut self) -> R<()> {
+    /// reported, whose errors count for `has_errors` and which the task doesn't report again. Returns whether the
+    /// task has a Lean caller.
+    pub(in crate::elab) fn isolate_task_messages(&mut self) -> R<bool> {
         let mut log = MessageLog::default();
         log.reported_errors = has_errors(self)?;
         if Meta::<C>::loaded() && let Some(mut meta) = Meta::enter(self)
@@ -610,8 +613,27 @@ impl<C: Core> Elab<C> {
             log.lean = Some(LeanMessageLog(env::State(marked as O)));
             log.snapshot_tasks = Some(LeanSnapshotTasks(env::State(lean_rt::prims::array::mk_array(&[]))));
         }
+        let lean_caller = log.lean.is_some();
         self.messages = log;
-        Ok(())
+        Ok(lean_caller)
+    }
+
+    /// Return a completed native task to its Lean caller as a snapshot task.
+    pub(in crate::elab) fn append_native_snapshot_task(&mut self, task: MessageLog) -> R<()> {
+        let mut meta = Meta::enter(self).expect("a Lean snapshot task belongs to a live runtime");
+        let rt = &mut meta.rt;
+        let log = task.lean.expect("a Lean snapshot task has a Lean log");
+        let children = task.snapshot_tasks.expect("a Lean snapshot task has a child task array");
+        let appended = (|| {
+            let tasks = current_snapshot_tasks(rt)?;
+            let f = rt.host.fns.messages.append_native_task;
+            let next = env::State(rt.call_borrowing(f, &[tasks.0 as u64, log.0.0 as u64, children.0.0 as u64, bx(0) as u64])? as O);
+            if next.0 != tasks.0 {
+                rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(next));
+            }
+            Ok(())
+        })();
+        appended.map_err(|Trap(t)| crate::meta::Ex::error(t))
     }
 
     /// Append the messages a snapshot task logged ([`Self::isolate_task_messages`]) to the caller's log: those it

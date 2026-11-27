@@ -212,6 +212,18 @@ fn async_steps_report_after_their_command() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
 }
 
+/// Parallel tactic suggestions can share pending task results through references across runtimes.
+#[test]
+fn parallel_tactic_suggestions_share_pending_tasks() {
+    check_project(&[("CompPoly", include_str!("fixtures/parallel_tactic_pending_tasks.lean"))]);
+}
+
+/// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
+#[test]
+fn nested_command_returns_async_messages_to_lean() {
+    check_project(&[("CompPoly", include_str!("fixtures/nested_command_task_order.lean"))]);
+}
+
 /// A goal a task closes stays closed when Lean code runs a `MetaM` on a fresh metavariable context before or after
 /// the task and then restores the task's state (`try?` with `exact?` indexing the module's constants).
 #[test]
@@ -224,6 +236,11 @@ fn fresh_context_keeps_restorable_states() {
 #[test]
 fn held_contexts_stay_restorable() {
     check_project(&[("CompPoly", include_str!("fixtures/held_context_restore.lean"))]);
+}
+
+#[test]
+fn a_tasks_metavariables_keep_their_identity_when_restored() {
+    check_project(&[("CompPoly", include_str!("fixtures/task_mvar_restore.lean"))]);
 }
 
 /// A section variable's instance of a universe-polymorphic class is closed in the local context Lean code checks a
@@ -311,6 +328,14 @@ fn reset_extra_mod_uses_allows_recording_again() {
     assert_eq!(extra_mod_use_modules(include_str!("fixtures/reset_extra_mod_uses.lean")), ["Init.Data.List.Basic"]);
 }
 
+/// A forwarded declaration gives the module an epoch of its own before `include_str` evaluates a path in a
+/// temporary environment.
+#[test]
+fn evaluated_file_paths_discard_their_records() {
+    let modules = extra_mod_use_modules(include_str!("fixtures/extra_mod_uses_include_str.lean"));
+    assert!(!modules.iter().any(|module| module == "Init.System.FilePath"), "{modules:?}");
+}
+
 fn extra_mod_use_modules(source: &str) -> Vec<String> {
     let project = check_project(&[("CompPoly", source)]);
     let metadata = std::fs::read_to_string(project.0.join("out/CompPoly.jsonl")).unwrap();
@@ -349,6 +374,24 @@ fn simproc_callbacks_continue_the_run_metavariable_context() {
 #[test]
 fn heartbeats_stay_within_stock_limits() {
     check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
+}
+
+/// Attribute expansion and generated equations accept Lean's unbounded recursion-depth option.
+#[test]
+fn unbounded_recursion_depth_in_attributes() {
+    check_project(&[("CompPoly", include_str!("fixtures/unbounded_rec_depth_attributes.lean"))]);
+}
+
+/// `simp +arith` normalizes natural coefficients larger than a machine word.
+#[test]
+fn simp_arith_unbounded_nat_coefficients() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_arith_unbounded_nat_coefficients.lean"))]);
+}
+
+/// A simp theorem with declaration origin uses the proof stored in its theorem entry.
+#[test]
+fn simp_decl_origin_stored_proof() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_decl_origin_stored_proof.lean"))]);
 }
 
 /// Two modules whose environments do not have each other realize the same equation of an imported definition, each
@@ -1586,6 +1629,19 @@ fn infer_type_cache_keeps_transparency() {
     check_project(&[("Aeneas", include_str!("fixtures/infer_type_cache_transparency.lean"))]);
 }
 
+/// Unification's quick check compares terms as Lean's `Expr.eqv` does, up to binder names: one `Meta.isDefEq` node.
+#[test]
+fn defeq_quick_ignores_binder_names() {
+    check_project(&[("Aeneas", include_str!("fixtures/defeq_quick_binder_names.lean"))]);
+}
+
+/// A declaration's body context strips its locals' type annotations under the same FVarIds, so instance answers the
+/// header found are cached for the body, with the header's binder names.
+#[test]
+fn synth_cache_spans_cleaned_locals() {
+    check_project(&[("Aeneas", include_str!("fixtures/synth_cache_cleaned_locals.lean"))]);
+}
+
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
 #[test]
 fn prop_former_inductive_has_no_no_confusion() {
@@ -1740,6 +1796,12 @@ fn partial_fixpoint_hint_outside_parameters() {
 #[test]
 fn guard_msgs_eval_deriving() {
     check_project(&[("CompPoly", include_str!("fixtures/guard_msgs_eval_deriving.lean"))]);
+}
+
+/// Each guarded check can render its saved matcher before the next check reuses its name.
+#[test]
+fn guarded_checks_reuse_matcher_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/guarded_check_matchers.lean"))]);
 }
 
 /// The native elaborator's info trees name their universe metavariables `_uniq.n`, as Lean's name generator does.
@@ -1903,7 +1965,7 @@ fn extra_mod_uses_of_simproc_nested_simps() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_simproc_nested_simp.lean"))]);
 }
 
-/// `syntax` evaluates its priority in the command's exporting view.
+/// `syntax` evaluates its priority in its exporting view, `macro` and `notation` theirs at the command's.
 #[test]
 fn extra_mod_uses_of_syntax_priorities() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_syntax_prio.lean"))]);
@@ -1919,6 +1981,12 @@ fn extra_mod_uses_of_dynamic_quotations() {
 #[test]
 fn extra_mod_uses_in_lean_callers_exporting_view() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_lean_without_exporting.lean"))]);
+}
+
+/// Well-founded recursion preprocesses in an environment it discards: what that records is not kept.
+#[test]
+fn extra_mod_uses_skip_wf_preprocessing() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_wf_preprocess.lean"))]);
 }
 
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the

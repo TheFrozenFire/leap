@@ -285,7 +285,6 @@ impl<C: Core> Elab<C> {
     pub(super) fn elab_nested_declaration(&mut self, stx: &Stx, reference: &Syntax) -> R<()> {
         self.m.reset_command_caches();
         self.section_fvars.clear();
-        let tasks = self.task_logs.len();
         self.commands_running += 1;
         let r = self.with_nested_command_handlers(|me| me.with_ref(reference, |me| {
             let c = me.command_syntax(stx)?;
@@ -297,7 +296,6 @@ impl<C: Core> Elab<C> {
             result
         }));
         self.commands_running -= 1;
-        self.report_task_logs(tasks)?;
         if r.is_err() {
             self.clear_command_work();
         }
@@ -405,8 +403,11 @@ impl<C: Core> Elab<C> {
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.trace_floor = outer_floor;
         self.flush_traces(&reference, traces)?;
-        // The command's snapshot tasks, reported after its own messages.
-        self.report_task_logs(tasks)?;
+        // A file command reports its tasks after the command's own messages. A nested command returns
+        // its tasks to its caller.
+        if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
+            self.report_task_logs(tasks)?;
+        }
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
         if r.is_err() {
             self.clear_command_work();
@@ -1424,7 +1425,7 @@ impl<C: Core> Elab<C> {
         command_lctx: crate::meta::Ctx, before_aux: usize,
     ) -> R<()> {
         let name = names[0];
-        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = block;
+        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters, section_lctx } = block;
         self.commit_aux_since(before_aux)?;
         let block = if coinductive { self.flat_inductive(block)? } else { block };
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
@@ -1528,7 +1529,7 @@ impl<C: Core> Elab<C> {
         self.enable_inductive_realizations(realization_names)?;
         self.set_exporting(command_view);
         if coinductive {
-            self.elab_coinductive(cmds, &users, &types, &attrs, exported)?;
+            self.elab_coinductive(cmds, &users, &types, &attrs, exported, section_lctx)?;
             return self.postprocess_inductives(cmds, users, attrs);
         }
         if ds.iter().any(|d| d.kind() != self.k.structure && d.arg(5).nargs() > 0) {
@@ -2165,7 +2166,8 @@ impl<C: Core> Elab<C> {
         if *kind == self.k.by_tactic {
             return Ok(stx.clone());
         }
-        if depth >= self.m.opts().max_rec_depth {
+        let limit = self.m.opts().max_rec_depth;
+        if limit != 0 && depth >= limit {
             return err("maximum recursion depth has been reached");
         }
         if let Some(expanded) = self.lean_meta_expand_macro(stx) {
@@ -2761,21 +2763,15 @@ impl<C: Core> Elab<C> {
                 found.push(d);
                 continue;
             }
-            // `resolveGlobalConstNoOverloadCore`.
-            let cs: Vec<Name> = self.resolve_global_logged(self.scope.ns, d)?.into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
-            match cs[..] {
-                [n] => found.push(n),
-                [] => errs.push(self.unknown_constant(d)),
-                _ => errs.push(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(d)).into()),
+            match self.with_ref(id, |me| me.resolve_global_const(d)) {
+                Ok(n) => found.push(n),
+                Err(e) => errs.push(e),
             }
         }
-        match (&found[..], &errs[..]) {
-            ([], [e]) => self.with_ref(id, |_| Err(Ex::Error(e.clone()))),
-            ([], _) => {
-                let texts: Vec<String> = errs.iter().map(|e| self.error_text(e).to_owned()).collect();
-                self.with_ref(id, |_| err(format!("failed to open: {}", texts.join("; "))))
-            }
-            ([n], _) => Ok(*n),
+        match found.as_slice() {
+            [] if errs.len() == 1 => Err(errs.pop().expect("a failed resolution")),
+            [] => self.with_ref(id, |me| me.throw_nested_errors("failed to open", errs)),
+            [n] => Ok(*n),
             _ => {
                 use crate::meta::msg_data::MsgData;
                 let mut list = vec![MsgData::from("[")];
