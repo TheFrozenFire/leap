@@ -15,8 +15,11 @@ use crate::syntax::Syntax;
 impl<C: Core> Elab<C> {
     /// Lean's `DefView.markDefEq`: a bare `:= rfl` prepends the global attribute, replacing explicit copies.
     pub(super) fn mark_defeq_syntax(&mut self, value: &Syntax, attrs: &mut Vec<Syntax>) {
+        let names = &self.m.st_ref().names;
         let rfl = value.kind() == self.k.decl_val_simple
-            && value.arg(1).ident_name().is_some_and(|n| self.m.st_ref().names.display(n) == "rfl")
+            && value.arg(1).ident_name().is_some_and(|n| {
+                names.find_str(Name::ANON, "rfl") == Some(names.erase_macro_scopes(n))
+            })
             && value.arg(2).args().iter().all(|a| a.nargs() == 0)
             && value.arg(3).nargs() == 0;
         if rfl {
