@@ -92,6 +92,9 @@ pub trait Core: 'static {
     fn sees_name(&self, n: Name) -> bool;
     /// The kernel's verdicts on the declarations `names` now: the pending declarations submitted, the checks waited
     /// for (`BuildKernel::finish`), and the refusals of `names` taken (the others stay for the module's kernel mark).
+    /// Submit the declarations waiting in this environment's kernel queue. Their diagnostics remain available
+    /// to the commands that declared them.
+    fn submit_pending_kernel_declarations(&mut self) -> R<()>;
     fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>>;
     /// The checked view of a rejected declaration, including when the kernel has no replacement.
     fn checked_kernel_replacement(&mut self, n: Name) -> R<Option<Option<Const>>>;
@@ -685,9 +688,9 @@ impl Core for Meta {
     fn sees_name(&self, n: Name) -> bool {
         Meta::sees_name(self, n)
     }
-    fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>> {
+    fn submit_pending_kernel_declarations(&mut self) -> R<()> {
         self.select_kernel_branch();
-        let Some(kernel) = self.kernel.as_mut() else { return Ok(Vec::new()) };
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
         if !self.kernel_pending.is_empty() || kernel.has_parked() {
             let pending = self.kernel_pending.iter().map(|&n| {
                 self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
@@ -695,6 +698,11 @@ impl Core for Meta {
             kernel.submit(&self.st, &self.env, &pending).map_err(crate::meta::Ex::error)?;
             self.kernel_pending.clear();
         }
+        Ok(())
+    }
+    fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>> {
+        self.submit_pending_kernel_declarations()?;
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(Vec::new()) };
         kernel.finish().map_err(crate::meta::Ex::error)?;
         Ok(kernel.take_refusals_of(&self.st, names))
     }
