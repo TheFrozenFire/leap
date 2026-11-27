@@ -250,10 +250,13 @@ impl Meta {
         local.base = info.instances.len();
         let trie = info.inst_trie.clone();
         let xcands = self.xcands.environment(info.instances.len());
+        // The constants Lean code adds to the environment are the root's, which its view sees.
+        let mut root_modules = modules.clone();
+        root_modules.current = Some(r);
         Environment {
             exporting: false, revision: self.env.revision(), constants: self.env.len(),
             visible_constants: Some(visible.clone()),
-            xcache: self.xcache.environment(), xcands, local, info, modules: self.modules.clone(),
+            xcache: self.xcache.environment(), xcands, local, info, modules: Some(root_modules),
             wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank, trie,
             visible: Some(visible), loaded: Some(loaded),
             hidden: Vec::new(), hidden_instances: Default::default(), import_all_modules,
