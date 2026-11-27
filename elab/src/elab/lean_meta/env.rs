@@ -1429,7 +1429,8 @@ impl Drop for OrderedEntries {
 
 /// `importedEntries` of extension `name` in Lean's order for module `module`: per imported module, an image's
 /// entries at the level imported (from `per_image`, by image; images outside `present` have none) or, imported without
-/// data, its IR's; a build module's from `build` (by name), else none.
+/// data, its IR's; a build module's from `build` (by name), or, imported without data, its IR's for the declarations'
+/// entries (stock's `ImportedModule.mainModule?`), else none.
 fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, source: EntrySource, name: &str, present: &[usize],
     mut per_image: impl FnMut(&mut Rt<H<C>>, usize) -> R<Option<O>>, build: &FxHashMap<String, O>) -> R<O> {
     let key = (module.0, extension, source);
@@ -1439,7 +1440,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
     }
     // The positions that can have entries: the images in `present` imported with data, and the others.
     let view = imported(rt, module)?;
-    let mut at: Vec<(usize, Src, bool)> = view.without_image_data.iter().map(|&k| (k, view.srcs[k].0, false)).collect();
+    let mut at: Vec<(usize, Src, bool)> = view.without_image_data.iter().map(|&k| (k, view.srcs[k].0, view.srcs[k].1.is_some())).collect();
     for &i in present {
         if let Some(&k) = view.image_pos.get(&i) && view.srcs[k].1.is_some() {
             at.push((k, view.srcs[k].0, true));
@@ -1455,7 +1456,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
             Src::Image(i) => ir_entries(rt, i as usize, name),
             Src::Build(n) => {
                 let t = rt.elab().m.st_ref().names.display(n);
-                let entry = build.get(&t).copied();
+                let entry = if !has_data && source == EntrySource::Declarations { module_ir_entries(rt, &t, name) } else { build.get(&t).copied() };
                 if let Some(field) = entry && field != empty && !is_scalar(field) {
                     if !unsafe { is_persistent(field) } { owned.push(field); }
                     immutable &= rt.host.hs.immutable_image_contains(&rt.host.im, field);
