@@ -322,7 +322,7 @@ pub fn nat_lit<H: Host>(h: &H, stx: &Stx) -> Option<u64> {
         return None;
     }
     let Stx::Atom(_, v) = arg(stx, 0) else { return None };
-    decode_nat_lit(v)
+    decode_nat_lit(&v)
 }
 
 /// The value of a numeral's source text: binary, octal, hexadecimal or decimal digits, `_` separators ignored.
