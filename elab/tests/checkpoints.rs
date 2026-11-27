@@ -1704,3 +1704,10 @@ fn extra_mod_uses_of_simp_sets_and_attributes() {
         ("CompPoly", include_str!("fixtures/extra_mod_uses_simp_set.lean")),
     ]);
 }
+
+/// Mathlib's `letI` records the macro of Lean's `letI`, which it evaluates, as an exported dependency in an exposed
+/// definition's body.
+#[test]
+fn extra_mod_uses_of_mathlib_leti() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mathlib_leti.lean"))]);
+}
