@@ -1101,7 +1101,7 @@ impl<C: Core> Elab<C> {
         Syntax::node(self.k.type_ascription, vec![Syntax::atom("("), e, Syntax::atom(":"), self.null(vec![t]), Syntax::atom(")")])
     }
 
-    /// `let_mvar% ?m := c; wait_if_type_mvar% ?m; body ?m`, the expansion of `if` (and of a `do` block's `let` pattern).
+    /// `let_mvar% ?m := c; wait_if_type_mvar% ?m; body ?m`, the expansion of a `do` block's `let` pattern.
     fn let_mvar_wait(&mut self, c: Syntax, body: impl FnOnce(&mut Self, Syntax) -> Syntax) -> Syntax {
         let m = self.fresh_user_name("m");
         let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(m)]);

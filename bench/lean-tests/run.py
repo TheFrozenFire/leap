@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Lean 4.35's own elaboration tests (tests/elab and tests/elab_fail of the pinned source, ~/code/leap-scratch/lean4-src)
-through stock Lean and through leap-elab.
+"""Lean 4.35's own tests (the piles README.md lists, of the pinned source ~/code/leap-scratch/lean4-src) through stock
+Lean and through leap-elab.
 
 `run.py prepare` makes the shared inputs, ~/code/leap-scratch/lean-tests/inputs (PREP): stock's results (each file once
 under `perf stat`: exit, output, pass, instructions), and for the files stock passes, each file's import header built
@@ -10,19 +10,20 @@ tests and the exporter (PREP/key.json), not on the commit; run it under shared-w
 exports again, from the headers already in PREP (what `land` runs, under the same shared-write as the projects'
 re-export, when the export identity changes).
 
-`run.py build OUT K/N [DIR/NAME.lean...]` builds shard K of N of those files (of the files named, if any) with this
-checkout's leap-elab into OUT/ours-K.jsonl: each file a project module `DIR.NAME` of a checkout of links to the test
+`run.py build OUT K/N [PILE/NAME.lean...]` builds shard K of N of those files (of the files named, if any) with this
+checkout's leap-elab into OUT/ours-K.jsonl: each file a project module `PILE.NAME` of a checkout of links to the test
 files, in a `leap-elab build` of its own (Lean runs each file in a process of its own; tests declare the same names). Our output is Lean's rendering of our messages (an
 info message's text alone, a warning or error as `printMessageEndPos` prints it, `FILE:LINE:COL[-LINE:COL]:
 SEVERITY[(ERROR NAME)]: TEXT`), our exit status 1 when the build
 failed the module or logged an error.
 
-A test passes as Lean's test runner has it (tests/elab/run_test.sh, tests/elab_fail/run_test.sh): its output, with
-`?m.N` suffixes, reference URLs and measurements normalized, equals FILE.out.expected (or is empty without one, or is
-not checked with FILE.out.ignored), and the exit status is 0 (elab) or 1 (elab_fail). Lean runs as the runner runs it,
-in the test's directory with `--root=..`, so the file is module `DIR.NAME` (private names follow it). Ours is also
-scored ignoring end positions."""
+A test passes as Lean's test runner has it (the pile's run_test.sh): its output, with `?m.N` suffixes, reference URLs
+and measurements normalized, equals FILE.out.expected (or is empty without one, or is not checked with
+FILE.out.ignored), and the exit status is the pile's. Lean runs as the runner runs it, in the pile's directory, with
+the runner's options; with `--root=..` for the piles in tests/, so the file is module `PILE.NAME` (private names follow
+it). Ours is also scored ignoring end positions."""
 import errno, json, os, re, shutil, signal, subprocess, sys, tempfile
+from typing import NamedTuple
 from threading import Lock
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -30,35 +31,68 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
-TESTS = SCRATCH / 'lean4-src/tests'
+SRC = SCRATCH / 'lean4-src'
 TOOLCHAIN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0'
 LEAN, LIB = TOOLCHAIN / 'bin/lean', TOOLCHAIN / 'lib/lean'
-DIRS = {'elab': 0, 'elab_fail': 1}
-# The options Lean's test runner gives each directory's files (tests/elab/run_test.sh, tests/elab_fail/run_test.sh):
-# stock gets them as `-D` flags, our build as the test checkout's Lake options (lakefile.toml).
+class Pile(NamedTuple):
+    """A test pile, as Lean's test suite registers it (tests/CMakeLists.txt's `add_test_pile`) and its run_test.sh runs
+    it: its directory in the source; the exit status its files expect; the options the runner gives them (stock gets them
+    as `-D` flags, our build as the test checkout's Lake options, lakefile.toml); whether the runner passes `--root=..`;
+    and whether a file's test is its `main`'s run (compile, compile_bench: the binary `lean --c` and `leanc` make, then
+    `lean --run`, each with the shell arguments, exit status and environment of the file's `.init.sh`, its output
+    checked), rather than its elaboration's messages."""
+    path: str
+    exit: int
+    options: dict
+    root: bool
+    runs: bool
+
+
 COMMON = {'printMessageEndPos': True, 'linter.all': False, 'Elab.inServer': True}
-OPTIONS = {'elab': {**COMMON, 'compiler.postponeCompile': False}, 'elab_fail': COMMON}
+ELAB = {**COMMON, 'compiler.postponeCompile': False}
+# `lean --c` takes `compiler.postponeCompile`, `lean --run` `linter.all`; our build elaborates once with both.
+RUN = {'compiler.postponeCompile': False, 'linter.all': False}
+PILES = {
+    'elab': Pile('tests/elab', 0, ELAB, True, False),
+    'elab_fail': Pile('tests/elab_fail', 1, COMMON, True, False),
+    'elab_bench': Pile('tests/elab_bench', 0, ELAB, True, False),
+    # Run without `--root`: stock's module is the file's stem, ours `doc_examples.NAME`; their outputs show neither.
+    'doc_examples': Pile('doc/examples', 0, {'linter.all': False}, False, False),
+    'compile': Pile('tests/compile', 0, RUN, False, True),
+    'compile_bench': Pile('tests/compile_bench', 0, RUN, False, True),
+}
+DIRS = {d: p.exit for d, p in PILES.items()}
+# The runtime's environment variables a run pile's `.init.sh` sets.
+RUN_ENV = ('LEAN_ABORT_ON_NONLINEAR', 'LEAN_STACK_SIZE_KB')
+
+
+def pile_dir(d):
+    return SRC / PILES[d].path
 
 
 def flags(d):
-    return [f'-D{k}={str(v).lower()}' for k, v in OPTIONS[d].items()]
+    return [f'-D{k}={str(v).lower()}' for k, v in PILES[d].options.items()]
 
 
 def lakefile():
-    """The test checkout's lakefile.toml: a library per directory, with the runner's options for its files."""
+    """The test checkout's lakefile.toml: a library per pile, with the runner's options for its files."""
     out = ['name = "leanTests"']
-    for d, opts in OPTIONS.items():
+    for d, pile in PILES.items():
+        opts = pile.options
         # Bare dotted keys: Lake reads `linter.all` as the option's hierarchical name (a quoted key is one component).
         table = ', '.join(f'{k} = {str(v).lower()}' for k, v in opts.items())
         out += ['', '[[lean_lib]]', f'name = "{d}"', f'globs = ["{d}.+"]', f'leanOptions = {{{table}}}']
     return '\n'.join(out) + '\n'
+# The directories of tests/ the lane leaves out, with the reason (README.md).
 SKIPPED_DIRS = {
-    'compile': 'compiles to C and runs the binary', 'compile_bench': 'compiles to C and runs the binary',
-    'elab_bench': 'a benchmark', 'server': 'needs the language server', 'server_interactive': 'needs the language server',
-    'lake': 'tests Lake', 'pkg': 'builds Lake packages', 'docparse': 'docstring parser input, not Lean files',
-    'lean': 'test directories with runners of their own', 'bench': 'benchmarks', 'lake_bench': 'benchmarks',
-    'misc_dir': 'test directories with runners of their own', 'elabissues': 'not part of the test suite',
-    'playground': 'not part of the test suite', 'simpperf': 'not part of the test suite', 'ir': 'tests the IR',
+    'docparse': 'runs a Lean program on each case, which the lane does not run yet',
+    'pkg': 'Lake packages, which the lane does not build yet',
+    'server': 'the language server', 'server_interactive': 'the language server',
+    'lake': 'Lake\'s own test suite', 'misc': 'the `lean` executable\'s command line',
+    'misc_dir': 'a native plugin, a C program on lean.h and the language server',
+    'bench': 'benchmarks', 'lake_bench': 'benchmarks', 'misc_bench': 'benchmarks',
+    'elabissues': 'not part of the test suite', 'ir': 'not part of the test suite', 'lean': 'not part of the test suite',
+    'playground': 'not part of the test suite', 'simpperf': 'not part of the test suite',
 }
 BUILDS = 6
 HEADER = re.compile(r'\s*(--.*)?$|\s*(module|prelude)\s*$|\s*(public\s+)?(meta\s+)?import\s')
@@ -155,14 +189,18 @@ def without_end_positions(out):
 def selection(files):
     """(dir, name, skip reason or None) for each test file."""
     items = []
-    for d in DIRS:
-        for f in sorted((TESTS / d).glob('*.lean')):
+    for d in PILES:
+        for f in sorted(pile_dir(d).glob('*.lean')):
             rel = f'{d}/{f.name}'
             if files and rel not in files:
                 continue
             why = None
-            if any(Path(f'{f}{x}').exists() for x in ('.no_test', '.before.sh', '.init.sh', '.after.sh')):
+            # A run pile's `.init.sh` sets the run's arguments, exit status and environment (run_settings).
+            scripts = ('.no_test', '.before.sh', '.after.sh') + (() if PILES[d].runs else ('.init.sh',))
+            if any(Path(f'{f}{x}').exists() for x in scripts):
                 why = 'needs a setup script of its own (or is excluded from testing)'
+            elif PILES[d].runs and not run_modes(f):
+                why = 'neither compiled nor interpreted'
             elif '.' in f.stem:
                 why = 'its name is no module name'
             else:
@@ -174,23 +212,109 @@ def selection(files):
     return items
 
 
-def run_stock(item):
-    d, name, _ = item
-    stat = f'/tmp/lean-tests-stat-{d}-{name}'
-    r = subprocess.run(['perf', 'stat', '-e', 'instructions:u', '-x,', '-o', stat, str(LEAN), '--root=..', *flags(d), f'{name}.lean'],
-                       cwd=TESTS / d, capture_output=True, timeout=900)
-    out = normalize((r.stdout + r.stderr).decode(errors='replace'))
+def run_modes(path):
+    """The modes a run pile's file runs in (compile/run_test.sh): `compile` (the binary) and `interpret` (`lean --run`),
+    each unless the file's `.no_compile` (`.no_compile_test`) or `.no_interpret` (`.no_interpret_test`) says otherwise."""
+    def on(mode):
+        if Path(f'{path}.do_{mode}_test').exists():
+            return True
+        if Path(f'{path}.no_{mode}_test').exists():
+            return False
+        return Path(f'{path}.do_{mode}').exists() or not Path(f'{path}.no_{mode}').exists()
+    return [m for m in ('compile', 'interpret') if on(m)]
+
+
+def run_settings(path):
+    """A run pile file's `.init.sh`, sourced as its runner sources it for a test (not a benchmark): the run's shell
+    arguments (TEST_ARGS), its expected exit status (TEST_EXIT: a number or `nonzero`, else 0) and the runtime's
+    environment variables it sets (RUN_ENV)."""
+    init = Path(f'{path}.init.sh')
+    if not init.exists():
+        return [], '0', {}
+    script = ('TEST_BENCH=; source "$1" > /dev/null; printf "%s\\0" "${TEST_ARGS[@]}"; printf "\\1%s\\1" "${TEST_EXIT:-0}"; '
+              + ''.join(f'printf "%s\\0" "${{{v}+set:${v}}}"; ' for v in RUN_ENV))
+    out = subprocess.run(['bash', '-c', script, 'init', str(init)], capture_output=True, text=True, check=True, cwd=path.parent).stdout
+    args, exit_, env = out.split('\1')
+    values = env.split('\0')[:len(RUN_ENV)]
+    return [a for a in args.split('\0') if a], exit_, {v: x[4:] for v, x in zip(RUN_ENV, values) if x.startswith('set:')}
+
+
+def exit_matches(status, want):
+    return status != 0 if want == 'nonzero' else str(status) == want
+
+
+# A program run under `perf stat` exits through this wrapper: perf reports a program a signal ended as exiting with 0,
+# where the shell, as Lean's test runner, sees 128 plus the signal.
+EXIT_THROUGH = 'import subprocess, sys; r = subprocess.run(sys.argv[1:]); sys.exit(r.returncode if r.returncode >= 0 else 128 - r.returncode)'
+
+
+def stat_run(args, cwd, env=None, stdin=None, program=False):
+    """`args` run under `perf stat` in `cwd`, a test's `program` through EXIT_THROUGH: (exit status, output: standard
+    output and error, instructions)."""
+    fd, stat = tempfile.mkstemp(prefix='lean-tests-stat-')
+    os.close(fd)
+    wrapper = [sys.executable, '-I', '-c', EXIT_THROUGH] if program else []
+    # Standard output and error in the order written, as the runner's `> FILE 2>&1` has them.
+    r = subprocess.run(['perf', 'stat', '-e', 'instructions:u', '-x,', '-o', stat, *wrapper, *map(str, args)], cwd=cwd, env=env,
+                       stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
     instr = None
     try:
         for line in open(stat):
             if 'instructions' in line:
                 instr = int(line.split(',')[0])
-        os.remove(stat)
     except (OSError, ValueError):
         pass
-    want = expected(TESTS / d / f'{name}.lean')
-    ok = r.returncode == DIRS[d] and (want is None or out == want)
-    return {'dir': d, 'name': name, 'exit': r.returncode, 'pass': ok, 'instructions': instr, 'output': out[:4000]}
+    os.remove(stat)
+    return r.returncode, r.stdout.decode(errors='replace'), instr
+
+
+def normalize_measurements(out):
+    return re.sub(r'^measurement: (\S+) \S+( \S+)?$', r'measurement: \1 ...', out, flags=re.M).replace('\r\n', '\n')
+
+
+def run_stock(item):
+    d, name, _ = item
+    path = pile_dir(d) / f'{name}.lean'
+    want = expected(path)
+    if PILES[d].runs:
+        return run_stock_main(d, name, path, want)
+    root = ['--root=..'] if PILES[d].root else []
+    status, out, instr = stat_run([LEAN, *root, *flags(d), f'{name}.lean'], pile_dir(d))
+    out = normalize(out)
+    ok = status == DIRS[d] and (want is None or out == want)
+    return {'dir': d, 'name': name, 'exit': status, 'pass': ok, 'instructions': instr, 'output': out[:4000]}
+
+
+def run_stock_main(d, name, path, want):
+    """A run pile's file as its runner runs it, in each of its modes: compiled (`lean --c` with
+    `compiler.postponeCompile` off, `leanc -O3 -DNDEBUG` against the shared runtime, the binary run) and interpreted
+    (`lean --run` with `linter.all` off); it passes when every mode's output equals the expected and its exit status is
+    the expected. The instructions are the interpreted run's (elaboration and run, as our build's), else the compiled
+    run's compilation and run."""
+    args, want_exit, run_env = run_settings(path)
+    env = dict(os.environ, **run_env)
+    ok, instr, outs, status = True, None, [], None
+    with tempfile.TemporaryDirectory() as tmp:
+        for mode in run_modes(path):
+            if mode == 'compile':
+                c, binary = Path(tmp) / f'{name}.c', Path(tmp) / f'{name}.out'
+                built, log, i0 = stat_run([LEAN, f'--c={c}', '-Dcompiler.postponeCompile=false', f'{name}.lean'], pile_dir(d), env)
+                if built == 0:
+                    built, log2, _ = stat_run([TOOLCHAIN / 'bin/leanc', '-O3', '-DNDEBUG', '-o', binary, c, '-leanshared',
+                                               '-lleanshared', f'-Wl,-rpath,{LIB}'], pile_dir(d), env)
+                    log += log2
+                if built != 0:
+                    ok, status, outs = False, built, outs + [log]
+                    continue
+                status, out, i1 = stat_run([binary, *args], pile_dir(d), env, subprocess.DEVNULL, program=True)
+                instr = instr if instr is not None else (i0 or 0) + (i1 or 0)
+            else:
+                status, out, instr = stat_run([LEAN, '-Dlinter.all=false', '--run', f'{name}.lean', *args], pile_dir(d), env,
+                                              subprocess.DEVNULL, program=True)
+            out = normalize_measurements(out)
+            outs.append(out)
+            ok &= exit_matches(status, want_exit) and (want is None or out == want)
+    return {'dir': d, 'name': name, 'exit': status, 'pass': ok, 'instructions': instr, 'output': outs[-1][:4000] if outs else ''}
 
 
 def header(path):
@@ -240,7 +364,7 @@ def prepare():
     for d, name in passing:
         for base in (ph, phb):
             (base / d).mkdir(parents=True, exist_ok=True)
-        (ph / d / f'{name}.lean').write_text(header(TESTS / d / f'{name}.lean'))
+        (ph / d / f'{name}.lean').write_text(header(pile_dir(d) / f'{name}.lean'))
     env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}')
 
     def compile_header(dn):
@@ -366,7 +490,7 @@ def build_shard(work, targets, checkpoints, results):
     for q in targets:
         d, n = q.split('.', 1)
         (src / d).mkdir(parents=True, exist_ok=True)
-        (src / d / f'{n}.lean').symlink_to(TESTS / d / f'{n.replace("«", "").replace("»", "")}.lean')
+        (src / d / f'{n}.lean').symlink_to(pile_dir(d) / f'{n.replace("«", "").replace("»", "")}.lean')
     shutil.copy(PREP / 'header/LeanTestsAll.lean', src / 'LeanTestsAll.lean')
     (src / 'lakefile.toml').write_text(lakefile())
     env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}',
@@ -391,16 +515,19 @@ def build_shard(work, targets, checkpoints, results):
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(sig, stop_builds)
 
-    def run_build(args, log, cwd):
+    def run_build(args, log, cwd, run_env):
+        build_env = dict(env, **run_env)
         if not checkpoints:
             try:
-                return subprocess.run(args, env=env, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, timeout=900).returncode
+                return subprocess.run(args, env=build_env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                      timeout=900).returncode
             except subprocess.TimeoutExpired:
                 return None
         with lock:
             if stopping:
                 raise RuntimeError("shard stopped")
-            child = subprocess.Popen(args, env=env, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, process_group=0)
+            child = subprocess.Popen(args, env=build_env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                     process_group=0)
             active.add(child.pid)
         try:
             return child.wait(timeout=900)
@@ -424,13 +551,17 @@ def build_shard(work, targets, checkpoints, results):
         q, build = targets[i], work / f'build-{i}'
         logfile = build.with_suffix('.log')
         oom = oom_kills() if checkpoints else None
+        d, name = q.replace('«', '').replace('»', '').split('.', 1)
+        runs = PILES[d].runs
+        # A run pile's test runs the module's `main` once it builds, with its `.init.sh`'s arguments and environment.
+        run_args, want_exit, run_env = run_settings(pile_dir(d) / f'{name}.lean') if runs else ([], None, {})
         with logfile.open('w') as log:
             status = run_build(
                 # The tests import Lean core alone: the published set of Lean core's Init, Std, Lean and Lake.
                 [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'), str(inputs / 'modules'),
-                 str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), q], log,
+                 str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), q, *(['--run-main', *run_args] if runs else [])], log,
                 # In the test's directory, as Lean's test runner runs it: what a test reads by a relative path is there.
-                TESTS / q.replace('«', '').replace('»', '').split('.', 1)[0])
+                pile_dir(d), run_env)
         exhausted = False
         if checkpoints:
             log = logfile.read_text(errors='replace')
@@ -439,14 +570,16 @@ def build_shard(work, targets, checkpoints, results):
             exhausted = status == -signal.SIGKILL or oom_kills() != oom
             if exhausted and not oom_retry:
                 raise MemoryError(f'{q}: a process was killed while the test was building')
-        d, name = q.replace('«', '').replace('»', '').split('.', 1)
-        row, msgs = None, []
+        row, msgs, run = None, [], None
         if not exhausted and (build / 'status.jsonl').is_file():
             for candidate in map(json.loads, (build / 'status.jsonl').read_text().splitlines()):
                 if candidate['module'].replace('«', '').replace('»', '') == f'{d}.{name}':
                     row = candidate
                     mf = build / f'{row["module"]}.messages'
                     msgs = mf.read_text().splitlines() if mf.is_file() else []
+                    rf, ef = build / f'{row["module"]}.run', build / f'{row["module"]}.run-exit'
+                    if runs and ef.is_file():
+                        run = (normalize_measurements(rf.read_text(errors='replace')), ef.read_text().strip())
         shutil.rmtree(build, ignore_errors=True)
         if checkpoints:
             logfile.unlink()
@@ -454,6 +587,9 @@ def build_shard(work, targets, checkpoints, results):
             print(f'{q}: out of memory on the isolated retry', flush=True)
             return memory_exhausted(q)
         output, error, guards = rendered(name, msgs)
+        # Our messages carry their end positions; a pile's runner without `printMessageEndPos` prints none.
+        if not PILES[d].options.get('printMessageEndPos'):
+            output = without_end_positions(output)
         if row is None:
             status = 'not built'
         elif row['status'] == 'failed' and not (guards and not error and row.get('kind') == 'Lean.guardMsgsCmd'):
@@ -461,11 +597,20 @@ def build_shard(work, targets, checkpoints, results):
         else:
             status = 'built' if row['status'] == 'failed' else row['status']
         exit_ = 1 if error else 0
-        want = expected(TESTS / d / f'{name}.lean')
-        ok = row is not None and exit_ == DIRS[d] and (want is None or output == want)
-        ok_pos = row is not None and exit_ == DIRS[d] and (want is None or without_end_positions(output) == without_end_positions(want))
+        want = expected(pile_dir(d) / f'{name}.lean')
+        reason = row and row.get('reason')
+        if runs:
+            # The run's output and exit status, the module built; its own messages are the compilation's, unchecked.
+            output, exit_ = run if run else ('', None)
+            ran = run is not None and not error and exit_.lstrip('-').isdigit()
+            ok = ok_pos = ran and exit_matches(int(exit_), want_exit) and (want is None or output == want)
+            if run is not None and not ran and not error:
+                status, reason = 'failed', f'main: {exit_}'
+        else:
+            ok = row is not None and exit_ == DIRS[d] and (want is None or output == want)
+            ok_pos = row is not None and exit_ == DIRS[d] and (want is None or without_end_positions(output) == without_end_positions(want))
         return {'dir': d, 'name': name, 'status': status, 'stage': row and row.get('stage'), 'kind': row and row.get('kind'),
-                'command': row and row.get('command'), 'line': row and row.get('line'), 'reason': row and row.get('reason'),
+                'command': row and row.get('command'), 'line': row and row.get('line'), 'reason': reason,
                 'exit': exit_, 'pass': ok, 'passIgnoringEndPos': ok_pos, 'output': output[:4000],
                 'instructions': row and (row.get('instructions') or {}).get('total')}
 

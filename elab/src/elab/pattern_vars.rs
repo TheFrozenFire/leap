@@ -165,7 +165,7 @@ impl<C: Core> Elab<C> {
         };
         let category = self.m.n("term");
         let suggestions = candidates.into_iter().map(|n| HintSuggestion::constant(category, n)).collect();
-        let msg = self.with_message_hint(message.into(), ident.clone(), format!("Using {subject} would be valid:"), suggestions);
+        let msg = self.with_message_hint(message.into(), ident.clone(), format!("Using {subject} would be valid:").into(), suggestions);
         Err(Ex::Error(msg))
     }
 

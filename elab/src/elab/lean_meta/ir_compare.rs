@@ -3,7 +3,7 @@ use lean_rt::{name::NameKey, obj::*};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod name_constants;
-use name_constants::{Constants, may_construct_name};
+use name_constants::Constants;
 
 /// Symbol references occupy specific fields of Lean.Compiler.IR.Basic.
 #[derive(Clone, Copy)]
@@ -137,6 +137,35 @@ pub(super) fn decl_name(d: O) -> NameKey {
     NameKey(unsafe { ctor_get(d, 0) })
 }
 
+fn lifted_name(mut name: NameKey) -> Option<NameKey> {
+    while !is_scalar(name.0) && unsafe { tag(name.0) } == 1 {
+        let suffix = unsafe { str_ref(ctor_get(name.0, 1)) };
+        if matches!(suffix, "_boxed" | "_redArg") {
+            name = NameKey(unsafe { ctor_get(name.0, 0) });
+            continue;
+        }
+        let index = suffix.strip_prefix("_lam_").or_else(|| suffix.strip_prefix("_elam_"))?;
+        return (!index.is_empty() && index.bytes().all(|c| c.is_ascii_digit())).then_some(name);
+    }
+    None
+}
+
+/// Compiler-generated closures whose calls are confined to this module. A public
+/// signature, a Lean declaration, or linker/initializer metadata fixes the ABI of
+/// the corresponding function and its wrappers.
+pub(super) fn closure_candidates(decls: &[O], protected: impl IntoIterator<Item = NameKey>) -> Obj {
+    let protected: FxHashSet<_> = protected.into_iter().filter_map(lifted_name).collect();
+    let eligible: Vec<_> = decls.iter().copied()
+        .filter(|&d| unsafe { tag(d) } == 0)
+        .map(decl_name)
+        .filter(|&name| lifted_name(name).is_some_and(|base| !protected.contains(&base)))
+        .map(|name| {
+            inc(name.0);
+            unsafe { Obj::from_raw(name.0) }
+        }).collect();
+    Obj::array(eligible.into_iter())
+}
+
 /// The functions in one image. Functions without a generated name retain that name.
 pub(super) struct Symbols {
     pub decls: Vec<O>,
@@ -157,9 +186,9 @@ impl Symbols {
 #[derive(Clone, Copy)]
 pub(super) enum Side { Ours, Stock }
 
-/// A coarse fingerprint of canonical code, without symbol names. Used only to reject impossible
-/// candidates before considering permutations of disconnected functions.
-fn shape(d: O) -> u64 {
+/// A fingerprint of canonical code without symbol names, used to reject impossible candidates.
+/// Only a decoded Name that refers to a local auxiliary can vary with the symbol pairing.
+fn shape(d: O, name_literal: bool) -> u64 {
     use std::hash::{Hash, Hasher};
     fn visit(o: O, role: Role, name_literal: bool, hash: &mut impl Hasher) {
         if matches!(role, Role::Symbol) { return; }
@@ -188,7 +217,8 @@ fn shape(d: O) -> u64 {
         }
     }
     let mut hash = rustc_hash::FxHasher::default();
-    visit(d, Role::Decl, may_construct_name(d), &mut hash);
+    name_literal.hash(&mut hash);
+    visit(d, Role::Decl, name_literal, &mut hash);
     hash.finish()
 }
 
@@ -249,15 +279,15 @@ where
             };
             let ours_name = self.ours_constants.name(a);
             let stock_name = self.stock_constants.name(b);
-            let target = |name: &Option<name_constants::NameValue>| name.as_ref().and_then(|n| n.declaration);
-            match (target(&ours_name), target(&stock_name)) {
+            let target = |name: Option<&name_constants::NameValue>| name.and_then(|n| n.declaration);
+            match (target(ours_name), target(stock_name)) {
                 (Some(x), Some(y)) => {
                     if !equal(true) { return false; }
                     // The Name can check a symbol pairing but cannot itself introduce one.
                     self.names_in_code.push((self.pairs.len(), x, y));
                 }
                 (None, None) => {
-                    if let (Some(x), Some(y)) = (&ours_name, &stock_name) {
+                    if let (Some(x), Some(y)) = (ours_name, stock_name) {
                         if !lean_rt::name::name_eq(x.value.borrow(), y.value.borrow()) { return false; }
                     }
                     if !equal(false) { return false; }
@@ -326,13 +356,15 @@ pub(super) fn bijection(
     }
     let mut stock_by_shape: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
     for i in (0..stock.decls.len()).filter(|&i| m.reverse[i].is_none()) {
-        stock_by_shape.entry(shape((m.code)(Side::Stock, i))).or_default().push(i);
+        let paired_name = m.stock_constants.name(i).and_then(|name| name.declaration).is_some();
+        stock_by_shape.entry(shape((m.code)(Side::Stock, i), paired_name)).or_default().push(i);
     }
     let mut counts = FxHashMap::default();
     let mut shapes = vec![0; ours.decls.len()];
     for i in 0..ours.decls.len() {
         if m.forward[i].is_some() { continue; }
-        let hash = shape((m.code)(Side::Ours, i));
+        let paired_name = m.ours_constants.name(i).and_then(|name| name.declaration).is_some();
+        let hash = shape((m.code)(Side::Ours, i), paired_name);
         let group = stock_by_shape.get(&hash)?;
         let count = counts.entry(hash).or_insert(0);
         *count += 1;
@@ -366,6 +398,17 @@ mod tests {
 
     fn constant(n: Obj, value: usize) -> Obj {
         decl(n, Obj::ctor(11, [Obj::ctor(0, [Obj::scalar(value)], 0)], 0))
+    }
+
+    #[test]
+    fn a_public_signature_keeps_the_lifted_function_and_its_boxed_wrapper_fixed() {
+        let decls = ["make._lam_0", "make._lam_0._boxed", "make._lam_1", "made_by_user"]
+            .map(|n| constant(name(n), 0));
+        let raw = decls.each_ref().map(|d| d.borrow().raw());
+        let allowed = closure_candidates(&raw, [decl_name(raw[1])]);
+        let allowed = allowed.borrow().raw();
+        assert_eq!(unsafe { array_size(allowed) }, 1);
+        assert!(NameKey(unsafe { array_get(allowed, 0) }) == decl_name(raw[2]));
     }
 
     fn call(n: &str, target: Obj) -> Obj {
@@ -502,6 +545,28 @@ mod tests {
             ("_aux_ours.5".into(), "_aux_stock.9".into()),
             ("f._closed_3".into(), "f._closed_1".into()),
         ]));
+    }
+
+    #[test]
+    fn ir_unpaired_names_do_not_create_candidate_permutations() {
+        let mut ours: Vec<_> = (0..5).map(|i| name_constant(&format!("f._closed_{i}"), "same", 0, None)).collect();
+        let mut stock = ours.clone();
+        ours.push(name_constant("f._closed_5", "ours", 0, None));
+        stock.push(name_constant("f._closed_5", "stock", 0, None));
+
+        let symbols = |ds: &[Obj]| Symbols::new(ds.iter().map(|d| d.borrow().raw()).collect(), |_| true);
+        let (ours, stock) = (symbols(&ours), symbols(&stock));
+        let mut reads = 0;
+        let pairs = bijection(&ours, &stock, |side, i| {
+            reads += 1;
+            match side {
+                Side::Ours => ours.decls[i],
+                Side::Stock => stock.decls[i],
+            }
+        }, |a, b| a == b, &[], |_| true);
+
+        assert!(pairs.is_none());
+        assert_eq!(reads, ours.decls.len() + stock.decls.len());
     }
 
     #[test]

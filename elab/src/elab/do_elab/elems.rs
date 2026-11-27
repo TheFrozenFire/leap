@@ -592,12 +592,15 @@ impl<C: Core> Elab<C> {
                 let t = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &then2, dt.clone(), true));
                 let e = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &els2, de.clone(), true));
                 let mg = me.monad_app(ctx, ctx.block_ty)?;
-                let h = cond.arg(0);
-                let c = cond.arg(1);
+                // `(if $cond then $then_ else $else_)` and `(if $h : $cond then $then_ else $else_)`, elaborated as terms.
+                let (h, c) = (cond.arg(0), cond.arg(1));
                 let term = if h.nargs() == 0 {
-                    me.ds_if(c, t, e)
+                    Syntax::node(me.k.term_if_then_else, vec![Syntax::atom("if"), c, Syntax::atom("then"), t, Syntax::atom("else"), e])
                 } else {
-                    me.ds_dep_if(h.arg(0), c, t, e)
+                    // `doIfProp`'s binder is the identifier or hole itself, the term's a `Lean.binderIdent` node.
+                    let h = Syntax::node(me.k.binder_ident, vec![h.arg(0)]);
+                    let ifs = vec![Syntax::atom("if"), h, Syntax::atom(":"), c, Syntax::atom("then"), t, Syntax::atom("else"), e];
+                    Syntax::node(me.k.term_dep_if_then_else, ifs)
                 };
                 me.elab_ensuring(&Syntax(term.0, ref_info), Some(mg))
             })

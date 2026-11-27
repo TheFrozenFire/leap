@@ -179,18 +179,18 @@ pub trait Core: 'static {
     /// Lean's `modifyEnv` or `setEnv` in `MetaM`, which drops the `Meta` caches, the `synthInstance` cache among them.
     fn meta_env_modified(&mut self);
     /// Log a record for the meta layer's states of the current module, in force for Lean code from now on
-    /// (`Meta::log_entry`); `add_logged_entry` takes it up natively.
-    fn log_entry(&mut self, r: &crate::record::Record);
+    /// (`Meta::log_entry`); return the layer that takes it for `add_logged_entry`.
+    fn log_entry(&mut self, r: &crate::record::Record) -> crate::record::RecordLayer;
     /// `add_entry` of a record `log_entry` logged.
-    fn add_logged_entry(&mut self, r: &crate::record::Record);
+    fn add_logged_entry(&mut self, layer: crate::record::RecordLayer, r: &crate::record::Record);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
     fn add_held_entry(&mut self, r: &crate::record::Record);
     /// Take records in Lean environment layer `layer` from now on (`Meta::enter_record_layer`).
     fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool);
     /// Go back to the layer `enter_record_layer` left: whether the layer it entered took a record.
     fn leave_record_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool;
-    /// Take out the records of the layers Lean code dropped with their environments (`Meta::drop_record_layers`).
-    fn drop_record_layers(&mut self, dropped: &dyn Fn(crate::record::RecordLayer) -> bool);
+    /// Select the layers whose records the caller's environment sees.
+    fn select_record_layers(&mut self, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> bool;
     /// The records taken so far are the module's.
     fn settle_record_layers(&mut self);
     /// The layer a native scope's local entry is taken in from now on (`Meta::local_entry_layer`).
@@ -424,10 +424,9 @@ pub trait Core: 'static {
     fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters);
     /// `Meta::switch_task_caches`.
     fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters);
-    fn process_postponed(&mut self, may_postpone: bool) -> bool;
     /// `processPostponed (mayPostpone := true) (exceptionOnFailure := true)`: retry the postponed level constraints,
     /// those still stuck staying postponed; the constraint `lhs =?= rhs` that fails, if one does.
-    fn retry_postponed_levels(&mut self) -> Option<(Level, Level)>;
+    fn retry_postponed_levels(&mut self, may_postpone: bool) -> R<Result<(), crate::meta::levels::PostponedFailure>>;
     /// The postponed level constraints, `lhs =?= rhs`.
     fn postponed_levels(&self) -> &[crate::meta::Postponed];
     fn replace_postponed_levels(&mut self, levels: Vec<crate::meta::Postponed>) -> Vec<crate::meta::Postponed>;
@@ -918,11 +917,11 @@ impl Core for Meta {
         self.environment_generation += 1;
         self.synth.change_view(("modifyEnv", self.environment_generation));
     }
-    fn log_entry(&mut self, r: &crate::record::Record) {
+    fn log_entry(&mut self, r: &crate::record::Record) -> crate::record::RecordLayer {
         Meta::log_entry(self, r)
     }
-    fn add_logged_entry(&mut self, r: &crate::record::Record) {
-        Meta::add_logged_entry(self, r)
+    fn add_logged_entry(&mut self, layer: crate::record::RecordLayer, r: &crate::record::Record) {
+        Meta::add_logged_entry(self, layer, r)
     }
     fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
         Meta::enter_record_layer(self, layer)
@@ -930,8 +929,8 @@ impl Core for Meta {
     fn leave_record_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool {
         Meta::leave_record_layer(self, outer)
     }
-    fn drop_record_layers(&mut self, dropped: &dyn Fn(crate::record::RecordLayer) -> bool) {
-        Meta::drop_record_layers(self, &dropped)
+    fn select_record_layers(&mut self, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> bool {
+        Meta::select_record_layers(self, visibility)
     }
     fn settle_record_layers(&mut self) {
         Meta::settle_record_layers(self)
@@ -988,12 +987,12 @@ impl Core for Meta {
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
-        self.close_entry_journals(self.overlay_entries.len());
+        let hidden = self.close_entry_journal(self.overlay_entries.len());
         self.restore_entries(saved.entries);
         self.restore_hint_overlay(saved.hints);
         // The caller's entries go; what the native run added stays, also for an enclosing overlay.
         for (layer, r) in &added {
-            self.take_entry(*layer, r);
+            self.take_overlay_entry(*layer, r, hidden.sees(*layer));
         }
         if let Some(outer) = self.overlay_entries.last_mut() {
             outer.extend(added);
@@ -1373,15 +1372,8 @@ impl Core for Meta {
     fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters) {
         Meta::switch_task_caches(self, out)
     }
-    fn process_postponed(&mut self, may_postpone: bool) -> bool {
-        // Outside instance synthesis level constraints cannot be stuck (`isDefEqStuckEx` is off).
-        self.process_postponed_cfg(may_postpone).unwrap_or(false)
-    }
-    fn retry_postponed_levels(&mut self) -> Option<(Level, Level)> {
-        match self.retry_postponed(true) {
-            Ok(Err(crate::meta::levels::PostponedFailure::Constraint(lhs, rhs))) => Some((lhs, rhs)),
-            _ => None,
-        }
+    fn retry_postponed_levels(&mut self, may_postpone: bool) -> R<Result<(), crate::meta::levels::PostponedFailure>> {
+        self.retry_postponed_cfg(may_postpone)
     }
     fn postponed_levels(&self) -> &[crate::meta::Postponed] {
         &self.postponed

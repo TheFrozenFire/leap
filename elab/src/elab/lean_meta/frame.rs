@@ -152,8 +152,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     args.push(bx(depth.current as usize) as u64);
     args.push(depth.limit.map_or(bx(0), |n| syntax::mk(1, &[bx(n as usize)])) as u64);
     let postponed = if input.command { Vec::new() } else { rt.elab().m.postponed_levels().to_vec() };
-    let reference = unsafe { Ref::from_raw(input.ref_stx) };
-    args.push(super::postponed::encode(rt, &postponed, reference, unsafe { Ref::from_raw(bx(0)) }).into_raw() as u64);
+    args.push(super::postponed::encode(rt, &postponed, None)?.into_raw() as u64);
     args.extend(flags.iter().map(|&b| b as u64));
     Ok(rt.call(f, &args)? as O)
 }
