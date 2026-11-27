@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """guard-results.py OUT: score a guard run (guard-run.sh) of a checkout. Every project guard module and every module of
-its import closure, and every Lean core guard module and its closure, must be compatible on own imports, and every
-sampled Lean test must pass here unless it fails on the main the checkout merged too. The unit tests (tests.status)
-are land's to judge against main. Speed and memory are validation's to judge."""
+its import closure must be compatible on own imports, and every sampled Lean test must pass here unless it fails on the
+main the checkout merged too. Lean core's modules, the unit tests, speed and memory are validation's to judge."""
 import json
 from pathlib import Path
 import sys
@@ -57,16 +56,5 @@ else:
               f'{str(row.get("reason") or row.get("status"))[:200]}')
         bad += 1
 
-path = out / 'dependencies' / 'status.jsonl'
-core = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
-if not core:
-    print('lean core: no build (see dependencies.log)')
-    bad += 1
-else:
-    print(f'lean core: {sum(own(r) for r in core)}/{len(core)} modules compatible on own imports')
-    for r in core:
-        if not own(r):
-            print(f'  {r["module"]}: {r["status"]}, {str(r.get("reason") or r.get("firstDifference") or "")[:200]}')
-            bad += 1
 print('guards: pass' if not bad else f'guards: FAIL ({bad} issues), logs in {out}')
 sys.exit(bool(bad))
