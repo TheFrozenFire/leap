@@ -1676,3 +1676,25 @@ fn delaborated_syntax_with_large_positions() {
 fn trivial_expands_as_its_macro() {
     check_project(&[("CompPoly", include_str!("fixtures/trivial_macro_steps.lean"))]);
 }
+
+/// `recordSimpUses` leaves out Lean's builtin simproc declarations, `grind`'s among them.
+#[test]
+fn extra_mod_uses_skip_builtin_simprocs() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_builtin_simprocs.lean"))]);
+}
+
+/// An `ext_iff` theorem's proof records its dependencies outside the exporting context.
+#[test]
+fn extra_mod_uses_of_ext_iff_proofs_are_private() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_ext_iff.lean"))]);
+}
+
+/// A simp set argument records its extension's module, and a theorem `simp` uses the module that gave it the set's
+/// attribute.
+#[test]
+fn extra_mod_uses_of_simp_sets_and_attributes() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/extra_mod_uses_attribute_producer.lean")),
+        ("CompPoly", include_str!("fixtures/extra_mod_uses_simp_set.lean")),
+    ]);
+}
