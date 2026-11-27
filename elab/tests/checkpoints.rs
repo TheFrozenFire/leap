@@ -218,6 +218,11 @@ fn parallel_tactic_suggestions_share_pending_tasks() {
     check_project(&[("CompPoly", include_str!("fixtures/parallel_tactic_pending_tasks.lean"))]);
 }
 
+#[test]
+fn lazy_expression_constant_lasts_across_commands() {
+    check_project(&[("CompPoly", include_str!("fixtures/lazy_expr_constant_lasts.lean"))]);
+}
+
 /// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
 #[test]
 fn nested_command_returns_async_messages_to_lean() {
@@ -1663,6 +1668,13 @@ fn lean_dsimp_uses_backward_defeq_lemmas() {
 #[test]
 fn size_of_aux_lemma_counts_recursion_depth() {
     check_project(&[("CompPoly", include_str!("fixtures/size_of_aux_lemma_rec_depth.lean"))]);
+}
+
+/// `instantiateMVars` and `instantiateLevelMVars` rebuild a level Lean code made with the C++ `mk_max`, which keeps
+/// `max 1 (u+1)`.
+#[test]
+fn instantiate_level_mvars_keeps_cpp_max() {
+    check_project(&[("Aeneas", include_str!("fixtures/instantiate_level_mvars_cpp_max.lean"))]);
 }
 
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
