@@ -135,7 +135,8 @@ function niceTicks(lo, hi, n) {
 }
 
 // A line chart over time. rows: [{t, label, values: {key: number}, note: {key: string}}]; series: [{key, name, color}];
-// every series' line ends in its name and latest value; opt.ref draws a labelled reference value ({value, label}).
+// every series' line ends in its name and latest value; opt.ref draws a labelled reference value ({value, label});
+// opt.steps marks the times where what is measured changed ([{t, label}], stepsOf).
 function lineChart(parent, rows, series, opt = {}) {
   const box = el('div', { class: 'chart' }, parent);
   rows = rows.filter(r => inRange(r.t) && series.some(s => r.values[s.key] != null)).sort((a, b) => a.t - b.t);
@@ -162,6 +163,11 @@ function lineChart(parent, rows, series, opt = {}) {
   if (opt.ref) {
     el('svg:line', { x1: m.l, x2: W - m.r, y1: y(opt.ref.value), y2: y(opt.ref.value), stroke: css('--muted'), 'stroke-width': 1 }, svg);
     el('svg:text', { x: m.l + 4, y: y(opt.ref.value) - 4 }, svg, opt.ref.label);
+  }
+  for (const st of opt.steps || []) {
+    if (st.t < t0 || st.t > t1) continue;
+    el('svg:line', { x1: x(st.t), x2: x(st.t), y1: m.t, y2: H - m.b, stroke: css('--muted'), 'stroke-width': 1, 'stroke-dasharray': '4 3' }, svg);
+    el('svg:text', { x: x(st.t) + 4, y: m.t + 10 }, svg, st.label);
   }
   const days = Math.max(1, Math.round((t1 - t0) / DAY)), every = Math.ceil(days / Math.max(2, Math.floor((W - m.l - m.r) / 64)));
   const first = new Date(t0); first.setHours(0, 0, 0, 0);
@@ -259,6 +265,9 @@ function kpi(parent, { label, points, value, of, change, href }) {
 
 const short = r => (r.revision || '').slice(0, 9);
 const at = r => ({ t: Date.parse(r.time), label: short(r) });
+// The steps.json steps of SERIES (span, wall) for any of the PROJECTS, at their validation's time.
+const stepsOf = (series, projects) => (DATA.steps || []).filter(s => s.series.includes(series) && (!s.projects || s.projects.some(p => projects.includes(p))))
+  .map(s => ({ label: s.label, t: (DATA.validate.find(r => r.run === s.run) || {}).time })).filter(s => s.t).map(s => ({ ...s, t: Date.parse(s.t) }));
 const sum = (r, k) => Object.values(r.packages).reduce((a, x) => a + x[k], 0);
 const CORE = ['init', 'std', 'lean'];
 
@@ -385,10 +394,11 @@ function render() {
   // Ratio charts start at 0, with stock's level marked for reference.
   const ratio = { value: times, min: 0, ref: { value: 1, label: 'stock' } };
   c = card(sp, '8-core span, stock ÷ leap', 'Simulated makespan of a full project build on 8 cores, stock\'s over leap\'s; higher is faster.');
-  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.spanOf(r, s.key) || null])) })), PS, ratio);
+  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.spanOf(r, s.key) || null])) })), PS,
+    { ...ratio, steps: stepsOf('span', PS.map(s => s.key)) });
   c = card(sp, 'Wall time on 8 CPUs, stock ÷ leap', 'Full project builds, stock\'s time over leap\'s on the same machine; higher is faster.');
   lineChart(c, S.wallRows.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.wallOf(r, s.key) || null])),
-    note: Object.fromEntries(PS.map(s => [s.key, S.wallNote(r, s.key)])) })), PS, ratio);
+    note: Object.fromEntries(PS.map(s => [s.key, S.wallNote(r, s.key)])) })), PS, { ...ratio, steps: stepsOf('wall', PS.map(s => s.key)) });
 
   more(sp, '8-core span in instructions and cycles', d => {
     const g = el('div', { class: 'grid' }, d);
@@ -402,7 +412,7 @@ function render() {
       });
       const stock = [...DATA.validate].reverse().map(r => r.files[s.key] && r.files[s.key].stockSpan).find(v => v != null);
       lineChart(c, rows, [{ key: 'ins', name: 'instructions', color: '--s1' }, { key: 'cyc', name: 'cycles', color: '--s2' }, { key: 'stockCyc', name: 'stock cycles', color: '--s3' }],
-        { min: 0, ref: stock != null ? { value: stock, label: 'stock instructions' } : undefined, height: 180 });
+        { min: 0, ref: stock != null ? { value: stock, label: 'stock instructions' } : undefined, height: 180, steps: stepsOf('span', [s.key]) });
     }
   });
   more(sp, 'Landing guard modules', guards => {

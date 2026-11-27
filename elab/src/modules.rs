@@ -1283,6 +1283,15 @@ impl Modules {
         self.public_form(i, view) != Exported::Absent
     }
 
+    /// The axiom a module exports for the `i`-th constant, `c`, when the public environment has it as one: a
+    /// definition whose body is not exposed.
+    pub(crate) fn hidden_body_axiom<'a>(&'a self, view: Option<&ModuleSet>, i: usize, c: &'a Const) -> Option<&'a Const> {
+        match self.public_form(i, view) {
+            Exported::Axiom => self.axioms.get(&(i as u32), c),
+            Exported::AsIs | Exported::Absent => None,
+        }
+    }
+
     /// The constant in the public environment, merging the views of independently realizing owners.
     pub(crate) fn as_public<'a>(&'a self, view: Option<&ModuleSet>, i: usize, c: &'a Const) -> Option<&'a Const> {
         match self.public_form(i, view) {
