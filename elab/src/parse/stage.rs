@@ -193,7 +193,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
             let mut src = Src::new(&mut *e, None);
             fc.at_command(idx as u64, ps, &mut src, &before.tokens, m);
         }
-        e.set_parser_view(ParserView { scope: f.scope().clone(), aliases: Rc::new(ps.alias_info.clone()), src: f.file.src.clone() });
+        e.set_parser_view(ParserView { scope: f.scope().clone(), aliases: ps.alias_info.clone(), src: f.file.src.clone() });
         e.begin_command_records();
         let res = e.elab_command(&got);
         let effects = e.take_effects();

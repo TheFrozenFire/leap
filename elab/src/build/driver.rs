@@ -392,6 +392,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     if !toolchain {
         let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
+        let aliases = crate::elab::lean_meta::parser::registered_aliases(&mut cx.e).expect("read startup parser aliases");
+        cx.ps.import_aliases(aliases);
         let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
         if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
@@ -532,9 +534,13 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                 let source = std::fs::read(&layout.files[k]).unwrap_or_default();
                 let imports: Vec<crate::artifact::Hash> = layout.imports[k].iter()
                     .map(|&(j, _)| if j < layout.deps { set_hashes[j] } else { cx.artifacts.hash(j) }).collect();
-                super::user_cache::UserCache::key(m, &source, settings.as_deref().map_or("", |raw| raw.get()), &imports)
+                super::user_cache::UserCache::key(&base, m, &source, settings.as_deref().map_or("", |raw| raw.get()), &imports)
             });
-            let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| cache.lookup(key, &cx.artifacts.dir));
+            let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
+                let entry = cache.lookup(key)?;
+                cache.fetch(&entry.artifact, &cx.artifacts.dir);
+                Some(entry)
+            });
             let restored = hit.filter(|entry| {
                 recovery.enter(m, Phase::Restore);
                 let restored = super::checkpoint::restore_artifact(&mut cx, k, m, &entry.artifact).is_some();
@@ -968,7 +974,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         if crate::tactic_dump::enabled() {
             fe.imports.push(crate::parse::state::Import { module: format!("{m}._divergencePrefix"), exported: false, all: false });
         }
-        fe.start(&mut cx.ps, &mut src, &cx.export);
         (fe, header)
     };
     stages.parse += crate::instr::raw() - i0;
@@ -978,6 +983,16 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
+    // Import initializers register aliases before the imported parser descriptions use them.
+    let i0 = crate::instr::raw();
+    let aliases = match crate::elab::lean_meta::parser::registered_aliases(e) {
+        Ok(aliases) => aliases,
+        Err(reason) => return Status::Failed { stage: "import", command: None, line: None, kind: None, reason },
+    };
+    cx.ps.import_aliases(aliases);
+    let mut src = Src::new(&mut *e, boot);
+    fe.start(&mut cx.ps, &mut src, &cx.export);
+    stages.parse += crate::instr::raw() - i0;
     crate::tactic_dump::options(e);
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
     e.m.opts = e.m.project_opts;
@@ -985,7 +1000,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason: message(e, x) };
     }
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
-    let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
+    let aliases = cx.ps.alias_info.clone();
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     // Lean's frontend logs a command's parse and elaboration errors and goes on with the next command; a module whose
     // messages have errors fails, at its first.

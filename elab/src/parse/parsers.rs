@@ -3,7 +3,7 @@
 //! parser aliases those register; and the scope a file starts from, adding the parser-extension entries of the
 //! modules it sees. `ParserDescr`s are compiled as `compileParserDescr` does, through the combinators'
 //! definitions.
-use super::engine::{Behavior, Category, Ctx, Graph, Kinds, P, PInfo, Pid, Scope, Scoped, St, Tables};
+use super::engine::{Behavior, Category, Ctx, Graph, Kinds, LeanParser, P, PInfo, Pid, Scope, Scoped, St, Tables};
 use super::eval::{Eval, Head, Memo, NsScope, V};
 use super::state::{Entry, Export, Import, name_in};
 use super::tokens::TokenTable;
@@ -95,11 +95,13 @@ pub struct AliasInfo {
     pub arity: usize,
     /// The node kind it produces (`registerAlias`'s `kind?`).
     pub kind: Option<Name>,
+    /// Whether the alias is in the initial environment's pure alias table.
+    pub resolves_name: bool,
 }
 
 impl AliasInfo {
     /// `getParserAliasInfo`'s default, for a name that is no alias.
-    pub const DEFAULT: AliasInfo = AliasInfo { decl: Name::ANON, stack_sz: Some(1), auto_group: true, arity: 0, kind: None };
+    pub const DEFAULT: AliasInfo = AliasInfo { decl: Name::ANON, stack_sz: Some(1), auto_group: true, arity: 0, kind: None, resolves_name: false };
 }
 
 /// The parsers of an environment.
@@ -115,7 +117,7 @@ pub struct Parsers {
     #[serde(skip)]
     pub(super) aliases: FxHashMap<Name, V>,
     /// Each alias's `ParserAliasInfo` and arity (`registerAlias`).
-    pub alias_info: FxHashMap<Name, AliasInfo>,
+    pub alias_info: Rc<FxHashMap<Name, AliasInfo>>,
     /// Parser declarations compiled so far, with whether they are leading.
     decls: FxHashMap<Name, (bool, Pid)>,
     /// The entries of the modules read so far.
@@ -156,7 +158,7 @@ pub trait Host: NsScope {
     fn runs_lean(&self) -> bool;
     /// The parser written in Lean `decl` applied to the parsers `args`: a handle to run it by and its registration
     /// information.
-    fn lean_eval(&mut self, decl: Name, args: &[Pid]) -> R<(u32, PInfo)>;
+    fn lean_eval(&mut self, parser: LeanParser, args: &[Pid], graph: &mut Graph) -> R<(u32, PInfo)>;
     /// Run the parser written in Lean `h` on `input` in context `c` from state `s`; `native` runs a parser of ours
     /// the Lean code calls (one of the arguments `lean_eval` was given), possibly on another input, in the host the
     /// Lean code lends it.
@@ -206,8 +208,8 @@ impl Host for Plain<'_> {
     fn runs_lean(&self) -> bool {
         false
     }
-    fn lean_eval(&mut self, decl: Name, _: &[Pid]) -> R<(u32, PInfo)> {
-        Err(format!("parser {} is written in Lean, which does not run here", self.names.display(decl)))
+    fn lean_eval(&mut self, parser: LeanParser, _: &[Pid], _: &mut Graph) -> R<(u32, PInfo)> {
+        Err(format!("parser {} is written in Lean, which does not run here", self.names.display(parser.name())))
     }
     fn lean_run(&mut self, _: u32, _: &str, _: &Ctx, _: &mut St, _: &mut dyn FnMut(&mut dyn Host, Pid, &str, &Ctx, &mut St)) -> R<()> {
         Err("parsers written in Lean do not run here".into())
@@ -279,8 +281,8 @@ impl<'a> Src<'a> {
     pub fn runs_lean(&self) -> bool {
         self.host.runs_lean()
     }
-    pub fn lean_eval(&mut self, decl: Name, args: &[Pid]) -> R<(u32, PInfo)> {
-        self.host.lean_eval(decl, args)
+    pub fn lean_eval(&mut self, parser: LeanParser, args: &[Pid], graph: &mut Graph) -> R<(u32, PInfo)> {
+        self.host.lean_eval(parser, args, graph)
     }
     /// [`Host::lean_run`], with `native` given the lent host as a source with the same boot definitions.
     pub fn lean_run(&mut self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(&mut Src<'_>, Pid, &str, &Ctx, &mut St)) -> R<()> {
@@ -331,7 +333,7 @@ impl Parsers {
             memo: Memo::default(),
             builtin: Scope { tokens: TokenTable::default(), cats: Default::default(), scoped: Default::default(), active: Default::default(), kinds: Default::default() },
             aliases: FxHashMap::default(),
-            alias_info: FxHashMap::default(),
+            alias_info: Rc::default(),
             decls: FxHashMap::default(),
             modules: FxHashMap::default(),
             scopes: FxHashMap::default(),
@@ -441,21 +443,24 @@ impl Parsers {
                     V::App(Head::Ctor(_), o) if o.len() == 2 => Some(e.name(&o[1])?),
                     _ => None,
                 };
-                Ok((n, e.eval(&empty, args[2])?, AliasInfo { decl, stack_sz, auto_group, arity: 0, kind }))
+                Ok((n, e.eval(&empty, args[2])?, AliasInfo { decl, stack_sz, auto_group, arity: 0, kind, resolves_name: true }))
             })?;
             let mut info = info;
             if let V::App(Head::Ctor(ac), _) = &v {
                 info.arity = *self.c.alias_ctors.get(ac).ok_or("parser alias value")?;
             }
-            self.alias_info.insert(n, info);
+            Rc::make_mut(&mut self.alias_info).insert(n, info);
             // A parser alias (`AliasValue.const`) is also a parser `parserOfStack` may name.
-            if let V::App(Head::Ctor(ac), args) = &v
+            let parser = if let V::App(Head::Ctor(ac), args) = &v
                 && self.c.alias_ctors.get(ac) == Some(&0)
             {
                 let p = self.eval(src, |e| e.force_pub(&args[1]).and_then(|p| e.to_parser(p)))?;
                 self.g.info(p);
-                self.g.aliases.insert(n, p);
-            }
+                Some(p)
+            } else {
+                None
+            };
+            self.g.aliases.insert(n, parser);
             self.aliases.insert(n, v);
             return Ok(());
         }
@@ -478,6 +483,43 @@ impl Parsers {
         let antiquot = self.eval(src, |e| e.apply_parser(f, vec![V::Name(cat)]))?;
         self.builtin.cats.entry(cat).or_insert_with(|| Category { decl, behavior, tables: Tables::default(), antiquot, decls: Default::default() }.into());
         Ok(())
+    }
+
+    /// Import the metadata used by syntax declarations that apply the runtime's aliases.
+    pub fn import_aliases(&mut self, aliases: Vec<(Name, AliasInfo)>) {
+        if !aliases.is_empty() {
+            let infos = Rc::make_mut(&mut self.alias_info);
+            for (name, info) in aliases {
+                infos.entry(name).or_insert(info);
+            }
+        }
+    }
+
+    fn apply_alias(&mut self, src: &mut Src, name: Name, arity: usize,
+        compile_args: impl FnOnce(&mut Self, &mut Src) -> R<Vec<Pid>>) -> R<Pid>
+    {
+        let parser_name = || src.names().display(name);
+        match (self.alias_info.get(&name).map(|info| info.arity), arity) {
+            (Some(actual), _) if actual == arity => {}
+            (None, _) => return Err(format!("parser `{}` was not found", parser_name())),
+            (Some(actual), 0) => return Err(format!("parser `{}` is not a constant, it takes {} argument{}",
+                parser_name(), if actual == 1 { "one" } else { "two" }, if actual == 1 { "" } else { "s" })),
+            (Some(_), _) => return Err(format!("parser `{}` does not take {}",
+                parser_name(), if arity == 1 { "one argument" } else { "two arguments" })),
+        }
+        let args = compile_args(self, src)?;
+        let Some(alias) = self.aliases.get(&name).cloned() else {
+            return self.eval(src, |e| e.lean_application(LeanParser::Alias(name), args));
+        };
+        let V::App(Head::Ctor(_), fields) = alias else { return Err("alias value".into()) };
+        let mut builtin = src.builtin();
+        self.eval(&mut builtin, |e| {
+            let mut parser = e.force_pub(&fields[1])?;
+            for arg in args {
+                parser = e.apply(parser, Eval::thunk(V::P(arg)))?;
+            }
+            e.to_parser(parser)
+        })
     }
 
     /// The parser of a declaration (`mkParserOfConstant`), with whether it is leading.
@@ -567,32 +609,11 @@ impl Parsers {
 
     fn compile_descr(&mut self, src: &mut Src, cats: &FxHashSet<Name>, d: Descr) -> R<Pid> {
         match d {
-            Descr::Const(n) | Descr::Unary(n, _) | Descr::Binary(n, _, _) => {
-                let (want, children): (usize, Vec<Descr>) = match d {
-                    Descr::Const(_) => (0, Vec::new()),
-                    Descr::Unary(_, p) => (1, vec![*p]),
-                    Descr::Binary(_, p1, p2) => (2, vec![*p1, *p2]),
-                    _ => unreachable!(),
-                };
-                let alias = self.aliases.get(&n).cloned().ok_or_else(|| format!("parser alias {} not found", src.names().display(n)))?;
-                let V::App(Head::Ctor(ac), aargs) = alias else { return Err("alias value".into()) };
-                let arity = self.c.alias_ctors[&ac];
-                if arity != want {
-                    return Err(format!("parser alias {} has another arity", src.names().display(n)));
-                }
-                let mut ps = Vec::with_capacity(children.len());
-                for c in children {
-                    ps.push(self.compile_descr(src, cats, c)?);
-                }
-                let mut bsrc = src.builtin();
-                self.eval(&mut bsrc, |e| {
-                    let mut v = e.force_pub(&aargs[1])?;
-                    for p in ps {
-                        v = e.apply(v, Eval::thunk(V::P(p)))?;
-                    }
-                    e.to_parser(v)
-                })
-            }
+            Descr::Const(n) => self.apply_alias(src, n, 0, |_, _| Ok(Vec::new())),
+            Descr::Unary(n, p) => self.apply_alias(src, n, 1, |ps, src| Ok(vec![ps.compile_descr(src, cats, *p)?])),
+            Descr::Binary(n, p1, p2) => self.apply_alias(src, n, 2, |ps, src| {
+                Ok(vec![ps.compile_descr(src, cats, *p1)?, ps.compile_descr(src, cats, *p2)?])
+            }),
             Descr::Node(kind, prec, p) => {
                 let p = self.compile_descr(src, cats, *p)?;
                 let f = self.c.leading_node;
@@ -667,23 +688,8 @@ impl Parsers {
         match ctor.as_str() {
             "const" | "unary" | "binary" => {
                 let n = name(src, self, &args[0])?;
-                let alias = self.aliases.get(&n).cloned().ok_or_else(|| format!("parser alias {} not found", src.names().display(n)))?;
-                let V::App(Head::Ctor(ac), aargs) = alias else { return Err("alias value".into()) };
-                let arity = self.c.alias_ctors[&ac];
-                let want = ["const", "unary", "binary"].iter().position(|x| *x == ctor.as_str()).unwrap();
-                if arity != want {
-                    return Err(format!("parser alias {} has another arity", src.names().display(n)));
-                }
-                let mut ps = Vec::new();
-                for a in &args[1..] {
-                    ps.push(self.compile(src, cats, a.clone())?);
-                }
-                self.eval(src, |e| {
-                    let mut v = e.force_pub(&aargs[1])?;
-                    for p in ps {
-                        v = e.apply(v, Eval::thunk(V::P(p)))?;
-                    }
-                    e.to_parser(v)
+                self.apply_alias(src, n, args.len() - 1, |ps, src| {
+                    args.into_iter().skip(1).map(|arg| ps.compile(src, cats, arg)).collect()
                 })
             }
             "node" => {
