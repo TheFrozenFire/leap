@@ -235,6 +235,12 @@ impl<C: Core> Elab<C> {
         let info = std::mem::take(&mut self.info);
         self.info.enabled = info.enabled;
         let aux_gen = (self.aux_name_base, self.aux_name_idx, self.command_aux_name_idx, std::mem::take(&mut self.aux_name_parents));
+        // `runTermElabM` names auxiliary declarations, a matcher of the type say, on the command's generator (prefix
+        // `_private.M.0`): under exporting, a type that needs a new one fails and the name is the fresh `inst`.
+        self.aux_name_base = self.mk_private_name(Name::ANON);
+        self.aux_name_idx = self.command_aux_name_idx;
+        // `elabDeclaration`'s `withExporting (isExporting := scope.isPublic)`, which `mkDefViewOfInstance` runs in.
+        let exporting = self.replace_exporting(self.scope.public);
         let saved_errors = std::mem::take(&mut self.errors);
         let lctx = self.m.lctx();
         let univs = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
@@ -265,6 +271,7 @@ impl<C: Core> Elab<C> {
                 self.add_scope(inst, k)
             }
         };
+        self.set_exporting(exporting);
         let result = self.unused_base_name(name);
         self.restore_elab(&saved);
         self.m.set_lctx(lctx);
