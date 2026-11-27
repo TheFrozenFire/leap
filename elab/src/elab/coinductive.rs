@@ -94,9 +94,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCoinductive` after the flat block `functors` is declared with its constructions: the existential
     /// forms, the predicates `users` by `partial_fixpoint`, their `functor_unfold` lemmas, constructors and `casesOn`,
     /// then the attributes applied after compilation (`elabInductiveViewsPostprocessing`).
-    pub(super) fn elab_coinductive(&mut self, cmds: &[Syntax], users: &[Name], functors: &[Name], attrs: &[Vec<Syntax>], exported: crate::modules::Exported) -> R<()> {
+    pub(super) fn elab_coinductive(&mut self, cmds: &[Syntax], users: &[Name], functors: &[Name], attrs: &[Vec<Syntax>], exported: crate::modules::Exported, section_lctx: crate::meta::Ctx) -> R<()> {
         let saved = self.m.lctx();
-        self.m.set_lctx(crate::meta::Ctx::default());
+        self.m.set_lctx(section_lctx);
         let r = self.elab_coinductive_core(cmds, users, functors, attrs, exported);
         self.m.set_lctx(saved);
         r
@@ -104,7 +104,8 @@ impl<C: Core> Elab<C> {
 
     fn elab_coinductive_core(&mut self, cmds: &[Syntax], users: &[Name], functors: &[Name], attrs: &[Vec<Syntax>], exported: crate::modules::Exported) -> R<()> {
         for &f in functors {
-            self.mk_sum_of_products(f, exported)?;
+            // `mkSumOfProducts` runs in its own `MetaM.run'`, outside the section context.
+            self.in_empty_lctx(|me| me.mk_sum_of_products(f, exported))?;
         }
         let infos: Vec<Const> = functors.iter().map(|&f| self.m.env().get(f).cloned().expect("a declared flat type")).collect();
         let Kind::Induct { nparams, .. } = infos[0].kind else { unreachable!("an inductive type") };
@@ -124,14 +125,14 @@ impl<C: Core> Elab<C> {
             tys.push(ty?);
         }
         // Their values: the existential forms at the predicates themselves.
-        let mut values = Vec::new();
-        {
+        let section_lctx = self.m.lctx();
+        let values = (|| {
             let (params, _) = self.forall_bounded(infos[0].ty, orig)?;
             let consts: Vec<Expr> = users.iter().map(|&u| {
                 let c = self.m.st().cnst(u, &us);
                 self.m.st().apps(c, &params)
             }).collect();
-            for info in &infos {
+            infos.iter().map(|info| {
                 let ex = self.m.st().names.str(info.name, "existential");
                 let k = self.m.env().get(ex).cloned().expect("the existential form");
                 let v = k.value().expect("a definition");
@@ -139,9 +140,11 @@ impl<C: Core> Elab<C> {
                 let mut args = params.clone();
                 args.extend(&consts);
                 let v = self.m.st().apps(v, &args);
-                values.push(self.m.mk_lambda(&params, v)?);
-            }
-        }
+                self.m.mk_lambda(&params, v)
+            }).collect::<R<Vec<_>>>()
+        })();
+        self.m.set_lctx(section_lctx);
+        let values = values?;
         let mut clique = Vec::new();
         for (i, c) in cmds.iter().enumerate() {
             let d = c.arg(1);
