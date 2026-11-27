@@ -164,7 +164,7 @@ pub fn goals<C: Core>(e: &mut Elab<C>, goals: &[u32]) -> String {
 }
 
 pub fn record<C: Core>(e: &Elab<C>, info: &crate::elab::info_tree::Info, before: String, after: String, error: Option<String>) {
-    let crate::elab::info_tree::Info::Tactic { stx, goals_before, goals_after, .. } = info else { unreachable!() };
+    let crate::elab::info_tree::Info::Tactic { stx, before: goals_before, after: goals_after, .. } = info else { unreachable!() };
     let (pos, end) = span(stx).expect("selected source tactic range");
     RECORDER.with(|r| {
         let mut r = r.borrow_mut();
@@ -173,7 +173,7 @@ pub fn record<C: Core>(e: &Elab<C>, info: &crate::elab::info_tree::Info, before:
             "depth":e.info.frames.len(),
             "line":r.source[..pos as usize].matches('\n').count()+1,
             "tactic":&r.source[pos as usize..end as usize],"before":before,"after":after,
-            "goalsBefore":goals_before.len(),"goalsAfter":goals_after.len(),"error":error});
+            "goalsBefore":goals_before.goals.len(),"goalsAfter":goals_after.goals.len(),"error":error});
         writeln!(r.file, "{row}").expect("write tactic snapshot");
         r.file.flush().expect("flush tactic snapshot");
     });

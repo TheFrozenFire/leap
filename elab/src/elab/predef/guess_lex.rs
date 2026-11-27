@@ -12,6 +12,7 @@ use crate::level::Level;
 use crate::meta::{R, Transparency, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
+use smallvec::SmallVec;
 
 /// A measure GuessLex considers (Lean's `BasicMeasure`): `natFn` is `fn` with `sizeOf` at the right type.
 #[derive(Clone)]
@@ -318,7 +319,7 @@ impl<C: Core> Elab<C> {
             let mut names = Vec::new();
             for measure in group {
                 let (_, body) = self.lambda_telescope(measure.fn_);
-                let label = if super::super::lean_meta::in_file_build() { self.pretty_hint_term(body) } else { Ok(self.show(body)) };
+                let label = self.pretty_diagnostic_term(body);
                 self.m.set_lctx(lctx);
                 let label = label?;
                 if label.chars().count() > 5 {
@@ -496,12 +497,13 @@ impl<C: Core> Elab<C> {
                 let ok = if rel == Rel::Eq {
                     self.m.with_transparency(Transparency::Default, |m| m.is_def_eq(arg, param)).unwrap_or(false)
                 } else {
-                    let clean = Syntax::node(self.m.n("tacticClean_wf"), vec![Syntax::atom("clean_wf")]);
+                    let clean = self.clean_wf_tactic();
                     let dec = Syntax::node(self.m.n("tacticDecreasing_tactic"), vec![Syntax::atom("decreasing_tactic")]);
-                    let tac = decr.cloned().unwrap_or(dec);
+                    let tac = decr.unwrap_or(&dec);
+                    let tactics: SmallVec<[&Syntax; 2]> = clean.iter().chain(std::iter::once(tac)).collect();
                     // Under `withoutModifyingState`: what the tactics add to the environment is discarded. The tactics
                     // run under `withoutErrToSorry` and `withoutRecover`, so a failure is the proof's, not logged.
-                    self.without_modifying_env(|me| me.discarding(|me| me.with_aux_name_base(caller, |me| me.without_recover(|me| me.run_tactics_on(vec![g], &[&clean, &tac]))))).0.is_ok_and(|rest| rest.is_empty())
+                    self.without_modifying_env(|me| me.discarding(|me| me.with_aux_name_base(caller, |me| me.without_recover(|me| me.run_tactics_on(vec![g], &tactics))))).0.is_ok_and(|rest| rest.is_empty())
                 };
                 self.m.restore(s2);
                 if ok {
