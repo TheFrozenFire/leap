@@ -174,6 +174,8 @@ pub trait Core: 'static {
     fn has_extra_mod_use(&self, module: crate::name::Name, exported: bool, meta: bool) -> bool;
     /// The current module's `extraModUses`: the dependencies' modules, whether exported and whether `meta`.
     fn extra_mod_uses(&self) -> Vec<(crate::name::Name, bool, bool)>;
+    /// Whether the current module's `indirectModUseExt` entries have attribute `kind` on declaration `decl`.
+    fn has_indirect_mod_use(&self, decl: crate::name::Name, kind: &str) -> bool;
     /// Lean's `modifyEnv` or `setEnv` in `MetaM`, which drops the `Meta` caches, the `synthInstance` cache among them.
     fn meta_env_modified(&mut self);
     /// Log a record for the meta layer's states of the current module, in force for Lean code from now on
@@ -905,6 +907,10 @@ impl Core for Meta {
     fn extra_mod_uses(&self) -> Vec<(crate::name::Name, bool, bool)> {
         let current = self.modules.as_ref().and_then(|m| m.current).expect("extra module uses outside a module");
         self.info.extra_mod_uses.iter().filter(|e| e.0 == current).map(|&(_, m, x, meta)| (m, x, meta)).collect()
+    }
+    fn has_indirect_mod_use(&self, decl: crate::name::Name, kind: &str) -> bool {
+        let current = self.modules.as_ref().and_then(|m| m.current).expect("an indirect module use outside a module");
+        self.info.indirect_mod_uses.contains(&(current, decl, kind.to_owned()))
     }
     fn meta_env_modified(&mut self) {
         self.environment_generation += 1;
