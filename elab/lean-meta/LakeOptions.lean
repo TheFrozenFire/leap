@@ -91,9 +91,10 @@ partial def visit (ws : Workspace) (frontend : OptionDecls) (mod : Lake.Module)
     -- Lake compiles and loads the module natively (`precompileModules` on its library or package).
     ("precompile", toJson mod.shouldPrecompile)])
 
-/-- The build plan of the Lake targets `specs` (`resolveTargets`): the root package, the targets' rows, and the rows of
-their modules and of the workspace modules those import, directly or not, in import order (`visit`). -/
-unsafe def plan (ws : Workspace) (specs : List String) : IO Unit := do
+/-- The build plan of the Lake targets `specs` (`resolveTargets`), written to the file `out`: the root package, the
+targets' rows, and the rows of their modules and of the workspace modules those import, directly or not, in import
+order (`visit`). -/
+unsafe def plan (ws : Workspace) (out : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
   let targets ← resolveTargets ws specs
   let visitAll : StateT (NameSet × Array Json) IO Unit := do
@@ -101,13 +102,13 @@ unsafe def plan (ws : Workspace) (specs : List String) : IO Unit := do
       for mod in mods do
         visit ws frontend mod {}
   let (_, _, rows) ← visitAll.run ({}, #[])
-  IO.println (Json.mkObj [("root", toJson ws.root.id?), ("targets", Json.arr (targets.map (·.1))),
+  IO.FS.writeFile out (Json.mkObj [("root", toJson ws.root.id?), ("targets", Json.arr (targets.map (·.1))),
     ("modules", Json.arr rows)]).compress
 
 /-- `leap-lake-options options TARGETS PREFIX`: the options of the modules the file TARGETS lists (`options`);
-`leap-lake-options plan PREFIX TARGET…`: the build plan of the Lake targets (`plan`). PREFIX is the toolchain's
-installation. -/
+`leap-lake-options plan OUT PREFIX TARGET…`: the build plan of the Lake targets in the file OUT (`plan`). PREFIX is the
+toolchain's installation. -/
 unsafe def main : List String → IO Unit
   | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
-  | "plan" :: installPath :: specs => do plan (← loadWorkspaceHere installPath) specs
-  | _ => throw <| IO.userError "expected `options TARGETS PREFIX` or `plan PREFIX TARGET…`"
+  | "plan" :: out :: installPath :: specs => do plan (← loadWorkspaceHere installPath) out specs
+  | _ => throw <| IO.userError "expected `options TARGETS PREFIX` or `plan OUT PREFIX TARGET…`"
