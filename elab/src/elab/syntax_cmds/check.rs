@@ -416,7 +416,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
     let mut made: FxHashMap<Name, Const> = FxHashMap::default();
     let mut kinds: FxHashSet<Name> = FxHashSet::default();
     let mut ns = NsTrack::new(namespaces);
-    let aliases = Rc::new(ps.alias_info.clone());
+    let aliases = ps.alias_info.clone();
     let mut fe = None;
     for (idx, v) in lines.iter().enumerate() {
         if v.get("errors").is_some() {
