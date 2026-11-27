@@ -1865,6 +1865,12 @@ fn extra_mod_uses_of_mathlib_leti() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mathlib_leti.lean"))]);
 }
 
+/// A `do` block's `if` records the `if-then-else` macro its term expands with, exported in an exposed body.
+#[test]
+fn extra_mod_uses_of_do_if() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_do_if.lean"))]);
+}
+
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
 /// metavariable occurs (grind's pointer-keyed tables rely on it).
 #[test]

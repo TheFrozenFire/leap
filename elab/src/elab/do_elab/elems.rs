@@ -587,24 +587,13 @@ impl<C: Core> Elab<C> {
                 let t = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &then2, dt.clone(), true));
                 let e = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &els2, de.clone(), true));
                 let mg = me.monad_app(ctx, ctx.block_ty)?;
-                let h = cond.arg(0);
-                let c = cond.arg(1);
+                // `(if $cond then $then_ else $else_)` and `(if $h : $cond then $then_ else $else_)`, elaborated as terms.
+                let (h, c) = (cond.arg(0), cond.arg(1));
                 let term = if h.nargs() == 0 {
-                    me.let_mvar_wait(c, |me, m| {
-                        let ite = me.quoted_global("ite");
-                        Syntax::node(me.k.app, vec![ite, me.null(vec![m, t, e])])
-                    })
+                    Syntax::node(me.k.term_if_then_else, vec![Syntax::atom("if"), c, Syntax::atom("then"), t, Syntax::atom("else"), e])
                 } else {
-                    let h = h.arg(0);
-                    me.let_mvar_wait(c, |me, m| {
-                        let dite = me.quoted_global("dite");
-                        let f = |me: &Self, b: Syntax| {
-                            let bf = Syntax::node(me.k.basic_fun, vec![me.null(vec![h.clone()]), me.null(vec![]), Syntax::atom("=>"), b]);
-                            Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), bf])
-                        };
-                        let (ft, fe) = (f(me, t), f(me, e));
-                        Syntax::node(me.k.app, vec![dite, me.null(vec![m, ft, fe])])
-                    })
+                    let ifs = vec![Syntax::atom("if"), h.arg(0), Syntax::atom(":"), c, Syntax::atom("then"), t, Syntax::atom("else"), e];
+                    Syntax::node(me.k.term_dep_if_then_else, ifs)
                 };
                 me.elab_ensuring(&term, Some(mg))
             })
