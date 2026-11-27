@@ -176,6 +176,14 @@ fn import_env_takes_declarations_of_its_own() {
     check_project(&[("CompPoly", include_str!("fixtures/import_env_replay.lean"))]);
 }
 
+/// Lean code's `importModules` is the environment of its imports alone: a constant of the importing module is neither
+/// found nor listed there, its extensions have their initial states without `loadExts` and the imported ones with it,
+/// and an import of the importing module itself is an error.
+#[test]
+fn import_modules_is_the_environment_of_its_imports() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/import_modules_env.lean"))]);
+}
+
 /// An attribute's handler that adds a declaration under `Elab.async := false` gets the kernel's refusal as an exception
 /// at once, and the corrected declaration it adds next under the same name is the constant of the name, for importers
 /// too.
@@ -1963,6 +1971,12 @@ fn extra_mod_uses_of_simp_sets_and_attributes() {
 #[test]
 fn method_specs_non_class() {
     check_project(&[("CompPoly", include_str!("fixtures/method_specs_non_class.lean"))]);
+}
+
+/// Lean tactics read the same scoped simproc erasures as native `simp`.
+#[test]
+fn scoped_simproc_erasure_is_visible_to_lean_tactics() {
+    check_project(&[("CompPoly", include_str!("fixtures/scoped_simproc_erasure.lean"))]);
 }
 
 /// Mathlib's `letI` records the macro of Lean's `letI`, which it evaluates, as an exported dependency in an exposed

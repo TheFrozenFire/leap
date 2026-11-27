@@ -862,7 +862,11 @@ impl<C: Core> Elab<C> {
             "simp" => {
                 // The simp attribute's `erase`: a simproc's attribute erased, else the declaration from the set.
                 if self.is_simproc_decl(decl)? {
-                    self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
+                    if self.in_file {
+                        self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, attr, ident))?;
+                    } else {
+                        self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
+                    }
                 } else {
                     let (simp, depth) = (self.m.n("simp"), self.scopes.len());
                     if self.m.erase_simp(simp, decl, depth) {
