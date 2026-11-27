@@ -416,7 +416,12 @@ impl Meta {
                 if owner == m || r == u32::MAX { return None; }
                 modules.as_seen(visible, i as usize, self.env.at(i as usize)).map(|c| (r, owner, c))
             }).collect();
+            // One copy per module, its last: a module that declares a name again after the kernel refused it (or
+            // independently realizes it twice) exports one constant of the name, as Lean's import sees it.
             copies.sort_by_key(|&(r, _, _)| r);
+            copies.dedup_by(|later, earlier| {
+                if later.1 == earlier.1 { std::mem::swap(later, earlier); true } else { false }
+            });
             let Some(&(_, first, mut kept)) = copies.first() else { continue };
             for &(r, owner, c) in &copies[1..] {
                 if self.subsumes(c, kept) {
