@@ -873,6 +873,34 @@ shared_format_check() {
   [ "$want" = "$have" ] || { say "${1:0:12}'s exporter writes $want; generation $SHARED_PINNED of the shared data has $have"; return 1; }
 }
 
+# shared_adopt ID SHA: keep VM ID's copy of the shared data unchanged while another slot's job reads it. When that job
+# reads another generation than this process pinned, this process takes that generation instead, when SHA reads it
+# (shared_validation_check) and its pin was not handed down (REMOTE_SHARED_GENERATION: a validation's or a bisection's
+# jobs read the one generation; a regeneration's, the live working copy); otherwise it waits for the VM's other jobs
+# to end before its copy is synced.
+shared_adopt() {
+  local id=$1 sha=$2 onvm was fd said=
+  while vm_busy "$id"; do
+    onvm=$(awk '{print $1}' "$R/shared/$id" 2> /dev/null)
+    [ -n "$onvm" ] && [ "$onvm" != "$SHARED_PINNED" ] || return 0
+    if [ -z "${REMOTE_SHARED_GENERATION:-}" ] && [[ $onvm =~ ^[0-9]+$ ]] && [[ $SHARED_PINNED =~ ^[0-9]+$ ]]; then
+      was=$SHARED_PINNED
+      exec {fd}>> "$R/generations.lock"
+      flock "$fd"
+      if [ -d "$GENERATIONS/$onvm" ]; then echo "$onvm" > "$R/pins/$$"; SHARED_PINNED=$onvm; fi
+      exec {fd}>&-
+      if [ "$SHARED_PINNED" = "$onvm" ] && shared_validation_check "$sha" 2> /dev/null; then
+        say "reading generation $onvm of the shared data, which another job on $id reads"
+        return 0
+      fi
+      SHARED_PINNED=$was
+      echo "$was" > "$R/pins/$$"
+    fi
+    [ -n "$said" ] || { say "another job on $id reads generation $onvm of the shared data; waiting for it to end"; said=1; }
+    sleep 30
+  done
+}
+
 # shared_validation_check SHA: the full validation trains on the pinned snapshots as well as reading the exports.
 shared_validation_check() {
   shared_format_check "$1" || return 1

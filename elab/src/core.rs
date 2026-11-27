@@ -189,8 +189,8 @@ pub trait Core: 'static {
     fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool);
     /// Go back to the layer `enter_record_layer` left: whether the layer it entered took a record.
     fn leave_record_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool;
-    /// Take out the records of the layers Lean code dropped with their environments (`Meta::drop_record_layers`).
-    fn drop_record_layers(&mut self, dropped: &dyn Fn(crate::record::RecordLayer) -> bool);
+    /// Select the layers whose records the caller's environment sees.
+    fn select_record_layers(&mut self, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> bool;
     /// The records taken so far are the module's.
     fn settle_record_layers(&mut self);
     /// The layer a native scope's local entry is taken in from now on (`Meta::local_entry_layer`).
@@ -929,8 +929,8 @@ impl Core for Meta {
     fn leave_record_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool {
         Meta::leave_record_layer(self, outer)
     }
-    fn drop_record_layers(&mut self, dropped: &dyn Fn(crate::record::RecordLayer) -> bool) {
-        Meta::drop_record_layers(self, &dropped)
+    fn select_record_layers(&mut self, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> bool {
+        Meta::select_record_layers(self, visibility)
     }
     fn settle_record_layers(&mut self) {
         Meta::settle_record_layers(self)
@@ -994,12 +994,12 @@ impl Core for Meta {
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
-        self.close_entry_journals(self.overlay_entries.len());
+        let hidden = self.close_entry_journal(self.overlay_entries.len());
         self.restore_entries(saved.entries);
         self.restore_hint_overlay(saved.hints);
         // The caller's entries go; what the native run added stays, also for an enclosing overlay.
         for (layer, r) in &added {
-            self.take_entry(*layer, r);
+            self.take_overlay_entry(*layer, r, hidden.sees(*layer));
         }
         if let Some(outer) = self.overlay_entries.last_mut() {
             outer.extend(added);

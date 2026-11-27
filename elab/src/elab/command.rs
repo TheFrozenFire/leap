@@ -6,6 +6,7 @@ use crate::core::Core;
 use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::parse::stx::Stx;
+use crate::record::{RecordLayer, RecordLayerMask};
 use crate::syntax::Syntax;
 
 /// A change to the parser's state a command made, applied by the driver before the next command is parsed. The parser
@@ -46,86 +47,117 @@ pub struct CommandEffects {
     pub commands: Vec<(HandlerCommand, HandlerScope)>,
 }
 
-/// A command's records, each with the environment layer it was taken in (`crate::record::RecordLayer`): a record
-/// pushed takes `layer`, the layer of the native work running.
+/// A command's records in publication order. Each carries the layer that logged it.
 #[derive(Default)]
 pub struct Entries {
-    records: Vec<crate::record::Record>,
-    layers: Vec<crate::record::RecordLayer>,
-    pub layer: crate::record::RecordLayer,
+    records: TaggedEntries,
+    hidden: RecordLayerMask,
+    pub layer: RecordLayer,
     /// Whether `layer` took a record.
     used: bool,
 }
 
-/// Records with their layers, as `Entries::since` copies them.
-pub type TaggedEntries = Vec<(crate::record::RecordLayer, crate::record::Record)>;
+/// A record retained with its layer when Lean code selects an environment that does not see it.
+#[derive(Clone)]
+pub struct LayeredRecord {
+    layer: RecordLayer,
+    record: crate::record::Record,
+}
 
+pub type TaggedEntries = Vec<LayeredRecord>;
 impl Entries {
     pub fn push(&mut self, r: crate::record::Record) {
         self.push_at(self.layer, r);
     }
-    fn push_at(&mut self, layer: crate::record::RecordLayer, r: crate::record::Record) {
-        self.records.push(r);
-        self.layers.push(layer);
+
+    fn push_at(&mut self, layer: crate::record::RecordLayer, record: crate::record::Record) {
+        self.records.push(LayeredRecord { layer, record });
         self.used |= layer == self.layer;
     }
+
     /// Take records in `layer` from now on: the layer before and whether it had taken one, for `leave_layer`.
     pub fn enter_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
         (std::mem::replace(&mut self.layer, layer), std::mem::replace(&mut self.used, false))
     }
+
     /// Go back to the layer `enter_layer` left: whether the layer it entered took a record.
     pub fn leave_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool {
         self.layer = outer.0;
         std::mem::replace(&mut self.used, outer.1)
     }
+
     pub fn extend(&mut self, rs: impl IntoIterator<Item = crate::record::Record>) {
         for r in rs { self.push(r); }
     }
+
+    /// A position in the log, valid across environment selection.
     pub fn len(&self) -> usize { self.records.len() }
-    pub fn is_empty(&self) -> bool { self.records.is_empty() }
-    pub fn truncate(&mut self, n: usize) {
-        self.records.truncate(n);
-        self.layers.truncate(n);
+    pub fn is_empty(&self) -> bool { self.iter().next().is_none() }
+    pub fn truncate(&mut self, n: usize) { self.records.truncate(n); }
+    pub fn clear(&mut self) {
+        self.records.clear();
+        self.hidden = RecordLayerMask::default();
     }
-    pub fn clear(&mut self) { self.truncate(0); }
-    pub fn contains(&self, r: &crate::record::Record) -> bool { self.records.contains(r) }
-    pub fn iter(&self) -> std::slice::Iter<'_, crate::record::Record> { self.records.iter() }
+    pub fn contains(&self, r: &crate::record::Record) -> bool { self.iter().any(|p| p == r) }
+    pub fn iter(&self) -> impl Iterator<Item = &crate::record::Record> { self.visible_since(0) }
+    pub fn visible_since(&self, n: usize) -> impl Iterator<Item = &crate::record::Record> {
+        self.records.get(n..).unwrap_or_default().iter().filter(|r| self.hidden.sees(r.layer)).map(|r| &r.record)
+    }
     pub fn retain(&mut self, mut keep: impl FnMut(&crate::record::Record) -> bool) {
-        let mut layers = self.layers.iter();
-        let mut kept = Vec::with_capacity(self.layers.len());
-        self.records.retain(|r| {
-            let layer = *layers.next().expect("a layer per record");
-            keep(r).then(|| kept.push(layer)).is_some()
-        });
-        self.layers = kept;
+        self.records.retain(|r| self.hidden.sees(r.layer) && keep(&r.record));
     }
-    /// The records from the `n`-th on, with their layers.
+
+    /// The records from position `n` on, in either state of the layer.
     pub fn since(&self, n: usize) -> TaggedEntries {
-        self.layers[n..].iter().copied().zip(self.records[n..].iter().cloned()).collect()
+        self.records.get(n..).unwrap_or_default().to_vec()
     }
-    pub fn extend_tagged(&mut self, rs: &[(crate::record::RecordLayer, crate::record::Record)]) {
-        for (layer, r) in rs { self.push_at(*layer, r.clone()); }
+
+    pub fn extend_tagged(&mut self, records: &[LayeredRecord]) {
+        self.used |= records.iter().any(|r| r.layer == self.layer);
+        self.records.extend_from_slice(records);
     }
     pub fn split_off(&mut self, n: usize) -> TaggedEntries {
-        self.layers.split_off(n).into_iter().zip(self.records.split_off(n)).collect()
+        self.records.split_off(n)
     }
-    /// Drop the records of the layers `dropped` says Lean code dropped with their environments.
-    pub fn drop_layers(&mut self, dropped: &impl Fn(crate::record::RecordLayer) -> bool) {
-        if !self.layers.iter().any(|&l| dropped(l)) { return; }
-        let mut layers = self.layers.iter();
-        self.records.retain(|_| !dropped(*layers.next().expect("a layer per record")));
-        self.layers.retain(|&l| !dropped(l));
+
+    /// Take up pending records the current environment has. Keep the pending entries of other environments.
+    fn take_visible(&mut self) -> TaggedEntries {
+        if self.hidden.is_empty() {
+            return std::mem::take(&mut self.records);
+        }
+        self.records.extract_if(.., |r| self.hidden.sees(r.layer)).collect()
     }
-    pub fn into_records(self) -> Vec<crate::record::Record> { self.records }
+
+    pub fn set_layer_visibility(&mut self, layer: RecordLayer, visible: bool) {
+        self.hidden.set(layer, visible);
+    }
+
+    pub(super) fn save_visibility(&self) -> RecordLayerMask { self.hidden.clone() }
+
+    pub(super) fn restore_visibility(&mut self, hidden: &RecordLayerMask) {
+        self.hidden.clone_from(hidden);
+    }
+
+    pub fn discard_hidden(&mut self) {
+        if !self.hidden.is_empty() {
+            self.records.retain(|r| self.hidden.sees(r.layer));
+            self.hidden = RecordLayerMask::default();
+        }
+    }
+
+    pub fn into_records(mut self) -> Vec<crate::record::Record> {
+        self.discard_hidden();
+        self.records.into_iter().map(|r| r.record).collect()
+    }
 }
 
 impl std::ops::Index<usize> for Entries {
     type Output = crate::record::Record;
-    fn index(&self, i: usize) -> &crate::record::Record { &self.records[i] }
+    fn index(&self, i: usize) -> &Self::Output { &self.records[i].record }
 }
 
 impl std::ops::IndexMut<usize> for Entries {
-    fn index_mut(&mut self, i: usize) -> &mut crate::record::Record { &mut self.records[i] }
+    fn index_mut(&mut self, i: usize) -> &mut Self::Output { &mut self.records[i].record }
 }
 
 #[derive(Clone)]
@@ -468,15 +500,15 @@ impl<C: Core> Elab<C> {
 
     /// Publish native metadata for constants the command has committed.
     pub(super) fn publish_pending_entries(&mut self) {
-        let entries = std::mem::take(&mut self.new_entries);
-        self.publish_entries(entries.layers.into_iter().zip(entries.records));
+        let entries = self.new_entries.take_visible();
+        self.publish_entries(entries);
     }
 
     /// Take a queued record up natively in the layer that logged it.
-    pub(super) fn publish_entries(&mut self, entries: impl IntoIterator<Item = (crate::record::RecordLayer, crate::record::Record)>) {
-        for (layer, rec) in entries {
-            self.m.add_logged_entry(layer, &rec);
-            self.effects.entries.push_at(layer, rec);
+    pub(super) fn publish_entries(&mut self, entries: TaggedEntries) {
+        for entry in entries {
+            self.m.add_logged_entry(entry.layer, &entry.record);
+            self.effects.entries.push_at(entry.layer, entry.record);
         }
     }
 
@@ -2777,7 +2809,7 @@ impl<C: Core> Elab<C> {
         } else {
             self.m.local_entry_layer()
         };
-        self.aux_restore.push((layer, r));
+        self.aux_restore.push(super::AuxRegistration { layer, restore: r, suspended: None });
     }
 
     /// The record of the auxiliary registration `r` names, as it is now.
@@ -2794,9 +2826,9 @@ impl<C: Core> Elab<C> {
     /// were made, are the command's.
     pub(super) fn commit_aux_info(&mut self) {
         // The auxiliary metadata stays in the module and is serialized with its declarations.
-        for (layer, r) in std::mem::take(&mut self.aux_restore) {
-            if let Some(rec) = self.aux_record(&r) {
-                self.new_entries.push_at(layer, rec);
+        for entry in self.take_aux_registrations() {
+            if let Some(rec) = self.aux_record(&entry.restore) {
+                self.new_entries.push_at(entry.layer, rec);
             }
         }
     }
@@ -2805,8 +2837,12 @@ impl<C: Core> Elab<C> {
     /// module's, whatever Lean environment layers they were taken in.
     pub fn take_effects(&mut self) -> CommandEffects {
         debug_assert_eq!(self.effects.entries.layer, crate::record::MODULE_LAYER, "a file's command ends in the module's layer");
+        self.new_entries.discard_hidden();
         self.m.settle_record_layers();
-        super::lean_meta::settle_record_layers::<C>();
+        if super::lean_meta::settle_record_layers::<C>() {
+            self.settle_scope_layers();
+            self.aux_restore.retain(|r| r.suspended.is_none());
+        }
         let mut effects = std::mem::take(&mut self.effects);
         // A name Lean code declared again after going back from the environment of its earlier constant: its last
         // constant is the module's.
