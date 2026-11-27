@@ -102,15 +102,18 @@ impl Meta {
     /// The module's constants before the block are declared first, as Lean's `addDecl` has checked them at their
     /// commands.
     pub fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
+        self.select_kernel_branch();
         let kernel = self.kernel.as_mut().ok_or("no kernel")?;
         let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n).cloned()).collect();
         kernel.check(&self.st, &self.env, &before.iter().collect::<Vec<_>>())?;
         // Raw inductive blocks take addDecl’s synchronous path and retain their kernel form in the export.
         let mut checked = kernel.inductive(&mut self.st, block)?;
         self.name_inductive_recursors(&mut checked)?;
+        let start = self.env.len();
         for c in checked {
             self.add_const(c, Exported::AsIs);
         }
+        self.kernel.as_mut().expect("an inductive checked by the kernel").published_inductive(&self.env, start);
         self.kernel_pending.clear();
         Ok(())
     }
