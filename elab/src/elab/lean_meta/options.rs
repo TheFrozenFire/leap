@@ -338,8 +338,9 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     // before the work, which takes its records in a layer of its own; the engine does not see its constants
     // (`enter_caller`).
     let env = unsafe { ctor_get(*cell_val(state), 0) };
-    if env::engine_environment(env) {
-        super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
+    let engine = env::engine_environment(env);
+    if engine {
+        super::layers::drop_unseen(rt, env, super::layers::Discard::After(0)).map_err(lean_rt::interp::Trap)?;
         super::take_up_before_native(rt, state)?;
     }
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
@@ -349,7 +350,6 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     super::frame::take_macro_scope(state)?;
     // In the environment of the caller's Core state.
     let env = unsafe { ctor_get(*cell_val(state), 0) };
-    let engine = env::engine_environment(env);
     if engine {
         env::select_constants_epoch(rt, env);
     }

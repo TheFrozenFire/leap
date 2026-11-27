@@ -328,6 +328,14 @@ impl<'a> Ref<'a, Str> {
 }
 
 impl<'a, T> Ref<'a, StRef<T>> {
+    /// Read an owned value as `ST.Ref.get` does, including for a shared cell.
+    #[inline(always)]
+    pub fn get_owned(self) -> Obj<T> {
+        let cell = self.raw();
+        assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
+        unsafe { Obj::from_raw(read_ref(cell, false)).cast() }
+    }
+
     /// The value of a thread-local reference, borrowed while its runtime is.
     #[inline(always)]
     pub fn get<'r, H: Host>(self, _rt: &'r Rt<H>) -> Ref<'r, T> where 'a: 'r {
