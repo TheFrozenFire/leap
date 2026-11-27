@@ -36,7 +36,8 @@ pub(super) const BUILTIN_SIMPROC_DECLS: [&str; 3] = ["reduceBEq", "reduceOrd", "
 impl<C: Core> Elab<C> {
     /// The `method_specs` attribute on `inst` (`getParam`): the preflight check, and the data kept.
     pub(super) fn method_specs_attr(&mut self, inst: Name) -> R<()> {
-        let info = self.method_specs_info(inst)?;
+        // The attribute runs getMethodSpecsInfo in a fresh Meta context.
+        let info = self.in_empty_lctx(|me| me.method_specs_info(inst))?;
         self.method_specs.insert(inst, MethodSpecsAttr { class: info.class, private_specs: info.private_specs });
         Ok(())
     }
