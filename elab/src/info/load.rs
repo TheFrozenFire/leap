@@ -678,6 +678,7 @@ mod tests {
 impl Clone for Info {
     fn clone(&self) -> Self {
         Self {
+            view: self.view,
             big_lits: self.big_lits.clone(),
             simp_sets: self.simp_sets.clone(),
             simp_data: self.simp_data.clone(),
@@ -779,8 +780,11 @@ impl Info {
         info
     }
 
-    /// Go back to `saved`, a clone of this one, keeping the module views built since.
+    /// Go back to `saved`, a clone of this one, keeping the module views built since. `saved` must be a state of the
+    /// view this one materializes: its view fields hold its own view's entries, and another view's would bring that
+    /// view's instances, attributes and coercions into this one.
     pub(crate) fn restore(&mut self, saved: Self) {
+        assert!(saved.view == self.view, "restoring the environment of another module view: entries saved under one view would come back into another");
         let views = std::mem::take(&mut self.views);
         *self = saved;
         self.views = views;

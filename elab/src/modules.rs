@@ -18,6 +18,17 @@ pub struct ModuleSet {
     exported: crate::shared::Shared<Vec<u64>>,
 }
 
+impl ModuleSet {
+    /// A fingerprint of the modules it holds and how: equal sets have equal identities.
+    pub fn identity(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hash = rustc_hash::FxHasher::default();
+        let trim = |v: &[u64]| { let n = v.iter().rposition(|&w| w != 0).map_or(0, |i| i + 1); v[..n].to_vec() };
+        (trim(&self.access), trim(&self.exported)).hash(&mut hash);
+        hash.finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
