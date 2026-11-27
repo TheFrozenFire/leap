@@ -424,10 +424,9 @@ impl<C: Core> Elab<C> {
                 let goal = me.simp_match_target(me.mvar_id(proof))?;
                 if let Err(ex) = me.mvar_refl(goal) {
                     if ex.is_runtime() { return Err(ex); }
-                    let printed = me.diagnostic_goals(&[goal]).map_err(crate::meta::Ex::error)?;
                     let reference = me.get_ref().clone();
-                    me.log_at(&reference, crate::elab::log::Severity::Information,
-                        format!("Cannot close goal after splitting: {printed}").into())?;
+                    let message = me.msg(crate::md!["Cannot close goal after splitting: ", MsgData::Goal(goal)]);
+                    me.log_at(&reference, crate::elab::log::Severity::Information, message)?;
                     me.admit_goal(goal, true)?;
                 }
                 me.mk_app_m("Eq.mpr", &[proof, alt])

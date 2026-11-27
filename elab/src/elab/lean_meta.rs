@@ -2042,12 +2042,6 @@ impl<C: Core> Meta<C> {
         Ok(unsafe { str_ref(value.0) }.to_owned())
     }
 
-    fn goals_message(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
-        let roots: Vec<_> = goals.iter().map(|&g| self.rt.elab().m.st().mvar(g)).collect();
-        let lctx = self.rt.elab().m.mdecl(goals[0]).lctx;
-        self.render_string(entry, lctx, &roots, |host| lean_goals(host, goals))
-    }
-
     /// Run one interpreted tactic elaborator. Unsupported syntax declines this entry; an exception that escapes its
     /// `tryCatch` (a runtime error's) is the error.
     fn run_tactic(&mut self, f: u32, stx: O, goals: &Goals) -> R<Option<TacticOut>> {
@@ -4061,17 +4055,6 @@ impl<C: Core> Elab<C> {
         });
         drop(meta);
         result.map_err(|e| crate::meta::Ex::Error(e.into()))
-    }
-
-    pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
-        self.render_goals(goals, "Leap.diagnosticGoalsMessage")
-    }
-
-    pub(super) fn render_goals(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
-        let mut meta = Meta::enter(self).ok_or("goal rendering requires the Lean meta layer")?;
-        let r = meta.goals_message(goals, entry);
-        drop(meta);
-        r
     }
 
     pub(super) fn simp_loop_linter_enabled(&mut self) -> R<bool> {

@@ -1539,13 +1539,6 @@ def throwSubstInvalidEq (goal type : Expr) : MetaM Unit :=
   throwTacticEx `subst goal.mvarId!
     m!"invalid equality proof, it is not of the form (x = t) or (t = x){indentExpr type}"
 
-/-- The goals at the end of a tactic exception, in the active printing and naming context. -/
-def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
-  runFrame s do
-    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
-      (← addMessageContext (goalsToMessageData goals))
-    msg.toString
-
 /-- Add native inference events to the diagnostics of its Lean caller. -/
 def addNativeDiagnostics (s : Meta.State) (events : NativeDiagnostics) : Meta.State :=
   let addCounts (m : PHashMap Name Nat) (counts : Array (Name × Nat)) :=
@@ -1614,28 +1607,11 @@ def logUnassignedLevels (s : FrameSpec) (msg? : Option NativeMsg) (e : Expr) : I
       | none => pure m!"don't know how to synthesize universe level metavariables"
     logErrorAt s.ref m!"{msg}{indentExpr e'}"
 
-/-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
-def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do
-  let fns : PPFns := {
-    ppExprWithInfos := fun ctx e => ctx.runMetaM (PrettyPrinter.ppExprWithInfos e)
-    ppConstNameWithInfos := fun ctx n => ctx.runMetaM (PrettyPrinter.ppConstNameWithInfos n)
-    ppTerm := fun ctx stx => ctx.runCoreM (PrettyPrinter.ppTerm stx)
-    ppLevel := fun ctx l => ctx.runMetaM (PrettyPrinter.ppLevel l)
-    ppGoal := fun ctx g => ctx.runMetaM (Meta.ppGoal g)
-  }
-  runFrame { s with env := ppExt.setState s.env fns } do
-    withOptions (fun opts => opts.setBool `pp.raw (pp.raw.get s.opts) |>.setBool `pp.implementationDetailHyps true |>.setBool `pp.rawOnError true) do
-      let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
-        (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
-      msg.toString
-
-/-- Render a native match problem in the contexts of its goal and alternatives. -/
-def stuckMatchMessage (s : FrameSpec) (p : Meta.Match.Problem) : IO (Out String) :=
+/-- Report a native match problem in the contexts of its goal and alternatives. -/
+def throwStuckMatch (s : FrameSpec) (p : Meta.Match.Problem) : IO (Out Unit) :=
   runFrame s do
     let problem ← p.toMessageData
-    let msg ← addMessageContext m!"Failed to compile pattern matching: Stuck at{indentD problem}"
-    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls } msg
-    msg.toString
+    throwError "Failed to compile pattern matching: Stuck at{indentD problem}"
 
 /-- The conditional-equation prover's two SplitIf operations, using the goal's decidable instance. -/
 def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic fun g => do

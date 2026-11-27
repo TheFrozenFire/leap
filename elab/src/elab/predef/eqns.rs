@@ -587,8 +587,9 @@ impl<C: Core> Elab<C> {
                     self.replace_equation_target(g, body, rhs)?
                 };
                 if let Some(failed) = self.eqn_proof_go(next, None)? {
-                    let goal = self.diagnostic_goals(&[failed]).map_err(crate::meta::Ex::error)?;
-                    return err(format!("failed to generate equational theorem for `{}`\n{goal}", self.m.st_ref().names.display(c)));
+                    return self.throw_msg(crate::md![
+                        "failed to generate equational theorem for `", MsgData::ConstName(c), "`\n", MsgData::Goal(failed),
+                    ]);
                 }
             }
             Ok(self.m.instantiate_mvars(main))

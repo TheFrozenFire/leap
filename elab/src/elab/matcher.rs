@@ -7,7 +7,7 @@ use crate::core::Core;
 use crate::env::{Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{LNode, Level};
-use crate::meta::{MKind, R, err};
+use crate::meta::{MKind, R, err, msg_data::MsgData};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1207,8 +1207,7 @@ impl<C: Core> Elab<C> {
                 self.m.assign(g, value);
                 return Ok(self.mvar_id(goal));
             }
-            let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").unwrap_or_else(|_| self.show(target));
-            err(format!("intro1_: expected arrow type\n{goal}"))
+            self.throw_msg(crate::md!["intro1_: expected arrow type\n", MsgData::Goal(g)])
         })();
         self.m.set_lctx(saved);
         result
@@ -1512,11 +1511,7 @@ impl<C: Core> Elab<C> {
                 r?;
             }
         }
-        let message = self.stuck_match_message(p).unwrap_or_else(|_| {
-            let vars: Vec<String> = p.vars.iter().map(|&v| self.show(v)).collect();
-            format!("Failed to compile pattern matching: Stuck at remaining variables: [{}]", vars.join(", "))
-        });
-        err(message)
+        self.throw_stuck_match(p)
     }
 
     /// Lean's `Match.process`.
