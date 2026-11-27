@@ -182,7 +182,6 @@ impl Meta {
         if let Some(k) = &xk
             && let Some(c) = self.xcache_get(k)
         {
-            let c = c.map(|c| self.with_goal_binder_names(ty, c));
             self.synth.cache.insert(key, c.clone());
             return self.trace_cached(ty, c);
         }
@@ -230,17 +229,6 @@ impl Meta {
         }
         self.trace_leaf(Class::Synth, |_| crate::md!["result ", trace_result(result)]);
         Ok(result)
-    }
-
-    /// An answer another declaration's search found, its leading lambdas named after `ty`'s binders, as this
-    /// declaration's search would have abstracted them (`mkLambdaFVars` over the goal's telescope).
-    fn with_goal_binder_names(&mut self, ty: Expr, c: Cached) -> Cached {
-        if c.num_mvars != 0 || !c.lparams.is_empty() {
-            return c;
-        }
-        let ty = self.instantiate_mvars(ty);
-        let expr = rename_lambdas(&mut self.st, c.expr, ty);
-        Cached { expr, ..c }
     }
 
     fn trace_cached(&mut self, ty: Expr, answer: Option<Cached>) -> R<Option<Expr>> {
@@ -1461,16 +1449,5 @@ mod tests {
         let second = abstract_sort(&mut m);
         assert_eq!(first.lparams, second.lparams);
         assert_eq!(first.expr, second.expr);
-    }
-}
-
-/// `e` with each leading lambda named as the corresponding binder of the telescope `ty`.
-fn rename_lambdas(st: &mut crate::env::Store, e: Expr, ty: Expr) -> Expr {
-    match (st.get(e), st.get(ty)) {
-        (E::Lam(n, bi, d, b), E::Pi(m, _, _, c)) => {
-            let b2 = rename_lambdas(st, b, c);
-            if n == m && b2 == b { e } else { st.lam(m, bi, d, b2) }
-        }
-        _ => e,
     }
 }
