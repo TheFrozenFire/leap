@@ -5876,6 +5876,44 @@ lean_rt::prim! {
     }
 }
 
+/// The module's program run once the module is elaborated, as its executable runs: the module's own initializers
+/// (`Leap.runMainModuleInits`; its imports' ran with the runtime), then `main` in the module's environment with the
+/// shell arguments `args`. Its process exit code; an initializer's error is an uncaught exception, as the executable
+/// reports it.
+pub(super) fn run_module_main<C: Core>(rt: &mut Rt<H<C>>, args: &[String]) -> R<u32> {
+    let module = rt.elab().module;
+    let env = environment(rt, module)?;
+    let list = args.iter().rev().fold(bx(0), |tail, a| mk(1, &[lean_rt::obj::mk_string(a), tail], 0));
+    let list = unsafe { Obj::from_raw(list) };
+    let main = unsafe { Obj::from_raw(lean_rt::images::mk_name("main")) };
+    // The process's standard streams, not those the build's commands set up (`#eval`'s isolated streams), written to
+    // the process rather than to the command's messages.
+    let streams = rt.io.take_streams();
+    let to_process = std::mem::replace(&mut rt.host.console_to_process, true);
+    rt.host.eval_envs.push(env.0);
+    let result = run_inits_and_main(rt, env.0, main.borrow(), list.borrow());
+    rt.host.eval_envs.pop();
+    rt.host.console_to_process = to_process;
+    rt.io.set_streams(streams);
+    result
+}
+
+fn run_inits_and_main<C: Core>(rt: &mut Rt<H<C>>, env: O, main: Ref<'_>, args: Ref<'_>) -> R<u32> {
+    let f = super::fun(rt, "Leap.runMainModuleInits");
+    let opts = super::options::header(rt)?;
+    rt.initializing += 1;
+    let out = rt.call(f, &[borrowed_argument(rt, f, 0, env), opts as u64, bx(0) as u64]);
+    rt.initializing -= 1;
+    let out = unsafe { Obj::from_raw(out? as O) };
+    if out.borrow().tag() != 0 {
+        let error = out.borrow().field(0).to_owned();
+        let message = owned(rt.call(rt.host.fns.io_error_to_string, &[error.into_raw() as u64]))?;
+        eprintln!("uncaught exception: {}", message.borrow().str());
+        return Ok(1);
+    }
+    run_main_in(rt, unsafe { Ref::from_raw(env) }, main, args)
+}
+
 fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_>, args: Ref<'_>) -> R<u32> {
     let value = owned(eval_const_in(rt, env.raw(), main.raw()))?;
     if value.borrow().tag() == 0 {
