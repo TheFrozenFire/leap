@@ -187,9 +187,10 @@ impl<C: Core> Elab<C> {
     fn dep_if_then_else_macro(&mut self, stx: &Syntax, sc: u64) -> Syntax {
         let dite = self.core_macro_global(sc, "dite");
         let h = stx.arg(1).arg(0);
-        let fun = |me: &Self, b: Syntax| {
+        let fun = |me: &mut Self, b: Syntax| {
             let basic = Syntax::node(me.k.basic_fun, vec![Syntax::node(me.k.null, vec![h.clone()]), Syntax::node(me.k.null, vec![]), Syntax::atom("=>"), b]);
-            Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), basic])
+            let lambda = Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), basic]);
+            me.core_macro_paren(sc, lambda)
         };
         let (t, e) = (fun(self, stx.arg(5)), fun(self, stx.arg(7)));
         self.let_mvar_macro(sc, stx.arg(3), |me, m| me.core_macro_app(dite, vec![m, t, e]))
