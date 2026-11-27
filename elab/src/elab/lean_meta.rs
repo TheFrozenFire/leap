@@ -4904,6 +4904,20 @@ impl<C: Core> Elab<C> {
             .map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
+    /// The module's dependencies from its checked environment, including committed async branches.
+    pub(crate) fn extra_mod_uses_for_export(&mut self) -> R<Vec<(crate::name::Name, bool, bool)>> {
+        if !file_build() {
+            return Ok(self.m.extra_mod_uses());
+        }
+        let mut meta = Meta::enter(self).expect("a file's extra module uses have a Lean extension state");
+        let rt = &mut meta.rt;
+        extra_mod_uses_environment(rt).and_then(|env| {
+            let f = rt.find_str("Leap.extraModUsesInSync").expect("synchronized extra module uses");
+            let out = env::State(rt.call_borrowing(f, &[env.0 as u64])? as O);
+            Ok(extra_mod_use_triples(rt, out.0))
+        }).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
     /// Lean's `recordIndirectModUse kind decl`: attribute `kind` the module gave `decl` of another module, recorded once.
     pub(in crate::elab) fn record_indirect_mod_use(&mut self, kind: String, decl: crate::name::Name) {
         if self.m.has_indirect_mod_use(decl, &kind) {

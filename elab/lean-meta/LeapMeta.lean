@@ -3015,6 +3015,10 @@ def extraModUsesIn (env : Environment) : Array (Name × Bool × Bool) :=
   (extraModUses.getEntries (asyncMode := .local) env).toArray.map fun e =>
     (e.module, e.isExported, e.isMeta)
 
+def extraModUsesInSync (env : Environment) : Array (Name × Bool × Bool) :=
+  (extraModUses.getEntries (asyncMode := .sync) env).toArray.map fun e =>
+    (e.module, e.isExported, e.isMeta)
+
 /-- Attribute `kind` the module gave `declName`, a declaration of another module (`indirectModUseExt`). -/
 unsafe def indirectModUseEntries (declName : Name) (kind : String) : IO (Array RecordEntry) :=
   return #[recordEntry indirectModUseExt.name ({ kind, declName } : IndirectModUse)]
