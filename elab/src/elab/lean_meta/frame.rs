@@ -133,7 +133,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, bx(first_name) as u64, input.ref_stx as u64, lctx.into_raw() as u64, insts as u64, mctx.into_raw() as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
-    args.push(super::term_reader::macro_stack(rt) as u64);
+    args.push(super::term_reader::macro_stack(rt).into_raw() as u64);
     let fixed = rt.elab().term_reader.fixed.clone();
     args.push(fixed_array(rt, &fixed)? as u64);
     // `Scope.header`, `includedVars`, `omittedVars`, and for a command the scopes around this one.
