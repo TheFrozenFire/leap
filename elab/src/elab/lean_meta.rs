@@ -913,8 +913,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
             idxs.extend(plain);
             idxs
         } else {
-            let extra_uses = if rest.is_empty() { String::new() } else { extra_mod_uses_name(rt).map_err(tr)? };
-            let rest: Vec<&str> = rest.iter().map(|c| c.0.as_str()).filter(|n| *n != extra_uses && !IGNORED_EXTENSIONS.contains(n)).collect();
+            let rest: Vec<&str> = rest.iter().map(|c| c.0.as_str()).filter(|n| !IGNORED_EXTENSIONS.contains(n)).collect();
             if !rest.is_empty() {
                 return Err(format!("meta layer: a dependency's command changed extensions whose entries the engine does not take up: {}", rest.join(", ")));
             }
@@ -1070,7 +1069,7 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
 /// Whether the engine takes up extension `name`'s entries as records (`LeapMeta.recordExtensions`).
 fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::interp::R<bool> {
     if rt.host.record_exts.is_none() {
-        let arr = env::call_io(rt, rt.host.fns.record_extensions, &[bx(0) as u64], "the recorded extensions")?;
+        let arr = env::call_io(rt, rt.host.fns.record_extensions, &[file_build() as u64, bx(0) as u64], "the recorded extensions")?;
         let names = (0..unsafe { array_size(arr) }).map(|i| lean_rt::name::name_string(unsafe { array_get(arr, i) })).collect();
         dec(arr);
         rt.host.record_exts = Some(names);

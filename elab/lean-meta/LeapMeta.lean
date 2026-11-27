@@ -3114,7 +3114,7 @@ unsafe def recordsExportUnsafe (env : Environment)
 
 
 /-- The names of the extensions `newRecords` takes records from. -/
-def recordExtensions : IO (Array Name) := do
+def recordExtensions (isFileBuild : Bool) : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[classExtension.name, instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
@@ -3126,7 +3126,8 @@ def recordExtensions : IO (Array Name) := do
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
       Structural.eqnInfoExt.name, declRangeExt.name] ++
-      (← grindExtensions).map (·.2.ext.name)
+      (← grindExtensions).map (·.2.ext.name) ++
+      (if isFileBuild then #[] else #[extraModUses.name])
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
 unsafe def tagStateUnsafe (ext : Name) (env : Environment) : IO NameSet := do
@@ -3268,6 +3269,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
     out := out ++ (← persistentRecords aliasExtension.name fun es => return es.toArray.map fun entry =>
       let (a, t) : AliasEntry := unsafeCast entry
       (record [("alias", nameToJson a), ("target", nameToJson t)], #[⟨aliasExtension.name, entry⟩]))
+  if changed.contains extraModUses.name then
+    out := out ++ (← persistentRecords extraModUses.name fun es => return es.toArray.map fun entry =>
+      let e : ExtraModUse := unsafeCast entry
+      (record [("extraModUse", nameToJson e.module), ("exported", e.isExported), ("meta", e.isMeta)],
+        #[⟨extraModUses.name, entry⟩]))
   if changed.contains instanceExtension.ext.name then
     out := out ++ (← scopedRecords instanceExtension fun es => do
       let mut rs := #[]
@@ -3491,9 +3497,10 @@ run the Lean code calls: the records of the entries `newRecords` finds in the ex
 sets'), with the entries `recent` of the records logged since the command began and `held` those `env` holds; the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
 `env₀`, local, scoped and activated ones too; and the namespaces whose scoped entries `env` activated beyond `env₀`'s
 (`activateScoped`, as `open … in` does). -/
-unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry) : IO (Array String) := do
+unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry)
+    (isFileBuild : Bool) : IO (Array String) := do
   let sets ← simpSets
-  let changed := changed.filter fun n => !sets.any (·.2.ext.name == n)
+  let changed := changed.filter fun n => !sets.any (·.2.ext.name == n) && !(isFileBuild && n == extraModUses.name)
   let mut out := (← newRecords env₀ env changed recent held).map (·.1)
   for (attr, ext) in sets do
     let s₀ := ext.getState env₀
