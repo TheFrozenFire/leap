@@ -1562,7 +1562,7 @@ impl Meta {
             }
             (E::Sort(u), E::Sort(v)) => Ok(lb(self.is_level_defeq(u, v)?)),
             (E::Lam(..), E::Lam(..)) | (E::Pi(..), E::Pi(..)) => {
-                if t == s {
+                if eqv(&self.st, t, s) {
                     Ok(LB::True)
                 } else {
                     Ok(lb(self.defeq_binding(t, s)?))
@@ -1623,7 +1623,7 @@ impl Meta {
         if let Some(body) = self.pattern_annotation(s) {
             return self.quick(t, body);
         }
-        if t == s {
+        if eqv(&self.st, t, s) {
             return Ok(LB::True);
         }
         if self.eta_eq(t, s) || self.eta_eq(s, t) {
@@ -2919,4 +2919,26 @@ mod tests {
         assert_eq!(m.dq.assignment_scopes.get(cb, e.0), None);
     }
 
+}
+
+/// Lean's `Expr.eqv`, which `==` on terms is: structural equality up to binder names and binder infos.
+fn eqv(st: &crate::env::Store, a: Expr, b: Expr) -> bool {
+    a == b || eqv_go(st, a, b, &mut rustc_hash::FxHashSet::default())
+}
+
+/// `eqv` below the first node, each pair of shared subterms compared once.
+fn eqv_go(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
+    if a == b || !seen.insert((a, b)) {
+        return true;
+    }
+    match (st.get(a), st.get(b)) {
+        (E::App(f, x), E::App(g, y)) => eqv_go(st, f, g, seen) && eqv_go(st, x, y, seen),
+        (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => {
+            eqv_go(st, t, u, seen) && eqv_go(st, x, y, seen)
+        }
+        (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => eqv_go(st, t, u, seen) && eqv_go(st, v, w, seen) && eqv_go(st, x, y, seen),
+        (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && i == j && eqv_go(st, x, y, seen),
+        (E::MData(k, x), E::MData(l, y)) => k == l && eqv_go(st, x, y, seen),
+        (x, y) => st.same_leaf(x, y),
+    }
 }
