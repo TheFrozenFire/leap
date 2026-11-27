@@ -3945,6 +3945,19 @@ impl<C: Core> Elab<C> {
         result.map(drop)
     }
 
+    pub(super) fn search_library_for_term(&mut self, goal: u32) -> R<Option<bool>> {
+        let reference = self.get_ref().clone();
+        let lctx = self.m.mdecl(goal).lctx;
+        let term = self.m.st().mvar(goal);
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("library search requires the Lean meta layer"))?;
+        let value = messages::run_frame(&mut meta.rt, &reference, lctx, &[term], |rt, spec| {
+            let f = fun(rt, "Leap.searchLibraryForTerm");
+            let id = handles::mvar_name(&mut rt.host, goal);
+            rt.call_borrowing(f, &[spec as u64, id.borrow().raw() as u64, bx(0) as u64])
+        })?;
+        Ok(if is_scalar(value.0) { None } else { Some(unsafe { unbx(ctor_get(value.0, 0)) } != 0) })
+    }
+
     /// Lean's `GuessLex.reportTerminationMeasures` (measure `fn_`) and `Structural.reportTermMeasure` (structural
     /// argument `rec_arg`) for the predefinition at `pre_ref` with value `value`.
     pub(super) fn report_termination_measure(

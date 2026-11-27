@@ -1,7 +1,7 @@
 //! Lean's command elaboration (`Elab/Command`, `Elab/BuiltinCommand`): the commands of a file one at a time, with
 //! the scope stack kept across them and their effects collected for the file-build driver.
 use super::decl::Var;
-use super::{Elab, Scope};
+use super::{AfterCompilation, Elab, Scope};
 use crate::core::Core;
 use crate::meta::{Ex, R, err};
 use crate::name::Name;
@@ -387,7 +387,6 @@ impl<C: Core> Elab<C> {
         self.after_compile.clear();
         self.after_compile_ranges.clear();
         self.class_def_checks.clear();
-        self.after_compile_parsers.clear();
         self.inline_marks.clear();
         self.extern_decls.clear();
         self.implemented_by.clear();
@@ -413,17 +412,27 @@ impl<C: Core> Elab<C> {
     }
 
     /// What Lean does once a declaration is added and its attributes applied, inside the environment it was added to
-    /// (an `example`'s, before `withoutModifyingEnv` drops it): compile, then the parser entries and attributes that
-    /// apply after compilation (`AttributeApplicationTime.afterCompilation`), and the class definition checks.
+    /// (an `example`'s, before `withoutModifyingEnv` drops it): compile, run the after-compilation attributes in
+    /// order, then check class definition reducibility.
     pub(super) fn after_compilation(&mut self) -> R<()> {
         let ranges = std::mem::take(&mut self.after_compile_ranges);
         self.lean_meta_compile()?;
-        let parsers = std::mem::take(&mut self.after_compile_parsers);
-        self.lean_meta_parser_entries(&parsers)?;
         self.publish_pending_entries();
         // Each in the context it was applied in, a declaration's continuing its name generator.
         let mut last: Option<(Name, Vec<usize>, usize)> = None;
-        for (decl, inst, ctx) in std::mem::take(&mut self.after_compile) {
+        for work in std::mem::take(&mut self.after_compile) {
+            let (decl, inst, ctx) = match work {
+                AfterCompilation::Attribute(decl, inst, ctx) => (decl, inst, ctx),
+                AfterCompilation::ParserEntries(entries) => {
+                    self.lean_meta_parser_entries(&entries)?;
+                    self.publish_pending_entries();
+                    continue;
+                }
+                AfterCompilation::DeclarationRange(decl, range, selection) => {
+                    self.add_declaration_ranges(decl, &range, &selection);
+                    continue;
+                }
+            };
             let idx = match &last {
                 Some((b, p, i)) if *b == ctx.aux_name_base && *p == ctx.aux_name_parents => (*i).max(ctx.aux_name_idx),
                 _ => ctx.aux_name_idx,
