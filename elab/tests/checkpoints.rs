@@ -83,6 +83,14 @@ fn local_simp_entries_end_with_their_module() {
 }
 
 #[test]
+fn coercion_unfolding_tags_reach_lean_importers() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/coe_decl_producer.lean")),
+        ("CompPoly", include_str!("fixtures/coe_decl_consumer.lean")),
+    ]);
+}
+
+#[test]
 fn instance_reducibility_is_visible_from_header_onward() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_header_reducibility.lean"))]);
 }
