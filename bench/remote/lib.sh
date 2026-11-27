@@ -416,7 +416,8 @@ vm_ssh() {
 # job_scope NAME: the command prefix (for a command line run on the VM) that runs a remote-run job in a cgroup of its
 # own, user-UID-jobs.slice/remote-NAME-*.scope, under the user's memory cap, as the user, in a session of its own (its
 # process group is its pid, which remote-run kills), apart from the ssh session the host's connections share: the
-# journal records each job's memory peak and end.
+# journal records each job's memory peak and end. A process the kernel's OOM killer takes ends alone (vm-setup.sh's
+# DefaultOOMPolicy=continue): the job goes on, sees it fail and ends with its status.
 job_scope() {
   echo "sudo -E systemd-run --scope -q --collect --unit=remote-$1-\$(date +%s%N) --slice=user-\$(id -u)-jobs.slice --uid=\$(id -u) --gid=\$(id -g) setsid env HOME=/home/agent"
 }
