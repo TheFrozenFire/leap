@@ -626,25 +626,13 @@ impl<C: Core> Elab<C> {
         h
     }
 
-    /// The value of a `prio` (Lean's `evalPrio`): a numeral, `default`, `low`, `mid`, `high`, sums,
-    /// differences and parentheses.
-    pub(super) fn priority(&self, stx: &Syntax) -> R<u32> {
-        if let Some(a) = stx.atom_val() {
-            return match a {
-                "default" => Ok(1000),
-                "low" => Ok(100),
-                "mid" => Ok(500),
-                "high" => Ok(10000),
-                _ => a.parse().map_err(|_| crate::meta::Ex::Error(format!("invalid priority {a}").into())),
-            };
-        }
-        let args = stx.args();
-        match args {
-            [x] => self.priority(x),
-            [l, op, r] if op.atom_val() == Some("+") => Ok(self.priority(l)? + self.priority(r)?),
-            [l, op, r] if op.atom_val() == Some("-") => Ok(self.priority(l)?.saturating_sub(self.priority(r)?)),
-            [open, x, close] if open.atom_val() == Some("(") && close.atom_val() == Some(")") => self.priority(x),
-            _ => err("invalid priority"),
+    /// Lean's `evalPrio`: the priority `stx` with its macros expanded (`expandMacros`, which records them), a numeral.
+    pub(super) fn priority(&mut self, stx: &Syntax) -> R<u32> {
+        let e = self.expand_term_macros(stx)?;
+        let value = (e.kind() == self.k.num).then(|| e.arg(0).atom_val().and_then(super::syntax_cmds::decode_nat_lit)).flatten();
+        match value.and_then(|v| u32::try_from(v).ok()) {
+            Some(v) => Ok(v),
+            None => self.with_ref(&e, |_| err("unexpected priority")),
         }
     }
 
