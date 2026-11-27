@@ -10,8 +10,8 @@
 //!
 //! A `TASK` cell holds a value (null until resolved) and an action (its source, function and priority). A failed task
 //! publishes its error string as the value with a scalar failure marker in the action field.
-//! A task result is converted to a lasting host value before storage, since a completed task can be shared between
-//! runtimes after completion.
+//! An unobserved result stays local to its scheduler. Before a completed task crosses runtimes, its host value is
+//! converted to a lasting one; a task already observed by another runtime converts its result before completion.
 //! While its action runs, or while its promise is unresolved, the action field holds `Unit`. A pending task waiting on another is one of its dependents ([`Tasks::dependents`]); resolving a task
 //! runs its `sync` dependents at once and queues the others, as stock's `resolve` does.
 pub(crate) mod fiber;
@@ -124,9 +124,10 @@ impl Tasks {
     pub(crate) fn new() -> Self {
         let mut tasks = Self::default();
         tasks.id = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
-        assert!(tasks.id < usize::MAX / 2, "runtime identity exhausted");
+        assert!(tasks.id < usize::MAX / 4, "runtime identity exhausted");
         tasks
     }
+    pub fn owner_id(&self) -> usize { self.id }
     /// Discard queued tasks and suspended fibers whose elaboration context is ending.
     pub fn end_declaration(&mut self) {
         for queue in &mut self.ready {
@@ -298,12 +299,19 @@ fn spawn<H: Host>(rt: &mut Rt<H>, task: Obj, host: HostState, run: impl FnOnce(&
 /// Give task `t` (borrowed) value `v` (consumed) and run what waits on it.
 fn complete<H: Host>(rt: &mut Rt<H>, t: O, v: O) -> R<()> {
     unsafe {
-        let v = stored(rt, t, v)?;
-        if is_persistent(t) { mark_persistent(v); }
-        else { mark_mt(v); }
-        if task_publish(t, v) { notify_shared_completion(); }
+        if lasting_without_conversion(rt, v) { task_mark_result_converted(t); }
+        if !task_try_publish_local(t, v).expect("a task resolves once") {
+            let v = stored(rt, t, v)?;
+            mark_mt(v);
+            task_mark_result_converted(t);
+            if task_publish(t, v) { notify_shared_completion(); }
+        }
     }
     run_dependents(rt, t)
+}
+
+fn lasting_without_conversion<H: Host>(rt: &Rt<H>, value: O) -> bool {
+    !rt.host.can_hold_local_handles() || is_scalar(value) || (!value.is_null() && unsafe { is_persistent(value) })
 }
 
 /// Suspend the running fiber until something wakes it, running the others meanwhile and the event loop when none can
@@ -476,9 +484,18 @@ pub(super) fn pending_task<H: Host>(rt: &mut Rt<H>, action: Obj) -> Obj {
     let task = cell(rt, TASK, std::ptr::null_mut(), action.into_raw());
     unsafe {
         (*task).rc = -1;
-        set_cell_context(task, rt.tasks.id);
+        set_cell_context(task, rt.tasks.id << 2);
         Obj::from_raw(task)
     }
+}
+
+fn pure_task<H: Host>(rt: &mut Rt<H>, result: O) -> O {
+    let task = cell(rt, TASK, result, bx(0));
+    unsafe {
+        set_cell_context(task, rt.tasks.id << 2);
+        if lasting_without_conversion(rt, result) { task_mark_result_converted(task); }
+    }
+    task
 }
 
 fn value<H: Host>(rt: &Rt<H>, task: O) -> R<Option<O>> {
@@ -547,6 +564,7 @@ fn fail_task<H: Host>(rt: &mut Rt<H>, task: O, error: Trap) {
         let message = mk_string(&error.0);
         mark_mt(message);
         let old = unsafe { task_replace_action(t, bx(FAILED_ACTION)) };
+        unsafe { task_mark_result_converted(t); }
         let observed = unsafe { task_publish(t, message) };
         dec(old);
         wake_waiters(rt, t);
@@ -715,14 +733,14 @@ fn map_or_bind<H: Host>(rt: &mut Rt<H>, kind: u8, source: Obj, f: Obj, prio: Obj
         } else {
             with_task(rt, false, |rt| rt.apply(f, &[value, bx(0)]))?
         };
-        return if kind & BIND == 0 { o(cell(rt, TASK, result, bx(0))) } else { o(result) };
+        return if kind & BIND == 0 { o(pure_task(rt, result)) } else { o(result) };
     }
     submit(rt, kind | if sync == 0 { 0 } else { SYNC }, source, f, priority(prio))
 }
 
 crate::prim! {
     pub(crate) fn task_pure(rt, _t: Erased, v: Obj) -> Obj {
-        o(cell(rt, TASK, v.into_raw(), bx(0)))
+        o(pure_task(rt, v.into_raw()))
     }
 }
 crate::prim! {
@@ -874,14 +892,23 @@ pub fn resolve<H: Host>(rt: &mut Rt<H>, p: O, v: O) -> R<()> {
             return Ok(());
         }
         let r = alloc_ctor(1, 1, 0);
+        let lasting = lasting_without_conversion(rt, v);
         ctor_set(r, 0, v);
-        let result = stored(rt, task, r)?;
-        mark_mt(result);
-        let Some(observed) = task_try_publish(task, result) else {
-            dec(result);
-            return Ok(());
-        };
-        if observed { notify_shared_completion(); }
+        if lasting { task_mark_result_converted(task); }
+        match task_try_publish_local(task, r) {
+            Some(true) => {}
+            Some(false) => {
+                let result = stored(rt, task, r)?;
+                mark_mt(result);
+                task_mark_result_converted(task);
+                let Some(observed) = task_try_publish(task, result) else {
+                    dec(result);
+                    return Ok(());
+                };
+                if observed { notify_shared_completion(); }
+            }
+            None => { dec(r); return Ok(()); }
+        }
         if crate::prims::uv::inside_run() {
             // Keep Lean code outside the callback's foreign stack and its borrows of libuv objects.
             rt.tasks.event_completions.push_back(Ref::from_raw(task).to_owned());

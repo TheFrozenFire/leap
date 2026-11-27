@@ -438,6 +438,8 @@ impl<H: Host> std::ops::IndexMut<usize> for Functions<H> {
 pub trait Host: Sized {
     /// Whether this runtime is building the toolchain from its bootstrap parsers.
     fn is_stage0(&self) -> bool { false }
+    /// Whether values returned by host primitives can contain handles local to the current elaboration.
+    fn can_hold_local_handles(&self) -> bool;
     /// Native context in which newly allocated mutable cells may retain external handles.
     fn cell_context(_: &mut Rt<Self>) -> usize { 0 }
     /// An owned value that can outlive the current native context, from a borrowed value about to replace `previous`
@@ -1551,7 +1553,7 @@ impl<H: Host> Rt<H> {
             Entry::ConstShared(v) => { inc(v as O); return Ok(v); }
             _ => {}
         }
-        let v = if let Some(&init) = self.inits.get(&f) {
+        let mut v = if let Some(&init) = self.inits.get(&f) {
             self.initializing += 1;
             let r = self.call(init, &[bx(0) as u64]);
             self.initializing -= 1;
@@ -1583,6 +1585,13 @@ impl<H: Host> Rt<H> {
         };
         let ret_obj = self.fns[f as usize].head.as_ref().unwrap().ret.is_obj();
         if ret_obj {
+            if self.host.can_hold_local_handles() && !is_scalar(v as O) && !(v as O).is_null()
+                && !unsafe { is_persistent(v as O) } {
+                let old = v as O;
+                let lasting = H::retain_cell_value(self, old, bx(0));
+                dec(old);
+                v = lasting? as u64;
+            }
             mark_persistent(v as O);
         }
         self.entry[f as usize] = if ret_obj && !is_scalar(v as O) && !(v as O).is_null() && unsafe { is_mt(v as O) } {
@@ -2385,6 +2394,7 @@ mod tests {
 
     struct TestHost;
     impl Host for TestHost {
+        fn can_hold_local_handles(&self) -> bool { false }
         fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
         fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
         fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
@@ -2886,6 +2896,7 @@ mod tests {
     fn reference_writes_retain_escaped_values_and_propagate_retention_errors() {
         struct Retaining { calls: usize, fail: bool }
         impl Host for Retaining {
+            fn can_hold_local_handles(&self) -> bool { false }
             fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
             fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
             fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
@@ -3502,6 +3513,7 @@ mod tests {
     fn projection_pairs_preserve_dependencies_external_views_and_ownership_fusion() {
         struct ProjectionHost(Vec<usize>);
         impl Host for ProjectionHost {
+            fn can_hold_local_handles(&self) -> bool { false }
             fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
             fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O> {
                 rt.host.0.push(i);
@@ -4186,6 +4198,7 @@ mod tests {
     fn expression_intrinsics_read_external_views_without_materializing_them() {
         struct ViewHost;
         impl Host for ViewHost {
+            fn can_hold_local_handles(&self) -> bool { false }
             fn ext_tag(_: &mut Rt<Self>, e: O) -> R<usize> {
                 Ok(unsafe { tag(external_data(e) as O) } as usize)
             }
@@ -4266,6 +4279,7 @@ mod tests {
     fn expression_query_intrinsics_preserve_borrowed_views_and_metadata_boundaries() {
         struct ViewHost;
         impl Host for ViewHost {
+            fn can_hold_local_handles(&self) -> bool { false }
             fn ext_tag(_: &mut Rt<Self>, e: O) -> R<usize> { Ok(unsafe { tag(external_data(e) as O) } as usize) }
             fn ext_proj(_: &mut Rt<Self>, e: O, i: usize) -> R<O> { Ok(unsafe { ctor_get(external_data(e) as O, i) }) }
             fn ext_sproj(_: &mut Rt<Self>, e: O, _: usize, _: usize) -> R<u64> {

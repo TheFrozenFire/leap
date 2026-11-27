@@ -127,6 +127,8 @@ enum Shape {
     Array,
     Closure,
     Cell,
+    Task { convert: bool },
+    Promise,
     Extensions,
 }
 
@@ -284,7 +286,7 @@ impl Objects {
                     if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.nodes.contains(&o) {
                         continue;
                     }
-                    if o == prior {
+                    if o == prior && unsafe { !matches!(tag(o), TASK | PROMISE) } {
                         // A shared published subtree may still contain mutable cells.
                         inc(o);
                         values.insert(State::retain(o), (o, false));
@@ -339,7 +341,32 @@ impl Objects {
                                 for i in 0..closure_fixed(o) { children.push(*closure_args(o).add(i)); }
                                 Shape::Closure
                             }
-                            PROMISE | TASK => Shape::Plain,
+                            PROMISE => {
+                                children.push(*cell_val(o));
+                                inc(o);
+                                values.insert(State::retain(o), (o, false));
+                                Shape::Promise
+                            }
+                            TASK => {
+                                let result = task_result(o);
+                                if result.is_null() {
+                                    inc(o);
+                                    values.insert(State::retain(o), (o, false));
+                                    continue;
+                                }
+                                let convert = !task_result_converted(o);
+                                if !convert && task_result_stable(o) {
+                                    Shape::Plain
+                                } else {
+                                    if convert {
+                                        assert_eq!(task_owner(o), rt.tasks.owner_id(), "an unpublished task belongs to this runtime");
+                                    }
+                                    children.push(result);
+                                    inc(o);
+                                    values.insert(State::retain(o), (o, false));
+                                    Shape::Task { convert }
+                                }
+                            }
                             REF | THUNK if ref_count(o) <= 0 => Shape::Plain,
                             REF | THUNK => {
                                 children.extend([*cell_val(o), *cell_fun(o)]);
@@ -371,7 +398,7 @@ impl Objects {
                 node.shell = values[&o].0;
                 // Mutable cells already have their identity in the value table.
                 if matches!(node.shape, Shape::Cell) { node.shell = std::ptr::null_mut(); }
-                let mut stable = !matches!(node.shape, Shape::Cell | Shape::Extensions);
+                let mut stable = !matches!(node.shape, Shape::Cell | Shape::Promise | Shape::Extensions);
                 let mut unchanged = true;
                 for child in &mut node.children {
                     let (converted, immutable) = value(*child, &values);
@@ -407,6 +434,15 @@ impl Objects {
                             inc(o);
                             o
                         }
+                        Shape::Task { convert } => {
+                            if convert {
+                                task_convert_local_result(o, rt.tasks.owner_id(), children[0], stable);
+                            } else {
+                                assert_eq!(task_result(o), children[0], "a shared task's result has lasting children");
+                            }
+                            inc(o); o
+                        }
+                        Shape::Promise => { inc(o); o }
                         Shape::Extensions => {
                             super::super::env::own_extension_version(rt, self, o)?;
                             inc(o); o
