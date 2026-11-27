@@ -369,9 +369,11 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> b
     // members no term reaches are looked up by name.
     let mut todo = vec![(root, Some(name))];
     let mut visited = FxHashSet::default();
+    let mut members = FxHashSet::default();
     while let Some((n, paired)) = todo.pop() {
         let actual_name = match paired {
             Some(a) => a,
+            None if members.contains(&n) => continue,
             None => match env.name_map.get(&reference.input.env.names[n as usize]) {
                 Some(&a) => a,
                 None => return false,
@@ -380,6 +382,7 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> b
         if !visited.insert((n, actual_name)) {
             continue;
         }
+        members.insert(n);
         let Some(expected) = reference.declarations.get(&n) else {
             return false;
         };
