@@ -7609,7 +7609,7 @@ mod import_tests {
             assert_eq!(unsafe { tag(axiom) }, 0);
             e.m.aux.clear();
             rt.host.hs.end_declaration();
-            enter_module(rt, &[], &[]);
+            enter_module(rt, &[], &[], |_| true);
             assert_eq!(constant_info(&mut rt.host, name), Some(full));
             e.m.set_hidden_names(&[name]);
             assert!(constant_info(&mut rt.host, name).is_none());
