@@ -3381,7 +3381,7 @@ pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl Fn
 
 fn in_core_environment<C: Core>(rt: &mut Rt<H<C>>, csref: O, args: &[u64], native: impl FnOnce(&mut Rt<H<C>>, &[u64]) -> R<u64>) -> R<Obj> {
     let env = unsafe { ctor_get(*cell_val(csref), 0) };
-    if super::env::engine_environment(env) {
+    if super::env::elaborates_natively(rt, env) {
         owned(native(rt, args))
     } else {
         owned(rt.fallback(args))
