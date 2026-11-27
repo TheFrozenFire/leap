@@ -1044,7 +1044,7 @@ impl<C: Core> Elab<C> {
             let proof = self.native_decide_proof(name, p, d)?;
             self.mk_const_app("of_decide_eq_true", &[], &[p, inst, proof])
         } else {
-            self.decide_proof(g, config.kernel, p, inst, d)?
+            self.build_decide_tactic_proof(g, config.kernel, p, inst, d)?
         };
         let unassigned = self.fresh_term_mvars(value, mark);
         self.log_unassigned_and_abort(&unassigned)?;
@@ -1058,7 +1058,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn decide_proof(&mut self, g: u32, kernel: bool, p: Expr, inst: Expr, d: Expr) -> R<Expr> {
+    fn build_decide_tactic_proof(&mut self, g: u32, kernel: bool, p: Expr, inst: Expr, d: Expr) -> R<Expr> {
         let tru = self.mk_const_app("Bool.true", &[], &[]);
         if !kernel {
             let t = if self.m.transparency() == T::All { T::All } else { T::Default };
