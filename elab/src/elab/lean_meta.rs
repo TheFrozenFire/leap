@@ -4613,6 +4613,16 @@ impl<C: Core> Elab<C> {
             .map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
+    /// Lean's `recordIndirectModUse kind decl`: attribute `kind` the module gave `decl` of another module, recorded once.
+    pub(in crate::elab) fn record_indirect_mod_use(&mut self, kind: String, decl: crate::name::Name) {
+        if self.m.has_indirect_mod_use(decl, &kind) {
+            return;
+        }
+        let rec = crate::record::Record::IndirectModUse { name: decl, kind };
+        self.m.add_entry(&rec);
+        self.effects.entries.push(rec);
+    }
+
     fn extra_mod_uses_of_decl(&mut self, decl: crate::name::Name, is_meta: bool, exporting: bool) -> R<Vec<(crate::name::Name, bool, bool)>> {
         let module = self.module;
         let Some(mut meta) = Meta::enter(self) else { return Ok(Vec::new()) };
@@ -5049,6 +5059,17 @@ impl<C: Core> Elab<C> {
         });
         drop(meta);
         result.map(|v| v != 0).map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
+    /// Lean's `isBuiltinSimproc` of `n`: whether the builtin initializers registered it (`builtinSimprocDeclsRef`).
+    pub(in crate::elab) fn lean_builtin_simproc(&mut self, n: crate::name::Name) -> bool {
+        let Some(mut meta) = Meta::enter(self) else { return false };
+        let rt = &mut meta.rt;
+        let ln = syntax::lean_name(&mut rt.host, n);
+        let f = fun(rt, "Leap.isBuiltinSimproc");
+        let r = env::call_io(rt, f, &[ln as u64, bx(0) as u64], "whether a simproc is builtin");
+        drop(meta);
+        unbx(r.unwrap_or_else(|Trap(t)| panic!("meta layer: isBuiltinSimproc: {t}"))) != 0
     }
 
     /// Whether the dependencies' Lean environment registers attribute `n` (Lean's `isAttribute`), and whether it is a

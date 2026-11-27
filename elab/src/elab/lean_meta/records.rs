@@ -149,8 +149,8 @@ fn keys<C: Core>(rt: &mut Rt<H<C>>, ks: &[String]) -> R<A> {
 }
 
 /// The records of a declaration in an extension whose entry is its name, in `Leap.tagEntries`'s order of kinds.
-const TAGS: [Tag; 13] = [Tag::Meta, Tag::Noncomputable, Tag::AuxRecursor, Tag::CtorElim, Tag::MatcherLike, Tag::Defeq, Tag::BackwardDefeq,
-    Tag::Protected, Tag::Namespace, Tag::ElabAsElim, Tag::MatchPattern, Tag::ElabWithoutExpectedType, Tag::Recursive];
+const TAGS: [Tag; 14] = [Tag::Meta, Tag::Noncomputable, Tag::AuxRecursor, Tag::CtorElim, Tag::MatcherLike, Tag::Defeq, Tag::BackwardDefeq,
+    Tag::Protected, Tag::Namespace, Tag::ElabAsElim, Tag::MatchPattern, Tag::ElabWithoutExpectedType, Tag::Recursive, Tag::CoeDecl];
 
 /// The `RecordEntry`s (an owned array) of native record `r`, made in `env` (borrowed), and whether they are final:
 /// those of a declaration `env` does not have yet are made again once it does. A build module's entries reach Lean's
@@ -324,6 +324,10 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
         Record::ExtraModUse { module, exported, meta } => {
             let args = vec![nm(rt, *module), A::B(*exported), A::B(*meta)];
             call(rt, "Leap.extraModUseEntries", None, args, true)?
+        }
+        Record::IndirectModUse { name, kind } => {
+            let args = vec![nm(rt, *name), A::O(mk_string(kind))];
+            call(rt, "Leap.indirectModUseEntries", None, args, true)?
         }
         Record::DeclRanges { name, range, selection } => {
             let args = vec![nm(rt, *name), nats(range), nats(selection)];
