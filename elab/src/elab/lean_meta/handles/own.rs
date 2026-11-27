@@ -572,7 +572,7 @@ mod tests {
                 assert_eq!(third, graph);
                 assert_eq!(cell_context(cell), ESCAPED_CONTEXT);
                 assert_eq!(tag(*cell_val(cell)), EXTERNAL);
-                assert_eq!(external_kind(*cell_val(cell)), K_EXPR);
+                assert_eq!(super::super::handle_kind(*cell_val(cell)), K_EXPR);
                 dec(third); dec(second); dec(first); dec(graph);
             }
             rt.host.set_test_elab(std::ptr::null_mut());
