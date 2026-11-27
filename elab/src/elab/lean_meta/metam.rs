@@ -87,7 +87,7 @@ pub(super) mod testing {
     /// A Core context whose recursion limit is `limit`, with Lean's empty options, its other fields empty.
     pub(in crate::elab::lean_meta) fn core_context<C: crate::core::Core>(rt: &mut Rt<super::super::MetaHost<C>>, limit: usize) -> Obj<lean::CoreContext> {
         let empty = super::super::fun(rt, "Lean.Options.empty");
-        let empty: lean_rt::typed::Fun<(), Obj> = rt.typed_fn(empty);
+        let empty: lean_rt::typed::Fun<(), Obj<lean::Options>> = rt.typed_fn(empty);
         let options = rt.call_fn(empty, ()).expect("Lean's empty options");
         let z = || Obj::scalar(0);
         let anonymous = Obj::<lean::Name>::anonymous_impl;

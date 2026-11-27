@@ -389,6 +389,24 @@ impl<'a, T> Ref<'a, IoResult<T>> {
 }
 
 impl<T> Obj<IoResult<T>> {
+    /// Move the value or error from an IO result. A shared result keeps its field; the caller gets its own reference to it.
+    pub fn into_result(self) -> Result<Obj<T>, Obj> {
+        let tag = self.borrow().tag();
+        assert!(tag <= 1, "an IO result constructor");
+        if self.is_exclusive() {
+            let mut cell = self.erase();
+            let field = cell.take(0);
+            if tag == 0 { Ok(unsafe { field.cast() }) } else { Err(field) }
+        } else {
+            let field = if tag == 0 {
+                self.borrow().ok().expect("ok result").to_owned().erase()
+            } else {
+                self.borrow().error().expect("error result").to_owned()
+            };
+            drop(self);
+            if tag == 0 { Ok(unsafe { field.cast() }) } else { Err(field) }
+        }
+    }
     /// `ok v`.
     pub fn ok(v: Obj<T>) -> Self {
         unsafe { Obj::ctor(0, [v.erase()], 0).cast() }
@@ -622,6 +640,36 @@ pub fn check_layout(info: &crate::ir::CtorInfo) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn io_result_moves_exclusive_fields_and_copies_shared_fields() {
+        let child = Obj::ctor::<0>(0, [], 0);
+        let raw = child.borrow().raw();
+        let count = || unsafe { (*raw).rc };
+        let exclusive = Obj::<IoResult<Any>>::ok(child.clone());
+        assert_eq!(count(), 2);
+        let value = exclusive.into_result().unwrap_or_else(|_| panic!("ok"));
+        assert_eq!(value.borrow().raw(), raw);
+        assert_eq!(count(), 2);
+        drop(value);
+
+        let shared = Obj::<IoResult<Any>>::ok(child.clone());
+        let holder = shared.clone();
+        let value = shared.into_result().unwrap_or_else(|_| panic!("ok"));
+        assert_eq!(holder.borrow().ok().expect("ok").raw(), raw);
+        assert_eq!(count(), 3);
+        drop(value);
+        drop(holder);
+
+        let error = Obj::<IoResult<Any>>::error(child.clone().erase());
+        let holder = error.clone();
+        let value = match error.into_result() { Err(e) => e, Ok(_) => panic!("error") };
+        assert_eq!(holder.borrow().error().expect("error").raw(), raw);
+        assert_eq!(count(), 3);
+        drop(value);
+        drop(holder);
+        assert_eq!(count(), 1);
+    }
 
     #[test]
     fn array_extend_from_preserves_aliases_capacity_and_element_counts() {

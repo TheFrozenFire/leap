@@ -1301,7 +1301,13 @@ impl Meta {
                 match self.find(c) {
                     Some(k) if k.lparams.len() == n => Ok(()),
                     Some(_) => Err(Ex::Error("incorrect number of universe levels".into())),
-                    None => Err(Ex::Error("unknown constant".into())),
+                    None => {
+                        let text = format!("Unknown constant `{}`", self.st.names.display(c));
+                        let msg = super::Msg::Throw { lean: super::LeanThrow::UnknownConstant(c), args: Vec::new() };
+                        let ctx = super::projection::DiagnosticReader::capture(self);
+                        let data = crate::elab::lean_meta::StructuredMessage::native(ctx, msg);
+                        Err(Ex::Error(super::ErrMsg::from(text).with_structure(data)))
+                    }
                 }
             }
             E::Proj(_, _, x) => {

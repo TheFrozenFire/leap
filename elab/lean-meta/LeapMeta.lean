@@ -969,11 +969,26 @@ def optionLiteral? : DataValue → Option String
   | .ofString s => some s.quote
   | _ => none
 
+/-- The fields a command callback transfers to the native scope stack. -/
+structure ScopeParts where
+  header : String
+  opts : Options
+  changes : Array (String × String)
+  currNamespace : Name
+  openDecls : List OpenDecl
+  levelNames : List Name
+  varDecls : Array Syntax
+  varUIds : Array Name
+  includedVars : List Name
+  omittedVars : List Name
+  isNoncomputable : Bool
+  isPublic : Bool
+  isMeta : Bool
+  expose : Bool
+
 /-- The scope carries its typed options across command callbacks. The literal projection is only for
 native option readers, which start at the project's settings. -/
-def scopeParts (base : Options) (s : Command.Scope) : IO
-    (String × (Options × Array (String × String)) × Name × List OpenDecl × List Name × Array Syntax × Array Name × List Name ×
-      List Name × Bool × Bool × Bool × Bool) := do
+def scopeParts (base : Options) (s : Command.Scope) : IO ScopeParts := do
   let mut changes := #[]
   for (k, v) in s.opts do
     if base.find? k != some v then
@@ -983,9 +998,12 @@ def scopeParts (base : Options) (s : Command.Scope) : IO
     unless s.opts.contains k do
       if let some literal := optionLiteral? (← getOptionDecl k).defValue then
         changes := changes.push (k.toString, literal)
-  return (s.header, (s.opts, changes), s.currNamespace, s.openDecls, s.levelNames, s.varDecls.map (·.raw), s.varUIds, s.includedVars,
-    s.omittedVars, s.isNoncomputable, s.isPublic, s.isMeta,
-    s.attrs.any fun a => a matches `(Parser.Term.attrInstance| expose))
+  return {
+    header := s.header, opts := s.opts, changes := changes, currNamespace := s.currNamespace,
+    openDecls := s.openDecls, levelNames := s.levelNames, varDecls := s.varDecls.map (·.raw),
+    varUIds := s.varUIds, includedVars := s.includedVars, omittedVars := s.omittedVars,
+    isNoncomputable := s.isNoncomputable, isPublic := s.isPublic, isMeta := s.isMeta,
+    expose := s.attrs.any fun a => a matches `(Parser.Term.attrInstance| expose) }
 
 /-- `FrameSpec`'s constructor, which the native elaborator calls. -/
 def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)

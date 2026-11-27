@@ -1,7 +1,8 @@
 //! `leap`, the command line that replaces Lake's (ideas/leap-build.md): this binary run under the name `leap`.
 //!
 //! - `leap build [TARGET…]`: the targets (the root package's default targets when none is named) and the workspace
-//!   modules they import, as Lake resolves them (`leap-lake-options plan`, Lake's own code), built from source over the
+//!   modules they import, as Lake resolves them (`LakeOptions`' `plan`, Lake's own code, run from leap's build of it
+//!   over the base set: [`resolver`]), built from source over the
 //!   toolchain's base dependency set with no stock input (`build --plan`). The modules' messages print as Lake prints
 //!   them; the exit status is 1 when a module failed. Once the user's cache has every module of the workspace's other
 //!   packages, their set over the base set is built over instead ([`Workspace::dependency_set`]). The built modules
@@ -114,13 +115,16 @@ impl Workspace {
         Workspace { dir, prefix, base, state }
     }
 
-    /// The build plan of `targets` (`leap-lake-options plan`), written to `.lake/leap/plan.json`.
+    /// The build plan of `targets` (`LakeOptions`' `plan`, run in the workspace's directory from the [`resolver`]),
+    /// written to `.lake/leap/plan.json`.
     fn plan(&self, targets: &[String]) -> Plan {
         let path = self.state.join("plan.json");
-        let plan = std::fs::File::create(&path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
-        let status = Command::new(crate::build::options::resolver()).current_dir(&self.dir).arg("plan").arg(&self.prefix).args(targets)
-            .stdin(Stdio::null()).stdout(plan).status().expect("run Lake's workspace resolution");
-        if !status.success() { std::process::exit(1); }
+        let _ = std::fs::remove_file(&path);
+        let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string()];
+        args.extend(targets.iter().cloned());
+        // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
+        let leap = std::env::current_exe().expect("this executable");
+        if run_main(&resolver(&self.base), "LakeOptions", &args, &leap, &self.dir) != 0 { std::process::exit(1); }
         Plan::load(&path)
     }
 
@@ -251,6 +255,47 @@ fn lake_messages(messages: &str, file: &str) -> Vec<(&'static str, String)> {
     })).collect()
 }
 
+/// The source of `LakeOptions`, the resolver of Lake workspaces (elab/lean-meta/LakeOptions.lean).
+const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
+
+/// The set of the resolver: the base set `base` and leap's build of `LakeOptions` over it, made once per base set and
+/// source, in `~/.cache/leap/resolver/KEY`.
+fn resolver(base: &Path) -> PathBuf {
+    let base_set = crate::build::deps::DependencySet::load(base);
+    let mut key = blake3::Hasher::new();
+    key.update(&base_set.key());
+    key.update(LAKE_OPTIONS.as_bytes());
+    let dir = crate::elab::lean_meta::cache_dir().join("resolver").join(&key.finalize().to_hex()[..32]);
+    if dir.join("set/modules.txt").is_file() { return dir.join("set"); }
+    // Built beside its place and renamed into it, so that a resolver exists only complete.
+    let work = dir.with_extension(format!("{}.tmp", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).expect("create the resolver's build");
+    let file = work.join("LakeOptions.lean");
+    std::fs::write(&file, LAKE_OPTIONS).expect("write the resolver's source");
+    let (module, imports) = crate::build::plan::parse_imports(LAKE_OPTIONS)
+        .unwrap_or_else(|(_, e)| fail(&format!("LakeOptions.lean's header: {e}")));
+    let imports: Vec<serde_json::Value> = imports.iter().map(|i| serde_json::json!({"module": i.module, "importAll": i.import_all,
+        "isExported": i.is_exported, "isMeta": i.is_meta})).collect();
+    let plan = serde_json::json!({"targets": [], "modules": [{"name": "LakeOptions", "file": file, "package": null, "module": module,
+        "imports": imports, "settings": [], "precompile": false}]});
+    std::fs::write(work.join("plan.json"), plan.to_string()).expect("write the resolver's plan");
+    let out = work.join("build");
+    let mut build = Command::new(std::env::current_exe().expect("this executable"));
+    build.arg("build").arg("--plan").arg(work.join("plan.json")).arg(base).arg(&out).arg("LakeOptions");
+    quiet_build(build.stdin(Stdio::null()), &out, &work.join("build.log"));
+    let built = built_modules(&out);
+    if built.is_empty() {
+        let messages = std::fs::read_to_string(out.join("LakeOptions.messages")).unwrap_or_default();
+        fail(&format!("leap's build of LakeOptions failed (see {}):\n{messages}", work.join("build.log").display()));
+    }
+    crate::build::deps::DependencySet::write(&work.join("set"), &base_set, &out.join("artifacts"), &built, &base.join("head.jsonl"));
+    std::fs::create_dir_all(dir.parent().expect("the resolvers' directory")).expect("create the resolvers' directory");
+    // A concurrent `leap` that made it first leaves its own.
+    if std::fs::rename(&work, &dir).is_err() { let _ = std::fs::remove_dir_all(&work); }
+    dir.join("set")
+}
+
 /// The build in `out` of the command `build` (`leap-elab build`), its output in `log`; it fails when the build did not
 /// end (a module's failure is the build's status row, not its exit status).
 fn quiet_build(build: &mut Command, out: &Path, log: &Path) {
@@ -271,10 +316,11 @@ fn built_modules(out: &Path) -> Vec<(String, crate::artifact::Hash)> {
     }).collect()
 }
 
-/// Module `module`'s `main` run from the dependency set `set` with the arguments `args`, as its executable `app` runs
-/// (`IO.appPath`): the build of a module that imports `module` alone over `set` runs it (`--run-main`), `module` from
-/// its artifact. The program's output, then its exit status; standard input is the program's.
-pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path) -> i32 {
+/// Module `module`'s `main` run from the dependency set `set` with the arguments `args` in the directory `cwd`, as its
+/// executable `app` runs (`IO.appPath`): the build of a module that imports `module` alone over `set` runs it
+/// (`--run-main`), `module` from its artifact. The program's output, then its exit status; standard input is the
+/// program's.
+pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path) -> i32 {
     let dir = std::env::temp_dir().join(format!("leap-run-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create the run's directory");
     // The program's module, named apart from every workspace's (`Leap` names leap's own).
@@ -289,7 +335,7 @@ pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path) -> i32 {
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
     build.arg("build").arg("--plan").arg(dir.join("plan.json")).arg(set).arg(&out).arg("Leap.RunMain").arg("--app-path").arg(app)
         .arg("--run-main").args(args);
-    quiet_build(build.stdin(Stdio::inherit()), &out, &dir.join("build.log"));
+    quiet_build(build.current_dir(cwd).stdin(Stdio::inherit()), &out, &dir.join("build.log"));
     let row: serde_json::Value = serde_json::from_str(std::fs::read_to_string(out.join("status.jsonl")).expect("the run's status").trim())
         .expect("the run's status row");
     if row["status"] != "built" {
