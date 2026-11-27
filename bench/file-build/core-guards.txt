@@ -27,3 +27,7 @@ Lean.Meta.Tactic.Simp.BuiltinSimprocs.SInt
 Lean.Server.Test.Refs
 Lean.Elab.Inductive
 Lean.Meta.LevelDefEq
+Lean.Widget.InteractiveGoal
+Lean.Widget.InteractiveDiagnostic
+Lean.Widget.UserWidget
+Lean.Server.FileWorker.WidgetRequests
