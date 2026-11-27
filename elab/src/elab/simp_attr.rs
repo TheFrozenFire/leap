@@ -188,13 +188,15 @@ impl<C: Core> Elab<C> {
                 _ => format!("{set_s}_proc"),
             };
             self.lean_attribute(decl, inst, &proc_attr)?;
-            // `Simprocs.addCore` takes the simproc out of `erased`: in the current scope's state for a local entry,
-            // in every state of the scope stack otherwise.
-            let layer = self.m.local_entry_layer();
-            self.scope.simproc_erasures.push((decl, false), layer);
-            if AttrKind::of(&inst.arg(0)) != AttrKind::Local {
-                for outer in &mut self.scopes {
-                    outer.saved.simproc_erasures.push((decl, false), layer);
+            if !self.in_file && set_s == "simp" {
+                // Update the default set's prefix overlay in the current scope for local entries, and in its
+                // saved scopes for global and scoped entries, as `ScopedEnvExtension` does.
+                let layer = self.m.local_entry_layer();
+                self.scope.simproc_erasures.push((decl, false), layer);
+                if AttrKind::of(&inst.arg(0)) != AttrKind::Local {
+                    for outer in &mut self.scopes {
+                        outer.saved.simproc_erasures.push((decl, false), layer);
+                    }
                 }
             }
             return Ok(());

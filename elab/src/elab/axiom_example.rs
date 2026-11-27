@@ -132,7 +132,9 @@ impl<C: Core> Elab<C> {
         self.reset();
         self.m.set_hidden(&[]);
         self.decl_name = name;
+        let public = self.module_file && c.arg(0).arg(2).has_atom("public");
         self.with_example_env(|me| {
+            me.set_exporting(public);
             let vars = me.scope.vars.clone();
             let r = me.elab_declaration(&c, &vars);
             me.file_declaration_add(std::slice::from_ref(&c), &[name], &[true], r).map(|()| me.log_goals_accomplished_fork())

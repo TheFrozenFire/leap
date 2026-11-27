@@ -61,10 +61,10 @@ impl std::fmt::Debug for ScopeOptions {
 }
 
 impl ScopeOptions {
-    pub(super) fn forwarded(options: O, entries: Vec<(String, String)>) -> Self {
+    pub(super) fn forwarded(options: Ref<'_, lean_rt::views::Options>, entries: Vec<(String, String)>) -> Self {
         let seq = SNAPSHOTS.get() + 1;
         SNAPSHOTS.set(seq);
-        let snapshot = Some((env::State::retain(options), entries.len(), seq));
+        let snapshot = Some((env::State::retain(options.raw()), entries.len(), seq));
         Self { entries: Rc::new(entries), snapshot }
     }
 
@@ -241,7 +241,7 @@ pub(super) fn caller_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptio
     // The caller's options and the settings added since, unless a Lean command gave the scope its options since then
     // (the command ran in them).
     let Some((base, from, _)) = INHERITED.get().filter(|&(_, _, seq)| !scope.snapshot.as_ref().is_some_and(|s| s.2 > seq)) else {
-        return of_scope(rt, scope).map(|o| o as u64);
+        return of_scope(rt, scope).map(|o| o.into_raw() as u64);
     };
     inc(base);
     let entries: Vec<_> = scope.source().iter().skip(from).cloned().collect();
@@ -249,12 +249,12 @@ pub(super) fn caller_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptio
 }
 
 /// Extend the typed caller scope or the project setup with its subsequent source settings.
-pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<O> {
+pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<Obj<lean_rt::views::Options>> {
     if let Some((base, _, _)) = &scope.snapshot {
         inc(base.0);
-        extend(rt, base.0, scope.source())
+        extend(rt, base.0, scope.source()).map(|o| unsafe { Obj::from_raw(o).cast() })
     } else {
-        memoized(rt, scope.entries.as_ref().clone())
+        memoized(rt, scope.entries.as_ref().clone()).map(|o| unsafe { Obj::from_raw(o).cast() })
     }
 }
 
@@ -577,9 +577,9 @@ mod tests {
             let empty = env::State(rt.call(rt.host.fns.options_empty, &[]).unwrap() as O);
             let set_bool = super::super::fun(rt, "Lean.Options.setBool");
             let options = env::State(rt.call_borrowing(set_bool, &[empty.0 as u64, name.0 as u64, 1]).unwrap() as O);
-            rt.elab().scope.options = ScopeOptions::forwarded(options.0, Vec::new());
-            let scopes = env::State(super::super::scopes::all(rt).unwrap());
-            super::super::scopes::set_native(rt, scopes.0).unwrap().unwrap();
+            rt.elab().scope.options = ScopeOptions::forwarded(unsafe { Ref::from_raw(options.0).cast() }, Vec::new());
+            let scopes = env::State(super::super::scopes::all(rt).unwrap().into_raw());
+            super::super::scopes::set_native(rt, unsafe { Ref::from_raw(scopes.0).cast() }).unwrap().unwrap();
             let roundtrip = env::State(caller(rt).unwrap() as O);
             assert_eq!(roundtrip.0, options.0);
             let mut native = crate::meta::Opts::default();
