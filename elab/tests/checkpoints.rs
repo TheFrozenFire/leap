@@ -1879,6 +1879,48 @@ fn extra_mod_uses_skip_norm_cast_down_proofs() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mod_cast.lean"))]);
 }
 
+/// A macro is recorded by its declaration's name, a component of which may contain a dot (`Rat.«…term_/.__1»`).
+#[test]
+fn extra_mod_uses_of_dotted_macro_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dotted_macro.lean"))]);
+}
+
+/// `match` expands the macros of every alternative of an overloaded pattern before collecting its variables.
+#[test]
+fn extra_mod_uses_of_pattern_choice_alternatives() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_pattern_choice.lean"))]);
+}
+
+/// A conv tactic records the macro or non-builtin elaborator Lean runs for its kind, as a tactic does.
+#[test]
+fn extra_mod_uses_of_conv_macros() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_conv_macro.lean"))]);
+}
+
+/// The theorems a simproc's own `simp` uses are the calling run's, recorded with its other simp uses.
+#[test]
+fn extra_mod_uses_of_simproc_nested_simps() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_simproc_nested_simp.lean"))]);
+}
+
+/// `syntax` evaluates its priority in the command's exporting view.
+#[test]
+fn extra_mod_uses_of_syntax_priorities() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_syntax_prio.lean"))]);
+}
+
+/// A dynamic quotation names its parser without exporting, as a term and as a syntax match's pattern.
+#[test]
+fn extra_mod_uses_of_dynamic_quotations() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dynamic_quot.lean"))]);
+}
+
+/// Native code Lean code calls runs in the caller's exporting view, `withoutExporting` included.
+#[test]
+fn extra_mod_uses_in_lean_callers_exporting_view() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_lean_without_exporting.lean"))]);
+}
+
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
 /// metavariable occurs (grind's pointer-keyed tables rely on it).
 #[test]
