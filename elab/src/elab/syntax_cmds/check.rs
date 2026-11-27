@@ -138,6 +138,9 @@ impl Host for Checker<'_> {
         self.e.set_exporting(exporting);
         old
     }
+    fn scope_public(&self) -> bool {
+        self.e.scope.public
+    }
     fn record_extra_mod_use_from_decl(&mut self, decl: Name, is_meta: bool) -> R<()> {
         self.e.record_extra_mod_use_from_decl(decl, is_meta).map_err(super::Error::from)
     }

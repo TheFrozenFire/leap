@@ -11,7 +11,7 @@ use crate::core::Core;
 use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
-use crate::meta::{MKind, R, Transparency, err};
+use crate::meta::{MKind, R, Transparency, err, msg_data::MsgData};
 use crate::name::Name;
 use std::cell::RefCell;
 
@@ -89,14 +89,6 @@ struct St {
 }
 
 type Cell = RefCell<St>;
-
-/// The error of `r` prefixed with the stage it comes from (Lean's `prependError`).
-fn at<C: Core, T>(e: &mut Elab<C>, stage: &str, r: R<T>) -> R<T> {
-    r.map_err(|x| match x {
-        crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("{stage}: {}", e.error_text(&m)).into()),
-        x => x,
-    })
-}
 
 /// Lean's `isRecCall`: recognizing a motive application as an induction hypothesis for a recursive call.
 enum RecCall {
@@ -392,8 +384,7 @@ impl<C: Core> Elab<C> {
     /// asserted.
     #[allow(clippy::too_many_arguments)]
     fn build_induction_case(&mut self, st: &Cell, old: Expr, new: Expr, rc: &RecCall, to_erase: &[Expr], to_clear: &[Expr], goal: Expr, e: Expr) -> R<Expr> {
-        let folded = self.fold_and_collect(st, old, new, rc, e);
-        at(self, "induction hypotheses", folded)?;
+        self.fold_and_collect(st, old, new, rc, e)?;
         let ihs = st.borrow().ihs.clone();
         let ihs = self.deduplicate_ihs(&ihs)?;
         self.scoped(|me| {
@@ -479,11 +470,9 @@ impl<C: Core> Elab<C> {
             let a = self.m.st().app(f, hargs[1]);
             return self.mk_eq_refl(a);
         }
-        let ht = self.m.infer(h);
-        let ht = at(self, "congrArg proof", ht)?;
+        let ht = self.m.infer(h)?;
         let Some((_, a, b)) = self.match_eq(ht)? else { return err("mkCongrArg: equality expected") };
-        let ft = self.m.infer(f);
-        let ft = at(self, "congrArg function", ft)?;
+        let ft = self.m.infer(f)?;
         let ft = self.whnf_d(ft)?;
         let E::Pi(_, _, alpha, beta) = self.m.st_ref().get(ft) else { return err("mkCongrArg: function expected") };
         if self.m.st_ref().has_loose_bvar(beta, 0) {
@@ -636,11 +625,9 @@ impl<C: Core> Elab<C> {
         rw: &mut dyn FnMut(&mut Self, Expr) -> R<Rewrite>,
         k: impl FnOnce(&mut Self, Expr) -> R<Expr>,
     ) -> R<Expr> {
-        let r = self.in_last_arg(rw, goal);
-        let r = at(self, "rewriting the motive", r)?;
+        let r = self.in_last_arg(rw, goal)?;
         let e = k(self, r.expr)?;
-        let rewritten = self.rewrite_mk_eq_mpr(goal, &r, e);
-        at(self, "rewritten motive", rewritten)
+        self.rewrite_mk_eq_mpr(goal, &r, e)
     }
 
     /// Lean's `rwLetWith`.
@@ -665,14 +652,10 @@ impl<C: Core> Elab<C> {
         if let E::Const(c, us) = self.m.st_ref().get(f)
             && names.contains(&c)
         {
-            let stage = format!("unfolding equation of {}", self.m.st_ref().names.display(c));
-            let thm = self.unfold_eqn_for(c, true);
-            let Some(thm) = at(self, &stage, thm)? else { return Ok(Rewrite { expr: e, proof: None }) };
+            let Some(thm) = self.unfold_eqn_for(c, true)? else { return Ok(Rewrite { expr: e, proof: None }) };
             let h = self.m.st().cnst_l(thm, us);
             let h = self.m.st().apps(h, &xs);
-            let shown = format!("unfolding equation {} : {} applied to {}", self.m.st_ref().names.display(thm), { let t = self.m.find(thm).unwrap().ty; self.show(t) }, self.show(h));
-            let t = self.m.infer(h);
-            let t = at(self, &shown, t)?;
+            let t = self.m.infer(h)?;
             let Some((_, _, rhs)) = self.match_eq(t)? else { return self.throw_msg(crate::md!["Not an equality: `", h, "`"]) };
             return Ok(Rewrite { expr: rhs, proof: Some(h) });
         }
@@ -1094,7 +1077,7 @@ impl<C: Core> Elab<C> {
                     let t = me.m.infer(body)?;
                     let (xs, _) = me.forall_bounded(t, 1)?;
                     if xs.len() != 1 {
-                        return err("functional induction: Failed to eta-expand");
+                        return me.throw_msg(crate::md!["functional induction: Failed to eta-expand", MsgData::Indent(value)]);
                     }
                     let b = me.m.st().apps(body, &xs);
                     let mut ps = params;
@@ -1114,10 +1097,12 @@ impl<C: Core> Elab<C> {
                 body = b;
             }
             let fun_body = me.m.st().instantiate_rev(body, &params);
-            let E::App(fix_body, target) = me.m.st_ref().get(fun_body) else { return err("functional induction: unexpected body") };
-            let E::App(_, body) = me.m.st_ref().get(fix_body) else { return err("functional induction: unexpected body") };
+            let (fix, mut args) = me.m.st_ref().app_args(fun_body);
+            let &[.., body, target] = args.as_slice() else {
+                return me.throw_msg(crate::md!["functional induction: unexpected body ", fun_body]);
+            };
             if params.last() != Some(&target) {
-                return err("functional induction: expected the target as last parameter");
+                return me.throw_msg(crate::md!["functional induction: expected the target as last parameter", MsgData::Indent(value)]);
             }
             let fixed = params[..params.len() - 1].to_vec();
             let motive_type = me.scoped(|me| {
@@ -1141,24 +1126,36 @@ impl<C: Core> Elab<C> {
             } else {
                 motive
             };
-            let (ff, fargs) = me.m.st_ref().app_args(fun_body);
-            let E::Const(fixn, fixus) = me.m.st_ref().get(ff) else { return err("not defined via WellFounded.fix") };
-            let fix_name = me.m.st_ref().names.display(fixn);
-            let lvl0 = me.m.st_ref().lv.list_get(fixus)[0];
-            let zero = Level(0);
-            let e1 = match (fix_name.as_str(), fargs.len()) {
-                ("WellFounded.fix", 6) => me.mk_const_app("WellFounded.fix", &[lvl0, zero], &[fargs[0], motive_arg, fargs[2], fargs[3]]),
-                ("WellFounded.Nat.fix", 5) => me.mk_const_app("WellFounded.Nat.fix", &[lvl0, zero], &[fargs[0], motive_arg, fargs[2]]),
-                _ => return err(format!("Function {} not defined via WellFounded.fix", me.m.st_ref().names.display(name))),
+            let wf_fix = me.m.n("WellFounded.fix");
+            let nat_fix = me.m.n("WellFounded.Nat.fix");
+            let (recursor, levels) = match (me.m.st_ref().get(fix), args.len()) {
+                (E::Const(n, levels), 6) if n == wf_fix => (n, levels),
+                (E::Const(n, levels), 5) if n == nat_fix => (n, levels),
+                _ => {
+                    let head = me.m.st_ref().const_name(fix);
+                    let nat_fix_error = me.m.n("WellFounded.Nat.Fix");
+                    if head == Some(wf_fix) || head == Some(nat_fix_error) {
+                        return me.throw_msg(crate::md![
+                            "Function ", MsgData::Name(name), " defined via WellFounded.fix with unexpected arity ",
+                            args.len().to_string(), ":", MsgData::Indent(fun_body),
+                        ]);
+                    }
+                    return me.throw_msg(crate::md![
+                        "Function ", MsgData::Name(name), " not defined via WellFounded.fix:", MsgData::Indent(fun_body),
+                    ]);
+                }
             };
-            let e1t = me.m.infer(e1);
-            let e1t = at(me, "fix type", e1t)?;
+            let level = me.m.st_ref().lv.list_get(levels)[0];
+            let e1 = me.cnst(recursor, &[level, Level(0)]);
+            args[1] = motive_arg;
+            let e1 = me.m.st().apps(e1, &args[..args.len() - 2]);
+            let e1t = me.m.infer(e1)?;
             let e1t = me.m.whnf_forall(e1t)?;
             let E::Pi(_, _, dom, _) = me.m.st_ref().get(e1t) else { return err("functional induction: unexpected fix type") };
             let body2 = me.scoped(|me| {
                 let (xs, goal) = me.m.forall_telescope(dom);
                 if xs.len() != 2 {
-                    return err("expected recursor argument to take 2 parameters");
+                    return me.throw_msg(crate::md!["expected recursor argument to take 2 parameters, got ", MsgData::ExprArray(xs)]);
                 }
                 let (t0, gen_ih) = (xs[0], xs[1]);
                 let b = me.instantiate_lambda(body, &[t0])?;
@@ -1169,23 +1166,22 @@ impl<C: Core> Elab<C> {
                         me.build_induction_body(&st, &[old, gen_ih], &[], g2, old, gen_ih, &rc, b)
                     })?;
                     if me.has_local(b2, old) {
-                        return err("Did not fully eliminate the old induction hypothesis from the induction principle body");
+                        return me.throw_msg(crate::md![
+                            "Did not fully eliminate `", old, "` from induction principle body:", MsgData::Indent(b),
+                        ]);
                     }
                     me.m.mk_lambda(&[t0, gen_ih], b2)
                 })
-            });
-            let body2 = at(me, "induction body", body2)?;
+            })?;
             let e2 = me.m.st().apps(e1, &[body2, target]);
             let e2 = me.m.mk_lambda(&[target], e2)?;
             let cases = std::mem::take(&mut st.borrow_mut().cases);
-            let e2 = me.abstract_independent_mvars(&cases, motive, e2);
-            let e2 = at(me, "cases", e2)?;
+            let e2 = me.abstract_independent_mvars(&cases, motive, e2)?;
             let e2 = me.m.mk_lambda(&[motive], e2)?;
             let (mask, e2) = me.mk_lambda_masked(&fixed, e2)?;
             Ok((me.m.instantiate_mvars(e2), mask))
         })?;
-        let level_mask = self.add_fun_ind_thm(induct, &info.lparams, r);
-        let level_mask = at(self, "statement", level_mask)?;
+        let level_mask = self.add_fun_ind_thm(induct, &info.lparams, r)?;
         let mut params: Vec<_> = param_mask.into_iter().map(|used| if used { "param" } else { "dropped" }).collect();
         params.push("target");
         self.set_fun_ind_info(FunIndInfo { fun_name: name, induct_name: induct, level_mask, params }, !nested);
@@ -1194,12 +1190,14 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `deriveInduction`: `name.induct` (`_unfolding`), with `mutual_induct` for a mutual clique.
     pub(in crate::elab) fn derive_induction(&mut self, unfolding: bool, name: Name) -> R<Name> {
-        let Some(info) = self.rec_eqn_infos.get(&name).cloned() else {
-            return err(format!("constant `{}` is not structurally or well-founded recursive", self.m.st_ref().names.display(name)));
-        };
-        let induct = self.fun_ind_name(name, "induct", unfolding);
-        self.realize_const(name, induct, |me| me.derive_induction_realize(unfolding, &info))?;
-        Ok(induct)
+        self.prepend_error("Cannot derive functional induction principle (please report this issue)".into(), |me| {
+            let Some(info) = me.rec_eqn_infos.get(&name).cloned() else {
+                return me.throw_msg(crate::md!["constant `", MsgData::Name(name), "` is not structurally or well-founded recursive"]);
+            };
+            let induct = me.fun_ind_name(name, "induct", unfolding);
+            me.realize_const(name, induct, |me| me.derive_induction_realize(unfolding, &info))?;
+            Ok(induct)
+        })
     }
 
     /// `deriveInduction`'s realization of the induction principle of the function with equation info `info`.
@@ -1252,12 +1250,20 @@ impl<C: Core> Elab<C> {
     /// Lean's `unpackMutualInduction`: the unary function's principle over packed arguments made n-ary and joint;
     /// `f.induct` for a single function, `f.mutual_induct` for a clique.
     fn unpack_mutual_induction(&mut self, unfolding: bool, info: &RecEqnInfo) -> R<Name> {
-        let RecEqnInfo::Wf { decl_names, non_rec, ap, perms } = info else { unreachable!() };
+        let RecEqnInfo::Wf { decl_names, non_rec, .. } = info else { unreachable!() };
         let induct = if decl_names.len() > 1 { self.fun_ind_name(decl_names[0], "mutual_induct", unfolding) } else { self.fun_ind_name(decl_names[0], "induct", unfolding) };
         if self.m.find(induct).is_some() {
             return Ok(induct);
         }
         let unary = self.derive_unary_induction(unfolding, *non_rec, true)?;
+        let failure = crate::md![
+            "Cannot unpack functional cases principle ", MsgData::ConstName(unary), " (please report this issue)",
+        ];
+        self.prepend_error(failure, |me| me.unpack_unary_induction(induct, unary, unfolding, info))
+    }
+
+    fn unpack_unary_induction(&mut self, induct: Name, unary: Name, unfolding: bool, info: &RecEqnInfo) -> R<Name> {
+        let RecEqnInfo::Wf { decl_names, ap, perms, .. } = info else { unreachable!() };
         let Some(ci) = self.m.find(unary).cloned() else { return err("unpackMutualInduction: no unary induction principle") };
         let us = self.lparams_of(&ci);
         let motive_pos = self.scoped(|me| {
@@ -1265,12 +1271,15 @@ impl<C: Core> Elab<C> {
             let (motive, targets) = me.m.st_ref().app_args(concl);
             let fv = |me: &Self, e: Expr| matches!(me.m.st_ref().get(e), E::FVar(_));
             if !(fv(me, motive) && targets.len() == if unfolding { 2 } else { 1 } && fv(me, targets[0])) {
-                return err("conclusion does not look like a packed motive application");
+                return me.throw_msg(crate::md!["conclusion `", concl, "` does not look like a packed motive application"]);
             }
             if xs.last() != Some(&targets[0]) {
-                return err("packed target not last argument");
+                return me.throw_msg(crate::md!["packed target not last argument to `", MsgData::Name(unary), "`"]);
             }
-            xs.iter().position(|&x| x == motive).ok_or_else(|| crate::meta::Ex::Error("could not find motive".into()))
+            match xs.iter().position(|&x| x == motive) {
+                Some(pos) => Ok(pos),
+                None => me.throw_msg(crate::md!["could not find motive `", motive, "` in ", MsgData::ExprArray(xs)]),
+            }
         })?;
         let value = self.scoped(|me| {
             let (params, ty) = me.forall_bounded(ci.ty, motive_pos)?;
@@ -1642,7 +1651,9 @@ impl<C: Core> Elab<C> {
                         let b2 = me.build_induction_body(&st, &[old, gen_ih], &[], r.expr, old, gen_ih, &rc, b)?;
                         let b2 = me.rewrite_mk_eq_mpr(goal, &r, b2)?;
                         if me.has_local(b2, old) {
-                            return err("Did not fully eliminate the old induction hypothesis from the induction principle body");
+                            return me.throw_msg(crate::md![
+                                "Did not fully eliminate `", old, "` from induction principle body:", MsgData::Indent(b),
+                            ]);
                         }
                         let b2 = me.m.mk_lambda(&extra, b2)?;
                         let mut tg = tgts.clone();
@@ -1772,12 +1783,22 @@ impl<C: Core> Elab<C> {
         if self.m.find(cases).is_some() {
             return Ok(cases);
         }
+        self.prepend_error("Cannot derive functional cases principle (please report this issue)".into(), |me| {
+            me.derive_cases_core(unfolding, name, cases)
+        })
+    }
+
+    fn derive_cases_core(&mut self, unfolding: bool, name: Name, cases: Name) -> R<Name> {
         let Some(info) = self.m.find(name).cloned() else { return err("deriveCases: unknown constant") };
-        let Some(eqn) = self.unfold_eqn_for(name, true)? else { return err("has neither an unfold theorem nor a value") };
+        let Some(eqn) = self.unfold_eqn_for(name, true)? else {
+            return self.throw_msg(crate::md!["`", MsgData::Name(name), "` has neither an unfold theorem nor a value"]);
+        };
         let eqt = self.m.find(eqn).unwrap().ty;
         let value = self.scoped(|me| {
             let (xs, body) = me.m.forall_telescope(eqt);
-            let Some((_, _, rhs)) = me.match_eq(body)? else { return err("unfold theorem is not an equality") };
+            let Some((_, _, rhs)) = me.match_eq(body)? else {
+                return me.throw_msg(crate::md!["Type of `", MsgData::Name(eqn), "` not an equality:", MsgData::InlineExprTrailing(body)]);
+            };
             me.m.mk_lambda(&xs, rhs)
         })?;
         let target_mask = self.refined_arguments(value)?;
