@@ -3553,6 +3553,22 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// The messages Lean's header processing logs for the module's header `header` once its imports are loaded
+    /// (`Leap.runHeaderChecks`): the module's messages before its first command's.
+    pub(crate) fn lean_meta_header_checks(&mut self, header: &crate::syntax::Syntax) -> R<()> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let stx = syntax::to_lean(&mut meta.rt.host, header);
+        inc(stx);
+        let f = fun(&mut meta.rt, "Leap.runHeaderChecks");
+        let r = meta.run_lean_command(f, &[stx as u64], stx);
+        drop(meta);
+        match r {
+            Ok(Some(records)) => self.take_records(records),
+            Ok(None) => err("unsupported module header"),
+            Err(message) => err(message),
+        }
+    }
+
     /// Run stock's command linters on the info trees collected by the file frontend.
     pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
         // The frontend's trees stay the elaborator's; the conversion reads them while the elaborator is the runtime's.
