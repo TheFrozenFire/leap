@@ -1,5 +1,5 @@
 //! Lean core's E-matching argument dispatch, retaining its assignment and equality operations.
-use super::{MetaHost, owned, terms};
+use super::{MetaHost, terms};
 use crate::core::Core;
 use lean_rt::{interp::{R, Rt}, obj::*, typed::{Erased, Fun}, view::{IoResult, List, Opt, StRef}, views::{self as lean, ExprView}};
 
