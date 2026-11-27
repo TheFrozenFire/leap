@@ -95,11 +95,13 @@ pub struct AliasInfo {
     pub arity: usize,
     /// The node kind it produces (`registerAlias`'s `kind?`).
     pub kind: Option<Name>,
+    /// Whether the alias is in the initial environment's pure alias table.
+    pub resolves_name: bool,
 }
 
 impl AliasInfo {
     /// `getParserAliasInfo`'s default, for a name that is no alias.
-    pub const DEFAULT: AliasInfo = AliasInfo { decl: Name::ANON, stack_sz: Some(1), auto_group: true, arity: 0, kind: None };
+    pub const DEFAULT: AliasInfo = AliasInfo { decl: Name::ANON, stack_sz: Some(1), auto_group: true, arity: 0, kind: None, resolves_name: false };
 }
 
 /// The parsers of an environment.
@@ -441,7 +443,7 @@ impl Parsers {
                     V::App(Head::Ctor(_), o) if o.len() == 2 => Some(e.name(&o[1])?),
                     _ => None,
                 };
-                Ok((n, e.eval(&empty, args[2])?, AliasInfo { decl, stack_sz, auto_group, arity: 0, kind }))
+                Ok((n, e.eval(&empty, args[2])?, AliasInfo { decl, stack_sz, auto_group, arity: 0, kind, resolves_name: true }))
             })?;
             let mut info = info;
             if let V::App(Head::Ctor(ac), _) = &v {
@@ -483,23 +485,14 @@ impl Parsers {
         Ok(())
     }
 
-    /// Add aliases installed by Lean's import initializers to the native parser registry.
-    pub fn import_aliases(&mut self, src: &mut Src, aliases: Vec<(Name, AliasInfo)>) -> R<()> {
-        for (name, info) in aliases {
-            if self.alias_info.contains_key(&name) {
-                continue;
+    /// Import the metadata used by syntax declarations that apply the runtime's aliases.
+    pub fn import_aliases(&mut self, aliases: Vec<(Name, AliasInfo)>) {
+        if !aliases.is_empty() {
+            let infos = Rc::make_mut(&mut self.alias_info);
+            for (name, info) in aliases {
+                infos.entry(name).or_insert(info);
             }
-            let parser = if info.arity == 0 {
-                let parser = self.eval(src, |e| e.lean_application(LeanParser::Alias(name), Vec::new()))?;
-                self.g.info(parser);
-                Some(parser)
-            } else {
-                None
-            };
-            self.g.aliases.insert(name, parser);
-            Rc::make_mut(&mut self.alias_info).insert(name, info);
         }
-        Ok(())
     }
 
     fn apply_alias(&mut self, src: &mut Src, name: Name, arity: usize,

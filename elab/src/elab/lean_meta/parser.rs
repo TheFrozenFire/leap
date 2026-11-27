@@ -138,7 +138,7 @@ pub fn registered_aliases<C: Core>(e: &mut Elab<C>) -> Result<Vec<(Name, AliasIn
             let decl = native_name(&mut rt.host, decl);
             let kind = (!is_scalar(kind)).then(|| native_name(&mut rt.host, ctor_get(kind, 0)));
             let stack_sz = (!is_scalar(stack)).then(|| unbx(ctor_get(stack, 0)) as u32);
-            (name, AliasInfo { decl, stack_sz, auto_group, arity, kind })
+            (name, AliasInfo { decl, stack_sz, auto_group, arity, kind, resolves_name: false })
         }).collect()
     };
     rt.host.parsing.aliases = Some(aliases);

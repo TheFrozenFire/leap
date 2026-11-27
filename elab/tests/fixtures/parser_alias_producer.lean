@@ -12,11 +12,13 @@ def fixtureUnary (p : Parser) : Parser :=
 def fixtureBinary (p q : Parser) : Parser :=
   p >> symbolNoAntiquot "+" >> q
 
+def fixtureCaptured : Parser := symbolNoAntiquot "uncaptured-token"
+
 initialize do
   Parser.registerAlias `fixtureConst ``fixtureConst fixtureConst
   Parser.registerAlias `fixtureUnary ``fixtureUnary fixtureUnary
   Parser.registerAlias `fixtureBinary ``fixtureBinary fixtureBinary
-  Parser.registerAlias `fixtureCaptured ``fixtureConst (symbolNoAntiquot "captured-token")
+  Parser.registerAlias `fixtureCaptured ``fixtureCaptured (symbolNoAntiquot "captured-token")
 
   let fmt := PrettyPrinter.Formatter.symbolNoAntiquot.formatter
   PrettyPrinter.Formatter.registerAlias `fixtureConst (fmt "alias-token")

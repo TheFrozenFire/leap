@@ -361,9 +361,9 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     {
         let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
         let aliases = crate::elab::lean_meta::parser::registered_aliases(&mut cx.e).expect("read startup parser aliases");
+        cx.ps.import_aliases(aliases);
         let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
         if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
-        cx.ps.import_aliases(&mut src, aliases).expect("install startup parser aliases");
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
     }
     if !restored {
@@ -890,15 +890,13 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     }
     // Import initializers register aliases before the imported parser descriptions use them.
     let i0 = crate::instr::raw();
-    let parser_import = crate::elab::lean_meta::parser::registered_aliases(e).and_then(|aliases| {
-        let mut src = Src::new(&mut *e, boot);
-        cx.ps.import_aliases(&mut src, aliases)?;
-        fe.start(&mut cx.ps, &mut src, &cx.export);
-        Ok(())
-    });
-    if let Err(reason) = parser_import {
-        return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
-    }
+    let aliases = match crate::elab::lean_meta::parser::registered_aliases(e) {
+        Ok(aliases) => aliases,
+        Err(reason) => return Status::Failed { stage: "import", command: None, line: None, kind: None, reason },
+    };
+    cx.ps.import_aliases(aliases);
+    let mut src = Src::new(&mut *e, boot);
+    fe.start(&mut cx.ps, &mut src, &cx.export);
     stages.parse += crate::instr::raw() - i0;
     crate::tactic_dump::options(e);
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
