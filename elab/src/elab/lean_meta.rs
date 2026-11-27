@@ -2301,6 +2301,65 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
 }
 
 /// Keep the planned import graph shared when build lanes add their own module views.
+/// This process's file mappings (images, artifacts' regions, libraries), by address.
+fn file_mappings() -> Vec<(usize, usize)> {
+    let mut files: Vec<(usize, usize)> = std::fs::read_to_string("/proc/self/maps").expect("this process's mappings").lines()
+        .filter(|l| l.split_whitespace().nth(5).is_some_and(|p| p.starts_with('/')))
+        .map(|l| {
+            let (a, b) = l.split_whitespace().next().expect("a mapping's range").split_once('-').expect("a mapping's range");
+            (usize::from_str_radix(a, 16).expect("a mapping's start"), usize::from_str_radix(b, 16).expect("a mapping's end"))
+        }).collect();
+    files.sort_unstable();
+    files
+}
+
+fn in_ranges(ranges: &[(usize, usize)], a: usize) -> bool {
+    let i = ranges.partition_point(|r| r.0 <= a);
+    i > 0 && a < ranges[i - 1].1
+}
+
+thread_local! {
+    /// A forked process's file mappings at the fork: those it shares with its zygote.
+    static INHERITED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Build the meta layer's import caches that depend only on the images (`env::build_image_caches`): in the build's
+/// zygote, before it forks.
+pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
+    let Some(mut meta) = Meta::enter(e) else { return };
+    env::build_image_caches(&mut meta.rt).unwrap_or_else(|e| panic!("the images' import caches: {}", e.0));
+}
+
+/// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
+pub fn begin_learning() {
+    INHERITED.with(|m| *m.borrow_mut() = file_mappings());
+    if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() { meta.rt.begin_learning(); }
+}
+
+/// Leave what this forked process learned, building `module`, in `dir` for its zygote ([`absorb_learned`]).
+pub fn save_learned(dir: &std::path::Path, module: &str) {
+    let Some(meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
+    // Only a declaration in a file mapped at the fork is the zygote's object at the same address.
+    let learned: Vec<_> = INHERITED.with(|m| {
+        let m = m.borrow();
+        meta.rt.learned().into_iter().map(|(n, a)| (n, if in_ranges(&m, a) { a } else { 0 })).collect()
+    });
+    let bytes = bincode::serialize(&learned).expect("encode what a process learned");
+    std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    let path = dir.join(format!("{module}.bin"));
+    let tmp = dir.join(format!("{module}.tmp"));
+    std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+}
+
+/// Take what the processes forked from this one learned (their [`save_learned`] rows): the declarations and prepared
+/// code the processes forked next inherit. Returns the declarations added and the functions prepared.
+pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned]) -> (usize, usize) {
+    let Some(mut meta) = Meta::enter(e) else { return (0, 0) };
+    // A declaration in a file this process mapped is the same object in every process forked from it.
+    let files = file_mappings();
+    meta.rt.absorb(learned, &mut |o| in_ranges(&files, o as usize))
+}
+
 pub fn freeze_import_layers() {
     if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() {
         env::freeze_import_layers(&mut meta.rt);

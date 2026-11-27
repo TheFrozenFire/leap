@@ -3460,6 +3460,24 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usiz
     owners.iter().filter_map(|m| header.by_native_module.get(m).copied()).min()
 }
 
+/// Build the import caches that depend only on the images: their auxiliary IR names (`extra_owner`), each image's IR
+/// entries and each persistent extension's image entry table. The build's zygote builds them before it forks, so that
+/// the processes it forks for the modules inherit them instead of each building its own.
+pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
+    extra_owner(rt, bx(0));
+    for m in 0..rt.host.im.modules().len() {
+        ir_entries(rt, m, "");
+    }
+    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
+    let pexts = State::reference_value(r);
+    for k in 0..unsafe { array_size(pexts.0) } {
+        let p = unsafe { array_get(pexts.0, k) };
+        let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+        image_entry_table(rt, ext_idx(unsafe { ctor_get(p, 0) }), &name)?;
+    }
+    Ok(())
+}
+
 /// The image whose IR lists `n` (a Lean name, borrowed) among its `extraConstNames`, the first in the images' order.
 fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     if rt.host.exts.extra_owners.is_empty() {
