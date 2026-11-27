@@ -22,6 +22,7 @@ use std::{cell::RefCell, rc::Rc};
 use lean_rt::interp::{R, Rt, trap};
 use lean_rt::name::{NameKey, name_string};
 use lean_rt::obj::*;
+use lean_rt::view::Array;
 use lean_rt::views as lean;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -647,10 +648,10 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj> {
     Ok(unsafe { Ref::from_raw(l) }.to_owned())
 }
 
-/// The Lean `LocalInstances` of engine context `c` (borrowed).
-pub fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
+/// The Lean `LocalInstances` of engine context `c`, with its own reference.
+pub fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj<Array<lean::LocalInstance>>> {
     if let Some(&o) = rt.host.sync.insts_of.get(&c.0) {
-        return Ok(o);
+        return Ok(unsafe { Ref::from_raw(o).cast() }.to_owned());
     }
     let mut xs = rt.elab().m.ctx_insts(c);
     xs.reverse();
@@ -667,16 +668,12 @@ pub fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         // A local instance's class: `isClass?` answered when the local was declared one.
         let Ok(Some(cls)) = cls else { continue };
         let fv = rt.elab().m.st().fvar(x);
-        unsafe {
-            let li = alloc_ctor(0, 2, 0);
-            ctor_set(li, 0, lean_name(&mut rt.host, cls));
-            ctor_set(li, 1, expr(&mut rt.host, fv).into_raw());
-            v.push(li);
-        }
+        v.push(Obj::<lean::LocalInstance>::new(super::syntax::lean_name_owned(&mut rt.host, cls), unsafe { expr(&mut rt.host, fv).cast() }));
     }
-    let a = lean_rt::prims::array::mk_array(&v);
-    rt.host.sync.insts_of.insert(c.0, a);
-    Ok(a)
+    let a = Obj::<Array<lean::LocalInstance>>::array_of(v.into_iter());
+    let result = a.clone();
+    rt.host.sync.insts_of.insert(c.0, a.into_raw());
+    Ok(result)
 }
 
 /// The elements of a `PersistentArray` (borrowed).
@@ -1517,8 +1514,7 @@ fn add_captured_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarCont
     let lctx = lean_lctx(rt, d.lctx)?;
     let insts = lean_insts(rt, d.lctx)?;
     let ty = expr(&mut rt.host, d.ty).into_raw();
-    inc(insts);
-    Ok(add_expr_decl(m, name.borrow().raw(), un, lctx.into_raw(), insts, ty, kind_byte(d.kind) as u8, d.num_scope_args as usize, d.depth, index))
+    Ok(add_expr_decl(m, name.borrow().raw(), un, lctx.into_raw(), insts.into_raw(), ty, kind_byte(d.kind) as u8, d.num_scope_args as usize, d.depth, index))
 }
 
 /// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value);

@@ -657,6 +657,7 @@ impl<C: Core> Elab<C> {
                     exported: self.aux_export(f_name, kind),
                     unsafe_: pred.modifiers.unsafe_,
                     partial: false,
+                    kernel_replacement: None,
                     all: crate::env::Block::Alone,
                 },
                 None,

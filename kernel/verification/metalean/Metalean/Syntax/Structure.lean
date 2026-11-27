@@ -26,9 +26,12 @@ structure IsStructure (I : Inductive ζ₁ ι)
     (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) : Prop where
   sort_unique : ∀ s', s' = s
   ctor_unique : ∀ c', c' = c
+  no_nested : ι.nnested = 0
   no_indices : IsEmpty (Fin (ι.nindices s))
   no_recursive : IsEmpty (Fin (ι.ctors s c).nrecFields)
-  largeElim : I.LargeElim
+  projectable (f : Fin (ι.ctors s c).nfields) :
+    ((I.ctors s c).ordinary f).level ≤
+      Level.imax ((I.ctors s c).ordinary f).level I.level
 
 namespace IsStructure
 
@@ -38,13 +41,17 @@ theorem map (h : I.IsStructure s c) (pre : ζ₁ ⟶ ζ₂) :
     (I.map pre).IsStructure s c where
   sort_unique := h.sort_unique
   ctor_unique := h.ctor_unique
+  no_nested := h.no_nested
   no_indices := h.no_indices
   no_recursive := h.no_recursive
-  largeElim := (I.largeElim_map pre).mpr h.largeElim
+  projectable := h.projectable
 
-theorem recAllowed (h : I.IsStructure s c) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) :
-    I.RecAllowed ls l :=
-  h.largeElim.recAllowed ls l
+theorem recAllowed_field (h : I.IsStructure s c) (ls : Fin ι.nlevels → Level ℓ)
+    (f : Fin (ι.ctors s c).nfields) :
+    I.RecAllowed ls ((I.ctors s c).ordinary f).level{ls} := by
+  right
+  intro ν
+  simpa [Level.eval_inst] using h.projectable f (Level.eval ν ∘ ls)
 
 def indices (h : I.IsStructure s c) {α : Sort _} : Fin (ι.nindices s) → α :=
   h.no_indices.elim
@@ -93,29 +100,35 @@ def projection {n : Nat} (h : I.IsStructure s c)
       (previous.castLT (previous.isLt.trans f.isLt)) maj).2
   let type := projTypeWith I ls ps f previous
   let u := ((I.ctors s c).ordinary f).level{ls}
-  let ms : Fin ι.nsorts → Expr ζ₁ ℓ n := fun other => by
-    have hs := h.sort_unique other
-    subst other
-    let previous : Fin f.val →
-        Expr ζ₁ ℓ (n + ι.nindices s + 1) := fun previous =>
-      (h.projection (n := n + ι.nindices s + 1) η ls
-        (fun param => (ps param).wkN (ι.nindices s + 1))
-        (previous.castLT (previous.isLt.trans f.isLt))
-        (.var (Fin.last (n + ι.nindices s)))).2
-    exact Ctx.lam
-      (projTypeWith I ls
-        (fun param => (ps param).wkN (ι.nindices s + 1)) f previous)
-      (I.motiveTele η ls ps s)
-  let mins : (other : Fin ι.nsorts) →
-      Fin (ι.nctors other) → Expr ζ₁ ℓ n := fun other otherCtor => by
-    have hs := h.sort_unique other
-    subst other
-    have hc := h.ctor_unique otherCtor
-    subst otherCtor
-    exact Ctx.lam
-      ((ι.ctors s c).caseOrdinary (n := n) f)
-      (I.caseTele η ls ps ms s c)
-  (type, .recr η s ls u ps ms mins h.indices maj)
+  let ms : ι.SortIdx → Expr ζ₁ ℓ n := fun other =>
+    match other with
+    | .inr a => Fin.elim0 (a.cast h.no_nested)
+    | .inl other => by
+      have hs := h.sort_unique other
+      subst other
+      let previous : Fin f.val →
+          Expr ζ₁ ℓ (n + ι.nindices s + 1) := fun previous =>
+        (h.projection (n := n + ι.nindices s + 1) η ls
+          (fun param => (ps param).wkN (ι.nindices s + 1))
+          (previous.castLT (previous.isLt.trans f.isLt))
+          (.var (Fin.last (n + ι.nindices s)))).2
+      exact Ctx.lam
+        (projTypeWith I ls
+          (fun param => (ps param).wkN (ι.nindices s + 1)) f previous)
+        (I.motiveTele η ls ps s)
+  let mins : (other : ι.SortIdx) →
+      Fin (ι.allNctors other) → Expr ζ₁ ℓ n := fun other otherCtor =>
+    match other with
+    | .inr a => Fin.elim0 (a.cast h.no_nested)
+    | .inl other => by
+      have hs := h.sort_unique other
+      subst other
+      have hc := h.ctor_unique otherCtor
+      subst otherCtor
+      exact Ctx.lam
+        ((ι.ctors s c).caseOrdinary (n := n) f)
+        (I.caseTele η ls ps ms s c)
+  (type, .recr η (.inl s) ls u ps ms mins h.indices maj)
 
 def projType (h : I.IsStructure s c)
     (η : Head ζ₁ (.inductive ι))
@@ -149,31 +162,35 @@ variable (h : I.IsStructure s c)
   (f : Fin (ι.ctors s c).nfields)
   (maj : Expr ζ₁ ℓ n)
 
-def projectionMotives : Fin ι.nsorts → Expr ζ₁ ℓ n := fun other => by
-  have hs := h.sort_unique other
-  subst other
-  let previous : Fin f.val →
-      Expr ζ₁ ℓ (n + ι.nindices s + 1) := fun previous =>
-    h.projTerm (n := n + ι.nindices s + 1) η ls
-      (fun param => (ps param).wkN (ι.nindices s + 1))
-      (previous.castLT (previous.isLt.trans f.isLt))
-      (.var (Fin.last (n + ι.nindices s)))
-  exact Ctx.lam
-    (projTypeWith I ls
-      (fun param => (ps param).wkN (ι.nindices s + 1)) f previous)
-    (I.motiveTele η ls ps s)
+def projectionMotives : ι.SortIdx → Expr ζ₁ ℓ n
+  | .inr a => Fin.elim0 (a.cast h.no_nested)
+  | .inl other => by
+    have hs := h.sort_unique other
+    subst other
+    let previous : Fin f.val →
+        Expr ζ₁ ℓ (n + ι.nindices s + 1) := fun previous =>
+      h.projTerm (n := n + ι.nindices s + 1) η ls
+        (fun param => (ps param).wkN (ι.nindices s + 1))
+        (previous.castLT (previous.isLt.trans f.isLt))
+        (.var (Fin.last (n + ι.nindices s)))
+    exact Ctx.lam
+      (projTypeWith I ls
+        (fun param => (ps param).wkN (ι.nindices s + 1)) f previous)
+      (I.motiveTele η ls ps s)
 
-def projectionCases (ms : Fin ι.nsorts → Expr ζ₁ ℓ n) (other : Fin ι.nsorts)
-    (otherCtor : Fin (ι.nctors other)) : Expr ζ₁ ℓ n := by
-  have hs := h.sort_unique other
-  subst other
-  have hc := h.ctor_unique otherCtor
-  subst otherCtor
-  exact Ctx.lam ((ι.ctors s c).caseOrdinary f) (I.caseTele η ls ps ms s c)
+def projectionCases (ms : ι.SortIdx → Expr ζ₁ ℓ n) : (other : ι.SortIdx) →
+    Fin (ι.allNctors other) → Expr ζ₁ ℓ n
+  | .inr a, _ => Fin.elim0 (a.cast h.no_nested)
+  | .inl other, otherCtor => by
+    have hs := h.sort_unique other
+    subst other
+    have hc := h.ctor_unique otherCtor
+    subst otherCtor
+    exact Ctx.lam ((ι.ctors s c).caseOrdinary f) (I.caseTele η ls ps ms s c)
 
 theorem projTerm_eq_recr :
     h.projTerm η ls ps f maj =
-      .recr η s ls ((I.ctors s c).ordinary f).level{ls} ps
+      .recr η (.inl s) ls ((I.ctors s c).ordinary f).level{ls} ps
         (h.projectionMotives η ls ps f)
         (h.projectionCases η ls ps f (h.projectionMotives η ls ps f)) h.indices maj := by
   rw [projTerm, projection]
@@ -198,16 +215,30 @@ theorem projection_map :
     · simp only [Expr.map]
       congr 1
       · funext other
-        have hs := h.sort_unique other
-        subst other
-        simp [ms, ihMotiveTerm]
+        cases other with
+        | inr a => exact Fin.elim0 (a.cast h.no_nested)
+        | inl other =>
+          have hs := h.sort_unique other
+          subst other
+          simp [ms, ihMotiveTerm]
       · funext other otherCtor
-        have hs := h.sort_unique other
-        subst other
-        have hc := h.ctor_unique otherCtor
-        subst otherCtor
-        simp only [cases]
-        simp [ms, ihMotiveTerm]
+        cases other with
+        | inr a => exact Fin.elim0 (a.cast h.no_nested)
+        | inl other =>
+          have hs := h.sort_unique other
+          subst other
+          have hc := h.ctor_unique otherCtor
+          subst otherCtor
+          simp only [cases]
+          simp [ms]
+          congr 2
+          funext s₁
+          cases s₁ with
+          | inr a => exact Fin.elim0 (a.cast h.no_nested)
+          | inl s₁ =>
+            have hs := h.sort_unique s₁
+            subst s₁
+            simp [ihMotiveTerm]
       · exact funext h.no_indices.elim
 
 @[simp] theorem projTerm_map :
@@ -251,26 +282,35 @@ theorem projection_instL :
       congr 1
       · simp [u, InstLevel.inst_tuple]
       · funext other
-        have hs := h.sort_unique other
-        subst other
-        simp [ms, ← hwk]
-        congr 2
-        funext previous
-        exact ihMotiveTerm previous
+        cases other with
+        | inr a => exact Fin.elim0 (a.cast h.no_nested)
+        | inl other =>
+          have hs := h.sort_unique other
+          subst other
+          simp [ms, ← hwk]
+          congr 2
+          funext previous
+          exact ihMotiveTerm previous
       · funext other otherCtor
-        have hs := h.sort_unique other
-        subst other
-        have hc := h.ctor_unique otherCtor
-        subst otherCtor
-        simp [cases, ms, ← hwk]
-        congr 2
-        funext other
-        have hs := h.sort_unique other
-        subst other
-        simp
-        congr 2
-        funext previous
-        exact ihMotiveTerm previous
+        cases other with
+        | inr a => exact Fin.elim0 (a.cast h.no_nested)
+        | inl other =>
+          have hs := h.sort_unique other
+          subst other
+          have hc := h.ctor_unique otherCtor
+          subst otherCtor
+          simp [cases, ms, ← hwk]
+          congr 2
+          funext other
+          cases other with
+          | inr a => exact Fin.elim0 (a.cast h.no_nested)
+          | inl other =>
+            have hs := h.sort_unique other
+            subst other
+            simp
+            congr 2
+            funext previous
+            exact ihMotiveTerm previous
       · exact funext h.no_indices.elim
 
 @[simp] theorem projTerm_instL :
@@ -287,18 +327,16 @@ theorem projection_instL :
     exact h.projTerm_instL ls' η ls ps f maj
   · exact funext h.no_recursive.elim
 
-theorem ordinaryLevel_eq_zero_of_eval_zero
-    {ν : Param ℓ → Nat} {c : Fin (ι.nctors s)} (h : I.IsStructure s c) (ls : Fin ι.nlevels → Level ℓ)
-    (hzero : I.level{ls}.eval ν = 0) (f : Fin (ι.ctors s c).nfields) :
-    ((I.ctors s c).ordinary f).level = .zero := by
-  rcases h.largeElim with hsub | hlevel
-  · rcases (hsub.eligible s c).ordinary f with hu | ⟨i, _⟩
-    · exact hu
-    · exact h.no_indices.elim i
-  · have hpositive : 1 ≤ I.level{ls}.eval ν := by
-      rw [Level.eval_inst]
-      exact hlevel fun p => (ls p).eval ν
-    omega
+theorem ordinaryLevel_inst_eq_zero_of_eq_zero
+    {c : Fin (ι.nctors s)} (h : I.IsStructure s c) (ls : Fin ι.nlevels → Level ℓ)
+    (hzero : I.level{ls} = .zero) (f : Fin (ι.ctors s c).nfields) :
+    ((I.ctors s c).ordinary f).level{ls} = .zero := by
+  apply Level.ext
+  intro ν
+  have hle := Level.le_imax_iff.mp (h.projectable f) (Level.eval ν ∘ ls)
+  have hz : I.level.eval (Level.eval ν ∘ ls) = 0 := by
+    rw [← Level.eval_inst, hzero]; rfl
+  simpa [Level.eval_inst] using hle hz
 
 end IsStructure
 

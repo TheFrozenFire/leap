@@ -184,10 +184,11 @@ theorem get_map (pre : Prefix E₁ E₂) (η : Head ζ₁ sig) :
   forget ⋙ Field.functor ι nfields
 
 @[reducible, functor] def recFieldFunctor (ι : IndSig) (nfields arity : Nat)
-    (target : Fin ι.nsorts) : (Σ ζ, Env ζ) ⥤ Type :=
+    (target : ι.SortIdx) : (Σ ζ, Env ζ) ⥤ Type :=
   forget ⋙ RecField.functor ι nfields arity target
 
-@[reducible, functor] def ctorFunctor (ι : IndSig) (s : Fin ι.nsorts) (csig : CtorSig ι.nsorts) :
+@[reducible, functor] def ctorFunctor (ι : IndSig) (s : Fin ι.nsorts)
+    (csig : CtorSig ι.nsorts ι.nnested) :
     (Σ ζ, Env ζ) ⥤ Type :=
   forget ⋙ Ctor.functor ι s csig
 
@@ -196,6 +197,25 @@ theorem get_map (pre : Prefix E₁ E₂) (η : Head ζ₁ sig) :
 
 @[reducible, functor] def entryFunctor (sig : Sig) : (Σ ζ, Env ζ) ⥤ Type :=
   forget ⋙ Entry.functor sig
+
+theorem get_block_eq_map {ζ₀ ζ₂ : Sigs} {E₀ : Env ζ₀} {E₂ : Env ζ₂}
+    {I₀ : Inductive ζ₀ ι} (pre₀ : Prefix (E₀.snoc (.inductive I₀)) E₂) :
+    (E₂.get (Head.here.map pre₀.sigs)).block =
+      I₀.map ((Prefix.step .refl).trans pre₀).sigs := by
+  rw [get_map pre₀ Head.here, Entry.block_map]
+  change (I₀.map (.step .refl)).map pre₀.sigs = _
+  rw [Inductive.map_comp]
+  exact congrArg (fun p => I₀.map p)
+    (Env.forget.map_comp (X := E₀.as) (Y := (E₀.snoc (.inductive I₀)).as) (Z := E₂.as)
+      (.step .refl) pre₀).symm
+
+theorem get_auxSort_head {ζ₀ ζ₂ : Sigs} {E₀ : Env ζ₀} {E₂ : Env ζ₂}
+    {I₀ : Inductive ζ₀ ι} (pre₀ : Prefix (E₀.snoc (.inductive I₀)) E₂)
+    (a : Fin ι.nnested) :
+    ((E₂.get (Head.here.map pre₀.sigs)).block.auxSorts a).head ≍
+      (I₀.auxSorts a).head.map ((Prefix.step .refl).trans pre₀).sigs := by
+  rw [get_block_eq_map pre₀]
+  rfl
 
 @[transport] theorem lookup_map {E₁ E₂ : Σ ζ, Env ζ} (pre : E₁ ⟶ E₂) {p : Nat}
     {η : Head E₁.1 sig} :

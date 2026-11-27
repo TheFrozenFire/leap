@@ -19,7 +19,7 @@ namespace Metalean
 
 open CategoryTheory
 
-variable {ζ ζ₁ ζ₂ : Sigs} {ℓ ℓ' n m p a b k nsorts : Nat} {ι : IndSig}
+variable {ζ ζ₁ ζ₂ ζ₃ : Sigs} {ℓ ℓ' n m p a b k nsorts nnested : Nat} {ι : IndSig}
 
 /--
 Core expressions.
@@ -82,14 +82,14 @@ inductive Expr (ζ : Sigs) (ℓ : Nat) : (n : Nat) → Type
   /-- Inductive type eliminator -/
   | recr {n : Nat} {ι : IndSig}
       (η : Head ζ (.inductive ι))
-      (s : Fin ι.nsorts)
+      (s : ι.SortIdx)
       (ls : Fin ι.nlevels → Level ℓ)
       (l : Level ℓ)
       (ps : Fin ι.nparams → Expr ζ ℓ n)
-      (ms : Fin ι.nsorts → Expr ζ ℓ n)
-      (mins : (s : Fin ι.nsorts) → (c : Fin (ι.nctors s)) →
+      (ms : ι.SortIdx → Expr ζ ℓ n)
+      (mins : (s : ι.SortIdx) → (c : Fin (ι.allNctors s)) →
         Expr ζ ℓ n)
-      (is : Fin (ι.nindices s) → Expr ζ ℓ n)
+      (is : Fin (ι.allNindices s) → Expr ζ ℓ n)
       (maj : Expr ζ ℓ n) : Expr ζ ℓ n
   /-- Quotient type former -/
   | quot {n : Nat} (η : Head ζ .quot) (l : Level ℓ)
@@ -258,13 +258,20 @@ instance : InstLevel (Param ℓ → Level ℓ') (Expr ζ ℓ n) (Expr ζ ℓ' n)
     (ctor η s c us ps fds recFds){ls} =
       .ctor η s c us{ls} ps{ls} fds{ls} recFds{ls} := rfl
 
+instance {σ α β : Type _} {ι₁ ι₂ : Type _} [InstLevel σ α β] :
+    InstLevel σ (ι₁ ⊕ ι₂ → α) (ι₁ ⊕ ι₂ → β) where
+  inst ls a s := InstLevel.inst ls (a s)
+
+@[simp] theorem InstLevel.inst_sum_apply {σ α β : Type _} {ι₁ ι₂ : Type _} [InstLevel σ α β]
+    (ls : σ) (a : ι₁ ⊕ ι₂ → α) (s : ι₁ ⊕ ι₂) : a{ls} s = (a s){ls} := rfl
+
 @[simp] theorem inst_recr (ls : Param ℓ → Level ℓ')
-    (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts)
+    (η : Head ζ (.inductive ι)) (s : ι.SortIdx)
     (us : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (ps : Fin ι.nparams → Expr ζ ℓ n)
-    (ms : Fin ι.nsorts → Expr ζ ℓ n)
-    (mins : (s : Fin ι.nsorts) → (c : Fin (ι.nctors s)) → Expr ζ ℓ n)
-    (is : Fin (ι.nindices s) → Expr ζ ℓ n) (maj : Expr ζ ℓ n) :
+    (ms : ι.SortIdx → Expr ζ ℓ n)
+    (mins : (s : ι.SortIdx) → (c : Fin (ι.allNctors s)) → Expr ζ ℓ n)
+    (is : Fin (ι.allNindices s) → Expr ζ ℓ n) (maj : Expr ζ ℓ n) :
     (recr η s us l ps ms mins is maj){ls} =
       .recr η s us{ls} l{ls} ps{ls} ms{ls}
         (fun s c => (mins s c){ls}) is{ls} maj{ls} := rfl
@@ -446,23 +453,44 @@ end Subst
 
 namespace CtorSig
 
-def liftFieldSubst (csig : CtorSig nsorts) (σ : Subst ζ ℓ m n) :
+def liftFieldSubst (csig : CtorSig nsorts nnested) (σ : Subst ζ ℓ m n) :
     Subst ζ ℓ (m + csig.nfields + csig.nrecFields)
       (n + csig.nfields + csig.nrecFields) :=
   (σ.liftN csig.nfields).liftN csig.nrecFields
 
-def liftCaseSubst (csig : CtorSig nsorts) (σ : Subst ζ ℓ m n) :
+def liftCaseSubst (csig : CtorSig nsorts nnested) (σ : Subst ζ ℓ m n) :
     Subst ζ ℓ (m + csig.nfields + csig.nrecFields + csig.nrecFields)
       (n + csig.nfields + csig.nrecFields + csig.nrecFields) :=
   ((σ.liftN csig.nfields).liftN csig.nrecFields).liftN csig.nrecFields
 
-def caseSubst (csig : CtorSig nsorts)
+def caseSubst (csig : CtorSig nsorts nnested)
     (fds : Fin csig.nfields → Expr ζ ℓ n)
     (recFds ihs : Fin csig.nrecFields → Expr ζ ℓ n) :
     Subst ζ ℓ (n + csig.nfields + csig.nrecFields + csig.nrecFields) n :=
   Fin.append (Fin.append (Fin.append (Subst.id : Subst ζ ℓ n n) fds) recFds) ihs
 
 end CtorSig
+
+namespace AuxCtorSig
+
+def liftFieldSubst (asig : AuxCtorSig nsorts nnested) (σ : Subst ζ ℓ m n) :
+    Subst ζ ℓ (m + asig.ctorNfields + asig.ctorNrecFields)
+      (n + asig.ctorNfields + asig.ctorNrecFields) :=
+  (σ.liftN asig.ctorNfields).liftN asig.ctorNrecFields
+
+def liftCaseSubst (asig : AuxCtorSig nsorts nnested) (σ : Subst ζ ℓ m n) :
+    Subst ζ ℓ (m + asig.ctorNfields + asig.ctorNrecFields + asig.nIhs)
+      (n + asig.ctorNfields + asig.ctorNrecFields + asig.nIhs) :=
+  ((σ.liftN asig.ctorNfields).liftN asig.ctorNrecFields).liftN asig.nIhs
+
+def caseSubst (asig : AuxCtorSig nsorts nnested)
+    (fds : Fin asig.ctorNfields → Expr ζ ℓ n)
+    (recFds : Fin asig.ctorNrecFields → Expr ζ ℓ n)
+    (ihs : Fin asig.nIhs → Expr ζ ℓ n) :
+    Subst ζ ℓ (n + asig.ctorNfields + asig.ctorNrecFields + asig.nIhs) n :=
+  Fin.append (Fin.append (Fin.append (Subst.id : Subst ζ ℓ n n) fds) recFds) ihs
+
+end AuxCtorSig
 
 namespace Expr
 
@@ -760,6 +788,228 @@ attribute [local instance] Ren.category in
 attribute [local instance] Ren.category in
 abbrev trifunctor : Sigs ⥤ @Functor Nat Level.category (@Functor Nat Ren.category Type _) _ :=
   relativeFunctor ⋙ (@Functor.whiskeringRight Nat Level.category _ _ _ _).obj RelativeMonad.forget
+
+/-- Total syntactic action of a kind-preserving head renaming on expressions. -/
+@[simp] def mapHead (r : HeadRen ζ₁ ζ₂) : {n : Nat} → Expr ζ₁ ℓ n → Expr ζ₂ ℓ n
+  | _, .var v => .var v
+  | _, .sort u => .sort u
+  | _, .const η ls => .const (r.apply η) ls
+  | _, .ind η s ls ps is =>
+      .ind (r.apply η) s ls (fun i => (ps i).mapHead r) fun i => (is i).mapHead r
+  | _, .ctor η s c ls ps fds recFds =>
+      .ctor (r.apply η) s c ls (fun i => (ps i).mapHead r)
+        (fun i => (fds i).mapHead r) fun i => (recFds i).mapHead r
+  | _, .recr η s ls u ps ms mins is maj =>
+      .recr (r.apply η) s ls u
+        (fun i => (ps i).mapHead r)
+        (fun t => (ms t).mapHead r)
+        (fun t c => (mins t c).mapHead r)
+        (fun i => (is i).mapHead r)
+        (maj.mapHead r)
+  | _, .quot η l α r' => .quot (r.apply η) l (α.mapHead r) (r'.mapHead r)
+  | _, .quotMk η l α r' a => .quotMk (r.apply η) l (α.mapHead r) (r'.mapHead r) (a.mapHead r)
+  | _, .quotLift η l₁ l₂ α r' β f h a =>
+      .quotLift (r.apply η) l₁ l₂ (α.mapHead r) (r'.mapHead r) (β.mapHead r)
+        (f.mapHead r) (h.mapHead r) (a.mapHead r)
+  | _, .quotInd η l α r' β f a =>
+      .quotInd (r.apply η) l (α.mapHead r) (r'.mapHead r) (β.mapHead r) (f.mapHead r) (a.mapHead r)
+  | _, .app e₁ e₂ => .app (e₁.mapHead r) (e₂.mapHead r)
+  | _, .lam dom body => .lam (dom.mapHead r) (body.mapHead r)
+  | _, .forallE dom cod => .forallE (dom.mapHead r) (cod.mapHead r)
+  | _, .letE type value body => .letE (type.mapHead r) (value.mapHead r) (body.mapHead r)
+
+/-- Instantiate a formal-self expression at an installed head `η₀`. -/
+abbrev instSelf {sig₀ : Sig} (η₀ : Head ζ sig₀) (e : Expr (ζ.snoc sig₀) ℓ n) : Expr ζ ℓ n :=
+  e.mapHead (HeadRen.id.install η₀)
+
+@[simp] theorem mapHead_id (e : Expr ζ ℓ n) : e.mapHead HeadRen.id = e := by
+  induction e <;> simp [*]
+
+@[simp] theorem mapHead_comp (r₂ : HeadRen ζ₂ ζ₃) (r₁ : HeadRen ζ₁ ζ₂) (e : Expr ζ₁ ℓ n) :
+    (e.mapHead r₁).mapHead r₂ = e.mapHead (r₂.comp r₁) := by
+  induction e <;> simp [*]
+
+theorem map_eq_mapHead (pre : ζ₁ ⟶ ζ₂) (e : Expr ζ₁ ℓ n) :
+    e.map pre = e.mapHead pre.toHeadRen := by
+  induction e <;> simp [Sigs.Prefix.toHeadRen, *]
+
+@[simp] theorem mapHead_rename (r : HeadRen ζ₁ ζ₂) (ρ : Ren m n) (e : Expr ζ₁ ℓ m) :
+    (e.rename ρ).mapHead r = (e.mapHead r).rename ρ := by
+  induction e generalizing n <;> simp [*]
+
+@[simp] theorem mapHead_wkFrom (r : HeadRen ζ₁ ζ₂) (cut : Nat) (e : Expr ζ₁ ℓ n) :
+    (e.wkFrom cut).mapHead r = (e.mapHead r).wkFrom cut :=
+  mapHead_rename r (Ren.wkFrom cut) e
+
+@[simp] theorem mapHead_wk (r : HeadRen ζ₁ ζ₂) (e : Expr ζ₁ ℓ n) :
+    e.wk.mapHead r = (e.mapHead r).wk :=
+  mapHead_wkFrom r n e
+
+@[simp] theorem mapHead_wkN (r : HeadRen ζ₁ ζ₂) (e : Expr ζ₁ ℓ n) (k : Nat) :
+    (e.wkN k).mapHead r = (e.mapHead r).wkN k := by
+  induction k with
+  | zero => rfl
+  | succ k ih => rw [wkN, mapHead_wk, ih, wkN]
+
+@[simp] theorem mapHead_instL (r : HeadRen ζ₁ ζ₂) (ls : Param ℓ → Level ℓ') (e : Expr ζ₁ ℓ n) :
+    e{ls}.mapHead r = (e.mapHead r){ls} := by
+  induction e <;> simp [funext_iff, *]
+
+@[simp] theorem mapHead_subst (r : HeadRen ζ₁ ζ₂) (σ : Subst ζ₁ ℓ m n) (e : Expr ζ₁ ℓ m) :
+    (e.subst σ).mapHead r = (e.mapHead r).subst (fun v => (σ v).mapHead r) := by
+  induction e generalizing n with
+  | var => rfl
+  | lam dom body ihd ihb | forallE dom cod ihd ihb =>
+    simp only [subst, mapHead, ihd, ihb]
+    congr 1
+    apply congrArg (Expr.subst · _)
+    funext v
+    cases v using Fin.lastCases <;> simp
+  | letE t v b iht ihv ihb =>
+    simp only [subst, mapHead, iht, ihv, ihb]
+    congr 1
+    apply congrArg (Expr.subst · _)
+    funext w
+    cases w using Fin.lastCases <;> simp
+  | _ => simp [*]
+
+@[simp] theorem mapHead_applyBound (r : HeadRen ζ₁ ζ₂) (e : Expr ζ₁ ℓ n) (k : Nat) :
+    (e.applyBound k).mapHead r = (e.mapHead r).applyBound k := by
+  induction k with
+  | zero => rfl
+  | succ k ih => rw [applyBound, mapHead, mapHead_wk, ih, applyBound]; rfl
+
+theorem map_instSelf {sig₀ : Sig} (pre : ζ₁ ⟶ ζ₂) (η₁ : Head ζ₁ sig₀)
+    (e : Expr (ζ₁.snoc sig₀) ℓ n) :
+    (e.instSelf η₁).map pre = (e.mapHead (pre.toHeadRen.liftSelf sig₀)).instSelf (η₁.map pre) := by
+  have h := HeadRen.install_comp_liftSelf pre.toHeadRen η₁
+  simp only [Sigs.Prefix.toHeadRen_apply] at h
+  rw [map_eq_mapHead, instSelf, instSelf, mapHead_comp, mapHead_comp, h]
+
+theorem instSelf_prefix_liftSelf {sig₀ : Sig} (pre₀ : ζ₁.snoc sig₀ ⟶ ζ₂)
+    (e : Expr (ζ₁.snoc sig₀) ℓ n) :
+    (e.mapHead (((Sigs.Prefix.step .refl).trans pre₀).toHeadRen.liftSelf sig₀)).instSelf
+        (Head.here.map pre₀) = e.map pre₀ := by
+  rw [instSelf, mapHead_comp, HeadRen.install_prefix_liftSelf, ← map_eq_mapHead]
+
+/-- Family-only predicate: forbids `.ctor Head.here` and `.recr Head.here` (allows `.ind Head.here`). -/
+def NoSelfCtorRecr {ζ : Sigs} {ι : IndSig} {ℓ : Nat} : {n : Nat} →
+    Expr (ζ.snoc (.inductive ι)) ℓ n → Prop
+  | _, .var _ => True
+  | _, .sort _ => True
+  | _, .const _ _ => True
+  | _, .ind _ _ _ ps is => (∀ i, NoSelfCtorRecr (ps i)) ∧ (∀ i, NoSelfCtorRecr (is i))
+  | _, .ctor .here _ _ _ _ _ _ => False
+  | _, .ctor (.there _) _ _ _ ps fds recFds =>
+      (∀ i, NoSelfCtorRecr (ps i)) ∧ (∀ i, NoSelfCtorRecr (fds i)) ∧
+        (∀ i, NoSelfCtorRecr (recFds i))
+  | _, .recr .here _ _ _ _ _ _ _ _ => False
+  | _, .recr (.there _) _ _ _ ps ms mins is maj =>
+      (∀ i, NoSelfCtorRecr (ps i)) ∧ (∀ t, NoSelfCtorRecr (ms t)) ∧
+        (∀ t c, NoSelfCtorRecr (mins t c)) ∧ (∀ i, NoSelfCtorRecr (is i)) ∧ NoSelfCtorRecr maj
+  | _, .quot _ _ α r => NoSelfCtorRecr α ∧ NoSelfCtorRecr r
+  | _, .quotMk _ _ α r a => NoSelfCtorRecr α ∧ NoSelfCtorRecr r ∧ NoSelfCtorRecr a
+  | _, .quotLift _ _ _ α r β f h a =>
+      NoSelfCtorRecr α ∧ NoSelfCtorRecr r ∧ NoSelfCtorRecr β ∧
+        NoSelfCtorRecr f ∧ NoSelfCtorRecr h ∧ NoSelfCtorRecr a
+  | _, .quotInd _ _ α r β f a =>
+      NoSelfCtorRecr α ∧ NoSelfCtorRecr r ∧ NoSelfCtorRecr β ∧
+        NoSelfCtorRecr f ∧ NoSelfCtorRecr a
+  | _, .app e₁ e₂ => NoSelfCtorRecr e₁ ∧ NoSelfCtorRecr e₂
+  | _, .lam dom body => NoSelfCtorRecr dom ∧ NoSelfCtorRecr body
+  | _, .forallE dom cod => NoSelfCtorRecr dom ∧ NoSelfCtorRecr cod
+  | _, .letE t v b => NoSelfCtorRecr t ∧ NoSelfCtorRecr v ∧ NoSelfCtorRecr b
+
+theorem NoSelfCtorRecr.mapHead_liftSelf (r : HeadRen ζ₁ ζ₂) {e : Expr (ζ₁.snoc (.inductive ι)) ℓ n}
+    (h : NoSelfCtorRecr e) :
+    NoSelfCtorRecr (e.mapHead (r.liftSelf (.inductive ι))) := by
+  induction e with
+  | ctor η _ _ _ _ _ _ ihps ihf ihr =>
+    cases η with
+    | here => exact False.elim h
+    | there η' => exact ⟨fun i => ihps i (h.1 i), fun i => ihf i (h.2.1 i), fun i => ihr i (h.2.2 i)⟩
+  | recr η _ _ _ _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
+    cases η with
+    | here => exact False.elim h
+    | there η' =>
+      exact ⟨fun i => ihps i (h.1 i), fun t => ihms t (h.2.1 t),
+        fun t c => ihmins t c (h.2.2.1 t c), fun i => ihis i (h.2.2.2.1 i), ihmaj h.2.2.2.2⟩
+  | var | sort | const => trivial
+  | ind _ _ _ _ _ ihps ihis => exact ⟨fun i => ihps i (h.1 i), fun i => ihis i (h.2 i)⟩
+  | quot _ _ _ _ ihα ihr => exact ⟨ihα h.1, ihr h.2⟩
+  | quotMk _ _ _ _ _ ihα ihr iha => exact ⟨ihα h.1, ihr h.2.1, iha h.2.2⟩
+  | quotLift _ _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
+    exact ⟨ihα h.1, ihr h.2.1, ihβ h.2.2.1, ihf h.2.2.2.1, ihh h.2.2.2.2.1, iha h.2.2.2.2.2⟩
+  | quotInd _ _ _ _ _ _ _ ihα ihr ihβ ihf iha =>
+    exact ⟨ihα h.1, ihr h.2.1, ihβ h.2.2.1, ihf h.2.2.2.1, iha h.2.2.2.2⟩
+  | app _ _ ih₁ ih₂ | lam _ _ ih₁ ih₂ | forallE _ _ ih₁ ih₂ => exact ⟨ih₁ h.1, ih₂ h.2⟩
+  | letE _ _ _ ih₁ ih₂ ih₃ => exact ⟨ih₁ h.1, ih₂ h.2.1, ih₃ h.2.2⟩
+
+theorem NoSelfCtorRecr.rename (ρ : Ren m n) {e : Expr (ζ.snoc (.inductive ι)) ℓ m}
+    (h : NoSelfCtorRecr e) : NoSelfCtorRecr (e.rename ρ) := by
+  induction e generalizing n with
+  | ctor η _ _ _ _ _ _ ihps ihf ihr =>
+    cases η with
+    | here => exact False.elim h
+    | there _ => exact ⟨fun i => ihps i ρ (h.1 i), fun i => ihf i ρ (h.2.1 i), fun i => ihr i ρ (h.2.2 i)⟩
+  | recr η _ _ _ _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
+    cases η with
+    | here => exact False.elim h
+    | there _ =>
+      exact ⟨fun i => ihps i ρ (h.1 i), fun t => ihms t ρ (h.2.1 t),
+        fun t c => ihmins t c ρ (h.2.2.1 t c), fun i => ihis i ρ (h.2.2.2.1 i), ihmaj ρ h.2.2.2.2⟩
+  | var | sort | const => trivial
+  | ind _ _ _ _ _ ihps ihis => exact ⟨fun i => ihps i ρ (h.1 i), fun i => ihis i ρ (h.2 i)⟩
+  | quot _ _ _ _ ihα ihr => exact ⟨ihα ρ h.1, ihr ρ h.2⟩
+  | quotMk _ _ _ _ _ ihα ihr iha => exact ⟨ihα ρ h.1, ihr ρ h.2.1, iha ρ h.2.2⟩
+  | quotLift _ _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
+    exact ⟨ihα ρ h.1, ihr ρ h.2.1, ihβ ρ h.2.2.1, ihf ρ h.2.2.2.1, ihh ρ h.2.2.2.2.1, iha ρ h.2.2.2.2.2⟩
+  | quotInd _ _ _ _ _ _ _ ihα ihr ihβ ihf iha =>
+    exact ⟨ihα ρ h.1, ihr ρ h.2.1, ihβ ρ h.2.2.1, ihf ρ h.2.2.2.1, iha ρ h.2.2.2.2⟩
+  | app _ _ ih₁ ih₂ => exact ⟨ih₁ ρ h.1, ih₂ ρ h.2⟩
+  | lam _ _ ih₁ ih₂ | forallE _ _ ih₁ ih₂ => exact ⟨ih₁ ρ h.1, ih₂ ρ.lift h.2⟩
+  | letE _ _ _ ih₁ ih₂ ih₃ => exact ⟨ih₁ ρ h.1, ih₂ ρ h.2.1, ih₃ ρ.lift h.2.2⟩
+
+theorem NoSelfCtorRecr.instL (ls : Param ℓ → Level ℓ') {e : Expr (ζ.snoc (.inductive ι)) ℓ n}
+    (h : NoSelfCtorRecr e) : NoSelfCtorRecr e{ls} := by
+  induction e with
+  | ctor η _ _ _ _ _ _ ihps ihf ihr =>
+    cases η with
+    | here => exact False.elim h
+    | there _ => exact ⟨fun i => ihps i (h.1 i), fun i => ihf i (h.2.1 i), fun i => ihr i (h.2.2 i)⟩
+  | recr η _ _ _ _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
+    cases η with
+    | here => exact False.elim h
+    | there _ =>
+      exact ⟨fun i => ihps i (h.1 i), fun t => ihms t (h.2.1 t),
+        fun t c => ihmins t c (h.2.2.1 t c), fun i => ihis i (h.2.2.2.1 i), ihmaj h.2.2.2.2⟩
+  | var | sort | const => trivial
+  | ind _ _ _ _ _ ihps ihis => exact ⟨fun i => ihps i (h.1 i), fun i => ihis i (h.2 i)⟩
+  | quot _ _ _ _ ihα ihr => exact ⟨ihα h.1, ihr h.2⟩
+  | quotMk _ _ _ _ _ ihα ihr iha => exact ⟨ihα h.1, ihr h.2.1, iha h.2.2⟩
+  | quotLift _ _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
+    exact ⟨ihα h.1, ihr h.2.1, ihβ h.2.2.1, ihf h.2.2.2.1, ihh h.2.2.2.2.1, iha h.2.2.2.2.2⟩
+  | quotInd _ _ _ _ _ _ _ ihα ihr ihβ ihf iha =>
+    exact ⟨ihα h.1, ihr h.2.1, ihβ h.2.2.1, ihf h.2.2.2.1, iha h.2.2.2.2⟩
+  | app _ _ ih₁ ih₂ | lam _ _ ih₁ ih₂ | forallE _ _ ih₁ ih₂ => exact ⟨ih₁ h.1, ih₂ h.2⟩
+  | letE _ _ _ ih₁ ih₂ ih₃ => exact ⟨ih₁ h.1, ih₂ h.2.1, ih₃ h.2.2⟩
+
+theorem NoSelfCtorRecr.of_step {e : Expr ζ ℓ n} :
+    NoSelfCtorRecr (ι := ι) (e.map (.step .refl)) := by
+  induction e with
+  | var | sort | const => trivial
+  | ind _ _ _ _ _ ihps ihis => exact ⟨ihps, ihis⟩
+  | ctor _ _ _ _ _ _ _ ihps ihf ihr => exact ⟨ihps, ihf, ihr⟩
+  | recr _ _ _ _ _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
+    exact ⟨ihps, ihms, ihmins, ihis, ihmaj⟩
+  | quot _ _ _ _ ihα ihr => exact ⟨ihα, ihr⟩
+  | quotMk _ _ _ _ _ ihα ihr iha => exact ⟨ihα, ihr, iha⟩
+  | quotLift _ _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
+    exact ⟨ihα, ihr, ihβ, ihf, ihh, iha⟩
+  | quotInd _ _ _ _ _ _ _ ihα ihr ihβ ihf iha =>
+    exact ⟨ihα, ihr, ihβ, ihf, iha⟩
+  | app _ _ ih₁ ih₂ | lam _ _ ih₁ ih₂ | forallE _ _ ih₁ ih₂ => exact ⟨ih₁, ih₂⟩
+  | letE _ _ _ ih₁ ih₂ ih₃ => exact ⟨ih₁, ih₂, ih₃⟩
 
 end Expr
 
