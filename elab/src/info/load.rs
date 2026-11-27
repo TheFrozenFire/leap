@@ -494,7 +494,11 @@ mod tests {
         let view = info.simp_set(set, sees).expect("the set");
         let added = view.added_trie(true).expect("added theorems");
         let node = trie_leaf(added, keys).expect("the leaf");
-        added.vals(node).iter().filter_map(|&j| view.matched(view.added_from() + j)).map(|i| view.thm(i).prio).collect()
+        let rank = |t: SetThm| Some(sees.0.iter().position(|&m| m == t.module).map_or(0, |i| i as u32 + 1));
+        let mut found: Vec<_> = added.vals(node).iter()
+            .filter_map(|&j| view.matched(view.added_from() + j, rank)).collect();
+        found.sort_by_key(|&(_, _, rank)| rank);
+        found.into_iter().map(|(_, theorem, _)| theorem.prio).collect()
     }
 
     #[test]
@@ -551,8 +555,9 @@ mod tests {
             t.module = m;
             info.update_simp_set(set, None, t, add);
         }
-        assert_eq!(leaf(&info, set, &keys, &Sees(vec![0, 1, 2, 3])), vec![30, 15]);
-        assert_eq!(leaf(&info, set, &keys, &Sees(vec![0, 1, 2])), vec![20, 15]);
+        assert_eq!(leaf(&info, set, &keys, &Sees(vec![1, 0, 2, 3])), vec![30, 15]);
+        assert_eq!(leaf(&info, set, &keys, &Sees(vec![1, 0, 2])), vec![20, 15]);
+        assert_eq!(leaf(&info, set, &keys, &Sees(vec![3, 0, 2, 1])), vec![10, 15]);
         assert_eq!(leaf(&info, set, &keys, &Sees(vec![0, 2])), vec![15, 20]);
         assert_eq!(leaf(&info, set, &keys, &Sees(vec![0])), vec![15]);
     }

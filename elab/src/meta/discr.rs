@@ -258,21 +258,23 @@ pub(crate) struct SimpMatchTree<'a> {
 
 impl MatchTree for SimpMatchTree<'_> {
     type Node = (Option<u32>, Option<u32>, Option<u32>);
-    type Value = SimpMatch;
+    // The start of the leaf in this lookup's matches distinguishes it from other paths.
+    type Value = (SimpMatch, usize);
 
     fn root(&self) -> Self::Node {
         (self.mapped.map(|_| 0), self.added.map(|_| 0), self.local.map(|_| 0))
     }
 
-    fn push_values(&self, (mapped, added, local): Self::Node, out: &mut Vec<SimpMatch>) {
+    fn push_values(&self, (mapped, added, local): Self::Node, out: &mut Vec<Self::Value>) {
+        let leaf = out.len();
         if let Some((trie, node)) = self.mapped.zip(mapped) {
-            out.extend(trie.vals(node).iter().copied().map(SimpMatch::Set));
+            out.extend(trie.vals(node).iter().map(|&i| (SimpMatch::Set(i), leaf)));
         }
         if let Some((trie, node)) = self.added.zip(added) {
-            out.extend(trie.vals(node).iter().map(|i| SimpMatch::Set(self.added_from + i)));
+            out.extend(trie.vals(node).iter().map(|&i| (SimpMatch::Set(self.added_from + i), leaf)));
         }
         if let Some((trie, node)) = self.local.zip(local) {
-            out.extend(trie.vals(node).iter().copied().map(SimpMatch::Local));
+            out.extend(trie.vals(node).iter().map(|&i| (SimpMatch::Local(i), leaf)));
         }
     }
 
