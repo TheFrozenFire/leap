@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# shared-write bench/remote/export-snapshots.sh: regenerate each project's module binaries,
-# elaboration metadata and snapshot from the same pinned oleans.
+# export-snapshots.sh stage OUT PROJECT... | exchange STAGE: each project's module binaries, elaboration metadata and
+# snapshot regenerated from the same pinned oleans with this checkout: `stage` into OUT/PROJECT inside a remote-run job
+# (land runs it for comppoly, compstark, aeneas and mathlib before it takes the write lock), `exchange` puts a stage's
+# into the shared data's working copy, under the write lock.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
@@ -40,22 +42,11 @@ if [[ ${1:-} == stage ]]; then
   exit 0
 fi
 
-[[ ${REMOTE_SHARED_WRITER:-} == 1 ]] || { echo "run under bench/remote/shared-write" >&2; exit 1; }
-case $# in
-  0)
-    stage=$(mktemp -d "$s/export-snapshots.XXXXXXXX")
-    trap 'rm -rf -- "$stage"' EXIT
-    REMOTE_TYPE=xlarge "$here/remote-run" bash -euc 'mkdir -p "$2"; exec bash "$1" stage "$2" "${@:3}"' _ "$here/export-snapshots.sh" "$stage" "${projects[@]}"
-    ;;
-  2)
-    # Exchange leaves the displaced generation in the staging directory for rollback.
-    [[ $1 == exchange ]] || exit 2
-    stage=$2
-    ;;
-  *) exit 2 ;;
-esac
-git fetch -q origin
-schema=$(python3 "$here/snap-schema.py" rev origin/main)
+# exchange STAGE: STAGE's exports and snapshots (a stage job's) in the shared data's working copy, under the write lock;
+# the displaced ones stay in STAGE for rollback.
+[[ ${1:-} == exchange ]] && [[ $# == 2 ]] || { echo "usage: export-snapshots.sh stage OUT PROJECT... | exchange STAGE" >&2; exit 2; }
+stage=$2
+schema=$(python3 "$here/snap-schema.py" rev HEAD)
 format=$(python3 "$here/export-format.py" rev HEAD)
 pairs=()
 for p in "${projects[@]}"; do
