@@ -1419,6 +1419,10 @@ impl<C: Core> Elab<C> {
         self.m.set_transparency(T::Reducible);
         let r = self.try_theorem(ctx, e, LocalProof::Const(eq_def), false, false, extra, &ThmLabel::decl(eq_def));
         self.m.set_transparency(old);
+        // `Simp.tryTheorem?` records the theorem it rewrote with (`recordSimpTheorem`).
+        if let Ok(Some(_)) = &r {
+            self.record_simp_theorem(ctx, super::simp_stats::Origin::decl(eq_def));
+        }
         r
     }
 
