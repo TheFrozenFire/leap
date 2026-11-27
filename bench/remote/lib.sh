@@ -914,6 +914,15 @@ shared_validation_check() {
     { say "${1:0:12} expects snapshot schema $want; generation $SHARED_PINNED has $have"; return 1; }
 }
 
+# shared_restore: the working copy's shared data (shared.filter's) made the current generation's again, its files hard
+# links to the generation's, for a regeneration that wrote it and did not publish. Run it holding the write lock.
+shared_restore() {
+  local cur
+  cur=$(shared_generation)
+  (cd "$GENERATIONS/$cur" && rsync -aH --delete --filter="merge $REMOTE_DIR/shared.filter" --link-dest="$GENERATIONS/$cur/" \
+    ./ "$HOME/code/leap-scratch/")
+}
+
 # shared_regenerating: whether a regeneration of the shared data runs (shared-write holds its lock).
 shared_regenerating() { ! flock -n "$R/shared-write.lock" true; }
 
