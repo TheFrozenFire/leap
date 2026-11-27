@@ -264,6 +264,12 @@ fn frozen_info_trees_keep_their_contexts_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/frozen_info_context.lean"))]);
 }
 
+/// AutoTry runs with the metavariable context kept by a native unsolved-goals message.
+#[test]
+fn auto_try_message_goal() {
+    check_project(&[("CompPoly", include_str!("fixtures/auto_try_message_goal.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]
