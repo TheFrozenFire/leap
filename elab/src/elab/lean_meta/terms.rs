@@ -75,8 +75,6 @@ pub(super) struct Fns {
     proj: Fun<(Obj<lean::Name>, Obj<Nat>, Obj<lean::Expr>), Obj<lean::Expr>>,
     level_data: Fun<(Ref<'static, lean::Level>,), u64>,
     kvmap_eqv: Fun<(Ref<'static, lean::KVMap>, Ref<'static, lean::KVMap>), bool>,
-    assigned: Fun<(Ref<'static, lean::MetavarContext>, Ref<'static, lean::MVarId>), Obj<Opt<lean::Expr>>>,
-    delayed: Fun<(Ref<'static, lean::MetavarContext>, Ref<'static, lean::MVarId>), Obj<Opt<lean::DelayedMetavarAssignment>>>,
     reducibility_status: Fun<(Obj, Obj<lean::Name>), u8>,
     projection_info: Fun<(Obj, Obj<lean::Name>), Obj<Opt<Any>>>,
     level_updates: levels::Updates,
@@ -102,8 +100,6 @@ impl Fns {
             proj: typed(rt, "Lean.Expr.proj._override"),
             level_data: typed(rt, "Lean.Level.data._override"),
             kvmap_eqv: typed(rt, "Lean.KVMap.eqv"),
-            assigned: typed(rt, "Lean.MetavarContext.getExprAssignmentCore?"),
-            delayed: typed(rt, "Lean.MetavarContext.getDelayedMVarAssignmentCore?"),
             reducibility_status: typed(rt, "Lean.getReducibilityStatusCore"),
             projection_info: typed(rt, "Lean.Environment.getProjectionFnInfo?"),
             check_system: typed(rt, "Lean.Core.checkSystem"),
@@ -871,47 +867,75 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: E, f: Ref) -> R<Obj<lean::Exp
 /// one whose pending metavariable is assigned by that value with its locals the arguments, as Lean's
 /// `instantiateMVars` does.
 pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
-    let e = instantiate_mvars(rt, e)?;
-    instantiate_lean_assigned(rt, mctx, e.borrow())
+    instantiate_assignments::<C, false>(rt, mctx, e)
 }
 
-/// The term Lean's context assignments make of `e`: a value Lean code assigned is the term it gave, shared wherever
-/// the metavariable occurs, as Lean's `instantiateMVars` returns it (grind's pointer-keyed e-graph and instance table
-/// rely on it). `e` itself when the context assigns none of its metavariables.
-pub fn instantiate_lean_assigned_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
-    instantiate_lean_assigned(rt, mctx, e)
+/// Read a materialized context directly. Its names and bindings describe the saved state even if
+/// a later engine operation has translated some of the same names into native metavariables.
+pub(super) fn instantiate_frozen_mvars<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
+    instantiate_assignments::<C, true>(rt, mctx, e)
 }
 
+pub(super) use levels::instantiate_frozen_level;
 
-fn instantiate_lean_assigned<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
-    let (assigned, delayed) = (fns(rt).assigned, fns(rt).delayed);
+fn instantiate_assignments<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
+    let instantiated;
+    let e = if FROZEN { e } else {
+        instantiated = instantiate_mvars(rt, e)?;
+        instantiated.borrow()
+    };
     replace(rt, e, &mut |rt, m, _| {
-        if !has_mvar(rt, m)? {
+        let flags = expr_flags(rt, m)?;
+        let expr_mvars = flags & (1 << 41) != 0;
+        let level_mvars = FROZEN && flags & (1 << 42) != 0;
+        if !expr_mvars && !level_mvars {
             return keep(m);
         }
+        if level_mvars {
+            match m.view(rt)? {
+                ExprView::Sort(v) => {
+                    let old = v.u(rt)?;
+                    let level = instantiate_frozen_level(rt, mctx, old)?;
+                    return if level.borrow().same(old) { keep(m) }
+                    else { constructors::mk_sort(rt, level).map(Some) };
+                }
+                ExprView::Const(v) => {
+                    let mut changed = false;
+                    let mut levels = Vec::new();
+                    for old in v.us(rt)?.iter() {
+                        let level = instantiate_frozen_level(rt, mctx, old)?;
+                        changed |= !level.borrow().same(old);
+                        levels.push(level);
+                    }
+                    return if changed {
+                        let name = v.decl_name(rt)?.to_owned();
+                        constructors::mk_const(rt, name, Obj::list_of(levels.into_iter())).map(Some)
+                    } else { keep(m) };
+                }
+                _ => {}
+            }
+        }
+        if !expr_mvars { return Ok(None); }
         if !matches!(m.view(rt)?, ExprView::Mvar(_) | ExprView::App(_)) {
             return Ok(None);
         }
         let (h, args) = spine(rt, m)?;
         let ExprView::Mvar(v) = h.view(rt)? else { return Ok(None) };
         let name = v.mvar_id(rt)?;
-        let assignment = rt.call_fn(assigned, (mctx, name))?;
-        if let Some(value) = assignment.borrow().get() {
-            let value = instantiate_mvars_in(rt, mctx, value)?;
-            drop(assignment);
-            let args = args.iter().map(|&a| instantiate_mvars_in(rt, mctx, a)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
+        if let Some(value) = super::phm::id_value(mctx.e_assignment(), name) {
+            let value = instantiate_assignments::<C, FROZEN>(rt, mctx, value)?;
+            let args = args.iter().map(|&a| instantiate_assignments::<C, FROZEN>(rt, mctx, a)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
             let args: Vec<E> = args.iter().map(Obj::borrow).collect();
             return beta(rt, value.borrow(), &args).map(Some);
         }
-        let d = rt.call_fn(delayed, (mctx, name))?;
-        let Some(a) = d.borrow().get() else { return Ok(None) };
+        let Some(a) = super::phm::id_value(mctx.d_assignment(), name) else { return Ok(None) };
         let (fvars, pending) = (a.fvars(), a.mvar_id_pending());
         let n = fvars.len();
         if args.len() < n {
             return Ok(None);
         }
         let pending = mk_mvar(pending.to_owned());
-        let value = instantiate_mvars_in(rt, mctx, pending.borrow());
+        let value = instantiate_assignments::<C, FROZEN>(rt, mctx, pending.borrow());
         drop(pending);
         let value = value?;
         if has_mvar(rt, value.borrow())? {
@@ -921,9 +945,8 @@ fn instantiate_lean_assigned<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::Metavar
         let body = abstract_(rt, value.borrow(), &xs);
         drop(xs);
         drop(value);
-        drop(d);
         let body = body?;
-        let args = args.iter().map(|&a| instantiate_mvars_in(rt, mctx, a)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
+        let args = args.iter().map(|&a| instantiate_assignments::<C, FROZEN>(rt, mctx, a)).collect::<R<Vec<Obj<lean::Expr>>>>()?;
         let args: Vec<E> = args.iter().map(Obj::borrow).collect();
         let r = instantiate(rt, body.borrow(), 0, &args[..n], true)?;
         apply(rt, r, &args[n..]).map(Some)
