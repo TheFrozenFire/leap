@@ -348,16 +348,70 @@ impl<C: Core> Elab<C> {
     pub(super) fn is_match_value(&mut self, e: Expr) -> R<bool> {
         let e = self.m.instantiate_mvars(e);
         Ok(self.nat_value(e)?.is_some() || self.int_value(e)?.is_some() || self.fin_value(e)?.is_some() || self.bitvec_value(e)?.is_some()
-            || matches!(self.m.st_ref().get(e), E::Str(_)) || self.char_value(e)?.is_some() || self.uint_value(e)?.is_some())
+            || matches!(self.m.st_ref().get(e), E::Str(_)) || self.char_value(e)?.is_some() || self.uint_value(e)?.is_some()
+            || self.is_float_match_value(e)?)
+    }
+
+    /// Whether `getFloatValue?` or `getFloat32Value?` recognizes the term. `normLitValue` keeps the spelling
+    /// of these literals, so this check needs only recognize their representation.
+    fn is_float_match_value(&mut self, e: Expr) -> R<bool> {
+        let e = self.m.st().strip_mdata(e);
+        if !matches!(self.m.st_ref().get(e), E::App(..)) {
+            return Ok(false);
+        }
+        let (mut head, mut args) = self.m.st_ref().app_args(e);
+        if let &[_, _, operand] = args.as_slice()
+            && self.m.st_ref().is_const_of(head, self.m.k().neg_neg)
+        {
+            let operand = self.m.st().strip_mdata(operand);
+            (head, args) = self.m.st_ref().app_args(operand);
+        }
+        let of_nat = self.m.st_ref().is_const_of(head, self.m.k().of_nat);
+        let of_scientific = self.m.st_ref().is_const_of(head, self.m.k().of_scientific);
+        if let &[ty, _, mantissa, sign, exponent] = args.as_slice()
+            && of_scientific
+        {
+            let ty = self.whnf_default(ty)?;
+            let (float, float32) = (self.m.n("Float"), self.m.n("Float32"));
+            let st = self.m.st_ref();
+            if !st.is_const_of(ty, float) && !st.is_const_of(ty, float32) {
+                return Ok(false);
+            }
+            let sign = self.m.st().strip_mdata(sign);
+            let st = self.m.st_ref();
+            if !st.is_const_of(sign, self.m.k().bool_true) && !st.is_const_of(sign, self.m.k().bool_false) {
+                return Ok(false);
+            }
+            return Ok(self.nat_literal(mantissa)?.is_some() && self.nat_literal(exponent)?.is_some());
+        }
+        if let &[ty, n, _] = args.as_slice()
+            && of_nat
+        {
+            let ty = self.whnf_default(ty)?;
+            let (float, float32) = (self.m.n("Float"), self.m.n("Float32"));
+            let n = self.m.st().strip_mdata(n);
+            let st = self.m.st_ref();
+            let head = st.app_fn(ty);
+            return Ok((st.is_const_of(head, float) || st.is_const_of(head, float32))
+                && matches!(st.get(n), E::Nat(_) | E::BigNat(_)));
+        }
+        Ok(false)
     }
 
     /// Lean's `getOfNatValue?`: `OfNat.ofNat T n _` with `n` a literal and `T` reducing (`whnfD`) to an application
     /// of `decl`, as `(n, T reduced)`.
     fn of_nat_lit_value(&mut self, e: Expr, decl: &str) -> R<Option<(u64, Expr)>> {
+        let (n, ty) = crate::or_none!(self.of_nat_literal(e, decl)?);
+        Ok(match self.m.st_ref().get(n) {
+            E::Nat(n) => Some((n, ty)),
+            _ => None,
+        })
+    }
+
+    fn of_nat_literal(&mut self, e: Expr, decl: &str) -> R<Option<(Expr, Expr)>> {
         let e = self.m.st().strip_mdata(e);
         let (f, args) = self.m.st_ref().app_args(e);
-        let ofnat = self.m.n("OfNat.ofNat");
-        if self.m.st_ref().const_name(f) != Some(ofnat) || args.len() != 3 {
+        if !self.m.st_ref().is_const_of(f, self.m.k().of_nat) || args.len() != 3 {
             return Ok(None);
         }
         let ty = self.whnf_default(args[0])?;
@@ -366,19 +420,24 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let n = self.m.st().strip_mdata(args[1]);
-        Ok(match self.m.st_ref().get(n) {
-            E::Nat(n) => Some((n, ty)),
-            _ => None,
-        })
+        Ok(matches!(self.m.st_ref().get(n), E::Nat(_) | E::BigNat(_)).then_some((n, ty)))
+    }
+
+    fn nat_literal(&mut self, e: Expr) -> R<Option<Expr>> {
+        let e = self.m.st().strip_mdata(e);
+        if matches!(self.m.st_ref().get(e), E::Nat(_) | E::BigNat(_)) {
+            return Ok(Some(e));
+        }
+        Ok(self.of_nat_literal(e, "Nat")?.map(|(n, _)| n))
     }
 
     /// Lean's `getNatValue?`: a raw literal or `OfNat.ofNat Nat n _`.
     pub(super) fn nat_value(&mut self, e: Expr) -> R<Option<u64>> {
-        let e = self.m.st().strip_mdata(e);
-        if let E::Nat(n) = self.m.st_ref().get(e) {
-            return Ok(Some(n));
-        }
-        Ok(self.of_nat_lit_value(e, "Nat")?.map(|(n, _)| n))
+        let n = crate::or_none!(self.nat_literal(e)?);
+        Ok(match self.m.st_ref().get(n) {
+            E::Nat(n) => Some(n),
+            _ => None,
+        })
     }
 
     /// Lean's `getIntValue?`: `OfNat.ofNat Int n _`, or its negation.
