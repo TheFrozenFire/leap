@@ -494,7 +494,28 @@ pub(super) fn bijection(
     match_module(ours, stock, code, global, roots, finish, [&[], &[]], &[])
 }
 
-pub(super) fn fold_stock_duplicates(
+/// Match compiler-generated copies with the larger declaration set on the right.
+pub(super) fn fold_duplicates(
+    ours: &Symbols, stock: &Symbols,
+    mut code: impl FnMut(Side, usize) -> O,
+    global: impl Fn(NameKey, NameKey) -> bool,
+    roots: &[(NameKey, NameKey)],
+    mut finish: impl FnMut(&dyn Fn(NameKey, NameKey) -> bool) -> bool,
+    candidates: [&[NameKey]; 2],
+) -> Option<Vec<(NameKey, NameKey)>> {
+    if ours.decls.len() <= stock.decls.len() {
+        return fold_right_duplicates(ours, stock, code, global, roots, finish, candidates);
+    }
+    let reversed_roots: Vec<_> = roots.iter().map(|&(a, b)| (b, a)).collect();
+    let reversed_code = |side, i| code(match side { Side::Ours => Side::Stock, Side::Stock => Side::Ours }, i);
+    let reversed_global = |b, a| global(a, b);
+    let reversed_finish = |paired: &dyn Fn(NameKey, NameKey) -> bool| finish(&|a, b| paired(b, a));
+    fold_right_duplicates(stock, ours, reversed_code, reversed_global, &reversed_roots, reversed_finish,
+        [candidates[1], candidates[0]])
+        .map(|pairs| pairs.into_iter().map(|(b, a)| (a, b)).collect())
+}
+
+fn fold_right_duplicates(
     ours: &Symbols, stock: &Symbols,
     code: impl FnMut(Side, usize) -> O,
     global: impl Fn(NameKey, NameKey) -> bool,
@@ -598,7 +619,7 @@ mod tests {
         decl(name(n), Obj::ctor(6, [target, Obj::array(std::iter::empty())], 0))
     }
 
-    fn compare_stock_copies(a: &[Obj], b: &[Obj]) -> Option<Vec<(String, String)>> {
+    fn compare_copies(a: &[Obj], b: &[Obj]) -> Option<Vec<(String, String)>> {
         let symbols = |decls: &[Obj]| Symbols::new(decls.iter().map(|d| d.borrow().raw()).collect(), |name| {
             lifted_name(name).is_some()
         });
@@ -608,7 +629,7 @@ mod tests {
             let raw = a.borrow().raw();
             (0..unsafe { array_size(raw) }).map(|i| NameKey(unsafe { array_get(raw, i) })).collect::<Vec<_>>()
         });
-        fold_stock_duplicates(&a, &b, |side, i| match side { Side::Ours => a.decls[i], Side::Stock => b.decls[i] },
+        fold_duplicates(&a, &b, |side, i| match side { Side::Ours => a.decls[i], Side::Stock => b.decls[i] },
             |x, y| x == y, &[], |_| true, [&names[0], &names[1]])
             .map(|pairs| pairs.into_iter().map(|(a, b)| (name_string(a.0), name_string(b.0))).collect())
     }
@@ -642,10 +663,10 @@ mod tests {
             call_copy("left", a), call_copy("right", b), copy_body(a, 8), copy_body(b, 8),
             call_copy(x, a), call_copy(y, b),
         ];
-        assert_eq!(compare_stock_copies(&ours, &stock), Some(vec![(a.into(), b.into()), (x.into(), y.into())]));
+        assert_eq!(compare_copies(&ours, &stock), Some(vec![(a.into(), b.into()), (x.into(), y.into())]));
         let mut stock = stock;
         stock[3] = copy_body(b, 9);
-        assert!(compare_stock_copies(&ours, &stock).is_none());
+        assert!(compare_copies(&ours, &stock).is_none());
     }
 
     #[test]
@@ -654,7 +675,7 @@ mod tests {
         let b = "f._lam_2";
         let ours = [call_copy("left", a), call_copy("right", a), pap_copy(a), copy_body(a, 8)];
         let stock = [call_copy("left", a), call_copy("right", b), pap_copy(b), copy_body(a, 8), copy_body(b, 8)];
-        assert!(compare_stock_copies(&ours, &stock).is_none());
+        assert!(compare_copies(&ours, &stock).is_none());
     }
 
     #[test]
@@ -668,10 +689,33 @@ mod tests {
             call_copy("left", a), call_copy("right", b), pap_copy(x), copy_body(a, 8), copy_body(b, 8),
             call_copy(x, a), call_copy(y, b),
         ];
-        assert_eq!(compare_stock_copies(&ours, &stock), Some(vec![(a.into(), b.into()), (x.into(), y.into())]));
+        assert_eq!(compare_copies(&ours, &stock), Some(vec![(a.into(), b.into()), (x.into(), y.into())]));
         ours.push(call_copy("invokeBoxed", x));
         stock.push(call_copy("invokeBoxed", y));
-        assert!(compare_stock_copies(&ours, &stock).is_none());
+        assert!(compare_copies(&ours, &stock).is_none());
+    }
+
+    #[test]
+    fn ir_folds_our_duplicate_closure_and_omits_its_unused_boxed_wrapper() {
+        let a = "f._lam_1";
+        let b = "f._lam_2";
+        let x = "f._lam_1._boxed";
+        let y = "f._lam_2._boxed";
+        let stock = [call_copy("left", a), call_copy("right", a), pap_copy(x), copy_body(a, 8), call_copy(x, a)];
+        let ours = [
+            call_copy("left", a), call_copy("right", b), pap_copy(x), copy_body(a, 8), copy_body(b, 8),
+            call_copy(x, a), call_copy(y, b),
+        ];
+        assert_eq!(compare_copies(&ours, &stock), Some(vec![(b.into(), a.into()), (y.into(), x.into())]));
+    }
+
+    #[test]
+    fn ir_does_not_fold_our_first_class_duplicate_closure() {
+        let a = "f._lam_1";
+        let b = "f._lam_2";
+        let stock = [call_copy("left", a), call_copy("right", a), pap_copy(a), copy_body(a, 8)];
+        let ours = [call_copy("left", a), call_copy("right", b), pap_copy(b), copy_body(a, 8), copy_body(b, 8)];
+        assert!(compare_copies(&ours, &stock).is_none());
     }
 
     fn name_constant(n: &str, prefix: &str, suffix: usize, rc: Option<usize>) -> Obj {

@@ -5006,7 +5006,7 @@ pub fn ir_difference<C: Core>(
         out.extensions.push(ext.clone());
         fixed_difference = true;
     }
-    if out.is_empty() || left.len() > right.len() || fixed_difference {
+    if out.is_empty() || fixed_difference {
         return Ok(out);
     }
 
@@ -5098,8 +5098,7 @@ pub fn ir_difference<C: Core>(
         let [ours, stock] = protected;
         let allowed = [cmp::closure_candidates(&left.decls, ours), cmp::closure_candidates(&right.decls, stock)];
         let [ours_count, stock_count] = allowed.each_ref().map(|a| unsafe { array_size(a.borrow().raw()) });
-        let excess = right.decls.len() - left.decls.len();
-        if ours_count > 0 && stock_count.checked_sub(ours_count) == Some(excess) {
+        if ours_count.min(stock_count) > 0 && left.decls.len() - ours_count == right.decls.len() - stock_count {
             let canon = rt.find_str("Leap.canonIRClosures").expect("Leap.canonIRClosures");
             let canonical = |rt: &mut Rt<H<C>>, symbols: &Symbols, allowed: &Obj| {
                 let decls = Obj::array(symbols.decls.iter().map(|&d| {
@@ -5124,7 +5123,7 @@ pub fn ir_difference<C: Core>(
             if left.decls.len() == right.decls.len() {
                 cmp::bijection(&left, &right, code, &global, &roots, finish)
             } else {
-                cmp::fold_stock_duplicates(&left, &right, code, &global, &roots, finish, [&eligible[0], &eligible[1]])
+                cmp::fold_duplicates(&left, &right, code, &global, &roots, finish, [&eligible[0], &eligible[1]])
             }
         } else {
             None
