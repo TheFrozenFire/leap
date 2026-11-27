@@ -2,8 +2,8 @@
 //! next: the declarations it added (by the host's resolution) and the functions it prepared code for. A build's zygote
 //! forks a process per module; each one's first calls resolve declarations and prepare code that every later process
 //! would repeat. The zygote takes what its processes learned ([`Rt::absorb`]) between forks, so that the processes it
-//! forks after inherit it: declarations in memory the zygote maps too (an image or an artifact's region, which the
-//! host's `inherited` test names), and prepared code for every function the zygote has the declaration of.
+//! forks after inherit it: declarations in a file the zygote mapped (an image or an artifact's region, which the
+//! host's `inherited` test checks), and prepared code for every function the zygote has the declaration of.
 use crate::interp::{Host, Kind, Rt};
 use crate::native::{decode_name_temp, encode_name};
 use crate::obj::*;

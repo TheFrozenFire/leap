@@ -216,15 +216,6 @@ struct Application {
     result: O,
 }
 
-/// Take what the processes forked from this one learned (`lean_rt::learned`): declarations in a file this process
-/// mapped (an image or an artifact's region), which every process forked from it maps at the same address.
-pub(super) fn absorb_learned<C: Core>(rt: &mut Rt<MetaHost<C>>, learned: &[lean_rt::learned::Learned]) -> (usize, usize) {
-    let files = super::file_mappings();
-    rt.absorb(learned, &mut |o| {
-        super::in_ranges(&files, o as usize)
-    })
-}
-
 impl Handles {
     pub(super) fn register_export(&mut self, region: lean_rt::region::Region) {
         self.images.insert_export(region.begin, region.size);

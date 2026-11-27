@@ -2285,7 +2285,7 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
 
 /// Keep the planned import graph shared when build lanes add their own module views.
 /// This process's file mappings (images, artifacts' regions, libraries), by address.
-pub(super) fn file_mappings() -> Vec<(usize, usize)> {
+fn file_mappings() -> Vec<(usize, usize)> {
     let mut files: Vec<(usize, usize)> = std::fs::read_to_string("/proc/self/maps").expect("this process's mappings").lines()
         .filter(|l| l.split_whitespace().nth(5).is_some_and(|p| p.starts_with('/')))
         .map(|l| {
@@ -2296,7 +2296,7 @@ pub(super) fn file_mappings() -> Vec<(usize, usize)> {
     files
 }
 
-pub(super) fn in_ranges(ranges: &[(usize, usize)], a: usize) -> bool {
+fn in_ranges(ranges: &[(usize, usize)], a: usize) -> bool {
     let i = ranges.partition_point(|r| r.0 <= a);
     i > 0 && a < ranges[i - 1].1
 }
@@ -2331,7 +2331,9 @@ pub fn save_learned(dir: &std::path::Path, module: &str) {
 /// code the processes forked next inherit. Returns the declarations added and the functions prepared.
 pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned]) -> (usize, usize) {
     let Some(mut meta) = Meta::enter(e) else { return (0, 0) };
-    handles::absorb_learned(&mut meta.rt, learned)
+    // A declaration in a file this process mapped is the same object in every process forked from it.
+    let files = file_mappings();
+    meta.rt.absorb(learned, &mut |o| in_ranges(&files, o as usize))
 }
 
 pub fn freeze_import_layers() {
