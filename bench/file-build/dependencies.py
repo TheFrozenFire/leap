@@ -358,9 +358,9 @@ def main():
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(ROOT / 'elab/lean-meta/.lake/build/lib/lean')
     build = out / 'build'
     if args.deps is None:
-        # Lean core's first modules import nothing: the empty set, with the toolchain's builtin entries.
+        # Lean core's first modules import nothing: the empty set, with the toolchain's builtin entries and parser state.
         deps = inputs / 'deps'
-        run([ROOT / 'elab/target/release/leap-elab', 'deps-empty', inputs / 'meta' / 'head.jsonl', deps], env)
+        run([ROOT / 'elab/target/release/leap-elab', 'deps-empty', inputs / 'meta' / 'head.jsonl', inputs / 'parse.jsonl', deps], env)
     else:
         deps = args.deps.resolve()
     build_cmd = [ROOT / 'elab/target/release/leap-elab', 'build', checkout, deps, inputs / 'modules', inputs / 'meta',

@@ -1429,7 +1429,8 @@ impl Drop for OrderedEntries {
 
 /// `importedEntries` of extension `name` in Lean's order for module `module`: per imported module, an image's
 /// entries at the level imported (from `per_image`, by image; images outside `present` have none) or, imported without
-/// data, its IR's; a build module's from `build` (by name), else none.
+/// data, its IR's; a build module's from `build` (by name), or, imported without data, its IR's for the declarations'
+/// entries (stock's `ImportedModule.mainModule?`), else none.
 fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, source: EntrySource, name: &str, present: &[usize],
     mut per_image: impl FnMut(&mut Rt<H<C>>, usize) -> R<Option<O>>, build: &FxHashMap<String, O>) -> R<O> {
     let key = (module.0, extension, source);
@@ -1439,7 +1440,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
     }
     // The positions that can have entries: the images in `present` imported with data, and the others.
     let view = imported(rt, module)?;
-    let mut at: Vec<(usize, Src, bool)> = view.without_image_data.iter().map(|&k| (k, view.srcs[k].0, false)).collect();
+    let mut at: Vec<(usize, Src, bool)> = view.without_image_data.iter().map(|&k| (k, view.srcs[k].0, view.srcs[k].1.is_some())).collect();
     for &i in present {
         if let Some(&k) = view.image_pos.get(&i) && view.srcs[k].1.is_some() {
             at.push((k, view.srcs[k].0, true));
@@ -1455,7 +1456,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
             Src::Image(i) => ir_entries(rt, i as usize, name),
             Src::Build(n) => {
                 let t = rt.elab().m.st_ref().names.display(n);
-                let entry = build.get(&t).copied();
+                let entry = if !has_data && source == EntrySource::Declarations { module_ir_entries(rt, &t, name) } else { build.get(&t).copied() };
                 if let Some(field) = entry && field != empty && !is_scalar(field) {
                     if !unsafe { is_persistent(field) } { owned.push(field); }
                     immutable &= rt.host.hs.immutable_image_contains(&rt.host.im, field);
@@ -3671,6 +3672,81 @@ lean_rt::prim! {
     }
 }
 
+enum KernelRefusal {
+    Engine(crate::meta::Ex),
+    WideProjection(crate::expr::Expr),
+}
+
+fn kernel_refusal<C: Core>(rt: &mut Rt<H<C>>, lctx: O, refusal: KernelRefusal) -> R<u64> {
+    let ex = match refusal {
+        KernelRefusal::Engine(e) => {
+            let text = super::messages::ex_text(rt, &e);
+            let report = rt.elab().m.take_kernel_report();
+            super::kernel_exception::exception_object(rt, report.as_ref(), &text)?
+        }
+        KernelRefusal::WideProjection(e) => {
+            let projection = expr(&mut rt.host, e);
+            super::kernel_exception::invalid_projection(rt, lctx, projection.borrow().raw())?
+        }
+    };
+    Ok(mk(0, &[ex], 0) as u64)
+}
+
+/// Expose a projection under head beta/zeta and annotations without evaluating its operand.
+fn expose_query_head<C: Core>(m: &mut C, mut e: crate::expr::Expr) -> crate::meta::R<crate::expr::Expr> {
+    use crate::expr::E;
+    loop {
+        if !m.tick() {
+            return Err(m.limit_error("type checker: whnf"));
+        }
+        let (head, args) = m.st_ref().app_args(e);
+        let next = if args.is_empty() {
+            match m.st_ref().get(head) {
+                E::Let(_, _, value, body, _) => m.st().instantiate1(body, value),
+                E::MData(_, body) => body,
+                _ => e,
+            }
+        } else {
+            m.st().beta_zeta(head, &args)
+        };
+        if next == e {
+            return Ok(e);
+        }
+        e = next;
+    }
+}
+
+/// Indices outside the kernel's field-index type cannot reduce or typecheck. Handle
+/// syntactically stuck heads and structural equality before sending queries to the kernel.
+fn query_projection<C: Core>(m: &mut C, terms: &mut [crate::expr::Expr], op: crate::kernel::Op) -> Option<Result<crate::kernel::Answer, KernelRefusal>> {
+    use crate::expr::{E, ProjIndex};
+    use crate::kernel::{Answer, Op};
+    if !terms.iter().any(|&e| m.st_ref().ex.has_wide_projection(e)) {
+        return None;
+    }
+    let same = |m: &C, terms: &[crate::expr::Expr]| {
+        matches!(terms, &[a, b] if crate::meta::alpha_eq(m.st_ref(), a, b, &mut FxHashSet::default()))
+    };
+    if matches!(op, Op::IsDefEq) && same(m, terms) {
+        return Some(Ok(Answer::IsDefEq(true)));
+    }
+    for term in terms.iter_mut() {
+        match expose_query_head(m, *term) {
+            Ok(e) => *term = e,
+            Err(e) => return Some(Err(KernelRefusal::Engine(e))),
+        }
+    }
+    let first = terms.iter().find_map(|&e| m.st_ref().wide_projection(e))?;
+    Some(match op {
+        Op::Whnf if matches!(m.st_ref().get(m.st_ref().app_fn(terms[0])), E::Proj(_, ProjIndex::Big(_), _)) => {
+            Ok(Answer::Whnf(terms[0]))
+        }
+        Op::Whnf if matches!(m.st_ref().get(terms[0]), E::Lam(..) | E::Pi(..)) => Ok(Answer::Whnf(terms[0])),
+        Op::IsDefEq if same(m, terms) => Ok(Answer::IsDefEq(true)),
+        _ => Err(KernelRefusal::WideProjection(first)),
+    })
+}
+
 fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) -> R<u64> {
     check_env(a[0] as O)?;
     drop(rt.elab().m.take_kernel_report());
@@ -3680,22 +3756,18 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
         let ctx = super::state::to_ctx(rt, unsafe { Ref::from_raw(a[1] as O) })?;
         rt.elab().m.set_lctx(ctx);
         let terms = (0..n).map(|i| super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(a[2 + i] as O) })).collect::<R<Vec<_>>>()?;
-        let terms: Vec<_> = terms.into_iter().map(|e| super::boundary::in_context(rt, e)).collect();
-        Ok(rt.elab().m.kernel_query(&terms, op))
+        let mut terms: Vec<_> = terms.into_iter().map(|e| super::boundary::in_context(rt, e)).collect();
+        if let Some(result) = query_projection(&mut rt.elab().m, &mut terms, op) {
+            return Ok(result);
+        }
+        Ok(rt.elab().m.kernel_query(&terms, op).map_err(KernelRefusal::Engine))
     })();
     rt.elab().m.set_lctx(saved);
     Ok(match result? {
         Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e).into_raw()], 0) as u64,
         Ok(crate::kernel::Answer::IsDefEq(b)) => mk(1, &[bx(usize::from(b))], 0) as u64,
         Ok(crate::kernel::Answer::Checked) => return trap("kernel query: `Kernel.check` is `kernel_check`"),
-        Err(e) => {
-            // The kernel's structured exception of the refusal, as `addDecl`'s (`Kernel.Exception.other` with the
-            // text only when the refusal is the engine's).
-            let text = super::messages::ex_text(rt, &e);
-            let report = rt.elab().m.take_kernel_report();
-            let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
-            mk(0, &[ex], 0) as u64
-        }
+        Err(e) => return kernel_refusal(rt, a[1] as O, e),
     })
 }
 
@@ -3709,11 +3781,6 @@ lean_rt::prim! {
 
 fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u64> {
     check_env(env)?;
-    // The kernel refuses a projection index wider than the engine's terms hold, as no structure has that field.
-    if let Some(proj) = super::handles::wide_projection(unsafe { Ref::from_raw(term) }) {
-        let ex = super::kernel_exception::invalid_projection(rt, lctx, proj.raw())?;
-        return Ok(mk(0, &[ex], 0) as u64);
-    }
     drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
     let result = (|| {
@@ -3730,6 +3797,7 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
             use crate::expr::E;
             match rt.elab().m.st_ref().get(x) {
                 E::Const(n, _) | E::Proj(n, _, _) if hidden(rt, env, n) => return trap("kernel check: constant outside the supplied environment"),
+                E::Proj(_, crate::expr::ProjIndex::Big(_), _) => return Ok(Err(KernelRefusal::WideProjection(x))),
                 E::App(f, a) => roots.extend([f, a]),
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => roots.extend([t, b]),
                 E::Let(_, t, v, b, _) => roots.extend([t, v, b]),
@@ -3742,7 +3810,7 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
                 _ => {}
             }
         }
-        Ok(rt.elab().m.check_with_kernel(e))
+        Ok(rt.elab().m.check_with_kernel(e).map_err(KernelRefusal::Engine))
     })();
     rt.elab().m.set_lctx(saved);
     if rt.trace_frames {
@@ -3750,14 +3818,7 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
     }
     Ok(match result? {
         Ok(ty) => mk(1, &[expr(&mut rt.host, ty).into_raw()], 0) as u64,
-        Err(e) => {
-            // The kernel's structured exception of the refusal, as `addDecl`'s (`Kernel.Exception.other` with the
-            // text only when the refusal is the engine's).
-            let text = super::messages::ex_text(rt, &e);
-            let report = rt.elab().m.take_kernel_report();
-            let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
-            mk(0, &[ex], 0) as u64
-        }
+        Err(e) => return kernel_refusal(rt, lctx, e),
     })
 }
 
@@ -3784,8 +3845,22 @@ lean_rt::prim! {
         names.sort_unstable();
         let names: Vec<Name> = names.into_iter().map(|(_, n)| n).collect();
         let module = rt.elab().module;
-        let names = installed(rt, names.iter().copied());
-        let epoch = rt.host.exts.enter_constants_epoch(module, dest_epoch, &names);
+        let installations = installed(rt, names.iter().copied());
+        let epoch = rt.host.exts.enter_constants_epoch(module, dest_epoch, &installations);
+        // `replayKernel` runs each extension's `replay?` on the copied constants: the records of the realizations
+        // among them are the result's (a map declaration extension's entries for those names, `congrKindsExt`'s
+        // among them), at its epoch, which sees none of the layers holding them (`dest` does not see `new_env`).
+        let realized: Vec<Name> = names.into_iter()
+            .filter(|n| rt.elab().realized_by.get(n).is_some_and(|r| !r.records.is_empty())).collect();
+        if !realized.is_empty() {
+            let entered = super::layers::enter(rt);
+            for n in realized {
+                rt.elab().copy_realization_records(n);
+            }
+            if let Some(layer) = super::layers::leave(rt, entered) {
+                bind_record_layer_at(rt, layer, epoch);
+            }
+        }
         Ok(unsafe { Obj::from_raw(with_epoch(rt, dest_raw, epoch)) })
     }
 }

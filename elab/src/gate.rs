@@ -215,7 +215,7 @@ impl Compare<'_> {
                 }
                 (E::Proj(n, i, x), E::Proj(m, j, y)) => {
                     push(&mut todo, &[(x, y)]);
-                    n == m && i == j
+                    n == m && ex.proj_index_eq(i, j)
                 }
                 (E::Nat(x), E::Nat(y)) => x == y,
                 (E::BigNat(i), E::BigNat(j)) => ex.bignats[i as usize] == ex.bignats[j as usize],

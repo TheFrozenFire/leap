@@ -300,6 +300,7 @@ const stepsOf = (series, projects) => (DATA.steps || []).filter(s => s.series.in
   .map(s => ({ label: s.label, t: (DATA.validate.find(r => r.run === s.run) || {}).time })).filter(s => s.t).map(s => ({ ...s, t: Date.parse(s.t) }));
 const sum = (r, k) => Object.values(r.packages).reduce((a, x) => a + x[k], 0);
 const CORE = ['init', 'std', 'lean'];
+const mathlibAll = r => r.parts['mathlib-all']?.packages.mathlib;
 
 // The headline series, each [{t, label, v, ...}] over the whole history.
 function series() {
@@ -308,8 +309,10 @@ function series() {
     .map(r => ({ ...at(r), v: PS.reduce((a, s) => a + r.files[s.key].compatible, 0), n: PS.reduce((a, s) => a + r.files[s.key].all, 0) }));
   const core = DATA.e2e.filter(r => CORE.every(k => r.packages[k]))
     .map(r => ({ ...at(r), v: CORE.reduce((a, k) => a + r.packages[k].compatible, 0), n: CORE.reduce((a, k) => a + r.packages[k].total, 0) }));
-  const mathlib = DATA.deps.filter(r => r.parts['mathlib-all'] && r.parts['mathlib-all'].packages.mathlib)
-    .map(r => ({ ...at(r), v: r.parts['mathlib-all'].packages.mathlib[0], n: r.parts['mathlib-all'].packages.mathlib[1] }));
+  const mathlib = DATA.deps.filter(mathlibAll).map(r => {
+    const [v, n] = mathlibAll(r);
+    return { ...at(r), v, n };
+  });
   const ratio = (list, get) => list.map(r => {
     const xs = PS.map(s => get(r, s.key));
     return xs.every(x => x != null && isFinite(x)) ? { ...at(r), v: geomean(xs), per: xs } : null;
@@ -377,18 +380,22 @@ function render() {
 
   const coverage = { min: 0, max: 100, value: pct, tick: v => v + '%' };
   c = card(cov, 'Mathlib', 'Dependency runs count compatibility on own imports. The per-head check counts compatible builds of its modules.');
-  const mathlibRows = S.mathlib.map(p => ({ ...p, values: { all: 100 * p.v / p.n }, note: { all: `${p.v}/${p.n}` } }));
-  for (const r of DATA.deps) {
-    const p = r.parts.mathlib;
-    if (p) mathlibRows.push({ ...at(r), values: { projects: share([p.compatible, p.expected]) },
-      note: { projects: `${p.compatible}/${p.expected}` } });
-  }
+  const mathlibRows = DATA.deps.map(r => {
+    const { mathlib, small } = r.parts;
+    const counts = { all: mathlibAll(r), projects: mathlib && [mathlib.compatible, mathlib.expected],
+      small: small && [small.compatible, small.expected] };
+    const measured = Object.entries(counts).filter(([, pair]) => pair);
+    return { ...at(r), values: Object.fromEntries(measured.map(([key, pair]) => [key, share(pair)])),
+      note: Object.fromEntries(measured.map(([key, pair]) => [key, pair.join('/')])),
+      detail: small && Object.entries(small.packages).map(([name, pair]) => `${name} ${pair.join('/')}`).join('\n') };
+  });
   for (const r of DATA['mathlib-check'] || []) {
     mathlibRows.push({ ...at(r), values: { check: share([r.ours, r.total]) }, note: { check: `${r.ours}/${r.total}` },
       detail: r.culprits });
   }
   lineChart(c, mathlibRows, [{ key: 'all', name: 'All Mathlib', color: '--s4' },
-    { key: 'projects', name: 'Projects’ Mathlib', color: '--s1' }, { key: 'check', name: 'Per-head check', color: '--s2' }],
+    { key: 'projects', name: 'Projects’ Mathlib', color: '--s1' }, { key: 'check', name: 'Per-head check', color: '--s2' },
+    { key: 'small', name: 'Small packages', color: '--s3' }],
     { ...coverage, label: 'Mathlib coverage' });
 
   c = card(cov, 'Lean core compatibility', 'Share of each package’s modules built on own imports and matching stock. IR appears for runs with recorded verdicts.', true);
@@ -405,24 +412,6 @@ function render() {
     });
     lineChart(panel, rows, verdicts, { ...coverage, label: `${name} declaration and IR compatibility` });
   }
-
-  c = card(cov, 'Daily dependency coverage', 'Modules built on own imports and compatible with stock. Hover for per-package counts.', true);
-  const dailyParts = [{ key: 'core', name: 'Init & Std', color: '--s1' },
-    { key: 'small', name: 'Small packages', color: '--s2' }, { key: 'lean', name: 'Lean package', color: '--s3' }];
-  const dailyRows = DATA.deps.filter(r => r.parts.small || r.parts['mathlib-all']).map(r => {
-    const row = { ...at(r), values: {}, note: {} };
-    const packages = [];
-    for (const { key } of dailyParts) {
-      const p = r.parts[key];
-      if (!p) continue;
-      row.values[key] = share([p.compatible, p.expected]);
-      row.note[key] = `${p.compatible}/${p.expected}`;
-      for (const [name, counts] of Object.entries(p.packages)) packages.push(`${name} ${counts.join('/')}`);
-    }
-    row.detail = packages.join('\n');
-    return row;
-  });
-  lineChart(c, dailyRows, dailyParts, { ...coverage, label: 'Daily dependency coverage' });
 
   c = card(cov, 'Lean test suite', 'Share of the tests stock passes that pass on leap.');
   const ts = [{ key: 'elab', name: 'elab', color: '--s1' }, { key: 'elab_fail', name: 'elab_fail', color: '--s2' }];

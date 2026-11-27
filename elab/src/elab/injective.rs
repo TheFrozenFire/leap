@@ -443,7 +443,7 @@ impl<C: Core> Elab<C> {
             pre2.extend(&s.args1[i..=j]);
             let rest = self.inj_r(s, j + 1, &pre2)?;
             let and = self.m.n("And");
-            let first = if eqs.len() == 1 { hc } else { self.m.st().mk(E::Proj(and, 0, hc)) };
+            let first = if eqs.len() == 1 { hc } else { self.m.st().proj(and, 0, hc) };
             let first = self.to_eq(first)?;
             // `Eq.ndrec (motive := fun x => Rⱼ₊₁'s type at x) rest first`, then the later binders and the rest of the
             // conjunction.
@@ -466,7 +466,7 @@ impl<C: Core> Elab<C> {
                 e = self.m.st().app(e, b);
             }
             if eqs.len() > 1 {
-                let snd = self.m.st().mk(E::Proj(and, 1, hc));
+                let snd = self.m.st().proj(and, 1, hc);
                 e = self.m.st().app(e, snd);
             }
             let mut all = bs.clone();

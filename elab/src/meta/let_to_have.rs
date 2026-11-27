@@ -8,7 +8,7 @@ use super::msg_data::MsgData;
 use super::trace::Class;
 use super::{Ex, Meta, R, Transparency, err};
 use crate::core::Core;
-use crate::expr::{BI, E, Expr};
+use crate::expr::{BI, E, Expr, ProjIndex};
 use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -449,7 +449,7 @@ impl Meta {
     }
 
     /// `visitProj`: when checking, the field's type from the structure's constructor.
-    fn lth_visit_proj(&mut self, e: Expr, s: Name, i: u32, r: Res, st: &mut St) -> R<Res> {
+    fn lth_visit_proj(&mut self, e: Expr, s: Name, i: ProjIndex, r: Res, st: &mut St) -> R<Res> {
         let expr = match self.st_ref().get(e) {
             E::Proj(_, _, x) if x == r.expr => e,
             _ => self.st().mk(E::Proj(s, i, r.expr)),
@@ -467,6 +467,7 @@ impl Meta {
             ];
             Err(Ex::Error(me.message_from_parts(parts)))
         };
+        let Some(i) = i.small() else { return failed(self) };
         let (h, targs) = self.st_ref().app_args(sty);
         let targs = targs.to_vec();
         let E::Const(sn, slv) = self.st_ref().get(h) else { return failed(self) };
@@ -494,7 +495,7 @@ impl Meta {
             if prop && !self.is_prop(dom)? {
                 return failed(self);
             }
-            args.push(self.st().mk(E::Proj(s, k as u32, r.expr)));
+            args.push(self.st().proj(s, k as u32, r.expr));
             ct = body;
             last = dom;
         }

@@ -9,6 +9,8 @@
 #                   MODULEs, of those modules and the project modules they import; after a warm-up build of P's
 #                   first guard module, which makes the VM-local caches the measured build reads; OUT/files/P/wall.json
 #                   has its wall time. With STOCK_WALL=1, also stock's wall time on this machine: files/P.stock-wall.json.
+#   guard-P MODULE... the landing guard's build of those modules of project P and the project modules they import,
+#                   unmeasured (no warm-up): OUT/files/P, files/P.log.
 #   full-pss-P      build all of P after a focused warm-up, for a paired probe of its peak memory and span.
 #   perf-P          repeat the given guard closure for project P after a warm-up build of it:
 #                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
@@ -91,6 +93,12 @@ case $part in
     ln -s "$s/verif-elab/$p-env" "$s/verif-elab/$p" "$s/verif-elab/baseline.jsonl" "$view/"
     "$tree/elab/verif-run.sh" "$view" "$out/verification" > "$out/verification-$p.log" 2>&1 || true
     rm -rf "$view"
+    ;;
+  guard-*)
+    # The landing guard's build of project P's modules, unmeasured: no warm-up build.
+    p=${part#guard-}
+    mkdir -p "$out/files"
+    file_build "$bin" "$p" "$out/files/$p" "$@"
     ;;
   files-*)
     p=${part#files-}

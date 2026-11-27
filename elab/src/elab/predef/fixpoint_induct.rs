@@ -771,7 +771,7 @@ impl<C: Core> Elab<C> {
         let target = match (self.m.st_ref().const_name(h), args.len(), self.m.st_ref().get(e2)) {
             (Some(c), 3, _) if c == ns[0] || c == ns[1] => Some((args[2], 0)),
             (Some(c), 3, _) if c == ns[2] || c == ns[3] => Some((args[2], 1)),
-            (_, _, E::Proj(_, i, b)) => Some((b, i as usize)),
+            (_, _, E::Proj(_, crate::expr::ProjIndex::Small(i), b)) => Some((b, i as usize)),
             _ => None,
         };
         let r = match target {
