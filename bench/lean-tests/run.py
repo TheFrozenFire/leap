@@ -40,12 +40,14 @@ class Pile(NamedTuple):
     as `-D` flags, our build as the test checkout's Lake options, lakefile.toml); whether the runner passes `--root=..`;
     and whether a file's test is its `main`'s run (compile, compile_bench: the binary `lean --c` and `leanc` make, then
     `lean --run`, each with the shell arguments, exit status and environment of the file's `.init.sh`, its output
-    checked), rather than its elaboration's messages."""
+    checked), rather than its elaboration's messages. A pile of `cases` (docparse: `*.txt`) has one program,
+    `run_test.lean` (PROGRAM), and a test per case file: `lean --run run_test.lean CASE`, its output checked."""
     path: str
     exit: int
     options: dict
     root: bool
     runs: bool
+    cases: str | None = None
 
 
 COMMON = {'printMessageEndPos': True, 'linter.all': False, 'Elab.inServer': True}
@@ -60,7 +62,10 @@ PILES = {
     'doc_examples': Pile('doc/examples', 0, {'linter.all': False}, False, False),
     'compile': Pile('tests/compile', 0, RUN, False, True),
     'compile_bench': Pile('tests/compile_bench', 0, RUN, False, True),
+    'docparse': Pile('tests/docparse', 0, {'linter.all': False}, False, True, '*.txt'),
 }
+# A case pile's program.
+PROGRAM = 'run_test'
 DIRS = {d: p.exit for d, p in PILES.items()}
 # The runtime's environment variables a run pile's `.init.sh` sets.
 RUN_ENV = ('LEAN_ABORT_ON_NONLINEAR', 'LEAN_STACK_SIZE_KB')
@@ -68,6 +73,21 @@ RUN_ENV = ('LEAN_ABORT_ON_NONLINEAR', 'LEAN_STACK_SIZE_KB')
 
 def pile_dir(d):
     return SRC / PILES[d].path
+
+
+def test_file(d, name):
+    """Test NAME's file in pile `d`: a case pile's case file NAME, else NAME.lean."""
+    return pile_dir(d) / (name if PILES[d].cases else f'{name}.lean')
+
+
+def test_rel(d, name):
+    """A test as the lane names it (passes.txt, deviations.tsv, `run.py build`'s files): PILE/FILE."""
+    return f'{d}/{test_file(d, name).name}'
+
+
+def module_name(d, name):
+    """The module a test builds: a case pile's program, else the file's."""
+    return PROGRAM if PILES[d].cases else name
 
 
 def flags(d):
@@ -85,7 +105,6 @@ def lakefile():
     return '\n'.join(out) + '\n'
 # The directories of tests/ the lane leaves out, with the reason (README.md).
 SKIPPED_DIRS = {
-    'docparse': 'runs a Lean program on each case, which the lane does not run yet',
     'pkg': 'Lake packages, which the lane does not build yet',
     'server': 'the language server', 'server_interactive': 'the language server',
     'lake': 'Lake\'s own test suite', 'misc': 'the `lean` executable\'s command line',
@@ -193,7 +212,12 @@ def without_end_positions(out):
 def selection(files):
     """(dir, name, skip reason or None) for each test file."""
     items = []
-    for d in PILES:
+    for d, pile in PILES.items():
+        if pile.cases:
+            for f in sorted(pile_dir(d).glob(pile.cases)):
+                if not files or f'{d}/{f.name}' in files:
+                    items.append((d, f.name, 'excluded from testing' if Path(f'{f}.no_test').exists() else None))
+            continue
         for f in sorted(pile_dir(d).glob('*.lean')):
             rel = f'{d}/{f.name}'
             if files and rel not in files:
@@ -278,8 +302,10 @@ def normalize_measurements(out):
 
 def run_stock(item):
     d, name, _ = item
-    path = pile_dir(d) / f'{name}.lean'
+    path = test_file(d, name)
     want = expected(path)
+    if PILES[d].cases:
+        return run_stock_case(d, name, want)
     if PILES[d].runs:
         return run_stock_main(d, name, path, want)
     root = ['--root=..'] if PILES[d].root else []
@@ -295,6 +321,17 @@ def scratch_pile(d, tmp):
     copy = Path(tmp) / d
     shutil.copytree(pile_dir(d), copy, symlinks=True)
     return copy
+
+
+def run_stock_case(d, name, want):
+    """A case pile's case as its runner runs it (docparse/run_test.sh): `lean --run` of the pile's program with
+    `linter.all` off and the case file's name as its argument, in a copy of the pile's directory; it passes when its
+    output equals the expected and it succeeds."""
+    with tempfile.TemporaryDirectory() as tmp:
+        status, out, instr = stat_run([LEAN, '-Dlinter.all=false', '--run', f'{PROGRAM}.lean', name], scratch_pile(d, tmp),
+                                      None, subprocess.DEVNULL, program=True)
+    ok = status == 0 and (want is None or out == want)
+    return {'dir': d, 'name': name, 'exit': status, 'pass': ok, 'instructions': instr, 'output': out[:4000]}
 
 
 def run_stock_main(d, name, path, want):
@@ -371,8 +408,9 @@ def prepare():
     with ThreadPoolExecutor(os.cpu_count()) as ex:
         stock = list(ex.map(run_stock, todo))
     (tmp / 'stock.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in stock))
-    passing = [(r['dir'], r['name']) for r in stock if r['pass']]
-    print(f'stock passes {len(passing)} of {len(stock)}', flush=True)
+    print(f'stock passes {sum(r["pass"] for r in stock)} of {len(stock)}', flush=True)
+    # The modules the passing tests build: a case pile's program once.
+    passing = list(dict.fromkeys((r['dir'], module_name(r['dir'], r['name'])) for r in stock if r['pass']))
     ph, phb, inputs = tmp / 'header', tmp / 'header-build', tmp / 'inputs'
     for d, name in passing:
         for base in (ph, phb):
@@ -441,11 +479,23 @@ def exports():
 
 
 def shard_targets(prep, shard, shards, files=()):
-    targets = [q for q in (prep / 'inputs/modules/modules.txt').read_text().split()
-               if '.' in q and q.split('.')[0] in DIRS]
+    """The tests of shard SHARD of SHARDS (of `files`, PILE/FILE each, if any): a module `PILE.NAME`, or a case pile's
+    program and case `PILE.run_test@CASE` for each case stock passes."""
+    cases = {}
+    for r in map(json.loads, (prep / 'stock.jsonl').read_text().splitlines()):
+        if r['dir'] in PILES and PILES[r['dir']].cases and r['pass']:
+            cases.setdefault(r['dir'], []).append(r['name'])
+    targets = []
+    for q in (prep / 'inputs/modules/modules.txt').read_text().split():
+        d = q.split('.')[0]
+        if '.' in q and d in DIRS:
+            targets += [f'{q}@{c}' for c in cases.get(d, [])] if PILES[d].cases else [q]
     if files:
-        plain = {f.removesuffix('.lean').replace('/', '.', 1) for f in files}
-        targets = [q for q in targets if q.replace('«', '').replace('»', '') in plain]
+        def rel(t):
+            q, _, case = t.replace('«', '').replace('»', '').partition('@')
+            d, name = q.split('.', 1)
+            return f'{d}/{case}' if case else f'{d}/{name}.lean'
+        targets = [t for t in targets if rel(t) in set(files)]
     return targets[shard::shards]
 
 
@@ -490,7 +540,9 @@ def build(out, shard, shards, files):
 
 
 def memory_exhausted(target):
-    d, name = target.replace('«', '').replace('»', '').split('.', 1)
+    q, _, case = target.replace('«', '').replace('»', '').partition('@')
+    d, name = q.split('.', 1)
+    name = case or name
     return {'dir': d, 'name': name, 'status': 'resource exhausted', 'stage': None, 'kind': None,
             'command': None, 'line': None, 'reason': 'out of memory', 'exit': None, 'pass': False,
             'passIgnoringEndPos': False, 'output': '', 'instructions': None}
@@ -500,7 +552,7 @@ def build_shard(work, targets, checkpoints, results):
     oom_retry = checkpoints is not None and os.environ.get('LEAP_TEST_OOM_RETRY') == '1'
     src, phb, inputs = work / 'src', PREP / 'header-build', PREP / 'inputs'
     src.mkdir(parents=True)
-    for q in targets:
+    for q in dict.fromkeys(t.partition('@')[0] for t in targets):
         d, n = q.split('.', 1)
         (src / d).mkdir(parents=True, exist_ok=True)
         (src / d / f'{n}.lean').symlink_to(pile_dir(d) / f'{n.replace("«", "").replace("»", "")}.lean')
@@ -561,13 +613,15 @@ def build_shard(work, targets, checkpoints, results):
                     if line.startswith('oom_kill '))
 
     def build_one(i):
-        q, build = targets[i], work / f'build-{i}'
+        (q, _, case), build = targets[i].partition('@'), work / f'build-{i}'
         logfile = build.with_suffix('.log')
         oom = oom_kills() if checkpoints else None
-        d, name = q.replace('«', '').replace('»', '').split('.', 1)
+        d, module = q.replace('«', '').replace('»', '').split('.', 1)
+        name = case or module
         runs = PILES[d].runs
-        # A run pile's test runs the module's `main` once it builds, with its `.init.sh`'s arguments and environment.
-        run_args, want_exit, run_env = run_settings(pile_dir(d) / f'{name}.lean') if runs else ([], None, {})
+        # A run pile's test runs the module's `main` once it builds, with its `.init.sh`'s arguments and environment;
+        # a case pile's, with the case file's name.
+        run_args, want_exit, run_env = ([case], '0', {}) if case else run_settings(test_file(d, name)) if runs else ([], None, {})
         # A run pile's program runs in a copy of the pile's directory (scratch_pile).
         cwd = scratch_pile(d, build.with_suffix('.pile')) if runs else pile_dir(d)
         with logfile.open('w') as log:
@@ -590,7 +644,7 @@ def build_shard(work, targets, checkpoints, results):
         row, msgs, run = None, [], None
         if not exhausted and (build / 'status.jsonl').is_file():
             for candidate in map(json.loads, (build / 'status.jsonl').read_text().splitlines()):
-                if candidate['module'].replace('«', '').replace('»', '') == f'{d}.{name}':
+                if candidate['module'].replace('«', '').replace('»', '') == f'{d}.{module}':
                     row = candidate
                     mf = build / f'{row["module"]}.messages'
                     msgs = mf.read_text().splitlines() if mf.is_file() else []
@@ -615,7 +669,7 @@ def build_shard(work, targets, checkpoints, results):
         else:
             status = 'built' if row['status'] == 'failed' else row['status']
         exit_ = 1 if error else 0
-        want = expected(pile_dir(d) / f'{name}.lean')
+        want = expected(test_file(d, name))
         reason = row and row.get('reason')
         if runs:
             # The run's output and exit status, the module built; its own messages are the compilation's, unchecked.
