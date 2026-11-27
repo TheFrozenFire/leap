@@ -21,6 +21,8 @@ impl<C: Core> Elab<C> {
             self.elab_type_of(stx)
         } else if k == kk.value_of {
             self.elab_value_of(stx)
+        } else if k == kk.exact_term {
+            self.elab_exact_term(stx, expected)
         } else if k == kk.ensure_type_of {
             self.elab_ensure_type_of(stx)
         } else if k == kk.ensure_expected_type {
@@ -66,6 +68,34 @@ impl<C: Core> Elab<C> {
             }
         }
         self.lean_builtin_term("Leap.evalTermElabSequence", stx, expected)
+    }
+
+    /// Lean's `elabExact?Term`.
+    fn elab_exact_term(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        self.try_postpone_if_none_or_mvar(expected)?;
+        let Some(ty) = expected else { return err("expected type must be known"); };
+        let goal = self.m.new_mvar(ty, MKind::Natural);
+        let introd = self.intros(self.mvar_id(goal))?;
+        let saved = self.m.lctx();
+        self.m.set_lctx(self.m.mdecl(introd).lctx);
+        let result = (|| {
+            if let Some(has_suggestions) = self.search_library_for_term(introd)? {
+                let text = if has_suggestions {
+                    "`exact?%` could not close the goal. Try `by apply?` to see partial suggestions."
+                } else {
+                    "`exact?%` didn't find any relevant lemmas"
+                };
+                self.log_at(stx, Severity::Error, text.into())?;
+                self.mk_labeled_sorry(ty, true, true)
+            } else {
+                let value = self.m.instantiate_mvars(goal);
+                let suggestion = self.m.st().head_beta(value);
+                self.add_term_suggestion(stx, stx.clone(), suggestion)?;
+                Ok(value)
+            }
+        })();
+        self.m.set_lctx(saved);
+        result
     }
 
     /// Lean's `elabCheckedNamedError`: validate the name and elaborate the expanded logging call.
