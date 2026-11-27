@@ -120,21 +120,24 @@ impl Meta {
                 // A free variable can depend on assignments through its declaration.
                 let cache = !self.st.ex.has_any_mvar(e) && !self.st.ex.has_fvar(e);
                 let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
+                // Keyed by the configuration `withInferTypeConfig` puts in force, as Lean's `mkExprConfigCacheKey`:
+                // its transparency is at least `default`, so `all` is what tells the results apart.
+                let all = self.transparency == super::Transparency::All;
                 if cache {
-                    if let Some(&t) = self.caches.infer.get(&e) {
+                    if let Some(&t) = self.caches.infer.get(&(e, all)) {
                         return Ok(t);
                     }
                 } else {
-                    let (k, t, ep) = self.infer_memo[slot];
-                    if k == e.0 && ep == self.assign_epoch {
+                    let (k, t, ep, at_all) = self.infer_memo[slot];
+                    if k == e.0 && ep == self.assign_epoch && at_all == all {
                         return Ok(Expr(t));
                     }
                 }
                 let t = self.with_infer_type_config(|m| m.infer_core(e))?;
                 if cache && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
-                    self.caches.infer.insert(e, t);
+                    self.caches.infer.insert((e, all), t);
                 } else if !cache {
-                    self.infer_memo[slot] = (e.0, t.0, self.assign_epoch);
+                    self.infer_memo[slot] = (e.0, t.0, self.assign_epoch, all);
                 }
                 Ok(t)
             }

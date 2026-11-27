@@ -628,7 +628,7 @@ pub struct ZetaTrackSaved {
     caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64)]>,
+    infer_memo: Box<[(u32, u32, u64, bool)]>,
 }
 
 /// A custom unfolding predicate on definitions (`Meta::can_unfold_custom`), which the engine lends itself to for the
@@ -640,7 +640,7 @@ pub struct CanUnfoldSaved {
     p: Option<CanUnfold>,
     caches: Box<inst::Caches>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64)]>,
+    infer_memo: Box<[(u32, u32, u64, bool)]>,
 }
 
 /// The configuration and caches `exit_zeta_delta` restores.
@@ -1117,8 +1117,8 @@ fn empty_whnf_memo() -> Box<[(u32, u32, u64, Transparency)]> {
     unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
 }
 
-fn empty_infer_memo() -> Box<[(u32, u32, u64)]> {
-    // Every field is an integer and epoch zero is invalid.
+fn empty_infer_memo() -> Box<[(u32, u32, u64, bool)]> {
+    // Every field is an integer or a flag, and epoch zero is invalid.
     unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
 }
 
@@ -1304,7 +1304,7 @@ pub struct TaskCaches {
     caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
     whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64)]>,
+    infer_memo: Box<[(u32, u32, u64, bool)]>,
 }
 
 impl TaskRegisters {
@@ -1345,7 +1345,7 @@ pub struct SmartUnfoldingSaved {
 pub struct ViewState {
     caches: Box<inst::Caches>,
     whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64)]>,
+    infer_memo: Box<[(u32, u32, u64, bool)]>,
     dq: defeq::DefEqState,
     zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
     synth: Box<synth::State>,
@@ -1542,7 +1542,7 @@ pub struct Meta {
     /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
     whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
     /// Results of `infer` for terms with free variables or metavariables, valid in their epoch.
-    infer_memo: Box<[(u32, u32, u64)]>,
+    infer_memo: Box<[(u32, u32, u64, bool)]>,
     pub trace_tc: bool,
     pub trace_defeq: bool,
     pub trace_tc_stats: bool,
@@ -3333,7 +3333,7 @@ impl Meta {
         (r, self.exit_zeta_tracking(saved))
     }
     /// Fresh reduction caches (whnf, inference, defeq), returning the ones in force.
-    fn reset_reduction_caches(&mut self) -> (Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>, Box<[(u32, u32, u64)]>) {
+    fn reset_reduction_caches(&mut self) -> (Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>, Box<[(u32, u32, u64, bool)]>) {
         let ticks = self.caches.ticks;
         let caches = std::mem::take(&mut self.caches);
         self.caches.ticks = ticks;
