@@ -5786,16 +5786,14 @@ lean_rt::prim! {
     }
 }
 
-/// `evalConstCore` of `n` in `env` (both borrowed).
+/// `evalConstCore` of `n` in `env` (both borrowed). Evaluation errors are `Except.error` values;
+/// interpreter failures remain traps.
 pub(super) fn eval_const_at<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
     // The functions it runs take their IR from `env` when the runtime lacks it (`Host::resolve`).
     rt.host.eval_envs.push(env);
     let r = eval_const_in(rt, env, n);
     rt.host.eval_envs.pop();
-    Ok(match r {
-        Ok(value) => value,
-        Err(error) => mk(0, &[mk_string(&error.0)], 0) as u64,
-    })
+    r
 }
 
 lean_rt::prim! {
@@ -6085,30 +6083,30 @@ fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Option<InductDecl>> {
 lean_rt::prim! {
     /// Lean's `addDeclCheck (env) (maxHeartbeats) (maxRecDepth) (decl : @&) (cancelTk? : @&)` (`lean_elab_add_decl`,
     /// under `Environment.addDeclCore`): Lean code adding a declaration to an environment itself.
-    pub(super) fn add_decl_check[C: Core](rt: H<C>, env: Obj, _max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, _cancel: Ref) -> Obj {
-        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true))
+    pub(super) fn add_decl_check[C: Core](rt: H<C>, env: Obj, _max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, cancel: Ref) -> Obj {
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true, cancel.raw()))
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Kernel.Environment.addDeclCore (env) (maxHeartbeats) (maxRecDepth) (decl : @&) (cancelTk? : @&)`
     /// (`lean_add_decl`): `addDeclCheck` on a kernel environment.
-    pub(super) fn kernel_add_decl[C: Core](rt: H<C>, env: Obj, _max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, _cancel: Ref) -> Obj {
-        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true))
+    pub(super) fn kernel_add_decl[C: Core](rt: H<C>, env: Obj, _max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, cancel: Ref) -> Obj {
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true, cancel.raw()))
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Kernel.Environment.addDeclWithoutChecking (env) (decl : @&)` (`lean_add_decl_without_checking`).
     pub(super) fn kernel_add_decl_without_checking[C: Core](rt: H<C>, env: Obj, decl: Ref) -> Obj {
-        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false))
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false, bx(0)))
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Environment.addDeclWithoutChecking (env) (decl : @&)` (`lean_elab_add_decl_without_checking`).
     pub(super) fn add_decl_without_checking[C: Core](rt: H<C>, env: Obj, decl: Ref) -> Obj {
-        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false))
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false, bx(0)))
     }
 }
 
@@ -6118,11 +6116,15 @@ lean_rt::prim! {
 /// published at a new constants epoch and the environment at that epoch is returned (one that drops it gives them up,
 /// `forget_unseen`); refused, the kernel's exception. A saved environment's value (`importEnv?`'s) takes the
 /// declaration in its own context (`realize::add_to_saved`).
-fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> {
-    realize::add_to_saved(rt, env, |rt| add_decl_here(rt, env, d, check))
+fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool, cancel: O) -> R<u64> {
+    if check && super::boundary::cancel_token_is_set(cancel) {
+        return Ok(mk(0, &[bx(16)], 0) as u64);
+    }
+    realize::add_to_saved(rt, env, |rt| add_decl_here(rt, env, d, check, cancel))
 }
 
-fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> {
+fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool, cancel: O) -> R<u64> {
+    let mut interrupted = false;
     let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
@@ -6141,6 +6143,10 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64
                 if check {
                     elab.m.check_declarations(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>())?;
                 }
+                if check && super::boundary::cancel_token_is_set(cancel) {
+                    interrupted = true;
+                    return Ok(Vec::new());
+                }
                 for (c, export) in decls {
                     if let Err(e) = elab.publish_lean_const(c, export) {
                         elab.m.retract_declarations(&names)?;
@@ -6156,6 +6162,9 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64
         },
         _ => Err(crate::meta::Ex::error("the quotient")),
     };
+    if interrupted {
+        return Ok(mk(0, &[bx(16)], 0) as u64);
+    }
     match added {
         Ok(names) => {
             let module = rt.elab().module;

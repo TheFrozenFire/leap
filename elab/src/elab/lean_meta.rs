@@ -172,6 +172,7 @@ const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Ali
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {
     elab: lend::ElabSlot<C>,
+    stage0: bool,
     /// Frontend output written directly to the process, such as the profiler's listening address.
     console_to_process: bool,
     /// Native names as Lean objects (persistent), and the native names of persistent Lean names by address.
@@ -523,6 +524,7 @@ impl<C: Core> Drop for TaskCalls<C> {
 }
 
 impl<C: Core> Host for MetaHost<C> {
+    fn is_stage0(&self) -> bool { self.stage0 }
     fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
     /// Printed output goes into the message lines of the module elaborating.
     fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
@@ -781,6 +783,8 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
 thread_local! {
     /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    /// The bootstrap compiler's runtime stage for a build of the toolchain.
+    static STAGE0: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The file build's own modules, excluded from stock image extension entries even when loaded by `LeapMeta`.
     static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
     /// The toolchain our stack built ([`toolchain_set`]), once read.
@@ -1247,6 +1251,7 @@ fn load_images(path: &str, mut names: Vec<String>) -> Images {
 fn load_rt<C: Core>(images: Images) -> (Rt<MetaHost<C>>, Images) {
     let host = MetaHost {
         elab: lend::ElabSlot::empty(),
+        stage0: STAGE0.get(),
         console_to_process: false,
         names: FxHashMap::default(),
         native_names: FxHashMap::default(),
@@ -2693,8 +2698,9 @@ pub struct DependencyImage {
 /// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
 /// imports: entering a module whose view has them leaves their entries to the engine. The dependency set's modules
 /// the build made (`dependencies`) are images made from their artifacts; its stand-ins are stock's images.
-pub fn set_build_imports(names: &[String], build_modules: &[String], dependencies: Vec<(String, DependencyImage)>) {
+pub fn set_build_imports(names: &[String], build_modules: &[String], dependencies: Vec<(String, DependencyImage)>, stage0: bool) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
+    STAGE0.set(stage0);
     BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().cloned().collect());
     DEPENDENCY_IMAGES.with(|d| *d.borrow_mut() = dependencies.into_iter().collect());
 }
@@ -4533,6 +4539,16 @@ impl<C: Core> Elab<C> {
         self.effects.entries.push(rec);
     }
 
+    /// Lean's `recordIndirectModUse kind decl`: attribute `kind` the module gave `decl` of another module, recorded once.
+    pub(in crate::elab) fn record_indirect_mod_use(&mut self, kind: String, decl: crate::name::Name) {
+        if self.m.has_indirect_mod_use(decl, &kind) {
+            return;
+        }
+        let rec = crate::record::Record::IndirectModUse { name: decl, kind };
+        self.m.add_entry(&rec);
+        self.effects.entries.push(rec);
+    }
+
     fn extra_mod_uses_of_decl(&mut self, decl: crate::name::Name, is_meta: bool, exporting: bool) -> R<Vec<(crate::name::Name, bool, bool)>> {
         let module = self.module;
         let Some(mut meta) = Meta::enter(self) else { return Ok(Vec::new()) };
@@ -4975,6 +4991,17 @@ impl<C: Core> Elab<C> {
         });
         drop(meta);
         result.map(|v| v != 0).map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
+    /// Lean's `isBuiltinSimproc` of `n`: whether the builtin initializers registered it (`builtinSimprocDeclsRef`).
+    pub(in crate::elab) fn lean_builtin_simproc(&mut self, n: crate::name::Name) -> bool {
+        let Some(mut meta) = Meta::enter(self) else { return false };
+        let rt = &mut meta.rt;
+        let ln = syntax::lean_name(&mut rt.host, n);
+        let f = fun(rt, "Leap.isBuiltinSimproc");
+        let r = env::call_io(rt, f, &[ln as u64, bx(0) as u64], "whether a simproc is builtin");
+        drop(meta);
+        unbx(r.unwrap_or_else(|Trap(t)| panic!("meta layer: isBuiltinSimproc: {t}"))) != 0
     }
 
     /// Whether the dependencies' Lean environment registers attribute `n` (Lean's `isAttribute`), and whether it is a
