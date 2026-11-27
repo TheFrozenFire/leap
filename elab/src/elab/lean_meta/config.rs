@@ -65,7 +65,7 @@ mod tests {
                             }
                             bytes[9] = transparency; bytes[10] = eta; bytes[14] = proj;
                             let expected = rt.call_ir(f, &[config as u64]).unwrap();
-                            assert_eq!(key_in(unsafe { Ref::from_raw(config) }), expected);
+                            assert_eq!(key_in(unsafe { Ref::from_raw(config).cast() }), expected);
                             dec(config);
                         }
                     }
