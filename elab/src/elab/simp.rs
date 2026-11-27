@@ -1226,9 +1226,7 @@ impl<C: Core> Elab<C> {
             for eqn in eqns {
                 let proof = LocalProof::Const(eqn);
                 let rfl = self.rfl_or_backward(self.m.info().defeq.contains(&eqn), false, proof);
-                let origin = super::simp_stats::Origin::decl(eqn);
                 if let Some(result) = self.try_theorem_with_arity(ctx, e, proof, false, rfl, RewriteArity::TryExtra(eqn), &ThmLabel::decl(eqn))? {
-                    self.record_simp_theorem(ctx, origin);
                     if ctx.ground_trace == Some(true) {
                         self.capture_trace(GROUND_TRACE, &[TracePart::Text("unfolded, "), TracePart::Expr(e),
                             TracePart::Text(" => "), TracePart::Expr(result.expr)])?;
@@ -1419,10 +1417,6 @@ impl<C: Core> Elab<C> {
         self.m.set_transparency(T::Reducible);
         let r = self.try_theorem(ctx, e, LocalProof::Const(eq_def), false, false, extra, &ThmLabel::decl(eq_def));
         self.m.set_transparency(old);
-        // `Simp.tryTheorem?` records the theorem it rewrote with (`recordSimpTheorem`).
-        if let Ok(Some(_)) = &r {
-            self.record_simp_theorem(ctx, super::simp_stats::Origin::decl(eq_def));
-        }
         r
     }
 
@@ -2705,7 +2699,6 @@ impl<C: Core> Elab<C> {
                     if let Some(r) = self.try_theorem_with_arity(ctx, e, LocalProof::Const(proof), perm, rfl, arity, &label)? {
                         if backward_only { self.trace_backward_defeq(&o, e)?; }
                         self.record_unindexed_match(ctx, e, post, Some(set), i, &o, LocalProof::Const(proof))?;
-                        self.record_simp_theorem(ctx, o);
                         return Ok(Some(r));
                     }
                     if mvar_free && self.simp_last_unify_failed {
@@ -2726,7 +2719,6 @@ impl<C: Core> Elab<C> {
                     if let Some(r) = self.try_theorem_with_arity(ctx, e, proof, perm, rfl, arity, &label)? {
                         if backward_only { self.trace_backward_defeq(&origin, e)?; }
                         self.record_unindexed_match(ctx, e, post, None, i, &origin, proof)?;
-                        self.record_simp_theorem(ctx, origin);
                         return Ok(Some(r));
                     }
                 }
@@ -2833,6 +2825,8 @@ impl<C: Core> Elab<C> {
         for a in extra_args {
             r = self.congr_fun_res(r, a)?;
         }
+        // `tryTheoremCore`'s `recordSimpTheorem` of the theorem it rewrote with.
+        self.record_simp_theorem(ctx, label.origin.clone());
         Ok(Some(r))
     }
 
