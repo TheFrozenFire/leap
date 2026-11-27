@@ -1167,3 +1167,102 @@ fn a_term_table_literal_requires_its_support_package_even_when_no_root_reaches_i
     assert!(error.to_string().contains("missing literal support"), "{error}");
     assert!(!reader_input.views.artifacts.contains_key(&module.index));
 }
+
+fn declare_pinned_add(input: &mut Input) {
+    use crate::ingest::decode;
+    use crate::parse::{flag, uint};
+
+    let mut doc = crate::json::Document::default();
+    for line in include_str!("../nat_reference/v4.35.0.ndjson").lines().skip(1) {
+        let record = decode(&mut doc, line).unwrap();
+        let Some(v) = input.commit_term(record).unwrap() else { continue };
+        if let Some(block) = v.get("inductive") {
+            let make_signature = |d| {
+                let d = input.base_decl(d, Kind::Axiom).unwrap();
+                Signature {name: d.name, params: d.params, ty: d.ty}
+            };
+            let mut types = block.field("types").unwrap().elements().unwrap();
+            let Some(record) = types.next() else { continue };
+            let signature = make_signature(record);
+            if !["Nat", "PProd", "PUnit"].contains(&input.env.names[signature.name as usize].as_ref()) {
+                continue;
+            }
+            assert!(types.next().is_none());
+            let constructors = block.field("ctors").unwrap().elements().unwrap().map(|ctor| {
+                Constructor {
+                    signature: make_signature(ctor),
+                    fields: uint(ctor, "numFields").unwrap() as u32,
+                    unsafe_: flag(ctor, "isUnsafe").unwrap(),
+                }
+            }).collect();
+            input.declare(Declaration::Inductive(InductiveBlock {
+                params: uint(record, "numParams").unwrap() as u32,
+                types: vec![Inductive {
+                    signature,
+                    indices: uint(record, "numIndices").unwrap() as u32,
+                    constructors,
+                    unsafe_: flag(record, "isUnsafe").unwrap(),
+                }],
+            })).unwrap();
+        } else if let Some(definition) = v.get("def") {
+            let d = input.base_decl(definition, Kind::Axiom).unwrap();
+            if !["Nat.add", "Nat.add._f", "Nat.add.match_1", "Nat.below", "Nat.brecOn",
+                "Nat.brecOn.go", "Nat.casesOn"].contains(&input.env.names[d.name as usize].as_ref()) {
+                continue;
+            }
+            let value = input.expr(definition.field("value").unwrap()).unwrap();
+            let hint = definition.field("hints").unwrap();
+            let hints = match hint.as_str().ok().as_deref() {
+                Some("abbrev") => Hints::Abbrev,
+                Some("opaque") => Hints::Opaque,
+                _ => Hints::Regular(uint(hint, "regular").unwrap() as u32),
+            };
+            assert_eq!(definition.field("safety").unwrap().as_str().unwrap().as_ref(), "safe");
+            input.declare(Declaration::Definition {
+                signature: Signature {name: d.name, params: d.params, ty: d.ty},
+                value,
+                hints,
+                safety: Safety::Safe,
+            }).unwrap();
+        }
+    }
+    input.flush().unwrap();
+}
+
+#[test]
+fn pinned_nat_add_authorizes_with_its_helper_under_a_copy_name() {
+    let unrelated = module(1, "OtherArithmetic", &[]);
+    let pinned = module(2, "PinnedArithmetic", &[]);
+    let mut other = input();
+    let other_checkpoint = begin(&mut other, &unrelated);
+    let prop = other.t.node(Node::Sort(0));
+    axiom(&mut other, "Nat.add._f", prop);
+    let other_section = other
+        .commit_module_artifact(other_checkpoint, &unrelated, Provenance::Source)
+        .unwrap();
+
+    let mut writer = input();
+    let checkpoint = begin(&mut writer, &pinned);
+    declare_pinned_add(&mut writer);
+    let writer_add = writer.env.name_map["Nat.add"];
+    assert!(crate::native::authorized(&writer.t, &writer.env, writer_add));
+    let section = writer
+        .commit_module_artifact(checkpoint, &pinned, Provenance::Source)
+        .unwrap();
+
+    let mut control = input();
+    let _ = control.env.name("unrelatedHandlePadding");
+    import(&mut control, &pinned, &section);
+    let control_add = control.env.name_map["Nat.add"];
+    assert_ne!(control_add, writer_add);
+    assert!(crate::native::authorized(&control.t, &control.env, control_add));
+
+    let mut receiver = input();
+    let _ = receiver.env.name("unrelatedHandlePadding");
+    import(&mut receiver, &unrelated, &other_section);
+    import(&mut receiver, &pinned, &section);
+    let receiver_add = receiver.env.name_map["Nat.add"];
+    let copy = receiver.env.name_map["Nat.add._f._leap_copy.#1"];
+    assert!(matches!(receiver.env.get(copy).unwrap().kind, Kind::Definition { .. }));
+    assert!(crate::native::authorized(&receiver.t, &receiver.env, receiver_add));
+}

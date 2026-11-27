@@ -2,7 +2,7 @@
 //! Each reference is data from one Lean release's Init export. It is not another
 //! checker, an executable oracle, a list of accepted input hashes, or an axiom.
 use crate::{
-    env::{Decl, Environment, Hints, Kind, Rule},
+    env::{Decl, Environment, Hints, Kind, NameKey, Rule},
     parse::{Input, flag, uint},
     term::*,
 };
@@ -178,7 +178,8 @@ struct Match<'a> {
     actual: &'a Terms,
     env: &'a Environment,
     reference: &'a Reference,
-    dependencies: Vec<Name>,
+    /// The reference constants met, each with the actual constant in its place.
+    dependencies: Vec<(Name, Name)>,
     expressions: FxHashSet<(Expr, Expr)>,
     levels: FxHashSet<(Level, Level)>,
     params: &'a [Name],
@@ -186,8 +187,7 @@ struct Match<'a> {
 }
 impl Match<'_> {
     fn name(&self, actual: Name, expected: Name) -> bool {
-        self.env
-            .same_name(actual, &self.reference.input.env, expected)
+        same_name_modulo_copy(self.env, actual, &self.reference.input.env, expected)
     }
     fn level(&mut self, actual: Level, expected: Level) -> bool {
         if !self.levels.insert((actual, expected)) {
@@ -226,7 +226,7 @@ impl Match<'_> {
             (Node::Bound(a), Node::Bound(b)) => a == b,
             (Node::Sort(a), Node::Sort(b)) => self.level(*a, *b),
             (Node::Const(a, us), Node::Const(b, vs)) => {
-                self.dependencies.push(*b);
+                self.dependencies.push((*b, *a));
                 if !self.name(*a, *b) || us.len() != vs.len() {
                     return false;
                 }
@@ -244,12 +244,15 @@ impl Match<'_> {
                 self.expr(*a, *d) && self.expr(*b, *e) && self.expr(*c, *f)
             }
             (Node::Proj(a, i, x), Node::Proj(b, j, y)) => {
-                self.dependencies.push(*b);
+                self.dependencies.push((*b, *a));
                 self.name(*a, *b) && i == j && self.expr(*x, *y)
             }
             (Node::Nat(a), Node::Nat(b)) => {
                 if let Some(&n) = self.reference.input.env.name_map.get("Nat") {
-                    self.dependencies.push(n);
+                    let Some(&actual) = self.env.name_map.get("Nat") else {
+                        return false;
+                    };
+                    self.dependencies.push((n, actual));
                 }
                 a == b
             }
@@ -360,16 +363,24 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> b
     if !env.same_name(name, &reference.input.env, root) {
         return false;
     }
-    let mut todo = vec![root];
+    // Each reference declaration is visited with the actual declaration in its
+    // place: the constant the actual term has where the reference has it, so
+    // that a package member installed under a copy name is still found. Group
+    // members no term reaches are looked up by name.
+    let mut todo = vec![(root, Some(name))];
     let mut visited = FxHashSet::default();
-    while let Some(n) = todo.pop() {
-        if !visited.insert(n) {
+    while let Some((n, paired)) = todo.pop() {
+        let actual_name = match paired {
+            Some(a) => a,
+            None => match env.name_map.get(&reference.input.env.names[n as usize]) {
+                Some(&a) => a,
+                None => return false,
+            },
+        };
+        if !visited.insert((n, actual_name)) {
             continue;
         }
         let Some(expected) = reference.declarations.get(&n) else {
-            return false;
-        };
-        let Some(&actual_name) = env.name_map.get(&reference.input.env.names[n as usize]) else {
             return false;
         };
         let Some(actual) = env.decls.get(&actual_name) else {
@@ -394,12 +405,30 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> b
         {
             return false;
         }
-        todo.extend(matcher.dependencies);
+        todo.extend(matcher.dependencies.into_iter().map(|(b, a)| (b, Some(a))));
         if let Some(group) = reference.group.get(&n) {
-            todo.extend(group);
+            todo.extend(group.iter().filter(|&&g| g != n).map(|&g| (g, None)));
         }
     }
     true
+}
+
+/// Whether name `n` of `env` is name `m` of `other` once the copy components
+/// `._leap_copy.k` that module views mint for repeated declarations are
+/// dropped from `n`. Only `Input::declaration_name` makes that component.
+fn same_name_modulo_copy(env: &Environment, n: Name, other: &Environment, m: Name) -> bool {
+    if let NameKey::Num(p, _) = &env.name_keys[n as usize]
+        && let NameKey::Str(q, s) = &env.name_keys[*p as usize]
+        && s.as_ref() == crate::parse::COPY
+    {
+        return same_name_modulo_copy(env, *q, other, m);
+    }
+    match (&env.name_keys[n as usize], &other.name_keys[m as usize]) {
+        (NameKey::Root, NameKey::Root) => true,
+        (NameKey::Str(p, a), NameKey::Str(q, b)) => a == b && same_name_modulo_copy(env, *p, other, *q),
+        (NameKey::Num(p, a), NameKey::Num(q, b)) => a == b && same_name_modulo_copy(env, *p, other, *q),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -441,6 +470,31 @@ mod tests {
         }
     }
     #[test]
+    fn copy_names_compare_as_their_display_names() {
+        let mut actual = Input::new(NonZeroUsize::MIN);
+        let mut reference = Input::new(NonZeroUsize::MIN);
+        let name = |env: &mut Environment, parts: &[&str], copy: Option<u64>| {
+            let mut n = 0;
+            for part in parts {
+                n = env.str_name(n, part);
+            }
+            if let Some(k) = copy {
+                let marker = env.str_name(n, crate::parse::COPY);
+                n = env.num_name(marker, k.into());
+            }
+            n
+        };
+        let helper = name(&mut reference.env, &["Nat", "add", "_f"], None);
+        let copy = name(&mut actual.env, &["Nat", "add", "_f"], Some(1));
+        let other = name(&mut actual.env, &["Nat", "add", "_g"], Some(1));
+        let plain = name(&mut actual.env, &["Nat", "add", "_f"], None);
+        assert!(same_name_modulo_copy(&actual.env, copy, &reference.env, helper));
+        assert!(same_name_modulo_copy(&actual.env, plain, &reference.env, helper));
+        assert!(!same_name_modulo_copy(&actual.env, other, &reference.env, helper));
+        let reference_copy = name(&mut reference.env, &["Nat", "add", "_f"], Some(1));
+        assert!(!same_name_modulo_copy(&actual.env, plain, &reference.env, reference_copy));
+    }
+    #[test]
     fn shift_left_authorizes_without_certificate_support() {
         for source in REFERENCES {
             let mut reference = Reference::load(source);
@@ -472,7 +526,7 @@ mod tests {
                 };
                 assert!(matcher.expr(decl.ty, decl.ty));
                 assert!(matcher.kind(&decl.kind, &decl.kind));
-                todo.extend(matcher.dependencies);
+                todo.extend(matcher.dependencies.iter().map(|&(b, _)| b));
                 todo.extend(&reference.group[&n]);
             }
             actual.decls = std::sync::Arc::new(actual.decls.iter()
