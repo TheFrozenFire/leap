@@ -5,10 +5,10 @@
 //!   toolchain's base dependency set with no stock input (`build --plan`). The modules' messages print as Lake prints
 //!   them; the exit status is 1 when a module failed. Once the user's cache has every module of the workspace's other
 //!   packages, their set over the base set is built over instead ([`Workspace::dependency_set`]). The built modules
-//!   and the set built over make the workspace's set, `.lake/leap/set`. An executable target also gets its file, which runs its root's `main` from the workspace's set
-//!   with its arguments ([`run_main`]).
-//! - `leap exe NAME [ARG…]`: executable NAME built and its root's `main` run from the workspace's set with ARG…: the
-//!   program's output, then its exit status.
+//!   and the set built over make the workspace's set, `.lake/leap/set`. An executable target also gets its file, a
+//!   program executable (`crate::launch`) that runs its root's `main` from the workspace's set with its arguments.
+//! - `leap exe NAME [ARG…]`: executable NAME built, its file written and run with ARG…: the program's output, then its
+//!   exit status.
 //! - `leap lean FILE`: the workspace module whose source is FILE built, its messages printed.
 //!
 //! `-d DIR` before the command names the workspace's directory, the current directory otherwise. The toolchain is
@@ -38,7 +38,7 @@ pub fn main(args: &[String]) -> i32 {
             let failed = report(&ws, &plan, &out);
             if !failed {
                 for exe in plan.targets.iter().filter_map(|t| t.exe.as_ref()) {
-                    ws.launcher(exe, &plan);
+                    ws.launcher(exe);
                 }
             }
             if failed { 1 } else { 0 }
@@ -48,7 +48,8 @@ pub fn main(args: &[String]) -> i32 {
             let Some(exe) = plan.targets[0].exe.as_ref() else { fail(&format!("`{name}` is not an executable")) };
             let out = ws.build(&plan, &[exe.root.clone()]);
             if report(&ws, &plan, &out) { return 1; }
-            run_main(&ws.set(), &exe.root, rest)
+            ws.launcher(exe);
+            crate::launch::run_program(&ws.dir.join(&exe.file), rest)
         }
         [cmd, file] if cmd == "lean" => {
             let module = module_of(Path::new(file));
@@ -58,6 +59,18 @@ pub fn main(args: &[String]) -> i32 {
         }
         _ => fail("expected `build [TARGET…]`, `exe NAME [ARG…]` or `lean FILE`"),
     }
+}
+
+/// elan's directory name of [`TOOLCHAIN`] (`leanprover/lean4:v4.35.0` is `leanprover--lean4---v4.35.0`).
+fn toolchain_name() -> String {
+    TOOLCHAIN.replace(':', "---").replace('/', "--")
+}
+
+/// The toolchain's base dependency set, installed for leap: `~/.cache/leap/toolchains/NAME`, NAME [`toolchain_name`].
+pub(crate) fn toolchain_set() -> PathBuf {
+    let base = crate::elab::lean_meta::cache_dir().join("toolchains").join(toolchain_name());
+    if !base.join("modules.txt").is_file() { fail(&format!("no base dependency set for {TOOLCHAIN} at {}", base.display())); }
+    base
 }
 
 fn fail(message: &str) -> ! {
@@ -92,13 +105,10 @@ struct Workspace {
 
 impl Workspace {
     fn new(dir: PathBuf) -> Workspace {
-        // elan's directory name of a toolchain (`leanprover/lean4:v4.35.0` is `leanprover--lean4---v4.35.0`).
-        let name = TOOLCHAIN.replace(':', "---").replace('/', "--");
         let elan = std::env::var_os("ELAN_HOME").map_or_else(|| PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".elan"), PathBuf::from);
-        let prefix = elan.join("toolchains").join(&name);
+        let prefix = elan.join("toolchains").join(toolchain_name());
         if !prefix.is_dir() { fail(&format!("toolchain {TOOLCHAIN} is not installed at {}", prefix.display())); }
-        let base = crate::elab::lean_meta::cache_dir().join("toolchains").join(&name);
-        if !base.join("modules.txt").is_file() { fail(&format!("no base dependency set for {TOOLCHAIN} at {}", base.display())); }
+        let base = toolchain_set();
         let state = dir.join(".lake/leap");
         std::fs::create_dir_all(&state).unwrap_or_else(|e| fail(&format!("{}: {e}", state.display())));
         Workspace { dir, prefix, base, state }
@@ -168,19 +178,15 @@ impl Workspace {
         self.state.join("set")
     }
 
-    /// The executable `exe`'s file: it runs the root's `main` from the workspace's set with its arguments.
-    fn launcher(&self, exe: &crate::build::plan::Exe, plan: &Plan) {
-        use std::os::unix::fs::PermissionsExt;
-        let name = plan.targets.iter().find(|t| t.exe.as_ref().is_some_and(|e| e.root == exe.root)).expect("the executable's target").target.clone();
-        let file = self.dir.join(&exe.file);
-        let quote = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
-        // This binary, run as `leap`.
-        let leap = std::env::current_exe().expect("this executable");
-        let script = format!("#!/usr/bin/env bash\nexec {} run-main {} {} \"$@\"\n", quote(&leap.display().to_string()),
-            quote(&self.set().display().to_string()), quote(&exe.root));
-        std::fs::create_dir_all(file.parent().expect("the executable's directory")).expect("create the executable's directory");
-        std::fs::write(&file, script).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("make the executable executable");
+    /// The executable `exe`'s file: a program executable (`crate::launch`) that runs the root's `main` from the
+    /// workspace's set with its arguments, on the toolchain's base set.
+    fn launcher(&self, exe: &crate::build::plan::Exe) {
+        let modules = std::fs::read_to_string(self.set().join("modules.txt"))
+            .unwrap_or_else(|e| fail(&format!("{}: {e}", self.set().join("modules.txt").display())));
+        let toolchain = crate::build::deps::DependencySet::load(&self.base);
+        let runtime = std::env::current_exe().expect("this executable").display().to_string();
+        crate::launch::write_executable(&self.dir.join(&exe.file), &crate::launch::Payload {
+            runtime, toolchain: crate::artifact::hex(&toolchain.key()), root: exe.root.clone(), modules });
     }
 }
 
@@ -265,10 +271,10 @@ fn built_modules(out: &Path) -> Vec<(String, crate::artifact::Hash)> {
     }).collect()
 }
 
-/// `leap-elab run-main SET MODULE [ARG…]`: module MODULE's `main` run from the dependency set SET with the arguments
-/// ARG…, as its executable runs: the build of a module that imports MODULE alone over SET runs it (`--run-main`), MODULE
-/// from its artifact. The program's output, then its exit status; standard input is the program's.
-pub fn run_main(set: &Path, module: &str, args: &[String]) -> i32 {
+/// Module `module`'s `main` run from the dependency set `set` with the arguments `args`, as its executable `app` runs
+/// (`IO.appPath`): the build of a module that imports `module` alone over `set` runs it (`--run-main`), `module` from
+/// its artifact. The program's output, then its exit status; standard input is the program's.
+pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path) -> i32 {
     let dir = std::env::temp_dir().join(format!("leap-run-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create the run's directory");
     // The program's module, named apart from every workspace's (`Leap` names leap's own).
@@ -281,7 +287,8 @@ pub fn run_main(set: &Path, module: &str, args: &[String]) -> i32 {
     std::fs::write(dir.join("plan.json"), plan.to_string()).expect("write the run's plan");
     let out = dir.join("build");
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
-    build.arg("build").arg("--plan").arg(dir.join("plan.json")).arg(set).arg(&out).arg("Leap.RunMain").arg("--run-main").args(args);
+    build.arg("build").arg("--plan").arg(dir.join("plan.json")).arg(set).arg(&out).arg("Leap.RunMain").arg("--app-path").arg(app)
+        .arg("--run-main").args(args);
     quiet_build(build.stdin(Stdio::inherit()), &out, &dir.join("build.log"));
     let row: serde_json::Value = serde_json::from_str(std::fs::read_to_string(out.join("status.jsonl")).expect("the run's status").trim())
         .expect("the run's status row");

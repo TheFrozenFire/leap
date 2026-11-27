@@ -72,7 +72,7 @@ impl Inputs {
 }
 
 /// What follows a build's OUT argument: `--parser-bootstrap SET`, `--lake-workspace DIR`, `--toolchain`,
-/// `--header-references`, the modules to build, and last `--run-main ARG…`.
+/// `--header-references`, the modules to build, `--app-path FILE`, and last `--run-main ARG…`.
 pub struct Targets<'a> {
     pub only: Vec<String>,
     /// The artifact set used to bootstrap the parser for a build of Lean core.
@@ -89,10 +89,13 @@ pub struct Targets<'a> {
     /// shell arguments ARG… as `lean --run` runs it, its output (standard output and error) in OUT/MODULE.run and its
     /// exit code in OUT/MODULE.run-exit.
     pub run_main: Option<&'a [String]>,
+    /// `--app-path FILE`: the program `--run-main` runs is the executable FILE (`IO.appPath`), not a script that runs
+    /// this build again.
+    pub app_path: Option<&'a std::path::Path>,
 }
 
 pub fn targets(rest: &[String]) -> Targets<'_> {
-    let mut t = Targets { only: Vec::new(), parser_bootstrap: None, lake_workspace: None, toolchain: false, header_references: false, run_main: None };
+    let mut t = Targets { only: Vec::new(), parser_bootstrap: None, lake_workspace: None, toolchain: false, header_references: false, run_main: None, app_path: None };
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
@@ -100,10 +103,12 @@ pub fn targets(rest: &[String]) -> Targets<'_> {
             "--lake-workspace" => { t.lake_workspace = Some(std::path::Path::new(&rest[i + 1])); i += 2; }
             "--toolchain" => { t.toolchain = true; i += 1; }
             "--header-references" => { t.header_references = true; i += 1; }
+            "--app-path" => { t.app_path = Some(std::path::Path::new(&rest[i + 1])); i += 2; }
             "--run-main" => { t.run_main = Some(&rest[i + 1..]); break; }
             _ => { t.only.push(rest[i].clone()); i += 1; }
         }
     }
     assert!(t.run_main.is_none() || t.only.len() == 1, "--run-main runs the main of the single module named");
+    assert!(t.app_path.is_none() || t.run_main.is_some(), "--app-path names the executable of `--run-main`'s program");
     t
 }
