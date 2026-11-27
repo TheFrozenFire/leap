@@ -429,7 +429,10 @@ impl<C: Core> Elab<C> {
         let name = ident.ident_name().unwrap();
         let carried = self.do_local(name)?;
         let carried_id = self.m.fvar_id(carried);
+        // `let_expr`'s `instantiateMVarsIfMVarApp`: a type whose head is a metavariable is instantiated first.
         let ty = self.m.fdecl(carried_id).ty;
+        let (head, _) = self.m.st_ref().app_args(ty);
+        let ty = if matches!(self.m.st_ref().get(head), E::MVar(_)) { self.m.instantiate_mvars(ty) } else { ty };
         let erased = self.m.n("Erased");
         if !self.m.st_ref().is_app_of(ty, erased, 1) {
             return self.throw_msg(crate::md!["the carried binding of erased variable `", MsgData::Name(name), "` has type", MsgData::Indent(ty), "\ninstead of an `Erased` type"]);

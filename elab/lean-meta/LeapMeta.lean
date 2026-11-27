@@ -820,6 +820,39 @@ def addMVarErrorInfos (s : Term.State) (infos : Array Term.MVarErrorInfo) (argNa
     mvarErrorInfos := infos.foldl (fun l i => i :: l) s.mvarErrorInfos
     mvarArgNames := argNames.foldl (fun m (e, n) => m.insert e.mvarId! n) s.mvarArgNames }
 
+/-- A `let rec` function the native term elaborator registered (its `registerLetRecsToLift`): its attribute instances
+and its `Termination.suffix` as written, the number of parameters its value takes after the `:`. -/
+structure NativeLetRec where
+  ref : Syntax
+  fvar : Expr
+  attrs : Array Syntax
+  shortDeclName : Name
+  declName : Name
+  parentName? : Option Name
+  lctx : LocalContext
+  localInstances : LocalInstances
+  type : Expr
+  val : Expr
+  mvar : Expr
+  termination : Syntax
+  extraParams : Nat
+  binders : Syntax
+  docString? : Option Syntax
+
+/-- The `let rec` blocks `blocks` the native term elaborator registered as Lean code's `elabTerm` ran it, in
+registration order, in the term state, as `registerLetRecsToLift` adds them there for the caller's `elabMutualDef`. -/
+def registerNativeLetRecs (blocks : Array (Array NativeLetRec)) : TermElabM Unit := do
+  for block in blocks do
+    let toLift ← block.mapM fun r => do
+      let termination ← elabTerminationHints ⟨r.termination⟩
+      return ({
+        ref := r.ref, fvarId := r.fvar.fvarId!, attrs := ← r.attrs.mapM elabAttr, shortDeclName := r.shortDeclName
+        declName := r.declName, parentName? := r.parentName?, lctx := r.lctx, localInstances := r.localInstances
+        type := r.type, val := r.val, mvarId := r.mvar.mvarId!
+        termination := { termination with extraParams := r.extraParams }, binders := r.binders
+        docString? := r.docString?.map (⟨·⟩) } : Term.LetRecToLift)
+    modify fun s => { s with letRecsToLift := toLift.toList ++ s.letRecsToLift }
+
 def mvarErrorHole (mvar : Expr) (ref : Syntax) : Term.MVarErrorInfo :=
   { mvarId := mvar.mvarId!, ref, kind := .hole }
 
@@ -2705,7 +2738,8 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name]
+      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name,
+      Meta.coeDeclAttr.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -2918,8 +2952,7 @@ unsafe def addLocalReducibilityEntry (env : Environment) (entries : Array Record
       pure e
   return (reducibilityExtraExt.addLocalEntry env entry, reducibilityExtraExt.ext.toEnvExtension.idx)
 
-/-- Declaration `n` in a tag extension: `meta` (0), `noncomputable` (1), an auxiliary recursor (2), a constructor
-eliminator (3, `sparseCasesOnExt`), matcher-like (4), `defeq` (5) or `backward_defeq` (6). -/
+/-- Declaration `n` in a tag extension, in the order of the native bridge's `TAGS`. -/
 unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
   let ext := match kind with
     | 0 => metaExtName
@@ -2934,6 +2967,7 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 9 => Elab.Term.elabAsElim.ext.name
     | 10 => matchPatternAttr.ext.name
     | 11 => Elab.Term.elabWithoutExpectedTypeAttr.ext.name
+    | 13 => Meta.coeDeclAttr.ext.name
     | _ => Meta.recExt.name
   return #[recordEntry ext n]
 
@@ -3345,7 +3379,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
         out := out.push (record [("sparseCasesOn", nameToJson n), ("indName", nameToJson info.indName),
           ("majorPos", info.majorPos), ("arity", info.arity), ("ctors", toJson (info.insterestingCtors.map nameToJson))], entries)
   for (ext, key) in [(Elab.Term.elabAsElim.ext, "elabAsElim"),
-      (Elab.Term.elabWithoutExpectedTypeAttr.ext, "elabWithoutExpectedType")] do
+      (Elab.Term.elabWithoutExpectedTypeAttr.ext, "elabWithoutExpectedType"), (Meta.coeDeclAttr.ext, "coeDecl")] do
     if changed.contains ext.name then
       let old := ext.getState env₀
       for n in (ext.getState env).toList do
