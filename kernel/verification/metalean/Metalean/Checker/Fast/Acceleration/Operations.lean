@@ -164,10 +164,10 @@ theorem RedSpec.succArg {G : FCtx} {p : Nat} {I : FInductive} {x y : FExpr}
   obtain rfl : ps₁ = ![] := funext nofun
   obtain rfl : fds₁ = ![] := funext nofun
   have hty : ∀ f : Fin (Nat.sig.ctors 0 1).nrecFields,
-      ((((E.get ηNat).block.ctors 0 1).recursive f).instantiatedType ηNat ![] ![]
+      ((((E.get ηNat).block.ctors 0 1).recursive f).instantiatedType (E.get ηNat).block ηNat ![] ![]
         (Fin.append ![] ![]) : Expr ζ ℓ n) = Expr.nat ηNat := fun ⟨0, _⟩ => by
-    simp [RecField.instantiatedType, RecField.instantiatedTelescope, Matrix.empty_eq,
-      Expr.nat]
+    simp [RecField.instantiatedType, RecField.instantiatedTelescope, Inductive.sortType,
+      Matrix.empty_eq, Expr.nat]
   have hx : E[Γ] ⊢ recFds' ⟨0, by decide⟩ : Expr.nat ηNat := by
     have h₀ := (hrecTy ⟨0, by decide⟩).right
     rw [hty ⟨0, by decide⟩] at h₀

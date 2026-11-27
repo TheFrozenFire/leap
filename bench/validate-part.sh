@@ -26,7 +26,7 @@
 #                   free lists' integrity checked where cells are freed and taken, native code's inline allocation
 #                   included): OUT/heap-check/P, heap-check/P.log, and heap-check/P.report when the run reported a double
 #                   free or a write to a freed cell (it aborts the build) or a segmentation fault in the meta layer
-#   selfhost [TEST...] the toolchain leap builds itself (deps/ours with LeapMeta built over it, LEAP_TOOLCHAIN), and over
+#   selfhost [TEST...] the toolchain leap builds itself (deps/leap/DIR, leapmeta-key.py's, LEAP_TOOLCHAIN), and over
 #                   it the Lean-test sample TESTs and Lean core's guard modules: OUT/selfhost/{tests,core}, or
 #                   OUT/selfhost/report when the toolchain did not build.
 #   interp          the interpreter as the reference tier: Aeneas's verification lines and the file build of Aeneas's
@@ -181,33 +181,32 @@ PY
     fi
     ;;
   selfhost)
-    # The toolchain leap builds itself: our Lean core and Lean (the published deps/ours) with LeapMeta built over them,
-    # whose artifacts, IR included, the runtime and the native library take every toolchain module from
-    # (LEAP_TOOLCHAIN); over it, the Lean-test sample (TESTs) and Lean core's guard modules. Reported, not among the items.
+    # The complete toolchain from this run's pinned data supplies the runtime and the parser bootstrap.
     d=$out/selfhost
     rm -rf "$d"
     mkdir -p "$d"
-    if [ ! -s "$s/deps/ours/format" ]; then
-      echo "no published set of our own Lean core (deps/ours)" > "$d/report"
+    # The set of this checkout's LeapMeta and artifact format (leapmeta-key.py dir).
+    name=$(python3 -B "$tree/bench/remote/leapmeta-key.py" dir "$(git -C "$tree" rev-parse HEAD)")
+    [[ $name =~ ^[0-9a-f]{64}$ ]]
+    set=$s/deps/leap/$name
+    if [ ! -s "$set/format" ]; then
+      echo "no published artifact toolchain for this checkout ($set)" > "$d/report"
       exit 0
     fi
-    LEAP_TOOLCHAIN=$s/deps/ours python3 -B "$tree/bench/file-build/dependencies.py" --deps "$s/deps/ours" "$d/leapmeta" leapmeta > "$d/leapmeta.log" 2>&1 || true
-    if [ ! -s "$d/leapmeta/set/format" ]; then
-      echo "LeapMeta's set over deps/ours did not build (leapmeta.log)" > "$d/report"
-      exit 0
-    fi
-    export LEAP_TOOLCHAIN=$d/leapmeta/set
+    export LEAP_TOOLCHAIN=$set
     if ! (cd "$tree/elab" && ./native.sh "$bin") > "$d/native.log" 2>&1; then
       echo "the native library did not build from the set (native.log)" > "$d/report"
       exit 0
     fi
-    # The Lean tests build over SCRATCH/deps/lean: a view of the shared data whose deps/lean is the set.
+    # Both Lean test runners use the same toolchain's declarations as the runtime.
     view=$(mktemp -d)
     trap 'rm -rf "$view"' EXIT
     for e in "$s"/*; do [ "${e##*/}" = deps ] || ln -s "$e" "$view/"; done
     mkdir "$view/deps"
-    for e in "$s"/deps/*; do [ "${e##*/}" = lean ] || ln -s "$e" "$view/deps/"; done
-    ln -s "$LEAP_TOOLCHAIN" "$view/deps/lean"
+    for e in "$s"/deps/*; do
+      case ${e##*/} in lean|ours) ;; *) ln -s "$e" "$view/deps/" ;; esac
+    done
+    for name in lean ours; do ln -s "$LEAP_TOOLCHAIN" "$view/deps/$name"; done
     SCRATCH=$view python3 -B "$tree/bench/lean-tests/run.py" build "$d/tests" 0/1 "$@" > "$d/tests.log" 2>&1 || true
     mapfile -t core < <(grep -v '^#' "$tree/bench/file-build/core-guards.txt")
     python3 -B "$tree/bench/file-build/dependencies.py" "$d/core" core "${core[@]}" > "$d/core.log" 2>&1 || true

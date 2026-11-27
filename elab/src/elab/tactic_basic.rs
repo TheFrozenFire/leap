@@ -749,84 +749,6 @@ impl<C: Core> Elab<C> {
         Ok(self.m.instantiate_mvars(t))
     }
 
-    /// Mathlib's `apply t at h`: `t`'s binders as metavariables up to the first whose type is `h`'s
-    /// (`forallMetaTelescopeReducingUntilDefEq`), the unassigned instance arguments synthesized where
-    /// they can be, then `note h := t ms h` with the old `h` cleared where possible; the other
-    /// metavariables are new goals.
-    pub(super) fn tac_apply_at(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let g = self.main_goal_pub(goals)?;
-        self.goal_type(g);
-        let new = self.with_synthesize(|me| {
-            let f = me.elab_term_for_apply(&stx.arg(1), super::Postpone::Yes)?;
-            let Some(n) = stx.arg(3).ident_name() else { return err("apply at: hypothesis expected") };
-            let Some((hx, fs)) = me.resolve_local(n) else { return err("apply at: unknown hypothesis") };
-            if !fs.is_empty() {
-                return err("apply at: unknown hypothesis");
-            }
-            let hid = me.m.fvar_id(hx);
-            let (hname, hty) = (me.m.local_name(me.m.lctx(), hid), me.m.fdecl(hid).ty);
-            let mut t = me.m.infer(f)?;
-            let mut ms = Vec::new();
-            let mut bis = Vec::new();
-            loop {
-                let (m1, b1, rest) = me.meta_telescope(t, 1)?;
-                if m1.len() != 1 {
-                    return err("apply at: the hypothesis is no argument of the term");
-                }
-                ms.push(m1[0]);
-                bis.push(b1[0]);
-                t = rest;
-                let mt = me.m.infer(m1[0])?;
-                if me.m.is_def_eq(mt, hty)? {
-                    break;
-                }
-            }
-            for (&m, &b) in ms.iter().zip(&bis) {
-                if b == BI::Inst && !me.m.is_assigned(me.mvar_id(m)) {
-                    let ty = me.m.infer(m)?;
-                    if let Ok(Some(v)) = me.m.synth_instance(ty) {
-                        me.m.is_def_eq(m, v)?;
-                    }
-                }
-            }
-            let mut args = ms[..ms.len() - 1].to_vec();
-            args.push(hx);
-            let v = me.m.st().apps(f, &args);
-            let vt = me.m.infer(v)?;
-            let vt = me.m.instantiate_mvars(vt);
-            let g2 = me.assert_hyp(g, hname, vt, v)?;
-            let (_, g3) = me.intro_n(g2, 1, &[hname], false, true)?;
-            let g4 = me.try_clear(g3, hid);
-            let mut new = vec![g4];
-            new.extend(ms[..ms.len() - 1].iter().map(|&m| me.mvar_id(m)));
-            Ok(new)
-        })?;
-        let new: Goals = new.into_iter().filter(|&m| !self.m.is_assigned(m)).collect();
-        goals.splice(0..1, new);
-        Ok(())
-    }
-
-    /// Mathlib's `beta_reduce (at loc)?` (`runDefEqTactic` with `Core.betaReduce`, no defeq
-    /// check): every head beta redex reduced, in the target or the hypotheses.
-    pub(super) fn tac_beta_reduce(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        self.with_location(&self.expand_location(&stx.arg(1)), goals, |el, hyp, gs| {
-            let g = el.main_goal_pub(gs)?;
-            let t = match hyp { Some(x) => el.m.fdecl(x).ty, None => el.goal_type(g) };
-            let t = el.m.instantiate_mvars(t);
-            let new = beta_reduce_all(el.m.st(), t);
-            if new != t {
-                gs[0] = if let Some(x) = hyp {
-                    el.replace_local_defeq(g, x, new)?.1
-                } else {
-                    let ng = el.new_goal_of(g, new);
-                    el.m.assign(g, ng);
-                    el.mvar_id(ng)
-                };
-            }
-            Ok(())
-        }, |_, _| err("beta_reduce failed"))
-    }
-
     /// `by_cases h : p`: `open Classical in refine if h : p then ?pos else ?neg` (`classical_cases`).
     pub(super) fn tac_by_cases(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
@@ -1585,16 +1507,4 @@ impl<C: Core> Elab<C> {
         goals.splice(0..1, new);
         Ok(())
     }
-}
-
-/// Lean's `Core.betaReduce`: every subterm that is a head beta redex reduced, the result again.
-fn beta_reduce_all(st: &mut crate::env::Store, e: Expr) -> Expr {
-    st.replace(e, &mut |st, sub, _| {
-        if st.is_head_beta_target(sub) {
-            let h = st.head_beta(sub);
-            Some(beta_reduce_all(st, h))
-        } else {
-            None
-        }
-    })
 }

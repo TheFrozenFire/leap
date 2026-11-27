@@ -210,28 +210,35 @@ impl<C: Core> Elab<C> {
             return Ok(self.name_to_expr(n));
         }
         if k == kk.double_quoted_name {
-            // `realizeGlobalConstNoOverload`, `withoutExporting`: a quoted name may name what an exported body cannot.
+            // `elabDoubleQuotedName`: resolve the constant outside the exporting view.
             let id = stx.arg(2);
-            let n = id.ident_name().unwrap_or(Name::ANON);
+            let Some(n) = id.ident_name() else {
+                return self.with_ref(&id, |_| err("expected identifier"));
+            };
             let pres: Vec<Name> = id.pre().iter().filter_map(|p| match p {
                 crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
                 _ => None,
             }).collect();
             return self.with_exporting(false, |me| {
-                let mut cs: Vec<Name> = if pres.is_empty() {
-                    me.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?
+                let cs: Vec<Name> = if pres.is_empty() {
+                    me.with_ref(&id, |me| me.realize_global_name(n))?
                         .into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
                 } else {
                     pres
                 };
-                cs.retain(|&c| me.exists(c));
                 match cs[..] {
                     [c] => {
+                        me.add_const_info(&id, c);
                         me.record_extra_mod_use_from_decl(c, false)?;
                         Ok(me.name_to_expr(c))
                     }
                     [] => me.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n)))),
-                    _ => err(format!("ambiguous identifier {}", me.m.st().names.display(n))),
+                    _ => {
+                        let text = me.text(&id);
+                        let names = &me.m.st_ref().names;
+                        let choices: Vec<_> = cs.iter().map(|&c| names.display(c)).collect();
+                        me.with_ref(&id, |_| err(format!("ambiguous identifier `{text}`, possible interpretations: [{}]", choices.join(", "))))
+                    }
                 }
             });
         }
@@ -1454,7 +1461,7 @@ impl<C: Core> Elab<C> {
         let Some(fname) = self.m.st().const_name(f) else { return false };
         let Some(tname) = self.m.st().head_const(max) else { return false };
         let class = self.m.st().names.prefix(fname);
-        let Some(defs) = self.m.info().default_instances.get(&class).cloned() else { return false };
+        let defs = self.m.default_instances(class);
         if defs.len() <= 1 {
             return false;
         }

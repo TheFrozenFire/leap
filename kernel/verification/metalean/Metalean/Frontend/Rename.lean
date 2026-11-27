@@ -31,9 +31,13 @@ def rename? {m n : Nat} (ρ : Fin m → Option (Fin n)) : Expr ζ ℓ m → Opti
       (← Fin.mapM fun f => (fds f).rename? ρ)
       (← Fin.mapM fun r => (recFds r).rename? ρ))
   | .recr η s ls l ps ms mins is maj => do
+    let msL ← Fin.mapM fun t => (ms (.inl t)).rename? ρ
+    let msR ← Fin.mapM fun a => (ms (.inr a)).rename? ρ
+    let minsL ← Fin.mapM fun t => Fin.mapM fun c => (mins (.inl t) c).rename? ρ
+    let minsR ← Fin.mapM fun a => Fin.mapM fun c => (mins (.inr a) c).rename? ρ
     some (.recr η s ls l (← Fin.mapM fun p => (ps p).rename? ρ)
-      (← Fin.mapM fun t => (ms t).rename? ρ)
-      (← Fin.mapM fun t => Fin.mapM fun c => (mins t c).rename? ρ)
+      (Sum.elim msL msR)
+      (fun | .inl t => minsL t | .inr a => minsR a)
       (← Fin.mapM fun i => (is i).rename? ρ) (← maj.rename? ρ))
   | .quot η l α r => do some (.quot η l (← α.rename? ρ) (← r.rename? ρ))
   | .quotMk η l α r x => do

@@ -24,7 +24,7 @@ def nilDecl : Ctor ζ List.sig 0 List.nil.sig where
 
 def consDecl : Ctor ζ List.sig 0 List.cons.sig where
   ordinary _ := ⟨.var ⟨0, Nat.lt_of_lt_of_le Nat.one_pos (Nat.le_add_right _ _)⟩, .succ (.param 0)⟩
-  recursive | ⟨0, _⟩ => ⟨.nil, nofun⟩
+  recursive | ⟨0, _⟩ => ⟨.nil, nofun, nofun⟩
   targetIndices f := f.elim0
 
 /-- `List.{u} (α : Type u) : Type u` -/
@@ -35,6 +35,7 @@ def consDecl : Ctor ζ List.sig 0 List.cons.sig where
   ctors
     | ⟨0, _⟩, ⟨0, _⟩ => nilDecl
     | ⟨0, _⟩, ⟨1, _⟩ => consDecl
+  auxSorts a := Fin.elim0 a
 
 end List
 
@@ -64,16 +65,17 @@ theorem succ_congr {e₁ e₂ : Expr ζ ℓ n} :
     E[Γ] ⊢ Expr.succ η e₁ ≡ Expr.succ η e₂ : Expr.nat η := by
   intro he
   have hty : ∀ f : Fin (Nat.sig.ctors 0 1).nrecFields,
-      (((E.get η).block.ctors 0 1).recursive f).instantiatedType η ![] ![] (Fin.append ![] ![]) =
+      (((E.get η).block.ctors 0 1).recursive f).instantiatedType (E.get η).block η ![] ![] (Fin.append ![] ![]) =
         (Expr.nat η : Expr ζ ℓ n) := fun ⟨0, _⟩ => by
-    simp [RecField.instantiatedType, RecField.instantiatedTelescope, Matrix.empty_eq, Expr.nat]
+    simp [RecField.instantiatedType, RecField.instantiatedTelescope, Inductive.sortType,
+      Matrix.empty_eq, Expr.nat]
   have h := @Defeq.ctorDF ζ E ℓ n Γ Nat.sig η 0 1 ![] ![] ![] ![] ![] ![e₁] ![e₂] ![]
       ![(E.get η).block.level{(![] : Param 0 → Level ℓ)}]
     nofun nofun
     (fun ⟨0, _⟩ => by rw [hty]; exact he)
     nofun
     (fun ⟨0, _⟩ => by
-      change E[Γ] ⊢ (((E.get η).block.ctors 0 1).recursive ⟨0, _⟩).instantiatedType η ![] ![]
+      change E[Γ] ⊢ (((E.get η).block.ctors 0 1).recursive ⟨0, _⟩).instantiatedType (E.get η).block η ![] ![]
           (Fin.append ![] ![]) : _
       rw [hty]
       exact Expr.nat_typed)
@@ -126,12 +128,12 @@ theorem listCons_typed (hL : (E.get ηList).block = List.block)
     (fun ⟨0, _⟩ => by rw [hL]; simpa [Inductive.paramType] using char_typed hC)
     (fun ⟨0, _⟩ => by rw [hL]; simpa [List.consDecl] using hh)
     (fun ⟨0, _⟩ => by rw [hL]; simpa! [List.consDecl, RecField.instantiatedType,
-      RecField.instantiatedTelescope, RecField.instantiatedIndices, Matrix.empty_eq,
-      Fin.const_fin_one] using ht)
+      RecField.instantiatedTelescope, RecField.instantiatedIndices, Inductive.sortType,
+      Matrix.empty_eq, Fin.const_fin_one] using ht)
     (fun ⟨0, _⟩ => by rw [hL]; simpa [Ctor.ordinaryFieldExpr, List.consDecl] using char_typed hC)
     (fun ⟨0, _⟩ => by rw [hL]; simpa! [Ctor.recursiveFieldExpr, List.consDecl,
       RecField.instantiatedType, RecField.instantiatedTelescope, RecField.instantiatedIndices,
-      Matrix.empty_eq, Fin.const_fin_one] using list_typed hL hC)
+      Inductive.sortType, Matrix.empty_eq, Fin.const_fin_one] using list_typed hL hC)
     (by rw [hL]; simpa [Matrix.empty_eq] using list_typed hL hC)
   rw [hL] at h
   simpa [Matrix.empty_eq] using h

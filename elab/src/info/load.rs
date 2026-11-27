@@ -475,7 +475,7 @@ impl SimpSet {
 mod tests {
     use super::*;
 
-    /// A declaration that sees the entries of the modules listed.
+    /// The modules a declaration sees, in registration order.
     struct Sees(Vec<u32>);
 
     impl SeesEntry for Sees {
@@ -489,12 +489,16 @@ mod tests {
             rfl: false, scope: None, keys, module: 0 }
     }
 
-    /// The theorems the post tree's leaf at `keys` holds for `sees`, by priority.
+    /// The priorities at the post tree's leaf at `keys` in insertion order.
     fn leaf(info: &Info, set: Name, keys: &[Key], sees: &Sees) -> Vec<u32> {
         let view = info.simp_set(set, sees).expect("the set");
         let added = view.added_trie(true).expect("added theorems");
         let node = trie_leaf(added, keys).expect("the leaf");
-        added.vals(node).iter().filter_map(|&j| view.matched(view.added_from() + j)).map(|i| view.thm(i).prio).collect()
+        let rank = |t: SetThm| Some(sees.0.iter().position(|&m| m == t.module).map_or(0, |i| i as u32 + 1));
+        let mut found: Vec<_> = added.vals(node).iter()
+            .filter_map(|&j| view.matched(view.added_from() + j, rank)).collect();
+        found.sort_by_key(|&(_, _, rank)| rank);
+        found.into_iter().map(|(_, theorem, _)| theorem.prio).collect()
     }
 
     #[test]
@@ -551,8 +555,9 @@ mod tests {
             t.module = m;
             info.update_simp_set(set, None, t, add);
         }
-        assert_eq!(leaf(&info, set, &keys, &Sees(vec![0, 1, 2, 3])), vec![30, 15]);
-        assert_eq!(leaf(&info, set, &keys, &Sees(vec![0, 1, 2])), vec![20, 15]);
+        assert_eq!(leaf(&info, set, &keys, &Sees(vec![1, 0, 2, 3])), vec![30, 15]);
+        assert_eq!(leaf(&info, set, &keys, &Sees(vec![1, 0, 2])), vec![20, 15]);
+        assert_eq!(leaf(&info, set, &keys, &Sees(vec![3, 0, 2, 1])), vec![10, 15]);
         assert_eq!(leaf(&info, set, &keys, &Sees(vec![0, 2])), vec![15, 20]);
         assert_eq!(leaf(&info, set, &keys, &Sees(vec![0])), vec![15]);
     }
@@ -625,7 +630,7 @@ mod tests {
         let add = |s: &mut SimpSet, t| s.add_thm(None, t);
         info.update_simp_set(set, None, imported, add);
         info.update_simp_set(set, Some(1), thm(keys.clone(), true, 80), add);
-        let sees = Sees(vec![0, 4]);
+        let sees = Sees(vec![4, 0]);
         assert_eq!(leaf(&info, set, &keys, &sees), vec![80]);
         info.leave_local_simp_scope(1);
         assert_eq!(leaf(&info, set, &keys, &sees), vec![60]);
@@ -678,6 +683,7 @@ mod tests {
 impl Clone for Info {
     fn clone(&self) -> Self {
         Self {
+            view: self.view,
             big_lits: self.big_lits.clone(),
             simp_sets: self.simp_sets.clone(),
             simp_data: self.simp_data.clone(),
@@ -779,8 +785,11 @@ impl Info {
         info
     }
 
-    /// Go back to `saved`, a clone of this one, keeping the module views built since.
+    /// Go back to `saved`, a clone of this one, keeping the module views built since. `saved` must be a state of the
+    /// view this one materializes: its view fields hold its own view's entries, and another view's would bring that
+    /// view's instances, attributes and coercions into this one.
     pub(crate) fn restore(&mut self, saved: Self) {
+        assert!(saved.view == self.view, "restoring the environment of another module view: entries saved under one view would come back into another");
         let views = std::mem::take(&mut self.views);
         *self = saved;
         self.views = views;

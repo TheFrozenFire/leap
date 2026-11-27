@@ -27,7 +27,6 @@ pub mod deriving;
 mod deprecated_syntax;
 mod deriving_stx;
 pub mod do_elab;
-pub mod dep_rw;
 pub mod elim;
 pub mod eqn_proofs;
 mod match_cond_eq;
@@ -461,6 +460,8 @@ pub struct Elab<C: Core> {
     /// at the first syntax step after the module begins and after each `deprecated_syntax` command.
     pub(super) deprecated_syntax: Option<rustc_hash::FxHashMap<Name, Option<std::rc::Rc<str>>>>,
     pub(super) tactic_recover: bool,
+    /// The ambient Meta context of the tactic runner. Individual tactics can enter a goal's context.
+    tactic_lctx: Option<crate::meta::Ctx>,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
     /// Global simp lemmas, with the arguments left out, whose left side did not unify with a metavariable-free
@@ -847,6 +848,7 @@ impl<C: Core> Elab<C> {
             check_deprecated: true,
             deprecated_syntax: None,
             tactic_recover: true,
+            tactic_lctx: None,
             heed_elab_as_elim: true,
             run_tactics: false,
             realizing_async: false,
@@ -1558,7 +1560,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let r = (|| {
             let Some(c) = self.m.is_class(ty)? else { return Ok(false) };
-            let Some(defs) = self.m.info().default_instances.get(&c).cloned() else { return Ok(false) };
+            let defs = self.m.default_instances(c);
             // Newest first, as the extension keeps them.
             for (inst, p) in defs.into_iter().rev() {
                 if p != prio || self.m.is_hidden(inst) {

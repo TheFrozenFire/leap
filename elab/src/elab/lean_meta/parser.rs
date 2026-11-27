@@ -14,7 +14,8 @@ use super::{Meta, MetaHost};
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::name::Name;
-use crate::parse::engine::{Ctx, Error, First, PInfo, St};
+use crate::parse::engine::{Ctx, Error, First, LeanParser, PInfo, St};
+use crate::parse::parsers::AliasInfo;
 use crate::parse::stx::{Info, Stx};
 use crate::parse::tokens::TokenTable;
 use lean_rt::interp::{Host, R, Rt, Trap, trap};
@@ -35,11 +36,12 @@ pub struct Parsing<C: Core> {
     native: Vec<*mut dyn NativeParsers<C>>,
     ctxs: Vec<(State, Ctx)>,
     tokens: Option<(TokenTable, State)>,
+    aliases: Option<State>,
 }
 
 impl<C: Core> Default for Parsing<C> {
     fn default() -> Self {
-        Parsing { native: Vec::new(), ctxs: Vec::new(), tokens: None }
+        Parsing { native: Vec::new(), ctxs: Vec::new(), tokens: None, aliases: None }
     }
 }
 
@@ -55,6 +57,9 @@ pub struct Fns {
     cacheable_parts: u32,
     info_parts: u32,
     native: u32,
+    alias_ref: u32,
+    alias_entries: u32,
+    apply_alias: u32,
 }
 
 lean_rt::prim! {
@@ -80,6 +85,9 @@ pub fn fns<C: Core>(rt: &mut Rt<H<C>>) -> Fns {
         cacheable_parts: f("Leap.cacheableContextParts"),
         info_parts: f("Leap.parserInfoParts"),
         native: f("Leap.nativeParser"),
+        alias_ref: f("Lean.Parser.parserAliasesRef"),
+        alias_entries: f("Leap.parserAliasEntries"),
+        apply_alias: f("Leap.applyParserAlias"),
     }
 }
 
@@ -107,23 +115,62 @@ fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
     Ok(r as O)
 }
 
-/// The `Parser` of declaration `decl` applied to `args` (consumed; a nullary declaration takes none), kept by the
-/// layer: its handle and its registration information.
-pub fn eval_parser<C: Core>(e: &mut Elab<C>, decl: Name, args: &[O]) -> Result<(u32, PInfo), String> {
+/// Read the process-wide alias table when an initializer has changed it.
+pub fn registered_aliases<C: Core>(e: &mut Elab<C>) -> Result<Vec<(Name, AliasInfo)>, String> {
+    let Some(mut meta) = Meta::enter(e) else { return Ok(Vec::new()) };
+    let rt = &mut meta.rt;
+    let fs = rt.host.parsing_fns;
+    let aliases = State::reference_value(rt.call(fs.alias_ref, &[]).map_err(msg)? as O);
+    if rt.host.parsing.aliases.as_ref() == Some(&aliases) {
+        return Ok(Vec::new());
+    }
+    let out = rt.call(fs.alias_entries, &[aliases.argument(rt, fs.alias_entries, 0), bx(0) as u64]).map_err(msg)?;
+    let entries = State(super::env::est_value(rt, out as O, "the parser aliases").map_err(msg)?);
+    let result = unsafe {
+        (0..array_size(entries.0)).map(|i| {
+            let pair = array_get(entries.0, i);
+            let (name, pair) = (ctor_get(pair, 0), ctor_get(pair, 1));
+            let (arity, pair) = (unbx(ctor_get(pair, 0)), ctor_get(pair, 1));
+            let (decl, pair) = (ctor_get(pair, 0), ctor_get(pair, 1));
+            let (kind, pair) = (ctor_get(pair, 0), ctor_get(pair, 1));
+            let (stack, auto_group) = (ctor_get(pair, 0), unbx(ctor_get(pair, 1)) != 0);
+            let name = native_name(&mut rt.host, name);
+            let decl = native_name(&mut rt.host, decl);
+            let kind = (!is_scalar(kind)).then(|| native_name(&mut rt.host, ctor_get(kind, 0)));
+            let stack_sz = (!is_scalar(stack)).then(|| unbx(ctor_get(stack, 0)) as u32);
+            (name, AliasInfo { decl, stack_sz, auto_group, arity, kind, resolves_name: false })
+        }).collect()
+    };
+    rt.host.parsing.aliases = Some(aliases);
+    Ok(result)
+}
+
+/// Keep the Lean parser produced by a declaration or alias applied to the supplied parsers.
+pub fn eval_parser<C: Core>(e: &mut Elab<C>, parser: LeanParser, args: &[Obj]) -> Result<(u32, PInfo), String> {
     let mut m = meta(e)?;
     let rt = &mut m.rt;
-    let n = lean_name(&mut rt.host, decl);
-    let f = rt.fun_id(n);
-    if rt.arity(f).is_none() && !H::<C>::resolve(rt, f).map_err(msg)? {
-        return Err(format!("no IR for parser {}", lean_rt::name::name_string(n)));
-    }
-    let obj = if args.is_empty() {
-        let v = rt.call(f, &[]).map_err(msg)? as O;
-        inc(v);
-        v
-    } else {
-        let a: Vec<u64> = args.iter().map(|&x| x as u64).collect();
-        call(rt, f, &a).map_err(msg)?
+    let obj = match parser {
+        LeanParser::Declaration(decl) => {
+            let n = lean_name(&mut rt.host, decl);
+            let f = rt.fun_id(n);
+            if rt.arity(f).is_none() && !H::<C>::resolve(rt, f).map_err(msg)? {
+                return Err(format!("no IR for parser {}", lean_rt::name::name_string(n)));
+            }
+            let arguments: Vec<_> = args.iter().enumerate()
+                .map(|(i, arg)| super::env::borrowed_argument(rt, f, i, arg.borrow().raw()))
+                .collect();
+            let obj = rt.call(f, &arguments).map_err(msg)? as O;
+            // A nullary declaration's value is held by the runtime.
+            if args.is_empty() { inc(obj); }
+            obj
+        }
+        LeanParser::Alias(name) => {
+            let f = rt.host.parsing_fns.apply_alias;
+            let name = State::retain(lean_name(&mut rt.host, name));
+            let args = State(Obj::array(args.iter().cloned()).into_raw());
+            let out = rt.call(f, &[name.argument(rt, f, 0), args.argument(rt, f, 1), bx(0) as u64]).map_err(msg)?;
+            super::env::est_value(rt, out as O, "applying a parser alias").map_err(msg)?
+        }
     };
     mark_persistent(obj);
     let fs = rt.host.parsing_fns;
@@ -149,11 +196,28 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, decl: Name, args: &[O]) -> Result<(
     Ok(((rt.host.lean_parsers.len() - 1) as u32, info))
 }
 
-/// The `Parser` whose function runs native parser `id` (owned).
-pub fn native_parser<C: Core>(e: &mut Elab<C>, id: u32) -> Result<O, String> {
+/// The `Parser` whose function runs native parser `id`.
+pub fn native_parser<C: Core>(e: &mut Elab<C>, id: u32, info: Option<&PInfo>) -> Result<Obj, String> {
     let mut m = meta(e)?;
-    let f = m.rt.host.parsing_fns.native;
-    m.rt.call(f, &[bx(id as usize) as u64]).map(|o| o as O).map_err(msg)
+    let rt = &mut m.rt;
+    let f = rt.host.parsing_fns.native;
+    let parts = info.map_or_else(|| Obj::scalar(0), |info| {
+        let strings = |tokens: &[Rc<str>]| tokens.iter().rev().fold(Obj::scalar(0), |tail, token| {
+            Obj::ctor(1, [Obj::string(token), tail], 0)
+        });
+        let first = match &info.first {
+            First::Epsilon => Obj::scalar(0),
+            First::Unknown => Obj::scalar(1),
+            First::Tokens(tokens) => Obj::ctor(2, [strings(tokens)], 0),
+            First::Opt(tokens) => Obj::ctor(3, [strings(tokens)], 0),
+        };
+        let kinds = Obj::array(info.kinds.iter().map(|&kind| super::syntax::lean_name_owned(&mut rt.host, kind).erase()));
+        let parts = Obj::ctor(0, [first, Obj::ctor(0, [strings(&info.tokens), kinds], 0)], 0);
+        Obj::ctor(1, [parts], 0)
+    });
+    let out = rt.call(f, &[bx(id as usize) as u64, super::env::borrowed_argument(rt, f, 1, parts.borrow().raw())])
+        .map_err(msg)?;
+    Ok(unsafe { Obj::from_raw(out as O) })
 }
 
 /// Run the function of the parser with handle `h` on `input` (named `file`) in context `ctx` from state `st`, with

@@ -43,43 +43,69 @@ theorem RawFamily.decode_apply_iSup_le (D : CodeAssignment E ℓ) (n : Tm_ Γ₁
   exact (ΩLower.mem_iSup_of_nonempty ..).mpr ⟨k, (D.mem_rawExtend ..).mpr ⟨code, hcode, x, hx, hy⟩⟩
 
 @[implicit_reducible] def RecApprox (E : Env ζ) (ℓ : Nat) (ι : IndSig) : Type _ :=
-  Fin ι.nsorts → RawFamily (CtxCat.nil E ℓ)
+  ι.SortIdx → RawFamily (CtxCat.nil E ℓ)
 
 noncomputable instance : CompleteLattice (RecApprox E ℓ ι) :=
-  inferInstanceAs (CompleteLattice (Fin ι.nsorts → RawFamily (CtxCat.nil E ℓ)))
+  inferInstanceAs (CompleteLattice (ι.SortIdx → RawFamily (CtxCat.nil E ℓ)))
 
-theorem RecApprox.iSup_apply {κ : Sort*} (V : κ → RecApprox E ℓ ι) (t : Fin ι.nsorts) :
+theorem RecApprox.iSup_apply {κ : Sort*} (V : κ → RecApprox E ℓ ι) (t : ι.SortIdx) :
     (⨆ k, V k) t = ⨆ k, V k t := by
   simp [RecApprox]
 
 section Rank
 
 theorem recrTele_headRank_lt (η : Head ζ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ)
-    (s : Fin ι.nsorts) : ((E.get η).block.recrTele η s ls l).headRank < η.rank :=
-  Head.lt_rank_of_le (Inductive.headRank_recrTele_le (E.get_block_headRank_lt η).le le_rfl)
+    (s : ι.SortIdx) : (E.allRecrTele η s ls l).headRank < η.rank :=
+  Head.lt_rank_of_le (E.headRank_allRecrTele_le le_rfl s)
 
-theorem recrBody_headRank_lt (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts) :
+theorem recrBody_headRank_lt (η : Head ζ (.inductive ι)) (s : ι.SortIdx) :
     (ι.recrBody s : Expr ζ ℓ _).headRank < η.rank :=
   Head.lt_rank_of_le (Expr.headRank_motiveResult_le (Expr.headRank_var_le _)
     (fun _ => Expr.headRank_var_le _) (Expr.headRank_var_le _))
 
-variable (h : IndData Γ₁ η ls ps) (hps : ∀ p, (ps p).headRank ≤ η.rank - 1) (s : Fin ι.nsorts)
-  (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields)
+variable (h : IndData Γ₁ η ls ps) (hps : ∀ p, (ps p).headRank ≤ η.rank - 1)
+  (s : ι.SortIdx) (c : Fin (ι.allNctors s)) (f : Fin (ι.allCtorNIhs s c))
 
 include hps
 
 variable (Γ₁ ps) in
-theorem fieldTele_headRank_lt : (((E.get η).block.ctors s c).fieldTele η ls ps).headRank < η.rank :=
-  Head.lt_rank_of_le (Inductive.headRank_fieldTele_le (E.get_block_headRank_lt η).le le_rfl hps)
+theorem allFieldTele_headRank_lt : (E.allFieldTele η ls ps s c).headRank < η.rank :=
+  Head.lt_rank_of_le (E.headRank_allFieldTele_le le_rfl hps s c)
 
-theorem fieldArgs_headRank_le (v : Fin (ι.nparams + (ι.ctors s c).nfields)) :
-    (Fin.append ((ι.ctors s c).fieldParams ps) (ι.ctors s c).fieldOrdinary v).headRank ≤ η.rank - 1 :=
+variable (Γ₁ ps) in
+theorem fieldTele_headRank_lt (s₀ : Fin ι.nsorts) (c₀ : Fin (ι.nctors s₀)) :
+    (((E.get η).block.ctors s₀ c₀).fieldTele (E.get η).block η ls ps).headRank < η.rank :=
+  allFieldTele_headRank_lt Γ₁ ps hps (.inl s₀) c₀
+
+theorem fieldArgs_headRank_le (s₀ : Fin ι.nsorts) (c₀ : Fin (ι.nctors s₀))
+    (v : Fin (ι.nparams + (ι.ctors s₀ c₀).nfields)) :
+    (Fin.append ((ι.ctors s₀ c₀).fieldParams ps) (ι.ctors s₀ c₀).fieldOrdinary v).headRank ≤
+      η.rank - 1 :=
   Fin.headRank_append_le (fun p => by simpa [CtorSig.fieldParams] using hps p)
     (fun _ => by simp! [CtorSig.fieldOrdinary]) v
 
-theorem fieldTelescope_headRank_lt : (fieldTelescope h s c f).headRank < η.rank :=
-  Head.lt_rank_of_le (RecField.headRank_instantiatedTelescope_le
-    (Inductive.headRank_recursive_le (E.get_block_headRank_lt η).le f) (fieldArgs_headRank_le hps s c))
+theorem auxFieldArgs_headRank_le (a : Fin ι.nnested) (ca : Fin (ι.auxNctors a))
+    (v : Fin (ι.nparams + (ι.auxCtors a ca).ctorNfields + (ι.auxCtors a ca).ctorNrecFields)) :
+    (Fin.append (Fin.append ((ι.auxCtors a ca).fieldParams ps) (ι.auxCtors a ca).fieldOrdinary)
+      (ι.auxCtors a ca).fieldRecursive v).headRank ≤ η.rank - 1 :=
+  Fin.headRank_append_le
+    (Fin.headRank_append_le (fun p => by simpa [AuxCtorSig.fieldParams] using hps p)
+      (fun _ => by simp! [AuxCtorSig.fieldOrdinary]))
+    (fun _ => by simp! [AuxCtorSig.fieldRecursive]) v
+
+theorem allFieldTelescope_headRank_lt : (allFieldTelescope h s c f).headRank < η.rank := by
+  cases s with
+  | inl s₀ =>
+    exact Head.lt_rank_of_le (E.headRank_recField_instantiatedTelescope_le le_rfl s₀ c f
+      (fieldArgs_headRank_le hps s₀ c))
+  | inr a =>
+    exact Head.lt_rank_of_le (E.headRank_auxCtor_instantiatedIhTele_le le_rfl a c f
+      (auxFieldArgs_headRank_le hps a c))
+
+theorem fieldTelescope_headRank_lt (s₀ : Fin ι.nsorts) (c₀ : Fin (ι.nctors s₀))
+    (f₀ : Fin (ι.ctors s₀ c₀).nrecFields) :
+    (fieldTelescope h s₀ c₀ f₀).headRank < η.rank :=
+  allFieldTelescope_headRank_lt h hps (.inl s₀) c₀ f₀
 
 end Rank
 
@@ -89,46 +115,60 @@ variable (D : CodeAssignment E ℓ)
   (interp : (Γ₁ : CtxCat E ℓ) → (e : Expr ζ ℓ Γ₁.as.len) → e.headRank < η.rank → RawFamily Γ₁)
   (hd : RecDecl E η ls l)
 
-theorem ihSubst_headRank_lt (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields)
-    (v : Fin (ι.recrEnd ((ι.ctors s c).recursiveTarget f))) :
+theorem ihSubst_headRank_lt (s : ι.SortIdx) (c : Fin (ι.allNctors s))
+    (f : Fin (ι.allCtorNIhs s c))
+    (v : Fin (ι.recrEnd (ι.allCtorIhTarget s c f))) :
     (Inductive.recrSubst
-      (fun p => ((ι.ctors s c).fieldParams (fun p => .var (RecrBinder.param p).resolve) p).wkN
-        ((ι.ctors s c).recursiveArity f))
+      (fun p => (allFieldParams s c (fun p => .var (RecrBinder.param p).resolve) p).wkN
+        (ι.allCtorIhArity s c f))
       (fun t => (Expr.var (RecrBinder.motive t).resolve).subst
-        (CtxCat.ctorFieldTargetHom (RecTyping.generic hd s).toIndData s c f).subst)
+        (CtxCat.allCtorFieldTargetHom (RecTyping.generic hd s).toIndData s c f).subst)
       (fun t c₁ => (Expr.var (RecrBinder.case t c₁).resolve).subst
-        (CtxCat.ctorFieldTargetHom (RecTyping.generic hd s).toIndData s c f).subst)
-      (fieldIndices (RecTyping.generic hd s).toIndData s c f)
-      (appliedMajor (RecTyping.generic hd s).toIndData s c f) v).headRank < η.rank := by
+        (CtxCat.allCtorFieldTargetHom (RecTyping.generic hd s).toIndData s c f).subst)
+      (allFieldIndices (RecTyping.generic hd s).toIndData s c f)
+      (allAppliedMajor (RecTyping.generic hd s).toIndData s c f) v).headRank < η.rank := by
   have hσ (w : Var (CtxCat.recr hd s).as.len) :
-      ((CtxCat.ctorFieldTargetHom (RecTyping.generic hd s).toIndData s c f).subst w).headRank ≤
+      ((CtxCat.allCtorFieldTargetHom (RecTyping.generic hd s).toIndData s c f).subst w).headRank ≤
         η.rank - 1 := by
-    simp! [CtxCat.ctorFieldTargetHom, CtxCat.ctorFieldsProjection, RawCtx.Hom.teleProjection]
-  exact Inductive.forall_recrSubst_image
-    (fun p => Head.lt_rank_of_le (by simp! [CtorSig.fieldParams]))
+    simp! [CtxCat.allCtorFieldTargetHom, CtxCat.allCtorFieldsProjection, RawCtx.Hom.teleProjection]
+  refine Inductive.forall_recrSubst_image
+    (fun p => Head.lt_rank_of_le (by simp! [allFieldParams]))
     (fun t => Head.lt_rank_of_le (Expr.headRank_subst_le _ _ _ (Expr.headRank_var_le _) hσ))
     (fun t c₁ => Head.lt_rank_of_le (Expr.headRank_subst_le _ _ _ (Expr.headRank_var_le _) hσ))
-    (fun i => Head.lt_rank_of_le (RecField.headRank_instantiatedIndices_le
-      (Inductive.headRank_recursive_le (E.get_block_headRank_lt η).le f)
-      (fieldArgs_headRank_le (fun _ => Expr.headRank_var_le _) s c) i))
-    (Head.lt_rank_of_le (by simp! [appliedMajor, CtorSig.fieldRecursive])) v
+    (fun i => ?_) ?_ v
+  · cases s with
+    | inl s₀ =>
+      exact Head.lt_rank_of_le (E.headRank_recField_instantiatedIndices_le le_rfl s₀ c f
+        (fieldArgs_headRank_le (fun _ => Expr.headRank_var_le _) s₀ c) i)
+    | inr a =>
+      exact Head.lt_rank_of_le (E.headRank_auxCtor_instantiatedIhIndices_le le_rfl a c f
+        (auxFieldArgs_headRank_le (fun _ => Expr.headRank_var_le _) a c) i)
+  · cases s with
+    | inl s₀ => exact Head.lt_rank_of_le (by simp! [allAppliedMajor, CtorSig.fieldRecursive])
+    | inr a =>
+      refine Head.lt_rank_of_le ?_
+      dsimp only [allAppliedMajor]
+      rw [Expr.headRank_applyBound]
+      exact Fin.headRank_append_le (fun _ => by simp! [AuxCtorSig.fieldOrdinary])
+        (fun _ => by simp! [AuxCtorSig.fieldRecursive]) _
 
-noncomputable def recursorHyp (V : RecApprox E ℓ ι) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
-    (f : Fin (ι.ctors s c).nrecFields) : RawFamily (CtxCat.recr hd s) :=
+noncomputable def recursorHyp (V : RecApprox E ℓ ι) (s : ι.SortIdx) (c : Fin (ι.allNctors s))
+    (f : Fin (ι.allCtorNIhs s c)) : RawFamily (CtxCat.recr hd s) :=
   RawFamily.ctxLam D interp (CtxCat.recr hd s) _
-    (((RecTyping.generic hd s).block.ctors s c).fieldTele rfl (CtxCat.recr hd s).as.wf
+    ((RecTyping.generic hd s).block.allFieldTele s c (CtxCat.recr hd s).as.wf
       (RecTyping.generic hd s).param)
-    (fieldTele_headRank_lt (CtxCat.recr hd s) (fun p => .var (RecrBinder.param p).resolve)
+    (allFieldTele_headRank_lt (CtxCat.recr hd s) (fun p => .var (RecrBinder.param p).resolve)
       (fun _ => Expr.headRank_var_le _) s c)
-    (RawFamily.ctxLam D interp (CtxCat.ctorFields (RecTyping.generic hd s).toIndData s c) _
-      (fieldTelescope_wf (RecTyping.generic hd s).toIndData s c f)
-      (fieldTelescope_headRank_lt (RecTyping.generic hd s).toIndData (fun _ => Expr.headRank_var_le _) s c f)
-      (RawFamily.closedApps (V ((ι.ctors s c).recursiveTarget f))
-        (fun v => Tm.label (CtxCat.ctorFieldTarget (RecTyping.generic hd s).toIndData s c f).as
-          (((RecTyping.generic hd s).toRecData.ihTyping s c f).recrHom.typed v))
+    (RawFamily.ctxLam D interp (CtxCat.allCtorFields (RecTyping.generic hd s).toIndData s c) _
+      (allFieldTelescope_wf (RecTyping.generic hd s).toIndData s c f)
+      (allFieldTelescope_headRank_lt (RecTyping.generic hd s).toIndData
+        (fun _ => Expr.headRank_var_le _) s c f)
+      (RawFamily.closedApps (V (ι.allCtorIhTarget s c f))
+        (fun v => Tm.label (CtxCat.allCtorFieldTarget (RecTyping.generic hd s).toIndData s c f).as
+          (((RecTyping.generic hd s).toRecData.allIhTyping s c f).recrHom.typed v))
         fun v => interp _ _ (ihSubst_headRank_lt hd s c f v)))
 
-noncomputable def recursorPayload (V : RecApprox E ℓ ι) (s : Fin ι.nsorts) :
+noncomputable def recursorPayload (V : RecApprox E ℓ ι) (s : ι.SortIdx) :
     RawFamily (CtxCat.recr hd s) :=
   (rawRecCaseFamily (RecTyping.generic hd s).toRecData
       (fun c => RawFamily.lookup (Var.db (RecrBinder.case (s := s) s c).resolve))
@@ -139,24 +179,24 @@ noncomputable def recursorPayload (V : RecApprox E ℓ ι) (s : Fin ι.nsorts) :
       (RawFamily.lookup (Var.db (RecrBinder.major (s := s)).resolve)))
     (Tm.varLabel (CtxCat.recr hd s) (RecrBinder.major (s := s)).resolve)
 
-noncomputable def recursorBody (V : RecApprox E ℓ ι) (s : Fin ι.nsorts) :
+noncomputable def recursorBody (V : RecApprox E ℓ ι) (s : ι.SortIdx) :
     RawFamily (CtxCat.recr hd s) :=
   RawFamily.decode D (Tm.label (CtxCat.recr hd s).as ((RecTyping.generic hd s).typed))
     (interp (CtxCat.recr hd s) (ι.recrBody s) (recrBody_headRank_lt η s))
     (recursorPayload D interp hd V s)
 
-theorem recursorHyp_mono {V₁ V₂ : RecApprox E ℓ ι} (hV : V₁ ≤ V₂) (s : Fin ι.nsorts)
-    (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields) :
+theorem recursorHyp_mono {V₁ V₂ : RecApprox E ℓ ι} (hV : V₁ ≤ V₂) (s : ι.SortIdx)
+    (c : Fin (ι.allNctors s)) (f : Fin (ι.allCtorNIhs s c)) :
     recursorHyp D interp hd V₁ s c f ≤ recursorHyp D interp hd V₂ s c f :=
   RawFamily.ctxLam_mono (RawFamily.ctxLam_mono (RawFamily.closedApps_mono (hV _) _ _))
 
-theorem recursorBody_mono {V₁ V₂ : RecApprox E ℓ ι} (hV : V₁ ≤ V₂) (s : Fin ι.nsorts) :
+theorem recursorBody_mono {V₁ V₂ : RecApprox E ℓ ι} (hV : V₁ ≤ V₂) (s : ι.SortIdx) :
     recursorBody D interp hd V₁ s ≤ recursorBody D interp hd V₂ s :=
   RawFamily.decode_mono_right D _ _
     (RawActionFamily.apply_mono (rawRecCaseFamily_mono _ _ (recursorHyp_mono D interp hd hV s)) _ _)
 
 theorem recursorBody_isFinitary (hinterp : ∀ Γ₁ e he, (interp Γ₁ e he).IsFinitary) (V : RecApprox E ℓ ι)
-    (s : Fin ι.nsorts) : (recursorBody D interp hd V s).IsFinitary :=
+    (s : ι.SortIdx) : (recursorBody D interp hd V s).IsFinitary :=
   RawFamily.IsFinitary.decode D (hinterp _ _ _)
     (RawActionFamily.IsFinitary.apply
       (rawRecCaseFamily_isFinitary _ (fun _ => RawFamily.lookup_isFinitary _) fun _ _ =>
@@ -167,8 +207,8 @@ theorem recursorBody_isFinitary (hinterp : ∀ Γ₁ e he, (interp Γ₁ e he).I
         (RawFamily.lookup_isFinitary _)) _)
 
 noncomputable def recursorStep : RecApprox E ℓ ι →o RecApprox E ℓ ι where
-  toFun V s := RawFamily.ctxLam D interp (CtxCat.nil E ℓ) _ hd.block.recrTele (recrTele_headRank_lt η ls s)
-    (recursorBody D interp hd V s)
+  toFun V s := RawFamily.ctxLam D interp (CtxCat.nil E ℓ) _ (hd.block.allRecrTele s)
+    (recrTele_headRank_lt η ls s) (recursorBody D interp hd V s)
   monotone' _ _ hV s := RawFamily.ctxLam_mono (recursorBody_mono D interp hd hV s)
 
 noncomputable def recursorWith : RecApprox E ℓ ι :=
@@ -186,7 +226,7 @@ theorem recursorStep_ωScottContinuous :
   rw [RecApprox.iSup_apply]
   refine (RawFamily.ctxLam_mono ?_).trans (RawFamily.ctxLam_iSup_le fun _ _ hab =>
     recursorBody_mono D interp hd (C.monotone hab) s)
-  have hle (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields) :
+  have hle (c : Fin (ι.allNctors s)) (f : Fin (ι.allCtorNIhs s c)) :
       recursorHyp D interp hd (⨆ n, C n) s c f ≤ ⨆ n, recursorHyp D interp hd (C n) s c f := by
     refine (RawFamily.ctxLam_mono ((RawFamily.ctxLam_mono ?_).trans (RawFamily.ctxLam_iSup_le
       fun _ _ hab => RawFamily.closedApps_mono (C.monotone hab _) _ _))).trans

@@ -1,4 +1,7 @@
 Lean.Name
+Lean.Options
+Lean.OpenDecl
+Lean.Elab.Command.Scope as CommandScope
 Lean.Level hosted
 Lean.Expr hosted
 Lean.BinderInfo
@@ -21,6 +24,10 @@ Lean.KVMap
 Lean.DataValue
 Lean.DelayedMetavarAssignment
 Lean.MetavarContext
+Lean.LocalInstance
+Lean.PersistentArray as PersistentArray
+Lean.Meta.DefEqContext as DefEqContext
+Lean.Meta.PostponedEntry as PostponedEntry
 Lean.AxiomVal
 Lean.DefinitionVal
 Lean.TheoremVal
@@ -46,6 +53,9 @@ Lean.Meta.Match.Problem as MatchProblem
 Lean.Elab.Term.MVarErrorKind as TermMVarErrorKind
 Lean.Elab.Term.MVarErrorInfo as TermMVarErrorInfo
 Lean.Elab.Term.LevelMVarErrorInfo as TermLevelMVarErrorInfo
+Lean.Elab.Term.SavedContext as TermSavedContext
+Lean.Elab.Term.Context as TermContext
+Lean.Elab.MacroStackElem
 Lean.LBool
 Lean.NameGenerator
 Lean.Compiler.LCNF.CompilerM.State as CompilerMState
@@ -77,6 +87,7 @@ Lean.Meta.Simp.Simprocs
 Lean.Meta.InstanceEntry
 Lean.Meta.Instances
 Leap.FrameSpec as FrameSpec
+Leap.ScopeParts as ScopeParts
 Leap.Out as FrameOut
 EST.Out as EstOut
 Except

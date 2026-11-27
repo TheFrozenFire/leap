@@ -13,57 +13,65 @@ public import Metalean.Frontend.Lookup
 
 namespace Metalean
 
-protected abbrev Nat.zero.sig : CtorSig 1 where
+protected abbrev Nat.zero.sig : CtorSig 1 0 where
   nfields := 0
   nrecFields := 0
   recursiveArity := ![]
   recursiveTarget := ![]
 
-protected abbrev Nat.succ.sig : CtorSig 1 where
+protected abbrev Nat.succ.sig : CtorSig 1 0 where
   nfields := 0
   nrecFields := 1
   recursiveArity := ![0]
-  recursiveTarget := ![0]
+  recursiveTarget := ![.inl 0]
 
 protected abbrev Nat.sig : IndSig where
   nlevels := 0
   nparams := 0
   nsorts := 1
+  nnested := 0
   nindices _ := 0
   nctors _ := 2
   ctors _
     | 0 => Nat.zero.sig
     | 1 => Nat.succ.sig
+  auxNindices := Fin.elim0
+  auxNctors := Fin.elim0
+  auxCtors a := Fin.elim0 a
 
-protected abbrev List.nil.sig : CtorSig 1 where
+protected abbrev List.nil.sig : CtorSig 1 0 where
   nfields := 0
   nrecFields := 0
   recursiveArity := ![]
   recursiveTarget := ![]
 
-protected abbrev List.cons.sig : CtorSig 1 where
+protected abbrev List.cons.sig : CtorSig 1 0 where
   nfields := 1
   nrecFields := 1
   recursiveArity := ![0]
-  recursiveTarget := ![0]
+  recursiveTarget := ![.inl 0]
 
 protected abbrev List.sig : IndSig where
   nlevels := 1
   nparams := 1
   nsorts := 1
+  nnested := 0
   nindices _ := 0
   nctors _ := 2
   ctors _
     | 0 => List.nil.sig
     | 1 => List.cons.sig
+  auxNindices := Fin.elim0
+  auxNctors := Fin.elim0
+  auxCtors a := Fin.elim0 a
 
-protected abbrev Bool.false.sig : CtorSig 1 where
+protected abbrev Bool.false.sig : CtorSig 1 0 where
   nfields := 0
   nrecFields := 0
   recursiveArity := ![]
   recursiveTarget := ![]
 
-protected abbrev Bool.true.sig : CtorSig 1 where
+protected abbrev Bool.true.sig : CtorSig 1 0 where
   nfields := 0
   nrecFields := 0
   recursiveArity := ![]
@@ -73,13 +81,17 @@ protected abbrev Bool.sig : IndSig where
   nlevels := 0
   nparams := 0
   nsorts := 1
+  nnested := 0
   nindices _ := 0
   nctors _ := 2
   ctors _
     | 0 => Bool.false.sig
     | 1 => Bool.true.sig
+  auxNindices := Fin.elim0
+  auxNctors := Fin.elim0
+  auxCtors a := Fin.elim0 a
 
-protected abbrev Char.mk.sig : CtorSig 1 where
+protected abbrev Char.mk.sig : CtorSig 1 0 where
   nfields := 2
   nrecFields := 0
   recursiveArity := ![]
@@ -89,10 +101,14 @@ protected abbrev Char.sig : IndSig where
   nlevels := 0
   nparams := 0
   nsorts := 1
+  nnested := 0
   nindices _ := 0
   nctors _ := 1
   ctors _
     | 0 => Char.mk.sig
+  auxNindices := Fin.elim0
+  auxNctors := Fin.elim0
+  auxCtors a := Fin.elim0 a
 
 namespace Expr
 

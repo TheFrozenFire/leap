@@ -6,9 +6,9 @@ Lean and through leap-elab.
 under `perf stat`: exit, output, pass, instructions), and for the files stock passes, each file's import header built
 by stock (stock's reference for the module: stock writes no .olean for a file with errors, and only our messages and
 status are read) and stock's exports of Init, Std, Lean and those headers. They depend on the toolchain, the pinned
-tests and the exporter (PREP/key.json), not on the commit; run it under shared-write. `run.py exports` makes only the
-exports again, from the headers already in PREP (what `land` runs, under the same shared-write as the projects'
-re-export, when the export identity changes).
+tests and the exporter (PREP/key.json), not on the commit; run it under shared-write. `run.py exports STAGE` makes only
+the exports again, from the headers already in PREP, into STAGE (a remote-run job; what `land` runs when the export
+identity changes, before it takes the write lock), and `run.py exchange STAGE` puts them in PREP's place (under it).
 
 `run.py build OUT K/N [PILE/NAME.lean...]` builds shard K of N of those files (of the files named, if any) with this
 checkout's leap-elab into OUT/ours-K.jsonl: each file a project module `PILE.NAME` of a checkout of links to the test
@@ -501,15 +501,18 @@ def make_exports(base):
                                                                      'bench/file-build/ParseExport.lean', 'bench/lean-tests/run.py')}) + '\n')
 
 
-def exports():
-    """PREP's exports made again with this checkout's exporters (make_exports), into a new directory renamed into
-    place, its stock results and headers kept."""
-    stage = PREP.with_name('exports.new')
+def exports(stage):
+    """PREP's exports made again with this checkout's exporters (make_exports) into STAGE (STAGE/inputs and
+    STAGE/key.json), from PREP's stock results and headers."""
     shutil.rmtree(stage, ignore_errors=True)
-    stage.mkdir()
+    stage.mkdir(parents=True)
     for d in ('header', 'header-build'):
         (stage / d).symlink_to(PREP / d)
     make_exports(stage)
+
+
+def exchange(stage):
+    """STAGE's exports (exports) in PREP's place."""
     shutil.rmtree(PREP / 'inputs')
     (stage / 'inputs').rename(PREP / 'inputs')
     (PREP / 'key.json').unlink(missing_ok=True)
@@ -651,20 +654,28 @@ def build_shard(work, targets, checkpoints, results):
             child.wait()
 
     # A package's test runs its script with `leap` as `lake` (leap-elab run as `leap`), over the base dependency set
-    # leap finds for its toolchain: the published set of our own build of Lean core.
+    # leap finds for its toolchain: the published complete set of our own Lean core and this checkout's LeapMeta,
+    # deps/leap/NAME, NAME what `leapmeta-key.py dir` names for the checkout's head.
     shim = work / 'lake'
     shim.mkdir()
     (shim / 'lake').write_text(f'#!/usr/bin/env bash\nexec -a leap {ROOT / "elab/target/release/leap-elab"} "$@"\n')
     (shim / 'lake').chmod(0o755)
+    name = subprocess.run([sys.executable, '-B', ROOT / 'bench/remote/leapmeta-key.py', 'dir', 'HEAD'], cwd=ROOT,
+                          check=True, capture_output=True, text=True).stdout.strip()
+    if not re.fullmatch(r'[0-9a-f]{64}', name):
+        raise ValueError(f'leapmeta-key.py dir HEAD: not a set name: {name!r}')
+    toolchain_set = SCRATCH / 'deps/leap' / name
     base = Path.home() / '.cache/leap/toolchains' / TOOLCHAIN.name
     base.parent.mkdir(parents=True, exist_ok=True)
-    if not (base.is_symlink() and base.readlink() == SCRATCH / 'deps/ours'):
+    if not (base.is_symlink() and base.readlink() == toolchain_set):
         link = base.with_name(f'{base.name}.{os.getpid()}')
-        link.symlink_to(SCRATCH / 'deps/ours')
+        link.symlink_to(toolchain_set)
         link.rename(base)
 
     def package_row(d, name):
-        package_env = dict(env, PATH=f'{shim}:{TOOLCHAIN / "bin"}:{os.environ["PATH"]}')
+        # No search path of stock's or ours: leap finds its toolchain's set itself.
+        package_env = {k: v for k, v in env.items() if k not in ('LEAN_PATH', 'LEAP_LEAN_PATH')}
+        package_env['PATH'] = f'{shim}:{TOOLCHAIN / "bin"}:{os.environ["PATH"]}'
         r = run_package(d, name, package_env)
         last = next((l for l in reversed(r['output'].splitlines()) if l.strip()), '')
         return {'dir': d, 'name': name, 'status': 'built' if r['pass'] else 'failed', 'stage': None, 'kind': None,
@@ -785,7 +796,9 @@ if __name__ == '__main__':
     if sys.argv[1] == 'prepare':
         prepare()
     elif sys.argv[1] == 'exports':
-        exports()
+        exports(Path(sys.argv[2]).resolve())
+    elif sys.argv[1] == 'exchange':
+        exchange(Path(sys.argv[2]).resolve())
     else:
         k, n = map(int, sys.argv[3].split('/'))
         try:

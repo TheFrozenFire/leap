@@ -19,11 +19,11 @@ variable {ζ : Sigs}
 
 inductive Frame (ζ : Sigs) (ℓ n : Nat) where
   | app (a : Expr ζ ℓ n)
-  | recr {ι : IndSig} (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts)
+  | recr {ι : IndSig} (η : Head ζ (.inductive ι)) (s : ι.SortIdx)
     (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
-    (ps : Fin ι.nparams → Expr ζ ℓ n) (ms : Fin ι.nsorts → Expr ζ ℓ n)
-    (mins : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ ℓ n)
-    (is : Fin (ι.nindices s) → Expr ζ ℓ n)
+    (ps : Fin ι.nparams → Expr ζ ℓ n) (ms : ι.SortIdx → Expr ζ ℓ n)
+    (mins : (s : ι.SortIdx) → Fin (ι.allNctors s) → Expr ζ ℓ n)
+    (is : Fin (ι.allNindices s) → Expr ζ ℓ n)
   | quotLift (η : Head ζ .quot) (l₁ l₂ : Level ℓ) (α r β f h : Expr ζ ℓ n)
   | quotInd (η : Head ζ .quot) (l : Level ℓ) (α r β f : Expr ζ ℓ n)
 
@@ -61,15 +61,39 @@ judgement WHRed (E : Env ζ) {ℓ : Nat} :
     {η : Head ζ (.inductive ι)}
     {ls₁ ls₂ : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
     {ps₁ ps₂ : Fin ι.nparams → Expr ζ ℓ n}
-    {ms : Fin ι.nsorts → Expr ζ ℓ n}
-    {mins : (s : Fin ι.nsorts) →
-      Fin (ι.nctors s) → Expr ζ ℓ n}
+    {ms : ι.SortIdx → Expr ζ ℓ n}
+    {mins : (s : ι.SortIdx) →
+      Fin (ι.allNctors s) → Expr ζ ℓ n}
     {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
     {is : Fin (ι.nindices s) → Expr ζ ℓ n}
     {fds : Fin (ι.ctors s c).nfields → Expr ζ ℓ n}
     {recFds : Fin (ι.ctors s c).nrecFields → Expr ζ ℓ n}
-  E ⊢ .recr η s ls₁ l ps₁ ms mins is (.ctor η s c ls₂ ps₂ fds recFds) ⤳
+  E ⊢ .recr η (.inl s) ls₁ l ps₁ ms mins is (.ctor η s c ls₂ ps₂ fds recFds) ⤳
     (E.get η).block.iotaRhs η ls₁ l ps₁ ms mins s c fds recFds
+
+  ──────────────────── auxIota {n : Nat} {ι : IndSig}
+    {η : Head ζ (.inductive ι)}
+    {ls₁ : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
+    {ps₁ : Fin ι.nparams → Expr ζ ℓ n}
+    {ms : ι.SortIdx → Expr ζ ℓ n}
+    {mins : (s : ι.SortIdx) →
+      Fin (ι.allNctors s) → Expr ζ ℓ n}
+    {a : Fin ι.nnested} {c : Fin (ι.auxNctors a)}
+    {is : Fin (ι.auxNindices a) → Expr ζ ℓ n}
+    {ls₂ : Fin ((E.get η).block.auxSorts a).containerSig.nlevels → Level ℓ}
+    {ps₂ : Fin ((E.get η).block.auxSorts a).containerSig.nparams → Expr ζ ℓ n}
+    {fds : Fin (((E.get η).block.auxSorts a).containerSig.ctors
+      ((E.get η).block.auxSorts a).sort
+      (c.cast ((E.get η).block.auxSorts a).nctors_eq.symm)).nfields → Expr ζ ℓ n}
+    {recFds : Fin (((E.get η).block.auxSorts a).containerSig.ctors
+      ((E.get η).block.auxSorts a).sort
+      (c.cast ((E.get η).block.auxSorts a).nctors_eq.symm)).nrecFields → Expr ζ ℓ n}
+  E ⊢ .recr η (.inr a) ls₁ l ps₁ ms mins is
+      (.ctor ((E.get η).block.auxSorts a).head ((E.get η).block.auxSorts a).sort
+        (c.cast ((E.get η).block.auxSorts a).nctors_eq.symm) ls₂ ps₂ fds recFds) ⤳
+    (E.get η).block.auxIotaRhs η ls₁ l ps₁ ms mins a c
+      (fun f => fds (f.cast (((E.get η).block.auxSorts a).ctorArity_eq c).1.symm))
+      (fun f => recFds (f.cast (((E.get η).block.auxSorts a).ctorArity_eq c).2.symm))
 
   ──────────────────── quotIota {n : Nat} {η : Head ζ .quot}
     {l₁ l₁' l₂ : Level ℓ} {α α' r r' β f h a : Expr ζ ℓ n}

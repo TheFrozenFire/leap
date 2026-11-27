@@ -104,6 +104,320 @@ impl Obj<Name> {
     }
 }
 
+/// `Lean.Options`
+pub enum Options {}
+
+impl<'a> Ref<'a, Options> {
+    /// `map : Lean.NameMap Lean.DataValue`
+    #[inline(always)]
+    pub fn map(self) -> Ref<'a, TreeImpl<Name, DataValue>> { unsafe { self.obj_field(0, 1, 0) } }
+    /// `has_trace : Bool`
+    #[inline(always)]
+    pub fn has_trace(self) -> bool { unsafe { self.scalar_at(0, 1, 1, 0) } }
+}
+
+impl Obj<Options> {
+    /// `_private.Lean.Data.Options.0.Lean.Options.mk`
+    pub fn new(map: Obj<TreeImpl<Name, DataValue>>, has_trace: bool) -> Self {
+        let mut o = Obj::ctor::<1>(0, [map.erase()], 1);
+        o.set_scalar_field(1, 0, has_trace);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `_private.Lean.Data.Options.0.Lean.Options.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct OptionsMut(Obj<Options>);
+
+impl OptionsMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Options> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Options> { self.0 }
+    /// `map : Lean.NameMap Lean.DataValue`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_map(&mut self) -> Obj<TreeImpl<Name, DataValue>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_map(&mut self, v: Obj<TreeImpl<Name, DataValue>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    #[inline(always)]
+    pub fn set_has_trace(&mut self, v: bool) { unsafe { self.0.set_scalar_at(1, 0, v) } }
+}
+
+impl Obj<Options> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> OptionsMut { OptionsMut(self.unshared_obj()) }
+}
+
+/// `Lean.OpenDecl`
+pub enum OpenDecl {}
+
+/// A `Lean.OpenDecl` by its constructor.
+pub enum OpenDeclView<'a> {
+    Simple(OpenDeclSimple<'a>),
+    Explicit(OpenDeclExplicit<'a>),
+}
+
+impl<'a> Clone for OpenDeclView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for OpenDeclView<'a> {}
+
+/// A `Lean.OpenDecl.simple`.
+pub struct OpenDeclSimple<'a>(Ref<'a, OpenDecl>);
+
+impl<'a> Clone for OpenDeclSimple<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for OpenDeclSimple<'a> {}
+
+impl<'a> OpenDeclSimple<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, OpenDecl> { self.0 }
+    /// `ns : Lean.Name`
+    #[inline(always)]
+    pub fn ns(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(0, 2, 0) } }
+    /// `except : List Lean.Name`
+    #[inline(always)]
+    pub fn except(self) -> Ref<'a, List<Name>> { unsafe { self.0.obj_field(0, 2, 1) } }
+}
+
+/// A `Lean.OpenDecl.explicit`.
+pub struct OpenDeclExplicit<'a>(Ref<'a, OpenDecl>);
+
+impl<'a> Clone for OpenDeclExplicit<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for OpenDeclExplicit<'a> {}
+
+impl<'a> OpenDeclExplicit<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, OpenDecl> { self.0 }
+    /// `id : Lean.Name`
+    #[inline(always)]
+    pub fn id(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(1, 2, 0) } }
+    /// `decl_name : Lean.Name`
+    #[inline(always)]
+    pub fn decl_name(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(1, 2, 1) } }
+}
+
+impl<'a> Ref<'a, OpenDecl> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> OpenDeclView<'a> {
+        match self.obj_tag() {
+            0 => OpenDeclView::Simple(OpenDeclSimple(self)),
+            1 => OpenDeclView::Explicit(OpenDeclExplicit(self)),
+            t => unreachable!("a Lean.OpenDecl of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<OpenDecl> {
+    /// `Lean.OpenDecl.simple`
+    pub fn simple(ns: Obj<Name>, except: Obj<List<Name>>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [ns.erase(), except.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.OpenDecl.explicit`
+    pub fn explicit(id: Obj<Name>, decl_name: Obj<Name>) -> Self {
+        let mut o = Obj::ctor::<2>(1, [id.erase(), decl_name.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.OpenDecl`, owned and exclusive, by its constructor.
+pub enum OpenDeclMut {
+    Simple(OpenDeclSimpleMut),
+    Explicit(OpenDeclExplicitMut),
+}
+
+/// A `Lean.OpenDecl.simple`, owned and exclusive: its fields are taken and set in place.
+pub struct OpenDeclSimpleMut(Obj<OpenDecl>);
+
+impl OpenDeclSimpleMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, OpenDecl> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<OpenDecl> { self.0 }
+    /// `ns : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ns(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_ns(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `except : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_except(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_except(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+/// A `Lean.OpenDecl.explicit`, owned and exclusive: its fields are taken and set in place.
+pub struct OpenDeclExplicitMut(Obj<OpenDecl>);
+
+impl OpenDeclExplicitMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, OpenDecl> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<OpenDecl> { self.0 }
+    /// `id : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_id(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_id(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `decl_name : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_decl_name(&mut self) -> Obj<Name> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_decl_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<OpenDecl> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> OpenDeclMut {
+        match self.borrow().obj_tag() {
+            0 => OpenDeclMut::Simple(OpenDeclSimpleMut(self.unshared_obj())),
+            1 => OpenDeclMut::Explicit(OpenDeclExplicitMut(self.unshared_obj())),
+            t => unreachable!("a Lean.OpenDecl of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Elab.Command.Scope`
+pub enum CommandScope {}
+
+impl<'a> Ref<'a, CommandScope> {
+    /// `header : String`
+    #[inline(always)]
+    pub fn header(self) -> Ref<'a, Str> { unsafe { self.obj_field(0, 10, 0) } }
+    /// `opts : Lean.Options`
+    #[inline(always)]
+    pub fn opts(self) -> Ref<'a, Options> { unsafe { self.obj_field(0, 10, 1) } }
+    /// `curr_namespace : Lean.Name`
+    #[inline(always)]
+    pub fn curr_namespace(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 10, 2) } }
+    /// `open_decls : List Lean.OpenDecl`
+    #[inline(always)]
+    pub fn open_decls(self) -> Ref<'a, List<OpenDecl>> { unsafe { self.obj_field(0, 10, 3) } }
+    /// `level_names : List Lean.Name`
+    #[inline(always)]
+    pub fn level_names(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 10, 4) } }
+    /// `var_decls : Array (Lean.TSyntax (List.cons `Lean.Parser.Term.bracketedBinder List.nil))`
+    #[inline(always)]
+    pub fn var_decls(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 10, 5) } }
+    /// `var_u_ids : Array Lean.Name`
+    #[inline(always)]
+    pub fn var_u_ids(self) -> Ref<'a, Array<Name>> { unsafe { self.obj_field(0, 10, 6) } }
+    /// `included_vars : List Lean.Name`
+    #[inline(always)]
+    pub fn included_vars(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 10, 7) } }
+    /// `omitted_vars : List Lean.Name`
+    #[inline(always)]
+    pub fn omitted_vars(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 10, 8) } }
+    /// `is_noncomputable : Bool`
+    #[inline(always)]
+    pub fn is_noncomputable(self) -> bool { unsafe { self.scalar_at(0, 10, 10, 0) } }
+    /// `is_public : Bool`
+    #[inline(always)]
+    pub fn is_public(self) -> bool { unsafe { self.scalar_at(0, 10, 10, 1) } }
+    /// `is_meta : Bool`
+    #[inline(always)]
+    pub fn is_meta(self) -> bool { unsafe { self.scalar_at(0, 10, 10, 2) } }
+    /// `attrs : List (Lean.TSyntax (List.cons `Lean.Parser.Term.attrInstance List.nil))`
+    #[inline(always)]
+    pub fn attrs(self) -> Ref<'a, List<Any>> { unsafe { self.obj_field(0, 10, 9) } }
+}
+
+impl Obj<CommandScope> {
+    /// `Lean.Elab.Command.Scope.mk`
+    pub fn new(header: Obj<Str>, opts: Obj<Options>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, level_names: Obj<List<Name>>, var_decls: Obj<Array<Any>>, var_u_ids: Obj<Array<Name>>, included_vars: Obj<List<Name>>, omitted_vars: Obj<List<Name>>, is_noncomputable: bool, is_public: bool, is_meta: bool, attrs: Obj<List<Any>>) -> Self {
+        let mut o = Obj::ctor::<10>(0, [header.erase(), opts.erase(), curr_namespace.erase(), open_decls.erase(), level_names.erase(), var_decls.erase(), var_u_ids.erase(), included_vars.erase(), omitted_vars.erase(), attrs.erase()], 3);
+        o.set_scalar_field(10, 0, is_noncomputable);
+        o.set_scalar_field(10, 1, is_public);
+        o.set_scalar_field(10, 2, is_meta);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.Command.Scope.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct CommandScopeMut(Obj<CommandScope>);
+
+impl CommandScopeMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, CommandScope> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<CommandScope> { self.0 }
+    /// `header : String`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_header(&mut self) -> Obj<Str> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_header(&mut self, v: Obj<Str>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `opts : Lean.Options`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_opts(&mut self) -> Obj<Options> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_opts(&mut self, v: Obj<Options>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `curr_namespace : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_curr_namespace(&mut self) -> Obj<Name> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_curr_namespace(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `open_decls : List Lean.OpenDecl`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_open_decls(&mut self) -> Obj<List<OpenDecl>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_open_decls(&mut self, v: Obj<List<OpenDecl>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `level_names : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_level_names(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_level_names(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `var_decls : Array (Lean.TSyntax (List.cons `Lean.Parser.Term.bracketedBinder List.nil))`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_var_decls(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_var_decls(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(5, v.erase()) } }
+    /// `var_u_ids : Array Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_var_u_ids(&mut self) -> Obj<Array<Name>> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_var_u_ids(&mut self, v: Obj<Array<Name>>) { unsafe { self.0.set_field(6, v.erase()) } }
+    /// `included_vars : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_included_vars(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(7).cast() } }
+    #[inline(always)]
+    pub fn set_included_vars(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(7, v.erase()) } }
+    /// `omitted_vars : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_omitted_vars(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(8).cast() } }
+    #[inline(always)]
+    pub fn set_omitted_vars(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(8, v.erase()) } }
+    #[inline(always)]
+    pub fn set_is_noncomputable(&mut self, v: bool) { unsafe { self.0.set_scalar_at(10, 0, v) } }
+    #[inline(always)]
+    pub fn set_is_public(&mut self, v: bool) { unsafe { self.0.set_scalar_at(10, 1, v) } }
+    #[inline(always)]
+    pub fn set_is_meta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(10, 2, v) } }
+    /// `attrs : List (Lean.TSyntax (List.cons `Lean.Parser.Term.attrInstance List.nil))`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_attrs(&mut self) -> Obj<List<Any>> { unsafe { self.0.take_field(9).cast() } }
+    #[inline(always)]
+    pub fn set_attrs(&mut self, v: Obj<List<Any>>) { unsafe { self.0.set_field(9, v.erase()) } }
+}
+
+impl Obj<CommandScope> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> CommandScopeMut { CommandScopeMut(self.unshared_obj()) }
+}
+
 /// `Lean.Level`
 pub enum Level {}
 
@@ -2546,6 +2860,244 @@ impl Obj<MetavarContext> {
     pub fn into_mut(self) -> MetavarContextMut { MetavarContextMut(self.unshared_obj()) }
 }
 
+/// `Lean.LocalInstance`
+pub enum LocalInstance {}
+
+impl<'a> Ref<'a, LocalInstance> {
+    /// `class_name : Lean.Name`
+    #[inline(always)]
+    pub fn class_name(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `fvar : Lean.Expr`
+    #[inline(always)]
+    pub fn fvar(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<LocalInstance> {
+    /// `Lean.LocalInstance.mk`
+    pub fn new(class_name: Obj<Name>, fvar: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [class_name.erase(), fvar.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.LocalInstance.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct LocalInstanceMut(Obj<LocalInstance>);
+
+impl LocalInstanceMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, LocalInstance> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<LocalInstance> { self.0 }
+    /// `class_name : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_class_name(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_class_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `fvar : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_fvar(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_fvar(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<LocalInstance> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> LocalInstanceMut { LocalInstanceMut(self.unshared_obj()) }
+}
+
+/// `Lean.PersistentArray`
+pub struct PersistentArray<T0>(PhantomData<fn() -> (T0, )>);
+
+impl<'a, T0> Ref<'a, PersistentArray<T0>> {
+    /// `root : Lean.PersistentArrayNode α`
+    #[inline(always)]
+    pub fn root(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 4, 0) } }
+    /// `tail : Array α`
+    #[inline(always)]
+    pub fn tail(self) -> Ref<'a, Array<T0>> { unsafe { self.obj_field(0, 4, 1) } }
+    /// `size : Nat`
+    #[inline(always)]
+    pub fn size(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 4, 2) } }
+    /// `shift : USize`
+    #[inline(always)]
+    pub fn shift(self) -> usize { unsafe { self.usize_field(0, 4, 4) } }
+    /// `tail_off : Nat`
+    #[inline(always)]
+    pub fn tail_off(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 4, 3) } }
+}
+
+impl<T0> Obj<PersistentArray<T0>> {
+    /// `Lean.PersistentArray.mk`
+    pub fn new(root: Obj<Any>, tail: Obj<Array<T0>>, size: Obj<Nat>, shift: usize, tail_off: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<4>(0, [root.erase(), tail.erase(), size.erase(), tail_off.erase()], 8);
+        o.set_usize_field(4, shift);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.PersistentArray.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct PersistentArrayMut<T0>(Obj<PersistentArray<T0>>);
+
+impl<T0> PersistentArrayMut<T0> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, PersistentArray<T0>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<PersistentArray<T0>> { self.0 }
+    /// `root : Lean.PersistentArrayNode α`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_root(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_root(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `tail : Array α`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_tail(&mut self) -> Obj<Array<T0>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_tail(&mut self, v: Obj<Array<T0>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `size : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_size(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_size(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(2, v.erase()) } }
+    #[inline(always)]
+    pub fn set_shift(&mut self, v: usize) { unsafe { self.0.set_usize_at(4, v) } }
+    /// `tail_off : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_tail_off(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_tail_off(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+impl<T0> Obj<PersistentArray<T0>> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> PersistentArrayMut<T0> { PersistentArrayMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.DefEqContext`
+pub enum DefEqContext {}
+
+impl<'a> Ref<'a, DefEqContext> {
+    /// `lhs : Lean.Expr`
+    #[inline(always)]
+    pub fn lhs(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 4, 0) } }
+    /// `rhs : Lean.Expr`
+    #[inline(always)]
+    pub fn rhs(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 4, 1) } }
+    /// `lctx : Lean.LocalContext`
+    #[inline(always)]
+    pub fn lctx(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 4, 2) } }
+    /// `local_instances : Lean.LocalInstances`
+    #[inline(always)]
+    pub fn local_instances(self) -> Ref<'a, Array<LocalInstance>> { unsafe { self.obj_field(0, 4, 3) } }
+}
+
+impl Obj<DefEqContext> {
+    /// `Lean.Meta.DefEqContext.mk`
+    pub fn new(lhs: Obj<Expr>, rhs: Obj<Expr>, lctx: Obj<Any>, local_instances: Obj<Array<LocalInstance>>) -> Self {
+        let mut o = Obj::ctor::<4>(0, [lhs.erase(), rhs.erase(), lctx.erase(), local_instances.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.DefEqContext.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct DefEqContextMut(Obj<DefEqContext>);
+
+impl DefEqContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, DefEqContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<DefEqContext> { self.0 }
+    /// `lhs : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_lhs(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_lhs(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `rhs : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_rhs(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_rhs(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `lctx : Lean.LocalContext`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_lctx(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_lctx(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `local_instances : Lean.LocalInstances`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_local_instances(&mut self) -> Obj<Array<LocalInstance>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_local_instances(&mut self, v: Obj<Array<LocalInstance>>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+impl Obj<DefEqContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> DefEqContextMut { DefEqContextMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.PostponedEntry`
+pub enum PostponedEntry {}
+
+impl<'a> Ref<'a, PostponedEntry> {
+    /// `ref_ : Lean.Syntax`
+    #[inline(always)]
+    pub fn ref_(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 4, 0) } }
+    /// `lhs : Lean.Level`
+    #[inline(always)]
+    pub fn lhs(self) -> Ref<'a, Level> { unsafe { self.obj_field(0, 4, 1) } }
+    /// `rhs : Lean.Level`
+    #[inline(always)]
+    pub fn rhs(self) -> Ref<'a, Level> { unsafe { self.obj_field(0, 4, 2) } }
+    /// `ctx : Option Lean.Meta.DefEqContext`
+    #[inline(always)]
+    pub fn ctx(self) -> Ref<'a, Opt<DefEqContext>> { unsafe { self.obj_field(0, 4, 3) } }
+}
+
+impl Obj<PostponedEntry> {
+    /// `Lean.Meta.PostponedEntry.mk`
+    pub fn new(ref_: Obj<Any>, lhs: Obj<Level>, rhs: Obj<Level>, ctx: Obj<Opt<DefEqContext>>) -> Self {
+        let mut o = Obj::ctor::<4>(0, [ref_.erase(), lhs.erase(), rhs.erase(), ctx.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.PostponedEntry.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct PostponedEntryMut(Obj<PostponedEntry>);
+
+impl PostponedEntryMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, PostponedEntry> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<PostponedEntry> { self.0 }
+    /// `ref_ : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ref(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_ref(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `lhs : Lean.Level`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_lhs(&mut self) -> Obj<Level> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_lhs(&mut self, v: Obj<Level>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `rhs : Lean.Level`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_rhs(&mut self) -> Obj<Level> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_rhs(&mut self, v: Obj<Level>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `ctx : Option Lean.Meta.DefEqContext`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ctx(&mut self) -> Obj<Opt<DefEqContext>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_ctx(&mut self, v: Obj<Opt<DefEqContext>>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+impl Obj<PostponedEntry> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> PostponedEntryMut { PostponedEntryMut(self.unshared_obj()) }
+}
+
 /// `Lean.AxiomVal`
 pub enum AxiomVal {}
 
@@ -3104,10 +3656,10 @@ impl<'a> Ref<'a, MetaContext> {
     pub fn lctx(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 7, 2) } }
     /// `local_instances : Lean.LocalInstances`
     #[inline(always)]
-    pub fn local_instances(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 7, 3) } }
+    pub fn local_instances(self) -> Ref<'a, Array<LocalInstance>> { unsafe { self.obj_field(0, 7, 3) } }
     /// `def_eq_ctx : Option Lean.Meta.DefEqContext`
     #[inline(always)]
-    pub fn def_eq_ctx(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 7, 4) } }
+    pub fn def_eq_ctx(self) -> Ref<'a, Opt<DefEqContext>> { unsafe { self.obj_field(0, 7, 4) } }
     /// `synth_pending_depth : Nat`
     #[inline(always)]
     pub fn synth_pending_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 7, 5) } }
@@ -3127,7 +3679,7 @@ impl<'a> Ref<'a, MetaContext> {
 
 impl Obj<MetaContext> {
     /// `Lean.Meta.Context.mk`
-    pub fn new(keyed_config: Obj<MetaConfigWithKey>, track_zeta_delta: bool, zeta_delta_set: Obj<TreeImpl<FVarId, Any>>, lctx: Obj<Any>, local_instances: Obj<Array<Any>>, def_eq_ctx: Obj<Opt<Any>>, synth_pending_depth: Obj<Nat>, custom_can_unfold_predicate: Obj<Opt<Any>>, univ_approx: bool, in_type_class_resolution: bool, cache_infer_type: bool) -> Self {
+    pub fn new(keyed_config: Obj<MetaConfigWithKey>, track_zeta_delta: bool, zeta_delta_set: Obj<TreeImpl<FVarId, Any>>, lctx: Obj<Any>, local_instances: Obj<Array<LocalInstance>>, def_eq_ctx: Obj<Opt<DefEqContext>>, synth_pending_depth: Obj<Nat>, custom_can_unfold_predicate: Obj<Opt<Any>>, univ_approx: bool, in_type_class_resolution: bool, cache_infer_type: bool) -> Self {
         let mut o = Obj::ctor::<7>(0, [keyed_config.erase(), zeta_delta_set.erase(), lctx.erase(), local_instances.erase(), def_eq_ctx.erase(), synth_pending_depth.erase(), custom_can_unfold_predicate.erase()], 4);
         o.set_scalar_field(7, 0, track_zeta_delta);
         o.set_scalar_field(7, 1, univ_approx);
@@ -3165,14 +3717,14 @@ impl MetaContextMut {
     pub fn set_lctx(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
     /// `local_instances : Lean.LocalInstances`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_local_instances(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(3).cast() } }
+    pub fn take_local_instances(&mut self) -> Obj<Array<LocalInstance>> { unsafe { self.0.take_field(3).cast() } }
     #[inline(always)]
-    pub fn set_local_instances(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    pub fn set_local_instances(&mut self, v: Obj<Array<LocalInstance>>) { unsafe { self.0.set_field(3, v.erase()) } }
     /// `def_eq_ctx : Option Lean.Meta.DefEqContext`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_def_eq_ctx(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(4).cast() } }
+    pub fn take_def_eq_ctx(&mut self) -> Obj<Opt<DefEqContext>> { unsafe { self.0.take_field(4).cast() } }
     #[inline(always)]
-    pub fn set_def_eq_ctx(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    pub fn set_def_eq_ctx(&mut self, v: Obj<Opt<DefEqContext>>) { unsafe { self.0.set_field(4, v.erase()) } }
     /// `synth_pending_depth : Nat`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_synth_pending_depth(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(5).cast() } }
@@ -3211,7 +3763,7 @@ impl<'a> Ref<'a, MetaState> {
     pub fn zeta_delta_f_var_ids(self) -> Ref<'a, TreeImpl<FVarId, Any>> { unsafe { self.obj_field(0, 5, 2) } }
     /// `postponed : Lean.PersistentArray Lean.Meta.PostponedEntry`
     #[inline(always)]
-    pub fn postponed(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 5, 3) } }
+    pub fn postponed(self) -> Ref<'a, PersistentArray<PostponedEntry>> { unsafe { self.obj_field(0, 5, 3) } }
     /// `diag : Lean.Meta.Diagnostics`
     #[inline(always)]
     pub fn diag(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 5, 4) } }
@@ -3219,7 +3771,7 @@ impl<'a> Ref<'a, MetaState> {
 
 impl Obj<MetaState> {
     /// `Lean.Meta.State.mk`
-    pub fn new(mctx: Obj<MetavarContext>, cache: Obj<Any>, zeta_delta_f_var_ids: Obj<TreeImpl<FVarId, Any>>, postponed: Obj<Any>, diag: Obj<Any>) -> Self {
+    pub fn new(mctx: Obj<MetavarContext>, cache: Obj<Any>, zeta_delta_f_var_ids: Obj<TreeImpl<FVarId, Any>>, postponed: Obj<PersistentArray<PostponedEntry>>, diag: Obj<Any>) -> Self {
         let mut o = Obj::ctor::<5>(0, [mctx.erase(), cache.erase(), zeta_delta_f_var_ids.erase(), postponed.erase(), diag.erase()], 0);
         unsafe { o.cast() }
     }
@@ -3251,9 +3803,9 @@ impl MetaStateMut {
     pub fn set_zeta_delta_f_var_ids(&mut self, v: Obj<TreeImpl<FVarId, Any>>) { unsafe { self.0.set_field(2, v.erase()) } }
     /// `postponed : Lean.PersistentArray Lean.Meta.PostponedEntry`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_postponed(&mut self) -> Obj<Any> { unsafe { self.0.take_field(3).cast() } }
+    pub fn take_postponed(&mut self) -> Obj<PersistentArray<PostponedEntry>> { unsafe { self.0.take_field(3).cast() } }
     #[inline(always)]
-    pub fn set_postponed(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(3, v.erase()) } }
+    pub fn set_postponed(&mut self, v: Obj<PersistentArray<PostponedEntry>>) { unsafe { self.0.set_field(3, v.erase()) } }
     /// `diag : Lean.Meta.Diagnostics`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_diag(&mut self) -> Obj<Any> { unsafe { self.0.take_field(4).cast() } }
@@ -3344,7 +3896,7 @@ impl<'a> Ref<'a, CoreColdContext> {
     pub fn file_map(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 12, 1) } }
     /// `options : Lean.Options`
     #[inline(always)]
-    pub fn options(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 12, 2) } }
+    pub fn options(self) -> Ref<'a, Options> { unsafe { self.obj_field(0, 12, 2) } }
     /// `max_rec_depth : Nat`
     #[inline(always)]
     pub fn max_rec_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 3) } }
@@ -3353,7 +3905,7 @@ impl<'a> Ref<'a, CoreColdContext> {
     pub fn curr_namespace(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 12, 4) } }
     /// `open_decls : List Lean.OpenDecl`
     #[inline(always)]
-    pub fn open_decls(self) -> Ref<'a, List<Any>> { unsafe { self.obj_field(0, 12, 5) } }
+    pub fn open_decls(self) -> Ref<'a, List<OpenDecl>> { unsafe { self.obj_field(0, 12, 5) } }
     /// `init_heartbeats : Nat`
     #[inline(always)]
     pub fn init_heartbeats(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 12, 6) } }
@@ -3376,7 +3928,7 @@ impl<'a> Ref<'a, CoreColdContext> {
 
 impl Obj<CoreColdContext> {
     /// `Lean.Core.Context.Cold.mk`
-    pub fn new(file_name: Obj<Str>, file_map: Obj<Any>, options: Obj<Any>, max_rec_depth: Obj<Nat>, curr_namespace: Obj<Name>, open_decls: Obj<List<Any>>, init_heartbeats: Obj<Nat>, max_heartbeats: Obj<Nat>, quot_context: Obj<Name>, curr_macro_scope: Obj<Nat>, cancel_tk: Obj<Opt<Any>>, inherited_trace_options: Obj<HashMapRaw<Name, Any>>) -> Self {
+    pub fn new(file_name: Obj<Str>, file_map: Obj<Any>, options: Obj<Options>, max_rec_depth: Obj<Nat>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, init_heartbeats: Obj<Nat>, max_heartbeats: Obj<Nat>, quot_context: Obj<Name>, curr_macro_scope: Obj<Nat>, cancel_tk: Obj<Opt<Any>>, inherited_trace_options: Obj<HashMapRaw<Name, Any>>) -> Self {
         let mut o = Obj::ctor::<12>(0, [file_name.erase(), file_map.erase(), options.erase(), max_rec_depth.erase(), curr_namespace.erase(), open_decls.erase(), init_heartbeats.erase(), max_heartbeats.erase(), quot_context.erase(), curr_macro_scope.erase(), cancel_tk.erase(), inherited_trace_options.erase()], 0);
         unsafe { o.cast() }
     }
@@ -3403,9 +3955,9 @@ impl CoreColdContextMut {
     pub fn set_file_map(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
     /// `options : Lean.Options`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_options(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    pub fn take_options(&mut self) -> Obj<Options> { unsafe { self.0.take_field(2).cast() } }
     #[inline(always)]
-    pub fn set_options(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    pub fn set_options(&mut self, v: Obj<Options>) { unsafe { self.0.set_field(2, v.erase()) } }
     /// `max_rec_depth : Nat`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_max_rec_depth(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(3).cast() } }
@@ -3418,9 +3970,9 @@ impl CoreColdContextMut {
     pub fn set_curr_namespace(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(4, v.erase()) } }
     /// `open_decls : List Lean.OpenDecl`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_open_decls(&mut self) -> Obj<List<Any>> { unsafe { self.0.take_field(5).cast() } }
+    pub fn take_open_decls(&mut self) -> Obj<List<OpenDecl>> { unsafe { self.0.take_field(5).cast() } }
     #[inline(always)]
-    pub fn set_open_decls(&mut self, v: Obj<List<Any>>) { unsafe { self.0.set_field(5, v.erase()) } }
+    pub fn set_open_decls(&mut self, v: Obj<List<OpenDecl>>) { unsafe { self.0.set_field(5, v.erase()) } }
     /// `init_heartbeats : Nat`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_init_heartbeats(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(6).cast() } }
@@ -5057,6 +5609,296 @@ impl Obj<TermLevelMVarErrorInfo> {
     pub fn into_mut(self) -> TermLevelMVarErrorInfoMut { TermLevelMVarErrorInfoMut(self.unshared_obj()) }
 }
 
+/// `Lean.Elab.Term.SavedContext`
+pub enum TermSavedContext {}
+
+impl<'a> Ref<'a, TermSavedContext> {
+    /// `decl_name : Option Lean.Name`
+    #[inline(always)]
+    pub fn decl_name(self) -> Ref<'a, Opt<Name>> { unsafe { self.obj_field(0, 6, 0) } }
+    /// `options : Lean.Options`
+    #[inline(always)]
+    pub fn options(self) -> Ref<'a, Options> { unsafe { self.obj_field(0, 6, 1) } }
+    /// `open_decls : List Lean.OpenDecl`
+    #[inline(always)]
+    pub fn open_decls(self) -> Ref<'a, List<OpenDecl>> { unsafe { self.obj_field(0, 6, 2) } }
+    /// `macro_stack : Lean.Elab.MacroStack`
+    #[inline(always)]
+    pub fn macro_stack(self) -> Ref<'a, List<ElabMacroStackElem>> { unsafe { self.obj_field(0, 6, 3) } }
+    /// `err_to_sorry : Bool`
+    #[inline(always)]
+    pub fn err_to_sorry(self) -> bool { unsafe { self.scalar_at(0, 6, 6, 0) } }
+    /// `level_names : List Lean.Name`
+    #[inline(always)]
+    pub fn level_names(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 6, 4) } }
+    /// `fixed_term_elabs : Array Lean.Elab.Term.FixedTermElabRef`
+    #[inline(always)]
+    pub fn fixed_term_elabs(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 6, 5) } }
+}
+
+impl Obj<TermSavedContext> {
+    /// `Lean.Elab.Term.SavedContext.mk`
+    pub fn new(decl_name: Obj<Opt<Name>>, options: Obj<Options>, open_decls: Obj<List<OpenDecl>>, macro_stack: Obj<List<ElabMacroStackElem>>, err_to_sorry: bool, level_names: Obj<List<Name>>, fixed_term_elabs: Obj<Array<Any>>) -> Self {
+        let mut o = Obj::ctor::<6>(0, [decl_name.erase(), options.erase(), open_decls.erase(), macro_stack.erase(), level_names.erase(), fixed_term_elabs.erase()], 1);
+        o.set_scalar_field(6, 0, err_to_sorry);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.Term.SavedContext.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct TermSavedContextMut(Obj<TermSavedContext>);
+
+impl TermSavedContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermSavedContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermSavedContext> { self.0 }
+    /// `decl_name : Option Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_decl_name(&mut self) -> Obj<Opt<Name>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_decl_name(&mut self, v: Obj<Opt<Name>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `options : Lean.Options`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_options(&mut self) -> Obj<Options> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_options(&mut self, v: Obj<Options>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `open_decls : List Lean.OpenDecl`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_open_decls(&mut self) -> Obj<List<OpenDecl>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_open_decls(&mut self, v: Obj<List<OpenDecl>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `macro_stack : Lean.Elab.MacroStack`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_macro_stack(&mut self) -> Obj<List<ElabMacroStackElem>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_macro_stack(&mut self, v: Obj<List<ElabMacroStackElem>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    #[inline(always)]
+    pub fn set_err_to_sorry(&mut self, v: bool) { unsafe { self.0.set_scalar_at(6, 0, v) } }
+    /// `level_names : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_level_names(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_level_names(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `fixed_term_elabs : Array Lean.Elab.Term.FixedTermElabRef`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_fixed_term_elabs(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_fixed_term_elabs(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(5, v.erase()) } }
+}
+
+impl Obj<TermSavedContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TermSavedContextMut { TermSavedContextMut(self.unshared_obj()) }
+}
+
+/// `Lean.Elab.Term.Context`
+pub enum TermContext {}
+
+impl<'a> Ref<'a, TermContext> {
+    /// `decl_name : Option Lean.Name`
+    #[inline(always)]
+    pub fn decl_name(self) -> Ref<'a, Opt<Name>> { unsafe { self.obj_field(0, 8, 0) } }
+    /// `macro_stack : Lean.Elab.MacroStack`
+    #[inline(always)]
+    pub fn macro_stack(self) -> Ref<'a, List<ElabMacroStackElem>> { unsafe { self.obj_field(0, 8, 1) } }
+    /// `may_postpone : Bool`
+    #[inline(always)]
+    pub fn may_postpone(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 0) } }
+    /// `err_to_sorry : Bool`
+    #[inline(always)]
+    pub fn err_to_sorry(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 1) } }
+    /// `auto_bound_implicit_context : Option Lean.Elab.AutoBoundImplicitContext`
+    #[inline(always)]
+    pub fn auto_bound_implicit_context(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 8, 2) } }
+    /// `auto_bound_implicit_forbidden : Lean.Name → Bool`
+    #[inline(always)]
+    pub fn auto_bound_implicit_forbidden(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 8, 3) } }
+    /// `section_vars : Lean.NameMap Lean.Name`
+    #[inline(always)]
+    pub fn section_vars(self) -> Ref<'a, TreeImpl<Name, Name>> { unsafe { self.obj_field(0, 8, 4) } }
+    /// `section_f_vars : Lean.NameMap Lean.Expr`
+    #[inline(always)]
+    pub fn section_f_vars(self) -> Ref<'a, TreeImpl<Name, Expr>> { unsafe { self.obj_field(0, 8, 5) } }
+    /// `implicit_lambda : Bool`
+    #[inline(always)]
+    pub fn implicit_lambda(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 2) } }
+    /// `heed_elab_as_elim : Bool`
+    #[inline(always)]
+    pub fn heed_elab_as_elim(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 3) } }
+    /// `is_noncomputable_section : Bool`
+    #[inline(always)]
+    pub fn is_noncomputable_section(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 4) } }
+    /// `is_meta_section : Bool`
+    #[inline(always)]
+    pub fn is_meta_section(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 5) } }
+    /// `ignore_t_c_failures : Bool`
+    #[inline(always)]
+    pub fn ignore_t_c_failures(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 6) } }
+    /// `in_pattern : Bool`
+    #[inline(always)]
+    pub fn in_pattern(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 7) } }
+    /// `tac_snap : Option (Lean.Language.SnapshotBundle Lean.Elab.Tactic.TacticParsedSnapshot)`
+    #[inline(always)]
+    pub fn tac_snap(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 8, 6) } }
+    /// `save_rec_app_syntax : Bool`
+    #[inline(always)]
+    pub fn save_rec_app_syntax(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 8) } }
+    /// `holes_as_synthetic_opaque : Bool`
+    #[inline(always)]
+    pub fn holes_as_synthetic_opaque(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 9) } }
+    /// `check_deprecated : Bool`
+    #[inline(always)]
+    pub fn check_deprecated(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 10) } }
+    /// `fixed_term_elabs : Array Lean.Elab.Term.FixedTermElabRef`
+    #[inline(always)]
+    pub fn fixed_term_elabs(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 8, 7) } }
+}
+
+impl Obj<TermContext> {
+    /// `Lean.Elab.Term.Context.mk`
+    pub fn new(decl_name: Obj<Opt<Name>>, macro_stack: Obj<List<ElabMacroStackElem>>, may_postpone: bool, err_to_sorry: bool, auto_bound_implicit_context: Obj<Opt<Any>>, auto_bound_implicit_forbidden: Obj<Any>, section_vars: Obj<TreeImpl<Name, Name>>, section_f_vars: Obj<TreeImpl<Name, Expr>>, implicit_lambda: bool, heed_elab_as_elim: bool, is_noncomputable_section: bool, is_meta_section: bool, ignore_t_c_failures: bool, in_pattern: bool, tac_snap: Obj<Opt<Any>>, save_rec_app_syntax: bool, holes_as_synthetic_opaque: bool, check_deprecated: bool, fixed_term_elabs: Obj<Array<Any>>) -> Self {
+        let mut o = Obj::ctor::<8>(0, [decl_name.erase(), macro_stack.erase(), auto_bound_implicit_context.erase(), auto_bound_implicit_forbidden.erase(), section_vars.erase(), section_f_vars.erase(), tac_snap.erase(), fixed_term_elabs.erase()], 11);
+        o.set_scalar_field(8, 0, may_postpone);
+        o.set_scalar_field(8, 1, err_to_sorry);
+        o.set_scalar_field(8, 2, implicit_lambda);
+        o.set_scalar_field(8, 3, heed_elab_as_elim);
+        o.set_scalar_field(8, 4, is_noncomputable_section);
+        o.set_scalar_field(8, 5, is_meta_section);
+        o.set_scalar_field(8, 6, ignore_t_c_failures);
+        o.set_scalar_field(8, 7, in_pattern);
+        o.set_scalar_field(8, 8, save_rec_app_syntax);
+        o.set_scalar_field(8, 9, holes_as_synthetic_opaque);
+        o.set_scalar_field(8, 10, check_deprecated);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.Term.Context.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct TermContextMut(Obj<TermContext>);
+
+impl TermContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermContext> { self.0 }
+    /// `decl_name : Option Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_decl_name(&mut self) -> Obj<Opt<Name>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_decl_name(&mut self, v: Obj<Opt<Name>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `macro_stack : Lean.Elab.MacroStack`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_macro_stack(&mut self) -> Obj<List<ElabMacroStackElem>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_macro_stack(&mut self, v: Obj<List<ElabMacroStackElem>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    #[inline(always)]
+    pub fn set_may_postpone(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 0, v) } }
+    #[inline(always)]
+    pub fn set_err_to_sorry(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 1, v) } }
+    /// `auto_bound_implicit_context : Option Lean.Elab.AutoBoundImplicitContext`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_auto_bound_implicit_context(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_auto_bound_implicit_context(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `auto_bound_implicit_forbidden : Lean.Name → Bool`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_auto_bound_implicit_forbidden(&mut self) -> Obj<Any> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_auto_bound_implicit_forbidden(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `section_vars : Lean.NameMap Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_section_vars(&mut self) -> Obj<TreeImpl<Name, Name>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_section_vars(&mut self, v: Obj<TreeImpl<Name, Name>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `section_f_vars : Lean.NameMap Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_section_f_vars(&mut self) -> Obj<TreeImpl<Name, Expr>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_section_f_vars(&mut self, v: Obj<TreeImpl<Name, Expr>>) { unsafe { self.0.set_field(5, v.erase()) } }
+    #[inline(always)]
+    pub fn set_implicit_lambda(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 2, v) } }
+    #[inline(always)]
+    pub fn set_heed_elab_as_elim(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 3, v) } }
+    #[inline(always)]
+    pub fn set_is_noncomputable_section(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 4, v) } }
+    #[inline(always)]
+    pub fn set_is_meta_section(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 5, v) } }
+    #[inline(always)]
+    pub fn set_ignore_t_c_failures(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 6, v) } }
+    #[inline(always)]
+    pub fn set_in_pattern(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 7, v) } }
+    /// `tac_snap : Option (Lean.Language.SnapshotBundle Lean.Elab.Tactic.TacticParsedSnapshot)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_tac_snap(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_tac_snap(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(6, v.erase()) } }
+    #[inline(always)]
+    pub fn set_save_rec_app_syntax(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 8, v) } }
+    #[inline(always)]
+    pub fn set_holes_as_synthetic_opaque(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 9, v) } }
+    #[inline(always)]
+    pub fn set_check_deprecated(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 10, v) } }
+    /// `fixed_term_elabs : Array Lean.Elab.Term.FixedTermElabRef`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_fixed_term_elabs(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(7).cast() } }
+    #[inline(always)]
+    pub fn set_fixed_term_elabs(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(7, v.erase()) } }
+}
+
+impl Obj<TermContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TermContextMut { TermContextMut(self.unshared_obj()) }
+}
+
+/// `Lean.Elab.MacroStackElem`
+pub enum ElabMacroStackElem {}
+
+impl<'a> Ref<'a, ElabMacroStackElem> {
+    /// `before : Lean.Syntax`
+    #[inline(always)]
+    pub fn before(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `after : Lean.Syntax`
+    #[inline(always)]
+    pub fn after(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<ElabMacroStackElem> {
+    /// `Lean.Elab.MacroStackElem.mk`
+    pub fn new(before: Obj<Any>, after: Obj<Any>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [before.erase(), after.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.MacroStackElem.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct ElabMacroStackElemMut(Obj<ElabMacroStackElem>);
+
+impl ElabMacroStackElemMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ElabMacroStackElem> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ElabMacroStackElem> { self.0 }
+    /// `before : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_before(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_before(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `after : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_after(&mut self) -> Obj<Any> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_after(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<ElabMacroStackElem> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ElabMacroStackElemMut { ElabMacroStackElemMut(self.unshared_obj()) }
+}
+
 /// `Lean.LBool`
 pub enum LBool {}
 
@@ -5918,7 +6760,7 @@ impl<'a> Ref<'a, GrindGoalState> {
     pub fn enode_map(self) -> Ref<'a, PersistentHashMap<ExprPtr, GrindENode>> { unsafe { self.obj_field(0, 17, 1) } }
     /// `exprs : Lean.PArray Lean.Expr`
     #[inline(always)]
-    pub fn exprs(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 17, 2) } }
+    pub fn exprs(self) -> Ref<'a, PersistentArray<Expr>> { unsafe { self.obj_field(0, 17, 2) } }
     /// `parents : Lean.Meta.Grind.ParentMap`
     #[inline(always)]
     pub fn parents(self) -> Ref<'a, PersistentHashMap<ExprPtr, GrindParentSet>> { unsafe { self.obj_field(0, 17, 3) } }
@@ -5945,7 +6787,7 @@ impl<'a> Ref<'a, GrindGoalState> {
     pub fn new_raw_facts(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 17, 9) } }
     /// `facts : Lean.PArray Lean.Expr`
     #[inline(always)]
-    pub fn facts(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 17, 10) } }
+    pub fn facts(self) -> Ref<'a, PersistentArray<Expr>> { unsafe { self.obj_field(0, 17, 10) } }
     /// `ext_thms : Lean.PHashMap Lean.Meta.Sym.ExprPtr (Array Lean.Meta.Ext.ExtTheorem)`
     #[inline(always)]
     pub fn ext_thms(self) -> Ref<'a, PersistentHashMap<ExprPtr, Array<Any>>> { unsafe { self.obj_field(0, 17, 11) } }
@@ -5968,7 +6810,7 @@ impl<'a> Ref<'a, GrindGoalState> {
 
 impl Obj<GrindGoalState> {
     /// `Lean.Meta.Grind.GoalState.mk`
-    pub fn new(next_decl_idx: Obj<Nat>, enode_map: Obj<PersistentHashMap<ExprPtr, GrindENode>>, exprs: Obj<Any>, parents: Obj<PersistentHashMap<ExprPtr, GrindParentSet>>, congr_table: Obj<PersistentHashMap<Expr, Any>>, app_map: Obj<PersistentHashMap<HeadIndex, List<Expr>>>, indices_found: Obj<PersistentHashMap<HeadIndex, Any>>, new_facts: Obj<Array<Any>>, inconsistent: bool, next_idx: Obj<Nat>, new_raw_facts: Obj<Any>, facts: Obj<Any>, ext_thms: Obj<PersistentHashMap<ExprPtr, Array<Any>>>, ematch: Obj<GrindEMatchState>, inj: Obj<Any>, split: Obj<Any>, clean: Obj<Any>, sstates: Obj<Array<Any>>) -> Self {
+    pub fn new(next_decl_idx: Obj<Nat>, enode_map: Obj<PersistentHashMap<ExprPtr, GrindENode>>, exprs: Obj<PersistentArray<Expr>>, parents: Obj<PersistentHashMap<ExprPtr, GrindParentSet>>, congr_table: Obj<PersistentHashMap<Expr, Any>>, app_map: Obj<PersistentHashMap<HeadIndex, List<Expr>>>, indices_found: Obj<PersistentHashMap<HeadIndex, Any>>, new_facts: Obj<Array<Any>>, inconsistent: bool, next_idx: Obj<Nat>, new_raw_facts: Obj<Any>, facts: Obj<PersistentArray<Expr>>, ext_thms: Obj<PersistentHashMap<ExprPtr, Array<Any>>>, ematch: Obj<GrindEMatchState>, inj: Obj<Any>, split: Obj<Any>, clean: Obj<Any>, sstates: Obj<Array<Any>>) -> Self {
         let mut o = Obj::ctor::<17>(0, [next_decl_idx.erase(), enode_map.erase(), exprs.erase(), parents.erase(), congr_table.erase(), app_map.erase(), indices_found.erase(), new_facts.erase(), next_idx.erase(), new_raw_facts.erase(), facts.erase(), ext_thms.erase(), ematch.erase(), inj.erase(), split.erase(), clean.erase(), sstates.erase()], 1);
         o.set_scalar_field(17, 0, inconsistent);
         unsafe { o.cast() }
@@ -5996,9 +6838,9 @@ impl GrindGoalStateMut {
     pub fn set_enode_map(&mut self, v: Obj<PersistentHashMap<ExprPtr, GrindENode>>) { unsafe { self.0.set_field(1, v.erase()) } }
     /// `exprs : Lean.PArray Lean.Expr`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_exprs(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    pub fn take_exprs(&mut self) -> Obj<PersistentArray<Expr>> { unsafe { self.0.take_field(2).cast() } }
     #[inline(always)]
-    pub fn set_exprs(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    pub fn set_exprs(&mut self, v: Obj<PersistentArray<Expr>>) { unsafe { self.0.set_field(2, v.erase()) } }
     /// `parents : Lean.Meta.Grind.ParentMap`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_parents(&mut self) -> Obj<PersistentHashMap<ExprPtr, GrindParentSet>> { unsafe { self.0.take_field(3).cast() } }
@@ -6038,9 +6880,9 @@ impl GrindGoalStateMut {
     pub fn set_new_raw_facts(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(9, v.erase()) } }
     /// `facts : Lean.PArray Lean.Expr`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_facts(&mut self) -> Obj<Any> { unsafe { self.0.take_field(10).cast() } }
+    pub fn take_facts(&mut self) -> Obj<PersistentArray<Expr>> { unsafe { self.0.take_field(10).cast() } }
     #[inline(always)]
-    pub fn set_facts(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(10, v.erase()) } }
+    pub fn set_facts(&mut self, v: Obj<PersistentArray<Expr>>) { unsafe { self.0.set_field(10, v.erase()) } }
     /// `ext_thms : Lean.PHashMap Lean.Meta.Sym.ExprPtr (Array Lean.Meta.Ext.ExtTheorem)`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_ext_thms(&mut self) -> Obj<PersistentHashMap<ExprPtr, Array<Any>>> { unsafe { self.0.take_field(11).cast() } }
@@ -6136,10 +6978,10 @@ impl<'a> Ref<'a, GrindEMatchState> {
     pub fn gmt(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 11, 1) } }
     /// `thms : Lean.PArray Lean.Meta.Grind.EMatchTheorem`
     #[inline(always)]
-    pub fn thms(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 11, 2) } }
+    pub fn thms(self) -> Ref<'a, PersistentArray<GrindEMatchTheorem>> { unsafe { self.obj_field(0, 11, 2) } }
     /// `new_thms : Lean.PArray Lean.Meta.Grind.EMatchTheorem`
     #[inline(always)]
-    pub fn new_thms(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 11, 3) } }
+    pub fn new_thms(self) -> Ref<'a, PersistentArray<GrindEMatchTheorem>> { unsafe { self.obj_field(0, 11, 3) } }
     /// `num_instances : Nat`
     #[inline(always)]
     pub fn num_instances(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 11, 4) } }
@@ -6165,7 +7007,7 @@ impl<'a> Ref<'a, GrindEMatchState> {
 
 impl Obj<GrindEMatchState> {
     /// `Lean.Meta.Grind.EMatch.State.mk`
-    pub fn new(thm_map: Obj<Array<GrindTheorems<GrindEMatchTheorem>>>, gmt: Obj<Nat>, thms: Obj<Any>, new_thms: Obj<Any>, num_instances: Obj<Nat>, num_delayed_instances: Obj<Nat>, num: Obj<Nat>, pre_instances: Obj<PersistentHashMap<Any, Any>>, next_thm_idx: Obj<Nat>, match_eq_names: Obj<PersistentHashMap<Name, Any>>, delayed_thm_insts: Obj<PersistentHashMap<ExprPtr, List<Any>>>) -> Self {
+    pub fn new(thm_map: Obj<Array<GrindTheorems<GrindEMatchTheorem>>>, gmt: Obj<Nat>, thms: Obj<PersistentArray<GrindEMatchTheorem>>, new_thms: Obj<PersistentArray<GrindEMatchTheorem>>, num_instances: Obj<Nat>, num_delayed_instances: Obj<Nat>, num: Obj<Nat>, pre_instances: Obj<PersistentHashMap<Any, Any>>, next_thm_idx: Obj<Nat>, match_eq_names: Obj<PersistentHashMap<Name, Any>>, delayed_thm_insts: Obj<PersistentHashMap<ExprPtr, List<Any>>>) -> Self {
         let mut o = Obj::ctor::<11>(0, [thm_map.erase(), gmt.erase(), thms.erase(), new_thms.erase(), num_instances.erase(), num_delayed_instances.erase(), num.erase(), pre_instances.erase(), next_thm_idx.erase(), match_eq_names.erase(), delayed_thm_insts.erase()], 0);
         unsafe { o.cast() }
     }
@@ -6192,14 +7034,14 @@ impl GrindEMatchStateMut {
     pub fn set_gmt(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
     /// `thms : Lean.PArray Lean.Meta.Grind.EMatchTheorem`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_thms(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    pub fn take_thms(&mut self) -> Obj<PersistentArray<GrindEMatchTheorem>> { unsafe { self.0.take_field(2).cast() } }
     #[inline(always)]
-    pub fn set_thms(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    pub fn set_thms(&mut self, v: Obj<PersistentArray<GrindEMatchTheorem>>) { unsafe { self.0.set_field(2, v.erase()) } }
     /// `new_thms : Lean.PArray Lean.Meta.Grind.EMatchTheorem`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_new_thms(&mut self) -> Obj<Any> { unsafe { self.0.take_field(3).cast() } }
+    pub fn take_new_thms(&mut self) -> Obj<PersistentArray<GrindEMatchTheorem>> { unsafe { self.0.take_field(3).cast() } }
     #[inline(always)]
-    pub fn set_new_thms(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(3, v.erase()) } }
+    pub fn set_new_thms(&mut self, v: Obj<PersistentArray<GrindEMatchTheorem>>) { unsafe { self.0.set_field(3, v.erase()) } }
     /// `num_instances : Nat`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_num_instances(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(4).cast() } }
@@ -8068,7 +8910,7 @@ impl<'a> Ref<'a, FrameSpec> {
     pub fn env(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 29, 0) } }
     /// `opts : Lean.Options`
     #[inline(always)]
-    pub fn opts(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 29, 1) } }
+    pub fn opts(self) -> Ref<'a, Options> { unsafe { self.obj_field(0, 29, 1) } }
     /// `traces : List Lean.Name`
     #[inline(always)]
     pub fn traces(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 29, 2) } }
@@ -8080,7 +8922,7 @@ impl<'a> Ref<'a, FrameSpec> {
     pub fn curr_namespace(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 29, 4) } }
     /// `open_decls : List Lean.OpenDecl`
     #[inline(always)]
-    pub fn open_decls(self) -> Ref<'a, List<Any>> { unsafe { self.obj_field(0, 29, 5) } }
+    pub fn open_decls(self) -> Ref<'a, List<OpenDecl>> { unsafe { self.obj_field(0, 29, 5) } }
     /// `curr_macro_scope : Nat`
     #[inline(always)]
     pub fn curr_macro_scope(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 29, 6) } }
@@ -8101,7 +8943,7 @@ impl<'a> Ref<'a, FrameSpec> {
     pub fn lctx(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 29, 11) } }
     /// `local_instances : Lean.LocalInstances`
     #[inline(always)]
-    pub fn local_instances(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 29, 12) } }
+    pub fn local_instances(self) -> Ref<'a, Array<LocalInstance>> { unsafe { self.obj_field(0, 29, 12) } }
     /// `mctx : Lean.MetavarContext`
     #[inline(always)]
     pub fn mctx(self) -> Ref<'a, MetavarContext> { unsafe { self.obj_field(0, 29, 13) } }
@@ -8155,7 +8997,7 @@ impl<'a> Ref<'a, FrameSpec> {
     pub fn var_u_ids(self) -> Ref<'a, Array<Name>> { unsafe { self.obj_field(0, 29, 19) } }
     /// `macro_stack : Lean.Elab.MacroStack`
     #[inline(always)]
-    pub fn macro_stack(self) -> Ref<'a, List<Any>> { unsafe { self.obj_field(0, 29, 20) } }
+    pub fn macro_stack(self) -> Ref<'a, List<ElabMacroStackElem>> { unsafe { self.obj_field(0, 29, 20) } }
     /// `fixed_term_elabs : Array Lean.Elab.Term.FixedTermElabRef`
     #[inline(always)]
     pub fn fixed_term_elabs(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 29, 21) } }
@@ -8170,7 +9012,7 @@ impl<'a> Ref<'a, FrameSpec> {
     pub fn omitted_vars(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 29, 24) } }
     /// `outer_scopes : List Lean.Elab.Command.Scope`
     #[inline(always)]
-    pub fn outer_scopes(self) -> Ref<'a, List<Any>> { unsafe { self.obj_field(0, 29, 25) } }
+    pub fn outer_scopes(self) -> Ref<'a, List<CommandScope>> { unsafe { self.obj_field(0, 29, 25) } }
     /// `rec_depth : Nat`
     #[inline(always)]
     pub fn rec_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 29, 26) } }
@@ -8179,7 +9021,7 @@ impl<'a> Ref<'a, FrameSpec> {
     pub fn max_rec_depth(self) -> Ref<'a, Opt<Nat>> { unsafe { self.obj_field(0, 29, 27) } }
     /// `postponed : Array Lean.Meta.PostponedEntry`
     #[inline(always)]
-    pub fn postponed(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 29, 28) } }
+    pub fn postponed(self) -> Ref<'a, Array<PostponedEntry>> { unsafe { self.obj_field(0, 29, 28) } }
     /// `check_deprecated : Bool`
     #[inline(always)]
     pub fn check_deprecated(self) -> bool { unsafe { self.scalar_at(0, 29, 29, 17) } }
@@ -8193,7 +9035,7 @@ impl<'a> Ref<'a, FrameSpec> {
 
 impl Obj<FrameSpec> {
     /// `Leap.FrameSpec.mk`
-    pub fn new(env: Obj<Any>, opts: Obj<Any>, traces: Obj<List<Name>>, main_module: Obj<Name>, curr_namespace: Obj<Name>, open_decls: Obj<List<Any>>, curr_macro_scope: Obj<Nat>, next_macro_scope: Obj<Nat>, name_prefix: Obj<Name>, ngen_idx: Obj<Nat>, ref_: Obj<Any>, lctx: Obj<Any>, local_instances: Obj<Array<Any>>, mctx: Obj<MetavarContext>, config_key: u64, decl_name: Obj<Opt<Name>>, level_names: Obj<List<Name>>, auto_bound_vars: Obj<Opt<Array<Expr>>>, section_f_vars: Obj<Array<Prod<Name, Expr>>>, may_postpone: bool, err_to_sorry: bool, heed_elab_as_elim: bool, save_rec_app_syntax: bool, in_pattern: bool, is_noncomputable_section: bool, is_meta_section: bool, is_public: bool, expose: bool, var_decls: Obj<Array<Any>>, var_u_ids: Obj<Array<Name>>, macro_stack: Obj<List<Any>>, fixed_term_elabs: Obj<Array<Any>>, scope_header: Obj<Str>, included_vars: Obj<List<Name>>, omitted_vars: Obj<List<Name>>, outer_scopes: Obj<List<Any>>, rec_depth: Obj<Nat>, max_rec_depth: Obj<Opt<Nat>>, postponed: Obj<Array<Any>>, check_deprecated: bool, ignore_t_c_failures: bool, holes_as_synthetic_opaque: bool) -> Self {
+    pub fn new(env: Obj<Any>, opts: Obj<Options>, traces: Obj<List<Name>>, main_module: Obj<Name>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, curr_macro_scope: Obj<Nat>, next_macro_scope: Obj<Nat>, name_prefix: Obj<Name>, ngen_idx: Obj<Nat>, ref_: Obj<Any>, lctx: Obj<Any>, local_instances: Obj<Array<LocalInstance>>, mctx: Obj<MetavarContext>, config_key: u64, decl_name: Obj<Opt<Name>>, level_names: Obj<List<Name>>, auto_bound_vars: Obj<Opt<Array<Expr>>>, section_f_vars: Obj<Array<Prod<Name, Expr>>>, may_postpone: bool, err_to_sorry: bool, heed_elab_as_elim: bool, save_rec_app_syntax: bool, in_pattern: bool, is_noncomputable_section: bool, is_meta_section: bool, is_public: bool, expose: bool, var_decls: Obj<Array<Any>>, var_u_ids: Obj<Array<Name>>, macro_stack: Obj<List<ElabMacroStackElem>>, fixed_term_elabs: Obj<Array<Any>>, scope_header: Obj<Str>, included_vars: Obj<List<Name>>, omitted_vars: Obj<List<Name>>, outer_scopes: Obj<List<CommandScope>>, rec_depth: Obj<Nat>, max_rec_depth: Obj<Opt<Nat>>, postponed: Obj<Array<PostponedEntry>>, check_deprecated: bool, ignore_t_c_failures: bool, holes_as_synthetic_opaque: bool) -> Self {
         let mut o = Obj::ctor::<29>(0, [env.erase(), opts.erase(), traces.erase(), main_module.erase(), curr_namespace.erase(), open_decls.erase(), curr_macro_scope.erase(), next_macro_scope.erase(), name_prefix.erase(), ngen_idx.erase(), ref_.erase(), lctx.erase(), local_instances.erase(), mctx.erase(), decl_name.erase(), level_names.erase(), auto_bound_vars.erase(), section_f_vars.erase(), var_decls.erase(), var_u_ids.erase(), macro_stack.erase(), fixed_term_elabs.erase(), scope_header.erase(), included_vars.erase(), omitted_vars.erase(), outer_scopes.erase(), rec_depth.erase(), max_rec_depth.erase(), postponed.erase()], 20);
         o.set_scalar_field(29, 0, config_key);
         o.set_scalar_field(29, 8, may_postpone);
@@ -8228,9 +9070,9 @@ impl FrameSpecMut {
     pub fn set_env(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
     /// `opts : Lean.Options`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_opts(&mut self) -> Obj<Any> { unsafe { self.0.take_field(1).cast() } }
+    pub fn take_opts(&mut self) -> Obj<Options> { unsafe { self.0.take_field(1).cast() } }
     #[inline(always)]
-    pub fn set_opts(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+    pub fn set_opts(&mut self, v: Obj<Options>) { unsafe { self.0.set_field(1, v.erase()) } }
     /// `traces : List Lean.Name`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_traces(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(2).cast() } }
@@ -8248,9 +9090,9 @@ impl FrameSpecMut {
     pub fn set_curr_namespace(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(4, v.erase()) } }
     /// `open_decls : List Lean.OpenDecl`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_open_decls(&mut self) -> Obj<List<Any>> { unsafe { self.0.take_field(5).cast() } }
+    pub fn take_open_decls(&mut self) -> Obj<List<OpenDecl>> { unsafe { self.0.take_field(5).cast() } }
     #[inline(always)]
-    pub fn set_open_decls(&mut self, v: Obj<List<Any>>) { unsafe { self.0.set_field(5, v.erase()) } }
+    pub fn set_open_decls(&mut self, v: Obj<List<OpenDecl>>) { unsafe { self.0.set_field(5, v.erase()) } }
     /// `curr_macro_scope : Nat`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_curr_macro_scope(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(6).cast() } }
@@ -8283,9 +9125,9 @@ impl FrameSpecMut {
     pub fn set_lctx(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(11, v.erase()) } }
     /// `local_instances : Lean.LocalInstances`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_local_instances(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(12).cast() } }
+    pub fn take_local_instances(&mut self) -> Obj<Array<LocalInstance>> { unsafe { self.0.take_field(12).cast() } }
     #[inline(always)]
-    pub fn set_local_instances(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(12, v.erase()) } }
+    pub fn set_local_instances(&mut self, v: Obj<Array<LocalInstance>>) { unsafe { self.0.set_field(12, v.erase()) } }
     /// `mctx : Lean.MetavarContext`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_mctx(&mut self) -> Obj<MetavarContext> { unsafe { self.0.take_field(13).cast() } }
@@ -8343,9 +9185,9 @@ impl FrameSpecMut {
     pub fn set_var_u_ids(&mut self, v: Obj<Array<Name>>) { unsafe { self.0.set_field(19, v.erase()) } }
     /// `macro_stack : Lean.Elab.MacroStack`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_macro_stack(&mut self) -> Obj<List<Any>> { unsafe { self.0.take_field(20).cast() } }
+    pub fn take_macro_stack(&mut self) -> Obj<List<ElabMacroStackElem>> { unsafe { self.0.take_field(20).cast() } }
     #[inline(always)]
-    pub fn set_macro_stack(&mut self, v: Obj<List<Any>>) { unsafe { self.0.set_field(20, v.erase()) } }
+    pub fn set_macro_stack(&mut self, v: Obj<List<ElabMacroStackElem>>) { unsafe { self.0.set_field(20, v.erase()) } }
     /// `fixed_term_elabs : Array Lean.Elab.Term.FixedTermElabRef`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_fixed_term_elabs(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(21).cast() } }
@@ -8368,9 +9210,9 @@ impl FrameSpecMut {
     pub fn set_omitted_vars(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(24, v.erase()) } }
     /// `outer_scopes : List Lean.Elab.Command.Scope`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_outer_scopes(&mut self) -> Obj<List<Any>> { unsafe { self.0.take_field(25).cast() } }
+    pub fn take_outer_scopes(&mut self) -> Obj<List<CommandScope>> { unsafe { self.0.take_field(25).cast() } }
     #[inline(always)]
-    pub fn set_outer_scopes(&mut self, v: Obj<List<Any>>) { unsafe { self.0.set_field(25, v.erase()) } }
+    pub fn set_outer_scopes(&mut self, v: Obj<List<CommandScope>>) { unsafe { self.0.set_field(25, v.erase()) } }
     /// `rec_depth : Nat`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_rec_depth(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(26).cast() } }
@@ -8383,9 +9225,9 @@ impl FrameSpecMut {
     pub fn set_max_rec_depth(&mut self, v: Obj<Opt<Nat>>) { unsafe { self.0.set_field(27, v.erase()) } }
     /// `postponed : Array Lean.Meta.PostponedEntry`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_postponed(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(28).cast() } }
+    pub fn take_postponed(&mut self) -> Obj<Array<PostponedEntry>> { unsafe { self.0.take_field(28).cast() } }
     #[inline(always)]
-    pub fn set_postponed(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(28, v.erase()) } }
+    pub fn set_postponed(&mut self, v: Obj<Array<PostponedEntry>>) { unsafe { self.0.set_field(28, v.erase()) } }
     #[inline(always)]
     pub fn set_check_deprecated(&mut self, v: bool) { unsafe { self.0.set_scalar_at(29, 17, v) } }
     #[inline(always)]
@@ -8397,6 +9239,140 @@ impl FrameSpecMut {
 impl Obj<FrameSpec> {
     /// The value, exclusive: itself when it is, else a copy sharing its fields.
     pub fn into_mut(self) -> FrameSpecMut { FrameSpecMut(self.unshared_obj()) }
+}
+
+/// `Leap.ScopeParts`
+pub enum ScopeParts {}
+
+impl<'a> Ref<'a, ScopeParts> {
+    /// `header : String`
+    #[inline(always)]
+    pub fn header(self) -> Ref<'a, Str> { unsafe { self.obj_field(0, 10, 0) } }
+    /// `opts : Lean.Options`
+    #[inline(always)]
+    pub fn opts(self) -> Ref<'a, Options> { unsafe { self.obj_field(0, 10, 1) } }
+    /// `changes : Array (Prod String String)`
+    #[inline(always)]
+    pub fn changes(self) -> Ref<'a, Array<Prod<Str, Str>>> { unsafe { self.obj_field(0, 10, 2) } }
+    /// `curr_namespace : Lean.Name`
+    #[inline(always)]
+    pub fn curr_namespace(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 10, 3) } }
+    /// `open_decls : List Lean.OpenDecl`
+    #[inline(always)]
+    pub fn open_decls(self) -> Ref<'a, List<OpenDecl>> { unsafe { self.obj_field(0, 10, 4) } }
+    /// `level_names : List Lean.Name`
+    #[inline(always)]
+    pub fn level_names(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 10, 5) } }
+    /// `var_decls : Array Lean.Syntax`
+    #[inline(always)]
+    pub fn var_decls(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 10, 6) } }
+    /// `var_u_ids : Array Lean.Name`
+    #[inline(always)]
+    pub fn var_u_ids(self) -> Ref<'a, Array<Name>> { unsafe { self.obj_field(0, 10, 7) } }
+    /// `included_vars : List Lean.Name`
+    #[inline(always)]
+    pub fn included_vars(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 10, 8) } }
+    /// `omitted_vars : List Lean.Name`
+    #[inline(always)]
+    pub fn omitted_vars(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 10, 9) } }
+    /// `is_noncomputable : Bool`
+    #[inline(always)]
+    pub fn is_noncomputable(self) -> bool { unsafe { self.scalar_at(0, 10, 10, 0) } }
+    /// `is_public : Bool`
+    #[inline(always)]
+    pub fn is_public(self) -> bool { unsafe { self.scalar_at(0, 10, 10, 1) } }
+    /// `is_meta : Bool`
+    #[inline(always)]
+    pub fn is_meta(self) -> bool { unsafe { self.scalar_at(0, 10, 10, 2) } }
+    /// `expose : Bool`
+    #[inline(always)]
+    pub fn expose(self) -> bool { unsafe { self.scalar_at(0, 10, 10, 3) } }
+}
+
+impl Obj<ScopeParts> {
+    /// `Leap.ScopeParts.mk`
+    pub fn new(header: Obj<Str>, opts: Obj<Options>, changes: Obj<Array<Prod<Str, Str>>>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, level_names: Obj<List<Name>>, var_decls: Obj<Array<Any>>, var_u_ids: Obj<Array<Name>>, included_vars: Obj<List<Name>>, omitted_vars: Obj<List<Name>>, is_noncomputable: bool, is_public: bool, is_meta: bool, expose: bool) -> Self {
+        let mut o = Obj::ctor::<10>(0, [header.erase(), opts.erase(), changes.erase(), curr_namespace.erase(), open_decls.erase(), level_names.erase(), var_decls.erase(), var_u_ids.erase(), included_vars.erase(), omitted_vars.erase()], 4);
+        o.set_scalar_field(10, 0, is_noncomputable);
+        o.set_scalar_field(10, 1, is_public);
+        o.set_scalar_field(10, 2, is_meta);
+        o.set_scalar_field(10, 3, expose);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Leap.ScopeParts.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct ScopePartsMut(Obj<ScopeParts>);
+
+impl ScopePartsMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ScopeParts> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ScopeParts> { self.0 }
+    /// `header : String`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_header(&mut self) -> Obj<Str> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_header(&mut self, v: Obj<Str>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `opts : Lean.Options`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_opts(&mut self) -> Obj<Options> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_opts(&mut self, v: Obj<Options>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `changes : Array (Prod String String)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_changes(&mut self) -> Obj<Array<Prod<Str, Str>>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_changes(&mut self, v: Obj<Array<Prod<Str, Str>>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `curr_namespace : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_curr_namespace(&mut self) -> Obj<Name> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_curr_namespace(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `open_decls : List Lean.OpenDecl`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_open_decls(&mut self) -> Obj<List<OpenDecl>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_open_decls(&mut self, v: Obj<List<OpenDecl>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `level_names : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_level_names(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_level_names(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(5, v.erase()) } }
+    /// `var_decls : Array Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_var_decls(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_var_decls(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(6, v.erase()) } }
+    /// `var_u_ids : Array Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_var_u_ids(&mut self) -> Obj<Array<Name>> { unsafe { self.0.take_field(7).cast() } }
+    #[inline(always)]
+    pub fn set_var_u_ids(&mut self, v: Obj<Array<Name>>) { unsafe { self.0.set_field(7, v.erase()) } }
+    /// `included_vars : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_included_vars(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(8).cast() } }
+    #[inline(always)]
+    pub fn set_included_vars(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(8, v.erase()) } }
+    /// `omitted_vars : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_omitted_vars(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(9).cast() } }
+    #[inline(always)]
+    pub fn set_omitted_vars(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(9, v.erase()) } }
+    #[inline(always)]
+    pub fn set_is_noncomputable(&mut self, v: bool) { unsafe { self.0.set_scalar_at(10, 0, v) } }
+    #[inline(always)]
+    pub fn set_is_public(&mut self, v: bool) { unsafe { self.0.set_scalar_at(10, 1, v) } }
+    #[inline(always)]
+    pub fn set_is_meta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(10, 2, v) } }
+    #[inline(always)]
+    pub fn set_expose(&mut self, v: bool) { unsafe { self.0.set_scalar_at(10, 3, v) } }
+}
+
+impl Obj<ScopeParts> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ScopePartsMut { ScopePartsMut(self.unshared_obj()) }
 }
 
 /// `Leap.Out`
@@ -8426,7 +9402,7 @@ impl<'a, T0> Ref<'a, FrameOut<T0>> {
     pub fn info_trees(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 10, 6) } }
     /// `postponed : Array Lean.Meta.PostponedEntry`
     #[inline(always)]
-    pub fn postponed(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 10, 7) } }
+    pub fn postponed(self) -> Ref<'a, Array<PostponedEntry>> { unsafe { self.obj_field(0, 10, 7) } }
     /// `diagnostics : Option Leap.NativeDiagnostics`
     #[inline(always)]
     pub fn diagnostics(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 10, 8) } }
@@ -8437,7 +9413,7 @@ impl<'a, T0> Ref<'a, FrameOut<T0>> {
 
 impl<T0> Obj<FrameOut<T0>> {
     /// `Leap.Out.mk`
-    pub fn new(result: Obj<Except<Any, T0>>, env: Obj<Any>, mctx: Obj<MetavarContext>, next_macro_scope: Obj<Nat>, level_names: Obj<List<Name>>, pending: Obj<Array<Any>>, info_trees: Obj<Array<Any>>, postponed: Obj<Array<Any>>, diagnostics: Obj<Opt<Any>>, traces: Obj<Array<Any>>) -> Self {
+    pub fn new(result: Obj<Except<Any, T0>>, env: Obj<Any>, mctx: Obj<MetavarContext>, next_macro_scope: Obj<Nat>, level_names: Obj<List<Name>>, pending: Obj<Array<Any>>, info_trees: Obj<Array<Any>>, postponed: Obj<Array<PostponedEntry>>, diagnostics: Obj<Opt<Any>>, traces: Obj<Array<Any>>) -> Self {
         let mut o = Obj::ctor::<10>(0, [result.erase(), env.erase(), mctx.erase(), next_macro_scope.erase(), level_names.erase(), pending.erase(), info_trees.erase(), postponed.erase(), diagnostics.erase(), traces.erase()], 0);
         unsafe { o.cast() }
     }
@@ -8489,9 +9465,9 @@ impl<T0> FrameOutMut<T0> {
     pub fn set_info_trees(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(6, v.erase()) } }
     /// `postponed : Array Lean.Meta.PostponedEntry`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_postponed(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(7).cast() } }
+    pub fn take_postponed(&mut self) -> Obj<Array<PostponedEntry>> { unsafe { self.0.take_field(7).cast() } }
     #[inline(always)]
-    pub fn set_postponed(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(7, v.erase()) } }
+    pub fn set_postponed(&mut self, v: Obj<Array<PostponedEntry>>) { unsafe { self.0.set_field(7, v.erase()) } }
     /// `diagnostics : Option Leap.NativeDiagnostics`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_diagnostics(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(8).cast() } }
@@ -8766,6 +9742,10 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.Name.str._impl", cidx: 1, size: 2, usize: 0, ssize: 8 },
     Layout { name: "Lean.Name.num._impl", cidx: 2, size: 2, usize: 0, ssize: 8 },
+    Layout { name: "_private.Lean.Data.Options.0.Lean.Options.mk", cidx: 0, size: 1, usize: 0, ssize: 1 },
+    Layout { name: "Lean.OpenDecl.simple", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.OpenDecl.explicit", cidx: 1, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Command.Scope.mk", cidx: 0, size: 10, usize: 0, ssize: 3 },
     Layout { name: "Lean.Level.zero._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.Level.succ._impl", cidx: 1, size: 1, usize: 0, ssize: 8 },
     Layout { name: "Lean.Level.max._impl", cidx: 2, size: 2, usize: 0, ssize: 8 },
@@ -8824,6 +9804,10 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.DataValue.ofSyntax", cidx: 5, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.DelayedMetavarAssignment.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.MetavarContext.mk", cidx: 0, size: 11, usize: 0, ssize: 0 },
+    Layout { name: "Lean.LocalInstance.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.PersistentArray.mk", cidx: 0, size: 4, usize: 1, ssize: 0 },
+    Layout { name: "Lean.Meta.DefEqContext.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.PostponedEntry.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
     Layout { name: "Lean.AxiomVal.mk", cidx: 0, size: 1, usize: 0, ssize: 1 },
     Layout { name: "Lean.DefinitionVal.mk", cidx: 0, size: 4, usize: 0, ssize: 1 },
     Layout { name: "Lean.TheoremVal.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
@@ -8865,6 +9849,9 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Elab.Term.MVarErrorKind.custom", cidx: 2, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.Term.MVarErrorInfo.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.Term.LevelMVarErrorInfo.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.SavedContext.mk", cidx: 0, size: 6, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Elab.Term.Context.mk", cidx: 0, size: 8, usize: 0, ssize: 11 },
+    Layout { name: "Lean.Elab.MacroStackElem.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.false", cidx: 0, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.true", cidx: 1, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.undef", cidx: 2, size: 0, usize: 0, ssize: 0 },
@@ -8921,6 +9908,7 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Meta.InstanceEntry.mk", cidx: 0, size: 5, usize: 0, ssize: 1 },
     Layout { name: "Lean.Meta.Instances.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
     Layout { name: "Leap.FrameSpec.mk", cidx: 0, size: 29, usize: 0, ssize: 20 },
+    Layout { name: "Leap.ScopeParts.mk", cidx: 0, size: 10, usize: 0, ssize: 4 },
     Layout { name: "Leap.Out.mk", cidx: 0, size: 10, usize: 0, ssize: 0 },
     Layout { name: "EST.Out.ok", cidx: 0, size: 1, usize: 0, ssize: 0 },
     Layout { name: "EST.Out.error", cidx: 1, size: 1, usize: 0, ssize: 0 },

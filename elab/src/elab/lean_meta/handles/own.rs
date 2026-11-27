@@ -203,6 +203,13 @@ impl Objects {
         self.published.collect(&mut self.persistent);
     }
 
+    /// [`Objects::copy_immutable`], indexing the immutable compound values it meets as published, so that a later
+    /// conversion skips them: a value a module converts many times (a realization's action, reaching much of the
+    /// environment) is certified once.
+    pub(crate) fn copy_immutable_indexed<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<(Obj, bool)> {
+        self.copy_graph::<_, true>(rt, root.raw(), bx(0)).map(|(value, stable)| (unsafe { Obj::from_raw(value) }, stable))
+    }
+
     pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<Obj> {
         self.copy_immutable(rt, root).map(|(value, _)| value)
     }

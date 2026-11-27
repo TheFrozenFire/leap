@@ -431,7 +431,7 @@ mod tests {
             drop(core_ctx);
             drop(spec);
             rt.host.reducibility.clear();
-            env::enter_module(rt, &[], &[]);
+            env::enter_module(rt, &[], &[], |_| true);
             assert_eq!(rt.host.exts.memory_counts()["realizationContexts"], 0,
                 "a finished command must not keep its imported environment alive");
             rt.host.set_test_elab(std::ptr::null_mut());
