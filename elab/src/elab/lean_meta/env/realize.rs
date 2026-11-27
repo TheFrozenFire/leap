@@ -1415,7 +1415,7 @@ mod tests {
             e.m.enter_module(e.module);
             e.project_options.push(("maxRecDepth".into(), "321".into()));
             let module = e.module;
-            enter_module(rt, &[("RealizeTests".into(), true), ("Source".into(), true)], &[("RealizeTests".into(), true)]);
+            enter_module(rt, &[("RealizeTests".into(), true), ("Source".into(), true)], &[("RealizeTests".into(), true)], |_| true);
             let env_root = environment(rt, module).unwrap();
             let env = env_root.0;
             let f = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.imported")).unwrap();
