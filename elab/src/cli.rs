@@ -13,8 +13,10 @@
 //! - `leap lean FILE`: the workspace module whose source is FILE built, its messages printed.
 //!
 //! `-d DIR` before the command names the workspace's directory, the current directory otherwise. The toolchain is
-//! leap's ([`TOOLCHAIN`]), installed by elan, as Lake's is the one it comes with; its base dependency set (Lean core,
-//! built by leap) is `~/.cache/leap/toolchains/NAME`, NAME the toolchain's directory name under elan's.
+//! leap's ([`TOOLCHAIN`]), installed by elan, as Lake's is the one it comes with; its base dependency set, Lean core and
+//! the meta layer's LeapMeta built by leap, is the set installed at `~/.cache/leap/toolchains/NAME`, NAME the
+//! toolchain's directory name under elan's: every build and program runs on it ([`use_toolchain`]), and the runtime
+//! refuses a set whose LeapMeta is not the binary's.
 use crate::build::plan::Plan;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -74,6 +76,16 @@ pub(crate) fn toolchain_set() -> PathBuf {
     base
 }
 
+/// Make the toolchain set `set` the one every build and program this process starts runs on (`LEAP_TOOLCHAIN`): its
+/// Lean core's and LeapMeta's images and code from its artifacts, and no stock file (`LEAP_LEAN_PATH`).
+pub(crate) fn use_toolchain(set: &Path) {
+    // SAFETY: the command line's process has one thread; what it starts inherits the environment.
+    unsafe {
+        std::env::set_var("LEAP_TOOLCHAIN", set);
+        std::env::remove_var("LEAP_LEAN_PATH");
+    }
+}
+
 fn fail(message: &str) -> ! {
     eprintln!("error: {message}");
     std::process::exit(1)
@@ -110,6 +122,7 @@ impl Workspace {
         let prefix = elan.join("toolchains").join(toolchain_name());
         if !prefix.is_dir() { fail(&format!("toolchain {TOOLCHAIN} is not installed at {}", prefix.display())); }
         let base = toolchain_set();
+        use_toolchain(&base);
         let state = dir.join(".lake/leap");
         std::fs::create_dir_all(&state).unwrap_or_else(|e| fail(&format!("{}: {e}", state.display())));
         Workspace { dir, prefix, base, state }

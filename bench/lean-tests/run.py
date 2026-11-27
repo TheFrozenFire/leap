@@ -651,16 +651,22 @@ def build_shard(work, targets, checkpoints, results):
             child.wait()
 
     # A package's test runs its script with `leap` as `lake` (leap-elab run as `leap`), over the base dependency set
-    # leap finds for its toolchain: the published set of our own build of Lean core.
+    # leap finds for its toolchain: the published complete set of our own Lean core and this checkout's LeapMeta,
+    # deps/leap/NAME, NAME what `leapmeta-key.py dir` names for the checkout's head.
     shim = work / 'lake'
     shim.mkdir()
     (shim / 'lake').write_text(f'#!/usr/bin/env bash\nexec -a leap {ROOT / "elab/target/release/leap-elab"} "$@"\n')
     (shim / 'lake').chmod(0o755)
+    name = subprocess.run([sys.executable, '-B', ROOT / 'bench/remote/leapmeta-key.py', 'dir', 'HEAD'], cwd=ROOT,
+                          check=True, capture_output=True, text=True).stdout.strip()
+    if not re.fullmatch(r'[0-9a-f]{64}', name):
+        raise ValueError(f'leapmeta-key.py dir HEAD: not a set name: {name!r}')
+    toolchain_set = SCRATCH / 'deps/leap' / name
     base = Path.home() / '.cache/leap/toolchains' / TOOLCHAIN.name
     base.parent.mkdir(parents=True, exist_ok=True)
-    if not (base.is_symlink() and base.readlink() == SCRATCH / 'deps/ours'):
+    if not (base.is_symlink() and base.readlink() == toolchain_set):
         link = base.with_name(f'{base.name}.{os.getpid()}')
-        link.symlink_to(SCRATCH / 'deps/ours')
+        link.symlink_to(toolchain_set)
         link.rename(base)
 
     def package_row(d, name):

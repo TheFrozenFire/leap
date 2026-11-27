@@ -39,11 +39,7 @@ pub fn run_program(exe: &Path, args: &[String]) -> i32 {
         fail(&format!("the installed toolchain set {} has no LeapMeta: a program runs on leap's own", toolchain_dir.display()));
     }
     let set = program_set(exe, &toolchain, &payload.modules);
-    // SAFETY: the process has one thread; the build that runs the program inherits the environment.
-    unsafe {
-        std::env::set_var("LEAP_TOOLCHAIN", &toolchain_dir);
-        std::env::remove_var("LEAP_LEAN_PATH");
-    }
+    crate::cli::use_toolchain(&toolchain_dir);
     let exe = std::path::absolute(exe).expect("an absolute path");
     crate::cli::run_main(&set, &payload.root, args, &exe, &std::env::current_dir().expect("the current directory"))
 }
