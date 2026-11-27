@@ -207,6 +207,25 @@ fn caught_kernel_refusal_leaves_the_module_building() {
     ]);
 }
 
+/// Two modules that do not import each other, built one after the other in one process, each realize the congruence
+/// theorem of a function they both import, with its argument kinds entry, as stock realizes it in each.
+#[test]
+fn sibling_modules_realize_on_their_own() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/sibling_congr_owner.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/sibling_congr_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/sibling_congr_b.lean")),
+        ("CompPoly", include_str!("fixtures/sibling_congr_root.lean")),
+    ]);
+}
+
+/// The extra module uses an attribute's tactic scripts record, when Lean code applies the attribute and goes back from
+/// the state they ran in, leave with that state.
+#[test]
+fn restored_attribute_scripts_leave_their_mod_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/additive_ext_restored_mod_use.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
