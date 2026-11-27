@@ -2842,12 +2842,13 @@ def simpSetExt (set : Name) : IO SimpExtension := do
 
 /-- A simp theorem of simp set `set`. -/
 unsafe def simpThmEntries (env : Environment) (set thm proof : Name) (levelParams : Array Name)
-    (keys : Array DiscrTree.Key) (priority : Nat) (post perm inv rfl : Bool) (scope : Name) : IO (Array RecordEntry) := do
+    (keys : Array DiscrTree.Key) (priority : Nat) (post perm inv rfl backwardRfl : Bool) (scope : Name) :
+    IO (Array RecordEntry) := do
   let proof ← recordProof env proof
   let e : SimpEntry := .thm {
     keys, levelParams, proof, priority, post, perm
     origin := .decl thm post inv
-    rfl }
+    rfl, backwardRfl }
   return #[recordEntry (← simpSetExt set).ext.name (scopedEntry scope e)]
 
 /-- A declaration simp set `set` unfolds, with its equation theorems `thms` when `withThms`. -/

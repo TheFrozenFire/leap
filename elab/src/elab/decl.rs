@@ -471,15 +471,25 @@ impl<C: Core> Elab<C> {
             .find(|a| self.m.check_declarations(&[a]).is_ok())
     }
 
-    /// Lean code's synchronous `addDecl` of `decls` that the kernel refused: `addAsAxiom`'s axiom published. A single
-    /// declaration stays for elaboration (Lean's main environment has its preliminary constant), the module's constant
-    /// being the axiom, which the kernel holds for it; a mutual block's only constant is the axiom. The refusal fails the
-    /// module only as the error Lean code logs. Return the published name for the Lean environment.
-    pub(crate) fn publish_refused(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>) -> R<Option<Name>> {
+    /// `addAsAxiom` for a rejected mutual declaration with no preliminary constant.
+    pub(super) fn publish_refused_mutual(&mut self, names: &[Name]) -> R<Option<Name>> {
+        let names: Vec<_> = names.iter().copied().filter(|&n| !self.m.sees_name_in_view(n)).collect();
+        let Some(axiom) = self.add_as_axiom(&names, None) else { return Ok(None) };
+        let name = axiom.name;
+        self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
+        Ok(Some(name))
+    }
+
+    /// Publish `addAsAxiom`'s replacements for a synchronous `addDecl` the kernel refused. A singleton's preliminary
+    /// constant stays for elaboration while the kernel holds its axiom.
+    pub(super) fn publish_refused(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>, mutual: bool) -> R<Option<Name>> {
         use crate::env::{Const, Kind};
         let names: Vec<Name> = decls.iter().map(|(c, _)| c.name).collect();
+        if mutual && decls.len() != 1 {
+            return self.publish_refused_mutual(&names);
+        }
         let at_type = match &decls[..] {
-            [(c, _)] if matches!(c.kind, Kind::Def { .. } | Kind::Thm { .. }) =>
+            [(c, _)] if !mutual && matches!(c.kind, Kind::Def { .. } | Kind::Thm { .. }) =>
                 Some(Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Axiom, unsafe_: false }),
             _ => None,
         };
