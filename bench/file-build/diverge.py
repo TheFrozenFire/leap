@@ -307,10 +307,21 @@ def run_corpus(args, binary, image, out):
 
 
 def mask_source(raw, ranges):
-    """Preserve UTF-8 byte offsets and line numbers while removing commands supplied by the prefix import."""
+    """Preserve UTF-8 byte offsets and line numbers while removing commands supplied by the prefix import. A range
+    with a replacement (a local instance's `attribute [local instance] N`) puts that text on the range's longest line."""
     prepared = bytearray(10 if byte == 10 else 32 for byte in raw)
-    for start, end in ranges:
-        prepared[start:end] = raw[start:end]
+    for start, end, *replacement in ranges:
+        if replacement:
+            text = replacement[0].encode()
+            lines, at = [], start
+            for part in raw[start:end].split(b'\n'):
+                lines.append((len(part), at))
+                at += len(part) + 1
+            width, at = max(lines)
+            assert len(text) <= width, replacement
+            prepared[at:at + len(text)] = text
+        else:
+            prepared[start:end] = raw[start:end]
     return prepared
 
 
