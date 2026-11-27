@@ -1668,3 +1668,10 @@ fn delaborated_syntax_with_large_positions() {
 fn trivial_expands_as_its_macro() {
     check_project(&[("CompPoly", include_str!("fixtures/trivial_macro_steps.lean"))]);
 }
+
+/// The trees the native elaborator hands Lean code (`#check`'s `elabTerm`) show their terms' types under the
+/// assignments Lean code's later synthesis makes (the coercions' `Int`).
+#[test]
+fn handed_tree_types() {
+    check_project(&[("CompPoly", include_str!("fixtures/handed_tree_types.lean"))]);
+}
