@@ -112,8 +112,8 @@ impl TacticVersion {
     }
 
     pub(crate) fn project(&self, m: &mut Meta, history: &mut History, roots: Vec<Expr>, locals: &[Ctx]) -> Metavariables {
-        let History { versions, dependencies } = history;
-        let mut walk = ReferenceWalk::default();
+        let History { versions, dependencies, walk } = history;
+        walk.reset();
         for e in roots {
             walk.term(dependencies, m, e);
         }
@@ -124,9 +124,7 @@ impl TacticVersion {
         let mut levels = Vec::new();
         if !walk.pending.is_empty() {
             let indexed = self.version.indexed(m, versions);
-            let mut seen = FxHashSet::default();
             while let Some(v) = walk.pending.pop() {
-                if !seen.insert(v) { continue; }
                 match v {
                     Variable::Expr(i) if i < self.exprs => {
                         let (decl, value, delayed) = indexed.expr(m, i);
@@ -137,14 +135,14 @@ impl TacticVersion {
                             walk.term(dependencies, m, e);
                         }
                         if let Some(d) = &delayed {
-                            walk.pending.push(Variable::Expr(d.pending));
+                            walk.push(Variable::Expr(d.pending));
                         }
                         exprs.push((i, decl, value, delayed));
                     }
                     Variable::Level(i) if i < self.levels => {
                         let (depth, value) = indexed.level(m, i);
                         if let Some(l) = value {
-                            walk.pending.extend_from_slice(dependencies.level(m, l));
+                            walk.extend(dependencies.level(m, l));
                         }
                         levels.push((i, depth, value));
                     }
@@ -162,6 +160,7 @@ impl TacticVersion {
 pub(crate) struct History {
     versions: VersionHistory,
     dependencies: Dependencies,
+    walk: ReferenceWalk,
 }
 
 impl History {
@@ -182,36 +181,99 @@ type Variables = SmallVec<[Variable; 4]>;
 struct Dependencies {
     terms: FxHashMap<Expr, Variables>,
     levels: FxHashMap<Level, Variables>,
+    locals: Vec<Option<LocalDependencies>>,
+}
+
+struct LocalDependencies {
+    parent: Ctx,
+    variables: Variables,
 }
 
 #[derive(Default)]
 struct ReferenceWalk {
     pending: Vec<Variable>,
     terms: FxHashSet<Expr>,
-    locals: FxHashSet<u32>,
+    locals: Visits,
+    exprs: Visits,
+    levels: Visits,
 }
 
 impl ReferenceWalk {
+    fn reset(&mut self) {
+        self.pending.clear();
+        self.terms.clear();
+        self.locals.reset();
+        self.exprs.reset();
+        self.levels.reset();
+    }
+
     fn term(&mut self, dependencies: &mut Dependencies, m: &Meta, e: Expr) {
         if m.st_ref().ex.has_any_mvar(e) && self.terms.insert(e) {
-            self.pending.extend_from_slice(dependencies.term(m, e));
+            self.extend(dependencies.term(m, e));
         }
     }
 
+    fn push(&mut self, variable: Variable) {
+        let new = match variable {
+            Variable::Expr(i) => self.exprs.insert(i),
+            Variable::Level(i) => self.levels.insert(i),
+        };
+        if new { self.pending.push(variable); }
+    }
+
+    fn extend(&mut self, variables: &[Variable]) {
+        for &variable in variables { self.push(variable); }
+    }
+
     fn local(&mut self, dependencies: &mut Dependencies, m: &Meta, mut c: Ctx) {
-        while self.locals.insert(c.0) {
-            let Some((prev, x)) = m.ctx_tail(c) else { break; };
-            let d = m.fdecl(x);
-            self.term(dependencies, m, d.ty);
-            if let Some(e) = d.val {
-                self.term(dependencies, m, e);
-            }
-            c = prev;
+        while c.0 != 0 && self.locals.insert(c.0) {
+            let Some(local) = dependencies.local(m, c) else { break; };
+            self.extend(&local.variables);
+            c = local.parent;
         }
+    }
+}
+
+/// A projection's visits to an arena. Each index is marked in the current walk's generation.
+#[derive(Default)]
+struct Visits {
+    generation: u32,
+    marks: Vec<u32>,
+}
+
+impl Visits {
+    fn reset(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.marks.fill(0);
+            self.generation = 1;
+        }
+    }
+
+    fn insert(&mut self, id: u32) -> bool {
+        let i = id as usize;
+        if i >= self.marks.len() { self.marks.resize(i + 1, 0); }
+        let mark = &mut self.marks[i];
+        if *mark == self.generation { return false; }
+        *mark = self.generation;
+        true
     }
 }
 
 impl Dependencies {
+    fn local(&mut self, m: &Meta, c: Ctx) -> Option<&LocalDependencies> {
+        let i = c.0 as usize;
+        if i >= self.locals.len() { self.locals.resize_with(i + 1, || None); }
+        if self.locals[i].is_none() {
+            let (parent, x) = m.ctx_tail(c)?;
+            let d = m.fdecl(x);
+            let mut variables = Variables::from_slice(self.term(m, d.ty));
+            if let Some(value) = d.val { variables.extend_from_slice(self.term(m, value)); }
+            self.locals[i] = Some(LocalDependencies { parent, variables });
+        }
+        self.locals[i].as_ref()
+    }
+
     fn term(&mut self, m: &impl Core, e: Expr) -> &[Variable] {
         if !m.st_ref().ex.has_any_mvar(e) { return &[]; }
         if let E::MVar(i) = m.st_ref().get(e) {
