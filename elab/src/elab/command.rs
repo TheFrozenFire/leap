@@ -2761,18 +2761,15 @@ impl<C: Core> Elab<C> {
                 found.push(d);
                 continue;
             }
-            // `resolveGlobalConstNoOverloadCore`.
-            let cs: Vec<Name> = self.resolve_global_logged(self.scope.ns, d)?.into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
-            match cs[..] {
-                [n] => found.push(n),
-                [] => errs.push(self.unknown_constant(d)),
-                _ => errs.push(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(d)).into()),
+            match self.with_ref(id, |me| me.resolve_global_const(d)) {
+                Ok(n) => found.push(n),
+                Err(e) => errs.push(e),
             }
         }
-        match (&found[..], &errs[..]) {
-            ([], [e]) => self.with_ref(id, |_| Err(Ex::Error(e.clone()))),
-            ([], _) => self.with_ref(id, |me| me.throw_nested_errors("failed to open", errs.into_iter().map(Ex::Error))),
-            ([n], _) => Ok(*n),
+        match found.as_slice() {
+            [] if errs.len() == 1 => Err(errs.pop().expect("a failed resolution")),
+            [] => self.with_ref(id, |me| me.throw_nested_errors("failed to open", errs)),
+            [n] => Ok(*n),
             _ => {
                 use crate::meta::msg_data::MsgData;
                 let mut list = vec![MsgData::from("[")];
