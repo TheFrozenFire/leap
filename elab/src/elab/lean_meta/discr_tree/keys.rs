@@ -100,10 +100,10 @@ pub(super) fn key_args_in<C: Core>(
             }
             Obj::const_(name.to_owned(), Obj::small(args.len()))
         }
-        ExprView::Fvar(v) => Obj::fvar(v.fvar_id(rt)?.to_owned(), Obj::small(args.len())),
+        ExprView::Fvar(v) => Obj::<lean::DiscrKey>::fvar(v.fvar_id(rt)?.to_owned(), Obj::small(args.len())),
         ExprView::Mvar(v) => {
             if is_match {
-                return Ok(result(Obj::other(), Vec::new()));
+                return Ok(result(Obj::<lean::DiscrKey>::other(), Vec::new()));
             }
             if m.ctx.keyed_config().config().is_def_eq_stuck_ex() {
                 return Ok(result(Obj::star(), Vec::new()));
@@ -115,7 +115,7 @@ pub(super) fn key_args_in<C: Core>(
             };
             return Ok(result(
                 if value.get() {
-                    Obj::other()
+                    Obj::<lean::DiscrKey>::other()
                 } else {
                     Obj::star()
                 },
@@ -136,7 +136,7 @@ pub(super) fn key_args_in<C: Core>(
                 vec![binder.binder_type(rt)?],
             ));
         }
-        _ => return Ok(result(Obj::other(), Vec::new())),
+        _ => return Ok(result(Obj::<lean::DiscrKey>::other(), Vec::new())),
     };
     Ok(result(key, args))
 }

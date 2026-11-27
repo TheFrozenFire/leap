@@ -406,7 +406,7 @@ impl<C: Core> Elab<C> {
         }
         for (c, export) in out.consts {
             let name = c.name;
-            self.m.add_const(c.clone(), export);
+            self.install_const(c.clone(), export)?;
             self.effects.consts.push(c);
             // `addDecl`'s `registerNamePrefixes`.
             self.register_name_prefixes(name)?;

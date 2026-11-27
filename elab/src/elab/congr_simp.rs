@@ -193,7 +193,7 @@ impl<C: Core> Elab<C> {
 
     /// `realizeConst c name`: the congruence theorem added with `mkThmOrUnsafeDef`, its kinds in `congrKindsExt`.
     fn realize_congr_thm(&mut self, c: Name, name: Name, lparams: Vec<Name>, ty: Expr, value: Expr, kinds: Box<[CongrArgKind]>) -> R<()> {
-        self.realize_const(name, |me| {
+        self.realize_const(c, name, |me| {
             let k = me.thm_or_unsafe_def(name, lparams, ty, value);
             me.add_realized_const(c, k)?;
             // The entry belongs to the realization; an `example` discards it with its environment.
