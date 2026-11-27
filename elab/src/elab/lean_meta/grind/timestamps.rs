@@ -37,7 +37,7 @@ lean_rt::prim! {
                     break;
                 };
                 if !node.mt().lt(time.borrow()) { continue; }
-                let node = node.to_owned();
+                let node = node.copy_ctor();
                 if writable.is_none() {
                     let mut goal = untouched.take().expect("a goal").into_mut();
                     let state = goal.take_to_goal_state().into_mut();
