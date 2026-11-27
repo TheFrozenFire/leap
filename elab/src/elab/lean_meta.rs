@@ -2301,7 +2301,7 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
     let names = |v: &[(crate::name::Name, bool)]| -> Vec<(String, bool)> { v.iter().map(|&(n, p)| (e.m.st_ref().names.display(n), p)).collect() };
     let (view, order) = (names(view), names(order));
     if let Some(mut m) = Meta::<C>::enter_alone() {
-        env::enter_module(&mut m.rt, &view, &order);
+        env::enter_module(&mut m.rt, &view, &order, |module| e.m.loads_module(module));
     }
 }
 

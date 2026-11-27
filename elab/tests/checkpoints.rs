@@ -233,7 +233,8 @@ fn caught_kernel_refusal_leaves_the_module_building() {
 }
 
 /// Two modules that do not import each other, built one after the other in one process, each realize the congruence
-/// theorem of a dependency's function, with its argument kinds entry, as stock realizes it in each.
+/// theorem of a dependency's function, natively and from Lean code, with its argument kinds entry, as stock realizes
+/// it in each.
 #[test]
 fn sibling_modules_realize_on_their_own() {
     check_project(&[
