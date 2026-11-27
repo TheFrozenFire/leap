@@ -4401,8 +4401,8 @@ def cbvData (env : Environment) : String :=
 
 /-! The IR comparison's normalization: IR declarations compared up to the numbering of their variables, the order of
 each join point's parameters (and those its body does not use), and the order within runs of increments or of
-decrements, which the compiler takes from hash-ordered sets of free variables, whose names follow the file's name
-generator. -/
+releases. The compiler takes reference-count operations from hash-ordered sets of free variables, whose names
+follow the file's name generator. -/
 
 namespace IRCanon
 open Lean.IR
