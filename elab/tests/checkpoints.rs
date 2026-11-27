@@ -1434,6 +1434,13 @@ fn offset_check_leaves_the_right_side_alone() {
     check_project(&[("CompPoly", include_str!("fixtures/offset_stuck_instance.lean"))]);
 }
 
+/// An exposed declaration's body is elaborated in the public scope, where a definition whose body is not exposed does
+/// not unfold.
+#[test]
+fn exposed_body_hides_definitions() {
+    check_project(&[("CompPoly", include_str!("fixtures/exposed_body_hides_definitions.lean"))]);
+}
+
 /// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
 /// goals left.
 #[test]
@@ -1603,11 +1610,30 @@ fn is_def_eq_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/is_def_eq_traces.lean"))]);
 }
 
+/// `#eval` of a term with `let rec`s: Lean code's `elabTerm` runs the native `let rec` elaborator, which registers
+/// them in Lean code's term state for its `elabMutualDef` to lift.
+#[test]
+fn eval_let_rec() {
+    check_project(&[("CompPoly", include_str!("fixtures/eval_let_rec.lean"))]);
+}
+
+/// A `let rec`'s parameters are the variables its value uses, for the unused variables linter.
+#[test]
+fn let_rec_parameter_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/let_rec_parameter_info.lean"))]);
+}
+
 /// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only
 /// component included: its instances are found.
 #[test]
 fn key_names_read_back() {
     check_project(&[("Aeneas", include_str!("fixtures/key_name_escapes.lean"))]);
+}
+
+/// An erased variable without a type ascription: `withErasedProj` instantiates its carried binding's type.
+#[test]
+fn erased_variable_without_ascription() {
+    check_project(&[("CompPoly", include_str!("fixtures/erased_unannotated.lean"))]);
 }
 
 /// Lean code's `elabTerm` resolves names in its Core reader's `currNamespace`.
