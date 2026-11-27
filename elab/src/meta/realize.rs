@@ -36,9 +36,6 @@ pub struct Environment {
     hint_overlay: Option<std::rc::Rc<super::unification_hint::Overlay>>,
     local_instances: Vec<(Name, u32)>,
     erased: Vec<Name>,
-    /// The declarations the kernel checks the next ones with that it has not taken yet (`Meta::kernel_pending`): a
-    /// branch's, so that a declaration of a later command of the branch sees an earlier one's.
-    kernel_pending: crate::shared::Shared<Vec<Name>>,
 }
 
 /// The native environment at a backtracking point. Metadata and module tables share their persistent roots;
@@ -233,7 +230,6 @@ impl Meta {
             hint_overlay: if imported { None } else { self.hint_overlay.clone() },
             local_instances: if imported { Vec::new() } else { self.local_insts.clone() },
             erased: if imported { Vec::new() } else { self.erased_insts.clone() },
-            kernel_pending: if imported { Default::default() } else { self.kernel_pending.clone() },
         }
     }
 
@@ -266,7 +262,6 @@ impl Meta {
             hidden: Vec::new(), hidden_instances: Default::default(), import_all_modules,
             aux: super::aux::Snapshot::default(), opts: self.project_opts, active: Vec::new(),
             unification_hint_scope: Default::default(), hint_overlay: None, local_instances: Vec::new(), erased: Vec::new(),
-            kernel_pending: Default::default(),
         }
     }
 
@@ -301,7 +296,6 @@ impl Meta {
         inner.hint_overlay.clone_from(&env.hint_overlay);
         inner.local_insts = env.local_instances.clone();
         inner.erased_insts = env.erased.clone();
-        inner.kernel_pending = env.kernel_pending.clone();
         inner.data_names = self.data_names;
         inner.modules = env.modules.clone();
         inner.import_rank = env.rank.clone();
