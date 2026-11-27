@@ -747,9 +747,13 @@ impl<C: Core> Elab<C> {
         }
         let additions = self.elab_attr_instances(&additions)?;
         if self.in_file {
+            let global = additions.iter().find(|a| !a.arg(0).has_atom("local"));
             for ident in &idents {
                 let decl = self.attribute_target(ident)?;
                 self.realize_reserved(decl)?;
+                // `elabAttr`: the declaration is a dependency, exported unless it is private or every attribute local.
+                let exporting = !self.m.st_ref().names.is_private(decl) && global.is_some();
+                self.with_exporting(exporting, |me| me.record_extra_mod_use_from_decl(decl, false))?;
                 for attr in &additions {
                     // Each handler runs in the environment its preceding handlers leave.
                     let before = self.aux_decls.len();
@@ -759,6 +763,12 @@ impl<C: Core> Elab<C> {
                 }
                 for &attr in &erasures {
                     self.erase_attribute(decl, attr, ident)?;
+                }
+                // An imported declaration given a non-local attribute: its uses depend on this module too.
+                if self.m.module_of(decl).is_some()
+                    && let Some(kind) = global.and_then(|a| self.elab_attr_name(a))
+                {
+                    self.record_indirect_mod_use(kind, decl);
                 }
             }
             return Ok(());
@@ -1370,9 +1380,15 @@ impl<C: Core> Elab<C> {
         }
         // Retain the instantiated body for consumers of the info tree.
         self.with_incremental_body(val, |me| me.with_body_info(&body, |me| {
-            let value = me.elab_ensuring(&body, Some(ty))?;
-            me.synthesize(Postpone::No)?;
-            Ok(me.m.instantiate_mvars(value))
+            // Elaborate an exposed body with the definitions visible to its importers.
+            let view = if me.module_file && me.exporting() { me.m.enter_public_view() } else { None };
+            let result = (|| {
+                let value = me.elab_ensuring(&body, Some(ty))?;
+                me.synthesize(Postpone::No)?;
+                Ok(me.m.instantiate_mvars(value))
+            })();
+            me.m.leave_view(view);
+            result
         }))
     }
 

@@ -47,3 +47,12 @@ Lean.Meta.ConfigWithKey as MetaConfigWithKey
 Lean.Meta.DiscrTree.Key as DiscrKey
 Lean.Meta.DiscrTree.Trie as DiscrTrie
 Lean.Meta.DiscrTree as DiscrTree
+Lean.Meta.SimpTheorem
+Lean.Meta.SimpTheorems
+Lean.Meta.Origin as SimpOrigin
+Lean.Meta.SimpEntry
+Lean.Meta.Simp.SimprocOLeanEntry
+Lean.Meta.Simp.SimprocEntry
+Lean.Meta.Simp.Simprocs
+Lean.Meta.InstanceEntry
+Lean.Meta.Instances

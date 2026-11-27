@@ -338,17 +338,17 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, sext: O, env: O) -> R<Option<env::St
 }
 
 /// The value of the `IO.Ref` constant `n`.
-fn ref_const<C: Core>(rt: &mut Rt<H<C>>, n: &str) -> R<O> {
+fn ref_const<C: Core>(rt: &mut Rt<H<C>>, n: &str) -> R<env::State> {
     let Some(f) = rt.find_str(n) else { return trap(format!("no constant {n}")) };
     let r = rt.call(f, &[])? as O;
-    Ok(unsafe { *cell_val(r) })
+    Ok(env::State::reference_value(r))
 }
 
 /// The built states of the extensions in the `IO.Ref (Std.HashMap Name ScopedEnvExtension)` constant `map`.
 fn bases<C: Core>(rt: &mut Rt<H<C>>, map: &str, env: O) -> R<Vec<(O, env::State)>> {
     let m = ref_const(rt, map)?;
     let mut v = Vec::new();
-    for (n, ext) in unsafe { hashmap_entries(m) } {
+    for (n, ext) in unsafe { hashmap_entries(m.0) } {
         if let Some(s) = scoped_state(rt, ext, env)? {
             v.push((n, s));
         }
@@ -1518,7 +1518,7 @@ impl<C: Core> Elab<C> {
         let r = (|| -> R<crate::meta::R<bool>> {
             for map in ["Lean.Meta.simpExtensionMapRef", "Lean.Meta.Simp.simprocExtensionMapRef"] {
                 let m = ref_const(rt, map)?;
-                for (k, _) in unsafe { hashmap_entries(m) } {
+                for (k, _) in unsafe { hashmap_entries(m.0) } {
                     if native_name(&mut rt.host, k) == n {
                         return Ok(Ok(true));
                     }
@@ -1528,6 +1528,20 @@ impl<C: Core> Elab<C> {
         })();
         drop(meta);
         engine::<C, _>(r)
+    }
+
+    /// The extension's name of simp set `n` (Lean's `getSimpExtension?`), when one is registered.
+    pub(crate) fn lean_simp_extension_name(&mut self, n: Name) -> crate::meta::R<Option<Name>> {
+        let Some(mut meta) = super::Meta::enter(self) else { return Ok(None) };
+        let rt = &mut meta.rt;
+        let r = (|| -> R<Option<Name>> {
+            let f = rt.find_str("Leap.simpExtensionName?").expect("Leap.simpExtensionName?");
+            let ln = super::syntax::lean_name(&mut rt.host, n);
+            let o = super::env::call_io(rt, f, &[ln as u64, bx(0) as u64], "a simp set's extension")?;
+            Ok(if is_scalar(o) { None } else { Some(native_name(&mut rt.host, unsafe { ctor_get(o, 0) })) })
+        })();
+        drop(meta);
+        r.map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
     /// Whether `n` is a simproc (Lean's `Simp.isSimproc`): a declaration with simproc keys, of the module or an

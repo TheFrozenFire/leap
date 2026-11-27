@@ -531,6 +531,8 @@ pub struct Elab<C: Core> {
     pub marked_meta: rustc_hash::FxHashSet<Name>,
     /// The `extraModUses` entries `recordExtraModUseFromDecl` makes, by module, declaration, `isMeta` and the exporting
     /// view: they depend on the module's imports only.
+    /// `isBuiltinSimproc`'s answers: Lean's builtin simproc declarations, fixed once its initializers ran.
+    pub builtin_simprocs: rustc_hash::FxHashMap<Name, bool>,
     pub extra_mod_uses_of: rustc_hash::FxHashMap<(Name, Name, bool, bool), std::rc::Rc<[(Name, bool, bool)]>>,
     /// The handler declarations `expandEval` records for a tactic kind the native elaborator takes, by module, kind,
     /// the active namespaces' hash and whether a tactic (`lean_tactic_handler`).
@@ -715,6 +717,22 @@ impl<C: Core> Elab<C> {
     /// Whether `a` is an attribute instance of the attribute named `n`: its name the first token of the attribute,
     /// an identifier's with its macro scopes erased (as Lean's `getAttrName` reads quotation-made attributes).
     pub(crate) fn attr_named(&self, a: &Syntax, n: &str) -> bool {
+        self.attr_name(a).is_some_and(|x| x == n)
+    }
+    /// The name `elabAttr` gives attribute instance `a`: a simple attribute's identifier with its macro scopes erased,
+    /// else the last component of the attribute syntax's kind.
+    pub(crate) fn elab_attr_name(&self, a: &Syntax) -> Option<String> {
+        let attr = a.arg(1);
+        let names = &self.m.st_ref().names;
+        if attr.kind() == self.k.attr_simple {
+            let x = attr.arg(0).ident_name()?;
+            return Some(names.display(names.erase_macro_scopes(x)).to_string());
+        }
+        names.last_str(attr.kind()).map(str::to_owned)
+    }
+    /// The name of attribute instance `a` (`getAttrName`): the first token of the attribute, an identifier's with its
+    /// macro scopes erased.
+    pub(crate) fn attr_name(&self, a: &Syntax) -> Option<String> {
         fn first_leaf(s: &Syntax) -> Option<Syntax> {
             if s.is_ident() || s.atom_val().is_some_and(|v| !v.is_empty()) {
                 return Some(s.clone());
@@ -722,18 +740,14 @@ impl<C: Core> Elab<C> {
             s.args().iter().find_map(first_leaf)
         }
         if a.kind() != self.k.attr_instance {
-            return false;
+            return None;
         }
-        match first_leaf(&a.arg(1)) {
-            Some(t) => match t.ident_name() {
-                Some(x) => {
-                    let names = &self.m.st_ref().names;
-                    names.display(names.erase_macro_scopes(x)) == n
-                }
-                None => t.head_token(&self.m.st_ref().names) == n,
-            },
-            None => false,
-        }
+        let t = first_leaf(&a.arg(1))?;
+        let names = &self.m.st_ref().names;
+        Some(match t.ident_name() {
+            Some(x) => names.display(names.erase_macro_scopes(x)).to_string(),
+            None => t.head_token(names),
+        })
     }
     pub fn set_exporting(&mut self, exporting: bool) {
         self.m.set_exporting(exporting);
@@ -850,6 +864,7 @@ impl<C: Core> Elab<C> {
             extern_decls: Default::default(),
             implemented_by: Vec::new(),
             marked_meta: Default::default(),
+            builtin_simprocs: Default::default(),
             extra_mod_uses_of: Default::default(),
             lean_handlers: Default::default(),
             native_tactic_unhandled: false,

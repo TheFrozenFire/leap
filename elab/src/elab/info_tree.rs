@@ -197,6 +197,11 @@ impl<C: Core> Elab<C> {
         let r = f(self);
         let made = match &r {
             Ok(x) => mk(self, x),
+            // An elaborator that does not take the syntax leaves no node: Lean restores the state it began with.
+            Err(crate::meta::Ex::UnsupportedSyntax) => {
+                self.pop_info_frame();
+                return r;
+            }
             Err(_) => Made::Node(on_err(self)),
         };
         let children = self.pop_info_frame();
