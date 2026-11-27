@@ -291,10 +291,10 @@ fn match_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 struct ExprKeys;
 
-impl super::phm::Keys<Any> for ExprKeys {
-    type Error = lean_rt::interp::Trap;
-    fn hash(&mut self, key: Ref) -> R<u64> { Ok((key.addr() >> 3) as u64) }
-    fn equal(&mut self, key: Ref, other: Ref) -> R<bool> { Ok(key.same(other)) }
+impl<T> super::phm::Keys<T> for ExprKeys {
+    type Error = std::convert::Infallible;
+    fn hash(&mut self, key: Ref<T>) -> Result<u64, Self::Error> { Ok((key.addr() >> 3) as u64) }
+    fn equal(&mut self, key: Ref<T>, other: Ref<T>) -> Result<bool, Self::Error> { Ok(key.same(other)) }
 }
 
 /// Lean's `ParentSet.insert`: retain its list order and its expression equality.
@@ -343,7 +343,7 @@ lean_rt::prim! {
         let state = unique(ctor_get(goal, 0));
         ctor_set(goal, 0, state);
         inc(root);
-        let map = super::phm::phm_insert::<Any, Any, _>(&mut ExprKeys, Obj::from_raw(ctor_get(state, 3)).cast(), hash, 1, Obj::from_raw(root), Obj::from_raw(parents)).map(Obj::into_raw)?;
+        let map = super::phm::phm_insert::<Any, Any, _>(&mut ExprKeys, Obj::from_raw(ctor_get(state, 3)).cast(), hash, 1, Obj::from_raw(root), Obj::from_raw(parents)).unwrap().into_raw();
         ctor_set(state, 3, map);
         *cell_val(goal_ref) = goal;
         dec(found);

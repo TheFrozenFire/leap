@@ -24,8 +24,7 @@ pub(super) enum Pattern {
 }
 
 /// Lean's `AltLHS`: the pattern variables and the patterns of an alternative. The pattern variables are declared in
-/// no goal's context (Lean adds them with `withExistingLocalDecls` where it inspects them); the engine reads a
-/// variable's type from its declaration in any context.
+/// no goal's context: work on the alternative adds them (`with_existing_local_decls`).
 #[derive(Clone)]
 pub(super) struct AltLhs {
     /// The alternative's patterns, where errors about it are reported (missing for a constructed matcher).
@@ -131,6 +130,21 @@ impl From<Name> for ModuleMatcher {
 }
 
 impl<C: Core> Elab<C> {
+    /// Lean's `withExistingLocalDecls`: `f` in the current context extended by the pattern variables `decls` of an
+    /// alternative.
+    pub(super) fn with_existing_local_decls<T>(&mut self, decls: &[u32], f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = self.m.lctx();
+        let mut c = saved;
+        for &x in decls {
+            let name = self.m.fdecl(x).name;
+            c = self.m.ctx_push(c, x, name);
+        }
+        self.m.set_lctx(c);
+        let r = f(self);
+        self.m.set_lctx(saved);
+        r
+    }
+
     // Patterns and alternatives.
 
     /// `Pattern.toExpr`.
@@ -318,26 +332,18 @@ impl<C: Core> Elab<C> {
         }
         for &i in &res.unused_alts {
             let lhs = &lhss[i];
-            // `withExistingLocalDecls`.
-            let lctx = self.m.lctx();
-            let mut c = lctx;
-            for &x in &lhs.fvar_decls {
-                let name = self.m.fdecl(x).name;
-                c = self.m.ctx_push(c, x, name);
-            }
-            self.m.set_lctx(c);
-            let mut pats = Vec::new();
-            for (j, p) in lhs.patterns.iter().enumerate() {
-                if j > 0 { pats.push(", ".into()); }
-                pats.push(MsgData::Expr(self.pattern_expr(p)));
-            }
-            // `mkRedundantAlternativeMsg none pats`, its patterns `indentD`.
-            let pats = MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, MsgData::Compose(pats)])));
-            let data = crate::md!["Redundant alternative: Any expression matching", pats, "\nwill match one of the preceding alternatives"];
-            let r = lhs.reference.clone();
-            let logged = self.with_ref(&r, |me| me.with_in_pattern(|me| me.log_named_error_at(&r, "lean.redundantMatchAlt", data)));
-            self.m.set_lctx(lctx);
-            logged?;
+            self.with_existing_local_decls(&lhs.fvar_decls, |me| {
+                let mut pats = Vec::new();
+                for (j, p) in lhs.patterns.iter().enumerate() {
+                    if j > 0 { pats.push(", ".into()); }
+                    pats.push(MsgData::Expr(me.pattern_expr(p)));
+                }
+                // `mkRedundantAlternativeMsg none pats`, its patterns `indentD`.
+                let pats = MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, MsgData::Compose(pats)])));
+                let data = crate::md!["Redundant alternative: Any expression matching", pats, "\nwill match one of the preceding alternatives"];
+                let r = lhs.reference.clone();
+                me.with_ref(&r, |me| me.with_in_pattern(|me| me.log_named_error_at(&r, "lean.redundantMatchAlt", data)))
+            })?;
         }
         Ok(())
     }
@@ -704,29 +710,27 @@ impl<C: Core> Elab<C> {
     /// Lean's `filterTrivialCnstrs`.
     fn filter_trivial_cnstrs(&mut self, alt: &mut Alt) {
         let cs = std::mem::take(&mut alt.cnstrs);
-        for (lhs, rhs) in cs {
-            if self.def_eq_guarded(lhs, rhs) || matches!(self.m.st_ref().get(lhs), E::FVar(_)) {
-                continue;
-            }
-            alt.cnstrs.push((lhs, rhs));
-        }
+        alt.cnstrs = self.with_existing_local_decls(&alt.fvar_decls, |me| {
+            cs.into_iter().filter(|&(lhs, rhs)| !me.def_eq_guarded(lhs, rhs) && !matches!(me.m.st_ref().get(lhs), E::FVar(_))).collect()
+        });
     }
 
     /// Lean's `solveSomeLocalFVarIdCnstr?`.
     fn solve_some_local_cnstr(&mut self, alt: &Alt) -> R<Option<Alt>> {
-        let mut found = None;
-        for (k, &(lhs, rhs)) in alt.cnstrs.iter().enumerate() {
-            if let E::FVar(x) = self.m.st_ref().get(lhs)
-                && alt.fvar_decls.contains(&x)
-                && !self.expr_depends_on(rhs, x)
-            {
-                let (lt, rt) = (self.m.infer(lhs)?, self.m.infer(rhs)?);
-                if self.def_eq_guarded(lt, rt) {
-                    found = Some((k, x, rhs));
-                    break;
+        let found = self.with_existing_local_decls(&alt.fvar_decls, |me| {
+            for (k, &(lhs, rhs)) in alt.cnstrs.iter().enumerate() {
+                if let E::FVar(x) = me.m.st_ref().get(lhs)
+                    && alt.fvar_decls.contains(&x)
+                    && !me.expr_depends_on(rhs, x)
+                {
+                    let (lt, rt) = (me.m.infer(lhs)?, me.m.infer(rhs)?);
+                    if me.def_eq_guarded(lt, rt) {
+                        return Ok(Some((k, x, rhs)));
+                    }
                 }
             }
-        }
+            Ok(None)
+        })?;
         let Some((k, x, v)) = found else { return Ok(None) };
         let mut alt = alt.clone();
         alt.cnstrs.remove(k);
@@ -840,8 +844,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `processLeaf`.
+    /// Lean's `processLeaf`, in the goal's local context (`p.mvarId.withContext`).
     fn process_leaf(&mut self, p: &Problem, st: &mut MState) -> R<()> {
-        match p.alts.split_first() {
+        let saved = self.m.lctx();
+        let lctx = self.m.mdecl(p.g).lctx;
+        self.m.set_lctx(lctx);
+        let r = (|| match p.alts.split_first() {
             None => {
                 let g = self.exfalso_goal(p.g)?;
                 if !self.match_contradiction(g)? {
@@ -856,7 +864,9 @@ impl<C: Core> Elab<C> {
                 }
                 Ok(())
             }
-        }
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     fn collect_ctors(&self, p: &Problem) -> Vec<Name> {
@@ -1492,8 +1502,10 @@ impl<C: Core> Elab<C> {
                     ps.extend(rest);
                     a.patterns = ps;
                     let xt = self.m.fdecl(x).ty;
-                    let vt = self.m.infer(v)?;
-                    let same = self.def_eq_guarded(xt, vt);
+                    let same = self.with_existing_local_decls(&a.fvar_decls, |me| {
+                        let vt = me.m.infer(v)?;
+                        Ok(me.def_eq_guarded(xt, vt))
+                    })?;
                     if same {
                         alts.push(self.alt_replace(&a, x, v));
                     } else {
@@ -1552,23 +1564,14 @@ impl<C: Core> Elab<C> {
             for a in &p.alts {
                 let Some(pat) = a.patterns.first() else { continue };
                 // `withRef alt.ref`, `withExistingLocalDecls alt.fvarDecls`.
-                let saved = self.m.lctx();
-                let mut c = saved;
-                for &y in &a.fvar_decls {
-                    let name = self.m.fdecl(y).name;
-                    c = self.m.ctx_push(c, y, name);
-                }
-                self.m.set_lctx(c);
-                let r = self.with_ref(&a.reference, |me| {
+                self.with_ref(&a.reference, |me| me.with_existing_local_decls(&a.fvar_decls, |me| {
                     let e = me.pattern_expr(pat);
                     let (xt, et) = (me.m.infer(x)?, me.m.infer(e)?);
                     if !me.m.is_def_eq(xt, et)? {
                         return me.throw_msg(crate::md!["Type mismatch in pattern: Pattern", crate::meta::msg_data::MsgData::Indent(e), "\n", crate::meta::msg_data::MsgData::HasTypeButIsExpected(et, xt)]);
                     }
                     Ok(())
-                });
-                self.m.set_lctx(saved);
-                r?;
+                }))?;
             }
         }
         let message = self.stuck_match_message(p).unwrap_or_else(|_| {
@@ -1688,16 +1691,20 @@ impl<C: Core> Elab<C> {
                 Some(o) => self.mk_splitter_hyps(idx, lhs, o, &not_alts)?,
                 None => (Vec::new(), Vec::new()),
             };
-            let saved = self.m.lctx();
-            let args: Vec<Expr> = lhs.patterns.iter().map(|p| self.pattern_expr_annotated(p)).collect();
-            let mut minor_ty = self.m.st().apps(motive, &args);
-            let eqs = self.discr_eqs(discrs, &args, infos)?;
-            minor_ty = self.m.mk_forall(&eqs, minor_ty)?;
-            for &h in not_alt_hs.iter().rev() {
-                minor_ty = self.mk_arrow(h, minor_ty)?;
-            }
-            minor_ty = self.m.mk_forall(&xs, minor_ty)?;
-            self.m.set_lctx(saved);
+            // `mkMinorType`.
+            let mut minor_ty = self.with_existing_local_decls(&lhs.fvar_decls, |me| {
+                let saved = me.m.lctx();
+                let args: Vec<Expr> = lhs.patterns.iter().map(|p| me.pattern_expr_annotated(p)).collect();
+                let mut minor_ty = me.m.st().apps(motive, &args);
+                let eqs = me.discr_eqs(discrs, &args, infos)?;
+                minor_ty = me.m.mk_forall(&eqs, minor_ty)?;
+                for &h in not_alt_hs.iter().rev() {
+                    minor_ty = me.mk_arrow(h, minor_ty)?;
+                }
+                minor_ty = me.m.mk_forall(&xs, minor_ty)?;
+                me.m.set_lctx(saved);
+                Ok(minor_ty)
+            })?;
             let not_alt = if overlapping_alts.contains(&idx) { Some(self.mk_not_alt(discrs, &xs, lhs)?) } else { None };
             not_alts.push(not_alt);
             let has_params = !xs.is_empty() || !not_alt_hs.is_empty() || infos.iter().any(|i| i.h_name.is_some());
@@ -1725,6 +1732,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkSplitterHyps`: for each earlier alternative overlapping alternative `idx`, its `notAlt` at this
     /// alternative's patterns, simplified by `simpH?` (dropped when it holds trivially), with that alternative's index.
     fn mk_splitter_hyps(&mut self, idx: usize, lhs: &AltLhs, overlaps: &[(u32, Vec<u32>)], not_alts: &[Option<Expr>]) -> R<(Vec<Expr>, Vec<usize>)> {
+        self.with_existing_local_decls(&lhs.fvar_decls, |me| me.mk_splitter_hyps_go(idx, lhs, overlaps, not_alts))
+    }
+
+    fn mk_splitter_hyps_go(&mut self, idx: usize, lhs: &AltLhs, overlaps: &[(u32, Vec<u32>)], not_alts: &[Option<Expr>]) -> R<(Vec<Expr>, Vec<usize>)> {
         let patterns: Vec<Expr> = lhs.patterns.iter().map(|p| self.pattern_expr_annotated(p)).collect();
         let mut hs = Vec::new();
         let mut idxs = Vec::new();
@@ -1743,6 +1754,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkNotAlt`: `∀ discrs xs, discr₁ = pat₁ → … → False` (`HEq` across types).
     fn mk_not_alt(&mut self, discrs: &[Expr], xs: &[Expr], lhs: &AltLhs) -> R<Expr> {
+        self.with_existing_local_decls(&lhs.fvar_decls, |me| me.mk_not_alt_go(discrs, xs, lhs))
+    }
+
+    fn mk_not_alt_go(&mut self, discrs: &[Expr], xs: &[Expr], lhs: &AltLhs) -> R<Expr> {
         let saved = self.m.lctx();
         let fls = self.mk_const_app("False", &[], &[]);
         let mut not_alt = fls;
