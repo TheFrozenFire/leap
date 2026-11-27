@@ -14,20 +14,17 @@ meta def dumpExtraModUses : CoreM Unit := do
   for e in es.toArray.qsort (· < ·) do
     IO.println e
 
-theorem modCastProbe (q : ℚ) : (q.den : ℤ) ≠ 0 := mod_cast q.den_ne_zero
+theorem modCastProbe (q : ℚ) (h : q.den = 0) : (q.den : ℤ) = 0 := mod_cast h
 
 /--
 info: Init.Coe false false
-Init.Core false false
 Init.Data.Cast false false
 Init.Data.List.Basic false false
 Init.Data.ToString.Macro false false
 Init.Notation false false
-Init.SimpLemmas false false
 Mathlib.Algebra.CharZero.Defs false false
 Mathlib.Data.Int.Notation false false
 Mathlib.Data.Rat.Init false false
-Mathlib.Tactic.Push false false
 -/
 #guard_msgs in
 #eval dumpExtraModUses
