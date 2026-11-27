@@ -2166,7 +2166,8 @@ impl<C: Core> Elab<C> {
         if *kind == self.k.by_tactic {
             return Ok(stx.clone());
         }
-        if depth >= self.m.opts().max_rec_depth {
+        let limit = self.m.opts().max_rec_depth;
+        if limit != 0 && depth >= limit {
             return err("maximum recursion depth has been reached");
         }
         if let Some(expanded) = self.lean_meta_expand_macro(stx) {

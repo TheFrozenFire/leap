@@ -725,7 +725,7 @@ impl<C: Core> Elab<C> {
         })?;
         let null = self.k.null;
         let this = Syntax::with_info(crate::syntax::Node::Ident(self.m.n("this"), Vec::new()), stx.synth_info());
-        let ty = self.expr_syntax(ty);
+        let ty = self.expr_to_syntax(ty)?;
         let ty = Syntax::node(null, vec![Syntax::node(null, vec![Syntax::atom(":"), ty])]);
         let decl = Syntax::node(self.k.let_id_decl, vec![Syntax::node(null, vec![this.clone()]), Syntax::node(null, vec![]), ty, Syntax::atom(":="), val]);
         let have = Syntax::node(self.k.have_, vec![Syntax::atom("have"), self.empty_let_config(), Syntax::node(null, vec![decl]), Syntax::node(null, vec![]), this]);
@@ -734,7 +734,7 @@ impl<C: Core> Elab<C> {
 
     fn expr_syntax_const(&mut self, c: Name) -> Syntax {
         let e = self.m.st().cnst(c, &[]);
-        self.expr_syntax(e)
+        self.embed_expr(e)
     }
 
 }

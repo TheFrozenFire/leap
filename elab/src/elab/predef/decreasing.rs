@@ -12,15 +12,13 @@ use crate::syntax::Syntax;
 
 use super::super::native_macros::NativeMacro;
 
-/// The expansion of `MACROS[i]` for `stx`: the recorded syntax under a fresh macro scope, with `decreasing_with`'s
+/// The expansion of `MACROS[i]` for `stx`: the recorded syntax in `evalTactic`'s scope, with `decreasing_with`'s
 /// tactic sequence (the user's syntax, unscoped) in place of the recorded placeholder.
 fn expand<C: Core>(e: &mut Elab<C>, i: usize, stx: &Syntax) -> R<Option<Syntax>> {
     let v: serde_json::Value = serde_json::from_str(MACROS[i].1).expect("recorded expansion");
     let t = crate::syntax::of_json(&mut e.m.st().names, &v);
-    // The quotation's identifiers get the expansion's fresh macro scope (globals keep their preresolution).
-    let hyg = e.m.fresh_name("_hyg");
-    let module = e.module;
-    let t = add_scope(e, &t, module, hyg);
+    let scope = e.command_scope;
+    let t = add_scope(e, &t, scope);
     if MACROS[i].0 == "_aux_Init_WFTactics___macroRules_tacticDecreasing_with__1" {
         let hole = e.m.n("HOLE_TS");
         let seq = e.m.n("Lean.Parser.Tactic.tacticSeq");
@@ -29,19 +27,15 @@ fn expand<C: Core>(e: &mut Elab<C>, i: usize, stx: &Syntax) -> R<Option<Syntax>>
     Ok(Some(t))
 }
 
-/// `t` with every identifier `n` made `n._@.module._hyg.k` (Lean's `addMacroScope`), `hyg` being `_hyg.k`.
-fn add_scope<C: Core>(e: &mut Elab<C>, t: &Syntax, module: Name, hyg: Name) -> Syntax {
+/// Apply the quotation's scope to its identifiers, preserving preresolved names.
+fn add_scope<C: Core>(e: &mut Elab<C>, t: &Syntax, scope: u64) -> Syntax {
     if let Some(n) = t.ident_name() {
-        let names = &mut e.m.st().names;
-        let at = names.str(n, "_@");
-        let at = names.append(at, module);
-        let n2 = names.append(at, hyg);
-        return Syntax::of_node(crate::syntax::Node::Ident(n2, t.pre().to_vec()));
+        return Syntax::of_node(crate::syntax::Node::Ident(e.add_scope(n, scope), t.pre().to_vec()));
     }
     if t.nargs() == 0 {
         return t.clone();
     }
-    Syntax::node(t.kind(), t.args().iter().map(|a| add_scope(e, a, module, hyg)).collect())
+    Syntax::node(t.kind(), t.args().iter().map(|a| add_scope(e, a, scope)).collect())
 }
 
 /// `t` with the tactic sequence (`seq`) whose only tactic is `exact hole` replaced by `ts`.
