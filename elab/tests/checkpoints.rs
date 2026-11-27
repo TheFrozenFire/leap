@@ -1826,6 +1826,12 @@ fn extra_mod_uses_of_simp_sets_and_attributes() {
     ]);
 }
 
+/// `method_specs` on a definition whose type is not a class names that type, as `getMethodSpecsInfo` does.
+#[test]
+fn method_specs_non_class() {
+    check_project(&[("CompPoly", include_str!("fixtures/method_specs_non_class.lean"))]);
+}
+
 /// Mathlib's `letI` records the macro of Lean's `letI`, which it evaluates, as an exported dependency in an exposed
 /// definition's body.
 #[test]
