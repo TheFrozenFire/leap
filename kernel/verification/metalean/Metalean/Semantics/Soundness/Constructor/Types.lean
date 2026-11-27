@@ -104,7 +104,7 @@ theorem ctorFieldTypes_eq_pi {ps : Fin ι.nparams → Expr ζ₂ ℓ Γ₁.as.le
 
 end CoherentShape
 
-variable (hsound : RawSound E₂ ℓ pre) (η) (hB : InductiveWF E₁ I)
+variable (hsound : RawSound E₂ ℓ pre) (η) (hB : InductiveBlockWF E₁ I)
   (hblock : (E₂.get η).block = I.map pre.sigs) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
   (ls : Fin ι.nlevels → Level ℓ)
 
@@ -134,9 +134,11 @@ theorem RawSound.ordinaryTeleProperties :
     RawTeleProperties E₂ (E₂.get η).block.params{ls}
       ((E₂.get η).block.ctors s c).ordinaryTele{ls} := by
   rw [hblock]
+  have hp : E₁[I.params{ls}] ⊢ ok := by
+    simpa [Ctx.instL] using (hB.params.instLevel (Q := fun _ => True) ls fun _ => trivial).appendCtxWF .nil
   have hΘ := ((hB.ctors s c).ordinaryTeleAux _ le_rfl).instLevel
     (Q := fun _ => True) ls fun _ => trivial
-  simpa [Inductive.map, Ctor.ordinaryTele] using hsound.teleProperties (hB.paramClosedWF ls) hΘ
+  simpa [Inductive.map, Ctor.ordinaryTele] using hsound.teleProperties hp hΘ
 
 theorem RawSound.ordinaryPrefixProperties (count : Nat)
     (hcount : count ≤ (ι.ctors s c).nfields) :
@@ -162,7 +164,13 @@ theorem RawSound.ordinaryTypeJudgment (f : Fin (ι.ctors s c).nfields)
   revert hctx
   rw [hblock]
   intro hctx
-  convert hsound.properties (hB.ordinaryClosedWF s c ls f.val f.isLt.le)
+  have hp : E₁[I.params{ls}] ⊢ ok := by
+    simpa [Ctx.instL] using (hB.params.instLevel (Q := fun _ => True) ls fun _ => trivial).appendCtxWF .nil
+  have hord : E₁[(I.params ++ (I.ctors s c).ordinaryTeleAux f.val f.isLt.le){ls}] ⊢ ok := by
+    rw [Ctx.instL_append]
+    exact (((hB.ctors s c).ordinaryTeleAux f.val f.isLt.le).instLevel (Q := fun _ => True) ls
+      fun _ => trivial).appendCtxWF hp
+  convert hsound.properties hord
     (((hB.ctors s c).ordinary f).typeExact.instLevel ls) using 1 <;>
     simp [Inductive.map, Ctor.map, Field.map]
 

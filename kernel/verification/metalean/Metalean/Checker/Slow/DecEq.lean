@@ -70,11 +70,16 @@ def Expr.decEq? {n : Nat} : (e₁ e₂ : Expr ζ ℓ n) → Except Failure (PLif
     let ⟨rfl⟩ ← guardProofOr (ls₁ = ls₂) (.reject .notDefEq)
     let ⟨rfl⟩ ← guardProofOr (l₁ = l₂) (.reject .notDefEq)
     let ⟨hps⟩ ← Fin.sequenceM fun p => (ps₁ p).decEq? (ps₂ p)
-    let ⟨hms⟩ ← Fin.sequenceM fun t => (ms₁ t).decEq? (ms₂ t)
-    let ⟨hmins⟩ ← Fin.sequenceM fun t => Fin.sequenceM fun c => (mins₁ t c).decEq? (mins₂ t c)
+    let ⟨hmsL⟩ ← Fin.sequenceM fun t => (ms₁ (.inl t)).decEq? (ms₂ (.inl t))
+    let ⟨hmsR⟩ ← Fin.sequenceM fun a => (ms₁ (.inr a)).decEq? (ms₂ (.inr a))
+    let ⟨hminsL⟩ ← Fin.sequenceM fun t => Fin.sequenceM fun c => (mins₁ (.inl t) c).decEq? (mins₂ (.inl t) c)
+    let ⟨hminsR⟩ ← Fin.sequenceM fun a => Fin.sequenceM fun c => (mins₁ (.inr a) c).decEq? (mins₂ (.inr a) c)
     let ⟨his⟩ ← Fin.sequenceM fun i => (is₁ i).decEq? (is₂ i)
     let ⟨rfl⟩ ← maj₁.decEq? maj₂
-    pure ⟨by rw [funext hps, funext hms, funext₂ hmins, funext his]⟩
+    pure ⟨by
+      have hms : ms₁ = ms₂ := funext fun | .inl t => hmsL t | .inr a => hmsR a
+      have hmins : mins₁ = mins₂ := funext fun | .inl t => funext (hminsL t) | .inr a => funext (hminsR a)
+      rw [funext hps, hms, hmins, funext his]⟩
   | .quot η₁ l₁ α₁ r₁, .quot η₂ l₂ α₂ r₂ => do
     let ⟨rfl⟩ ← guardProofOr (η₁ = η₂) (.reject .notDefEq)
     let ⟨rfl⟩ ← guardProofOr (l₁ = l₂) (.reject .notDefEq)
@@ -145,14 +150,17 @@ def Field.decEq? {nfields : Nat} :
     let ⟨rfl⟩ ← guardProofOr (l₁ = l₂) (.reject .notDefEq)
     pure ⟨rfl⟩
 
-def RecField.decEq? {nfields arity : Nat} {target : Fin ι.nsorts} :
+def RecField.decEq? {nfields arity : Nat} {target : ι.SortIdx} :
     (fd₁ fd₂ : RecField ζ ι nfields arity target) → Except Failure (PLift (fd₁ = fd₂))
-  | ⟨tele₁, is₁⟩, ⟨tele₂, is₂⟩ => do
+  | ⟨tele₁, is₁, _⟩, ⟨tele₂, is₂, _⟩ => do
     let ⟨rfl⟩ ← tele₁.decEq? tele₂
     let ⟨his⟩ ← Fin.sequenceM fun i => (is₁ i).decEq? (is₂ i)
-    pure ⟨by rw [funext his]⟩
+    pure ⟨by
+      have his' : is₁ = is₂ := funext his
+      subst his'
+      rfl⟩
 
-def Ctor.decEq? {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts}
+def Ctor.decEq? {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts ι.nnested}
     (ctor₁ ctor₂ : Ctor ζ ι s csig) : Except Failure (PLift (ctor₁ = ctor₂)) := do
   let ⟨hordinary⟩ ← Fin.sequenceM fun f => (ctor₁.ordinary f).decEq? (ctor₂.ordinary f)
   let ⟨hrecursive⟩ ← Fin.sequenceM fun f => (ctor₁.recursive f).decEq? (ctor₂.recursive f)
@@ -164,14 +172,16 @@ def Ctor.decEq? {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts}
     rw [funext hordinary, funext hrecursive, funext htarget]⟩
 
 def Inductive.decEq? (I₁ I₂ : Inductive ζ ι) : Except Failure (PLift (I₁ = I₂)) := do
+  let ⟨h0⟩ ← guardProofOr (ι.nnested = 0) (.decline .nested)
   let ⟨hparams⟩ ← I₁.params.decEq? I₂.params
   let ⟨hindices⟩ ← Fin.sequenceM fun s => (I₁.indices s).decEq? (I₂.indices s)
   let ⟨hctors⟩ ← Fin.sequenceM fun s =>
     Fin.sequenceM fun c => (I₁.ctors s c).decEq? (I₂.ctors s c)
   let ⟨hlevel⟩ ← guardProofOr (I₁.level = I₂.level) (.reject .notDefEq)
   pure ⟨by
-    change (⟨I₁.params, I₁.indices, I₁.level, I₁.ctors⟩ : Inductive ζ ι) =
-      ⟨I₂.params, I₂.indices, I₂.level, I₂.ctors⟩
-    rw [hparams, funext hindices, hlevel, funext₂ hctors]⟩
+    have haux : I₁.auxSorts = I₂.auxSorts := funext fun a => Fin.elim0 (a.cast h0)
+    change (⟨I₁.params, I₁.indices, I₁.level, I₁.ctors, I₁.auxSorts⟩ : Inductive ζ ι) =
+      ⟨I₂.params, I₂.indices, I₂.level, I₂.ctors, I₂.auxSorts⟩
+    rw [hparams, funext hindices, hlevel, funext₂ hctors, haux]⟩
 
 end Metalean

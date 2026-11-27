@@ -7,6 +7,7 @@ module
 
 public import Metalean.Syntax.Inductive.Basic
 public import Metalean.Level.Quot.Order
+public import Metalean.Level.Quot.Relevance
 import Metalean.Meta.Judgement
 
 @[expose] public section
@@ -17,7 +18,7 @@ open CategoryTheory
 
 variable {ζ ζ₁ ζ₂ : Sigs} {ℓ ℓ' : Nat}
   {ι : IndSig} {I : Inductive ζ ι} {s : Fin ι.nsorts}
-  {csig : CtorSig ι.nsorts}
+  {csig : CtorSig ι.nsorts ι.nnested}
   {u : Level ℓ} {ν : Param ℓ → Nat}
 
 namespace Ctor
@@ -45,6 +46,7 @@ namespace Inductive
 
 judgement Subsingleton (I : Inductive ζ ι) : Prop where
 
+  ι.nnested = 0
   ∀ s, ∀ c c' : Fin (ι.nctors s), c = c'
   ∀ s c, (I.ctors s c).Eligible I.level
   ──────────────────── intro
@@ -58,14 +60,18 @@ def RecAllowed (I : Inductive ζ ι) (ls : Fin ι.nlevels → Level ℓ) (l : Le
 
 namespace Subsingleton
 
+theorem no_nested (h : I.Subsingleton) : ι.nnested = 0 := by
+  cases h with
+  | intro hnested _ _ => exact hnested
+
 theorem unique (h : I.Subsingleton) (s : Fin ι.nsorts) (c c' : Fin (ι.nctors s)) : c = c' := by
   cases h with
-  | intro hunique _ => exact hunique s c c'
+  | intro _ hunique _ => exact hunique s c c'
 
 theorem eligible (h : I.Subsingleton) (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
     (I.ctors s c).Eligible I.level := by
   cases h with
-  | intro _ heligible => exact heligible s c
+  | intro _ _ heligible => exact heligible s c
 
 theorem nctors_eq_one (h : I.Subsingleton) {s : Fin ι.nsorts} (c : Fin (ι.nctors s)) :
     ι.nctors s = 1 := by
@@ -107,9 +113,40 @@ theorem RecAllowed.instL {ls : Fin ι.nlevels → Level ℓ} (h : I.RecAllowed l
 
 @[simp] theorem subsingleton_map (I : Inductive ζ₁ ι) (pre : ζ₁ ⟶ ζ₂) :
     (I.map pre).Subsingleton ↔ I.Subsingleton := by
-  constructor <;> intro ⟨hunique, heligible⟩
-  · exact ⟨hunique, fun s c => ((I.ctors s c).eligible_map pre I.level).mp (heligible s c)⟩
-  · exact ⟨hunique, fun s c => ((I.ctors s c).eligible_map pre I.level).mpr (heligible s c)⟩
+  constructor <;> intro ⟨hnested, hunique, heligible⟩
+  · exact ⟨hnested, hunique, fun s c => ((I.ctors s c).eligible_map pre I.level).mp (heligible s c)⟩
+  · exact ⟨hnested, hunique, fun s c => ((I.ctors s c).eligible_map pre I.level).mpr (heligible s c)⟩
+
+/-- Lemma 1.5(1): Relevance propagation to primary level for nested blocks. -/
+theorem RecAllowed.level_rel_of_nested {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
+    (hnested : 0 < ι.nnested) (h : I.RecAllowed ls l) (hl : l.rel = true) :
+    I.level{ls}.rel = true := by
+  rcases h with hsub | hle
+  · exact absurd hsub.no_nested (by omega)
+  · simp only [Level.rel, decide_eq_true_eq] at hl ⊢
+    intro hzero
+    apply hl
+    apply Level.ext
+    intro ν
+    have h0 : I.level{ls}.eval ν = 0 := by rw [hzero]; rfl
+    exact (Level.le_imax_iff.mp hle) ν h0
+
+/-- Lemma 1.5(2): Relevance propagation to an inhabited auxiliary container under relevance domination. -/
+theorem RecAllowed.aux_level_rel {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
+    {containerLevel : Level ι.nlevels}
+    (hnested : 0 < ι.nnested) (h : I.RecAllowed ls l) (hl : l.rel = true)
+    (hdom : I.level ≤ Level.imax I.level containerLevel) :
+    containerLevel{ls}.rel = true := by
+  have hI : I.level{ls}.rel = true := h.level_rel_of_nested hnested hl
+  simp only [Level.rel, decide_eq_true_eq] at hI ⊢
+  intro hzero
+  apply hI
+  apply Level.ext
+  intro ν
+  have hc0 : containerLevel.eval (Level.eval ν ∘ ls) = 0 := by
+    rw [← Level.eval_inst, hzero]; rfl
+  rw [Level.eval_inst]
+  exact (Level.le_imax_iff.mp hdom) (Level.eval ν ∘ ls) hc0
 
 @[simp] theorem largeElim_map (I : Inductive ζ₁ ι) (pre : ζ₁ ⟶ ζ₂) :
     (I.map pre).LargeElim ↔ I.LargeElim := by

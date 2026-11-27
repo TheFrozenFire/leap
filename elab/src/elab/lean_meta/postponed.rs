@@ -4,12 +4,33 @@ use crate::core::Core;
 use crate::expr::Expr;
 use crate::meta::{Postponed, PostponedOrigin};
 use lean_rt::interp::{R, Rt};
-use lean_rt::obj::*;
+use lean_rt::obj::{Obj, Ref};
+use lean_rt::typed::Fun;
+use lean_rt::view::{Array, Opt, StRef};
+use lean_rt::views as lean;
 use std::borrow::Cow;
 use std::rc::Rc;
 
-/// `Meta.State.postponed`, a `PersistentArray`.
-const POSTPONED: usize = 3;
+/// Lean functions used to convert postponed entries, validated once when the image loads.
+#[derive(Clone, Copy)]
+pub(super) struct Functions {
+    to_array: Fun<(Ref<'static, lean::PersistentArray<lean::PostponedEntry>>,), Obj<Array<lean::PostponedEntry>>>,
+    core_reference: Fun<(Ref<'static, lean::CoreContext>,), Obj>,
+    from_array: Fun<(Ref<'static, Array<lean::PostponedEntry>>,), Obj<lean::PersistentArray<lean::PostponedEntry>>>,
+}
+
+impl Functions {
+    pub(super) fn resolve<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Self {
+        fn typed<C: Core, A: lean_rt::typed::Args, T: lean_rt::typed::Param>(rt: &mut Rt<MetaHost<C>>, name: &str) -> Fun<A, T> {
+            rt.typed_fn(rt.find_str(name).unwrap_or_else(|| panic!("meta layer: no function {name}")))
+        }
+        Self {
+            to_array: typed(rt, "Leap.postponedToArray"),
+            core_reference: typed(rt, "Leap.coreReference"),
+            from_array: typed(rt, "Leap.postponedFromArray"),
+        }
+    }
+}
 
 pub(super) fn extend_roots(m: &mut impl Core, roots: &mut Cow<'_, [Expr]>) {
     for entry in m.postponed_levels().to_vec() {
@@ -17,50 +38,49 @@ pub(super) fn extend_roots(m: &mut impl Core, roots: &mut Cow<'_, [Expr]>) {
     }
 }
 
-pub(super) fn decode<C: Core>(rt: &mut Rt<MetaHost<C>>, entries: Ref<'_>) -> R<Vec<Postponed>> {
-    super::boundary::objs(entries.raw()).iter().map(|&entry| {
-        let entry = unsafe { Ref::from_raw(entry) };
+pub(super) fn decode<C: Core>(rt: &mut Rt<MetaHost<C>>, entries: Ref<'_, Array<lean::PostponedEntry>>) -> R<Vec<Postponed>> {
+    entries.iter().map(|entry| {
         Ok(Postponed {
-            lhs: handles::to_level(&mut rt.host, entry.field(1))?,
-            rhs: handles::to_level(&mut rt.host, entry.field(2))?,
-            origin: Rc::new(PostponedOrigin::Lean { reference: entry.field(0).to_owned(), context: entry.field(3).to_owned() }),
+            lhs: handles::to_level(&mut rt.host, entry.lhs().erase())?,
+            rhs: handles::to_level(&mut rt.host, entry.rhs().erase())?,
+            origin: Rc::new(PostponedOrigin::Lean { reference: entry.ref_().to_owned(), context: entry.ctx().to_owned() }),
         })
     }).collect()
 }
 
 pub(super) fn encode<C: Core>(
-    rt: &mut Rt<MetaHost<C>>, entries: &[Postponed], caller: Option<(Ref<'_>, Ref<'_>)>,
-) -> R<Obj> {
+    rt: &mut Rt<MetaHost<C>>, entries: &[Postponed], caller: Option<(Ref<'_>, Ref<'_, Opt<lean::DefEqContext>>)>,
+) -> R<Obj<Array<lean::PostponedEntry>>> {
     let entries = entries.iter().map(|entry| encode_entry(rt, entry, caller)).collect::<R<Vec<_>>>()?;
-    Ok(Obj::array(entries.into_iter()))
+    Ok(Obj::<Array<lean::PostponedEntry>>::array_of(entries.into_iter()))
 }
 
 pub(super) fn encode_entry<C: Core>(
-    rt: &mut Rt<MetaHost<C>>, entry: &Postponed, caller: Option<(Ref<'_>, Ref<'_>)>,
-) -> R<Obj> {
+    rt: &mut Rt<MetaHost<C>>, entry: &Postponed, caller: Option<(Ref<'_>, Ref<'_, Opt<lean::DefEqContext>>)>,
+) -> R<Obj<lean::PostponedEntry>> {
     let (reference, context) = match entry.origin.as_ref() {
         PostponedOrigin::Lean { reference, context } => (reference.clone(), context.clone()),
         PostponedOrigin::Native { reference, context } => {
             let reference = caller.map_or_else(
-                || unsafe { Obj::from_raw(syntax::to_lean(&mut rt.host, reference)) },
+                || syntax::to_lean_owned(&mut rt.host, reference),
                 |(reference, _)| reference.to_owned(),
             );
             let context = match context {
                 Some(ctx) => {
                     let lctx = state::lean_lctx(rt, ctx.local)?;
-                    let insts = unsafe { Ref::from_raw(state::lean_insts(rt, ctx.local)?) }.to_owned();
-                    let lhs = handles::expr(&mut rt.host, ctx.lhs);
-                    let rhs = handles::expr(&mut rt.host, ctx.rhs);
-                    Obj::ctor(1, [Obj::ctor(0, [lhs, rhs, lctx, insts], 0)], 0)
+                    let insts = state::lean_insts(rt, ctx.local)?;
+                    let lhs = unsafe { handles::expr(&mut rt.host, ctx.lhs).cast() };
+                    let rhs = unsafe { handles::expr(&mut rt.host, ctx.rhs).cast() };
+                    Obj::<Opt<lean::DefEqContext>>::some(Obj::<lean::DefEqContext>::new(lhs, rhs, lctx, insts))
                 }
-                None => caller.map_or_else(|| Obj::scalar(0), |(_, context)| context.to_owned()),
+                None => caller.map_or_else(Obj::<Opt<lean::DefEqContext>>::none, |(_, context)| context.to_owned()),
             };
             (reference, context)
         }
     };
-    let lhs = handles::level(&mut rt.host, entry.lhs).erase();
-    let rhs = handles::level(&mut rt.host, entry.rhs).erase();
-    Ok(Obj::ctor(0, [reference, lhs, rhs, context], 0))
+    let lhs = handles::level(&mut rt.host, entry.lhs);
+    let rhs = handles::level(&mut rt.host, entry.rhs);
+    Ok(Obj::<lean::PostponedEntry>::new(reference, lhs, rhs, context))
 }
 
 impl<C: Core> super::super::Elab<C> {
@@ -75,47 +95,33 @@ impl<C: Core> super::super::Elab<C> {
     }
 }
 
-/// `PersistentArray.size` is its third object field, a `Nat`.
-fn is_empty(entries: O) -> bool {
-    unsafe { ctor_get(entries, 2) == bx(0) }
-}
-
-pub(super) fn read_state<C: Core>(rt: &mut Rt<MetaHost<C>>, state: O) -> R<Vec<Postponed>> {
-    let entries = unsafe { ctor_get(*cell_val(state), POSTPONED) };
-    if is_empty(entries) {
-        return Ok(Vec::new());
-    }
-    let f = super::fun(rt, "Leap.postponedToArray");
-    let entries = unsafe { Obj::from_raw(rt.call_borrowing(f, &[entries as u64])? as O) };
+pub(super) fn read_state<C: Core>(rt: &mut Rt<MetaHost<C>>, state: Ref<'_, StRef<lean::MetaState>>) -> R<Vec<Postponed>> {
+    let Some(entries) = state.with_value(rt, |saved| {
+        let entries = saved.postponed();
+        (entries.size().small() != Some(0)).then(|| entries.to_owned())
+    }) else { return Ok(Vec::new()) };
+    let entries = rt.call_fn(rt.host.fns.postponed.expect("postponed functions").to_array, (entries.borrow(),))?;
     decode(rt, entries.borrow())
 }
 
 pub(super) fn write_state<C: Core>(
-    rt: &mut Rt<MetaHost<C>>, state: O, entries: &[Postponed], core_ctx: O, meta_ctx: O,
+    rt: &mut Rt<MetaHost<C>>, state: Ref<'_, StRef<lean::MetaState>>, entries: &[Postponed],
+    core_ctx: Ref<'_, lean::CoreContext>, meta_ctx: Ref<'_, lean::MetaContext>,
 ) -> R<()> {
-    let current = unsafe { ctor_get(*cell_val(state), POSTPONED) };
-    if entries.is_empty() && is_empty(current) {
+    if entries.is_empty() && state.with_value(rt, |saved| saved.postponed().size().small() == Some(0)) {
         return Ok(());
     }
     let reference = if entries.iter().any(|entry| matches!(entry.origin.as_ref(), PostponedOrigin::Native { .. })) {
-        let f = super::fun(rt, "Leap.coreReference");
-        Some(unsafe { Obj::from_raw(rt.call_borrowing(f, &[core_ctx as u64])? as O) })
+        Some(rt.call_fn(rt.host.fns.postponed.expect("postponed functions").core_reference, (core_ctx,))?)
     } else {
         None
     };
-    let context = unsafe { Ref::from_raw(ctor_get(meta_ctx, super::boundary::MCTX_DEF_EQ_CONTEXT)) };
-    let entries = encode(rt, entries, reference.as_ref().map(|reference| (reference.borrow(), context)))?;
-    let f = super::fun(rt, "Leap.postponedFromArray");
-    let value = rt.call(f, &[entries.into_raw() as u64])? as O;
-    unsafe {
-        let old = *cell_val(state);
-        let updated = if is_exclusive(old) { old } else { copy_ctor(old) };
-        if updated != old {
-            dec(old);
-        }
-        dec(ctor_get(updated, POSTPONED));
-        ctor_set(updated, POSTPONED, value);
-        *cell_val(state) = updated;
-    }
+    let entries = encode(rt, entries, reference.as_ref().map(|reference| (reference.borrow(), meta_ctx.def_eq_ctx())))?;
+    let value = rt.call_fn(rt.host.fns.postponed.expect("postponed functions").from_array, (entries.borrow(),))?;
+    state.modify(rt, |old| {
+        let mut updated = old.into_mut();
+        updated.set_postponed(value);
+        (updated.into_obj(), ())
+    })?;
     Ok(())
 }

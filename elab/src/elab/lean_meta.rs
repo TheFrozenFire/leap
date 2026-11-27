@@ -160,6 +160,8 @@ pub struct HostFns {
     realization_state: [u32; 4],
     unfold_queries: [u32; 2],
     discr: Option<discr_tree::Functions>,
+    /// Filled when the Lean image loads; the initial host has no resolved function table.
+    postponed: Option<postponed::Functions>,
     never_extract_attr: u32,
     no_fallback_attr: u32,
     has_tag: u32,
@@ -1554,6 +1556,7 @@ impl<C: Core> Meta<C> {
             extra_mod_uses_of_decl: fun(&mut rt, "Leap.extraModUsesOfDecl"),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             discr: Some(discr_tree::Functions::resolve(&mut rt)),
+            postponed: Some(postponed::Functions::resolve(&mut rt)),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
             no_fallback_attr: fun(&mut rt, "Lean.Elab.Tactic.noFallbackAttr"),
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
@@ -2608,6 +2611,10 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.source = source;
     let r = set_source_file(rt, file, source)
         .and_then(|()| options::prepare_import(rt, settings))
+        .map(|()| {
+            let server = options::in_server(rt);
+            rt.elab().m.set_server_level(module, server);
+        })
         .and_then(|()| traces::begin_profile(rt))
         .and_then(|()| env::run_initializers(rt, module))
         .and_then(|()| env::environment(rt, module))

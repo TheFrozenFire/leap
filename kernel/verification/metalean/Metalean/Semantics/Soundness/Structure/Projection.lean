@@ -16,12 +16,13 @@ namespace Metalean.CoherentShape
 
 open CategoryTheory Presheaf CodeAssignment IndSig
 
-variable {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} {pre : E₁.as ⟶ E₂.as} {ℓ : Nat}
-  {ι : IndSig} {I : Inductive ζ₁ ι} {η : Head ζ₂ (.inductive ι)}
+variable {ζ₀ ζ₂ : Sigs} {E₀ : Env ζ₀} {E₂ : Env ζ₂} {ℓ : Nat}
+  {ι : IndSig} {I₀ : Inductive ζ₀ ι} {pre₀ : (E₀.snoc (.inductive I₀)).as ⟶ E₂.as}
+  {η : Head ζ₂ (.inductive ι)}
   {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
   {Γ₁ Γ₂ : CtxCat E₂ ℓ} {ps : Fin ι.nparams → Expr ζ₂ ℓ Γ₁.as.len}
-  {ms : Fin ι.nsorts → Expr ζ₂ ℓ Γ₁.as.len}
-  {mins : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ₂ ℓ Γ₁.as.len}
+  {ms : ι.SortIdx → Expr ζ₂ ℓ Γ₁.as.len}
+  {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ₂ ℓ Γ₁.as.len}
   {maj : Expr ζ₂ ℓ Γ₁.as.len} {h : RecData Γ₁ η ls l ps ms mins}
 
 theorem rawApps_append_no_recursive {k : Nat}
@@ -36,23 +37,26 @@ theorem rawApps_append_no_recursive {k : Nat}
   rw [rawApps_append, rawApps_zero]
 
 theorem RecTyping.structure_projection (hs : (E₂.get η).block.IsStructure s c)
-    (hB : InductiveWF E₂ (E₂.get η).block)
+    (hB : InductiveWF E₂ η)
     (hps : ∀ p, E₂[Γ₁.as.ctx] ⊢ ps p : (E₂.get η).block.paramType ls ps p)
     (hmaj : E₂[Γ₁.as.ctx] ⊢ maj : .ind η s ls ps hs.indices)
     (f : Fin (ι.ctors s c).nfields) :
-    RecTyping Γ₁ η s ls ((((E₂.get η).block.ctors s c).ordinary f).level{ls})
+    RecTyping Γ₁ η (.inl s) ls ((((E₂.get η).block.ctors s c).ordinary f).level{ls})
       ps (hs.projectionMotives η ls ps f)
       (hs.projectionCases η ls ps f (hs.projectionMotives η ls ps f)) hs.indices maj := by
   have hp := hs.projection_spec hB Γ₁.as.wf hps hmaj f
   exact {
     block := hB
-    allowed := hs.recAllowed _ _
+    allowed := hs.recAllowed_field ls f
     param := hps
     motive := hp.motive
     case := fun other ctor => by
-      obtain rfl := hs.sort_unique other
-      obtain rfl := hs.ctor_unique ctor
-      exact hp.case
+      cases other with
+      | inr a => exact Fin.elim0 (a.cast hs.no_nested)
+      | inl other =>
+        obtain rfl := hs.sort_unique other
+        obtain rfl := hs.ctor_unique ctor
+        exact hp.case
     index := hs.no_indices.elim
     major := hmaj }
 
@@ -61,8 +65,8 @@ theorem rawRecCase_of_structural (hs : (E₂.get η).block.IsStructure s c)
     (ih : (d : Fin (ι.nctors s)) → Fin (ι.ctors s d).nrecFields → RawFamily Γ₁)
     (σ₁ : Γ₂ ⟶ Γ₁) (ρ : RawValuation Γ₂)
     (majorName : Tm_ Γ₂) (X : RawValue Γ₂)
-    (sect : CtorSection h s c σ₁) (hp : sect.ProjectsFrom hs majorName) :
-    rawRecCase h minValue ih σ₁ ρ majorName X =
+    (sect : CtorSection h (.inl s) c σ₁) (hp : sect.ProjectsFrom hs majorName) :
+    rawRecCase (s := .inl s) h minValue ih σ₁ ρ majorName X =
       rawApps ((minValue c).app _ σ₁.op ρ) sect.names fun i => RawValue.proj ⟨η, s, c⟩ i X := by
   ext Γ₃ σ₂ y
   constructor
@@ -91,38 +95,39 @@ theorem rawRecCase_of_structural (hs : (E₂.get η).block.IsStructure s c)
     rw [caseArgs, rawApps_append_no_recursive hs]
     simpa using hy
 
-theorem RawSound.recr_structural (hsound : RawSound E₂ ℓ pre) (hI : InductiveWF E₁ I)
-    (hblock : (E₂.get η).block = I.map pre.sigs) (hs : (E₂.get η).block.IsStructure s c)
-    (h : RecTyping Γ₁ η s ls l ps ms mins hs.indices maj) (hrel : l.rel = true)
+theorem RawSoundR.recr_structural
+    (hsoundF : RawSoundR E₂ ℓ .noRec pre₀) (hE₀ : EnvWF E₀) (hI₀ : InductiveBlockWF E₀ I₀)
+    (hη : η = Head.here.map pre₀.sigs) (hs : (E₂.get η).block.IsStructure s c)
+    (h : RecTyping Γ₁ η (.inl s) ls l ps ms mins hs.indices maj) (hrel : l.rel = true)
     (hcarrier : Level.rel ((E₂.get η).block.level{ls}) = true)
-    (pargs : ∀ v, RawInterpretationProperties Γ₁ (Inductive.recrSubst ps ms mins hs.indices maj v))
-    (fargs : ∀ v, HasFixedness Γ₁ (Inductive.recrSubst ps ms mins hs.indices maj v)
-      ((Ctx.get v ((E₂.get η).block.recrTele η s ls l)).subst (Inductive.recrSubst ps ms mins hs.indices maj)))
+    (pargs : ∀ v, RawInterpretationProperties Γ₁ (Inductive.recrSubst (s := .inl s) ps ms mins hs.indices maj v))
+    (fargs : ∀ v, HasFixedness Γ₁ (Inductive.recrSubst (s := .inl s) ps ms mins hs.indices maj v)
+      ((Ctx.get v (E₂.allRecrTele η (.inl s) ls l)).subst (Inductive.recrSubst (s := .inl s) ps ms mins hs.indices maj)))
     (σ : Γ₂ ⟶ Γ₁) (ρ : RawValuation Γ₂) (hρ : SourceAdmissible σ ρ) :
-    (rawInterpret (piLimit E₂ ℓ) Γ₁ (.recr η s ls l ps ms mins hs.indices maj)).app _ σ.op ρ =
+    (rawInterpret (piLimit E₂ ℓ) Γ₁ (.recr η (.inl s) ls l ps ms mins hs.indices maj)).app _ σ.op ρ =
       (piLimit E₂ ℓ).rawExtend
-        ((rawInterpret (piLimit E₂ ℓ) Γ₁ (Inductive.motiveResult (ms s) hs.indices maj)).app _ σ.op ρ)
+        ((rawInterpret (piLimit E₂ ℓ) Γ₁ (Inductive.motiveResult (ms (.inl s)) hs.indices maj)).app _ σ.op ρ)
         ((Tm E₂ ℓ).map σ.op (Tm.label Γ₁.as h.typed))
-        (rawApps ((rawInterpret (piLimit E₂ ℓ) Γ₁ (mins s c)).app _ σ.op ρ)
+        (rawApps ((rawInterpret (piLimit E₂ ℓ) Γ₁ (mins (.inl s) c)).app _ σ.op ρ)
           (Fin.append (fun f => (Tm E₂ ℓ).map σ.op (Tm.label Γ₁.as
               (hs.projTerm_hasType h.block f Γ₁.as.wf h.param h.major)))
             hs.no_recursive.elim)
           fun i => RawValue.proj ⟨η, s, c⟩ i ((rawInterpret (piLimit E₂ ℓ) Γ₁ maj).app _ σ.op ρ)) := by
   let hd := h.toRecDecl
-  let gen := RecTyping.generic hd s
+  let gen := RecTyping.generic hd (.inl s)
   have hA := hs.indType gen.param
-  have hvar : E₂[(CtxCat.recr hd s).as.ctx] ⊢ .var (RecrBinder.major (s := s)).resolve :
+  have hvar : E₂[(CtxCat.recr hd (.inl s)).as.ctx] ⊢ .var (RecrBinder.major (s := .inl s)).resolve :
       .ind η s ls (fun p => .var (RecrBinder.param p).resolve) hs.indices := by
     have hm := gen.major
-    rwa [show (fun i => (Expr.var (RecrBinder.index (s := s) i).resolve :
-      Expr ζ₂ ℓ (CtxCat.recr hd s).as.len)) = hs.indices from funext hs.no_indices.elim] at hm
+    rwa [show (fun i => (Expr.var (RecrBinder.index (s := .inl s) i).resolve :
+      Expr ζ₂ ℓ (CtxCat.recr hd (.inl s)).as.len)) = hs.indices from funext hs.no_indices.elim] at hm
   let msect : Raw.ContextSection hA (σ ≫ RawCtx.toCtx.map h.recrHom)
       ((Tm E₂ ℓ).map (σ ≫ RawCtx.toCtx.map h.recrHom).op
-        (Tm.label (CtxCat.recr hd s).as hvar)) :=
+        (Tm.label (CtxCat.recr hd (.inl s)).as hvar)) :=
     (Raw.ContextSection.ofTerm hA hvar).pullbackId (σ ≫ RawCtx.toCtx.map h.recrHom)
-  let sect := CtorSection.ofMajor (h := gen.toRecData) hs msect
+  let sect := CtorSection.ofMajor (h := gen.toRecData) (s := .inl s) (c := c) hs msect
   have hp : sect.ProjectsFrom hs _ := ⟨msect, rfl⟩
-  rw [hsound.recr_value hI hblock h pargs fargs hrel σ ρ hρ]
+  rw [hsoundF.recr_value hE₀ hI₀ hη h pargs fargs hrel σ ρ hρ]
   congr 1
   unfold recursorPayload
   rw [RawActionFamily.apply_app, rawRecCaseFamily_value]
@@ -130,22 +135,38 @@ theorem RawSound.recr_structural (hsound : RawSound E₂ ℓ pre) (hI : Inductiv
   rw [← Tm.label_eq_var hvar rfl, rawRecCase_of_structural hs _ _ _ _ _ _ sect hp]
   congr 1
   · change (RawValuation.pushFin (fun _ => ⊥) fun v =>
-      (rawInterpret (piLimit E₂ ℓ) Γ₁ (Inductive.recrSubst ps ms mins hs.indices maj v)).app _ σ.op ρ)
-        (Var.db (RecrBinder.case (s := s) s c).resolve) = _
+      (rawInterpret (piLimit E₂ ℓ) Γ₁ (Inductive.recrSubst (s := .inl s) ps ms mins hs.indices maj v)).app _ σ.op ρ)
+        (Var.db (RecrBinder.case (s := .inl s) (.inl s) c).resolve) = _
     rw [RawValuation.pushFin_variable, Inductive.recrSubst_case]
   · funext i
+    dsimp only [allCtorHead, CtorHead.arity, CtorHead.sig] at i
     cases i using Fin.addCases with
     | left f =>
+      change sect.names (Fin.castAdd (ι.ctors s c).nrecFields f) =
+        Fin.append (fun f => (Tm E₂ ℓ).map σ.op (Tm.label Γ₁.as
+            (hs.projTerm_hasType h.block f Γ₁.as.wf h.param h.major)))
+          hs.no_recursive.elim (Fin.castAdd (ι.ctors s c).nrecFields f)
       rw [Fin.append_left, sect.proj_name hs hvar hp f, op_comp, Functor.map_comp_apply, Tm.map_label]
       refine congrArg _ (Quotient.sound ⟨?_, ?_⟩) <;> dsimp only [Tm.Repr.ty, Tm.Repr.val]
-      · simp only [Inductive.IsStructure.projType_subst, RecTyping.recrHom, Expr.subst,
-          Inductive.recrSubst_param, Inductive.recrSubst_major]
+      · rw [Inductive.IsStructure.projType_subst]
+        simp only [RecTyping.recrHom, Expr.subst]
+        rw [show (fun p => Inductive.recrSubst (s := .inl s) ps ms mins hs.indices maj
+            (RecrBinder.param (s := .inl s) p).resolve) = ps from
+            funext (Inductive.recrSubst_param (s := .inl s) ps ms mins hs.indices maj),
+          Inductive.recrSubst_major]
         exact IsType.typeEq (hs.projTerm_hasType h.block f Γ₁.as.wf h.param h.major).regular
-      · simp only [Inductive.IsStructure.projType_subst, Inductive.IsStructure.projTerm_subst,
-          RecTyping.recrHom, Expr.subst, Inductive.recrSubst_param, Inductive.recrSubst_major]
+      · rw [Inductive.IsStructure.projType_subst, Inductive.IsStructure.projTerm_subst]
+        simp only [RecTyping.recrHom, Expr.subst]
+        rw [show (fun p => Inductive.recrSubst (s := .inl s) ps ms mins hs.indices maj
+            (RecrBinder.param (s := .inl s) p).resolve) = ps from
+            funext (Inductive.recrSubst_param (s := .inl s) ps ms mins hs.indices maj),
+          Inductive.recrSubst_major]
         exact hs.projTerm_hasType h.block f Γ₁.as.wf h.param h.major
     | right f => exact hs.no_recursive.elim f
-  · simp! [RawFamily.lookup]
-    rfl
+  · funext i
+    change RawValue.proj ⟨η, s, c⟩ i ((RawValuation.pushFin (fun _ => ⊥) fun v =>
+      (rawInterpret (piLimit E₂ ℓ) Γ₁ (Inductive.recrSubst (s := .inl s) ps ms mins hs.indices maj v)).app _ σ.op ρ)
+        (Var.db (RecrBinder.major (s := .inl s)).resolve)) = _
+    rw [RawValuation.pushFin_variable, Inductive.recrSubst_major]
 
 end Metalean.CoherentShape

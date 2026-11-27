@@ -48,6 +48,7 @@ theorem denotes_cons : FCtor.Denotes E cons (List.consDecl (ζ := E.1)) where
   targetIndices f := f.elim0
 
 theorem denotes : FInductive.Denotes E raw (List.block (ζ := E.1)) where
+  noNested := rfl
   params := FCtx.Denotes.nil.snoc (.sort (.succ (.param (by decide))))
   indicesSize := rfl
   indices := fun ⟨0, _⟩ => .nil

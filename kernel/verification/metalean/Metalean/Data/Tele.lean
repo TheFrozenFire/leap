@@ -62,6 +62,25 @@ def append {a b c} (Γ : Tele T a b) : Tele T b c → Tele T a c
   | nil => Γ
   | snoc Δ A => snoc (append Γ Δ) A
 
+/-- Cast the right endpoint of a telescope along a propositional equality. -/
+def castEnd {a b b'} (h : b = b') (Δ : Tele T a b) : Tele T a b' :=
+  h ▸ Δ
+
+@[simp] theorem castEnd_rfl {a b} (Δ : Tele T a b) : castEnd rfl Δ = Δ := rfl
+
+@[simp] theorem castEnd_castEnd {a b c d} (h₁ : b = c) (h₂ : c = d) (Δ : Tele T a b) :
+    castEnd h₂ (castEnd h₁ Δ) = castEnd (h₁.trans h₂) Δ := by
+  subst h₁; subst h₂; rfl
+
+@[simp] theorem map_castEnd {a b b'} (h : b = b') (f : {d : Nat} → Tele T a d → T d → S d)
+    (Δ : Tele T a b) :
+    map f (castEnd h Δ) = castEnd h (map f Δ) := by
+  subst h; rfl
+
+@[simp] theorem append_castEnd {a b c c'} (h : c = c') (Γ : Tele T a b) (Δ : Tele T b c) :
+    append Γ (castEnd h Δ) = castEnd h (append Γ Δ) := by
+  subst h; rfl
+
 @[reducible] instance {a b c} : HAppend (Tele T a b) (Tele T b c) (Tele T a c) :=
   ⟨append⟩
 
