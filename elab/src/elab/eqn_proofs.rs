@@ -89,8 +89,10 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
         let realizes = self.m.find(n).is_none() || self.dropped_realized.contains(&n)
             || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n));
-        if !realizes && self.held_realizations.contains_key(&n) {
-            self.replay_realization_of(n);
+        if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
+            for &c in made.iter() {
+                self.restore_held_realization(c);
+            }
         }
         realizes
     }

@@ -353,8 +353,8 @@ impl<C: Core> Elab<C> {
         }
         // The memoized realization replayed here: one a branch the environment left made is the module's again,
         // whether a Lean caller or the native elaborator asked.
-        if replayed.is_some() {
-            self.replay_realization_of(key);
+        for &n in replayed.iter().flat_map(|made| made.iter()) {
+            self.restore_held_realization(n);
         }
         r
     }

@@ -2926,6 +2926,15 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Restore a held realization's records in the native request's environment layer.
+    pub(in crate::elab) fn restore_held_realization(&mut self, n: Name) {
+        let held = self.held_realizations.contains_key(&n);
+        self.restore_realization(n);
+        if held {
+            self.replay_realization_records(n);
+        }
+    }
+
     /// Realized constant `n` is on the caller's branch, and its held entries are the module's again until a command
     /// exports them or leaves the environment again.
     pub(in crate::elab) fn restore_realization(&mut self, n: Name) {

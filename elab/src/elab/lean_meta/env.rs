@@ -2027,16 +2027,12 @@ pub(super) fn replayed_natively<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) {
         replayed_constants(rt, names, state);
         return;
     }
-    let epoch = rt.host.exts.current_epoch;
+    let epoch = rt.host.exts.epoch();
     let exts = &rt.host.exts;
     let unseen: Vec<Name> = names.iter().copied()
         .filter(|n| exts.added_at.get(&n.0).is_some_and(|b| !exts.sees_epoch(epoch, b.epoch))).collect();
     for &n in names {
-        let held = rt.elab().held_realizations.contains_key(&n);
-        rt.elab().restore_realization(n);
-        if held {
-            rt.elab().replay_realization_records(n);
-        }
+        rt.elab().restore_held_realization(n);
     }
     if unseen.is_empty() {
         return;
