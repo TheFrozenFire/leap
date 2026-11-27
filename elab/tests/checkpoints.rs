@@ -181,6 +181,14 @@ fn import_env_takes_declarations_of_its_own() {
     check_project(&[("CompPoly", include_str!("fixtures/import_env_replay.lean"))]);
 }
 
+/// Lean code's `importModules` is the environment of its imports alone: a constant of the importing module is neither
+/// found nor listed there, its extensions have their initial states without `loadExts` and the imported ones with it,
+/// and an import of the importing module itself is an error.
+#[test]
+fn import_modules_is_the_environment_of_its_imports() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/import_modules_env.lean"))]);
+}
+
 /// An attribute's handler that adds a declaration under `Elab.async := false` gets the kernel's refusal as an exception
 /// at once, and the corrected declaration it adds next under the same name is the constant of the name, for importers
 /// too.
@@ -1691,6 +1699,15 @@ fn instantiate_level_mvars_keeps_cpp_max() {
     check_project(&[("Aeneas", include_str!("fixtures/instantiate_level_mvars_cpp_max.lean"))]);
 }
 
+/// In the public scope a default instance of a privately imported module is not tried (`getDefaultInstances`).
+#[test]
+fn public_scope_skips_privately_imported_default_instances() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/default_instance_private_producer.lean")),
+        ("CompPoly", include_str!("fixtures/default_instance_private_consumer.lean")),
+    ]);
+}
+
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
 #[test]
 fn prop_former_inductive_has_no_no_confusion() {
@@ -1968,6 +1985,12 @@ fn extra_mod_uses_of_simp_sets_and_attributes() {
 #[test]
 fn method_specs_non_class() {
     check_project(&[("CompPoly", include_str!("fixtures/method_specs_non_class.lean"))]);
+}
+
+/// Lean tactics read the same scoped simproc erasures as native `simp`.
+#[test]
+fn scoped_simproc_erasure_is_visible_to_lean_tactics() {
+    check_project(&[("CompPoly", include_str!("fixtures/scoped_simproc_erasure.lean"))]);
 }
 
 /// Mathlib's `letI` records the macro of Lean's `letI`, which it evaluates, as an exported dependency in an exposed

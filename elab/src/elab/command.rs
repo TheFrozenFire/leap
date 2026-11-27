@@ -933,7 +933,9 @@ impl<C: Core> Elab<C> {
             for (i, d) in cmds.iter().enumerate() {
                 views.push(me.mutual_view(d, names[i], privates[i], examples[i])?);
             }
-            me.set_exporting(privates.iter().any(|p| !p));
+            // A block made only of examples exports its headers only if an example is explicitly public.
+            let public = cmds.iter().zip(examples).any(|(d, &example)| !example || d.arg(0).arg(2).has_atom("public"));
+            me.set_exporting(public && privates.iter().any(|p| !p));
             let vars = me.scope.vars.clone();
             let scope = me.scope.clone();
             scope.sync(&mut me.m);

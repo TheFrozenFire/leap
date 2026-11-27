@@ -541,9 +541,10 @@ impl<C: Core> Elab<C> {
         let saved = self.save_elab();
         let mv = self.m.new_mvar(goal, crate::meta::MKind::SyntheticOpaque);
         let g = self.mvar_id(mv);
-        if self.eqn_proof_go(g, Some(c))?.is_some() {
+        if let Some(failed) = self.eqn_proof_go(g, Some(c))? {
+            let error = self.msg(crate::md!["no progress at goal\n", crate::meta::msg_data::MsgData::Goal(failed)]);
             self.restore_elab(&saved);
-            return Ok(None);
+            return Err(crate::meta::Ex::Error(error));
         }
         self.m.set_lctx(rec_ctx);
         let p2 = self.m.instantiate_mvars(mv);

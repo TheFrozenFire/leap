@@ -4,7 +4,7 @@ public section
 
 open Lean Meta Elab Command
 
-/-! Lean's environments are values. Lean code that replays the module's inductive type into the kernel environment right after import (`Environment.importEnv?`), as Lean's `Kernel.Environment.replay` does (Lean's test issue12819), gets an environment with the type, constructor and recursors equal to the module's, the nested inductive's auxiliary recursor included; a definition added there is that environment's, and the environment after import and the module's environment stay as they were. An inductive type Lean code adds, drops with its environment and adds again is the type of the name, recursors included. -/
+/-! Lean's environments are values. Lean code that replays the module's inductive type into the kernel environment right after import (`Environment.importEnv?`), as Lean's `Kernel.Environment.replay` does (Lean's test issue12819), gets an environment with the type, constructor and recursors equal to the module's, the nested inductive's auxiliary recursor included; a definition added there is that environment's, and the environment after import and the module's environment stay as they were. An inductive type Lean code adds, drops with its environment and adds again is the type of the name, its recursor included; its nested auxiliary recursor is the kernel environment's alone, as for any inductive type `addDecl` adds. -/
 
 inductive Nested where
   | c : List Nested → Nested
@@ -48,4 +48,8 @@ run_meta addReadded
 
 noncomputable def readdedEmpty : Readded := Readded.mk []
 #check @Readded.rec
-#check @Readded.rec_1
+
+run_meta do
+  let env ← getEnv
+  unless env.contains `Readded.rec && !env.contains `Readded.rec_1 && (env.toKernelEnv.find? `Readded.rec_1).isSome do
+    throwError "the readded type's auxiliary recursor is not the kernel environment's alone"
