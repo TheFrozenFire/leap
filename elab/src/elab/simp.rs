@@ -4959,11 +4959,11 @@ impl<C: Core> Elab<C> {
                         self.close_false(cur, &sub, xe)?;
                         return Ok(None);
                     }
+                    let x2 = self.fsub_apply(&sub, xe);
+                    let x2 = self.m.fvar_id(x2);
                     let t = self.m.instantiate_mvars(r.expr);
-                    if t != ty {
-                        let x2 = self.fsub_apply(&sub, xe);
-                        let x2 = self.m.fvar_id(x2);
-                        let t = self.fsub_apply(&sub, t);
+                    let t = self.fsub_apply(&sub, t);
+                    if t != self.m.fdecl(x2).ty {
                         self.goal_type(cur);
                         let (s2, g2) = self.replace_local_defeq(cur, x2, t)?;
                         for v in sub.values_mut() {
@@ -5058,10 +5058,10 @@ impl<C: Core> Elab<C> {
         let d = self.m.mdecl(g);
         let (target, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);
-        let ty = self.m.fdecl(x).ty;
-        let ty = self.m.instantiate_mvars(ty);
+        let stored_ty = self.m.fdecl(x).ty;
+        let ty = self.m.instantiate_mvars(stored_ty);
         let r = self.simp_main(ctx, ty)?;
-        if self.eqv(ctx, r.expr, ty) && r.proof.is_none() {
+        if self.eqv(ctx, r.expr, ty) && r.proof.is_none() && r.expr == stored_ty {
             return Ok(HypResult::Same);
         }
         let xe = self.m.st().fvar(x);
