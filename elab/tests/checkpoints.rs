@@ -1999,6 +1999,18 @@ fn extra_mod_uses_skip_wf_preprocessing() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_wf_preprocess.lean"))]);
 }
 
+/// A priority is evaluated by expanding its macros, which records them.
+#[test]
+fn extra_mod_uses_of_priority_macros() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_eval_prio.lean"))]);
+}
+
+/// A declaration elaborates the section variables in the scope's exporting view.
+#[test]
+fn extra_mod_uses_of_public_section_variables() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_section_vars.lean"))]);
+}
+
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
 /// metavariable occurs (grind's pointer-keyed tables rely on it).
 #[test]
