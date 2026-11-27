@@ -1028,15 +1028,23 @@ impl Opts {
 }
 
 /// Lean's heartbeat budgets: the count the command's (`maxHeartbeats`, from `Core.Context.initHeartbeats`) and the
-/// running instance synthesis's (`synthInstance.maxHeartbeats`) start from, the budget spent, and how many of the
-/// engine's term nodes the count has taken up.
+/// running instance synthesis's (`synthInstance.maxHeartbeats`) start from, the budget spent, how many of the
+/// engine's term nodes the count has taken up, and the charges for the engine's steps not yet in it.
 #[derive(Default)]
 pub struct Heartbeats {
     pub core_init: u64,
     pub synth_init: Option<u64>,
     pub timeout: Option<Timeout>,
     counted: usize,
+    charged: u64,
 }
+
+/// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges.
+pub(crate) const DEFEQ_STEP_HEARTBEATS: u64 = 1;
+/// The heartbeats a `whnf` past its easy cases charges.
+pub(crate) const WHNF_STEP_HEARTBEATS: u64 = 1000;
+/// The heartbeats an instance's resolution against a goal (`tryResolve`) charges.
+pub(crate) const RESOLVE_HEARTBEATS: u64 = 0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timeout {
@@ -2980,7 +2988,7 @@ impl Meta {
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
             opts: self.opts,
-            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len() },
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len(), charged: 0 },
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
             qdepth: self.qdepth,

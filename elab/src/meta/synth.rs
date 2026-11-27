@@ -1014,6 +1014,7 @@ impl Meta {
     }
 
     fn try_resolve(&mut self, mvar: Expr, inst: &Cand, us: Vec<Level>) -> R<Option<Vec<Expr>>> {
+        self.hb.charged += super::RESOLVE_HEARTBEATS;
         if let CandVal::Const(name, _) = inst.val {
             self.record_instance(name);
         }

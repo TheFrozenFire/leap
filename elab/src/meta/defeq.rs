@@ -1742,6 +1742,7 @@ impl Meta {
     }
 
     fn defeq_go(&mut self, t: Expr, s: Expr) -> R<bool> {
+        self.hb.charged += super::DEFEQ_STEP_HEARTBEATS;
         if !self.tick() {
             return Err(self.limit_error("isDefEq"));
         }

@@ -1207,6 +1207,7 @@ impl Meta {
             },
             _ => {}
         }
+        self.hb.charged += super::WHNF_STEP_HEARTBEATS;
         if !self.tick() {
             return Ok(e);
         }
@@ -1464,13 +1465,15 @@ impl Meta {
         true
     }
 
-    /// `IO.getNumHeartbeats`: the meta layer's small allocations and the engine's new term nodes, its allocations.
+    /// `IO.getNumHeartbeats`: the meta layer's small allocations and the engine's allocations, its new term nodes and
+    /// the charges for its steps.
     pub fn heartbeats(&mut self) -> u64 {
         let n = self.st.ex.local_len();
         if n > self.hb.counted {
             lean_rt::obj::add_heartbeats((n - self.hb.counted) as u64);
         }
         self.hb.counted = n;
+        lean_rt::obj::add_heartbeats(std::mem::take(&mut self.hb.charged));
         lean_rt::obj::heartbeats()
     }
 
@@ -1486,7 +1489,8 @@ impl Meta {
     }
 
     pub fn leave_task_heartbeats(&mut self, mut saved: super::Heartbeats) {
-        // The task's allocations belong to its counter, including the native terms it added.
+        // The task's allocations belong to its counter, including the native terms it added and its steps.
+        self.heartbeats();
         saved.counted = self.st.ex.local_len();
         self.hb = saved;
     }
