@@ -1932,6 +1932,12 @@ fn extra_mod_uses_in_lean_callers_exporting_view() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_lean_without_exporting.lean"))]);
 }
 
+/// Well-founded recursion preprocesses in an environment it discards: what that records is not kept.
+#[test]
+fn extra_mod_uses_skip_wf_preprocessing() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_wf_preprocess.lean"))]);
+}
+
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
 /// metavariable occurs (grind's pointer-keyed tables rely on it).
 #[test]

@@ -749,7 +749,8 @@ impl<C: Core> Elab<C> {
         let preds2: Vec<PreDef> = preds.iter().map(|p| PreDef { value: self.unfold_if_arg_is_app_of(p.value, &names, nsv), ..p.clone() }).collect();
         let unary = self.pack_mutual(&perms, &ap, &preds2)?;
         self.fork_on_add_axioms(1);
-        let preprocessed = self.wf_preprocess(&unary)?;
+        // `withoutModifyingEnv`: the unary function's axiom and what preprocessing records are discarded.
+        let preprocessed = self.without_modifying_env(|me| me.wf_preprocess(&unary)).0?;
         let processed = PreDef { value: preprocessed.0, ..unary.clone() };
         let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.clone()).collect();
         let saved = self.m.lctx();
