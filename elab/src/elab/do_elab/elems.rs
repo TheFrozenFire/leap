@@ -311,10 +311,14 @@ impl<C: Core> Elab<C> {
             let (vars2, ctx2) = (vars.clone(), ctx.clone());
             return self.with_fixed_scope(|me| {
                 let body = me.do_elab_to_syntax(ctx, move |me, _, _| me.continue_with_reassignments(&ctx2, kind, &vars2, dec.clone()));
-                let mgs = me.expr_to_syntax(mg)?;
-                let hole = Syntax::node(me.k.hole, vec![Syntax::atom("_")]);
-                let motive_ty = Syntax::node(me.k.forall, vec![Syntax::atom("∀"), me.null(vec![hole]), me.null(vec![]), Syntax::atom(","), mgs]);
-                let motive = Syntax::node(me.k.motive, vec![Syntax::atom("("), Syntax::atom("motive"), Syntax::atom(":="), motive_ty, Syntax::atom(")")]);
+                let motive = if cfg.eq.is_none() {
+                    let mgs = me.expr_to_syntax(mg)?;
+                    let hole = Syntax::node(me.k.hole, vec![Syntax::atom("_")]);
+                    let ty = Syntax::node(me.k.forall, vec![Syntax::atom("∀"), me.null(vec![hole]), me.null(vec![]), Syntax::atom(","), mgs]);
+                    Some(Syntax::node(me.k.motive, vec![Syntax::atom("("), Syntax::atom("motive"), Syntax::atom(":="), ty, Syntax::atom(")")]))
+                } else {
+                    None
+                };
                 let pat = d.arg(0);
                 let term = me.let_mvar_wait(rhs, |me, m| {
                     let s = me.mk_match_one(m.clone(), pat, body);
@@ -322,7 +326,7 @@ impl<C: Core> Elab<C> {
                     if let Some(h) = cfg.eq {
                         let name = me.null(vec![h, Syntax::atom(":")]);
                         args[3] = me.null(vec![Syntax::node(me.k.match_discr, vec![name, m])]);
-                    } else {
+                    } else if let Some(motive) = motive {
                         args[2] = me.null(vec![motive]);
                     }
                     Syntax::node(s.kind(), args)
