@@ -117,7 +117,7 @@ impl Stripe {
         let meta = &mut cx.e.m;
         let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
         let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-        let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, index, section(Section::Constants), FxHashMap::default());
+        let (st, consts, wf, structural) = crate::ingest::read_module_persisted(st, index, section(Section::Constants), FxHashMap::default());
         meta.st = st;
         for (n, mut w) in wf {
             w.ty = meta.st.persist(w.ty).expect("persist well-founded type");

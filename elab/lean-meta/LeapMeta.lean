@@ -2739,7 +2739,7 @@ def decodedExtensions : IO (Array Name) := do
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
       aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name,
-      Meta.coeDeclAttr.ext.name]
+      indirectModUseExt.name, Meta.coeDeclAttr.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -2880,6 +2880,10 @@ unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
 /-- The additional import dependency on `module` (`extraModUses`). -/
 unsafe def extraModUseEntries (module : Name) (isExported isMeta : Bool) : IO (Array RecordEntry) :=
   return #[recordEntry extraModUses.name ({ module, isExported, isMeta } : ExtraModUse)]
+
+/-- Attribute `kind` the module gave `declName`, a declaration of another module (`indirectModUseExt`). -/
+unsafe def indirectModUseEntries (declName : Name) (kind : String) : IO (Array RecordEntry) :=
+  return #[recordEntry indirectModUseExt.name ({ kind, declName } : IndirectModUse)]
 
 /-- The `extraModUses` entries `recordExtraModUseFromDecl declName isMeta` makes in `env` under `isExporting`, as module
 name, exported and meta flags: none for a declaration of the current module. -/
@@ -3107,7 +3111,7 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name] ++
+      Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name, indirectModUseExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -3255,6 +3259,10 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
       let e : ExtraModUse := unsafeCast entry
       (record [("extraModUse", nameToJson e.module), ("exported", e.isExported), ("meta", e.isMeta)],
         #[⟨extraModUses.name, entry⟩]))
+  if changed.contains indirectModUseExt.name then
+    out := out ++ (← persistentRecords indirectModUseExt.name fun es => return es.toArray.map fun entry =>
+      let e : IndirectModUse := unsafeCast entry
+      (record [("indirectModUse", nameToJson e.declName), ("kind", Json.str e.kind)], #[⟨indirectModUseExt.name, entry⟩]))
   if changed.contains instanceExtension.ext.name then
     out := out ++ (← scopedRecords instanceExtension fun es => do
       let mut rs := #[]
@@ -3584,6 +3592,15 @@ def recordUsedSyntaxKinds : Command.CommandElab := fun kinds => do
   for id in kinds.getArgs do
     recordExtraModUseFromDecl id.getId (isMeta := true)
   addTraceAsMessages
+
+/-- The name of the extension of simp set `n` (`getSimpExtension?`'s `ext.ext.name`), the declaration its use records. -/
+def simpExtensionName? (n : Name) : IO (Option Name) :=
+  return (← simpExtensionMapRef.get)[n]?.map (·.ext.name)
+
+/-- Whether Lean registered simproc `n` itself (`isBuiltinSimproc`: `simprocDeclExt`'s builtin declarations, which
+`builtinSimprocDeclsRef` holds once the builtin initializers ran). -/
+def isBuiltinSimproc (n : Name) : IO Bool :=
+  return (← Meta.Simp.builtinSimprocDeclsRef.get).keys.contains n
 
 /-- Effective equation options in the declaration's environment, including defaults. -/
 def equationOptions (env : Environment) (decl : Name) : Array (String × String) := Id.run do
