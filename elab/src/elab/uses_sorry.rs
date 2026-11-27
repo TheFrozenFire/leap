@@ -13,38 +13,32 @@ use crate::syntax::Syntax;
 impl<C: Core> Elab<C> {
     /// `addDecl`'s `warnIfUsesSorry` at `reference` for the declaration of the constants `consts`.
     pub(crate) fn warn_if_uses_sorry(&mut self, reference: &Syntax, consts: &[&Const]) -> R<()> {
-        self.warn_if_declaration_uses_sorry(reference, consts, false).map(|_| ())
+        self.warn_if_declaration_uses_sorry(reference, consts, false)
     }
 
     /// `warn_if_uses_sorry` for the constant `c` a `realizeConst` adds at the current reference: the realization
     /// starts a message log of its own (`realizeAndReport`), so the messages logged before it do not count.
     pub(crate) fn warn_if_realization_uses_sorry(&mut self, c: &Const) -> R<()> {
         let reference = self.get_ref().clone();
-        if let Some(exprs) = self.warn_if_declaration_uses_sorry(&reference, &[c], true)? {
-            self.realization_warnings.push(exprs);
-        }
-        Ok(())
+        self.warn_if_declaration_uses_sorry(&reference, &[c], true)
     }
 
-    fn warn_if_declaration_uses_sorry(&mut self, reference: &Syntax, consts: &[&Const], realized: bool) -> R<Option<Vec<Expr>>> {
+    fn warn_if_declaration_uses_sorry(&mut self, reference: &Syntax, consts: &[&Const], realized: bool) -> R<()> {
         if !self.m.opts().warn_sorry || (!realized && self.has_errors()?) {
-            return Ok(None);
+            return Ok(());
         }
         let exprs: Vec<Expr> = consts.iter().flat_map(|c| std::iter::once(c.ty).chain(c.value())).collect();
         if !exprs.iter().any(|&e| self.has_sorry(e)) {
-            return Ok(None);
+            return Ok(());
         }
         // A realization reports its messages as a snapshot task (`realizeValue`'s `logSnapshotTask`), and so does an
         // `addDecl` of a theorem, definition, opaque or axiom under `Elab.async` (`addDeclCore`'s): its log is the
         // command's as it stands now, and its messages come after the command's own (`elab_command` reports them).
         let async_decl = consts.len() == 1 && matches!(consts[0].kind, Kind::Thm { .. } | Kind::Def { .. } | Kind::Opaque { .. } | Kind::Axiom);
-        let replay = realized.then(|| exprs.clone());
         if realized || (async_decl && self.m.opts().elab_async) {
-            self.in_task_log(|me| me.log_uses_sorry(reference, exprs))?;
-        } else {
-            self.log_uses_sorry(reference, exprs)?;
+            return self.in_task_log(|me| me.log_uses_sorry(reference, exprs));
         }
-        Ok(replay)
+        self.log_uses_sorry(reference, exprs)
     }
 
     /// `f` logging into the message log of a snapshot task the command started, which `report_task_logs` reports
@@ -56,10 +50,14 @@ impl<C: Core> Elab<C> {
         if self.commands_running == 0 {
             return f(self);
         }
-        self.take_lean_snapshot_tasks();
         self.retain_meta_traces()?;
-        let outer = self.messages.clone();
-        self.isolate_task_messages()?;
+        let mut outer = self.messages.clone();
+        let lean_caller = self.isolate_task_messages()?;
+        if !lean_caller && let Some(tasks) = outer.snapshot_tasks.take() {
+            let mut log = super::log::MessageLog::default();
+            log.snapshot_tasks = Some(tasks);
+            self.task_logs.push(log);
+        }
         let outer_traces = std::mem::take(&mut self.traces);
         let nested = self.task_logs.len();
         let r = f(self);
@@ -71,9 +69,13 @@ impl<C: Core> Elab<C> {
         self.traces = outer_traces;
         let r = r.and_then(|v| flushed.map(|()| v));
         let task = std::mem::replace(&mut self.messages, outer);
-        let children = self.task_logs.split_off(nested);
-        self.task_logs.push(task);
-        self.task_logs.extend(children);
+        if lean_caller {
+            self.append_native_snapshot_task(task)?;
+        } else {
+            let children = self.task_logs.split_off(nested);
+            self.task_logs.push(task);
+            self.task_logs.extend(children);
+        }
         r
     }
 
@@ -81,7 +83,6 @@ impl<C: Core> Elab<C> {
     /// messages (`#guard_msgs`'s and the frontend's reporting order): each one's messages, then the snapshot tasks Lean
     /// code started in it.
     pub(crate) fn report_task_logs(&mut self, start: usize) -> R<()> {
-        self.take_lean_snapshot_tasks();
         for mut log in self.task_logs.split_off(start) {
             let tasks = log.snapshot_tasks.take();
             self.append_task_messages(log)?;
@@ -92,19 +93,8 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// The snapshot tasks Lean code started in the log as it stands, a task log of their own in `task_logs`, in the
-    /// order they started among the native elaborator's.
-    fn take_lean_snapshot_tasks(&mut self) {
-        if self.commands_running == 0 { return; }
-        if let Some(tasks) = self.messages.snapshot_tasks.take() {
-            let mut log = super::log::MessageLog::default();
-            log.snapshot_tasks = Some(tasks);
-            self.task_logs.push(log);
-        }
-    }
-
     /// The warning for the first synthetic sorry of `exprs`, else their first one.
-    pub(in crate::elab) fn log_uses_sorry(&mut self, reference: &Syntax, exprs: Vec<Expr>) -> R<()> {
+    fn log_uses_sorry(&mut self, reference: &Syntax, exprs: Vec<Expr>) -> R<()> {
         // `Declaration.forEachSorryM`, each sorry with the local context it was found in.
         let saved = self.m.lctx();
         let mut found: Vec<(Expr, Ctx, bool)> = Vec::new();

@@ -1,6 +1,7 @@
-//! Lean's `Kernel.whnf` and `Kernel.isDefEq`: reduction and conversion of terms in a local context, outside any
-//! declaration. A query term carries its local context as its first `n` λ/let binders; let values stay definitions
-//! of their locals. Neither the context nor the terms are type checked, as in Lean.
+//! Lean's `Kernel.whnf`, `Kernel.isDefEq` and `Kernel.check`: reduction, conversion and type inference of terms in a
+//! local context, outside any declaration. A query term carries its local context as its first `n` λ/let binders;
+//! let values stay definitions of their locals. The context is not type checked, as in Lean; inference checks the
+//! term itself, and a refusal is the kernel's structured exception.
 use super::Input;
 use crate::check::{Checker, Result};
 use crate::expr_ast::Node;
@@ -17,6 +18,20 @@ impl Input {
             let (locals, bodies) = open(&mut ck, &[e], n)?;
             let w = ck.reduce(bodies[0])?;
             Ok(if locals.is_empty() { w } else { ck.bind(&locals, w, true) })
+        })();
+        self.t = ck.into_parts().0;
+        r
+    }
+    /// The type of `e` under its first `n` binders, inferred with full checking and closed over them again as Πs,
+    /// with universe parameters `params`. Queued checks are finished first; a refusal carries the kernel's
+    /// structured exception.
+    pub fn infer_under(&mut self, params: Vec<Name>, e: Expr, n: usize) -> Result<Expr> {
+        self.flush()?;
+        let mut ck = Checker::new(std::mem::take(&mut self.t), &self.env, Store::default(), params);
+        let r = (|| {
+            let (locals, bodies) = open(&mut ck, &[e], n)?;
+            let ty = ck.infer(bodies[0], true)?;
+            Ok(if locals.is_empty() { ty } else { ck.bind(&locals, ty, false) })
         })();
         self.t = ck.into_parts().0;
         r
@@ -103,5 +118,30 @@ mod tests {
         assert!(input.is_def_eq_under(vec![], y, y, 1).unwrap());
         assert!(!input.is_def_eq_under(vec![], y, p, 1).unwrap());
         assert!(input.whnf_under(vec![], alias, 1).is_err());
+    }
+
+    #[test]
+    fn inference_in_a_local_context_returns_structured_exceptions() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let one = input.t.succ(0);
+        let type0 = input.t.node(Node::Sort(one));
+        let two = input.t.succ(one);
+        let type1 = input.t.node(Node::Sort(two));
+        // In `fun (y : Type) => y`, `y : Type`, closed over the local as `(y : Type) → Type`.
+        let y = input.t.node(Node::Bound(0));
+        let under = input.t.node(Node::Lam(type0, y));
+        let expected = input.t.node(Node::Pi(type0, type0));
+        assert_eq!(input.infer_under(vec![], under, 1).unwrap(), expected);
+        assert_eq!(input.infer_under(vec![], type0, 0).unwrap(), type1);
+        // With `axiom N : Type`, `fun (y : Type) => N.1 y` projects out of `Type`, which is not an application
+        // of `N`: Lean's `invalidProj`.
+        let name = input.env.str_name(0, "N");
+        input
+            .declare(Declaration::Axiom { signature: Signature { name, params: vec![], ty: type0 }, unsafe_: false })
+            .unwrap();
+        let proj = input.t.node(Node::Proj(name, 0, y));
+        let bad = input.t.node(Node::Lam(type0, proj));
+        let error = input.infer_under(vec![], bad, 1).unwrap_err();
+        assert!(matches!(error.exception(), crate::error::KernelException::InvalidProj { .. }), "{error:?}");
     }
 }

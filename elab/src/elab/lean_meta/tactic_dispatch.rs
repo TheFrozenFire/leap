@@ -201,7 +201,7 @@ impl<C: Core> Elab<C> {
         let result = messages::run_frame(rt, &reference, lctx, &[rel], |rt, spec| {
             let f = fun(rt, "Leap.matchingReflLemmas");
             let expr = env::State(handles::expr(&mut rt.host, rel).into_raw());
-            rt.call_borrowing(f, &[spec as u64, expr.0 as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec.raw() as u64, expr.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         }).map(|out| unsafe {
             (0..array_size(out.0)).map(|i| syntax::native_name(&mut rt.host, array_get(out.0, i))).collect()
         });
@@ -228,7 +228,7 @@ impl<C: Core> Elab<C> {
         let result = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
             let f = fun(rt, "Leap.deprecatedArgsOf");
             let d = syntax::lean_name(&mut rt.host, decl);
-            rt.call_borrowing(f, &[spec as u64, d as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec.raw() as u64, d as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         }).map(|out| unsafe {
             (0..array_size(out.0)).map(|i| {
                 let pair = array_get(out.0, i);
@@ -258,7 +258,7 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let out = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
             let f = fun(rt, "Leap.deprecatedSyntaxEntries");
-            rt.call_borrowing(f, &[spec as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec.raw() as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
         })?;
         Ok(unsafe {
             (0..array_size(out.0)).map(|i| {

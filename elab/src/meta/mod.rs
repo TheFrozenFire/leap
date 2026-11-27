@@ -1934,6 +1934,23 @@ impl Meta {
 
     // Constants.
 
+    /// Drop provisional declarations. A term naming one can refer to a different binding after the rollback.
+    pub(crate) fn truncate_aux(&mut self, len: usize) {
+        if len == self.aux.len() {
+            return;
+        }
+        self.aux.truncate(len);
+        self.view_epoch += 1;
+        self.caches.clear();
+        self.whnf_memo = empty_whnf_memo();
+        self.infer_memo = empty_infer_memo();
+        self.zeta_stash = [None, None];
+        crate::shared::clear_map(&mut self.dq.transient);
+        crate::shared::clear_map(&mut self.dq.fun_info);
+        self.synth.cache.clear();
+        self.synth.clear_scope_caches();
+    }
+
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
         if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
@@ -3418,13 +3435,16 @@ impl Meta {
     /// file) or in the declaration's until `leave_view`, with `exporting` set to match.
     pub fn enter_view(&mut self, exported: bool) -> Option<ViewSaved> {
         let view = if exported { View::Exported } else { View::Declaration };
-        if self.view == view || exported && !self.is_export_module() {
+        let in_view = self.view == view || exported && !self.is_export_module();
+        if in_view && self.exporting == exported {
             return None;
         }
         let saved = ViewSaved { view: self.view, exporting: self.exporting, public_scope: self.in_public_scope };
-        self.switch_view(view);
+        if !in_view {
+            self.switch_view(view);
+            self.in_public_scope = false;
+        }
         self.exporting = exported;
-        self.in_public_scope = false;
         Some(saved)
     }
 

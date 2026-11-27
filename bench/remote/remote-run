@@ -346,8 +346,10 @@ oom=$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)
 status=$?
 [ "$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)" = "$oom" ] || touch $J/oom
 skip=()
+# Only a running job's claims: a finished one (its status written) has its outputs complete, and its claims would hide
+# the outputs of later jobs under the same paths.
 for c in /home/agent/.remote-jobs/slot-*/current/claims; do
-  [ "$c" != "$J/claims" ] && [ -f "$c" ] || continue
+  [ "$c" != "$J/claims" ] && [ -f "$c" ] && [ ! -e "$(dirname "$c")/status" ] || continue
   while IFS= read -r p; do skip+=(-o -path "$p"); done < "$c"
 done
 find /home/agent -mount \( -path /home/agent/.elan -o -path /home/agent/.cargo -o -path /home/agent/.rustup \
