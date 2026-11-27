@@ -8,7 +8,7 @@ use crate::elab::hygiene::QuotationScope;
 use crate::expr::Expr;
 use crate::meta::Ctx;
 use lean_rt::{interp::{R, Rt}, obj::*};
-use lean_rt::views::{EstOut, EstOutView, ExceptView, FrameOut, FrameSpec};
+use lean_rt::views::{EstOut, EstOutView, ExceptView, FrameOut, FrameSpec, MetavarContext};
 
 type H<C> = MetaHost<C>;
 
@@ -44,7 +44,7 @@ pub(super) fn callback_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<Obj
     spec_with(rt, input, state::callback_context, QuotationScope::Fresh)
 }
 
-fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<O>, scope: QuotationScope) -> R<Obj<FrameSpec>> {
+fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<Obj<MetavarContext>>, scope: QuotationScope) -> R<Obj<FrameSpec>> {
     let f = rt.host.fns.mk_frame_spec;
     // Lean code can inspect a local's type or let value even when the expression it
     // received contains only the free variable. Project assignments reachable there too.
@@ -130,7 +130,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         e.ignore_tc_failures, e.holes_as_synthetic_opaque];
     let env = super::env::environment(rt, module_n)?;
     let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
-        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, bx(first_name) as u64, input.ref_stx as u64, lctx.into_raw() as u64, insts as u64, mctx as u64,
+        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, bx(first_name) as u64, input.ref_stx as u64, lctx.into_raw() as u64, insts as u64, mctx.into_raw() as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
     args.push(super::term_reader::macro_stack(rt) as u64);
@@ -343,8 +343,8 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex>
         Ok(match k {
             // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
             0 | 8 => {
-                let reference = syntax::of_lean(&mut rt.host, ctor_get(ex, 0))?;
-                let data = super::StructuredMessage::thrown(rt, ctor_get(ex, 1))?;
+                let reference = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(ex, 0)) })?;
+                let data = super::StructuredMessage::thrown(rt, Ref::from_raw(ctor_get(ex, 1)))?;
                 Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
             }
             1 => Ex::Postpone,
@@ -357,7 +357,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex>
                 let f = rt.find_str("Lean.Elab.isAutoBoundImplicitLocalException?").expect("auto-bound exception predicate");
                 let opt = Owned(rt.call_borrowing(f, &[ex as u64])? as O);
                 if is_scalar(opt.0) {
-                    Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?), name: text() })
+                    Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, Ref::from_raw(ex))?.into_raw()), name: text() })
                 } else {
                     Ex::AutoBound(syntax::native_name(&mut rt.host, ctor_get(opt.0, 0)))
                 }

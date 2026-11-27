@@ -348,7 +348,7 @@ impl<'a, 'p> Renaming<'a, 'p> {
                 (E::Str(i), E::Str(j)) => ex.strs[i as usize] == ex.strs[j as usize],
                 (E::Proj(n, i, e), E::Proj(m, j, f)) => {
                     todo.push((e, f, at, Some(Step::Projected)));
-                    i == j && self.name(n, m)
+                    ex.proj_index_eq(i, j) && self.name(n, m)
                 }
                 // Up to metadata, as the kernel compares (stock's exports keep only `@&` annotations).
                 (E::MData(_, e), _) => {
@@ -1279,7 +1279,7 @@ fn locate_term(r: &mut Renaming<'_, '_>, a: Expr, b: Expr, corpus: bool, local: 
         (E::Nat(x),E::Nat(y)) => (x!=y).then_some("literal"),
         (E::BigNat(x),E::BigNat(y)) => (r.st.ex.bignats[x as usize]!=r.st.ex.bignats[y as usize]).then_some("literal"),
         (E::Str(x),E::Str(y)) => (r.st.ex.strs[x as usize]!=r.st.ex.strs[y as usize]).then_some("literal"),
-        (E::Proj(n,i,x),E::Proj(m,j,y)) => if i!=j || (if corpus {n!=m} else {!r.name(n,m)}) { Some("projection") } else { children.push(("structure",x,y)); None },
+        (E::Proj(n,i,x),E::Proj(m,j,y)) => if !r.st.ex.proj_index_eq(i, j) || (if corpus {n!=m} else {!r.name(n,m)}) { Some("projection") } else { children.push(("structure",x,y)); None },
         _ => Some("expression constructor"),
     };
     if let Some(reason)=reason { return Some((a,b,reason)) }
@@ -1304,7 +1304,7 @@ pub(crate) fn term_shape(st: &Store, e: Expr, fuel: u32, assignment: &impl Fn(u3
         E::Lam(_,_,t,b) => format!("(lam {} {})",child(t),child(b)),
         E::Pi(_,_,t,b) => format!("(pi {} {})",child(t),child(b)),
         E::Let(_,t,v,b,_) => format!("(let {} {} {})",child(t),child(v),child(b)),
-        E::Proj(_,i,x) => format!("(proj {i} {})",child(x)),
+        E::Proj(_,i,x) => format!("(proj {} {})",st.ex.proj_index_value(i),child(x)),
         E::Nat(n) => n.to_string(), E::BigNat(i) => st.ex.bignats[i as usize].to_string(),
         E::Str(i) => serde_json::to_string(&*st.ex.strs[i as usize]).unwrap(),
         E::MData(_,x) => term_shape(st,x,fuel,assignment),
@@ -1340,7 +1340,7 @@ fn first_difference_go(st: &Store, a: Expr, b: Expr, binders: &mut FxHashMap<Nam
         (E::Nat(x), E::Nat(y)) if x == y => Some(vec![]),
         (E::BigNat(i), E::BigNat(j)) if ex.bignats[i as usize] == ex.bignats[j as usize] => Some(vec![]),
         (E::Str(i), E::Str(j)) if ex.strs[i as usize] == ex.strs[j as usize] => Some(vec![]),
-        (E::Proj(n, i, e), E::Proj(m, j, f)) if i == j && n == m => Some(vec![(e, f)]),
+        (E::Proj(n, i, e), E::Proj(m, j, f)) if ex.proj_index_eq(i, j) && n == m => Some(vec![(e, f)]),
         (E::MData(_, e), _) => Some(vec![(e, b)]),
         (_, E::MData(_, f)) => Some(vec![(a, f)]),
         _ => None,
@@ -1397,7 +1397,7 @@ pub(crate) fn show_expr(st: &Store, e: Expr, depth: u32) -> String {
         E::Nat(x) => x.to_string(),
         E::BigNat(i) => st.ex.bignats[i as usize].to_string(),
         E::Str(i) => format!("{:?}", st.ex.strs[i as usize]),
-        E::Proj(s, i, x) => format!("{}.{}#{}", show_expr(st, x, d), n(s), i),
+        E::Proj(s, i, x) => format!("{}.{}#{}", show_expr(st, x, d), n(s), st.ex.proj_index_value(i)),
         E::MData(_, x) => format!("[mdata {}]", show_expr(st, x, d)),
     }
 }

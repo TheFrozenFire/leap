@@ -1334,7 +1334,7 @@ impl<C: Core> Elab<C> {
     /// (and `x`, when given).
     fn projected_expr(&mut self, ctor: Name, induct: Name, params: &[Expr], idx: usize, e: Expr, x: Option<Expr>) -> R<Option<Expr>> {
         if let E::Proj(s, i, y) = self.m.st_ref().get(e) {
-            if i as usize == idx && s == induct && x.is_none_or(|x| self.alpha_eq(x, y)) {
+            if i.small().map(|i| i as usize) == Some(idx) && s == induct && x.is_none_or(|x| self.alpha_eq(x, y)) {
                 let t = self.m.infer(e)?;
                 let t = self.m.whnf(t)?;
                 let ps = self.m.st_ref().app_args(t).1;

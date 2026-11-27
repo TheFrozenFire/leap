@@ -63,7 +63,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(e)?;
         let t = self.m.whnf(t)?;
         let s = self.pprod_struct(t)?;
-        Ok(self.m.st().mk(E::Proj(s, 0, e)))
+        Ok(self.m.st().proj(s, 0, e))
     }
 
     /// Lean's `mkPProdSndM`.
@@ -71,7 +71,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(e)?;
         let t = self.m.whnf(t)?;
         let s = self.pprod_struct(t)?;
-        Ok(self.m.st().mk(E::Proj(s, 1, e)))
+        Ok(self.m.st().proj(s, 1, e))
     }
 
     /// Lean's `PProdN.genMk`: a right fold of `mk` over `xs`, starting from the last.
@@ -124,12 +124,12 @@ impl<C: Core> Elab<C> {
         };
         for _ in 0..i {
             let (s, snd) = s_of(self, t);
-            v = self.m.st().mk(E::Proj(s, 1, v));
+            v = self.m.st().proj(s, 1, v);
             t = snd;
         }
         if i + 1 < n {
             let (s, _) = s_of(self, t);
-            self.m.st().mk(E::Proj(s, 0, v))
+            self.m.st().proj(s, 0, v)
         } else {
             v
         }

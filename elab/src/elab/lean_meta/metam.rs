@@ -103,7 +103,7 @@ pub(super) mod testing {
         let f = super::super::fun(rt, "Lean.Meta.instInhabitedState");
         let f: Fun<(), Obj<lean::MetaState>> = rt.typed_fn(f);
         let mut state = rt.call_fn(f, ()).expect("Lean's default Meta state").into_mut();
-        state.set_mctx(unsafe { Obj::from_raw(context).cast() });
+        state.set_mctx(context);
         rt.new_ref(state.into_obj())
     }
 

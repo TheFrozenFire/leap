@@ -40,9 +40,9 @@ impl Stripe {
 
     /// The lane's plan: every selected module in build order (the imports it plans views and the meta layer for), and
     /// the scheduler that hands out the modules it builds or restores, besides those it `held` when it started.
-    pub(super) fn plan(&self, layout: &Layout, selected: &[bool], project: &Path, held: &[bool]) -> (Vec<usize>, Lane) {
+    pub(super) fn plan(&self, layout: &Layout, selected: &[bool], held: &[bool]) -> (Vec<usize>, Lane) {
         let order: Vec<usize> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).collect();
-        (order, Lane::new(self, layout, selected, project, held))
+        (order, Lane::new(self, layout, selected, held))
     }
 
     fn published(&self, k: usize) -> bool { published(&self.dir, k) }
@@ -189,8 +189,7 @@ impl Stripe {
         if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) || !self.restore(cx, k, m, row) { return false; }
         held.present[k] = true;
         held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true;
-        cx.stock_parse.remove(m);
-        cx.visibility.remove(&layout.stock[k]);
+        if let Some(reference) = &mut cx.reference { reference.drop_module(m, layout.stock[k]); }
         cx.e.reset();
         true
     }
@@ -238,10 +237,10 @@ pub(super) struct Zygote<'a> {
 }
 
 impl<'a> Zygote<'a> {
-    pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], project: &Path, lanes: &super::recovery::Lanes,
+    pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], lanes: &super::recovery::Lanes,
                       held: &'a mut Held) -> Self {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
-        let (_, lane) = stripe.plan(layout, selected, project, &held.present);
+        let (_, lane) = stripe.plan(layout, selected, &held.present);
         let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
         Zygote { cx, layout, stripe, lane, held, settled: vec![false; layout.names.len()], trace, kernels: 0, learned: Default::default() }
     }
@@ -460,7 +459,7 @@ impl Watch {
 }
 
 impl Lane {
-    fn new(stripe: &Stripe, layout: &Layout, selected: &[bool], project: &Path, held: &[bool]) -> Self {
+    fn new(stripe: &Stripe, layout: &Layout, selected: &[bool], held: &[bool]) -> Self {
         let n = layout.names.len();
         let imports: Vec<Vec<usize>> = layout.imports.iter().map(|is| is.iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps).collect()).collect();
         let mut importers = vec![Vec::new(); n];
@@ -470,8 +469,7 @@ impl Lane {
         let mut priority = vec![0u64; n];
         for k in (layout.deps..n).rev() {
             if !selected[k] { continue; }
-            let source = project.join(layout.names[k].replace('.', "/")).with_extension("lean");
-            let weight = fs::metadata(&source).map_or(1, |m| m.len().max(1));
+            let weight = fs::metadata(&layout.files[k]).map_or(1, |m| m.len().max(1));
             priority[k] = weight + importers[k].iter().map(|&d| priority[d]).max().unwrap_or(0);
         }
         let mut lane = Lane { selected: selected.to_vec(), priority, owned: vec![false; n], local: held.to_vec(),

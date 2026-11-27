@@ -992,7 +992,7 @@ impl<C: Core> Elab<C> {
 
     /// `mkProjAndCheck`: no data projected out of a proof.
     fn mk_proj_and_check(&mut self, s: Name, idx: u32, e: Expr) -> R<Expr> {
-        let r = self.m.st().mk(E::Proj(s, idx, e));
+        let r = self.m.st().proj(s, idx, e);
         let et = self.m.infer(e)?;
         if self.m.is_prop(et)? {
             let rt = self.m.infer(r)?;

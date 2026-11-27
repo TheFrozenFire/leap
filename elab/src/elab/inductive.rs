@@ -1581,7 +1581,7 @@ impl<C: Core> Elab<C> {
                 let ty = el.with_binder_infos(ty, &bis);
                 let ty = el.infer_implicit(ty, np);
                 let ty = el.update_forall_binder_infos(ty, 0, overrides);
-                let pv = el.m.st().mk(E::Proj(s, i as u32, me));
+                let pv = el.m.st().proj(s, i as u32, me);
                 let value = el.m.mk_lambda(&args, pv)?;
                 let value = el.with_lambda_binder_infos(value, &bis);
                 let unsafe_ = el.mentions_unsafe(ty) || el.mentions_unsafe(value);
