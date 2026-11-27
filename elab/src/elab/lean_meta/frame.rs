@@ -364,3 +364,26 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex>
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::elab::Elab;
+    use crate::env::{Env, Store};
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
+    fn frame_runner_io_error_becomes_a_trap() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut el = Elab::new(crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            let mut meta = super::super::Meta::enter(&mut el).expect("Lean runtime");
+            let rt = &mut meta.rt;
+            let error = lean_rt::prims::sys::io_error_msg("frame runner failed");
+            let error: Obj<EstOut<Any, Any, FrameOut<Any>>> = unsafe { Obj::from_raw(error).cast() };
+            let initial = super::super::env::State(bx(0));
+            let Err(lean_rt::interp::Trap(message)) = finish(rt, &initial, error, 0) else { panic!("an IO error must trap") };
+            assert!(message.contains("frame runner failed"), "{message}");
+        }).unwrap().join().unwrap();
+    }
+}
