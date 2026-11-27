@@ -51,9 +51,15 @@ pub(crate) fn stored<H: Host>(rt: &mut Rt<H>, target: O, value: O) -> R<O> {
     if unsafe { !is_persistent(target) && cell_context(target) == H::cell_context(rt) } { return Ok(value); }
     let previous = unsafe { *cell_val(target) };
     let previous = if previous.is_null() { bx(0) } else { previous };
+    let result = retain_stored(rt, value, previous);
+    unsafe { set_cell_context(target, ESCAPED_CONTEXT); }
+    result
+}
+
+/// Convert an owned value for storage outside its current native context.
+fn retain_stored<H: Host>(rt: &mut Rt<H>, value: O, previous: O) -> R<O> {
     let result = H::retain_cell_value(rt, value, previous);
     dec(value);
-    unsafe { set_cell_context(target, ESCAPED_CONTEXT); }
     result
 }
 
@@ -65,9 +71,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_get(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
-        let v = unsafe { *cell_val(r.raw()) };
-        inc(v);
-        o(v)
+        o(unsafe { read_ref(r.raw(), false) })
     }
 }
 crate::prim! {
@@ -79,20 +83,31 @@ crate::prim! {
 
 /// Store an owned value with the same escaped-cell handling as `ST.Prim.Ref.put`.
 pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: O, value: O) -> R<()> {
+    if unsafe { shared_ref(reference) } {
+        let value = retain_stored(rt, value, bx(0))?;
+        unsafe { put_shared_ref(reference, value); }
+        return Ok(());
+    }
     let value = stored(rt, reference, value)?;
     unsafe {
         let p = cell_val(reference);
         let old = *p;
         *p = value;
-        dec(old);
+        if !old.is_null() { dec(old); }
     }
     Ok(())
 }
 /// Replace a cell's value, transferring its previous reference to the caller.
 pub(crate) fn swap_ref<H: Host>(rt: &mut Rt<H>, reference: O, value: Obj) -> R<Obj> {
+    if unsafe { shared_ref(reference) } {
+        let previous = unsafe { Obj::from_raw(read_ref(reference, false)) };
+        let value = retain_stored(rt, value.into_raw(), previous.borrow().raw())?;
+        return o(unsafe { swap_shared_ref(reference, value) });
+    }
     let value = stored(rt, reference, value.into_raw())?;
     unsafe {
         let previous = std::mem::replace(&mut *cell_val(reference), value);
+        assert!(!previous.is_null(), "an empty reference");
         o(previous)
     }
 }
@@ -104,17 +119,12 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_take(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
-        unsafe {
-            let p = cell_val(r.raw());
-            let old = *p;
-            *p = bx(0);
-            o(old)
-        }
+        o(unsafe { read_ref(r.raw(), true) })
     }
 }
 crate::prim! {
     pub(crate) fn ref_ptr_eq(rt, _s: Erased, _t: Erased, r1: Ref, r2: Ref, _w: Erased) -> bool {
-        Ok(r1.raw() == r2.raw())
+        Ok(r1.same(r2))
     }
 }
 
@@ -131,6 +141,7 @@ crate::prim! {
 }
 pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
     unsafe {
+        if ref_count(t) <= 0 { return force_shared_thunk(rt, t); }
         let v = *cell_val(t);
         if !v.is_null() {
             return Ok(v);
@@ -139,11 +150,37 @@ pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
         *cell_fun(t) = bx(0);
         let v = rt.apply(f, &[bx(0)])?;
         let v = stored(rt, t, v)?;
-        if is_persistent(t) {
-            mark_persistent(v);
-        }
         *cell_val(t) = v;
         Ok(v)
+    }
+}
+
+#[cold]
+fn force_shared_thunk<H: Host>(rt: &mut Rt<H>, thunk: O) -> R<O> {
+    use std::sync::atomic::Ordering::{Acquire, Release};
+    let closure = unsafe { shared_thunk_closure(thunk) };
+    loop {
+        let value = unsafe { thunk_value(thunk) };
+        if !value.is_null() { return Ok(value); }
+        let function = closure.swap(std::ptr::null_mut(), Acquire);
+        if function.is_null() {
+            std::thread::yield_now();
+            continue;
+        }
+        // The application consumes its reference to the closure. Keep one to restore on a runtime trap.
+        inc(function);
+        let result = rt.apply(function, &[bx(0)]).and_then(|value| retain_stored(rt, value, bx(0)));
+        match result {
+            Ok(value) => {
+                unsafe { publish_thunk_value(thunk, value); }
+                dec(function);
+                return Ok(value);
+            }
+            Err(error) => {
+                closure.store(function, Release);
+                return Err(error);
+            }
+        }
     }
 }
 crate::prim! {
