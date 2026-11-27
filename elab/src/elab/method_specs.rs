@@ -9,7 +9,7 @@ use super::{Elab, err, R};
 use crate::core::Core;
 use crate::env::Kind;
 use crate::expr::{E, Expr};
-use crate::meta::{Ex, msg_data::MsgData};
+use crate::meta::msg_data::MsgData;
 use crate::name::Name;
 
 /// The data `@[method_specs]` keeps for an instance (`MethodSpecsAttrData`).
@@ -44,8 +44,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getMethodSpecsInfo`.
     fn method_specs_info(&mut self, inst: Name) -> R<MethodSpecsInfo> {
-        let Some(c) = self.m.find(inst).cloned() else { return Err(Ex::Error(self.unknown_constant(inst))) };
-        let Kind::Def { value, .. } = c.kind else {
+        let Some(c @ crate::env::Const { kind: Kind::Def { value, .. }, .. }) = self.m.find(inst).cloned() else {
             return self.throw_msg(crate::md!["`", MsgData::ConstName(inst), "` is not a definition"]);
         };
         let Some(class) = self.m.is_class(c.ty)? else {
