@@ -531,6 +531,7 @@ impl<C: Core> Drop for TaskCalls<C> {
 
 impl<C: Core> Host for MetaHost<C> {
     fn is_stage0(&self) -> bool { self.stage0 }
+    fn can_hold_local_handles(&self) -> bool { self.has_elab() }
     fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
     /// Printed output goes into the message lines of the module elaborating.
     fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
