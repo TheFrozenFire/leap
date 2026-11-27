@@ -1,0 +1,33 @@
+# Lean's test suite through leap
+
+The lane runs the test piles of Lean 4.35's test suite (`tests/CMakeLists.txt` of the pinned source, `~/code/leap-scratch/lean4-src`) that test what a build toolchain does, through stock Lean and through leap-elab (`run.py`; `board.py` writes the board, `daily.sh` runs it daily). Only the tests stock passes count.
+
+## Piles run
+
+| pile | source | what a test checks |
+| --- | --- | --- |
+| elab | `tests/elab` | the file's messages equal its `.out.expected`, exit status 0 |
+| elab_fail | `tests/elab_fail` | likewise, exit status 1 |
+| elab_bench | `tests/elab_bench` | as `elab` (the suite also benchmarks these files) |
+| doc_examples | `doc/examples` | as `elab`, with the runner's options for the pile (`linter.all` off, no end positions) |
+
+Each pile runs as its `run_test.sh` runs it: the runner's options, in the pile's directory, with `--root=..` for the piles in `tests/`. `doc/examples` runs without `--root`, so stock's module is the file's stem and ours `doc_examples.NAME`; their outputs show neither. In a pile, a file with a setup script of its own (`.init.sh`, `.before.sh`, `.after.sh`), excluded from testing (`.no_test`), whose name is no module name or that imports modules outside Init, Std and Lean is skipped, with its reason on the board.
+
+## Left out
+
+These parts of the suite are not run, so the board's denominator does not count them.
+
+| directory | reason |
+| --- | --- |
+| `tests/compile`, `tests/compile_bench` | each file's `main` runs, as a compiled binary and through `lean --run`, which the lane does not run yet |
+| `tests/docparse` | `lean --run run_test.lean CASE` per case, a Lean program run on each input, which the lane does not run yet |
+| `doc/examples/compiler` | `leanmake` builds a binary, which then runs, which the lane does not run yet |
+| `tests/pkg` | Lake packages, which the lane does not build yet; of them, those that test Lake itself (`mod_clash`, `ver_clash`, `rebuild`, `setup`, `path with spaces`), external checkers (`con-leche`, `con-ron`, `lean4lean`, `nanoda`, `leanchecker`), a native plugin (`user_plugin`) and the packages Lean's suite itself excludes as flaky or nondeterministic (`signal`, `test_extern`, `user_ext`) stay out |
+| `tests/server`, `tests/server_interactive`, `tests/misc_dir/server_project` | Lean's language server (LSP requests), which a build toolchain does not have |
+| `tests/lake` | Lake's own test suite, Lake's behaviour as a build system; it comes back when self-hosting runs a Lake that leap built, which the suite then tests |
+| `tests/misc` | the `lean` executable's command line (`--help`, `--version`, its githash, unknown files and options) |
+| `tests/misc_dir/plugin` | a native shared-library plugin loaded into the `lean` process |
+| `tests/misc_dir/rc_sticky` | a C program against `lean.h`'s C runtime, which leap's runtime (lean-rt) does not replace |
+| `tests/bench`, `tests/lake_bench`, `tests/misc_bench` | benchmarks of stock |
+| `tests/lint.py` | lints the test suite's own files |
+| `tests/elabissues`, `tests/ir`, `tests/lean`, `tests/playground`, `tests/simpperf` | not registered in `tests/CMakeLists.txt`, so not part of the suite |

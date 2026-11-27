@@ -781,11 +781,19 @@ impl<C: Core> Elab<C> {
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
         // `runTermElabM`'s `withSaveInfoContext`.
-        self.with_save_info_context(|me| {
+        let result = self.with_save_info_context(|me| {
             let r = me.elab_declaration(c, &vars);
             me.scope = scope;
             me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
-        })?;
+        });
+        if result.is_err() {
+            let proof_started = self.proof_branch_starts.remove(&name).is_some();
+            if proof_started && matches!(result, Err(Ex::Abort)) {
+                // The theorem's header is registered on the main branch before its proof runs in a snapshot.
+                self.add_builtin_declaration_ranges(name, source);
+            }
+            return result;
+        }
         self.def_deriving(c, name)?;
         self.after_compile_ranges.push((name, source.clone()));
         self.log_goals_accomplished_fork();
@@ -928,11 +936,13 @@ impl<C: Core> Elab<C> {
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)), all: el.all, partial: false },
         };
         // An asynchronous theorem's outer registration uses the command's option.
-        let export = if el.kind == super::decl::DeclKind::Theorem && self.branch_decls.contains(&name) {
+        let async_theorem = el.kind == super::decl::DeclKind::Theorem && self.branch_decls.contains(&name);
+        let export = if async_theorem {
             self.private_decl_export(name).unwrap_or(el.exported)
         } else {
             el.exported
         };
+        let private_proof = async_theorem && export == crate::modules::Exported::Absent;
         let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export);
         let mut consts = Vec::new();
         let aux = self.aux_decls.take();
@@ -942,7 +952,14 @@ impl<C: Core> Elab<C> {
             }
             let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), a.ty), crate::env::strip_unexported_mdata(self.m.st(), a.value));
             let kind = a.const_kind(value);
-            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, a.exported));
+            // In the exported view, a proof's nested declarations are found through their theorem. A realization
+            // can escape the proof through `allRealizations` and already has its own export form.
+            let export = if private_proof && self.branch_decls.contains(&a.name) && !self.branch_realized.contains(&a.name) {
+                crate::modules::Exported::Absent
+            } else {
+                a.exported
+            };
+            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, export));
         }
         if el.aux_before >= aux.len() {
             consts.push(main);
@@ -1012,7 +1029,9 @@ impl<C: Core> Elab<C> {
                         self.add_doc_comment(*name, doc.clone(), binders.clone())?;
                     }
                     self.apply_decl_attrs_at(*name, attrs, true)?;
-                    if let Some((cmd, _)) = source(*name) {
+                    if let Some((cmd, _)) = source(*name)
+                        && !(async_theorem && *name == names[0])
+                    {
                         let selection = self.declaration_selection_ref(&cmd.arg(1));
                         self.add_decl_binder_info(&selection, *name, true)?;
                     }
@@ -1846,13 +1865,9 @@ impl<C: Core> Elab<C> {
         // Lean's `mkNoConfusion`, for a type that eliminates into every universe and is not a proposition.
         let cases_on = self.m.st().names.str(ind, "casesOn");
         let large = self.m.env().get(cases_on).map(|c| c.lparams.len()) > self.m.env().get(ind).map(|c| c.lparams.len());
-        let prop = {
-            let mut t = self.m.env().get(ind).map(|c| c.ty).expect("an inductive type");
-            while let crate::expr::E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                t = b;
-            }
-            matches!(self.m.st_ref().get(t), crate::expr::E::Sort(l) if l == crate::level::LevelStore::ZERO)
-        };
+        // `isPropFormerType`: the type's result sort, a definition in the way unfolded.
+        let ty = self.m.env().get(ind).map(|c| c.ty).expect("an inductive type");
+        let prop = self.type_former_level(ty)? == Some(crate::level::LevelStore::ZERO);
         let no_conf_enum = self.m.n("noConfusionEnum");
         let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
         if self.is_enum_type(ind) && self.m.find(no_conf_enum).is_some() && self.m.find(ctor_idx).is_some() {
