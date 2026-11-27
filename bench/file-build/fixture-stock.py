@@ -5,9 +5,10 @@ LEAP_FIXTURE_STOCK_REQUESTS set (a key, the pinned project, the fixture modules 
 each key not yet in OUT is made into OUT/KEY, written whole or not at all. A key's modules are compiled by stock Lean in
 order, each as that module of the project's pinned environment (verif-elab/PROJECT-env) on the stock oleans of the ones
 before it; then the module exporter (leapexport), the stock metadata exporter (TermElab.lean meta) and the parser export
-(ParseExport.lean) write, per module and from that module's own import closure, MODULE.bin, MODULE.jsonl, MODULE.visibility.json (its visibility.jsonl row) and
-MODULE.parser.json (its parser-extension entries). A module stock Lean rejects (its compile fails) ends the key with
-MODULE.rejected, stock's messages, in place of its export. Runs where stock Lean is installed: a VM, not the host."""
+(ParseExport.lean) write, per module and from that module's own import closure, MODULE.bin, MODULE.jsonl,
+MODULE.visibility.json (its visibility.jsonl row) and MODULE.parser.json (its parser-extension entries). A module stock
+Lean rejects (its compile fails) ends the key with MODULE.rejected, stock's messages, in place of its export. Runs where
+stock Lean is installed: a VM, not the host."""
 import json, os, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -59,8 +60,10 @@ def make(request, out):
         for module in names:
             m = tmp / 'exports' / module
             m.mkdir(parents=True)
-            subprocess.run([EXPORTER / '.lake/build/bin/leapexport', f"--modules={m / 'export'}", module, '--', module], env=env, check=True)
-            subprocess.run([LEAN, '--run', REPO / 'bench/term-elab/TermElab.lean', 'meta', m / 'meta', module, '--', module], env=env, check=True)
+            subprocess.run([EXPORTER / '.lake/build/bin/leapexport', f"--modules={m / 'export'}", module, '--', module],
+                           env=env, check=True)
+            subprocess.run([LEAN, '--run', REPO / 'bench/term-elab/TermElab.lean', 'meta', m / 'meta', module, '--',
+                            module], env=env, check=True)
             subprocess.run([LEAN, '--run', HERE / 'ParseExport.lean', m / 'parse.jsonl', module], env=env, check=True)
             k = (m / 'export/modules.txt').read_text().splitlines().index(module)
             visibility = (m / 'export/visibility.jsonl').read_text().splitlines()
