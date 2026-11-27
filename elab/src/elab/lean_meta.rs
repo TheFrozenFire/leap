@@ -4110,7 +4110,8 @@ impl<C: Core> Elab<C> {
             let name = env::State(syntax::lean_name(&mut rt.host, name));
             let target = handles::expr(&mut rt.host, target);
             let dec = handles::expr(&mut rt.host, dec);
-            rt.call_borrowing(f, &[spec as u64, name.0 as u64, target.borrow().raw() as u64, dec.borrow().raw() as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec.raw() as u64, name.0 as u64, target.borrow().raw() as u64, dec.borrow().raw() as u64, bx(0) as u64])
+                .map(|o| unsafe { Obj::from_raw(o as O) })
         })?;
         handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(value.0) }).map_err(crate::meta::Ex::trap)
     }
