@@ -7166,10 +7166,15 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_leve
     if load_exts && !enabled {
         return fail("`enableInitializersExecution` must be run before calling `importModules (loadExts := true)`".into());
     }
-    lean_rt::prims::sys::ref_set(rt, importing.borrow().raw(), bx(1))?;
+    // `IO.Ref.set`: a shared reference's value is taken, then the new one put.
+    let set = |rt: &mut Rt<H<C>>, r: &Obj<Any>, v: bool| {
+        unsafe { dec(read_ref(r.borrow().raw(), true)); }
+        lean_rt::prims::sys::ref_set(rt, r.borrow().raw(), bx(v as usize))
+    };
+    set(rt, &importing, true)?;
     let result = import_root_of(rt, (list, level == OLeanLevel::Private, trust_level, load_exts), opts);
-    lean_rt::prims::sys::ref_set(rt, importing.borrow().raw(), bx(0))?;
-    lean_rt::prims::sys::ref_set(rt, run_initializers.borrow().raw(), bx(0))?;
+    set(rt, &importing, false)?;
+    set(rt, &run_initializers, false)?;
     match result? {
         Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(unsafe { Obj::from_raw(env) })),
         Err(message) => fail(message),
