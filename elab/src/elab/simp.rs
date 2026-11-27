@@ -4258,8 +4258,8 @@ impl<C: Core> Elab<C> {
                 let c = self.m.n(n);
                 self.add_local_thm(&mut ctx, c, false, false, DEFAULT_PRIO)?;
             }
-        } else {
-            // The scope's `attribute [-simp]` erasures of simprocs.
+        } else if !self.in_file {
+            // Prefix elaboration overlays erasures on the simprocs read from the module environment.
             ctx.erased_simprocs.extend(self.scope.erased_simprocs());
         }
         if ctx.cfg.locals {
