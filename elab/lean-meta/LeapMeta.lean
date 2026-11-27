@@ -960,6 +960,9 @@ def postponedToArray (entries : PersistentArray Meta.PostponedEntry) : Array Met
 
 def coreReference (context : Core.Context) : Syntax := context.ref
 
+/-- `getCurrNamespace` of a Core reader: the namespace its names resolve in. -/
+def coreNamespace (context : Core.Context) : Name := context.currNamespace
+
 def FrameSpec.metaState (s : FrameSpec) : Meta.State :=
   { mctx := s.mctx, postponed := postponedFromArray s.postponed }
 
@@ -3770,6 +3773,26 @@ def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.Comm
           Term.processDefDeriving view decl
 
 open Language in
+/-- Compile in the task's context and turn its diagnostic state into a snapshot. -/
+def runCompileDeclsSnapshot (decls : Array Name) (logErrors : Bool) : CoreM (Option SnapshotTree) := do
+  let (output, ()) ← IO.FS.withIsolatedStreams (isolateStderr := Core.stderrAsMessages.get (← getOptions)) do
+    let tid ← IO.getTID
+    modify fun st => { st with
+      messages := st.messages.markAllReported
+      traceState := { tid }
+      snapshotTasks := #[]
+      infoState := {}
+    }
+    try
+      withTraceNode `Elab.async (fun _ => return "Lean.compileDecls") do
+        compileDecls.doCompile decls logErrors
+    catch e =>
+      unless e.isInterrupt do
+        logError e.toMessageData
+    finally
+      addTraceAsMessages
+  Core.mkSnapshot? output (← read) (← get) (desc := "Lean.compileDecls")
+
 /-- The module whose declarations `closedTermsBefore` holds, and for each of its compiled declarations the closed-term
 cache (`closedTermCacheExt`) before Lean compiled it: the cache of the environment `enableRealizationsForConst` saved
 for it, which Lean saves before it compiles the declaration (`mkMatcherAuxDefinition`). -/
@@ -3784,36 +3807,23 @@ def recordClosedTermsBefore (names : Array Name) : CoreM (NameMap ClosedTermCach
   closedTermsBefore.set (module, cache)
   return cache
 
-/-- Lean's `compileDecls`, the compilation run where it is called. Under `Elab.async` Lean runs it in a task of its
-own (`wrapAsyncAsSnapshot`, on a branch of the environment whose result `promiseChecked` gives the readers that wait
-for it): the name generators fork (`mkChild`), and the task's messages, traces, output and exception make a snapshot
-task of the command's. Here it runs at once in the caller's state with a log, traces and snapshot tasks of its own, and
-the environment takes its result, which is what those readers see. -/
+/-- Run `Lean.compileDecls` in the caller's runtime. An asynchronous call forks the name generators and
+diagnostic state and publishes its compiler environment and snapshot to the calling command. -/
 def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := do
   let _ ← recordClosedTermsBefore decls
   if !Elab.async.get (← getOptions) then
     let _ ← traceBlock "compiler env" (← getEnv).checked
     return (← compileDecls.doCompile decls logErrors)
-  -- The task runs once the environment's `checked` is (`BaseIO.mapTask checkAct env.checked`).
   let _ ← IO.wait (← getEnv).checked
   let (childNGen, parentNGen) := (← getNGen).mkChild
   let (childDeclNGen, parentDeclNGen) := (← getDeclNGen).mkChild
   let outer ← get
-  set { outer with ngen := childNGen, auxDeclNGen := childDeclNGen, messages := outer.messages.markAllReported,
-                   traceState := {}, snapshotTasks := #[], infoState := {} }
-  let (output, ()) ← IO.FS.withIsolatedStreams (isolateStderr := Core.stderrAsMessages.get (← getOptions)) do
-    try
-      withTraceNode `Elab.async (fun _ => return "Lean.compileDecls") do
-        compileDecls.doCompile decls logErrors
-    catch e =>
-      unless e.isInterrupt do
-        logError e.toMessageData
-    finally
-      addTraceAsMessages
+  set { outer with ngen := childNGen, auxDeclNGen := childDeclNGen }
+  let snapshot ← runCompileDeclsSnapshot decls logErrors
   let inner ← get
   set { inner with ngen := parentNGen, auxDeclNGen := parentDeclNGen, messages := outer.messages,
                    traceState := outer.traceState, snapshotTasks := outer.snapshotTasks, infoState := outer.infoState }
-  if let some tree ← Core.mkSnapshot? output (← read) inner (desc := "Lean.compileDecls") then
+  if let some tree := snapshot then
     Core.logSnapshotTask (.finished none tree)
 
 inductive CompileErrors where
