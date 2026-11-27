@@ -379,6 +379,12 @@ impl<C: Core> Elab<C> {
             generalizing
         };
         let (discrs, match_type, is_dep) = self.elab_match_type_and_discrs(discr_stxs, motive, expected)?;
+        // `expandMacrosInPatterns`: every alternative of an overloaded pattern too, though collecting keeps structure
+        // instances only.
+        let alts = alts.into_iter().map(|a| {
+            let patterns = a.patterns.iter().map(|p| self.expand_term_macros(p)).collect::<R<Vec<_>>>()?;
+            Ok(AltView { patterns, ..a })
+        }).collect::<R<Vec<_>>>()?;
         let (discrs, match_type, alts, refined) = self.elab_match_alt_views(generalizing, discrs, match_type, alts)?;
         let is_dep = is_dep || refined;
         self.synthesize_using_defaults()?;

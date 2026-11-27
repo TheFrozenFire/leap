@@ -285,7 +285,6 @@ impl<C: Core> Elab<C> {
     pub(super) fn elab_nested_declaration(&mut self, stx: &Stx, reference: &Syntax) -> R<()> {
         self.m.reset_command_caches();
         self.section_fvars.clear();
-        let tasks = self.task_logs.len();
         self.commands_running += 1;
         let r = self.with_nested_command_handlers(|me| me.with_ref(reference, |me| {
             let c = me.command_syntax(stx)?;
@@ -297,7 +296,6 @@ impl<C: Core> Elab<C> {
             result
         }));
         self.commands_running -= 1;
-        self.report_task_logs(tasks)?;
         if r.is_err() {
             self.clear_command_work();
         }
@@ -405,8 +403,11 @@ impl<C: Core> Elab<C> {
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.trace_floor = outer_floor;
         self.flush_traces(&reference, traces)?;
-        // The command's snapshot tasks, reported after its own messages.
-        self.report_task_logs(tasks)?;
+        // A file command reports its tasks after the command's own messages. A nested command returns
+        // its tasks to its caller.
+        if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
+            self.report_task_logs(tasks)?;
+        }
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
         if r.is_err() {
             self.clear_command_work();
@@ -618,7 +619,7 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.lean_meta_user_command(stx) {
             return r;
         }
-        if let Some(r) = self.syntax_command(stx) {
+        if let Some(r) = self.with_scope_options(|me| me.syntax_command(stx)) {
             return r;
         }
         let kind = stx.node_kind().unwrap_or(Name::ANON);
@@ -1424,7 +1425,7 @@ impl<C: Core> Elab<C> {
         command_lctx: crate::meta::Ctx, before_aux: usize,
     ) -> R<()> {
         let name = names[0];
-        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = block;
+        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters, section_lctx } = block;
         self.commit_aux_since(before_aux)?;
         let block = if coinductive { self.flat_inductive(block)? } else { block };
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
@@ -1528,7 +1529,7 @@ impl<C: Core> Elab<C> {
         self.enable_inductive_realizations(realization_names)?;
         self.set_exporting(command_view);
         if coinductive {
-            self.elab_coinductive(cmds, &users, &types, &attrs, exported)?;
+            self.elab_coinductive(cmds, &users, &types, &attrs, exported, section_lctx)?;
             return self.postprocess_inductives(cmds, users, attrs);
         }
         if ds.iter().any(|d| d.kind() != self.k.structure && d.arg(5).nargs() > 0) {
@@ -3006,6 +3007,19 @@ impl<C: Core> Elab<C> {
             return Ok(false);
         }
         Ok(true)
+    }
+
+    /// `f` under the scope's options over the project's, as a command elaborates (not those an earlier command left
+    /// the engine with, such as a `set_option … in`'s).
+    fn with_scope_options<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let mut opts = self.m.project_opts();
+        for (k, v) in self.scope.options.iter() {
+            opts.set(k, v);
+        }
+        let saved = std::mem::replace(self.m.opts_mut(), opts);
+        let r = f(self);
+        *self.m.opts_mut() = saved;
+        r
     }
 
     /// Lean's `addScope`: a new scope, a copy of the current one, opened by `header`, in the namespace `ns`, which

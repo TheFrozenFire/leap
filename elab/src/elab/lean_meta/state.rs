@@ -18,6 +18,7 @@ use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::level::LNode;
 use crate::meta::{Ctx, MKind};
+use std::{cell::RefCell, rc::Rc};
 use lean_rt::interp::{R, Rt, trap};
 use lean_rt::name::{NameKey, name_string};
 use lean_rt::obj::*;
@@ -279,11 +280,12 @@ pub struct Sync<C: Core> {
 /// follows them. Declarations arriving from Lean keep their index.
 #[derive(Clone, Default)]
 struct DeclarationIndices {
-    /// The index of each native ID, `NO_INDEX` for one that has none.
-    by_id: Vec<usize>,
+    /// The index of each native ID, `NO_INDEX` for one that has none. Tasks share these indices with the
+    /// expressions they return, so restoring a task's context reuses the ID in its native expressions.
+    by_id: Rc<RefCell<Vec<usize>>>,
     /// Every native ID below has an index.
     reserved: usize,
-    /// One past the largest index seen or reserved in this declaration.
+    /// One past the largest index seen or reserved in the running task.
     next: usize,
 }
 
@@ -291,7 +293,7 @@ const NO_INDEX: usize = usize::MAX;
 
 impl DeclarationIndices {
     fn get(&self, id: u32) -> Option<usize> {
-        self.by_id.get(id as usize).copied().filter(|&index| index != NO_INDEX)
+        self.by_id.borrow().get(id as usize).copied().filter(|&index| index != NO_INDEX)
     }
 
     /// Number the native IDs below `count` that have no index together, after every index given before: the counter
@@ -299,12 +301,13 @@ impl DeclarationIndices {
     fn reserve_base(&mut self, count: usize) -> usize {
         if count > self.reserved {
             let (from, next) = (self.reserved, self.next);
-            let known = self.by_id.len().min(count);
-            for (id, slot) in self.by_id[from.min(known)..known].iter_mut().enumerate() {
+            let mut by_id = self.by_id.borrow_mut();
+            let known = by_id.len().min(count);
+            for (id, slot) in by_id[from.min(known)..known].iter_mut().enumerate() {
                 if *slot == NO_INDEX { *slot = next + id; }
             }
             let start = next + (known.max(from) - from);
-            self.by_id.extend(start..start + (count - known.max(from)));
+            by_id.extend(start..start + (count - known.max(from)));
             self.next += count - from;
             self.reserved = count;
         }
@@ -315,14 +318,15 @@ impl DeclarationIndices {
     /// follow indices already reserved by nested projections, whose counters may be ahead of the caller's. An undone
     /// declaration takes the index before the context's counter and leaves it unchanged.
     fn reserve_step(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
-        if self.by_id.len() < count { self.by_id.resize(count, NO_INDEX); }
+        let mut by_id = self.by_id.borrow_mut();
+        if by_id.len() < count { by_id.resize(count, NO_INDEX); }
         for id in self.reserved.min(count)..count {
-            if self.by_id[id] != NO_INDEX { continue; }
+            if by_id[id] != NO_INDEX { continue; }
             if undone(id as u32) {
-                self.by_id[id] = counter.saturating_sub(1);
+                by_id[id] = counter.saturating_sub(1);
             } else {
                 let index = counter.max(self.next);
-                self.by_id[id] = index;
+                by_id[id] = index;
                 counter = index + 1;
             }
         }
@@ -333,8 +337,9 @@ impl DeclarationIndices {
 
     fn set(&mut self, id: u32, index: usize) {
         let id = id as usize;
-        if self.by_id.len() <= id { self.by_id.resize(id + 1, NO_INDEX); }
-        self.by_id[id] = index;
+        let mut by_id = self.by_id.borrow_mut();
+        if by_id.len() <= id { by_id.resize(id + 1, NO_INDEX); }
+        by_id[id] = index;
         self.next = self.next.max(index + 1);
     }
 
@@ -398,7 +403,7 @@ impl<C: Core> Sync<C> {
         }
     }
     /// The synchronization of a task that starts now in Lean code of the running one: its versions (objects
-    /// retained), depth and declaration indices. Context conversions start anew, and the names the task declares
+    /// retained), depth and declaration counters. Context conversions start anew, and the names the task declares
     /// and the universe metavariables it names are its own (`Handles::renamed`, `Handles::lmvar_log`): its versions
     /// have seen none.
     pub(super) fn fork(&self) -> Self {
