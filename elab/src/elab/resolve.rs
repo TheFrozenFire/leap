@@ -3,7 +3,7 @@ use crate::core::Core;
 use super::{Elab, OpenDecl};
 use crate::expr::Expr;
 use crate::level::Level;
-use crate::meta::{R, err};
+use crate::meta::{Ex, R, err, msg_data::MsgData};
 use crate::name::{Name, Part};
 use crate::syntax::{Pre, Syntax};
 
@@ -288,7 +288,7 @@ impl<C: Core> Elab<C> {
         let Some(ci) = self.m.find(c) else { return Err(crate::meta::Ex::Error(self.unknown_constant(c))) };
         let n = ci.lparams.len();
         if explicit.len() > n {
-            return err(format!("too many explicit universe levels for {}", self.m.st().names.display(c)));
+            return self.throw_msg(crate::md!["too many explicit universe levels for `", MsgData::Name(c), "`"]);
         }
         let mut us: Vec<Level> = explicit.to_vec();
         us.extend(self.fresh_levels(n - explicit.len()));
@@ -404,12 +404,13 @@ impl<C: Core> Elab<C> {
                         out.push((c, fs));
                     }
                 }
-                Err(ex @ crate::meta::Ex::Error(_)) if !ex.is_runtime() => {
-                    let crate::meta::Ex::Error(m) = &ex else { unreachable!() };
-                    let m = self.error_text(m).to_owned();
-                    let text = format!("Failed to realize constant {}:\n  {}", self.m.st_ref().names.display(n), m.replace('\n', "\n  "));
-                    let r = self.get_ref().clone();
-                    self.log_at(&r, super::log::Severity::Error, text.into())?;
+                Err(ex @ Ex::Error(_)) if !ex.is_runtime() => {
+                    let Ex::Error(cause) = ex else { unreachable!() };
+                    let reference = self.get_ref().clone();
+                    let message = self.msg(crate::md![
+                        "Failed to realize constant ", MsgData::Name(n), ":", MsgData::indent_d(MsgData::Captured(cause)),
+                    ]);
+                    self.log_at(&reference, super::log::Severity::Error, message)?;
                 }
                 Err(ex) => return Err(ex),
             }

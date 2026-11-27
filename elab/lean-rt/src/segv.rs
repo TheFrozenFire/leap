@@ -97,6 +97,12 @@ impl std::fmt::Write for Line {
     }
 }
 
+/// A stack overflow outside a guard page (the interpreter's own stack running out): stock Lean's report, then abort.
+pub(crate) fn stack_overflow() -> ! {
+    write_stderr(b"\nStack overflow detected. Aborting.\n");
+    std::process::abort()
+}
+
 fn write_stderr(bytes: &[u8]) {
     unsafe { libc::write(libc::STDERR_FILENO, bytes.as_ptr() as *const c_void, bytes.len()) };
 }

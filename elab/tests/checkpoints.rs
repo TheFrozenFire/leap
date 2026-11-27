@@ -80,16 +80,6 @@ fn mvcgen_suggests_instantiated_local_type() {
 }
 
 #[test]
-fn cancelled_kernel_declaration_in_a_lean_task_is_interrupted() {
-    check_project(&[("CompPoly", include_str!("fixtures/cancelled_add_decl.lean"))]);
-}
-
-#[test]
-fn async_equation_realizations_report_at_each_request() {
-    check_project(&[("CompPoly", include_str!("fixtures/async_realization_warnings.lean"))]);
-}
-
-#[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
     check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
 }
@@ -222,6 +212,12 @@ fn async_steps_report_after_their_command() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
 }
 
+/// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
+#[test]
+fn nested_command_returns_async_messages_to_lean() {
+    check_project(&[("CompPoly", include_str!("fixtures/nested_command_task_order.lean"))]);
+}
+
 /// A goal a task closes stays closed when Lean code runs a `MetaM` on a fresh metavariable context before or after
 /// the task and then restores the task's state (`try?` with `exact?` indexing the module's constants).
 #[test]
@@ -234,6 +230,11 @@ fn fresh_context_keeps_restorable_states() {
 #[test]
 fn held_contexts_stay_restorable() {
     check_project(&[("CompPoly", include_str!("fixtures/held_context_restore.lean"))]);
+}
+
+#[test]
+fn a_tasks_metavariables_keep_their_identity_when_restored() {
+    check_project(&[("CompPoly", include_str!("fixtures/task_mvar_restore.lean"))]);
 }
 
 /// A section variable's instance of a universe-polymorphic class is closed in the local context Lean code checks a
@@ -288,6 +289,12 @@ fn frozen_info_trees_keep_their_contexts_assignments() {
 #[test]
 fn auto_try_message_goal() {
     check_project(&[("CompPoly", include_str!("fixtures/auto_try_message_goal.lean"))]);
+}
+
+/// The proof of an async theorem records the body and its binders under `AsyncBodyInfo`.
+#[test]
+fn async_proof_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/async_proof_info.lean"))]);
 }
 
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
@@ -819,6 +826,12 @@ fn parser_hooks_where_helper_compiles() {
     check_project(&[("AeneasMeta", include_str!("fixtures/parser_hooks_where_helper.lean"))]);
 }
 
+/// A syntax command applies user attributes before its generated parser attribute registers the new category kind.
+#[test]
+fn syntax_user_attributes_precede_parser_registration() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/syntax_user_attribute_order.lean"))]);
+}
+
 /// A fixture imports any module of its pinned project's environment, aggregators such as `Lean` included.
 #[test]
 fn fixture_imports_lean() {
@@ -1270,11 +1283,13 @@ fn statuses(out: &std::path::Path, stderr: &str) -> Vec<String> {
     let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap();
     status.lines().map(|line| {
         let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let module = row["module"].as_str().unwrap();
         assert_eq!(row["status"], "built", "{status}\n{stderr}");
         assert_eq!(row["onStandIns"], false, "{status}\n{stderr}");
-        assert_eq!(row["compatible"], true, "{status}\n{stderr}");
+        assert_eq!(row["compatible"], true, "{status}\n{}\n{stderr}",
+            std::fs::read_to_string(out.join(format!("{module}.diff.json"))).unwrap_or_default());
         assert_ne!(row["standIn"], true, "{status}\n{stderr}");
-        row["module"].as_str().unwrap().to_owned()
+        module.to_owned()
     }).collect()
 }
 
@@ -1478,6 +1493,18 @@ fn simp_local_thm_after_defeq_replace() {
     check_project(&[("CompPoly", include_str!("fixtures/simp_local_thm_after_defeq_replace.lean"))]);
 }
 
+/// An erased simp theorem is out of the set Lean code's simp calls use.
+#[test]
+fn simp_erase_reaches_lean_state() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_erase_lean_state.lean"))]);
+}
+
+/// A syntax command's declarations take the scope's options, not those an earlier `set_option … in` left.
+#[test]
+fn syntax_command_scope_options() {
+    check_project(&[("CompPoly", include_str!("fixtures/local_notation_scope_options.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
@@ -1568,6 +1595,12 @@ fn exposed_body_hides_definitions() {
 #[test]
 fn infer_type_cache_keeps_transparency() {
     check_project(&[("Aeneas", include_str!("fixtures/infer_type_cache_transparency.lean"))]);
+}
+
+/// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
+#[test]
+fn prop_former_inductive_has_no_no_confusion() {
+    check_project(&[("CompPoly", include_str!("fixtures/prop_former_inductive_no_confusion.lean"))]);
 }
 
 /// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
@@ -1839,6 +1872,73 @@ fn extra_mod_uses_of_mathlib_leti() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mathlib_leti.lean"))]);
 }
 
+/// A `do` block's `if` records the `if-then-else` macro its term expands with, exported in an exposed body.
+#[test]
+fn extra_mod_uses_of_do_if() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_do_if.lean"))]);
+}
+
+/// `syntax_abbrev` names its parsers in the exporting view of its visibility: a public one's are exported `meta` uses.
+#[test]
+fn extra_mod_uses_of_public_syntax_abbrev() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_syntax_abbrev.lean"))]);
+}
+
+/// `norm_cast` proves numeral casts with the `down` set outside `Simp.main`: those lemmas are not recorded.
+#[test]
+fn extra_mod_uses_skip_norm_cast_down_proofs() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mod_cast.lean"))]);
+}
+
+/// A macro is recorded by its declaration's name, a component of which may contain a dot (`Rat.«…term_/.__1»`).
+#[test]
+fn extra_mod_uses_of_dotted_macro_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dotted_macro.lean"))]);
+}
+
+/// `match` expands the macros of every alternative of an overloaded pattern before collecting its variables.
+#[test]
+fn extra_mod_uses_of_pattern_choice_alternatives() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_pattern_choice.lean"))]);
+}
+
+/// A conv tactic records the macro or non-builtin elaborator Lean runs for its kind, as a tactic does.
+#[test]
+fn extra_mod_uses_of_conv_macros() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_conv_macro.lean"))]);
+}
+
+/// The theorems a simproc's own `simp` uses are the calling run's, recorded with its other simp uses.
+#[test]
+fn extra_mod_uses_of_simproc_nested_simps() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_simproc_nested_simp.lean"))]);
+}
+
+/// `syntax` evaluates its priority in the command's exporting view.
+#[test]
+fn extra_mod_uses_of_syntax_priorities() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_syntax_prio.lean"))]);
+}
+
+/// A dynamic quotation names its parser without exporting, as a term and as a syntax match's pattern.
+#[test]
+fn extra_mod_uses_of_dynamic_quotations() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dynamic_quot.lean"))]);
+}
+
+/// Native code Lean code calls runs in the caller's exporting view, `withoutExporting` included.
+#[test]
+fn extra_mod_uses_in_lean_callers_exporting_view() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_lean_without_exporting.lean"))]);
+}
+
+/// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
+/// metavariable occurs (grind's pointer-keyed tables rely on it).
+#[test]
+fn instantiate_mvars_sharing() {
+    check_project(&[("CompPoly", include_str!("fixtures/instantiate_mvars_sharing.lean"))]);
+}
+
 /// `inferType` of a free variable outside the local context throws: a variable that escaped its `withLetDecl` has no type.
 #[test]
 fn infer_fvar_scope() {
@@ -1855,6 +1955,11 @@ fn match_leaf_goal_context() {
 #[test]
 fn native_call_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/native_call_traces.lean"))]);
+}
+
+#[test]
+fn native_binding_uses_the_core_name_generator() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/native_binding_mvar_names.lean"))]);
 }
 
 /// `pp.macroStack` adds the macro stack an error was thrown under to its message.

@@ -41,6 +41,7 @@ EStateM.Result as StateResult
 Lean.Meta.Match.MatcherInfo as MatcherInfo
 Lean.LBool
 Lean.NameGenerator
+Lean.Compiler.LCNF.CompilerM.State as CompilerMState
 _private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickResult as QuickResult
 Lean.Meta.Config as MetaConfig
 Lean.Meta.ConfigWithKey as MetaConfigWithKey
@@ -68,3 +69,7 @@ Lean.Meta.Simp.SimprocEntry
 Lean.Meta.Simp.Simprocs
 Lean.Meta.InstanceEntry
 Lean.Meta.Instances
+Leap.FrameSpec as FrameSpec
+Leap.Out as FrameOut
+EST.Out as EstOut
+Except

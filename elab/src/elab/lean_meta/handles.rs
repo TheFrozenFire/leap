@@ -190,6 +190,9 @@ pub struct Handles {
     pub fvar_decl: FxHashMap<u32, Obj>,
     pub mvar_name: FxHashMap<u32, O>,
     pub mvar_of: FxHashMap<NameKey, u32>,
+    /// Whether the declaration's synchronizations took up a value Lean code assigned to a metavariable: until one
+    /// has, no term Lean code instantiates can hold a value of its own whose identity Lean's `instantiateMVars` keeps.
+    pub lean_assigned_values: bool,
     pub lmvar_name: FxHashMap<u32, O>,
     pub lmvar_of: FxHashMap<NameKey, u32>,
     /// The engine's universe metavariables in the order the running Lean task first named them, and those it named.
@@ -323,6 +326,7 @@ impl Handles {
         crate::shared::clear_map(&mut self.fvar_decl);
         crate::shared::clear_map(&mut self.mvar_name);
         crate::shared::clear_map(&mut self.mvar_of);
+        self.lean_assigned_values = false;
         crate::shared::clear_map(&mut self.lmvar_name);
         crate::shared::clear_map(&mut self.lmvar_of);
         crate::shared::clear_vec(&mut self.lmvar_log);
@@ -812,6 +816,17 @@ impl Handles {
     /// Whether `name` is the name the engine gave its metavariable `i`.
     pub fn generated_mvar_name(&self, i: u32, name: Ref) -> bool {
         self.generated_names[1].get(&i).is_some_and(|&o| unsafe { lean_rt::name::name_eq(Ref::from_raw(o), name) })
+    }
+
+    /// Name a metavariable created by Lean's `MkBinding` from its caller's name generator.
+    pub(super) fn binding_mvar_name(&mut self, i: u32, name: O) {
+        assert!(!self.mvar_name.contains_key(&i));
+        self.variable_names.0.push(unsafe { Obj::from_raw(name) });
+        self.mvar_name.insert(i, name);
+        let prev = self.mvar_of.insert(NameKey(name), i);
+        self.renamed.push(name, prev, i, false);
+        self.retired.remove(&NameKey(name));
+        if prev.is_some() { self.release_conversions(); }
     }
 }
 

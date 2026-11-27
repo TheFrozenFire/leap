@@ -68,7 +68,7 @@ pub(crate) unsafe fn decode_name_temp(p: *const u8) -> O {
 
 /// Whether [`encode_name`]'s bytes at `p` are `name`. Components arrive in root-first order, while Lean names link
 /// toward the root: short names are read inline, then compared in Lean's order.
-unsafe fn encoded_is(p: *const u8, mut name: O) -> bool {
+pub(crate) unsafe fn encoded_is(p: *const u8, mut name: O) -> bool {
     unsafe {
         let count = u32::from_le(p.cast::<u32>().read_unaligned());
         let mut p = p.add(4);
@@ -741,6 +741,18 @@ impl<H: Host> Rt<H> {
                 *slot = n.direct as u64;
             }
             f
+        }
+    }
+
+    /// The function named `name` (borrowed, in memory that may be unmapped later), registered under a copy of the name
+    /// if it is new.
+    pub(crate) fn fun_of_name_in_region(&mut self, name: O) -> u32 {
+        match self.find(name) {
+            Some(f) => f,
+            None => {
+                let encoded = encode_name(name);
+                self.fun_id(unsafe { decode_name(encoded.as_ptr()) })
+            }
         }
     }
 

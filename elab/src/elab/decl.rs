@@ -333,12 +333,7 @@ impl<C: Core> Elab<C> {
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
         let start = self.realization_start();
-        // Its records are the module's, as its constants are: in the engine and among the command's effects.
-        let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
-        let entries_layer = self.effects.entries.enter_layer(crate::record::MODULE_LAYER);
         let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(key, realize)));
-        self.effects.entries.leave_layer(entries_layer);
-        self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
@@ -359,7 +354,7 @@ impl<C: Core> Elab<C> {
         // The memoized realization replayed here: one a branch the environment left made is the module's again,
         // whether a Lean caller or the native elaborator asked.
         for &n in replayed.iter().flat_map(|made| made.iter()) {
-            self.restore_realization(n);
+            self.restore_held_realization(n);
         }
         r
     }
@@ -872,7 +867,10 @@ impl<C: Core> Elab<C> {
                     self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
                 } else {
                     let (simp, depth) = (self.m.n("simp"), self.scopes.len());
-                    if !self.m.erase_simp(simp, decl, depth) {
+                    if self.m.erase_simp(simp, decl, depth) {
+                        // Lean code's `getSimpTheorems` reads the extension state the attribute's `erase` modifies.
+                        self.lean_meta_erase_local_simp(simp, decl)?;
+                    } else {
                         let key = self.m.st_ref().names.display(decl);
                         self.log_at(ident, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
                     }
@@ -1522,7 +1520,8 @@ impl<C: Core> Elab<C> {
         // `.auxDecl` (a tactic may apply it to a recursive goal). The parameters come after it, introduced again from the header (Lean's
         // `forallBoundedTelescope` with `cleanupAnnotations`), so that a parameter of the same name shadows it and
         // the value's binders have no `optParam`/`autoParam` annotations.
-        let (fun_local, body_lctx) = {
+        let proof_info = (fork && self.info.enabled).then(|| self.info.trees.len());
+        let (fun_local, fun_lctx, body_lctx) = {
             let short = self.decl_short;
             let t = self.m.instantiate_mvars(header);
             let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
@@ -1548,7 +1547,7 @@ impl<C: Core> Elab<C> {
                 self.add_local_var_info(id, x);
             }
             bfvars = xs;
-            (f, (clean != body_lctx).then_some(body_lctx))
+            (f, body_lctx, (clean != body_lctx).then_some(body_lctx))
         };
         // Under `Elab.async` the theorem's body is elaborated and added in a task (`elabAsync`), whose messages the
         // command reports after its own (attributes are applied on the main branch). The task's exception is among
@@ -1657,7 +1656,7 @@ impl<C: Core> Elab<C> {
             };
             this.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
         };
-        if let Some((lparams, ty)) = signature {
+        let result = if let Some((lparams, ty)) = signature {
             self.in_task_log(|me| rest(me).and_then(|mut proof| {
                 // `commitConst` requires the proof declaration to agree with the main branch's signature.
                 if proof.lparams != lparams {
@@ -1670,6 +1669,21 @@ impl<C: Core> Elab<C> {
                 }
                 proof.ty = ty;
                 proof.lparams = lparams;
+                if proof_info.is_some() {
+                    use super::info_tree::{Context, Elaborator, Made, Tree};
+                    // `addPreDefInfo`: the constant's binder is part of the proof branch.
+                    let levels: Vec<_> = proof.lparams.iter().map(|&n| me.m.st().lv.param(n)).collect();
+                    let term = me.m.st().cnst(decl_name, &levels);
+                    let selection = me.pre_def_ref(decl);
+                    let Made::Node(binder) = me.mk_term_info(Elaborator::Anonymous, &selection, term, None, None, true)
+                        else { unreachable!("a constant binder is not postponed") };
+                    me.info.trees.push(Tree::Context(Context::Command, Box::new(Tree::Node(binder, Vec::new()))));
+                    // `finishElab` also records the auxiliary local used for recursive references.
+                    if let Some(local) = fun_local {
+                        let term = me.m.st().fvar(local);
+                        me.add_term_info(decl_id, term, None, Some(fun_lctx), Elaborator::Anonymous, true);
+                    }
+                }
                 Ok(proof)
             }).or_else(|ex| {
                 me.log_exception(&ex)?;
@@ -1677,7 +1691,14 @@ impl<C: Core> Elab<C> {
             }))
         } else {
             rest(self)
+        };
+        if let Some(start) = proof_info {
+            use super::info_tree::{Context, Info, Tree};
+            let children = self.info.trees.split_off(start);
+            let body = Tree::Node(Info::AsyncBody { stx: val.clone() }, children);
+            self.info.trees.push(Tree::Context(Context::Command, Box::new(body)));
         }
+        result
     }
 
     /// `pushMain` checks a theorem's type once its body and section variables have been elaborated.

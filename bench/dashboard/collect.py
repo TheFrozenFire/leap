@@ -251,6 +251,34 @@ def deps(out):
             'commitTime': commit_time(sha), 'parts': parts}
 
 
+def lean_core_records(parts, seen):
+    """Declaration and IR compatibility on own imports, per package in each completed core or lean part.
+
+    The lane's owner map includes root modules and assigns LeanExport to Lean. The denominator is every module
+    the part planned. IR comparison can return true with proven renames in irDifference, or no verdict at all.
+    """
+    for when, run, part, revision in parts:
+        key = f'{run}/{part}'
+        if part not in ('core', 'lean') or ('lean-core', key) in seen:
+            continue
+        directory = SCRATCH / 'validate-deps' / run / part
+        owners = json.loads(text(directory / 'owners.json') or '{}')
+        rows = closure_board.statuses(directory / 'status.jsonl')
+        if not owners or owners.keys() != rows.keys():
+            continue
+        packages = {}
+        for module, owner in owners.items():
+            row = rows[module]
+            counts = packages.setdefault(owner, {'total': 0, 'declarations': 0, 'ir': 0, 'irMeasured': 0})
+            own_imports = row['status'] == 'built' and row.get('onStandIns') is False
+            ir = row.get('irCompatible')
+            counts['total'] += 1
+            counts['declarations'] += own_imports and row.get('compatible') is True
+            counts['ir'] += own_imports and ir is True
+            counts['irMeasured'] += type(ir) is bool
+        yield {'source': 'lean-core', 'run': key, 'time': when, 'revision': revision, 'packages': packages}
+
+
 def lean_tests(out):
     sha = text(out / 'revision').strip()
     rows = table(text(out / 'board.md')).get('', {})
@@ -433,6 +461,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         records = [json.loads(l) for l in text(HISTORY).splitlines() if l.strip()]
         seen = {(r['source'], r['run']) for r in records}
+        completed_parts = closure_board.completed_parts()
         with open(HISTORY, 'a') as history:
             for source, d, read in finished_runs():
                 if (source, d.name) in seen:
@@ -441,6 +470,9 @@ def main():
                 history.write(json.dumps(record, sort_keys=True) + '\n')
                 records.append(record)
                 print(f'collected {source} {d.name}')
+            for record in lean_core_records(completed_parts, seen):
+                history.write(json.dumps(record, sort_keys=True) + '\n')
+                records.append(record)
             for record in kernel_proof_records(seen):
                 history.write(json.dumps(record, sort_keys=True) + '\n')
                 records.append(record)
@@ -456,7 +488,7 @@ def main():
         # validation or completed part arrives.
         seen = {(r['source'], r['run']) for r in records}
         events = sorted([(v[0], 'validate', v) for v in closure_board.validations('aeneas')] +
-                        [(p[0], 'part', p) for p in closure_board.completed_parts()])
+                        [(p[0], 'part', p) for p in completed_parts])
         cache, validation, parts, latest = {}, None, [], None
         with open(HISTORY, 'a') as history:
             for when, kind, e in events:
@@ -483,7 +515,8 @@ def main():
             atomic_write(WEBROOT / 'aeneas-e2e.json', json.dumps(
                 {k: c[k] for k in ('validation', 'revision', 'sources', 'roots')}, indent=1) + '\n')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
-        data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e', 'kernel', 'arena', 'leaderboard', 'agents')}
+        data = {s: [r for r in records if r['source'] == s] for s in
+                ('validate', 'deps', 'lean-core', 'tests', 'wall', 'e2e', 'kernel', 'arena', 'leaderboard', 'agents')}
         # Steps in a series that a change of what is measured made, not a change of speed (steps.json).
         data['steps'] = json.loads((HERE / 'steps.json').read_text())
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))

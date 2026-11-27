@@ -1,0 +1,11 @@
+# The Mathlib check's modules (bench/remote/mathlib-check-lane.py), one per line: Mathlib modules whose own build failed
+# in the dependency lane's mathlib boards, blocking many modules of the projects' import closures, and too costly for
+# the landing guard (500 to 1300 modules of Mathlib and its packages each). Each is built with its import closure on
+# own imports over the published toolchain set, for each new main head, on the deps VM.
+Mathlib.Data.List.MinMax
+Mathlib.Data.Finset.Preimage
+Mathlib.Algebra.Algebra.Defs
+Mathlib.Order.SupIndep
+Mathlib.Order.Interval.Finset.Fin
+Mathlib.Data.Set.Card
+Mathlib.Algebra.Algebra.Subalgebra.Lattice

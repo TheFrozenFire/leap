@@ -59,6 +59,7 @@ h3 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
 .tip .row { display: flex; align-items: center; gap: 8px; }
 .tip .row b { font-variant-numeric: tabular-nums; min-width: 56px; }
 .tip .row span:last-child { color: var(--ink-2); }
+.tip .report { max-width: min(300px, 70vw); white-space: normal; overflow-wrap: anywhere; }
 .empty { color: var(--muted); font-size: 12.5px; padding: 24px 0; }
 details.more { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 10px 16px; min-width: 0; }
 details.more > summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
@@ -135,11 +136,12 @@ function niceTicks(lo, hi, n) {
 }
 
 // A line chart over time. rows: [{t, label, values: {key: number}, note: {key: string}}]; series: [{key, name, color}];
+// a row with a report marks a gap in all series and shows the report in its tooltip.
 // every series' line ends in its name and latest value; opt.ref draws a labelled reference value ({value, label});
 // opt.steps marks the times where what is measured changed ([{t, label}], stepsOf).
 function lineChart(parent, rows, series, opt = {}) {
   const box = el('div', { class: 'chart' }, parent);
-  rows = rows.filter(r => inRange(r.t) && series.some(s => r.values[s.key] != null)).sort((a, b) => a.t - b.t);
+  rows = rows.filter(r => inRange(r.t) && (r.report != null || series.some(s => r.values[s.key] != null))).sort((a, b) => a.t - b.t);
   if (!rows.length) { el('div', { class: 'empty' }, box, 'No runs in this range.'); return; }
   const value = opt.value || fmt;
   const W = Math.max(260, box.clientWidth), H = opt.height || 200;
@@ -174,14 +176,27 @@ function lineChart(parent, rows, series, opt = {}) {
   for (let d = first.getTime() + DAY, i = 0; d <= t1; d += DAY, i++) {
     if (!(i % every)) el('svg:text', { x: x(d), y: H - 6, 'text-anchor': 'middle' }, svg, fmtDate(d));
   }
+  for (const r of rows) {
+    if (r.report == null) continue;
+    const px = x(r.t);
+    el('svg:line', { x1: px, x2: px, y1: m.t, y2: H - m.b, stroke: css('--ink-2'), 'stroke-width': 1, 'stroke-dasharray': '3 3' }, svg);
+  }
   const ends = [];
   for (const s of series) {
-    const pts = rows.filter(r => r.values[s.key] != null);
-    if (!pts.length) continue;
-    el('svg:path', { d: pts.map((r, i) => `${i ? 'L' : 'M'}${x(r.t).toFixed(1)},${y(r.values[s.key]).toFixed(1)}`).join(''),
-      fill: 'none', stroke: css(s.color), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
-    if (pts.length < 3) for (const r of pts) el('svg:circle', { cx: x(r.t), cy: y(r.values[s.key]), r: 3, fill: css(s.color) }, svg);
-    const last = pts[pts.length - 1];
+    const segments = [[]];
+    for (const r of rows) {
+      if (r.report != null) segments.push([]);
+      else if (r.values[s.key] != null) segments.at(-1).push(r);
+    }
+    const last = segments.flat().at(-1);
+    if (!last) continue;
+    for (const pts of segments) {
+      if (!pts.length) continue;
+      const path = el('svg:path', { d: pts.map((r, i) => `${i ? 'L' : 'M'}${x(r.t).toFixed(1)},${y(r.values[s.key]).toFixed(1)}`).join(''),
+        fill: 'none', stroke: css(s.color), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+      if (s.dash) path.setAttribute('stroke-dasharray', s.dash);
+      if (pts.length < 3) for (const r of pts) el('svg:circle', { cx: x(r.t), cy: y(r.values[s.key]), r: 3, fill: css(s.color) }, svg);
+    }
     el('svg:circle', { cx: x(last.t), cy: y(last.values[s.key]), r: 4, fill: css(s.color), stroke: css('--surface'), 'stroke-width': 2 }, svg);
     ends.push({ y: y(last.values[s.key]), name: s.name, v: last.values[s.key] });
   }
@@ -209,6 +224,7 @@ function lineChart(parent, rows, series, opt = {}) {
       el('b', {}, row, value(r.values[s.key]));
       el('span', {}, row, s.name + (r.note && r.note[s.key] ? ` (${r.note[s.key]})` : ''));
     }
+    if (r.report != null) el('div', { class: 'report' }, tip, r.report);
     tip.style.display = 'block';
     const bw = box.clientWidth;
     tip.style.left = (px + 12 + tip.offsetWidth > bw ? Math.max(0, px - 12 - tip.offsetWidth) : px + 12) + 'px';
@@ -345,41 +361,42 @@ function render() {
     note: Object.fromEntries(PS.map(s => { const f = r.files[s.key]; return [s.key, f ? `${f.compatible}/${f.all}` : '']; })) })),
     PS, { min: 0, max: 100, value: pct, tick: v => v + '%' });
 
-  c = card(cov, 'Lean core and Mathlib', 'Share of each package\'s modules built on own imports and compatible with stock.');
-  const ls = [{ key: 'init', name: 'Init', color: '--s1' }, { key: 'std', name: 'Std', color: '--s2' }, { key: 'lean', name: 'Lean', color: '--s3' }, { key: 'mathlib', name: 'Mathlib', color: '--s4' }];
-  lineChart(c, [...DATA.e2e.map(r => ({ ...at(r), values: Object.fromEntries(CORE.map(k => [k, r.packages[k] && share([r.packages[k].compatible, r.packages[k].total])])),
-      note: Object.fromEntries(CORE.map(k => [k, r.packages[k] ? `${r.packages[k].compatible}/${r.packages[k].total}` : ''])) })),
-    ...S.mathlib.map(p => ({ ...p, values: { mathlib: 100 * p.v / p.n }, note: { mathlib: `${fmt(p.v)}/${fmt(p.n)}` } }))],
-    ls, { min: 0, max: 100, value: pct, tick: v => v + '%' });
+  const coverage = { min: 0, max: 100, value: pct, tick: v => v + '%' };
+  c = card(cov, 'Mathlib', 'Share of modules built on own imports and compatible with stock.');
+  lineChart(c, S.mathlib.map(p => ({ ...p, values: { mathlib: 100 * p.v / p.n }, note: { mathlib: `${fmt(p.v)}/${fmt(p.n)}` } })),
+    [{ key: 'mathlib', name: 'Mathlib', color: '--s4' }], coverage);
+
+  c = card(cov, 'Lean core compatibility', 'Share of each package’s modules built on own imports and matching stock. IR appears for runs with recorded verdicts.', true);
+  const coreGrid = el('div', { class: 'grid' }, c);
+  const verdicts = [{ key: 'declarations', name: 'Declarations', color: '--s1' },
+    { key: 'ir', name: 'IR', color: '--s2', dash: '5 3' }];
+  for (const [key, name] of [['init', 'Init'], ['std', 'Std'], ['lean', 'Lean'], ['lake', 'Lake']]) {
+    const panel = card(coreGrid, name);
+    const rows = (DATA['lean-core'] || []).filter(r => r.packages[key]).map(r => {
+      const { declarations, ir, irMeasured, total } = r.packages[key];
+      const unmeasured = total - irMeasured;
+      return { ...at(r), values: { declarations: share([declarations, total]), ir: irMeasured ? share([ir, total]) : null },
+        note: { declarations: `${declarations}/${total}`, ir: `${ir}/${total}${unmeasured ? `, ${unmeasured} unmeasured` : ''}` } };
+    });
+    lineChart(panel, rows, verdicts, { ...coverage, label: `${name} declaration and IR compatibility` });
+  }
 
   c = card(cov, 'Lean test suite', 'Share of the tests stock passes that pass on leap.');
   const ts = [{ key: 'elab', name: 'elab', color: '--s1' }, { key: 'elab_fail', name: 'elab_fail', color: '--s2' }];
   lineChart(c, DATA.tests.filter(r => Object.keys(r.dirs).length).map(r => ({ ...at(r), values: Object.fromEntries(ts.map(s => [s.key, share(r.dirs[s.key] && r.dirs[s.key].pass)])),
     note: Object.fromEntries(ts.map(s => [s.key, r.dirs[s.key] ? r.dirs[s.key].pass.join('/') : ''])) })), ts, { min: 0, max: 100, value: pct, tick: v => v + '%' });
 
-  c = card(cov, 'Self-hosted toolchain', 'Reported, not gated.');
-  const selfhost = DATA.validate.filter(r => r.selfhost && inRange(Date.parse(r.time))).reverse();
-  if (!selfhost.length) {
-    el('div', { class: 'empty' }, c, 'No self-hosted runs in this range.');
-  } else {
-    const box = el('div', { class: 'scroll', style: 'max-height: 200px' }, c);
-    const table = el('table', {}, box), header = el('tr', {}, el('thead', {}, table));
-    el('th', { scope: 'col' }, header, 'Validation');
-    el('th', { scope: 'col', class: 'n' }, header, 'Lean tests passed');
-    el('th', { scope: 'col', class: 'n' }, header, 'Core guards compatible');
-    const body = el('tbody', {}, table);
-    for (const r of selfhost) {
-      const row = el('tr', {}, body), { report, tests, core } = r.selfhost;
-      const run = el('td', {}, row, fmtTime(Date.parse(r.time)) + ' ');
-      el('code', { class: 'mono', title: r.revision }, run, short(r));
-      if ('report' in r.selfhost) {
-        el('td', { colspan: 2 }, row, report);
-      } else {
-        el('td', { class: 'n' }, row, `${fmt(tests.pass)} / ${fmt(tests.total)}`);
-        el('td', { class: 'n' }, row, `${fmt(core.compatible)} / ${fmt(core.expected)}`);
-      }
-    }
-  }
+  c = card(cov, 'Self-hosted toolchain', 'Gated.');
+  const selfhost = DATA.validate.filter(r => r.selfhost).map(r => {
+    const { report, tests, core } = r.selfhost;
+    if (report != null) return { ...at(r), values: {}, report };
+    const sample = [tests.pass, tests.total], guards = [core.compatible, core.expected];
+    return { ...at(r), values: { tests: share(sample), core: share(guards) },
+      note: { tests: sample.join('/'), core: guards.join('/') } };
+  });
+  lineChart(c, selfhost, [{ key: 'tests', name: 'Lean test sample', color: '--s1' },
+    { key: 'core', name: 'Core guards', color: '--s2' }],
+    { min: 0, max: 100, value: pct, tick: v => v + '%', label: 'Self-hosted toolchain coverage' });
 
   more(cov, 'Declaration boards', boards => {
   const c = card(boards, 'Term-elab and verification boards', 'Share of the corpus lines that pass.');
@@ -458,34 +475,30 @@ function render() {
 
   // Lean Kernel Arena, Mathlib: leap-kernel's daily run against the arena leaderboard's published figures, each
   // leaderboard figure holding until the leaderboard changes it.
-  const LB = [{ key: 'nano-lean', name: 'nano-lean (leaderboard)', color: '--s2' }, { key: 'con-ron', name: 'con-ron (leaderboard)', color: '--s3' },
-    { key: 'official', name: 'stock (leaderboard)', color: '--s4' }];
+  const LB = [{ key: 'nano-lean', name: 'nano-lean (leaderboard)', color: '--s2' }, { key: 'con-ron', name: 'con-ron (leaderboard)', color: '--s3' }];
   const AC = [{ key: 'leap-kernel', name: 'leap-kernel', color: '--s1' }, ...LB];
-  const minutes = n => n / 6e9 / 60;
-  const said = x => x.exit === 1 ? 'rejects' : x.exit === 2 ? 'declines' : `exits with ${x.exit} on`;
   const arenaRows = [];
   let board = null;
   for (const r of [...(DATA.arena || []), ...(DATA.leaderboard || [])].sort((a, b) => a.time < b.time ? -1 : 1)) {
     if (r.source === 'leaderboard') board = r.checkers;
+    const stock = board?.official?.status === 'accepted' ? board.official.instructions : null;
+    if (!stock) continue;
     const row = { ...at(r), values: {}, note: {} };
-    if (r.source === 'arena') {
-      row.values['leap-kernel'] = r.exit === 0 ? r.instructions : null;
-      row.note['leap-kernel'] = r.exit === 0 ? `${fmt(r.wall)} s wall, ${fmt(r.maxRssKiB / 2 ** 20, 1)} GiB peak` : said(r);
+    if (r.source === 'arena' && r.exit === 0 && r.instructions) {
+      row.values['leap-kernel'] = stock / r.instructions;
+      row.note['leap-kernel'] = `${fmt(r.wall)} s wall, ${fmt(r.maxRssKiB / 2 ** 20, 1)} GiB peak`;
     }
     for (const s of LB) {
-      const x = board && board[s.key];
-      if (x && x.status === 'accepted') { row.values[s.key] = x.instructions; row.note[s.key] = `measured ${x.date.slice(0, 10)}`; }
+      const x = board[s.key];
+      if (x?.status === 'accepted' && x.instructions) {
+        row.values[s.key] = stock / x.instructions;
+        row.note[s.key] = `measured ${x.date.slice(0, 10)}`;
+      }
     }
     arenaRows.push(row);
   }
-  const la = (DATA.arena || []).slice(-1)[0];
-  c = card(kg, 'Kernel Arena, Mathlib: virtual time (minutes)', 'User instructions at 6.0 G per second, four checking threads: leap-kernel measured daily on a pool VM, the others the arena leaderboard\'s' + (la ? `; input sha256 ${la.input.slice(0, 12)}…` : '') + '.');
-  lineChart(c, arenaRows.map(r => ({ ...r, values: Object.fromEntries(Object.entries(r.values).map(([k, v]) => [k, v == null ? null : minutes(v)])) })),
-    AC, { min: 0, value: v => fmt(v, v < 10 ? 2 : 1) });
-  if (la && la.exit !== 0) el('p', { class: 'sub' }, c, `leap-kernel ${said(la)} this export: ${(la.output || '').split('\n')[0].slice(0, 160)}`);
   c = card(kg, 'Kernel Arena, Mathlib: stock ÷ checker', 'Stock\'s instructions on the arena leaderboard over each checker\'s; higher is faster.');
-  lineChart(c, arenaRows.map(r => ({ ...r, values: Object.fromEntries(AC.slice(0, 3).map(s => [s.key, r.values[s.key] && r.values.official ? r.values.official / r.values[s.key] : null])) })),
-    AC.slice(0, 3), ratio);
+  lineChart(c, arenaRows, AC, ratio);
 
   // Agents: model time over wall time, the share of time agents spend generating or writing, per team and hour.
   const ag = document.getElementById('agents-grid'); ag.replaceChildren();
