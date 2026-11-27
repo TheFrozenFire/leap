@@ -75,7 +75,9 @@ pub(super) fn drop_unseen<C: Core>(rt: &mut Rt<H<C>>, env: O, scope: Discard) ->
     let dropped = |layer: RecordLayer| layers.iter().any(|&(l, _)| l == layer);
     let e = rt.elab();
     e.effects.entries.drop_layers(&dropped);
+    e.new_entries.drop_layers(&dropped);
     e.m.drop_record_layers(&dropped);
+    e.drop_aux_registration_layers(&dropped);
     e.drop_scope_layers(&dropped);
     e.drop_syntax_layers(&dropped)?;
     let module = e.m.st_ref().names.display(e.module).to_string();

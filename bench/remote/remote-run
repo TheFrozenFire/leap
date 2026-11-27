@@ -44,6 +44,10 @@ fi
 if [ "$role" = worker-xl ] && [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && { [ "$3" = mathlib ] || [ "$3" = compstark-deps ]; }; then
   role=deps
 fi
+# The Mathlib check of each main head (mathlib-check-lane.py) takes the deps VM too.
+if [ "$role" = worker-xl ] && [ "${1##*/}" = mathlib-check.sh ]; then
+  role=deps
+fi
 sha=$(git -C "$top" rev-parse HEAD)
 key=$(echo "$top" | sha256sum | cut -c1-16)
 

@@ -290,6 +290,12 @@ fn auto_try_message_goal() {
     check_project(&[("CompPoly", include_str!("fixtures/auto_try_message_goal.lean"))]);
 }
 
+/// The proof of an async theorem records the body and its binders under `AsyncBodyInfo`.
+#[test]
+fn async_proof_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/async_proof_info.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]
@@ -1276,11 +1282,13 @@ fn statuses(out: &std::path::Path, stderr: &str) -> Vec<String> {
     let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap();
     status.lines().map(|line| {
         let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let module = row["module"].as_str().unwrap();
         assert_eq!(row["status"], "built", "{status}\n{stderr}");
         assert_eq!(row["onStandIns"], false, "{status}\n{stderr}");
-        assert_eq!(row["compatible"], true, "{status}\n{stderr}");
+        assert_eq!(row["compatible"], true, "{status}\n{}\n{stderr}",
+            std::fs::read_to_string(out.join(format!("{module}.diff.json"))).unwrap_or_default());
         assert_ne!(row["standIn"], true, "{status}\n{stderr}");
-        row["module"].as_str().unwrap().to_owned()
+        module.to_owned()
     }).collect()
 }
 
@@ -1482,6 +1490,12 @@ fn norm_cast_replaces_defeq_hypotheses_in_place() {
 #[test]
 fn simp_local_thm_after_defeq_replace() {
     check_project(&[("CompPoly", include_str!("fixtures/simp_local_thm_after_defeq_replace.lean"))]);
+}
+
+/// An erased simp theorem is out of the set Lean code's simp calls use.
+#[test]
+fn simp_erase_reaches_lean_state() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_erase_lean_state.lean"))]);
 }
 
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
@@ -1851,6 +1865,13 @@ fn extra_mod_uses_of_mathlib_leti() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mathlib_leti.lean"))]);
 }
 
+/// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
+/// metavariable occurs (grind's pointer-keyed tables rely on it).
+#[test]
+fn instantiate_mvars_sharing() {
+    check_project(&[("CompPoly", include_str!("fixtures/instantiate_mvars_sharing.lean"))]);
+}
+
 /// `inferType` of a free variable outside the local context throws: a variable that escaped its `withLetDecl` has no type.
 #[test]
 fn infer_fvar_scope() {
@@ -1867,6 +1888,11 @@ fn match_leaf_goal_context() {
 #[test]
 fn native_call_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/native_call_traces.lean"))]);
+}
+
+#[test]
+fn native_binding_uses_the_core_name_generator() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/native_binding_mvar_names.lean"))]);
 }
 
 /// `pp.macroStack` adds the macro stack an error was thrown under to its message.
