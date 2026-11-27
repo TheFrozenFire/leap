@@ -2316,15 +2316,22 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
     env::lifetimes::plan(&mut meta.rt, e, targets);
 }
 
-/// Keep the planned import graph shared when build lanes add their own module views.
 /// This process's file mappings (images, artifacts' regions, libraries), by address.
 fn file_mappings() -> Vec<(usize, usize)> {
-    let mut files: Vec<(usize, usize)> = std::fs::read_to_string("/proc/self/maps").expect("this process's mappings").lines()
-        .filter(|l| l.split_whitespace().nth(5).is_some_and(|p| p.starts_with('/')))
-        .map(|l| {
-            let (a, b) = l.split_whitespace().next().expect("a mapping's range").split_once('-').expect("a mapping's range");
-            (usize::from_str_radix(a, 16).expect("a mapping's start"), usize::from_str_radix(b, 16).expect("a mapping's end"))
-        }).collect();
+    parse_file_mappings(&std::fs::read("/proc/self/maps").expect("this process's mappings"))
+}
+
+/// The file mappings of a `/proc/PID/maps` listing, sorted: its lines are `START-END PERMS OFFSET DEV INODE [PATH]`, a
+/// file's path starting with `/`. A zygote reads its listing before each absorb, so the lines are parsed as bytes.
+fn parse_file_mappings(maps: &[u8]) -> Vec<(usize, usize)> {
+    let hex = |field: &[u8]| field.iter().fold(0usize, |n, &c| n << 4 | (c as char).to_digit(16).expect("a mapping's address") as usize);
+    let mut files: Vec<(usize, usize)> = maps.split(|&c| c == b'\n').filter(|l| !l.is_empty()).filter_map(|l| {
+        let mut fields = l.split(|&c| c == b' ').filter(|f| !f.is_empty());
+        let range = fields.next().expect("a mapping's range");
+        fields.nth(4).filter(|path| path[0] == b'/')?;
+        let dash = range.iter().position(|&c| c == b'-').expect("a mapping's range");
+        Some((hex(&range[..dash]), hex(&range[dash + 1..])))
+    }).collect();
     files.sort_unstable();
     files
 }
@@ -2332,6 +2339,18 @@ fn file_mappings() -> Vec<(usize, usize)> {
 fn in_ranges(ranges: &[(usize, usize)], a: usize) -> bool {
     let i = ranges.partition_point(|r| r.0 <= a);
     i > 0 && a < ranges[i - 1].1
+}
+
+#[test]
+fn file_mappings_are_the_listing_lines_with_a_path() {
+    let maps = b"7f00a0000000-7f00a0021000 rw-p 00000000 00:00 0 \n\
+        5600c3e00000-5600c3e2a000 r--p 00000000 fd:01 1314983                    /usr/bin/leap-elab\n\
+        7f00b0000000-7f00b0400000 r--s 00010000 fd:01 99                         /home/agent/a b/x.olean\n\
+        7ffd1c3f0000-7ffd1c411000 rw-p 00000000 00:00 0                          [stack]\n\
+        7f00c0000000-7f00c0001000 rw-s 00000000 00:01 7                          /memfd:region (deleted)\n";
+    assert_eq!(parse_file_mappings(maps), vec![(0x5600c3e00000, 0x5600c3e2a000), (0x7f00b0000000, 0x7f00b0400000), (0x7f00c0000000, 0x7f00c0001000)]);
+    let own = file_mappings();
+    assert!(!own.is_empty() && own.windows(2).all(|w| w[0] <= w[1]));
 }
 
 thread_local! {
