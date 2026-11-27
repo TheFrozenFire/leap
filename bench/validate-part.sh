@@ -220,8 +220,30 @@ PY
       mkdir "$tmp"
       trap 'rm -rf "$tmp"' EXIT
       trap 'exit 143' TERM INT HUP
-      (cd "$tree/elab" && TMPDIR=$tmp cargo test --release --test checkpoints --target-dir target/fixtures -- ${1:+--exact} "$@") \
-        > "$out/fixtures.log" 2>&1 || true
+      # Stock's exports of the fixture modules are the references the fixtures are compared with: a test whose export
+      # the shared data lacks fails and records it (LEAP_FIXTURE_STOCK_REQUESTS); fixture-stock.py makes those in the
+      # shared data for this run and in OUT/fixture-stock for the lane to publish, and the tests run again, until no
+      # test asks for one more (a test can ask anew past a first build).
+      requests=$d/stock-requests.jsonl
+      : > "$out/fixtures.log"
+      : > "$requests"
+      suite() {
+        (cd "$tree/elab" && LEAP_FIXTURE_STOCK_REQUESTS=$requests TMPDIR=$tmp cargo test --release --test checkpoints \
+          --target-dir target/fixtures -- "$@") >> "$out/fixtures.log" 2>&1 || true
+      }
+      suite ${1:+--exact} "$@"
+      seen=0
+      for round in 1 2 3; do
+        new=$(tail -n +$((seen + 1)) "$requests")
+        seen=$(wc -l < "$requests")
+        [ -n "$new" ] || break
+        python3 -B "$tree/bench/file-build/fixture-stock.py" "$requests" "$s/fixture-stock" >> "$d/stock.log" 2>&1 || true
+        mkdir -p "$out/fixture-stock"
+        echo "$new" | python3 -c 'import json, sys; [print(json.loads(l)["key"]) for l in sys.stdin]' | sort -u |
+          while read -r key; do [ ! -d "$s/fixture-stock/$key" ] || cp -a "$s/fixture-stock/$key" "$out/fixture-stock/"; done
+        mapfile -t again < <(echo "$new" | python3 -c 'import json, sys; [print(json.loads(l)["test"]) for l in sys.stdin]' | sort -u)
+        suite --exact "${again[@]}"
+      done
       python3 - "$out/fixtures.log" "$d" <<'EOF'
 # libtest's output: each test's line (`test NAME ... ok` or FAILED), then a failed test's captured output under
 # `---- NAME stdout ----`, up to the next such header or the list of failures.
