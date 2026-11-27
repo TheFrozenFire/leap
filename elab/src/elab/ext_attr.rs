@@ -18,7 +18,6 @@ impl<C: Core> Elab<C> {
         let attr = inst.arg(1);
         let iff = attr.arg(1).nargs() == 0;
         let flat = attr.arg(2).nargs() == 0;
-        let prio = if attr.arg(3).nargs() > 0 { self.priority(&attr.arg(3).arg(0))? } else { 1000 };
         let decl = if self.m.info().structures.contains_key(&decl) {
             self.realize_structure_ext(decl, flat)?
         } else if !flat {
@@ -51,6 +50,13 @@ impl<C: Core> Elab<C> {
         self.m.exit_depth();
         self.m.restore(s);
         let keys = r?;
+        // `evalPrio (prio.getD (← `(prio| default)))`: `default` is a macro too.
+        let prio = if attr.arg(3).nargs() > 0 {
+            attr.arg(3).arg(0)
+        } else {
+            Syntax::node(self.m.n("prioDefault"), vec![Syntax::atom("default")])
+        };
+        let prio = self.priority(&prio)?;
         let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
         let rec = crate::record::Record::Ext { name: decl, priority: prio, keys: keys.iter().map(|&k| self.key_string(k)).collect::<R<_>>()?, scope };
         // `extExtension.add entry kind`: a local theorem is the scope's until it ends, in Lean's environment too;
