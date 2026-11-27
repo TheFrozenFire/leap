@@ -1,0 +1,234 @@
+//! `leap`, the command line that replaces Lake's (ideas/leap-build.md): this binary run under the name `leap`.
+//!
+//! - `leap build [TARGET…]`: the targets (the root package's default targets when none is named) and the workspace
+//!   modules they import, as Lake resolves them (`leap-lake-options plan`, Lake's own code), built from source over the
+//!   toolchain's base dependency set with no stock input (`build --plan`). The modules' messages print as Lake prints
+//!   them; the exit status is 1 when a module failed. An executable target also gets its file, which runs
+//!   `leap exe NAME` in the workspace with its arguments.
+//! - `leap exe NAME [ARG…]`: executable NAME's root built and its `main` run with ARG… (`--run-main`): the program's
+//!   output, then its exit status.
+//! - `leap lean FILE`: the workspace module whose source is FILE built, its messages printed.
+//!
+//! `-d DIR` before the command names the workspace's directory, the current directory otherwise. The toolchain is
+//! leap's ([`TOOLCHAIN`]), installed by elan, as Lake's is the one it comes with; its base dependency set (Lean core,
+//! built by leap) is `~/.cache/leap/toolchains/NAME`, NAME the toolchain's directory name under elan's.
+use crate::build::plan::Plan;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// The Lean toolchain leap builds with (`artifact`'s Lean version).
+const TOOLCHAIN: &str = "leanprover/lean4:v4.35.0";
+
+pub fn main(args: &[String]) -> i32 {
+    let (workspace, args) = match args {
+        [d, dir, rest @ ..] if d == "-d" => (PathBuf::from(dir), rest),
+        rest => (std::env::current_dir().expect("the current directory"), rest),
+    };
+    let workspace = std::path::absolute(&workspace).expect("the workspace's directory");
+    let ws = Workspace::new(workspace);
+    match args {
+        [cmd, rest @ ..] if cmd == "build" => {
+            // Lake's options for its own output and configuration are not ours.
+            let targets: Vec<String> = rest.iter().filter(|a| !a.starts_with('-')).cloned().collect();
+            let plan = ws.plan(&targets);
+            let modules = plan_modules(&plan);
+            let out = ws.build(&modules, None);
+            let failed = report(&ws, &plan, &out);
+            if !failed {
+                for exe in plan.targets.iter().filter_map(|t| t.exe.as_ref()) {
+                    ws.launcher(exe, &plan);
+                }
+            }
+            if failed { 1 } else { 0 }
+        }
+        [cmd, name, rest @ ..] if cmd == "exe" => {
+            let plan = ws.plan(std::slice::from_ref(name));
+            let Some(exe) = plan.targets[0].exe.as_ref() else { fail(&format!("`{name}` is not an executable")) };
+            let out = ws.build(&[exe.root.clone()], Some(rest));
+            if report(&ws, &plan, &out) { return 1; }
+            program_exit(&out, &exe.root)
+        }
+        [cmd, file] if cmd == "lean" => {
+            let module = module_of(Path::new(file));
+            let plan = ws.plan(std::slice::from_ref(&module));
+            let out = ws.build(&[module], None);
+            if report(&ws, &plan, &out) { 1 } else { 0 }
+        }
+        _ => fail("expected `build [TARGET…]`, `exe NAME [ARG…]` or `lean FILE`"),
+    }
+}
+
+fn fail(message: &str) -> ! {
+    eprintln!("error: {message}");
+    std::process::exit(1)
+}
+
+/// The module whose source file is `file`, relative to the workspace.
+fn module_of(file: &Path) -> String {
+    let parts: Vec<String> = file.with_extension("").components().filter_map(|c| match c {
+        std::path::Component::Normal(p) => Some(p.to_string_lossy().into_owned()),
+        _ => None,
+    }).collect();
+    parts.join(".")
+}
+
+/// The targets' modules, each once, in the plan's order of targets.
+fn plan_modules(plan: &Plan) -> Vec<String> {
+    let mut seen = rustc_hash::FxHashSet::default();
+    plan.targets.iter().flat_map(|t| &t.modules).filter(|m| seen.insert(m.as_str())).cloned().collect()
+}
+
+struct Workspace {
+    dir: PathBuf,
+    /// The toolchain's installation (elan's directory of it).
+    prefix: PathBuf,
+    /// The toolchain's base dependency set.
+    base: PathBuf,
+    /// leap's own files in the workspace.
+    state: PathBuf,
+}
+
+impl Workspace {
+    fn new(dir: PathBuf) -> Workspace {
+        // elan's directory name of a toolchain (`leanprover/lean4:v4.35.0` is `leanprover--lean4---v4.35.0`).
+        let name = TOOLCHAIN.replace(':', "---").replace('/', "--");
+        let elan = std::env::var_os("ELAN_HOME").map_or_else(|| PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".elan"), PathBuf::from);
+        let prefix = elan.join("toolchains").join(&name);
+        if !prefix.is_dir() { fail(&format!("toolchain {TOOLCHAIN} is not installed at {}", prefix.display())); }
+        let base = crate::elab::lean_meta::cache_dir().join("toolchains").join(&name);
+        if !base.join("modules.txt").is_file() { fail(&format!("no base dependency set for {TOOLCHAIN} at {}", base.display())); }
+        let state = dir.join(".lake/leap");
+        std::fs::create_dir_all(&state).unwrap_or_else(|e| fail(&format!("{}: {e}", state.display())));
+        Workspace { dir, prefix, base, state }
+    }
+
+    /// The build plan of `targets` (`leap-lake-options plan`), written to `.lake/leap/plan.json`.
+    fn plan(&self, targets: &[String]) -> Plan {
+        let path = self.state.join("plan.json");
+        let plan = std::fs::File::create(&path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+        let status = Command::new(crate::build::options::resolver()).current_dir(&self.dir).arg("plan").arg(&self.prefix).args(targets)
+            .stdin(Stdio::null()).stdout(plan).status().expect("run Lake's workspace resolution");
+        if !status.success() { std::process::exit(1); }
+        Plan::load(&path)
+    }
+
+    /// The build of `modules` (with `run_main`, the first one's program run with its arguments), in
+    /// `.lake/leap/build`, its log in `.lake/leap/build.log`.
+    fn build(&self, modules: &[String], run_main: Option<&[String]>) -> PathBuf {
+        let out = self.state.join("build");
+        let log = self.state.join("build.log");
+        let mut build = Command::new(std::env::current_exe().expect("this executable"));
+        build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(&self.base).arg(&out).args(modules);
+        if let Some(args) = run_main { build.arg("--run-main").args(args); }
+        let log_file = std::fs::File::create(&log).unwrap_or_else(|e| fail(&format!("{}: {e}", log.display())));
+        let status = build.current_dir(&self.dir).stdin(Stdio::null()).stdout(log_file.try_clone().expect("the build's log"))
+            .stderr(log_file).status().expect("run the build");
+        if !out.join("status.jsonl").is_file() {
+            fail(&format!("the build ended with {status} before building a module: see {}", log.display()));
+        }
+        out
+    }
+
+    /// The executable `exe`'s file: it runs `leap exe` of the workspace with its arguments.
+    fn launcher(&self, exe: &crate::build::plan::Exe, plan: &Plan) {
+        use std::os::unix::fs::PermissionsExt;
+        let name = plan.targets.iter().find(|t| t.exe.as_ref().is_some_and(|e| e.root == exe.root)).expect("the executable's target").target.clone();
+        let file = self.dir.join(&exe.file);
+        let quote = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
+        // This binary, run as `leap`.
+        let leap = std::env::current_exe().expect("this executable");
+        let script = format!("#!/usr/bin/env bash\nexec -a leap {} -d {} exe {} \"$@\"\n", quote(&leap.display().to_string()),
+            quote(&self.dir.display().to_string()), quote(&name));
+        std::fs::create_dir_all(file.parent().expect("the executable's directory")).expect("create the executable's directory");
+        std::fs::write(&file, script).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("make the executable executable");
+    }
+}
+
+/// Print the build's progress and messages as Lake does (`✔ [i/n] Built M`, `⚠` with its messages, `✖ [i/n] Building
+/// M` and its errors, `SEVERITY: ./FILE:LINE:COL: TEXT`), then its outcome: whether a module failed.
+fn report(ws: &Workspace, plan: &Plan, out: &Path) -> bool {
+    let rows: Vec<serde_json::Value> = std::fs::read_to_string(out.join("status.jsonl")).expect("the build's status").lines()
+        .map(|l| serde_json::from_str(l).expect("a status row")).collect();
+    let files: rustc_hash::FxHashMap<&str, &Path> = plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
+    let mut failed = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let m = row["module"].as_str().expect("a status row's module");
+        let progress = format!("[{}/{}]", i + 1, rows.len());
+        let file = files.get(m.replace(['«', '»'], "").as_str()).map(|f| f.strip_prefix(&ws.dir).unwrap_or(f).display().to_string()).unwrap_or_default();
+        let messages = std::fs::read_to_string(out.join(format!("{m}.messages"))).unwrap_or_default();
+        let lines = lake_messages(&messages, &file);
+        let error = lines.iter().any(|(severity, _)| *severity == "error");
+        match row["status"].as_str() {
+            Some("built") if !error => println!("{} {progress} Built {m}", if lines.is_empty() { '✔' } else { '⚠' }),
+            Some("blocked") => continue,
+            _ => { println!("✖ {progress} Building {m}"); failed.push(m.to_owned()); }
+        }
+        for (_, line) in &lines { println!("{line}"); }
+        if row["status"] == "failed" && lines.iter().all(|(severity, _)| *severity != "error") {
+            println!("error: {m}: {}", row["reason"].as_str().unwrap_or("failed"));
+        }
+    }
+    if failed.is_empty() {
+        println!("Build completed successfully.");
+        return false;
+    }
+    println!("Some required targets logged failures:");
+    for m in &failed { println!("- {m}"); }
+    println!("error: build failed");
+    true
+}
+
+/// A module's messages (`LINE:COL[-LINE:COL]: SEVERITY[(KIND)]: TEXT` and its continuation lines) as Lake prints them for
+/// the module's source `file`, each with its severity.
+fn lake_messages(messages: &str, file: &str) -> Vec<(&'static str, String)> {
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    for line in messages.lines() {
+        let header = (|| {
+            let (position, rest) = line.split_once(": ")?;
+            let start = position.split('-').next()?;
+            let (l, c) = start.split_once(':')?;
+            if !l.bytes().all(|b| b.is_ascii_digit()) || !c.bytes().all(|b| b.is_ascii_digit()) { return None; }
+            let (severity, text) = rest.split_once(": ")?;
+            let severity = match severity.split('(').next()? { "info" => "info", "warning" => "warning", "error" => "error", _ => return None };
+            Some((severity, format!("{severity}: ./{file}:{l}:{c}: {text}")))
+        })();
+        match (header, out.last_mut()) {
+            (Some(h), _) => out.push(h),
+            (None, Some((_, last))) => { last.push('\n'); last.push_str(line); }
+            (None, None) => out.push(("info", line.to_owned())),
+        }
+    }
+    out
+}
+
+/// The program's output printed and its exit status (`--run-main`'s OUT/ROOT.run and OUT/ROOT.run-exit).
+fn program_exit(out: &Path, root: &str) -> i32 {
+    use std::io::Write;
+    if let Ok(output) = std::fs::read(out.join(format!("{root}.run"))) {
+        std::io::stdout().write_all(&output).expect("print the program's output");
+    }
+    let code = std::fs::read_to_string(out.join(format!("{root}.run-exit"))).unwrap_or_default();
+    code.trim().parse().unwrap_or_else(|_| {
+        // The runtime trapped (`trap: MESSAGE`), or the program did not run.
+        eprintln!("error: {root}: {}", if code.is_empty() { "the program did not run" } else { code.trim() });
+        1
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn lake_messages() {
+        let messages = "8:10-8:18: error(lean.unknownIdentifier): Unknown constant `Foo.test`\n9:0: info: f 10\n  (g 10) : Nat\n";
+        assert_eq!(super::lake_messages(messages, "A/B.lean"), [
+            ("error", "error: ./A/B.lean:8:10: Unknown constant `Foo.test`".to_owned()),
+            ("info", "info: ./A/B.lean:9:0: f 10\n  (g 10) : Nat".to_owned()),
+        ]);
+    }
+
+    #[test]
+    fn module_of() {
+        assert_eq!(super::module_of(std::path::Path::new("./Frontend/Main.lean")), "Frontend.Main");
+    }
+}

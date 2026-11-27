@@ -44,6 +44,11 @@ fi
 if [ "$role" = worker-xl ] && [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && { [ "$3" = mathlib ] || [ "$3" = compstark-deps ]; }; then
   role=deps
 fi
+# The daily parts' long xlarge builds (lean, mathlib-all) take the VMs of role daily-xl (the pool's worker-xl VM that
+# serves no validation), so that they hold back neither validation nor the mathlib part.
+if [ "$role" = worker-xl ] && [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && { [ "$3" = lean ] || [ "$3" = mathlib-all ]; }; then
+  role=daily-xl
+fi
 # The Mathlib check of each main head (mathlib-check-lane.py) takes the deps VM too.
 if [ "$role" = worker-xl ] && [ "${1##*/}" = mathlib-check.sh ]; then
   role=deps

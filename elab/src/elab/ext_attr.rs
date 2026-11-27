@@ -5,7 +5,8 @@ use super::Elab;
 use super::instances::AttrKind;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{Ctx, Ex, MKind, R, Transparency, err};
+use super::stx_tmpl::Bind::{Many, One};
+use crate::meta::{Ctx, Ex, R, Transparency, err};
 use crate::name::{Name, Part};
 use crate::syntax::Syntax;
 
@@ -18,7 +19,6 @@ impl<C: Core> Elab<C> {
         let attr = inst.arg(1);
         let iff = attr.arg(1).nargs() == 0;
         let flat = attr.arg(2).nargs() == 0;
-        let prio = if attr.arg(3).nargs() > 0 { self.priority(&attr.arg(3).arg(0))? } else { 1000 };
         let decl = if self.m.info().structures.contains_key(&decl) {
             self.realize_structure_ext(decl, flat)?
         } else if !flat {
@@ -51,6 +51,13 @@ impl<C: Core> Elab<C> {
         self.m.exit_depth();
         self.m.restore(s);
         let keys = r?;
+        // `evalPrio (prio.getD (← `(prio| default)))`: `default` is a macro too.
+        let prio = if attr.arg(3).nargs() > 0 {
+            attr.arg(3).arg(0)
+        } else {
+            Syntax::node(self.m.n("prioDefault"), vec![Syntax::atom("default")])
+        };
+        let prio = self.priority(&prio)?;
         let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
         let rec = crate::record::Record::Ext { name: decl, priority: prio, keys: keys.iter().map(|&k| self.key_string(k)).collect::<R<_>>()?, scope };
         // `extExtension.add entry kind`: a local theorem is the scope's until it ends, in Lean's environment too;
@@ -147,8 +154,10 @@ impl<C: Core> Elab<C> {
             params.extend([x, y]);
             let ty = self.m.mk_forall(&params, t)?;
             self.m.set_lctx(Ctx(0));
-            self.set_exporting(false);
-            let value = self.with_aux_name_base(name, |me| me.prove_structure_ext(ty, num_params, hyps.len()))?;
+            // `by intro $params* {..} {..}; intros; subst_eqs; rfl`, the parameters as `_`.
+            let hole = self.stx(r#"(Lean.Parser.Term.hole "_")"#, &[]);
+            let script = self.stx(EXT_SCRIPT, &[("params", Many(vec![hole; num_params]))]);
+            let value = self.with_aux_name_base(name, |me| me.elab_ext_script(&script, ty, false, "ext"))?;
             Ok((ty, value))
         })();
         self.m.set_lctx(lctx);
@@ -176,35 +185,22 @@ impl<C: Core> Elab<C> {
     }
 
     /// Introduce both structures as `{..}` patterns, then substitute the equations between their fields.
-    fn prove_structure_ext(&mut self, ty: Expr, num_params: usize, num_hyps: usize) -> R<Expr> {
-        let proof = self.m.new_mvar(ty, MKind::SyntheticOpaque);
-        let (_, g) = self.intro_n(self.mvar_id(proof), num_params, &[], false, true)?;
-        let null = self.k.null;
-        let fields = self.m.n("Lean.Parser.Term.structInstFields");
-        let ellipsis = self.m.n("Lean.Parser.Term.optEllipsis");
-        let empty = Syntax::node(null, Vec::new());
-        let pattern = Syntax::node(self.k.struct_inst, vec![
-            Syntax::atom("{"),
-            empty.clone(),
-            Syntax::node(fields, vec![empty.clone()]),
-            Syntax::node(ellipsis, vec![Syntax::node(null, vec![Syntax::atom("..")])]),
-            empty,
-            Syntax::atom("}"),
-        ]);
-        let args = Syntax::node(null, vec![pattern.clone(), pattern]);
+    /// The proof of the `ext` or `ext_iff` theorem `ty` by its tactic `script`, as `realizeExtTheorem` and
+    /// `realizeExtIffTheorem` elaborate it: `withoutErrToSorry`, `withoutExporting <| withSynthesize`, then
+    /// `elabTermEnsuringType`, in the empty local context, under the theorem's name.
+    fn elab_ext_script(&mut self, script: &Syntax, ty: Expr, implicit_lambda: bool, what: &str) -> R<Expr> {
         let before = self.aux_decls.len();
-        let mut goals = vec![g];
-        let intro = Syntax::node(self.k.tactic_intro, vec![Syntax::atom("intro"), args]);
-        self.tac_intro(&intro, &mut goals)?;
-        for g in goals {
-            let (_, g) = self.intro_n(g, num_hyps, &[], false, true)?;
-            if let Some(g) = self.subst_eqs(g)? {
-                self.tac_rfl(&mut vec![g])?;
-            }
-        }
-        let value = self.m.instantiate_mvars(proof);
+        let recover = std::mem::replace(&mut self.err_to_sorry, false);
+        let r = self.with_exporting(false, |me| me.with_synthesize(|me| {
+            let e = me.elab_term(script, Some(ty), true, implicit_lambda)?;
+            let r = me.with_ref(script, |me| me.ensure_has_type(Some(ty), e));
+            me.recover_ensuring(script, r, Some(ty))
+        }));
+        self.err_to_sorry = recover;
+        let value = self.m.instantiate_mvars(r?);
         if self.m.st_ref().ex.has_any_mvar(value) {
-            return err("Synthesized `ext` proof contains metavariables");
+            use crate::meta::msg_data::MsgData;
+            return self.throw_msg(crate::md![format!("Internal error: Synthesized `{what}` proof contains metavariables"), MsgData::indent_d(value)]);
         }
         self.commit_aux_since(before)?;
         Ok(value)
@@ -226,7 +222,7 @@ impl<C: Core> Elab<C> {
         }
         let c = self.m.find(ext).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
         let lctx = self.m.lctx();
-        let r = self.ext_iff_decl(&c);
+        let r = self.ext_iff_decl(&c, name);
         self.m.set_lctx(lctx);
         let (ty, value) = match r {
             Err(Ex::Error(e)) => {
@@ -248,7 +244,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `mkExtIffType` and the proof of its statement.
-    fn ext_iff_decl(&mut self, c: &crate::env::Const) -> R<(Expr, Expr)> {
+    fn ext_iff_decl(&mut self, c: &crate::env::Const, name: Name) -> R<(Expr, Expr)> {
         use crate::meta::msg_data::MsgData;
         let (args, ty) = self.m.forall_telescope_reducing(c.ty)?;
         let eq = self.m.k().eq;
@@ -311,74 +307,12 @@ impl<C: Core> Elab<C> {
         let full = self.m.mk_forall(lead, body)?;
         // Everything implicit except instance implicits.
         let full = self.implicit_but_inst(full, lead.len());
-        // The proof: `Iff.intro (fun h => h ▸ ⟨refl…⟩) (fun c => ext … x y c.1 … )`.
-        let hn = self.m.n("h");
-        let h = self.m.push_local(hn, ty, None, BI::Default, false);
-        // The conjunction with `y` replaced by `x` (`cases h`), proved part by part, transported along `h`.
-        let alpha = eargs[0];
-        let lvl = self.m.get_level(alpha)?;
-        let motive = self.m.mk_lambda(&[y], conj)?;
-        let mx = self.m.st().app(motive, x);
-        let conj_x = self.m.st().head_beta(mx);
-        // `realizeExtIffTheorem` elaborates the proof `withoutExporting`.
-        let refl = self.with_exporting(false, |me| me.prove_ext_iff_converse(conj_x))?;
-        let ndrec = self.m.n("Eq.ndrec");
-        let ndrec = self.m.st().cnst(ndrec, &[crate::level::LevelStore::ZERO, lvl]);
-        let fwd_body = self.m.st().apps(ndrec, &[alpha, x, motive, refl, y, h]);
-        let fwd = self.m.mk_lambda(&[h], fwd_body)?;
-        let cn = self.m.n("c");
-        let cv = self.m.push_local(cn, conj, None, BI::Default, false);
-        let mut parts = Vec::new();
-        let mut rest = cv;
-        for i in 0..hyps.len() {
-            if i + 1 == hyps.len() {
-                parts.push(rest);
-            } else {
-                parts.push(self.m.st().mk(E::Proj(and, 0, rest)));
-                rest = self.m.st().mk(E::Proj(and, 1, rest));
-            }
-        }
-        let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-        let ext_c = self.m.st().cnst(c.name, &us);
-        let mut app = self.m.st().apps(ext_c, lead);
-        app = self.m.st().apps(app, &parts);
-        let bwd = self.m.mk_lambda(&[cv], app)?;
-        let intro = self.m.n("Iff.intro");
-        let intro = self.m.st().cnst(intro, &[]);
-        let pf = self.m.st().apps(intro, &[ty, conj, fwd, bwd]);
-        let pf = self.m.mk_lambda(lead, pf)?;
-        let pf = self.implicit_but_inst(pf, lead.len());
+        // The proof: `realizeExtIffTheorem`'s script, the ext theorem by its preresolved name (`mkCIdent`).
+        self.m.set_lctx(Ctx(0));
+        let ext = Syntax::of_node(crate::syntax::Node::Ident(c.name, vec![crate::syntax::Pre::Decl(c.name, Vec::new())]));
+        let script = self.stx(EXT_IFF_SCRIPT, &[("ext", One(ext))]);
+        let pf = self.with_aux_name_base(name, |me| me.elab_ext_script(&script, full, true, "ext_iff"))?;
         Ok((full, pf))
-    }
-
-    /// The converse of an ext theorem for the conjunction `t` (its hypotheses with `y` replaced by `x`), as
-    /// `realizeExtIffTheorem`'s `and_intros <;> (intros; first | rfl | simp | fail "…")` proves it: `t` split by
-    /// `refine And.intro ?_ ?_` wherever it unfolds to a conjunction, each part by `rfl`, else by `simp`.
-    fn prove_ext_iff_converse(&mut self, t: Expr) -> R<Expr> {
-        let and = self.m.n("And");
-        let whnf = self.m.whnf(t)?;
-        let (f, args) = self.m.st_ref().app_args(whnf);
-        if self.m.st_ref().const_name(f) == Some(and) && args.len() == 2 {
-            let (a, b) = (self.prove_ext_iff_converse(args[0])?, self.prove_ext_iff_converse(args[1])?);
-            let intro = self.m.n("And.intro");
-            let intro = self.m.st().cnst(intro, &[]);
-            return Ok(self.m.st().apps(intro, &[args[0], args[1], a, b]));
-        }
-        let proof = self.m.new_mvar(t, MKind::SyntheticOpaque);
-        let g = self.intros(self.mvar_id(proof))?;
-        let mut goals = vec![g];
-        let rfl = self.backtracking(&mut goals, |me, gs| me.tac_rfl(gs));
-        if rfl.is_err() {
-            let none = Syntax::node(self.k.null, Vec::new());
-            let simp = Syntax::node(self.k.tactic_simp, vec![Syntax::atom("simp"), none.clone(), none.clone(), none.clone(), none.clone(), none]);
-            if self.backtracking(&mut goals, |me, gs| me.tac_simp(&simp, gs)).is_err() {
-                return err("Failed to prove converse of ext theorem");
-            }
-        }
-        if !goals.is_empty() {
-            return err("unsolved goals");
-        }
-        Ok(self.m.instantiate_mvars(proof))
     }
 
     /// `e` with its first `n` binders implicit unless they are instance implicit (`withNewBinderInfos`).
@@ -402,3 +336,38 @@ impl<C: Core> Elab<C> {
         }
     }
 }
+
+/// `realizeExtTheorem`'s proof: `by intro $params* {..} {..}; intros; subst_eqs; rfl`.
+const EXT_SCRIPT: &str = r#"(Lean.Parser.Term.byTactic "by" (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null
+    (Lean.Parser.Tactic.intro "intro" (null $params*
+        (Lean.Parser.Term.structInst "{" (null) (Lean.Parser.Term.structInstFields (null)) (Lean.Parser.Term.optEllipsis (null "..")) (null) "}")
+        (Lean.Parser.Term.structInst "{" (null) (Lean.Parser.Term.structInstFields (null)) (Lean.Parser.Term.optEllipsis (null "..")) (null) "}")))
+    ";" (Lean.Parser.Tactic.intros "intros" (null)) ";" (Lean.Parser.Tactic.substEqs "subst_eqs") ";" (Lean.Parser.Tactic.tacticRfl "rfl")))))"#;
+
+/// `realizeExtIffTheorem`'s proof:
+/// `by intros; refine ⟨?_, ?_⟩; · intro h; cases h; and_intros <;> (intros; first | rfl | simp | fail "…")`
+/// `· intro; (repeat cases ‹_ ∧ _›); apply $ext <;> assumption`.
+const EXT_IFF_SCRIPT: &str = r#"(Lean.Parser.Term.byTactic "by" (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null
+    (Lean.Parser.Tactic.intros "intros" (null)) (null)
+    (Lean.Parser.Tactic.refine "refine" (Lean.Parser.Term.anonymousCtor "⟨" (null (Lean.Parser.Term.syntheticHole "?" "_") "," (Lean.Parser.Term.syntheticHole "?" "_")) "⟩")) (null)
+    (Lean.cdot (Lean.cdotTk "·") (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null
+        (Lean.Parser.Tactic.intro "intro" (null `h)) ";"
+        (Lean.Parser.Tactic.cases "cases" (null (Lean.Parser.Tactic.elimTarget (null) `h)) (null) (null)) ";"
+        (Lean.Parser.Tactic.tactic_<;>_ (Lean.Parser.Tactic.tacticAnd_intros "and_intros") "<;>"
+            (Lean.Parser.Tactic.paren "(" (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null
+                (Lean.Parser.Tactic.intros "intros" (null)) ";"
+                (Lean.Parser.Tactic.first "first" (null
+                    (group "|" (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null (Lean.Parser.Tactic.tacticRfl "rfl")))))
+                    (group "|" (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null
+                        (Lean.Parser.Tactic.simp "simp" (Lean.Parser.Tactic.optConfig (null)) (null) (null) (null) (null))))))
+                    (group "|" (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null
+                        (Lean.Parser.Tactic.fail "fail" (null (str "\"Failed to prove converse of ext theorem\""))))))))))))
+            ")"))))))
+    (null)
+    (Lean.cdot (Lean.cdotTk "·") (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null
+        (Lean.Parser.Tactic.intro "intro" (null)) ";"
+        (Lean.Parser.Tactic.paren "(" (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null
+            (Lean.Parser.Tactic.tacticRepeat_ "repeat" (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null
+                (Lean.Parser.Tactic.cases "cases" (null (Lean.Parser.Tactic.elimTarget (null)
+                    (term‹_› "‹" (term_∧_ (Lean.Parser.Term.hole "_") "∧" (Lean.Parser.Term.hole "_")) "›"))) (null) (null))))))))) ")") ";"
+        (Lean.Parser.Tactic.tactic_<;>_ (Lean.Parser.Tactic.apply "apply" $ext) "<;>" (Lean.Parser.Tactic.assumption "assumption"))))))))))"#;
