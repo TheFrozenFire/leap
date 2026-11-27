@@ -2166,7 +2166,8 @@ impl<C: Core> Elab<C> {
         if *kind == self.k.by_tactic {
             return Ok(stx.clone());
         }
-        if depth >= self.m.opts().max_rec_depth {
+        let limit = self.m.opts().max_rec_depth;
+        if limit != 0 && depth >= limit {
             return err("maximum recursion depth has been reached");
         }
         if let Some(expanded) = self.lean_meta_expand_macro(stx) {
@@ -2762,21 +2763,15 @@ impl<C: Core> Elab<C> {
                 found.push(d);
                 continue;
             }
-            // `resolveGlobalConstNoOverloadCore`.
-            let cs: Vec<Name> = self.resolve_global_logged(self.scope.ns, d)?.into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
-            match cs[..] {
-                [n] => found.push(n),
-                [] => errs.push(self.unknown_constant(d)),
-                _ => errs.push(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(d)).into()),
+            match self.with_ref(id, |me| me.resolve_global_const(d)) {
+                Ok(n) => found.push(n),
+                Err(e) => errs.push(e),
             }
         }
-        match (&found[..], &errs[..]) {
-            ([], [e]) => self.with_ref(id, |_| Err(Ex::Error(e.clone()))),
-            ([], _) => {
-                let texts: Vec<String> = errs.iter().map(|e| self.error_text(e).to_owned()).collect();
-                self.with_ref(id, |_| err(format!("failed to open: {}", texts.join("; "))))
-            }
-            ([n], _) => Ok(*n),
+        match found.as_slice() {
+            [] if errs.len() == 1 => Err(errs.pop().expect("a failed resolution")),
+            [] => self.with_ref(id, |me| me.throw_nested_errors("failed to open", errs)),
+            [n] => Ok(*n),
             _ => {
                 use crate::meta::msg_data::MsgData;
                 let mut list = vec![MsgData::from("[")];

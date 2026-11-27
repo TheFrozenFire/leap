@@ -1,7 +1,7 @@
 //! Lean's `simp +arith` (`Meta/Tactic/Simp/Arith`). On natural numbers (`Arith/Nat`, over `Init/Data/Nat/Internal/Linear`):
 //! linear constraints and terms reflected as `Nat.Internal.Linear` expressions over sorted atoms, normalized by the
 //! same functions Lean's kernel evaluates in the proof, and rewritten with `eq_of_toNormPoly_eq` and friends.
-//! Coefficients are machine words; a constraint whose normalization would overflow one is left as it is.
+//! Coefficients use machine words until they exceed that range, then arbitrary-precision naturals.
 //! On integers (`Arith/Int`, over `Init/Data/Int/Linear`): equalities, inequalities, divisibility constraints and
 //! terms reflected as `Int.Internal.Linear` expressions over atoms in decreasing order, normalized to `Poly`s with
 //! unbounded coefficients exactly as `Expr.norm` computes them, and rewritten with `norm_eq`, `norm_le` and friends.
@@ -12,7 +12,7 @@ use crate::expr::{E, Expr};
 use crate::meta::R;
 use num_bigint::{BigInt, BigUint, Sign};
 use num_integer::Integer;
-use num_traits::{One, Signed, Zero};
+use num_traits::{One, Signed, ToPrimitive, Zero};
 
 /// `Nat.Internal.Linear.fixedVar`: the variable of numerals.
 const FIXED_VAR: u64 = 100_000_000;
@@ -20,15 +20,65 @@ const FIXED_VAR: u64 = 100_000_000;
 /// `Nat.Internal.Linear.Expr`.
 #[derive(Clone, PartialEq)]
 enum LExpr {
-    Num(u64),
+    Num(Coeff),
     Var(u64),
     Add(Box<LExpr>, Box<LExpr>),
-    MulL(u64, Box<LExpr>),
-    MulR(Box<LExpr>, u64),
+    MulL(Coeff, Box<LExpr>),
+    MulR(Box<LExpr>, Coeff),
 }
 
 /// `Nat.Internal.Linear.Poly`.
-type Poly = Vec<(u64, u64)>;
+type Poly = Vec<(Coeff, u64)>;
+
+/// A natural coefficient, canonicalized to a machine word when it fits.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Coeff {
+    Small(u64),
+    Big(BigUint),
+}
+
+impl Coeff {
+    fn from_big(n: BigUint) -> Self {
+        match n.to_u64() {
+            Some(n) => Self::Small(n),
+            None => Self::Big(n),
+        }
+    }
+
+    fn to_big(&self) -> BigUint {
+        match self {
+            Self::Small(n) => BigUint::from(*n),
+            Self::Big(n) => n.clone(),
+        }
+    }
+
+    fn is_zero(&self) -> bool {
+        matches!(self, Self::Small(0))
+    }
+
+    fn add(&self, rhs: &Self) -> Self {
+        if let (Self::Small(a), Self::Small(b)) = (self, rhs)
+            && let Some(n) = a.checked_add(*b) {
+                return Self::Small(n);
+        }
+        Self::from_big(self.to_big() + rhs.to_big())
+    }
+
+    fn mul(&self, rhs: &Self) -> Self {
+        if let (Self::Small(a), Self::Small(b)) = (self, rhs)
+            && let Some(n) = a.checked_mul(*b) {
+                return Self::Small(n);
+        }
+        Self::from_big(self.to_big() * rhs.to_big())
+    }
+
+    fn sub(&self, rhs: &Self) -> Self {
+        if let (Self::Small(a), Self::Small(b)) = (self, rhs) {
+            return Self::Small(a - b);
+        }
+        Self::from_big(self.to_big() - rhs.to_big())
+    }
+}
 
 /// `Nat.Internal.Linear.ExprCnstr`.
 #[derive(Clone, PartialEq)]
@@ -40,93 +90,92 @@ struct LCnstr {
 
 impl LExpr {
     fn inc(self) -> LExpr {
-        LExpr::Add(Box::new(self), Box::new(LExpr::Num(1)))
+        LExpr::Add(Box::new(self), Box::new(LExpr::Num(Coeff::Small(1))))
     }
 
     /// `Expr.toPoly`.
-    fn to_poly(&self) -> Option<Poly> {
-        fn go(coeff: u64, e: &LExpr, out: &mut Poly) -> Option<()> {
+    fn to_poly(&self) -> Poly {
+        fn go(coeff: Coeff, e: &LExpr, out: &mut Poly) {
             match e {
                 LExpr::Num(k) => {
-                    if *k != 0 {
-                        out.push((coeff.checked_mul(*k)?, FIXED_VAR));
+                    if !k.is_zero() {
+                        out.push((coeff.mul(k), FIXED_VAR));
                     }
                 }
                 LExpr::Var(i) => out.push((coeff, *i)),
                 LExpr::Add(a, b) => {
-                    go(coeff, a, out)?;
-                    go(coeff, b, out)?;
+                    go(coeff.clone(), a, out);
+                    go(coeff, b, out);
                 }
                 LExpr::MulL(k, a) | LExpr::MulR(a, k) => {
-                    if *k != 0 {
-                        go(coeff.checked_mul(*k)?, a, out)?;
+                    if !k.is_zero() {
+                        go(coeff.mul(k), a, out);
                     }
                 }
             }
-            Some(())
         }
         let mut out = Vec::new();
-        go(1, self, &mut out)?;
-        Some(out)
+        go(Coeff::Small(1), self, &mut out);
+        out
     }
 
     fn apply_perm(&self, perm: &[u64]) -> LExpr {
         match self {
-            LExpr::Num(v) => LExpr::Num(*v),
+            LExpr::Num(v) => LExpr::Num(v.clone()),
             LExpr::Var(i) => LExpr::Var(perm.get(*i as usize).copied().unwrap_or(*i)),
             LExpr::Add(a, b) => LExpr::Add(Box::new(a.apply_perm(perm)), Box::new(b.apply_perm(perm))),
-            LExpr::MulL(k, a) => LExpr::MulL(*k, Box::new(a.apply_perm(perm))),
-            LExpr::MulR(a, k) => LExpr::MulR(Box::new(a.apply_perm(perm)), *k),
+            LExpr::MulL(k, a) => LExpr::MulL(k.clone(), Box::new(a.apply_perm(perm))),
+            LExpr::MulR(a, k) => LExpr::MulR(Box::new(a.apply_perm(perm)), k.clone()),
         }
     }
 }
 
 /// `Poly.insert`.
-fn poly_insert(k: u64, v: u64, p: &[(u64, u64)]) -> Option<Poly> {
+fn poly_insert(k: Coeff, v: u64, p: &[(Coeff, u64)]) -> Poly {
     let mut out = Vec::with_capacity(p.len() + 1);
-    for (i, &(k2, v2)) in p.iter().enumerate() {
-        if v < v2 {
+    for (i, (k2, v2)) in p.iter().enumerate() {
+        if v < *v2 {
             out.push((k, v));
             out.extend_from_slice(&p[i..]);
-            return Some(out);
+            return out;
         }
-        if v == v2 {
-            out.push((k.checked_add(k2)?, v2));
+        if v == *v2 {
+            out.push((k.add(k2), *v2));
             out.extend_from_slice(&p[i + 1..]);
-            return Some(out);
+            return out;
         }
-        out.push((k2, v2));
+        out.push((k2.clone(), *v2));
     }
     out.push((k, v));
-    Some(out)
+    out
 }
 
 /// `Poly.norm`.
-fn poly_norm(p: &[(u64, u64)]) -> Option<Poly> {
+fn poly_norm(p: &[(Coeff, u64)]) -> Poly {
     let mut r = Vec::new();
-    for &(k, v) in p {
-        r = poly_insert(k, v, &r)?;
+    for (k, v) in p {
+        r = poly_insert(k.clone(), *v, &r);
     }
-    Some(r)
+    r
 }
 
 /// `Poly.cancel`.
-fn poly_cancel(p1: &[(u64, u64)], p2: &[(u64, u64)]) -> (Poly, Poly) {
+fn poly_cancel(p1: &[(Coeff, u64)], p2: &[(Coeff, u64)]) -> (Poly, Poly) {
     let (mut r1, mut r2) = (Vec::new(), Vec::new());
     let (mut i, mut j) = (0, 0);
     while i < p1.len() && j < p2.len() {
-        let ((k1, v1), (k2, v2)) = (p1[i], p2[j]);
+        let (k1, v1, k2, v2) = (&p1[i].0, p1[i].1, &p2[j].0, p2[j].1);
         if v1 < v2 {
-            r1.push((k1, v1));
+            r1.push((k1.clone(), v1));
             i += 1;
         } else if v2 < v1 {
-            r2.push((k2, v2));
+            r2.push((k2.clone(), v2));
             j += 1;
         } else {
             if k1 < k2 {
-                r2.push((k2 - k1, v1));
+                r2.push((k2.sub(k1), v1));
             } else if k2 < k1 {
-                r1.push((k1 - k2, v1));
+                r1.push((k1.sub(k2), v1));
             }
             i += 1;
             j += 1;
@@ -137,25 +186,25 @@ fn poly_cancel(p1: &[(u64, u64)], p2: &[(u64, u64)]) -> (Poly, Poly) {
     (r1, r2)
 }
 
-fn poly_is_zero(p: &[(u64, u64)]) -> bool {
+fn poly_is_zero(p: &[(Coeff, u64)]) -> bool {
     p.is_empty()
 }
 
 /// `Poly.isNonZero`.
-fn poly_is_non_zero(p: &[(u64, u64)]) -> bool {
-    for &(k, v) in p {
-        if v == FIXED_VAR {
-            return k > 0;
+fn poly_is_non_zero(p: &[(Coeff, u64)]) -> bool {
+    for (k, v) in p {
+        if *v == FIXED_VAR {
+            return !k.is_zero();
         }
     }
     false
 }
 
 /// `monomialToExpr`.
-fn monomial(k: u64, v: u64) -> LExpr {
+fn monomial(k: Coeff, v: u64) -> LExpr {
     if v == FIXED_VAR {
         LExpr::Num(k)
-    } else if k == 1 {
+    } else if k == Coeff::Small(1) {
         LExpr::Var(v)
     } else {
         LExpr::MulL(k, Box::new(LExpr::Var(v)))
@@ -163,11 +212,11 @@ fn monomial(k: u64, v: u64) -> LExpr {
 }
 
 /// `Poly.toExpr`.
-fn poly_to_expr(p: &[(u64, u64)]) -> LExpr {
-    let Some((&(k, v), rest)) = p.split_first() else { return LExpr::Num(0) };
-    let mut e = monomial(k, v);
-    for &(k, v) in rest {
-        e = LExpr::Add(Box::new(e), Box::new(monomial(k, v)));
+fn poly_to_expr(p: &[(Coeff, u64)]) -> LExpr {
+    let Some(((k, v), rest)) = p.split_first() else { return LExpr::Num(Coeff::Small(0)) };
+    let mut e = monomial(k.clone(), *v);
+    for (k, v) in rest {
+        e = LExpr::Add(Box::new(e), Box::new(monomial(k.clone(), *v)));
     }
     e
 }
@@ -344,9 +393,10 @@ impl<C: Core> Elab<C> {
     /// `ToLinear.toLinearExpr`.
     fn to_linear_expr(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> LExpr {
         match self.m.st_ref().get(e) {
-            E::Nat(n) => return LExpr::Num(n),
+            E::Nat(n) => return LExpr::Num(Coeff::Small(n)),
+            E::BigNat(i) => return LExpr::Num(Coeff::from_big(self.m.st_ref().ex.bignats[i as usize].clone())),
             E::MData(_, x) => return self.to_linear_expr(x, atoms),
-            E::Const(..) if self.is_const_named(e, "Nat.zero") => return LExpr::Num(0),
+            E::Const(..) if self.is_const_named(e, "Nat.zero") => return LExpr::Num(Coeff::Small(0)),
             E::App(..) | E::MVar(_) => {}
             _ => return self.add_as_var(e, atoms),
         }
@@ -396,11 +446,12 @@ impl<C: Core> Elab<C> {
     }
 
     fn linear_mul(&mut self, e: Expr, a: Expr, b: Expr, atoms: &mut Vec<Expr>) -> LExpr {
-        let small = |v: Option<num_bigint::BigUint>| v.and_then(|v| u64::try_from(v).ok());
-        if let Some(k) = small(self.m.eval_nat(a)) {
+        if let Some(k) = self.m.eval_nat(a) {
+            let k = Coeff::from_big(k);
             return LExpr::MulL(k, Box::new(self.to_linear_expr(b, atoms)));
         }
-        if let Some(k) = small(self.m.eval_nat(b)) {
+        if let Some(k) = self.m.eval_nat(b) {
+            let k = Coeff::from_big(k);
             return LExpr::MulR(Box::new(self.to_linear_expr(a, atoms)), k);
         }
         self.add_as_var(e, atoms)
@@ -467,11 +518,30 @@ impl<C: Core> Elab<C> {
         self.m.st().nat_lit(k)
     }
 
+    fn coeff_nat(&mut self, k: &Coeff) -> Expr {
+        match k {
+            Coeff::Small(n) => self.raw_nat(*n),
+            Coeff::Big(n) => self.m.mk_nat_big(n.clone()),
+        }
+    }
+
+    fn coeff_nat_lit(&mut self, k: &Coeff) -> Expr {
+        match k {
+            Coeff::Small(n) => self.mk_nat_lit_pub(*n),
+            Coeff::Big(n) => {
+                let lit = self.m.mk_nat_big(n.clone());
+                let nat = self.mk_const_app("Nat", &[], &[]);
+                let inst = self.mk_const_app("instOfNatNat", &[], &[lit]);
+                self.mk_const_app("OfNat.ofNat", &[crate::level::LevelStore::ZERO], &[nat, lit, inst])
+            }
+        }
+    }
+
     /// `LinearExpr.toExpr`: the reflected `Nat.Internal.Linear.Expr`.
     fn lexpr_to_expr(&mut self, e: &LExpr) -> Expr {
         match e {
             LExpr::Num(v) => {
-                let v = self.raw_nat(*v);
+                let v = self.coeff_nat(v);
                 self.mk_const_app("Nat.Internal.Linear.Expr.num", &[], &[v])
             }
             LExpr::Var(i) => {
@@ -483,11 +553,11 @@ impl<C: Core> Elab<C> {
                 self.mk_const_app("Nat.Internal.Linear.Expr.add", &[], &[a, b])
             }
             LExpr::MulL(k, a) => {
-                let (k, a) = (self.raw_nat(*k), self.lexpr_to_expr(a));
+                let (k, a) = (self.coeff_nat(k), self.lexpr_to_expr(a));
                 self.mk_const_app("Nat.Internal.Linear.Expr.mulL", &[], &[k, a])
             }
             LExpr::MulR(a, k) => {
-                let (a, k) = (self.lexpr_to_expr(a), self.raw_nat(*k));
+                let (a, k) = (self.lexpr_to_expr(a), self.coeff_nat(k));
                 self.mk_const_app("Nat.Internal.Linear.Expr.mulR", &[], &[a, k])
             }
         }
@@ -502,18 +572,18 @@ impl<C: Core> Elab<C> {
     /// `LinearExpr.toArith`: the term over the atoms (`mkNatAdd`, `mkNatMul`, raw literals).
     fn lexpr_to_arith(&mut self, atoms: &[Expr], e: &LExpr) -> Expr {
         match e {
-            LExpr::Num(v) => self.mk_nat_lit_pub(*v),
+            LExpr::Num(v) => self.coeff_nat_lit(v),
             LExpr::Var(i) => atoms[*i as usize],
             LExpr::Add(a, b) => {
                 let (a, b) = (self.lexpr_to_arith(atoms, a), self.lexpr_to_arith(atoms, b));
                 self.mk_nat_op("HAdd.hAdd", "hadd", a, b)
             }
             LExpr::MulL(k, a) => {
-                let (k, a) = (self.mk_nat_lit_pub(*k), self.lexpr_to_arith(atoms, a));
+                let (k, a) = (self.coeff_nat_lit(k), self.lexpr_to_arith(atoms, a));
                 self.mk_nat_op("HMul.hMul", "hmul", k, a)
             }
             LExpr::MulR(a, k) => {
-                let (a, k) = (self.lexpr_to_arith(atoms, a), self.mk_nat_lit_pub(*k));
+                let (a, k) = (self.lexpr_to_arith(atoms, a), self.coeff_nat_lit(k));
                 self.mk_nat_op("HMul.hMul", "hmul", a, k)
             }
         }
@@ -600,8 +670,8 @@ impl<C: Core> Elab<C> {
             (atoms, LCnstr { eq: c.eq, lhs: c.lhs.apply_perm(&perm), rhs: c.rhs.apply_perm(&perm) })
         };
         let lhs = self.lcnstr_to_arith(&atoms, &c);
-        let (Some(pl), Some(pr)) = (c.lhs.to_poly(), c.rhs.to_poly()) else { return Ok(None) };
-        let (Some(nl), Some(nr)) = (poly_norm(&pl), poly_norm(&pr)) else { return Ok(None) };
+        let (pl, pr) = (c.lhs.to_poly(), c.rhs.to_poly());
+        let (nl, nr) = (poly_norm(&pl), poly_norm(&pr));
         let (l2, r2) = poly_cancel(&nl, &nr);
         let unsat = if c.eq { (poly_is_zero(&l2) && poly_is_non_zero(&r2)) || (poly_is_non_zero(&l2) && poly_is_zero(&r2)) } else { poly_is_non_zero(&l2) && poly_is_zero(&r2) };
         let valid = if c.eq { poly_is_zero(&l2) && poly_is_zero(&r2) } else { poly_is_zero(&l2) };
@@ -682,8 +752,8 @@ impl<C: Core> Elab<C> {
             let (atoms, perm) = self.sort_atoms(atoms);
             (atoms, e.apply_perm(&perm))
         };
-        let Some(p) = e.to_poly() else { return Ok(None) };
-        let Some(p2) = poly_norm(&p) else { return Ok(None) };
+        let p = e.to_poly();
+        let p2 = poly_norm(&p);
         let e2 = poly_to_expr(&p2);
         if e2 == e {
             return Ok(None);
