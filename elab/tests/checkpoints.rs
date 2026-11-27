@@ -290,6 +290,12 @@ fn auto_try_message_goal() {
     check_project(&[("CompPoly", include_str!("fixtures/auto_try_message_goal.lean"))]);
 }
 
+/// The proof of an async theorem records the body and its binders under `AsyncBodyInfo`.
+#[test]
+fn async_proof_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/async_proof_info.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]
@@ -1276,11 +1282,13 @@ fn statuses(out: &std::path::Path, stderr: &str) -> Vec<String> {
     let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap();
     status.lines().map(|line| {
         let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let module = row["module"].as_str().unwrap();
         assert_eq!(row["status"], "built", "{status}\n{stderr}");
         assert_eq!(row["onStandIns"], false, "{status}\n{stderr}");
-        assert_eq!(row["compatible"], true, "{status}\n{stderr}");
+        assert_eq!(row["compatible"], true, "{status}\n{}\n{stderr}",
+            std::fs::read_to_string(out.join(format!("{module}.diff.json"))).unwrap_or_default());
         assert_ne!(row["standIn"], true, "{status}\n{stderr}");
-        row["module"].as_str().unwrap().to_owned()
+        module.to_owned()
     }).collect()
 }
 
