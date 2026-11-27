@@ -1007,7 +1007,7 @@ mod tests {
             let name = el.m.n("operand");
             let operand = el.m.push_local(name, ty, None, BI::Default, false);
             let struct_name = el.m.n("Prod");
-            let proj = el.m.st.mk(E::Proj(struct_name, 0, operand));
+            let proj = el.m.st.proj(struct_name, 0, operand);
             let expected = el.message_from_parts(vec![
                 MsgData::Text("invalid projection".into()), MsgData::Indent(proj),
                 MsgData::Text("\nfrom type".into()), MsgData::Indent(ty),

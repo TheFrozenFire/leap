@@ -434,7 +434,7 @@ impl<C: Core> Elab<C> {
                 } else if s != t {
                     names(self, s, t)
                 } else {
-                    i < j
+                    self.m.st_ref().ex.proj_index_cmp(i, j).is_lt()
                 }
             }
             _ => false,
