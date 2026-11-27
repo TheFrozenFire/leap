@@ -865,6 +865,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     let text = std::fs::read(&file).map(|b| crlf_to_lf(decode_lossy_utf8(&b)));
     let name = enter_module(cx, m);
     stages.load += crate::instr::raw() - i0;
+    if let Some(reason) = cx.e.m.import_conflict() {
+        return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
+    }
     let text = match text {
         Ok(t) => t,
         Err(e) => return Status::Failed { stage: "load", command: None, line: None, kind: None, reason: e.to_string() },

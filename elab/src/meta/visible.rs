@@ -398,6 +398,71 @@ impl Meta {
     }
 }
 
+impl Meta {
+    /// Lean's refusal of the current module's imports (`importModules`' `throwAlreadyImported`): a name two modules of
+    /// its import closure both declare, in the forms it sees them, where neither copy subsumes the other. Lean adds the
+    /// closure's modules in import order and keeps a copy that subsumes the one before it; the message names the
+    /// module whose copy was refused and the module that first declared the name.
+    pub fn import_conflict(&self) -> Option<String> {
+        let modules = self.modules.as_ref().expect("import_conflict without the snapshot's modules");
+        let m = modules.current.expect("import_conflict before enter_module");
+        let visible = self.visible.as_ref().expect("import_conflict before enter_module");
+        let rank = modules.import_rank(m);
+        let mut conflicts = Vec::new();
+        for (name, is) in self.env.repeated() {
+            let mut copies: Vec<(u32, u32, &Const)> = is.iter().filter_map(|&i| {
+                let owner = modules.of_const(i as usize);
+                let r = rank[owner as usize];
+                if owner == m || r == u32::MAX { return None; }
+                modules.as_seen(visible, i as usize, self.env.at(i as usize)).map(|c| (r, owner, c))
+            }).collect();
+            copies.sort_by_key(|&(r, _, _)| r);
+            let Some(&(_, first, mut kept)) = copies.first() else { continue };
+            for &(r, owner, c) in &copies[1..] {
+                if self.subsumes(c, kept) {
+                    kept = c;
+                } else if !self.subsumes(kept, c) {
+                    conflicts.push((r, owner, name, first));
+                    break;
+                }
+            }
+        }
+        // Lean stops at the first module of the import order whose constant it refuses.
+        let (_, owner, name, first) = conflicts.into_iter().min_by_key(|&(r, _, n, _)| (r, self.st.names.display(n)))?;
+        let names = &self.st.names;
+        Some(format!("import {} failed, environment already contains '{}' from {}",
+            names.display(modules.name(owner)), names.display(name), names.display(modules.name(first))))
+    }
+
+    /// Lean's `subsumesInfo`: whether importing `a` over `b`, of one name, keeps `a` without a conflict.
+    fn subsumes(&self, a: &Const, b: &Const) -> bool {
+        a.name == b.name && a.lparams == b.lparams && alpha_eq(&self.st, a.ty, b.ty, &mut Default::default()) && match (&a.kind, &b.kind) {
+            (Kind::Thm { .. }, Kind::Thm { .. }) => a.all() == b.all(),
+            (Kind::Thm { .. }, Kind::Axiom) => a.all() == [b.name] && !b.unsafe_,
+            (Kind::Axiom, Kind::Axiom) => a.unsafe_ == b.unsafe_ && self.is_prop_cheap(a.ty),
+            _ => false,
+        }
+    }
+
+    /// Lean's `isPropCheap`: whether `ty` is `∀ ..., p xs...` where `p`'s type is `∀ args..., Prop` with as many `args`
+    /// as `xs`.
+    fn is_prop_cheap(&self, ty: Expr) -> bool {
+        use crate::expr::E;
+        let mut ty = ty;
+        while let E::Pi(_, _, _, body) = self.st.get(ty) { ty = body; }
+        let mut args = 0;
+        while let E::App(f, _) = self.st.get(ty) { ty = f; args += 1; }
+        let E::Const(n, _) = self.st.get(ty) else { return false };
+        let Some(decl) = self.env.get(n) else { return false };
+        let mut p = decl.ty;
+        for _ in 0..args {
+            let E::Pi(_, _, _, body) = self.st.get(p) else { return false };
+            p = body;
+        }
+        matches!(self.st.get(p), E::Sort(l) if self.st.lv.is_zero(l))
+    }
+}
+
 /// Whether `a` and `b` are equal up to binder names and binder infos.
 pub(crate) fn alpha_eq(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
     use crate::expr::E;
