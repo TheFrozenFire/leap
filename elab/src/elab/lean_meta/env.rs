@@ -589,6 +589,12 @@ pub struct Exts {
     /// Retired version slots share one empty trie.
     empty_version: ExtensionStates,
     checked_extensions: rustc_hash::FxHashSet<usize>,
+    /// The versions that are views of the checked environment (`checked_environment`), each with the version it
+    /// views.
+    checked_views: FxHashMap<usize, usize>,
+    /// The module's extension states at import, for checked views: extensions other than the checked ones keep them
+    /// there.
+    import_states: FxHashMap<usize, State>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, State>,
     /// The latest owned diagnostic base in this module and its declaration-local identity.
@@ -859,6 +865,7 @@ impl Exts {
             if dead.is_empty() { break; }
             for version in dead {
                 self.versions[version - 1] = self.empty_version.clone();
+                self.checked_views.remove(&version);
                 self.free_versions.push(version);
             }
         }
@@ -4263,6 +4270,13 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
 /// context's) rather than the module's.
 fn state_of<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<(State, bool)> {
     let _meter = super::meters::enter(super::meters::Kind::ExtensionBuild);
+    if !rt.host.exts.checked_views.is_empty() && let Some(&viewed) = rt.host.exts.checked_views.get(&version) {
+        let i = ext_idx(ext);
+        if rt.host.exts.checked_extensions.contains(&i) {
+            return state_of(rt, ext, viewed);
+        }
+        return import_state(rt, ext).map(|s| (s, true));
+    }
     sync_version(rt, version)?;
     let scope = realize::extension_scope(rt, version);
     let frozen = version & (1 << 63) != 0;
@@ -4293,6 +4307,32 @@ fn state_of<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<(State, boo
         import_work(rt, |rt| catch_up(rt, i, s))?
     } else { s };
     scope_catch_up(rt, i, s).map(|s| (State::retain(s), frozen))
+}
+
+/// Extension `ext`'s state at import, before the module changed it.
+fn import_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<State> {
+    let i = ext_idx(ext);
+    if let Some(s) = rt.host.exts.import_states.get(&i) {
+        return Ok(s.clone());
+    }
+    let built = import_work(rt, |rt| build_state(rt, ext))?;
+    let state = super::meters::publication(i, "build", || built.publish(rt, i), |_| false)?;
+    rt.host.exts.import_states.insert(i, state.clone());
+    Ok(state)
+}
+
+/// The module's environment as Lean's `Environment.checked` holds it, which a kernel exception carries
+/// (`Kernel.Exception.toMessageData` reads it through `ofKernelEnv`): the kernel's constants, the extensions Lean code
+/// changes with a `sync` or `async` mode (`modifyCheckedAsync`) as the module has them, the others as imported
+/// (`mainOnly` and `local` changes reach only `base`).
+pub(super) fn checked_environment<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
+    let module = rt.elab().module;
+    let env = environment(rt, module)?;
+    let viewed = exts_version(env_exts(env.0)?)?;
+    let view = rt.host.exts.push_version(ExtensionStates::default(), 0);
+    let index = exts_version(view)?;
+    rt.host.exts.checked_views.insert(index, viewed);
+    Ok(State(with_env_kernel(&mut rt.host.exts, env.0, |kernel| replace_field(kernel, 3, view))))
 }
 
 /// Work that Lean's import does before any command runs, here when a command first reads an extension's state:
@@ -4649,6 +4689,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     // import view can be rebuilt from its immutable entries when that view is entered again.
     rt.host.exts.imported_states.clear();
     rt.host.exts.ir_states.clear();
+    rt.host.exts.import_states.clear();
     rt.host.exts.server_states.clear();
     rt.host.exts.main_module = compact_order.last().map(|&(m, _)| m);
     rt.host.exts.order = compact_order.into();
