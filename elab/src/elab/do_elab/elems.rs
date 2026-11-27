@@ -597,7 +597,7 @@ impl<C: Core> Elab<C> {
                 let term = if h.nargs() == 0 {
                     me.ds_if(c, t, e)
                 } else {
-                    me.ds_dep_if(h.arg(0).arg(0), c, t, e)
+                    me.ds_dep_if(h.arg(0), c, t, e)
                 };
                 me.elab_ensuring(&Syntax(term.0, ref_info), Some(mg))
             })
