@@ -189,6 +189,13 @@ impl<'a, H: Host> Q<'a, H> {
         let basic = self.node("Lean.Parser.Term.basicFun", vec![b, t, Syntax::atom("=>"), body]);
         self.node("Lean.Parser.Term.fun", vec![Syntax::atom("fun"), basic])
     }
+
+    fn paren(&mut self, term: Syntax, scope: Name) -> Syntax {
+        let info = self.node("hygieneInfo", vec![s_ident(scope)]);
+        let open = self.node("Lean.Parser.Term.hygienicLParen", vec![Syntax::atom("("), info]);
+        self.node("Lean.Parser.Term.paren", vec![open, term, Syntax::atom(")")])
+    }
+
     /// A local binding in a quotation expansion.
     fn binding(&mut self, keyword: &str, x: Syntax, v: Syntax, b: Syntax) -> Syntax {
         let lid = self.node("Lean.Parser.Term.letId", vec![x]);
@@ -409,17 +416,23 @@ impl<'a, H: Host> Q<'a, H> {
     /// `mkSyntaxQuotation`.
     fn mk_syntax_quotation(&mut self, stx: Syntax, kind: Name) -> R<Syntax> {
         let [info, scp, ctx] = self.qvars;
+        let info_base = self.n("info");
+        let scope = self.h.st().names.strip_prefix(info_base, info).expect("quotation binder scope");
         let k = self.q_name(kind);
         let mk = self.explicit("Lean.TSyntax.mk");
         let t = self.app(mk, vec![k, stx]);
+        let t = self.paren(t, scope);
         let pure = self.capp("Pure.pure", vec![t]);
         let f3 = self.fun1(ctx, pure);
+        let f3 = self.paren(f3, scope);
         let get_ctx = self.cid("Lean.MonadQuotation.getContext");
         let b3 = self.capp("Bind.bind", vec![get_ctx, f3]);
         let f2 = self.fun1(scp, b3);
+        let f2 = self.paren(f2, scope);
         let get_scp = self.cid("Lean.MonadQuotation.getCurrMacroScope");
         let b2 = self.capp("Bind.bind", vec![get_scp, f2]);
         let f1 = self.fun1(info, b2);
+        let f1 = self.paren(f1, scope);
         let get_info = self.cid("Lean.MonadRef.mkInfoFromRefPos");
         Ok(self.capp("Bind.bind", vec![get_info, f1]))
     }
