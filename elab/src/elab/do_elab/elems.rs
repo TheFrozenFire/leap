@@ -311,7 +311,7 @@ impl<C: Core> Elab<C> {
             let (vars2, ctx2) = (vars.clone(), ctx.clone());
             return self.with_fixed_scope(|me| {
                 let body = me.do_elab_to_syntax(ctx, move |me, _, _| me.continue_with_reassignments(&ctx2, kind, &vars2, dec.clone()));
-                let mgs = me.expr_syntax(mg);
+                let mgs = me.expr_to_syntax(mg)?;
                 let hole = Syntax::node(me.k.hole, vec![Syntax::atom("_")]);
                 let motive_ty = Syntax::node(me.k.forall, vec![Syntax::atom("∀"), me.null(vec![hole]), me.null(vec![]), Syntax::atom(","), mgs]);
                 let motive = Syntax::node(me.k.motive, vec![Syntax::atom("("), Syntax::atom("motive"), Syntax::atom(":="), motive_ty, Syntax::atom(")")]);
@@ -414,7 +414,7 @@ impl<C: Core> Elab<C> {
             self.elab_ensuring(&x, given)?;
             let n = x.ident_name().unwrap();
             let t = self.local_type(n)?;
-            let ts = self.expr_syntax(t);
+            let ts = self.expr_to_syntax(t)?;
             let ty = self.null(vec![Syntax::node(self.k.type_spec, vec![Syntax::atom(":"), ts])]);
             let mut args = d.args().to_vec();
             args[2] = ty;
@@ -425,7 +425,7 @@ impl<C: Core> Elab<C> {
         let value = self.elab(&pat, None);
         self.err_to_sorry = recover;
         let t = self.m.infer(value?)?;
-        let ts = self.expr_syntax(t);
+        let ts = self.expr_to_syntax(t)?;
         let rhs = self.type_ascription(d.arg(4), ts);
         let args = vec![pat, self.null(vec![]), self.null(vec![]), Syntax::atom(":="), rhs];
         Ok(Syntax::node(self.k.let_decl, vec![Syntax::node(self.k.let_pat_decl, args)]))
@@ -508,7 +508,7 @@ impl<C: Core> Elab<C> {
                 Some(t) => t,
                 None => {
                     let t = self.local_type(x.ident_name().unwrap())?;
-                    self.expr_syntax(t)
+                    self.expr_to_syntax(t)?
                 }
             };
             let id = Syntax::node(self.k.let_id, vec![x]);

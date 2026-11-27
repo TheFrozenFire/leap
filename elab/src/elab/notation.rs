@@ -1221,7 +1221,7 @@ impl<C: Core> Elab<C> {
             while args.len() < num_explicit {
                 let t = self.m.new_type_mvar();
                 let s = self.mk_labeled_sorry(t, true, false)?;
-                args.push(self.expr_syntax(s));
+                args.push(self.expr_to_syntax(s)?);
             }
         }
         let args = if args.len() == num_explicit {

@@ -1030,7 +1030,16 @@ impl<C: Core> Elab<C> {
     }
 
     /// Syntax standing for an elaborated term.
-    pub fn expr_syntax(&mut self, e: Expr) -> Syntax {
+    /// `Term.exprToSyntax` checks the expression's type and takes the scopes of the quotation and
+    /// the hole's elaboration. The expression handle represents the assigned hole directly.
+    fn expr_to_syntax(&mut self, e: Expr) -> R<Syntax> {
+        self.fresh_macro_scope();
+        self.m.infer(e)?;
+        self.fresh_macro_scope();
+        Ok(self.embed_expr(e))
+    }
+
+    fn embed_expr(&mut self, e: Expr) -> Syntax {
         let i = self.expr_stx.len();
         self.expr_stx.push(e);
         Syntax::node(self.k.expr_stx, vec![Syntax::atom(&i.to_string())])

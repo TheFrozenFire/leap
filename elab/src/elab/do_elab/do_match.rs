@@ -45,7 +45,7 @@ impl<C: Core> Elab<C> {
                     sep.push(d.clone());
                 } else {
                     let e = self.elab(&d.arg(1), None)?;
-                    let es = self.expr_syntax(e);
+                    let es = self.expr_to_syntax(e)?;
                     sep.push(Syntax::node(d.kind(), vec![d.arg(0), es]));
                 }
             }
