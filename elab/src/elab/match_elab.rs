@@ -368,7 +368,7 @@ impl<C: Core> Elab<C> {
 
 
     /// Lean's `elabMatchAux`.
-    fn elab_match_aux(&mut self, generalizing: Option<bool>, discr_stxs: &[Syntax], alts: Vec<AltView>, motive: &Syntax, expected: Expr) -> R<Expr> {
+    fn elab_match_aux(&mut self, generalizing: Option<bool>, discr_stxs: &[Syntax], mut alts: Vec<AltView>, motive: &Syntax, expected: Expr) -> R<Expr> {
         let generalizing = if motive.nargs() > 0 {
             if generalizing == Some(true) {
                 return err("The '(generalizing := true)' parameter is not supported when the 'match' motive is explicitly provided");
@@ -378,6 +378,7 @@ impl<C: Core> Elab<C> {
             generalizing
         };
         let (discrs, match_type, is_dep) = self.elab_match_type_and_discrs(discr_stxs, motive, expected)?;
+        self.expand_match_patterns(&mut alts)?;
         let (discrs, match_type, alts, refined) = self.elab_match_alt_views(generalizing, discrs, match_type, alts)?;
         let is_dep = is_dep || refined;
         self.synthesize_using_defaults()?;
@@ -415,6 +416,16 @@ impl<C: Core> Elab<C> {
         r = self.m.st().apps(r, &des);
         r = self.m.st().apps(r, &rhss);
         Ok(r)
+    }
+
+    /// Lean's `expandMacrosInPatterns` for term and do matches.
+    pub(super) fn expand_match_patterns(&mut self, alts: &mut [AltView]) -> R<()> {
+        for alt in alts {
+            for pattern in &mut alt.patterns {
+                *pattern = self.expand_term_macros(pattern)?;
+            }
+        }
+        Ok(())
     }
 
     /// `synthesizeSyntheticMVarsUsingDefault`.

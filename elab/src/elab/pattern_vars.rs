@@ -344,9 +344,6 @@ impl<C: Core> Elab<C> {
 
     /// `{ x := p, .. }` in a pattern: the field values collected.
     fn pattern_struct_inst(&mut self, stx: &Syntax, vars: &mut Vec<Syntax>) -> R<Syntax> {
-        if let Some(expansion) = self.struct_inst_macro(stx)? {
-            return self.collect_pattern(&expansion, vars);
-        }
         let sources = stx.arg(1);
         if sources.nargs() > 0 {
             return self.with_ref(&sources.arg(0), |_| err("Invalid struct instance pattern: `with` is not allowed in patterns"));

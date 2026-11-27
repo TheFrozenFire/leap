@@ -103,11 +103,7 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn core_macro(&mut self, stx: &Syntax) -> Option<R<Option<Syntax>>> {
         let k = stx.kind();
         if k == self.k.struct_inst {
-            let r = self.struct_inst_macro(stx);
-            if let Ok(Some(_)) = r {
-                self.fresh_macro_scope();
-            }
-            return Some(r);
+            return Some(self.struct_inst_macro(stx));
         }
         if k == self.k.tuple {
             let scope = self.fresh_macro_scope();

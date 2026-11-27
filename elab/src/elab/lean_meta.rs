@@ -5532,13 +5532,13 @@ fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx
     if unexpanded.contains(k) || super::syntax_cmds::quot::is_quotation_kind(&e.m.st_ref().names, *k) {
         return Ok(s.clone());
     }
-    match e.lean_meta_expand_macro(s) {
+    match e.with_ref(s, |me| me.lean_meta_expand_macro(s)) {
         Some(Ok(x)) => return expand_go(e, unexpanded, &x),
         Some(Err(m)) => return Err(m),
         None => {}
     }
     let args = args.iter().map(|a| expand_go(e, unexpanded, a)).collect::<Result<Vec<_>, _>>()?;
-    Ok(Syntax::node(*k, args))
+    Ok(Syntax::with_info(Node::Node(*k, args), s.1))
 }
 
 /// A native simp origin as Lean's `Simp.Origin` (owned).

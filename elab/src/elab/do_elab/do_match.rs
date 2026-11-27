@@ -234,11 +234,7 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let discrs = self.with_synthesize(|me| me.do_match_discrs(discr_stxs))?;
             let mut alts = alts.to_vec();
-            for alt in &mut alts {
-                for p in &mut alt.patterns {
-                    *p = self.expand_term_macros(p)?;
-                }
-            }
+            self.expand_match_patterns(&mut alts)?;
             let mg = self.monad_app(ctx, ctx.block_ty)?;
             let mt = self.dep_match_motive(&discrs, mg)?;
             let mut lhss = Vec::new();
