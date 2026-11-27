@@ -1846,13 +1846,9 @@ impl<C: Core> Elab<C> {
         // Lean's `mkNoConfusion`, for a type that eliminates into every universe and is not a proposition.
         let cases_on = self.m.st().names.str(ind, "casesOn");
         let large = self.m.env().get(cases_on).map(|c| c.lparams.len()) > self.m.env().get(ind).map(|c| c.lparams.len());
-        let prop = {
-            let mut t = self.m.env().get(ind).map(|c| c.ty).expect("an inductive type");
-            while let crate::expr::E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                t = b;
-            }
-            matches!(self.m.st_ref().get(t), crate::expr::E::Sort(l) if l == crate::level::LevelStore::ZERO)
-        };
+        // `isPropFormerType`: the type's result sort, a definition in the way unfolded.
+        let ty = self.m.env().get(ind).map(|c| c.ty).expect("an inductive type");
+        let prop = self.type_former_level(ty)? == Some(crate::level::LevelStore::ZERO);
         let no_conf_enum = self.m.n("noConfusionEnum");
         let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
         if self.is_enum_type(ind) && self.m.find(no_conf_enum).is_some() && self.m.find(ctor_idx).is_some() {
