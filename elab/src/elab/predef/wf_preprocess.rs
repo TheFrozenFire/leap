@@ -128,6 +128,9 @@ impl<C: Core> Elab<C> {
     /// `b = b'` abstracted over `xs`.
     pub(super) fn wf_preprocess(&mut self, unary: &PreDef) -> R<(Expr, Option<Expr>)> {
         self.add_rec_funs_as_axioms(std::slice::from_ref(unary));
+        if !self.m.opts().wf_preprocess {
+            return Ok((unary.value, None));
+        }
         let value = self.m.let_to_have(unary.value)?;
         let saved = self.m.lctx();
         let r = (|| {

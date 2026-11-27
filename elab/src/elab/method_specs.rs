@@ -9,6 +9,7 @@ use super::{Elab, err, R};
 use crate::core::Core;
 use crate::env::Kind;
 use crate::expr::{E, Expr};
+use crate::meta::{Ex, msg_data::MsgData};
 use crate::name::Name;
 
 /// The data `@[method_specs]` keeps for an instance (`MethodSpecsAttrData`).
@@ -35,25 +36,29 @@ pub(super) const BUILTIN_SIMPROC_DECLS: [&str; 3] = ["reduceBEq", "reduceOrd", "
 impl<C: Core> Elab<C> {
     /// The `method_specs` attribute on `inst` (`getParam`): the preflight check, and the data kept.
     pub(super) fn method_specs_attr(&mut self, inst: Name) -> R<()> {
-        let info = self.method_specs_info(inst)?;
+        // The attribute runs getMethodSpecsInfo in a fresh Meta context.
+        let info = self.in_empty_lctx(|me| me.method_specs_info(inst))?;
         self.method_specs.insert(inst, MethodSpecsAttr { class: info.class, private_specs: info.private_specs });
         Ok(())
     }
 
     /// Lean's `getMethodSpecsInfo`.
     fn method_specs_info(&mut self, inst: Name) -> R<MethodSpecsInfo> {
-        let display = |me: &Self, n: Name| me.m.st_ref().names.display(n).to_string();
-        let Some(c) = self.m.find(inst).cloned() else { return err(format!("unknown constant {}", display(self, inst))) };
-        let Kind::Def { value, .. } = c.kind else { return err(format!("`{}` is not a definition", display(self, inst))) };
+        let Some(c @ crate::env::Const { kind: Kind::Def { value, .. }, .. }) = self.m.find(inst).cloned() else {
+            return self.throw_msg(crate::md!["`", MsgData::ConstName(inst), "` is not a definition"]);
+        };
         let Some(class) = self.m.is_class(c.ty)? else {
-            return err(format!("expected `{}` to be a type class instance, but its type does not look like a class.", display(self, inst)));
+            return self.throw_msg(crate::md![
+                "expected `", MsgData::ConstName(inst), "` to be a type class instance, but its type",
+                MsgData::InlineExpr(c.ty), "does not look like a class.",
+            ]);
         };
         let saved = self.m.lctx();
         let r = (|| {
             let arity = self.m.forall_telescope_reducing(c.ty)?.0.len();
             self.m.set_lctx(saved.clone());
             let Some(fields) = self.m.info().structures.get(&class).map(|s| s.fields.clone()) else {
-                return err(format!("`{}` is not a structure", display(self, class)));
+                return self.throw_msg(crate::md!["`", MsgData::ConstName(class), "` is not a structure"]);
             };
             let mut xs = Vec::new();
             let mut body = value;
@@ -68,7 +73,7 @@ impl<C: Core> Elab<C> {
             let inst_e = self.m.st().apps(inst_e, &xs);
             let cls_app = self.instantiate_forall(c.ty, &xs)?;
             if xs.len() != arity || self.m.is_constructor_app(body).is_none() {
-                return err(format!("the definition of `{}` does not have the expected shape", display(self, inst)));
+                return self.throw_msg(crate::md!["the definition of `", MsgData::ConstName(inst), "` does not have the expected shape"]);
             }
             let (cf, cargs) = self.m.st_ref().app_args(cls_app);
             let cls_us = match self.m.st_ref().get(cf) {
@@ -85,13 +90,21 @@ impl<C: Core> Elab<C> {
                 let arg = self.expr_eta(arg);
                 let (f, ys) = self.m.st_ref().app_args(arg);
                 let E::Const(impl_name, us) = self.m.st_ref().get(f) else {
-                    return err(format!("field `{}` of the instance is not an application of a constant", display(self, field.name)));
+                    return self.throw_msg(crate::md![
+                        "field `", MsgData::Name(field.name), "` of the instance is not an application of a constant",
+                    ]);
                 };
-                if self.m.st_ref().lv.list_get(us) != params.as_slice() {
-                    return err(format!("function `{}` is called with universe parameters which differ from the instances' universe parameters", display(self, impl_name)));
+                let levels = self.m.st_ref().lv.list_get(us);
+                if levels != params.as_slice() {
+                    let levels = MsgData::LevelList(levels.to_vec());
+                    return self.throw_msg(crate::md![
+                        "function `", f, "` is called with universe parameters", MsgData::indent_d(levels),
+                        "\nwhich differs from the instances' universe parameters",
+                        MsgData::indent_d(MsgData::LevelList(params)),
+                    ]);
                 }
                 if ys.as_slice() != xs.as_slice() {
-                    return err(format!("function `{}` does not take its arguments in the same order as the instance", display(self, impl_name)));
+                    return self.throw_msg(crate::md!["function `", f, "` does not take its arguments in the same order as the instance"]);
                 }
                 if !self.has_exposed_body(impl_name) {
                     info.private_specs = true;
@@ -187,7 +200,7 @@ impl<C: Core> Elab<C> {
         for &(field, impl_name) in &info.field_impls {
             let field = self.m.st_ref().names.display(field).to_string();
             let Some(unfold) = self.unfold_eqn_for(impl_name, true)? else {
-                return err(format!("failed to generate unfolding theorem for {}", self.m.st_ref().names.display(impl_name)));
+                return self.throw_msg(crate::md!["failed to generate unfolding theorem for ", MsgData::ConstName(impl_name)]);
             };
             let name = self.spec_theorem_name(inst, info.private_specs, &format!("{field}_spec"));
             self.rewrite_spec_thm(&mut ctx, inst, unfold, name)?;
@@ -227,7 +240,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `rewriteThm`: `dest : T'` by `Eq.mp` from `eqn : T`, `T'` what simp makes of `T`.
     fn rewrite_spec_thm(&mut self, ctx: &mut SimpCtx, inst: Name, eqn: Name, dest: Name) -> R<()> {
-        let Some(c) = self.m.find(eqn).cloned() else { return err("method_specs: unknown equation theorem") };
+        let Some(c) = self.m.find(eqn).cloned() else { return Err(Ex::Error(self.unknown_constant(eqn))) };
         let r = self.simp_main(ctx, c.ty)?;
         let proof = self.get_proof(r)?;
         let params: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
