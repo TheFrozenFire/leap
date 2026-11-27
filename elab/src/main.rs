@@ -52,7 +52,7 @@ fn command() {
         Some("kernel-worker") => kernel::worker::serve(),
         Some("native-env") => elab::lean_meta::native_env(&args[2..]),
         Some("tactic-dump") => {
-            // tactic-dump PROJECT DEPS EXPORT META PARSE OUT MODULE START END [--parser-bootstrap EXPORT] [TRACE…]:
+            // tactic-dump PROJECT DEPS EXPORT META PARSE OUT MODULE START END [--parser-bootstrap SET] [TRACE…]:
             // MODULE's tactic trace in a build of MODULE and the project modules it imports over the dependency set DEPS.
             lean_rt::obj::prepare_file_build_allocator();
             let p = |i: usize| std::path::Path::new(&args[i]);

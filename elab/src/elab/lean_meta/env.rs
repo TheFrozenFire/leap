@@ -940,7 +940,7 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     }
     if let Some(mut env) = realize::active_environment(rt, module) {
         if let Some(states) = rt.host.exts.forwarded_exts.clone() && env_exts(env.0)? != states.0 {
-            env = State(with_env_kernel(&mut rt.host.exts, env.0, |kernel| replace_field(kernel, 3, states.into_object())));
+            env = State(with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), env.0, |kernel| replace_field(kernel, 3, states.into_object())));
         }
         rt.host.exts.envs.insert(module.0, env.clone());
         return Ok(env);
@@ -1114,7 +1114,7 @@ pub(super) fn own_diagnostic_environment<C: Core>(
                 // The pinned states hold the module's records they had taken: those since join them when read.
                 let (caught_up, marks) = caught_up_pins(rt, &pinned)?;
                 let extensions = rt.host.exts.push_marked_version(caught_up, 0, marks);
-                let environment = State(with_env_kernel(&mut rt.host.exts, base.0, |kernel| replace_field(kernel, 3, extensions)));
+                let environment = State(with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), base.0, |kernel| replace_field(kernel, 3, extensions)));
                 let environment = State(realize::updated_state(rt, environment.0, base.0)?.0);
                 rt.host.exts.diagnostic_env.as_mut().expect("owned diagnostic base").extensions = Some((states, environment.clone()));
                 environment
@@ -1155,7 +1155,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
         bindings.insert(c.name.0, binding);
     }
     let consts = constants_object(&rt.host.exts, constants.epoch_scope, &bindings);
-    let mut env = State(with_env_constants(&mut rt.host.exts, base.0, consts));
+    let mut env = State(with_env_constants(&mut rt.host.exts, rt.tasks.owner_id(), base.0, consts));
     let f = rt.find_str("Leap.addDiagnosticMatcher").expect("Leap.addDiagnosticMatcher");
     for aux in auxiliary {
         if let Some(info) = &aux.matcher {
@@ -1353,9 +1353,8 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     rt.host.exts.build_data.insert((m.0, private), d.clone());
     // A module Lake precompiles runs from its native code in its importers.
     if let (Some(decls), Some(&content)) = (module_ir_entries(rt, &text, "Lean.IR.declMapExt"), rt.host.exts.module_entries_content.get(&text)) {
-        let n = lean_name(&mut rt.host, m);
-        super::precompiled::load(rt, &text, n, decls, content);
-        dec(n);
+        let n = super::syntax::lean_name_owned(&mut rt.host, m);
+        super::precompiled::load(rt, &text, n.borrow(), unsafe { Ref::from_raw(decls).cast() }, content);
     }
     Ok(d)
 }
@@ -1957,11 +1956,11 @@ pub(super) fn hidden<C: Core>(rt: &mut Rt<H<C>>, env: O, n: Name) -> bool {
 /// `env` at constants epoch `epoch`: a copy whose kernel environment carries it.
 fn with_epoch<C: Core>(rt: &mut Rt<H<C>>, env: O, epoch: usize) -> O {
     let consts = constants_object(&rt.host.exts, realize::with_epoch_data(env, epoch), &rt.host.exts.added_at);
-    with_env_constants(&mut rt.host.exts, env, consts)
+    with_env_constants(&mut rt.host.exts, rt.tasks.owner_id(), env, consts)
 }
 
-fn with_env_constants(exts: &mut Exts, env: O, consts: O) -> O {
-    with_env_kernel(exts, env, |kernel| replace_field(kernel, 0, consts))
+fn with_env_constants(exts: &mut Exts, owner: usize, env: O, consts: O) -> O {
+    with_env_kernel(exts, owner, env, |kernel| replace_field(kernel, 0, consts))
 }
 
 fn replace_field(o: O, i: usize, value: O) -> O {
@@ -1975,7 +1974,7 @@ fn replace_field(o: O, i: usize, value: O) -> O {
 
 /// `env` with its kernel environment updated; new constants come with the collections of `asyncConstsMap` they make,
 /// after those `env` had.
-fn with_env_kernel(exts: &mut Exts, env: O, update: impl FnOnce(O) -> O) -> O {
+fn with_env_kernel(exts: &mut Exts, owner: usize, env: O, update: impl FnOnce(O) -> O) -> O {
     unsafe {
         if ctor_num_objs(env) == 6 {
             return update(env);
@@ -1986,7 +1985,7 @@ fn with_env_kernel(exts: &mut Exts, env: O, update: impl FnOnce(O) -> O) -> O {
         inc(kenv);
         inc(kenv);
         let base = mk(0, &[kenv, kenv], 0);
-        let checked = alloc_cell(TASK, kenv, bx(0));
+        let checked = completed_task(kenv, owner);
         let e = replace_field(env, 0, base);
         dec(ctor_get(e, 2));
         ctor_set(e, 2, checked);
@@ -2137,7 +2136,8 @@ fn adopt_constants<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, env: O) {
     }
     let consts = env_constants(env);
     inc(consts);
-    update_state_environment(state_ref, |own| with_env_constants(&mut rt.host.exts, own, consts));
+    let owner = rt.tasks.owner_id();
+    update_state_environment(state_ref, |own| with_env_constants(&mut rt.host.exts, owner, own, consts));
 }
 
 /// The Lean caller with the Core state reference `state_ref` sees the constants the Lean code of the frames the native
@@ -2358,7 +2358,7 @@ pub fn forwarded_effects<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, nam
     let epoch = rt.host.exts.enter_constants_epoch(module, parent, &names);
     update_state_environment(state_ref, |env| {
         let consts = constants_object(&rt.host.exts, realize::with_epoch_data(env, epoch), &rt.host.exts.added_at);
-        with_env_kernel(&mut rt.host.exts, env, |kernel| {
+        with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), env, |kernel| {
             let kernel = replace_field(kernel, 0, consts);
             unsafe {
                 dec(ctor_get(kernel, 3));
@@ -2396,7 +2396,8 @@ pub(super) fn with_caller_extensions<C: Core, T>(
     let (value, states) = with_forwarded_extensions(rt, env, f)?;
     let env = unsafe { ctor_get(*cell_val(state_ref), 0) };
     if env_exts(env)? != states.0 {
-        update_state_environment(state_ref, |env| with_env_kernel(&mut rt.host.exts, env, |kernel| replace_field(kernel, 3, states.into_object())));
+        let owner = rt.tasks.owner_id();
+        update_state_environment(state_ref, |env| with_env_kernel(&mut rt.host.exts, owner, env, |kernel| replace_field(kernel, 3, states.into_object())));
     }
     Ok(value)
 }
@@ -2865,7 +2866,7 @@ fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, form: Form) -> R<O> {
             inc(constant_val(constant.0));
             some(constant_val(constant.0))
         }
-        Form::Async => some(async_constant_info(&constant)),
+        Form::Async => some(async_constant_info(rt.tasks.owner_id(), &constant)),
     };
     if let Some(i) = slot {
         inc(o);
@@ -3143,7 +3144,7 @@ lean_rt::prim! {
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         let r = find_constant(rt, env.borrow().raw(), name.borrow().raw())?;
-        Ok(unsafe { Obj::from_raw(alloc_cell(TASK, r, bx(0))) })
+        Ok(unsafe { Obj::from_raw(completed_task(r, rt.tasks.owner_id())) })
     }
 }
 lean_rt::prim! {
@@ -3156,14 +3157,14 @@ lean_rt::prim! {
     }
 }
 /// The `AsyncConstantInfo` of `constant`, with finished tasks.
-fn async_constant_info(constant: &Constant) -> O {
+fn async_constant_info(owner: usize, constant: &Constant) -> O {
     let c = constant.0;
     let kind = info_kind(c);
     let name = unsafe { ctor_get(constant_val(c), 0) };
     for x in [constant_val(c), c, name] {
         inc(x);
     }
-    let (sig, ci) = unsafe { (alloc_cell(TASK, constant_val(c), bx(0)), alloc_cell(TASK, c, bx(0))) };
+    let (sig, ci) = unsafe { (completed_task(constant_val(c), owner), completed_task(c, owner)) };
     let o = mk(0, &[name, sig, ci], 1);
     unsafe { *ctor_scalar(o, 3, 0) = kind as u8 };
     o
@@ -4393,7 +4394,7 @@ pub(super) fn checked_environment<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
     let view = rt.host.exts.push_version(ExtensionStates::default(), 0);
     let index = exts_version(view)?;
     rt.host.exts.checked_views.insert(index, viewed);
-    Ok(State(with_env_kernel(&mut rt.host.exts, env.0, |kernel| replace_field(kernel, 3, view))))
+    Ok(State(with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), env.0, |kernel| replace_field(kernel, 3, view))))
 }
 
 /// Work that Lean's import does before any command runs, here when a command first reads an extension's state:

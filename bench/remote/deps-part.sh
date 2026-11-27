@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deps-part.sh OUT PART [DEPS]: one part of the dependency validation (deps-lane.sh), run by remote-run in a checkout
+# deps-part.sh OUT PART [DEPS [BOOTSTRAP]]: one part of the dependency validation (deps-lane.sh), run by remote-run in a checkout
 # (its working directory): bench/file-build/dependencies.py's build of PART (toolchain: Lean core, stock's, stood in;
 # core: Lean's Init and Std; lean: Lean core's Lean and Lake on them; small: the eight packages below Mathlib; mathlib:
 # the Mathlib modules the three projects import; mathlib-all: all of Mathlib; compstark-deps: CompStark's own packages)
@@ -7,7 +7,7 @@
 # packages/P/status.jsonl, the plan's expected-modules.txt and owners.json, and, when the part is complete, its
 # dependency set (set: DEPS with the part's modules). Exits with dependencies.py's status.
 set -uo pipefail
-out=$1 part=$2 deps=${3:-}
+out=$1 part=$2 deps=${3:-} bootstrap=${4:-}
 case $part in
   toolchain) args=(toolchain) ;;
   core) args=(core) ;;
@@ -23,6 +23,7 @@ rm -rf "$w" "$out/$part"
 mkdir -p "$out/$part"
 status=0
 [ -z "$deps" ] || args+=(--deps "$deps")
+[ -z "$bootstrap" ] || args+=(--parser-bootstrap "$bootstrap")
 python3 -B bench/file-build/dependencies.py "$w" "${args[@]}" 2>&1 | tee "$out/$part/log" || status=$?
 # Only a whole set: one has its module list and its format.
 [ ! -s "$w/set/modules.txt" ] || [ ! -s "$w/set/format" ] || cp -a "$w/set" "$out/$part/set"

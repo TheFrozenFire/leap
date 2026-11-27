@@ -532,6 +532,7 @@ impl<C: Core> Drop for TaskCalls<C> {
 
 impl<C: Core> Host for MetaHost<C> {
     fn is_stage0(&self) -> bool { self.stage0 }
+    fn can_hold_local_handles(&self) -> bool { self.has_elab() }
     fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
     /// Printed output goes into the message lines of the module elaborating.
     fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
@@ -1420,7 +1421,7 @@ enum RuntimeInitialization {
 
 impl<C: Core> Meta<C> {
     fn load() -> Option<Box<Meta<C>>> {
-        let path = std::env::var("LEAP_LEAN_PATH").ok()?;
+        let path = runtime_search_path()?;
         let given = IMPORTS.with(|i| i.borrow().clone());
         let names: Vec<String> = match &given {
             Some(ns) => ns.clone(),
@@ -1473,7 +1474,7 @@ impl<C: Core> Meta<C> {
             let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules().iter().zip(&prepared).map(|(m, p)| {
                 (NameKey(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
             }).collect();
-            let mut image = |n: O| images.get(&NameKey(n)).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
+            let mut image = |n: Ref<lean_rt::views::Name>| images.get(&NameKey(n.raw())).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
             let before = lean_rt::native::resident();
             let loaded = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code: {e}"));
             if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
@@ -1487,7 +1488,7 @@ impl<C: Core> Meta<C> {
                 if !precompiled::stock_precompiled(&m.path, &module) { continue; }
                 if let (Some(decls), Some(im)) = (lean_rt::images::Images::entries(m.ir.root, "Lean.IR.declMapExt"), images.get(&NameKey(m.name))) {
                     let content = im.hash;
-                    precompiled::install(&mut rt, &module, m.name, decls, content);
+                    precompiled::install(&mut rt, &module, unsafe { Ref::from_raw(m.name).cast() }, unsafe { Ref::from_raw(decls).cast() }, content);
                 }
             }
         }
@@ -1533,7 +1534,7 @@ impl<C: Core> Meta<C> {
                 let f = fun(&mut rt, "Lean.instInhabitedMetavarContext");
                 let empty = rt.call(f, &[]).unwrap_or_else(|t| panic!("meta layer: the empty MetavarContext: {}", t.0)) as O;
                 mark_persistent(empty);
-                empty as usize
+                Some(unsafe { Ref::from_raw(empty).cast() })
             },
             phm_insert: fun(&mut rt, "Lean.PersistentHashMap.insert"),
             add_lmvar_decl: fun(&mut rt, "Lean.MetavarContext.addLevelMVarDecl"),
@@ -1561,15 +1562,14 @@ impl<C: Core> Meta<C> {
             ematch: Some(grind::EMatchFunctions::resolve(&mut rt)),
             grind_simprocs: Some(grind::SimprocFunctions::resolve(&mut rt)),
         };
-        // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
-        // toolchain's `lib/lean` is on the search path.
+        // `IO.appPath` locates toolchain programs such as `cadical` beside the executable.
         rt.io.app_path = path
             .split(':')
             .map(std::path::Path::new)
             .filter_map(|d| d.parent().and_then(|p| p.parent()).map(|p| p.join("bin/lean")))
             .find(|p| p.exists())
             .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .unwrap_or_else(|| std::env::current_exe().expect("the toolchain executable").display().to_string());
         if run_initializers {
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
@@ -2318,15 +2318,22 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
     env::lifetimes::plan(&mut meta.rt, e, targets);
 }
 
-/// Keep the planned import graph shared when build lanes add their own module views.
 /// This process's file mappings (images, artifacts' regions, libraries), by address.
 fn file_mappings() -> Vec<(usize, usize)> {
-    let mut files: Vec<(usize, usize)> = std::fs::read_to_string("/proc/self/maps").expect("this process's mappings").lines()
-        .filter(|l| l.split_whitespace().nth(5).is_some_and(|p| p.starts_with('/')))
-        .map(|l| {
-            let (a, b) = l.split_whitespace().next().expect("a mapping's range").split_once('-').expect("a mapping's range");
-            (usize::from_str_radix(a, 16).expect("a mapping's start"), usize::from_str_radix(b, 16).expect("a mapping's end"))
-        }).collect();
+    parse_file_mappings(&std::fs::read("/proc/self/maps").expect("this process's mappings"))
+}
+
+/// The file mappings of a `/proc/PID/maps` listing, sorted: its lines are `START-END PERMS OFFSET DEV INODE [PATH]`, a
+/// file's path starting with `/`. A zygote reads its listing before each absorb, so the lines are parsed as bytes.
+fn parse_file_mappings(maps: &[u8]) -> Vec<(usize, usize)> {
+    let hex = |field: &[u8]| field.iter().fold(0usize, |n, &c| n << 4 | (c as char).to_digit(16).expect("a mapping's address") as usize);
+    let mut files: Vec<(usize, usize)> = maps.split(|&c| c == b'\n').filter(|l| !l.is_empty()).filter_map(|l| {
+        let mut fields = l.split(|&c| c == b' ').filter(|f| !f.is_empty());
+        let range = fields.next().expect("a mapping's range");
+        fields.nth(4).filter(|path| path[0] == b'/')?;
+        let dash = range.iter().position(|&c| c == b'-').expect("a mapping's range");
+        Some((hex(&range[..dash]), hex(&range[dash + 1..])))
+    }).collect();
     files.sort_unstable();
     files
 }
@@ -2334,6 +2341,18 @@ fn file_mappings() -> Vec<(usize, usize)> {
 fn in_ranges(ranges: &[(usize, usize)], a: usize) -> bool {
     let i = ranges.partition_point(|r| r.0 <= a);
     i > 0 && a < ranges[i - 1].1
+}
+
+#[test]
+fn file_mappings_are_the_listing_lines_with_a_path() {
+    let maps = b"7f00a0000000-7f00a0021000 rw-p 00000000 00:00 0 \n\
+        5600c3e00000-5600c3e2a000 r--p 00000000 fd:01 1314983                    /usr/bin/leap-elab\n\
+        7f00b0000000-7f00b0400000 r--s 00010000 fd:01 99                         /home/agent/a b/x.olean\n\
+        7ffd1c3f0000-7ffd1c411000 rw-p 00000000 00:00 0                          [stack]\n\
+        7f00c0000000-7f00c0001000 rw-s 00000000 00:01 7                          /memfd:region (deleted)\n";
+    assert_eq!(parse_file_mappings(maps), vec![(0x5600c3e00000, 0x5600c3e2a000), (0x7f00b0000000, 0x7f00b0400000), (0x7f00c0000000, 0x7f00c0001000)]);
+    let own = file_mappings();
+    assert!(!own.is_empty() && own.windows(2).all(|w| w[0] <= w[1]));
 }
 
 thread_local! {
@@ -2603,6 +2622,23 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     r
 }
 
+/// Record the files the module's Lean code opens for reading from here on (`IO.FS.Handle.mk`), on which a cached
+/// artifact of it depends.
+pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
+    if let Some(mut meta) = Meta::enter(e) {
+        meta.rt.io.reads = Some(Vec::new());
+    }
+}
+
+/// The files Lean code opened for reading since [`record_file_reads`], each once, which ends the recording.
+pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
+    let Some(mut meta) = Meta::enter(e) else { return Vec::new() };
+    let mut reads = meta.rt.io.reads.take().unwrap_or_default();
+    reads.sort();
+    reads.dedup();
+    reads
+}
+
 /// What the current module of a file build exports to the persistent extensions without records (the entries
 /// `.olean` stores, `env::module_export`), as a compacted region of Lean objects with one `ModuleData.entries` array
 /// per olean level and one for IR; the engine's terms in them become Lean's own `Expr`s. The module's artifact holds
@@ -2773,7 +2809,7 @@ pub fn native_env(args: &[String]) {
         [p] if p == "profile" => true,
         _ => panic!("leap-elab native-env [profile]"),
     };
-    let path = std::env::var("LEAP_LEAN_PATH").expect("LEAP_LEAN_PATH");
+    let path = runtime_search_path().expect("LEAP_TOOLCHAIN or LEAP_LEAN_PATH");
     let cache = cache_dir();
     std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
     let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
@@ -2844,11 +2880,14 @@ pub fn set_build_imports(names: &[String], build_modules: &[String], dependencie
 /// program (stock's `.ir` on the search path), as Lean's executable links them. Our stack's toolchain ([`toolchain_set`])
 /// is its artifacts' images, IR included.
 fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
-    let built = toolchain_set().and_then(|t| t.get(module).cloned());
+    let toolchain = toolchain_set();
+    let built = toolchain.as_ref().and_then(|t| t.get(module).cloned());
+    let complete = toolchain.as_ref().is_some_and(|t| t.contains_key("LeapMeta"));
     let d = match (DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).cloned()), built) {
         (Some(d), Some(t)) if d.hash != t.hash => panic!("{module}: the dependency set's build ({}) is not the toolchain's ({})",
             crate::artifact::hex(&d.hash), crate::artifact::hex(&t.hash)),
         (Some(d), _) | (None, Some(d)) => d,
+        (None, None) if complete => panic!("{module}: no artifact in the toolchain or the dependency set"),
         (None, None) => return None,
     };
     let artifact = crate::artifact::Artifact::remap(&d.path, &d.hash, &d.header, &d.directory).unwrap_or_else(|e| panic!("{module}: {e}"));
@@ -2867,7 +2906,7 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
         lean_rt::region::Region { root: data, ..region }
     };
     let olean = [part(0), part(1), part(2)];
-    let ir = artifact_ir(module).then(|| part(3));
+    let ir = (complete || artifact_ir(module)).then(|| part(3));
     Some(lean_rt::images::Provided { ir, olean, path: d.path })
 }
 
@@ -2879,9 +2918,17 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
     TOOLCHAIN.with(|t| t.get_or_init(|| {
         let dir = std::env::var_os("LEAP_TOOLCHAIN")?;
         let set = crate::build::deps::DependencySet::load(std::path::Path::new(&dir));
+        let complete = set.names().any(|m| m == "LeapMeta");
+        if complete {
+            for module in &set.modules {
+                assert_eq!(module.header.origin, crate::artifact::Origin::Built, "{}: stand-in in the artifact toolchain", module.header.module);
+            }
+        }
         let data = set.module_data();
-        TOOLCHAIN_RENAMES.with(|r| *r.borrow_mut() = set.modules.iter().zip(&data)
-            .flat_map(|(m, d)| d.renames.iter().map(|(s, o)| (m.header.module.clone(), s.clone(), o.clone()))).collect());
+        if !complete {
+            TOOLCHAIN_RENAMES.with(|r| *r.borrow_mut() = set.modules.iter().zip(&data)
+                .flat_map(|(m, d)| d.renames.iter().map(|(s, o)| (m.header.module.clone(), s.clone(), o.clone()))).collect());
+        }
         let images = set.modules.iter().zip(&data).map(|(m, d)| (m.header.module.clone(), DependencyImage {
             path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
             is_module: d.is_module(),
@@ -2890,13 +2937,19 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
     }).clone())
 }
 
-/// Code compiled against stock's toolchain (a stock build of LeapMeta, a stand-in) calls stock's names of the auxiliary
-/// declarations our toolchain names otherwise: with our stack's toolchain, each stock name its modules rename that names
+/// A complete artifact toolchain needs a search path only for optional stock comparisons.
+fn runtime_search_path() -> Option<String> {
+    std::env::var("LEAP_LEAN_PATH").ok().or_else(|| {
+        toolchain_set().is_some_and(|set| set.contains_key("LeapMeta")).then(String::new)
+    })
+}
+
+/// The one-time seed build runs stock's LeapMeta against the artifact toolchain. Each stock name its modules rename that names
 /// no function of its own runs ours, when the two have one calling convention: stock's IR declaration (its module's
 /// `.ir` of stock's toolchain on `path`) and ours take the same parameter types, borrowed alike, and return the same
 /// type. A pair that differs stays unaliased (a call of the stock name is a missing function), and the load says so.
 fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
-    if toolchain_set().is_none() { return; }
+    if toolchain_set().is_none_or(|set| set.contains_key("LeapMeta")) { return; }
     let pairs = TOOLCHAIN_RENAMES.with(|r| r.borrow().clone());
     if pairs.is_empty() { return; }
     let stock = path.split(':').find(|d| std::path::Path::new(d).join("Init.olean").exists())
@@ -2942,7 +2995,8 @@ pub(self) fn artifact_ir(module: &str) -> bool {
 
 /// The hash of the artifact whose IR is `module`'s image's.
 fn artifact_ir_hash(module: &str) -> Option<[u8; 32]> {
-    if toolchain_module(module) { return toolchain_set().and_then(|t| t.get(module).map(|d| d.hash)); }
+    if let Some(hash) = toolchain_set().and_then(|t| t.get(module).map(|d| d.hash)) { return Some(hash); }
+    if toolchain_module(module) { return None; }
     DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).map(|d| d.hash))
 }
 
@@ -3551,6 +3605,22 @@ impl<C: Core> Elab<C> {
             Ok(Some(recs)) => self.take_records(recs),
             Ok(None) => err("delta deriving: unsupported syntax"),
             Err(m) => err(m),
+        }
+    }
+
+    /// The messages Lean's header processing logs for the module's header `header` once its imports are loaded
+    /// (`Leap.runHeaderChecks`): the module's messages before its first command's.
+    pub(crate) fn lean_meta_header_checks(&mut self, header: &crate::syntax::Syntax) -> R<()> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let stx = syntax::to_lean(&mut meta.rt.host, header);
+        inc(stx);
+        let f = fun(&mut meta.rt, "Leap.runHeaderChecks");
+        let r = meta.run_lean_command(f, &[stx as u64], stx);
+        drop(meta);
+        match r {
+            Ok(Some(records)) => self.take_records(records),
+            Ok(None) => err("unsupported module header"),
+            Err(message) => err(message),
         }
     }
 

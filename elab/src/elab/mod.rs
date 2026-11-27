@@ -27,7 +27,6 @@ pub mod deriving;
 mod deprecated_syntax;
 mod deriving_stx;
 pub mod do_elab;
-pub mod dep_rw;
 pub mod elim;
 pub mod eqn_proofs;
 mod match_cond_eq;

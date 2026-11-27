@@ -160,7 +160,7 @@ mod tests {
                 let kernel = copy_ctor(ctor_get(ctor_get(env.0, 0), 0));
                 dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version);
                 inc(kernel);
-                let checked = alloc_cell(TASK, kernel, bx(0));
+                let checked = completed_task(kernel, rt.tasks.owner_id());
                 let base = copy_ctor(ctor_get(env.0, 0));
                 dec(ctor_get(base, 0)); ctor_set(base, 0, kernel);
                 let branch = copy_ctor(env.0);
@@ -281,7 +281,7 @@ mod tests {
                     let kernel = copy_ctor(ctor_get(ctor_get(env, 0), 0));
                     dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version);
                     inc(kernel);
-                    let checked = alloc_cell(TASK, kernel, bx(0));
+                    let checked = completed_task(kernel, rt.tasks.owner_id());
                     let base = copy_ctor(ctor_get(env, 0));
                     dec(ctor_get(base, 0)); ctor_set(base, 0, kernel);
                     let branch = copy_ctor(env);
