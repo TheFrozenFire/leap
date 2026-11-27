@@ -24,3 +24,27 @@ elab "synthesis_scope_pending" : term => do
   return ← Term.elabTerm (← `((0 : Int))) none
 
 def scopedNumeral : Int := synthesis_scope_pending
+
+class DefaultPick (α : Type) where
+  value : α
+
+@[default_instance] instance : DefaultPick Nat where
+  value := 7
+
+def pickDefault [DefaultPick α] : α := DefaultPick.value
+
+elab "pickDefaultNow%" : term => do
+  let e ← Term.elabTerm (← `(pickDefault)) none
+  Term.synthesizeSyntheticMVarsUsingDefault
+  unless (← instantiateMVars (← Meta.inferType e)).isConstOf ``Nat do
+    throwError "default instance did not determine the result type"
+  instantiateMVars e
+
+elab "pickDefaultScoped%" : term => do
+  let e ← Term.withSynthesize (postpone := .yes) <| Term.elabTerm (← `(pickDefault)) none
+  unless (← instantiateMVars (← Meta.inferType e)).isConstOf ``Nat do
+    throwError "default instance did not determine the result type within withSynthesize"
+  instantiateMVars e
+
+example : pickDefaultNow% = 7 := rfl
+example : pickDefaultScoped% = 7 := rfl
