@@ -34,20 +34,20 @@ class SpanTest(unittest.TestCase):
                    unit('A/write', 1, ['A/elaborate', 'A/check'], stage='write')])
         self.assertEqual(span(t), 11)
 
-    def test_restore_is_charged_where_an_import_was_built_elsewhere(self):
+    def test_each_module_restores_its_imports(self):
         units = [unit('A/elaborate', 10), unit('A/write', 0, ['A/elaborate'], stage='write'),
                  unit('B/elaborate', 10), unit('B/write', 0, ['B/elaborate'], stage='write'),
                  unit('C/elaborate', 5, ['A/write', 'B/write']),
                  unit('A/restore', 2, stage='restore'), unit('B/restore', 3, stage='restore')]
-        # C runs where its restore costs least: on B's core, restoring A.
-        self.assertEqual(span(trace(units)), 17)
-        self.assertEqual(span(trace(units), cores=1), 25)
+        # C's process restores both of its imports, wherever it runs.
+        self.assertEqual(span(trace(units)), 20)
+        self.assertEqual(span(trace(units), cores=1), 30)
 
-    def test_per_core_startup_is_charged_once_per_core(self):
-        units = [unit('startup', 4, stage='startup', module='', perCore=True)]
+    def test_per_module_startup_is_charged_to_every_module(self):
+        units = [unit('startup', 4, stage='startup', module='', perModule=True)]
         units += [unit(f'M{i}/elaborate', 10, ['startup']) for i in range(4)]
-        self.assertEqual(span(trace(units), cores=2), 24)
-        self.assertEqual(summary(trace(units), cores=2)[1], 44)
+        self.assertEqual(span(trace(units), cores=2), 28)
+        self.assertEqual(summary(trace(units), cores=2)[1], 56)
 
     def test_stock_trace_follows_the_export_graph(self):
         with tempfile.TemporaryDirectory() as tmp:
