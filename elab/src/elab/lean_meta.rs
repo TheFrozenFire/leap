@@ -89,6 +89,7 @@ pub struct HostFns {
     deriving_command: u32,
     def_deriving_command: u32,
     simprocs_array: u32,
+    simp_use_decls: u32,
     is_simproc_decl: u32,
     aux_lemma_cache: [u32; 2],
     simp_callback_env: u32,
@@ -103,6 +104,10 @@ pub struct HostFns {
     run_erase_attribute: u32,
     new_records: u32,
     record_extensions: u32,
+    extra_mod_uses_name: u32,
+    has_extra_mod_use: u32,
+    extra_mod_uses_in: u32,
+    extra_mod_uses_of_decl: u32,
     /// `getExprAssignmentCore?` and `getDelayedMVarAssignmentCore?`, for Lean's own instantiation (`terms`).
     assignment_helpers: [u32; 2],
     decoded_extensions: u32,
@@ -157,7 +162,8 @@ pub struct HostFns {
     no_fallback_attr: u32,
     has_tag: u32,
     head_beta: u32,
-    ematch: [u32; 9],
+    ematch: Option<grind::EMatchFunctions>,
+    grind_simprocs: Option<grind::SimprocFunctions>,
     grind_root: u32,
 }
 
@@ -977,6 +983,39 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
     }
 }
 
+fn extra_mod_uses_name<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<String> {
+    let f = rt.host.fns.extra_mod_uses_name;
+    let n = env::State(rt.call(f, &[])? as O);
+    Ok(name_string(n.0))
+}
+
+/// Dependency recording uses the same environment that Lean code would read at this point.
+fn extra_mod_uses_environment<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<env::State> {
+    let caller = match rt.host.message_scope {
+        Some(messages::Caller::Core(state)) => Some(state),
+        _ => rt.host.core_state.get(),
+    };
+    if let Some(state) = caller {
+        return Ok(env::State::retain(unsafe { ctor_get(*cell_val(state), 0) }));
+    }
+    let module = rt.elab().module;
+    env::environment(rt, module)
+}
+
+fn extra_mod_uses_in<C: Core>(rt: &mut Rt<MetaHost<C>>, env: env::State) -> lean_rt::interp::R<Vec<(crate::name::Name, bool, bool)>> {
+    let f = rt.host.fns.extra_mod_uses_in;
+    let out = env::State(rt.call_borrowing(f, &[env.0 as u64])? as O);
+    Ok(extra_mod_use_triples(rt, out.0))
+}
+
+fn extra_mod_use_triples<C: Core>(rt: &mut Rt<MetaHost<C>>, out: O) -> Vec<(crate::name::Name, bool, bool)> {
+    (0..unsafe { array_size(out) }).map(|i| unsafe {
+        let e = array_get(out, i);
+        let flags = ctor_get(e, 1);
+        (syntax::native_name(&mut rt.host, ctor_get(e, 0)), unbx(ctor_get(flags, 0)) != 0, unbx(ctor_get(flags, 1)) != 0)
+    }).collect()
+}
+
 /// The records (`Leap.newRecords`'s array, owned) of what Lean code changed from `env0_root` to `env1` (borrowed)
 /// in the extensions `taken`, besides those of the records logged since the command began.
 pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O, taken: &[(String, env::State, usize)]) -> lean_rt::interp::R<env::State> {
@@ -1035,7 +1074,7 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
 /// Whether the engine takes up extension `name`'s entries as records (`LeapMeta.recordExtensions`).
 fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::interp::R<bool> {
     if rt.host.record_exts.is_none() {
-        let arr = env::call_io(rt, rt.host.fns.record_extensions, &[bx(0) as u64], "the recorded extensions")?;
+        let arr = env::call_io(rt, rt.host.fns.record_extensions, &[file_build() as u64, bx(0) as u64], "the recorded extensions")?;
         let names = (0..unsafe { array_size(arr) }).map(|i| lean_rt::name::name_string(unsafe { array_get(arr, i) })).collect();
         dec(arr);
         rt.host.record_exts = Some(names);
@@ -1488,6 +1527,11 @@ impl<C: Core> Meta<C> {
         rt.host.fns = HostFns { native_fixed_term: fun(&mut rt, "Leap.nativeFixedTerm"), run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), run_erase_attribute: fun(&mut rt, "Leap.runEraseAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_error_at: fun(&mut rt, "Leap.mkErrorAt"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), mk_abort_tactic_exception: fun(&mut rt, "Leap.mkAbortTacticException"), mk_abort_term_exception: fun(&mut rt, "Leap.mkAbortTermException"), mk_abort_command_exception: fun(&mut rt, "Leap.mkAbortCommandException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), forwarded_parser_entries_command: fun(&mut rt, "Leap.forwardedParserEntriesCommand._boxed"), attribute_application_time: fun(&mut rt, "Leap.attributeApplicationTime"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), take_pending: fun(&mut rt, "Leap.takePending"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             option_registry: ["Lean.getOptionDecls", "Lean.Name.toString"].map(|n| fun(&mut rt, n)),
+            simp_use_decls: fun(&mut rt, "Leap.simpUseDecls"),
+            extra_mod_uses_name: fun(&mut rt, "Leap.extraModUsesName"),
+            has_extra_mod_use: fun(&mut rt, "Leap.hasExtraModUse"),
+            extra_mod_uses_in: fun(&mut rt, "Leap.extraModUsesIn"),
+            extra_mod_uses_of_decl: fun(&mut rt, "Leap.extraModUsesOfDecl"),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             discr: Some(discr_tree::Functions::resolve(&mut rt)),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
@@ -1495,17 +1539,8 @@ impl<C: Core> Meta<C> {
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
             head_beta: fun(&mut rt, "Lean.Expr.headBeta"),
             grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
-            ematch: [
-                "Lean.Meta.Grind.isPatternDontCare",
-                "Lean.Meta.Grind.groundPattern?",
-                "Lean.Meta.Grind.isOffsetPattern?",
-                "Lean.Meta.Grind.isGenPattern?",
-                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.saveSource",
-                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign?",
-                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern",
-                "Lean.Meta.Grind.GenPatternInfo.assign?",
-                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?",
-            ].map(|n| fun(&mut rt, n)),
+            ematch: Some(grind::EMatchFunctions::resolve(&mut rt)),
+            grind_simprocs: Some(grind::SimprocFunctions::resolve(&mut rt)),
         };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
@@ -2289,7 +2324,7 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// (`layers`), as with the environment that had them.
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
     forget_unseen_constants(rt, epoch0, env)?;
-    layers::drop_unseen(rt, epoch0, env)
+    layers::drop_unseen(rt, env, layers::Discard::After(epoch0))
 }
 
 /// Native work for Lean code whose Core state reference is `state` (borrowed) begins: the engine sees the module's
@@ -4470,7 +4505,7 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn record_extra_mod_use_from_decl(&mut self, decl: crate::name::Name, is_meta: bool) -> R<()> {
         let entries = self.extra_mod_uses_entries(decl, is_meta)?;
         for &(module, exported, meta) in entries.iter() {
-            self.record_extra_mod_use_core(module, exported, meta);
+            self.record_extra_mod_use_core(module, exported, meta)?;
         }
         Ok(())
     }
@@ -4527,25 +4562,62 @@ impl<C: Core> Elab<C> {
     /// Whether `record_extra_mod_use_from_decl decl is_meta` would add an entry the module does not have.
     pub(in crate::elab) fn adds_extra_mod_uses(&mut self, decl: crate::name::Name, is_meta: bool) -> R<bool> {
         let entries = self.extra_mod_uses_entries(decl, is_meta)?;
-        Ok(entries.iter().any(|&(m, x, meta)| !self.m.has_extra_mod_use(m, x, meta)))
+        for &(module, exported, meta) in entries.iter() {
+            if !self.has_extra_mod_use(module, exported, meta)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Lean's `recordExtraModUse module isMeta` under the current exporting view: none for the current module.
-    pub(in crate::elab) fn record_extra_mod_use(&mut self, module: crate::name::Name, is_meta: bool) {
+    pub(in crate::elab) fn record_extra_mod_use(&mut self, module: crate::name::Name, is_meta: bool) -> R<()> {
         if module != self.module {
             let exported = self.exporting();
-            self.record_extra_mod_use_core(module, exported, is_meta);
+            self.record_extra_mod_use_core(module, exported, is_meta)?;
         }
+        Ok(())
     }
 
     /// `recordExtraModUseCore`: the entry, when new to the module's `extraModUses`, added (Lean's `modifyEnv`).
-    pub(in crate::elab) fn record_extra_mod_use_core(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
-        if self.m.has_extra_mod_use(module, exported, meta) {
-            return;
+    pub(in crate::elab) fn record_extra_mod_use_core(&mut self, module: crate::name::Name, exported: bool, meta: bool) -> R<()> {
+        if self.has_extra_mod_use(module, exported, meta)? {
+            return Ok(());
         }
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
-        self.m.add_entry(&rec);
+        if file_build() {
+            self.m.log_entry(&rec);
+            self.m.meta_env_modified();
+        } else {
+            self.m.add_entry(&rec);
+        }
         self.effects.entries.push(rec);
+        Ok(())
+    }
+
+    fn has_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, is_meta: bool) -> R<bool> {
+        // Corpus builds keep their native records in Info without journaling them into Lean extension states.
+        if !file_build() {
+            return Ok(self.m.has_extra_mod_use(module, exported, is_meta));
+        }
+        let mut meta = Meta::enter(self).expect("a file's extra module uses have a Lean extension state");
+        let rt = &mut meta.rt;
+        let result = extra_mod_uses_environment(rt).and_then(|env| {
+            let f = rt.host.fns.has_extra_mod_use;
+            let name = env::State(syntax::lean_name(&mut rt.host, module));
+            rt.call_borrowing(f, &[env.0 as u64, name.0 as u64, exported as u64, is_meta as u64])
+        });
+        result.map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
+    pub(crate) fn extra_mod_uses_in_scope(&mut self) -> R<Vec<(crate::name::Name, bool, bool)>> {
+        if !file_build() {
+            return Ok(self.m.extra_mod_uses());
+        }
+        let mut meta = Meta::enter(self).expect("a file's extra module uses have a Lean extension state");
+        let rt = &mut meta.rt;
+        extra_mod_uses_environment(rt).and_then(|env| extra_mod_uses_in(rt, env))
+            .map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
     /// Lean's `recordIndirectModUse kind decl`: attribute `kind` the module gave `decl` of another module, recorded once.
@@ -4563,16 +4635,10 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(Vec::new()) };
         let rt = &mut meta.rt;
         let result = env::environment(rt, module).and_then(|env| {
-            let f = fun(rt, "Leap.extraModUsesOfDecl");
+            let f = rt.host.fns.extra_mod_uses_of_decl;
             let name = syntax::lean_name(&mut rt.host, decl);
-            let out = rt.call(f, &[env.argument(rt, f, 0), name as u64, is_meta as u64, exporting as u64])? as O;
-            let entries = (0..unsafe { array_size(out) }).map(|i| unsafe {
-                let e = array_get(out, i);
-                let flags = ctor_get(e, 1);
-                (syntax::native_name(&mut rt.host, ctor_get(e, 0)), unbx(ctor_get(flags, 0)) != 0, unbx(ctor_get(flags, 1)) != 0)
-            }).collect();
-            unsafe { dec(out) };
-            Ok(entries)
+            let out = env::State(rt.call(f, &[env.argument(rt, f, 0), name as u64, is_meta as u64, exporting as u64])? as O);
+            Ok(extra_mod_use_triples(rt, out.0))
         });
         drop(meta);
         result.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
