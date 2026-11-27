@@ -219,17 +219,9 @@ struct Application {
 /// Take what the processes forked from this one learned (`lean_rt::learned`): declarations in a file this process
 /// mapped (an image or an artifact's region), which every process forked from it maps at the same address.
 pub(super) fn absorb_learned<C: Core>(rt: &mut Rt<MetaHost<C>>, learned: &[lean_rt::learned::Learned]) -> (usize, usize) {
-    let mut files: Vec<(usize, usize)> = std::fs::read_to_string("/proc/self/maps").expect("this process's mappings").lines()
-        .filter(|l| l.split_whitespace().nth(5).is_some_and(|p| p.starts_with('/')))
-        .map(|l| {
-            let (a, b) = l.split_whitespace().next().unwrap().split_once('-').unwrap();
-            (usize::from_str_radix(a, 16).unwrap(), usize::from_str_radix(b, 16).unwrap())
-        }).collect();
-    files.sort_unstable();
+    let files = super::file_mappings();
     rt.absorb(learned, &mut |o| {
-        let a = o as usize;
-        let i = files.partition_point(|r| r.0 <= a);
-        i > 0 && a < files[i - 1].1
+        super::in_ranges(&files, o as usize)
     })
 }
 

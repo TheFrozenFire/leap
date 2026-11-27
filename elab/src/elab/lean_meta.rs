@@ -2249,15 +2249,43 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
 }
 
 /// Keep the planned import graph shared when build lanes add their own module views.
+/// This process's file mappings (images, artifacts' regions, libraries), by address.
+pub(super) fn file_mappings() -> Vec<(usize, usize)> {
+    let mut files: Vec<(usize, usize)> = std::fs::read_to_string("/proc/self/maps").expect("this process's mappings").lines()
+        .filter(|l| l.split_whitespace().nth(5).is_some_and(|p| p.starts_with('/')))
+        .map(|l| {
+            let (a, b) = l.split_whitespace().next().expect("a mapping's range").split_once('-').expect("a mapping's range");
+            (usize::from_str_radix(a, 16).expect("a mapping's start"), usize::from_str_radix(b, 16).expect("a mapping's end"))
+        }).collect();
+    files.sort_unstable();
+    files
+}
+
+pub(super) fn in_ranges(ranges: &[(usize, usize)], a: usize) -> bool {
+    let i = ranges.partition_point(|r| r.0 <= a);
+    i > 0 && a < ranges[i - 1].1
+}
+
+thread_local! {
+    /// A forked process's file mappings at the fork: those it shares with its zygote.
+    static INHERITED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
 pub fn begin_learning() {
+    INHERITED.with(|m| *m.borrow_mut() = file_mappings());
     if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() { meta.rt.begin_learning(); }
 }
 
 /// Leave what this forked process learned, building `module`, in `dir` for its zygote ([`absorb_learned`]).
 pub fn save_learned(dir: &std::path::Path, module: &str) {
     let Some(meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
-    let bytes = bincode::serialize(&meta.rt.learned()).expect("encode what a process learned");
+    // Only a declaration in a file mapped at the fork is the zygote's object at the same address.
+    let learned: Vec<_> = INHERITED.with(|m| {
+        let m = m.borrow();
+        meta.rt.learned().into_iter().map(|(n, a)| (n, if in_ranges(&m, a) { a } else { 0 })).collect()
+    });
+    let bytes = bincode::serialize(&learned).expect("encode what a process learned");
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let path = dir.join(format!("{module}.bin"));
     let tmp = dir.join(format!("{module}.tmp"));
