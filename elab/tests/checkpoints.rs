@@ -1628,6 +1628,11 @@ fn tactics_start_on_the_unsolved_goals() {
     check_project(&[("CompPoly", include_str!("fixtures/tactic_info_prunes_goals.lean"))]);
 }
 
+#[test]
+fn fin_cases_names_goals_by_index() {
+    check_project(&[("CompPoly", include_str!("fixtures/fin_cases_tags.lean"))]);
+}
+
 /// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
 #[test]
 fn compile_errors_at_the_declaration_reference() {

@@ -516,39 +516,6 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_classical {
             return self.tac_classical(stx, goals);
         }
-        if k == kk.tactic_nth_rw {
-            // Mathlib's `nth_rw ns [rules]` is `rw (occs := .pos ns) [rules]`; its `ppSpace` is the
-            // empty node before the numbers.
-            let mut occs = Vec::new();
-            for n in stx.arg(3).args() {
-                let Some(v) = n.arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("nth_rw: occurrence expected") };
-                occs.push(v);
-            }
-            let cfg = RewriteConfig { occurrences: Occurrences::Pos(occs), ..Default::default() };
-            self.tac_rewrite(stx, &stx.arg(4), &stx.arg(5), &cfg, goals)?;
-            let s = self.save_elab();
-            let mut gs = goals.clone();
-            let old = self.m.transparency();
-            self.m.set_transparency(T::Reducible);
-            let ok = self.tac_rfl(&mut gs);
-            self.m.set_transparency(old);
-            match ok {
-                Ok(()) => *goals = gs,
-                Err(_) => self.restore_elab(&s),
-            }
-            return Ok(());
-        }
-        if k == kk.tactic_exacts {
-            // Batteries' `exacts [es,*]`: `exact e` for each, then `done`.
-            for e in stx.arg(2).args().iter().filter(|a| a.atom_val().is_none()) {
-                self.tac_exact(e, goals)?;
-            }
-            self.prune(goals);
-            if !goals.is_empty() {
-                return err("exacts: unsolved goals");
-            }
-            return Ok(());
-        }
         if k == kk.tactic_suffices {
             // `suffices d` is `refine_lift suffices d; ?_`, and `suffices x : t rhs; b` is
             // `have x : t := b; rhs` (Lean's `expandSuffices`).
@@ -577,9 +544,6 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_injection {
             return self.tac_injection(stx, goals);
-        }
-        if k == kk.tactic_dep_rw {
-            return self.tac_dep_rw(stx, goals);
         }
         if k == kk.tactic_replace {
             // Lean's `evalReplace`: `have d`, then the hypotheses of the old context named like
@@ -750,7 +714,7 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_change {
             return self.tac_change(&stx.arg(1), &stx.arg(2), goals);
         }
-        if k == kk.tactic_show || k == kk.tactic_show_mathlib {
+        if k == kk.tactic_show {
             return self.tac_show(&stx.arg(1), goals);
         }
         if k == kk.tactic_decide || k == kk.tactic_native_decide {
@@ -846,36 +810,6 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_ac_rfl {
             return self.tac_ac_rfl(goals);
         }
-        if k == kk.tactic_fin_cases {
-            return self.tac_fin_cases(stx, goals);
-        }
-        if k == kk.tactic_beta_reduce {
-            return self.tac_beta_reduce(stx, goals);
-        }
-        if k == kk.tactic_apply_at {
-            return self.tac_apply_at(stx, goals);
-        }
-        if k == kk.tactic_swap {
-            // Batteries' `swap` is `pick_goal 2`.
-            if goals.len() < 2 {
-                return err("swap: not enough goals");
-            }
-            let g = goals.remove(1);
-            goals.insert(0, g);
-            return Ok(());
-        }
-        if k == kk.tactic_split_ands {
-            // Batteries' `split_ands` is `repeat' refine And.intro ?_ ?_`.
-            let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
-            let intro = self.m.n("And.intro");
-            let t = Syntax::node(self.k.app, vec![Syntax::ident(intro), Syntax::node(self.k.null, vec![hole.clone(), hole])]);
-            let mut out = Vec::new();
-            for g in std::mem::take(goals) {
-                self.repeat_prime(&t, g, &mut out)?;
-            }
-            *goals = out;
-            return Ok(());
-        }
         if k == kk.tactic_repeat {
             // Lean's `evalRepeat`: `t` until it fails, without recovery.
             return self.without_recover(|me| {
@@ -921,21 +855,6 @@ impl<C: Core> Elab<C> {
             // `let d` is `refine_lift let d; ?_`.
             let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
             let t = Syntax::node(self.k.let_, vec![Syntax::atom("let"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
-            return self.refine_lift(t, goals);
-        }
-        if k == kk.tactic_let_i || k == kk.tactic_have_i {
-            // `letI d`/`haveI d` (as Mathlib's linter declares them): `refine_lift letI d; ?_`. Its `runLetI` and
-            // `runHaveI` evaluate Lean's `letI`/`haveI`, whose macro `expandEval` records.
-            let (kind, kw, lean_kind) = if k == kk.tactic_let_i {
-                (kk.let_i, "letI", kk.tactic_lean_let_i)
-            } else {
-                (kk.have_i, "haveI", kk.tactic_lean_have_i)
-            };
-            if let Some((decl, true)) = self.lean_tactic_handler(lean_kind)? {
-                self.record_extra_mod_use_from_decl(decl, true)?;
-            }
-            let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
-            let t = Syntax::node(kind, vec![Syntax::atom(kw), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
             return self.refine_lift(t, goals);
         }
         if k == kk.tactic_have {
@@ -993,20 +912,6 @@ impl<C: Core> Elab<C> {
         }
         // No native handler: Lean's handlers of the kind (`eval_tactic_core`).
         self.native_tactic_unhandled = true;
-        Ok(())
-    }
-
-    /// Lean's `repeat'` of the `refine` term `t` from goal `g`: on each new goal again, a goal kept
-    /// where it fails.
-    fn repeat_prime(&mut self, t: &Syntax, g: u32, out: &mut Goals) -> R<()> {
-        let mut gs = vec![g];
-        if self.backtracking(&mut gs, |me, gs| me.tac_refine(t, gs)).is_err() {
-            out.push(g);
-            return Ok(());
-        }
-        for g2 in gs {
-            self.repeat_prime(t, g2, out)?;
-        }
         Ok(())
     }
 
