@@ -1,17 +1,39 @@
 //! Lean's key for the `Meta.Config` flags relevant to definitional equality and weak-head reduction.
 use super::*;
+use lean_rt::views::MetaConfig;
 
-fn key_in<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::R<u64> {
-    // Config's twenty scalar fields, in declaration order; single-field structures have their field's ABI.
+fn key_in(c: Ref<MetaConfig>) -> u64 {
+    // Config's twenty fields, in declaration order.
     const SHIFTS: [u8; 20] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 17, 16, 12, 13, 19, 14, 15, 22, 21, 23];
-    let bytes = unsafe { std::slice::from_raw_parts(ctor_scalar(a[0] as O, 0, 0), SHIFTS.len()) };
-    Ok(bytes.iter().zip(SHIFTS).fold(0, |key, (&value, shift)| key | (value as u64) << shift))
+    let values = [
+        u64::from(c.fo_approx()),
+        u64::from(c.ctx_approx()),
+        u64::from(c.quasi_pattern_approx()),
+        u64::from(c.const_approx()),
+        u64::from(c.is_def_eq_stuck_ex()),
+        u64::from(c.unification_hints()),
+        u64::from(c.proof_irrelevance()),
+        u64::from(c.assign_synthetic_opaque()),
+        u64::from(c.offset_cnstrs()),
+        u64::from(c.transparency()),
+        u64::from(c.eta_struct()),
+        u64::from(c.univ_approx()),
+        u64::from(c.iota()),
+        u64::from(c.beta()),
+        u64::from(c.proj()),
+        u64::from(c.zeta()),
+        u64::from(c.zeta_delta()),
+        u64::from(c.zeta_unused()),
+        u64::from(c.zeta_have()),
+        u64::from(c.can_unfold_predicate_config() != 0),
+    ];
+    values.into_iter().zip(SHIFTS).fold(0, |key, (value, shift)| key | value << shift)
 }
 
 lean_rt::prim! {
     /// `Config.toKey (c : @&)`.
-    fn key[C: Core](rt: MetaHost<C>, c: Ref) -> u64 {
-        key_in(rt, &[c.raw() as u64])
+    fn key[C: Core](rt: MetaHost<C>, c: Ref<MetaConfig>) -> u64 {
+        Ok(key_in(c))
     }
 }
 
@@ -43,7 +65,7 @@ mod tests {
                             }
                             bytes[9] = transparency; bytes[10] = eta; bytes[14] = proj;
                             let expected = rt.call_ir(f, &[config as u64]).unwrap();
-                            assert_eq!(key_in(rt, &[config as u64]).unwrap(), expected);
+                            assert_eq!(key_in(unsafe { Ref::from_raw(config) }), expected);
                             dec(config);
                         }
                     }
