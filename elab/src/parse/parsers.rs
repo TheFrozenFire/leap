@@ -229,7 +229,7 @@ impl NsScope for TopScope {
     }
 }
 
-/// The environment the parsers are read from: a host, and the stock `Lean` definitions (`boot`) used to replay
+/// The environment the parsers are read from: a host, and the bootstrap set's definitions (`boot`) used to replay
 /// builtin parser initializers and compile `ParserDescr` values when the host's environment starts without `Lean`
 /// (building `Init`/`Std` from source).
 pub struct Src<'a> {
@@ -323,7 +323,7 @@ impl Parsers {
         r
     }
 
-    fn empty(names: &mut Names) -> Parsers {
+    pub(crate) fn empty(names: &mut Names) -> Parsers {
         Parsers {
             g: Graph::default(),
             k: Kinds::new(names),

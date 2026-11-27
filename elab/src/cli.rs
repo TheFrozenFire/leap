@@ -113,10 +113,12 @@ impl Workspace {
         Plan::load(&path)
     }
 
-    /// The build of `modules` in `.lake/leap/build`, its log in `.lake/leap/build.log`, and the workspace's set of what
-    /// it built.
+    /// The build of `modules` in `.lake/leap/build`, made afresh, its log in `.lake/leap/build.log`, and the workspace's
+    /// set of what it built.
     fn build(&self, modules: &[String]) -> PathBuf {
         let out = self.state.join("build");
+        // A build's directory holds that build's outputs alone: what carries over between builds is the user's cache.
+        if out.exists() { std::fs::remove_dir_all(&out).expect("remove the earlier build"); }
         let mut build = Command::new(std::env::current_exe().expect("this executable"));
         build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(&self.base).arg(&out).args(modules);
         quiet_build(build.current_dir(&self.dir).stdin(Stdio::null()), &out, &self.state.join("build.log"));
@@ -149,7 +151,7 @@ impl Workspace {
 }
 
 /// Print the build's progress and messages as Lake does (`✔ [i/n] Built M`, `⚠` with its messages, `✖ [i/n] Building
-/// M` and its errors, `SEVERITY: ./FILE:LINE:COL: TEXT`), then its outcome: whether a module failed.
+/// M` and its errors, `SEVERITY: FILE:LINE:COL: TEXT`), then its outcome: whether a module failed.
 fn report(ws: &Workspace, plan: &Plan, out: &Path) -> bool {
     let rows: Vec<serde_json::Value> = std::fs::read_to_string(out.join("status.jsonl")).expect("the build's status").lines()
         .map(|l| serde_json::from_str(l).expect("a status row")).collect();
@@ -183,26 +185,30 @@ fn report(ws: &Workspace, plan: &Plan, out: &Path) -> bool {
 }
 
 /// A module's messages (`LINE:COL[-LINE:COL]: SEVERITY[(KIND)]: TEXT` and its continuation lines) as Lake prints them for
-/// the module's source `file`, each with its severity.
+/// the module's source `file`, each with its severity: `SEVERITY: FILE:LINE:COL: TEXT`, the text trimmed.
 fn lake_messages(messages: &str, file: &str) -> Vec<(&'static str, String)> {
-    let mut out: Vec<(&'static str, String)> = Vec::new();
+    // Each message's severity, position and text.
+    let mut parsed: Vec<(&'static str, Option<(&str, &str)>, String)> = Vec::new();
     for line in messages.lines() {
         let header = (|| {
             let (position, rest) = line.split_once(": ")?;
             let start = position.split('-').next()?;
             let (l, c) = start.split_once(':')?;
             if !l.bytes().all(|b| b.is_ascii_digit()) || !c.bytes().all(|b| b.is_ascii_digit()) { return None; }
-            let (severity, text) = rest.split_once(": ")?;
+            let (severity, text) = rest.split_once(':')?;
             let severity = match severity.split('(').next()? { "info" => "info", "warning" => "warning", "error" => "error", _ => return None };
-            Some((severity, format!("{severity}: ./{file}:{l}:{c}: {text}")))
+            Some((severity, (l, c), text.strip_prefix(' ').unwrap_or(text)))
         })();
-        match (header, out.last_mut()) {
-            (Some(h), _) => out.push(h),
-            (None, Some((_, last))) => { last.push('\n'); last.push_str(line); }
-            (None, None) => out.push(("info", line.to_owned())),
+        match (header, parsed.last_mut()) {
+            (Some((severity, at, text)), _) => parsed.push((severity, Some(at), text.to_owned())),
+            (None, Some((_, _, last))) => { last.push('\n'); last.push_str(line); }
+            (None, None) => parsed.push(("info", None, line.to_owned())),
         }
     }
-    out
+    parsed.into_iter().map(|(severity, at, text)| (severity, match at {
+        Some((l, c)) => format!("{severity}: {file}:{l}:{c}: {}", text.trim()),
+        None => text,
+    })).collect()
 }
 
 /// The build in `out` of the command `build` (`leap-elab build`), its output in `log`; it fails unless the build
@@ -271,10 +277,12 @@ fn program_exit(out: &Path, root: &str) -> i32 {
 mod tests {
     #[test]
     fn lake_messages() {
-        let messages = "8:10-8:18: error(lean.unknownIdentifier): Unknown constant `Foo.test`\n9:0: info: f 10\n  (g 10) : Nat\n";
+        let messages = "8:10-8:18: error(lean.unknownIdentifier): Unknown constant `Foo.test`\n9:0: info: f 10\n  (g 10) : Nat\n\
+            5:0: warning: \n'M' has been deprecated: please replace this import by\n\n\n";
         assert_eq!(super::lake_messages(messages, "A/B.lean"), [
-            ("error", "error: ./A/B.lean:8:10: Unknown constant `Foo.test`".to_owned()),
-            ("info", "info: ./A/B.lean:9:0: f 10\n  (g 10) : Nat".to_owned()),
+            ("error", "error: A/B.lean:8:10: Unknown constant `Foo.test`".to_owned()),
+            ("info", "info: A/B.lean:9:0: f 10\n  (g 10) : Nat".to_owned()),
+            ("warning", "warning: A/B.lean:5:0: 'M' has been deprecated: please replace this import by".to_owned()),
         ]);
     }
 
