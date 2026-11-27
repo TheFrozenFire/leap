@@ -2156,13 +2156,39 @@ def parserInfoParts (p : Parser) : FirstTokens × List Token × Array SyntaxNode
   (p.info.firstTokens, p.info.collectTokens [], (p.info.collectKinds {}).foldl (fun ks k _ => ks.push k) #[])
 
 open Parser in
+/-- The parser aliases registered by initializers, with the information used by syntax elaboration. -/
+def parserAliasEntries (aliases : @& AliasTable Parser) :
+    IO (Array (Name × Nat × Name × Option Name × Option Nat × Bool)) := do
+  let kinds ← parserAlias2kindRef.get
+  let infos ← parserAliases2infoRef.get
+  return aliases.foldl (init := #[]) fun entries name value =>
+    let arity := match value with | .const _ => 0 | .unary _ => 1 | .binary _ => 2
+    let info := (infos.find? name).getD {}
+    entries.push (name, arity, info.declName, kinds.find? name, info.stackSz?, info.autoGroupArgs)
+
+open Parser in
+/-- Apply the parser value installed by an initializer. -/
+def applyParserAlias (name : Name) (args : Array Parser) : IO Parser := do
+  match args.size with
+  | 0 => getConstAlias parserAliasesRef name
+  | 1 => return (← getUnaryAlias parserAliasesRef name) args[0]!
+  | 2 => return (← getBinaryAlias parserAliasesRef name) args[0]! args[1]!
+  | _ => throw <| IO.userError "invalid parser alias arity"
+
+open Parser in
 /-- The parser function of the meta layer's native parser `id` (replaced by the meta layer). -/
 @[noinline] opaque nativeParserFn (id : Nat) (c : ParserContext) (s : ParserState) : ParserState := s
 
 open Parser in
-/-- The meta layer's native parser `id`, with the default info. -/
-def nativeParser (id : Nat) : Parser :=
-  { fn := nativeParserFn id }
+/-- The meta layer's native parser `id` and its registration information. -/
+def nativeParser (id : Nat) (parts : Option (FirstTokens × List Token × Array SyntaxNodeKind)) : Parser :=
+  let info := match parts with
+    | none => {}
+    | some (firstTokens, tokens, kinds) => {
+      firstTokens
+      collectTokens := (tokens ++ ·)
+      collectKinds := fun ks => kinds.foldl (fun ks kind => ks.insert kind) ks }
+  { info, fn := nativeParserFn id }
 
 /-- The frame's command context and state: one scope with the frame's namespace, open declarations, options,
 universe names and visibility (`public section`, `meta section`, `noncomputable section`). -/
