@@ -226,6 +226,11 @@ fn held_contexts_stay_restorable() {
     check_project(&[("CompPoly", include_str!("fixtures/held_context_restore.lean"))]);
 }
 
+#[test]
+fn a_tasks_metavariables_keep_their_identity_when_restored() {
+    check_project(&[("CompPoly", include_str!("fixtures/task_mvar_restore.lean"))]);
+}
+
 /// A section variable's instance of a universe-polymorphic class is closed in the local context Lean code checks a
 /// term in with `Kernel.check`.
 #[test]
