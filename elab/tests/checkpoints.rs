@@ -1434,6 +1434,13 @@ fn offset_check_leaves_the_right_side_alone() {
     check_project(&[("CompPoly", include_str!("fixtures/offset_stuck_instance.lean"))]);
 }
 
+/// An exposed declaration's body is elaborated in the public scope, where a definition whose body is not exposed does
+/// not unfold.
+#[test]
+fn exposed_body_hides_definitions() {
+    check_project(&[("CompPoly", include_str!("fixtures/exposed_body_hides_definitions.lean"))]);
+}
+
 /// A tactic starts on the unsolved goals: `swap` after an `apply` whose `by` argument it solved exchanges the two
 /// goals left.
 #[test]
@@ -1628,6 +1635,12 @@ fn key_names_read_back() {
 #[test]
 fn eval_matcher_reuse() {
     check_project(&[("CompPoly", include_str!("fixtures/eval_matcher_reuse.lean"))]);
+}
+
+/// An erased variable without a type ascription: `withErasedProj` instantiates its carried binding's type.
+#[test]
+fn erased_variable_without_ascription() {
+    check_project(&[("CompPoly", include_str!("fixtures/erased_unannotated.lean"))]);
 }
 
 /// Lean code's `elabTerm` resolves names in its Core reader's `currNamespace`.

@@ -470,6 +470,8 @@ pub trait Core: 'static {
     fn with_exported_lookup<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T;
     /// Look constants up in the exported view or the declaration's until `leave_view` (`Meta::enter_view`).
     fn enter_view(&mut self, exported: bool) -> Option<crate::meta::ViewSaved>;
+    /// Elaborate natively in the public scope until `leave_view` (`Meta::enter_public_view`).
+    fn enter_public_view(&mut self) -> Option<crate::meta::ViewSaved>;
     fn leave_view(&mut self, saved: Option<crate::meta::ViewSaved>);
     fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool>;
@@ -1508,6 +1510,9 @@ impl Core for Meta {
     }
     fn enter_view(&mut self, exported: bool) -> Option<crate::meta::ViewSaved> {
         Meta::enter_view(self, exported)
+    }
+    fn enter_public_view(&mut self) -> Option<crate::meta::ViewSaved> {
+        Meta::enter_public_view(self)
     }
     fn leave_view(&mut self, saved: Option<crate::meta::ViewSaved>) {
         Meta::leave_view(self, saved)
