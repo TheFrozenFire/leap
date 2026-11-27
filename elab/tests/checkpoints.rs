@@ -1895,6 +1895,12 @@ fn extra_mod_uses_of_pattern_choice_alternatives() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_pattern_choice.lean"))]);
 }
 
+/// A conv tactic records the macro or non-builtin elaborator Lean runs for its kind, as a tactic does.
+#[test]
+fn extra_mod_uses_of_conv_macros() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_conv_macro.lean"))]);
+}
+
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
 /// metavariable occurs (grind's pointer-keyed tables rely on it).
 #[test]
