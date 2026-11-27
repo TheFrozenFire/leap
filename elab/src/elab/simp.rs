@@ -651,10 +651,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `recordSimpUses` after a run (`mainCore`): the declarations the statistics say were used, Lean's builtin
     /// simprocs aside, recorded as dependencies, since `rfl` theorems and simprocs may leave no reference in the proof.
     pub(crate) fn record_simp_uses(&mut self, ctx: &SimpCtx) -> R<()> {
-        for o in ctx.stats.used.to_array() {
-            if let super::simp_stats::Origin::Decl { name, .. } = o
-                && !self.is_builtin_simproc(name)
-            {
+        for name in self.simp_use_decls(&ctx.stats.used.to_array())? {
+            if !self.is_builtin_simproc(name) {
                 self.record_extra_mod_use_from_decl(name, false)?;
             }
         }

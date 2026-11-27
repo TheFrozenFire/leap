@@ -378,14 +378,14 @@ pub fn elab_aux<H: Host>(h: &mut H, kind: Kind, attr_kind: &Stx, k: Name, cat: O
     let body = q.compile_alternatives(vec![Syntax::ident(stx)], alts)?;
     let value = if cat == "term" {
         // `fun stx expectedType? => Lean.Elab.Term.withExpectedType expectedType? fun e => match stx with …`, or
-        // `fun stx _ => match stx with …`.
-        let e = q.fresh_pub("expectedType?");
-        let body = match expty {
+        // `fun stx _ => match stx with …`, the hole binding a fresh `x` (`expandFunBinders`).
+        let (e, body) = match expty {
             Some(id) => {
+                let e = q.fresh_pub("expectedType?");
                 let f = q.fun_pub(id, body);
-                q.capp("Lean.Elab.Term.withExpectedType", vec![Syntax::ident(e), f])
+                (e, q.capp("Lean.Elab.Term.withExpectedType", vec![Syntax::ident(e), f]))
             }
-            None => body,
+            None => (q.fresh_pub("x"), body),
         };
         let f = q.fun_pub(e, body);
         q.fun_pub(stx, f)

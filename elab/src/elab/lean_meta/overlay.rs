@@ -88,7 +88,8 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     let recent = super::env::recent_entries(rt, since, env);
     let (recent, held) = match recent { Ok(r) => r, Err(e) => { dec(names); return Err(e); } };
     let f = rt.find_str("Leap.envOverlay").expect("Leap.envOverlay");
-    let out = rt.call_borrowing(f, &[env0.0 as u64, env as u64, names as u64, recent.0 as u64, held.0 as u64, bx(0) as u64]);
+    let out = rt.call_borrowing(f, &[env0.0 as u64, env as u64, names as u64, recent.0 as u64, held.0 as u64,
+        super::file_build() as u64, bx(0) as u64]);
     dec(names);
     let out = State(super::env::est_value(rt, out? as O, "Leap.envOverlay")?);
     let records = decode_records(rt, out.0, "Leap.envOverlay")?;
