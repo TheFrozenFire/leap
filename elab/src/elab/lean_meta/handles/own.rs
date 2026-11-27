@@ -55,7 +55,9 @@ impl Published {
             if DELTA && o == prior { continue; }
             let rc = unsafe { ref_count(o) };
             if rc == 0 && (images.contains(o as usize) || persistent.contains(o as usize)) { continue; }
-            if rc > 1 && self.nodes.contains(&o) { continue; }
+            // The index owns a reference to each node, so an indexed node is never exclusive: its count is above 1, or
+            // negative for one shared between threads (as a value published through a shared reference is).
+            if rc != 1 && self.nodes.contains(&o) { continue; }
             // Only the certification walk reads these slices. The root owns every visited edge.
             let (fields, count) = unsafe {
                 match tag(o) {
@@ -102,7 +104,7 @@ impl Published {
                 persistent.insert(s.0 as usize);
                 return false;
             }
-            if ref_count(s.0) == 1 { dead.push(s.0); }
+            if index_only(s.0) { dead.push(s.0); }
             true
         });
         let mut fields = Vec::new();
@@ -113,11 +115,17 @@ impl Published {
                 // Only indexed children remain alive after the parent is dropped.
                 fields.retain(|p| self.nodes.contains(p));
                 drop(root);
-                dead.extend(fields.iter().copied().filter(|&p| unsafe { ref_count(p) == 1 }));
+                dead.extend(fields.iter().copied().filter(|&p| unsafe { index_only(p) }));
             }
         }
         self.live_after_sweep = self.nodes.len();
     }
+}
+
+/// Whether only the index's reference keeps `o` (an indexed node): a count of 1, or -1 for a node shared between
+/// threads.
+unsafe fn index_only(o: O) -> bool {
+    matches!(unsafe { ref_count(o) }, 1 | -1)
 }
 
 enum Shape {
@@ -525,6 +533,36 @@ mod tests {
             dec(mutable);
             dec(root);
             dec(shared);
+        }
+    }
+
+    #[test]
+    fn publication_skips_and_collects_thread_shared_certified_subtrees() {
+        let mut published = Published::default();
+        let mut images = super::super::ImageRanges::default();
+        let mut persistent = super::super::persistent::Persistent::default();
+        unsafe {
+            let sub = alloc_ctor(0, 1, 0);
+            ctor_set(sub, 0, bx(0));
+            let first = alloc_ctor(0, 1, 0);
+            ctor_set(first, 0, sub);
+            mark_mt(first);
+            assert!(ref_count(sub) < 0);
+            assert!(published.immutable::<false>(first, bx(0), &mut images, &mut persistent));
+            assert!(published.nodes.contains(&sub));
+            // A later root sharing the certified subtree does not walk it again: were it walked, the cell put under it
+            // here would make the root mutable.
+            ctor_set(sub, 0, alloc_cell(REF, bx(0), bx(0)));
+            inc(sub);
+            let second = alloc_ctor(0, 1, 0);
+            ctor_set(second, 0, sub);
+            mark_mt(second);
+            assert!(published.immutable::<false>(second, bx(0), &mut images, &mut persistent));
+            // Once only the index holds them, they are released.
+            dec(first);
+            dec(second);
+            published.collect(&mut persistent);
+            assert!(published.nodes.is_empty());
         }
     }
 

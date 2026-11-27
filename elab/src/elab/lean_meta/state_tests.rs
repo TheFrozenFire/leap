@@ -502,7 +502,7 @@ fn released_sync_contexts_are_collected_and_pinned_contexts_restore() {
         for _ in 0..4096 { current = hand_over(rt, unsafe { Obj::from_raw(current).cast() }, &[]).unwrap().into_raw(); }
         assert!(rt.host.sync.versions[pinned].point.is_some());
         assert!(rt.host.sync.versions[released].point.is_none());
-        assert!(is_scalar(rt.host.sync.versions[released].obj));
+        assert!(rt.host.sync.versions[released].obj.is_none());
         assert!(rt.host.sync.versions.last().unwrap().point.is_some());
         restore_version(rt, pinned);
         assert!(elab.m.assignment(id).is_none());
@@ -840,8 +840,8 @@ fn callback_frames_continue_while_the_engine_grew() {
         dec(advanced);
         rt.host.sync.collect_versions();
         let resumed = run_left(rt, 0);
-        assert_eq!(resumed, entry, "the run keeps its entry context through version collection");
-        dec(resumed);
+        assert_eq!(resumed.borrow().raw(), entry, "the run keeps its entry context through version collection");
+        drop(resumed);
 
         run_entered(rt, 1);
         let scope = elab.m.enter_depth_scope();
@@ -856,7 +856,7 @@ fn callback_frames_continue_while_the_engine_grew() {
             "continuing a callback's context at its current depth synchronizes the engine depth");
         dec(continued);
         run_callback_left(rt, 1, checkpoint, true);
-        dec(run_left(rt, 1));
+        drop(run_left(rt, 1));
         elab.m.exit_depth_scope(scope);
 
         rt.host.sync.end_declaration();
