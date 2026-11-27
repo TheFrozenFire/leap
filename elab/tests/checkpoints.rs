@@ -1642,6 +1642,16 @@ fn synth_cache_spans_cleaned_locals() {
     check_project(&[("Aeneas", include_str!("fixtures/synth_cache_cleaned_locals.lean"))]);
 }
 
+/// Lean code's `dsimp` rewrites with an imported `@[backward_defeq]` equation lemma, added to the local simp set, only
+/// under `backward.defeqAttrib.useBackward`.
+#[test]
+fn lean_dsimp_uses_backward_defeq_lemmas() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/dsimp_backward_producer.lean")),
+        ("CompPoly", include_str!("fixtures/dsimp_backward_consumer.lean")),
+    ]);
+}
+
 /// An inductive predicate whose type is a definition of a proposition-valued function has no `noConfusionType`.
 #[test]
 fn prop_former_inductive_has_no_no_confusion() {
@@ -2048,4 +2058,11 @@ fn syntax_command_traces() {
 #[test]
 fn kernel_check_exception() {
     check_project(&[("CompPoly", include_str!("fixtures/kernel_check_exception.lean"))]);
+}
+
+/// Constants Lean code copies from a branch with `Environment.replayConsts` keep their realizations' records
+/// (`congrKindsExt`'s argument kinds of a congruence theorem) in the export, as `replayKernel` replays them.
+#[test]
+fn replayed_constants_keep_realization_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/replayed_realization_records.lean"))]);
 }
