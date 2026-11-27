@@ -1015,6 +1015,30 @@ fn lean_origin<C: Core>(rt: &mut Rt<H<C>>, term_origins: &[(Name, O)], o: &crate
     }
 }
 
+impl<C: Core> crate::elab::Elab<C> {
+    /// `recordSimpUses` visits the persistent map of used origins.
+    pub(in crate::elab) fn simp_use_decls(&mut self, origins: &[crate::elab::simp_stats::Origin]) -> crate::meta::R<Vec<Name>> {
+        use crate::elab::simp_stats::Origin;
+        let decls: Vec<Name> = origins.iter().filter_map(|o| match o {
+            Origin::Decl { name, .. } => Some(*name),
+            _ => None,
+        }).collect();
+        if decls.len() < 2 {
+            return Ok(decls);
+        }
+        let Some(mut meta) = super::Meta::enter(self) else { return Ok(decls) };
+        let rt = &mut meta.rt;
+        let origins: Vec<O> = origins.iter().map(|o| lean_origin(rt, &[], o)).collect();
+        let origins = env::State(lean_rt::prims::array::mk_array(&origins));
+        let f = rt.host.fns.simp_use_decls;
+        let decls = env::State(rt.call_borrowing(f, &[origins.0 as u64])
+            .map_err(|e| crate::meta::Ex::error(format!("meta layer: {}", e.0)))? as O);
+        Ok((0..unsafe { array_size(decls.0) }).map(|i| {
+            super::syntax::native_name(&mut rt.host, unsafe { array_get(decls.0, i) })
+        }).collect())
+    }
+}
+
 pub(super) fn bad_key_entries<C: Core>(rt: &mut Rt<H<C>>, diag: &crate::elab::simp_stats::SimpDiag,
     origin: impl Fn(&mut Rt<H<C>>, &crate::elab::simp_stats::Origin) -> O) -> O {
     let entries: Vec<O> = diag.bad_keys.iter().map(|(o, keys, proof)| {

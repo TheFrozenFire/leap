@@ -2393,6 +2393,7 @@ struct Forwarded {
 /// record layers they had taken up.
 pub struct ForwardedStart {
     base: ExtensionStates,
+    applied: Shared<realize::Retained<(O, usize)>>,
     carried: Shared<rustc_hash::FxHashSet<usize>>,
     scope_log: usize,
     scope_seen: Shared<FxHashMap<usize, usize>>,
@@ -2401,7 +2402,8 @@ pub struct ForwardedStart {
 
 pub fn forwarded_start<C: Core>(rt: &Rt<H<C>>) -> ForwardedStart {
     let exts = &rt.host.exts;
-    ForwardedStart { base: exts.base.clone(), carried: exts.carried.clone(), scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone(),
+    ForwardedStart { base: exts.base.clone(), applied: exts.applied.clone(), carried: exts.carried.clone(),
+        scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone(),
         layered_bases: exts.layered_bases.clone() }
 }
 
@@ -2421,6 +2423,7 @@ pub fn end_forwarded<C: Core>(rt: &mut Rt<H<C>>, mark: usize, env: O) {
     if let Some(f) = ended.into_iter().find(|f| !exts.sees_epoch(seen, f.epoch)) {
         let start = f.start;
         exts.base = start.base;
+        exts.applied = start.applied;
         exts.carried = start.carried;
         if exts.scope_log.len() > start.scope_log {
             exts.scope_log.truncate(start.scope_log);
@@ -4614,6 +4617,11 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
     for &i in idxs {
         let s = rt.host.exts.versions[v - 1][&i].0;
         install_state(rt, i, State::retain(s), "carry")?;
+        // The carried state has already taken the journal through this version's mark.
+        let through = rt.host.exts.version_records[v - 1].of(i);
+        if let Some((_, taken)) = rt.host.exts.applied.get_mut(&i) {
+            *taken = through;
+        }
         rt.host.exts.carried.insert(i);
     }
     Ok(())
@@ -4711,6 +4719,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     let env = env_root.0;
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
     let pexts = State::reference_value(r);
+    let extra_uses = super::extra_mod_uses_name(rt)?;
     let mut levels = [Vec::new(), Vec::new(), Vec::new()];
     let current = rt.elab().m.st_ref().names.display(module).to_string();
     // Decode each native record once. Records for a given extension keep their insertion order.
@@ -4738,7 +4747,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
             inc(es);
             inc(es);
             [es, es, es]
-        } else if decoded(rt, &name)? {
+        } else if extra_uses != name && decoded(rt, &name)? {
             let entries = by_extension.remove(&name).unwrap_or_default().into_iter().map(State::into_object).collect::<Vec<_>>();
             let entries = lean_rt::prims::array::mk_array(&entries);
             let g = rt.find_str("Leap.recordsExportUnsafe").expect("Leap.recordsExportUnsafe");

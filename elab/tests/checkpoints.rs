@@ -272,7 +272,17 @@ fn aesop_branches_keep_their_assignments() {
 /// Native simp records belong to the Aesop branch that ran it.
 #[test]
 fn aesop_branches_keep_only_their_records() {
-    let project = check_project(&[("CompPoly", include_str!("fixtures/aesop_branch_records.lean"))]);
+    assert_eq!(extra_mod_use_modules(include_str!("fixtures/aesop_branch_records.lean")),
+        ["Aesop.Frontend.Tactic", "Aesop.Main", "Init.Notation"]);
+}
+
+#[test]
+fn reset_extra_mod_uses_allows_recording_again() {
+    assert_eq!(extra_mod_use_modules(include_str!("fixtures/reset_extra_mod_uses.lean")), ["Init.Data.List.Basic"]);
+}
+
+fn extra_mod_use_modules(source: &str) -> Vec<String> {
+    let project = check_project(&[("CompPoly", source)]);
     let metadata = std::fs::read_to_string(project.0.join("out/CompPoly.jsonl")).unwrap();
     let mut modules: Vec<String> = metadata.lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
@@ -280,7 +290,7 @@ fn aesop_branches_keep_only_their_records() {
             name.iter().map(|part| part.as_str().unwrap()).collect::<Vec<_>>().join(".")
         })).collect();
     modules.sort_unstable();
-    assert_eq!(modules, ["Aesop.Frontend.Tactic", "Aesop.Main", "Init.Notation"]);
+    modules
 }
 
 /// Lean code keeps the states of sibling applications made from one restored state: each keeps its own assignments.

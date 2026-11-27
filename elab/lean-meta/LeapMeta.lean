@@ -1914,6 +1914,15 @@ def simpStateWith (s : Simp.State) (used : Array Meta.Origin) (usedCounts triedC
       thmsWithBadKeys := badKeys.foldl (fun thms (origin, keys, proof) =>
         thms.push { origin, keys, proof, rfl := false, backwardRfl := false }) s.diag.thmsWithBadKeys } }
 
+/-- The declaration origins in the order `recordSimpUses` visits them. -/
+def simpUseDecls (origins : Array Meta.Origin) : Array Name := Id.run do
+  let used := origins.foldl Simp.UsedSimps.insert {}
+  let mut decls := #[]
+  for (origin, _) in used.map do
+    if let .decl decl .. := origin then
+      decls := decls.push decl
+  return decls
+
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
   IO.ofExcept (← runCoreIO (Simp.isSimproc n) env opts)
@@ -2880,6 +2889,16 @@ unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
 unsafe def extraModUseEntries (module : Name) (isExported isMeta : Bool) : IO (Array RecordEntry) :=
   return #[recordEntry extraModUses.name ({ module, isExported, isMeta } : ExtraModUse)]
 
+/-- The extension whose live state supplies the module's extra dependencies. -/
+def extraModUsesName : Name := extraModUses.name
+
+def hasExtraModUse (env : Environment) (module : Name) (isExported isMeta : Bool) : Bool :=
+  (extraModUses.getState (asyncMode := .local) env).contains { module, isExported, isMeta }
+
+def extraModUsesIn (env : Environment) : Array (Name × Bool × Bool) :=
+  (extraModUses.getEntries (asyncMode := .local) env).toArray.map fun e =>
+    (e.module, e.isExported, e.isMeta)
+
 /-- The `extraModUses` entries `recordExtraModUseFromDecl declName isMeta` makes in `env` under `isExporting`, as module
 name, exported and meta flags: none for a declaration of the current module. -/
 def extraModUsesOfDecl (env : Environment) (declName : Name) (isMeta isExporting : Bool) : Array (Name × Bool × Bool) := Id.run do
@@ -3106,7 +3125,7 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name] ++
+      Structural.eqnInfoExt.name, declRangeExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -3249,11 +3268,6 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
     out := out ++ (← persistentRecords aliasExtension.name fun es => return es.toArray.map fun entry =>
       let (a, t) : AliasEntry := unsafeCast entry
       (record [("alias", nameToJson a), ("target", nameToJson t)], #[⟨aliasExtension.name, entry⟩]))
-  if changed.contains extraModUses.name then
-    out := out ++ (← persistentRecords extraModUses.name fun es => return es.toArray.map fun entry =>
-      let e : ExtraModUse := unsafeCast entry
-      (record [("extraModUse", nameToJson e.module), ("exported", e.isExported), ("meta", e.isMeta)],
-        #[⟨extraModUses.name, entry⟩]))
   if changed.contains instanceExtension.ext.name then
     out := out ++ (← scopedRecords instanceExtension fun es => do
       let mut rs := #[]

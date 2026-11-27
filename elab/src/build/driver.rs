@@ -1025,6 +1025,12 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         return failed;
     }
     let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
+    // Extra dependencies come from the final environment: Lean commands may replace their extension state.
+    entries.retain(|r| !matches!(r, crate::record::Record::ExtraModUse { .. }));
+    match e.extra_mod_uses_in_scope() {
+        Ok(uses) => entries.extend(uses.into_iter().rev().map(|(module, exported, meta)| crate::record::Record::ExtraModUse { module, exported, meta })),
+        Err(error) => return Status::Failed { stage: "write", command: None, line: None, kind: None, reason: message(e, error) },
+    }
     let entries = module_records(e, entries, &own);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {

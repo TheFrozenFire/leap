@@ -636,7 +636,7 @@ impl<C: Core> Elab<C> {
             let config = self.omega_config(&stx.arg(1), goals)?;
             // `omegaTactic`: all of `Init.Omega` is a dependency.
             let init_omega = self.m.n("Init.Omega");
-            self.record_extra_mod_use(init_omega, false);
+            self.record_extra_mod_use(init_omega, false)?;
             return self.tac_omega(goals, config);
         }
         if k == kk.tactic_rcases {
@@ -2306,7 +2306,7 @@ impl<C: Core> Elab<C> {
             me.record_macro_alternative(ext, "Init.Tactics")?;
             // `omegaTactic`: all of `Init.Omega` is a dependency.
             let init_omega = me.m.n("Init.Omega");
-            me.record_extra_mod_use(init_omega, false);
+            me.record_extra_mod_use(init_omega, false)?;
             me.tac_omega(gs, Default::default())
         })
     }
