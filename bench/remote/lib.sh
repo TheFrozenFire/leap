@@ -485,17 +485,18 @@ pool_keepalive() {
 # with vm-wake before working on it over ssh; remote-run's REMOTE_VM jobs resume it themselves (vm_up).
 IDLE_STOP=$R/idle-stop.txt
 
-# stop_idle: stop each pool VM and each VM of $IDLE_STOP that is idle, and record it in $R/stopped/ID; a lease takes a
-# stopped VM only when no running one is free, and vm_up resumes it. Idle means no lease held for 10 minutes on a pool
-# VM, which a lease resumes within minutes, and 30 on a VM of $IDLE_STOP, whose workers also work on it over ssh (no
-# slot locked, its last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
+# stop_idle: stop each pool VM, each VM of $IDLE_STOP and each worker's own VM (worker_vms) that is idle, and record it
+# in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
+# its own with vm-wake ID before working on it over ssh). Idle means no lease held for 10 minutes on a pool VM, which a
+# lease resumes within minutes, and 30 on the others, whose workers also work on them over ssh (no slot locked, its
+# last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
 # session, job, systemd-run unit or build process running, a 5-minute load of at most 1), checked over ssh (at most
 # every 10 minutes per VM, $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
 # file with two hard links, /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
 stop_idle() {
   local id lock last fd fds status quiet
   mkdir -p "$R/stopped" "$R/idle-check"
-  for id in $(awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv") $(cat "$IDLE_STOP"); do
+  for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; cat "$IDLE_STOP"; worker_vms; } | awk '!seen[$0]++'); do
     [ ! -e "$R/stopped/$id" ] || continue
     last=$(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1} END {print t + 0}')
     quiet=1800

@@ -34,8 +34,8 @@ if "$resume"; then
 else
   sha=$(git -C "$repo" rev-parse --verify "origin/main^{commit}")
   out=$d/$(date +%m%d-%H%M)-${sha:0:9}
-  # A run of another part set may have started this minute at this revision.
-  while [ -e "$out" ]; do sleep 60; out=$d/$(date +%m%d-%H%M)-${sha:0:9}; done
+  # A run of another part set may start this minute at this revision: the directory is claimed by its creation.
+  until mkdir "$out" 2> /dev/null; do sleep 60; out=$d/$(date +%m%d-%H%M)-${sha:0:9}; done
 fi
 shared_pin
 trap shared_unpin EXIT
