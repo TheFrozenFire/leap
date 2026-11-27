@@ -117,7 +117,7 @@ impl Stripe {
         let meta = &mut cx.e.m;
         let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
         let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-        let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, index, section(Section::Constants), FxHashMap::default());
+        let (st, consts, wf, structural) = crate::ingest::read_module_persisted(st, index, section(Section::Constants), FxHashMap::default());
         meta.st = st;
         for (n, mut w) in wf {
             w.ty = meta.st.persist(w.ty).expect("persist well-founded type");
@@ -146,8 +146,12 @@ impl Stripe {
         // The kernel installs the module from its section, as the lane that built it committed it.
         let (offset, len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
         let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
-        meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(cx.artifacts.native(k), at)
-            .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
+        // A process without its kernel worker yet (the zygote, restoring between forks) leaves the section to its
+        // lanes, which import it once theirs is up (driver::import_deferred_kernel_sections).
+        match meta.kernel.as_mut() {
+            Some(kernel) => kernel.import_section(cx.artifacts.native(k), at).unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}")),
+            None => cx.kernel_deferred.push((cx.artifacts.native(k), at)),
+        }
         cx.artifacts.set_kernel(k, kernel_hash);
         let meta = &mut cx.e.m;
         meta.kernel_pending.clear();

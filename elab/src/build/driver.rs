@@ -344,7 +344,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     });
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
-        stock_parse, visibility, set_renamed, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts };
+        stock_parse, visibility, set_renamed, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts, kernel_deferred: Vec::new() };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     {
         let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
@@ -407,6 +407,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             kernel.register_module(k as u32, &layout.names[k]).expect("register a module of the build");
         }
     }
+    if cx.e.m.kernel.is_some() { import_deferred_kernel_sections(&mut cx); }
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::options().create(true).write(true).append(stripe.is_some()).truncate(stripe.is_none())
         .open(out.join("status.jsonl")).expect("status.jsonl");
@@ -809,6 +810,20 @@ pub(super) struct Cx {
     pub(super) out: std::path::PathBuf,
     /// The build's module artifacts.
     pub(super) artifacts: super::artifacts::Artifacts,
+    /// The kernel sections of modules restored while the process had no kernel worker (the zygote's restores
+    /// between forks), in restore order, for [`import_deferred_kernel_sections`].
+    pub(super) kernel_deferred: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)>,
+}
+
+/// Import the kernel sections of the modules restored before this process's kernel worker started, in the order
+/// they were restored: a lane forked from the zygote, which restores modules between forks without a kernel worker
+/// of its own, installs them once its worker is up and knows the build's modules.
+pub(super) fn import_deferred_kernel_sections(cx: &mut Cx) {
+    let kernel = cx.e.m.kernel.as_mut().expect("a kernel worker for the deferred sections");
+    for (native, at) in cx.kernel_deferred.drain(..) {
+        let name = native.name.clone();
+        kernel.import_section(native, at).unwrap_or_else(|e| panic!("{name}: installing its kernel section: {e}"));
+    }
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
@@ -1210,7 +1225,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     meta.entries_changed();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-    let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, stand_in_mod, &read(cx.stock_export.join(format!("{stock}.bin"))), renamed);
+    let (st, consts, wf, structural) = crate::ingest::read_module_persisted(st, stand_in_mod, &read(cx.stock_export.join(format!("{stock}.bin"))), renamed);
     meta.st = st;
     for (n, mut w) in wf {
         w.ty = meta.st.persist(w.ty).expect("the persistent segment is full");
