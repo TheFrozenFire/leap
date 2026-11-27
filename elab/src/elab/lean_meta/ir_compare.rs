@@ -155,14 +155,15 @@ fn lifted_name(mut name: NameKey) -> Option<NameKey> {
 /// the corresponding function and its wrappers.
 pub(super) fn closure_candidates(decls: &[O], protected: impl IntoIterator<Item = NameKey>) -> Obj {
     let protected: FxHashSet<_> = protected.into_iter().filter_map(lifted_name).collect();
-    Obj::array(decls.iter().copied()
+    let eligible: Vec<_> = decls.iter().copied()
         .filter(|&d| unsafe { tag(d) } == 0)
         .map(decl_name)
         .filter(|&name| lifted_name(name).is_some_and(|base| !protected.contains(&base)))
         .map(|name| {
             inc(name.0);
             unsafe { Obj::from_raw(name.0) }
-        }))
+        }).collect();
+    Obj::array(eligible.into_iter())
 }
 
 /// The functions in one image. Functions without a generated name retain that name.

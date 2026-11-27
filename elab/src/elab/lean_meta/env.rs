@@ -5096,7 +5096,8 @@ pub fn ir_difference<C: Core>(
         }
         let [ours, stock] = protected;
         let allowed = [cmp::closure_candidates(&left.decls, ours), cmp::closure_candidates(&right.decls, stock)];
-        if allowed.iter().all(|a| unsafe { array_size(a.borrow().raw()) } > 0) {
+        let [ours_count, stock_count] = allowed.each_ref().map(|a| unsafe { array_size(a.borrow().raw()) });
+        if ours_count > 0 && ours_count == stock_count {
             let canon = rt.find_str("Leap.canonIRClosures").expect("Leap.canonIRClosures");
             let canonical = |rt: &mut Rt<H<C>>, symbols: &Symbols, allowed: &Obj| {
                 let decls = Obj::array(symbols.decls.iter().map(|&d| {
@@ -5114,8 +5115,7 @@ pub fn ir_difference<C: Core>(
             cmp::bijection(&left, &right, |side, i| unsafe {
                 array_get(match side { cmp::Side::Ours => a.borrow().raw(), cmp::Side::Stock => b.borrow().raw() }, i)
             }, &global, &roots, |name| {
-                compatible_metadata(name) && eligible[0].len() == eligible[1].len()
-                    && eligible[0].iter().all(|&x| eligible[1].iter().any(|&y| name(x, y)))
+                compatible_metadata(name) && eligible[0].iter().all(|&x| eligible[1].iter().any(|&y| name(x, y)))
             })
         } else {
             None
