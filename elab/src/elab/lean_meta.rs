@@ -5027,17 +5027,17 @@ impl<C: Core> Elab<C> {
         self.lean_meta_expand_imported_macro(stx)
     }
 
-    /// `lean_meta_expand_macro` when the term's kind has a macro a dependency declares: the native elaborator takes
-    /// the kinds only Lean's own macros expand, as it takes Lean's own elaborators (`imported`), those macros
-    /// running as its fallback.
-    pub(crate) fn lean_meta_expand_dependency_macro(&mut self, stx: &Stx) -> Option<crate::meta::R<Stx>> {
-        if let Some(x) = self.module_macro_expand(stx) {
-            return Some(Ok(x));
+    /// Run a term's macro dispatch when the module or a dependency provides a macro. The outer
+    /// `None` leaves dispatch to the native elaborator. An interpreted attempt can decline after
+    /// consuming scopes for each tried macro.
+    pub(crate) fn lean_meta_expand_dependency_macro(&mut self, stx: &Stx) -> Option<crate::meta::R<Option<Stx>>> {
+        if let Some(expanded) = self.module_macro_expand(stx) {
+            return Some(Ok(Some(expanded)));
         }
         if !self.has_dependency_macro_of(stx) {
             return None;
         }
-        self.lean_meta_expand_imported_macro(stx)
+        Some(self.lean_meta_expand_interpreted_macro(stx).transpose())
     }
 
     /// Whether a dependency (not Lean itself) declares a macro for `stx`'s kind that applies.
