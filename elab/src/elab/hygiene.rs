@@ -215,6 +215,14 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    /// Execute a quotation's caller in the scope reserved by its elaborator.
+    pub(super) fn with_macro_scope<T>(&mut self, scope: u64, f: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.command_scope, scope);
+        let result = f(self);
+        self.command_scope = outer;
+        result
+    }
+
     /// `withFreshMacroScope <| addMacroScope base`: `base` with a fresh scope of the current context
     /// (`Name.addMacroScope`: a name with macro scopes of the context gets one more).
     pub fn macro_scoped(&mut self, base: &str) -> Name {

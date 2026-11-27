@@ -610,7 +610,7 @@ impl<C: Core> Elab<C> {
     fn elab_do_repeat(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let seq = stx.arg(3);
         let hole = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
-        let lm = self.quoted_global("Lean.Loop.mk");
+        let lm = self.core_macro_global(self.command_scope, "Lean.Loop.mk");
         let d = Syntax::node(self.k.do_for_decl, vec![self.null(vec![]), hole, Syntax::atom("in"), lm]);
         let mut token = Syntax::atom("for");
         token.1 = stx.arg(0).synth_info();
@@ -619,7 +619,6 @@ impl<C: Core> Elab<C> {
         let unit = self.punit(ctx);
         if !info.breaks && !self.do_def_eq_guarded(dec.ty, unit) {
             let u = Syntax::node(self.k.unreachable, vec![Syntax::atom("unreachable!")]);
-            let u = self.expand_term_macros(&u)?;
             let u = Syntax::node(self.k.do_expr, vec![u]);
             expanded = Syntax::node(self.k.do_nested, vec![Syntax::atom("do"), self.do_seq(vec![expanded, u])]);
         }

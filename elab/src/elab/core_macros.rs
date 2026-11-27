@@ -531,7 +531,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// An identifier of a macro's quotation naming the global `full`, with the expansion's scope.
-    fn core_macro_global(&mut self, sc: u64, full: &str) -> Syntax {
+    pub(super) fn core_macro_global(&mut self, sc: u64, full: &str) -> Syntax {
         let n = self.m.st().names.of(full);
         let scoped = self.add_scope(n, sc);
         Syntax::of_node(Node::Ident(scoped, vec![Pre::Decl(n, Vec::new())]))
