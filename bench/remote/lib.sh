@@ -180,8 +180,9 @@ vm_up() {
     { say "$id: no ssh to stop the slots' previous jobs"; for fd in "${held[@]}"; do exec {fd}>&-; done; return 1; }
   for fd in "${held[@]}"; do exec {fd}>&-; done
   # A shared VM's other slots may be setting it up too. A worker's own VM (REMOTE_VM) gets the job environment only: its
-  # disk and checkouts are the worker's.
+  # disk and checkouts are the worker's, except remote-run's copies of checkouts deleted on the host.
   if [ -n "${REMOTE_VM:-}" ]; then
+    vm_prune_synced "$id" || return 1
     vm_ssh "$id" "OWN=1 CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
       { say "$id: vm-setup.sh failed"; return 1; }
   else
@@ -208,6 +209,25 @@ vm_prune_worktrees() {
   done
   [ "${#gone[@]}" = 0 ] || vm_ssh "$id" "rm -rf -- $(printf '%q ' "${gone[@]}") && git -C /home/agent/code/leap worktree prune" ||
     { say "$id: could not remove its checkouts of deleted worktrees"; return 1; }
+}
+
+# vm_prune_synced ID: on a worker's own VM, remove the checkouts remote-run made there (worktrees of the clone with
+# remote-run's ref for their path, refs/remote-run/KEY) whose path no longer exists on the host, with their builds and
+# refs; the worker's own checkouts and everything else on the VM stay. Only while no other job uses the VM.
+vm_prune_synced() {
+  local id=$1 synced p gone=() refs=()
+  ! vm_busy "$id" || return 0
+  synced=$(vm_ssh "$id" 'git -C /home/agent/code/leap worktree list --porcelain | sed -n "s/^worktree //p" | while read -r p; do
+      ! git -C /home/agent/code/leap show-ref -q --verify "refs/remote-run/$(echo "$p" | sha256sum | cut -c1-16)" || echo "$p"; done') ||
+    { say "$id: could not list its checkouts"; return 1; }
+  for p in $synced; do
+    case $p in /home/agent/code/leap) ;; /home/agent/?*) [ -e "$p" ] || { gone+=("$p"); refs+=("refs/remote-run/$(echo "$p" | sha256sum | cut -c1-16)"); } ;; esac
+  done
+  [ "${#gone[@]}" = 0 ] && return 0
+  say "$id: removing remote-run's copies of $(printf '%s ' "${gone[@]}")(deleted on the host)"
+  vm_ssh "$id" "rm -rf -- $(printf '%q ' "${gone[@]}") && git -C /home/agent/code/leap worktree prune &&
+    printf '%s\n' $(printf '%q ' "${refs[@]}") | sed 's/^/delete /' | git -C /home/agent/code/leap update-ref --stdin" ||
+    { say "$id: could not remove its copies of deleted checkouts"; return 1; }
 }
 
 # Remove the VM's checkouts of deleted worktrees, and on a kernel VM supply the host's current kernel cache working set,
@@ -393,6 +413,14 @@ vm_ssh() {
 
 # vm_ssh_for SECONDS ID ARGS...: vm_ssh that gives up after SECONDS, saying so (exit 124): a step that hangs fails
 # loudly instead of holding its lane.
+# job_scope NAME: the command prefix (for a command line run on the VM) that runs a remote-run job in a cgroup of its
+# own, user-UID-jobs.slice/remote-NAME-*.scope, under the user's memory cap, as the user, in a session of its own (its
+# process group is its pid, which remote-run kills): systemd-oomd and the kernel's OOM killer then take the one job that
+# overruns, not every job of the ssh session the host's connections share, nor the user's systemd manager.
+job_scope() {
+  echo "sudo -E systemd-run --scope -q --collect --unit=remote-$1-\$(date +%s%N) --slice=user-\$(id -u)-jobs.slice --uid=\$(id -u) --gid=\$(id -g) setsid env HOME=/home/agent"
+}
+
 vm_ssh_for() {
   local t=$1 id=$2 status=0
   shift 2

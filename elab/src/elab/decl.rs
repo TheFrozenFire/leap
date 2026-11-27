@@ -322,7 +322,7 @@ impl<C: Core> Elab<C> {
     /// (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
     /// runs on a branch (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past
     /// one. What it logs is reported in a snapshot task of the command's (`realizeAndReport`).
-    pub(in crate::elab) fn realize_const<T>(&mut self, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    pub(in crate::elab) fn realize_const<T>(&mut self, owner: Name, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let fresh = self.realizes(key);
         // A realization starts outside the enclosing equation generator's local override.
         let suppressed = std::mem::take(&mut self.suppress_tactic_hygiene);
@@ -336,19 +336,13 @@ impl<C: Core> Elab<C> {
         // Its records are the module's, as its constants are: in the engine and among the command's effects.
         let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
         let entries_layer = self.effects.entries.enter_layer(crate::record::MODULE_LAYER);
-        // It sees what its declaration's environment has, whichever branch of Lean code asks (`Meta::branch_hides`).
-        let view = self.m.replace_branch_view(Default::default());
         let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(key, realize)));
-        self.m.replace_branch_view(view);
         self.effects.entries.leave_layer(entries_layer);
         self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
-            // What the realization made lives in the context its key was realized for.
-            if let Some(&owner) = self.realized_for.get(&key) {
-                for &n in made.iter() { self.note_realization_owner(n, owner); }
-            }
+            for &n in made.iter() { self.note_realization_owner(n, owner); }
             self.bind_native_realization(&made);
         }
         let replayed = if fresh { None } else { self.realized_by.get(&key).map(|r| r.consts.clone()) };
@@ -1551,9 +1545,16 @@ impl<C: Core> Elab<C> {
                     let body_stx = me.decl_value_term(kind, val, unsafe_, header)?;
                     // The body, instantiated, in the info trees for the unused variables linter (`mkBodyInfo`).
                     me.with_incremental_body(val, |me| me.with_body_info(&body_stx, |me| {
-                        let v = me.elab_ensuring(&body_stx, Some(ty))?;
-                        me.synthesize(Postpone::No)?;
-                        Ok(me.m.instantiate_mvars(v))
+                        // An exposed body is elaborated in the public scope, which looks constants up as importers
+                        // see them: a definition whose body is not exposed does not unfold.
+                        let view = if me.module_file && me.exporting() { me.m.enter_public_view() } else { None };
+                        let v = (|| {
+                            let v = me.elab_ensuring(&body_stx, Some(ty))?;
+                            me.synthesize(Postpone::No)?;
+                            Ok(me.m.instantiate_mvars(v))
+                        })();
+                        me.m.leave_view(view);
+                        v
                     }))
                 }));
                 (me.async_branch, me.async_proof) = saved;

@@ -286,14 +286,12 @@ impl Fun<'_> {
         self.line(&format!("{w} = zext {ty} {v} to i64"));
         w
     }
-    /// The reference count of object `o`, zero-extended: an atomic load, as another thread may change a shared count.
+    /// The signed reference count of object `o`, which another thread may update.
     fn load_rc(&mut self, o: &str) -> String {
         let p = self.at(o, layout::RC);
         let v = self.t();
         self.line(&format!("{v} = load atomic i32, ptr {p} monotonic, align 4"));
-        let w = self.t();
-        self.line(&format!("{w} = zext i32 {v} to i64"));
-        w
+        v
     }
     fn store(&mut self, ty: &str, o: &str, off: u64, v: &str) {
         let p = self.at(o, off);
@@ -968,17 +966,6 @@ impl Fun<'_> {
                 self.line(&format!("{h2} = mul i64 {h1}, {}", m as i64));
                 return h2;
             }
-            Form::RefGet | Form::RefTake => {
-                let p = self.at(&vs[2], layout::CELL_VALUE);
-                let v = self.t();
-                self.line(&format!("{v} = load i64, ptr {p}"));
-                if form == Form::RefTake {
-                    self.line(&format!("store i64 1, ptr {p}"));
-                } else {
-                    self.inc_n(&v, 1);
-                }
-                return v;
-            }
             _ => {}
         }
         let (fast, slow, done) = (self.l(), self.l(), self.l());
@@ -1000,7 +987,7 @@ impl Fun<'_> {
             Form::Push => {
                 let rc = self.load_rc(&vs[1]);
                 let e = self.t();
-                self.line(&format!("{e} = icmp eq i64 {rc}, 1"));
+                self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
                 let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
                 let cap = self.load("i64", &vs[1], layout::ARRAY_CAPACITY);
                 let room = self.t();
@@ -1019,13 +1006,19 @@ impl Fun<'_> {
                 let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
                 let rc = self.load_rc(&vs[1]);
                 let e = self.t();
-                self.line(&format!("{e} = icmp eq i64 {rc}, 1"));
+                self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
                 let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
                 let inb = self.t();
                 self.line(&format!("{inb} = icmp ult i64 {i}, {n}"));
                 let c = self.t();
                 self.line(&format!("{c} = and i1 {e}, {inb}"));
                 c
+            }
+            Form::RefGet | Form::RefTake => {
+                let rc = self.load_rc(&vs[2]);
+                let local = self.t();
+                self.line(&format!("{local} = icmp sgt i32 {rc}, 0"));
+                local
             }
             _ => unreachable!("{form:?}"),
         };
@@ -1077,6 +1070,17 @@ impl Fun<'_> {
                 self.dec(&old);
                 self.line(&format!("store i64 {}, ptr {p}", vs[3]));
                 vs[1].clone()
+            }
+            Form::RefGet | Form::RefTake => {
+                let p = self.at(&vs[2], layout::CELL_VALUE);
+                let v = self.t();
+                self.line(&format!("{v} = load i64, ptr {p}"));
+                if form == Form::RefTake {
+                    self.line(&format!("store i64 0, ptr {p}"));
+                } else {
+                    self.inc_n(&v, 1);
+                }
+                v
             }
             _ => unreachable!("{form:?}"),
         };
@@ -1297,7 +1301,7 @@ impl Fun<'_> {
                 self.live(&o);
                 let rc = self.load_rc(&o);
                 let c = self.t();
-                self.line(&format!("{c} = icmp eq i64 {rc}, 1"));
+                self.line(&format!("{c} = icmp eq i32 {rc}, 1"));
                 let (excl, shared, done) = (self.l(), self.l(), self.l());
                 self.line(&format!("br i1 {c}, label %{excl}, label %{shared}"));
                 self.begin(&excl);
@@ -1456,7 +1460,7 @@ impl Fun<'_> {
                 self.live(&o);
                 let rc = self.load_rc(&o);
                 let c = self.t();
-                self.line(&format!("{c} = icmp ne i64 {rc}, 1"));
+                self.line(&format!("{c} = icmp ne i32 {rc}, 1"));
                 let r = self.t();
                 self.line(&format!("{r} = zext i1 {c} to i64"));
                 r
@@ -1580,14 +1584,14 @@ obj:
   %p = inttoptr i64 %o to ptr
   %rc = load atomic i32, ptr %p monotonic, align 4
   %live = icmp sgt i32 %rc, 0
-  br i1 %live, label %bump, label %shared
+  br i1 %live, label %bump, label %shared, !prof !2
 bump:
   %rc1 = add i32 %rc, %n
   store i32 %rc1, ptr %p
   br label %done
 shared:
   %mt = icmp slt i32 %rc, 0
-  br i1 %mt, label %atomic, label %done
+  br i1 %mt, label %atomic, label %done, !prof !0
 atomic:
   %old = atomicrmw sub ptr %p, i32 %n monotonic
   br label %done

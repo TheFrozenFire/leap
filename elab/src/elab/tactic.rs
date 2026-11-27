@@ -131,6 +131,7 @@ impl<C: Core> Elab<C> {
         if leaving {
             self.set_exporting(false);
         }
+        let view = if leaving { self.m.enter_view(false) } else { None };
         let r = (|| {
             let remaining = self.tactic_run(goal, &by.arg(1), kind)?;
             if !remaining.is_empty() {
@@ -175,6 +176,7 @@ impl<C: Core> Elab<C> {
             })(),
             r => r,
         };
+        self.m.leave_view(view);
         if leaving {
             self.set_exporting(true);
         }

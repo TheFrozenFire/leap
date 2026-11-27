@@ -141,13 +141,14 @@ pub struct InductiveBinder {
 }
 
 /// The deriving handler's namespace and the visibility set by `applyDerivingHandlers`.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct HandlerScope {
     pub namespace: Name,
     pub meta: bool,
     pub public: bool,
     pub exporting: bool,
     pub expose: bool,
+    quotation: super::hygiene::HandlerQuotation,
 }
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
@@ -187,26 +188,30 @@ impl crate::parse::eval::NsScope for NsView<'_> {
 impl<C: Core> Elab<C> {
     pub fn run_handler_command(&mut self, cmd: HandlerCommand, scope: Option<HandlerScope>) -> R<()> {
         let saved = (self.scope.ns, self.scope.meta, self.scope.public, self.scope.expose, self.exporting());
-        if let Some(h) = scope {
+        if let Some(h) = &scope {
             self.scope.ns = h.namespace;
             self.scope.meta |= h.meta;
             self.scope.public = h.public;
             self.scope.expose = h.expose;
             self.set_exporting(h.exporting);
         }
-        let result = match cmd {
-            HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
+        let run = |me: &mut Self| match cmd {
+            HandlerCommand::Elaborate(stx) => me.elab_command(&stx),
             HandlerCommand::FinishInductive { docs, attributes, binders } => {
-                let reference = self.get_ref().clone();
-                self.with_handler_traces(&reference, |me| me.finish_inductive(&docs, &attributes, &binders))
+                let reference = me.get_ref().clone();
+                me.with_handler_traces(&reference, |me| me.finish_inductive(&docs, &attributes, &binders))
             }
             HandlerCommand::Derive { class, targets, reference } => {
-                let outer = std::mem::replace(&mut self.deriving_ref, reference.clone());
+                let outer = std::mem::replace(&mut me.deriving_ref, reference.clone());
                 // The remaining handlers at their class, as `applyHandlers`' `withRef view.ref`.
-                let r = self.with_handler_traces(&reference, |me| me.with_ref(&reference, |me| me.derive_targets(class, targets)));
-                self.deriving_ref = outer;
+                let r = me.with_handler_traces(&reference, |me| me.with_ref(&reference, |me| me.derive_targets(class, targets)));
+                me.deriving_ref = outer;
                 r
             }
+        };
+        let result = match &scope {
+            Some(scope) => self.with_handler_quotation(scope.quotation.clone(), run),
+            None => run(self),
         };
         if scope.is_some() {
             let exporting;
@@ -297,7 +302,10 @@ impl<C: Core> Elab<C> {
             },
             cmd => cmd,
         };
-        let scope = HandlerScope { namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public, expose: self.scope.expose, exporting: self.exporting() };
+        let scope = HandlerScope {
+            namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public, expose: self.scope.expose,
+            exporting: self.exporting(), quotation: self.handler_quotation(),
+        };
         self.effects.commands.push((cmd, scope));
     }
 
@@ -1370,11 +1378,11 @@ impl<C: Core> Elab<C> {
         // `elabInductiveViews` adds the block and its constructions at the first type's view.
         let view_ref = view_ref.clone();
         self.warn_if_uses_sorry(&view_ref, &block.iter().collect::<Vec<_>>())?;
-        if let Err(e) = self.m.declare_inductive(&block) {
+        if let Err(e) = self.declare_inductive(&block) {
             // `addDecl` throws the kernel's exception (`KernelException.toMessageData`), from its report in a file
             // build.
             let report = self.m.take_kernel_report();
-            self.add_block_as_axiom(&block);
+            self.add_block_as_axiom(&block)?;
             return match report {
                 Some(rep) if super::lean_meta::in_file_build() => {
                     super::lean_meta::log_kernel_refusal(self, &view_ref, &rep)?;
@@ -1662,18 +1670,19 @@ impl<C: Core> Elab<C> {
 
     /// `addDecl`'s `addAsAxiom` for an inductive block the kernel refused, against follow-up errors: the axiom for
     /// the block's names (`Declaration.getNames`: each type, its recursor and its constructors).
-    fn add_block_as_axiom(&mut self, block: &[crate::env::Const]) {
+    fn add_block_as_axiom(&mut self, block: &[crate::env::Const]) -> R<()> {
         let mut names = Vec::new();
         for k in block.iter().filter(|k| matches!(k.kind, crate::env::Kind::Induct { .. })) {
             names.push(k.name);
             names.push(self.m.st().names.str(k.name, "rec"));
             names.extend(block.iter().filter(|c| matches!(&c.kind, crate::env::Kind::Ctor { induct, .. } if *induct == k.name)).map(|c| c.name));
         }
-        let Some(axiom) = self.add_as_axiom(&names, None) else { return };
+        let Some(axiom) = self.add_as_axiom(&names, None) else { return Ok(()) };
         let name = axiom.name;
-        self.m.add_const(axiom, crate::modules::Exported::AsIs);
+        self.install_const(axiom, crate::modules::Exported::AsIs)?;
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
+        Ok(())
     }
 
     /// A constant a command derives (`addDecl`), its name's prefixes registered, with the records Lean's
@@ -1690,7 +1699,7 @@ impl<C: Core> Elab<C> {
         } else {
             exported
         };
-        self.m.add_const(c, exported);
+        self.install_const(c, exported)?;
         self.register_name_prefixes(n)?;
         let added = self.m.env().get(n).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
@@ -2145,11 +2154,17 @@ impl<C: Core> Elab<C> {
         self.apply_decl_attrs_at(decl, attrs, true)
     }
 
+    /// Install a declaration after taking back any installation from a sibling environment.
+    pub(super) fn install_const(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
+        self.supersede_hidden_names(&[c.name])?;
+        self.m.add_const(c, exported);
+        Ok(())
+    }
+
     /// Commit a declaration or a pending auxiliary in dependency order. A realization queued with
     /// local auxiliaries has the same import and namespace behavior as one published immediately.
     fn publish_decl(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
         let name = c.name;
-        self.supersede_hidden_names(&[name])?;
         let branch = self.branch_decls.remove(&name);
         let refusal = if let Some((message, info)) = self.native_decl_term_refusal(&c)? {
             let (preliminary, fallback, replacement) = self.provisional_malformed_const(&c);
@@ -2159,7 +2174,7 @@ impl<C: Core> Elab<C> {
         if self.branch_realized.contains(&name) {
             self.publish_realized_const(c, exported)?;
         } else {
-            self.m.add_const(c, exported);
+            self.install_const(c, exported)?;
             let added = self.m.env().get(name).cloned().expect("a constant add_const added");
             self.effects.consts.push(added);
         }

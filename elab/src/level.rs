@@ -1,5 +1,5 @@
 //! Interned universe levels and level lists.
-use crate::name::{Name, Names, Part};
+use crate::name::{MapPrefix, MapVec, Name, Names, Part};
 use rustc_hash::FxHashMap;
 
 /// The order of universe metavariables `Level.normLt` sorts by: Lean compares their names.
@@ -25,22 +25,67 @@ pub struct Levels(pub u32);
 pub const HAS_MVAR: u8 = 1;
 pub const HAS_PARAM: u8 = 2;
 
+type LevelVec<T> = MapVec<T, { u32::MAX as usize + 1 }>;
+
+struct LevelPrefix {
+    nodes: MapPrefix<LNode>,
+    flags: MapPrefix<u8>,
+    lists: MapPrefix<(u32, u32)>,
+    list_data: MapPrefix<Level>,
+    list_flags: MapPrefix<u8>,
+}
+
+impl LevelPrefix {
+    fn level(&self, index: usize) -> Option<(LNode, u8)> {
+        Some((*self.nodes.as_slice().get(index)?, self.flags.as_slice()[index]))
+    }
+
+    fn list(&self, index: usize) -> Option<(&[Level], u8)> {
+        let (start, len) = *self.lists.as_slice().get(index)?;
+        Some((&self.list_data.as_slice()[start as usize..(start + len) as usize], self.list_flags.as_slice()[index]))
+    }
+}
+
+/// Stable levels and level lists at one compiler input boundary.
+pub(crate) struct PublishedLevels {
+    base: LevelPrefix,
+    persisted: LevelPrefix,
+}
+
+impl PublishedLevels {
+    pub(crate) fn level(&self, level: Level) -> Option<(LNode, u8)> {
+        if level.0 < PERSIST_BASE {
+            self.base.level(level.0 as usize)
+        } else {
+            self.persisted.level((level.0 - PERSIST_BASE) as usize)
+        }
+    }
+
+    pub(crate) fn list(&self, levels: Levels) -> Option<(&[Level], u8)> {
+        if levels.0 < PERSIST_BASE {
+            self.base.list(levels.0 as usize)
+        } else {
+            self.persisted.list((levels.0 - PERSIST_BASE) as usize)
+        }
+    }
+}
+
 pub struct LevelStore {
-    nodes: Vec<LNode>,
-    flags: Vec<u8>,
+    nodes: LevelVec<LNode>,
+    flags: LevelVec<u8>,
     map: FxHashMap<LNode, Level>,
-    lists: Vec<(u32, u32)>,
-    list_data: Vec<Level>,
-    list_flags: Vec<u8>,
+    lists: LevelVec<(u32, u32)>,
+    list_data: LevelVec<Level>,
+    list_flags: LevelVec<u8>,
     list_map: FxHashMap<Box<[Level]>, Levels>,
     /// Checkpoint for per-declaration truncation.
     base: (usize, usize, usize),
     /// The persistent segment, with ids from `PERSIST_BASE`, kept across declarations.
-    pnodes: Vec<LNode>,
-    pflags: Vec<u8>,
-    plists: Vec<(u32, u32)>,
-    plist_data: Vec<Level>,
-    plist_flags: Vec<u8>,
+    pnodes: LevelVec<LNode>,
+    pflags: LevelVec<u8>,
+    plists: LevelVec<(u32, u32)>,
+    plist_data: LevelVec<Level>,
+    plist_flags: LevelVec<u8>,
 }
 
 const PERSIST_BASE: u32 = crate::expr::PERSIST_BASE;
@@ -55,20 +100,22 @@ impl LevelStore {
     pub const ZERO: Level = Level(0);
     pub fn new() -> Self {
         let mut s = LevelStore {
-            nodes: Vec::new(),
-            flags: Vec::new(),
+            nodes: LevelVec::default(),
+            flags: LevelVec::default(),
             map: FxHashMap::default(),
-            lists: vec![(0, 0)],
-            list_data: Vec::new(),
-            list_flags: vec![0],
+            lists: LevelVec::default(),
+            list_data: LevelVec::default(),
+            list_flags: LevelVec::default(),
             list_map: FxHashMap::default(),
             base: (0, 0, 0),
-            pnodes: Vec::new(),
-            pflags: Vec::new(),
-            plists: Vec::new(),
-            plist_data: Vec::new(),
-            plist_flags: Vec::new(),
+            pnodes: LevelVec::default(),
+            pflags: LevelVec::default(),
+            plists: LevelVec::default(),
+            plist_data: LevelVec::default(),
+            plist_flags: LevelVec::default(),
         };
+        s.lists.push((0, 0));
+        s.list_flags.push(0);
         s.mk(LNode::Zero);
         s.list_map.insert(Box::new([]), Levels(0));
         s.checkpoint();
@@ -185,6 +232,28 @@ impl LevelStore {
         self.list_map.insert(pv.into(), id);
         Some(id)
     }
+    pub(crate) fn publish(&self) -> PublishedLevels {
+        let (nodes, lists, data) = self.base;
+        // SAFETY: rewind reaches only the checkpoint, which advances monotonically.
+        // The persisted region only appends.
+        unsafe {
+            PublishedLevels {
+                base: LevelPrefix {
+                    nodes: self.nodes.publish_prefix(nodes), flags: self.flags.publish_prefix(nodes),
+                    lists: self.lists.publish_prefix(lists), list_data: self.list_data.publish_prefix(data),
+                    list_flags: self.list_flags.publish_prefix(lists),
+                },
+                persisted: LevelPrefix {
+                    nodes: self.pnodes.publish_prefix(self.pnodes.len()),
+                    flags: self.pflags.publish_prefix(self.pflags.len()),
+                    lists: self.plists.publish_prefix(self.plists.len()),
+                    list_data: self.plist_data.publish_prefix(self.plist_data.len()),
+                    list_flags: self.plist_flags.publish_prefix(self.plist_flags.len()),
+                },
+            }
+        }
+    }
+
     /// The numbers of persisted levels and level lists.
     pub fn persisted_len(&self) -> (usize, usize) {
         (self.pnodes.len(), self.plists.len())
@@ -377,13 +446,13 @@ impl LevelStore {
             return self.plist_get(l);
         }
         let (s, n) = self.lists[l.0 as usize];
-        &self.list_data[s as usize..(s + n) as usize]
+        &self.list_data.as_slice()[s as usize..(s + n) as usize]
     }
     #[cold]
     #[inline(never)]
     fn plist_get(&self, l: Levels) -> &[Level] {
         let (s, n) = self.plists[(l.0 - PERSIST_BASE) as usize];
-        &self.plist_data[s as usize..(s + n) as usize]
+        &self.plist_data.as_slice()[s as usize..(s + n) as usize]
     }
     #[inline]
     pub fn list_flags(&self, l: Levels) -> u8 {
@@ -461,7 +530,7 @@ impl LevelStore {
         self.flags.truncate(n);
         for i in l..self.lists.len() {
             let (s, k) = self.lists[i];
-            let key: Box<[Level]> = self.list_data[s as usize..(s + k) as usize].into();
+            let key: Box<[Level]> = self.list_data.as_slice()[s as usize..(s + k) as usize].into();
             if self.list_map.get(&key) == Some(&Levels(i as u32)) {
                 self.list_map.remove(&key);
             }
@@ -669,5 +738,33 @@ pub fn name_cmp(names: &Names, a: Name, b: Name) -> std::cmp::Ordering {
         (Part::Num(_), Part::Str(_)) => Ordering::Less,
         (Part::Str(_), Part::Num(_)) => Ordering::Greater,
         (Part::Str(i), Part::Str(j)) => name_cmp(names, names.prefix(a), names.prefix(b)).then_with(|| names.sym_str(i).cmp(names.sym_str(j))),
+    }
+}
+
+#[cfg(test)]
+mod publication_tests {
+    use super::*;
+
+    #[test]
+    fn published_levels_survive_rewind_and_exclude_later_levels() {
+        let mut store = LevelStore::new();
+        let checkpoint = store.mk(LNode::Param(Name(8)));
+        store.checkpoint();
+        let scratch = store.mk(LNode::Succ(checkpoint));
+        let persisted = store.persist(scratch).unwrap();
+        let list = store.list(&[persisted]);
+        let list = store.persist_list(list).unwrap();
+        let view = store.publish();
+        store.rewind();
+        let later = store.mk(LNode::Param(Name(9)));
+        store.checkpoint();
+        drop(store);
+        std::thread::spawn(move || {
+            assert_eq!(view.level(checkpoint), Some((LNode::Param(Name(8)), HAS_PARAM)));
+            assert_eq!(view.level(persisted), Some((LNode::Succ(checkpoint), HAS_PARAM)));
+            assert_eq!(view.list(list), Some((&[persisted][..], HAS_PARAM)));
+            assert!(view.level(scratch).is_none());
+            assert!(view.level(later).is_none());
+        }).join().unwrap();
     }
 }

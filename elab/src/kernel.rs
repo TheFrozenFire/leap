@@ -1533,6 +1533,7 @@ impl crate::meta::Meta {
         if [closed, closed_ty].into_iter().any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
             return err("kernel check: expression is not closed over its context");
         }
+        self.select_kernel_branch();
         let Some(mut kernel) = self.kernel.take() else { return err("kernel check: no kernel environment") };
         let result = (|| {
             self.check_pending(&mut kernel)?;
@@ -1575,12 +1576,13 @@ impl crate::meta::Meta {
             }
             closed.push(c);
         }
+        self.select_kernel_branch();
         let Some(mut kernel) = self.kernel.take() else { return err("kernel query: no kernel environment") };
         // The environment's pending declarations are checked as a tentative layer, as `addDecl` checks them: an
         // environment Lean code drops after the query (`#eval`'s `withoutModifyingEnv`) takes them back.
         let result = (|| {
             let pending = self.kernel_pending.iter().map(|&n| self.env.get(n).ok_or_else(|| Ex::error("kernel check: pending declaration is absent"))).collect::<crate::meta::R<Vec<_>>>()?;
-            if !pending.is_empty() {
+            if !pending.is_empty() || kernel.has_parked() {
                 kernel.check_tentative(&self.st, &self.env, &pending, &[]).map_err(Ex::error)?;
             }
             kernel.query(&mut self.st, &params, &aux, &closed, xs.len(), op).map_err(Ex::error)

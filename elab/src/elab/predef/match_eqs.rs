@@ -161,7 +161,7 @@ impl<C: Core> Elab<C> {
         // `realizeConst` keyed on the splitter makes the equations and the splitter.
         let base = self.mk_private_name(m);
         let splitter = self.m.st().names.str(base, "splitter");
-        let r = self.realize_const(splitter, |me| {
+        let r = self.realize_const(m, splitter, |me| {
             let eta = me.m.enter_eta_struct(false);
             let r = me.match_eqns_core(m);
             me.m.exit_eta_struct(eta);
@@ -314,7 +314,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(names[0]).is_some() {
             return Ok(names);
         }
-        self.realize_const(names[0], |me| me.match_congr_eqns_realize(m, mi, names))
+        self.realize_const(m, names[0], |me| me.match_congr_eqns_realize(m, mi, names))
     }
 
     /// `genMatchCongrEqns`'s realization: the equations `names` of the matcher `m`.
