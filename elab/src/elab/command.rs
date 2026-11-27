@@ -619,7 +619,7 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.lean_meta_user_command(stx) {
             return r;
         }
-        if let Some(r) = self.syntax_command(stx) {
+        if let Some(r) = self.with_scope_options(|me| me.syntax_command(stx)) {
             return r;
         }
         let kind = stx.node_kind().unwrap_or(Name::ANON);
@@ -3007,6 +3007,19 @@ impl<C: Core> Elab<C> {
             return Ok(false);
         }
         Ok(true)
+    }
+
+    /// `f` under the scope's options over the project's, as a command elaborates (not those an earlier command left
+    /// the engine with, such as a `set_option … in`'s).
+    fn with_scope_options<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let mut opts = self.m.project_opts();
+        for (k, v) in self.scope.options.iter() {
+            opts.set(k, v);
+        }
+        let saved = std::mem::replace(self.m.opts_mut(), opts);
+        let r = f(self);
+        *self.m.opts_mut() = saved;
+        r
     }
 
     /// Lean's `addScope`: a new scope, a copy of the current one, opened by `header`, in the namespace `ns`, which

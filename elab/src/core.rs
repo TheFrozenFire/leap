@@ -220,6 +220,8 @@ pub trait Core: 'static {
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
+    /// The project's options, which a command's scope options are set over.
+    fn project_opts(&self) -> Opts;
     fn reset_command_caches(&mut self);
     fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<crate::meta::SmartUnfoldingSaved>>;
     fn exit_smart_unfolding(&mut self, saved: Option<Box<crate::meta::SmartUnfoldingSaved>>);
@@ -1010,6 +1012,9 @@ impl Core for Meta {
     }
     fn opts_mut(&mut self) -> &mut Opts {
         &mut self.opts
+    }
+    fn project_opts(&self) -> Opts {
+        self.project_opts
     }
     fn reset_command_caches(&mut self) {
         self.view_epoch += 1;

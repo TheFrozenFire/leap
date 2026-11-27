@@ -5094,7 +5094,7 @@ pub fn ir_difference<C: Core>(
         out.extensions.push(ext.clone());
         fixed_difference = true;
     }
-    if out.is_empty() || left.len() != right.len() || fixed_difference {
+    if out.is_empty() || fixed_difference {
         return Ok(out);
     }
 
@@ -5113,7 +5113,8 @@ pub fn ir_difference<C: Core>(
     let mut mappings: FxHashMap<_, _> = known.iter().map(|&(a, b)| {
         (NameKey(lean_name(&mut rt.host, a)), NameKey(lean_name(&mut rt.host, b)))
     }).collect();
-    // Declaration compatibility can collapse equivalent stock auxiliaries; IR requires a bijection.
+    // Imported renames and declaration-derived roots must be injective. Local IR copies are checked
+    // from their code and use sites below.
     let mut unique = FxHashSet::default();
     let shared: FxHashSet<_> = mappings.values().copied().filter(|n| !unique.insert(*n)).collect();
     mappings.retain(|_, ours| !shared.contains(ours));
@@ -5185,7 +5186,7 @@ pub fn ir_difference<C: Core>(
         let [ours, stock] = protected;
         let allowed = [cmp::closure_candidates(&left.decls, ours), cmp::closure_candidates(&right.decls, stock)];
         let [ours_count, stock_count] = allowed.each_ref().map(|a| unsafe { array_size(a.borrow().raw()) });
-        if ours_count > 0 && ours_count == stock_count {
+        if ours_count.min(stock_count) > 0 && left.decls.len() - ours_count == right.decls.len() - stock_count {
             let canon = rt.find_str("Leap.canonIRClosures").expect("Leap.canonIRClosures");
             let canonical = |rt: &mut Rt<H<C>>, symbols: &Symbols, allowed: &Obj| {
                 let decls = Obj::array(symbols.decls.iter().map(|&d| {
@@ -5200,11 +5201,18 @@ pub fn ir_difference<C: Core>(
             let eligible = allowed.each_ref().map(|names| {
                 array(names.borrow().raw()).map(NameKey).collect::<Vec<_>>()
             });
-            cmp::bijection(&left, &right, |side, i| unsafe {
+            let code = |side, i| unsafe {
                 array_get(match side { cmp::Side::Ours => a.borrow().raw(), cmp::Side::Stock => b.borrow().raw() }, i)
-            }, &global, &roots, |name| {
+            };
+            let finish = |name: &dyn Fn(NameKey, NameKey) -> bool| {
                 compatible_metadata(name) && eligible[0].iter().all(|&x| eligible[1].iter().any(|&y| name(x, y)))
-            })
+                    && eligible[1].iter().all(|&y| eligible[0].iter().any(|&x| name(x, y)))
+            };
+            if left.decls.len() == right.decls.len() {
+                cmp::bijection(&left, &right, code, &global, &roots, finish)
+            } else {
+                cmp::fold_duplicates(&left, &right, code, &global, &roots, finish, [&eligible[0], &eligible[1]])
+            }
         } else {
             None
         }
