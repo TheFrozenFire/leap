@@ -214,12 +214,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// The scope of `elabTermAux` and the macro try for syntax whose stock expansion the native path handles.
-    pub(super) fn elab_term_scopes(&mut self, stx: &crate::syntax::Syntax) {
-        self.fresh_macro_scope();
+    pub(super) fn elab_term_scopes(&mut self, stx: &crate::syntax::Syntax) -> u64 {
+        let scope = self.fresh_macro_scope();
         let k = &self.k;
         if [k.forall, k.paren, k.show, k.type_ascription, k.fun_, k.explicit].contains(&stx.kind()) {
             self.fresh_macro_scope();
         }
+        scope
     }
 
     /// `withFreshMacroScope`'s scope.

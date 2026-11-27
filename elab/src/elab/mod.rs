@@ -416,12 +416,11 @@ pub struct Elab<C: Core> {
     /// environment lacks them, so the next request realizes them again (Lean's realization context hands back their
     /// constants and the environment takes them anew).
     pub(in crate::elab) dropped_realized: rustc_hash::FxHashSet<Name>,
-    /// The parser state the current command was parsed in, for the syntax commands and quotations.
-    /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
-    /// quotations take; outside a command, the frontend's.
+    /// The current macro scope supplied to quotations, set by command, term, do element and tactic entry.
     pub command_scope: u64,
     /// The macro scope a deriving handler's quotations take: a `withFreshMacroScope`'s, the command's outside one.
     pub(super) deriving_quot_scope: Option<u64>,
+    /// The parser state the current command was parsed in, for syntax commands and quotations.
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The source of the file being elaborated (Lean's `FileMap` text), which positions in commands refer to.
     pub file_text: std::rc::Rc<str>,
@@ -1873,25 +1872,27 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_term_step(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
-        self.elab_term_scopes(stx);
-        if self.check_deprecated {
-            self.check_deprecated_syntax(stx)?;
-        }
-        // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
-        if let Some(x) = self.term_macro_expansion(stx)? {
-            let el = info_tree::Elaborator::Anonymous;
-            if self.in_pattern {
-                return self.elab_term(&x, expected, catch_postpone, implicit_lambda);
+        let scope = self.elab_term_scopes(stx);
+        self.with_macro_scope(scope, |me| {
+            if me.check_deprecated {
+                me.check_deprecated_syntax(stx)?;
             }
-            return self.with_info_context(
-                |me| me.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda)),
-                |me, &e| me.mk_term_info(el, stx, e, expected, None, false),
-                |me| me.mk_partial_term_info(el, stx, expected, None),
-            );
-        }
-        // A macro of the kind Lean would expand the term with is recorded, the native elaborator taking the term itself.
-        self.record_term_macro(stx)?;
-        self.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
+            // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
+            if let Some(x) = me.term_macro_expansion(stx)? {
+                let el = info_tree::Elaborator::Anonymous;
+                if me.in_pattern {
+                    return me.elab_term(&x, expected, catch_postpone, implicit_lambda);
+                }
+                return me.with_info_context(
+                    |me| me.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda)),
+                    |me, &e| me.mk_term_info(el, stx, e, expected, None, false),
+                    |me| me.mk_partial_term_info(el, stx, expected, None),
+                );
+            }
+            // A macro of the kind Lean would expand the term with is recorded, the native elaborator taking the term itself.
+            me.record_term_macro(stx)?;
+            me.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
+        })
     }
 
     /// The expansion of the term `stx` by the latest macro of its kind that applies when the module or a dependency

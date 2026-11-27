@@ -289,8 +289,7 @@ impl<'a, H: Host> Q<'a, H> {
                     return Ok(stx.to_syntax());
                 }
                 if self.is_quot(stx) || kind == "Lean.Parser.Tactic.quotSeq" {
-                    let expanded = self.stx_quot_expand(stx)?;
-                    return Ok(spanned(stx, expanded));
+                    return self.expand_quotation(stx, H::quot_vars);
                 }
                 if kind == "Lean.Parser.Term.match"
                     && let Some(r) = self.match_syntax(stx)
@@ -403,14 +402,14 @@ impl<'a, H: Host> Q<'a, H> {
     }
 
     /// `stxQuot.expand`.
-    fn stx_quot_expand(&mut self, stx: &Stx) -> R<Syntax> {
-        let stx = if stx.args().len() == 1 { arg(stx, 0) } else { stx.clone() };
+    pub(super) fn expand_quotation(&mut self, source: &Stx, binders: impl FnOnce(&mut H) -> [Name; 3]) -> R<Syntax> {
+        let stx = if source.args().len() == 1 { arg(source, 0) } else { source.clone() };
         let kind = self.quot_kind(&stx)?;
         let content = self.quot_content(&stx);
-        let outer = std::mem::replace(&mut self.qvars, self.h.quot_vars());
-        let r = self.quote_syntax(&content).and_then(|body| self.mk_syntax_quotation(body, kind));
+        let outer = std::mem::replace(&mut self.qvars, binders(self.h));
+        let result = self.quote_syntax(&content).and_then(|body| self.mk_syntax_quotation(body, kind));
         self.qvars = outer;
-        r
+        result.map(|expanded| spanned(source, expanded))
     }
 
     /// `mkSyntaxQuotation`.
