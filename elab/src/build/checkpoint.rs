@@ -35,18 +35,21 @@ impl Stripe {
     }
 
     /// The lane's plan: every selected module in build order (the imports it plans views and the meta layer for), and
-    /// the scheduler that hands out the modules it builds or restores.
-    pub(super) fn plan(&self, layout: &Layout, selected: &[bool], project: &Path) -> (Vec<usize>, Lane) {
+    /// the scheduler that hands out the modules it builds or restores, besides those it `held` when it started.
+    pub(super) fn plan(&self, layout: &Layout, selected: &[bool], project: &Path, held: &[bool]) -> (Vec<usize>, Lane) {
         let order: Vec<usize> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).collect();
-        (order, Lane::new(self, layout, selected, project))
+        (order, Lane::new(self, layout, selected, project, held))
     }
 
     fn published(&self, k: usize) -> bool { published(&self.dir, k) }
 
     /// Claim module `k` for this lane: false when another lane has.
-    fn claim(&self, k: usize) -> bool {
+    fn claim(&self, k: usize) -> bool { self.claim_for(k, self.index) }
+
+    /// Claim module `k` for lane `lane`: false when another lane has.
+    fn claim_for(&self, k: usize, lane: usize) -> bool {
         match fs::OpenOptions::new().write(true).create_new(true).open(self.dir.join(format!("claim-{k}"))) {
-            Ok(mut f) => { std::io::Write::write_all(&mut f, self.index.to_string().as_bytes()).expect("write module claim"); true }
+            Ok(mut f) => { std::io::Write::write_all(&mut f, lane.to_string().as_bytes()).expect("write module claim"); true }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => false,
             Err(err) => panic!("claim module {k}: {err}"),
         }
@@ -172,6 +175,22 @@ impl Stripe {
         true
     }
 
+    /// Install published module `k` from its checkpoint `row` into `held`, restoring it from its artifact when it is built
+    /// or stood in and `held` has every module of the build it imports: false when it is not installed, which leaves it
+    /// to its importers' lanes to build again.
+    pub(super) fn install(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held) -> bool {
+        let m = &layout.names[k];
+        assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
+        let imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
+        if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) || !self.restore(cx, k, m, row) { return false; }
+        held.present[k] = true;
+        held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true;
+        cx.stock_parse.remove(m);
+        cx.visibility.remove(&layout.stock[k]);
+        cx.e.reset();
+        true
+    }
+
     pub(super) fn report_restores(&self) {
         let [n, ingest, kernel, rest] = self.restores.get();
         let [ingest, kernel, rest] = [ingest, kernel, rest].map(|x| x as f64 / 1e9);
@@ -182,6 +201,109 @@ impl Stripe {
     pub(super) fn publish(&self, k: usize, row: &Value) { publish(&self.dir, k, row) }
 
     pub(super) fn index(&self) -> usize { self.index }
+}
+
+/// The modules of a build a process holds, by build index: whether each is in its environment (ours or its stand-in), and
+/// whether its import closure holds a stand-in.
+pub(super) struct Held {
+    pub(super) present: Vec<bool>,
+    pub(super) on_stand_ins: Vec<bool>,
+}
+
+impl Held {
+    pub(super) fn new(n: usize) -> Self { Held { present: vec![false; n], on_stand_ins: vec![false; n] } }
+}
+
+/// The lanes' parent, between the processes it forks for the lanes' modules: it installs each published module that a
+/// module still unpublished imports, once, so that the processes forked after inherit it, and claims for each process
+/// it forks the ready module of highest priority among those whose imports it installed.
+pub(super) struct Zygote<'a> {
+    cx: &'a mut Cx,
+    layout: &'a Layout,
+    stripe: Stripe,
+    lane: Lane,
+    held: &'a mut Held,
+    /// The published modules it installed or found it cannot install, which a lane then builds again.
+    settled: Vec<bool>,
+    /// Its restores, units of the build's trace (`zygote.jsonl` of the lanes' root).
+    trace: fs::File,
+    /// The kernel workers it forked.
+    kernels: usize,
+}
+
+impl<'a> Zygote<'a> {
+    pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], project: &Path, lanes: &super::recovery::Lanes,
+                      held: &'a mut Held) -> Self {
+        let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
+        let (_, lane) = stripe.plan(layout, selected, project, &held.present);
+        let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
+        Zygote { cx, layout, stripe, lane, held, settled: vec![false; layout.names.len()], trace, kernels: 0 }
+    }
+
+    /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.
+    pub(super) fn install(&mut self) {
+        let n = self.layout.names.len();
+        let mut needed = vec![false; n];
+        for d in (self.layout.deps..n).rev() {
+            if self.lane.selected[d] && (needed[d] || !self.lane.is_published(&self.stripe, d)) {
+                for &j in &self.lane.imports[d] { needed[j] = true; }
+            }
+        }
+        let mut installed = false;
+        for k in self.layout.deps..n {
+            if !needed[k] || self.settled[k] || !self.lane.is_published(&self.stripe, k) { continue; }
+            let row = self.stripe.load(k, false).expect("a published module's checkpoint");
+            let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+            if self.stripe.install(self.cx, self.layout, k, &row, self.held) {
+                let m = &self.layout.names[k];
+                let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
+                    "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
+                    "after": [format!("{m}/write")], "resource": "zygote"});
+                std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                installed = true;
+            }
+            self.settled[k] = true;
+        }
+        // The restored terms stay in the file the lanes map; their pages are the page cache's.
+        if installed { self.cx.e.m.st.ex.release_file_pages(); }
+        self.cx.e.m.info.index_namespaces();
+    }
+
+    /// Claim for lane `lane` the ready module of highest priority whose imports are settled: false when there is none.
+    pub(super) fn claim(&mut self, lane: usize) -> bool {
+        loop {
+            let settled = &self.settled;
+            let Some(k) = self.lane.best(&self.stripe, |j| settled[j]).0 else { return false };
+            if self.stripe.claim_for(k, lane) { return true; }
+            self.lane.claimed[k] = true;
+        }
+    }
+
+    /// Fork the zygote's kernel worker, which holds the dependencies and the modules it installed, for lane `lane`'s
+    /// next process: the abstract socket the forked worker listens on and its pid; none when the build has no kernel.
+    pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, u32)> {
+        let kernel = self.cx.e.m.kernel.as_mut()?;
+        self.kernels += 1;
+        let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
+        let pid = kernel.fork(&name).unwrap_or_else(|e| panic!("fork a kernel worker for lane {lane}: {e}"));
+        Some((name, pid))
+    }
+
+    /// Whether every module of the build is published.
+    pub(super) fn done(&mut self) -> bool {
+        (self.layout.deps..self.layout.names.len()).all(|k| !self.lane.selected[k] || self.lane.is_published(&self.stripe, k))
+    }
+
+    /// The checkpoint directory's watch, readable when a lane claims or publishes a module; [`Zygote::drain`] discards its events.
+    pub(super) fn watch(&self) -> std::os::fd::RawFd { std::os::fd::AsRawFd::as_raw_fd(&self.lane.watch.0) }
+
+    pub(super) fn drain(&self) { self.lane.watch.drain() }
+}
+
+/// Whether the build starts another module with `running` modules in flight: with [`ADMISSION_MARGIN`] of memory
+/// available, or when none is in flight, so that a build short of memory goes on one module at a time.
+pub(super) fn admits_another(running: usize) -> bool {
+    running == 0 || available_memory() >= ADMISSION_MARGIN
 }
 
 fn published(dir: &Path, k: usize) -> bool { dir.join(k.to_string()).join("status.json").is_file() }
@@ -304,7 +426,7 @@ impl Watch {
 }
 
 impl Lane {
-    fn new(stripe: &Stripe, layout: &Layout, selected: &[bool], project: &Path) -> Self {
+    fn new(stripe: &Stripe, layout: &Layout, selected: &[bool], project: &Path, held: &[bool]) -> Self {
         let n = layout.names.len();
         let imports: Vec<Vec<usize>> = layout.imports.iter().map(|is| is.iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps).collect()).collect();
         let mut importers = vec![Vec::new(); n];
@@ -318,7 +440,7 @@ impl Lane {
             let weight = fs::metadata(&source).map_or(1, |m| m.len().max(1));
             priority[k] = weight + importers[k].iter().map(|&d| priority[d]).max().unwrap_or(0);
         }
-        let mut lane = Lane { selected: selected.to_vec(), priority, owned: vec![false; n], local: vec![false; n],
+        let mut lane = Lane { selected: selected.to_vec(), priority, owned: vec![false; n], local: held.to_vec(),
             queue: Default::default(), deps: layout.deps, imports, published: vec![false; n], claimed: vec![false; n],
             watch: Watch::new(&stripe.dir), gone: vec![false; stripe.count], held: false, starved: None };
         // A restarted lane takes back the modules it claimed and has not published.
@@ -346,26 +468,15 @@ impl Lane {
     }
 
     /// The next module to restore or build, waiting for other lanes' checkpoints; none once every module is published, or
-    /// when the lane retires for want of memory.
+    /// when the lane retires for want of memory. A lane forked by the build's [`Zygote`] builds only the module the
+    /// zygote claimed for it.
     pub(super) fn next(&mut self, stripe: &Stripe) -> Option<usize> {
         loop {
             if let Some(k) = self.queue.pop_front() { return Some(k); }
+            if super::recovery::in_lane() { return None; }
             self.watch.drain();
-            // A lane gone releases its claims: what this lane knew claimed may be free again.
-            if (0..stripe.count).any(|i| !self.gone[i] && stripe.gone(i)) {
-                for i in 0..stripe.count { self.gone[i] = stripe.gone(i); }
-                self.claimed.fill(false);
-            }
-            let mut best: Option<usize> = None;
-            let mut unfinished = false;
-            for k in self.deps..self.selected.len() {
-                if !self.selected[k] || self.local[k] || self.is_published(stripe, k) { continue; }
-                unfinished = true;
-                if self.is_claimed(stripe, k) || !(0..self.imports[k].len()).all(|i| { let j = self.imports[k][i]; self.is_published(stripe, j) }) { continue; }
-                if best.is_none_or(|b| self.priority[k] > self.priority[b]) { best = Some(k); }
-            }
-            match best {
-                Some(k) => match self.admission(stripe) {
+            match self.best(stripe, |_| true) {
+                (Some(k), _) => match self.admission(stripe) {
                     Admission::Start => if stripe.claim(k) { self.enqueue(k) } else { self.claimed[k] = true },
                     Admission::Wait => self.watch.wait(Some(ADMISSION_POLL)),
                     // A lane holds no unpublished claim here: what it built, the others restore.
@@ -376,10 +487,32 @@ impl Lane {
                         return None;
                     }
                 },
-                None if unfinished => self.watch.wait(None),
-                None => return None,
+                (None, true) => self.watch.wait(None),
+                (None, false) => return None,
             }
         }
+    }
+
+    /// The ready module of highest priority: selected, neither held, published nor claimed, with its imports published and
+    /// `settled`; and whether any selected module this lane does not hold is unpublished.
+    fn best(&mut self, stripe: &Stripe, settled: impl Fn(usize) -> bool) -> (Option<usize>, bool) {
+        // A lane gone releases its claims: what this lane knew claimed may be free again.
+        if (0..stripe.count).any(|i| !self.gone[i] && stripe.gone(i)) {
+            for i in 0..stripe.count { self.gone[i] = stripe.gone(i); }
+            self.claimed.fill(false);
+        }
+        let mut best: Option<usize> = None;
+        let mut unfinished = false;
+        for k in self.deps..self.selected.len() {
+            if !self.selected[k] || self.local[k] || self.is_published(stripe, k) { continue; }
+            unfinished = true;
+            if self.is_claimed(stripe, k) || !(0..self.imports[k].len()).all(|i| {
+                let j = self.imports[k][i];
+                self.is_published(stripe, j) && settled(j)
+            }) { continue; }
+            if best.is_none_or(|b| self.priority[k] > self.priority[b]) { best = Some(k); }
+        }
+        (best, unfinished)
     }
 
     /// Whether the lane starts a module ([`admits`]), waits, or retires after [`RETIRE_AFTER`] held back with at most

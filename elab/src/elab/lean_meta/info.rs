@@ -4,12 +4,13 @@
 //! recorded is made so too (`Leap.freezeInfoTree`, whose primitives this module implements). The engine's free
 //! variables and metavariables get names of the conversion's own, distinct from every other conversion's.
 use crate::elab::lean_meta::lend::Lend as _;
-use super::{MetaHost, env, handles, parser, syntax};
+use super::{MetaHost, env, handles, parser, state, syntax};
 use crate::core::Core;
-use crate::elab::info_tree::{Context, Elaborator, Info, InfoAssignment, LeanTree, Tree};
+use crate::elab::info_tree::{Context, Elaborator, Info, InfoAssignment, LeanTree, TacticState, Tree};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
 use crate::meta::Ctx;
+use crate::meta::projection::{History, Metavariables, Reference, TacticVersion};
 use crate::syntax::Syntax;
 use handles::tags;
 use lean_rt::interp::{R, Rt};
@@ -17,6 +18,7 @@ use lean_rt::typed::Erased;
 use lean_rt::name::NameKey;
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
 type H<C> = MetaHost<C>;
 
@@ -42,6 +44,7 @@ pub struct Fns {
     error_name_info: u32,
     fvar_alias_info: u32,
     body_info: u32,
+    async_body_info: u32,
     unused_simp_args_info: u32,
     coe_expansion_info: u32,
     command_ctx: u32,
@@ -82,6 +85,7 @@ impl Fns {
             error_name_info: f("Leap.errorNameInfo"),
             fvar_alias_info: f("Leap.fvarAliasInfo"),
             body_info: f("Leap.bodyInfo"),
+            async_body_info: f("Leap.asyncBodyInfo"),
             unused_simp_args_info: f("Leap.unusedSimpArgsInfo"),
             coe_expansion_info: f("Leap.coeExpansionInfo"),
             command_ctx: f("Leap.commandCtx"),
@@ -118,6 +122,13 @@ pub struct Conv {
     exprs: FxHashMap<u32, O>,
     levels: FxHashMap<u32, O>,
     lctxs: FxHashMap<u32, O>,
+    raw_lctxs: FxHashMap<u32, O>,
+    tactic_history: History,
+    tactic_contexts: FxHashMap<TacticVersion, usize>,
+    pending_contexts: Vec<(TacticVersion, TacticRoots, Obj)>,
+    last_projection: Option<(Rc<Metavariables>, Obj)>,
+    /// Children of a tactic use its after context, up to another tactic or command context.
+    tactic_roots: Option<TacticRoots>,
     stxs: FxHashMap<(usize, crate::syntax::Info), O>,
     elaborators: FxHashMap<(u8, u32), O>,
     /// Lean objects (terms, levels, local contexts) of Lean code's trees, by address, as materialized; the keys
@@ -142,43 +153,63 @@ pub struct Conv {
     live: bool,
 }
 
+#[derive(Default)]
+struct TacticRoots {
+    terms: Vec<Expr>,
+    locals: Vec<Ctx>,
+}
+
 /// The metavariable contexts the current top-level command's conversions made, each owned so that its address names it
 /// while the command's trees can hold it.
 #[derive(Default)]
 pub struct FrozenContexts {
-    owned: rustc_hash::FxHashSet<usize>,
+    owned: FxHashMap<usize, ContextStorage>,
     live_after_sweep: usize,
 }
 
+enum ContextStorage {
+    Frozen,
+    /// A native tactic context handed to Lean with live terms and names.
+    Tactic(std::rc::Rc<Metavariables>),
+}
+
 impl FrozenContexts {
-    /// The command's trees are gone (its linters ran, or a module begins): later trees mention none of its contexts.
+    /// This context's bindings are materialized Lean objects and can be read without the engine.
+    pub(super) fn is_frozen(&self, m: O) -> bool {
+        matches!(self.owned.get(&(m as usize)), Some(ContextStorage::Frozen))
+    }
+
+    /// Release the module's indexed contexts.
     pub(super) fn clear(&mut self) {
-        for o in self.owned.drain() {
+        for (o, _) in self.owned.drain() {
             dec(o as O);
         }
         self.live_after_sweep = 0;
     }
 
-    fn insert(&mut self, m: O) {
-        // A context only this set holds is in no tree any more (a persistent one, rc 0, lives on): release those once
-        // the set doubles.
+    fn insert(&mut self, m: O, storage: ContextStorage) {
+        // Readers, including deferred linters, can hold a context after its command returns. Release
+        // contexts only this set holds once the set doubles (a persistent context has reference count 0).
         if self.owned.len() >= self.live_after_sweep.saturating_mul(2).max(64) {
-            self.owned.retain(|&o| unsafe { ref_count(o as O) != 1 } || { dec(o as O); false });
+            self.owned.retain(|&o, _| unsafe { ref_count(o as O) != 1 } || { dec(o as O); false });
             self.live_after_sweep = self.owned.len();
         }
-        if self.owned.insert(m as usize) {
+        if self.owned.insert(m as usize, storage).is_none() {
             inc(m);
         }
     }
 
-    fn contains(&self, m: O) -> bool {
-        self.owned.contains(&(m as usize))
+    pub(super) fn forget_tactics(&mut self) {
+        self.owned.retain(|&o, storage| match storage {
+            ContextStorage::Frozen => true,
+            ContextStorage::Tactic(_) => { dec(o as O); false }
+        });
     }
 }
 
 impl Drop for Conv {
     fn drop(&mut self) {
-        let maps = [&self.exprs, &self.levels, &self.lctxs, &self.insts];
+        let maps = [&self.exprs, &self.levels, &self.lctxs, &self.raw_lctxs, &self.insts];
         for o in maps.into_iter().flat_map(|m| m.values()).chain(self.stxs.values()).chain(self.lean.values()) {
             dec(*o);
         }
@@ -225,6 +256,9 @@ impl Conv {
         Self {
             fvar_prefix, mvar_prefix, lmvar_prefix, var_bases, ngen_prefix, env, mctx, live, keep_var_names,
             exprs: Default::default(), levels: Default::default(), lctxs: Default::default(),
+            raw_lctxs: Default::default(), tactic_history: History::default(),
+            tactic_contexts: Default::default(), pending_contexts: Vec::new(), last_projection: None,
+            tactic_roots: None,
             stxs: Default::default(), elaborators: Default::default(), lean: Default::default(),
             mvars: Vec::new(), mvars_seen: Default::default(), lmvars: Vec::new(), lmvars_seen: Default::default(),
             holes: Vec::new(), insts: Default::default(),
@@ -244,13 +278,10 @@ impl Conv {
         Self::var(self.fvar_prefix, self.var_bases[0], rt.elab().m.st_ref().fvar_root(i))
     }
 
-    /// The conversion's name for metavariable `m`, which its context declares.
-    fn mvar<C: Core>(&mut self, rt: &mut Rt<H<C>>, m: u32) -> O {
+    /// The conversion's name for metavariable `m`.
+    fn mvar<C: Core>(&self, rt: &mut Rt<H<C>>, m: u32) -> O {
         if self.live || self.keep_var_names {
             return handles::mvar_name(&mut rt.host, m).into_raw();
-        }
-        if self.mvars_seen.insert(m) {
-            self.mvars.push(m);
         }
         Self::var(self.mvar_prefix, self.var_bases[1], m)
     }
@@ -287,7 +318,6 @@ impl Conv {
                 let name = if self.keep_var_names {
                     handles::lmvar_name(&mut rt.host, m).into_raw()
                 } else {
-                    if self.lmvars_seen.insert(m) { self.lmvars.push(m); }
                     Self::var(self.lmvar_prefix, self.var_bases[2], m)
                 };
                 call(rt, ctor[5], &[name as u64])?
@@ -318,6 +348,10 @@ impl Conv {
     fn expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<O> {
         if self.live {
             return Ok(handles::expr(&mut rt.host, e).into_raw());
+        }
+        if let Some(&o) = self.exprs.get(&e.0) {
+            inc(o);
+            return Ok(o);
         }
         let mut stack = vec![(e, false)];
         while let Some((x, ready)) = stack.pop() {
@@ -402,10 +436,23 @@ impl Conv {
 
     /// `e` with its metavariables instantiated, as a Lean term.
     fn term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<O> {
+        if let Some(roots) = &mut self.tactic_roots {
+            if rt.elab().m.st_ref().ex.has_any_mvar(e) {
+                roots.terms.push(e);
+            }
+            return self.expr(rt, e);
+        }
         if self.live {
             return self.expr(rt, e);
         }
         let e = rt.elab().m.instantiate_mvars(e);
+        for &reference in self.tactic_history.term_references(&rt.elab().m, e) {
+            match reference {
+                Reference::Expr(i) if self.mvars_seen.insert(i) => self.mvars.push(i),
+                Reference::Level(i) if self.lmvars_seen.insert(i) => self.lmvars.push(i),
+                _ => {}
+            }
+        }
         self.expr(rt, e)
     }
 
@@ -418,6 +465,14 @@ impl Conv {
 
     /// The local context `c` as Lean's, built on its predecessor's.
     fn lctx<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx) -> R<O> {
+        if let Some(roots) = &mut self.tactic_roots {
+            roots.locals.push(c);
+            return self.local_context(rt, c, true);
+        }
+        self.local_context(rt, c, false)
+    }
+
+    fn local_context<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx, raw: bool) -> R<O> {
         if self.live {
             let l = super::state::lean_lctx(rt, c)?;
             inc(l);
@@ -425,13 +480,14 @@ impl Conv {
         }
         let mut suffix = Vec::new();
         let mut prefix = c;
-        while !self.lctxs.contains_key(&prefix.0) {
+        let lookup = if raw { &self.raw_lctxs } else { &self.lctxs };
+        while !lookup.contains_key(&prefix.0) {
             let Some((prev, x)) = rt.elab().m.ctx_tail(prefix) else { break };
             suffix.push((prefix, x));
             prefix = prev;
         }
         let f = rt.host.sync.f;
-        let mut l = match self.lctxs.get(&prefix.0) {
+        let mut l = match lookup.get(&prefix.0) {
             Some(&l) => {
                 inc(l);
                 l
@@ -442,7 +498,7 @@ impl Conv {
             let d = rt.elab().m.fdecl(x).clone();
             let id = self.fvar(rt, x);
             let un = syntax::lean_name(&mut rt.host, d.name);
-            let ty = self.term(rt, d.ty)?;
+            let ty = if raw { self.expr(rt, d.ty)? } else { self.term(rt, d.ty)? };
             l = match (d.val, d.kind) {
                 (None, crate::meta::LocalKind::AuxDecl(Some(full))) => {
                     let full = syntax::lean_name(&mut rt.host, full);
@@ -450,12 +506,13 @@ impl Conv {
                 }
                 (None, kind) => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), kind.lean_index()])?,
                 (Some(v), kind) => {
-                    let v = self.term(rt, v)?;
+                    let v = if raw { self.expr(rt, v)? } else { self.term(rt, v)? };
                     call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, kind.lean_index()])?
                 }
             };
             inc(l);
-            self.lctxs.insert(ctx.0, l);
+            let cache = if raw { &mut self.raw_lctxs } else { &mut self.lctxs };
+            cache.insert(ctx.0, l);
         }
         Ok(l)
     }
@@ -524,7 +581,7 @@ impl Conv {
         Ok(o)
     }
 
-    fn info<C: Core>(&mut self, rt: &mut Rt<H<C>>, i: &Info) -> R<O> {
+    fn info<C: Core>(&mut self, rt: &mut Rt<H<C>>, i: &Info, roots: TacticRoots) -> R<O> {
         let f = rt.host.info_fns;
         match i {
             Info::Term { elaborator, stx, lctx, expected, expr, is_binder, displayable } => {
@@ -548,17 +605,18 @@ impl Conv {
                 let stx = self.syntax(rt, stx);
                 call(rt, f.command_info, &[el as u64, stx as u64])
             }
-            Info::Tactic { elaborator, stx, goals_before, goals_after } => {
+            Info::Tactic { elaborator, stx, before, after } => {
                 let el = self.elaborator(rt, *elaborator)?;
                 let stx = self.syntax(rt, stx);
-                let goals = |s: &mut Self, rt: &mut Rt<H<C>>, gs: &[u32]| {
+                let goals = |s: &Self, rt: &mut Rt<H<C>>, gs: &[u32]| {
                     let v: Vec<O> = gs.iter().map(|&m| s.mvar(rt, m)).collect();
                     lean_rt::prims::array::mk_array(&v)
                 };
-                let (before, after) = (goals(self, rt, goals_before), goals(self, rt, goals_after));
-                inc(self.mctx);
-                inc(self.mctx);
-                call(rt, f.tactic_info, &[el as u64, stx as u64, self.mctx as u64, before as u64, self.mctx as u64, after as u64])
+                let goals_before = goals(self, rt, &before.goals);
+                let goals_after = goals(self, rt, &after.goals);
+                let mctx_before = self.tactic_context(rt, before, &[], TacticRoots::default())?;
+                let mctx_after = self.tactic_context(rt, after, &before.goals, roots)?;
+                call(rt, f.tactic_info, &[el as u64, stx as u64, mctx_before as u64, goals_before as u64, mctx_after as u64, goals_after as u64])
             }
             Info::MacroExpansion { lctx, stx, output } => {
                 let lctx = self.lctx(rt, *lctx)?;
@@ -634,6 +692,10 @@ impl Conv {
                 let value = self.opt_term(rt, *value)?;
                 call(rt, f.body_info, &[stx as u64, value as u64])
             }
+            Info::AsyncBody { stx } => {
+                let stx = self.syntax(rt, stx);
+                call(rt, f.async_body_info, &[stx as u64])
+            }
             Info::CoeExpansion { stx, declarations } => {
                 let stx = self.syntax(rt, stx);
                 let names: Vec<O> = declarations.iter().map(|&name| syntax::lean_name(&mut rt.host, name)).collect();
@@ -685,7 +747,10 @@ impl Conv {
         let hs = &rt.host.hs;
         let known = if mvar { hs.mvar_of.get(&NameKey(n)) } else { hs.fvar_of.get(&NameKey(n)) };
         match known {
-            Some(&i) if mvar => self.mvar(rt, i),
+            Some(&i) if mvar => {
+                if !self.live && self.mvars_seen.insert(i) { self.mvars.push(i); }
+                self.mvar(rt, i)
+            }
             Some(&i) => self.fvar(rt, i),
             None => {
                 inc(n);
@@ -726,6 +791,147 @@ impl Conv {
         inc(a);
         self.insts.insert(c.0, a);
         Ok(a)
+    }
+
+    fn tactic_context<C: Core>(&mut self, rt: &mut Rt<H<C>>, point: &TacticState, extra_goals: &[u32], roots: TacticRoots) -> R<O> {
+        let i = match self.tactic_contexts.get(&point.version) {
+            Some(&i) => i,
+            None => {
+                let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
+                let target = unsafe { Obj::from_raw(copy_ctor(empty)) };
+                dec(empty);
+                let i = self.pending_contexts.len();
+                self.pending_contexts.push((point.version.clone(), TacticRoots::default(), target));
+                self.tactic_contexts.insert(point.version.clone(), i);
+                i
+            }
+        };
+        let (_, pending, target) = &mut self.pending_contexts[i];
+        pending.terms.extend(point.goals.iter().chain(extra_goals).map(|&g| rt.elab().m.st().mvar(g)));
+        pending.terms.extend(roots.terms);
+        pending.locals.extend(roots.locals);
+        Ok(target.clone().into_raw())
+    }
+
+    /// Each recorded state shares one projection of everything the converted trees read in
+    /// that state. Fill its context before handing the trees to Lean.
+    fn finish_tactics<C: Core>(&mut self, rt: &mut Rt<H<C>>) -> R<()> {
+        let mut pending = std::mem::take(&mut self.pending_contexts);
+        pending.sort_by_key(|(version, _, _)| version.order());
+        for (version, mut roots, target) in pending {
+            roots.terms.sort_unstable();
+            roots.terms.dedup();
+            roots.locals.sort_unstable_by_key(|c| c.0);
+            roots.locals.dedup();
+            let projection = Rc::new(rt.elab().m.project_tactic_version(&version, &mut self.tactic_history, roots.terms, &roots.locals));
+            let built = self.projected_context(rt, projection.clone())?;
+            let target = target.borrow().raw();
+            fill_context(target, built);
+            dec(built);
+            let storage = if self.live { ContextStorage::Tactic(projection) } else { ContextStorage::Frozen };
+            rt.host.frozen_mctxs.insert(target, storage);
+        }
+        Ok(())
+    }
+
+    /// Adjacent projections share the unchanged entries of their persistent maps.
+    fn projected_context<C: Core>(&mut self, rt: &mut Rt<H<C>>, projection: Rc<Metavariables>) -> R<O> {
+        let last = self.last_projection.take();
+        let (old_exprs, old_levels, mut m) = match &last {
+            Some((old, m)) => (old.exprs.as_slice(), old.levels.as_slice(), m.clone()),
+            None => {
+                let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
+                (&[][..], &[][..], unsafe { Obj::from_raw(empty) })
+            }
+        };
+        m = unsafe { Obj::from_raw(state::with_depth(m.into_raw(), projection.depth)) };
+        for (old, new) in projection_delta(old_exprs, &projection.exprs, |d| d.0) {
+            let i = new.or(old).expect("a declaration to update").0;
+            let id = unsafe { Obj::<Any>::from_raw(self.mvar(rt, i)) };
+            let name = id.borrow().raw();
+            let old_decl = old.map(|(_, d, _, _)| d);
+            let decl = new.map(|(_, d, _, _)| d);
+            if decl != old_decl {
+                m = if let Some(d) = decl {
+                    let user = syntax::lean_name(&mut rt.host, d.user_name);
+                    let lctx = self.local_context(rt, d.lctx, true)?;
+                    let insts = self.insts(rt, d.lctx)?;
+                    let ty = self.expr(rt, d.ty)?;
+                    let kind = match d.kind {
+                        crate::meta::MKind::Natural => 0,
+                        crate::meta::MKind::Synthetic => 1,
+                        crate::meta::MKind::SyntheticOpaque => 2,
+                    };
+                    let d = state::expr_decl(user, lctx, insts, ty, kind, d.num_scope_args as usize, d.depth, i as usize);
+                    unsafe { Obj::from_raw(state::assign_field(m.into_raw(), state::mctx::DECLS, name, d)) }
+                } else {
+                    unsafe { Obj::from_raw(state::erase_field(m.into_raw(), state::mctx::DECLS, name)) }
+                };
+            }
+            let value = new.and_then(|d| d.2);
+            if value != old.and_then(|d| d.2) {
+                let value = value.map(|e| self.expr(rt, e)).transpose()?;
+                m = update_binding(m, state::mctx::EASSIGNMENT, name, value);
+            }
+            let delayed = new.and_then(|d| d.3.as_ref());
+            if delayed != old.and_then(|d| d.3.as_ref()) {
+                let value = if let Some(delayed) = delayed {
+                    let fvars = delayed.fvars.iter().map(|&i| {
+                        let e = rt.elab().m.st().fvar(i);
+                        self.expr(rt, e).map(|o| unsafe { Obj::<Any>::from_raw(o) })
+                    }).collect::<R<Vec<_>>>()?;
+                    let pending = unsafe { Obj::<Any>::from_raw(self.mvar(rt, delayed.pending)) };
+                    Some(Obj::ctor(0, [Obj::array(fvars.into_iter()), pending], 0).into_raw())
+                } else {
+                    None
+                };
+                m = update_binding(m, state::mctx::DASSIGNMENT, name, value);
+            }
+        }
+        for (old, new) in projection_delta(old_levels, &projection.levels, |d| d.0) {
+            let i = new.or(old).expect("a universe declaration to update").0;
+            let id = if self.live {
+                handles::lmvar_name(&mut rt.host, i)
+            } else {
+                unsafe { Obj::from_raw(Self::var(self.lmvar_prefix, self.var_bases[2], i)) }
+            };
+            let name = id.borrow().raw();
+            if new.map(|d| d.1) != old.map(|d| d.1) {
+                m = if let Some(&(_, depth, _)) = new {
+                    unsafe { Obj::from_raw(state::add_level_decl(m.into_raw(), name, depth, i as usize)) }
+                } else {
+                    unsafe { Obj::from_raw(state::erase_field(m.into_raw(), state::mctx::LDECLS, name)) }
+                };
+            }
+            let value = new.and_then(|d| d.2);
+            if value != old.and_then(|d| d.2) {
+                let value = value.map(|l| if self.live {
+                    Ok(handles::level(&mut rt.host, l).into_raw())
+                } else {
+                    self.level(rt, l)
+                }).transpose()?;
+                m = update_binding(m, state::mctx::LASSIGNMENT, name, value);
+            }
+        }
+        // A name can be shared by several metavariables. Rebuild its table in declaration order when the names change.
+        let old_names = old_exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
+        let new_names = projection.exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
+        if !old_names.eq(new_names.clone()) {
+            let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
+            m = unsafe { Obj::from_raw(state::with_user_names(m.into_raw(), empty)) };
+            dec(empty);
+            for (i, name) in new_names {
+                let id = unsafe { Obj::<Any>::from_raw(self.mvar(rt, i)) };
+                let name = syntax::lean_name(&mut rt.host, name);
+                m = unsafe { Obj::from_raw(state::add_user_name(m.into_raw(), name, id.borrow().raw())) };
+            }
+        }
+        let next_expr = projection.exprs.last().map_or(0, |d| d.0 as usize + 1);
+        let next_level = projection.levels.last().map_or(0, |d| d.0 as usize + 1);
+        m = unsafe { Obj::from_raw(state::with_counters(m.into_raw(), next_expr, next_level)) };
+        let out = m.clone().into_raw();
+        self.last_projection = Some((projection, m));
+        Ok(out)
     }
 
     /// The conversion's metavariable context given the declarations of the metavariables its objects mention,
@@ -824,16 +1030,9 @@ impl Conv {
         }
         // The context every object of the conversion shares, which no one has read yet, takes the declarations; later
         // conversions keep it as it is (`frozen_mctx_in`).
-        unsafe {
-            for k in 0..ctor_num_objs(m) {
-                let (a, b) = (ctor_get(self.mctx, k), ctor_get(m, k));
-                inc(b);
-                ctor_set(self.mctx, k, b);
-                dec(a);
-            }
-        }
+        fill_context(self.mctx, m);
         dec(m);
-        rt.host.frozen_mctxs.insert(self.mctx);
+        rt.host.frozen_mctxs.insert(self.mctx, ContextStorage::Frozen);
         Ok(())
     }
 
@@ -850,7 +1049,7 @@ impl Conv {
             if tag(o) == EXTERNAL {
                 let (_, l) = handles::handle_id(Ref::from_raw(o))?;
                 let l = rt.elab().m.instantiate_level(Level(l));
-                self.level(rt, l)?
+                self.command_level(rt, l)?
             } else {
                 let ctor = rt.host.hs.level_ctor;
                 match tag(o) as usize {
@@ -867,7 +1066,7 @@ impl Conv {
                         let m = rt.host.hs.lmvar_of[&NameKey(ctor_get(o, 0))];
                         let l = rt.elab().m.st().lv.mvar(m);
                         let l = rt.elab().m.instantiate_level(l);
-                        self.level(rt, l)?
+                        self.command_level(rt, l)?
                     }
                     _ => {
                         inc(o);
@@ -878,6 +1077,16 @@ impl Conv {
         };
         self.remember(o, r);
         Ok(r)
+    }
+
+    fn command_level<C: Core>(&mut self, rt: &mut Rt<H<C>>, l: Level) -> R<O> {
+        for &reference in self.tactic_history.level_references(&rt.elab().m, l) {
+            if let Reference::Level(i) = reference
+                && self.lmvars_seen.insert(i) {
+                self.lmvars.push(i);
+            }
+        }
+        self.level(rt, l)
     }
 
     /// A term of Lean code's trees, materialized: an engine term instantiated as the native trees' are, Lean's own
@@ -1015,23 +1224,84 @@ unsafe fn lean_holes(t: O, prefix: O, base: u64, out: &mut Vec<u32>) {
     }
 }
 
+/// The changed entries of two projections sorted by declaration index.
+fn projection_delta<'a, T: PartialEq>(
+    mut old: &'a [T], mut new: &'a [T], id: impl Fn(&T) -> u32,
+) -> impl Iterator<Item = (Option<&'a T>, Option<&'a T>)> {
+    use std::cmp::Ordering;
+    std::iter::from_fn(move || loop {
+        match (old.split_first(), new.split_first()) {
+            (Some((a, xs)), Some((b, ys))) => match id(a).cmp(&id(b)) {
+                Ordering::Less => { old = xs; return Some((Some(a), None)); }
+                Ordering::Greater => { new = ys; return Some((None, Some(b))); }
+                Ordering::Equal => {
+                    (old, new) = (xs, ys);
+                    if a != b { return Some((Some(a), Some(b))); }
+                }
+            },
+            (Some((a, xs)), None) => { old = xs; return Some((Some(a), None)); }
+            (None, Some((b, ys))) => { new = ys; return Some((None, Some(b))); }
+            (None, None) => return None,
+        }
+    })
+}
+
+fn update_binding(m: Obj, field: usize, name: O, value: Option<O>) -> Obj {
+    let m = m.into_raw();
+    let m = match value {
+        Some(value) => state::assign_field(m, field, name, value),
+        None => state::erase_field(m, field, name),
+    };
+    unsafe { Obj::from_raw(m) }
+}
+
+/// Install completed fields in a context whose readers have yet to receive it.
+fn fill_context(target: O, source: O) {
+    unsafe {
+        for k in 0..ctor_num_objs(source) {
+            let (a, b) = (ctor_get(target, k), ctor_get(source, k));
+            inc(b);
+            ctor_set(target, k, b);
+            dec(a);
+        }
+    }
+}
+
 /// The Lean tree of `t`.
 fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
     let f = rt.host.info_fns;
     match t {
         Tree::Context(c, t) => {
+            let outer = if matches!(c, Context::Command) {
+                with_conv(rt, |cv, _| Ok(cv.tactic_roots.take()))?
+            } else { None };
             let c = with_conv(rt, |cv, rt| cv.context(rt, c))?;
             let t = tree(rt, t)?;
+            if outer.is_some() {
+                with_conv(rt, |cv, _| { cv.tactic_roots = outer; Ok(()) })?;
+            }
             call(rt, f.context, &[c as u64, t as u64])
         }
         Tree::Node(i, cs) => {
-            let i = with_conv(rt, |cv, rt| cv.info(rt, i))?;
+            let tactic = matches!(i, Info::Tactic { .. });
+            let mut info = if tactic { None } else {
+                Some(with_conv(rt, |cv, rt| cv.info(rt, i, TacticRoots::default()))?)
+            };
+            let outer = if tactic {
+                with_conv(rt, |cv, _| Ok(cv.tactic_roots.replace(TacticRoots::default())))?
+            } else { None };
             let mut v = Vec::with_capacity(cs.len());
             for c in cs {
                 v.push(tree(rt, c)?);
             }
+            if tactic {
+                info = Some(with_conv(rt, |cv, rt| {
+                    let roots = std::mem::replace(&mut cv.tactic_roots, outer).expect("a tactic's child roots");
+                    cv.info(rt, i, roots)
+                })?);
+            }
             let a = lean_rt::prims::array::mk_array(&v);
-            call(rt, f.node, &[i as u64, a as u64])
+            call(rt, f.node, &[info.expect("converted info node") as u64, a as u64])
         }
         Tree::Hole(m) => {
             let m = with_conv(rt, |cv, rt| {
@@ -1082,7 +1352,13 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
     let base = |kind: u64| (1u64 << 62) | (kind << 60) | ((epoch as u64 & ((1 << 28) - 1)) << 32);
     let ngen = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_info_uniq"), epoch);
     let outer = rt.host.info_conv.replace(Box::new(Conv::new([uniq, uniq, uniq, ngen], [base(0), base(1), base(2)], env, mctx, live, false)));
-    let r = convert_all(rt, ts, holes).and_then(|ts| if live { Ok(ts) } else { with_conv(rt, |c, rt| c.declare(rt)).map(|()| ts) });
+    let r = convert_all(rt, ts, holes).and_then(|ts| {
+        with_conv(rt, |c, rt| {
+            c.finish_tactics(rt)?;
+            if !live { c.declare(rt)?; }
+            Ok(ts)
+        })
+    });
     rt.host.info_conv = outer;
     r
 }
@@ -1162,9 +1438,26 @@ fn freeze_var_in<const MVAR: bool, C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
 /// Lean code made from a frozen context, which can declare and assign more since), the conversion's.
 fn frozen_mctx_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let m = a[0] as O;
-    let o = match &rt.host.info_conv {
-        Some(c) if c.mctx != m && !rt.host.frozen_mctxs.contains(m) => c.mctx,
-        _ => m,
+    let Some(c) = rt.host.info_conv.as_ref() else {
+        inc(m);
+        return Ok(a[0]);
+    };
+    let o = match rt.host.frozen_mctxs.owned.get(&(m as usize)) {
+        Some(ContextStorage::Frozen) => m,
+        Some(ContextStorage::Tactic(projection)) => {
+            if let Some(&frozen) = c.lean.get(&(m as usize)) {
+                inc(frozen);
+                return Ok(frozen as u64);
+            }
+            let projection = projection.clone();
+            return with_conv(rt, |cv, rt| {
+                let frozen = cv.projected_context(rt, projection)?;
+                cv.remember(m, frozen);
+                rt.host.frozen_mctxs.insert(frozen, ContextStorage::Frozen);
+                Ok(frozen as u64)
+            });
+        }
+        None => c.mctx,
     };
     inc(o);
     Ok(o as u64)
@@ -1200,7 +1493,10 @@ lean_rt::prim! {
     /// `Leap.instantiateInContext (mctx : @&) (e : @&)`: `e` read in Lean's metavariable context `mctx`, which need
     /// not be a context the engine synchronized (a tree's context, once its declaration's frames ended).
     fn instantiate_in_context[C: Core](rt: H<C>, mctx: Ref, e: Ref) -> Obj {
-        super::terms::instantiate_mvars_in(rt, unsafe { mctx.cast() }, unsafe { e.cast() }).map(Obj::erase)
+        let frozen = rt.host.frozen_mctxs.is_frozen(mctx.raw());
+        let (mctx, e) = unsafe { (mctx.cast(), e.cast()) };
+        if frozen { super::terms::instantiate_frozen_mvars(rt, mctx, e) }
+        else { super::terms::instantiate_mvars_in(rt, mctx, e) }.map(Obj::erase)
     }
 }
 
@@ -1250,6 +1546,14 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 /// Lean's own elaborator would have recorded there (`withInfoContext'` in the caller), live.
 pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts: &[Tree]) -> R<()> {
     if ts.is_empty() {
+        return Ok(());
+    }
+    let enabled = unsafe {
+        let core = Ref::from_raw(*cell_val(s_ref)).cast::<lean_rt::views::CoreState>();
+        // `InfoState.enabled`, after the assignment, lazy assignment, and tree fields.
+        *ctor_scalar(core.info_state().raw(), 3, 0) != 0
+    };
+    if !enabled {
         return Ok(());
     }
     inc(mctx);

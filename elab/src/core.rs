@@ -179,10 +179,10 @@ pub trait Core: 'static {
     /// Lean's `modifyEnv` or `setEnv` in `MetaM`, which drops the `Meta` caches, the `synthInstance` cache among them.
     fn meta_env_modified(&mut self);
     /// Log a record for the meta layer's states of the current module, in force for Lean code from now on
-    /// (`Meta::log_entry`); `add_logged_entry` takes it up natively.
-    fn log_entry(&mut self, r: &crate::record::Record);
+    /// (`Meta::log_entry`); return the layer that takes it for `add_logged_entry`.
+    fn log_entry(&mut self, r: &crate::record::Record) -> crate::record::RecordLayer;
     /// `add_entry` of a record `log_entry` logged.
-    fn add_logged_entry(&mut self, r: &crate::record::Record);
+    fn add_logged_entry(&mut self, layer: crate::record::RecordLayer, r: &crate::record::Record);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
     fn add_held_entry(&mut self, r: &crate::record::Record);
     /// Take records in Lean environment layer `layer` from now on (`Meta::enter_record_layer`).
@@ -251,6 +251,8 @@ pub trait Core: 'static {
     // Local contexts.
     fn diagnostic_reader(&mut self) -> crate::meta::projection::DiagnosticReader;
     fn project_diagnostic(&mut self, reader: &crate::meta::projection::DiagnosticReader, roots: &[Expr]) -> crate::meta::projection::DiagnosticContext;
+    fn tactic_version(&mut self) -> crate::meta::projection::TacticVersion;
+    fn project_tactic_version(&mut self, version: &crate::meta::projection::TacticVersion, history: &mut crate::meta::projection::History, roots: Vec<Expr>, locals: &[Ctx]) -> crate::meta::projection::Metavariables;
     fn lctx(&self) -> Ctx;
     fn set_lctx(&mut self, c: Ctx);
     fn fdecl(&self, x: u32) -> &FVarDecl;
@@ -916,11 +918,11 @@ impl Core for Meta {
         self.environment_generation += 1;
         self.synth.change_view(("modifyEnv", self.environment_generation));
     }
-    fn log_entry(&mut self, r: &crate::record::Record) {
+    fn log_entry(&mut self, r: &crate::record::Record) -> crate::record::RecordLayer {
         Meta::log_entry(self, r)
     }
-    fn add_logged_entry(&mut self, r: &crate::record::Record) {
-        Meta::add_logged_entry(self, r)
+    fn add_logged_entry(&mut self, layer: crate::record::RecordLayer, r: &crate::record::Record) {
+        Meta::add_logged_entry(self, layer, r)
     }
     fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
         Meta::enter_record_layer(self, layer)
@@ -1062,6 +1064,12 @@ impl Core for Meta {
     }
     fn project_diagnostic(&mut self, reader: &crate::meta::projection::DiagnosticReader, roots: &[Expr]) -> crate::meta::projection::DiagnosticContext {
         reader.project(self, roots)
+    }
+    fn tactic_version(&mut self) -> crate::meta::projection::TacticVersion {
+        crate::meta::projection::TacticVersion::capture(self)
+    }
+    fn project_tactic_version(&mut self, version: &crate::meta::projection::TacticVersion, history: &mut crate::meta::projection::History, roots: Vec<Expr>, locals: &[Ctx]) -> crate::meta::projection::Metavariables {
+        version.project(self, history, roots, locals)
     }
     fn lctx(&self) -> Ctx {
         self.lctx

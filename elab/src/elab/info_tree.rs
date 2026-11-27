@@ -8,7 +8,7 @@
 use super::{Elab, R};
 use crate::core::Core;
 use crate::expr::{E, Expr};
-use crate::meta::Ctx;
+use crate::meta::{Ctx, Ex};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use lean_rt::obj::{O, dec};
@@ -36,8 +36,8 @@ pub enum Info {
     PartialTerm { elaborator: Elaborator, stx: Syntax, lctx: Ctx, expected: Option<Expr> },
     /// `CommandInfo`.
     Command { elaborator: Elaborator, stx: Syntax },
-    /// `TacticInfo`: the goals before and after the tactic (metavariables).
-    Tactic { elaborator: Elaborator, stx: Syntax, goals_before: Vec<u32>, goals_after: Vec<u32> },
+    /// `TacticInfo`: the goals and their contexts at both boundaries of the tactic.
+    Tactic { elaborator: Elaborator, stx: Syntax, before: TacticState, after: TacticState },
     /// `MacroExpansionInfo`.
     MacroExpansion { lctx: Ctx, stx: Syntax, output: Syntax },
     /// `CompletionInfo.fieldId` for a structure literal field.
@@ -62,10 +62,24 @@ pub enum Info {
     FVarAlias { user_name: Name, id: u32, base: u32 },
     /// `Term.BodyInfo` (a `CustomInfo`): a definition's body, `None` when it failed to elaborate.
     Body { stx: Syntax, value: Option<Expr> },
+    /// `Term.AsyncBodyInfo`: the information recorded by a theorem's proof task.
+    AsyncBody { stx: Syntax },
     /// `Tactic.UnusedSimpArgsInfo` (a `CustomInfo`): which arguments of the `simp` call `stx` a run used.
     UnusedSimpArgs { stx: Syntax, mask: Vec<bool> },
     /// `Term.CoeExpansionTrace`: the instances unfolded when elaborating a coercion.
     CoeExpansion { stx: Syntax, declarations: Vec<Name> },
+}
+
+#[derive(Clone, Debug)]
+pub struct TacticState {
+    pub(crate) goals: Vec<u32>,
+    pub(super) version: crate::meta::projection::TacticVersion,
+}
+
+impl TacticState {
+    pub(super) fn capture(m: &mut impl Core, goals: Vec<u32>) -> Self {
+        Self { goals, version: m.tactic_version() }
+    }
 }
 
 /// `PartialContextInfo`.
@@ -145,8 +159,8 @@ impl Tree {
                     Info::DotTermCompletion { expr, expected, .. } => out.extend(std::iter::once(*expr).chain(*expected)),
                     Info::Field { val, .. } => out.push(*val),
                     Info::Body { value, .. } => out.extend(*value),
-                    Info::Tactic { goals_before, goals_after, .. } => {
-                        out.extend(goals_before.iter().chain(goals_after).map(|&g| goal(g)));
+                    Info::Tactic { before, after, .. } => {
+                        out.extend(before.goals.iter().chain(&after.goals).map(|&g| goal(g)));
                     }
                     _ => {}
                 }
@@ -345,6 +359,7 @@ impl<C: Core> Elab<C> {
         let (stx, output) = (stx.clone(), output.clone());
         self.term_reader.expansions.push_back((stx.clone(), output.clone()));
         let r = self.with_info_tree_context(f, |me, cs| Tree::Node(Info::MacroExpansion { lctx: me.m.lctx(), stx, output }, cs));
+        let r = self.add_macro_stack(r);
         self.term_reader.expansions.pop_back();
         r
     }
@@ -354,8 +369,34 @@ impl<C: Core> Elab<C> {
     pub(crate) fn with_macro_stack_entry<T>(&mut self, stx: &Syntax, output: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.term_reader.expansions.push_back((stx.clone(), output.clone()));
         let r = f(self);
+        let r = self.add_macro_stack(r);
         self.term_reader.expansions.pop_back();
         r
+    }
+
+    /// The error contexts' `addMacroStack` under `pp.macroStack`: an error thrown under macro expansions gets the
+    /// innermost expansion's result and each expansion's syntax, innermost first. The error gets the stack it was
+    /// thrown under once, where it leaves the innermost expansion or where it is logged inside it.
+    pub(crate) fn add_macro_stack<T>(&mut self, r: R<T>) -> R<T> {
+        use crate::meta::msg_data::MsgData;
+        match r {
+            Err(Ex::Error(e)) if self.m.opts().pp_macro_stack && !e.has_macro_stack() && !self.term_reader.expansions.is_empty() => {
+                let reference = e.reference().cloned();
+                let stack: Vec<(Syntax, Syntax)> = self.term_reader.expansions.iter().rev().cloned().collect();
+                let indent = |m: MsgData| MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, m])));
+                let top = stack[0].1.clone();
+                let mut parts = vec![MsgData::Captured(e), MsgData::Line, "with resulting expansion".into(), indent(MsgData::Syntax(top))];
+                for (before, _) in stack {
+                    parts.extend([MsgData::Line, "while expanding".into(), indent(MsgData::Syntax(before))]);
+                }
+                let mut msg = self.msg(MsgData::Compose(parts)).with_macro_stack();
+                if let Some(reference) = reference {
+                    msg.set_ref(&reference);
+                }
+                Err(Ex::Error(msg))
+            }
+            r => r,
+        }
     }
 
     /// `isTacticOrPostponedHole?`: the metavariable `e` is when a tactic block or a postponed term fills it later.
@@ -491,20 +532,6 @@ impl<C: Core> Elab<C> {
                 |_| Info::Body { stx: stx.clone(), value: None },
             )
         })
-    }
-
-    /// `runTactic`'s `withTacticInfoContext tacticCode`: the info node of the `by` block `stx` solving goal `m`.
-    pub(crate) fn with_by_info<T>(&mut self, m: u32, stx: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        if !self.info.enabled {
-            return f(self);
-        }
-        self.push_info_frame();
-        let r = f(self);
-        let after = if self.m.is_assigned(m) { Vec::new() } else { vec![m] };
-        let children = self.pop_info_frame();
-        let info = Info::Tactic { elaborator: Elaborator::Anonymous, stx: stx.clone(), goals_before: vec![m], goals_after: after };
-        self.info.trees.push(Tree::Node(info, children));
-        r
     }
 
     /// The trees recorded so far made Lean's, before the declaration whose terms they refer to ends, those of the

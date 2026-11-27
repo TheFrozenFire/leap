@@ -52,13 +52,17 @@ else:
         print(f'  {t}: passes on the reference, fails here: {str(row.get("reason") or row.get("status") or "not built")[:200]}')
     bad += len(broken)
 
-path = out / 'dependencies' / 'status.jsonl'
-core = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
-if not core:
-    print('lean core: no build (see dependencies.log)')
-    bad += 1
-else:
-    print(f'lean core: {sum(own(r) for r in core)}/{len(core)} modules compatible on own imports')
+for name, d in (('lean core', 'dependencies'), ('lean', 'dependencies-lean'), ('mathlib', 'dependencies-mathlib')):
+    # The Mathlib step runs when the guard set has Mathlib modules (guard-run.sh's modules.txt).
+    if d == 'dependencies-mathlib' and not (out / d / 'modules.txt').is_file():
+        continue
+    path = out / d / 'status.jsonl'
+    core = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+    if not core:
+        print(f'{name}: no build (see {d}.log)')
+        bad += 1
+        continue
+    print(f'{name}: {sum(own(r) for r in core)}/{len(core)} modules compatible on own imports')
     for r in core:
         if not own(r):
             print(f'  {r["module"]}: {r["status"]}, {str(r.get("reason") or r.get("firstDifference") or "")[:200]}')

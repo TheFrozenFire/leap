@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Lean 4.35's own elaboration tests (tests/elab and tests/elab_fail of the pinned source, ~/code/leap-scratch/lean4-src)
-through stock Lean and through leap-elab.
+"""Lean 4.35's own tests (the piles README.md lists, of the pinned source ~/code/leap-scratch/lean4-src) through stock
+Lean and through leap-elab.
 
 `run.py prepare` makes the shared inputs, ~/code/leap-scratch/lean-tests/inputs (PREP): stock's results (each file once
 under `perf stat`: exit, output, pass, instructions), and for the files stock passes, each file's import header built
@@ -10,18 +10,18 @@ tests and the exporter (PREP/key.json), not on the commit; run it under shared-w
 exports again, from the headers already in PREP (what `land` runs, under the same shared-write as the projects'
 re-export, when the export identity changes).
 
-`run.py build OUT K/N [DIR/NAME.lean...]` builds shard K of N of those files (of the files named, if any) with this
-checkout's leap-elab into OUT/ours-K.jsonl: each file a project module `DIR.NAME` of a checkout of links to the test
+`run.py build OUT K/N [PILE/NAME.lean...]` builds shard K of N of those files (of the files named, if any) with this
+checkout's leap-elab into OUT/ours-K.jsonl: each file a project module `PILE.NAME` of a checkout of links to the test
 files, in a `leap-elab build` of its own (Lean runs each file in a process of its own; tests declare the same names). Our output is Lean's rendering of our messages (an
 info message's text alone, a warning or error as `printMessageEndPos` prints it, `FILE:LINE:COL[-LINE:COL]:
 SEVERITY[(ERROR NAME)]: TEXT`), our exit status 1 when the build
 failed the module or logged an error.
 
-A test passes as Lean's test runner has it (tests/elab/run_test.sh, tests/elab_fail/run_test.sh): its output, with
-`?m.N` suffixes, reference URLs and measurements normalized, equals FILE.out.expected (or is empty without one, or is
-not checked with FILE.out.ignored), and the exit status is 0 (elab) or 1 (elab_fail). Lean runs as the runner runs it,
-in the test's directory with `--root=..`, so the file is module `DIR.NAME` (private names follow it). Ours is also
-scored ignoring end positions."""
+A test passes as Lean's test runner has it (the pile's run_test.sh): its output, with `?m.N` suffixes, reference URLs
+and measurements normalized, equals FILE.out.expected (or is empty without one, or is not checked with
+FILE.out.ignored), and the exit status is the pile's. Lean runs as the runner runs it, in the pile's directory, with
+the runner's options; with `--root=..` for the piles in tests/, so the file is module `PILE.NAME` (private names follow
+it). Ours is also scored ignoring end positions."""
 import errno, json, os, re, shutil, signal, subprocess, sys, tempfile
 from threading import Lock
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -30,35 +30,53 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
-TESTS = SCRATCH / 'lean4-src/tests'
+SRC = SCRATCH / 'lean4-src'
 TOOLCHAIN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0'
 LEAN, LIB = TOOLCHAIN / 'bin/lean', TOOLCHAIN / 'lib/lean'
-DIRS = {'elab': 0, 'elab_fail': 1}
-# The options Lean's test runner gives each directory's files (tests/elab/run_test.sh, tests/elab_fail/run_test.sh):
-# stock gets them as `-D` flags, our build as the test checkout's Lake options (lakefile.toml).
+# The test piles, as Lean's test suite registers them (tests/CMakeLists.txt's `add_test_pile`) and their run_test.sh
+# runs them: each pile's directory in the source, the exit status its files expect, the options the runner gives them
+# (stock gets them as `-D` flags, our build as the test checkout's Lake options, lakefile.toml), and whether the runner
+# passes `--root=..`.
 COMMON = {'printMessageEndPos': True, 'linter.all': False, 'Elab.inServer': True}
-OPTIONS = {'elab': {**COMMON, 'compiler.postponeCompile': False}, 'elab_fail': COMMON}
+ELAB = {**COMMON, 'compiler.postponeCompile': False}
+PILES = {
+    'elab': ('tests/elab', 0, ELAB, True),
+    'elab_fail': ('tests/elab_fail', 1, COMMON, True),
+    'elab_bench': ('tests/elab_bench', 0, ELAB, True),
+    # Run without `--root`: stock's module is the file's stem, ours `doc_examples.NAME`; their outputs show neither.
+    'doc_examples': ('doc/examples', 0, {'linter.all': False}, False),
+}
+DIRS = {d: exit_ for d, (_, exit_, _, _) in PILES.items()}
+
+
+def pile_dir(d):
+    return SRC / PILES[d][0]
 
 
 def flags(d):
-    return [f'-D{k}={str(v).lower()}' for k, v in OPTIONS[d].items()]
+    return [f'-D{k}={str(v).lower()}' for k, v in PILES[d][2].items()]
 
 
 def lakefile():
-    """The test checkout's lakefile.toml: a library per directory, with the runner's options for its files."""
+    """The test checkout's lakefile.toml: a library per pile, with the runner's options for its files."""
     out = ['name = "leanTests"']
-    for d, opts in OPTIONS.items():
+    for d, (_, _, opts, _) in PILES.items():
         # Bare dotted keys: Lake reads `linter.all` as the option's hierarchical name (a quoted key is one component).
         table = ', '.join(f'{k} = {str(v).lower()}' for k, v in opts.items())
         out += ['', '[[lean_lib]]', f'name = "{d}"', f'globs = ["{d}.+"]', f'leanOptions = {{{table}}}']
     return '\n'.join(out) + '\n'
+# The directories of tests/ the lane leaves out, with the reason (README.md).
 SKIPPED_DIRS = {
-    'compile': 'compiles to C and runs the binary', 'compile_bench': 'compiles to C and runs the binary',
-    'elab_bench': 'a benchmark', 'server': 'needs the language server', 'server_interactive': 'needs the language server',
-    'lake': 'tests Lake', 'pkg': 'builds Lake packages', 'docparse': 'docstring parser input, not Lean files',
-    'lean': 'test directories with runners of their own', 'bench': 'benchmarks', 'lake_bench': 'benchmarks',
-    'misc_dir': 'test directories with runners of their own', 'elabissues': 'not part of the test suite',
-    'playground': 'not part of the test suite', 'simpperf': 'not part of the test suite', 'ir': 'tests the IR',
+    'compile': 'runs each file\'s `main`, which the lane does not run yet',
+    'compile_bench': 'runs each file\'s `main`, which the lane does not run yet',
+    'docparse': 'runs a Lean program on each case, which the lane does not run yet',
+    'pkg': 'Lake packages, which the lane does not build yet',
+    'server': 'the language server', 'server_interactive': 'the language server',
+    'lake': 'Lake\'s own test suite', 'misc': 'the `lean` executable\'s command line',
+    'misc_dir': 'a native plugin, a C program on lean.h and the language server',
+    'bench': 'benchmarks', 'lake_bench': 'benchmarks', 'misc_bench': 'benchmarks',
+    'elabissues': 'not part of the test suite', 'ir': 'not part of the test suite', 'lean': 'not part of the test suite',
+    'playground': 'not part of the test suite', 'simpperf': 'not part of the test suite',
 }
 BUILDS = 6
 HEADER = re.compile(r'\s*(--.*)?$|\s*(module|prelude)\s*$|\s*(public\s+)?(meta\s+)?import\s')
@@ -155,8 +173,8 @@ def without_end_positions(out):
 def selection(files):
     """(dir, name, skip reason or None) for each test file."""
     items = []
-    for d in DIRS:
-        for f in sorted((TESTS / d).glob('*.lean')):
+    for d in PILES:
+        for f in sorted(pile_dir(d).glob('*.lean')):
             rel = f'{d}/{f.name}'
             if files and rel not in files:
                 continue
@@ -177,8 +195,9 @@ def selection(files):
 def run_stock(item):
     d, name, _ = item
     stat = f'/tmp/lean-tests-stat-{d}-{name}'
-    r = subprocess.run(['perf', 'stat', '-e', 'instructions:u', '-x,', '-o', stat, str(LEAN), '--root=..', *flags(d), f'{name}.lean'],
-                       cwd=TESTS / d, capture_output=True, timeout=900)
+    root = ['--root=..'] if PILES[d][3] else []
+    r = subprocess.run(['perf', 'stat', '-e', 'instructions:u', '-x,', '-o', stat, str(LEAN), *root, *flags(d), f'{name}.lean'],
+                       cwd=pile_dir(d), capture_output=True, timeout=900)
     out = normalize((r.stdout + r.stderr).decode(errors='replace'))
     instr = None
     try:
@@ -188,7 +207,7 @@ def run_stock(item):
         os.remove(stat)
     except (OSError, ValueError):
         pass
-    want = expected(TESTS / d / f'{name}.lean')
+    want = expected(pile_dir(d) / f'{name}.lean')
     ok = r.returncode == DIRS[d] and (want is None or out == want)
     return {'dir': d, 'name': name, 'exit': r.returncode, 'pass': ok, 'instructions': instr, 'output': out[:4000]}
 
@@ -240,7 +259,7 @@ def prepare():
     for d, name in passing:
         for base in (ph, phb):
             (base / d).mkdir(parents=True, exist_ok=True)
-        (ph / d / f'{name}.lean').write_text(header(TESTS / d / f'{name}.lean'))
+        (ph / d / f'{name}.lean').write_text(header(pile_dir(d) / f'{name}.lean'))
     env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}')
 
     def compile_header(dn):
@@ -366,7 +385,7 @@ def build_shard(work, targets, checkpoints, results):
     for q in targets:
         d, n = q.split('.', 1)
         (src / d).mkdir(parents=True, exist_ok=True)
-        (src / d / f'{n}.lean').symlink_to(TESTS / d / f'{n.replace("«", "").replace("»", "")}.lean')
+        (src / d / f'{n}.lean').symlink_to(pile_dir(d) / f'{n.replace("«", "").replace("»", "")}.lean')
     shutil.copy(PREP / 'header/LeanTestsAll.lean', src / 'LeanTestsAll.lean')
     (src / 'lakefile.toml').write_text(lakefile())
     env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}',
@@ -430,7 +449,7 @@ def build_shard(work, targets, checkpoints, results):
                 [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'), str(inputs / 'modules'),
                  str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), q], log,
                 # In the test's directory, as Lean's test runner runs it: what a test reads by a relative path is there.
-                TESTS / q.replace('«', '').replace('»', '').split('.', 1)[0])
+                pile_dir(q.replace('«', '').replace('»', '').split('.', 1)[0]))
         exhausted = False
         if checkpoints:
             log = logfile.read_text(errors='replace')
@@ -461,7 +480,7 @@ def build_shard(work, targets, checkpoints, results):
         else:
             status = 'built' if row['status'] == 'failed' else row['status']
         exit_ = 1 if error else 0
-        want = expected(TESTS / d / f'{name}.lean')
+        want = expected(pile_dir(d) / f'{name}.lean')
         ok = row is not None and exit_ == DIRS[d] and (want is None or output == want)
         ok_pos = row is not None and exit_ == DIRS[d] and (want is None or without_end_positions(output) == without_end_positions(want))
         return {'dir': d, 'name': name, 'status': status, 'stage': row and row.get('stage'), 'kind': row and row.get('kind'),

@@ -58,3 +58,31 @@ run_meta do
     throwError "the same permutation at every jump to tied parameters changed canonical IR"
   if canonicalBody (tiedDecl false) == canonicalBody (tiedDecl true true) then
     throwError "an inconsistent permutation at one jump compared equal"
+
+private def closureDecls (swap : Bool) (updateBoth := true) : Array IR.Decl :=
+  let p : Param := ⟨⟨1⟩, false, .tobject⟩
+  let q : Param := ⟨⟨2⟩, false, .tobject⟩
+  let tail : Param := ⟨⟨3⟩, false, .uint8⟩
+  let leaf := `make._lam_0
+  let boxed := `make._lam_0._boxed
+  let result (e : IR.Expr) := FnBody.vdecl ⟨4⟩ .tobject e (.ret (.var ⟨4⟩))
+  let entry (name : Name) (swapped : Bool) :=
+    let args := if swapped then #[Arg.var q.x, .var p.x] else #[.var p.x, .var q.x]
+    Decl.fdecl name #[p, q] .tobject (result (.pap boxed args)) {}
+  #[
+    .fdecl leaf (if swap then #[q, p, tail] else #[p, q, tail]) .tobject
+      (result (.fap `combine #[.var p.x, .var q.x, .var tail.x])) {},
+    .fdecl boxed #[p, q, tail] .tobject (result (.fap leaf #[.var p.x, .var q.x, .var tail.x])) {},
+    entry `make swap,
+    entry `alsoMake (swap && updateBoth)
+  ]
+
+run_meta do
+  let allowed := #[`make._lam_0, `make._lam_0._boxed]
+  let normalized decls allowed := (Leap.canonIRClosures decls allowed).map toString
+  unless normalized (closureDecls false) allowed == normalized (closureDecls true) allowed do
+    throwError "a consistently permuted capture prefix changed canonical IR"
+  if normalized (closureDecls false) allowed == normalized (closureDecls true false) allowed then
+    throwError "an inconsistent capture permutation at one closure creation compared equal"
+  if normalized (closureDecls false) #[] == normalized (closureDecls true) #[] then
+    throwError "a capture permutation on a closure with an external signature compared equal"

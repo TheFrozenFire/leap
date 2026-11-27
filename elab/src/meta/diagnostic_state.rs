@@ -3,10 +3,30 @@
 use super::{Delayed, MKind, MVarDecl, Meta, Undo};
 use crate::{expr::Expr, level::Level, name::Name};
 use rustc_hash::FxHashMap;
-use std::{cell::OnceCell, rc::{Rc, Weak}};
+use std::{cell::OnceCell, fmt, hash::{Hash, Hasher}, rc::{Rc, Weak}};
 
 #[derive(Clone)]
 pub(crate) struct Version(Rc<Bookmark>);
+
+impl PartialEq for Version {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Version {}
+
+impl Hash for Version {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Rc::as_ptr(&self.0).hash(state);
+    }
+}
+
+impl fmt::Debug for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Version").field(&self.0.trail).finish()
+    }
+}
 
 struct Bookmark {
     trail: usize,
@@ -76,6 +96,10 @@ impl Rollback {
 }
 
 impl Version {
+    pub(super) fn trail_position(&self) -> usize {
+        self.0.trail
+    }
+
     pub(super) fn bindings(&self, m: &Meta) -> Bindings {
         let mut cursor = self;
         let mut branches = Vec::new();
@@ -96,6 +120,127 @@ impl Version {
         }
         bindings
     }
+
+    pub(super) fn indexed<'a>(&'a self, m: &Meta, history: &'a mut History) -> Indexed<'a> {
+        let mut cursor = self;
+        let mut branches = smallvec::SmallVec::new();
+        while let Some(branch) = cursor.0.branch.get() {
+            history.branches.entry(branch.writes.as_ptr()).or_insert_with(|| {
+                let mut index = Index::default();
+                for (pos, write) in branch.writes.iter().enumerate().rev() {
+                    index.add(write.variable(), pos);
+                }
+                (branch.writes.clone(), index)
+            });
+            branches.push(branch);
+            cursor = &branch.ancestor;
+        }
+        let from = cursor.0.trail;
+        if history.revision != m.assignment_revision() || history.end != m.trail.len() {
+            history.revision = m.assignment_revision();
+            history.end = m.trail.len();
+            history.floor = history.end;
+            history.live.0.clear();
+        }
+        for pos in (from..history.floor).rev() {
+            if let Some(var) = undo_variable(&m.trail[pos]) {
+                history.live.add(var, pos);
+            }
+        }
+        history.floor = history.floor.min(from);
+        Indexed { from, branches, history }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Variable {
+    Expr(u32),
+    Level(u32),
+}
+
+fn undo_variable(undo: &Undo) -> Option<Variable> {
+    Some(match *undo {
+        Undo::Assign(i) | Undo::SetAssignment(i, _) | Undo::Reassign(i, _)
+        | Undo::Delayed(i, _) | Undo::Kind(i, _) | Undo::UserName(i, _) | Undo::Redeclare(i, _) => Variable::Expr(i),
+        Undo::LAssign(i, _) | Undo::LReassign(i, _) | Undo::LRedeclare(i, _) => Variable::Level(i),
+        Undo::Zeta(..) => return None,
+    })
+}
+
+#[derive(Default)]
+struct Index(FxHashMap<Variable, smallvec::SmallVec<[usize; 2]>>);
+
+impl Index {
+    fn add(&mut self, variable: Variable, pos: usize) {
+        self.0.entry(variable).or_default().push(pos);
+    }
+
+    fn writes(&self, variable: Variable, from: usize) -> impl Iterator<Item = usize> {
+        self.0.get(&variable).into_iter().flatten().copied().take_while(move |&pos| pos >= from)
+    }
+}
+
+/// Only the writes reached by a reader's versions are indexed, once for all its projections. A projection
+/// visits the writes of its reachable variables, without scanning unrelated undo entries at each node.
+pub(crate) struct History {
+    live: Index,
+    revision: u64,
+    end: usize,
+    floor: usize,
+    branches: FxHashMap<*const Change, (Rc<[Change]>, Index)>,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self { live: Index::default(), revision: u64::MAX, end: 0, floor: 0, branches: FxHashMap::default() }
+    }
+}
+
+pub(super) struct Indexed<'a> {
+    from: usize,
+    branches: smallvec::SmallVec<[&'a Branch; 4]>,
+    history: &'a History,
+}
+
+impl Indexed<'_> {
+    fn changes<'a>(&'a self, m: &'a Meta, variable: Variable) -> impl Iterator<Item = Change> + 'a {
+        let live = self.history.live.writes(variable, self.from).filter_map(|pos| Change::before(&m.trail[pos]));
+        let branches = self.branches.iter().rev().flat_map(move |branch| {
+            let (_, index) = &self.history.branches[&branch.writes.as_ptr()];
+            index.writes(variable, branch.start).map(|pos| branch.writes[pos].clone())
+        });
+        live.chain(branches)
+    }
+
+    pub(super) fn expr(&self, m: &Meta, id: u32) -> (MVarDecl, Option<Expr>, Option<Delayed>) {
+        let mut decl = m.mdecl(id).clone();
+        let mut assignment = m.assignment(id);
+        let mut delayed = m.dassign.get(&id).cloned();
+        for change in self.changes(m, Variable::Expr(id)) {
+            match change {
+                Change::Assignment(_, value) => assignment = value,
+                Change::Delayed(_, value) => delayed = value,
+                Change::Kind(_, kind) => decl.kind = kind,
+                Change::UserName(_, name) => decl.user_name = name,
+                Change::Decl(_, value) => decl = *value,
+                _ => unreachable!("expression metavariable change"),
+            }
+        }
+        (decl, assignment, delayed)
+    }
+
+    pub(super) fn level(&self, m: &Meta, id: u32) -> (u32, Option<Level>) {
+        let mut depth = m.lmvars[id as usize].depth;
+        let mut assignment = m.lassignment(id);
+        for change in self.changes(m, Variable::Level(id)) {
+            match change {
+                Change::LevelAssignment(_, value) => assignment = value,
+                Change::LevelDepth(_, value) => depth = value,
+                _ => unreachable!("universe metavariable change"),
+            }
+        }
+        (depth, assignment)
+    }
 }
 
 #[derive(Clone)]
@@ -110,6 +255,14 @@ enum Change {
 }
 
 impl Change {
+    fn variable(&self) -> Variable {
+        match *self {
+            Self::Assignment(i, _) | Self::Delayed(i, _) | Self::Kind(i, _)
+            | Self::UserName(i, _) | Self::Decl(i, _) => Variable::Expr(i),
+            Self::LevelAssignment(i, _) | Self::LevelDepth(i, _) => Variable::Level(i),
+        }
+    }
+
     fn after(m: &Meta, undo: &Undo) -> Option<Self> {
         Some(match *undo {
             Undo::Assign(i) | Undo::SetAssignment(i, _) | Undo::Reassign(i, _) =>

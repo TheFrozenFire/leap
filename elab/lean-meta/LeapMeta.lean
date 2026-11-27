@@ -651,6 +651,7 @@ inductive NativeMsg where
   | level (l : Level)
   | exprList (es : Array Expr)
   | exprDiff (before : String) (lhs : Expr) (between : String) (rhs : Expr)
+  | levelList (ls : Array Level)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -694,6 +695,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
     pure <| MessageData.ofLazyM (es := #[lhs, rhs]) do
       let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
       return m!"{before}{indentExpr lhs}{between}{indentExpr rhs}"
+  | .levelList ls => pure (Lean.toMessageData ls.toList)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -1400,6 +1402,11 @@ def nativeTermSuggestion (s : FrameSpec) (original : Syntax) (replacement : Expr
   runFrame s do
     Meta.Tactic.TryThis.addTermSuggestion (← getRef) replacement (origSpan? := original)
 
+/-- Run the library search and report either success or whether it returned any suggestions. -/
+def searchLibraryForTerm (s : FrameSpec) (goal : MVarId) : IO (Out (Option Bool)) :=
+  runFrame s do
+    return (← Meta.LibrarySearch.librarySearch goal).map fun suggestions => !suggestions.isEmpty
+
 /-- `GuessLex.reportTerminationMeasures` for one predefinition of value `value` and measure `fn`, or with `recArg?`
 `Structural.reportTermMeasure` for its structural argument: the measure as `termination_by` syntax, logged when
 `showInferredTerminationBy` and suggested at `termination_by?` (`byQ`). -/
@@ -1524,6 +1531,11 @@ def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
   runFrame s do
     let stx ← withOptions (pp.mvars.set · false) <| PrettyPrinter.delab value
     pure (← PrettyPrinter.ppCategory `term stx).pretty
+
+/-- The term as it appears in diagnostics and trace tables. -/
+def diagnosticTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
+  runFrame s do
+    pure (← ppExpr value).pretty
 
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
@@ -1914,6 +1926,15 @@ def simpStateWith (s : Simp.State) (used : Array Meta.Origin) (usedCounts triedC
       congrThmCounter := congrCounts.foldl add s.diag.congrThmCounter
       thmsWithBadKeys := badKeys.foldl (fun thms (origin, keys, proof) =>
         thms.push { origin, keys, proof, rfl := false, backwardRfl := false }) s.diag.thmsWithBadKeys } }
+
+/-- The declaration origins in the order `recordSimpUses` visits them. -/
+def simpUseDecls (origins : Array Meta.Origin) : Array Name := Id.run do
+  let used := origins.foldl Simp.UsedSimps.insert {}
+  let mut decls := #[]
+  for (origin, _) in used.map do
+    if let .decl decl .. := origin then
+      decls := decls.push decl
+  return decls
 
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
@@ -2810,6 +2831,20 @@ unsafe def addLocalSimpEntry (env : Environment) (set : Name) (entries : Array R
     | throw <| IO.userError "unexpected namespace on a local simp entry"
   return (ext.addLocalEntry env e, ext.ext.toEnvExtension.idx)
 
+/-- The simp attribute's `erase` of declaration `decl` from simp set `set` in the current scope (`SimpTheorems.erase`
+under `ext.modifyState`), without the warning for a declaration that is no simp theorem, which the native erasure
+gives. -/
+unsafe def eraseLocalSimp (env : Environment) (set decl : Name) : IO (Environment × Nat) := do
+  let ext ← simpSetExt set
+  let d := ext.getState env
+  let thmId : Origin := .decl decl
+  let d :=
+    if d.isLemma thmId || d.isDeclToUnfold decl || d.toUnfoldThms.contains decl then d.eraseCore thmId
+    else match thmId.converse with
+      | some thmId' => if d.isLemma thmId' then d.eraseCore thmId' else d
+      | none => d
+  return (ext.modifyState env fun _ => d, ext.ext.toEnvExtension.idx)
+
 /-- A `grind` attribute `attr`'s entry: `cases decl eager` (0), `ext decl` (1), `funCC decl` (2), or the injectivity
 theorem `decl` (3) proved by `proof` about the functions `symbols`. -/
 unsafe def grindEntries (env : Environment) (attr : Name) (kind : Nat) (decl : Name) (eager : Bool) (proof : Name)
@@ -2881,6 +2916,16 @@ unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
 /-- The additional import dependency on `module` (`extraModUses`). -/
 unsafe def extraModUseEntries (module : Name) (isExported isMeta : Bool) : IO (Array RecordEntry) :=
   return #[recordEntry extraModUses.name ({ module, isExported, isMeta } : ExtraModUse)]
+
+/-- The extension whose live state supplies the module's extra dependencies. -/
+def extraModUsesName : Name := extraModUses.name
+
+def hasExtraModUse (env : Environment) (module : Name) (isExported isMeta : Bool) : Bool :=
+  (extraModUses.getState (asyncMode := .local) env).contains { module, isExported, isMeta }
+
+def extraModUsesIn (env : Environment) : Array (Name × Bool × Bool) :=
+  (extraModUses.getEntries (asyncMode := .local) env).toArray.map fun e =>
+    (e.module, e.isExported, e.isMeta)
 
 /-- Attribute `kind` the module gave `declName`, a declaration of another module (`indirectModUseExt`). -/
 unsafe def indirectModUseEntries (declName : Name) (kind : String) : IO (Array RecordEntry) :=
@@ -3101,7 +3146,7 @@ unsafe def recordsExportUnsafe (env : Environment)
 
 
 /-- The names of the extensions `newRecords` takes records from. -/
-def recordExtensions : IO (Array Name) := do
+def recordExtensions (isFileBuild : Bool) : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[classExtension.name, instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
@@ -3112,8 +3157,9 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name, indirectModUseExt.name] ++
-      (← grindExtensions).map (·.2.ext.name)
+      Structural.eqnInfoExt.name, declRangeExt.name, indirectModUseExt.name] ++
+      (← grindExtensions).map (·.2.ext.name) ++
+      (if isFileBuild then #[] else #[extraModUses.name])
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
 unsafe def tagStateUnsafe (ext : Name) (env : Environment) : IO NameSet := do
@@ -3487,9 +3533,10 @@ run the Lean code calls: the records of the entries `newRecords` finds in the ex
 sets'), with the entries `recent` of the records logged since the command began and `held` those `env` holds; the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
 `env₀`, local, scoped and activated ones too; and the namespaces whose scoped entries `env` activated beyond `env₀`'s
 (`activateScoped`, as `open … in` does). -/
-unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry) : IO (Array String) := do
+unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry)
+    (isFileBuild : Bool) : IO (Array String) := do
   let sets ← simpSets
-  let changed := changed.filter fun n => !sets.any (·.2.ext.name == n)
+  let changed := changed.filter fun n => !sets.any (·.2.ext.name == n) && !(isFileBuild && n == extraModUses.name)
   let mut out := (← newRecords env₀ env changed recent held).map (·.1)
   for (attr, ext) in sets do
     let s₀ := ext.getState env₀
@@ -4120,6 +4167,9 @@ def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarA
 
 def bodyInfo (stx : Syntax) (value? : Option Expr) : Elab.Info := Term.mkBodyInfo stx value?
 
+def asyncBodyInfo (stx : Syntax) : Elab.Info :=
+  .ofCustomInfo { stx, value := Dynamic.mk (α := Term.AsyncBodyInfo) {} }
+
 def coeExpansionInfo (stx : Syntax) (decls : Array Name) : Elab.Info :=
   .ofCustomInfo { stx, value := Dynamic.mk (Term.CoeExpansionTrace.mk decls.toList) }
 
@@ -4252,6 +4302,10 @@ initialize allLintersRef : IO.Ref (Array Command.Linter) ← IO.mkRef #[]
 /-- Apply the ambiguous-open linter to an identifier and its resolved namespaces. -/
 def lintOpenNamespace : Command.CommandElab := fun stx => do
   Linter.checkAmbiguousOpen ⟨stx[0]⟩ (stx[1].getArgs.toList.map Syntax.getId)
+
+/-- Lean's `syntax` command elaborator (`elabSyntax`), which makes its parser declaration's command and elaborates it. -/
+def elabSyntaxCommand : Command.CommandElab := fun stx =>
+  discard <| Command.elabSyntax stx
 
 private initialize frontendLintCommands : IO.Ref (Array Syntax) ← IO.mkRef #[]
 private initialize frontendLinterStates : IO.Ref (Option (Task (Array Command.LinterState))) ← IO.mkRef none
@@ -4693,5 +4747,85 @@ def canonIRDecl (d : IR.Decl) : IR.Decl :=
     | .fdecl f xs ty b info => .fdecl f (IRCanon.canonParams xs) ty (IRCanon.sortRC b) info
     | d => d
   | .extern f xs ty ext => .extern f (IRCanon.canonParams xs) ty ext
+
+namespace IRCanon
+open Lean.IR
+
+private abbrev ClosureOrders := Std.HashMap Name (Array Nat)
+
+private partial def directCalls (b : FnBody) (calls : Array (Name × Nat)) :
+    Array (Name × Nat) :=
+  match b with
+  | .vdecl _ _ (.fap f args) b | .vdecl _ _ (.pap f args) b =>
+    directCalls b (calls.push (f, args.size))
+  | .jdecl _ _ v b => directCalls b (directCalls v calls)
+  | .case _ _ _ alts => alts.foldl (fun calls alt => directCalls alt.body calls) calls
+  | b => if b.isTerminal then calls else directCalls b.body calls
+
+private def permutePrefix (order : Array Nat) (args : Array α) : Array α :=
+  if order.isEmpty then args
+  else args.mapIdx fun i arg => (order[i]?.bind fun j => args[j]?).getD arg
+
+private partial def reorderClosureCalls (orders : ClosureOrders) (b : FnBody) : FnBody :=
+  let reorder (f : Name) (args : Array Arg) :=
+    match orders[f]? with
+    | some order => permutePrefix order args
+    | none => args
+  match b with
+  | .vdecl x ty (.fap f args) b => .vdecl x ty (.fap f (reorder f args)) (reorderClosureCalls orders b)
+  | .vdecl x ty (.pap f args) b => .vdecl x ty (.pap f (reorder f args)) (reorderClosureCalls orders b)
+  | .jdecl j xs v b => .jdecl j xs (reorderClosureCalls orders v) (reorderClosureCalls orders b)
+  | .case t x ty alts => .case t x ty (alts.map (·.modifyBody (reorderClosureCalls orders)))
+  | b => if b.isTerminal then b else b.setBody (reorderClosureCalls orders b.body)
+
+private partial def closureOrder (bodies : Std.HashMap Name Decl) (bounds : Std.HashMap Name Nat)
+    (active : Std.HashSet Name) (f : Name) : StateM ClosureOrders Unit := do
+  let some bound := bounds[f]? | return ()
+  if bound < 2 || active.contains f || (← get).contains f then return ()
+  let .fdecl _ _ _ body _ := bodies[f]! | return ()
+  let active := active.insert f
+  for (callee, _) in directCalls body #[] do
+    closureOrder bodies bounds active callee
+  let reordered := bodies[f]!.updateBody! (reorderClosureCalls (← get) body)
+  let .fdecl _ params _ body _ := canonIRDecl reordered | return ()
+  let uses := usesBody {} body
+  -- Keep unused and reference-count-only parameters in their existing slots.
+  let identity := Array.range bound
+  let slots := identity.filter fun i => uses.contains params[i]!.x.idx
+  let sorted := slots.qsort fun i j => uses[params[i]!.x.idx]! < uses[params[j]!.x.idx]!
+  let order := if slots == sorted then #[] else
+    (slots.zip sorted).foldl (fun order (i, j) => order.set! i j) identity
+  modify (·.insert f order)
+
+end IRCanon
+
+/-- Normalize the captured prefixes of compiler-generated, module-local functions in `eligible`.
+The first `JoinPointContextExtender` pass precedes lambda lifting. A lifted function can
+therefore inherit the hash order of fresh `FVarId`s when its free variables are collected
+from jump arguments. Only slots supplied at every direct reference can move. The
+paired function's remaining parameters keep their positions, and each parameter
+carries its type and borrow flag through the permutation. -/
+def canonIRClosures (decls : Array IR.Decl) (eligible : Array Name) : Array IR.Decl := Id.run do
+  let bodies := decls.foldl (fun (map : Std.HashMap Name IR.Decl) d => map.insert d.name d) {}
+  let mut bounds : Std.HashMap Name Nat := {}
+  for f in eligible do
+    if let some d := bodies[f]? then
+      bounds := bounds.insert f d.params.size
+  let mut referenced : Std.HashSet Name := {}
+  for d in decls do
+    if let .fdecl _ _ _ body _ := d then
+      for (f, arity) in IRCanon.directCalls body #[] do
+        if let some bound := bounds[f]? then
+          bounds := bounds.insert f (min bound arity)
+          referenced := referenced.insert f
+  bounds := bounds.filter fun f _ => referenced.contains f
+  let orders := (eligible.forM (IRCanon.closureOrder bodies bounds {}) |>.run {}).2
+  return decls.map fun d =>
+    match d with
+    | .fdecl f xs ty b info =>
+      let b := IRCanon.reorderClosureCalls orders b
+      let xs := IRCanon.permutePrefix (orders[f]?.getD #[]) xs
+      canonIRDecl (.fdecl f xs ty b info)
+    | d => canonIRDecl d
 
 end Leap
