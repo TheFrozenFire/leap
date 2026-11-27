@@ -1072,28 +1072,81 @@ fn replace(path: &std::path::Path, bytes: &[u8]) {
     std::fs::write(path, bytes).unwrap();
 }
 
-/// Make a fixture's own build of `module` the stock data the build compares it with: the fixture is stock's version of
-/// itself, so the build keeps it.
-fn adopt_reference(project: &Project, module: &str) {
-    let out = project.0.join(format!("reference-{module}"));
-    let stderr = run_build(project, &out, module, &[]);
-    let row = rows(&out).into_iter().find(|r| r["module"] == module).unwrap_or_else(|| panic!("{module}: {stderr}"));
-    assert_eq!(row["status"], "built", "the fixture {module} builds: {row}\n{stderr}");
+/// The key of stock's export of the fixture modules `modules` (in import order, each with its source) on `project`'s
+/// pinned data: what the export depends on, the sources and the export formats of the pinned data.
+fn stock_key(project: &Project, modules: &[(&str, &str)]) -> String {
+    let env = scratch().join(format!("verif-elab/{}-env", project.1));
+    let mut h = blake3::Hasher::new();
+    h.update(b"fixture-stock\0");
+    h.update(project.1.as_bytes());
+    for stamp in [env.join("modules/export-format"), env.join("meta/export-format")] {
+        h.update(b"\0");
+        h.update(&std::fs::read(&stamp).unwrap_or_else(|e| panic!("{}: {e}", stamp.display())));
+    }
+    for (module, source) in modules {
+        h.update(b"\0");
+        h.update(module.as_bytes());
+        h.update(b"\0");
+        h.update(source.as_bytes());
+    }
+    h.finalize().to_hex()[..32].to_owned()
+}
+
+/// Make stock's export of the fixture module `files[i]` the stock data the build compares it with: stock Lean's
+/// compile of its source as that module, on stock's compile of the fixture modules before it that are not `on_stock`
+/// (bench/file-build/fixture-stock.sh, kept in ~/code/leap-scratch/fixture-stock/KEY). The fixture takes the pinned
+/// module's place, which no pinned module outside the fixture imports. A missing export fails the test; with
+/// LEAP_FIXTURE_STOCK_REQUESTS set it is recorded there first (a JSON line: key, project, the test, the modules with
+/// their sources), for validation's fixtures part to make before it runs the test again.
+fn stock_reference(project: &Project, files: &[(&str, &str)], on_stock: &[&str], i: usize) {
+    let module = files[i].0;
+    let modules: Vec<(&str, &str)> = files[..=i].iter().copied().filter(|(m, _)| !on_stock.contains(m)).collect();
+    let key = stock_key(project, &modules);
+    let dir = scratch().join("fixture-stock").join(&key);
     let export = project.0.join("export");
-    let modules = std::fs::read_to_string(export.join("modules.txt")).unwrap();
-    let k = modules.lines().position(|line| line == module).unwrap();
-    replace(&export.join(format!("{k}.bin")), &std::fs::read(out.join(format!("{module}.bin"))).unwrap());
-    replace(&project.0.join("meta").join(format!("{k}.jsonl")), &std::fs::read(out.join(format!("{module}.jsonl"))).unwrap());
-    let diff: serde_json::Value = serde_json::from_slice(&std::fs::read(out.join(format!("{module}.diff.json"))).unwrap()).unwrap();
+    let names = std::fs::read_to_string(export.join("modules.txt")).unwrap();
+    let names: Vec<&str> = names.lines().collect();
+    let k = names.iter().position(|&n| n == module).unwrap();
+    let slots: Vec<usize> = files.iter().map(|(m, _)| names.iter().position(|n| n == m).unwrap()).collect();
+    let imports = std::fs::read_to_string(export.join("imports.txt")).unwrap();
+    for (j, row) in imports.lines().enumerate() {
+        if slots.contains(&j) { continue; }
+        let imported = row.split_whitespace().any(|i| i.trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse() == Ok(k));
+        assert!(!imported, "fixture {module}: the pinned {} module {} imports it, and would see the fixture's content; \
+            name the fixture after a module nothing in the pinned environment imports", project.1, names[j]);
+    }
+    if !dir.is_dir() {
+        if let Some(requests) = std::env::var_os("LEAP_FIXTURE_STOCK_REQUESTS") {
+            let row = serde_json::json!({ "key": key, "project": project.1, "test": std::thread::current().name(),
+                "modules": modules.iter().map(|(m, s)| serde_json::json!([m, s])).collect::<Vec<_>>() });
+            // One write per line: the tests running at once append to the one file.
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(requests).unwrap();
+            f.write_all(format!("{row}\n").as_bytes()).unwrap();
+        }
+        panic!("no stock export of fixture {module} ({key}): validation's fixtures part makes it; by hand, on a VM, run \
+            the test with LEAP_FIXTURE_STOCK_REQUESTS=FILE, then bench/file-build/fixture-stock.py FILE {}",
+            dir.parent().unwrap().display());
+    }
+    for (m, _) in &modules {
+        if let Ok(messages) = std::fs::read_to_string(dir.join(format!("{m}.rejected"))) {
+            panic!("stock Lean rejects the fixture {m}: a fixture holds stock's behaviour; fix it to stock's, or make it \
+                a test that expects the failure. Stock's messages:\n{messages}");
+        }
+    }
+    replace(&export.join(format!("{k}.bin")), &std::fs::read(dir.join(format!("{module}.bin"))).unwrap());
+    replace(&project.0.join("meta").join(format!("{k}.jsonl")), &std::fs::read(dir.join(format!("{module}.jsonl"))).unwrap());
+    let row = std::fs::read_to_string(dir.join(format!("{module}.visibility.json"))).unwrap();
     let visibility = std::fs::read_to_string(export.join("visibility.jsonl")).unwrap();
     let lines: Vec<String> = visibility.lines().enumerate()
-        .map(|(i, line)| if i == k { diff["visibility"].to_string() } else { line.to_owned() }).collect();
+        .map(|(j, line)| if j == k { row.trim().to_owned() } else { line.to_owned() }).collect();
     replace(&export.join("visibility.jsonl"), (lines.join("\n") + "\n").as_bytes());
+    let entries: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{module}.parser.json"))).unwrap()).unwrap();
     let components: Vec<&str> = module.split('.').collect();
     let parse = std::fs::read_to_string(project.0.join("parse.jsonl")).unwrap();
     let lines: Vec<String> = parse.lines().map(|line| {
         let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
-        if v["module"] == serde_json::json!(components) { v["entries"] = diff["parser"].clone(); }
+        if v["module"] == serde_json::json!(components) { v["entries"] = entries.clone(); }
         v.to_string()
     }).collect();
     std::fs::write(project.0.join("parse.jsonl"), lines.join("\n") + "\n").unwrap();
@@ -1104,13 +1157,13 @@ fn scratch() -> PathBuf {
 }
 
 /// A project of the fixture modules `files`, in import order, on the dependencies' pinned data, each fixture module
-/// its own stock version.
+/// compared with stock's compile of its source.
 fn fixture(files: &[(&str, &str)]) -> Project {
     fixture_on_stock(files, &[])
 }
 
-/// A project of the fixture modules `files`, in import order, whose modules `on_stock` have stock's real version and
-/// the others are their own stock version.
+/// A project of the fixture modules `files`, in import order, whose modules `on_stock` have stock's real version (the
+/// pinned project's module of their name) and the others stock's compile of their source.
 fn fixture_on_stock(files: &[(&str, &str)], on_stock: &[&str]) -> Project {
     // Tests run in parallel: each project's directory is unique within the process as well as across runs.
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1124,8 +1177,8 @@ fn fixture_on_stock(files: &[(&str, &str)], on_stock: &[&str]) -> Project {
         std::fs::write(path, source).unwrap();
     }
     stage_inputs(&project, files, on_stock);
-    for &(name, _) in files {
-        if !on_stock.contains(&name) { adopt_reference(&project, name); }
+    for (i, &(name, _)) in files.iter().enumerate() {
+        if !on_stock.contains(&name) { stock_reference(&project, files, on_stock, i); }
     }
     project
 }
@@ -1170,13 +1223,15 @@ fn build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, 
     result.unwrap()
 }
 
-/// The modules of `out`'s status rows, each built on own imports.
+/// The modules of `out`'s status rows, each built on own imports and compatible with stock's.
 fn statuses(out: &std::path::Path, stderr: &str) -> Vec<String> {
     let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap();
     status.lines().map(|line| {
         let row: serde_json::Value = serde_json::from_str(line).unwrap();
         assert_eq!(row["status"], "built", "{status}\n{stderr}");
         assert_eq!(row["onStandIns"], false, "{status}\n{stderr}");
+        assert_eq!(row["compatible"], true, "{status}\n{stderr}");
+        assert_ne!(row["standIn"], true, "{status}\n{stderr}");
         row["module"].as_str().unwrap().to_owned()
     }).collect()
 }
@@ -1734,4 +1789,16 @@ fn extra_mod_uses_of_simp_sets_and_attributes() {
 #[test]
 fn extra_mod_uses_of_mathlib_leti() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_mathlib_leti.lean"))]);
+}
+
+/// `inferType` of a free variable outside the local context throws: a variable that escaped its `withLetDecl` has no type.
+#[test]
+fn infer_fvar_scope() {
+    check_project(&[("Aeneas", include_str!("fixtures/infer_fvar_scope.lean"))]);
+}
+
+/// A match alternative's constraints are solved in the goal's local context, where its discriminants are.
+#[test]
+fn match_leaf_goal_context() {
+    check_project(&[("CompPoly", include_str!("fixtures/match_leaf_goal_context.lean"))]);
 }
