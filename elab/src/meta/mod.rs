@@ -1956,6 +1956,22 @@ impl Meta {
             return;
         }
         self.aux.truncate(len);
+        self.clear_aux_dependent_caches();
+    }
+
+    /// Make unpublished declarations visible for `run` without adding them to the module or the kernel.
+    pub(crate) fn with_provisional_consts<T>(&mut self, consts: &[crate::env::Const], run: impl FnOnce(&mut Self) -> T) -> T {
+        let len = self.aux.len();
+        for c in consts {
+            self.aux.push(c.clone(), crate::modules::Exported::AsIs);
+        }
+        self.clear_aux_dependent_caches();
+        let result = run(self);
+        self.truncate_aux(len);
+        result
+    }
+
+    fn clear_aux_dependent_caches(&mut self) {
         self.view_epoch += 1;
         self.caches.clear();
         self.whnf_memo = empty_whnf_memo();
