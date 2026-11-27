@@ -242,6 +242,15 @@ def snapshotMessages (tasks : Array (SnapshotTask SnapshotTree)) : BaseIO (Array
   return (SnapshotTree.mk { diagnostics := .empty } tasks).getAll.foldl
     (fun msgs snap => msgs ++ snap.diagnostics.msgLog.unreported.toArray) #[]
 
+open Language in
+/-- Append the completed native task to the caller's snapshot tasks, keeping its own child tasks. -/
+def appendNativeSnapshotTask (tasks : Array (SnapshotTask SnapshotTree)) (messages : MessageLog)
+    (children : Array (SnapshotTask SnapshotTree)) : BaseIO (Array (SnapshotTask SnapshotTree)) := do
+  if !messages.hasUnreported && children.isEmpty then
+    return tasks
+  let diagnostics ← Snapshot.Diagnostics.ofMessageLog messages
+  return tasks.push (.finished none (.mk { diagnostics } children))
+
 /-- `log` with what a snapshot task logged into `task`, which started from `log`'s messages reported
 (`wrapAsyncAsSnapshot`'s `markAllReported`): its unreported messages. -/
 def appendTaskLog (log task : MessageLog) : MessageLog :=

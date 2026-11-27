@@ -222,6 +222,12 @@ fn async_steps_report_after_their_command() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
 }
 
+/// A command elaborated by Lean code contributes its tasks after the enclosing command's messages.
+#[test]
+fn nested_command_returns_async_messages_to_lean() {
+    check_project(&[("CompPoly", include_str!("fixtures/nested_command_task_order.lean"))]);
+}
+
 /// A goal a task closes stays closed when Lean code runs a `MetaM` on a fresh metavariable context before or after
 /// the task and then restores the task's state (`try?` with `exact?` indexing the module's constants).
 #[test]

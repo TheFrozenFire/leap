@@ -253,7 +253,6 @@ impl<C: Core> Elab<C> {
     pub(super) fn elab_nested_declaration(&mut self, stx: &Stx, reference: &Syntax) -> R<()> {
         self.m.reset_command_caches();
         self.section_fvars.clear();
-        let tasks = self.task_logs.len();
         self.commands_running += 1;
         let r = self.with_nested_command_handlers(|me| me.with_ref(reference, |me| {
             let c = me.command_syntax(stx)?;
@@ -265,7 +264,6 @@ impl<C: Core> Elab<C> {
             result
         }));
         self.commands_running -= 1;
-        self.report_task_logs(tasks)?;
         if r.is_err() {
             self.clear_command_work();
         }
@@ -373,8 +371,11 @@ impl<C: Core> Elab<C> {
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.trace_floor = outer_floor;
         self.flush_traces(&reference, traces)?;
-        // The command's snapshot tasks, reported after its own messages.
-        self.report_task_logs(tasks)?;
+        // A file command reports its tasks after the command's own messages. A nested command returns
+        // its tasks to its caller.
+        if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
+            self.report_task_logs(tasks)?;
+        }
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
         if r.is_err() {
             self.clear_command_work();
