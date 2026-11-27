@@ -2888,9 +2888,14 @@ fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, form: Form) -> R<O> {
     Ok(o)
 }
 
-/// `SMap.map₂` of the constants map at `epoch` (borrowed): the current module's constants that Lean code at that
-/// epoch sees, a `PersistentHashMap` from name to `ConstantInfo`.
+/// `SMap.map₂` of the constants map at `epoch` (borrowed): the module's constants that Lean code at that epoch sees,
+/// in the constants' own context (an environment after import, or a program's import root, has its own module), a
+/// `PersistentHashMap` from name to `ConstantInfo`.
 pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O> {
+    realize::with_constants(rt, consts, |rt| module_constant_map_in(rt, consts))
+}
+
+fn module_constant_map_in<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O> {
     let constants = unsafe { &*(external_data(consts) as *const Constants) };
     let revision = rt.elab().m.env().revision();
     let (made_at, existing) = constants.materialized.get();
