@@ -2739,7 +2739,7 @@ def decodedExtensions : IO (Array Name) := do
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
       aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name,
-      indirectModUseExt.name]
+      indirectModUseExt.name, Meta.coeDeclAttr.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -2956,8 +2956,7 @@ unsafe def addLocalReducibilityEntry (env : Environment) (entries : Array Record
       pure e
   return (reducibilityExtraExt.addLocalEntry env entry, reducibilityExtraExt.ext.toEnvExtension.idx)
 
-/-- Declaration `n` in a tag extension: `meta` (0), `noncomputable` (1), an auxiliary recursor (2), a constructor
-eliminator (3, `sparseCasesOnExt`), matcher-like (4), `defeq` (5) or `backward_defeq` (6). -/
+/-- Declaration `n` in a tag extension, in the order of the native bridge's `TAGS`. -/
 unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
   let ext := match kind with
     | 0 => metaExtName
@@ -2972,6 +2971,7 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 9 => Elab.Term.elabAsElim.ext.name
     | 10 => matchPatternAttr.ext.name
     | 11 => Elab.Term.elabWithoutExpectedTypeAttr.ext.name
+    | 13 => Meta.coeDeclAttr.ext.name
     | _ => Meta.recExt.name
   return #[recordEntry ext n]
 
@@ -3387,7 +3387,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
         out := out.push (record [("sparseCasesOn", nameToJson n), ("indName", nameToJson info.indName),
           ("majorPos", info.majorPos), ("arity", info.arity), ("ctors", toJson (info.insterestingCtors.map nameToJson))], entries)
   for (ext, key) in [(Elab.Term.elabAsElim.ext, "elabAsElim"),
-      (Elab.Term.elabWithoutExpectedTypeAttr.ext, "elabWithoutExpectedType")] do
+      (Elab.Term.elabWithoutExpectedTypeAttr.ext, "elabWithoutExpectedType"), (Meta.coeDeclAttr.ext, "coeDecl")] do
     if changed.contains ext.name then
       let old := ext.getState env₀
       for n in (ext.getState env).toList do
@@ -4548,35 +4548,104 @@ private def permuteJumpPreparation (ops : Array JumpPreparation) (before after :
       casts := #[]
   return result ++ (sortJumpCasts before after casts).map JumpPreparation.cast
 
-/-- `b` with each join point's used parameters in `paramOrder` of its canonical body, the jumps to it passing those
-alike (`perms`: the orders of the join points in scope). -/
-private partial def canonBody (perms : Std.HashMap JoinPointId (Array Nat)) : FnBody → FnBody
+/-- Apply the chosen order to a join point's parameters and all the jumps in its scope. -/
+private partial def canonBody (orderFor : JoinPointId → Array Param → FnBody → Option (Array Nat))
+    (perms : Std.HashMap JoinPointId (Array Nat)) : FnBody → FnBody
   | .jdecl j xs v b =>
-    let v := canonBody perms v
-    let order := paramOrder xs v
-    .jdecl j (order.map (xs[·]!)) v (canonBody (perms.insert j order) b)
+    let v := canonBody orderFor perms v
+    match orderFor j xs v with
+    | some order => .jdecl j (order.map (xs[·]!)) v (canonBody orderFor (perms.insert j order) b)
+    | none => .jdecl j xs v (canonBody orderFor perms b)
   | .jmp j ys => match perms[j]? with
     | some order => .jmp j (order.map (ys[·]!))
     | none => .jmp j ys
   | b@(.vdecl _ _ (.unbox _) _) =>
     let (ops, rest) := takeJumpPreparation b
-    let tail := canonBody perms rest
+    let tail := canonBody orderFor perms rest
     let ops := match rest, tail with
       | .jmp _ before, .jmp _ after => permuteJumpPreparation ops before after
       | _, _ => ops
     ops.foldr JumpPreparation.attach tail
-  | .vdecl x t e b => .vdecl x t e (canonBody perms b)
-  | .set x i y b => .set x i y (canonBody perms b)
-  | .setTag x i b => .setTag x i (canonBody perms b)
-  | .uset x i y b => .uset x i y (canonBody perms b)
-  | .sset x i o y t b => .sset x i o y t (canonBody perms b)
-  | .inc x n c p b => .inc x n c p (canonBody perms b)
-  | .dec x n c p b => .dec x n c p (canonBody perms b)
-  | .del x b => .del x (canonBody perms b)
+  | .vdecl x t e b => .vdecl x t e (canonBody orderFor perms b)
+  | .set x i y b => .set x i y (canonBody orderFor perms b)
+  | .setTag x i b => .setTag x i (canonBody orderFor perms b)
+  | .uset x i y b => .uset x i y (canonBody orderFor perms b)
+  | .sset x i o y t b => .sset x i o y t (canonBody orderFor perms b)
+  | .inc x n c p b => .inc x n c p (canonBody orderFor perms b)
+  | .dec x n c p b => .dec x n c p (canonBody orderFor perms b)
+  | .del x b => .del x (canonBody orderFor perms b)
   | .case tid x t cs => .case tid x t (cs.map fun c => match c with
-    | .ctor i b => .ctor i (canonBody perms b)
-    | .default b => .default (canonBody perms b))
+    | .ctor i b => .ctor i (canonBody orderFor perms b)
+    | .default b => .default (canonBody orderFor perms b))
   | b => b
+
+private structure JoinTies where
+  size : Nat
+  groups : Array (Nat × Nat)
+  jumps : Array (Array Arg) := #[]
+
+/-- Equal contiguous slots after `paramOrder`, restricted to parameters used only by reference
+counting. These slots must have the same IR type, borrow flag, and operations in every run. -/
+private def tiedParams (xs : Array Param) (v : FnBody) : Array (Nat × Nat) := Id.run do
+  if xs.size < 2 then return #[]
+  let uses := usesBody {} v
+  let tracked : Std.HashSet Nat := xs.foldl (init := {}) fun acc p =>
+    if uses.contains p.x.idx then acc else acc.insert p.x.idx
+  if tracked.size < 2 then return #[]
+  let refs := ((rcUses tracked.contains v).run (0, {})).2.2
+  let mut groups := #[]
+  let mut start := 0
+  for stop in [1:xs.size + 1] do
+    let p := xs[start]!
+    let q := xs[stop]?.getD p
+    if stop == xs.size || !tracked.contains p.x.idx || !tracked.contains q.x.idx ||
+        p.ty != q.ty || p.borrow != q.borrow || refs[p.x.idx]? != refs[q.x.idx]? then
+      if stop > start + 1 then groups := groups.push (start, stop)
+      start := stop
+  return groups
+
+private partial def collectJoinTies (b : FnBody) : StateM (Std.HashMap JoinPointId JoinTies) Unit := do
+  match b with
+  | .jdecl j xs v b =>
+    let groups := tiedParams xs v
+    unless groups.isEmpty do modify (·.insert j { size := xs.size, groups })
+    collectJoinTies v
+    collectJoinTies b
+  | .jmp j ys => modify (·.modify j fun t => { t with jumps := t.jumps.push ys })
+  | .case _ _ _ alts => alts.forM fun a => collectJoinTies a.body
+  | b => unless b.isTerminal do collectJoinTies b.body
+
+private def argOrder : Arg → Nat
+  | .erased => 0
+  | .var x => x.idx + 1
+
+/-- Break ties by the argument columns across all jumps. The normalized variable IDs rank
+arguments by binding position. Comparing whole columns chooses one permutation for the join,
+including when two slots pass the same argument in the first jump. -/
+private def JoinTies.order (ties : JoinTies) : Array Nat := Id.run do
+  let mut order := Array.range ties.size
+  for (start, stop) in ties.groups do
+    let slots := (Array.range (stop - start)).map (· + start)
+    let ordered := slots.qsort fun i j => Id.run do
+      for args in ties.jumps do
+        let a := argOrder args[i]!
+        let b := argOrder args[j]!
+        if a != b then return a < b
+      return i < j
+    for i in [:ordered.size] do
+      order := order.set! (start + i) ordered[i]!
+  return order
+
+private def orderTiedJoins (d : IR.Decl) : IR.Decl :=
+  match d with
+  | .fdecl f xs ty b info =>
+    let ties := (collectJoinTies b |>.run {}).2
+    let orders := ties.fold (init := ({} : Std.HashMap JoinPointId (Array Nat))) fun acc j t =>
+      let order := t.order
+      if order == Array.range t.size then acc else acc.insert j order
+    if orders.isEmpty then d
+    else (IR.Decl.fdecl f xs ty (canonBody (fun j _ _ => orders[j]?) {} b) info).normalizeIds
+  | _ => d
 
 /-- `b` with each run of consecutive increments, and each of consecutive decrements, ordered by variable: they
 commute, and the compiler inserts them in the order of hash-ordered variable sets. -/
@@ -4617,7 +4686,9 @@ end IRCanon
 def canonIRDecl (d : IR.Decl) : IR.Decl :=
   match d with
   | .fdecl f xs ty b info =>
-    match (IR.Decl.fdecl f xs ty (IRCanon.canonBody {} b) info).normalizeIds with
+    let b := IRCanon.canonBody (fun _ xs v => some (IRCanon.paramOrder xs v)) {} b
+    let normalized := (IR.Decl.fdecl f xs ty b info).normalizeIds
+    match IRCanon.orderTiedJoins normalized with
     | .fdecl f xs ty b info => .fdecl f (IRCanon.canonParams xs) ty (IRCanon.sortRC b) info
     | d => d
   | .extern f xs ty ext => .extern f (IRCanon.canonParams xs) ty ext

@@ -59,8 +59,8 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
                 )
             } else {
                 Source::Synthetic(
-                    at(ctor_get(info, 0))?,
-                    at(ctor_get(info, 1))?,
+                    super::synth_pos_of_lean(ctor_get(info, 0))? as usize,
+                    super::synth_pos_of_lean(ctor_get(info, 1))? as usize,
                     *ctor_scalar(info, 2, 0) != 0,
                 )
             };
@@ -145,8 +145,8 @@ pub(in crate::elab::lean_meta) fn lean_metadata_syntax<C: Core>(
             ),
             Source::Synthetic(pos, end, canonical) => unsafe {
                 let o = alloc_ctor(1, 2, 1);
-                ctor_set(o, 0, bx(*pos));
-                ctor_set(o, 1, bx(*end));
+                ctor_set(o, 0, super::synth_pos_to_lean(*pos as u32));
+                ctor_set(o, 1, super::synth_pos_to_lean(*end as u32));
                 *ctor_scalar(o, 2, 0) = *canonical as u8;
                 o
             },
