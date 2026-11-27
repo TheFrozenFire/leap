@@ -15,7 +15,7 @@ for line in open(f'{src}/modules.txt'):
     module, h = line.split()
     found = next(p for p in [f'{src}/artifacts/{h}.leap', *glob.glob(f'{d}/leap/*/artifacts/{h}.leap'), f'{d}/ours/artifacts/{h}.leap'] if os.path.exists(p))
     os.link(found, f'{new}/artifacts/{h}.leap')
-for f in ('modules.txt', 'format', 'head.jsonl', 'builtin-parser.jsonl', 'key', 'leapmeta-revision', 'producer-revision'):
+for f in ('modules.txt', 'format', 'head.jsonl', 'builtin-parser.jsonl', 'leapmeta-key', 'leapmeta-revision', 'producer-revision'):
     shutil.copy(f'{src}/{f}', f'{new}/{f}')
 shutil.rmtree(dest, ignore_errors=True)
 os.rename(new, dest)

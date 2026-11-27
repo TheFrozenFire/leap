@@ -7,7 +7,7 @@
 # (LEAP_TOOLCHAIN), this checkout's LeapMeta over PREVIOUS's Lean core (dependencies.py's leapmeta part, --producer);
 # then this checkout's leap-elab builds its native library from the new set, the pairing a later refresh relies on. OUT
 # gets the part's directory (OUT/leapmeta: set, summary.json, statuses), OUT/native.log, and the set's tags:
-# key (the digest of LeapMeta's sources the runtime checks), leapmeta-revision and producer-revision (both this checkout's
+# leapmeta-key (the digest of LeapMeta's sources the runtime checks), leapmeta-revision and producer-revision (both this checkout's
 # HEAD: its leap-elab runs on the set, the next refresh's producer), written before that check. Exits nonzero when a step fails or a LeapMeta module is not
 # compatible; bench/remote/leap-publish.sh publishes OUT/leapmeta/set as deps/leap.
 set -euo pipefail
@@ -35,10 +35,10 @@ s = json.load(open(sys.argv[1]))
 if not (s.get('complete') and s.get('compatibleOnOwnImports') == s.get('expected')):
     sys.exit(f'LeapMeta not compatible: {s}')
 PY
-# The set's key: SHA-256 over LeapMeta.lean and LeapMeta/**/*.lean, each framed as its path under elab/lean-meta, NUL,
+# The set's leapmeta-key: SHA-256 over LeapMeta.lean and LeapMeta/**/*.lean, each framed as its path under elab/lean-meta, NUL,
 # its length in decimal, NUL, its bytes, in path order (bench/remote/leapmeta-key.py's), which the runtime compares with
 # its own sources' before it runs on the set.
-python3 - "$tree/elab/lean-meta" > "$out/leapmeta/set/key" <<'PY'
+python3 - "$tree/elab/lean-meta" > "$out/leapmeta/set/leapmeta-key" <<'PY'
 import hashlib, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 h = hashlib.sha256()
