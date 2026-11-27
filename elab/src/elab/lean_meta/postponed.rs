@@ -16,7 +16,7 @@ use std::rc::Rc;
 pub(super) struct Functions {
     to_array: Fun<(Ref<'static, lean::PersistentArray<lean::PostponedEntry>>,), Obj<Array<lean::PostponedEntry>>>,
     core_reference: Fun<(Ref<'static, lean::CoreContext>,), Obj>,
-    from_array: Fun<(Obj<Array<lean::PostponedEntry>>,), Obj<lean::PersistentArray<lean::PostponedEntry>>>,
+    from_array: Fun<(Ref<'static, Array<lean::PostponedEntry>>,), Obj<lean::PersistentArray<lean::PostponedEntry>>>,
 }
 
 impl Functions {
@@ -121,7 +121,7 @@ pub(super) fn write_state<C: Core>(
         None
     };
     let entries = encode(rt, entries, reference.as_ref().map(|reference| (reference.borrow(), meta_ctx.def_eq_ctx())))?;
-    let value = rt.call_fn(rt.host.fns.postponed.expect("postponed functions").from_array, (entries,))?;
+    let value = rt.call_fn(rt.host.fns.postponed.expect("postponed functions").from_array, (entries.borrow(),))?;
     state.modify(rt, |old| {
         let mut updated = old.into_mut();
         updated.set_postponed(value);
