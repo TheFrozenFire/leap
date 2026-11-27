@@ -52,6 +52,11 @@ impl Drop for Project {
 }
 
 #[test]
+fn synchronous_auxiliary_declarations_see_their_checked_prefix() {
+    check_project(&[("CompPoly", include_str!("fixtures/synchronous_auxiliary_declarations.lean"))]);
+}
+
+#[test]
 fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
     check_project(&[("CompPoly", include_str!("fixtures/wide_meta_nat.lean"))]);
 }
