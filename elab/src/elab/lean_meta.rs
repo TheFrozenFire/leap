@@ -109,6 +109,7 @@ pub struct HostFns {
     extra_mod_uses_name: u32,
     has_extra_mod_use: u32,
     extra_mod_uses_in: u32,
+    extra_mod_uses_in_sync: u32,
     extra_mod_uses_of_decl: u32,
     /// `getExprAssignmentCore?` and `getDelayedMVarAssignmentCore?`, for Lean's own instantiation (`terms`).
     assignment_helpers: [u32; 2],
@@ -1554,6 +1555,7 @@ impl<C: Core> Meta<C> {
             extra_mod_uses_name: fun(&mut rt, "Leap.extraModUsesName"),
             has_extra_mod_use: fun(&mut rt, "Leap.hasExtraModUse"),
             extra_mod_uses_in: fun(&mut rt, "Leap.extraModUsesIn"),
+            extra_mod_uses_in_sync: fun(&mut rt, "Leap.extraModUsesInSync"),
             extra_mod_uses_of_decl: fun(&mut rt, "Leap.extraModUsesOfDecl"),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             discr: Some(discr_tree::Functions::resolve(&mut rt)),
@@ -4901,6 +4903,20 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         extra_mod_uses_environment(rt).and_then(|env| extra_mod_uses_in(rt, env))
             .map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
+    /// The module's dependencies from its checked environment, including committed async branches.
+    pub(crate) fn extra_mod_uses_for_export(&mut self) -> R<Vec<(crate::name::Name, bool, bool)>> {
+        if !file_build() {
+            return Ok(self.m.extra_mod_uses());
+        }
+        let mut meta = Meta::enter(self).expect("a file's extra module uses have a Lean extension state");
+        let rt = &mut meta.rt;
+        extra_mod_uses_environment(rt).and_then(|env| {
+            let f = rt.host.fns.extra_mod_uses_in_sync;
+            let out = env::State(rt.call_borrowing(f, &[env.0 as u64])? as O);
+            Ok(extra_mod_use_triples(rt, out.0))
+        }).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
     /// Lean's `recordIndirectModUse kind decl`: attribute `kind` the module gave `decl` of another module, recorded once.
