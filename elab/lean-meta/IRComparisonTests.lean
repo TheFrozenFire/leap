@@ -86,3 +86,19 @@ run_meta do
     throwError "an inconsistent capture permutation at one closure creation compared equal"
   if normalized (closureDecls false) #[] == normalized (closureDecls true) #[] then
     throwError "a capture permutation on a closure with an external signature compared equal"
+
+run_meta do
+  let p : Param := ⟨⟨1⟩, false, .tobject⟩
+  let q : Param := ⟨⟨2⟩, false, .tobject⟩
+  let canon (b : FnBody) := canonicalBody (.fdecl `release #[p, q] .void b {})
+  let dec (k : FnBody) := FnBody.dec p.x 1 true false k
+  let del (k : FnBody) := FnBody.del q.x k
+  let inc (k : FnBody) := FnBody.inc p.x 1 true false k
+  let ret := FnBody.ret .erased
+  unless canon (dec (del ret)) == canon (del (dec ret)) do
+    throwError "reordering independent releases changed canonical IR"
+  if canon (del (inc (dec ret))) == canon (inc (del (dec ret))) then
+    throwError "a deletion crossed an increment"
+  let checked (k : FnBody) := FnBody.dec p.x 1 false false k
+  if canon (dec (checked (del ret))) == canon (checked (dec (del ret))) then
+    throwError "the order of releases of the same variable was lost"

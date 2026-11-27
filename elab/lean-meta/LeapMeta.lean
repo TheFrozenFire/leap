@@ -4648,8 +4648,13 @@ private def orderTiedJoins (d : IR.Decl) : IR.Decl :=
     else (IR.Decl.fdecl f xs ty (canonBody (fun j _ _ => orders[j]?) {} b) info).normalizeIds
   | _ => d
 
-/-- `b` with each run of consecutive increments, and each of consecutive decrements, ordered by variable: they
-commute, and the compiler inserts them in the order of hash-ordered variable sets. -/
+private def releaseRun (ops : Array (Nat × Nat × FnBody)) : FnBody → Array (Nat × Nat × FnBody) × FnBody
+  | op@(.dec x _ _ _ tail) | op@(.del x tail) => releaseRun (ops.push (x.idx, ops.size, op)) tail
+  | tail => (ops, tail)
+
+/-- The compiler inserts reference-count instructions in hash order. Order each run of increments and each
+run of releases by variable. `del` frees a unique cell without releasing its fields, so it commutes with
+releases of other variables in the same run. Retain each variable's release order. -/
 private partial def sortRC : FnBody → FnBody
   | .inc x n c p b =>
     let rec incs (acc : Array (VarId × Nat × Bool × Bool)) : FnBody → Array (VarId × Nat × Bool × Bool) × FnBody
@@ -4658,20 +4663,16 @@ private partial def sortRC : FnBody → FnBody
     let (incs, rest) := incs #[(x, n, c, p)] b
     let incs := incs.qsort fun a b => a.1.idx < b.1.idx
     incs.foldr (fun (x, n, c, p) b => .inc x n c p b) (sortRC rest)
-  | .dec x n c p b =>
-    let rec decs (acc : Array (VarId × Nat × Bool × Bool)) : FnBody → Array (VarId × Nat × Bool × Bool) × FnBody
-      | .dec x n c p b => decs (acc.push (x, n, c, p)) b
-      | b => (acc, b)
-    let (decs, rest) := decs #[(x, n, c, p)] b
-    let decs := decs.qsort fun a b => a.1.idx < b.1.idx
-    decs.foldr (fun (x, n, c, p) b => .dec x n c p b) (sortRC rest)
+  | b@(.dec ..) | b@(.del ..) =>
+    let (ops, rest) := releaseRun #[] b
+    let ops := ops.qsort fun (x, i, _) (y, j, _) => x < y || (x == y && i < j)
+    ops.foldr (fun (_, _, op) tail => op.setBody tail) (sortRC rest)
   | .jdecl j xs v b => .jdecl j xs (sortRC v) (sortRC b)
   | .vdecl x t e b => .vdecl x t e (sortRC b)
   | .set x i y b => .set x i y (sortRC b)
   | .setTag x i b => .setTag x i (sortRC b)
   | .uset x i y b => .uset x i y (sortRC b)
   | .sset x i o y t b => .sset x i o y t (sortRC b)
-  | .del x b => .del x (sortRC b)
   | .case tid x t cs => .case tid x t (cs.map fun c => match c with
     | .ctor i b => .ctor i (sortRC b)
     | .default b => .default (sortRC b))
@@ -4683,7 +4684,7 @@ private def canonParams (params : Array Param) : Array Param :=
 end IRCanon
 
 /-- IR declaration `d` with its join points' used parameters ordered by first use, its variables numbered as
-`Decl.normalizeIds` numbers them, and its runs of increments and of decrements ordered by variable. -/
+`Decl.normalizeIds` numbers them, and its runs of increments and of releases ordered by variable. -/
 def canonIRDecl (d : IR.Decl) : IR.Decl :=
   match d with
   | .fdecl f xs ty b info =>
