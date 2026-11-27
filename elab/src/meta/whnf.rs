@@ -1647,6 +1647,11 @@ mod tests {
             kind: Kind::Rec { all: vec![induct], nparams: 0, nindices: 0, nmotives: 1, nminors: 1,
                 rules: vec![crate::env::RecRule { ctor, nfields: 1, rhs }], k: false },
         });
+        // The major premise applies a declared constructor: whnf refuses an application of a missing constant.
+        m.env.push(crate::env::Const {
+            name: ctor, lparams: vec![], ty, unsafe_: false,
+            kind: Kind::Ctor { induct, cidx: 0, nparams: 0, nfields: 1 },
+        });
         let mk = m.st.cnst(ctor, &[]);
         let major = m.st.app(mk, x);
         let branch_name = m.n("branch");
