@@ -4260,6 +4260,10 @@ initialize allLintersRef : IO.Ref (Array Command.Linter) ← IO.mkRef #[]
 def lintOpenNamespace : Command.CommandElab := fun stx => do
   Linter.checkAmbiguousOpen ⟨stx[0]⟩ (stx[1].getArgs.toList.map Syntax.getId)
 
+/-- Lean's `syntax` command elaborator (`elabSyntax`), which makes its parser declaration's command and elaborates it. -/
+def elabSyntaxCommand : Command.CommandElab := fun stx =>
+  discard <| Command.elabSyntax stx
+
 private initialize frontendLintCommands : IO.Ref (Array Syntax) ← IO.mkRef #[]
 private initialize frontendLinterStates : IO.Ref (Option (Task (Array Command.LinterState))) ← IO.mkRef none
 

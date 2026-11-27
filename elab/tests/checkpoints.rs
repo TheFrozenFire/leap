@@ -1747,3 +1747,9 @@ fn infer_fvar_scope() {
 fn match_leaf_goal_context() {
     check_project(&[("CompPoly", include_str!("fixtures/match_leaf_goal_context.lean"))]);
 }
+
+/// A syntax-extending command traces the commands it expands to and their definitions' bodies.
+#[test]
+fn syntax_command_traces() {
+    check_project(&[("Aeneas", include_str!("fixtures/syntax_command_traces.lean"))]);
+}
