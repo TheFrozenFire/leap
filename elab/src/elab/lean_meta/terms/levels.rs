@@ -48,15 +48,87 @@ pub(in crate::elab::lean_meta) fn instantiate_frozen_level<C: Core>(
         let a = visit(rt, mctx, lhs, cache)?;
         let b = visit(rt, mctx, rhs, cache)?;
         let value = if a.borrow().same(lhs) && b.borrow().same(rhs) { u.to_owned() }
-            else {
-                let updates = &fns(rt).level_updates;
-                let f = if imax { updates.imax } else { updates.max };
-                rt.call_fn(f, (a, b))?
-            };
+            else if imax { mk_imax(rt, a, b)? } else { mk_max(rt, a, b)? };
         cache.insert(u.addr(), value.clone());
         Ok(value)
     }
     visit(rt, mctx, u, &mut FxHashMap::default())
+}
+
+/// `l = base + k`.
+fn offset<'a, C: Core>(rt: &mut Rt<H<C>>, mut l: Ref<'a, lean::Level>) -> R<(Ref<'a, lean::Level>, u64)> {
+    let mut k = 0;
+    while let LevelView::Succ(v) = l.view(rt)? {
+        l = v.field0(rt)?;
+        k += 1;
+    }
+    Ok((l, k))
+}
+
+/// `l` as a numeral, when it is explicit.
+fn explicit<C: Core>(rt: &mut Rt<H<C>>, l: Ref<lean::Level>) -> R<Option<u64>> {
+    let (base, k) = offset(rt, l)?;
+    Ok(matches!(base.view(rt)?, LevelView::Zero).then_some(k))
+}
+
+fn is_zero<C: Core>(rt: &mut Rt<H<C>>, l: Ref<lean::Level>) -> R<bool> {
+    Ok(matches!(l.view(rt)?, LevelView::Zero))
+}
+
+/// `Level.isNeverZero` (the C++ `is_not_zero`).
+fn is_never_zero<C: Core>(rt: &mut Rt<H<C>>, l: Ref<lean::Level>) -> R<bool> {
+    Ok(match l.view(rt)? {
+        LevelView::Zero | LevelView::Param(_) | LevelView::Mvar(_) => false,
+        LevelView::Succ(_) => true,
+        LevelView::Max(v) => { let (a, b) = (v.field0(rt)?, v.field1(rt)?); is_never_zero(rt, a)? || is_never_zero(rt, b)? }
+        LevelView::Imax(v) => { let b = v.field1(rt)?; is_never_zero(rt, b)? }
+    })
+}
+
+/// Whether `l` is `max a b` with `x` one of `a` and `b`.
+fn max_has<C: Core>(rt: &mut Rt<H<C>>, l: Ref<lean::Level>, x: Ref<lean::Level>) -> R<bool> {
+    let LevelView::Max(v) = l.view(rt)? else { return Ok(false) };
+    let (a, b) = (v.field0(rt)?, v.field1(rt)?);
+    Ok(level_eq(rt, a, x)? || level_eq(rt, b, x)?)
+}
+
+/// `max u v` as the C++ `mk_max` builds it, which `instantiateMVars` and `instantiateLevelMVars` rebuild changed
+/// levels with: unlike `mkLevelMax'`, it keeps `max 1 (u+1)` (an explicit level is dropped only beside another
+/// explicit one), and drops a level only beside a `max` that has it as an argument.
+fn mk_max<C: Core>(rt: &mut Rt<H<C>>, u: Obj<lean::Level>, v: Obj<lean::Level>) -> R<Obj<lean::Level>> {
+    let (x, y) = (u.borrow(), v.borrow());
+    if let (Some(a), Some(b)) = (explicit(rt, x)?, explicit(rt, y)?) {
+        return Ok(if a >= b { u } else { v });
+    }
+    if level_eq(rt, x, y)? || is_zero(rt, y)? {
+        return Ok(u);
+    }
+    if is_zero(rt, x)? || max_has(rt, y, x)? {
+        return Ok(v);
+    }
+    if max_has(rt, x, y)? {
+        return Ok(u);
+    }
+    let ((xb, xk), (yb, yk)) = (offset(rt, x)?, offset(rt, y)?);
+    if level_eq(rt, xb, yb)? {
+        return Ok(if xk > yk { u } else { v });
+    }
+    constructors::mk_level_max(rt, false, u, v)
+}
+
+/// `imax u v` as the C++ `mk_imax` builds it: `imax 0 u` and `imax 1 u` are `u`.
+fn mk_imax<C: Core>(rt: &mut Rt<H<C>>, u: Obj<lean::Level>, v: Obj<lean::Level>) -> R<Obj<lean::Level>> {
+    let (x, y) = (u.borrow(), v.borrow());
+    if is_never_zero(rt, y)? {
+        return mk_max(rt, u, v);
+    }
+    if is_zero(rt, y)? || is_zero(rt, x)? || explicit(rt, x)? == Some(1) {
+        return Ok(v);
+    }
+    if level_eq(rt, x, y)? {
+        return Ok(u);
+    }
+    constructors::mk_level_max(rt, true, u, v)
 }
 
 /// Universe parameter names and their levels, borrowed from the caller's lists or arrays.

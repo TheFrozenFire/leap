@@ -15,6 +15,7 @@ pub(crate) mod memory;
 pub(crate) mod options;
 pub(crate) mod plan;
 pub(crate) mod recovery;
+pub(crate) mod user_cache;
 pub mod write;
 
 use std::path::{Path, PathBuf};
@@ -70,11 +71,11 @@ impl Inputs {
     }
 }
 
-/// What follows a build's OUT argument: `--parser-bootstrap EXPORT`, `--lake-workspace DIR`, `--toolchain`,
+/// What follows a build's OUT argument: `--parser-bootstrap SET`, `--lake-workspace DIR`, `--toolchain`,
 /// `--header-references`, the modules to build, and last `--run-main ARG…`.
 pub struct Targets<'a> {
     pub only: Vec<String>,
-    /// The stock parser export for a stage-0 build of Lean core.
+    /// The artifact set used to bootstrap the parser for a build of Lean core.
     pub parser_bootstrap: Option<&'a std::path::Path>,
     pub lake_workspace: Option<&'a std::path::Path>,
     /// The build is of the toolchain (`--toolchain`): every module is stock's, stood in, as the toolchain's prebuilt

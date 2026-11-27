@@ -72,6 +72,9 @@ pub struct Io {
     pub child_runs: u64,
     /// Whether a panic ends the process (`Lean.Internal.setExitOnPanic`).
     pub exit_on_panic: bool,
+    /// While recording, the files Lean code opened for reading (`IO.FS.Handle.mk`), by canonical path: a module's
+    /// build records those its elaboration reads (`include_str` and the like), which its cached artifact depends on.
+    pub reads: Option<Vec<std::path::PathBuf>>,
 }
 
 impl Io {
@@ -371,6 +374,7 @@ crate::prim! {
             3 => (libc::O_RDWR, c"r+"),
             _ => (libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, c"a"),
         };
+        let file = std::path::PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(p.as_bytes()));
         let stream = crate::tasks::blocking(rt, move || {
             let fd = unsafe { libc::open(p.as_ptr(), flags | libc::O_CLOEXEC, 0o666) };
             if fd == -1 {
@@ -385,7 +389,12 @@ crate::prim! {
             Ok(FileStream(fp))
         })?;
         match stream {
-            Ok(stream) => ok(wrap(Handle::File(Arc::new(stream)))),
+            Ok(stream) => {
+                if matches!(mode, 0 | 3) && let Some(reads) = &mut rt.io.reads {
+                    reads.push(std::fs::canonicalize(&file).unwrap_or(file));
+                }
+                ok(wrap(Handle::File(Arc::new(stream))))
+            }
             Err(error) => fail(io_error(error, Some(path))),
         }
     }
