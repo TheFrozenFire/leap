@@ -189,7 +189,17 @@ impl Meta {
             && let Some(c) = self.xcache_get(k)
         {
             self.synth.cache.insert(key, c.clone());
-            return self.trace_cached(ty, c);
+            let plain = matches!(&c, Some(a) if a.num_mvars == 0 && a.lparams.is_empty());
+            let result = self.trace_cached(ty, c)?;
+            // The answer stands for the search another declaration made, whose `applyAbstractResult?` checked it:
+            // that assigns the universe metavariables of the local instances' types the result fixes.
+            if plain
+                && let Some(res) = result
+                && self.instance_check_may_assign(res)
+            {
+                self.check(res)?;
+            }
+            return Ok(result);
         }
         self.trace_leaf(Class::Cache, |_| crate::md!["new: ", ty]);
         let searches = self.synth.searches;
