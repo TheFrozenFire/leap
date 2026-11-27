@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# leap-refresh.sh OUT PREVIOUS PRODUCER: leap's complete toolchain set (deps/leap) for this checkout, inside a remote-run
-# job. PREVIOUS is a complete toolchain set (Lean core, then LeapMeta), PRODUCER a revision whose leap-elab runs on it: its
-# LeapMeta.lean is PREVIOUS's (the runtime's pairing check, `Leap.sourceText`) and its loader reads complete sets. Builds
+# leap-refresh.sh OUT PREVIOUS: leap's complete toolchain set (deps/leap) for this checkout, inside a remote-run job.
+# PREVIOUS is a complete toolchain set (Lean core, then LeapMeta) and its producer-revision a revision whose leap-elab
+# runs on it: its LeapMeta.lean is PREVIOUS's (the runtime's pairing check, `Leap.sourceText`) and its loader reads
+# complete sets. Builds
 # PRODUCER's leap-elab in a worktree of its own under /tmp and its native library for PREVIOUS; with it, on PREVIOUS
 # (LEAP_TOOLCHAIN), this checkout's LeapMeta over PREVIOUS's Lean core (dependencies.py's leapmeta part, --producer);
 # then this checkout's leap-elab builds its native library from the new set, the pairing a later refresh relies on. OUT
 # gets the part's directory (OUT/leapmeta: set, summary.json, statuses), OUT/native.log, and the set's tags:
-# leapmeta-revision (this checkout's HEAD, the producer of the next refresh) and leapmeta-source (the SHA-256 of
-# LeapMeta.lean, which the pairing check compares). Exits nonzero when a step fails or a LeapMeta module is not
+# leapmeta-revision and producer-revision (both this checkout's HEAD: its leap-elab runs on the set, the next refresh's
+# producer) and leapmeta-source (the SHA-256 of LeapMeta.lean, which the pairing check compares). Exits nonzero when a step fails or a LeapMeta module is not
 # compatible; bench/remote/leap-publish.sh publishes OUT/leapmeta/set as deps/leap.
 set -euo pipefail
-out=$1 previous=$2 producer=$3
+out=$1 previous=$2
+producer=$(cat "$previous/producer-revision")
 tree=$(git rev-parse --show-toplevel) p=/tmp/leap-producer
 mkdir -p "$out"
 # PREVIOUS's Lean core: the set without its LeapMeta modules, over PREVIOUS's store.
@@ -35,4 +37,5 @@ if not (s.get('complete') and s.get('compatibleOnOwnImports') == s.get('expected
 PY
 (cd "$tree/elab" && LEAP_TOOLCHAIN=$out/leapmeta/set ./native.sh target/release/leap-elab) > "$out/native.log" 2>&1
 git -C "$tree" rev-parse HEAD > "$out/leapmeta/set/leapmeta-revision"
+cp "$out/leapmeta/set/leapmeta-revision" "$out/leapmeta/set/producer-revision"
 sha256sum "$tree/elab/lean-meta/LeapMeta.lean" | cut -d' ' -f1 > "$out/leapmeta/set/leapmeta-source"
