@@ -58,7 +58,7 @@ impl<C: Core> Elab<C> {
             // `realizeConst` adds it in a context of its own: the declaration's name generator does not move.
             let idx = self.aux_name_idx;
             self.branch_decls.insert(name);
-            self.push_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone }, None, None);
+            self.push_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_, partial: false, kernel_replacement: None, all: crate::env::Block::Alone }, None, None);
             self.aux_name_idx = idx;
         } else {
             self.publish_realized_const(c, exported)?;

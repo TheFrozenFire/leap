@@ -247,6 +247,14 @@ impl BuildKernel {
     /// until the module ends, for an environment restored to before the batch (Lean code may retry with other
     /// declarations of the same names). A refused batch leaves nothing installed.
     pub fn check_tentative(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const], mutual: bool) -> Result<(), String> {
+        self.check_tentative_with_prefix(st, env, pending, &[], candidates, mutual)
+    }
+
+    /// A tentative check with an additional, uninstalled prefix from the caller's term elaboration.
+    pub fn check_tentative_with_prefix(
+        &mut self, st: &Store, env: &Env, pending: &[&Const], prefix: &[&Const],
+        candidates: &[&Const], mutual: bool,
+    ) -> Result<(), String> {
         let mutual = mutual.then_some(candidates.len());
         match self {
             Self::Background(w) => {
@@ -258,6 +266,7 @@ impl BuildKernel {
                 let forms = w.kernel_forms(env, &pending);
                 let pending: Vec<&Const> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
                 let mut batch = w.kept.unchecked(&pending, env);
+                batch.extend_from_slice(prefix);
                 batch.extend_from_slice(candidates);
                 if batch.is_empty() {
                     return Ok(());
@@ -271,6 +280,7 @@ impl BuildKernel {
             #[cfg(test)]
             Self::Local(k) => {
                 let mut batch = pending.to_vec();
+                batch.extend_from_slice(prefix);
                 batch.extend_from_slice(candidates);
                 validate(k, st, &batch, mutual)
             }

@@ -11,6 +11,7 @@ mod compiler_worker;
 mod diagnostics;
 mod do_handlers;
 mod env;
+pub(super) use env::State as PreliminaryConstant;
 mod frame;
 mod image_index;
 mod externs;
@@ -4629,6 +4630,11 @@ impl<C: Core> Elab<C> {
         let text = kernel_exception::decl_term_text(rt, 3, c.name, term, opts.0).map_err(crate::meta::Ex::trap)?;
         let info = env::preliminary_constant(rt, c).map_err(crate::meta::Ex::trap)?;
         Ok(Some((text, info)))
+    }
+
+    pub(super) fn preliminary_decl_info(&mut self, c: &crate::env::Const) -> R<env::State> {
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
+        env::preliminary_constant(&mut meta.rt, c).map_err(crate::meta::Ex::trap)
     }
 
     pub(super) fn retain_preliminary_decl(&mut self, n: Name, info: env::State, exported: crate::modules::Exported) -> R<()> {

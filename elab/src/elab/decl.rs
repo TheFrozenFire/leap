@@ -123,6 +123,8 @@ pub struct AuxDecl {
     pub unsafe_: bool,
     /// A definition of Lean's `DefinitionSafety.partial` (a `partial` definition's `_unsafe_rec`).
     pub partial: bool,
+    /// The synchronous kernel's checked axiom when elaboration keeps the refused constant.
+    pub kernel_replacement: Option<Box<crate::env::Const>>,
     /// The mutual block (Lean's `all`).
     pub all: crate::env::Block,
 }
@@ -272,7 +274,15 @@ impl<C: Core> Elab<C> {
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }
-        self.add_preliminary_aux(d.constant(), d.exported);
+        let c = d.constant();
+        let st = self.m.st_ref();
+        if let Some(axiom) = &d.kernel_replacement
+            && std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e))
+        {
+            self.m.add_aux((**axiom).clone(), d.exported);
+        } else {
+            self.add_preliminary_aux(c, d.exported);
+        }
         self.aux_decls.push(d);
     }
 
@@ -280,7 +290,7 @@ impl<C: Core> Elab<C> {
     /// declaration retains its original terms for `addDecl` and its diagnostic.
     pub(super) fn add_preliminary_aux(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported) {
         let st = self.m.st_ref();
-        if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e)) {
+        if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
             c = self.provisional_malformed_const(&c).0;
         }
         self.m.add_aux(c, exported);
@@ -451,12 +461,53 @@ impl<C: Core> Elab<C> {
         self.add_term_info(&stx, e, None, Some(crate::meta::Ctx(0)), super::info_tree::Elaborator::Anonymous, false);
     }
 
+    /// Check a synchronous `addDecl` from term elaboration in the kernel's tentative environment.
+    pub(super) fn check_staged_aux(&mut self, cs: &[&crate::env::Const], mutual: bool) -> R<()> {
+        let by_name: rustc_hash::FxHashMap<_, _> =
+            self.aux_decls.iter().enumerate().map(|(i, d)| (d.name, i)).collect();
+        let mut reached = rustc_hash::FxHashSet::default();
+        let mut todo: Vec<_> = cs.iter().flat_map(|c| std::iter::once(c.ty).chain(c.value())).collect();
+        while let Some(e) = todo.pop() {
+            self.m.st_ref().find_const(e, &mut |name| {
+                if let Some(&i) = by_name.get(&name) && reached.insert(i) {
+                    let d = &self.aux_decls[i];
+                    if let Some(axiom) = &d.kernel_replacement {
+                        todo.push(axiom.ty);
+                    } else {
+                        todo.push(d.ty);
+                        if d.kind != AuxKind::Axiom {
+                            todo.push(d.value);
+                        }
+                    }
+                }
+                false
+            });
+        }
+        let mut reached: Vec<_> = reached.into_iter().collect();
+        reached.sort_unstable();
+        let prefix: Vec<_> = reached.into_iter().map(|i| {
+            let d = &self.aux_decls[i];
+            d.kernel_replacement.as_deref().cloned().unwrap_or_else(|| d.constant())
+        }).collect();
+        let prefix: Vec<_> = prefix.iter().collect();
+        self.m.check_staged_declaration_batch(&prefix, cs, mutual)
+    }
+
     /// Lean's `addAsAxiom` after the kernel refused a declaration: for a single definition or theorem a safe axiom at
     /// its type (`at_type`), else `axiom n : sorryAx.{1} Prop true` for the first of its names (`Declaration.getNames`)
     /// the kernel accepts one for. The accepted axiom, checked as a tentative layer.
     pub(crate) fn add_as_axiom(&mut self, names: &[Name], at_type: Option<crate::env::Const>) -> Option<crate::env::Const> {
+        self.add_as_axiom_with(names, at_type, |me, a| me.m.check_declarations(&[a]).is_ok())
+    }
+
+    pub(super) fn add_as_axiom_with(
+        &mut self,
+        names: &[Name],
+        at_type: Option<crate::env::Const>,
+        mut check: impl FnMut(&mut Self, &crate::env::Const) -> bool,
+    ) -> Option<crate::env::Const> {
         use crate::env::{Const, Kind};
-        if let Some(a) = at_type.filter(|a| self.m.check_declarations(&[a]).is_ok()) {
+        if let Some(a) = at_type.filter(|a| check(self, a)) {
             return Some(a);
         }
         let st = self.m.st();
@@ -468,7 +519,7 @@ impl<C: Core> Elab<C> {
         let tt = st.cnst(tt, &[]);
         let ty = st.apps(f, &[prop, tt]);
         names.iter().map(|&name| Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false })
-            .find(|a| self.m.check_declarations(&[a]).is_ok())
+            .find(|a| check(self, a))
     }
 
     /// `addAsAxiom` for a rejected mutual declaration with no preliminary constant.
@@ -498,16 +549,21 @@ impl<C: Core> Elab<C> {
         if decls.len() == 1 {
             let (c, export) = decls.into_iter().next().expect("one declaration");
             self.publish_lean_const(c, export)?;
-            let ty = self.m.st().persist(axiom.ty).expect("the persistent segment is full");
-            let last = self.effects.consts.iter().rposition(|c| c.name == axiom.name).expect("the published declaration's entry");
-            let axiom = Const { ty, ..axiom };
-            self.effects.consts[last] = axiom.clone();
-            self.m.kernel_holds(axiom);
-            self.refused_consts.push(name);
+            self.keep_refused_kernel_form(axiom);
         } else {
             self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
         }
         Ok(Some(name))
+    }
+
+    /// The kernel and the module artifact use the axiom after refusal. The elaborator retains its constant.
+    pub(super) fn keep_refused_kernel_form(&mut self, mut axiom: crate::env::Const) {
+        axiom.ty = self.m.st().persist(axiom.ty).expect("the persistent segment is full");
+        let name = axiom.name;
+        let published = self.effects.consts.iter_mut().rfind(|c| c.name == name).expect("the published declaration's entry");
+        *published = axiom.clone();
+        self.m.kernel_holds(axiom);
+        self.refused_consts.push(name);
     }
 
     /// Whether a declaration would be exposed in this scope, without an explicit attribute.
