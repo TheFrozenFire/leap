@@ -181,6 +181,7 @@ pub(super) struct InductiveBlock {
     pub structure_parameters: StructureParameters,
     pub constants: Vec<Const>,
     pub structures: Vec<(Name, StructureState)>,
+    pub section_lctx: crate::meta::Ctx,
 }
 
 pub(super) struct ResolutionOrder {
@@ -282,6 +283,7 @@ impl<C: Core> Elab<C> {
     fn elab_inductive_headers_and_constructors(
         &mut self, views: &[IndView], vars: &[Var], var_fvars: Vec<Expr>, unsafe_: bool,
     ) -> R<InductiveBlock> {
+        let section_lctx = self.m.lctx();
         let scope_level_count = self.level_names.len();
         let mut member_levels = Vec::with_capacity(views.len());
         for view in views {
@@ -563,7 +565,7 @@ impl<C: Core> Elab<C> {
         let mut parameters = used;
         parameters.extend(param_ids);
         let structure_parameters = StructureParameters { parameters, inductives: ind_ids, constants: ks };
-        Ok(InductiveBlock { constants: out, structures, structure_parameters })
+        Ok(InductiveBlock { constants: out, structures, structure_parameters, section_lctx })
     }
 
     /// Lean's `typelessBinder?` + `elabParamInfoUpdates` (`MutualInductive.lean:430-468`):

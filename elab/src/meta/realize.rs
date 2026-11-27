@@ -118,7 +118,7 @@ impl Meta {
 
     /// Restore lookup tables, open overlays, and the pending kernel queue to this checkpoint.
     pub fn restore_environment(&mut self, saved: &Checkpoint) -> bool {
-        self.aux.truncate(saved.aux);
+        self.truncate_aux(saved.aux);
         let (mut dropped, mut retracted) = (Vec::new(), Vec::new());
         if !crate::shared::Shared::ptr_eq(&self.kernel_pending, &saved.pending) {
             if let Some(kernel) = self.kernel.as_mut() {

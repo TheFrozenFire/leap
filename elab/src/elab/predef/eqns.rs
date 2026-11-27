@@ -114,6 +114,19 @@ impl<C: Core> Elab<C> {
         Ok(r)
     }
 
+    /// Each equation proof starts in its owner's realization environment. An unfolding lemma realized on
+    /// demand by the caller is available through the memo, and its snapshot must be reported on this branch.
+    fn unfold_eqn_for_proof(&mut self, owner: Name) -> R<Option<Name>> {
+        let name = self.eq_like_name(owner, "eq_def");
+        if self.memoized_realization(name).is_some() && let Some(decl) = self.m.find(name).cloned() {
+            self.note_replay(name);
+            self.warn_if_realization_uses_sorry(&decl)?;
+            Ok(Some(name))
+        } else {
+            self.unfold_eqn_for(owner, false)
+        }
+    }
+
     /// `getConstUnfoldEqnFor?`: the constant equality whose application at each
     /// argument is the pointwise unfolding equation.
     pub(in crate::elab) fn const_unfold_eqn_for(&mut self, c: Name) -> R<Option<Name>> {
@@ -548,7 +561,9 @@ impl<C: Core> Elab<C> {
             let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
             self.with_equation_options(c, |me| me.without_tactic_hygiene(|me| {
                 let value = me.eqn_realization_value(|me| {
-                    me.in_equation_view(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)))
+                    me.with_aux_name_base(n, |me| {
+                        me.in_equation_view(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)))
+                    })
                 })?;
                 let (ty, value) = me.finish_eqn_proof(ty, value)?;
                 me.publish_equation(c, n, lparams.clone(), ty, value)
@@ -571,7 +586,7 @@ impl<C: Core> Elab<C> {
                 let (head, args) = self.m.st_ref().app_args(lhs);
                 let E::Const(c, us) = self.m.st_ref().get(head) else { return err("unfoldLHS: expected a constant on the left") };
                 if c != owner { return err("unfoldLHS: unexpected left-hand side"); }
-                let next = if let Some(unfold) = self.unfold_eqn_for(c, false)? {
+                let next = if let Some(unfold) = self.unfold_eqn_for_proof(c)? {
                     let thm = self.m.st().cnst_l(unfold, us);
                     let h = self.m.st().apps(thm, &args);
                     let ht = self.m.infer(h)?;
