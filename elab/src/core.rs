@@ -223,6 +223,8 @@ pub trait Core: 'static {
     fn exit_smart_unfolding(&mut self, saved: Option<Box<crate::meta::SmartUnfoldingSaved>>);
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction;
     fn cfg_mut(&mut self) -> &mut Cfg;
+    /// Whether the trace class `class` is on.
+    fn trace_enabled(&self, class: crate::meta::trace::Class) -> bool;
     /// `Meta::trace_open`.
     fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize>;
     /// `Meta::trace_close`.
@@ -1003,6 +1005,9 @@ impl Core for Meta {
     }
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction {
         &mut self.reduction_diagnostics
+    }
+    fn trace_enabled(&self, class: crate::meta::trace::Class) -> bool {
+        Meta::trace_enabled(self, class)
     }
     fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize> {
         Meta::trace_open(self, class)
