@@ -1337,7 +1337,8 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     }).collect();
     let (mut names, mut consts) = (Vec::new(), Vec::new());
     for n in rt.elab().m.module_constants(m, private) {
-        if let Some(c) = constant_info(&mut rt.host, n) {
+        let info = if private { constant_info_in::<C, true>(&mut rt.host, n) } else { constant_info(&mut rt.host, n) };
+        if let Some(c) = info {
             inc(c);
             consts.push(c);
             names.push(lean_name(&mut rt.host, n));
@@ -1547,17 +1548,22 @@ fn definition_safety(c: &crate::env::Const) -> u8 {
 /// The `ConstantInfo` of the module's constant `n` as the constant index has it. A Lean environment's view of the
 /// module's constants is its own (its bindings), not the engine's for the native work running (`Meta::branch_view`).
 fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
+    constant_info_in::<C, false>(h, n)
+}
+
+fn constant_info_in<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> Option<O> {
     let viewing = h.elab_held().m.suspend_branch_view();
-    let o = indexed_constant_info(h, n);
+    let o = indexed_constant_info::<C, KERNEL>(h, n);
     h.elab_held().m.resume_branch_view(viewing);
     o
 }
 
-fn indexed_constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
+fn indexed_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> Option<O> {
     // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
+    let find: fn(&C, Name) -> Option<&Const> = if KERNEL { C::find_kernel } else { C::find };
     let (imported, version) = {
         let m = &h.elab_held().m;
-        let c = m.find(n)?;
+        let c = find(m, n)?;
         let imported = m.env().get_indexed(n).and_then(|(i, original)| {
             (std::ptr::eq(c, original) || (matches!(c.kind, Kind::Axiom) && c.ty == original.ty
                 && c.lparams == original.lparams && c.unsafe_ == original.unsafe_))
@@ -1575,7 +1581,7 @@ fn indexed_constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     if let Some(o) = cached {
         return Some(o);
     }
-    let c = h.elab_held().m.find(n)?.clone();
+    let c = find(&h.elab_held().m, n)?.clone();
     let o = encode_constant_info(h, &c);
     // A native constant's index identifies its immutable version. Auxiliary constants may contain handles
     // of the current declaration; their cache is released before those handles are invalidated.
@@ -2719,7 +2725,7 @@ fn retired_constant<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name, public: bool
         && let Some(forms) = binding.retired.get()
     {
         let m = &rt.elab().m;
-        if m.is_hidden(n) && m.find(n).is_none() { return Some(None); }
+        if m.is_hidden(n) && m.find_kernel(n).is_none() { return Some(None); }
         return Some(forms[public as usize].as_ref().map(|s| s.0));
     }
     // A constant of a discarded branch the environment saw.
@@ -2728,12 +2734,24 @@ fn retired_constant<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name, public: bool
     Some(forms[public as usize].as_ref().map(|s| s.0))
 }
 
+/// A saved environment can see an earlier installation of this name. Check that installation's visibility.
+fn kernel_only_binding<C: Core>(rt: &Rt<H<C>>, consts: O, n: Name) -> bool {
+    let m = &rt.host.elab_ref().m;
+    if !m.env().has_kernel_only() {
+        return false;
+    }
+    let map = unsafe { &*(external_data(consts) as *const Constants) };
+    let binding = map.bindings.get(&n.0).or_else(|| rt.host.exts.added_at.get(&n.0));
+    binding.and_then(|b| b.seen_by(&rt.host.exts.epochs, realize::epoch(map.epoch_scope)))
+        .and_then(|b| b.installation).is_some_and(|i| m.is_kernel_only(i as usize))
+}
+
 /// The constants `names` of a native branch at constants epoch `epoch` that the native elaborator discards (an
 /// `example`'s, which Lean elaborates without modifying the environment): the environments that saw the branch keep
 /// them, as they keep its records (`retire_rolled_back`). Runs while the branch's constants are still there.
 pub(super) fn retire_discarded<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], epoch: usize) -> R<()> {
     for &n in names {
-        let private = constant_info(&mut rt.host, n).map(State::retain);
+        let private = constant_info_in::<C, true>(&mut rt.host, n).map(State::retain);
         let public = public_constant(&mut rt.host, n).map(State::retain);
         if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(ci.0) }, Ref::scalar(0))?; }
         if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(ci.0) }, private.as_ref().map_or(Ref::scalar(0), |p| unsafe { Ref::from_raw(p.0) }))?; }
@@ -2817,6 +2835,11 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<C
     }
     let id = realize::scope(env);
     let consts = env_constants(env);
+    if unsafe { ctor_num_objs(env) } == 6 {
+        let value = constants_find(rt, consts, name)?;
+        read_grind_constant(rt, name, value.as_ref().map(|v| v.0));
+        return Ok((value, None));
+    }
     let public = exporting(env);
     let current = id == 0 || rt.host.exts.realizations.active() == id;
     let memo = (current && !is_scalar(name)).then(|| {
@@ -2837,7 +2860,8 @@ fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<C
         Some(v) => v.map(Constant::retain),
         None => {
             let value = realize::with_environment(rt, env, |rt| {
-                let value = if let Some(value) = retired_constant(rt, consts, n, public) { value }
+                let value = if kernel_only_binding(rt, consts, n) { None }
+                    else if let Some(value) = retired_constant(rt, consts, n, public) { value }
                     else if hidden(rt, env, n) { None }
                     else if public { public_constant(&mut rt.host, n) }
                     else { constant_info(&mut rt.host, n) };
@@ -3126,14 +3150,14 @@ lean_rt::prim! {
         let name = name.borrow().raw();
         let n = native_name(&mut rt.host, name);
         let checked = in_environments_view(rt, |rt| realize::with_environment(rt, env, |rt| {
-            if hidden(rt, env, n) || rt.elab().m.find(n).is_none() { return Ok(None); }
+            if hidden(rt, env, n) || rt.elab().m.find_kernel(n).is_none() { return Ok(None); }
             let replacement = rt.elab().m.checked_kernel_replacement(n).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))?;
             if let Some(c) = replacement {
                 return Ok(Some(c.map_or_else(|| bx(0), |c| some(encode_constant_info(&mut rt.host, &c)))));
             }
             let Some(i) = rt.elab().m.env().index_of(n) else { return Ok(None) };
             if !rt.host.exts.preliminary_consts.contains_key(&i) { return Ok(None); }
-            let c = rt.elab().m.find(n).unwrap().clone();
+            let c = rt.elab().m.find_kernel(n).unwrap().clone();
             Ok(Some(some(encode_constant_info(&mut rt.host, &c))))
         }))?;
         if let Some(checked) = checked { return Ok(unsafe { Obj::from_raw(checked) }); }
@@ -3283,7 +3307,7 @@ fn constant_at<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name) -> Option<O> {
     if rt.host.exts.hidden_at(consts, n) {
         return None;
     }
-    constant_info(&mut rt.host, n)
+    constant_info_in::<C, true>(&mut rt.host, n)
 }
 // `SMap.find? (m) (k)` and `SMap.find?' (m) (k)`, each specialization, on the engine's constant map.
 fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -3375,7 +3399,11 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
             scope: realize::scope(env), exporting: exporting(env) });
     }
     let n = native_name(&mut rt.host, name);
-    if let Some(value) = retired_constant(rt, env_constants(env), n, exporting(env)) {
+    let consts = env_constants(env);
+    if kernel_only_binding(rt, consts, n) {
+        return Ok(0);
+    }
+    if let Some(value) = retired_constant(rt, consts, n, exporting(env)) {
         return Ok(value.is_some() as u64);
     }
     if exporting(env) {
