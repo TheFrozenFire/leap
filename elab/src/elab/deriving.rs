@@ -1105,8 +1105,11 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let user = self.m.fdecl(self.m.fvar_id(x)).name;
-                let user = self.m.st().names.display(user);
-                let (a, b) = (self.ds_fresh(&user), self.ds_fresh(&format!("{user}'")));
+                let prime = self.m.st().names.append_after(user, "'");
+                let first_scope = self.fresh_macro_scope();
+                let second_scope = self.fresh_macro_scope();
+                let a = Syntax::ident(self.add_scope(user, first_scope));
+                let b = Syntax::ident(self.add_scope(prime, second_scope));
                 args1.push(a.clone());
                 args2.push(b.clone());
                 let xt = self.m.infer(x)?;

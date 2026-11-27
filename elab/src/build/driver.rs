@@ -233,7 +233,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
             is_module: d.is_module(),
         })
     }).collect();
-    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], images);
+    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], images, parser_bootstrap.is_some());
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;

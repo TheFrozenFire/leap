@@ -1358,7 +1358,7 @@ unsafe fn insert_field<K: super::phm::Keys<Any, Error = std::convert::Infallible
 
 /// `MetavarContext.assignExp` / `assignLevelMVarExp`: `field` (`eAssignment` or `lAssignment`) of `m` (owned) maps `id`
 /// (borrowed) to `value` (owned).
-fn assign_field(m: O, field: usize, id: O, value: O) -> O {
+pub(super) fn assign_field(m: O, field: usize, id: O, value: O) -> O {
     unsafe {
         let m = exclusive(m);
         inc(id);
@@ -1368,7 +1368,7 @@ fn assign_field(m: O, field: usize, id: O, value: O) -> O {
 }
 
 /// Insert the level declaration of `id` (borrowed) into `m` (owned) at its original depth and index.
-fn add_level_decl(m: O, id: O, depth: u32, index: usize) -> O {
+pub(super) fn add_level_decl(m: O, id: O, depth: u32, index: usize) -> O {
     unsafe {
         let m = exclusive(m);
         let decl = alloc_ctor(0, 2, 0);
@@ -1388,7 +1388,7 @@ fn num_scope_args(d: O) -> R<u32> {
     super::nat(unsafe { ctor_get(d, 5) }, "metavariable scope argument count out of range")
 }
 
-fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize, depth: u32, index: usize) -> O {
+pub(super) fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize, depth: u32, index: usize) -> O {
     unsafe {
         let m = exclusive(m);
         // `MetavarDecl`: userName, lctx, type, depth, localInstances, numScopeArgs, index; kind in the scalar area.
@@ -1510,18 +1510,10 @@ unsafe fn phm_added(old: O, new: O, out: &mut Vec<(O, O, Option<O>)>, removed: &
     out.extend(changes.into_iter().map(|(k, v, o)| (k.raw(), v.raw(), o.map(Ref::raw))));
 }
 
-/// Whether declaration `new`, of a name the engine knows, declares a metavariable anew rather than updating the
-/// one of `old` (the base context's): Lean code that resets its name generator (grind's `withFreshNGen`) reuses
-/// names of metavariables it dropped. `index` is the position of the declaration's `index` field.
-fn redeclared(old: Option<O>, new: O, index: usize) -> bool {
-    old.is_some_and(|o| unsafe { ctor_get(o, index) != ctor_get(new, index) })
-}
-
 /// Whether metavariable declaration `d` of engine metavariable `j` declares one of another type: a context
-/// that starts over from an earlier one and declares names again, with the same indices, can extend a version
-/// that holds the earlier declarations, or one that lacks them while the engine still has the names.
-fn retyped<C: Core>(rt: &mut Rt<MetaHost<C>>, j: u32, old: Option<O>, d: O, moved: &FxHashMap<Expr, Expr>) -> R<bool> {
-    if old.is_some_and(|o| unsafe { ctor_get(o, 2) == ctor_get(d, 2) }) {
+/// that starts over from an earlier one can reuse both a name and its declaration index.
+fn retyped<C: Core>(rt: &mut Rt<MetaHost<C>>, j: u32, old: O, d: O, moved: &FxHashMap<Expr, Expr>) -> R<bool> {
+    if unsafe { ctor_get(old, 2) == ctor_get(d, 2) } {
         return Ok(false);
     }
     let ctx = rt.elab().m.mdecl(j).lctx;
@@ -1828,14 +1820,15 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let before = rt.host.hs.mvar_of.get(&NameKey(k)).copied();
         let undeclared = before.is_some_and(|j| !rt.elab().m.mdecl(j).declared());
         if let Some(j) = before
+            && let Some(old) = old
             && !undeclared
-            && !redeclared(old, d, 6)
+            && unsafe { ctor_get(old, 6) == ctor_get(d, 6) }
             && !retyped(rt, j, old, d, &moved)?
         {
             let md = rt.elab().m.mdecl(j).clone();
-            let same_ctx = old.is_some_and(|prev| unsafe { ctor_get(prev, 1) == ctor_get(d, 1) });
+            let same_ctx = unsafe { ctor_get(old, 1) == ctor_get(d, 1) };
             let ctx = if same_ctx { md.lctx } else { to_ctx(rt, unsafe { ctor_get(d, 1) })? };
-            let ty = if ctx == md.lctx && old.is_some_and(|prev| unsafe { ctor_get(prev, 2) == ctor_get(d, 2) }) {
+            let ty = if ctx == md.lctx && unsafe { ctor_get(old, 2) == ctor_get(d, 2) } {
                 md.ty
             } else {
                 to_expr_moved(rt, ctx, unsafe { ctor_get(d, 2) }, &moved)?
@@ -1852,8 +1845,10 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         // of the engine's names (only the engine makes them; the type Lean has may be the engine's under other
         // assignments, from a context the engine wrote back to before), and the declaration the engine
         // metavariable was made for entering a context again (its `index`; a context Lean restored, as
-        // gcongr's `setMCtx`, then extended).
+        // gcongr's `setMCtx`, then extended). A new declaration must enter the write-back set, and any
+        // assignment of its name's previous binding stays with that binding.
         if let Some(j) = before
+            && (old.is_some() || (rt.elab().m.assignment(j).is_none() && rt.elab().m.delayed(j).is_none()))
             && (undeclared || rt.host.hs.generated_mvar_name(j, unsafe { Ref::from_raw(k) }) || rt.host.sync.expr_indices.get(j) == Some(lean_index))
         {
             let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
@@ -2015,7 +2010,7 @@ fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: O) -> R<()> {
 }
 
 /// `m` (consumed) with the counters `exprs` and `levels`.
-fn with_counters(m: O, exprs: usize, levels: usize) -> O {
+pub(super) fn with_counters(m: O, exprs: usize, levels: usize) -> O {
     unsafe {
         if nat_is(ctor_get(m, mctx::MVAR_COUNTER), exprs) && nat_is(ctor_get(m, mctx::LMVAR_COUNTER), levels) {
             return m;

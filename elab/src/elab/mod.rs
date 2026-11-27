@@ -527,6 +527,8 @@ pub struct Elab<C: Core> {
     pub marked_meta: rustc_hash::FxHashSet<Name>,
     /// The `extraModUses` entries `recordExtraModUseFromDecl` makes, by module, declaration, `isMeta` and the exporting
     /// view: they depend on the module's imports only.
+    /// `isBuiltinSimproc`'s answers: Lean's builtin simproc declarations, fixed once its initializers ran.
+    pub builtin_simprocs: rustc_hash::FxHashMap<Name, bool>,
     pub extra_mod_uses_of: rustc_hash::FxHashMap<(Name, Name, bool, bool), std::rc::Rc<[(Name, bool, bool)]>>,
     /// The handler declarations `expandEval` records for a tactic kind the native elaborator takes, by module, kind,
     /// the active namespaces' hash and whether a tactic (`lean_tactic_handler`).
@@ -602,6 +604,8 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// What each realization key made: `realizeConst`'s memoized result.
     pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, Realization>,
+    /// Native diagnostics produced while a realization is made, for reporting at each branch's request.
+    pub(in crate::elab) realization_warnings: Vec<Vec<Expr>>,
     /// Where the module's published constants stood when the proof of each theorem being elaborated on a branch of its
     /// own (`elabAsync`) began.
     pub(in crate::elab) proof_branch_starts: rustc_hash::FxHashMap<Name, usize>,
@@ -711,6 +715,22 @@ impl<C: Core> Elab<C> {
     /// Whether `a` is an attribute instance of the attribute named `n`: its name the first token of the attribute,
     /// an identifier's with its macro scopes erased (as Lean's `getAttrName` reads quotation-made attributes).
     pub(crate) fn attr_named(&self, a: &Syntax, n: &str) -> bool {
+        self.attr_name(a).is_some_and(|x| x == n)
+    }
+    /// The name `elabAttr` gives attribute instance `a`: a simple attribute's identifier with its macro scopes erased,
+    /// else the last component of the attribute syntax's kind.
+    pub(crate) fn elab_attr_name(&self, a: &Syntax) -> Option<String> {
+        let attr = a.arg(1);
+        let names = &self.m.st_ref().names;
+        if attr.kind() == self.k.attr_simple {
+            let x = attr.arg(0).ident_name()?;
+            return Some(names.display(names.erase_macro_scopes(x)).to_string());
+        }
+        names.last_str(attr.kind()).map(str::to_owned)
+    }
+    /// The name of attribute instance `a` (`getAttrName`): the first token of the attribute, an identifier's with its
+    /// macro scopes erased.
+    pub(crate) fn attr_name(&self, a: &Syntax) -> Option<String> {
         fn first_leaf(s: &Syntax) -> Option<Syntax> {
             if s.is_ident() || s.atom_val().is_some_and(|v| !v.is_empty()) {
                 return Some(s.clone());
@@ -718,18 +738,14 @@ impl<C: Core> Elab<C> {
             s.args().iter().find_map(first_leaf)
         }
         if a.kind() != self.k.attr_instance {
-            return false;
+            return None;
         }
-        match first_leaf(&a.arg(1)) {
-            Some(t) => match t.ident_name() {
-                Some(x) => {
-                    let names = &self.m.st_ref().names;
-                    names.display(names.erase_macro_scopes(x)) == n
-                }
-                None => t.head_token(&self.m.st_ref().names) == n,
-            },
-            None => false,
-        }
+        let t = first_leaf(&a.arg(1))?;
+        let names = &self.m.st_ref().names;
+        Some(match t.ident_name() {
+            Some(x) => names.display(names.erase_macro_scopes(x)).to_string(),
+            None => t.head_token(names),
+        })
     }
     pub fn set_exporting(&mut self, exporting: bool) {
         self.m.set_exporting(exporting);
@@ -847,6 +863,7 @@ impl<C: Core> Elab<C> {
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
+            builtin_simprocs: Default::default(),
             extra_mod_uses_of: Default::default(),
             lean_handlers: Default::default(),
             native_tactic_unhandled: false,
@@ -878,6 +895,7 @@ impl<C: Core> Elab<C> {
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
+            realization_warnings: Vec::new(),
             proof_branch_starts: Default::default(),
             proof_branches: Default::default(),
             realized_consts: Default::default(),
@@ -1389,7 +1407,7 @@ impl<C: Core> Elab<C> {
     fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, context: &SavedTermContext, kind: tactic::TacticKind) -> R<()> {
         self.with_saved_term_context(context, lctx, |me| {
             let auto_bound = me.auto_bound.take();
-            let r = me.with_ref(stx, |me| me.with_info_hole(id, |me| me.with_by_info(id, stx, |me| me.run_tactic(id, stx, kind))));
+            let r = me.with_ref(stx, |me| me.with_info_hole(id, |me| me.run_tactic(id, stx, kind)));
             me.auto_bound = auto_bound;
             r
         })
@@ -2717,6 +2735,7 @@ pub(in crate::elab) struct RealizationOwner {
 pub(in crate::elab) struct Realization {
     pub(in crate::elab) consts: std::rc::Rc<[Name]>,
     records: std::rc::Rc<command::TaggedEntries>,
+    pub(in crate::elab) warnings: std::rc::Rc<[Vec<Expr>]>,
 }
 
 /// Where the module's lists of constants, auxiliary declarations and records, and the replayed realizations, stood
@@ -2727,6 +2746,7 @@ pub(in crate::elab) struct RealizationStart {
     aux_decls: usize,
     records: usize,
     replayed: usize,
+    warnings: usize,
 }
 
 /// A realization's entries in the module's lists of constants, auxiliary declarations, auxiliary lemmas and matchers.
@@ -2749,7 +2769,7 @@ impl<C: Core> Elab<C> {
     /// The start of a realization, for `memoize_realization`.
     pub(in crate::elab) fn realization_start(&self) -> RealizationStart {
         RealizationStart { consts: self.effects.consts.len(), aux_decls: self.aux_decls.len(), records: self.effects.entries.len(),
-            replayed: self.replayed.len() }
+            replayed: self.replayed.len(), warnings: self.realization_warnings.len() }
     }
 
     /// The realization keyed on `key` made what the module's lists gained since `start`, with the constants of the
@@ -2761,8 +2781,15 @@ impl<C: Core> Elab<C> {
             .chain(self.aux_decls.get(start.aux_decls..).unwrap_or_default().iter().map(|d| d.name))
             .filter(|&n| seen.insert(n)).collect();
         let records = std::rc::Rc::new(self.effects.entries.since(start.records.min(self.effects.entries.len())));
+        let mut warnings: Vec<Vec<Expr>> = self.realization_warnings.get(start.warnings..).unwrap_or_default().to_vec();
+        for exprs in &mut warnings {
+            for e in exprs {
+                *e = self.m.st().persist(*e).expect("the persistent segment is full");
+            }
+        }
+        let warnings = warnings.into();
         self.realized_consts.extend(consts.iter().copied());
-        self.realized_by.insert(key, Realization { consts, records });
+        self.realized_by.insert(key, Realization { consts, records, warnings });
     }
 
     /// The realizations among the module's constants that the environment Lean code goes on with left (`held`): their

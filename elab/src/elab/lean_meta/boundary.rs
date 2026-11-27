@@ -5,6 +5,7 @@
 //! the `Core.State` reference and the world, and returns `EST.Out`. Before an engine call the engine takes the
 //! local context and transparency of `Meta.Context` and the metavariable context of `Meta.State`
 //! ([`state::sync`]); after it, what the engine added is written back into `Meta.State`.
+use crate::elab::Elab;
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{self, expr, level, tags, to_expr, to_level};
 use super::{MetaHost, owned, state, terms};
@@ -369,6 +370,13 @@ pub(super) fn core_recursion_depth(ctx: O) -> crate::core::RecursionDepth {
     }
 }
 
+/// The heartbeat budget of a Lean call (`Core.Context.Cold.initHeartbeats` and `maxHeartbeats`), which
+/// `withCurrHeartbeats` restarts, as [`crate::core::Core::replace_core_budget`] takes it.
+pub(super) fn core_heartbeat_budget(ctx: O) -> (u64, u64) {
+    let nat = |o| unsafe { Ref::from_raw(o).cast::<Nat>() }.to_machine().unwrap_or(u64::MAX);
+    unsafe { (nat(ctor_get(ctor_get(ctx, 0), 6)), nat(ctor_get(ctor_get(ctx, 0), 7))) }
+}
+
 /// Continue in an existing Core reader at the native caller's current recursion depth.
 pub(super) fn core_at_depth(ctx: O, depth: u32) -> O {
     let depth = bx(depth as usize);
@@ -700,7 +708,7 @@ pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         (ctor_get(cold, 10), ctor_get(cold, 7), ctor_get(cold, 6))
     };
     // `checkInterrupted`: a cancellation token that is set (`IO.CancelToken.setRef`).
-    if !is_scalar(cancel) && unsafe { *cell_val(ctor_get(ctor_get(cancel, 0), 1)) } != bx(0) {
+    if cancel_token_is_set(cancel) {
         return lean_throw(rt, "Leap.throwInterrupt", &[], &a[1..3]);
     }
     // `checkMaxHeartbeats`.
@@ -712,6 +720,16 @@ pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return lean_throw(rt, "Leap.throwHeartbeats", &[a[0], max as u64], &a[1..3]);
     }
     ok(bx(0))
+}
+
+/// Read the flag of an `Option IO.CancelToken`, including one shared with another Lean task.
+pub(super) fn cancel_token_is_set(cancel: O) -> bool {
+    if is_scalar(cancel) { return false; }
+    let cell = unsafe { ctor_get(ctor_get(cancel, 0), 1) };
+    let value = unsafe { read_ref(cell, false) };
+    let set = value != bx(0);
+    unsafe { dec(value); }
+    set
 }
 
 /// The exception Lean's `thrower` (`CoreM` or `MetaM`) makes, on the borrowed arguments, contexts and state references.
@@ -1638,10 +1656,19 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = entered_try!(rt, ms_ref, old, super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) }));
     let trees0 = rt.elab().info.trees.len();
+    // `evalTactic`'s `withRef` falls back to the caller's reference when the tactic has no position.
+    let outer_ref = if stx.head_pos().is_none() {
+        let core_ref = super::fun(rt, "Leap.coreReference");
+        let reference = entered_try!(rt, ms_ref, old, rt.call_borrowing(core_ref, &[a[7]]));
+        let reference = super::env::State(reference as O);
+        let reference = entered_try!(rt, ms_ref, old, super::syntax::of_lean(&mut rt.host, reference.0));
+        Some(std::mem::replace(&mut rt.elab().reference, reference))
+    } else { None };
     let recover = unsafe { *ctor_scalar(a[1] as O, 1, 0) != 0 };
     let outer_recover = std::mem::replace(&mut rt.elab().tactic_recover, recover);
     let r = super::term_reader::with_caller(rt, a[3] as O, a[7] as O, |rt| with_error_recovery(rt, a[3] as O, |rt|
         super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)))).and_then(|r| r);
+    if let Some(reference) = outer_ref { rt.elab().reference = reference; }
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O, a[8] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().tactic_recover = outer_recover;
     let r = entered_try!(rt, ms_ref, old, r);
@@ -1959,6 +1986,7 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
         MsgData::ExprDiff { before, lhs, between, rhs } => Obj::ctor(22, [
             Obj::string(before), expr(&mut rt.host, *lhs), Obj::string(between), expr(&mut rt.host, *rhs),
         ], 0),
+        MsgData::LevelList(ls) => Obj::ctor(23, [Obj::array(ls.iter().map(|&l| super::handles::level(&mut rt.host, l)))], 0),
     })
 }
 
@@ -2390,6 +2418,18 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let let_recs = if r.is_ok() { let_recs } else { Vec::new() };
     let mut roots: Vec<Expr> = r.as_ref().ok().copied().into_iter().collect();
+    // The trees handed to the caller name their terms' metavariables in its context, where they are read: with the
+    // assignments its later work makes, as Lean's own trees are.
+    {
+        let e = rt.elab();
+        let trees = std::mem::take(&mut e.info.trees);
+        let mut terms = Vec::new();
+        for t in trees.get(trees0..).unwrap_or_default() {
+            t.terms(&mut |g| e.m.st().mvar(g), &mut terms);
+        }
+        e.info.trees = trees;
+        roots.extend(terms.into_iter().filter(|&t| e.m.st_ref().ex.has_any_mvar(t)));
+    }
     for l in let_recs.iter().flatten() {
         let mvar = rt.elab().m.st().mvar(l.mvar);
         roots.extend([l.ty, l.val, mvar]);
@@ -2508,10 +2548,10 @@ fn postpone(b: u64) -> crate::elab::Postpone {
         _ => crate::elab::Postpone::Partial,
     }
 }
-/// The native synthesis loop on the pending synthetic metavariables of the term state, with the term, meta and
-/// core contexts and references `c` (borrowed) and the world: the native ones and those Lean code registered in it
-/// (`Leap.takePending`).
-fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::Postpone, ignore_stuck_tc: bool) -> R<u64> {
+/// Run synthesis on the current term state's pending metavariables, including those registered in Lean.
+fn synthesize_in<C: Core>(
+    rt: &mut Rt<H<C>>, c: &[u64], run: impl FnOnce(&mut Elab<C>) -> crate::meta::R<usize>,
+) -> R<u64> {
     let out = rt.call_borrowing(rt.host.fns.take_pending, c)? as O;
     if unsafe { tag(out) } != 0 {
         return Ok(out as u64);
@@ -2522,14 +2562,14 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     dec(out);
     let trees0 = rt.elab().info.trees.len();
     let r = r.and_then(|()| super::term_reader::with_caller(rt, c[0] as O, c[4] as O, |rt| with_error_recovery(rt, c[0] as O, |rt|
-        super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc))))).and_then(|r| r);
+        super::options::with_core(rt, c[4] as O, c[5] as O, run)))).and_then(|r| r);
     let r = r.and_then(|r| commit_command_aux(rt, c[4] as O, c[5] as O).map(|k| r.and_then(|x| k.map(|()| x))));
     rt.elab().ignore_tc_failures = outer_ignore;
     let r = entered_try!(rt, c[3] as O, old, r);
     leave(rt, c[3] as O, old, &[])?;
     hand_info_trees(rt, trees0, c[5] as O, c[3] as O)?;
     match r {
-        Ok(()) => ok(bx(0)),
+        Ok(value) => ok(bx(value)),
         Err(e) => ex_error(rt, e),
     }
 }
@@ -3335,7 +3375,9 @@ lean_rt::prim! {
     /// `Term.synthesizeSyntheticMVars (postpone) (ignoreStuckTC)` in `TermElabM`.
     fn synthesize[C: Core](rt: H<C>, mode: u8, ignore: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
         let args = [mode as u64, ignore as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
-        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, &args[2..], postpone(mode as u64), ignore & 1 != 0))
+        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, &args[2..], |e| {
+            e.synthesize_stuck_tc(postpone(mode as u64), ignore & 1 != 0).map(|()| 0)
+        }))
     }
 }
 
@@ -3343,7 +3385,19 @@ lean_rt::prim! {
     /// `Term.synthesizeSyntheticMVarsNoPostponing (ignoreStuckTC)` in `TermElabM`.
     fn synthesize_no_postponing[C: Core](rt: H<C>, ignore: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
         let args = [ignore as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
-        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, &args[1..], crate::elab::Postpone::No, ignore & 1 != 0))
+        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, &args[1..], |e| {
+            e.synthesize_stuck_tc(crate::elab::Postpone::No, ignore & 1 != 0).map(|()| 0)
+        }))
+    }
+}
+
+lean_rt::prim! {
+    /// `Term.synthesizeUsingDefault` uses the same pending list as `synthesizeSyntheticMVars`.
+    fn synthesize_using_default[C: Core](rt: H<C>, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        let args = [tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
+        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, args, |e| {
+            e.synthesize_using_default_pub().map(usize::from)
+        }))
     }
 }
 
@@ -3496,6 +3550,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Elab.Command.elabDeclaration", elab_declaration::<C>()),
         ("Lean.Elab.Term.synthesizeSyntheticMVars", synthesize::<C>()),
         ("Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing", synthesize_no_postponing::<C>()),
+        ("_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.synthesizeUsingDefault", synthesize_using_default::<C>()),
         ("Lean.Elab.Term.registerMVarErrorInfo", register_mvar_error_info::<C>()),
         ("Lean.Elab.Term.registerMVarErrorInfo._redArg", register_mvar_error_info_red::<C>()),
         ("Lean.Elab.Term.registerMVarArgName", register_mvar_arg_name::<C>()),

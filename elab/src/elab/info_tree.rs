@@ -36,8 +36,8 @@ pub enum Info {
     PartialTerm { elaborator: Elaborator, stx: Syntax, lctx: Ctx, expected: Option<Expr> },
     /// `CommandInfo`.
     Command { elaborator: Elaborator, stx: Syntax },
-    /// `TacticInfo`: the goals before and after the tactic (metavariables).
-    Tactic { elaborator: Elaborator, stx: Syntax, goals_before: Vec<u32>, goals_after: Vec<u32> },
+    /// `TacticInfo`: the goals and their contexts at both boundaries of the tactic.
+    Tactic { elaborator: Elaborator, stx: Syntax, before: TacticState, after: TacticState },
     /// `MacroExpansionInfo`.
     MacroExpansion { lctx: Ctx, stx: Syntax, output: Syntax },
     /// `CompletionInfo.fieldId` for a structure literal field.
@@ -66,6 +66,18 @@ pub enum Info {
     UnusedSimpArgs { stx: Syntax, mask: Vec<bool> },
     /// `Term.CoeExpansionTrace`: the instances unfolded when elaborating a coercion.
     CoeExpansion { stx: Syntax, declarations: Vec<Name> },
+}
+
+#[derive(Clone, Debug)]
+pub struct TacticState {
+    pub(crate) goals: Vec<u32>,
+    pub(super) version: crate::meta::projection::TacticVersion,
+}
+
+impl TacticState {
+    pub(super) fn capture(m: &mut impl Core, goals: Vec<u32>) -> Self {
+        Self { goals, version: m.tactic_version() }
+    }
 }
 
 /// `PartialContextInfo`.
@@ -127,6 +139,37 @@ impl Default for State {
 }
 
 impl Tree {
+    /// The terms the tree's nodes record and the goals of its tactic nodes, which name the metavariables Lean code
+    /// reads the tree with.
+    pub(crate) fn terms(&self, goal: &mut impl FnMut(u32) -> Expr, out: &mut Vec<Expr>) {
+        match self {
+            Tree::Context(c, t) => {
+                if let Context::AutoImplicit(xs) = c {
+                    out.extend(xs.iter().copied());
+                }
+                t.terms(goal, out);
+            }
+            Tree::Node(info, children) => {
+                match info {
+                    Info::Term { expected, expr, .. } => out.extend(std::iter::once(*expr).chain(*expected)),
+                    Info::PartialTerm { expected, .. } | Info::DotCompletion { expected, .. }
+                    | Info::IdCompletion { expected, .. } => out.extend(*expected),
+                    Info::DotTermCompletion { expr, expected, .. } => out.extend(std::iter::once(*expr).chain(*expected)),
+                    Info::Field { val, .. } => out.push(*val),
+                    Info::Body { value, .. } => out.extend(*value),
+                    Info::Tactic { before, after, .. } => {
+                        out.extend(before.goals.iter().chain(&after.goals).map(|&g| goal(g)));
+                    }
+                    _ => {}
+                }
+                for t in children {
+                    t.terms(goal, out);
+                }
+            }
+            Tree::Hole(_) | Tree::Lean(_) | Tree::Frozen(_) => {}
+        }
+    }
+
     /// `InfoTree.substitute`: holes replaced by the trees assigned to them.
     pub fn substitute(self, a: &InfoAssignment) -> Tree {
         match self {
@@ -197,6 +240,11 @@ impl<C: Core> Elab<C> {
         let r = f(self);
         let made = match &r {
             Ok(x) => mk(self, x),
+            // An elaborator that does not take the syntax leaves no node: Lean restores the state it began with.
+            Err(crate::meta::Ex::UnsupportedSyntax) => {
+                self.pop_info_frame();
+                return r;
+            }
             Err(_) => Made::Node(on_err(self)),
         };
         let children = self.pop_info_frame();
@@ -455,20 +503,6 @@ impl<C: Core> Elab<C> {
                 |_| Info::Body { stx: stx.clone(), value: None },
             )
         })
-    }
-
-    /// `runTactic`'s `withTacticInfoContext tacticCode`: the info node of the `by` block `stx` solving goal `m`.
-    pub(crate) fn with_by_info<T>(&mut self, m: u32, stx: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        if !self.info.enabled {
-            return f(self);
-        }
-        self.push_info_frame();
-        let r = f(self);
-        let after = if self.m.is_assigned(m) { Vec::new() } else { vec![m] };
-        let children = self.pop_info_frame();
-        let info = Info::Tactic { elaborator: Elaborator::Anonymous, stx: stx.clone(), goals_before: vec![m], goals_after: after };
-        self.info.trees.push(Tree::Node(info, children));
-        r
     }
 
     /// The trees recorded so far made Lean's, before the declaration whose terms they refer to ends, those of the

@@ -275,6 +275,11 @@ for a in "$@"; do
   prev=$a
 done
 exports="export REMOTE_SHARED_GENERATION=${generation:-none}"$'\n'
+# The kernel's Lean project builds through Lake's artifact cache of the VM (vm-setup.sh's ~/rk-lake), whoever calls.
+case $cwd in */kernel/verification/aeneas/lean | */kernel/verification/aeneas/lean/*)
+  exports+="export LAKE_ARTIFACT_CACHE=true LAKE_CACHE_DIR=/home/agent/.cache/rk-lake"$'\n'
+  vars=$(echo "$vars" | grep -vxE 'LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR' || true) ;;
+esac
 for v in $(echo "$vars" | sort -u); do
   [ -n "${!v+x}" ] && exports+="export $v=$(printf %q "${!v}")"$'\n'
 done
