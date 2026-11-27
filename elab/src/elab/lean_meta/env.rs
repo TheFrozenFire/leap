@@ -1998,15 +1998,25 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
     bind_constants(rt, names.iter().copied().map(|name| (name, true)), state_ref)
 }
 
-/// Lean code's state reference `state_ref` sees the constants `names` a memoized realization made (`realizeConst`'s
-/// replay): leaving that environment does not take them out of the module.
-pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) -> Option<usize> {
-    let epoch = bind_constants(rt, names.iter().copied().map(|name| (name, false)), state_ref);
-    // Realizations a left branch made are the module's again.
+/// Replay the constants and records of a memoized realization into the Lean caller's environment.
+pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) {
+    if names.is_empty() { return; }
+    let env = unsafe { ctor_get(*cell_val(state_ref), 0) };
+    let replays: Vec<_> = names.iter().copied().filter(|&n| {
+        rt.elab().realized_by.get(&n).is_some_and(|r| !r.records.is_empty())
+            && (rt.elab().held_realizations.contains_key(&n) || hidden(rt, env, n))
+    }).collect();
+    bind_constants(rt, names.iter().copied().map(|name| (name, false)), state_ref);
     for &n in names {
         rt.elab().restore_realization(n);
     }
-    epoch
+    if !replays.is_empty() {
+        let layer = super::layers::enter(rt);
+        for n in replays {
+            rt.elab().replay_realization_records(n);
+        }
+        super::layers::leave_into(rt, layer, state_ref);
+    }
 }
 
 /// The constants `names` of a memoized realization a native request found, in the Lean environment the native
@@ -2017,12 +2027,16 @@ pub(super) fn replayed_natively<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) {
         replayed_constants(rt, names, state);
         return;
     }
-    let epoch = rt.host.exts.epoch();
+    let epoch = rt.host.exts.current_epoch;
     let exts = &rt.host.exts;
     let unseen: Vec<Name> = names.iter().copied()
         .filter(|n| exts.added_at.get(&n.0).is_some_and(|b| !exts.sees_epoch(epoch, b.epoch))).collect();
     for &n in names {
+        let held = rt.elab().held_realizations.contains_key(&n);
         rt.elab().restore_realization(n);
+        if held {
+            rt.elab().replay_realization_records(n);
+        }
     }
     if unseen.is_empty() {
         return;
@@ -6513,6 +6527,7 @@ fn replace_cell(cell: O, value: O) {
 
 /// `realizeConst` with the arguments `a` (borrowed) but `realize`.
 fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
+    super::layers::prepare_caller(rt, a[6] as O)?;
     let view = super::enter_caller(rt, a[6] as O);
     let r = realize_const_body(rt, a, realize);
     super::leave_caller(rt, view);
@@ -6574,21 +6589,21 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         inc(state_or_context);
     }
     let start = rt.elab().realization_start();
-    // Its records are the module's, as its constants are.
-    let layer = rt.elab().m.enter_record_layer(crate::record::MODULE_LAYER);
+    let layer = super::layers::enter(rt);
     let r = rt.apply(realize.into_raw(), &args);
     let inner = unsafe { *cell_val(state) };
     let ended = rt.call_borrowing(end, &[outer.0 as u64, inner as u64, a[5], bx(0) as u64]);
     let r = match ended {
         Ok(s) => {
             replace_cell(state, s as O);
-            let task = rt.call_borrowing(snapshot, &[outer.0 as u64, s])? as O;
-            if !is_scalar(task) {
-                let t = unsafe { Ref::from_raw(ctor_get(task, 0)) }.to_owned();
-                rt.host.realization_snapshots.insert(n, t);
-            }
-            dec(task);
-            r
+            rt.call_borrowing(snapshot, &[outer.0 as u64, s]).and_then(|task| {
+                let task = State(task as O);
+                if !is_scalar(task.0) {
+                    let t = unsafe { Ref::from_raw(ctor_get(task.0, 0)) }.to_owned();
+                    rt.host.realization_snapshots.insert(n, t);
+                }
+                r
+            })
         }
         Err(e) => Err(e),
     };
@@ -6638,7 +6653,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         }
         Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
     })();
-    rt.elab().m.leave_record_layer(layer);
+    super::layers::leave_into(rt, layer, state);
     dec(env0);
     // The realization's constants and records, the metadata just taken among them, are its memo.
     if realized {

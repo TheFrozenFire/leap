@@ -62,9 +62,12 @@ pub type TaggedEntries = Vec<(crate::record::RecordLayer, crate::record::Record)
 
 impl Entries {
     pub fn push(&mut self, r: crate::record::Record) {
+        self.push_at(self.layer, r);
+    }
+    fn push_at(&mut self, layer: crate::record::RecordLayer, r: crate::record::Record) {
         self.records.push(r);
-        self.layers.push(self.layer);
-        self.used = true;
+        self.layers.push(layer);
+        self.used |= layer == self.layer;
     }
     /// Take records in `layer` from now on: the layer before and whether it had taken one, for `leave_layer`.
     pub fn enter_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
@@ -84,6 +87,7 @@ impl Entries {
         self.records.truncate(n);
         self.layers.truncate(n);
     }
+    pub fn clear(&mut self) { self.truncate(0); }
     pub fn contains(&self, r: &crate::record::Record) -> bool { self.records.contains(r) }
     pub fn iter(&self) -> std::slice::Iter<'_, crate::record::Record> { self.records.iter() }
     pub fn retain(&mut self, mut keep: impl FnMut(&crate::record::Record) -> bool) {
@@ -100,10 +104,10 @@ impl Entries {
         self.layers[n..].iter().copied().zip(self.records[n..].iter().cloned()).collect()
     }
     pub fn extend_tagged(&mut self, rs: &[(crate::record::RecordLayer, crate::record::Record)]) {
-        for (layer, r) in rs {
-            self.records.push(r.clone());
-            self.layers.push(*layer);
-        }
+        for (layer, r) in rs { self.push_at(*layer, r.clone()); }
+    }
+    pub fn split_off(&mut self, n: usize) -> TaggedEntries {
+        self.layers.split_off(n).into_iter().zip(self.records.split_off(n)).collect()
     }
     /// Drop the records of the layers `dropped` says Lean code dropped with their environments.
     pub fn drop_layers(&mut self, dropped: &impl Fn(crate::record::RecordLayer) -> bool) {
@@ -455,9 +459,15 @@ impl<C: Core> Elab<C> {
 
     /// Publish native metadata for constants the command has committed.
     pub(super) fn publish_pending_entries(&mut self) {
-        for rec in std::mem::take(&mut self.new_entries) {
-            self.m.add_logged_entry(&rec);
-            self.effects.entries.push(rec);
+        let entries = std::mem::take(&mut self.new_entries);
+        self.publish_entries(entries.layers.into_iter().zip(entries.records));
+    }
+
+    /// Take a queued record up natively in the layer that logged it.
+    pub(super) fn publish_entries(&mut self, entries: impl IntoIterator<Item = (crate::record::RecordLayer, crate::record::Record)>) {
+        for (layer, rec) in entries {
+            self.m.add_logged_entry(layer, &rec);
+            self.effects.entries.push_at(layer, rec);
         }
     }
 
@@ -680,7 +690,6 @@ impl<C: Core> Elab<C> {
         self.realization_warnings.clear();
         self.realized_consts.clear();
         self.held_realizations.clear();
-        self.held_records.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
@@ -2732,21 +2741,23 @@ impl<C: Core> Elab<C> {
     /// extension puts its entry in the environment it makes, and taken up natively when the command commits it
     /// (`publish_pending_entries`).
     pub(super) fn pend_entry(&mut self, rec: crate::record::Record) {
-        self.m.log_entry(&rec);
-        self.new_entries.push(rec);
+        let layer = self.m.log_entry(&rec);
+        self.new_entries.push_at(layer, rec);
     }
 
     /// Note an auxiliary declaration's matcher, sparse casesOn or reducibility registration, made in place (`r` holds
     /// what it replaced): undone with the declaration, and its record logged for Lean code at once.
     pub(super) fn note_aux_registration(&mut self, r: super::decl::AuxRestore) {
-        if let Some(rec) = self.aux_record(&r) {
-            self.m.log_entry(&rec);
-        }
-        self.aux_restore.push(r);
+        let layer = if let Some(rec) = self.aux_record(&r) {
+            self.m.log_entry(&rec)
+        } else {
+            self.m.local_entry_layer()
+        };
+        self.aux_restore.push((layer, r));
     }
 
     /// The record of the auxiliary registration `r` names, as it is now.
-    fn aux_record(&self, r: &super::decl::AuxRestore) -> Option<crate::record::Record> {
+    pub(super) fn aux_record(&self, r: &super::decl::AuxRestore) -> Option<crate::record::Record> {
         match *r {
             super::decl::AuxRestore::Matcher(n, _) => self.m.info().matchers.get(&n).map(|mi| self.matcher_record(n, mi)),
             super::decl::AuxRestore::Sparse(n, _) => self.m.info().sparse_cases_on.get(&n).map(|si| self.sparse_cases_on_record(n, si)),
@@ -2759,9 +2770,9 @@ impl<C: Core> Elab<C> {
     /// were made, are the command's.
     pub(super) fn commit_aux_info(&mut self) {
         // The auxiliary metadata stays in the module and is serialized with its declarations.
-        for r in std::mem::take(&mut self.aux_restore) {
+        for (layer, r) in std::mem::take(&mut self.aux_restore) {
             if let Some(rec) = self.aux_record(&r) {
-                self.new_entries.push(rec);
+                self.new_entries.push_at(layer, rec);
             }
         }
     }

@@ -333,12 +333,7 @@ impl<C: Core> Elab<C> {
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
         let start = self.realization_start();
-        // Its records are the module's, as its constants are: in the engine and among the command's effects.
-        let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
-        let entries_layer = self.effects.entries.enter_layer(crate::record::MODULE_LAYER);
         let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(key, realize)));
-        self.effects.entries.leave_layer(entries_layer);
-        self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
@@ -358,8 +353,8 @@ impl<C: Core> Elab<C> {
         }
         // The memoized realization replayed here: one a branch the environment left made is the module's again,
         // whether a Lean caller or the native elaborator asked.
-        for &n in replayed.iter().flat_map(|made| made.iter()) {
-            self.restore_realization(n);
+        if replayed.is_some() {
+            self.replay_realization_of(key);
         }
         r
     }

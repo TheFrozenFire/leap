@@ -208,20 +208,10 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     if let Err(x) = e.commit_aux_since(mark) {
         return Ok(Err(x));
     }
-    // Their records (`Match.Extension`, the sparse `casesOn` extensions, reducibility), logged when they were made, in
-    // force at once, in the layer of the constants' epoch.
+    // Their records are in force at once, in the layers that logged them.
     let recs = e.new_entries.split_off(queued);
-    let layer = super::layers::enter(rt);
-    let e = rt.elab();
-    for rec in recs {
-        e.m.add_logged_entry(&rec);
-        e.effects.entries.push(rec);
-    }
-    let layer = super::layers::leave(rt, layer);
-    let epoch = super::env::added_constants(rt, &names, core_ref).expect("an epoch for the auxiliary declarations");
-    if let Some(layer) = layer {
-        super::env::bind_record_layer_at(rt, layer, epoch);
-    }
+    e.publish_entries(recs);
+    super::env::added_constants(rt, &names, core_ref);
     if !super::file_build() { return Ok(Ok(())); }
     // A Lean caller can compile code using these constants before the command ends.
     let e = rt.elab();
