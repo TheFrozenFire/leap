@@ -75,7 +75,10 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     rt.host.runs += 1;
     let lmvars = rt.elab().m.num_lmvars() as u32;
     rt.host.run_lmvar_counts.push(lmvars);
-    let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
+    // Lean code names what it makes `_uniq.N`, as Lean's one `NameGenerator` does: each run from an index of its own,
+    // `RUN_NAMES` per run, which also tells the run that made a name (`handles::lmvar_order`).
+    let prefix = lean_rt::name::mk_name_str(bx(0), "_uniq");
+    let first_name = rt.host.runs * RUN_NAMES;
     let config_key = rt.elab().m.meta_config_key();
     let decl_name = {
         let n = rt.elab().decl_name;
@@ -125,7 +128,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         e.ignore_tc_failures, e.holes_as_synthetic_opaque];
     let env = super::env::environment(rt, module_n)?;
     let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
-        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
+        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, bx(first_name) as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
     args.push(super::term_reader::macro_stack(rt) as u64);
@@ -239,6 +242,8 @@ impl Drop for Owned {
 }
 
 /// `FrameSpec.env`, the environment a run starts in.
+/// The `_uniq` indices of each Lean run: run `R` names from `R * RUN_NAMES`.
+pub(super) const RUN_NAMES: usize = 1 << 32;
 pub(super) const SPEC_ENV: usize = 0;
 
 /// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees, postponed, diagnostics?, traces.
@@ -251,9 +256,8 @@ const OUT_DIAGNOSTICS: usize = 8;
 const OUT_TRACES: usize = 9;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
-pub(super) fn take_macro_scope(state: O) {
-    let next = unsafe { unbx(ctor_get(*cell_val(state), 1)) };
-    crate::elab::hygiene::advance_next_scope(next as u64);
+pub(super) fn take_macro_scope(state: O) -> R<()> {
+    super::advance_macro_scope(unsafe { ctor_get(*cell_val(state), 1) })
 }
 
 pub(super) fn give_macro_scope(state: O) {
@@ -285,12 +289,18 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O,
     let owned_out = Owned(out);
     let ran = |result| Ran { out: owned_out, result };
     unsafe {
-        crate::elab::hygiene::advance_next_scope(unbx(ctor_get(out, 3)) as u64);
+        super::advance_macro_scope(ctor_get(out, 3))?;
         super::env::frame_ended(rt, ctor_get(out, OUT_ENV));
         // What the frame added and dropped with its environment (`withoutModifyingEnv`, as `nativeEqTrue` does with
         // its auxiliary definition) leaves now, before a later kernel request makes it part of the module.
         if rt.host.exts.epoch() != epoch0 {
             super::forget_unseen(rt, epoch0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
+            let out_env = ctor_get(out, OUT_ENV);
+            let env = rt.host.core_state.get().map_or(out_env, |state| ctor_get(*cell_val(state), 0));
+            if super::env::engine_environment(env) {
+                let view = super::env::hidden_constants(rt, env);
+                rt.elab().m.engine().refresh_branch_view(view);
+            }
         }
         if super::file_build() && rt.host.realizing.is_empty() {
             let recs = super::take_up_environment(rt, env0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
@@ -322,12 +332,12 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex>
         let f = rt.host.fns.exception_info;
         let r = rt.call_borrowing(f, &[ex as u64, bx(0) as u64])? as O;
         let info = Owned(super::env::est_value(rt, r, "an exception")?);
-        let k = unbx(ctor_get(info.0, 0));
+        let k = super::nat::<u8>(ctor_get(info.0, 0), "exception kind out of range")?;
         let text = || str_ref(ctor_get(info.0, 1)).to_string();
         Ok(match k {
             // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
             0 | 8 => {
-                let reference = syntax::of_lean(&mut rt.host, ctor_get(ex, 0));
+                let reference = syntax::of_lean(&mut rt.host, ctor_get(ex, 0))?;
                 let data = super::StructuredMessage::thrown(rt, ctor_get(ex, 1))?;
                 Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
             }

@@ -38,7 +38,7 @@ pub fn main(args: &[String]) {
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     let mut modules = crate::modules::Modules::load(&snap, &mut m.st.names, &m.env);
     for k in layout.deps..layout.names.len() {
-        let name = m.st.names.of(&layout.names[k]);
+        let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
         let imports: Vec<(u32, bool, bool, bool)> =
             layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect();
         modules.add_module(name, &imports, true);
@@ -143,7 +143,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
             return r;
         }
     };
-    let name = e.m.st.names.of(m);
+    let name = crate::meta::discr::parse_name(&mut e.m.st.names, m);
     e.m.enter_module(name);
     let mut fe: Option<Frontend> = None;
     let mut parser_entries = Vec::new();

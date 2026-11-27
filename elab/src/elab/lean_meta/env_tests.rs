@@ -6,6 +6,20 @@ use crate::info::Info;
 use crate::modules::Exported;
 
 #[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn wide_inductive_parameter_counts_cannot_wrap() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+        for count in [1u128 << 32, 1u128 << 64] {
+            let count = Obj::of_big(num_bigint::BigInt::from(count)).erase();
+            let declaration = Obj::ctor(6, [Obj::scalar(0), count, Obj::scalar(0)], 1);
+            assert!(decode_inductive(&mut layer.rt, declaration.borrow().raw()).unwrap().is_none());
+        }
+    }).unwrap().join().unwrap();
+}
+
+#[test]
 fn persistent_registry_retains_its_source_and_tracks_replacements() {
     let descriptor = |index, value| mk(0, &[mk(0, &[bx(index)], 0), mk_string(value)], 0);
     let first = descriptor(4, "first");
@@ -688,4 +702,35 @@ fn check_replaced_descriptor() {
     log(rt, "DescriptorRecords.second");
     assert_eq!(holds(rt, env.0, "DescriptorRecords.second"), first);
     rt.host.set_test_elab(std::ptr::null_mut());
+}
+
+#[test]
+fn scope_catch_up_keeps_delimiter_changes_in_enclosing_scopes() {
+    use ScopeOp::{Activate, DelimitsLocal, Pop, Push};
+
+    let ops = [Push, DelimitsLocal(2), Pop, Push, Push, DelimitsLocal(2), Pop, Pop, Push, Activate(Name::ANON)];
+    let needed = pending_scope_ops(&ops);
+    assert!(matches!(needed.as_slice(), [Push, DelimitsLocal(2), Pop, Push, Activate(Name::ANON)]));
+
+    let needed = pending_scope_ops(&[Push, Push, DelimitsLocal(2), Pop]);
+    assert!(matches!(needed.as_slice(), [Push, Push, DelimitsLocal(2), Pop]));
+}
+
+#[test]
+fn frozen_import_layers_keep_the_planned_graph_while_adding_lane_views() {
+    let mut layers = ImportLayers::default();
+    let dependency = layers.extend(0, ImportSource::Image(1, false));
+    let inherited = layers.extend(dependency, ImportSource::Image(2, true));
+    layers.freeze();
+
+    assert_eq!(layers.extend(0, ImportSource::Image(1, false)), dependency);
+    assert_eq!(layers.extend(dependency, ImportSource::Image(2, true)), inherited);
+    let project = layers.extend(dependency, ImportSource::Entries(ModuleId(3), false));
+    let descendant = layers.extend(project, ImportSource::Image(4, false));
+    assert_eq!(layers.extend(project, ImportSource::Image(4, false)), descendant);
+    assert_eq!(*layers.node(project), (dependency, ImportSource::Entries(ModuleId(3), false)));
+    assert_eq!(*layers.node(descendant), (project, ImportSource::Image(4, false)));
+    assert!(!layers.is_project(inherited));
+    assert!(layers.is_project(project));
+    assert!(layers.is_project(descendant));
 }

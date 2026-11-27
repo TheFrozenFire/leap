@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # probe.sh SHA OUT PART[:MODULE,...]...: a focused run of commit SHA on a worker VM,
-# for bisect.py: SHA's elaborator (a plain release build for the one target, -Ctarget-cpu=x86-64-v3 as elab/build.sh,
-# without its profile-guided passes, which change instruction counts but not results) and meta-layer image, then each
+# for bisect.py: SHA's elaborator (the measure profile's build, fat LTO, for the one target, -Ctarget-cpu=x86-64-v3, as
+# validation builds it: no profile-guided passes) and meta-layer image, then each
 # validate-part.sh PART (a file build restricted to the MODULEs given, the fixture suite to the tests given). OUT gets the parts' results in validate.sh's
 # layout (passes.py reads them) and build.log; exits 3 when SHA does not build, 4 when the pinned generation of the
 # shared data has another export format than SHA's exporter writes (lib.sh's shared_format_check; nothing runs). The term part runs on a snapshot built
@@ -68,13 +68,16 @@ EOF
 }
 build "$tree" > "$out/build.log" 2>&1 || exit 3
 
-# Measure the reference's requested guard closures and full projects on this VM.
+# Measure the reference's requested guard closures and full projects on this VM, once per VM, generation and CPU
+# model (cache): a probe of the reference itself leaves its measurements there.
 reference=/home/agent/validate/probe-reference
 base_tree=/home/agent/validate/probe-base
-if [ -n "$performance_base" ] && [ "$performance_base" != "$sha" ]; then
+if [ -n "$performance_base" ]; then
   key=$(cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$REMOTE_DIR/probe.sh" | sha256sum | cut -d' ' -f1)
   cpu=$(vm_ssh "$id" "grep -m1 '^model name' /proc/cpuinfo" | sha256sum | cut -d' ' -f1)
   cache=$reference/$performance_base-$SHARED_PINNED-$cpu-$key
+fi
+if [ -n "$performance_base" ] && [ "$performance_base" != "$sha" ]; then
   need=false
   for part in ${measurements//,/ }; do
     if ! vm_ssh "$id" "test -s $cache/$(result_dir "$part")/status.jsonl"; then need=true; fi
@@ -102,12 +105,12 @@ if [ ! -s "$cache/$dest/status.jsonl" ]; then
   trap 'rm -r "$tmp"' EXIT
   "$partsh" "$tree" "$tmp" "$part" ${targets//,/ }
   mkdir -p "$cache/$dest"
-  cp "$tmp/$dest/"{memory.json,memory-samples.jsonl} "$cache/$dest/"
+  cp "$tmp/$dest/"{memory.json,memory-samples.jsonl,trace.jsonl} "$cache/$dest/"
   cp "$tmp/$dest/status.jsonl" "$cache/$dest/status.tmp"
   mv "$cache/$dest/status.tmp" "$cache/$dest/status.jsonl"
 fi
 mkdir -p "$out/reference/$dest"
-cp "$cache/$dest/"{status.jsonl,memory.json,memory-samples.jsonl} "$out/reference/$dest/"
+cp "$cache/$dest/"{status.jsonl,memory.json,memory-samples.jsonl,trace.jsonl} "$out/reference/$dest/"
 EOF
   done
 fi
@@ -148,7 +151,9 @@ done
 if [ -n "$performance_base" ] && [ "$performance_base" = "$sha" ]; then
   for part in ${measurements//,/ }; do
     dest=$(result_dir "$part")
-    vm_ssh "$id" "mkdir -p $vout/reference/$dest; cp $vout/$dest/{status.jsonl,memory.json,memory-samples.jsonl,trace.jsonl} $vout/reference/$dest/" || true
+    vm_ssh "$id" "mkdir -p $vout/reference/$dest; cp $vout/$dest/{status.jsonl,memory.json,memory-samples.jsonl,trace.jsonl} $vout/reference/$dest/ &&
+      { [ -s $cache/$dest/status.jsonl ] || { mkdir -p $cache/$dest && cp $vout/$dest/{memory.json,memory-samples.jsonl,trace.jsonl} $cache/$dest/ &&
+        cp $vout/$dest/status.jsonl $cache/$dest/status.tmp && mv $cache/$dest/status.tmp $cache/$dest/status.jsonl; }; }" || true
   done
 fi
 native_objects_put "$id" /home/agent/validate/.native-marker-probe

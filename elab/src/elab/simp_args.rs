@@ -73,12 +73,30 @@ impl<C: Core> Elab<C> {
                     && fs.is_empty()
                 {
                     let id = self.m.fvar_id(x);
-                    if self.m.fdecl(id).val.is_some() {
-                        ctx.index_zeta_set.insert(id);
+                    if self.m.fdecl(id).val.is_some() && ctx.index_zeta_set.insert(id) {
+                        ctx.zeta_delta_args.push(id);
                     }
                 }
             }
         }
+        let zeta = if ctx.index_zeta_set.is_empty() {
+            None
+        } else {
+            let tracking = self.m.enter_zeta_tracking();
+            let (on, _) = self.m.zeta_delta_config();
+            let delta = self.m.enter_zeta_delta(on, ctx.index_zeta_set.clone());
+            Some((tracking, delta))
+        };
+        let result = self.elab_simp_args_core(ctx, items, erase_local, kind, ignore_star, lean_sets, lean_listed);
+        if let Some((tracking, delta)) = zeta {
+            self.m.exit_zeta_delta(delta);
+            self.m.exit_zeta_tracking(tracking);
+        }
+        result
+    }
+
+    fn elab_simp_args_core(&mut self, ctx: &mut SimpCtx, items: &[Syntax], erase_local: bool, kind: SimpKind, ignore_star: bool,
+        lean_sets: &mut Vec<Name>, lean_listed: &mut Vec<(Name, bool)>) -> R<Vec<(Syntax, SimpArgResult)>> {
         let mut star = false;
         let mut args = Vec::with_capacity(items.len());
         for it in items {
@@ -145,6 +163,7 @@ impl<C: Core> Elab<C> {
                 SimpArgResult::Star | SimpArgResult::None => {}
             }
         }
+        ctx.init_used_zeta_delta.extend(ctx.zeta_delta_args.iter().copied().filter(|&x| self.m.zeta_tracked_contains(x)));
         if star {
             // `applyStarArg`: `getPropHyps`, those erased skipped.
             for x in self.local_hyps() {
@@ -257,7 +276,10 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        // `resolveExt`.
+        // `resolveExt`: `getSimpExtension?` records the simp set's extension as a `meta` dependency.
+        if let Some(ext) = self.lean_simp_extension_name(plain)? {
+            self.record_extra_mod_use_from_decl(ext, true)?;
+        }
         if self.m.simp_set(plain).is_some() || self.lean_meta_simp_ext_registered(plain)? {
             return Ok(ResolveSimpId::Ext(plain));
         }

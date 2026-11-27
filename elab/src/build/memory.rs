@@ -16,8 +16,10 @@ use std::time::{Duration, Instant};
 pub(super) const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const FILE_PSS_INTERVAL: Duration = Duration::from_secs(2);
 /// A walk of `smaps_rollup` takes at most 1/FILE_PSS_COST of the sampler's time per process: an 8 GiB worker's walk
-/// takes long enough that a fixed interval would cost a large share of a core.
-const FILE_PSS_COST: u32 = 50;
+/// takes long enough that a fixed interval would cost a large share of a core, and in a lanes build each lane's process
+/// is walked by two samplers (the zygote's and its own), seventeen processes in all, holding each one's memory-map lock
+/// while it walks. File-backed memory changes slowly; the anonymous part is read at every sample.
+const FILE_PSS_COST: u32 = 400;
 
 /// Each process's file-backed and shared PSS in bytes, when it was read, and how long until it is read again.
 type FilePss = FxHashMap<u32, (u64, Instant, Duration)>;

@@ -197,6 +197,11 @@ impl<C: Core> Elab<C> {
         let r = f(self);
         let made = match &r {
             Ok(x) => mk(self, x),
+            // An elaborator that does not take the syntax leaves no node: Lean restores the state it began with.
+            Err(crate::meta::Ex::UnsupportedSyntax) => {
+                self.pop_info_frame();
+                return r;
+            }
             Err(_) => Made::Node(on_err(self)),
         };
         let children = self.pop_info_frame();
@@ -309,6 +314,15 @@ impl<C: Core> Elab<C> {
         let (stx, output) = (stx.clone(), output.clone());
         self.term_reader.expansions.push_back((stx.clone(), output.clone()));
         let r = self.with_info_tree_context(f, |me, cs| Tree::Node(Info::MacroExpansion { lctx: me.m.lctx(), stx, output }, cs));
+        self.term_reader.expansions.pop_back();
+        r
+    }
+
+    /// `withMacroExpansion`'s macro stack entry alone, for a macro the native elaborator takes as the term it expands
+    /// to.
+    pub(crate) fn with_macro_stack_entry<T>(&mut self, stx: &Syntax, output: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.term_reader.expansions.push_back((stx.clone(), output.clone()));
+        let r = f(self);
         self.term_reader.expansions.pop_back();
         r
     }

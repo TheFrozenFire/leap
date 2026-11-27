@@ -17,7 +17,42 @@ pub enum Red {
     InstanceReducible,
 }
 
+impl Red {
+    pub(crate) fn from_record(status: &str) -> Self {
+        match status {
+            "reducible" => Self::Reducible,
+            "irreducible" => Self::Irreducible,
+            "implicitReducible" => Self::ImplicitReducible,
+            "instanceReducible" => Self::InstanceReducible,
+            _ => Self::Semireducible,
+        }
+    }
+}
+
 type RedIndex = SharedMap<Name, Vec<(u32, Red)>>;
+
+#[derive(Clone, Copy, Debug)]
+pub enum RedScopeChange {
+    Open(Name),
+    Local(Name, Red),
+}
+
+/// A lexical change to the extra reducibility extension, after its first `after` registrations.
+#[derive(Clone, Debug)]
+pub struct RedScopeEvent {
+    pub after: usize,
+    pub change: RedScopeChange,
+}
+
+pub type RedScope = std::rc::Rc<Vec<RedScopeEvent>>;
+
+/// A persistent entry in `reducibilityExtraExt`.
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct RedExtra {
+    scope: Option<Name>,
+    name: Name,
+    status: Red,
+}
 
 /// Imported reducibility entries share one source index. A view retains its visible sources and local overrides.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -25,6 +60,11 @@ pub struct Reducibility {
     entries: SharedMap<Name, Option<Red>>,
     imported: RedIndex,
     sources: crate::shared::Shared<Vec<u64>>,
+    extra: im::Vector<RedExtra>,
+    #[serde(skip)]
+    scope: RedScope,
+    #[serde(skip)]
+    overrides: SharedMap<Name, Red>,
     #[serde(skip, default = "red_memo")]
     memo: [std::cell::Cell<Option<(Name, Red)>>; 64],
     /// Equal versions are the same statuses: every change, and every copy read back, takes a version never used
@@ -43,18 +83,94 @@ fn red_memo() -> [std::cell::Cell<Option<(Name, Red)>>; 64] {
 }
 
 impl Default for Reducibility {
-    fn default() -> Self { Self { entries: SharedMap::default(), imported: RedIndex::default(), sources: Default::default(), memo: red_memo(), version: red_version() } }
+    fn default() -> Self {
+        Self { entries: SharedMap::default(), imported: RedIndex::default(), sources: Default::default(),
+            extra: Default::default(), scope: Default::default(), overrides: SharedMap::default(),
+            memo: red_memo(), version: red_version() }
+    }
 }
 
 impl Clone for Reducibility {
-    fn clone(&self) -> Self { Self { entries: self.entries.clone(), imported: self.imported.clone(), sources: self.sources.clone(), memo: red_memo(), version: self.version } }
+    fn clone(&self) -> Self {
+        Self { entries: self.entries.clone(), imported: self.imported.clone(), sources: self.sources.clone(),
+            extra: self.extra.clone(), scope: self.scope.clone(), overrides: self.overrides.clone(),
+            memo: red_memo(), version: self.version }
+    }
 }
 
 impl Reducibility {
     pub fn same_view(&self, other: &Self) -> bool {
         self.entries.ptr_eq(&other.entries) && self.imported.ptr_eq(&other.imported)
             && crate::shared::Shared::ptr_eq(&self.sources, &other.sources)
+            && self.overrides.ptr_eq(&other.overrides)
     }
+    pub fn extra_len(&self) -> usize { self.extra.len() }
+
+    pub(crate) fn add_extra(&mut self, scope: Option<Name>, name: Name, status: Red) {
+        self.extra.push_back(RedExtra { scope, name, status });
+        self.rebuild_overrides();
+    }
+
+    /// Install the local state of `reducibilityExtraExt` in the current lexical scope.
+    pub(crate) fn set_scope(&mut self, scope: &RedScope) -> bool {
+        if std::rc::Rc::ptr_eq(&self.scope, scope) {
+            return false;
+        }
+        self.scope.clone_from(scope);
+        self.rebuild_overrides()
+    }
+
+    fn rebuild_overrides(&mut self) -> bool {
+        let mut overrides = SharedMap::default();
+        if self.scope.is_empty() {
+            return self.replace_overrides(overrides);
+        }
+        if self.extra.is_empty() {
+            for event in self.scope.iter() {
+                if let RedScopeChange::Local(name, status) = event.change {
+                    overrides.insert(name, status);
+                }
+            }
+            return self.replace_overrides(overrides);
+        }
+        let mut active = FxHashSet::default();
+        let mut cursor = 0;
+        let mut add_through = |end, active: &FxHashSet<Name>, overrides: &mut SharedMap<Name, Red>| {
+            while cursor < end {
+                let entry = self.extra[cursor];
+                if entry.scope.is_none_or(|ns| active.contains(&ns)) {
+                    overrides.insert(entry.name, entry.status);
+                }
+                cursor += 1;
+            }
+        };
+        for event in self.scope.iter() {
+            let after = event.after.min(self.extra.len());
+            add_through(after, &active, &mut overrides);
+            match event.change {
+                RedScopeChange::Open(ns) if active.insert(ns) => {
+                    for entry in self.extra.iter().take(after).filter(|e| e.scope == Some(ns)) {
+                        overrides.insert(entry.name, entry.status);
+                    }
+                }
+                RedScopeChange::Open(_) => {}
+                RedScopeChange::Local(name, status) => { overrides.insert(name, status); }
+            }
+        }
+        add_through(self.extra.len(), &active, &mut overrides);
+        self.replace_overrides(overrides)
+    }
+
+    fn replace_overrides(&mut self, overrides: SharedMap<Name, Red>) -> bool {
+        if self.overrides == overrides {
+            return false;
+        }
+        self.overrides = overrides;
+        for slot in &self.memo { slot.set(None); }
+        self.changed();
+        true
+    }
+
     /// The version of these statuses (see the field).
     pub fn version(&self) -> u64 { self.version }
     fn changed(&mut self) { self.version = red_version(); }
@@ -62,7 +178,7 @@ impl Reducibility {
     fn lookup(&self, n: Name) -> Red {
         let memo = &self.memo[Self::slot(n)];
         if let Some((key, value)) = memo.get() && key == n { return value; }
-        let value = self.get(&n).copied().unwrap_or(Red::Semireducible);
+        let value = self.overrides.get(&n).or_else(|| self.get(&n)).copied().unwrap_or(Red::Semireducible);
         memo.set(Some((n, value)));
         value
     }
@@ -91,6 +207,9 @@ impl Reducibility {
         self.entries.clear();
         self.imported.clear();
         self.sources = Default::default();
+        self.extra.clear();
+        self.scope = Default::default();
+        self.overrides.clear();
         for slot in &self.memo { slot.set(None); }
         self.changed();
     }
@@ -943,6 +1062,7 @@ pub struct SimprocEntry {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum Added {
     Red(Name, Red),
+    ScopedRed { name: Name, status: Red, scope: Name },
     DefaultInstance { class: Name, inst: Name, prio: u32 },
     CustomEliminator { induction: bool, types: Vec<Name>, elim: Name },
     Ext(ExtEntry),
@@ -1058,6 +1178,9 @@ pub struct Info {
     /// The additional import dependencies each module recorded (Lean's `extraModUses`, whose state a module starts
     /// empty): the module that recorded it, the dependency's module, whether exported and whether `meta`.
     pub extra_mod_uses: crate::shared::Shared<FxHashSet<(u32, Name, bool, bool)>>,
+    /// The attributes each module gave declarations of other modules (Lean's `indirectModUseExt` entries): the
+    /// module, the declaration and the attribute.
+    pub indirect_mod_uses: crate::shared::Shared<FxHashSet<(u32, Name, String)>>,
     /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
     /// eliminator by whether it is for `induction` and the head constants of the targets' types,
     /// later entries replacing earlier ones. Scoped entries are left out.
@@ -1544,6 +1667,34 @@ impl Info {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_reducibility_follows_entry_and_activation_order() {
+        let mut red = Reducibility::default();
+        let (n, ns) = (Name(1), Name(2));
+        red.insert(n, Red::Irreducible);
+        let open = RedScopeEvent { after: 0, change: RedScopeChange::Open(ns) };
+        red.set_scope(&std::rc::Rc::new(vec![open.clone()]));
+        assert_eq!(red.lookup(n), Red::Irreducible);
+        red.add_extra(Some(ns), n, Red::Semireducible);
+        assert_eq!(red.lookup(n), Red::Semireducible);
+
+        let local = RedScopeEvent { after: 1, change: RedScopeChange::Local(n, Red::Reducible) };
+        let section = std::rc::Rc::new(vec![open, local]);
+        red.set_scope(&section);
+        assert_eq!(red.lookup(n), Red::Reducible);
+        red.insert(n, Red::ImplicitReducible);
+        red.add_extra(None, n, Red::ImplicitReducible);
+        assert_eq!(red.lookup(n), Red::ImplicitReducible);
+
+        red.set_scope(&Default::default());
+        assert_eq!(red.lookup(n), Red::ImplicitReducible);
+        let open_again = RedScopeEvent { after: 2, change: RedScopeChange::Open(ns) };
+        red.set_scope(&std::rc::Rc::new(vec![open_again]));
+        assert_eq!(red.lookup(n), Red::Semireducible);
+        red.set_scope(&Default::default());
+        assert_eq!(red.lookup(n), Red::ImplicitReducible);
+    }
 
     #[test]
     fn namespace_index_retains_order_and_isolates_environment_branches() {

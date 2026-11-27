@@ -193,7 +193,7 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let expected_free = expected.is_none_or(|t| {
             let t = self.m.instantiate_mvars(t);
-            !self.depends_on(t, x)
+            !self.expr_depends_on(t, x)
         });
         let can_clear = expected_free && !self.m.ctx_fvars(lctx).into_iter().any(|y| y != x && self.decl_depends_on(y, x));
         if !can_clear {
@@ -1080,11 +1080,12 @@ impl<C: Core> Elab<C> {
         let mt = self.m.instantiate_mvars(mt);
         let (h, _) = self.m.st_ref().app_args(mt);
         let mt2 = if matches!(self.m.st_ref().get(h), E::MVar(_)) { self.m.new_type_mvar() } else { mt };
-        // `withToClear`.
+        // `withToClear`: a variable the alternative's type may depend on stays (`dependsOn`, through an unassigned
+        // metavariable's context too).
         let lctx = self.m.lctx();
         let mut drop = Vec::new();
         for &x in to_clear.iter().rev() {
-            if self.depends_on(mt2, x) {
+            if self.expr_depends_on(mt2, x) {
                 continue;
             }
             let others = self.m.ctx_fvars(lctx);

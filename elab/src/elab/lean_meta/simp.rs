@@ -55,7 +55,7 @@ fn congr_view<C: Core>(rt: &mut Rt<H<C>>, state: env::State) -> R<CongrView> {
     let f = super::fun(rt, "Leap.simpCongrEntries");
     let entries = env::State(rt.call_borrowing(f, &[state.0 as u64])? as O);
     let entries: Ref<'_, CongrEntries> = unsafe { Ref::from_raw(entries.0).cast() };
-    let to_u32 = |n: Ref<'_, Nat>| nat_value(n.raw()).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
+    let to_u32 = |n: Ref<'_, Nat>| n.to_machine::<u32>().unwrap_or(u32::MAX);
     let mut view = FxHashMap::default();
     for pair in entries.iter() {
         let head = super::syntax::native_name_ref(&mut rt.host, pair.fst());
@@ -214,32 +214,30 @@ impl Hash for TreeKey {
                     let value = ctor_get(literal, 0);
                     let string = !is_scalar(value) && tag(value) == STRING;
                     string.hash(state);
-                    if string { str_bytes(value).hash(state); } else { nat_value(value).hash(state); }
+                    if string { str_bytes(value).hash(state); } else { nat_value::<u64>(value).hash(state); }
                 }
                 3 | 4 => {
                     NameKey(ctor_get(k, 0)).hash(state);
-                    nat_value(ctor_get(k, 1)).hash(state);
+                    nat_value::<u64>(ctor_get(k, 1)).hash(state);
                 }
                 _ => {
                     NameKey(ctor_get(k, 0)).hash(state);
-                    nat_value(ctor_get(k, 1)).hash(state);
-                    nat_value(ctor_get(k, 2)).hash(state);
+                    nat_value::<u64>(ctor_get(k, 1)).hash(state);
+                    nat_value::<u64>(ctor_get(k, 2)).hash(state);
                 }
             }
         }
     }
 }
 
-/// A `Nat` object's value, when it fits `u64`.
-fn nat_value(o: O) -> Option<u64> {
-    if is_scalar(o) {
-        return Some(unbx(o) as u64);
-    }
-    u64::try_from(unsafe { mpz_value(o) }).ok()
+/// A `Nat` object's value, when it fits the destination.
+fn nat_value<T: TryFrom<u64>>(o: O) -> Option<T> {
+    unsafe { Ref::from_raw(o).cast::<lean_rt::view::Nat>() }.to_machine()
 }
 
 fn nat_eq(a: O, b: O) -> bool {
-    a == b || nat_value(a) == nat_value(b)
+    let (a, b) = unsafe { (Ref::from_raw(a).cast::<lean_rt::view::Nat>(), Ref::from_raw(b).cast()) };
+    a.eq(b)
 }
 
 fn lit_eq(a: O, b: O) -> bool {
@@ -340,17 +338,17 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, sext: O, env: O) -> R<Option<env::St
 }
 
 /// The value of the `IO.Ref` constant `n`.
-fn ref_const<C: Core>(rt: &mut Rt<H<C>>, n: &str) -> R<O> {
+fn ref_const<C: Core>(rt: &mut Rt<H<C>>, n: &str) -> R<env::State> {
     let Some(f) = rt.find_str(n) else { return trap(format!("no constant {n}")) };
     let r = rt.call(f, &[])? as O;
-    Ok(unsafe { *cell_val(r) })
+    Ok(env::State::reference_value(r))
 }
 
 /// The built states of the extensions in the `IO.Ref (Std.HashMap Name ScopedEnvExtension)` constant `map`.
 fn bases<C: Core>(rt: &mut Rt<H<C>>, map: &str, env: O) -> R<Vec<(O, env::State)>> {
     let m = ref_const(rt, map)?;
     let mut v = Vec::new();
-    for (n, ext) in unsafe { hashmap_entries(m) } {
+    for (n, ext) in unsafe { hashmap_entries(m.0) } {
         if let Some(s) = scoped_state(rt, ext, env)? {
             v.push((n, s));
         }
@@ -434,7 +432,7 @@ macro_rules! simp_config_scalars {
 }
 
 fn read_config(raw: O) -> SimpCfg {
-    let nat = |i| nat_value(unsafe { ctor_get(raw, i) }).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
+    let nat = |i| nat_value(unsafe { ctor_get(raw, i) }).unwrap_or(u32::MAX);
     let mut cfg = SimpCfg {
         max_steps: nat(0),
         max_discharge_depth: nat(1),
@@ -442,7 +440,7 @@ fn read_config(raw: O) -> SimpCfg {
         max_suggestions: unsafe {
             let value = ctor_get(raw, 2);
             (!is_scalar(value)).then(|| {
-                nat_value(ctor_get(value, 0)).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX)
+                nat_value(ctor_get(value, 0)).unwrap_or(u32::MAX)
             })
         },
         ..Default::default()
@@ -538,7 +536,7 @@ fn native_key<C: Core>(rt: &mut Rt<H<C>>, k: O) -> Result<Key, String> {
                 _ => Key::Arrow,
             });
         }
-        let n = |o: O| nat_value(o).and_then(|n| u32::try_from(n).ok()).ok_or("key arity".to_string());
+        let n = |o: O| nat_value(o).ok_or("key arity".to_string());
         Ok(match tag(k) {
             2 => {
                 let l = ctor_get(k, 0);
@@ -621,7 +619,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         }
         for th in added {
             let (prio, post, origin, lps, proof) = unsafe { (ctor_get(th, 3), *ctor_scalar(th, 5, 0) != 0, ctor_get(th, 4), ctor_get(th, 1), ctor_get(th, 2)) };
-            let Some(prio) = nat_value(prio).and_then(|p| u32::try_from(p).ok()) else {
+            let Some(prio) = nat_value(prio) else {
                 return unmapped("a theorem priority beyond u32");
             };
             if unsafe { tag(origin) } == 0 {
@@ -683,17 +681,22 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             }
         }
     }
-    // `zetaDeltaSet`: `let` variables to unfold.
+    // The caller's `zetaDeltaSet` and the let variables unfolded when it prepared the context.
     let mut zd = Vec::new();
     unsafe { tree_keys(ctor_get(lctx_ctx, 2), &mut zd) };
     for x in zd {
         match rt.host.hs.fvar_of.get(&NameKey(x)) {
             Some(&id) => {
                 ctx.unfold_fvars.insert(id);
+                ctx.index_zeta_set.insert(id);
+                ctx.zeta_delta_args.push(id);
             }
             None => return unmapped("an unknown zetaDelta variable"),
         }
     }
+    let mut used = Vec::new();
+    unsafe { tree_keys(ctor_get(lctx_ctx, 3), &mut used) };
+    ctx.init_used_zeta_delta.extend(used.into_iter().filter_map(|x| rt.host.hs.fvar_of.get(&NameKey(x)).copied()));
     ctx.congr_view = Some(congr_view(rt, env::State::retain(unsafe { ctor_get(lctx_ctx, 7) })).map_err(tr)?);
     // Simprocs: the default set turns the native ones on; the Lean ones the native simp does not run are called
     // back.
@@ -924,7 +927,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     state::run_entered(rt, run);
     let t = crate::instr::count();
     m.ctx.steps = nat_value(unsafe { ctor_get(a[2] as O, 4) })
-        .and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
+        .unwrap_or(u32::MAX);
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
     let outer_core = rt.host.core_state.replace(Some(a[7] as O));
     // In the caller's options (`diagnostics` decides what the run counts).
@@ -1116,7 +1119,11 @@ fn install_mapped_theorems<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped) -> crate:
 fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
     // The linter checks theorem construction, which the caller has already done.
     let check_rfl = std::mem::replace(&mut rt.elab().m.opts_mut().simp_rfl_check_transparency, false);
+    let tracking = (!m.ctx.index_zeta_set.is_empty()).then(|| rt.elab().m.enter_zeta_tracking());
     let installed = install_mapped_theorems(rt, m);
+    if let Some(tracking) = tracking {
+        m.ctx.init_used_zeta_delta.extend(rt.elab().m.exit_zeta_tracking(tracking));
+    }
     rt.elab().m.opts_mut().simp_rfl_check_transparency = check_rfl;
     installed?;
     let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) })
@@ -1511,7 +1518,7 @@ impl<C: Core> Elab<C> {
         let r = (|| -> R<crate::meta::R<bool>> {
             for map in ["Lean.Meta.simpExtensionMapRef", "Lean.Meta.Simp.simprocExtensionMapRef"] {
                 let m = ref_const(rt, map)?;
-                for (k, _) in unsafe { hashmap_entries(m) } {
+                for (k, _) in unsafe { hashmap_entries(m.0) } {
                     if native_name(&mut rt.host, k) == n {
                         return Ok(Ok(true));
                     }
@@ -1521,6 +1528,20 @@ impl<C: Core> Elab<C> {
         })();
         drop(meta);
         engine::<C, _>(r)
+    }
+
+    /// The extension's name of simp set `n` (Lean's `getSimpExtension?`), when one is registered.
+    pub(crate) fn lean_simp_extension_name(&mut self, n: Name) -> crate::meta::R<Option<Name>> {
+        let Some(mut meta) = super::Meta::enter(self) else { return Ok(None) };
+        let rt = &mut meta.rt;
+        let r = (|| -> R<Option<Name>> {
+            let f = rt.find_str("Leap.simpExtensionName?").expect("Leap.simpExtensionName?");
+            let ln = super::syntax::lean_name(&mut rt.host, n);
+            let o = super::env::call_io(rt, f, &[ln as u64, bx(0) as u64], "a simp set's extension")?;
+            Ok(if is_scalar(o) { None } else { Some(native_name(&mut rt.host, unsafe { ctor_get(o, 0) })) })
+        })();
+        drop(meta);
+        r.map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
     /// Whether `n` is a simproc (Lean's `Simp.isSimproc`): a declaration with simproc keys, of the module or an

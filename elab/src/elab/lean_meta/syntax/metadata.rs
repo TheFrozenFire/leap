@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
     h: &mut MetaHost<C>,
     stx: O,
-) -> SyntaxValue {
+) -> R<SyntaxValue> {
     fn name<C: Core>(h: &mut MetaHost<C>, n: O) -> SyntaxName {
         let n = native_name(h, n);
         SyntaxName::capture(&h.elab_held().m.st_ref().names, n)
@@ -18,7 +18,7 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
         indexes: &mut FxHashMap<O, usize>,
         sources: &mut Vec<Rc<str>>,
         current: &Option<(O, Rc<str>)>,
-    ) -> Substring {
+    ) -> R<Substring> {
         unsafe {
             let text = ctor_get(o, 0);
             let source = *indexes.entry(text).or_insert_with(|| {
@@ -28,11 +28,11 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
                 };
                 intern_source(sources, &string)
             });
-            Substring {
+            Ok(Substring {
                 source,
-                start: unbx(ctor_get(o, 1)),
-                end: unbx(ctor_get(o, 2)),
-            }
+                start: super::super::nat(ctor_get(o, 1), "syntax position out of range")?,
+                end: super::super::nat(ctor_get(o, 2), "syntax position out of range")?,
+            })
         }
     }
     fn tree<C: Core>(
@@ -41,9 +41,10 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
         indexes: &mut FxHashMap<O, usize>,
         sources: &mut Vec<Rc<str>>,
         current: &Option<(O, Rc<str>)>,
-    ) -> Tree {
+    ) -> R<Tree> {
+        let at = |o| super::super::nat(o, "syntax position out of range");
         if is_scalar(o) {
-            return Tree::Missing;
+            return Ok(Tree::Missing);
         }
         unsafe {
             let info = ctor_get(o, 0);
@@ -51,19 +52,19 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
                 Source::None
             } else if tag(info) == 0 {
                 Source::Original(
-                    span(ctor_get(info, 0), indexes, sources, current),
-                    unbx(ctor_get(info, 1)),
-                    span(ctor_get(info, 2), indexes, sources, current),
-                    unbx(ctor_get(info, 3)),
+                    span(ctor_get(info, 0), indexes, sources, current)?,
+                    at(ctor_get(info, 1))?,
+                    span(ctor_get(info, 2), indexes, sources, current)?,
+                    at(ctor_get(info, 3))?,
                 )
             } else {
                 Source::Synthetic(
-                    unbx(ctor_get(info, 0)),
-                    unbx(ctor_get(info, 1)),
+                    super::synth_pos_of_lean(ctor_get(info, 0))? as usize,
+                    super::synth_pos_of_lean(ctor_get(info, 1))? as usize,
                     *ctor_scalar(info, 2, 0) != 0,
                 )
             };
-            match tag(o) {
+            Ok(match tag(o) {
                 1 => {
                     let args = ctor_get(o, 2);
                     Tree::Node(
@@ -71,7 +72,7 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
                         name(h, ctor_get(o, 1)),
                         (0..array_size(args))
                             .map(|i| tree(h, array_get(args, i), indexes, sources, current))
-                            .collect(),
+                            .collect::<R<_>>()?,
                     )
                 }
                 2 => Tree::Atom(info, str_ref(ctor_get(o, 1)).into()),
@@ -96,13 +97,13 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
                     }
                     Tree::Ident(
                         info,
-                        span(ctor_get(o, 1), indexes, sources, current),
+                        span(ctor_get(o, 1), indexes, sources, current)?,
                         name(h, ctor_get(o, 2)),
                         ps,
                     )
                 }
                 _ => unreachable!("Syntax constructor"),
-            }
+            })
         }
     }
     let mut indexes = FxHashMap::default();
@@ -113,8 +114,8 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
         .parser_view
         .as_ref()
         .map(|v| (source, v.src.clone()));
-    let tree = tree(h, stx, &mut indexes, &mut sources, &current);
-    SyntaxValue { sources, tree }
+    let tree = tree(h, stx, &mut indexes, &mut sources, &current)?;
+    Ok(SyntaxValue { sources, tree })
 }
 
 pub(in crate::elab::lean_meta) fn lean_metadata_syntax<C: Core>(
@@ -144,8 +145,8 @@ pub(in crate::elab::lean_meta) fn lean_metadata_syntax<C: Core>(
             ),
             Source::Synthetic(pos, end, canonical) => unsafe {
                 let o = alloc_ctor(1, 2, 1);
-                ctor_set(o, 0, bx(*pos));
-                ctor_set(o, 1, bx(*end));
+                ctor_set(o, 0, super::synth_pos_to_lean(*pos as u32));
+                ctor_set(o, 1, super::synth_pos_to_lean(*end as u32));
                 *ctor_scalar(o, 2, 0) = *canonical as u8;
                 o
             },

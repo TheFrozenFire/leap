@@ -36,8 +36,8 @@ What the numbers say:
 
 - **Lanes keep what they built and restored.** Each lane's private memory grows module after module and is never given back. Aeneas: 0.3 GiB per lane after the fork, 0.9 GiB at the end. CompStark: up to 2.4 GiB in the lanes that build its heavy modules. One process building all of Aeneas alone (one lane) grows from 0.67 to 2.0 GiB and peaks at 2.7 GiB. That is 1.35 GiB of retained per-module state over 270 modules, plus a heavy module's working set. Eight lanes retain 5.2 GiB: every lane restores the project modules it imports from the others into its own heap (66-400 modules per lane, 37-72 M instructions each).
 - **The lanes copy half the zygote's heap.** The zygote's heap is 0.41-0.52 GiB at the fork. Comparing page frames, each lane has written, and so copied, 0.15 GiB of it after 11 s and 0.22-0.23 GiB by the end: 1.8 GiB across 8 lanes. The page map cannot tell reference-count writes from the lane's other writes to imported state.
-- **A kernel worker's heap is its view of the dependency set, not its imports.** Each of the 8 workers holds 0.15-0.36 GiB. The kernel's own counters put project modules' rows at 2.5 MB, its NbE stores' live tables at under 1 MB, and decoded image pages at 33 MB. The views' per-declaration registry (354k owners and declaration rows, built when the bootstrap registry is read) is the next candidate; the rest is not accounted for yet.
-- **The kernel image is the largest mapping and is mostly resident.** Each worker has about 80% of it resident. The dependency set's terms are mapped in two forms: the kernel's image, almost fully touched, and the elaborator's snapshot, of which 15-30% is touched. The artifacts are about half touched. The term index is fully resident.
+- **A kernel worker's heap is not its imports.** Each of the 8 workers holds 0.15-0.36 GiB. The kernel's own counters put project modules' rows at 2.5 MB, its NbE stores at 2 MB, decoded image pages at 33 MB, decoded term-hint buckets at 25 MB and the views' registry at 10 MB; the base term index is read in place from the image.
+- **The kernel image's residency is readahead.** Readahead around the workers' scattered reads leaves about 80% of the image resident in each (the table's numbers); the workers map it for random access, and a worker then keeps 0.06 GiB of it. The elaborator's mapped files lose 0.2 GiB more the same way, but at 21% more wall time, so they keep their readahead. Of the rest, the dependency set's artifacts are about half touched and the term index fully.
 - **Stock pays per module, not per lane.** A lean process lives for one module. It maps its imports, builds its import tables and the module's state in its heap, and exits. Stock's peak is the sum of the modules running at one instant. At Aeneas's peak that is one process with 3.6 GiB.
 - **What demands pages.** Page faults in the one-lane Aeneas build with page returns disabled, so each page faults once at its first use (`faults.sh`, in a build whose allocator and term store return no pages):
 
@@ -98,29 +98,38 @@ A shared kernel for all lanes is (c) on the kernel side alone. It would need the
 
 ## Proposal
 
-(a) then (b) as a process per module, in steps that each land and are measured with the census:
+(a) then (b) as a process per module, in steps that each land and are measured with the census. What each step's measurements have shown so far:
 
-1. **Persistent imports** (the LLVM worker for the runtime, meta for the extension states). Mark the zygote's imported Lean objects persistent before the fork. The census's page-map comparison measures the copied pages with marking on and off.
-2. **The kernel's view of the dependency set, shared** (the kernel session's kernel-api worker, with build-speed). The views' per-declaration registry goes into the dependency set's kernel image as mapped tables, read in place as its name and declaration indexes already are. That leaves each worker with decoded pages and its own modules. The image's residency, 80% in every worker, is measured first: does loading touch it, or do the checks?
-3. **Import a lane's module by mapping its artifact** (the artifacts worker), with its entries region persistent. Measure restore instructions, lane heap per imported module, and the mapped pages the import touches.
+1. **What lanes copy from the zygote.** A lane copies 0.16-0.22 GiB of the zygote's 0.40 GiB heap (page map). By owner range, about 13% of that is lean-rt's function tables, entries and object chunks. The rest is the elaborator's Rust heap. Marking the zygote's Lean objects persistent marks only 37k objects and leaves the copying unchanged, and so does returning the zygote's free memory to the OS before the fork. The writers, by call stack, are Rust persistent structures that every lane updates in place: the `im` maps of `info::Views` (its reducibility index), `MatcherInfo`, shared vectors, discrimination-tree nodes, and the meta layer's import layers. Their reference counts and node copies write the zygote's pages. Each gets a frozen imported base and a per-lane overlay (build-speed for the elaborator's, meta for the meta layer's).
+2. **The kernel workers' heaps.** The workers map the dependency set's kernel image for random access (Aeneas: 0.49 → 0.07 GiB of Pss over 8 workers). The kernel's counters account for about 75 MB of a worker's ~0.15 GiB of heap: decoded image pages 33 MB, decoded term-hint buckets 25 MB, the views' registry 10 MB, NbE stores 2 MB, with the base term index read in place from the image. Collecting the worker's freed memory after each module leaves its heap unchanged, and its term-conversion memo is empty, so the other ~70 MB is in structures no counter covers yet.
+3. **Cheaper imports** (the artifacts worker). A restore retains only ~140 KiB of state, so restores are not what lanes accumulate: returning ingest's transient memory after each restore leaves the peak unchanged. Step 3 is the gate for step 5's speed instead. A restore costs 48 M (Aeneas), 70 M (CompPoly) and 113 M (CompStark) instructions today. With a process per module, every module restores its project closure: 59, 29 and 39 modules on average. That would add 83%, 60% and 33% of today's instructions. A binary terms section, interned without parsing, is the first cut; the target is a tenth of today's cost per restore.
 4. **A shared term index for imported segments** (the artifacts worker and build-speed), if step 3's per-process index entries are a large share of a module's import cost.
-5. **A process per module from the zygote** (build-speed), once a module's import costs a small fraction of its elaboration. Lanes become the scheduler's eight slots, and nothing outlives its module.
+5. **A process per module from the zygote** (build-speed). A lane's process builds one module and ends, and the build forks the lane afresh for its next one, so nothing outlives its module. Its import cost is what steps 3 and 4 bring down.
 
-Expected totals at the peak, in Pss GiB. "Mapped" assumes step 2 brings the kernel image's residency down to what the checks reach and step 3 adds no more than it replaces. "Heap" is the shared import plus the 8 concurrent modules' working sets and index entries, plus the kernel workers:
+Step 5 is where the memory goes. One process building a whole project already peaks at stock's Pss or under: Aeneas 4.73 GiB (stock 4.75), CompPoly 6.15 (6.83), CompStark 6.59 (10.33), at 2.2-3.4× stock's wall time. Eight lanes multiply what a long-lived process keeps: one process grows to 3.3-4.1 GiB by the end of a build, while a module's own working set, its peak above the process's state when it starts, is small:
 
-| | mapped | heap | total | stock |
+| | median | p90 | p99 | largest |
 |---|---|---|---|---|
-| Aeneas | 1.7-2.2 | 2.0-2.5 | 3.7-4.7 | 4.75 |
-| CompPoly | 2.5-3.0 | 3.0-3.5 | 5.5-6.5 | 6.83 |
-| CompStark | 3.0-3.6 | 4.5-6.0 | 7.5-9.6 | 10.33 |
+| Aeneas | 1 MB | 65 MB | 0.51 GiB | 1.73 GiB (BvTac) |
+| CompPoly | 1 MB | 44 MB | 0.22 GiB | 1.58 GiB (BF64.Basic) |
+| CompStark | 5 MB | 70 MB | 0.37 GiB | 2.26 GiB (PackedBabyBear) |
 
-The heap column rests on one-lane working sets measured only for Aeneas. CompStark's heavy modules (2.4 GiB lanes today) can put several GiB in one module's working set, and whether eight of them run at once decides its range. Aeneas's upper end meets stock's with no margin: its share of mapped files has to come down too. The kernel image and the term index, both almost fully resident, are the candidates.
+A process per module, measured: full 8-lane builds on one xlarge, measured build, every module built and compatible, against the long-lived lanes before it and stock's lake build:
+
+| | peak Pss (GiB) | wall (s) | instructions | 8-core span | stock: peak, wall |
+|---|---|---|---|---|---|
+| Aeneas | 11.60 → 6.69 | 74 → 139 | 1,120 → 2,705 G | 372 → 626 G | 4.75, 147 |
+| CompPoly | 14.81 → 6.95 | 94 → 148 | 1,617 → 3,204 G | 306 → 434 G | 6.83, 202 |
+| CompStark | 16.89 → 10.82 | 152 → 166 | 2,072 → 3,048 G | 567 → 608 G | 10.33, 222 |
+
+The peak falls by 36-53% and the wall time stays under stock's, but a build restores 8,000-16,000 modules (each process its imports' closure) where long-lived lanes restored 1,000-1,900. That is the instructions' growth. A restore costs 55 M instructions: the meta layer's Lean view of the module (realizations.end_module, 16-32 M, growing with the project modules in view), the kernel's import (9 M), the engine's module view (7 M), terms (8 M) and records (2 M). The import is the critical path to stock's peak and wall on every project, Aeneas's first.
 
 Option (c) is not proposed: it reaches the same memory as (a)+(b) at the largest cost and loses per-module crash isolation.
 
 ## Open measurements
 
-- Each module's working set, its peak above the process's baseline, per project, from a one-lane build's samples. The heap estimates rest on it.
-- How many of the lanes' copied zygote pages are reference-count writes (step 1, marking on and off).
-- The kernel worker's heap in bytes: the views' registry, the NbE stores' capacity after `clear()`, and what remains. And what keeps 80% of the kernel image resident in each worker (step 2).
-- Index-entry instructions and bytes, and mapped pages touched, per imported module under step 3.
+- Each project's peak Pss and wall, median and spread over three alternating runs against stock's, sampled every 0.5 s (`bench/memory-census/peaks.sh`): CompPoly and CompStark are within 2-5% of stock's peak in single runs, on both sides of it.
+- The kernel worker's ~70 MB of heap outside every counter (step 2).
+- Step 3's restore instructions per module, by part, against the target of a tenth of today's.
+- The copied zygote pages after each overlay of step 1.
+- What the heaviest modules' working sets are made of (BvTac, BF64.Basic, PackedBabyBear).

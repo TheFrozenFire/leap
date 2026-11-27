@@ -12,7 +12,7 @@ type Cell = TreeImplInnerMut<lean::Name, Any>;
 fn leaf() -> Obj<Tree> { Obj::<Tree>::leaf() }
 
 fn size(t: Ref<Tree>) -> usize {
-    match t.view() { TreeImplView::Inner(n) => n.size().unbox(), TreeImplView::Leaf => 0 }
+    match t.view() { TreeImplView::Inner(n) => n.size().to_machine().expect("a name tree size fits usize"), TreeImplView::Leaf => 0 }
 }
 
 /// Split a node into its exclusive cell (for reuse) and its key, value and children: an exclusive node gives up its

@@ -266,15 +266,9 @@ impl<C: Core> Elab<C> {
             return err("`do←` may only appear as the last argument of a function application inside an enclosing `do` block, optionally inside a `fun` binder");
         }
         if k == kk.term_open {
-            let saved = self.scope.clone();
-            let r = (|| {
-                self.process_open(&stx.arg(1))?;
-                self.scope.sync(&mut self.m);
-                self.elab_term(&stx.arg(3), expected, true, true)
-            })();
-            self.scope = saved;
-            self.scope.sync(&mut self.m);
-            return r;
+            return self.with_open(&stx.arg(1), |me| {
+                me.with_save_info_context(|me| me.elab_term(&stx.arg(3), expected, true, true))
+            });
         }
         if k == kk.term_clear {
             return self.elab_clear(stx, expected);
@@ -500,12 +494,18 @@ impl<C: Core> Elab<C> {
     /// kind without elaborators, which `errToSorry` does not turn into `sorry`. `saved` is the state to postpone from;
     /// the expansion is elaborated with the term's `catch_postpone` and `implicit_lambda`, as `elabTermAux` passes them.
     pub(super) fn elab_term_without_builtin(&mut self, stx: &Syntax, expected: Option<Expr>, saved: Option<&super::app::ElabSaved<C>>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
+        let k = stx.kind();
         match self.lean_meta_expand_macro(stx) {
-            Some(Ok(x)) => return self.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda)),
+            // `withTermInfoContext' decl stx <| withMacroExpansion stx stxNew`.
+            Some(Ok(x)) => {
+                let el = super::info_tree::Elaborator::TermKind(k);
+                return self.with_term_info_context(el, stx, expected, |me| {
+                    me.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda))
+                });
+            }
             Some(Err(e)) => return Err(e),
             None => {}
         }
-        let k = stx.kind();
         let kind = if stx.is_ident() { self.m.st().names.of("ident") } else { k };
         let r = self.with_term_info_context(super::info_tree::Elaborator::TermKind(kind), stx, expected, |me| {
             match (me.lean_meta_term(stx, expected), saved) {
@@ -581,13 +581,18 @@ impl<C: Core> Elab<C> {
     /// `(e)` and `(e : T)`, a `·` function of `e` when it has `·`s for the parenthesis' hygiene info.
     fn elab_paren_or_ascription(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let info = self.hygiene_info_of(&stx.arg(0));
-        let e = self.expand_cdot(&stx.arg(1), info)?.unwrap_or_else(|| stx.arg(1));
+        let cdot = self.expand_cdot(&stx.arg(1), info)?;
+        // `expandParen` and, for a `·` function, `expandTypeAscription` are macros: their expansion is on the macro
+        // stack while it elaborates.
         if stx.kind() == self.k.paren {
-            return self.elab_term(&e, expected, true, true);
+            let e = cdot.unwrap_or_else(|| stx.arg(1));
+            return self.with_macro_stack_entry(stx, &e, |me| me.elab_term(&e, expected, true, true));
         }
+        let Some(e) = cdot else { return self.elab_type_ascription(stx, expected) };
         let mut args = stx.args().to_vec();
         args[1] = e;
-        self.elab_type_ascription(&Syntax::node(stx.kind(), args), expected)
+        let expansion = Syntax::node(stx.kind(), args);
+        self.with_macro_stack_entry(stx, &expansion, |me| me.elab_type_ascription(&expansion, expected))
     }
 
     /// The name of the `hygieneInfo` in `stx` (`hygienicLParen`'s or a `·`'s second argument).
@@ -850,7 +855,7 @@ impl<C: Core> Elab<C> {
     /// `isSubstCandidate`: `lhs` a local that `rhs` does not depend on.
     fn is_subst_candidate(&mut self, lhs: Expr, rhs: Expr) -> bool {
         match self.m.st_ref().get(lhs) {
-            E::FVar(x) => !self.depends_on(rhs, x),
+            E::FVar(x) => !self.expr_depends_on(rhs, x),
             _ => false,
         }
     }
@@ -1049,9 +1054,25 @@ impl<C: Core> Elab<C> {
         let su = self.m.st().sort(u);
         let ty = self.m.new_mvar(su, MKind::Synthetic);
         if let Some(et) = expected {
-            let _ = self.m.is_def_eq(et, ty);
+            self.m.is_def_eq(et, ty)?;
         }
-        let u = self.dec_level_of(ty)?;
+        let u = match self.dec_level_of(ty) {
+            Ok(u) => u,
+            Err(ex) => {
+                let Some(expected) = expected.filter(|_| !ex.is_runtime()) else { return Err(ex); };
+                if self.m.is_prop(expected)? {
+                    return self.throw_msg(crate::md![
+                        "numerals are data in Lean, but the expected type is a proposition",
+                        MsgData::indent_expr(expected), " : Prop",
+                    ]);
+                }
+                let sort = self.m.infer(expected)?;
+                return self.throw_msg(crate::md![
+                    "numerals are data in Lean, but the expected type is universe polymorphic and may be a proposition",
+                    MsgData::indent_expr(expected), " : ", sort,
+                ]);
+            }
+        };
         let ofnat = self.m.k().of_nat_class;
         let c = self.m.st().cnst(ofnat, &[u]);
         let ity = self.m.st().apps(c, &[ty, lit]);

@@ -83,6 +83,7 @@ impl Info {
             Added::Red(n, r) => {
                 self.red.insert(n, r);
             }
+            Added::ScopedRed { name, status, scope } => self.red.add_extra(Some(scope), name, status),
             Added::DefaultInstance { class, inst, prio } => self.default_instances.entry(class).or_default().push((inst, prio)),
             Added::CustomEliminator { induction, types, elim } => {
                 self.custom_eliminators.insert((induction, types), elim);
@@ -221,17 +222,12 @@ impl Info {
         };
         match r {
             Record::Reducibility { name, status, scope } => {
-                let red = match status.as_str() {
-                    "reducible" => Red::Reducible,
-                    "irreducible" => Red::Irreducible,
-                    "implicitReducible" => Red::ImplicitReducible,
-                    "instanceReducible" => Red::InstanceReducible,
-                    _ => Red::Semireducible,
+                let status = Red::from_record(status);
+                let added = match scope {
+                    Some(scope) => Added::ScopedRed { name: *name, status, scope: *scope },
+                    None => Added::Red(*name, status),
                 };
-                // Only global reducibility; scoped entries are rare.
-                if scope.is_none() {
-                    self.added.push((module, Added::Red(*name, red)));
-                }
+                self.added.push((module, added));
             }
             Record::SimpThm { set, thm, proof, inv, keys: ks, priority, post, perm, rfl, scope, .. } => {
                 let (Some(origin), Some(proof)) = (*thm, *proof) else { return };
@@ -355,6 +351,7 @@ impl Info {
             }
             Record::Alias { name, target } => self.added.push((module, Added::Alias(*name, *target))),
             Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta)); }
+            Record::IndirectModUse { name, kind } => { self.indirect_mod_uses.insert((module, *name, kind.clone())); }
             Record::StructuralRec { name, rec_arg_pos } => { self.structural_rec.insert(*name, *rec_arg_pos); }
             Record::Tag(tag, name) => {
                 let name = *name;
@@ -716,6 +713,7 @@ impl Clone for Info {
             recursive: self.recursive.clone(),
             structural_rec: self.structural_rec.clone(),
             extra_mod_uses: self.extra_mod_uses.clone(),
+            indirect_mod_uses: self.indirect_mod_uses.clone(),
             custom_eliminators: self.custom_eliminators.clone(),
             ext_theorems: self.ext_theorems.clone(),
             refl_lemmas: self.refl_lemmas.clone(),

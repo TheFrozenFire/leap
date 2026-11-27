@@ -1,5 +1,4 @@
 //! Lean's `axiom` (`elabAxiom`) and `example` declarations in a file build.
-use super::command::DeclarationInput;
 use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::expr::Expr;
@@ -10,12 +9,12 @@ use crate::syntax::Syntax;
 impl<C: Core> Elab<C> {
     /// `elabAxiom`: the type over its binders and the section variables it uses, its universe level metavariables
     /// made parameters, added as an axiom, then the declaration's attributes (hook in `file_declaration`).
-    pub(super) fn file_axiom(&mut self, c: &Syntax, input: DeclarationInput) -> R<()> {
+    pub(super) fn file_axiom(&mut self, c: &Syntax) -> R<()> {
         let name = self.file_decl_name(c)?;
-        self.with_aux_name_base(name, |me| me.file_axiom_named(c, name, input))
+        self.with_aux_name_base(name, |me| me.file_axiom_named(c, name))
     }
 
-    fn file_axiom_named(&mut self, c: &Syntax, name: Name, input: DeclarationInput) -> R<()> {
+    fn file_axiom_named(&mut self, c: &Syntax, name: Name) -> R<()> {
         let mods = c.arg(0);
         let d = c.arg(1);
         let private = self.decl_private(&mods);
@@ -23,31 +22,16 @@ impl<C: Core> Elab<C> {
         self.hide_existing_file_targets(&[name]);
         self.decl_name = name;
         self.set_exporting(!private);
-        self.add_builtin_declaration_ranges(name, c, input);
+        self.add_builtin_declaration_ranges(name, c);
         let decl_id = d.arg(1);
-        // `Term.expandDeclId`'s short name, in the namespace `expandNamespacedDeclaration` enters.
         let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
-        let base = self.m.st().names.erase_macro_scopes(id);
-        let namespaced = input.expands_namespace()
-            && !self.m.st().names.prefix(base).is_anon() && self.m.st().names.root(base) != self.m.k().root_prefix;
-        let short = self.short_decl_name(&decl_id, id, namespaced, mods.arg(3).has_atom("protected"))?;
+        let short = self.short_decl_name(&decl_id, id, mods.arg(3).has_atom("protected"))?;
         self.check_not_section_var(c, short)?;
         let mut user_univs = self.scope.univs.clone();
         if decl_id.arg(1).nargs() > 0 {
             user_univs.extend(decl_id.arg(1).arg(1).args().iter().filter_map(|u| u.ident_name()));
         }
         let saved_univs = std::mem::replace(&mut self.level_names, user_univs.clone());
-        let scope = self.scope.clone();
-        // `axiom A.b` elaborates inside namespace `A` (`expandNamespacedDeclaration`).
-        if namespaced {
-            let pre = self.m.st().names.prefix(base);
-            for p in self.m.st().names.parts(pre) {
-                self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
-                let ns = self.scope.ns;
-                self.scope_open(ns);
-                self.register_namespace(ns)?;
-            }
-        }
         self.scope.sync(&mut self.m);
         let lctx = self.m.lctx();
         let before = self.aux_decls.len();
@@ -55,8 +39,6 @@ impl<C: Core> Elab<C> {
         let r = self.axiom_type(&d.arg(2), short, &user_univs, &attrs);
         self.m.set_lctx(lctx);
         self.level_names = saved_univs;
-        self.scope = scope;
-        self.scope.sync(&mut self.m);
         let (lparams, ty) = r?;
         self.commit_aux_since(before)?;
         let unsafe_ = mods.arg(5).nargs() > 0;
@@ -64,7 +46,7 @@ impl<C: Core> Elab<C> {
         let axiom = crate::env::Const { name, lparams, ty, kind: crate::env::Kind::Axiom, unsafe_ };
         // `elabAxiom`'s `addDecl`, at the command.
         self.warn_if_uses_sorry(c, &[&axiom])?;
-        self.m.add_const(axiom, export);
+        self.install_const(axiom, export)?;
         self.register_name_prefixes(name)?;
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
@@ -129,16 +111,16 @@ impl<C: Core> Elab<C> {
 
     /// An `example`: elaborated as the definition `_example` Lean's `mkDefViewOfExample` makes of it, and nothing
     /// it adds kept (Lean elaborates it without modifying the environment) (hook in `file_declaration`).
-    pub(super) fn file_example(&mut self, c: &Syntax, input: DeclarationInput) -> R<()> {
+    pub(super) fn file_example(&mut self, c: &Syntax) -> R<()> {
         let c = self.example_as_def(c);
-        let ex = self.m.n("_example");
-        let name = self.m.st().names.append(self.scope.ns, ex);
+        // `expandDeclId`'s `mkDeclName`: private in a module file unless `public` (`applyVisibility`).
+        let name = self.file_decl_name(&c)?;
         self.reset();
         self.m.set_hidden(&[]);
         self.decl_name = name;
-        self.with_example_env(input, |me| {
+        self.with_example_env(|me| {
             let vars = me.scope.vars.clone();
-            let r = me.elab_declaration(&c, &vars, DeclarationInput::Elaborator);
+            let r = me.elab_declaration(&c, &vars);
             me.file_declaration_add(std::slice::from_ref(&c), &[name], &[true], r).map(|()| me.log_goals_accomplished_fork())
         })
     }
@@ -162,7 +144,7 @@ impl<C: Core> Elab<C> {
     /// `elabMutualDef`'s `withoutModifyingEnv` for a block with an example: `f` adds, gives attributes and compiles
     /// in a discarded environment branch; its messages (compiler traces) stay, its constants and code go with the
     /// branch.
-    pub(super) fn with_example_env(&mut self, input: DeclarationInput, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+    pub(super) fn with_example_env(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
         self.set_exporting(false);
         let entries = self.new_entries.len();
         let effects = std::mem::take(&mut self.effects);
@@ -187,7 +169,7 @@ impl<C: Core> Elab<C> {
         let diagnostics = std::mem::take(&mut self.pending_diagnostics);
         // Outside the header and body, on the command's name generator, whose forks outlast the environment.
         let outer = std::mem::replace(&mut self.in_example, true);
-        let r = self.with_declaration_command_names(input, f);
+        let r = f(self);
         let r = r.and_then(|()| self.after_compilation());
         let made: Vec<Name> = self.effects.consts.iter().map(|c| c.name).chain(self.aux_decls.iter().map(|d| d.name)).collect();
         let r = r.and(branch.map_or(Ok(()), |epoch| self.retire_discarded(&made, epoch)));

@@ -24,6 +24,7 @@ pub mod congr_simp;
 pub mod conv;
 pub mod decl;
 pub mod deriving;
+mod deprecated_syntax;
 mod deriving_stx;
 pub mod do_elab;
 pub mod dep_rw;
@@ -67,6 +68,7 @@ pub mod omega_tac;
 pub mod predef;
 pub mod rcases;
 mod recover;
+mod reducibility;
 pub mod resolve;
 pub mod simp;
 mod simpa;
@@ -128,7 +130,7 @@ pub struct Scope {
     pub simproc_erasures: LocalEntries<(Name, bool)>,
     /// The innermost scope that delimits local simp entries.
     pub simp_depth: usize,
-    pub local_red: LocalEntries<(Name, crate::info::Red)>,
+    pub(crate) red_scope: LocalEntries<crate::info::RedScopeEvent>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
     pub local_macros: LocalEntries<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// Default body exposure from an enclosing `@[expose] section`.
@@ -167,18 +169,20 @@ pub trait ParserFrontend<C: crate::core::Core> {
 pub struct LocalAttrs {
     instances: LocalEntries<crate::info::InstanceScopeEvent>,
     simproc_erasures: LocalEntries<(Name, bool)>,
-    red: LocalEntries<(Name, crate::info::Red)>,
+    red: LocalEntries<crate::info::RedScopeEvent>,
     ext: LocalEntries<crate::info::ExtEntry>,
     ext_erasures: LocalEntries<(Name, bool)>,
 }
 
 /// Definitions `compileDecls` compiles once the command has added them, with what it reports of their errors, at the
-/// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from.
+/// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from. A
+/// realization's (`realizeConst`'s) compiles in the environment of the constant it was realized for.
 #[derive(Clone)]
 struct CompileGroup {
     names: Vec<Name>,
     errors: CompileErrors,
     reference: Syntax,
+    realized_for: Option<Name>,
 }
 
 /// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.
@@ -194,6 +198,7 @@ impl Scope {
     pub(crate) fn sync<C: crate::core::Core>(&self, m: &mut C) {
         m.set_instance_scope(self.instance_scope.shared());
         m.set_unification_hint_scope(self.unification_hint_scope.shared());
+        m.set_reducibility_scope(self.red_scope.shared());
     }
 
     /// Activate namespace `ns`, in environment layer `layer`.
@@ -201,6 +206,11 @@ impl Scope {
         let action = crate::info::UnificationHintAction::Open(ns);
         self.unification_hint_scope.push(crate::info::UnificationHintScope { after: info.unification_hints.entries.len(), action }, layer);
         self.instance_event(info, crate::info::InstanceScopeAction::Open(ns), layer);
+        if !self.active.contains(&ns) {
+            self.red_scope.push(crate::info::RedScopeEvent {
+                after: info.red.extra_len(), change: crate::info::RedScopeChange::Open(ns),
+            }, layer);
+        }
         self.active.push(ns, layer);
     }
 
@@ -221,7 +231,7 @@ impl Scope {
     }
 
     fn local_attrs_len(&self) -> [usize; 5] {
-        [self.instance_scope.len(), self.simproc_erasures.len(), self.local_red.len(), self.local_ext.len(), self.ext_erasures.len()]
+        [self.instance_scope.len(), self.simproc_erasures.len(), self.red_scope.len(), self.local_ext.len(), self.ext_erasures.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
     fn local_attrs_since(&self, [a, b, c, d, e]: [usize; 5]) -> LocalAttrs {
@@ -229,7 +239,7 @@ impl Scope {
             instances: self.instance_scope.since(a)
                 .filtered(|event| matches!(event.action, crate::info::InstanceScopeAction::Local(..) | crate::info::InstanceScopeAction::Erase(_))),
             simproc_erasures: self.simproc_erasures.since(b),
-            red: self.local_red.since(c),
+            red: self.red_scope.since(c).filtered(|event| matches!(event.change, crate::info::RedScopeChange::Local(..))),
             ext: self.local_ext.since(d),
             ext_erasures: self.ext_erasures.since(e),
         }
@@ -237,7 +247,7 @@ impl Scope {
     fn add_local_attrs(&mut self, l: LocalAttrs) {
         self.instance_scope.append(&l.instances);
         self.simproc_erasures.append(&l.simproc_erasures);
-        self.local_red.append(&l.red);
+        self.red_scope.append(&l.red);
         self.local_ext.append(&l.ext);
         self.ext_erasures.append(&l.ext_erasures);
     }
@@ -248,7 +258,7 @@ impl Scope {
         self.unification_hint_scope.clone_from(&other.unification_hint_scope);
         self.instance_scope.clone_from(&other.instance_scope);
         self.simproc_erasures.clone_from(&other.simproc_erasures);
-        self.local_red.clone_from(&other.local_red);
+        self.red_scope.clone_from(&other.red_scope);
         self.local_ext.clone_from(&other.local_ext);
         self.ext_erasures.clone_from(&other.ext_erasures);
         self.local_macros.clone_from(&other.local_macros);
@@ -260,7 +270,7 @@ impl Scope {
         self.unification_hint_scope.drop_layers(dropped);
         self.instance_scope.drop_layers(dropped);
         self.simproc_erasures.drop_layers(dropped);
-        self.local_red.drop_layers(dropped);
+        self.red_scope.drop_layers(dropped);
         self.local_ext.drop_layers(dropped);
         self.ext_erasures.drop_layers(dropped);
         self.local_macros.drop_layers(dropped);
@@ -423,6 +433,9 @@ pub struct Elab<C: Core> {
     pub may_postpone: bool,
     pub(super) err_to_sorry: bool,
     pub(super) check_deprecated: bool,
+    /// `deprecatedSyntaxExt` of the module's environment: each deprecated syntax kind with its deprecation text, read
+    /// at the first syntax step after the module begins and after each `deprecated_syntax` command.
+    pub(super) deprecated_syntax: Option<rustc_hash::FxHashMap<Name, Option<std::rc::Rc<str>>>>,
     pub(super) tactic_recover: bool,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
@@ -494,7 +507,7 @@ pub struct Elab<C: Core> {
     /// The declaration's `afterCompilation` attributes, in source order.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
     /// Definition ranges to publish after the declaration's compilation and attributes.
-    after_compile_ranges: smallvec::SmallVec<[(Name, Syntax, command::DeclarationInput); 1]>,
+    after_compile_ranges: smallvec::SmallVec<[(Name, Syntax); 1]>,
     /// Declarations whose class reducibility is checked after compilation-time attributes.
     class_def_checks: Vec<(Name, Syntax)>,
     /// The options each of the module's declarations was made under, native and Lean's: its realizations run under
@@ -514,6 +527,8 @@ pub struct Elab<C: Core> {
     pub marked_meta: rustc_hash::FxHashSet<Name>,
     /// The `extraModUses` entries `recordExtraModUseFromDecl` makes, by module, declaration, `isMeta` and the exporting
     /// view: they depend on the module's imports only.
+    /// `isBuiltinSimproc`'s answers: Lean's builtin simproc declarations, fixed once its initializers ran.
+    pub builtin_simprocs: rustc_hash::FxHashMap<Name, bool>,
     pub extra_mod_uses_of: rustc_hash::FxHashMap<(Name, Name, bool, bool), std::rc::Rc<[(Name, bool, bool)]>>,
     /// The handler declarations `expandEval` records for a tactic kind the native elaborator takes, by module, kind,
     /// the active namespaces' hash and whether a tactic (`lean_tactic_handler`).
@@ -606,7 +621,8 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) held_records: rustc_hash::FxHashMap<Name, command::TaggedEntries>,
     /// The constant each realized constant was realized for (`realizeConst`'s `forConst`), and the realized constants
     /// of each: a realization lives in the context of its constant, and leaves with it.
-    pub(in crate::elab) realized_for: rustc_hash::FxHashMap<Name, Name>,
+    pub(in crate::elab) realized_for: rustc_hash::FxHashMap<Name, Vec<(Option<usize>, RealizationOwner)>>,
+    pub(in crate::elab) realization_owners_generation: u64,
     pub(in crate::elab) realizations_of: rustc_hash::FxHashMap<Name, Vec<Name>>,
     /// The constants of the realizations asked for since a Lean caller asked, made now or found made: Lean's
     /// `realizeConst` replays a memoized realization into the caller's environment.
@@ -697,6 +713,22 @@ impl<C: Core> Elab<C> {
     /// Whether `a` is an attribute instance of the attribute named `n`: its name the first token of the attribute,
     /// an identifier's with its macro scopes erased (as Lean's `getAttrName` reads quotation-made attributes).
     pub(crate) fn attr_named(&self, a: &Syntax, n: &str) -> bool {
+        self.attr_name(a).is_some_and(|x| x == n)
+    }
+    /// The name `elabAttr` gives attribute instance `a`: a simple attribute's identifier with its macro scopes erased,
+    /// else the last component of the attribute syntax's kind.
+    pub(crate) fn elab_attr_name(&self, a: &Syntax) -> Option<String> {
+        let attr = a.arg(1);
+        let names = &self.m.st_ref().names;
+        if attr.kind() == self.k.attr_simple {
+            let x = attr.arg(0).ident_name()?;
+            return Some(names.display(names.erase_macro_scopes(x)).to_string());
+        }
+        names.last_str(attr.kind()).map(str::to_owned)
+    }
+    /// The name of attribute instance `a` (`getAttrName`): the first token of the attribute, an identifier's with its
+    /// macro scopes erased.
+    pub(crate) fn attr_name(&self, a: &Syntax) -> Option<String> {
         fn first_leaf(s: &Syntax) -> Option<Syntax> {
             if s.is_ident() || s.atom_val().is_some_and(|v| !v.is_empty()) {
                 return Some(s.clone());
@@ -704,18 +736,14 @@ impl<C: Core> Elab<C> {
             s.args().iter().find_map(first_leaf)
         }
         if a.kind() != self.k.attr_instance {
-            return false;
+            return None;
         }
-        match first_leaf(&a.arg(1)) {
-            Some(t) => match t.ident_name() {
-                Some(x) => {
-                    let names = &self.m.st_ref().names;
-                    names.display(names.erase_macro_scopes(x)) == n
-                }
-                None => t.head_token(&self.m.st_ref().names) == n,
-            },
-            None => false,
-        }
+        let t = first_leaf(&a.arg(1))?;
+        let names = &self.m.st_ref().names;
+        Some(match t.ident_name() {
+            Some(x) => names.display(names.erase_macro_scopes(x)).to_string(),
+            None => t.head_token(names),
+        })
     }
     pub fn set_exporting(&mut self, exporting: bool) {
         self.m.set_exporting(exporting);
@@ -798,6 +826,7 @@ impl<C: Core> Elab<C> {
             may_postpone: true,
             err_to_sorry: true,
             check_deprecated: true,
+            deprecated_syntax: None,
             tactic_recover: true,
             heed_elab_as_elim: true,
             run_tactics: false,
@@ -832,6 +861,7 @@ impl<C: Core> Elab<C> {
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
+            builtin_simprocs: Default::default(),
             extra_mod_uses_of: Default::default(),
             lean_handlers: Default::default(),
             native_tactic_unhandled: false,
@@ -869,6 +899,7 @@ impl<C: Core> Elab<C> {
             held_realizations: Default::default(),
             held_records: Default::default(),
             realized_for: Default::default(),
+            realization_owners_generation: 0,
             realizations_of: Default::default(),
             replayed: Vec::new(),
             async_branch: false,
@@ -1071,22 +1102,11 @@ impl<C: Core> Elab<C> {
             InstanceFailure::Types => "synthesized instance has an unexpected type",
             InstanceFailure::Stuck => "typeclass instance problem is stuck",
         });
-        // A numeral's note shows its expected type as the message's terms are shown, instantiated.
-        let note = note.map(|n| match n {
-            crate::meta::InstanceNote::Numeral(v, ty) => crate::meta::InstanceNote::Numeral(v.clone(), self.m.instantiate_mvars(*ty)),
-            other => other.clone(),
-        });
-        match &note {
-            Some(crate::meta::InstanceNote::Text(s)) => {
-                text.push('\n');
-                text.push_str(s);
-            }
-            Some(crate::meta::InstanceNote::Numeral(v, ty)) => {
-                text.push_str(&format!("\nnumerals are polymorphic in Lean, but the numeral `{v}` cannot be used in a context where the expected type is\n  {}\ndue to the absence of the instance above", self.show(*ty)));
-            }
-            _ => {}
+        if let Some(crate::meta::InstanceNote::Text(s)) = note {
+            text.push('\n');
+            text.push_str(s);
         }
-        let msg = crate::meta::Msg::Instance { kind, args, note };
+        let msg = crate::meta::Msg::Instance { kind, args, note: note.cloned() };
         Ex::Error(self.structured_message(text, msg))
     }
 
@@ -1737,6 +1757,9 @@ impl<C: Core> Elab<C> {
 
     fn elab_term_step(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         self.elab_term_scopes(stx);
+        if self.check_deprecated {
+            self.check_deprecated_syntax(stx)?;
+        }
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
             let el = info_tree::Elaborator::Anonymous;
@@ -2697,6 +2720,12 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::elab) struct RealizationOwner {
+    name: Name,
+    installation: Option<u32>,
+}
+
 /// A memoized realization: the constants it made (its nested realizations' among them) and the records it took, one
 /// unit that a request replays into the caller's environment.
 #[derive(Clone)]
@@ -2797,9 +2826,25 @@ impl<C: Core> Elab<C> {
 
     /// Realized constant `n` lives in the context of constant `owner`.
     pub(in crate::elab) fn note_realization_owner(&mut self, n: Name, owner: Name) {
-        if n == owner || self.realized_for.contains_key(&n) { return; }
-        self.realized_for.insert(n, owner);
-        self.realizations_of.entry(owner).or_default().push(n);
+        if n == owner { return; }
+        let owner = RealizationOwner { name: owner, installation: self.m.engine().branch_installation(owner) };
+        let installation = self.m.env().index_of(n).filter(|_| !self.m.branch_hides(n));
+        let owners = self.realized_for.entry(n).or_default();
+        if let Some((_, previous)) = owners.iter_mut().find(|entry| entry.0 == installation) {
+            if previous.name != owner.name || *previous == owner { return; }
+            *previous = owner;
+        } else {
+            owners.push((installation, owner));
+            let owned = self.realizations_of.entry(owner.name).or_default();
+            if !owned.contains(&n) { owned.push(n); }
+        }
+        self.realization_owners_generation += 1;
+    }
+
+    fn realization_owner(&self, n: Name, installation: Option<usize>) -> Option<RealizationOwner> {
+        let owners = self.realized_for.get(&n)?;
+        owners.iter().find(|&&(at, _)| at == installation)
+            .or_else(|| owners.iter().find(|&&(at, _)| at.is_none())).map(|&(_, owner)| owner)
     }
 
     /// The realized constants that leave with constants `gone`: those realized for them, and so on.
@@ -2826,8 +2871,13 @@ impl<C: Core> Elab<C> {
             self.held_realizations.remove(n);
             self.held_records.remove(n);
             self.realized_by.remove(n);
-            if let Some(o) = self.realized_for.remove(n) && let Some(v) = self.realizations_of.get_mut(&o) {
-                v.retain(|x| x != n);
+            if let Some(owners) = self.realized_for.remove(n) {
+                self.realization_owners_generation += 1;
+                for (_, owner) in owners {
+                    if let Some(v) = self.realizations_of.get_mut(&owner.name) {
+                        v.retain(|x| x != n);
+                    }
+                }
             }
         }
         self.realized_by.retain(|_, r| !r.consts.iter().any(|m| left.contains(m)));

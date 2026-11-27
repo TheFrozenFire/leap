@@ -198,13 +198,12 @@ impl<C: Core> Elab<C> {
         let mut group = super::decl::PreDefGroup { recursive: true, members: clique.iter().map(|p| (p.name, p.modifiers.attrs.clone())).collect(), ..Default::default() };
         self.partial_fixpoint(&clique, Name::ANON, &mut group)?;
         self.commit_aux_since(before)?;
-        self.begin_predef_group(&group)?;
-        for p in &clique {
-            self.decl_attrs = true;
-            let applied = self.apply_decl_attrs_at(p.name, &p.modifiers.attrs, false);
-            self.decl_attrs = false;
-            applied?;
-        }
+        self.apply_predef_group_attrs(&group, |me, name, attrs| {
+            me.decl_attrs = true;
+            let applied = me.apply_decl_attrs_at(name, attrs, false);
+            me.decl_attrs = false;
+            applied
+        })?;
         self.coinductive_unfold_lemmas(users, &infos, orig, &us, exported)?;
         for (i, info) in infos.iter().enumerate() {
             let Kind::Induct { ctors, .. } = info.kind.clone() else { unreachable!() };
@@ -442,6 +441,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkSumOfProducts` for the inductive predicate `ind`: `ind.existential_equiv : ∀ xs, ind xs ↔ ⋁ᵢ ∃ bs,
     /// ⋀ eqs` and the definition `ind.existential` of the right-hand side.
     fn mk_sum_of_products(&mut self, ind: Name, exported: crate::modules::Exported) -> R<()> {
+        use crate::meta::{msg_data::MsgData, trace::Class};
+        self.m.trace_data(Class::MkIffOfInductiveProp, crate::md!["Generating existential form of ", MsgData::Name(ind)]);
         let k = self.m.env().get(ind).cloned().expect("an inductive type");
         let Kind::Induct { nparams, ctors, .. } = k.kind.clone() else { return err("Needs to be a definition") };
         let us: Vec<Level> = k.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
@@ -467,6 +468,8 @@ impl<C: Core> Elab<C> {
             let existential_ty = self.m.infer(existential)?;
             let iff = self.mk_const_app("Iff", &[], &[lhs, or_list]);
             let thm_ty = self.m.mk_forall(&fvars, iff)?;
+            self.m.trace_data(Class::MkIffOfInductiveProp, crate::md!["Existential form is: ", existential]);
+            self.m.trace_data(Class::MkIffOfInductiveProp, crate::md!["The type of proof of equivalence: ", thm_ty]);
             let proof = self.iff_of_inductive_proof(&k, &us, &params, lhs, or_list, &shapes)?;
             let proof = self.m.mk_lambda(&fvars, proof)?;
             Ok((thm_ty, proof, existential_ty, existential))
