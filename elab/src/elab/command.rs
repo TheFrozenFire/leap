@@ -936,11 +936,13 @@ impl<C: Core> Elab<C> {
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)), all: el.all, partial: false },
         };
         // An asynchronous theorem's outer registration uses the command's option.
-        let export = if el.kind == super::decl::DeclKind::Theorem && self.branch_decls.contains(&name) {
+        let async_theorem = el.kind == super::decl::DeclKind::Theorem && self.branch_decls.contains(&name);
+        let export = if async_theorem {
             self.private_decl_export(name).unwrap_or(el.exported)
         } else {
             el.exported
         };
+        let private_proof = async_theorem && export == crate::modules::Exported::Absent;
         let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export);
         let mut consts = Vec::new();
         let aux = self.aux_decls.take();
@@ -950,7 +952,14 @@ impl<C: Core> Elab<C> {
             }
             let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), a.ty), crate::env::strip_unexported_mdata(self.m.st(), a.value));
             let kind = a.const_kind(value);
-            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, a.exported));
+            // In the exported view, a proof's nested declarations are found through their theorem. A realization
+            // can escape the proof through `allRealizations` and already has its own export form.
+            let export = if private_proof && self.branch_decls.contains(&a.name) && !self.branch_realized.contains(&a.name) {
+                crate::modules::Exported::Absent
+            } else {
+                a.exported
+            };
+            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, export));
         }
         if el.aux_before >= aux.len() {
             consts.push(main);
