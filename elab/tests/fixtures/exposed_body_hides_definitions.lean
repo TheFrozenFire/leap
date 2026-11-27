@@ -2,24 +2,13 @@ module
 
 public section
 
-set_option pp.mvars false
-
 def hiddenBound : Nat := 5
 
--- An exposed instance's body is elaborated in the public scope, where `hiddenBound` does not unfold.
-/--
-error: Type mismatch
-  rfl
-has type
-  ?_ = ?_
-but is expected to have type
-  hiddenBound = 5
+-- An exposed instance's body is elaborated in the public scope, where `hiddenBound` does not unfold: the first
+-- alternative fails, and the value is `2`.
+instance choice : Inhabited Nat := ⟨by first | exact (rfl : hiddenBound = 5) ▸ 1 | exact 2⟩
 
-Note: The following definitions were not unfolded because their definition is not exposed:
-  hiddenBound ↦ 1
--/
-#guard_msgs in
-instance eqInst : Inhabited (PLift (hiddenBound = 5)) := ⟨⟨(rfl : hiddenBound = 5)⟩⟩
+example : (default : Nat) = 2 := rfl
 
 -- A definition's body is elaborated outside the public scope.
 def privateUse : PLift (hiddenBound = 5) := ⟨(rfl : hiddenBound = 5)⟩

@@ -10,6 +10,9 @@ use smallvec::SmallVec;
 
 pub struct Caches {
     pub whnf: super::termcache::TermCache<Expr>,
+    /// What computing a cached or memoized `whnf` result cost in heartbeats, by term and transparency, for a term
+    /// Lean's `whnf` cache leaves out (free variables or metavariables): Lean computes it again, and a hit charges it.
+    pub whnf_cost: FxHashMap<(Expr, super::Transparency), u64>,
     pub diagnostic_whnf: super::termcache::DiagnosticWhnf,
     /// Inferred types by term and whether `inferType`'s transparency is `all` (at least `default` otherwise).
     pub infer: FxHashMap<(Expr, bool), Expr>,
@@ -53,6 +56,7 @@ impl Caches {
     /// Forget the declaration's entries, retaining ordinary scratch-table capacity.
     pub fn clear(&mut self) {
         self.whnf.clear();
+        self.whnf_cost.clear();
         self.diagnostic_whnf.clear();
         crate::shared::clear_map(&mut self.infer);
         crate::shared::clear_map(&mut self.const_type);
@@ -79,6 +83,7 @@ impl Default for Caches {
     fn default() -> Self {
         Caches {
             whnf: Default::default(),
+            whnf_cost: FxHashMap::default(),
             diagnostic_whnf: Default::default(),
             infer: FxHashMap::default(),
             const_type: FxHashMap::default(),

@@ -127,6 +127,8 @@ pub trait Host {
     /// The quotation precheck of a notation's right-hand side `qrhs` (section variables allowed for a `local`
     /// notation), its error logged.
     fn precheck_notation(&mut self, qrhs: &Stx, local: bool) -> R<()>;
+    /// Whether a `·` in the syntax is available to a surrounding anonymous-function binder.
+    fn has_cdot(&self, stx: &Stx) -> bool;
     /// `Term.expandCDot? e info`: `e`'s `·`s of the hygiene info `info` as a function, `None` when it has none.
     fn expand_cdot(&mut self, e: &Stx, info: Option<Name>) -> R<Option<Stx>>;
 }
