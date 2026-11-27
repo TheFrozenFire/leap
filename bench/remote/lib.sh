@@ -486,18 +486,21 @@ pool_keepalive() {
 IDLE_STOP=$R/idle-stop.txt
 
 # stop_idle: stop each pool VM and each VM of $IDLE_STOP that is idle, and record it in $R/stopped/ID; a lease takes a
-# stopped VM only when no running one is free, and vm_up resumes it. Idle means no lease held for 30 minutes (no slot
-# locked, its last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
+# stopped VM only when no running one is free, and vm_up resumes it. Idle means no lease held for 10 minutes on a pool
+# VM, which a lease resumes within minutes, and 30 on a VM of $IDLE_STOP, whose workers also work on it over ssh (no
+# slot locked, its last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
 # session, job, systemd-run unit or build process running, a 5-minute load of at most 1), checked over ssh (at most
 # every 10 minutes per VM, $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
 # file with two hard links, /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
 stop_idle() {
-  local id lock last fd fds status
+  local id lock last fd fds status quiet
   mkdir -p "$R/stopped" "$R/idle-check"
   for id in $(awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv") $(cat "$IDLE_STOP"); do
     [ ! -e "$R/stopped/$id" ] || continue
     last=$(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1} END {print t + 0}')
-    [ $(( $(date +%s) - last )) -ge 1800 ] || continue
+    quiet=1800
+    ! awk -v id="$id" '$1 == id {f = 1} END {exit !f}' "$R/pool.tsv" || quiet=600
+    [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -10 2>/dev/null)" ] || continue
     fds=()
     for lock in "$R/lock/$id" "$R/lock/$id".[0-9]*; do
@@ -513,7 +516,7 @@ stop_idle() {
       if [ "$status" = 1 ] && vm_ssh_for 30 "$id" 'p=/home/agent/.link-probe; rm -f $p $p.2; date > $p; ln $p $p.2' &&
         bo stop "$id" > /dev/null 2>&1; then
         touch "$R/stopped/$id"
-        say "stopped $id: idle for 30 minutes"
+        say "stopped $id: idle for $((quiet / 60)) minutes"
       fi
     fi
     for fd in "${fds[@]}"; do [ "$fd" = busy ] || exec {fd}>&-; done
