@@ -1753,6 +1753,12 @@ fn guard_msgs_eval_deriving() {
     check_project(&[("CompPoly", include_str!("fixtures/guard_msgs_eval_deriving.lean"))]);
 }
 
+/// Each guarded check can render its saved matcher before the next check reuses its name.
+#[test]
+fn guarded_checks_reuse_matcher_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/guarded_check_matchers.lean"))]);
+}
+
 /// The native elaborator's info trees name their universe metavariables `_uniq.n`, as Lean's name generator does.
 #[test]
 fn info_tree_variables_take_uniq_names() {

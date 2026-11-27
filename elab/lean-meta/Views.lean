@@ -29,6 +29,10 @@ def handleMethods : List String :=
    "is_shared", "addr", "obj_field", "usize_field", "scalar_at", "hosted_tag", "hosted_field", "hosted_scalar", "view",
    "this", "clone", "new"]
 
+/-- Constructors of untyped `Obj` that a generated builder must not shadow. -/
+def objConstructors : List String :=
+  ["ctor", "ctor_of", "scalar", "array", "list", "from_raw"]
+
 def isIdent (s : String) : Bool :=
   !s.isEmpty && !(s.front.isDigit) && s.all fun c => c.isAlphanum || c == '_'
 
@@ -218,6 +222,7 @@ def builder (c : VCtor) (fnName : String) : String := Id.run do
 /-- A builder's name: `base` for a constructor the runtime builds itself, `base_impl` for the implementation of a
 constructor with computed fields (`T.c._impl`), whose builder takes the computed fields' values first. -/
 def builderName (c : VCtor) (base : String) : String :=
+  let base := if objConstructors.contains base then base ++ "_" else base
   if c.runtime == c.name then base
   else if base.back == '_' then String.join (base.toList.dropLast.map toString) ++ "_impl"
   else base ++ "_impl"
