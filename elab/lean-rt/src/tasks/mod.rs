@@ -305,6 +305,27 @@ pub(crate) fn block<H: Host>(rt: &mut Rt<H>) -> R<()> {
     result
 }
 
+/// The tasks still running or queued when a program's `main` returns, run to their end, as stock's task manager
+/// finalization (`lean_finalize_task_manager`, after `main`) waits for them: the other fibers, the queued tasks and the
+/// event loop, until none is left or nothing can make progress.
+pub fn finish<H: Host>(rt: &mut Rt<H>) -> R<()> {
+    let cur = current(rt);
+    loop {
+        let s = &mut rt.tasks.sched;
+        let others = s.fibers.iter().enumerate().any(|(i, f)| i != cur && f.is_some());
+        if !others && rt.tasks.ready.iter().all(VecDeque::is_empty) {
+            return Ok(());
+        }
+        // The running fiber runs again once the others wait or finish.
+        s.queue(cur, false);
+        if let Some(next) = s.next() {
+            switch_to(rt, next);
+        } else if !run_ready(rt)? && !crate::prims::uv::run_once(rt)? {
+            return Ok(());
+        }
+    }
+}
+
 /// Make fiber `f` runnable if it waits.
 pub(crate) fn wake<H: Host>(rt: &mut Rt<H>, f: usize) {
     let s = &mut rt.tasks.sched;

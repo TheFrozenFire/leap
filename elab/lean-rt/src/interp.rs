@@ -214,7 +214,7 @@ impl Stack {
     #[inline(always)]
     fn push(&mut self, n: u32) -> R<*mut u64> {
         if self.top + n as usize > self.cap {
-            return trap("the interpreter's stack is exhausted");
+            crate::segv::stack_overflow();
         }
         let fp = unsafe { self.base.add(self.top) };
         self.top += n as usize;
@@ -1566,7 +1566,14 @@ impl<H: Host> Rt<H> {
                 let a = ctor_get(r, 0);
                 inc(a);
                 dec(r);
-                a as u64
+                // The initializer's `IO α` boxes a scalar `α`; the declaration holds it unboxed, as EmitC's
+                // initialization unboxes it.
+                let ret = &self.fns[f as usize].head.as_ref().unwrap().ret;
+                if ret.is_obj() { a as u64 } else {
+                    let v = unbox_scalar(ret, a);
+                    dec(a);
+                    v
+                }
             }
         } else if let Some(n) = self.fns[f as usize].native && !self.trace {
             self.call_native(n.adapter, &[])?

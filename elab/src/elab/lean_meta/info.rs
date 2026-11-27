@@ -446,6 +446,11 @@ impl Conv {
             return self.expr(rt, e);
         }
         let e = rt.elab().m.instantiate_mvars(e);
+        self.recorded_term(rt, e)
+    }
+
+    /// Keep a recorded expression's metavariables for its tree context to interpret.
+    fn recorded_term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<O> {
         for &reference in self.tactic_history.term_references(&rt.elab().m, e) {
             match reference {
                 Reference::Expr(i) if self.mvars_seen.insert(i) => self.mvars.push(i),
@@ -458,7 +463,7 @@ impl Conv {
 
     fn opt_term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Option<Expr>) -> R<O> {
         Ok(match e {
-            Some(e) => some(self.term(rt, e)?),
+            Some(e) => some(if self.live { self.term(rt, e)? } else { self.recorded_term(rt, e)? }),
             None => bx(0),
         })
     }

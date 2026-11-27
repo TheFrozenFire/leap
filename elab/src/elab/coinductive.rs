@@ -43,15 +43,7 @@ impl<C: Core> Elab<C> {
             let (ps, _) = self.forall_bounded(types[0].ty, np)?;
             let mut bodies = Vec::new();
             for t in &types {
-                let b = self.instantiate_forall(t.ty, &ps)?;
-                // `coinductive` defines predicates only.
-                let lctx = self.m.lctx();
-                let (_, r) = self.m.forall_telescope_reducing(b)?;
-                self.m.set_lctx(lctx);
-                if !matches!(self.m.st_ref().get(r), E::Sort(l) if l == LevelStore::ZERO) {
-                    return err("`coinductive` keyword can only be used to define predicates");
-                }
-                bodies.push(b);
+                bodies.push(self.instantiate_forall(t.ty, &ps)?);
             }
             let mut calls = Vec::new();
             for (j, &b) in bodies.iter().enumerate() {

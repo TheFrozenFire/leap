@@ -218,11 +218,15 @@ impl<C: Core> Elab<C> {
         let rhs = self.m.instantiate_mvars(rhs);
         let proof = self.m.instantiate_mvars(proof);
         let proof = if is_heq {
-            let t = self.m.infer(lhs)?;
-            let t = self.m.instantiate_mvars(t);
-            let u = self.m.get_level(t)?;
-            let l = self.m.instantiate_mvars(lhs);
-            self.mk_const_app("eq_of_heq", &[u], &[t, l, rhs, proof])
+            let proof_type = self.m.infer(proof)?;
+            let (head, args) = self.m.st_ref().app_args(proof_type);
+            let [alpha, lhs, beta, rhs] = *args.as_slice() else { return Ok(None) };
+            // `mkEqOfHEq` requires the types on both sides to be definitionally equal.
+            if self.m.st_ref().const_name(head) != Some(heq) || !self.m.is_def_eq(alpha, beta)? {
+                return Ok(None);
+            }
+            let u = self.m.get_level(alpha)?;
+            self.mk_const_app("eq_of_heq", &[u], &[alpha, lhs, rhs, proof])
         } else {
             proof
         };

@@ -6,7 +6,7 @@
 //! are cached per expression.
 use super::msg_data::MsgData;
 use super::trace::Class;
-use super::{Meta, R, Transparency, err};
+use super::{Ex, Meta, R, Transparency, err};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::name::Name;
@@ -196,8 +196,8 @@ impl Meta {
         }
         let w = self.whnf(ty)?;
         if !matches!(self.st_ref().get(w), E::Sort(_)) {
-            let e = self.instantiate_mvars(r.expr);
-            return err(format!("type expected\n  {}", crate::pp::pp(self, e, 8)));
+            let parts = vec!["type expected".into(), MsgData::Indent(r.expr)];
+            return Err(Ex::Error(self.message_from_parts(parts)));
         }
         let r = Res { expr: r.expr, ty: Some(w) };
         st.results.insert(r.expr, r);
@@ -461,9 +461,11 @@ impl Meta {
         let sty = self.whnf(sty)?;
         let prop = self.is_prop(sty)?;
         let failed = |me: &mut Self| -> R<Res> {
-            let p = me.st().mk(E::Proj(s, i, r.expr));
-            let (p, sty) = (me.instantiate_mvars(p), me.instantiate_mvars(sty));
-            err(format!("invalid projection\n  {}\nfrom type\n  {}", crate::pp::pp(me, p, 8), crate::pp::pp(me, sty, 8)))
+            let parts = vec![
+                "invalid projection".into(), MsgData::Indent(expr),
+                "\nfrom type".into(), MsgData::Indent(sty),
+            ];
+            Err(Ex::Error(me.message_from_parts(parts)))
         };
         let (h, targs) = self.st_ref().app_args(sty);
         let targs = targs.to_vec();

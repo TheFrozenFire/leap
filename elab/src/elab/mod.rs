@@ -158,10 +158,8 @@ pub struct Scope {
 pub trait ParserFrontend<C: crate::core::Core> {
     /// Apply `effects` to the parser state at once.
     fn apply(&mut self, e: &mut Elab<C>, effects: Vec<command::ParserEffect>) -> Result<(), String>;
-    /// Take the changes of the environment layers `dropped` says Lean code dropped (entries, activations, scopes pushed
-    /// and popped) out of the parser state, as they leave the parser extension's state of the environments that had
-    /// them.
-    fn drop_layers(&mut self, e: &mut Elab<C>, dropped: &dyn Fn(RecordLayer) -> bool) -> Result<(), String>;
+    /// Apply the parser registrations and scopes of the selected environment.
+    fn select_layers(&mut self, e: &mut Elab<C>, visibility: &dyn Fn(RecordLayer) -> Option<bool>) -> Result<(), String>;
 }
 
 /// The local attribute entries of a scope (Lean's local entries of scoped environment extensions).
@@ -231,7 +229,7 @@ impl Scope {
     }
 
     fn local_attrs_len(&self) -> [usize; 5] {
-        [self.instance_scope.len(), self.simproc_erasures.len(), self.red_scope.len(), self.local_ext.len(), self.ext_erasures.len()]
+        [self.instance_scope.mark(), self.simproc_erasures.mark(), self.red_scope.mark(), self.local_ext.mark(), self.ext_erasures.mark()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
     fn local_attrs_since(&self, [a, b, c, d, e]: [usize; 5]) -> LocalAttrs {
@@ -264,16 +262,28 @@ impl Scope {
         self.local_macros.clone_from(&other.local_macros);
     }
 
-    /// Take out the local entries of the environment layers `dropped` says Lean code dropped.
-    fn drop_layers(&mut self, dropped: &dyn Fn(RecordLayer) -> bool) {
-        self.active.drop_layers(dropped);
-        self.unification_hint_scope.drop_layers(dropped);
-        self.instance_scope.drop_layers(dropped);
-        self.simproc_erasures.drop_layers(dropped);
-        self.red_scope.drop_layers(dropped);
-        self.local_ext.drop_layers(dropped);
-        self.ext_erasures.drop_layers(dropped);
-        self.local_macros.drop_layers(dropped);
+    /// Project the scoped entries of the selected environment.
+    fn select_layers(&mut self, visibility: &dyn Fn(RecordLayer) -> Option<bool>) {
+        self.active.select_layers(visibility);
+        self.unification_hint_scope.select_layers(visibility);
+        self.instance_scope.select_layers(visibility);
+        self.simproc_erasures.select_layers(visibility);
+        self.red_scope.select_layers(visibility);
+        self.local_ext.select_layers(visibility);
+        self.ext_erasures.select_layers(visibility);
+        self.local_macros.select_layers(visibility);
+    }
+
+    /// Keep the entries of the environment the command leaves.
+    fn settle_layers(&mut self) {
+        self.active.settle_layers();
+        self.unification_hint_scope.settle_layers();
+        self.instance_scope.settle_layers();
+        self.simproc_erasures.settle_layers();
+        self.red_scope.settle_layers();
+        self.local_ext.settle_layers();
+        self.ext_erasures.settle_layers();
+        self.local_macros.settle_layers();
     }
 }
 
@@ -339,6 +349,15 @@ enum AfterCompilation {
     Attribute(Name, Syntax, AttrCtx),
     ParserEntries(Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>),
     DeclarationRange(Name, Syntax, Syntax),
+}
+
+/// A staged auxiliary registration. When its layer is suspended, the registration's value stays with the
+/// layer until its environment is selected again.
+#[derive(Clone)]
+struct AuxRegistration {
+    layer: RecordLayer,
+    restore: decl::AuxRestore,
+    suspended: Option<decl::AuxRestore>,
 }
 
 pub struct Elab<C: Core> {
@@ -542,7 +561,7 @@ pub struct Elab<C: Core> {
     /// The macros of a kind that apply, by module, kind and the active namespaces' hash (`macro_candidates`).
     pub macro_candidates_of: rustc_hash::FxHashMap<(Name, Name, u64), std::rc::Rc<[(u32, bool, Name)]>>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
-    aux_restore: Vec<(crate::record::RecordLayer, decl::AuxRestore)>,
+    aux_restore: Vec<AuxRegistration>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: ModuleList<matcher::ModuleMatcher>,
@@ -934,7 +953,7 @@ impl<C: Core> Elab<C> {
     /// now.
     pub(super) fn aux_registrations(&self, from: usize) -> Vec<decl::AuxRestore> {
         let info = self.m.info();
-        self.aux_restore[from.min(self.aux_restore.len())..].iter().map(|(_, r)| match r {
+        self.aux_restore[from.min(self.aux_restore.len())..].iter().filter(|r| r.suspended.is_none()).map(|r| match &r.restore {
             decl::AuxRestore::Matcher(n, _) => decl::AuxRestore::Matcher(*n, info.matchers.get(n).cloned()),
             decl::AuxRestore::Sparse(n, _) => decl::AuxRestore::Sparse(*n, info.sparse_cases_on.get(n).cloned()),
             decl::AuxRestore::Red(n, _) => decl::AuxRestore::Red(*n, info.red.get(n).copied()),
@@ -948,24 +967,74 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn drop_aux_registration_layers(&mut self, dropped: &impl Fn(crate::record::RecordLayer) -> bool) {
-        let gone: Vec<_> = self.aux_restore.extract_if(.., |(layer, _)| dropped(*layer)).collect();
-        for (_, r) in gone.into_iter().rev() {
-            self.undo_aux(r);
+    /// Select the registrations in force from the engine journal and from uncommitted auxiliaries.
+    fn select_native_layers(&mut self, visibility: &dyn Fn(RecordLayer) -> Option<bool>) {
+        let Some(start) = self.aux_restore.iter().position(|r| {
+            visibility(r.layer).is_some_and(|seen| seen == r.suspended.is_some())
+        }) else {
+            self.m.select_record_layers(visibility);
+            return;
+        };
+        let mut journal = std::mem::take(&mut self.aux_restore);
+        let suffix = &mut journal[start..];
+        let was_visible: Vec<_> = suffix.iter().map(|r| r.suspended.is_none()).collect();
+        for (entry, &was_visible) in suffix.iter_mut().zip(&was_visible).rev() {
+            if was_visible {
+                let mut actual = entry.restore.clone();
+                self.exchange_aux(&mut actual);
+                entry.suspended = Some(actual);
+            }
+        }
+        if self.m.select_record_layers(visibility) {
+            // A journal base taken while an auxiliary was registered can contain that registration.
+            for (entry, &was_visible) in suffix.iter().zip(&was_visible).rev() {
+                if was_visible { self.undo_aux(entry.restore.clone()); }
+            }
+        }
+        for (entry, was_visible) in suffix.iter_mut().zip(was_visible) {
+            if visibility(entry.layer).unwrap_or(was_visible) {
+                let mut actual = entry.suspended.take().expect("a registration to select");
+                self.exchange_aux(&mut actual);
+                entry.restore = actual;
+            }
+        }
+        self.aux_restore = journal;
+    }
+
+    /// Take the registrations of the selected environment out of the staging list.
+    fn take_aux_registrations(&mut self) -> Vec<AuxRegistration> {
+        if self.aux_restore.iter().all(|r| r.suspended.is_none()) {
+            return std::mem::take(&mut self.aux_restore);
+        }
+        self.aux_restore.extract_if(.., |r| r.suspended.is_none()).collect()
+    }
+
+    /// Swap an auxiliary declaration's cached registration with its saved value.
+    fn exchange_aux(&mut self, r: &mut decl::AuxRestore) {
+        let info = self.m.info_mut();
+        match r {
+            decl::AuxRestore::Matcher(n, value) => {
+                *value = match value.take() {
+                    Some(value) => info.matchers.insert(*n, value),
+                    None => info.matchers.remove(n),
+                };
+            }
+            decl::AuxRestore::Sparse(n, value) => {
+                *value = match value.take() {
+                    Some(value) => info.sparse_cases_on.insert(*n, value),
+                    None => info.sparse_cases_on.remove(n),
+                };
+            }
+            decl::AuxRestore::Red(n, value) => {
+                *value = match value.take() {
+                    Some(value) => info.red.insert(*n, value),
+                    None => info.red.remove(n),
+                };
+            }
         }
     }
 
-    /// Undoes an auxiliary declaration's matcher, sparse-case or reducibility registration.
-    fn undo_aux(&mut self, r: decl::AuxRestore) {
-        match r {
-            decl::AuxRestore::Matcher(n, Some(mi)) => drop(self.m.info_mut().matchers.insert(n, mi)),
-            decl::AuxRestore::Matcher(n, None) => drop(self.m.info_mut().matchers.remove(&n)),
-            decl::AuxRestore::Sparse(n, Some(si)) => drop(self.m.info_mut().sparse_cases_on.insert(n, si)),
-            decl::AuxRestore::Sparse(n, None) => drop(self.m.info_mut().sparse_cases_on.remove(&n)),
-            decl::AuxRestore::Red(n, Some(r)) => drop(self.m.info_mut().red.insert(n, r)),
-            decl::AuxRestore::Red(n, None) => drop(self.m.info_mut().red.remove(&n)),
-        }
-    }
+    fn undo_aux(&mut self, mut r: decl::AuxRestore) { self.exchange_aux(&mut r); }
 
     pub fn reset(&mut self) {
         let large_scratch = self.in_file && self.m.st_ref().ex.local_len() >= 1 << 20;
@@ -973,8 +1042,8 @@ impl<C: Core> Elab<C> {
         self.freeze_info_trees();
         let forwarded = lean_meta::in_forwarded_command::<C>();
         if !forwarded { self.freeze_diagnostics(); }
-        for (_, r) in std::mem::take(&mut self.aux_restore).into_iter().rev() {
-            self.undo_aux(r);
+        for entry in self.take_aux_registrations().into_iter().rev() {
+            self.undo_aux(entry.restore);
         }
         // A command Lean code has the engine elaborate keeps the engine's terms: the Lean code holds some.
         if forwarded {
@@ -1625,11 +1694,7 @@ impl<C: Core> Elab<C> {
         }
         r?;
         if postpone == Postpone::No {
-            let stuck: Vec<_> = self.m.postponed_levels().iter().map(|p| (p.lhs, p.rhs)).collect();
-            if !self.m.process_postponed(false) {
-                // Lean's `mkLevelStuckErrorMessage` for the constraints left.
-                return err(self.universe_constraint_message("stuck at solving universe constraint", &stuck));
-            }
+            self.finish_universe_constraints(false)?;
         }
         Ok(())
     }
@@ -1638,19 +1703,53 @@ impl<C: Core> Elab<C> {
     /// stuck staying postponed and one that fails the error (`mkLevelErrorMessage`).
     pub(super) fn universe_constraints_checkpoint<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let r = f(self)?;
-        if let Some(failed) = self.m.retry_postponed_levels() {
-            return err(self.universe_constraint_message("failed to solve universe constraint", &[failed]));
-        }
+        self.finish_universe_constraints(true)?;
         Ok(r)
     }
 
-    /// `header` and the level constraints `constraints`, one per line, as Lean's level error messages show them.
-    fn universe_constraint_message(&mut self, header: &str, constraints: &[(crate::level::Level, crate::level::Level)]) -> String {
-        let shown: Vec<String> = constraints.iter().map(|&(l, r)| {
-            let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
-            format!("{} =?= {}", self.show(l), self.show(r))
-        }).collect();
-        format!("{header}\n  {}", shown.join("\n  "))
+    /// Lean's `processPostponedUniverseConstraints`: raise a failed constraint at its original reference, or
+    /// report each distinct stuck pair before raising the first one.
+    fn finish_universe_constraints(&mut self, may_postpone: bool) -> R<()> {
+        use crate::meta::levels::PostponedFailure;
+
+        let (entry, stuck) = match self.m.retry_postponed_levels(may_postpone)? {
+            Ok(()) => return Ok(()),
+            Err(PostponedFailure::Constraint(entry)) => (entry, false),
+            Err(PostponedFailure::Stuck) => {
+                let entries = self.m.postponed_levels().to_vec();
+                let mut unique: Vec<crate::meta::Postponed> = Vec::new();
+                let levels = &self.m.st_ref().lv;
+                for entry in entries {
+                    let same = |a, b| levels.same_level(a, b);
+                    if !unique.iter().any(|p| {
+                        (same(p.lhs, entry.lhs) && same(p.rhs, entry.rhs))
+                            || (same(p.lhs, entry.rhs) && same(p.rhs, entry.lhs))
+                    }) {
+                        unique.push(entry);
+                    }
+                }
+                let mut unique = unique.into_iter();
+                let first = unique.next().expect("a stuck constraint remains postponed");
+                for entry in unique {
+                    let (reference, msg) = self.universe_constraint_error(entry, true)?;
+                    self.log_at(&reference, log::Severity::Error, msg)?;
+                }
+                (first, true)
+            }
+        };
+        let (_, msg) = self.universe_constraint_error(entry, stuck)?;
+        Err(Ex::Error(msg))
+    }
+
+    fn universe_constraint_error(
+        &mut self, entry: crate::meta::Postponed, stuck: bool,
+    ) -> R<(Syntax, log::MessageData)> {
+        let reference = self.universe_constraint_reference(&entry)?;
+        let mut roots = std::borrow::Cow::Borrowed(&[][..]);
+        entry.extend_roots(&mut self.m, &mut roots);
+        let data = crate::meta::msg_data::MsgData::UniverseConstraint { entry, stuck, roots: roots.into_owned() };
+        let msg = self.with_ref(&reference, |e| Ok(e.msg(data)))?;
+        Ok((reference, msg))
     }
 
     /// `synthesizeSyntheticMVarsUsingDefault`: synthesize with postponement, then apply default instances while
@@ -2790,10 +2889,10 @@ impl<C: Core> Elab<C> {
             .chain(self.effects.consts.get(start.consts..).unwrap_or_default().iter().map(|c| c.name))
             .chain(self.aux_decls.get(start.aux_decls..).unwrap_or_default().iter().map(|d| d.name))
             .filter(|&n| seen.insert(n)).collect();
-        let records = self.effects.entries.iter().skip(start.records).cloned()
-            .chain(self.aux_restore.iter().skip(start.aux_registrations).filter_map(|(_, r)| self.aux_record(r)))
+        let records = self.effects.entries.visible_since(start.records).cloned()
+            .chain(self.aux_restore.iter().skip(start.aux_registrations).filter(|r| r.suspended.is_none()).filter_map(|r| self.aux_record(&r.restore)))
             .map(RealizationRecord::Installed)
-            .chain(self.new_entries.iter().skip(start.pending).cloned().map(RealizationRecord::Pending))
+            .chain(self.new_entries.visible_since(start.pending).cloned().map(RealizationRecord::Pending))
             .collect();
         self.realized_consts.extend(consts.iter().copied());
         self.realized_by.insert(key, Realization { consts, records });

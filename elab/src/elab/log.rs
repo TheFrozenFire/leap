@@ -125,6 +125,11 @@ impl MessageLog {
 impl<C: Core> Elab<C> {
     pub(crate) fn get_ref(&self) -> &Syntax { &self.reference }
 
+    pub(super) fn replace_ref(&mut self, reference: Syntax) -> Syntax {
+        self.m.engine().reference = reference.clone();
+        std::mem::replace(&mut self.reference, reference)
+    }
+
     #[inline]
     /// Lean's `withReuseContext`: `stx` as the reference, its elaboration errors suppressed only if it has a parse
     /// error itself.
@@ -139,14 +144,14 @@ impl<C: Core> Elab<C> {
     pub(crate) fn with_ref<T>(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.retain_meta_traces()?;
         self.log_refused_exponents()?;
-        let outer = reference.head_pos().map(|_| std::mem::replace(&mut self.reference, reference.clone()));
+        let outer = reference.head_pos().map(|_| self.replace_ref(reference.clone()));
         let mut result = f(self);
         if let Err(error) = self.retain_meta_traces().and_then(|()| self.log_refused_exponents()) { result = Err(error); }
         if let Err(Ex::Error(msg)) = &mut result {
             msg.set_ref(&self.reference);
             if let Err(error) = self.bind_meta_message(msg) { result = Err(error); }
         }
-        if let Some(r) = outer { self.reference = r; }
+        if let Some(r) = outer { self.replace_ref(r); }
         result
     }
 

@@ -80,6 +80,7 @@ pub(super) struct EnvSaved {
     aux_restore: usize,
     matchers: usize,
     entries: usize,
+    layers: (crate::record::RecordLayerMask, crate::record::RecordLayerMask),
     compiled_groups: usize,
     inline_marks: usize,
     implemented_by: usize,
@@ -148,7 +149,7 @@ pub(super) struct EnvForward {
     entries_since: crate::meta::realize::BranchEntries,
     aux_decls: Vec<super::decl::AuxDecl>,
     aux_lemmas: Vec<super::AuxLemma>,
-    aux_restore: Vec<(crate::record::RecordLayer, super::decl::AuxRestore)>,
+    aux_restore: Vec<super::AuxRegistration>,
     matchers: Vec<super::matcher::ModuleMatcher>,
     entries: super::command::TaggedEntries,
     compile_queue: Vec<super::CompileGroup>,
@@ -248,6 +249,7 @@ impl<C: Core> Elab<C> {
             aux_restore: self.aux_restore.len(),
             matchers: self.module_matchers.len(),
             entries: self.new_entries.len(),
+            layers: (self.new_entries.save_visibility(), self.effects.entries.save_visibility()),
             compiled_groups: self.compile_queue.len(),
             inline_marks: self.inline_marks.len(),
             implemented_by: self.implemented_by.len(),
@@ -309,6 +311,8 @@ impl<C: Core> Elab<C> {
         self.branch_decls.extend(f.branch_decls.iter().copied());
         self.eqn_thm_owner = f.after.eqn_thm_owner.clone();
         self.restore_hint_scopes(&f.after);
+        self.new_entries.restore_visibility(&f.after.layers.0);
+        self.effects.entries.restore_visibility(&f.after.layers.1);
         let aux = self.m.aux_len();
         if self.m.restore_environment(&f.after.environment) {
             self.simp_const_thms.clear();
@@ -335,11 +339,13 @@ impl<C: Core> Elab<C> {
         }
         self.truncate_module_lists(s.aux_decls, s.aux_lemmas, s.matchers);
         while self.aux_restore.len() > s.aux_restore {
-            let (_, r) = self.aux_restore.pop().expect("an entry past the saved length");
-            self.undo_aux(r);
+            let entry = self.aux_restore.pop().expect("an entry past the saved length");
+            if entry.suspended.is_none() { self.undo_aux(entry.restore); }
         }
         self.eqn_thm_owner = s.eqn_thm_owner.clone();
         self.new_entries.truncate(s.entries);
+        self.new_entries.restore_visibility(&s.layers.0);
+        self.effects.entries.restore_visibility(&s.layers.1);
         self.compile_queue.truncate(s.compiled_groups);
         self.inline_marks.truncate(s.inline_marks);
         self.implemented_by.truncate(s.implemented_by);
@@ -711,14 +717,8 @@ impl<C: Core> Elab<C> {
                 MsgData::Note(vec!["Named patterns `<identifier>@<term>` can only be used when pattern-matching".into()])]);
         }
         if k == self.k.explicit {
-            // `@x`, `@x.{us}`, `@e.f`, `@e.i`, `@e.f.{us}`, `@.x` and `@.x.{us}`; any other `@` is no application.
-            let g = f.arg(1);
-            let gk = g.kind();
-            let head = if gk == self.k.explicit_univ { g.arg(0).kind() } else { gk };
-            if !(g.is_ident() || head == self.k.dot_ident || head == self.k.proj || (gk == self.k.explicit_univ && g.arg(0).is_ident())) {
-                return err(format!("unsupported syntax {}", self.m.st().names.display(k)));
-            }
-            return self.elab_app_fn(&g, lvals, named, args, expected, true, ellipsis, overloaded, base, results);
+            let Some(head) = self.explicit_app_head(f) else { return Err(Ex::UnsupportedSyntax) };
+            return self.elab_app_fn(&head, lvals, named, args, expected, true, ellipsis, overloaded, base, results);
         }
         if k == self.k.hole {
             return err("A placeholder `_` cannot be used where a function is expected");
@@ -806,6 +806,13 @@ impl<C: Core> Elab<C> {
             }
             Ok(())
         })
+    }
+
+    /// The atom after `@` that Lean elaborates as a function with explicit arguments.
+    pub(super) fn explicit_app_head(&self, stx: &Syntax) -> Option<Syntax> {
+        let head = stx.arg(1);
+        let atom = if head.kind() == self.k.explicit_univ { head.arg(0) } else { head.clone() };
+        (atom.is_ident() || atom.kind() == self.k.dot_ident || atom.kind() == self.k.proj).then_some(head)
     }
 
     #[allow(clippy::too_many_arguments)]
