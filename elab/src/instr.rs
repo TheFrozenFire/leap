@@ -6,8 +6,6 @@ use std::cell::Cell;
 
 thread_local! {
     static FD: Cell<i32> = const { Cell::new(-2) };
-    /// `FD`'s user page, through which [`raw`] reads the counter without a system call.
-    static PAGE: Cell<*const libc::c_void> = const { Cell::new(std::ptr::null()) };
     /// A counter that also takes in the threads this one starts, once they end.
     static FD_THREADS: Cell<i32> = const { Cell::new(-2) };
     /// Instructions of excluded spans so far, and the depth of the running ones.
@@ -29,8 +27,6 @@ pub fn multiplexed() -> bool { MULTIPLEXED.load(std::sync::atomic::Ordering::Rel
 
 /// In a forked process: the inherited counters count the parent's thread, so this thread counts afresh from here.
 pub fn after_fork() {
-    let page = PAGE.replace(std::ptr::null());
-    if !page.is_null() { unsafe { libc::munmap(page as *mut libc::c_void, page_size()); } }
     for fd in [&FD, &FD_THREADS, &CYCLES_THREADS] {
         if fd.get() >= 0 { unsafe { libc::close(fd.get()); } }
         fd.set(-2);
@@ -189,62 +185,15 @@ pub fn uncharged<T>(f: impl FnOnce() -> T) -> T {
     r
 }
 
-/// Instructions retired by this thread, including environment-extension preparation. Read from the counter's user
-/// page with `rdpmc` while the counter is on the processor, with a system call otherwise: the meta layer's meter reads
-/// it at every switch between IR and host code.
+/// Instructions retired by this thread, including environment-extension preparation.
 pub fn raw() -> u64 {
-    let fd = FD.with(|f| {
+    read(FD.with(|f| {
         if f.get() == -2 {
-            let fd = open(Scope::Thread);
-            f.set(fd);
-            if fd >= 0 {
-                // SAFETY: a read-only shared mapping of the counter's first page, its `perf_event_mmap_page`.
-                let page = unsafe { libc::mmap(std::ptr::null_mut(), page_size(), libc::PROT_READ, libc::MAP_SHARED, fd, 0) };
-                if page != libc::MAP_FAILED { PAGE.set(page); }
-            }
+            f.set(open(Scope::Thread));
         }
         f.get()
-    });
-    let page = PAGE.get();
-    if !page.is_null() && let Some(n) = read_page(page) { return n; }
-    read(fd)
+    }))
 }
-
-fn page_size() -> usize { unsafe { libc::sysconf(libc::_SC_PAGESIZE) as usize } }
-
-/// The count from a counter's user page (`struct perf_event_mmap_page`), by its sequence lock: none when the kernel
-/// offers no `rdpmc` or the counter is not on the processor now.
-#[cfg(target_arch = "x86_64")]
-fn read_page(page: *const libc::c_void) -> Option<u64> {
-    use std::ptr::read_volatile;
-    use std::sync::atomic::{compiler_fence, Ordering};
-    let p = page as *const u8;
-    // SAFETY: the kernel keeps the page mapped and these fields at their ABI offsets: lock (8), index (12), offset (16),
-    // time_enabled (24), time_running (32), capabilities (40), pmc_width (48).
-    unsafe {
-        loop {
-            let seq = read_volatile(p.add(8) as *const u32);
-            compiler_fence(Ordering::SeqCst);
-            let index = read_volatile(p.add(12) as *const u32);
-            let capabilities = read_volatile(p.add(40) as *const u64);
-            if capabilities & (1 << 2) == 0 || index == 0 { return None; }
-            let offset = read_volatile(p.add(16) as *const i64);
-            let (enabled, running) = (read_volatile(p.add(24) as *const u64), read_volatile(p.add(32) as *const u64));
-            let width = read_volatile(p.add(48) as *const u16) as u32;
-            let (lo, hi): (u32, u32);
-            std::arch::asm!("rdpmc", in("ecx") index - 1, out("eax") lo, out("edx") hi, options(nostack, nomem));
-            let pmc = ((((hi as u64) << 32) | lo as u64) << (64 - width)) as i64 >> (64 - width);
-            compiler_fence(Ordering::SeqCst);
-            if read_volatile(p.add(8) as *const u32) == seq {
-                if running < enabled { MULTIPLEXED.store(true, Ordering::Relaxed); }
-                return Some((offset + pmc) as u64);
-            }
-        }
-    }
-}
-
-#[cfg(not(target_arch = "x86_64"))]
-fn read_page(_: *const libc::c_void) -> Option<u64> { None }
 
 fn read(fd: i32) -> u64 {
     if fd < 0 {
@@ -285,22 +234,6 @@ mod tests {
             .status().unwrap();
         assert!(status.success());
         assert!(tree.count().unwrap() - start > raw() - parent + 100_000);
-    }
-
-    /// The user page's count lies between system-call reads of the same counter around it, across yields that move
-    /// the thread between processors.
-    #[test]
-    fn user_page_reads_match_system_call_reads() {
-        if raw() == 0 { return; }
-        let fd = FD.with(|f| f.get());
-        assert!(!PAGE.get().is_null(), "the counter's user page");
-        for i in 0..1000 {
-            let before = read(fd);
-            let current = raw();
-            let after = read(fd);
-            assert!(before <= current && current <= after, "{before} <= {current} <= {after}");
-            if i % 50 == 0 { std::thread::yield_now(); }
-        }
     }
 
     #[test]
