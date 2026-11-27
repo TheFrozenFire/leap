@@ -21,6 +21,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 type H<C> = MetaHost<C>;
 
+const KERNEL_EXCEPTION_INTERRUPTED: usize = 16;
+
 /// Borrowed immutable image entries, by module and exported/private part. Null is unread, `bx(0)` absent. With the
 /// modules that have entries, in the directory's order.
 #[derive(Clone)]
@@ -6124,7 +6126,7 @@ lean_rt::prim! {
 /// declaration in its own context (`realize::add_to_saved`).
 fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool, cancel: O) -> R<u64> {
     if check && super::boundary::cancel_token_is_set(cancel) {
-        return Ok(mk(0, &[bx(16)], 0) as u64);
+        return Ok(mk(0, &[bx(KERNEL_EXCEPTION_INTERRUPTED)], 0) as u64);
     }
     realize::add_to_saved(rt, env, |rt| add_decl_here(rt, env, d, check, cancel))
 }
@@ -6169,7 +6171,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool, cancel: 
         _ => Err(crate::meta::Ex::error("the quotient")),
     };
     if interrupted {
-        return Ok(mk(0, &[bx(16)], 0) as u64);
+        return Ok(mk(0, &[bx(KERNEL_EXCEPTION_INTERRUPTED)], 0) as u64);
     }
     match added {
         Ok(names) => {

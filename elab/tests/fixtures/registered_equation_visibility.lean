@@ -1,6 +1,7 @@
 module
 
 public import Mathlib.Tactic.IrreducibleDef
+public import Mathlib.Tactic.Eqns
 public meta import Lean.Elab.Command
 
 @[expose] public section
