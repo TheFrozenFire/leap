@@ -78,12 +78,11 @@ pub(super) fn select_environment<C: Core>(rt: &mut Rt<H<C>>, env: O, scope: Sele
     }
     e.select_native_layers(&visibility);
     e.select_scope_layers(&visibility);
-    e.select_syntax_layers(&visibility)?;
     let module = e.m.st_ref().names.display(e.module).to_string();
     let removed = super::drop_logged(&module, &dropped);
     let restored = env::resume_retired_layers(rt, &layers);
     super::resume_logged(&module, &restored);
-    env::restore_layered_states(rt, removed.iter().cloned().chain(restored));
+    env::restore_layered_states(rt, &removed, &restored);
     env::retire_dropped(rt, removed, &layers, env);
-    Ok(())
+    rt.elab().select_syntax_layers(&visibility)
 }

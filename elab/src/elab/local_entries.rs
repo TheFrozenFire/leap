@@ -123,7 +123,6 @@ impl<T: Clone> LocalEntries<T> {
     }
 
     pub(super) fn settle_layers(&mut self) { self.journal = None; }
-
 }
 
 impl<C: crate::core::Core> super::Elab<C> {

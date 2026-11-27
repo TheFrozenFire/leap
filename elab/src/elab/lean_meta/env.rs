@@ -2499,23 +2499,25 @@ pub(super) fn select_record_layers<C: Core>(rt: &mut Rt<H<C>>, env: O, scope: su
     changed
 }
 
-/// Rebuild extension states touched by records that entered or left the selected environment.
-pub(super) fn restore_layered_states<C: Core>(rt: &mut Rt<H<C>>, changed: impl Iterator<Item = std::rc::Rc<super::Logged>>) {
-    let mut changed = changed.peekable();
-    if changed.peek().is_none() { return; }
+/// Rewind module extension states that have passed records whose layer selection changed.
+pub(super) fn restore_layered_states<C: Core>(rt: &mut Rt<H<C>>, removed: &[std::rc::Rc<super::Logged>], resumed: &[std::rc::Rc<super::Logged>]) {
+    if removed.is_empty() && resumed.is_empty() { return; }
     for c in rt.host.exts.pinned_catch_ups.values_mut() { c.with_records = None; }
     let exts = &mut rt.host.exts;
     if exts.layered_bases.is_empty() { return; }
-    // An extension could only take up entries that were encoded while the record's declarations were visible.
+    // A state can have passed a suspended record without ever encoding it.
+    let earliest_resumed = resumed.iter().map(|r| r.id as usize).min();
     let mut names = FxHashSet::default();
-    for rec in changed {
-        let Some(es) = cached_record_entries(exts, &rec) else { continue; };
+    for rec in removed {
+        let Some(es) = cached_record_entries(exts, rec) else { continue; };
         for k in 0..unsafe { array_size(es) } {
             names.insert(NameKey(unsafe { ctor_get(array_get(es, k), 0) }));
         }
     }
     let restored: Vec<_> = exts.layered_bases.iter()
-        .filter(|(i, _)| exts.applied.get(i).is_some_and(|&(p, _)| names.contains(&NameKey(unsafe { ctor_get(p, 1) }))))
+        .filter(|(i, _)| exts.applied.get(i).is_some_and(|&(p, taken)| {
+            earliest_resumed.is_some_and(|id| id <= taken) || names.contains(&NameKey(unsafe { ctor_get(p, 1) }))
+        }))
         .map(|(&i, (s, n, seen))| (i, s.clone(), *n, *seen)).collect();
     if restored.is_empty() { return; }
     for (i, s, n, seen) in restored {
