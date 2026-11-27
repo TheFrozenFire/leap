@@ -12,7 +12,7 @@ use lean_rt::view::{Any, Array, List, Opt, Prod};
 use lean_rt::views as lean;
 use std::rc::Rc;
 
-type ReaderFields = Prod<Opt<lean::Name>, Prod<List<lean::OpenDecl>, Prod<List<lean::MacroStackElem>, Prod<Array<Any>, Any>>>>;
+type ReaderFields = Prod<Opt<lean::Name>, Prod<List<lean::OpenDecl>, Prod<List<lean::ElabMacroStackElem>, Prod<Array<Any>, Any>>>>;
 
 /// Lean functions that supply the interpreted caller's lexical reader.
 #[derive(Clone, Copy)]
@@ -40,7 +40,7 @@ impl Functions {
 /// Interpreted fixed elaborators carry Lean closures. Native expansions extend the caller's macro stack.
 #[derive(Clone, Default)]
 pub(in crate::elab) struct TermReader {
-    macros: Option<Rc<Obj<List<lean::MacroStackElem>>>>,
+    macros: Option<Rc<Obj<List<lean::ElabMacroStackElem>>>>,
     pub(in crate::elab) fixed: crate::elab::do_elab::FixedScope,
     pub(in crate::elab) expansions: im::Vector<(Syntax, Syntax)>,
 }
@@ -52,7 +52,7 @@ impl std::fmt::Debug for TermReader {
 }
 
 impl TermReader {
-    fn from_lean(macros: Ref<'_, List<lean::MacroStackElem>>, fixed: Ref<'_, Array<Any>>) -> Self {
+    fn from_lean(macros: Ref<'_, List<lean::ElabMacroStackElem>>, fixed: Ref<'_, Array<Any>>) -> Self {
         let macros = (!macros.is_scalar()).then(|| Rc::new(macros.to_owned()));
         let fixed = crate::elab::do_elab::FixedScope::from_lean(fixed.erase());
         Self { macros, fixed, expansions: Default::default() }
@@ -83,7 +83,7 @@ pub(super) fn saved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, lean::TermSa
     let mut result = options::with_native(rt, ctx.options().to_owned().into_raw(), |rt| rt.elab().save_term_context())?;
     result.decl_name = decl_name(&mut rt.host, ctx.decl_name());
     result.opens = Rc::new(open_decls(&mut rt.host, ctx.open_decls()));
-    result.reader = TermReader::from_lean(ctx.macro_stack().cast(), ctx.fixed_term_elabs());
+    result.reader = TermReader::from_lean(ctx.macro_stack(), ctx.fixed_term_elabs());
     result.level_names = frame::decode_levels(rt, ctx.level_names().raw());
     result.err_to_sorry = ctx.err_to_sorry();
     Ok(Rc::new(result))
@@ -138,9 +138,9 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: Ref<'_, le
 /// identity: the same syntax over the same base and source.
 #[derive(Default)]
 pub(super) struct MacroStacks {
-    base: Option<Rc<Obj<List<lean::MacroStackElem>>>>,
+    base: Option<Rc<Obj<List<lean::ElabMacroStackElem>>>>,
     source: usize,
-    nodes: Vec<((Syntax, Syntax), Obj<List<lean::MacroStackElem>>)>,
+    nodes: Vec<((Syntax, Syntax), Obj<List<lean::ElabMacroStackElem>>)>,
 }
 
 impl MacroStacks {
@@ -157,7 +157,7 @@ impl<C: Core> crate::elab::Elab<C> {
         let mut out: Vec<Syntax> = self.term_reader.expansions.iter().rev().take(n).map(|(before, _)| before.clone()).collect();
         if out.len() < n && let Some(base) = self.term_reader.macros.clone() && let Some(mut meta) = super::Meta::enter(self) {
             for entry in base.borrow().iter().take(n - out.len()) {
-                out.push(syntax::of_lean(&mut meta.rt.host, entry.before().erase())
+                out.push(syntax::of_lean(&mut meta.rt.host, entry.before())
                     .map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?);
             }
         }
@@ -170,7 +170,7 @@ fn same_syntax(a: &Syntax, b: &Syntax) -> bool {
 }
 
 /// The macro stack of a new interpreted frame, owned by the caller.
-pub(super) fn macro_stack<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Obj<List<lean::MacroStackElem>> {
+pub(super) fn macro_stack<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Obj<List<lean::ElabMacroStackElem>> {
     let reader = rt.elab().term_reader.clone();
     let source = rt.host.source as usize;
     let memo = &mut rt.host.macro_stacks;
@@ -189,12 +189,12 @@ pub(super) fn macro_stack<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Obj<List<lean::M
     memo.nodes.truncate(kept);
     let mut stack = match memo.nodes.last() {
         Some((_, o)) => o.clone(),
-        None => reader.macros.as_ref().map_or_else(|| Obj::<List<lean::MacroStackElem>>::list_of(std::iter::empty()), |base| base.as_ref().clone()),
+        None => reader.macros.as_ref().map_or_else(|| Obj::<List<lean::ElabMacroStackElem>>::list_of(std::iter::empty()), |base| base.as_ref().clone()),
     };
     for (before, after) in reader.expansions.iter().skip(kept) {
-        let before_obj = unsafe { syntax::to_lean_owned(&mut rt.host, before).cast() };
-        let after_obj = unsafe { syntax::to_lean_owned(&mut rt.host, after).cast() };
-        let entry = Obj::<lean::MacroStackElem>::new(before_obj, after_obj);
+        let before_obj = syntax::to_lean_owned(&mut rt.host, before);
+        let after_obj = syntax::to_lean_owned(&mut rt.host, after);
+        let entry = Obj::<lean::ElabMacroStackElem>::new(before_obj, after_obj);
         stack = Obj::cons(entry, stack);
         rt.host.macro_stacks.nodes.push(((before.clone(), after.clone()), stack.clone()));
     }
