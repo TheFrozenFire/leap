@@ -48,7 +48,7 @@ pub(super) struct SimprocTable {
     pub(super) seval: Obj<lean::MetaSimpSimprocs>,
     pub(super) declarations: Obj<Any>,
     pub(super) builtin: Obj<Any>,
-    pub(super) options: Obj<Any>,
+    pub(super) options: Obj<lean::Options>,
     pub(super) constants: Vec<ConstantRead>,
     pub(super) result: Obj<lean::MetaSimpSimprocs>,
 }
@@ -64,7 +64,7 @@ impl SimprocTable {
         seval: Ref<lean::MetaSimpSimprocs>,
         declarations: Ref,
         builtin: Ref,
-        options: Ref,
+        options: Ref<lean::Options>,
     ) -> bool {
         self.seval.borrow().same(seval)
             && self.declarations.borrow().same(declarations)

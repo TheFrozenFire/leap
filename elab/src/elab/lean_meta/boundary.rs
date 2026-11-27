@@ -2163,7 +2163,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], entry: CommandEntry) -
         }
     }
     // The scopes the elaborator leaves are the caller's.
-    let scopes = super::scopes::all(rt);
+    let scopes = super::scopes::all(rt).map(Obj::into_raw);
     unsafe {
         let mut st = *cell_val(s_ref);
         if !is_exclusive(st) {
@@ -2208,7 +2208,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
     let outer_options = super::env::State(super::options::caller(rt)? as O);
-    if let Err(e) = super::scopes::set_native(rt, unsafe { ctor_get(state.0, 2) })? {
+    if let Err(e) = super::scopes::set_native(rt, unsafe { Ref::from_raw(ctor_get(state.0, 2)).cast() })? {
         return Ok(Err(e));
     }
     let opts = super::env::State(rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O);
@@ -3381,7 +3381,7 @@ pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl Fn
 
 fn in_core_environment<C: Core>(rt: &mut Rt<H<C>>, csref: O, args: &[u64], native: impl FnOnce(&mut Rt<H<C>>, &[u64]) -> R<u64>) -> R<Obj> {
     let env = unsafe { ctor_get(*cell_val(csref), 0) };
-    if super::env::engine_environment(env) {
+    if super::env::elaborates_natively(rt, env) {
         owned(native(rt, args))
     } else {
         owned(rt.fallback(args))

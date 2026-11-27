@@ -147,7 +147,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     });
     let includes = to_list(rt, &includes);
     let omits = to_list(rt, &omits);
-    let outer = if input.command { super::scopes::outer(rt)? } else { bx(0) };
+    let outer = if input.command { super::scopes::outer(rt)?.into_raw() } else { bx(0) };
     args.extend([mk_string(&header) as u64, includes as u64, omits as u64, outer as u64]);
     let depth = rt.elab().m.recursion_depth();
     args.push(bx(depth.current as usize) as u64);
