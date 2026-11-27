@@ -328,6 +328,22 @@ impl<'a> Ref<'a, Str> {
 }
 
 impl<'a, T> Ref<'a, StRef<T>> {
+    /// Lend the cell's own value during `f` for a local cell, without taking a reference. A shared cell lends an
+    /// owned snapshot, since another thread may replace its value while `f` runs.
+    #[inline(always)]
+    pub fn with_value<H: Host, U>(self, rt: &Rt<H>, f: impl for<'b> FnOnce(Ref<'b, T>) -> U) -> U {
+        let cell = self.raw();
+        assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
+        if unsafe { shared_ref(cell) } {
+            let value = self.get_owned();
+            f(value.borrow())
+        } else {
+            let value = self.get(rt);
+            debug_assert!(!value.raw().is_null(), "a local cell's value is present during a read");
+            f(value)
+        }
+    }
+
     /// Read an owned value as `ST.Ref.get` does, including for a shared cell.
     #[inline(always)]
     pub fn get_owned(self) -> Obj<T> {

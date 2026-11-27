@@ -12,44 +12,52 @@ public import Metalean.Syntax.Sig
 
 namespace Metalean
 
-@[reducible] protected def Nat.le.refl.sig : CtorSig 1 where
+@[reducible] protected def Nat.le.refl.sig : CtorSig 1 0 where
   nfields := 0
   nrecFields := 0
   recursiveArity := ![]
   recursiveTarget := ![]
 
-@[reducible] protected def Nat.le.step.sig : CtorSig 1 where
+@[reducible] protected def Nat.le.step.sig : CtorSig 1 0 where
   nfields := 1
   nrecFields := 1
   recursiveArity := ![0]
-  recursiveTarget := ![0]
+  recursiveTarget := ![.inl 0]
 
 /-- `Nat.le (n : Nat) : Nat → Prop` -/
 @[reducible] protected def Nat.le.sig : IndSig where
   nlevels := 0
   nparams := 1
   nsorts := 1
+  nnested := 0
   nindices _ := 1
   nctors _ := 2
   ctors _
     | 0 => Nat.le.refl.sig
     | 1 => Nat.le.step.sig
+  auxNindices := Fin.elim0
+  auxNctors := Fin.elim0
+  auxCtors a := Fin.elim0 a
 
 @[reducible] protected def False.sig : IndSig where
   nlevels := 0
   nparams := 0
   nsorts := 1
+  nnested := 0
   nindices _ := 0
   nctors _ := 0
   ctors _ := Fin.elim0
+  auxNindices := Fin.elim0
+  auxNctors := Fin.elim0
+  auxCtors a := Fin.elim0 a
 
-@[reducible] protected def Decidable.isFalse.sig : CtorSig 1 where
+@[reducible] protected def Decidable.isFalse.sig : CtorSig 1 0 where
   nfields := 1
   nrecFields := 0
   recursiveArity := ![]
   recursiveTarget := ![]
 
-@[reducible] protected def Decidable.isTrue.sig : CtorSig 1 where
+@[reducible] protected def Decidable.isTrue.sig : CtorSig 1 0 where
   nfields := 1
   nrecFields := 0
   recursiveArity := ![]
@@ -60,13 +68,17 @@ namespace Metalean
   nlevels := 0
   nparams := 1
   nsorts := 1
+  nnested := 0
   nindices _ := 0
   nctors _ := 2
   ctors _
     | 0 => Decidable.isFalse.sig
     | 1 => Decidable.isTrue.sig
+  auxNindices := Fin.elim0
+  auxNctors := Fin.elim0
+  auxCtors a := Fin.elim0 a
 
-@[reducible] protected def PSigma.mk.sig : CtorSig 1 where
+@[reducible] protected def PSigma.mk.sig : CtorSig 1 0 where
   nfields := 2
   nrecFields := 0
   recursiveArity := ![]
@@ -77,9 +89,13 @@ namespace Metalean
   nlevels := 2
   nparams := 2
   nsorts := 1
+  nnested := 0
   nindices _ := 0
   nctors _ := 1
   ctors _ _ := PSigma.mk.sig
+  auxNindices := Fin.elim0
+  auxNctors := Fin.elim0
+  auxCtors a := Fin.elim0 a
 
 namespace Expr
 

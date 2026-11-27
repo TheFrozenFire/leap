@@ -27,47 +27,75 @@ def SemDecls (E : Env ζ) (ε : Atom ζ ℓ → ZFSet) (ν : Param ℓ → Nat) 
     (ls : Fin nlevels → Level ℓ),
   ε (.const η ls) ∈ ε[ν; ![]]⟦(E.get η).constType{ls}⟧
 
-structure Inductive.SemRules (ε : Atom ζ ℓ → ZFSet.{u}) (ν : Param ℓ → Nat)
-    {ι : IndSig} (I : Inductive ζ ι) (η : Head ζ (.inductive ι))
+structure Inductive.SemRules (E : Env ζ) (ε : Atom ζ ℓ → ZFSet.{u}) (ν : Param ℓ → Nat)
+    {ι : IndSig} (η : Head ζ (.inductive ι))
     (ls : Fin ι.nlevels → Level ℓ) : Prop where
   ind : ∀ {n : Nat} {γ : Slots n} {s ps₁ ps₂ is₁ is₂},
+    let I := (E.get η).block
     (∀ p, ε[ν; γ] ⊨ ps₁ p ≡ ps₂ p : I.paramType ls ps₁ p) →
     (∀ i, ε[ν; γ] ⊨ is₁ i ≡ is₂ i : I.indexType ls s ps₁ is₁ i) →
     ε[ν; γ] ⊨ .ind η s ls ps₁ is₁ ≡ .ind η s ls ps₂ is₂ : .sort I.level{ls}
   ctor : ∀ {n : Nat} {γ : Slots n}
       {s c ps₁ ps₂ fds₁ fds₂ recFds₁ recFds₂},
+    let I := (E.get η).block
     (∀ p, ε[ν; γ] ⊨ ps₁ p ≡ ps₂ p : I.paramType ls ps₁ p) →
     (∀ f, ε[ν; γ] ⊨ fds₁ f ≡ fds₂ f : ((I.ctors s c).ordinary f).type{ls}.subst
       (Fin.append ps₁ fun previous : Fin f.val => fds₁ (previous.castLE f.isLt.le))) →
     (∀ f, ε[ν; γ] ⊨ recFds₁ f ≡ recFds₂ f :
-      ((I.ctors s c).recursive f).instantiatedType η ls ps₁ (Fin.append ps₁ fds₁)) →
+      ((I.ctors s c).recursive f).instantiatedType I η ls ps₁ (Fin.append ps₁ fds₁)) →
     ε[ν; γ] ⊨ .ctor η s c ls ps₁ fds₁ recFds₁ ≡ .ctor η s c ls ps₂ fds₂ recFds₂ :
       .ind η s ls ps₁ (fun i => (I.ctors s c).targetIndex ls ps₁ fds₁ i)
   recr : ∀ {n : Nat} {γ : Slots n}
-      {s l ps₁ ps₂ ms₁ ms₂ mins₁ mins₂ is₁ is₂ maj₁ maj₂},
+      {s : ι.SortIdx} {l ps₁ ps₂ ms₁ ms₂ mins₁ mins₂ is₁ is₂ maj₁ maj₂},
+    let I := (E.get η).block
     I.RecAllowed ls l →
     (∀ p, ε[ν; γ] ⊨ ps₁ p ≡ ps₂ p : I.paramType ls ps₁ p) →
-    (∀ s, ε[ν; γ] ⊨ ms₁ s ≡ ms₂ s : I.motiveType η ls ps₁ l s) →
-    (∀ s c, ε[ν; γ] ⊨ mins₁ s c ≡ mins₂ s c : I.caseFnType η ls ps₁ ms₁ s c) →
-    (∀ i, ε[ν; γ] ⊨ is₁ i ≡ is₂ i : I.indexType ls s ps₁ is₁ i) →
-    ε[ν; γ] ⊨ maj₁ ≡ maj₂ : .ind η s ls ps₁ is₁ →
+    (∀ t, ε[ν; γ] ⊨ ms₁ t ≡ ms₂ t : E.allMotiveType η ls ps₁ l t) →
+    (∀ t c, ε[ν; γ] ⊨ mins₁ t c ≡ mins₂ t c : E.allCaseFnType η ls ps₁ ms₁ t c) →
+    (∀ i, ε[ν; γ] ⊨ is₁ i ≡ is₂ i : E.allIndexType η ls s ps₁ is₁ i) →
+    ε[ν; γ] ⊨ maj₁ ≡ maj₂ : I.sortType η s ls ps₁ is₁ →
     ε[ν; γ] ⊨ .recr η s ls l ps₁ ms₁ mins₁ is₁ maj₁ ≡ .recr η s ls l ps₂ ms₂ mins₂ is₂ maj₂ :
       Inductive.motiveResult (ms₁ s) is₁ maj₁
   iota : ∀ {n : Nat} {γ : Slots n} {l ps ms mins s c fds recFds},
+    let I := (E.get η).block
     I.RecAllowed ls l →
     (∀ p, ε[ν; γ] ⊨ ps p ≡ ps p : I.paramType ls ps p) →
-    (∀ s, ε[ν; γ] ⊨ ms s ≡ ms s : I.motiveType η ls ps l s) →
-    (∀ s c, ε[ν; γ] ⊨ mins s c ≡ mins s c : I.caseFnType η ls ps ms s c) →
+    (∀ t, ε[ν; γ] ⊨ ms t ≡ ms t : E.allMotiveType η ls ps l t) →
+    (∀ t c, ε[ν; γ] ⊨ mins t c ≡ mins t c : E.allCaseFnType η ls ps ms t c) →
     (∀ f, ε[ν; γ] ⊨ fds f ≡ fds f : ((I.ctors s c).ordinary f).type{ls}.subst
       (Fin.append ps fun previous : Fin f.val => fds (previous.castLE f.isLt.le))) →
     (∀ f, ε[ν; γ] ⊨ recFds f ≡ recFds f :
-      ((I.ctors s c).recursive f).instantiatedType η ls ps (Fin.append ps fds)) →
+      ((I.ctors s c).recursive f).instantiatedType I η ls ps (Fin.append ps fds)) →
     ε[ν; γ] ⊨ I.iotaLhs η ls l ps ms mins s c fds recFds ≡
       I.iotaRhs η ls l ps ms mins s c fds recFds :
       I.iotaType η ls ps ms s c fds recFds
-  etaStruct : ∀ {n : Nat} {γ : Slots n}
-      {s c ps is maj} (h : I.IsStructure s c),
+  auxIota : ∀ {n : Nat} {γ : Slots n} {l ps ms mins}
+      {a : Fin ι.nnested} {c : Fin (ι.auxNctors a)} {fds recFds},
+    let I := (E.get η).block
+    I.RecAllowed ls l →
     (∀ p, ε[ν; γ] ⊨ ps p ≡ ps p : I.paramType ls ps p) →
+    (∀ t, ε[ν; γ] ⊨ ms t ≡ ms t : E.allMotiveType η ls ps l t) →
+    (∀ t c, ε[ν; γ] ⊨ mins t c ≡ mins t c : E.allCaseFnType η ls ps ms t c) →
+    (∀ f, ε[ν; γ] ⊨ fds f ≡ fds f :
+      let aux := I.auxSorts a
+      let I_a := (E.get aux.head).block
+      let c' := c.cast aux.nctors_eq.symm
+      ((I_a.ctors aux.sort c').ordinary (f.cast (aux.ctorArity_eq c).1.symm)).type{I.auxLevels a ls}.subst
+        (Fin.append (I.auxParams η a ls ps) fun prev : Fin f.val => fds (prev.castLE f.isLt.le))) →
+    (∀ f, ε[ν; γ] ⊨ recFds f ≡ recFds f :
+      let aux := I.auxSorts a
+      let I_a := (E.get aux.head).block
+      let c' := c.cast aux.nctors_eq.symm
+      let f' := f.cast (aux.ctorArity_eq c).2.symm
+      ((I_a.ctors aux.sort c').recursive f').instantiatedType I_a aux.head (I.auxLevels a ls)
+        (I.auxParams η a ls ps)
+        (Fin.append (I.auxParams η a ls ps) (fun g => fds (g.cast (aux.ctorArity_eq c).1)))) →
+    ε[ν; γ] ⊨ E.auxIotaLhs η ls l ps ms mins a c fds recFds ≡
+      I.auxIotaRhs η ls l ps ms mins a c fds recFds :
+      E.auxIotaType η ls ps ms a c fds recFds
+  etaStruct : ∀ {n : Nat} {γ : Slots n}
+      {s c ps is maj} (h : (E.get η).block.IsStructure s c),
+    (∀ p, ε[ν; γ] ⊨ ps p ≡ ps p : (E.get η).block.paramType ls ps p) →
     ε[ν; γ] ⊨ maj ≡ maj : .ind η s ls ps is →
     ε[ν; γ] ⊨ h.rebuildTerm η ls ps maj ≡ maj : .ind η s ls ps is
 
@@ -111,7 +139,7 @@ structure Quot.SemRules (ε : Atom ζ ℓ → ZFSet.{u}) (ν : Param ℓ → Nat
 
 structure SemDeclRules (E : Env ζ) (ε : Atom ζ ℓ → ZFSet.{u}) (ν : Param ℓ → Nat) : Prop where
   inductiveRules : EnvWF E → ∀ {ι} (η : Head ζ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ),
-    Inductive.SemRules ε ν (E.get η).block η ls
+    Inductive.SemRules E ε ν η ls
   quotientRules : EnvWF E → ∀ η : Head ζ .quot, Quot.SemRules ε ν η (E.get η).eqHead
   delta : ∀ {n : Nat} {γ : Slots n} {nlevels} {η : Head ζ (.const .def nlevels)} {ls},
     EnvWF E →
@@ -189,31 +217,34 @@ theorem soundness (hdecl : SemDecls E ε ν) (hrule : SemDeclRules E ε ν) :
         ε[ν; γ]⟦e⟧ := by
       simpa! using Aczel.lam_app he.mem
     exact ⟨heq, heq ▸ he.mem⟩
-  | @constDF n ℓ' kind Γ η ls _ _ _ =>
+  | @constDF n ℓ' kind Γ η ls _ _ _ _ =>
     refine ⟨rfl, ?_⟩
     simpa! using hdecl η ls
-  | indDF _ _ ihps ihis =>
+  | indDF _ _ _ ihps ihis =>
     exact (hrule.inductiveRules hE _ _).ind (fun p => ihps p γ hρ) fun i => ihis i γ hρ
-  | ctorDF _ _ _ _ _ _ ihps ihfields ihrecFields _ _ _ =>
+  | ctorDF _ _ _ _ _ _ _ ihps ihfields ihrecFields _ _ _ =>
     exact (hrule.inductiveRules hE _ _).ctor (fun p => ihps p γ hρ) (fun f => ihfields f γ hρ)
       fun f => ihrecFields f γ hρ
-  | recrDF hallowed _ _ _ _ _ _ ihps ihms ihmins ihis ihmaj _ =>
+  | recrDF hallowed _ _ _ _ _ _ _ ihps ihms ihmins ihis ihmaj _ =>
     exact (hrule.inductiveRules hE _ _).recr hallowed (fun p => ihps p γ hρ) (fun s => ihms s γ hρ)
       (fun s c => ihmins s c γ hρ) (fun i => ihis i γ hρ) (ihmaj γ hρ)
-  | quotDF _ _ ihα ihr => exact (hrule.quotientRules hE _).quot (ihα γ hρ) (ihr γ hρ)
-  | quotMkDF _ _ _ ihα ihr iha =>
+  | quotDF _ _ _ ihα ihr => exact (hrule.quotientRules hE _).quot (ihα γ hρ) (ihr γ hρ)
+  | quotMkDF _ _ _ _ ihα ihr iha =>
     exact (hrule.quotientRules hE _).quotMk (ihα γ hρ) (ihr γ hρ) (iha γ hρ)
-  | quotLiftDF _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
+  | quotLiftDF _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
     exact (hrule.quotientRules hE _).quotLift (ihα γ hρ) (ihr γ hρ) (ihβ γ hρ) (ihf γ hρ) (ihh γ hρ) (iha γ hρ)
-  | quotIndDF _ _ _ _ _ _ ihα ihr ihβ ihf iha _ =>
+  | quotIndDF _ _ _ _ _ _ _ ihα ihr ihβ ihf iha _ =>
     exact (hrule.quotientRules hE _).quotInd (ihα γ hρ) (ihr γ hρ) (ihβ γ hρ) (ihf γ hρ) (iha γ hρ)
-  | quotIota _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha ihlhs ihrhs =>
+  | quotIota _ _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha ihlhs ihrhs =>
     exact (hrule.quotientRules hE _).quotIota (ihα γ hρ) (ihr γ hρ) (ihβ γ hρ) (ihf γ hρ) (ihh γ hρ) (iha γ hρ)
       (ihlhs γ hρ) (ihrhs γ hρ)
-  | iota hallowed _ _ _ _ _ _ _ _ ihps ihms ihmins ihfields ihrecFields _ _ _ =>
+  | iota hallowed _ _ _ _ _ _ _ _ _ ihps ihms ihmins ihfields ihrecFields _ _ _ =>
     exact (hrule.inductiveRules hE _ _).iota hallowed (fun p => ihps p γ hρ) (fun s => ihms s γ hρ)
       (fun s c => ihmins s c γ hρ) (fun f => ihfields f γ hρ) fun f => ihrecFields f γ hρ
-  | etaStruct h _ _ _ ihps ihmaj _ =>
+  | auxIota hallowed _ _ _ _ _ _ _ _ _ ihps ihms ihmins ihfields ihrecFields _ _ _ =>
+    exact (hrule.inductiveRules hE _ _).auxIota hallowed (fun p => ihps p γ hρ) (fun s => ihms s γ hρ)
+      (fun s c => ihmins s c γ hρ) (fun f => ihfields f γ hρ) fun f => ihrecFields f γ hρ
+  | etaStruct h _ _ _ _ ihps ihmaj _ =>
     exact (hrule.inductiveRules hE _ _).etaStruct h (fun p => ihps p γ hρ) (ihmaj γ hρ)
   | delta => exact hrule.delta hE
 

@@ -49,9 +49,21 @@ noncomputable def Env.Model.addQuotient {pre : Env ζ}
 inductive IsAxiom : {ζ : Sigs} → {sig : Sig} → Entry ζ sig → Prop
   | intro {ζ : Sigs} {ℓ : Nat} (t : Expr ζ ℓ 0) : IsAxiom (.axiom t)
 
+@[expose] def Entry.SetSupported {ζ : Sigs} {sig : Sig} (E : Env ζ) : Entry ζ sig → Prop
+  | .inductive I => I.SetSmall E
+  | _ => True
+
+inductive Env.Prefix.ForallEnv (p : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop) :
+    {ζ₁ ζ₂ : Sigs} → {E₁ : Env ζ₁} → {E₂ : Env ζ₂} → Env.Prefix E₁ E₂ → Prop
+  | refl {ζ : Sigs} {E : Env ζ} : ForallEnv p (Env.Prefix.refl : Env.Prefix E E)
+  | step {ζ₁ ζ₂ : Sigs} {sig : Sig} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    {entry : Entry ζ₂ sig} {pre : Env.Prefix E₁ E₂} :
+    ForallEnv p pre → p E₂ entry → ForallEnv p (pre.step : Env.Prefix E₁ (E₂.snoc entry))
+
 noncomputable def Env.Model.extend {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     (pre : E₁.as ⟶ E₂.as)
-    (h : pre.Forall fun entry => ¬ IsAxiom entry) (hE : EnvWF E₂)
+    (h : Env.Prefix.ForallEnv (fun E entry => ¬ IsAxiom entry ∧ entry.SetSupported E) pre)
+    (hE : EnvWF E₂)
     (m : Model E₁) :
     Model E₂ := by
   induction pre with
@@ -60,16 +72,19 @@ noncomputable def Env.Model.extend {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     have hwf : EntryWF E₂ entry :=
       have .snoc _ hwf := hE
       hwf
-    have hprefix : pre.Forall fun entry => ¬ IsAxiom entry :=
+    have hprefix : Env.Prefix.ForallEnv (fun E entry => ¬ IsAxiom entry ∧ entry.SetSupported E) pre :=
       have .step hprefix _ := h
       hprefix
+    have hentry : ¬ IsAxiom entry ∧ entry.SetSupported E₂ :=
+      have .step _ hentry := h
+      hentry
     have hpre : EnvWF E₂ := hE.comap (.step .refl)
     let m := ih hprefix hpre m
     cases entry with
-    | «axiom» type => exact (have .step _ hfree := h; hfree (.intro type)).elim
+    | «axiom» type => exact (hentry.1 (.intro type)).elim
     | «opaque» => exact m.addOpaque hpre hwf
     | «def» => exact m.addDef hpre hwf
-    | «inductive» => exact m.addInductive hpre hwf
+    | «inductive» => exact m.addInductive hpre hwf hentry.2
     | quot => exact m.addQuotient hwf
 
 end Metalean

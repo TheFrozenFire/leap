@@ -20,6 +20,7 @@ impl<C: Core> CompilerWorker<C> {
         let images = rt.host.im.clone();
         let expected = env::extension_names(rt)?;
         let initialized = rt.initialized_constants();
+        let functions = rt.shared_functions();
         let imports = super::IMPORTS.with(|imports| imports.borrow().clone());
         let stage0 = rt.host.stage0;
         let (jobs, requests) = channel::<Job<C>>();
@@ -27,6 +28,7 @@ impl<C: Core> CompilerWorker<C> {
             super::IMPORTS.with(|value| value.replace(imports));
             super::STAGE0.set(stage0);
             let mut meta = Meta::<C>::from_initialized_images(&path, images, initialized);
+            meta.rt.install_shared_functions(functions);
             let initialization = env::extension_names(&mut meta.rt).and_then(|actual| {
                 if actual == expected { Ok(()) } else { Err(Trap("compiler runtime's extension indices differ".into())) }
             });

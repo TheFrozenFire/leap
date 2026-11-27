@@ -20,7 +20,7 @@ variable {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {ι : IndSig}
 
 namespace Tm
 
-noncomputable def proj (h : (E.get η).block.IsStructure s c) (hB : InductiveWF E (E.get η).block)
+noncomputable def proj (h : (E.get η).block.IsStructure s c) (hB : InductiveWF E η)
     (ls : Fin ι.nlevels → Level ℓ)
     (ps : Fin ι.nparams → Expr ζ ℓ Γ.as.len)
     (hps : ∀ p, E[Γ.as.ctx] ⊢ ps p : (E.get η).block.paramType ls ps p)
@@ -37,7 +37,7 @@ structure StructWitness (code : IndCode Γ) (c : Fin code.toIndHead.nctors)
     (n : Tm_ Γ) : Type where
   params : Fin code.ι.nparams → Expr ζ ℓ Γ.as.len
   struct : (E.get code.η).block.IsStructure code.s c
-  block : InductiveWF E (E.get code.η).block
+  block : InductiveWF E code.η
   typed (p : Fin code.ι.nparams) :
     E[Γ.as.ctx] ⊢ params p : (E.get code.η).block.paramType code.ls params p
   params_eq (p : Fin code.ι.nparams) : Tm.label Γ.as (typed p) = code.params p
@@ -118,7 +118,7 @@ theorem projOfCode_eq_proj {code : IndCode Γ} {c : Fin code.toIndHead.nctors}
   exact label_eq (hg.witness.struct.projType_congr hg.witness.block f hparams he)
     (hg.witness.struct.projTerm_congr hg.witness.block f hparams he)
 
-theorem proj_ctor_label (hs : (E.get η).block.IsStructure s c) (hB : InductiveWF E (E.get η).block)
+theorem proj_ctor_label (hs : (E.get η).block.IsStructure s c) (hB : InductiveWF E η)
     (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ Γ.as.len)
     (hps : ∀ p, E[Γ.as.ctx] ⊢ ps p : (E.get η).block.paramType ls ps p)
     (fds : Fin (ι.ctors s c).nfields → Expr ζ ℓ Γ.as.len)
@@ -138,7 +138,7 @@ theorem proj_ctor_label (hs : (E.get η).block.IsStructure s c) (hB : InductiveW
                 (.ctor η s c ls ps fds hs.recursive)) := by
     intro current
     simpa [Inductive.IsStructure.projType_eq, Ctor.ordinaryFieldExpr] using hiota current
-  have htypes := (hB.ctors s c).ordinaryFieldExpr_congr hB.params f
+  have htypes := hB.ordinaryFieldExpr_congr s c f
     hps (fun g _ => hprojected g)
   apply label_eq _ (hiota f)
   rw [Inductive.IsStructure.projType_eq]

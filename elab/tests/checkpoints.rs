@@ -62,8 +62,18 @@ impl Drop for Project {
 }
 
 #[test]
+fn synchronous_auxiliary_declarations_see_their_checked_prefix() {
+    check_project(&[("CompPoly", include_str!("fixtures/synchronous_auxiliary_declarations.lean"))]);
+}
+
+#[test]
 fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
     check_project(&[("CompPoly", include_str!("fixtures/wide_meta_nat.lean"))]);
+}
+
+#[test]
+fn native_simp_preserves_callback_import_dependencies() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_callback_import_dependencies.lean"))]);
 }
 
 #[test]
@@ -215,6 +225,24 @@ fn caught_kernel_refusal_leaves_the_module_building() {
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/caught_kernel_refusal.lean")),
         ("CompPoly", include_str!("fixtures/caught_kernel_refusal_use.lean")),
     ]);
+}
+
+/// Two modules that do not import each other, built one after the other in one process, each realize the congruence
+/// theorem of a dependency's function, with its argument kinds entry, as stock realizes it in each.
+#[test]
+fn sibling_modules_realize_on_their_own() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/sibling_congr_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/sibling_congr_b.lean")),
+        ("CompPoly", include_str!("fixtures/sibling_congr_root.lean")),
+    ]);
+}
+
+/// The extra module uses an attribute's tactic scripts record, when Lean code applies the attribute and goes back from
+/// the state they ran in, leave with that state.
+#[test]
+fn restored_attribute_scripts_leave_their_mod_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/additive_ext_restored_mod_use.lean"))]);
 }
 
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
