@@ -1140,6 +1140,10 @@ impl UnificationHints {
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Info {
+    /// The module view this one materializes ([`Info::module_view`]), by its visible modules: the view fields hold its
+    /// entries, and [`Info::restore`] takes back only a state of the same view.
+    #[serde(skip)]
+    view: Option<u64>,
     /// The literals beyond `u64` in discrimination tree keys, numbered.
     pub big_lits: crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>,
     /// The simp sets, mapped from `simp.bin`.
@@ -1489,6 +1493,7 @@ impl Info {
     /// Reuse the longest import-order prefix and apply only the entries after it. A source's entry counts
     /// distinguish a module still being elaborated from its completed import state.
     pub fn module_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
+        self.view = Some(visible.identity());
         let mut views = std::mem::take(&mut self.views);
         views.index(self);
         if let Some(module) = modules.current && views.advance(module) {
