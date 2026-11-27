@@ -2401,6 +2401,18 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let let_recs = if r.is_ok() { let_recs } else { Vec::new() };
     let mut roots: Vec<Expr> = r.as_ref().ok().copied().into_iter().collect();
+    // The trees handed to the caller name their terms' metavariables in its context, where they are read: with the
+    // assignments its later work makes, as Lean's own trees are.
+    {
+        let e = rt.elab();
+        let trees = std::mem::take(&mut e.info.trees);
+        let mut terms = Vec::new();
+        for t in trees.get(trees0..).unwrap_or_default() {
+            t.terms(&mut |g| e.m.st().mvar(g), &mut terms);
+        }
+        e.info.trees = trees;
+        roots.extend(terms.into_iter().filter(|&t| e.m.st_ref().ex.has_any_mvar(t)));
+    }
     for l in let_recs.iter().flatten() {
         let mvar = rt.elab().m.st().mvar(l.mvar);
         roots.extend([l.ty, l.val, mvar]);

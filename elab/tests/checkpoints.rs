@@ -274,6 +274,12 @@ fn frozen_info_trees_keep_their_contexts_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/frozen_info_context.lean"))]);
 }
 
+/// AutoTry runs with the metavariable context kept by a native unsolved-goals message.
+#[test]
+fn auto_try_message_goal() {
+    check_project(&[("CompPoly", include_str!("fixtures/auto_try_message_goal.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]
@@ -1685,6 +1691,13 @@ fn delaborated_syntax_with_large_positions() {
 #[test]
 fn trivial_expands_as_its_macro() {
     check_project(&[("CompPoly", include_str!("fixtures/trivial_macro_steps.lean"))]);
+}
+
+/// The trees the native elaborator hands Lean code (`#check`'s `elabTerm`) show their terms' types under the
+/// assignments Lean code's later synthesis makes (the coercions' `Int`).
+#[test]
+fn handed_tree_types() {
+    check_project(&[("CompPoly", include_str!("fixtures/handed_tree_types.lean"))]);
 }
 
 /// `recordSimpUses` leaves out Lean's builtin simproc declarations, `grind`'s among them.

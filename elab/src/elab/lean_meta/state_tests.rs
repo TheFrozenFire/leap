@@ -677,6 +677,50 @@ fn held_contexts_restore_after_an_earlier_one() {
     }).unwrap().join().unwrap();
 }
 
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn imported_declarations_start_without_native_assignments() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let prop = elab.m.st.prop();
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        let mut new_id = || {
+            let e = elab.m.new_mvar(ty, MKind::Natural);
+            let E::MVar(id) = elab.m.st.get(e) else { unreachable!() };
+            id
+        };
+        let (solved, delayed, pending) = (new_id(), new_id(), new_id());
+        elab.m.assign(solved, prop);
+        elab.m.assign_delayed(delayed, vec![], pending);
+        layer.rt.host.set_test_elab(&mut elab);
+        let rt = &mut layer.rt;
+        let base = record_base(rt).unwrap();
+        let solved_name = mvar_name(&mut rt.host, solved);
+        let delayed_name = mvar_name(&mut rt.host, delayed);
+        let imported = add_decl(rt, base, solved, 0).unwrap();
+        let imported = add_decl(rt, imported, delayed, 1).unwrap();
+        sync(rt, imported).unwrap();
+        let top = rt.host.sync.versions.last().unwrap();
+        for (original, name) in [(solved, solved_name), (delayed, delayed_name)] {
+            let id = rt.host.hs.mvar_of[&NameKey(name.borrow().raw())];
+            assert_ne!(id, original);
+            assert!(top.open.contains(&id));
+            assert!(elab.m.assignment(id).is_none());
+            assert!(elab.m.delayed(id).is_none());
+        }
+        assert_eq!(elab.m.assignment(solved), Some(prop));
+        assert!(elab.m.delayed(delayed).is_some());
+        dec(imported);
+        rt.host.sync.end_declaration();
+        rt.host.hs.end_declaration();
+        rt.host.set_test_elab(std::ptr::null_mut());
+    }).unwrap().join().unwrap();
+}
+
 /// `Version::declared` against the set of skipped metavariables it stands for, through the updates synchronization
 /// and write-back make: a base that declares nothing, write-backs that declare what Lean's terms reach, and
 /// synchronizations that declare what Lean declared, the metavariables they make included.
