@@ -132,7 +132,7 @@ theorem VEnv.beq_refl : ∀ (ρ : VEnv), VEnv.beq ρ ρ = true
   | .mk ls vs => by simp [VEnv.beq, Val.beqList_refl vs]
 
 theorem VHead.beq_refl : ∀ (vh : VHead), VHead.beq vh vh = true
-  | .var _ t => by simp [VHead.beq, Val.beq_refl t]
+  | .var _ => by simp [VHead.beq]
   | .const _ _ => by simp [VHead.beq]
   | .head _ => by simp [VHead.beq]
   | .structProj _ _ _ _ ps maj => by
@@ -174,7 +174,7 @@ def VEnv.hash : VEnv → UInt64
 termination_by ρ => sizeOf ρ
 
 def VHead.hash : VHead → UInt64
-  | .var l t => mixHash 31 (mixHash (Hashable.hash l) (Val.hash t))
+  | .var l => mixHash 31 (Hashable.hash l)
   | .const p ls => mixHash 32 (mixHash (Hashable.hash p) (Hashable.hash ls))
   | .head h => mixHash 33 (Hashable.hash h)
   | .structProj p s f ls ps maj =>
@@ -218,6 +218,99 @@ instance : LawfulHashable VHead where
 instance : LawfulHashable Val where
   hash_eq a b h := by rw [eq_of_beq h]
 
+/-! ### Flat runtime local context (`VCtx`) -/
+
+/-- Runtime local context mapping de Bruijn level `lvl` to its evaluated type `tys[lvl]`.
+Keeping types out of `VHead.var` prevents exponential value duplication in deep telescopes;
+carrying an incremental `cachedHash` makes hashing a `VCtx` O(1). -/
+structure VCtx where
+  tys : Array Val
+  cachedHash : UInt64
+
+def VCtx.empty : VCtx := ⟨#[], 14695981039346656037⟩
+
+instance : Inhabited VCtx := ⟨VCtx.empty⟩
+
+@[inline] def VCtx.size (ctx : VCtx) : Nat := ctx.tys.size
+
+@[simp] theorem VCtx.size_empty : VCtx.empty.size = 0 := rfl
+
+def VCtx.push (ctx : VCtx) (ty : Val) : VCtx :=
+  ⟨ctx.tys.push ty, mixHash ctx.cachedHash (Val.hash ty)⟩
+
+@[simp] theorem VCtx.size_push (ctx : VCtx) (ty : Val) : (ctx.push ty).size = ctx.size + 1 :=
+  Array.size_push ty
+
+def VCtx.beq (a b : VCtx) : Bool :=
+  a.cachedHash == b.cachedHash && Val.beqArr a.tys b.tys
+
+instance : BEq VCtx := ⟨VCtx.beq⟩
+
+instance : LawfulBEq VCtx where
+  eq_of_beq {a b} h := by
+    cases a; cases b
+    simp only [BEq.beq, VCtx.beq, Bool.and_eq_true, decide_eq_true_eq] at h
+    rw [h.1, Val.eq_of_beqArr h.2]
+  rfl {a} := by
+    cases a
+    simp [BEq.beq, VCtx.beq, Val.beqArr_refl]
+
+instance : Hashable VCtx := ⟨VCtx.cachedHash⟩
+
+instance : LawfulHashable VCtx where
+  hash_eq a b h := by rw [eq_of_beq h]
+
+/-- Representation of a runtime local context `vctx` by a core context `Γ` in `E`. -/
+def VCtxRep {ζ : Sigs} (E : Env ζ) {ℓ n : Nat} (Γ : Ctx ζ ℓ 0 n) (vctx : VCtx) : Prop :=
+  ∃ hsz : vctx.tys.size = n,
+    ∀ (lvl : Nat) (hlt : lvl < n),
+      ∃ T : Expr ζ ℓ n,
+        Val.Rep E Γ (vctx.tys[lvl]'(hsz.symm ▸ hlt)) T ∧
+        E[Γ] ⊢ Γ.get ⟨lvl, hlt⟩ ≡ T typ
+
+theorem VCtxRep.empty {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
+    VCtxRep E (.nil : Ctx ζ ℓ 0 0) VCtx.empty :=
+  ⟨rfl, fun _ h => by omega⟩
+
+theorem VCtxRep.push {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n}
+    {vctx : VCtx} {vd : Val} {D : Expr ζ ℓ n}
+    (hΓD : E[Γ.snoc D] ⊢ ok)
+    (hctx : VCtxRep E Γ vctx) (hd : Val.Rep E Γ vd D) :
+    VCtxRep E (Γ.snoc D) (vctx.push vd) := by
+  obtain ⟨hsz, hget⟩ := hctx
+  have hsnoc : Γ.snoc D = Γ ++ Ctx.snoc .nil D := rfl
+  refine ⟨by simp [VCtx.push, hsz], fun lvl hlt => ?_⟩
+  by_cases hlt' : lvl < n
+  · obtain ⟨T, hrep, hteq⟩ := hget lvl hlt'
+    refine ⟨Expr.wkLE (Nat.le_succ n) T, ?_, ?_⟩
+    · have hidx : (vctx.push vd).tys[lvl]'(by simp [VCtx.push, hsz]; omega) =
+          vctx.tys[lvl]'(hsz.symm ▸ hlt') :=
+        Array.getElem_push_lt (by omega)
+      rw [hidx, hsnoc]
+      exact Val.Rep.wkLE (Nat.le_succ n) (.snoc .nil D) hrep
+    · rw [hsnoc]
+      have hcg : (Γ ++ Ctx.snoc .nil D).get ⟨lvl, hlt⟩ = Expr.wkLE (Nat.le_succ n) (Γ.get ⟨lvl, hlt'⟩) :=
+        Ctx.get_append_wkLE (Γ := Γ) (Nat.le_succ n) (.snoc .nil D) ⟨lvl, hlt'⟩
+      rw [hcg]
+      exact TypeEq.wkLE (Nat.le_succ n) (.snoc .nil D) hteq
+  · have hlvleq : lvl = n := by omega
+    subst hlvleq
+    refine ⟨Expr.wkLE (Nat.le_succ lvl) D, ?_, ?_⟩
+    · have hidx : (vctx.push vd).tys[lvl]'(by simp [VCtx.push, hsz]) = vd := by
+        simpa [VCtx.push, hsz] using Array.getElem_push_eq (xs := vctx.tys) (x := vd)
+      rw [hidx, hsnoc]
+      exact Val.Rep.wkLE (Nat.le_succ lvl) (.snoc .nil D) hd
+    · cases hΓD with | snoc _ hDs =>
+      obtain ⟨u, hDs⟩ := hDs
+      have hDwk := Defeq.wkLE (Nat.le_succ lvl) (.snoc .nil D) hDs
+      have hcg : (Γ.snoc D).get ⟨lvl, hlt⟩ = Expr.wkLE (Nat.le_succ lvl) D := by
+        change (Γ.snoc D).get (Fin.last lvl) = _
+        rw [Ctx.get_last]
+        simp only [Expr.wk, Expr.wkFrom, Expr.wkLE]
+        congr 1; funext v; exact Fin.ext (by simp [Ren.wkFrom, v.isLt])
+      rw [hcg]
+      exact .ofDefEq hDwk
+
 /-! ### Pure runtime memoisation store (`Store`) and `StoreM` combinators -/
 
 /-- Exact-key memoisation store for the value-based Lean kernel.
@@ -226,11 +319,11 @@ All keys are exact structural values (`LawfulBEq` + `LawfulHashable`).
 opened lambda body roots (removable check #4). -/
 structure Store where
   evalCache : Std.HashMap (KExpr × VEnv) Val := {}
-  whnfCache : Std.HashMap (Bool × Nat × Val) Val := {}
-  inferValCache : Std.HashMap (Nat × Val) Val := {}
-  inferOnlyCache : Std.HashMap (Nat × KExpr × VEnv) Val := {}
-  inferCache : Std.HashMap (Nat × KExpr × VEnv) Val := {}
-  equalCache : Std.HashMap (Nat × Val × Val) Unit := {}
+  whnfCache : Std.HashMap (Bool × VCtx × Val) Val := {}
+  inferValCache : Std.HashMap (VCtx × Val) Val := {}
+  inferOnlyCache : Std.HashMap (VCtx × KExpr × VEnv) Val := {}
+  inferCache : Std.HashMap (VCtx × KExpr × VEnv) Val := {}
+  equalCache : Std.HashMap (VCtx × Val × Val) Unit := {}
 
 instance : Inhabited Store := ⟨{}⟩
 
@@ -789,56 +882,56 @@ def EvalPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (e : KExpr) (ρ : VEnv) (v : V
 
 /-- Postcondition of `whnfM`: every represented, typable input reduces to a representative
 equal to it at every supplied typing. -/
-def WhnfPost {ζ : Sigs} (E : Env ζ) (ℓ depth : Nat) (v w : Val) : Prop :=
-  ∀ {Γ : Ctx ζ ℓ 0 depth} {e : Expr ζ ℓ depth},
-    E[Γ] ⊢ ok → Val.Rep E Γ v e → (∃ T, E[Γ] ⊢ e : T) →
-    ∃ r : Expr ζ ℓ depth, Val.Rep E Γ w r ∧
+def WhnfPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (vctx : VCtx) (v w : Val) : Prop :=
+  ∀ {Γ : Ctx ζ ℓ 0 vctx.size} {e : Expr ζ ℓ vctx.size},
+    E[Γ] ⊢ ok → VCtxRep E Γ vctx → Val.Rep E Γ v e → (∃ T, E[Γ] ⊢ e : T) →
+    ∃ r : Expr ζ ℓ vctx.size, Val.Rep E Γ w r ∧
       ∀ T, E[Γ] ⊢ e : T → E[Γ] ⊢ e ≡ r : T
 
 /-- Postcondition of `inferValM`: conditional infer-only on a represented typed value. -/
-def InferValPost {ζ : Sigs} (E : Env ζ) (ℓ depth : Nat) (v vt : Val) : Prop :=
-  ∀ {Γ : Ctx ζ ℓ 0 depth} {e T : Expr ζ ℓ depth},
-    E[Γ] ⊢ ok → Val.Rep E Γ v e → E[Γ] ⊢ e : T →
-    ∃ T' : Expr ζ ℓ depth, Val.Rep E Γ vt T' ∧ E[Γ] ⊢ e : T'
+def InferValPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (vctx : VCtx) (v vt : Val) : Prop :=
+  ∀ {Γ : Ctx ζ ℓ 0 vctx.size} {e T : Expr ζ ℓ vctx.size},
+    E[Γ] ⊢ ok → VCtxRep E Γ vctx → Val.Rep E Γ v e → E[Γ] ⊢ e : T →
+    ∃ T' : Expr ζ ℓ vctx.size, Val.Rep E Γ vt T' ∧ E[Γ] ⊢ e : T'
 
 /-- Postcondition of `inferOnlyM`: conditional infer-only on a denoted typed expression. -/
-def InferOnlyPost {ζ : Sigs} (E : Env ζ) (ℓ depth : Nat) (e : KExpr) (ρ : VEnv) (vt : Val) : Prop :=
-  ∀ {ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 depth} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k depth}
-    {e' : Expr ζ ℓ₀ k} {T : Expr ζ ℓ depth},
-    E[Γ] ⊢ ok → KExpr.Denotes E ℓ₀ k e e' → EnvRep E Γ ρ ls σ →
+def InferOnlyPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (vctx : VCtx) (e : KExpr) (ρ : VEnv) (vt : Val) : Prop :=
+  ∀ {ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 vctx.size} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k vctx.size}
+    {e' : Expr ζ ℓ₀ k} {T : Expr ζ ℓ vctx.size},
+    E[Γ] ⊢ ok → VCtxRep E Γ vctx → KExpr.Denotes E ℓ₀ k e e' → EnvRep E Γ ρ ls σ →
     E[Γ] ⊢ (e'{fun j => (⟦ls j⟧ : Level ℓ)}).subst σ : T →
-    ∃ T' : Expr ζ ℓ depth, Val.Rep E Γ vt T' ∧ E[Γ] ⊢ (e'{fun j => (⟦ls j⟧ : Level ℓ)}).subst σ : T'
+    ∃ T' : Expr ζ ℓ vctx.size, Val.Rep E Γ vt T' ∧ E[Γ] ⊢ (e'{fun j => (⟦ls j⟧ : Level ℓ)}).subst σ : T'
 
 /-- Postcondition of `inferM`: full inference certifying denotation and typing of raw `KExpr`
 at the current universe scope (`ℓ₀ = ℓ`, `ls = param`) with a variable-surjective substitution. -/
-def InferPost {ζ : Sigs} (E : Env ζ) (ℓ depth : Nat) (e : KExpr) (ρ : VEnv) (vt : Val) : Prop :=
-  ∀ {ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 depth} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k depth},
-    E[Γ] ⊢ ok → EnvRep E Γ ρ ls σ → EnvTyped E Γ σ →
+def InferPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (vctx : VCtx) (e : KExpr) (ρ : VEnv) (vt : Val) : Prop :=
+  ∀ {ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 vctx.size} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k vctx.size},
+    E[Γ] ⊢ ok → VCtxRep E Γ vctx → EnvRep E Γ ρ ls σ → EnvTyped E Γ σ →
     (hℓ : ℓ₀ = ℓ) → (∀ j : Fin ℓ₀, (⟦ls j⟧ : Level ℓ) = Level.param (j.cast hℓ)) →
-    (∃ τ : Ren depth k, ∀ j : Var depth, σ (τ j) = .var j) →
-    ∃ (e' : Expr ζ ℓ₀ k) (T' : Expr ζ ℓ depth),
+    (∃ τ : Ren vctx.size k, ∀ j : Var vctx.size, σ (τ j) = .var j) →
+    ∃ (e' : Expr ζ ℓ₀ k) (T' : Expr ζ ℓ vctx.size),
       KExpr.Denotes E ℓ₀ k e e' ∧ Val.Rep E Γ vt T' ∧
       E[Γ] ⊢ (e'{fun j => (⟦ls j⟧ : Level ℓ)}).subst σ : T'
 
 /-- Postcondition of `convM` (strong `DefEqSpec`): separately typed representatives are equal at `T₁`. -/
-def ConvPost {ζ : Sigs} (E : Env ζ) (ℓ depth : Nat) (v₁ v₂ : Val) : Prop :=
-  ∀ {Γ : Ctx ζ ℓ 0 depth} {e₁ e₂ T₁ T₂ : Expr ζ ℓ depth},
-    E[Γ] ⊢ ok → Val.Rep E Γ v₁ e₁ → Val.Rep E Γ v₂ e₂ →
+def ConvPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (vctx : VCtx) (v₁ v₂ : Val) : Prop :=
+  ∀ {Γ : Ctx ζ ℓ 0 vctx.size} {e₁ e₂ T₁ T₂ : Expr ζ ℓ vctx.size},
+    E[Γ] ⊢ ok → VCtxRep E Γ vctx → Val.Rep E Γ v₁ e₁ → Val.Rep E Γ v₂ e₂ →
     E[Γ] ⊢ e₁ : T₁ → E[Γ] ⊢ e₂ : T₂ → E[Γ] ⊢ e₁ ≡ e₂ : T₁
 
-theorem ConvPost.symm {ζ : Sigs} {E : Env ζ} {ℓ depth : Nat} {v₁ v₂ : Val}
-    (hE : EnvWF E) (h : ConvPost E ℓ depth v₁ v₂) : ConvPost E ℓ depth v₂ v₁ := by
-  intro Γ e₂ e₁ T₂ T₁ hΓ hr₂ hr₁ ht₂ ht₁
-  exact Defeq.retype hE hΓ (h hΓ hr₁ hr₂ ht₁ ht₂).symm ht₂
+theorem ConvPost.symm {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx : VCtx} {v₁ v₂ : Val}
+    (hE : EnvWF E) (h : ConvPost E ℓ vctx v₁ v₂) : ConvPost E ℓ vctx v₂ v₁ := by
+  intro Γ e₂ e₁ T₂ T₁ hΓ hctx hr₂ hr₁ ht₂ ht₁
+  exact Defeq.retype hE hΓ (h hΓ hctx hr₁ hr₂ ht₁ ht₂).symm ht₂
 
 /-- Semantic store invariant: every cached entry in all six maps satisfies its operation postcondition. -/
 def StoreInv {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (st : Store) : Prop :=
   (∀ (e : KExpr) (ρ : VEnv) (v : Val), st.evalCache[(e, ρ)]? = some v → EvalPost E ℓ e ρ v) ∧
-  (∀ (ud : Bool) (d : Nat) (v w : Val), st.whnfCache[(ud, d, v)]? = some w → WhnfPost E ℓ d v w) ∧
-  (∀ (d : Nat) (v vt : Val), st.inferValCache[(d, v)]? = some vt → InferValPost E ℓ d v vt) ∧
-  (∀ (d : Nat) (e : KExpr) (ρ : VEnv) (vt : Val), st.inferOnlyCache[(d, e, ρ)]? = some vt → InferOnlyPost E ℓ d e ρ vt) ∧
-  (∀ (d : Nat) (e : KExpr) (ρ : VEnv) (vt : Val), st.inferCache[(d, e, ρ)]? = some vt → InferPost E ℓ d e ρ vt) ∧
-  (∀ (d : Nat) (v₁ v₂ : Val), st.equalCache[(d, v₁, v₂)]? = some () → ConvPost E ℓ d v₁ v₂)
+  (∀ (ud : Bool) (c : VCtx) (v w : Val), st.whnfCache[(ud, c, v)]? = some w → WhnfPost E ℓ c v w) ∧
+  (∀ (c : VCtx) (v vt : Val), st.inferValCache[(c, v)]? = some vt → InferValPost E ℓ c v vt) ∧
+  (∀ (c : VCtx) (e : KExpr) (ρ : VEnv) (vt : Val), st.inferOnlyCache[(c, e, ρ)]? = some vt → InferOnlyPost E ℓ c e ρ vt) ∧
+  (∀ (c : VCtx) (e : KExpr) (ρ : VEnv) (vt : Val), st.inferCache[(c, e, ρ)]? = some vt → InferPost E ℓ c e ρ vt) ∧
+  (∀ (c : VCtx) (v₁ v₂ : Val), st.equalCache[(c, v₁, v₂)]? = some () → ConvPost E ℓ c v₁ v₂)
 
 theorem StoreInv.empty {ζ : Sigs} (E : Env ζ) (ℓ : Nat) : StoreInv E ℓ Store.empty := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
@@ -868,41 +961,41 @@ theorem StoreInv.insertEval {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
     hst.2.1, hst.2.2.1, hst.2.2.2.1, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertWhnf {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
-    {ud : Bool} {d : Nat} {v w : Val}
-    (hst : StoreInv E ℓ st) (hpost : WhnfPost E ℓ d v w) :
-    StoreInv E ℓ { st with whnfCache := st.whnfCache.insert (ud, d, v) w } :=
-  ⟨hst.1, fun ud' d' v' w' => hashMap_insert_inv (P := fun k w => WhnfPost E ℓ k.2.1 k.2.2 w) (fun k => hst.2.1 k.1 k.2.1 k.2.2) hpost (ud', d', v') w',
+    {ud : Bool} {c : VCtx} {v w : Val}
+    (hst : StoreInv E ℓ st) (hpost : WhnfPost E ℓ c v w) :
+    StoreInv E ℓ { st with whnfCache := st.whnfCache.insert (ud, c, v) w } :=
+  ⟨hst.1, fun ud' c' v' w' => hashMap_insert_inv (P := fun k w => WhnfPost E ℓ k.2.1 k.2.2 w) (fun k => hst.2.1 k.1 k.2.1 k.2.2) hpost (ud', c', v') w',
     hst.2.2.1, hst.2.2.2.1, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertInferVal {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
-    {d : Nat} {v vt : Val}
-    (hst : StoreInv E ℓ st) (hpost : InferValPost E ℓ d v vt) :
-    StoreInv E ℓ { st with inferValCache := st.inferValCache.insert (d, v) vt } :=
-  ⟨hst.1, hst.2.1, fun d' v' vt' => hashMap_insert_inv (P := fun k vt => InferValPost E ℓ k.1 k.2 vt) (fun k => hst.2.2.1 k.1 k.2) hpost (d', v') vt',
+    {c : VCtx} {v vt : Val}
+    (hst : StoreInv E ℓ st) (hpost : InferValPost E ℓ c v vt) :
+    StoreInv E ℓ { st with inferValCache := st.inferValCache.insert (c, v) vt } :=
+  ⟨hst.1, hst.2.1, fun c' v' vt' => hashMap_insert_inv (P := fun k vt => InferValPost E ℓ k.1 k.2 vt) (fun k => hst.2.2.1 k.1 k.2) hpost (c', v') vt',
     hst.2.2.2.1, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertInferOnly {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
-    {d : Nat} {e : KExpr} {ρ : VEnv} {vt : Val}
-    (hst : StoreInv E ℓ st) (hpost : InferOnlyPost E ℓ d e ρ vt) :
-    StoreInv E ℓ { st with inferOnlyCache := st.inferOnlyCache.insert (d, e, ρ) vt } :=
+    {c : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val}
+    (hst : StoreInv E ℓ st) (hpost : InferOnlyPost E ℓ c e ρ vt) :
+    StoreInv E ℓ { st with inferOnlyCache := st.inferOnlyCache.insert (c, e, ρ) vt } :=
   ⟨hst.1, hst.2.1, hst.2.2.1,
-    fun d' e' ρ' vt' => hashMap_insert_inv (P := fun k vt => InferOnlyPost E ℓ k.1 k.2.1 k.2.2 vt) (fun k => hst.2.2.2.1 k.1 k.2.1 k.2.2) hpost (d', e', ρ') vt',
+    fun c' e' ρ' vt' => hashMap_insert_inv (P := fun k vt => InferOnlyPost E ℓ k.1 k.2.1 k.2.2 vt) (fun k => hst.2.2.2.1 k.1 k.2.1 k.2.2) hpost (c', e', ρ') vt',
     hst.2.2.2.2.1, hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertInfer {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
-    {d : Nat} {e : KExpr} {ρ : VEnv} {vt : Val}
-    (hst : StoreInv E ℓ st) (hpost : InferPost E ℓ d e ρ vt) :
-    StoreInv E ℓ { st with inferCache := st.inferCache.insert (d, e, ρ) vt } :=
+    {c : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val}
+    (hst : StoreInv E ℓ st) (hpost : InferPost E ℓ c e ρ vt) :
+    StoreInv E ℓ { st with inferCache := st.inferCache.insert (c, e, ρ) vt } :=
   ⟨hst.1, hst.2.1, hst.2.2.1, hst.2.2.2.1,
-    fun d' e' ρ' vt' => hashMap_insert_inv (P := fun k vt => InferPost E ℓ k.1 k.2.1 k.2.2 vt) (fun k => hst.2.2.2.2.1 k.1 k.2.1 k.2.2) hpost (d', e', ρ') vt',
+    fun c' e' ρ' vt' => hashMap_insert_inv (P := fun k vt => InferPost E ℓ k.1 k.2.1 k.2.2 vt) (fun k => hst.2.2.2.2.1 k.1 k.2.1 k.2.2) hpost (c', e', ρ') vt',
     hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertEqual {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
-    {d : Nat} {v₁ v₂ : Val}
-    (hst : StoreInv E ℓ st) (hpost : ConvPost E ℓ d v₁ v₂) :
-    StoreInv E ℓ { st with equalCache := st.equalCache.insert (d, v₁, v₂) () } :=
+    {c : VCtx} {v₁ v₂ : Val}
+    (hst : StoreInv E ℓ st) (hpost : ConvPost E ℓ c v₁ v₂) :
+    StoreInv E ℓ { st with equalCache := st.equalCache.insert (c, v₁, v₂) () } :=
   ⟨hst.1, hst.2.1, hst.2.2.1, hst.2.2.2.1, hst.2.2.2.2.1,
-    fun d' v₁' v₂' => hashMap_insert_inv (P := fun k _ => ConvPost E ℓ k.1 k.2.1 k.2.2) (fun k _ => hst.2.2.2.2.2 k.1 k.2.1 k.2.2) hpost (d', v₁', v₂') ()⟩
+    fun c' v₁' v₂' => hashMap_insert_inv (P := fun k _ => ConvPost E ℓ k.1 k.2.1 k.2.2) (fun k _ => hst.2.2.2.2.2 k.1 k.2.1 k.2.2) hpost (c', v₁', v₂') ()⟩
 
 /-! ### Generic cache wrappers for `StoreM` and `convM` -/
 
@@ -956,48 +1049,48 @@ theorem withCache_sound {K V : Type} [BEq K] [Hashable K]
 
 /-- Equality-cache wrapper for `convM`: structural reflexivity, symmetric `equalCache` hit
 (including at opened lambda body roots), and positive caching on `true`. -/
-def withConvCache (depth : Nat) (v₁ v₂ : Val) (run : Store → Bool × Store) (st : Store) :
+def withConvCache (vctx : VCtx) (v₁ v₂ : Val) (run : Store → Bool × Store) (st : Store) :
     Bool × Store :=
   if v₁ == v₂ then (true, st)
-  else if (st.equalCache[(depth, v₁, v₂)]?).isSome then (true, st)
-  else if (st.equalCache[(depth, v₂, v₁)]?).isSome then (true, st)
+  else if (st.equalCache[(vctx, v₁, v₂)]?).isSome then (true, st)
+  else if (st.equalCache[(vctx, v₂, v₁)]?).isSome then (true, st)
   else
     let (res, st') := run st
     if res then
-      (true, { st' with equalCache := st'.equalCache.insert (depth, v₁, v₂) () })
+      (true, { st' with equalCache := st'.equalCache.insert (vctx, v₁, v₂) () })
     else (false, st')
 
-theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ depth : Nat}
+theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx : VCtx}
     {v₁ v₂ : Val} {run : Store → Bool × Store} {res : Bool} {st st' : Store}
     (hE : EnvWF E) (hInv : StoreInv E ℓ st)
-    (hrefl : v₁ = v₂ → ConvPost E ℓ depth v₁ v₂)
+    (hrefl : v₁ = v₂ → ConvPost E ℓ vctx v₁ v₂)
     (hrunInv : ∀ b s s', StoreInv E ℓ s → run s = (b, s') → StoreInv E ℓ s')
-    (hrunPost : ∀ s', run st = (true, s') → ConvPost E ℓ depth v₁ v₂)
-    (h : withConvCache depth v₁ v₂ run st = (res, st')) :
-    StoreInv E ℓ st' ∧ (res = true → ConvPost E ℓ depth v₁ v₂) := by
+    (hrunPost : ∀ s', run st = (true, s') → ConvPost E ℓ vctx v₁ v₂)
+    (h : withConvCache vctx v₁ v₂ run st = (res, st')) :
+    StoreInv E ℓ st' ∧ (res = true → ConvPost E ℓ vctx v₁ v₂) := by
   unfold withConvCache at h
   by_cases hbeq : (v₁ == v₂) = true
   · simp only [hbeq, ↓reduceIte, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨hInv, fun _ => hrefl (eq_of_beq hbeq)⟩
   · simp only [hbeq] at h
-    by_cases hhit1 : (st.equalCache[(depth, v₁, v₂)]?).isSome = true
+    by_cases hhit1 : (st.equalCache[(vctx, v₁, v₂)]?).isSome = true
     · simp only [hhit1, ↓reduceIte] at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
-      cases hget : st.equalCache[(depth, v₁, v₂)]? with
+      cases hget : st.equalCache[(vctx, v₁, v₂)]? with
       | none => rw [hget] at hhit1; simp at hhit1
       | some u =>
         cases u
-        exact ⟨hInv, fun _ => hInv.2.2.2.2.2 depth v₁ v₂ hget⟩
+        exact ⟨hInv, fun _ => hInv.2.2.2.2.2 vctx v₁ v₂ hget⟩
     · simp only [hhit1] at h
-      by_cases hhit2 : (st.equalCache[(depth, v₂, v₁)]?).isSome = true
+      by_cases hhit2 : (st.equalCache[(vctx, v₂, v₁)]?).isSome = true
       · simp only [hhit2, ↓reduceIte] at h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
-        cases hget : st.equalCache[(depth, v₂, v₁)]? with
+        cases hget : st.equalCache[(vctx, v₂, v₁)]? with
         | none => rw [hget] at hhit2; simp at hhit2
         | some u =>
           cases u
-          exact ⟨hInv, fun _ => ConvPost.symm hE (hInv.2.2.2.2.2 depth v₂ v₁ hget)⟩
+          exact ⟨hInv, fun _ => ConvPost.symm hE (hInv.2.2.2.2.2 vctx v₂ v₁ hget)⟩
       · simp only [hhit2] at h
         cases hr : run st with
         | mk b s' =>
@@ -1011,7 +1104,7 @@ theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ depth : Nat}
           | true =>
             simp only [↓reduceIte] at h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
-            have hpost : ConvPost E ℓ depth v₁ v₂ := hrunPost s' hr
+            have hpost : ConvPost E ℓ vctx v₁ v₂ := hrunPost s' hr
             exact ⟨hs'.insertEqual hpost, fun _ => hpost⟩
 
 /-! ### Compositional store-invariant preservation (`StorePres`, `ConvPres`) -/

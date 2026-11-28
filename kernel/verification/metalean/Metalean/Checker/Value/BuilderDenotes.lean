@@ -217,17 +217,10 @@ theorem EnvRep.of_nil {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ : Nat}
 
 theorem EnvRep.push_fresh {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 n}
     {ρ : VEnv} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k n}
-    {vd : Val} {D : Expr ζ ℓ n} {u : Level ℓ}
-    (hρ : EnvRep E Γ ρ ls σ)
-    (hvd : Val.Rep E Γ vd D)
-    (hD : E[Γ] ⊢ D : .sort u) :
-    EnvRep E (Γ.snoc D) (ρ.push (.neutral (.var n vd) [])) ls σ.lift := by
-  have hvar : Val.Rep E (Γ.snoc D) (.neutral (.var n vd) []) (.var (Fin.last n)) := by
-    refine .neutral (sp' := []) (.var (Nat.lt_succ_self n) (Val.Rep.wk D hvd) ?_) rfl
-      (fun _ hi => absurd hi (by simp))
-    have hget : (Γ.snoc D).get ⟨n, Nat.lt_succ_self n⟩ = D.wk := by simp [Ctx.get]
-    rw [hget]
-    exact .ofDefEq (hD.wk D)
+    (D : Expr ζ ℓ n) (hρ : EnvRep E Γ ρ ls σ) :
+    EnvRep E (Γ.snoc D) (ρ.push (.neutral (.var n) [])) ls σ.lift := by
+  have hvar : Val.Rep E (Γ.snoc D) (.neutral (.var n) []) (.var (Fin.last n)) :=
+    .neutral (sp' := []) (.var (Nat.lt_succ_self n)) rfl (fun _ hi => absurd hi (by simp))
   have h1 := (EnvRep.wk D hρ).push hvar
   have heq : Subst.extend (fun v => (σ v).wk) (.var (Fin.last n)) = σ.lift := by
     funext w

@@ -30,8 +30,8 @@ inductive VEnv where
 Named heads (`ind`, `ctor`, `recr`, `quot`/`quotMk`/`quotLift`/`quotInd`) at any arity
 are unified under `.head (h : KHead)`, with arguments carried in the enclosing `Val.neutral` spine. -/
 inductive VHead where
-  /-- Rigid local variable at de Bruijn level `lvl`, carrying its type value `ty`. -/
-  | var (lvl : Nat) (ty : Val)
+  /-- Rigid local variable at de Bruijn level `lvl` (its type lives in `VCtx`). -/
+  | var (lvl : Nat)
   /-- Constant (axiom, opaque, or definition). -/
   | const (pos : Nat) (ls : Array FLevel)
   /-- Unified named head (inductive, constructor, recursor, quotient) at arbitrary arity. -/
@@ -78,7 +78,7 @@ def VEnv.beq : VEnv → VEnv → Bool
 termination_by e₁ _ => sizeOf e₁
 
 def VHead.beq : VHead → VHead → Bool
-  | .var l₁ t₁, .var l₂ t₂ => l₁ == l₂ && Val.beq t₁ t₂
+  | .var l₁, .var l₂ => l₁ == l₂
   | .const p₁ ls₁, .const p₂ ls₂ => p₁ == p₂ && ls₁ == ls₂
   | .head h₁, .head h₂ => h₁ == h₂
   | .structProj p₁ s₁ f₁ ls₁ ps₁ maj₁, .structProj p₂ s₂ f₂ ls₂ ps₂ maj₂ =>
@@ -153,7 +153,7 @@ theorem VHead.eq_of_beq : ∀ {h₁ h₂ : VHead}, VHead.beq h₁ h₂ = true �
   | h₁, h₂, h => by
     cases h₁ <;> cases h₂ <;> simp only [VHead.beq, Bool.and_eq_true, beq_iff_eq] at h <;>
       try exact absurd h (by decide)
-    · rw [h.1, Val.eq_of_beq h.2]
+    · rw [h]
     · rw [h.1, h.2]
     · rw [h]
     · obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hps⟩, hmaj⟩ := h
@@ -196,10 +196,8 @@ inductive EnvRep {ζ : Sigs} (E : Env ζ) {ℓ n : Nat} (Γ : Ctx ζ ℓ 0 n) :
 /-- Representation of a neutral head `vh` by a core expression `h'` in `E[Γ]`. -/
 inductive VHead.Rep {ζ : Sigs} (E : Env ζ) {ℓ n : Nat} (Γ : Ctx ζ ℓ 0 n) :
     VHead → Expr ζ ℓ n → Prop where
-  | var {lvl : Nat} (hlt : lvl < n) {vty : Val} {T : Expr ζ ℓ n} :
-      Val.Rep E Γ vty T →
-      E[Γ] ⊢ Γ.get ⟨lvl, hlt⟩ ≡ T typ →
-      VHead.Rep E Γ (.var lvl vty) (.var ⟨lvl, hlt⟩)
+  | var {lvl : Nat} (hlt : lvl < n) :
+      VHead.Rep E Γ (.var lvl) (.var ⟨lvl, hlt⟩)
   | const {pos nlevels : Nat} {kind : ConstKind} {η : Head ζ (.const kind nlevels)}
       {fls : Array FLevel} {rls : Fin nlevels → RawLevel ℓ} :
       ζ.lookup pos = some ⟨.const kind nlevels, η⟩ →
@@ -379,13 +377,7 @@ theorem EnvRep.wkLE {ζ : Sigs} {E : Env ζ} {ℓ n p : Nat} {Γ : Ctx ζ ℓ 0 
 theorem VHead.Rep.wkLE {ζ : Sigs} {E : Env ζ} {ℓ n p : Nat} {Γ : Ctx ζ ℓ 0 n}
     (hnp : n ≤ p) (Δ : Ctx ζ ℓ n p) {vh : VHead} {h' : Expr ζ ℓ n} :
     VHead.Rep E Γ vh h' → VHead.Rep E (Γ ++ Δ) vh (Expr.wkLE hnp h')
-  | .var hlt hty hteq =>
-    have hlt' : _ < p := Nat.lt_of_lt_of_le hlt hnp
-    .var hlt' (Val.Rep.wkLE hnp Δ hty) (by
-      have hget : (Γ ++ Δ).get ⟨_, hlt'⟩ = Expr.wkLE hnp (Γ.get ⟨_, hlt⟩) :=
-        Ctx.get_append_wkLE (Γ := Γ) hnp Δ ⟨_, hlt⟩
-      rw [hget]
-      exact TypeEq.wkLE hnp Δ hteq)
+  | .var hlt => .var (Nat.lt_of_lt_of_le hlt hnp)
   | .const hlu hls hdls => .const hlu hls hdls
   | .head hd => by
     rw [Expr.wkClosed_wkLE]
@@ -877,7 +869,7 @@ theorem VHead.Rep.coherent {ζ : Sigs} {E : Env ζ} {ℓ : Nat} (hE : EnvWF E) :
     ∀ {vh : VHead} {n : Nat} {Γ : Ctx ζ ℓ 0 n} {h₁ h₂ T₁ T₂ : Expr ζ ℓ n},
       E[Γ] ⊢ ok → VHead.Rep E Γ vh h₁ → VHead.Rep E Γ vh h₂ →
       E[Γ] ⊢ h₁ : T₁ → E[Γ] ⊢ h₂ : T₂ → E[Γ] ⊢ h₁ ≡ h₂ : T₁
-  | .var lvl vty, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
+  | .var lvl, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
     cases hr₁; cases hr₂; exact ht₁
   | .const pos fls, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
     cases hr₁ with | const hlu₁ hls₁ hdls₁ =>
