@@ -456,7 +456,7 @@ impl Fun<'_> {
             }
         }
     }
-    /// The constructor tag of a value of a type the host never represents (not one of [`HOST_CASED`]): the object's
+    /// The constructor tag of a value of a type the host never represents (none of [`HOST_CASED`]): the object's
     /// own, or the boxed scalar's.
     fn plain_tag(&mut self, v: &str) -> String {
         self.live(v);
@@ -1625,11 +1625,11 @@ impl Fun<'_> {
     }
 }
 
-/// The type names of a `case` that can be on a host object: `Expr` and `Level` (whose values can be handles), and the
-/// impure phase's `obj` and `tobj` of a `case` with only a default, which stand for any type. A `case` on any other type
-/// reads its object's tag.
-const HOST_CASED: [&str; 4] = ["Lean.Expr", "Lean.Level", "obj", "tobj"];
-
+/// The types whose values can be host objects: `Expr` and `Level` (handles), the constants map (`SMap`), the module
+/// index's `HashMap` (its `DHashMap.Raw` at run time) and `AsyncConsts`; and the impure phase's `obj` and `tobj` of a
+/// `case` with only a default, which stand for any type. A `case` on any other type reads its object's tag, and the
+/// projections of its alternatives read their fields.
+const HOST_CASED: [&str; 8] = ["Lean.Expr", "Lean.Level", "Lean.SMap", "Std.DHashMap.Raw", "Std.HashMap.Raw", "Lean.AsyncConsts", "obj", "tobj"];
 thread_local! {
     /// The trap messages of the function being emitted: global name and bytes.
     static MSGS: std::cell::RefCell<Vec<(String, Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };

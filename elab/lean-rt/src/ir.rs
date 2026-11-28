@@ -439,9 +439,15 @@ impl<R: Resolve> Dec<'_, R> {
                             let a = array_get(cs, i);
                             if tag(a) == 0 {
                                 let info = ctor_get(a, 0);
-                                // A constructor's name is its type's, one component longer.
+                                // A constructor's name is its type's, one component longer, and one more for the
+                                // implementation of a type with computed fields (`Lean.Expr.const._impl`).
                                 let ctor = ctor_get(info, 0);
-                                if !is_scalar(ctor) { tid = ctor_get(ctor, 0); }
+                                if !is_scalar(ctor) {
+                                    let last = ctor_get(ctor, 1);
+                                    let implemented = tag(ctor) == 1 && str_bytes(last) == b"_impl";
+                                    tid = ctor_get(ctor, 0);
+                                    if implemented && !is_scalar(tid) { tid = ctor_get(tid, 0); }
+                                }
                                 let scalar = (2..5).all(|k| nat(ctor_get(info, k)) == 0);
                                 alts.push((Some(nat(ctor_get(info, 1))), scalar, self.block(ctor_get(a, 1))));
                             } else {
