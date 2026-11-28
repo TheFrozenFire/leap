@@ -2687,14 +2687,16 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
 /// artifact of it depends.
 pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
     if let Some(mut meta) = Meta::enter(e) {
-        meta.rt.io.reads = Some(Vec::new());
+        meta.rt.io.observed = Some(Default::default());
     }
 }
 
-/// The files Lean code opened for reading since [`record_file_reads`], each once, which ends the recording.
+/// The files Lean code opened for reading since [`record_file_reads`], each once by canonical path, which ends the
+/// recording.
 pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
     let Some(mut meta) = Meta::enter(e) else { return Vec::new() };
-    let mut reads = meta.rt.io.reads.take().unwrap_or_default();
+    let observed = meta.rt.io.observed.take().unwrap_or_default();
+    let mut reads: Vec<_> = observed.read.into_iter().map(|file| std::fs::canonicalize(&file).unwrap_or(file)).collect();
     reads.sort();
     reads.dedup();
     reads
@@ -2988,9 +2990,15 @@ pub fn native_env(args: &[String]) {
 
 /// Run the module's program with the shell arguments `args` (`env::run_module_main`), `IO.appPath` being `app_path`:
 /// its exit code.
-pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str) -> Result<u32, String> {
+/// What the program observed of the world outside the process is written to the file `observed` as JSON
+/// (`lean_rt::prims::io::Observed`) once it returns.
+pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str, observed: &std::path::Path) -> Result<u32, String> {
     let mut meta = Meta::enter(e).ok_or("running `main` needs the meta layer")?;
-    env::run_module_main(&mut meta.rt, args, app_path).map_err(|lean_rt::interp::Trap(msg)| msg)
+    meta.rt.io.observed = Some(Default::default());
+    let code = env::run_module_main(&mut meta.rt, args, app_path).map_err(|lean_rt::interp::Trap(msg)| msg)?;
+    let record = meta.rt.io.observed.take().expect("the program's observations");
+    std::fs::write(observed, serde_json::to_vec(&record).expect("observations as JSON")).expect("write the program's observations");
+    Ok(code)
 }
 
 /// Install the entries of a stand-in this process just installed, from its artifact.

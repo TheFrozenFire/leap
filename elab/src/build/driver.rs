@@ -1860,8 +1860,9 @@ enum App {
 }
 
 /// Run module `m`'s `main` with the shell arguments `args` (`--run-main`) in a child process forked from the build,
-/// as its own program: its standard output and error, both, in OUT/M.run, and its exit status in OUT/M.run-exit (128
-/// plus the signal that ended it, as a shell reports it; a trap of the runtime's instead: `trap: MESSAGE`). The process
+/// as its own program: its standard output and error, both, in OUT/M.run, its exit status in OUT/M.run-exit (128
+/// plus the signal that ended it, as a shell reports it; a trap of the runtime's instead: `trap: MESSAGE`), and what
+/// it observed outside the process in OUT/M.observed when its `main` returned (`lean_meta::run_main`). The process
 /// exit, panic or crash of a program ends the child alone. The program's executable (`IO.appPath`) is `app`'s.
 fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
     use std::io::Write;
@@ -1893,7 +1894,7 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
                 libc::dup2(output.as_raw_fd(), 1);
                 libc::dup2(output.as_raw_fd(), 2);
             }
-            let code = match crate::elab::lean_meta::run_main(&mut cx.e, args, &app_path) {
+            let code = match crate::elab::lean_meta::run_main(&mut cx.e, args, &app_path, &cx.out.join(format!("{m}.observed"))) {
                 Ok(code) => code as i32,
                 Err(trap) => {
                     std::fs::write(&exit_file, format!("trap: {trap}\n")).expect("the run's trap");
