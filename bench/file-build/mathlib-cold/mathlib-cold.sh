@@ -128,6 +128,9 @@ mkdir -p "$work/cache/toolchains" "$work/empty" "$work/tmp" "$work/bin" "$work/e
 ln -s "$base" "$work/cache/toolchains/$toolchain"
 cp --reflink=auto "$repo/elab/target/release/leap-elab" "$work/bin/"
 ln -s leap-elab "$work/bin/leap"
+# The toolchain's native library ships with leap, as stock's libleanshared ships with its toolchain: built for this
+# binary from the toolchain set before the build, next to the binary, where the build loads it.
+LEAP_TOOLCHAIN=$base "$repo/elab/native.sh" "$work/bin/leap-elab" > "$out/native.log" 2>&1
 cache=$(readlink -m "$HOME/.cache/leap")
 mkdir -p "$cache"
 stock_elan=${ELAN_HOME:-$HOME/.elan}
