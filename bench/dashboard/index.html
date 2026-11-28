@@ -33,6 +33,7 @@ h1 { font-size: 22px; margin: 0; font-weight: 600; }
 h2 { font-size: 17px; margin: 32px 0 12px; font-weight: 600; }
 h3 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
 .sub { color: var(--ink-2); font-size: 12.5px; margin: 0 0 8px; }
+.stale { color: var(--s2); }
 .filters { display: flex; gap: 4px; flex-wrap: wrap; }
 .filters button { font: inherit; font-size: 13px; border: 1px solid var(--ring); background: var(--surface); color: var(--ink-2); padding: 4px 12px; border-radius: 6px; cursor: pointer; }
 .filters button[aria-pressed="true"] { color: var(--ink); font-weight: 600; border-color: var(--axis); }
@@ -414,6 +415,16 @@ function render() {
   }
 
   c = card(cov, 'Lean test suite', 'Share of the tests stock passes that pass on leap.');
+  {
+    // The lane runs daily (lean-tests.timer, a run taking about an hour): a latest run that did not finish, or none in a
+    // day, is said, so that the chart's last point is not taken for today's.
+    const lane = DATA.leanTestsLane, shown = DATA.tests[DATA.tests.length - 1];
+    const started = lane && Date.parse(lane.time), age = lane ? Date.now() - started : Infinity;
+    let stale = null;
+    if (!lane || age > 1.1 * DAY) stale = `No run since ${lane ? lane.run : 'any'}`;
+    else if (!lane.finished && age > 3 * 36e5) stale = `Run ${lane.run} did not finish`;
+    if (stale) el('p', { class: 'sub stale' }, c, `${stale}; the numbers are ${shown ? shown.run + "'s" : 'none'}.`);
+  }
   const ts = [{ key: 'elab', name: 'elab', color: '--s1' }, { key: 'elab_fail', name: 'elab_fail', color: '--s2' }];
   lineChart(c, DATA.tests.filter(r => Object.keys(r.dirs).length).map(r => ({ ...at(r), values: Object.fromEntries(ts.map(s => [s.key, share(r.dirs[s.key] && r.dirs[s.key].pass)])),
     note: Object.fromEntries(ts.map(s => [s.key, r.dirs[s.key] ? r.dirs[s.key].pass.join('/') : ''])) })), ts, { min: 0, max: 100, value: pct, tick: v => v + '%' });
