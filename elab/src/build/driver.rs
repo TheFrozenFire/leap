@@ -433,6 +433,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         crate::elab::lean_meta::freeze_import_layers();
+        crate::elab::lean_meta::note_file_mappings();
         crate::elab::lean_meta::build_image_caches(&mut cx.e);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings });
