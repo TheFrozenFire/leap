@@ -501,14 +501,16 @@ private theorem array_foldlM_apply_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {
       (Frame.app (es ⟨k, by omega⟩)).plug_defeq hE hΓ (fun h => hdefmid _ h) ht
     exact h1.trans (hdefr T h1.right)
 
-private theorem convProofIrrelM_pres {Inv : Store → Prop} {ℓ : Nat}
+private theorem convProofIrrelM_pres {Inv : Store → Prop} {kE : KEnv} {ℓ : Nat}
     {inferValFn whnfFn : Val → StoreM Val} {convFn : Val → Val → Store → Bool × Store}
     (hinf : ∀ v, StorePres Inv (inferValFn v))
     (hwhnf : ∀ v, StorePres Inv (whnfFn v))
     (hconv : ∀ v₁ v₂, ConvPres Inv (convFn v₁ v₂))
-    (w₁ w₂ : Val) : ConvPres Inv (convProofIrrelM ℓ inferValFn whnfFn convFn w₁ w₂) := by
+    (w₁ w₂ : Val) : ConvPres Inv (convProofIrrelM kE ℓ inferValFn whnfFn convFn w₁ w₂) := by
   refine ⟨fun b st st' hst h => ?_⟩
   unfold convProofIrrelM at h
+  split at h
+  · cases h; exact hst
   cases h1 : inferValFn w₁ st with
   | none => rw [h1] at h; cases h; exact hst
   | some p1 =>
@@ -5219,7 +5221,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
   · -- Goal 1: `StoreInv` preservation on the core conversion body
     intro b s_in s' hs_in h
     have hpi_pres : ∀ w₁ w₂, ConvPres (StoreInv E ℓ)
-        (convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx) (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂) :=
+        (convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx) (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂) :=
       fun w₁ w₂ => convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) w₁ w₂
     have hwild_pres : ∀ w₁ w₂, ConvPres (StoreInv E ℓ)
         (convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel) (whnfM kE ka ℓ fuel true vctx)
@@ -5296,14 +5298,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         | false =>
           rw [heq] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
           have hwild_step : ∀ {w₁ w₂ : Val},
-              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+              (let (piOk, st3) := convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                  (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ p2.2
                if piOk then (true, st3)
                else convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel)
                  (whnfM kE ka ℓ fuel true vctx) (inferValM kE ka ℓ fuel vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st3) = (b, s') →
               StoreInv E ℓ s' := by
             intro w₁ w₂ hm
-            cases hpi : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            cases hpi : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ p2.2 with | mk bOk s3 =>
               rw [hpi] at hm; dsimp only at hm
               have hs3 := (hpi_pres w₁ w₂).pres bOk p2.2 s3 hs2 hpi
@@ -5311,7 +5313,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
               | true => cases hm; exact hs3
               | false => simp only [Bool.false_eq_true, ↓reduceIte] at hm; exact (hwild_pres w₁ w₂).pres b s3 s' hs3 hm
           have heta_left_inv : ∀ (d₁ b₁ : KExpr) (ρ₁ : VEnv) (w₂ : Val),
-              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+              (let (piOk, st3) := convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                  (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.lam d₁ ρ₁ b₁) w₂ p2.2
                if piOk then (true, st3)
                else match getDefInfo kE w₂ with
@@ -5355,7 +5357,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                        | some (_, st6) => (false, st6)
                        | none => (false, st5)) = (b, s') → StoreInv E ℓ s' := by
             intro d₁ b₁ ρ₁ w₂ hm
-            cases hpi : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            cases hpi : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.lam d₁ ρ₁ b₁) w₂ p2.2 with | mk bOk s3 =>
               rw [hpi] at hm; dsimp only at hm
               have hs3 := (hpi_pres (.lam d₁ ρ₁ b₁) w₂).pres bOk p2.2 s3 hs2 hpi
@@ -5402,7 +5404,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                             (ih.eval_pres _ _) (ih.apply_pres _ _) hm
                         | _ => cases hm; exact hs6
           have heta_right_inv : ∀ (w₁ : Val) (d₂ b₂ : KExpr) (ρ₂ : VEnv),
-              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+              (let (piOk, st3) := convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                  (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ (.lam d₂ ρ₂ b₂) p2.2
                if piOk then (true, st3)
                else match getDefInfo kE w₁ with
@@ -5414,7 +5416,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                      | some (w₁', st5) => convM kE ka ℓ fuel vctx w₁' (.lam d₂ ρ₂ b₂) st5
                  | none => convM kE ka ℓ fuel vctx (.lam d₂ ρ₂ b₂) w₁ st3) = (b, s') → StoreInv E ℓ s' := by
             intro w₁ d₂ b₂ ρ₂ hm
-            cases hpi : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            cases hpi : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ (.lam d₂ ρ₂ b₂) p2.2 with | mk bOk s3 =>
               rw [hpi] at hm; dsimp only at hm
               have hs3 := (hpi_pres w₁ (.lam d₂ ρ₂ b₂)).pres bOk p2.2 s3 hs2 hpi
@@ -5432,11 +5434,11 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
           cases hw₁_c : p1.1 <;> cases hw₂_c : p2.1 <;> rw [hw₁_c, hw₂_c] at h <;> dsimp only at h
           all_goals first
             | (cases h; exact hs2)
-            | exact hwild_step h
-            | exact heta_left_inv _ _ _ _ h
-            | exact heta_right_inv _ _ _ _ h
+            | (rw [← hw₁_c, ← hw₂_c] at h; exact hwild_step h)
+            | (rw [← hw₂_c] at h; exact heta_left_inv _ _ _ _ h)
+            | (rw [← hw₁_c] at h; exact heta_right_inv _ _ _ _ h)
             | exact hdom_body _ _ _ _ p2.2 hs2 (ih.inferOnly_pres _ _ _) (ih.inferOnly_pres _ _ _) h
-            | (cases hpi : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            | (cases hpi : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                   (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.lam _ _ _) (.lam _ _ _) p2.2 with | mk bOk s3 =>
                 rw [hpi] at h; dsimp only at h
                 have hs3 := (hpi_pres _ _).pres bOk p2.2 s3 hs2 hpi
@@ -5498,11 +5500,13 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
           simp only [hbeq2, Bool.false_eq_true, ↓reduceIte] at hconv
           -- Proof irrelevance helper (used in `.lam`/`.lam`, `.lam`/w₂, w₁/`.lam`, and wildcard)
           have hpi : ∀ {s0 sA : Store}, StoreInv E ℓ s0 →
-              convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx) (whnfM kE ka ℓ fuel true vctx)
+              convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx) (whnfM kE ka ℓ fuel true vctx)
                 (convM kE ka ℓ fuel vctx) w₁ w₂ s0 = (true, sA) →
               E[Γ] ⊢ r₁ ≡ r₂ : T₁ := by
             intro s0 sA hs0 h
             unfold convProofIrrelM at h
+            split at h
+            · cases h
             cases hi₁ : inferValM kE ka ℓ fuel vctx w₁ s0 with
             | none => rw [hi₁] at h; cases h
             | some q1 =>
@@ -5584,7 +5588,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
           -- Helper for function η left (`.lam d₁ ρ₁ b₁` vs non-lam `w₂`)
           have heta_left : ∀ {d₁ b₁ : KExpr} {ρ₁ : VEnv}
               (hw₁_eq : w₁ = .lam d₁ ρ₁ b₁),
-              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+              (let (piOk, st3) := convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                  (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2
                if piOk then (true, st3)
                else
@@ -5635,7 +5639,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                        | none => (false, st5)) = (true, s') →
               E[Γ] ⊢ r₁ ≡ r₂ : T₁ := by
             intro d₁ b₁ ρ₁ hw₁_eq h
-            cases hpi_c : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            cases hpi_c : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
             | mk piOk st3 =>
               rw [hpi_c] at h; dsimp only at h
@@ -5811,7 +5815,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                         exact hT₁.symm.conv (hlam.trans (Defeq.retype hE hΓ heta hlam.right))
           -- Helper for wildcard branch (`convProofIrrelM` then `convWildcardM`)
           have hwild :
-              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+              (let (piOk, st3) := convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                  (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2
                if piOk then (true, st3)
                else
@@ -5820,7 +5824,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                    (convM kE ka ℓ fuel vctx) w₁ w₂ st3) = (true, s') →
               E[Γ] ⊢ r₁ ≡ r₂ : T₁ := by
             intro hconv
-            cases hpi_c : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            cases hpi_c : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
             | mk piOk st3 =>
               rw [hpi_c] at hconv; dsimp only at hconv
@@ -6595,7 +6599,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                       hs5 hconv
           | .lam d₁ ρ₁ b₁, .lam d₂ ρ₂ b₂ =>
             subst hw₁_c hw₂_c; dsimp only at hconv
-            cases hpi_c : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            cases hpi_c : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.lam d₁ ρ₁ b₁) (.lam d₂ ρ₂ b₂) st2 with
             | mk piOk st3 =>
               rw [hpi_c] at hconv; dsimp only at hconv
@@ -6667,7 +6671,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             exact heta_left rfl hconv
           | .sort _, .lam _ _ _ | .pi _ _ _, .lam _ _ _ | .lamType _ _ _, .lam _ _ _ =>
             subst hw₁_c hw₂_c; dsimp only at hconv
-            cases hpi_c : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            cases hpi_c : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) _ _ st2 with
             | mk piOk st3 =>
               rw [hpi_c] at hconv; dsimp only at hconv
@@ -6680,7 +6684,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                 exact Defeq.retype hE hΓ h21.symm ht₁'
           | .neutral h₁ sp₁, .lam d₂ ρ₂ b₂ =>
             subst hw₁_c hw₂_c; dsimp only at hconv
-            cases hpi_c : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            cases hpi_c : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.neutral h₁ sp₁) (.lam d₂ ρ₂ b₂) st2 with
             | mk piOk st3 =>
               rw [hpi_c] at hconv; dsimp only at hconv
