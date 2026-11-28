@@ -300,14 +300,17 @@ impl Compactor {
         let fail = Error::Format;
         let start = self.size.div_ceil(PART_ALIGN) * PART_ALIGN;
         let part_base = self.base + start;
-        // Each object's offset in the part; externals map to their replacements. Objects are written after their
-        // children (post-order), so that an object's bytes, its children's addresses included, are final when it is
-        // written: one byte-equal to an object written before takes that one's offset (`max_sharing`, as Lean's
-        // `object_compactor` shares), but references, which are mutable, and big numbers, which point into themselves.
-        let mut at: rustc_hash::FxHashMap<usize, usize> = rustc_hash::FxHashMap::default();
+        // Objects are written after their children (post-order), so that an object's bytes, its children's addresses
+        // included, are final when it is written: one byte-equal to an object written before takes that one's address
+        // (`max_sharing`, as Lean's `object_compactor` shares), but references, which are mutable, and big numbers, which
+        // point into themselves. `self.at` takes each object's image address as it is written.
         let mut replaced: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
         let mut ref_values: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
-        let mut shared: rustc_hash::FxHashMap<u64, Vec<(usize, usize)>> = rustc_hash::FxHashMap::default();
+        // The offset and length of the first object written with each hash of its bytes, and of the others with that
+        // hash and other bytes.
+        let mut shared: rustc_hash::FxHashMap<u64, (usize, usize)> = rustc_hash::FxHashMap::default();
+        let mut colliding: rustc_hash::FxHashMap<u64, Vec<(usize, usize)>> = rustc_hash::FxHashMap::default();
+        let mut b: Vec<u8> = Vec::new();
         let mut out = vec![0u8; HEADER + 8];
         let mut has_closures = false;
         // Each closure's function name, by the closure.
@@ -317,7 +320,8 @@ impl Compactor {
         let mut open: rustc_hash::FxHashSet<usize> = rustc_hash::FxHashSet::default();
         let mut todo: Vec<(O, bool)> = vec![(root, false)];
         while let Some((mut o, children_done)) = todo.pop() {
-            if is_scalar(o) || self.known(o).is_some() {
+            // A reference's address is known before its value is written (its second visit).
+            if is_scalar(o) || !children_done && self.known(o).is_some() {
                 continue;
             }
             unsafe {
@@ -330,14 +334,14 @@ impl Compactor {
                             r
                         }
                     };
-                    if is_scalar(r) || self.known(r).is_some() {
+                    if is_scalar(r) || !children_done && self.known(r).is_some() {
                         continue;
                     }
                     o = r;
                 }
                 let t = tag(o);
                 if !children_done {
-                    if at.contains_key(&(o as usize)) {
+                    if self.at.contains_key(&(o as usize)) {
                         continue;
                     }
                     if !open.insert(o as usize) {
@@ -365,7 +369,7 @@ impl Compactor {
                             }
                             if t == REF {
                                 // Its offset before its value's, which may point back to it.
-                                at.insert(o as usize, out.len());
+                                self.at.insert(o as usize, part_base + out.len());
                                 out.resize(out.len() + 16, 0);
                                 open.remove(&(o as usize));
                             }
@@ -392,10 +396,7 @@ impl Compactor {
                     if is_scalar(x) {
                         return x as u64;
                     }
-                    match at.get(&(x as usize)) {
-                        Some(&off) => (part_base + off) as u64,
-                        None => self.known(x).expect("a child written before its parent or in a dependency") as u64,
-                    }
+                    self.known(x).expect("a child written before its parent or in a dependency") as u64
                 };
                 let header = |b: &mut [u8], cs_sz: u16, other: u8| {
                     b[4..6].copy_from_slice(&cs_sz.to_le_bytes());
@@ -404,7 +405,7 @@ impl Compactor {
                 };
                 let put = |b: &mut [u8], off: usize, v: u64| b[off..off + 8].copy_from_slice(&v.to_le_bytes());
                 if t == REF {
-                    let off = at[&(o as usize)];
+                    let off = self.at[&(o as usize)] - part_base;
                     let value = ref_values.get(&(o as usize)).map_or_else(|| *cell_val(o), |v| v.0);
                     header(&mut out[off..off + 16], 16, 0);
                     let p = ptr(value);
@@ -421,7 +422,8 @@ impl Compactor {
                     CLOSURE => 24 + 8 * closure_fixed(o),
                     _ => unreachable!("visited above"),
                 };
-                let mut b = vec![0u8; (size + 7) & !7];
+                b.clear();
+                b.resize((size + 7) & !7, 0);
                 let off = out.len();
                 match t {
                     _ if t <= MAX_CTOR_TAG => {
@@ -489,7 +491,7 @@ impl Compactor {
                     _ => unreachable!("sized above"),
                 }
                 if t == MPZ {
-                    at.insert(o as usize, off);
+                    self.at.insert(o as usize, part_base + off);
                     out.extend_from_slice(&b);
                     continue;
                 }
@@ -499,21 +501,34 @@ impl Compactor {
                     h.write(&b);
                     h.finish()
                 };
-                let candidates = shared.entry(key).or_default();
-                if let Some(&(same, _)) = candidates.iter().find(|&&(c, len)| len == b.len() && out[c..c + len] == b[..]) {
-                    at.insert(o as usize, same);
-                } else {
-                    candidates.push((off, b.len()));
-                    at.insert(o as usize, off);
-                    out.extend_from_slice(&b);
+                let equal = |&(c, len): &(usize, usize)| len == b.len() && out[c..c + len] == b[..];
+                let same = match shared.get(&key) {
+                    None => {
+                        shared.insert(key, (off, b.len()));
+                        None
+                    }
+                    Some(first) if equal(first) => Some(first.0),
+                    Some(_) => {
+                        let others = colliding.entry(key).or_default();
+                        let same = others.iter().find(|c| equal(c)).map(|c| c.0);
+                        if same.is_none() { others.push((off, b.len())); }
+                        same
+                    }
+                };
+                match same {
+                    Some(same) => { self.at.insert(o as usize, part_base + same); }
+                    None => {
+                        self.at.insert(o as usize, part_base + off);
+                        out.extend_from_slice(&b);
+                    }
                 }
             }
         }
         // An external's address stands for its replacement's.
         for (&x, replacement) in &replaced {
             let r = replacement.0;
-            if let Some(&off) = (!is_scalar(r)).then(|| at.get(&(r as usize))).flatten() {
-                at.insert(x, off);
+            if let Some(&a) = (!is_scalar(r)).then(|| self.at.get(&(r as usize))).flatten() {
+                self.at.insert(x, a);
             }
         }
         let root_ptr = {
@@ -521,8 +536,7 @@ impl Compactor {
             if is_scalar(r) {
                 r as u64
             } else {
-                at.get(&(r as usize)).map(|&off| (part_base + off) as u64)
-                    .unwrap_or_else(|| self.known(r).expect("the root written or in a dependency") as u64)
+                self.known(r).expect("the root written or in a dependency") as u64
             }
         };
         out[..5].copy_from_slice(b"olean");
@@ -531,9 +545,6 @@ impl Compactor {
         out[80..88].copy_from_slice(&part_base.to_le_bytes());
         out[HEADER..HEADER + 8].copy_from_slice(&root_ptr.to_le_bytes());
         let end = out.len();
-        for (&x, &off) in &at {
-            self.at.entry(x).or_insert(part_base + off);
-        }
         self.replacements.extend(replaced.into_values());
         self.replacements.extend(ref_values.into_values());
         self.size = start + end;
