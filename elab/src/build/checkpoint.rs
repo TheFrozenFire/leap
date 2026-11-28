@@ -273,6 +273,8 @@ pub(super) struct Zygote<'a> {
     kernels: usize,
     /// The modules whose processes' learned functions it took.
     learned: rustc_hash::FxHashSet<String>,
+    /// The modules whose processes' parser reports it read.
+    parser_reports: rustc_hash::FxHashSet<String>,
     /// The user's cache, which a plan's build takes modules from ([`Zygote::publish_cached`]), the modules it looked up
     /// there and the cache lacks, and the published modules' artifacts it read from their checkpoints.
     cache: Option<CacheInputs<'a>>,
@@ -289,7 +291,7 @@ impl<'a> Zygote<'a> {
         let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
         let n = layout.names.len();
         Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, learned: Default::default(), cache,
-            uncached: vec![false; n], published: vec![None; n] }
+            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default() }
     }
 
     /// The artifact of published module `j`, from its checkpoint: none for one without (a module that failed).
@@ -378,6 +380,25 @@ impl<'a> Zygote<'a> {
         if installed { self.cx.e.m.st.ex.release_file_pages(); }
         self.cx.e.m.info.index_namespaces();
         self.absorb_learned();
+        self.absorb_parser_reports();
+    }
+
+    /// Read the parser declarations the processes that finished since read ([`save_parser_report`]), so that the
+    /// processes forked next inherit them instead of each reading them again.
+    fn absorb_parser_reports(&mut self) {
+        let dir = self.stripe.learned_dir();
+        let Ok(files) = fs::read_dir(&dir) else { return };
+        let mut read = 0;
+        for file in files {
+            let path = file.expect("a parser report").path();
+            let Some(m) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "parsers")) else { continue };
+            if !self.parser_reports.insert(m.to_string()) { continue; }
+            let report = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let boot = self.cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
+            let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
+            read += self.cx.ps.read_reported(&mut src, &report);
+        }
+        if read > 0 { eprintln!("[learned] {read} parser declarations read"); }
     }
 
     /// Take what the processes that finished since learned about the runtime's functions, so that the processes forked
@@ -758,4 +779,11 @@ mod tests {
         assert!(!admits(1, low, &[true, false, false], &[2].into()));
         assert!(admits(2, ADMISSION_MARGIN, &[false, false, false], &[0, 1].into()));
     }
+}
+
+/// Leave the parser report of the process that built `module` (`Parsers::report`) in `dir` for its zygote.
+pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
+    fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    let (path, tmp) = (dir.join(format!("{module}.parsers")), dir.join(format!("{module}.parsers.tmp")));
+    fs::write(&tmp, report).and_then(|_| fs::rename(&tmp, &path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }
