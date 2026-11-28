@@ -1252,11 +1252,16 @@ impl<C: Core> Elab<C> {
         self.set_motive_arg(g, &app, &ids)?;
         let opt_alts = stx.arg(4);
         self.check_induction_with_no_alts("induction", &opt_alts)?;
+        // `evalInductionCore` runs the alternatives in the generalized goal's context (`mvarId.withContext`), the
+        // ambient one of the Lean code they run.
+        let lctx = self.m.mdecl(g).lctx;
         self.m.assign(g, app.app);
         goals.remove(0);
         let alts_stx = (opt_alts.nargs() > 0).then(|| opt_alts.arg(0));
         let mut new_goals = Vec::new();
-        self.eval_alts(app.alts, alts_stx.as_ref(), &stx.arg(0), 0, generalized.len(), &ids, &mut new_goals)?;
+        self.with_tactic_context(lctx, |me| {
+            me.eval_alts(app.alts, alts_stx.as_ref(), &stx.arg(0), 0, generalized.len(), &ids, &mut new_goals)
+        })?;
         new_goals.extend(app.others);
         goals.splice(0..0, new_goals);
         Ok(())
@@ -1280,10 +1285,12 @@ impl<C: Core> Elab<C> {
         self.set_motive_arg(g, &app, &news)?;
         let opt_alts = stx.arg(3);
         self.check_induction_with_no_alts("case analysis", &opt_alts)?;
+        // `evalCasesCore` runs the alternatives in the context of the goal with the targets introduced.
+        let lctx = self.m.mdecl(g).lctx;
         self.m.assign(g, app.app);
         goals.remove(0);
         let alts_stx = (opt_alts.nargs() > 0).then(|| opt_alts.arg(0));
-        self.eval_alts(app.alts, alts_stx.as_ref(), &stx.arg(0), ts.len(), 0, &news, goals)
+        self.with_tactic_context(lctx, |me| me.eval_alts(app.alts, alts_stx.as_ref(), &stx.arg(0), ts.len(), 0, &news, goals))
     }
 
     /// Lean's `getElimNameInfo`: the eliminator of `using`, elaborated at its term, or the default one of the

@@ -181,6 +181,7 @@ impl<C: Core> Elab<C> {
         scope.sync(&mut self.m);
         // An example's constants, metadata and native caches live in a discarded environment branch.
         let env = self.m.realization_environment(false);
+        let first_installation = self.m.env().len();
         let mut inner = self.m.fork_realization(&env);
         inner.replace_recursion_depth(self.m.recursion_depth());
         let parent = std::mem::replace(&mut self.m, inner);
@@ -202,7 +203,11 @@ impl<C: Core> Elab<C> {
             }
         });
         let made: Vec<Name> = self.effects.consts.iter().map(|c| c.name).chain(self.aux_decls.iter().map(|d| d.name)).collect();
-        let r = r.and(self.m.retract_declarations(&made));
+        // A replay can give the example effects for a constant already installed in its parent.
+        let installed: Vec<Name> = made.iter().copied().filter(|&n| {
+            self.m.env().index_of(n).is_some_and(|i| i >= first_installation)
+        }).collect();
+        let r = r.and(self.m.retract_declarations(&installed));
         let r = r.and(branch.map_or(Ok(()), |epoch| self.retire_discarded(&made, epoch)));
         self.freeze_info_trees();
         self.freeze_diagnostics();
