@@ -3970,6 +3970,26 @@ pub(in crate::elab) fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, e
     changed_extensions_with(rt, env0, env, realize::version_state)
 }
 
+/// Whether a proof at `env` reads module-local extension state that records cannot reconstruct in a fresh runtime.
+/// The module's carried states and the environment's own version both matter: Lean code can modify an extension in
+/// an environment without carrying that version into the module's base state.
+pub(in crate::elab) fn proof_needs_local_extension_state<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<bool> {
+    let version = exts_version(env_exts(env)?)?;
+    sync_version(rt, version)?;
+    let mut indices: Vec<usize> = rt.host.exts.carried.iter().copied().collect();
+    if version != 0 && version & (1 << 63) == 0 {
+        indices.extend(rt.host.exts.versions[version - 1].keys().copied());
+    }
+    indices.sort_unstable();
+    indices.dedup();
+    for index in indices {
+        if record_taker(rt, index)?.is_none() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The overlay compares the states a native callback reads, including the module's live roots.
 pub(super) fn changed_overlay_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, State, usize)>> {
     changed_extensions_with(rt, env0, env, |rt, version, index| {
