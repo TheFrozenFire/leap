@@ -2256,6 +2256,7 @@ fn xcache_hit_fixes_local_instance_levels() {
 /// Each of Lean code's frontend runs (`IO.processCommands`, Lake's `lakefile.lean` elaboration) names its
 /// metavariables with a name generator of its own: the second run's coercion `"widget" : FilePath` finds its
 /// instance, though its instance search names a metavariable as the first run named another.
+/// A later run publishes an inductive block and its helpers using the declarations of that run's environment.
 #[test]
 fn frontend_runs_have_their_own_metavariable_names() {
     check_project(&[("AeneasMeta", include_str!("fixtures/frontend_run_metavariable_names.lean"))]);

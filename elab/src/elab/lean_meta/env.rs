@@ -6635,8 +6635,8 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64
     }
 }
 
-fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if !(rt.host.command && rt.host.realizing.is_empty()) {
+fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], nested_frontend: bool) -> R<u64> {
+    if !(rt.host.command && rt.host.realizing.is_empty() || nested_frontend) {
         return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
     }
     let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, a[0] as O)? else {
@@ -6664,8 +6664,8 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 lean_rt::prim! {
     /// `mkCasesOnImp (env) (declName)`: the native `casesOn` of the inductive type `declName` of the environment in
     /// force, as a `Declaration.defnDecl`, or `Kernel.Exception.other` with the native error.
-    pub(super) fn mk_cases_on_imp[C: Core](rt: H<C>, _env: Obj, decl_name: Ref) -> Obj {
-        owned(mk_cases_on(rt, decl_name.raw()))
+    pub(super) fn mk_cases_on_imp[C: Core](rt: H<C>, env: Obj, decl_name: Ref) -> Obj {
+        owned(realize::with_environment(rt, env.borrow().raw(), |rt| mk_cases_on(rt, decl_name.raw())))
     }
 }
 
@@ -6698,18 +6698,10 @@ lean_rt::prim! {
     }
 }
 
-// `addDecl (decl) (forceExpose)` and the Core context and state: the declaration becomes an auxiliary
-// declaration of the one being elaborated, which later elaboration sees and the gate checks. Definitions,
-// theorems, axioms, unsafe definitions and (from a command elaborator) inductive types are supported; quotients and
-// partial definitions are not.
+// `addDecl (decl) (forceExpose)` in the caller's Core context and state. Commands publish directly into their
+// environment. Native term elaboration stages auxiliary declarations until its command publishes them.
 lean_rt::prim! {
-    fn add_decl[C: Core](rt: H<C>, decl: Obj, force_expose: u8, core_context: Ref, core_state: Ref, w: Erased) -> Obj {
-        let env = unsafe { ctor_get(*cell_val(core_state.raw()), 0) };
-        if engine_environment(env) && !elaborates_natively(rt, env) {
-            // Imported environments run Lean's frontend, including its declaration publication and
-            // recovery. `Environment.addDeclCore` still checks declarations with the native kernel.
-            return rt.fallback_fn((decl, force_expose, core_context, core_state, w));
-        }
+    fn add_decl[C: Core](rt: H<C>, decl: Obj, force_expose: u8, core_context: Ref, core_state: Ref, _w: Erased) -> Obj {
         let a = [decl.borrow().raw() as u64, force_expose as u64, core_context.raw() as u64, core_state.raw() as u64, bx(0) as u64];
         owned(add_decl_in(rt, &a))
     }
@@ -6744,10 +6736,14 @@ fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
     };
     let key = State(lean_rt::images::mk_name("Elab.async"));
-    let default = u64::from(rt.elab().m.opts().elab_async);
+    let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
+    let nested_frontend = realize::in_import_root(rt, realize::scope(env));
+    let default = u64::from(!nested_frontend && rt.elab().m.opts().elab_async);
     let async_check = can_fork && super::options::bool_value(opts.0, key.0, default) != 0;
     let view = super::enter_caller(rt, a[3] as O);
-    let r = realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a, opts.0, async_check));
+    let r = realize::with_core_environment(rt, a[3] as O, |rt| {
+        add_decl_active(rt, a, opts.0, async_check, nested_frontend)
+    });
     super::leave_caller(rt, view);
     let r = r?;
     if async_check {
@@ -6942,7 +6938,7 @@ fn check_staged_add_decl<C: Core>(
     Ok(Some(error))
 }
 
-fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: bool) -> R<u64> {
+fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: bool, nested_frontend: bool) -> R<u64> {
     let d = a[0] as O;
     match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {}
@@ -6950,7 +6946,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
             if let Some(error) = warn_if_uses_sorry(rt, a)? {
                 return Ok(error);
             }
-            return add_inductive_decl(rt, a);
+            return add_inductive_decl(rt, a, nested_frontend);
         }
         _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
     }
@@ -6976,9 +6972,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
         let msg = format!("attribute {attr}: Lean's code adds {}, which must be the native elaborator's", names.join(", "));
         return super::boundary::meta_error(rt, &msg);
     }
-    // From a command elaborator: the module's constants, exported as the environment's `isExporting` and the
-    // call's `forceExpose` say (`addDecl (decl) (forceExpose)` and the Core context and state).
-    if rt.host.command && rt.host.realizing.is_empty() {
+    // Command elaboration publishes constants in its environment. A nested frontend publishes and checks them
+    // before saving its environment, so later commands can use them in kernel queries and inductive declarations.
+    if rt.host.command && rt.host.realizing.is_empty() || nested_frontend {
+        let async_check = async_check && !nested_frontend;
         let state = a[3] as O;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
         // The constants it adds are in that environment's epochs. A command can restore its Lean environment and retry
