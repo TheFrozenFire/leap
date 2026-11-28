@@ -21,7 +21,7 @@ pub struct Environment {
     modules: Option<crate::modules::Modules>,
     wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
     structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
-    rank: std::rc::Rc<[u32]>,
+    rank: std::sync::Arc<[u32]>,
     trie: super::discr::Trie,
     visible: Option<ModuleSet>,
     visible_constants: Option<ModuleSet>,

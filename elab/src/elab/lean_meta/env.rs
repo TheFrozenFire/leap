@@ -260,6 +260,14 @@ impl Marks {
     fn is_behind(&self, i: usize) -> bool { self.behind.as_ref().is_some_and(|b| b.contains_key(&i)) }
 }
 
+/// A version's marks, and the states it replaced, before it took the module's records through revision `through`.
+struct VersionUndo {
+    version: usize,
+    marks: Marks,
+    states: Vec<(usize, State)>,
+    through: usize,
+}
+
 struct Version {
     index: usize,
     dead: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
@@ -618,6 +626,9 @@ pub struct Exts {
     /// module's states (`restore_checkpoint`), dropping the scope changes they took; the next diagnostic it pins from
     /// the same states takes the state from here.
     pinned_catch_ups: FxHashMap<usize, PinnedCatchUp>,
+    /// What each version's states were before they took the module's records in place (`sync_version`), in the order
+    /// they took them, for the records a native backtrack removes (`rewind_versions`), until the command settles them.
+    version_undo: Vec<VersionUndo>,
     /// The constants epochs and their ancestry: an epoch for each time Lean code added constants. An environment
     /// object carries the epoch it was made at, and sees the constants added at that epoch and its ancestors (Lean's
     /// environments are values).
@@ -876,6 +887,7 @@ impl Exts {
             for version in dead {
                 self.versions[version - 1] = self.empty_version.clone();
                 self.checked_views.remove(&version);
+                self.version_undo.retain(|u| u.version != version);
                 self.free_versions.push(version);
             }
         }
@@ -2203,7 +2215,7 @@ pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, env: O) -> crate::met
         let e = rt.elab();
         (e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len(), e.realization_owners_generation, e.m.env().revision())
     };
-    if let Some((of, count, view)) = &rt.host.exts.realized_view && std::rc::Rc::ptr_eq(of, &hidden) && *count == realized {
+    if let Some((of, count, view)) = &rt.host.exts.realized_view && std::sync::Arc::ptr_eq(of, &hidden) && *count == realized {
         return view.clone();
     }
     let e = rt.elab();
@@ -2567,6 +2579,7 @@ pub(super) fn settle_record_layers<C: Core>(rt: &mut Rt<H<C>>) -> bool {
     let suspended = exts.record_layers.iter().any(|b| !b.visible);
     if !exts.record_layers.is_empty() { exts.record_layers = Default::default(); }
     if !exts.layered_bases.is_empty() { exts.layered_bases = Default::default(); }
+    exts.version_undo.clear();
     exts.purge_retired();
     suspended
 }
@@ -4161,6 +4174,7 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
     if since >= now || rt.host.exts.version_scopes[v - 1] != rt.host.exts.realizations.active() { return Ok(()); }
     // The entries' constructors may read this version again.
     let marks = std::mem::replace(&mut rt.host.exts.version_records[v - 1], Marks::through(now));
+    let mut undo = VersionUndo { version: v, marks: marks.clone(), states: Vec::new(), through: now };
     // The states of the extensions that take the module's records, each from the revision it holds them through.
     let indices: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| marks.of(i) < now).collect();
     let mut held = Vec::new();
@@ -4174,6 +4188,7 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
         if marks.is_behind(i) && rt.host.exts.base.get(&i).is_some_and(|b| b.0 == s)
             && rt.host.exts.applied.get(&i).is_some_and(|&(_, taken)| taken == through) && pending_records(rt, i) {
             let caught_up = State::retain(import_work(rt, |rt| catch_up(rt, i, s))?);
+            undo.replaced(&rt.host.exts.versions[v - 1], i);
             rt.host.exts.versions[v - 1].insert(i, caught_up);
             through = rt.host.exts.applied[&i].1;
         } else if marks.is_behind(i) && let Some(c) = rt.host.exts.pinned_catch_ups.get(&i)
@@ -4181,6 +4196,7 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
             // A pinned state with the scope changes it lacked, as the module's states took them: once, for every
             // diagnostic that pins it.
             if let Some((with_records, last)) = c.with_records.clone() {
+                undo.replaced(&rt.host.exts.versions[v - 1], i);
                 rt.host.exts.versions[v - 1].insert(i, with_records);
                 through = last;
             }
@@ -4194,6 +4210,7 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
     };
     if held.is_empty() {
         keep_scoped(rt, scoped);
+        undo.keep(&mut rt.host.exts);
         return Ok(());
     }
     let module = rt.elab().module;
@@ -4218,11 +4235,38 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
             }
             inc(imported);
             let s = realize::version_state_value(rt, v, mk(0, &[imported, st], 0))?;
+            undo.replaced(&rt.host.exts.versions[v - 1], *i);
             rt.host.exts.versions[v - 1].insert(*i, State(s));
         }
     }
     keep_scoped(rt, scoped);
+    undo.keep(&mut rt.host.exts);
     Ok(())
+}
+
+impl VersionUndo {
+    /// Keep extension `i`'s state in `states` before its first replacement.
+    fn replaced(&mut self, states: &ExtensionStates, i: usize) {
+        if !self.states.iter().any(|&(j, _)| j == i) {
+            self.states.push((i, states[&i].clone()));
+        }
+    }
+
+    fn keep(self, exts: &mut Exts) {
+        if !self.states.is_empty() { exts.version_undo.push(self); }
+    }
+}
+
+/// Native backtracking removed the module's records from `from_id` on: the versions that took them in place go back to
+/// their states before, and take the records still logged again when next read.
+pub(super) fn rewind_versions(exts: &mut Exts, from_id: usize) {
+    while exts.version_undo.last().is_some_and(|u| u.through >= from_id) {
+        let u = exts.version_undo.pop().expect("an undo entry");
+        for (i, s) in u.states {
+            exts.versions[u.version - 1].insert(i, s);
+        }
+        exts.version_records[u.version - 1] = u.marks;
+    }
 }
 
 /// Extension `i`'s `PersistentEnvExtension` and name when its states take the module's records (`decoded`).
