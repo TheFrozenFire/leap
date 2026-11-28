@@ -15,7 +15,7 @@
 # (mathlib_check) and main's artifact toolchain set published (leap_set). Runs as the user service validate-watch.
 # stock_baselines: stock's baselines whose stored measurement is stale (its key differs: the guards, the project's pins,
 # the measuring scripts changed) measured again, each kind in a user unit of its own: stock's peak memory on each
-# project's guard closure (stock-guard-memory.py, on a worker VM, into ~/code/leap-scratch/baseline-run/guard-memory),
+# project's guard closure (stock-guard-memory.py, on a whole xlarge VM as validation's file builds run, into ~/code/leap-scratch/baseline-run/guard-memory),
 # the baseline of validation's guard-closure memory; and stock's kernel check of each project (stock-kernel.sh, on an
 # xlarge, into baseline-run/kernel).
 stock_baselines() {
@@ -26,7 +26,8 @@ stock_baselines() {
       [ "$(python3 -B "$repo/bench/file-build/stock-guard-memory.py" key "$p")" = "$(jq -r .key "$s/baseline-run/guard-memory/$p.json" 2> /dev/null)" ] ||
         stale+=("$p")
     done
-    [ "${#stale[@]}" = 0 ] || systemd-run --user --unit=stock-guard-memory -q -E PATH="$PATH" -E HOME="$HOME" -p WorkingDirectory="$repo" \
+    [ "${#stale[@]}" = 0 ] || systemd-run --user --unit=stock-guard-memory -q -E PATH="$PATH" -E HOME="$HOME" -E REMOTE_TYPE=xlarge \
+      -p WorkingDirectory="$repo" \
       bash -c '"$0" python3 -B bench/file-build/stock-guard-memory.py measure "$1" "${@:2}" > "$1.log" 2>&1' \
       "$repo/bench/remote/remote-run" "$s/baseline-run/guard-memory" "${stale[@]}" || true
   fi
