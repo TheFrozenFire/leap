@@ -2966,6 +2966,18 @@ fn matcher_info_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 lean_rt::prim! {
+    /// Lean's match-equation query also sees equations realized by the native matcher compiler.
+    fn is_match_eqn_theorem[C: Core](rt: H<C>, env: Obj, name: Obj) -> u8 {
+        let n = super::syntax::native_name(&mut rt.host, name.borrow().raw());
+        if rt.elab().is_match_eqn_theorem(n) {
+            return Ok(1);
+        }
+        let f = rt.current();
+        Ok(rt.call_ir(f, &[env.into_raw() as u64, name.into_raw() as u64])? as u8)
+    }
+}
+
+lean_rt::prim! {
     /// Memoize `getReducibilityStatusCore (env) (declName)` in the caller's environment.
     fn reducibility_status[C: Core](rt: H<C>, env: Obj, name: Obj) -> u8 {
         rt.host.reducibility.at(env.borrow().raw());
@@ -3606,6 +3618,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go", whnf_core::<C>()),
         ("Lean.Meta.whnfEasyCases", whnf_easy_cases::<C>()),
         ("Lean.Meta.Match.getEquationsForImpl", get_match_equations::<C>()),
+        ("Lean.Meta.Match.isMatchEqnTheorem", is_match_eqn_theorem::<C>()),
         ("Lean.getReducibilityStatusCore", reducibility_status::<C>()),
         ("Lean.Meta.canUnfoldDefault", can_unfold_default::<C>()),
         ("Leap.initHeartbeats", init_heartbeats::<C>()),
