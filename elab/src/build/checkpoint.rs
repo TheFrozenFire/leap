@@ -273,10 +273,11 @@ pub(super) struct Zygote<'a> {
     kernels: usize,
     /// The modules whose processes' learned functions it took.
     learned: rustc_hash::FxHashSet<String>,
-    /// The user's cache, which a plan's build takes modules from ([`Zygote::publish_cached`]), and the modules it
-    /// looked up there and the cache lacks.
+    /// The user's cache, which a plan's build takes modules from ([`Zygote::publish_cached`]), the modules it looked up
+    /// there and the cache lacks, and the published modules' artifacts it read from their checkpoints.
     cache: Option<CacheInputs<'a>>,
     uncached: Vec<bool>,
+    published: Vec<Option<Option<crate::artifact::Hash>>>,
 }
 
 impl<'a> Zygote<'a> {
@@ -288,47 +289,65 @@ impl<'a> Zygote<'a> {
         let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
         let n = layout.names.len();
         Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, learned: Default::default(), cache,
-            uncached: vec![false; n] }
+            uncached: vec![false; n], published: vec![None; n] }
     }
 
-    /// Publish the modules the user's cache has among those ready (unpublished, unclaimed, their imports settled), as a
-    /// lane that took one from the cache would: its artifact in the store, its messages and its row. Only the modules
-    /// to build then fork a lane. Whether it published any.
+    /// The artifact of published module `j`, from its checkpoint: none for one without (a module that failed).
+    fn published_artifact(&mut self, j: usize) -> Option<crate::artifact::Hash> {
+        if let Some(hash) = self.published[j] { return hash; }
+        let row = self.stripe.load(j, false).expect("a published module's checkpoint");
+        let hash = row["artifact"].as_str().map(|hex| crate::artifact::of_hex(hex).expect("an artifact hash"));
+        self.published[j] = Some(hash);
+        hash
+    }
+
+    /// Publish the modules the user's cache has among those ready (unpublished, unclaimed, their imports published), as
+    /// a lane that took one from the cache would: its artifact in the store, its messages and its row, keyed by its
+    /// imports' published artifacts, none of them installed. Only the modules to build then fork a lane; those the
+    /// cache lacks it marks, so that [`Zygote::install`] installs their imports. Whether it published or marked any.
     pub(super) fn publish_cached(&mut self) -> bool {
-        let Some(c) = &self.cache else { return false };
-        let mut published = false;
+        if self.cache.is_none() { return false; }
+        let mut changed = false;
         for k in self.layout.deps..self.layout.names.len() {
-            if !self.lane.selected[k] || self.uncached[k] || self.lane.is_published(&self.stripe, k) || self.lane.is_claimed(&self.stripe, k)
-                || !self.lane.imports[k].iter().all(|&j| self.settled[j]) {
+            if !self.lane.selected[k] || self.uncached[k] || self.lane.is_published(&self.stripe, k) || self.lane.is_claimed(&self.stripe, k) {
                 continue;
             }
-            let m = &self.layout.names[k];
-            let settings = c.settings.get(m).map_or("", |raw| raw.get());
-            let entry = super::driver::cache_key(self.layout, &self.cx.artifacts, &c.base, c.set_hashes, k, settings)
+            let imports = self.lane.imports[k].clone();
+            if !imports.iter().all(|&j| self.lane.is_published(&self.stripe, j)) { continue; }
+            let c = self.cache.as_ref().expect("the user's cache");
+            let (base, set_hashes, settings) = (c.base, c.set_hashes, c.settings.get(&self.layout.names[k]).map_or("", |raw| raw.get()));
+            let mut artifacts: rustc_hash::FxHashMap<usize, Option<crate::artifact::Hash>> = Default::default();
+            for &j in &imports { artifacts.insert(j, self.published_artifact(j)); }
+            let c = self.cache.as_ref().expect("the user's cache");
+            let entry = super::driver::cache_key(self.layout, &base, set_hashes, k, settings, |j| artifacts[&j])
                 .and_then(|key| c.cache.lookup(&key));
+            changed = true;
             let Some(entry) = entry else {
                 self.uncached[k] = true;
                 continue;
             };
+            let m = &self.layout.names[k];
             c.cache.fetch(&entry.artifact, &self.stripe.artifacts());
             if !entry.messages.is_empty() {
                 let file = self.cx.out.join(format!("{m}.messages"));
                 fs::write(&file, &entry.messages).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
             }
-            let upstream = self.layout.imports[k].iter().any(|&(j, _)| self.held.on_stand_ins[j]);
+            // A plan's build, the one the user's cache serves, stands nothing in.
             self.stripe.publish(k, &serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
-                "cached": true, "onStandIns": upstream}));
-            published = true;
+                "cached": true, "onStandIns": false}));
         }
-        published
+        changed
     }
 
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.
     pub(super) fn install(&mut self) {
         let n = self.layout.names.len();
         let mut needed = vec![false; n];
+        // A module to build needs its imports, and so does each import it needs: with the user's cache, a module is one
+        // to build once the cache lacks it (`publish_cached`), and one not keyed yet waits.
         for d in (self.layout.deps..n).rev() {
-            if self.lane.selected[d] && (needed[d] || !self.lane.is_published(&self.stripe, d)) {
+            let to_build = !self.lane.is_published(&self.stripe, d) && (self.cache.is_none() || self.uncached[d]);
+            if self.lane.selected[d] && (needed[d] || to_build) {
                 for &j in &self.lane.imports[d] { needed[j] = true; }
             }
         }
