@@ -428,33 +428,42 @@ fn withdraw_stale(stripe: &Stripe, cx: &Cx, layout: &Layout, selected: &[bool]) 
     let n = layout.names.len();
     let mut valid: Vec<Option<(crate::artifact::Hash, bool)>> = vec![None; n];
     let mut withdrawn = vec![false; n];
-    let mut count = 0;
+    // Why each withdrawn checkpoint is not this build's, by reason, and the first module of each reason.
+    let mut reasons: std::collections::BTreeMap<&'static str, (usize, String)> = Default::default();
     for k in layout.deps..n {
         if !selected[k] || !stripe.published(k) { continue; }
         let row = stripe.load(k, false).expect("a published module's checkpoint");
         let Some(hex) = row["artifact"].as_str() else { continue };
         let hash = crate::artifact::of_hex(hex).expect("an artifact hash");
         let manifest = cx.artifacts.manifest_of(k, |j| valid[j]);
-        let current = match (&manifest, Artifact::open(&cx.artifacts.dir, &hash)) {
-            (Err(j), _) if withdrawn[*j] => None,
-            (_, Err(_)) => None,
+        let stale: Result<bool, &'static str> = match (&manifest, Artifact::open(&cx.artifacts.dir, &hash)) {
+            (Err(j), _) if withdrawn[*j] => Err("imports a module withdrawn"),
+            (_, Err(_)) => Err("no artifact in the store"),
             (manifest, Ok(artifact)) => {
-                let origin = artifact.header.origin;
-                let ours = artifact.verify().is_ok() && artifact.header == cx.artifacts.header(k, origin)
-                    && manifest.as_ref().map_or(true, |m| artifact.manifest().is_ok_and(|a| a == *m));
-                ours.then_some((hash, origin == crate::artifact::Origin::StandIn))
+                let expected = cx.artifacts.header(k, artifact.header.origin);
+                if artifact.verify().is_err() { Err("artifact does not verify") }
+                else if artifact.header.module != expected.module { Err("header: another module") }
+                else if artifact.header.base != expected.base { Err("header: another dependency set (base)") }
+                else if artifact.header.direct != expected.direct { Err("header: other direct imports") }
+                else if manifest.as_ref().is_ok_and(|m| artifact.manifest().map_or(true, |a| a != *m)) { Err("manifest: other import artifacts") }
+                else { Ok(artifact.header.origin == crate::artifact::Origin::StandIn) }
             }
         };
-        match current {
-            Some(artifact) => valid[k] = Some(artifact),
-            None => {
+        match stale {
+            Ok(stand_in) => valid[k] = Some((hash, stand_in)),
+            Err(reason) => {
                 stripe.unpublish(k);
                 withdrawn[k] = true;
-                count += 1;
+                let entry = reasons.entry(reason).or_insert_with(|| (0, layout.names[k].clone()));
+                entry.0 += 1;
             }
         }
     }
-    if count > 0 { eprintln!("withdrew {count} checkpoints of another build's modules"); }
+    let count: usize = reasons.values().map(|(c, _)| c).sum();
+    if count > 0 {
+        let why: Vec<String> = reasons.iter().map(|(r, (c, first))| format!("{c} {r} (first {first})")).collect();
+        eprintln!("withdrew {count} checkpoints of another build's modules: {}", why.join(", "));
+    }
 }
 
 /// Whether the build starts another module with `running` modules in flight: with [`ADMISSION_MARGIN`] of memory

@@ -127,9 +127,10 @@ lane() {
     # One build, the measured one (the measure profile, without profile-guided passes), for every part: the binary the
     # performance parts measure is the one the others run.
     if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && RUSTFLAGS=-Ctarget-cpu=x86-64-v3 cargo build --profile measure -q --target-dir target/performance && (cd lean-meta && lake build -q) && ./native.sh target/performance/measure/leap-elab" > "$out/build.log" 2>&1; then
-      vm_rsync "$id" -a "$id:$tree/elab/target/performance/measure/leap-elab" "$id:$tree/elab/target/performance/measure/native" "$products/"
-      # The parts run the elaborator at target/release (validate-part.sh), as the other lane's VM gets it.
-      vm_ssh "$id" "mkdir -p $tree/elab/target/release && cp -a $tree/elab/target/performance/measure/leap-elab $tree/elab/target/performance/measure/native $tree/elab/target/release/"
+      vm_rsync "$id" -a "$id:$tree/elab/target/performance/measure/leap-elab" "$id:$tree/elab/target/performance/measure/leap-launch" "$id:$tree/elab/target/performance/measure/native" "$products/"
+      # The parts run the elaborator at target/release (validate-part.sh), as the other lane's VM gets it, with the
+      # launcher its leap build writes program executables from (the leap-build part).
+      vm_ssh "$id" "mkdir -p $tree/elab/target/release && cp -a $tree/elab/target/performance/measure/leap-elab $tree/elab/target/performance/measure/leap-launch $tree/elab/target/performance/measure/native $tree/elab/target/release/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
       cp -a "$products/leap-elab" "$products/leap-elab-perf"
       cp -a "$products/native" "$products/native-perf"
@@ -142,7 +143,7 @@ lane() {
     until [ -e "$products/built" ] || [ -e "$products/failed" ]; do sleep 5; done
     [ -e "$products/built" ] || return 0
     vm_ssh "$id" "mkdir -p $tree/elab/target/release"
-    vm_rsync "$id" -a "$products/leap-elab" "$products/native" "$id:$tree/elab/target/release/"
+    vm_rsync "$id" -a "$products/leap-elab" "$products/leap-launch" "$products/native" "$id:$tree/elab/target/release/"
     vm_rsync "$id" -a --delete "$products/.lake" "$id:$tree/elab/lean-meta/"
   fi
   [ -e "$products/built" ] || return 0
