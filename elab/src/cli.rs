@@ -206,20 +206,19 @@ impl Workspace {
     /// The build of `modules` over the set `base` in `out`, made afresh (a build's directory holds that build's outputs
     /// alone: what carries over between builds is the user's cache), its log beside it (`OUT.log`): when the user's
     /// cache has each of `wanted` that the set lacks, in the plan's order, the build is theirs (`cached_build`), with no
-    /// build process; otherwise the build of `modules` builds them.
+    /// build process; otherwise the build takes the requested `modules` still missing from the set.
     fn run(&self, plan: &Plan, base: &Path, out: &Path, modules: &[String], wanted: &[&crate::build::plan::Module]) {
         if out.exists() { std::fs::remove_dir_all(out).expect("remove the earlier build"); }
         let base_set = crate::build::deps::DependencySet::load(base);
-        let unbuilt: Vec<&crate::build::plan::Module> = {
-            let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
-            wanted.iter().copied().filter(|m| !present.contains(m.name.as_str())).collect()
-        };
+        let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
+        let unbuilt: Vec<_> = wanted.iter().copied().filter(|m| !present.contains(m.name.as_str())).collect();
         let cache = crate::build::user_cache::UserCache::open();
         if let Some(hits) = cached_artifacts(&cache, &base_set, &unbuilt, &plan.settings()) {
             cached_build(&cache, out, &hits);
         } else {
             let mut build = Command::new(std::env::current_exe().expect("this executable"));
-            build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(base).arg(out).args(modules);
+            let targets = modules.iter().filter(|m| !present.contains(m.as_str()));
+            build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(base).arg(out).args(targets);
             quiet_build(build.current_dir(&self.dir).stdin(Stdio::null()), out, &out.with_extension("log"));
         }
     }
