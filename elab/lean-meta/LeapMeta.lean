@@ -4479,19 +4479,19 @@ def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
   return result.map fun (env, _, infos, scopes) => (env, s.nextMacroScope, infos, scopes)
 
 /-- The messages Lean's header processing logs once the imports of the module's header `header` are loaded
-(`processHeaderCore`): an import of a deprecated module (`checkDeprecatedImports`) and a module name some operating
-system cannot have as a file name (`checkModuleNamePortability`). -/
-def runHeaderChecks (s : FrameSpec) (header : Syntax) :
-    IO (Option (Environment × Nat × Array InfoTree × Option (List Command.Scope))) :=
-  runCommand s (fun header => do
-    let env ← getEnv
-    let header : HeaderSyntax := ⟨header⟩
-    let inputCtx := Parser.mkInputContext (← getFileMap).source (← getFileName)
-    let opts ← getOptions
-    let messages := checkDeprecatedImports env header.imports opts inputCtx header.startPos (← get).messages
-      (headerStx? := some header)
-    let messages := checkModuleNamePortability env.mainModule inputCtx header.startPos messages
-    modify fun st => { st with messages }) header
+(`processHeaderCore`), in the module's environment `env` with the options `opts`: an import of a deprecated module
+(`checkDeprecatedImports`) and a module name some operating system cannot have as a file name
+(`checkModuleNamePortability`). Both are functions of the message log, which Lean runs outside any command: they run
+in no frame and change nothing but the module's messages. -/
+def runHeaderChecks (env : Environment) (opts : Options) (header : Syntax) : IO Unit := do
+  let header : HeaderSyntax := ⟨header⟩
+  let (fileName, fileMap) ← fileRef.get
+  let inputCtx := Parser.mkInputContext fileMap.source fileName
+  let initial ← currentMessages
+  let messages := checkDeprecatedImports env header.imports opts inputCtx header.startPos initial
+    (headerStx? := some header)
+  let messages := checkModuleNamePortability env.mainModule inputCtx header.startPos messages
+  commitMessages initial messages
 
 /-- Lean's linters for elaborating a module whose environment is `env`, as a `lean` process elaborating it has
 them: Lean's own (builtin) ones and those its imports declare. -/

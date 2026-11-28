@@ -126,7 +126,7 @@ pub struct Version<P> {
     pub obj: Option<Obj<lean::MetavarContext>>,
     pub point: Option<P>,
     /// When it was synchronized, in the order of `Sync::seq`.
-    seq: u64,
+    pub(super) seq: u64,
     /// The engine's metavariables below `mvars` it may declare, those it declares without an assignment, and
     /// its depth.
     pub mvars: usize,
