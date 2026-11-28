@@ -551,9 +551,9 @@ theorem EnvRep.wk {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ k : Nat} {Γ : Ctx ζ �
 
 mutual
 
-/-- Two well-typed representatives of the SAME runtime value `v : Val` are definitionally equal!
-This is the central theorem of the value domain; it licenses syntactic equality shortcuts (`v₁ == v₂`)
-and unqualified caching of strong definitional equalities. -/
+/-- Coherence of two well-typed representatives of the same runtime value `v : Val` in one `E` and `Γ`.
+This justifies syntactic identity shortcuts (`v₁ == v₂`) on pure values; caching positive equalities
+between distinct values separately requires a certified producer invariant (Stage 3). -/
 theorem Val.Rep.coherent {ζ : Sigs} {E : Env ζ} {ℓ : Nat} (hE : EnvWF E) :
     ∀ {v : Val} {n : Nat} {Γ : Ctx ζ ℓ 0 n} {r₁ r₂ T₁ T₂ : Expr ζ ℓ n},
       E[Γ] ⊢ ok → Val.Rep E Γ v r₁ → Val.Rep E Γ v r₂ →

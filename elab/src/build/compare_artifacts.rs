@@ -1,0 +1,109 @@
+//! Compare a workspace build's published artifacts against an external stock export.
+use super::deps::{self, DependencySet};
+use super::driver::{deps_snapshot, imported_renames, visible_renames};
+use super::equiv::{self, ModuleOutput};
+use super::module_data::ModuleData;
+use crate::artifact::{self, Hash, Origin, Section};
+use crate::env::Store;
+use crate::modules::Modules;
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde_json::{Value, json};
+use std::fs;
+use std::io::{BufWriter, Write};
+use std::path::Path;
+
+/// Compare each built module in `status` to stock, using the exact artifacts in `set` for both its output and imports.
+pub(crate) fn compare(set: &Path, status: &Path, export: &Path, records: &Path, parser: &Path, out: &Path) {
+    let targets = built_artifacts(status);
+    let set = DependencySet::load(set);
+    assert!(set.modules.iter().all(|m| m.header.origin == Origin::Built), "the workspace set contains stock stand-ins");
+    let mut seen = FxHashSet::default();
+    let indices: Vec<_> = set.names().enumerate().filter_map(|(k, name)| {
+        assert!(seen.insert(name), "{name}: duplicate module in workspace set");
+        let hash = targets.get(name)?;
+        assert_eq!(&set.modules[k].hash, hash, "{name}: the set and build status disagree about the artifact");
+        Some(k)
+    }).collect();
+    assert_eq!(targets.len(), indices.len(), "the set lacks artifacts named in the build status");
+
+    let names = read(&export.join("modules.txt"));
+    assert_eq!(read(&records.join("modules.txt")), names, "stock's declarations and records have different module orders");
+    let stock_index: FxHashMap<_, _> = names.lines().enumerate().map(|(k, name)| (name, k)).collect();
+    let stock_visibility = read(&export.join("visibility.jsonl"));
+    let stock_visibility: Vec<_> = stock_visibility.lines().collect();
+    assert_eq!(stock_visibility.len(), stock_index.len(), "stock visibility covers a different module list");
+
+    fs::create_dir_all(out).expect("create comparison directory");
+    let snap = out.join("snap");
+    let _lease = deps_snapshot(&set, &snap, &set.dir);
+    let mut meta = crate::load(snap.to_str().expect("snapshot path"));
+    let modules = Modules::load_cached(&snap, &mut meta.st.names, &meta.env);
+    meta.info.cache_views(&snap);
+    meta.info.plan_views(&modules, indices.iter().map(|&k| k as u32));
+    meta.modules = Some(modules);
+    let parse = crate::parse::state::Export::load(parser.to_str().expect("parser export path"), &mut meta.st.names);
+    // Base modules supply their recorded pairs. Each workspace module supplies pairs from this comparison.
+    let base_pairs: FxHashMap<_, _> = deps::renames(&set.module_data(), &mut meta.st.names).into_iter().enumerate()
+        .filter(|(k, pairs)| !pairs.is_empty() && !targets.contains_key(set.modules[*k].header.module.as_str()))
+        .map(|(k, pairs)| (k as u32, pairs)).collect();
+    let base = visible_renames(&base_pairs, |_| true);
+    let mut renamed = FxHashMap::default();
+    let mut rows = BufWriter::new(fs::File::create(out.join("status.jsonl")).expect("create comparison status"));
+    for k in indices {
+        let module = &set.modules[k];
+        let name = module.header.module.as_str();
+        let stock = *stock_index.get(name).unwrap_or_else(|| panic!("{name}: missing from stock declarations"));
+        let stock_bin = fs::read(export.join(format!("{stock}.bin"))).unwrap_or_else(|e| panic!("{name}: stock declarations: {e}"));
+        let stock_records = read(&records.join(format!("{stock}.jsonl")));
+        let stock_visibility: Value = serde_json::from_str(stock_visibility[stock]).expect("stock visibility");
+        let stock_parser = equiv::parser_entries(&meta.st.names,
+            parse.modules.get(name).unwrap_or_else(|| panic!("{name}: missing from stock parser export")));
+
+        meta.reset();
+        meta.begin_heartbeats();
+        let native_name = meta.modules.as_ref().expect("artifact modules").name(k as u32);
+        meta.enter_module(native_name);
+        let visible = meta.modules.as_ref().expect("artifact modules").visible(k as u32);
+        let known: Vec<_> = imported_renames(&base, &renamed, |owner| visible.contains(owner)).into_iter().collect();
+        let artifact = module.open();
+        let section = |kind| artifact.section(kind).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let constants = section(Section::Constants);
+        let data: ModuleData = serde_json::from_slice(section(Section::Module)).expect("artifact module data");
+        let records = std::str::from_utf8(section(Section::Records)).expect("UTF-8 artifact records");
+        let (store, consts) = crate::ingest::read_module(std::mem::replace(&mut meta.st, Store::empty()), constants);
+        meta.st = store;
+        let consts: Vec<_> = consts.iter().collect();
+        let (names, report, difference) = equiv::module(&mut meta, &consts,
+            ModuleOutput { constants: &stock_bin, records: &stock_records, visibility: &stock_visibility, parser: &stock_parser },
+            ModuleOutput { constants, records, visibility: &data.visibility, parser: &data.parser }, &known);
+        if !report.matched_renames.is_empty() {
+            let mut intern = |n| crate::info::name(&mut meta.st.names, &crate::record::name_json(&names, n));
+            renamed.insert(k as u32, report.matched_renames.iter().map(|&(a, b)| (intern(a), intern(b))).collect());
+        }
+        let row = json!({"module": name, "artifact": artifact::hex(&module.hash),
+            "compatible": difference.is_none(), "firstDifference": difference});
+        writeln!(rows, "{row}").expect("write comparison status");
+    }
+    rows.flush().expect("flush comparison status");
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The built rows name the artifacts to compare. Failed and blocked modules have no output.
+fn built_artifacts(status: &Path) -> FxHashMap<String, Hash> {
+    let mut seen = FxHashSet::default();
+    let mut targets = FxHashMap::default();
+    for line in read(status).lines() {
+        let row: Value = serde_json::from_str(line).expect("build status row");
+        let name = row["module"].as_str().expect("build status module");
+        assert!(seen.insert(name.to_owned()), "{name}: duplicate build status");
+        assert!(row["standIn"] != true && row["onStandIns"] != true, "{name}: built with a stock stand-in");
+        if row["status"] == "built" {
+            let hash = row["artifact"].as_str().expect("built module's artifact");
+            targets.insert(name.to_owned(), artifact::of_hex(hash).expect("artifact hash"));
+        }
+    }
+    targets
+}
