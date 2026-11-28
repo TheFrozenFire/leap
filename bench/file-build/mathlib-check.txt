@@ -3,5 +3,20 @@
 # and Aeneas's whole closure. After each all-Mathlib run, mathlib-check-adapt.py adds the origins of its regressions that
 # neither the check nor the mathlib part's build covers and drops the redundant or covered roots
 # (mathlib-check-swaps.md says why each changed).
-Mathlib.Algebra.Algebra.Subalgebra.Lattice
 Mathlib.CategoryTheory.Monoidal.Action.Basic
+Mathlib.NumberTheory.LSeries.Nonvanishing
+Mathlib.MeasureTheory.VectorMeasure.AddContent
+Mathlib.LinearAlgebra.Transvection.Basic
+Mathlib.RingTheory.Conductor
+Mathlib.LinearAlgebra.ExteriorAlgebra.Basic
+Mathlib.Algebra.Homology.DerivedCategory.Ext.EnoughProjectives
+Mathlib.Algebra.Homology.DerivedCategory.Ext.EnoughInjectives
+Mathlib.CategoryTheory.Galois.EssSurj
+Mathlib.Combinatorics.SimpleGraph.StronglyRegular
+Mathlib.CategoryTheory.Presentable.CardinalPure
+Mathlib.Combinatorics.SimpleGraph.Girth
+Mathlib.ModelTheory.Fraisse
+Mathlib.GroupTheory.CoprodI
+Mathlib.Combinatorics.SimpleGraph.Regularity.Equitabilise
+Mathlib.CategoryTheory.Limits.Preserves.Grothendieck
+Mathlib.Tactic.Inclusion.ExtensionAPI.Basic
