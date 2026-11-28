@@ -168,10 +168,12 @@ pub trait Core: 'static {
     /// Lean's synchronous `addDecl` check of declarations a command publishes next, with a kernel attached: checked
     /// once and kept by the kernel unless `retract_declarations` takes them back (`BuildKernel::check_tentative`).
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
-        self.check_declaration_batch(cs, false)
+        self.check_declaration_batch(cs, false, &crate::kernel::worker::Limits::NONE)
     }
     /// Check and keep a batch. An explicit mutual block contains precisely the submitted definitions.
-    fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool) -> R<()>;
+    fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool, limits: &crate::kernel::worker::Limits) -> R<()>;
+    /// The kernel heartbeat budget of declarations checked after their command, keyed by their installation.
+    fn limit_pending_declarations(&mut self, names: &[Name], heartbeats: u64);
     /// Check a declaration against its live auxiliary prefix without publishing either. The auxiliary
     /// declarations are still owned by the surrounding term elaboration.
     fn check_staged_declaration_batch(&mut self, prefix: &[&Const], cs: &[&Const], mutual: bool) -> R<()>;
@@ -965,7 +967,7 @@ impl Core for Meta {
             kernel.hold(&self.env, replacement.name, replacement);
         }
     }
-    fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool) -> R<()> {
+    fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool, limits: &crate::kernel::worker::Limits) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
         // without a kernel base. Both can elaborate commands that publish declarations.
         self.select_kernel_branch();
@@ -973,7 +975,16 @@ impl Core for Meta {
         let pending = self.kernel_pending.iter().map(|&n| {
             self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
-        kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual, &crate::kernel::worker::Limits::NONE).map_err(crate::meta::Ex::error)
+        kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual, limits).map_err(crate::meta::Ex::error)
+    }
+    fn limit_pending_declarations(&mut self, names: &[Name], heartbeats: u64) {
+        if let Some(kernel) = self.kernel.as_mut() {
+            for &name in names {
+                if let Some(index) = self.env.index_of(name) {
+                    kernel.limit_pending(index, heartbeats);
+                }
+            }
+        }
     }
     fn check_staged_declaration_batch(&mut self, prefix: &[&Const], cs: &[&Const], mutual: bool) -> R<()> {
         self.select_kernel_branch();
