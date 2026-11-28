@@ -1508,7 +1508,14 @@ impl Input {
                     if self.env.names.try_get(*name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
-                    self.get_dependency(*name)?;
+                    let owner = self.get_dependency(*name)?;
+                    if rejects_unsafe && owner.unsafe_ {
+                        return Err(format!(
+                            "invalid declaration, it uses unsafe declaration '{}'",
+                            self.env.names[*name as usize]
+                        )
+                        .into());
+                    }
                     todo.push(*argument);
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,

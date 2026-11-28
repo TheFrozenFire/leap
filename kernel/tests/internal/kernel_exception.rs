@@ -693,6 +693,27 @@ fn declaration_validation_other_payloads_have_leans_exact_text() {
     }
 }
 
+/// A partial definition must not use an unsafe declaration, also as the structure a projection is of.
+#[test]
+fn partial_definitions_reject_projections_of_unsafe_structures() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let ty = type0(&mut input);
+    let prop = input.t.node(Node::Sort(0));
+    let [owner, mk, field] = ["U", "U.mk", "field"].map(|n| input.env.name(n));
+    let former = input.t.constant(owner, &[]);
+    let ctor_ty = input.t.node(Node::Pi(prop, former));
+    input.declare(Declaration::Inductive(InductiveBlock { params: 0, types: vec![Inductive {
+        signature: signature(owner, ty), indices: 0, unsafe_: true,
+        constructors: vec![Constructor { unsafe_: true, ..constructor(mk, ctor_ty, 1) }],
+    }] })).unwrap();
+    input.flush().unwrap();
+    let value = input.t.node(Node::Proj(owner, 0, prop));
+    let error = input.declare(Declaration::Definition {
+        signature: signature(field, ty), value, hints: Hints::Abbrev, safety: Safety::Partial,
+    }).unwrap_err();
+    assert_other(error, "invalid declaration, it uses unsafe declaration 'U'");
+}
+
 #[test]
 fn safe_declarations_reject_undefined_universes_at_declare() {
     let mut input = Input::new(NonZeroUsize::MIN);
