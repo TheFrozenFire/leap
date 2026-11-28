@@ -45,6 +45,7 @@ const TABLE: u32 = std::mem::offset_of!(NativeCtx, table) as u32;
 const NAME_NODE: u32 = std::mem::offset_of!(NativeCtx, name_node) as u32;
 const NAME_CMP: u32 = std::mem::offset_of!(NativeCtx, name_cmp) as u32;
 const NAME_EQ: u32 = std::mem::offset_of!(NativeCtx, name_eq) as u32;
+const CELL_CONTEXT: u32 = std::mem::offset_of!(NativeCtx, cell_context) as u32;
 const APP_DATA: u32 = std::mem::offset_of!(NativeCtx, app_data) as u32;
 const HEADS: u32 = std::mem::offset_of!(NativeCtx, heads) as u32;
 const BEATS: u32 = std::mem::offset_of!(NativeCtx, beats) as u32;
@@ -101,6 +102,8 @@ enum Form {
     StrAtEnd,
     RefGet,
     RefTake,
+    /// `ST.Prim.Ref.put` into a cell of the current cell context, which takes the value as it is.
+    RefPut,
     /// `ByteArray.size` and, with `string`, `String.utf8ByteSize`.
     BytesSize { string: bool },
     /// `ByteArray.get` (`usize`: `ByteArray.uget`) and, with `string`, `String.getUTF8Byte`: the byte at an index
@@ -130,6 +133,7 @@ impl Form {
             | Form::BytesSize { .. } | Form::ByteGet { string: false, .. } => "B",
             Form::ByteGet { string: true, .. } => "bo-",
             Form::Push => "-oo",
+            Form::RefPut => "--bo-",
             Form::Set { .. } => "-o-o",
             _ => return None,
         }.to_string())
@@ -170,6 +174,7 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
         Bi::NameEq if nargs == 2 => Form::NameEq,
         Bi::RefGet if nargs == 4 => Form::RefGet,
         Bi::RefTake if nargs == 4 => Form::RefTake,
+        Bi::RefPut if nargs == 5 => Form::RefPut,
         Bi::Push if nargs == 3 => Form::Push,
         Bi::Set { usize } if nargs >= 4 => Form::Set { usize },
         Bi::GetD { owned } if nargs == 4 => Form::GetD { owned },
@@ -1020,6 +1025,30 @@ impl Fun<'_> {
                 self.line(&format!("{local} = icmp sgt i32 {rc}, 0"));
                 local
             }
+            Form::RefPut => {
+                // A cell of this thread with a context word, then that word against the host's current context.
+                let rc = self.load_rc(&vs[2]);
+                let local = self.t();
+                self.line(&format!("{local} = icmp sgt i32 {rc}, 0"));
+                let other = self.load("i8", &vs[2], layout::OTHER);
+                let tracked = self.t();
+                self.line(&format!("{tracked} = icmp eq i64 {other}, {}", lean_rt::obj::CELL_CONTEXT_MARK));
+                let both = self.t();
+                self.line(&format!("{both} = and i1 {local}, {tracked}"));
+                let ok = self.l();
+                self.line(&format!("br i1 {both}, label %{ok}, label %{slow}"));
+                self.begin(&ok);
+                let context = self.load("i64", &vs[2], layout::CELL_CONTEXT);
+                let cp = self.t();
+                self.line(&format!("{cp} = getelementptr i8, ptr %ctx, i64 {CELL_CONTEXT}"));
+                let cur_p = self.t();
+                self.line(&format!("{cur_p} = load ptr, ptr {cp}"));
+                let cur = self.t();
+                self.line(&format!("{cur} = load i64, ptr {cur_p}"));
+                let same = self.t();
+                self.line(&format!("{same} = icmp eq i64 {context}, {cur}"));
+                same
+            }
             _ => unreachable!("{form:?}"),
         };
         self.line(&format!("br i1 {cond}, label %{fast}, label %{slow}"));
@@ -1070,6 +1099,22 @@ impl Fun<'_> {
                 self.dec(&old);
                 self.line(&format!("store i64 {}, ptr {p}", vs[3]));
                 vs[1].clone()
+            }
+            Form::RefPut => {
+                let p = self.at(&vs[2], layout::CELL_VALUE);
+                let old = self.t();
+                self.line(&format!("{old} = load i64, ptr {p}"));
+                self.line(&format!("store i64 {}, ptr {p}", vs[3]));
+                // An emptied cell (`ST.Ref.take`) holds null.
+                let some = self.t();
+                self.line(&format!("{some} = icmp ne i64 {old}, 0"));
+                let (rel, after) = (self.l(), self.l());
+                self.line(&format!("br i1 {some}, label %{rel}, label %{after}"));
+                self.begin(&rel);
+                self.dec(&old);
+                self.line(&format!("br label %{after}"));
+                self.begin(&after);
+                "1".to_string()
             }
             Form::RefGet | Form::RefTake => {
                 let p = self.at(&vs[2], layout::CELL_VALUE);

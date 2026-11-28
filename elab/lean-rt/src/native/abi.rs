@@ -89,6 +89,9 @@ pub struct NativeCtx {
     /// `pop_check(cell, class)`: under [`HEAP_CHECK`], that the cell of `8 * class` bytes native code takes from its
     /// free list holds what freeing it left (`obj::heap_check`).
     pub pop_check: unsafe extern "C" fn(u64, u64),
+    /// The host's current cell context (`Host::cell_context`), set for each entry into native code: a cell of that
+    /// context takes a value as it is (`ST.Prim.Ref.put`'s inline form), any other converts it.
+    pub cell_context: *const usize,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the

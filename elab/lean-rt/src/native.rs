@@ -305,6 +305,7 @@ impl State {
             live: n_live,
             name_eq: n_name_eq,
             pop_check: n_pop_check,
+            cell_context: &ESCAPED_CONTEXT,
         });
         Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), pending_named: Default::default(), by_decl: Default::default() })
     }
@@ -561,13 +562,16 @@ impl<H: Host> Rt<H> {
     /// native call's again once it returns: the callbacks of native code always use the innermost live reference.
     #[inline]
     pub(crate) fn call_native(&mut self, adapter: Adapter, args: &[u64]) -> Result<u64, Trap> {
+        let context = H::cell_context(self) as *const usize;
         let me = self as *mut Rt<H> as *mut ();
         let st = self.native.as_mut().expect("native state");
         let ctx = &mut *st.ctx as *mut NativeCtx;
         unsafe {
             let outer = std::mem::replace(&mut (*ctx).rt, me);
+            let outer_context = std::mem::replace(&mut (*ctx).cell_context, context);
             let r = adapter(ctx, args.as_ptr());
             (*ctx).rt = outer;
+            (*ctx).cell_context = outer_context;
             if (*ctx).trapped != 0 {
                 (*ctx).trapped = 0;
                 let st = self.native.as_mut().expect("native state");
