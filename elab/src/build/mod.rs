@@ -15,6 +15,7 @@ pub(crate) mod module_data;
 pub(crate) mod memory;
 mod options;
 pub(crate) mod plan;
+pub(crate) mod plan_cache;
 pub(crate) mod recovery;
 pub(crate) mod user_cache;
 pub mod write;
