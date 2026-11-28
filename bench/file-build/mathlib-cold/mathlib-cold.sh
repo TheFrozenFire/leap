@@ -15,9 +15,13 @@ if [[ ! ${REMOTE_SHARED_GENERATION:-} =~ ^[0-9]+$ ]]; then
 fi
 key=$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir HEAD)
 base=$shared/deps/leap/$key
-test -s "$base/leapmeta-key"
-test -x "$base/bin/cadical"
-test "$(cat "$base/leapmeta-key")" = "$(python3 -B "$repo/bench/remote/leapmeta-key.py" rev HEAD)"
+expected=$(python3 -B "$repo/bench/remote/leapmeta-key.py" rev HEAD)
+if [ ! -s "$base/format" ] || [ ! -x "$base/bin/cadical" ] ||
+    [ "$(cat "$base/leapmeta-key" 2>/dev/null)" != "$expected" ]; then
+  printf 'Shared generation %s needs toolchain %s with matching LeapMeta and cadical.\n' \
+    "$REMOTE_SHARED_GENERATION" "$key" >&2
+  exit 1
+fi
 if [ -e "$out/inputs.txt" ]; then
   printf 'Cold Mathlib output already exists at %s.\n' "$out" >&2
   exit 1
@@ -45,6 +49,8 @@ cp "$work/targets.txt" "$out/targets.txt"
 printf 'Leap %s\nMathlib %s\nGeneration %s\nToolchain %s\n' \
   "$(git rev-parse HEAD)" "$mathlib" "$REMOTE_SHARED_GENERATION" "$key" | tee "$out/inputs.txt"
 
+# Fetch tracked source files at each pinned commit through Git's local transport.
+export GIT_ALLOW_PROTOCOL=file
 project=$work/Mathlib
 git init -q "$project"
 git -C "$project" fetch -q --depth=1 "$shared/ml-check" "$mathlib"
@@ -52,6 +58,33 @@ git -C "$project" checkout -q --detach FETCH_HEAD
 git -C "$project" remote add origin https://github.com/leanprover-community/mathlib4.git
 test "$(cat "$project/lean-toolchain")" = leanprover/lean4:v4.35.0
 test ! -e "$project/.lake"
+python3 - "$project" "$shared/projects/CompPoly/.lake/packages" <<'PACKAGES'
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+project, pinned = map(Path, sys.argv[1:])
+
+def git(checkout, *args):
+    subprocess.run(["git", "-C", checkout, *args], check=True)
+
+manifest = json.loads((project / "lake-manifest.json").read_text())
+packages = project / manifest["packagesDir"]
+packages.mkdir(parents=True)
+for package in manifest["packages"]:
+    name = package["name"]
+    revision = package["rev"]
+    source = (pinned / name).resolve()
+    actual = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
+    if actual != revision:
+        raise SystemExit(f"{source}: expected pinned revision {revision}, found {actual}")
+    checkout = packages / name
+    git(packages, "init", "-q", checkout)
+    git(checkout, "fetch", "-q", "--depth=1", source, revision)
+    git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
+    git(checkout, "remote", "add", "origin", package["url"])
+PACKAGES
 printf '%s\n' "$project" > "$out/workspace.txt"
 
 mkdir -p "$work/cache/toolchains" "$work/empty" "$work/tmp" "$work/bin" "$work/elan/toolchains/$toolchain"
@@ -67,7 +100,7 @@ printf 'Starting leap build on %s with an empty cache and stock roots hidden\n' 
 
 status=0
 /usr/bin/time -f 'wall=%e user=%U sys=%S maxrss_kib=%M' -o "$out/time.txt" \
-  sudo -n -E unshare --mount --propagation private bash -euc '
+  sudo -n -E unshare --mount --net --propagation private bash -euc '
   work=$1
   cache=$2
   stock_elan=$3
