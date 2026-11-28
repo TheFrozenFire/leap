@@ -570,8 +570,9 @@ pub trait Host: Sized {
     fn is_stage0(&self) -> bool { false }
     /// Whether values returned by host primitives can contain handles local to the current elaboration.
     fn can_hold_local_handles(&self) -> bool;
-    /// Native context in which newly allocated mutable cells may retain external handles.
-    fn cell_context(_: &mut Rt<Self>) -> usize { 0 }
+    /// Native context in which newly allocated mutable cells may retain external handles: where the host keeps it, so
+    /// that native code reads the current one ([`crate::native::NativeCtx::cell_context`]).
+    fn cell_context(_: &Rt<Self>) -> &usize { &0 }
     /// An owned value that can outlive the current native context, from a borrowed value about to replace `previous`:
     /// the cell's value it retained before, or for a cell emptied by `ST.Ref.take` the value last taken from it, which
     /// may since have been freed (a scalar when there is neither). A host reads `previous` only once it has certified
@@ -3197,7 +3198,7 @@ mod tests {
             fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
             fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
             fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
-            fn cell_context(_: &mut Rt<Self>) -> usize { 7 }
+            fn cell_context(_: &Rt<Self>) -> &usize { &7 }
             fn retain_cell_value(rt: &mut Rt<Self>, value: O, _previous: O) -> R<O> {
                 rt.host.calls += 1;
                 if rt.host.fail { return trap("retaining escaped value"); }
