@@ -16,6 +16,7 @@ mod inductive;
 pub mod ingest;
 pub mod json;
 mod level_ast;
+pub mod limits;
 #[cfg(test)]
 mod model_tests;
 mod native;

@@ -1233,6 +1233,7 @@ impl Input {
             decl: std::sync::Arc::clone(&d),
             value,
             theorem,
+            limits: crate::limits::Limits::declaring(),
         });
         self.env.insert_arc(d)?;
         if !self.defer_submit && self.jobs.len() >= BATCH {
@@ -2275,6 +2276,8 @@ struct Job {
     decl: std::sync::Arc<Decl>,
     value: Option<Expr>,
     theorem: bool,
+    /// The limits of the check that declared it, which apply on the thread that checks it.
+    limits: crate::limits::Limits,
 }
 /// Check a run of jobs on one worker, clearing the store (and the terms
 /// added since `base`) when it outgrows its budget.
@@ -2361,7 +2364,7 @@ fn check_job(
     if let Err(e) = crate::builtins::validate(&mut t, env, &job.decl) {
         return (t, store, Err(e));
     }
-    crate::check::check_declaration(t, env, store, &job.decl, job.value, job.theorem)
+    crate::check::check_declaration(t, env, store, &job.decl, job.value, job.theorem, job.limits)
 }
 
 #[cfg(test)]
