@@ -1956,7 +1956,7 @@ impl<C: Core> Elab<C> {
                 ImplicitLambda::Done(r) => return Ok(r),
                 // A local variable whose type is still a metavariable: wait for its type.
                 ImplicitLambda::Postpone if self.may_postpone => {
-                    return if catch_postpone { self.postpone_elab(stx, expected) } else { Err(Ex::Postpone) };
+                    return if catch_postpone { self.postpone_elab_pub(stx, expected) } else { Err(Ex::Postpone) };
                 }
                 _ => {}
             }

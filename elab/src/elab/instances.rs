@@ -165,10 +165,12 @@ impl<C: Core> Elab<C> {
         if AttrKind::of(&d.arg(0)) == AttrKind::Scoped && self.scope.ns.is_anon() {
             return self.with_ref(c, |_| err("Scoped attributes must be used inside namespaces"));
         }
-        // `expandOptNamedPrio`, under `elabDeclaration`'s `withExporting (isExporting := scope.isPublic)`.
+        // `mkDefViewOfInstance`'s `expandOptNamedPrio`, under `elabMutualDef`'s `withExporting (isExporting :=
+        // modifiers.visibility.isInferredPublic env)`: a `public instance`'s priority macros are exported uses.
         let priority = if d.arg(2).nargs() > 0 {
             let prio = d.arg(2).arg(0).arg(3);
-            self.with_exporting(self.scope.public, |me| me.priority(&prio))?
+            let exporting = !self.decl_private(&c.arg(0));
+            self.with_exporting(exporting, |me| me.priority(&prio))?
         } else {
             1000
         };

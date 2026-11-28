@@ -481,6 +481,7 @@ fn has_copy_component(env: &Environment, mut n: Name) -> bool {
 impl Input {
     /// Associate a native module's logical name with its caller index before entering it.
     pub fn name_native_module(&mut self, module: u32, name: &str) -> Result<()> {
+        self.transaction_ready()?;
         if self.transaction.is_some() || name.is_empty() {
             return Err("native module identities require a name and no active checkpoint".into());
         }
@@ -519,6 +520,7 @@ impl Input {
     /// Enter the named dependencies' modules once, before any other: each entry imports modules entered
     /// before it. Base declarations stay visible everywhere unless [`Input::base_owner`] gives them a module.
     pub fn base_modules(&mut self, modules: &[(String, Vec<u32>)]) -> Result<()> {
+        self.transaction_ready()?;
         if self.views.closures.len() != 0 {
             return Err("base modules must be entered first".into());
         }
@@ -541,6 +543,7 @@ impl Input {
     /// The base declaration `n` belongs to base module `module`: only modules importing it see `n`. Give it before
     /// declaring a copy of `n`; giving it again does nothing.
     pub fn base_owner(&mut self, n: Name, module: u32) -> Result<()> {
+        self.transaction_ready()?;
         let o = match self.views.modules.get(&module) {
             Some(&o) if (o as usize) < self.views.base => o,
             _ => return Err(format!("module {module} is not a base module").into()),

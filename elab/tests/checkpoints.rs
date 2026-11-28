@@ -366,6 +366,12 @@ fn frozen_info_trees_keep_their_contexts_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/frozen_info_context.lean"))]);
 }
 
+/// A postponed term keeps its info hole for the tactics and variable uses recorded when it resumes.
+#[test]
+fn postponed_term_keeps_its_info_hole() {
+    check_project(&[("CompPoly", include_str!("fixtures/postponed_term_info_hole.lean"))]);
+}
+
 /// AutoTry runs with the metavariable context kept by a native unsolved-goals message.
 #[test]
 fn auto_try_message_goal() {
@@ -2329,6 +2335,13 @@ fn extra_mod_uses_of_dsimp_on_a_recursor_at_a_literal() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dsimp_nat_rec.lean"))]);
 }
 
+/// A `public instance`'s named priority outside a `public section` is expanded under the declaration's own visibility
+/// (`mkDefView` under `isInferredPublic`), so the priority's macro is an exported use.
+#[test]
+fn extra_mod_uses_of_a_public_instance_priority() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_public_instance_priority.lean"))]);
+}
+
 /// A tactic elaborator over a quotation pattern records the `Init.Coe` use stock's expansion of its coercions does.
 #[test]
 fn extra_mod_uses_of_coercions_in_a_tactic() {
@@ -2483,4 +2496,9 @@ fn frontend_lakefiles_check_in_separate_environments() {
         assert!(output.status.success(), "{name}:\n{}\n{}", String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr));
     }
+}
+
+#[test]
+fn grind_set_config_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_set_config_records.lean"))]);
 }
