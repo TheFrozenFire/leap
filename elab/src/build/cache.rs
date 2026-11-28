@@ -49,25 +49,44 @@ fn process_gone(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
 
-/// The cache of the project whose stock export is `source`; a run's own cache, `LEAP_BUILD_CACHE`, for every project
-/// when it is set (a test run's, which the run removes).
-fn project_cache(source: &Path) -> PathBuf {
+/// How many idle sets a cache keeps, the most recently used first, and how long an idle one lasts.
+#[derive(Clone, Copy)]
+struct Retention {
+    keep: usize,
+    idle: Option<Duration>,
+}
+
+/// A project's (`build-cache`): two sets, idle ones lasting an hour.
+const PROJECT: Retention = Retention { keep: 2, idle: Some(Duration::from_secs(3600)) };
+/// The user's (`leap build`'s sets, `~/.cache/leap/snapshots`): the eight most recently used entries, four sets'
+/// snapshots and kernel images, however long ago.
+const USER: Retention = Retention { keep: 8, idle: None };
+
+/// The cache of the project whose stock export or dependency set is `source`, and how long it keeps sets: for a set of
+/// the user's cache (`leap build`'s, content-addressed), the user's snapshot cache; a run's own cache,
+/// `LEAP_BUILD_CACHE`, for every project when it is set (a test run's, which the run removes).
+fn project_cache(source: &Path) -> (PathBuf, Retention) {
     if let Some(run) = std::env::var_os(RUN_CACHE) {
-        return PathBuf::from(run);
+        return (PathBuf::from(run), PROJECT);
+    }
+    let user = crate::elab::lean_meta::cache_dir();
+    if source.starts_with(&user) {
+        return (user.join("snapshots"), USER);
     }
     let source = std::fs::canonicalize(source).expect("export path");
     let identity = blake3::hash(source.as_os_str().as_encoded_bytes());
     let name = source.parent().and_then(Path::file_name).expect("export directory").to_string_lossy();
-    PathBuf::from(std::env::var_os("HOME").expect("home directory"))
-        .join("code/leap-scratch/build-cache").join(format!("{name}-{}", &identity.to_hex()[..16]))
+    (PathBuf::from(std::env::var_os("HOME").expect("home directory"))
+        .join("code/leap-scratch/build-cache").join(format!("{name}-{}", &identity.to_hex()[..16])), PROJECT)
 }
 
 impl Lease {
     pub fn acquire(source: &Path, key: &str) -> Self {
-        Self::in_project(&project_cache(source), key)
+        let (root, retention) = project_cache(source);
+        Self::in_project(&root, key, retention)
     }
 
-    fn in_project(root: &Path, key: &str) -> Self {
+    fn in_project(root: &Path, key: &str, retention: Retention) -> Self {
         std::fs::create_dir_all(root).expect("create project cache");
         // The set's writer lock first, then the project lock: no process waits for a set while holding the project
         // lock, which covers only opening a lease and pruning (prune unlinks the lease files of the sets it removes).
@@ -80,7 +99,7 @@ impl Lease {
         // Reserve space for this set before constructing a potentially large snapshot. A run's own cache keeps every
         // set until the run removes it.
         if !root.join(key).exists() && std::env::var_os(RUN_CACHE).is_none() {
-            prune(root, key, SystemTime::now()).expect("prune project cache");
+            prune(root, key, SystemTime::now(), retention).expect("prune project cache");
         }
         Self { path: root.join(key), file, writer: Some(writer) }
     }
@@ -237,8 +256,9 @@ fn process_holds(path: &Path) -> std::io::Result<bool> {
     Ok(false)
 }
 
-/// Keep at most two sets per project, plus any excess held by running processes; idle sets expire after an hour.
-fn prune(root: &Path, current: &str, now: SystemTime) -> std::io::Result<()> {
+/// Keep at most `retention.keep` sets per project, plus any held by running processes; idle sets expire after
+/// `retention.idle`.
+fn prune(root: &Path, current: &str, now: SystemTime, retention: Retention) -> std::io::Result<()> {
     let mut sets = Vec::new();
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
@@ -274,8 +294,8 @@ fn prune(root: &Path, current: &str, now: SystemTime) -> std::io::Result<()> {
         }
     }
     for (used, name, lease_path, _lease) in idle {
-        let expired = now.duration_since(used).unwrap_or_default() >= Duration::from_secs(3600);
-        if expired || retained >= 2 || name.ends_with(".tmp") {
+        let expired = retention.idle.is_some_and(|idle| now.duration_since(used).unwrap_or_default() >= idle);
+        if expired || retained >= retention.keep || name.ends_with(".tmp") {
             std::fs::remove_dir_all(root.join(&name))?;
             // A transaction may share its key with the published set.
             if !name.ends_with(".tmp") {
@@ -397,7 +417,7 @@ mod tests {
                 .set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
         }
         fn acquire(&self, key: &str) -> Lease {
-            let mut lease = Lease::in_project(&self.0, key);
+            let mut lease = Lease::in_project(&self.0, key, PROJECT);
             std::fs::create_dir_all(&lease.path).unwrap();
             lease.published();
             lease
@@ -411,7 +431,7 @@ mod tests {
     fn snapshot_repairs_incomplete_payloads_before_readers_use_them() {
         let project = Project::new();
         let key = "dependency";
-        let acquire = || Lease::in_project(&project.0, key);
+        let acquire = || Lease::in_project(&project.0, key, PROJECT);
         let build = |dir: &Path| {
             fs::write(dir.join("env.bin"), b"environment").unwrap();
             fs::write(dir.join("dups.bin"), []).unwrap();
@@ -450,14 +470,14 @@ mod tests {
             let (started, ready) = mpsc::channel();
             let (writing, wrote) = mpsc::channel();
             threads.spawn(move || {
-                let mut writer = Lease::in_project(root, "dependency");
+                let mut writer = Lease::in_project(root, "dependency", PROJECT);
                 started.send(()).unwrap();
                 writer.prepare_snapshot(|dir| {
                     fs::write(dir.join("env.bin"), b"environment").unwrap();
                     writing.send(()).unwrap();
                 }).unwrap();
                 writer.published();
-                let next = Lease::in_project(root, "dependency");
+                let next = Lease::in_project(root, "dependency", PROJECT);
                 next.prepare_snapshot(|_| panic!("second reader rebuilt")).unwrap();
             });
             ready.recv().unwrap();
@@ -477,7 +497,7 @@ mod tests {
             let (making, made) = mpsc::channel();
             let (finish, finishing) = mpsc::channel::<()>();
             threads.spawn(move || {
-                let mut first = Lease::in_project(root, "first-bootstrap.kernelbase-1");
+                let mut first = Lease::in_project(root, "first-bootstrap.kernelbase-1", PROJECT);
                 first.prepare_snapshot(|dir| {
                     env(dir);
                     making.send(()).unwrap();
@@ -488,7 +508,7 @@ mod tests {
             made.recv().unwrap();
             // While the first set is being made, another key is leased (pruning on the way leaves the first set alone);
             // its set is made once a maker slot is free.
-            let mut second = Lease::in_project(root, "second");
+            let mut second = Lease::in_project(root, "second", PROJECT);
             assert!(root.join("first-bootstrap.kernelbase-1.tmp").is_dir());
             finish.send(()).unwrap();
             second.prepare_snapshot(env).unwrap();
@@ -515,6 +535,24 @@ mod tests {
         lease.file.set_modified(SystemTime::now() - Duration::from_secs(7200)).unwrap();
         drop(lease);
         assert!(project.0.join("current.lease").metadata().unwrap().modified().unwrap().elapsed().unwrap() < Duration::from_secs(5));
+    }
+
+    /// The user's cache keeps its most recent sets however long ago they were used, and drops older ones.
+    #[test]
+    fn user_retention_keeps_recent_sets_without_expiry() {
+        let project = Project::new();
+        // Days old, newest last: with the current one, `USER.keep` sets stay.
+        let keys: Vec<String> = (0..USER.keep + 1).map(|i| format!("set{i}")).collect();
+        for (i, key) in keys.iter().enumerate() {
+            project.set(key, (keys.len() - i) as u64 * 86400);
+        }
+        let mut current = Lease::in_project(&project.0, "current", USER);
+        std::fs::create_dir_all(&current.path).unwrap();
+        current.published();
+        let dropped = keys.len() + 1 - USER.keep;
+        for key in &keys[..dropped] { assert!(!project.0.join(key).exists(), "{key} dropped"); }
+        for key in &keys[dropped..] { assert!(project.0.join(key).is_dir(), "{key} kept"); }
+        drop(current);
     }
 
     #[test]

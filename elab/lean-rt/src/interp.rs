@@ -1570,6 +1570,35 @@ impl<H: Host> Rt<H> {
         }
     }
 
+    /// Primitive `f`'s entry, once its arguments' ownership is known: the arguments it receives owned.
+    fn resolve_primitive_entry(&mut self, f: u32) {
+        let fun = &self.fns[f as usize];
+        let Kind::Prim(p, own) = fun.kind else { return };
+        if !matches!(self.entry[f as usize], Entry::Slow) { return; }
+        let Some(h) = &fun.head else { return };
+        if h.params.len() > 64 { return; }
+        let mut owned = 0u64;
+        if own == Own::Borrow {
+            for (i, p) in h.params.iter().enumerate() {
+                if !p.borrow && p.ty.is_obj() {
+                    owned |= 1 << i;
+                }
+            }
+        }
+        self.entry[f as usize] = Entry::Prim(p, owned);
+    }
+
+    /// Resolve what the first call of each primitive would: its entry and its inline form. A process forks its lanes
+    /// after this, so that their first calls read these instead of writing pages they share with it.
+    pub fn resolve_primitives(&mut self) {
+        for f in 0..self.fns.len() as u32 {
+            let fun = &self.fns[f as usize];
+            if !matches!(fun.kind, Kind::Prim(..)) { continue; }
+            fun.primitive_builtin.get_or_init(|| builtin(&name_string(fun.name)));
+            self.resolve_primitive_entry(f);
+        }
+    }
+
     fn call_checked(&mut self, f: u32, args: &[u64]) -> R<u64> {
         if let Some(p) = &mut self.profile { p.call(&self.frames); }
         let fun = &self.fns[f as usize];
@@ -1584,20 +1613,7 @@ impl<H: Host> Rt<H> {
                 {
                     p.enter_host(&self.frames, f);
                 }
-                if matches!(self.entry[f as usize], Entry::Slow)
-                    && let Some(h) = &self.fns[f as usize].head
-                    && h.params.len() <= 64
-                {
-                    let mut owned = 0u64;
-                    if own == Own::Borrow {
-                        for (i, p) in h.params.iter().enumerate() {
-                            if !p.borrow && p.ty.is_obj() {
-                                owned |= 1 << i;
-                            }
-                        }
-                    }
-                    self.entry[f as usize] = Entry::Prim(p, owned);
-                }
+                self.resolve_primitive_entry(f);
                 self.frames.push(f);
                 let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
                 let result = p(self, args);
@@ -1789,7 +1805,7 @@ impl<H: Host> Rt<H> {
     }
 
     /// The value of a nullary declaration: its initializer's result, or its body's, computed once.
-    fn constant(&mut self, f: u32) -> R<u64> {
+    pub(crate) fn constant(&mut self, f: u32) -> R<u64> {
         match self.initialized_constant(f)? {
             Ok(v) => Ok(v),
             Err(e) => {
@@ -1798,6 +1814,18 @@ impl<H: Host> Rt<H> {
                 trap(format!("initializer of {} failed: {msg}", self.name_of(f)))
             }
         }
+    }
+
+    /// A constant a call computes from its code (`Kind::Ir`, nullary, without an initializer), not computed yet.
+    pub(crate) fn computable(&self, f: u32) -> bool {
+        let fun = &self.fns[f as usize];
+        matches!(fun.kind, Kind::Ir) && !fun.host && !self.is_constant(f) && !self.inits.contains_key(&f)
+            && fun.head.as_ref().is_some_and(|h| h.params.is_empty() && (fun.native.is_some() || !h.is_extern()))
+    }
+
+    /// Release the use of constant `f`'s value `v` that [`Rt::constant`] gave.
+    pub(crate) fn release_constant_use(&self, f: u32, v: u64) {
+        if matches!(self.entry[f as usize], Entry::ConstShared(_)) { dec(v as O); }
     }
 
     /// [`Rt::constant`], with the `IO.Error` its initializer threw, owned, as `Err`.
