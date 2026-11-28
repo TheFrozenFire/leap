@@ -712,6 +712,7 @@ mod tests {
             .unwrap();
         assert!(snap2.checking_cache().is_none());
         assert!(snap2.contains_decl(a) && snap2.contains_decl(b));
+        drop((snap, snap2));
 
         // `replace_view_declaration` inside a transaction and rollback keep snapshots consistent.
         let cp = env.begin_transaction().unwrap();
