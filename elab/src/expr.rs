@@ -698,10 +698,11 @@ pub struct Exprs {
     local_hashes: Slab<u32>,
     persistent_page_size: Option<usize>,
     local: LocalTable,
-    /// The persistent segment's table: terms kept across declarations.
-    ptable: LocalTable,
-    /// One bit per hash slot, set for the hashes of persisted terms: most terms are not, and need no probe.
-    pbits: Box<[u64]>,
+    /// The index of the persisted terms: all of them, or in a lane those it persisted itself (`zygote_index`).
+    pindex: PersistedIndex,
+    /// In a lane, the index of the terms the zygote had persisted when it forked the lane: read, never written, so
+    /// the lane does not copy its pages ([`Exprs::layer_for_lane`]).
+    zygote_index: Option<PersistedIndex>,
     /// Direct-mapped cache in front of both tables: the last node interned per hash slot, as its id plus one (0 for
     /// none), so that a new table is zero pages the OS supplies on first use.
     front: Box<[u32; FRONT_SIZE]>,
@@ -739,8 +740,8 @@ impl Exprs {
             local_hashes: Slab::new(0),
             persistent_page_size: None,
             local: LocalTable::new(),
-            ptable: LocalTable::new(),
-            pbits: vec![0; PBITS_WORDS].into_boxed_slice(),
+            pindex: PersistedIndex::new(0, PBITS),
+            zygote_index: None,
             front: vec![0; FRONT_SIZE].into_boxed_slice().try_into().unwrap(),
             inst1: vec![[0; 4]; INST1_SIZE].into_boxed_slice().try_into().unwrap(),
             inst1_gen: 1,
@@ -1034,11 +1035,7 @@ impl Exprs {
         {
             return e;
         }
-        if self.nodes.plen > 0
-            && self.pbits[(h >> (32 - PBITS)) as usize >> 6] & (1 << ((h >> (32 - PBITS)) & 63)) != 0
-            && !self.has_local_child(&n)
-            && let Ok(idx) = self.ptable.find(h, &n, self.nodes.persisted())
-        {
+        if self.nodes.plen > 0 && !self.has_local_child(&n) && let Some(idx) = self.persisted_find(h, &n) {
             return Expr(self.persist_start() + idx);
         }
         let slot = match self.local.find(h, &n, self.nodes.local()) {
@@ -1077,8 +1074,14 @@ impl Exprs {
         {
             return Some(e);
         }
-        let slot = match self.ptable.find(h, &n, self.nodes.persisted()) {
-            Ok(idx) => return Some(Expr(self.persist_start() + idx)),
+        if let Some(z) = &self.zygote_index
+            && let Some(idx) = z.find(h, &n, self.nodes.persisted())
+        {
+            return Some(Expr(self.persist_start() + idx));
+        }
+        let from = self.pindex.from;
+        let slot = match self.pindex.table.find(h, &n, &self.nodes.persisted()[from..]) {
+            Ok(idx) => return Some(Expr(self.persist_start() + from as u32 + idx)),
             Err(slot) => slot,
         };
         if self.nodes.plen == self.nodes.persistent_capacity {
@@ -1088,13 +1091,27 @@ impl Exprs {
         let idx = self.nodes.plen as u32;
         self.nodes.persist(StoredNode::pack(self.cache_spine(n)));
         self.properties.persist(properties);
-        let hashes = self.nodes.persisted().iter().map(|node| hash_node(&node.unpack().canonical()));
-        self.ptable.insert(slot, h, idx, hashes);
-        self.pbits[(h >> (32 - PBITS)) as usize >> 6] |= 1 << ((h >> (32 - PBITS)) & 63);
+        let hashes = self.nodes.persisted()[from..].iter().map(|node| hash_node(&node.unpack().canonical()));
+        self.pindex.table.insert(slot, h, idx - from as u32, hashes);
+        self.pindex.note(h);
         let e = Expr(self.persist_start() + idx);
         // A local copy may sit in the front cache: from now on interning finds the persisted one.
         self.front[(h >> (32 - FRONT_BITS)) as usize] = e.0 + 1;
         Some(e)
+    }
+    /// The position in the persistent segment of the persisted term equal to `n` (hash `h`): the zygote's, then this
+    /// process's own.
+    #[inline]
+    fn persisted_find(&self, h: u32, n: &Node) -> Option<u32> {
+        let persisted = self.nodes.persisted();
+        self.zygote_index.as_ref().and_then(|z| z.find(h, n, persisted)).or_else(|| self.pindex.find(h, n, persisted))
+    }
+    /// In a lane just forked from the zygote: the persisted index becomes a read-only layer under a fresh one for the
+    /// terms the lane persists, so that the lane's interning writes no page of the zygote's index.
+    pub(crate) fn layer_for_lane(&mut self) {
+        assert!(self.zygote_index.is_none(), "a lane forked from a lane");
+        let own = PersistedIndex::new(self.nodes.plen, LANE_PBITS);
+        self.zygote_index = Some(std::mem::replace(&mut self.pindex, own));
     }
     /// The id of the first persisted term.
     #[inline]
@@ -1251,8 +1268,40 @@ pub(crate) fn encode_index(raw: &[u32], info: &[Info]) -> Vec<u32> {
 const FRONT_BITS: u32 = 18;
 const INST1_BITS: u32 = 18;
 const INST1_SIZE: usize = 1 << INST1_BITS;
+/// The persisted index's filter of its terms' hashes, in bits of the hash: the zygote's, holding every module's terms,
+/// and a lane's, holding the terms it persists itself.
 const PBITS: u32 = 24;
-const PBITS_WORDS: usize = (1 << PBITS) / 64;
+const LANE_PBITS: u32 = 20;
+
+/// An index of the persisted terms from position `from` of the persistent segment: hash slots (positions relative to
+/// `from`) and a one-bit filter of their hashes, which most lookups of terms that are not persisted stop at.
+struct PersistedIndex {
+    from: usize,
+    table: LocalTable,
+    bits: Box<[u64]>,
+    shift: u32,
+}
+
+impl PersistedIndex {
+    fn new(from: usize, bits: u32) -> PersistedIndex {
+        PersistedIndex { from, table: LocalTable::new(), bits: vec![0; (1 << bits) / 64].into_boxed_slice(), shift: 32 - bits }
+    }
+    #[inline]
+    fn may_hold(&self, h: u32) -> bool {
+        let b = (h >> self.shift) as usize;
+        self.bits[b >> 6] & (1 << (b & 63)) != 0
+    }
+    fn note(&mut self, h: u32) {
+        let b = (h >> self.shift) as usize;
+        self.bits[b >> 6] |= 1 << (b & 63);
+    }
+    /// The position in the persistent segment of a term of this index equal to `n` (hash `h`).
+    #[inline]
+    fn find(&self, h: u32, n: &Node, persisted: &[StoredNode]) -> Option<u32> {
+        if !self.may_hold(h) { return None; }
+        self.table.find(h, n, &persisted[self.from..]).ok().map(|i| i + self.from as u32)
+    }
+}
 const FRONT_SIZE: usize = 1 << FRONT_BITS;
 /// The end of the expression id space.
 const EXPR_ID_END: u32 = u32::MAX;
