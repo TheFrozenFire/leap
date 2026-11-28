@@ -2239,3 +2239,11 @@ fn replayed_constants_keep_realization_records() {
 fn xcache_hit_fixes_local_instance_levels() {
     check_project(&[("CompPoly", include_str!("fixtures/xcache_hit_level_check.lean"))]);
 }
+
+/// Each of Lean code's frontend runs (`IO.processCommands`, Lake's `lakefile.lean` elaboration) names its
+/// metavariables with a name generator of its own: the second run's coercion `"widget" : FilePath` finds its
+/// instance, though its instance search names a metavariable as the first run named another.
+#[test]
+fn frontend_runs_have_their_own_metavariable_names() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/frontend_run_metavariable_names.lean"))]);
+}
