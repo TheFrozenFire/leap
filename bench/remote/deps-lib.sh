@@ -24,10 +24,11 @@ PY
 # part P DEPS ENV...: part P over the set of part DEPS (none for core), with ENV for its remote-run. DEPS's set is this
 # run's when the run has part DEPS (OUT/parts.txt), once that part has ended: a part whose DEPS part is incomplete is
 # incomplete too. Otherwise it is the published one (deps_sets), which every VM has at the host's path; DEPS `leap` is
-# the complete artifact toolchain set the run's revision reads (deps/leap/DIR, leapmeta-key.py). A part's end is
-# OUT/P.ended, complete or not.
+# the complete artifact toolchain set the run's revision reads (deps/leap/DIR, leapmeta-key.py). A part over a set made
+# from our own Lean core runs on that core's toolchain set: the `leap` set itself, or the one its input set names (its
+# `toolchain` file). A part's end is OUT/P.ended, complete or not.
 part() {
-  local p=$1 deps=$2 s try t input=
+  local p=$1 deps=$2 s try t input= toolchain=
   shift 2
   if [ -e "$out/$p.done" ]; then touch "$out/$p.ended"; return 0; fi
   if [ -n "$deps" ] && grep -qx "$deps" "$out/parts.txt"; then
@@ -49,6 +50,11 @@ part() {
   elif [ -n "$deps" ]; then
     input=$HOME/code/leap-scratch/deps/$(deps_sets | awk -v p="$deps" '$2 == p {print $1; exit}')
   fi
+  if [ "$deps" = leap ]; then
+    toolchain=$input
+  elif [ -s "$input/toolchain" ]; then
+    toolchain=$(cat "$input/toolchain")
+  fi
   local bootstrap=
   # A format rebuild's own stock seed is the first set of that format.
   if [ -s "$out/format-key" ] && [[ "$p" = core || "$p" = lean ]]; then
@@ -64,7 +70,7 @@ part() {
   t=$(date +%s)
   for try in 1 2; do
     s=0
-    (cd "$tree" && env "$@" "$REMOTE_DIR/remote-run" bench/remote/deps-part.sh "$out" "$p" "$input" "$bootstrap") >> "$out/$p.remote.log" 2>&1 || s=$?
+    (cd "$tree" && env "$@" "$REMOTE_DIR/remote-run" bench/remote/deps-part.sh "$out" "$p" "$input" "$bootstrap" "$toolchain") >> "$out/$p.remote.log" 2>&1 || s=$?
     if jq -e '.complete' "$out/$p/summary.json" > /dev/null 2>&1 && [ -s "$out/$p/set/modules.txt" ] &&
       [ -s "$out/$p/set/format" ] && [ "$s" != 255 ]; then
       dedupe "$out/$p/set"
