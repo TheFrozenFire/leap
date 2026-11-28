@@ -220,7 +220,10 @@ next_part() {
 # not ended after 45 minutes (the fixture suite: 90), 255 when the VM cannot be reached for 10 minutes on end). Its log goes to part-PART.log.
 run_part() {
   local id=$1 part=$2 f=$out/.part-$2 t down=0 status checkout=$tree targets= lanes=1 stock= m limit=2700
-  [ "$part" != fixtures ] && [ "$part" != selfhost ] || limit=5400
+  # The fixture suite runs up to 3300 s from an empty fixture stock; selfhost takes under 12 minutes, so a selfhost
+  # past 30 is stuck, and holding the run for it delays every result.
+  [ "$part" != fixtures ] || limit=5400
+  [ "$part" != selfhost ] || limit=1800
   [[ $part = files-* ]] && lanes=$full_lanes
   if [[ $part = files-* ]] && m=$(machine "$id") &&
     [ "$(jq -r .key "$stock_store/$m/${part#files-}.json" 2>/dev/null)" != "$(stock_key "${part#files-}")" ]; then

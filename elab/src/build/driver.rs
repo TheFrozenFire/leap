@@ -1784,8 +1784,8 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
     let data = ModuleData { imports: module.imports.clone(), parser: parser.clone(),
         visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start) };
     let artifact = store_artifact(cx, k, crate::artifact::Origin::Built, consts, jsonl, &data, region.as_ref(), kernel)?;
-    if let Some(region) = region {
-        crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, region.immutable)?;
+    if region.is_some() {
+        crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact)?;
     }
     Ok(())
 }
