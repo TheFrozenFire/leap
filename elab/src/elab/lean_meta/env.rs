@@ -1172,9 +1172,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
             Exported::Absent => None,
             Exported::AsIs => Some(private.clone()),
             Exported::Axiom => {
-                let raw = State(encode_constant_info(&mut rt.host, &Const {
-                    kind: Kind::Axiom, unsafe_: c.unsafe_ && !matches!(c.kind, Kind::Thm { .. }), ..c.clone()
-                }));
+                let raw = State(encode_constant_info(&mut rt.host, &c.exported_axiom()));
                 Some(State(retain_value(rt, raw.ref_handle())?.into_raw()))
             }
         };
@@ -2306,7 +2304,7 @@ fn retain_installed_constant<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> [Option<St
         Exported::Absent => None,
         Exported::AsIs => Some(private.clone()),
         Exported::Axiom => {
-            let axiom = Const { kind: Kind::Axiom, unsafe_: constant.unsafe_ && !matches!(constant.kind, Kind::Thm { .. }), ..constant };
+            let axiom = constant.exported_axiom();
             Some(State(encode_constant_info(&mut rt.host, &axiom)))
         }
     };
@@ -3126,7 +3124,7 @@ fn indexed_public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     {
         if matches!(export, Exported::AsIs) { return Some(c.0); }
         if let Some(&o) = h.exts.public_axioms.get(&n.0) { return Some(o); }
-        let c = m.find(n)?.clone();
+        let c = m.find(n)?.exported_axiom();
         let o = encode_constant_info(h, &c);
         h.exts.public_axioms.insert(n.0, o);
         return Some(o);
@@ -3137,13 +3135,8 @@ fn indexed_public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     if let Some(&o) = h.exts.public_axioms.get(&n.0) {
         return Some(o);
     }
-    let c = h.elab_held().m.find(n)?.clone();
-    // `ConstantInfo.isUnsafe`: a definition's is its `safety == .unsafe`, a theorem's false.
-    let unsafe_ = c.unsafe_ && !matches!(c.kind, Kind::Thm { .. });
-    let (name, lps, ty) = (lean_name(h, c.name), names(h, &c.lparams), expr(h, c.ty).into_raw());
-    let v = mk(0, &[mk(0, &[name, lps, ty], 0)], 1);
-    unsafe { *ctor_scalar(v, 1, 0) = unsafe_ as u8 };
-    let o = mk(0, &[v], 0);
+    let c = h.elab_held().m.find(n)?.exported_axiom();
+    let o = encode_constant_info(h, &c);
     h.exts.public_axioms.insert(n.0, o);
     Some(o)
 }

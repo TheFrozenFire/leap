@@ -11,13 +11,17 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::process::{Child, Command, Stdio};
 
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
-enum Component { Str(String), Num(u64) }
-type WireName = Vec<Component>;
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) enum Component { Str(String), Num(u64) }
+pub(crate) type WireName = Vec<Component>;
 
 fn name(st: &Store, n: Name) -> WireName {
-    st.names.parts(n).into_iter().map(|p| match p {
-        Part::Str(s) => Component::Str(st.names.sym_str(s).into()),
+    wire_name(&st.names, n)
+}
+
+pub(crate) fn wire_name(names: &crate::name::Names, n: Name) -> WireName {
+    names.parts(n).into_iter().map(|p| match p {
+        Part::Str(s) => Component::Str(names.sym_str(s).into()),
         Part::Num(n) => Component::Num(n),
     }).collect()
 }
@@ -36,14 +40,24 @@ pub struct NativeModule {
     pub index: u32,
     pub name: String,
     pub imports: Vec<(u32, crate::artifact::Hash)>,
+    pub(crate) partial_axioms: Vec<(u32, WireName)>,
 }
 
 impl NativeModule {
-    fn with_kernel<T>(&self, f: impl FnOnce(&leap_kernel::parse::artifact::Module<'_>) -> T) -> T {
+    fn with_kernel<T>(&self, input: &mut leap_kernel::parse::Input,
+        f: impl FnOnce(&mut leap_kernel::parse::Input, &leap_kernel::parse::artifact::Module<'_>) -> T,
+    ) -> T {
         let imports: Vec<leap_kernel::parse::artifact::Import> = self.imports.iter()
             .map(|&(module, hash)| leap_kernel::parse::artifact::Import { module, hash }).collect();
-        f(&leap_kernel::parse::artifact::Module { index: self.index, name: &self.name, toolchain: crate::artifact::toolchain(),
-            imports: &imports })
+        let partial_axioms: Vec<_> = self.partial_axioms.iter().map(|(owner, name)| {
+            let handle = name.iter().fold(0, |prefix, part| match part {
+                Component::Str(s) => input.str_name(prefix, s),
+                Component::Num(n) => input.num_name(prefix, (*n).into()),
+            });
+            (*owner, handle)
+        }).collect();
+        f(input, &leap_kernel::parse::artifact::Module { index: self.index, name: &self.name, toolchain: crate::artifact::toolchain(),
+            imports: &imports, partial_axioms: &partial_axioms })
     }
 }
 
@@ -1427,13 +1441,13 @@ struct ModuleTransaction(Option<(NativeModule, leap_kernel::parse::artifact::Mod
 impl ModuleTransaction {
     fn begin(&mut self, kernel: &mut Kernel, module: NativeModule) -> Result<(), String> {
         assert!(self.0.is_none(), "a module transaction is active");
-        let checkpoint = module.with_kernel(|m| kernel.input.begin_module_artifact(m)).map_err(|e| e.to_string())?;
+        let checkpoint = module.with_kernel(&mut kernel.input, |input, m| input.begin_module_artifact(m)).map_err(|e| e.to_string())?;
         self.0 = Some((module, checkpoint, kernel.to.checkpoint()));
         Ok(())
     }
     fn commit(&mut self, kernel: &mut Kernel, provenance: Provenance) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
         let (module, checkpoint, _) = self.0.take().expect("active module");
-        let section = module.with_kernel(|m| kernel.input.commit_module_artifact(checkpoint, m, provenance.kernel())).map_err(|e| e.to_string())?;
+        let section = module.with_kernel(&mut kernel.input, |input, m| input.commit_module_artifact(checkpoint, m, provenance.kernel())).map_err(|e| e.to_string())?;
         if !FORKED.load(std::sync::atomic::Ordering::Relaxed) { release_checking_memory(kernel)?; }
         Ok((section.hash, section.bytes))
     }
@@ -1479,7 +1493,7 @@ fn import_section(kernel: &mut Kernel, module: &NativeModule, at: &SectionAt) ->
     let bytes = usize::try_from(at.offset).ok().zip(usize::try_from(at.len).ok())
         .and_then(|(o, l)| map.get(o..o.checked_add(l)?))
         .ok_or_else(|| format!("{}: the kernel section lies outside the file", at.path.display()))?;
-    module.with_kernel(|m| kernel.input.import_module_artifact(m, bytes, at.hash)).map(|_| ()).map_err(|e| e.to_string())
+    module.with_kernel(&mut kernel.input, |input, m| input.import_module_artifact(m, bytes, at.hash)).map(|_| ()).map_err(|e| e.to_string())
 }
 
 fn release_checking_memory(kernel: &mut Kernel) -> Result<(), String> {
@@ -1520,7 +1534,7 @@ mod tests {
 
     /// Module `index` without imports.
     fn native(index: u32) -> NativeModule {
-        NativeModule { index, name: format!("Module{index}"), imports: Vec::new() }
+        NativeModule { index, name: format!("Module{index}"), imports: Vec::new(), partial_axioms: Vec::new() }
     }
 
     /// The kernel section's fixture for the artifacts' format (`artifact::FORMAT`): an axiom, a definition, a theorem,
@@ -1553,7 +1567,7 @@ mod tests {
         // The section names the toolchain identity, which the format's hashes make: the fixture names none.
         let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
         kernel.input.name_native_module(0, "Module0").unwrap();
-        let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32], imports: &[] };
+        let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32], imports: &[], partial_axioms: &[] };
         let checkpoint = kernel.input.begin_module_artifact(&module).unwrap();
         assert!(check_recovering(&mut kernel, &mut st, &[&ax, &def, &p, &h, &thm, &opaque]).unwrap().is_empty());
         kernel.inductive(&mut st, &[block, constructor]).unwrap();
@@ -1591,7 +1605,7 @@ mod tests {
         for _ in 0..4 { assert!(receive::<Response>(&mut output).unwrap().result.unwrap().is_empty()); }
         let dependency = section(receive::<Response>(&mut output).unwrap().result);
         // Module 1 is checked by a kernel that installed its dependency from the section, written where an artifact would hold it.
-        let module1 = NativeModule { index: 1, name: "Module1".into(), imports: vec![(0, dependency.0)] };
+        let module1 = NativeModule { imports: vec![(0, dependency.0)], ..native(1) };
         let mut second = Vec::new();
         for request in [register(0), register(1), Request::ImportSection(native(0), at("0", &dependency)), Request::BeginModule(module1.clone()),
             Request::Check(Writer::transport(&st, &[&b])), Request::CommitModule(Provenance::Source), Request::Quit] {
@@ -1871,7 +1885,7 @@ mod tests {
             if let Err(e) = result { panic!("response {i}: {e}") }
         }
         let copy = section(receive::<Response>(&mut output).unwrap().result);
-        let module2 = NativeModule { index: 2, name: "Module2".into(), imports: vec![(1, copy.0)] };
+        let module2 = NativeModule { imports: vec![(1, copy.0)], ..native(2) };
         let mut second = Vec::new();
         for request in [Request::BeginModule(module2), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
             send(&mut second, &request).unwrap();
