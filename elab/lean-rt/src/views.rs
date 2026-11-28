@@ -5609,6 +5609,296 @@ impl Obj<TermLevelMVarErrorInfo> {
     pub fn into_mut(self) -> TermLevelMVarErrorInfoMut { TermLevelMVarErrorInfoMut(self.unshared_obj()) }
 }
 
+/// `Lean.Elab.Term.SavedContext`
+pub enum TermSavedContext {}
+
+impl<'a> Ref<'a, TermSavedContext> {
+    /// `decl_name : Option Lean.Name`
+    #[inline(always)]
+    pub fn decl_name(self) -> Ref<'a, Opt<Name>> { unsafe { self.obj_field(0, 6, 0) } }
+    /// `options : Lean.Options`
+    #[inline(always)]
+    pub fn options(self) -> Ref<'a, Options> { unsafe { self.obj_field(0, 6, 1) } }
+    /// `open_decls : List Lean.OpenDecl`
+    #[inline(always)]
+    pub fn open_decls(self) -> Ref<'a, List<OpenDecl>> { unsafe { self.obj_field(0, 6, 2) } }
+    /// `macro_stack : Lean.Elab.MacroStack`
+    #[inline(always)]
+    pub fn macro_stack(self) -> Ref<'a, List<ElabMacroStackElem>> { unsafe { self.obj_field(0, 6, 3) } }
+    /// `err_to_sorry : Bool`
+    #[inline(always)]
+    pub fn err_to_sorry(self) -> bool { unsafe { self.scalar_at(0, 6, 6, 0) } }
+    /// `level_names : List Lean.Name`
+    #[inline(always)]
+    pub fn level_names(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 6, 4) } }
+    /// `fixed_term_elabs : Array Lean.Elab.Term.FixedTermElabRef`
+    #[inline(always)]
+    pub fn fixed_term_elabs(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 6, 5) } }
+}
+
+impl Obj<TermSavedContext> {
+    /// `Lean.Elab.Term.SavedContext.mk`
+    pub fn new(decl_name: Obj<Opt<Name>>, options: Obj<Options>, open_decls: Obj<List<OpenDecl>>, macro_stack: Obj<List<ElabMacroStackElem>>, err_to_sorry: bool, level_names: Obj<List<Name>>, fixed_term_elabs: Obj<Array<Any>>) -> Self {
+        let mut o = Obj::ctor::<6>(0, [decl_name.erase(), options.erase(), open_decls.erase(), macro_stack.erase(), level_names.erase(), fixed_term_elabs.erase()], 1);
+        o.set_scalar_field(6, 0, err_to_sorry);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.Term.SavedContext.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct TermSavedContextMut(Obj<TermSavedContext>);
+
+impl TermSavedContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermSavedContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermSavedContext> { self.0 }
+    /// `decl_name : Option Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_decl_name(&mut self) -> Obj<Opt<Name>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_decl_name(&mut self, v: Obj<Opt<Name>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `options : Lean.Options`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_options(&mut self) -> Obj<Options> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_options(&mut self, v: Obj<Options>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `open_decls : List Lean.OpenDecl`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_open_decls(&mut self) -> Obj<List<OpenDecl>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_open_decls(&mut self, v: Obj<List<OpenDecl>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `macro_stack : Lean.Elab.MacroStack`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_macro_stack(&mut self) -> Obj<List<ElabMacroStackElem>> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_macro_stack(&mut self, v: Obj<List<ElabMacroStackElem>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    #[inline(always)]
+    pub fn set_err_to_sorry(&mut self, v: bool) { unsafe { self.0.set_scalar_at(6, 0, v) } }
+    /// `level_names : List Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_level_names(&mut self) -> Obj<List<Name>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_level_names(&mut self, v: Obj<List<Name>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `fixed_term_elabs : Array Lean.Elab.Term.FixedTermElabRef`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_fixed_term_elabs(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_fixed_term_elabs(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(5, v.erase()) } }
+}
+
+impl Obj<TermSavedContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TermSavedContextMut { TermSavedContextMut(self.unshared_obj()) }
+}
+
+/// `Lean.Elab.Term.Context`
+pub enum TermContext {}
+
+impl<'a> Ref<'a, TermContext> {
+    /// `decl_name : Option Lean.Name`
+    #[inline(always)]
+    pub fn decl_name(self) -> Ref<'a, Opt<Name>> { unsafe { self.obj_field(0, 8, 0) } }
+    /// `macro_stack : Lean.Elab.MacroStack`
+    #[inline(always)]
+    pub fn macro_stack(self) -> Ref<'a, List<ElabMacroStackElem>> { unsafe { self.obj_field(0, 8, 1) } }
+    /// `may_postpone : Bool`
+    #[inline(always)]
+    pub fn may_postpone(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 0) } }
+    /// `err_to_sorry : Bool`
+    #[inline(always)]
+    pub fn err_to_sorry(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 1) } }
+    /// `auto_bound_implicit_context : Option Lean.Elab.AutoBoundImplicitContext`
+    #[inline(always)]
+    pub fn auto_bound_implicit_context(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 8, 2) } }
+    /// `auto_bound_implicit_forbidden : Lean.Name → Bool`
+    #[inline(always)]
+    pub fn auto_bound_implicit_forbidden(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 8, 3) } }
+    /// `section_vars : Lean.NameMap Lean.Name`
+    #[inline(always)]
+    pub fn section_vars(self) -> Ref<'a, TreeImpl<Name, Name>> { unsafe { self.obj_field(0, 8, 4) } }
+    /// `section_f_vars : Lean.NameMap Lean.Expr`
+    #[inline(always)]
+    pub fn section_f_vars(self) -> Ref<'a, TreeImpl<Name, Expr>> { unsafe { self.obj_field(0, 8, 5) } }
+    /// `implicit_lambda : Bool`
+    #[inline(always)]
+    pub fn implicit_lambda(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 2) } }
+    /// `heed_elab_as_elim : Bool`
+    #[inline(always)]
+    pub fn heed_elab_as_elim(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 3) } }
+    /// `is_noncomputable_section : Bool`
+    #[inline(always)]
+    pub fn is_noncomputable_section(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 4) } }
+    /// `is_meta_section : Bool`
+    #[inline(always)]
+    pub fn is_meta_section(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 5) } }
+    /// `ignore_t_c_failures : Bool`
+    #[inline(always)]
+    pub fn ignore_t_c_failures(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 6) } }
+    /// `in_pattern : Bool`
+    #[inline(always)]
+    pub fn in_pattern(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 7) } }
+    /// `tac_snap : Option (Lean.Language.SnapshotBundle Lean.Elab.Tactic.TacticParsedSnapshot)`
+    #[inline(always)]
+    pub fn tac_snap(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 8, 6) } }
+    /// `save_rec_app_syntax : Bool`
+    #[inline(always)]
+    pub fn save_rec_app_syntax(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 8) } }
+    /// `holes_as_synthetic_opaque : Bool`
+    #[inline(always)]
+    pub fn holes_as_synthetic_opaque(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 9) } }
+    /// `check_deprecated : Bool`
+    #[inline(always)]
+    pub fn check_deprecated(self) -> bool { unsafe { self.scalar_at(0, 8, 8, 10) } }
+    /// `fixed_term_elabs : Array Lean.Elab.Term.FixedTermElabRef`
+    #[inline(always)]
+    pub fn fixed_term_elabs(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 8, 7) } }
+}
+
+impl Obj<TermContext> {
+    /// `Lean.Elab.Term.Context.mk`
+    pub fn new(decl_name: Obj<Opt<Name>>, macro_stack: Obj<List<ElabMacroStackElem>>, may_postpone: bool, err_to_sorry: bool, auto_bound_implicit_context: Obj<Opt<Any>>, auto_bound_implicit_forbidden: Obj<Any>, section_vars: Obj<TreeImpl<Name, Name>>, section_f_vars: Obj<TreeImpl<Name, Expr>>, implicit_lambda: bool, heed_elab_as_elim: bool, is_noncomputable_section: bool, is_meta_section: bool, ignore_t_c_failures: bool, in_pattern: bool, tac_snap: Obj<Opt<Any>>, save_rec_app_syntax: bool, holes_as_synthetic_opaque: bool, check_deprecated: bool, fixed_term_elabs: Obj<Array<Any>>) -> Self {
+        let mut o = Obj::ctor::<8>(0, [decl_name.erase(), macro_stack.erase(), auto_bound_implicit_context.erase(), auto_bound_implicit_forbidden.erase(), section_vars.erase(), section_f_vars.erase(), tac_snap.erase(), fixed_term_elabs.erase()], 11);
+        o.set_scalar_field(8, 0, may_postpone);
+        o.set_scalar_field(8, 1, err_to_sorry);
+        o.set_scalar_field(8, 2, implicit_lambda);
+        o.set_scalar_field(8, 3, heed_elab_as_elim);
+        o.set_scalar_field(8, 4, is_noncomputable_section);
+        o.set_scalar_field(8, 5, is_meta_section);
+        o.set_scalar_field(8, 6, ignore_t_c_failures);
+        o.set_scalar_field(8, 7, in_pattern);
+        o.set_scalar_field(8, 8, save_rec_app_syntax);
+        o.set_scalar_field(8, 9, holes_as_synthetic_opaque);
+        o.set_scalar_field(8, 10, check_deprecated);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.Term.Context.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct TermContextMut(Obj<TermContext>);
+
+impl TermContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermContext> { self.0 }
+    /// `decl_name : Option Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_decl_name(&mut self) -> Obj<Opt<Name>> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_decl_name(&mut self, v: Obj<Opt<Name>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `macro_stack : Lean.Elab.MacroStack`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_macro_stack(&mut self) -> Obj<List<ElabMacroStackElem>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_macro_stack(&mut self, v: Obj<List<ElabMacroStackElem>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    #[inline(always)]
+    pub fn set_may_postpone(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 0, v) } }
+    #[inline(always)]
+    pub fn set_err_to_sorry(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 1, v) } }
+    /// `auto_bound_implicit_context : Option Lean.Elab.AutoBoundImplicitContext`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_auto_bound_implicit_context(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_auto_bound_implicit_context(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `auto_bound_implicit_forbidden : Lean.Name → Bool`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_auto_bound_implicit_forbidden(&mut self) -> Obj<Any> { unsafe { self.0.take_field(3).cast() } }
+    #[inline(always)]
+    pub fn set_auto_bound_implicit_forbidden(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `section_vars : Lean.NameMap Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_section_vars(&mut self) -> Obj<TreeImpl<Name, Name>> { unsafe { self.0.take_field(4).cast() } }
+    #[inline(always)]
+    pub fn set_section_vars(&mut self, v: Obj<TreeImpl<Name, Name>>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `section_f_vars : Lean.NameMap Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_section_f_vars(&mut self) -> Obj<TreeImpl<Name, Expr>> { unsafe { self.0.take_field(5).cast() } }
+    #[inline(always)]
+    pub fn set_section_f_vars(&mut self, v: Obj<TreeImpl<Name, Expr>>) { unsafe { self.0.set_field(5, v.erase()) } }
+    #[inline(always)]
+    pub fn set_implicit_lambda(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 2, v) } }
+    #[inline(always)]
+    pub fn set_heed_elab_as_elim(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 3, v) } }
+    #[inline(always)]
+    pub fn set_is_noncomputable_section(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 4, v) } }
+    #[inline(always)]
+    pub fn set_is_meta_section(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 5, v) } }
+    #[inline(always)]
+    pub fn set_ignore_t_c_failures(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 6, v) } }
+    #[inline(always)]
+    pub fn set_in_pattern(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 7, v) } }
+    /// `tac_snap : Option (Lean.Language.SnapshotBundle Lean.Elab.Tactic.TacticParsedSnapshot)`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_tac_snap(&mut self) -> Obj<Opt<Any>> { unsafe { self.0.take_field(6).cast() } }
+    #[inline(always)]
+    pub fn set_tac_snap(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(6, v.erase()) } }
+    #[inline(always)]
+    pub fn set_save_rec_app_syntax(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 8, v) } }
+    #[inline(always)]
+    pub fn set_holes_as_synthetic_opaque(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 9, v) } }
+    #[inline(always)]
+    pub fn set_check_deprecated(&mut self, v: bool) { unsafe { self.0.set_scalar_at(8, 10, v) } }
+    /// `fixed_term_elabs : Array Lean.Elab.Term.FixedTermElabRef`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_fixed_term_elabs(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(7).cast() } }
+    #[inline(always)]
+    pub fn set_fixed_term_elabs(&mut self, v: Obj<Array<Any>>) { unsafe { self.0.set_field(7, v.erase()) } }
+}
+
+impl Obj<TermContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TermContextMut { TermContextMut(self.unshared_obj()) }
+}
+
+/// `Lean.Elab.MacroStackElem`
+pub enum ElabMacroStackElem {}
+
+impl<'a> Ref<'a, ElabMacroStackElem> {
+    /// `before : Lean.Syntax`
+    #[inline(always)]
+    pub fn before(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `after : Lean.Syntax`
+    #[inline(always)]
+    pub fn after(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<ElabMacroStackElem> {
+    /// `Lean.Elab.MacroStackElem.mk`
+    pub fn new(before: Obj<Any>, after: Obj<Any>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [before.erase(), after.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.MacroStackElem.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct ElabMacroStackElemMut(Obj<ElabMacroStackElem>);
+
+impl ElabMacroStackElemMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ElabMacroStackElem> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ElabMacroStackElem> { self.0 }
+    /// `before : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_before(&mut self) -> Obj<Any> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_before(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `after : Lean.Syntax`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_after(&mut self) -> Obj<Any> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_after(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<ElabMacroStackElem> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ElabMacroStackElemMut { ElabMacroStackElemMut(self.unshared_obj()) }
+}
+
 /// `Lean.LBool`
 pub enum LBool {}
 
@@ -8707,7 +8997,7 @@ impl<'a> Ref<'a, FrameSpec> {
     pub fn var_u_ids(self) -> Ref<'a, Array<Name>> { unsafe { self.obj_field(0, 29, 19) } }
     /// `macro_stack : Lean.Elab.MacroStack`
     #[inline(always)]
-    pub fn macro_stack(self) -> Ref<'a, List<Any>> { unsafe { self.obj_field(0, 29, 20) } }
+    pub fn macro_stack(self) -> Ref<'a, List<ElabMacroStackElem>> { unsafe { self.obj_field(0, 29, 20) } }
     /// `fixed_term_elabs : Array Lean.Elab.Term.FixedTermElabRef`
     #[inline(always)]
     pub fn fixed_term_elabs(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 29, 21) } }
@@ -8745,7 +9035,7 @@ impl<'a> Ref<'a, FrameSpec> {
 
 impl Obj<FrameSpec> {
     /// `Leap.FrameSpec.mk`
-    pub fn new(env: Obj<Any>, opts: Obj<Options>, traces: Obj<List<Name>>, main_module: Obj<Name>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, curr_macro_scope: Obj<Nat>, next_macro_scope: Obj<Nat>, name_prefix: Obj<Name>, ngen_idx: Obj<Nat>, ref_: Obj<Any>, lctx: Obj<Any>, local_instances: Obj<Array<LocalInstance>>, mctx: Obj<MetavarContext>, config_key: u64, decl_name: Obj<Opt<Name>>, level_names: Obj<List<Name>>, auto_bound_vars: Obj<Opt<Array<Expr>>>, section_f_vars: Obj<Array<Prod<Name, Expr>>>, may_postpone: bool, err_to_sorry: bool, heed_elab_as_elim: bool, save_rec_app_syntax: bool, in_pattern: bool, is_noncomputable_section: bool, is_meta_section: bool, is_public: bool, expose: bool, var_decls: Obj<Array<Any>>, var_u_ids: Obj<Array<Name>>, macro_stack: Obj<List<Any>>, fixed_term_elabs: Obj<Array<Any>>, scope_header: Obj<Str>, included_vars: Obj<List<Name>>, omitted_vars: Obj<List<Name>>, outer_scopes: Obj<List<CommandScope>>, rec_depth: Obj<Nat>, max_rec_depth: Obj<Opt<Nat>>, postponed: Obj<Array<PostponedEntry>>, check_deprecated: bool, ignore_t_c_failures: bool, holes_as_synthetic_opaque: bool) -> Self {
+    pub fn new(env: Obj<Any>, opts: Obj<Options>, traces: Obj<List<Name>>, main_module: Obj<Name>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, curr_macro_scope: Obj<Nat>, next_macro_scope: Obj<Nat>, name_prefix: Obj<Name>, ngen_idx: Obj<Nat>, ref_: Obj<Any>, lctx: Obj<Any>, local_instances: Obj<Array<LocalInstance>>, mctx: Obj<MetavarContext>, config_key: u64, decl_name: Obj<Opt<Name>>, level_names: Obj<List<Name>>, auto_bound_vars: Obj<Opt<Array<Expr>>>, section_f_vars: Obj<Array<Prod<Name, Expr>>>, may_postpone: bool, err_to_sorry: bool, heed_elab_as_elim: bool, save_rec_app_syntax: bool, in_pattern: bool, is_noncomputable_section: bool, is_meta_section: bool, is_public: bool, expose: bool, var_decls: Obj<Array<Any>>, var_u_ids: Obj<Array<Name>>, macro_stack: Obj<List<ElabMacroStackElem>>, fixed_term_elabs: Obj<Array<Any>>, scope_header: Obj<Str>, included_vars: Obj<List<Name>>, omitted_vars: Obj<List<Name>>, outer_scopes: Obj<List<CommandScope>>, rec_depth: Obj<Nat>, max_rec_depth: Obj<Opt<Nat>>, postponed: Obj<Array<PostponedEntry>>, check_deprecated: bool, ignore_t_c_failures: bool, holes_as_synthetic_opaque: bool) -> Self {
         let mut o = Obj::ctor::<29>(0, [env.erase(), opts.erase(), traces.erase(), main_module.erase(), curr_namespace.erase(), open_decls.erase(), curr_macro_scope.erase(), next_macro_scope.erase(), name_prefix.erase(), ngen_idx.erase(), ref_.erase(), lctx.erase(), local_instances.erase(), mctx.erase(), decl_name.erase(), level_names.erase(), auto_bound_vars.erase(), section_f_vars.erase(), var_decls.erase(), var_u_ids.erase(), macro_stack.erase(), fixed_term_elabs.erase(), scope_header.erase(), included_vars.erase(), omitted_vars.erase(), outer_scopes.erase(), rec_depth.erase(), max_rec_depth.erase(), postponed.erase()], 20);
         o.set_scalar_field(29, 0, config_key);
         o.set_scalar_field(29, 8, may_postpone);
@@ -8895,9 +9185,9 @@ impl FrameSpecMut {
     pub fn set_var_u_ids(&mut self, v: Obj<Array<Name>>) { unsafe { self.0.set_field(19, v.erase()) } }
     /// `macro_stack : Lean.Elab.MacroStack`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_macro_stack(&mut self) -> Obj<List<Any>> { unsafe { self.0.take_field(20).cast() } }
+    pub fn take_macro_stack(&mut self) -> Obj<List<ElabMacroStackElem>> { unsafe { self.0.take_field(20).cast() } }
     #[inline(always)]
-    pub fn set_macro_stack(&mut self, v: Obj<List<Any>>) { unsafe { self.0.set_field(20, v.erase()) } }
+    pub fn set_macro_stack(&mut self, v: Obj<List<ElabMacroStackElem>>) { unsafe { self.0.set_field(20, v.erase()) } }
     /// `fixed_term_elabs : Array Lean.Elab.Term.FixedTermElabRef`, a boxed 0 left in its place.
     #[inline(always)]
     pub fn take_fixed_term_elabs(&mut self) -> Obj<Array<Any>> { unsafe { self.0.take_field(21).cast() } }
@@ -9559,6 +9849,9 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Elab.Term.MVarErrorKind.custom", cidx: 2, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.Term.MVarErrorInfo.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.Term.LevelMVarErrorInfo.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.SavedContext.mk", cidx: 0, size: 6, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Elab.Term.Context.mk", cidx: 0, size: 8, usize: 0, ssize: 11 },
+    Layout { name: "Lean.Elab.MacroStackElem.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.false", cidx: 0, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.true", cidx: 1, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.LBool.undef", cidx: 2, size: 0, usize: 0, ssize: 0 },

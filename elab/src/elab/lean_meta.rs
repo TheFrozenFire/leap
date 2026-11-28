@@ -109,6 +109,7 @@ pub struct HostFns {
     extra_mod_uses_name: u32,
     has_extra_mod_use: u32,
     extra_mod_uses_in: u32,
+    extra_mod_uses_in_sync: u32,
     extra_mod_uses_of_decl: u32,
     /// `getExprAssignmentCore?` and `getDelayedMVarAssignmentCore?`, for Lean's own instantiation (`terms`).
     assignment_helpers: [u32; 2],
@@ -161,6 +162,7 @@ pub struct HostFns {
     unfold_queries: [u32; 2],
     discr: Option<discr_tree::Functions>,
     /// Filled when the Lean image loads; the initial host has no resolved function table.
+    term_reader: Option<term_reader::Functions>,
     postponed: Option<postponed::Functions>,
     never_extract_attr: u32,
     no_fallback_attr: u32,
@@ -774,6 +776,9 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
     RECORDS.with(|r| r.replace(saved.records.clone()));
     let Some(m) = &mut entered else { return };
     env::restore_checkpoint(&mut m.rt.host.exts, saved.runtime.as_ref().map(|(view, _)| view));
+    if let Some(first) = removed.iter().map(|l| l.id as usize).min() {
+        env::rewind_versions(&mut m.rt.host.exts, first);
+    }
     env::retire_rolled_back(&mut m.rt.host.exts, removed);
     if let Some((_, Some((cell, env)))) = &saved.runtime
         && m.rt.host.core_state.get() == Some(*cell)
@@ -1553,9 +1558,11 @@ impl<C: Core> Meta<C> {
             extra_mod_uses_name: fun(&mut rt, "Leap.extraModUsesName"),
             has_extra_mod_use: fun(&mut rt, "Leap.hasExtraModUse"),
             extra_mod_uses_in: fun(&mut rt, "Leap.extraModUsesIn"),
+            extra_mod_uses_in_sync: fun(&mut rt, "Leap.extraModUsesInSync"),
             extra_mod_uses_of_decl: fun(&mut rt, "Leap.extraModUsesOfDecl"),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             discr: Some(discr_tree::Functions::resolve(&mut rt)),
+            term_reader: Some(term_reader::Functions::resolve(&mut rt)),
             postponed: Some(postponed::Functions::resolve(&mut rt)),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
             no_fallback_attr: fun(&mut rt, "Lean.Elab.Tactic.noFallbackAttr"),
@@ -2227,13 +2234,13 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                     if unsafe { tag(kind) } == 1 { super::tactic::TacticKind::AutoParam(name) }
                     else { super::tactic::TacticKind::FieldAutoParam(name, syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 1) })) }
                 };
-                let context = term_reader::saved(rt, unsafe { ctor_get(p, 3) })?;
+                let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 3)).cast() })?;
                 let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
                 crate::elab::SynthKind::Tactic { stx: code, lctx, context, kind, delay_on_mvars }
             }
             _ => {
                 let stx = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?;
-                let context = term_reader::saved(rt, unsafe { ctor_get(p, 2) })?;
+                let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 2)).cast() })?;
                 crate::elab::SynthKind::Postponed { stx, lctx, context }
             }
         };
@@ -2299,7 +2306,7 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
     let names = |v: &[(crate::name::Name, bool)]| -> Vec<(String, bool)> { v.iter().map(|&(n, p)| (e.m.st_ref().names.display(n), p)).collect() };
     let (view, order) = (names(view), names(order));
     if let Some(mut m) = Meta::<C>::enter_alone() {
-        env::enter_module(&mut m.rt, &view, &order);
+        env::enter_module(&mut m.rt, &view, &order, |module| e.m.loads_module(module));
     }
 }
 
@@ -4904,6 +4911,20 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         extra_mod_uses_environment(rt).and_then(|env| extra_mod_uses_in(rt, env))
             .map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
+    /// The module's dependencies from its checked environment, including committed async branches.
+    pub(crate) fn extra_mod_uses_for_export(&mut self) -> R<Vec<(crate::name::Name, bool, bool)>> {
+        if !file_build() {
+            return Ok(self.m.extra_mod_uses());
+        }
+        let mut meta = Meta::enter(self).expect("a file's extra module uses have a Lean extension state");
+        let rt = &mut meta.rt;
+        extra_mod_uses_environment(rt).and_then(|env| {
+            let f = rt.host.fns.extra_mod_uses_in_sync;
+            let out = env::State(rt.call_borrowing(f, &[env.0 as u64])? as O);
+            Ok(extra_mod_use_triples(rt, out.0))
+        }).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
     /// Lean's `recordIndirectModUse kind decl`: attribute `kind` the module gave `decl` of another module, recorded once.

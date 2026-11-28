@@ -233,7 +233,8 @@ fn caught_kernel_refusal_leaves_the_module_building() {
 }
 
 /// Two modules that do not import each other, built one after the other in one process, each realize the congruence
-/// theorem of a dependency's function, with its argument kinds entry, as stock realizes it in each.
+/// theorem of a dependency's function, natively and from Lean code, with its argument kinds entry, as stock realizes
+/// it in each.
 #[test]
 fn sibling_modules_realize_on_their_own() {
     check_project(&[
@@ -1504,6 +1505,25 @@ fn inline_proofs_compare_free() {
     assert_eq!(row["compatible"], true, "{row}\n{stderr}");
 }
 
+/// A tactic block elaborated asynchronously contributes its synchronized import dependencies to the module.
+#[test]
+fn async_tactic_block_extra_mod_uses_reach_export() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/inline_proof_free.lean"))]);
+    let metadata = std::fs::read_to_string(project.0.join("out/CompPoly.jsonl")).unwrap();
+    let uses: Vec<_> = metadata.lines().filter_map(|line| {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let module = row["extraModUse"].as_array()?;
+        let name = module.iter().map(|part| part.as_str().unwrap()).collect::<Vec<_>>().join(".");
+        Some((name, row["exported"].as_bool().unwrap(), row["meta"].as_bool().unwrap()))
+    }).collect();
+    assert_eq!(uses, [
+        ("Init.Notation".into(), true, false),
+        ("Init.Tactics".into(), false, false),
+        ("Init.Omega".into(), false, false),
+        ("Init.Notation".into(), false, false),
+    ]);
+}
+
 /// `convert` resumes the term elaborators it postponed, also those unification assigned to a hole meanwhile: each
 /// `(↑)` in a named argument elaborates to `Subtype.val`.
 #[test]
@@ -2211,4 +2231,11 @@ fn kernel_check_exception() {
 #[test]
 fn replayed_constants_keep_realization_records() {
     check_project(&[("CompPoly", include_str!("fixtures/replayed_realization_records.lean"))]);
+}
+
+/// An instance found through a local instance whose type leaves a universe open fixes that universe (`check` in
+/// `applyAbstractResult?`), also when the answer comes from another declaration's search.
+#[test]
+fn xcache_hit_fixes_local_instance_levels() {
+    check_project(&[("CompPoly", include_str!("fixtures/xcache_hit_level_check.lean"))]);
 }

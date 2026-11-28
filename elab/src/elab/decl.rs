@@ -77,6 +77,31 @@ pub struct Elaborated {
     pub groups: Vec<PreDefGroup>,
 }
 
+/// Inputs to a declaration body after its header and section-variable context have been elaborated.
+/// Syntax is owned so the body does not borrow the header command's stack.
+struct DeclBodyInputs {
+    kind: DeclKind,
+    decl: Syntax,
+    val: Syntax,
+    decl_id: Syntax,
+    decl_name: Name,
+    unsafe_: bool,
+    header: Expr,
+    ty: Expr,
+    ty_stx: Option<Syntax>,
+    saved: crate::meta::Ctx,
+    header_ids: Vec<u32>,
+    bfvars: Vec<Expr>,
+    body_lctx: Option<crate::meta::Ctx>,
+    used_for_thm: Option<Vec<u32>>,
+    var_ids: Vec<u32>,
+    fun_local: Option<u32>,
+    termination: super::predef::TerminationHints,
+    user_univs: Vec<Name>,
+    modifiers: super::predef::Modifiers,
+    fork: bool,
+}
+
 #[derive(Default)]
 pub struct PreDefGroup {
     pub members: Vec<(Name, Vec<Syntax>)>,
@@ -1668,7 +1693,17 @@ impl<C: Core> Elab<C> {
         // Under `Elab.async` the theorem's body is elaborated and added in a task (`elabAsync`), whose messages the
         // command reports after its own (attributes are applied on the main branch). The task's exception is among
         // them (`wrapAsyncAsSnapshot` logs it), and the declaration ends with it.
+        let inputs = DeclBodyInputs {
+            kind, decl: decl.clone(), val: val.clone(), decl_id: decl_id.clone(), decl_name, unsafe_,
+            header, ty, ty_stx, saved, header_ids, bfvars, body_lctx, used_for_thm, var_ids,
+            fun_local, termination, user_univs, modifiers, fork,
+        };
         let rest = move |this: &mut Self| -> R<Elaborated> {
+            let DeclBodyInputs {
+                kind, decl, val, decl_id, decl_name, unsafe_, header, ty, ty_stx, saved,
+                header_ids, bfvars, body_lctx, used_for_thm, var_ids, fun_local, termination,
+                user_univs, modifiers, fork,
+            } = inputs;
             // The branch's additions to `auxLemmasExt` and `matcherExt` (`asyncMode := .local`) are discarded with the
             // branch.
             // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).
@@ -1685,12 +1720,12 @@ impl<C: Core> Elab<C> {
                 if fork {
                     me.m.begin_heartbeats();
                 }
-                let r = me.with_reuse_context(val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
-                    me.elab_fun_value(kind, val, unsafe_, header, ty)
+                let r = me.with_reuse_context(&val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
+                    me.elab_fun_value(kind, &val, unsafe_, header, ty)
                 }));
                 let r = r.and_then(|value| {
                     if ty_stx.is_none() {
-                        me.check_inferred_def_type(decl_id, ty)?;
+                        me.check_inferred_def_type(&decl_id, ty)?;
                     }
                     Ok(value)
                 });
@@ -1713,13 +1748,13 @@ impl<C: Core> Elab<C> {
                 }
                 Err(ex) => {
                     this.log_fun_values_failure(ex)?;
-                    this.with_ref(decl_id, |me| me.mk_labeled_sorry(header, true, true))?
+                    this.with_ref(&decl_id, |me| me.mk_labeled_sorry(header, true, true))?
                 }
             };
             if let Some(included) = &used_for_thm {
-                this.warn_unused_section_vars(decl, this.decl_name, header, value, &var_ids, included)?;
+                this.warn_unused_section_vars(&decl, this.decl_name, header, value, &var_ids, included)?;
             }
-            let value = this.fill_holes_from_where_finally(this.decl_name, value, val)?;
+            let value = this.fill_holes_from_where_finally(this.decl_name, value, &val)?;
             let recursive = fun_local.is_some_and(|f| this.depends_on(value, f));
             let mut termination = termination;
             termination.extra_params = {
@@ -1732,7 +1767,7 @@ impl<C: Core> Elab<C> {
             };
             // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
             if !this.let_recs_to_lift.is_empty() {
-                let main = super::let_rec::MainDef { ref_: this.pre_def_ref(decl), declaration: decl.clone(), name: this.decl_name, kind, example: this.in_example, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+                let main = super::let_rec::MainDef { ref_: this.pre_def_ref(&decl), declaration: decl.clone(), name: this.decl_name, kind, example: this.in_example, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
                 return this.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
             }
             let used: Vec<u32> = match used_for_thm {
@@ -1741,7 +1776,7 @@ impl<C: Core> Elab<C> {
             };
             let used_ordered: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
             let fty = this.m.mk_binding(false, &used_ordered, header, false)?;
-            this.check_theorem_type(kind, this.decl_name, fty, decl)?;
+            this.check_theorem_type(kind, this.decl_name, fty, &decl)?;
             let fval = this.m.mk_binding(true, &used_ordered, value, false)?;
             let fty = this.level_mvar_to_param(fty, false);
             let fty = this.m.instantiate_mvars(fty);
@@ -1764,7 +1799,7 @@ impl<C: Core> Elab<C> {
             };
             // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
             let pd = super::predef::PreDef {
-                ref_: this.pre_def_ref(decl),
+                ref_: this.pre_def_ref(&decl),
                 kind,
                 example: this.in_example,
                 lparams,

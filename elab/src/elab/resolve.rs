@@ -383,7 +383,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `realizeGlobalName`: the global candidates of `n`, a reserved name kept only when its action defines it
     /// (an equation index past the last is reserved but never defined); an action's error is logged and drops it.
-    fn realize_global_name(&mut self, n: Name) -> R<Vec<(Name, Vec<Name>)>> {
+    pub(super) fn realize_global_name(&mut self, n: Name) -> R<Vec<(Name, Vec<Name>)>> {
         let mut out = Vec::new();
         for (c, fs) in self.resolve_global_logged(self.scope.ns, n)? {
             if !self.exists(c) {
