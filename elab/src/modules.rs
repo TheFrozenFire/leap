@@ -1360,6 +1360,10 @@ impl Modules {
     pub fn of_const(&self, i: usize) -> u32 {
         self.of_const[i]
     }
+    /// The modules that hold constant `i`: its first owner, then the modules that realized it independently.
+    pub fn holders(&self, i: usize) -> impl Iterator<Item = u32> + '_ {
+        std::iter::once(self.of_const[i]).chain(self.adopted.get(&(i as u32)).into_iter().flatten().map(|&(a, _)| a))
+    }
     /// How module `m` exports constant `i`, including a constant it adopts from another module.
     pub fn exported_form(&self, m: u32, i: usize) -> Option<Exported> {
         let form = if self.of_const.get(i) == Some(&m) {
