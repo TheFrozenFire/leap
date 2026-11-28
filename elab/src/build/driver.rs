@@ -793,10 +793,13 @@ fn profile_module(module: &str, entering: bool) {
     eprintln!("module profile: {}.{:09} {} {module} pid {}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" }, std::process::id());
 }
 
+/// Command boundaries on perf's monotonic clock, with the build thread's instruction counters there: without the
+/// import work the meta layer does on first use (`instr::count`), and with it (`instr::raw`).
 fn profile_command(module: &str, line: usize, entering: bool) {
     let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
-    eprintln!("command profile: {}.{:09} {} {module}:{line}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
+    eprintln!("command profile: {}.{:09} {} {module}:{line} instructions {} raw {}", clock.tv_sec, clock.tv_nsec,
+        if entering { "begin" } else { "end" }, crate::instr::count(), crate::instr::raw());
 }
 
 /// Hold the published dependency snapshot for the duration of the build.
