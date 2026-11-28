@@ -572,6 +572,30 @@ impl Env {
     }
     /// The constant index's persistent branch. Constants themselves remain immutable in the store.
     pub(crate) fn revision(&self) -> usize { self.revision }
+    /// Names whose selected installation may have left since `previous`. Appending a new name keeps
+    /// every earlier installation selected.
+    pub(crate) fn unselected_since(&self, mut previous: usize) -> Vec<Name> {
+        let mut current = self.revision;
+        let revisions = self.revisions.as_slice();
+        let mut names = Vec::new();
+        while previous != current {
+            if constant_depth(revisions, previous) >= constant_depth(revisions, current) {
+                let ConstantRevision { parent, name, value, .. } = revisions[previous - 1];
+                if value != u32::MAX {
+                    names.push(name);
+                }
+                previous = parent;
+            } else {
+                let ConstantRevision { parent, name, old, .. } = revisions[current - 1];
+                if old != u32::MAX {
+                    names.push(name);
+                }
+                current = parent;
+            }
+        }
+        names
+    }
+
     /// Select an earlier branch, retaining both branches for declaration-time realization environments.
     pub(crate) fn select(&mut self, mut target: usize) {
         let mut forward = Vec::new();

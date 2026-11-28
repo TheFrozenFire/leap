@@ -38,7 +38,7 @@ pub fn main(args: &[String]) -> i32 {
             let plan = ws.plan(&targets);
             let modules = plan_modules(&plan);
             let out = ws.build(&plan, &modules);
-            let failed = report(&ws, &plan, &out);
+            let failed = report(&ws, &plan, &out, Log::Build);
             if !failed {
                 for exe in plan.targets.iter().filter_map(|t| t.exe.as_ref()) {
                     ws.launcher(exe);
@@ -50,7 +50,7 @@ pub fn main(args: &[String]) -> i32 {
             let plan = ws.plan(std::slice::from_ref(name));
             let Some(exe) = plan.targets[0].exe.as_ref() else { fail(&format!("`{name}` is not an executable")) };
             let out = ws.build(&plan, &[exe.root.clone()]);
-            if report(&ws, &plan, &out) { return 1; }
+            if report(&ws, &plan, &out, Log::Other) { return 1; }
             ws.launcher(exe);
             crate::launch::run_program(&ws.dir.join(&exe.file), rest)
         }
@@ -58,7 +58,7 @@ pub fn main(args: &[String]) -> i32 {
             let module = module_of(Path::new(file));
             let plan = ws.plan(std::slice::from_ref(&module));
             let out = ws.build(&plan, &[module]);
-            if report(&ws, &plan, &out) { 1 } else { 0 }
+            if report(&ws, &plan, &out, Log::Other) { 1 } else { 0 }
         }
         _ => fail("expected `build [TARGET…]`, `exe NAME [ARG…]` or `lean FILE`"),
     }
@@ -69,11 +69,13 @@ fn toolchain_name() -> String {
     TOOLCHAIN.replace(':', "---").replace('/', "--")
 }
 
-/// The toolchain's base dependency set, installed for leap: `~/.cache/leap/toolchains/NAME`, NAME [`toolchain_name`].
+/// The toolchain's base dependency set, installed for leap: `~/.cache/leap/toolchains/NAME`, NAME [`toolchain_name`],
+/// resolved once (the installation may be a link to a published set), so that what this command and the processes it
+/// starts read stays that set while the installation is relinked.
 pub(crate) fn toolchain_set() -> PathBuf {
     let base = crate::elab::lean_meta::cache_dir().join("toolchains").join(toolchain_name());
     if !base.join("modules.txt").is_file() { fail(&format!("no base dependency set for {TOOLCHAIN} at {}", base.display())); }
-    base
+    std::fs::canonicalize(&base).unwrap_or_else(|e| fail(&format!("{}: {e}", base.display())))
 }
 
 /// Make the toolchain set `set` the one every build and program this process starts runs on (`LEAP_TOOLCHAIN`): its
@@ -248,9 +250,16 @@ impl Workspace {
     }
 }
 
-/// Print the build's progress and messages as Lake does (`✔ [i/n] Built M`, `⚠` with its messages, `✖ [i/n] Building
-/// M` and its errors, `SEVERITY: FILE:LINE:COL: TEXT`), then its outcome: whether a module failed.
-fn report(ws: &Workspace, plan: &Plan, out: &Path) -> bool {
+/// Where a command's build log goes, as Lake's `mkBuildConfig` sends it: `lake build`'s to standard output, ending
+/// with its success line; the others' (`lake exe`, `lake lean`) to standard error, without it.
+#[derive(Clone, Copy, PartialEq)]
+enum Log { Build, Other }
+
+/// Write the build's progress and messages as Lake does (`✔ [i/n] Built M`, `⚠` with its messages, `✖ [i/n] Building
+/// M` and its errors, `SEVERITY: FILE:LINE:COL: TEXT`) to `log`'s stream, then its outcome: whether a module failed.
+fn report(ws: &Workspace, plan: &Plan, out: &Path, log: Log) -> bool {
+    use std::io::Write;
+    let mut w: Box<dyn Write> = match log { Log::Build => Box::new(std::io::stdout().lock()), Log::Other => Box::new(std::io::stderr().lock()) };
     let rows: Vec<serde_json::Value> = std::fs::read_to_string(out.join("status.jsonl")).expect("the build's status").lines()
         .map(|l| serde_json::from_str(l).expect("a status row")).collect();
     let files: rustc_hash::FxHashMap<&str, &Path> = plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
@@ -262,23 +271,24 @@ fn report(ws: &Workspace, plan: &Plan, out: &Path) -> bool {
         let messages = std::fs::read_to_string(out.join(format!("{m}.messages"))).unwrap_or_default();
         let lines = lake_messages(&messages, &file);
         let error = lines.iter().any(|(severity, _)| *severity == "error");
-        match row["status"].as_str() {
-            Some("built") if !error => println!("{} {progress} Built {m}", if lines.is_empty() { '✔' } else { '⚠' }),
+        let written = match row["status"].as_str() {
+            Some("built") if !error => writeln!(w, "{} {progress} Built {m}", if lines.is_empty() { '✔' } else { '⚠' }),
             Some("blocked") => continue,
-            _ => { println!("✖ {progress} Building {m}"); failed.push(m.to_owned()); }
-        }
-        for (_, line) in &lines { println!("{line}"); }
+            _ => { failed.push(m.to_owned()); writeln!(w, "✖ {progress} Building {m}") }
+        };
+        written.expect("write the build's log");
+        for (_, line) in &lines { writeln!(w, "{line}").expect("write the build's log"); }
         if row["status"] == "failed" && lines.iter().all(|(severity, _)| *severity != "error") {
-            println!("error: {m}: {}", row["reason"].as_str().unwrap_or("failed"));
+            writeln!(w, "error: {m}: {}", row["reason"].as_str().unwrap_or("failed")).expect("write the build's log");
         }
     }
     if failed.is_empty() {
-        println!("Build completed successfully.");
+        if log == Log::Build { writeln!(w, "Build completed successfully.").expect("write the build's log"); }
         return false;
     }
-    println!("Some required targets logged failures:");
-    for m in &failed { println!("- {m}"); }
-    println!("error: build failed");
+    writeln!(w, "Some required targets logged failures:").expect("write the build's log");
+    for m in &failed { writeln!(w, "- {m}").expect("write the build's log"); }
+    writeln!(w, "error: build failed").expect("write the build's log");
     true
 }
 

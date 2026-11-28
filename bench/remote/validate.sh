@@ -29,7 +29,7 @@ echo "$sha" > "$out/revision"
 # The parts, longest first: the lanes take them from one queue as their VMs come free (next_part), so that the long ones
 # start early and no lane idles while another has parts left.
 order=(selfhost fixtures rc-check perf-compstark rc-check-interp files-compstark files-comppoly perf-comppoly files-aeneas
-  perf-aeneas heap-check interp verification-compstark verification-comppoly term verification-aeneas)
+  perf-aeneas heap-check interp verification-compstark verification-comppoly term verification-aeneas leap-build)
 lanes=(0 1)
 perf_tree=/home/agent/validate/performance
 # Full-project file builds run in 8 lanes, the parallel build as it runs on 8 cores, and the other parts in one, as the
@@ -183,7 +183,7 @@ lane() {
   # The parts' results that validate-board.sh reads and keeps, and their logs.
   vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
     --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/files/*/trace.jsonl' --include='/files/*/wall.json' --include='/files/*.stock-wall.json' --include='/performance/files/*/trace.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
-    --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/heap-check/*/status.jsonl' --include='/heap-check/*/memory*.json*' --include='/heap-check/*.report' --include='/interp/*.report' --include='/fixtures/results.jsonl' --include='/fixtures/*.report' --include='/fixture-stock/***' --include='/selfhost/report' --include='/selfhost/tests/ours-0.jsonl' --include='/selfhost/core/summary.json' --include='/selfhost/core/build/status.jsonl' --exclude='*' "$id:$out/" "$out/"
+    --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/heap-check/*/status.jsonl' --include='/heap-check/*/memory*.json*' --include='/heap-check/*.report' --include='/interp/*.report' --include='/leap-build/log' --include='/leap-build/smoke.report' --include='/fixtures/results.jsonl' --include='/fixtures/*.report' --include='/fixture-stock/***' --include='/selfhost/report' --include='/selfhost/tests/ours-0.jsonl' --include='/selfhost/core/summary.json' --include='/selfhost/core/build/status.jsonl' --exclude='*' "$id:$out/" "$out/"
   vm_ssh "$id" "rm -rf $out"
   # The wall times' machine, and stock's baselines measured on it, into the store.
   local m f p
@@ -261,6 +261,7 @@ part_results() {
     perf-*) echo "$out/performance/files/${1#perf-}" ;;
     rc-check|rc-check-interp|heap-check) echo "$out/$1" ;;
     interp) echo "$out/interp" ;;
+    leap-build) echo "$out/leap-build" ;;
     fixtures) echo "$out/fixtures" ;;
     selfhost) echo "$out/selfhost" ;;
   esac
@@ -290,6 +291,7 @@ part_incomplete() {
     rc-check|rc-check-interp|heap-check) vm_ssh "$id" "for p in aeneas comppoly compstark; do [ -e $out/$part/\$p.report ] || grep -q '^file build: ' $out/$part/\$p.log 2>/dev/null || echo \"\$p: no final summary\"; done" ;;
     fixtures) vm_ssh "$id" "[ -e $out/fixtures/build.report ] || grep -q '^test result: ' $out/fixtures.log 2>/dev/null || echo 'no test result'" ;;
     selfhost) vm_ssh "$id" "[ -e $out/selfhost/report ] || { [ -s $out/selfhost/tests/ours-0.jsonl ] || echo 'no Lean-test results'; [ -s $out/selfhost/core/summary.json ] || echo 'no core summary'; }" ;;
+    leap-build) vm_ssh "$id" "[ -e $out/leap-build/smoke.report ] || grep -qx 'leap-build smoke: pass' $out/leap-build/log 2>/dev/null || echo 'no smoke result'" ;;
     interp) vm_ssh "$id" "for x in native off; do [ -s $out/interp/\$x/verification/tac/aeneas/gate.jsonl ] || echo \"\$x: no verification results\"; grep -q '^file build: ' $out/interp/\$x/files.log 2>/dev/null || echo \"\$x: no final summary\"; done" ;;
   esac | tr '\n' ';' | sed 's/;$//; s/;/; /g'
 }
