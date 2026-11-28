@@ -57,7 +57,7 @@ def of_missing(item):
     project = rest.split(' ', 1)[0]
     return (kind == 'term' and 'term' in missing) or (kind == 'verification' and f'verification-{project}' in missing) or \
         (kind in ('built', 'compatible') and f'files-{project}' in missing) or \
-        (kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp') and kind in missing) or \
+        (kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp', 'leap-build') and kind in missing) or \
         (kind == 'fixture' and 'fixtures' in missing)
 sys.dont_write_bytecode = True
 sys.path.insert(0, f'{repo}/bench')
@@ -107,7 +107,7 @@ if runs:
             r = next((r for r in (out / 'fixtures' / f'{rest}.report', out / 'fixtures' / 'build.report') if r.exists()), None)
             return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if r else ''
         r = out / kind / f'{rest}.report'
-        return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp') and r.exists() else ''
+        return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp', 'leap-build') and r.exists() else ''
     if missing:
         print(f'INCOMPLETE: parts {" ".join(missing)} did not complete; the comparison leaves their items out')
     (out / 'previous').write_text(f'{prev.name}\n')

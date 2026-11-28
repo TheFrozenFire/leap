@@ -26,6 +26,9 @@
 #                   free lists' integrity checked where cells are freed and taken, native code's inline allocation
 #                   included): OUT/heap-check/P, heap-check/P.log, and heap-check/P.report when the run reported a double
 #                   free or a write to a freed cell (it aborts the build) or a segmentation fault in the meta layer
+#   leap-build      leap's own build of a tiny workspace, a root package with one local dependency, both with a
+#                   lakefile.lean, built cold and run (bench/leap-build/smoke.sh): OUT/leap-build/log, and
+#                   OUT/leap-build/smoke.report when it did not pass.
 #   selfhost [TEST...] the toolchain leap builds itself (deps/leap/DIR, leapmeta-key.py's, LEAP_TOOLCHAIN), and over
 #                   it the Lean-test sample TESTs and Lean core's guard modules: OUT/selfhost/{tests,core}, or
 #                   OUT/selfhost/report when the toolchain did not build.
@@ -181,6 +184,13 @@ PY
     else
       for p in aeneas comppoly compstark; do { echo "the $feature build failed:"; tail -40 "$d/build.log"; } > "$d/$p.report"; done
     fi
+    ;;
+  leap-build)
+    d=$out/leap-build
+    rm -rf "$d"
+    mkdir -p "$d"
+    (cd "$tree" && bash bench/leap-build/smoke.sh) > "$d/log" 2>&1 || true
+    [ "$(tail -1 "$d/log")" = 'leap-build smoke: pass' ] || tail -40 "$d/log" > "$d/smoke.report"
     ;;
   selfhost)
     # The complete toolchain from this run's pinned data supplies the runtime and the parser bootstrap.
