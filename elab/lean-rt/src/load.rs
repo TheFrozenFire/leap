@@ -1,7 +1,7 @@
 //! An interpreter for an import closure: every IR declaration, externs resolved to primitives or to their
 //! `@[export]` implementations, and `[init]` declarations bound to their initializers.
 use crate::images::Images;
-use crate::interp::{Host, Rt};
+use crate::interp::{Host, Rt, SharedImports};
 use crate::name::name_string;
 mod directory;
 pub(crate) use directory::FunctionIndex;
@@ -76,4 +76,13 @@ pub fn load<H: Host>(host: H, im: Images, setup: impl FnOnce(&mut Rt<H>)) -> Res
     if let Some(cache) = cache { cache.save(&rt, &im)?; }
     rt.fns.finish_imports();
     Ok((rt, im))
+}
+
+/// Build a runtime over an already linked import directory from another runtime in this process.
+pub fn load_shared<H: Host>(host: H, im: Images, shared: SharedImports<H>, setup: impl FnOnce(&mut Rt<H>)) -> (Rt<H>, Images) {
+    let mut rt = Rt::new(host);
+    crate::prims::register(&mut rt);
+    setup(&mut rt);
+    rt.install_shared_imports(shared);
+    (rt, im)
 }

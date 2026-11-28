@@ -1311,7 +1311,7 @@ fn load_images(path: &str, mut names: Vec<String>) -> Images {
 }
 
 /// Load the runtime's code and register its host functions before running Lean's initializers.
-fn load_rt<C: Core>(images: Images) -> (Rt<MetaHost<C>>, Images) {
+fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImports<MetaHost<C>>>) -> (Rt<MetaHost<C>>, Images) {
     let host = MetaHost {
         elab: lend::ElabSlot::empty(),
         stage0: STAGE0.get(),
@@ -1391,7 +1391,7 @@ fn load_rt<C: Core>(images: Images) -> (Rt<MetaHost<C>>, Images) {
         parsing_fns: parser::Fns::default(),
         lean_parsers: Vec::new(),
     };
-    lean_rt::load::load(host, images, |rt| {
+    let setup = |rt: &mut Rt<MetaHost<C>>| {
         rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
         rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
         rt.over("leap.macro.hasDecl", m_has_decl::<C>, Own::Decl);
@@ -1414,13 +1414,17 @@ fn load_rt<C: Core>(images: Images) -> (Rt<MetaHost<C>>, Images) {
         grind::register(rt);
         parser::register(rt);
         trie::register(rt);
-    })
-    .unwrap_or_else(|e| panic!("loading the meta layer: {e}"))
+    };
+    match shared {
+        Some(shared) => lean_rt::load::load_shared(host, images, shared, setup),
+        None => lean_rt::load::load(host, images, setup)
+            .unwrap_or_else(|e| panic!("loading the meta layer: {e}")),
+    }
 }
 
-enum RuntimeInitialization {
+enum RuntimeInitialization<C: Core> {
     Run,
-    Reuse(lean_rt::interp::InitializedConstants),
+    Reuse(lean_rt::interp::InitializedConstants, lean_rt::interp::SharedImports<MetaHost<C>>),
 }
 
 impl<C: Core> Meta<C> {
@@ -1441,17 +1445,27 @@ impl<C: Core> Meta<C> {
         Self::from_images_with_initialization(path, images, RuntimeInitialization::Run)
     }
 
-    fn from_initialized_images(path: &str, images: Images, initialized: lean_rt::interp::InitializedConstants) -> Box<Self> {
-        Self::from_images_with_initialization(path, images, RuntimeInitialization::Reuse(initialized))
+    fn from_initialized_images(path: &str, images: Images, initialized: lean_rt::interp::InitializedConstants,
+        shared: lean_rt::interp::SharedImports<MetaHost<C>>) -> Box<Self> {
+        Self::from_images_with_initialization(path, images, RuntimeInitialization::Reuse(initialized, shared))
     }
 
     fn from_images_with_initialization(
-        path: &str, images: Images, initialization: RuntimeInitialization,
+        path: &str, images: Images, initialization: RuntimeInitialization<C>,
     ) -> Box<Self> {
-        let (mut rt, mut im) = load_rt::<C>(images);
-        alias_stock_names(&mut rt, path);
         let run_initializers = matches!(&initialization, RuntimeInitialization::Run);
-        if let RuntimeInitialization::Reuse(initialized) = initialization {
+        let (mut rt, mut im, initialized) = match initialization {
+            RuntimeInitialization::Run => {
+                let (rt, im) = load_rt::<C>(images, None);
+                (rt, im, None)
+            }
+            RuntimeInitialization::Reuse(initialized, shared) => {
+                let (rt, im) = load_rt::<C>(images, Some(shared));
+                (rt, im, Some(initialized))
+            }
+        };
+        alias_stock_names(&mut rt, path);
+        if let Some(initialized) = initialized {
             rt.install_initialized_constants(initialized);
         }
         // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
@@ -2832,7 +2846,7 @@ pub fn native_env(args: &[String]) {
     if !lean_native::used(&lib) {
         let names: Vec<String> = toolchain_images(&path).into_iter().map(|(name, _)| name).collect();
         // The functions the runtime does not run from their IR: those the meta layer registers, over every toolchain module.
-        let (rt, _) = load_rt::<crate::meta::Meta>(load_images(&path, names.clone()));
+        let (rt, _) = load_rt::<crate::meta::Meta>(load_images(&path, names.clone()), None);
         let indirect = rt.not_from_ir().into_iter().collect();
         drop(rt);
         let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
