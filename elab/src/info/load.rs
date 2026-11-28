@@ -166,15 +166,21 @@ impl Info {
         apply(self.simp_data.entry(name).or_default(), entry);
     }
 
-    /// Add `thm` to simp set `name` (mapped as `flat`). An addition at module level to a state of the set that an earlier
-    /// one made the same addition to takes the state that one made ([`Info::simp_adds`]).
+    /// While `entering`, the records added are an entry of Lean code's environment, whose theorem additions are kept
+    /// ([`Info::simp_adds`]). The module's own additions are not: a kept state is shared, and adding to it copies it.
+    pub(crate) fn enter_simp_additions(&self, entering: bool) {
+        self.simp_adds.borrow_mut().entering = entering;
+    }
+
+    /// Add `thm` to simp set `name` (mapped as `flat`). An entry's addition at module level to a state of the set that
+    /// an earlier one made the same addition to takes the state that one made ([`Info::simp_adds`]).
     fn add_simp_thm(&mut self, name: Name, depth: Option<usize>, flat: Option<FlatSet>, thm: SimpThm) {
-        let module_level = depth.is_none() && !self.saved_simp.iter().any(|s| s.name == name);
+        let kept = self.simp_adds.borrow().entering && depth.is_none() && !self.saved_simp.iter().any(|s| s.name == name);
         let flat_id = flat.map(|f| f.thms.as_ptr() as usize);
-        let from = self.simp_data.get(&name).filter(|_| module_level).cloned();
+        let from = self.simp_data.get(&name).filter(|_| kept).cloned();
         if let Some(from) = &from {
-            let made = self.simp_adds.borrow().iter()
-                .find(|a| crate::shared::Shared::ptr_eq(&a.from, from) && a.flat == flat_id && a.thm == thm)
+            let made = self.simp_adds.borrow().adds.iter()
+                .find(|a| a.from.is(from) && a.flat == flat_id && a.thm == thm)
                 .map(|a| a.to.clone());
             if let Some(to) = made {
                 self.simp_data.insert(name, to);
@@ -185,9 +191,9 @@ impl Info {
         self.update_simp_set(name, depth, thm, |s, thm| s.add_thm(flat, thm));
         if let (Some(from), Some(thm)) = (from, added) {
             let to = self.simp_data[&name].clone();
-            let mut adds = self.simp_adds.borrow_mut();
+            let adds = &mut self.simp_adds.borrow_mut().adds;
             if adds.len() == SIMP_ADDS { adds.remove(0); }
-            adds.push(SimpAdd { from, flat: flat_id, thm, to });
+            adds.push(SimpAdd { from: crate::shared::Shared::identity(&from), flat: flat_id, thm, to });
         }
     }
 
@@ -689,6 +695,9 @@ mod tests {
         let set = Name(5);
         let keys = vec![Key::Star];
         info.add_simp_thm(set, None, None, thm(keys.clone(), true, 10));
+        // The module's own addition keeps nothing, so its state stays its own.
+        assert!(info.simp_adds.borrow().adds.is_empty());
+        info.enter_simp_additions(true);
         let saved = info.clone();
         let mut second = thm(keys.clone(), true, 20);
         second.proof = Name(6);
@@ -700,6 +709,7 @@ mod tests {
         let sees = Sees(vec![0]);
         let mut fresh = saved.clone();
         fresh.simp_adds = Default::default();
+        fresh.enter_simp_additions(true);
         fresh.add_simp_thm(set, None, None, second.clone());
         assert_eq!(leaf(&info, set, &keys, &sees), leaf(&fresh, set, &keys, &sees));
         // Another theorem, or an addition in a local scope, is made anew.
@@ -711,6 +721,10 @@ mod tests {
         assert!(!crate::shared::Shared::ptr_eq(&info.simp_data[&set], &made));
         info.leave_local_simp_scope(1);
         assert_eq!(leaf(&info, set, &keys, &sees), vec![10]);
+        info.enter_simp_additions(false);
+        let adds = info.simp_adds.borrow().adds.len();
+        info.add_simp_thm(set, None, None, thm(keys.clone(), true, 40));
+        assert_eq!(info.simp_adds.borrow().adds.len(), adds);
     }
 
     #[test]

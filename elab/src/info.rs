@@ -639,13 +639,20 @@ pub struct SetThm {
     pub module: u32,
 }
 
-/// A theorem's addition to a set's state: the state before, the mapped set it extends, the theorem and the state
-/// after.
+/// A theorem's addition to a set's state: the state before (by identity: the module's state, which its own additions
+/// change in place), the mapped set it extends, the theorem and the state after.
 struct SimpAdd {
-    from: crate::shared::Shared<SimpSet>,
+    from: crate::shared::Identity<SimpSet>,
     flat: Option<usize>,
     thm: SimpThm,
     to: crate::shared::Shared<SimpSet>,
+}
+
+/// The theorem additions [`Info::simp_adds`] keeps, and whether an entry of Lean code's environment is adding.
+#[derive(Default)]
+struct SimpAdds {
+    entering: bool,
+    adds: Vec<SimpAdd>,
 }
 
 /// The theorem additions [`Info::simp_adds`] keeps.
@@ -1168,11 +1175,13 @@ pub struct Info {
     simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
     #[serde(skip)]
     saved_simp: crate::shared::Shared<Vec<SavedSimpSet>>,
-    /// The latest theorem additions to the simp sets of `simp_data`, shared by the clones of this state: Lean code's
-    /// environment that native runs enter again and again (`overlay::enter`) adds the same theorems to the same state
-    /// of a set each time, which then takes the state the first addition made instead of a copy of the set.
+    /// The latest theorem additions to the simp sets of `simp_data` that entries of Lean code's environment made
+    /// ([`Info::enter_simp_additions`]), shared by the clones of this state. Native runs enter the same environment
+    /// again and again (`overlay::enter`), each time adding the same theorems to the same state of a set that the
+    /// saved entries share, which then takes the state the first addition made instead of a copy of the set. The
+    /// additions keep the states they made alive.
     #[serde(skip)]
-    simp_adds: std::rc::Rc<std::cell::RefCell<Vec<SimpAdd>>>,
+    simp_adds: std::rc::Rc<std::cell::RefCell<SimpAdds>>,
     pub simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     pub red: Reducibility,
     pub instances: crate::shared::AppendVec<InstEntry>,
