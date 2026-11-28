@@ -2,8 +2,9 @@
 //! `~/.cache/leap/artifacts/`, a store as a build's is (files named by their artifact hash), and `~/.cache/leap/index/`,
 //! one file per module key, which names the artifact built for the key, the module's messages, which a build that takes
 //! the artifact reports again, and the files its elaboration read (`include_str` and the like) with their BLAKE3, which
-//! a lookup checks: the artifact is the key's only while they are unchanged. A module's key is BLAKE3 over the artifact
-//! toolchain identity, the checker revision, the identity of the dependency set it is built over (its artifact's header names it), the
+//! a lookup checks: the artifact is the key's only while they are unchanged. A module's key is BLAKE3 over the build
+//! identity of the binary that elaborates it (`LEAP_BUILD_ID`: its sources, LeapMeta's and the toolchain's, the artifact
+//! format among them), the identity of the dependency set it is built over (its artifact's header names it), the
 //! module's name, its source, its Lake settings (all its effective options) and its direct imports' artifact hashes in
 //! header order.
 //! Artifacts and entries are written once, by rename, so concurrent builds need no lock.
@@ -35,8 +36,13 @@ impl UserCache {
     /// The key of module `module`, built over the dependency set `base` (its identity), with source `source`, Lake
     /// settings `settings` and direct imports' artifacts `imports`.
     pub(crate) fn key(base: &Hash, module: &str, source: &[u8], settings: &str, imports: &[Hash]) -> Hash {
+        Self::key_of(env!("LEAP_BUILD_ID"), base, module, source, settings, imports)
+    }
+
+    /// [`UserCache::key`] as the binary of build identity `build` computes it.
+    fn key_of(build: &str, base: &Hash, module: &str, source: &[u8], settings: &str, imports: &[Hash]) -> Hash {
         let mut h = blake3::Hasher::new_derive_key("leap module cache v2");
-        h.update(&crate::artifact::toolchain());
+        h.update(build.as_bytes());
         h.update(base);
         for part in [module.as_bytes(), source, settings.as_bytes()] {
             h.update(&(part.len() as u64).to_le_bytes());
@@ -110,5 +116,32 @@ fn link(from: &Path, to: &Path) {
             std::fs::rename(&staging, to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
         }
         Err(e) => panic!("{}: {e}", to.display()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UserCache;
+
+    /// A module another binary built is not this binary's: its entry is under the other build's key.
+    #[test]
+    fn another_binarys_entry_misses() {
+        let root = std::env::temp_dir().join(format!("leap-user-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index") };
+        let build = root.join("build");
+        for dir in [&cache.store, &cache.index, &build] { std::fs::create_dir_all(dir).unwrap(); }
+        let artifact = *blake3::hash(b"an artifact").as_bytes();
+        let file = crate::artifact::path(&build, &artifact);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"an artifact").unwrap();
+        let (base, imports) = ([1; 32], [[2; 32]]);
+        let other = UserCache::key_of("another build", &base, "M", b"def x := 1", "[]", &imports);
+        cache.record(&other, &artifact, "", &[], &build);
+        assert!(cache.lookup(&other).is_some());
+        let own = UserCache::key(&base, "M", b"def x := 1", "[]", &imports);
+        assert_eq!(own, UserCache::key_of(env!("LEAP_BUILD_ID"), &base, "M", b"def x := 1", "[]", &imports));
+        assert!(cache.lookup(&own).is_none(), "another binary's entry serves this one");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -639,8 +639,9 @@ theorem EnvRep.of_ihEnv {ζ : Sigs} {E : Env ζ} {ℓ n nfieldVars : Nat} {Γ : 
 
 /-! ### Unified `mkRecIHExpr` specification (covers BOTH primary and auxiliary iota IHs) -/
 
-/-- Unified specification of `mkRecIHExpr` for both primary `RecField.iotaIH` and auxiliary `AuxCtor.iotaIH`. -/
-theorem mkRecIHExpr_spec {ζ : Sigs} {E : Env ζ} {ℓ n pos nfieldVars arity : Nat}
+/-- Unified specification of `mkRecIHExpr` for both primary `RecField.iotaIH` and auxiliary `AuxCtor.iotaIH`,
+quantified over all field substitutions `fields` and recursive argument `r` for a single shared `e'`. -/
+theorem mkRecIHExpr_spec_forall {ζ : Sigs} {E : Env ζ} {ℓ n pos nfieldVars arity : Nat}
     {ι : IndSig} {η : Head ζ (.inductive ι)} {target : ι.SortIdx}
     (hlu : ζ.lookup pos = some ⟨.inductive ι, η⟩)
     {ktele kindices : Array KExpr}
@@ -655,27 +656,26 @@ theorem mkRecIHExpr_spec {ζ : Sigs} {E : Env ζ} {ℓ n pos nfieldVars arity : 
     (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (ps : Fin ι.nparams → Expr ζ ℓ n)
     (ms : ι.SortIdx → Expr ζ ℓ n)
-    (mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n)
-    (fields : Fin nfieldVars → Expr ζ ℓ n)
-    (r : Expr ζ ℓ n) :
+    (mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n) :
     let M := ι.motiveCount + ι.minorCount + 1
-    let σ := Fin.append
-      (Fin.append (Fin.append (flattenMotives ms) (flattenMinors mins)) (fun _ : Fin 1 => r))
-      (Fin.append ps fields)
     ∃ e' : Expr ζ (ι.nlevels + 1) (M + (ι.nparams + nfieldVars)),
       KExpr.Denotes E (ι.nlevels + 1) (M + (ι.nparams + nfieldVars))
         (mkRecIHExpr pos ι.nlevels ι.nparams ι.motiveCount ι.minorCount nfieldVars
           (IndSig.sortIdxToSum target) ktele kindices) e' ∧
-      (e'.instL (snocFn ls l)).subst σ =
-        Ctx.lam
-          (.recr η target ls l
-            (fun i => (ps i).wkN arity)
-            (fun t => (ms t).wkN arity)
-            (fun t c => (mins t c).wkN arity)
-            (fun i => (indices i){ls}.subst (Subst.liftN (Fin.append ps fields) arity))
-            (r.applyBound arity))
-          (Ctx.substN (Fin.append ps fields) arity tele{ls}) := by
-  intro M σ
+      ∀ (fields : Fin nfieldVars → Expr ζ ℓ n) (r : Expr ζ ℓ n),
+        let σ := Fin.append
+          (Fin.append (Fin.append (flattenMotives ms) (flattenMinors mins)) (fun _ : Fin 1 => r))
+          (Fin.append ps fields)
+        (e'.instL (snocFn ls l)).subst σ =
+          Ctx.lam
+            (.recr η target ls l
+              (fun i => (ps i).wkN arity)
+              (fun t => (ms t).wkN arity)
+              (fun t c => (mins t c).wkN arity)
+              (fun i => (indices i){ls}.subst (Subst.liftN (Fin.append ps fields) arity))
+              (r.applyBound arity))
+            (Ctx.substN (Fin.append ps fields) arity tele{ls}) := by
+  intro M
   have harity : ktele.size = arity := by have := htele.size; omega
   let liftLvl : Param ι.nlevels → Level (ι.nlevels + 1) := fun j => .param j.castSucc
   have hteleDen : KTele.Denotes E (ι.nlevels + 1)
@@ -741,7 +741,8 @@ theorem mkRecIHExpr_spec {ζ : Sigs} {E : Env ζ} {ℓ n pos nfieldVars arity : 
   refine ⟨Ctx.lam body' (Ctx.wkLeft M tele{liftLvl}), ?_, ?_⟩
   · unfold mkRecIHExpr
     exact kLamTele_denotes hteleDen hbodyDen
-  · change (Ctx.lam body' (Ctx.wkLeft M tele{liftLvl})){snocFn ls l}.subst σ = _
+  · intro fields r σ
+    change (Ctx.lam body' (Ctx.wkLeft M tele{liftLvl})){snocFn ls l}.subst σ = _
     rw [Ctx.lam_instL, Ctx.lam_subst]
     have hteleEq : Ctx.substN σ arity ((Ctx.wkLeft M tele{liftLvl}){snocFn ls l}) =
         Ctx.substN (Fin.append ps fields) arity tele{ls} := by
@@ -815,6 +816,44 @@ theorem mkRecIHExpr_spec {ζ : Sigs} {E : Env ζ} {ℓ n pos nfieldVars arity : 
             ι.motiveCount + ι.minorCount + 1 + (ι.nparams + nfieldVars)) by simp [M]]
         simp only [↓reduceDIte, Fin.val_natAdd, M, Nat.add_sub_cancel_left]
         rfl
+
+theorem mkRecIHExpr_spec {ζ : Sigs} {E : Env ζ} {ℓ n pos nfieldVars arity : Nat}
+    {ι : IndSig} {η : Head ζ (.inductive ι)} {target : ι.SortIdx}
+    (hlu : ζ.lookup pos = some ⟨.inductive ι, η⟩)
+    {ktele kindices : Array KExpr}
+    {tele : Ctx ζ ι.nlevels (ι.nparams + nfieldVars) (ι.nparams + nfieldVars + arity)}
+    {indices : Fin (ι.allNindices target) → Expr ζ ι.nlevels (ι.nparams + nfieldVars + arity)}
+    (htele : KTele.Denotes E ι.nlevels (ι.nparams + nfieldVars) (ι.nparams + nfieldVars + arity)
+      ktele tele)
+    (hindSz : kindices.size = ι.allNindices target)
+    (hindices : ∀ i : Fin (ι.allNindices target),
+      KExpr.Denotes E ι.nlevels (ι.nparams + nfieldVars + arity)
+        (kindices[i.val]'(hindSz.symm ▸ i.isLt)) (indices i))
+    (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ ℓ n)
+    (ms : ι.SortIdx → Expr ζ ℓ n)
+    (mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n)
+    (fields : Fin nfieldVars → Expr ζ ℓ n)
+    (r : Expr ζ ℓ n) :
+    let M := ι.motiveCount + ι.minorCount + 1
+    let σ := Fin.append
+      (Fin.append (Fin.append (flattenMotives ms) (flattenMinors mins)) (fun _ : Fin 1 => r))
+      (Fin.append ps fields)
+    ∃ e' : Expr ζ (ι.nlevels + 1) (M + (ι.nparams + nfieldVars)),
+      KExpr.Denotes E (ι.nlevels + 1) (M + (ι.nparams + nfieldVars))
+        (mkRecIHExpr pos ι.nlevels ι.nparams ι.motiveCount ι.minorCount nfieldVars
+          (IndSig.sortIdxToSum target) ktele kindices) e' ∧
+      (e'.instL (snocFn ls l)).subst σ =
+        Ctx.lam
+          (.recr η target ls l
+            (fun i => (ps i).wkN arity)
+            (fun t => (ms t).wkN arity)
+            (fun t c => (mins t c).wkN arity)
+            (fun i => (indices i){ls}.subst (Subst.liftN (Fin.append ps fields) arity))
+            (r.applyBound arity))
+          (Ctx.substN (Fin.append ps fields) arity tele{ls}) :=
+  let ⟨e', hden, heq⟩ := mkRecIHExpr_spec_forall hlu htele hindSz hindices ls l ps ms mins
+  ⟨e', hden, heq fields r⟩
 
 /-! ### Case-function type helpers -/
 

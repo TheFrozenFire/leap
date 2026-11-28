@@ -1761,6 +1761,13 @@ fn congr_simp_result_dependencies_use_the_unreduced_type() {
     check_project(&[("CompPoly", include_str!("fixtures/congr_simp_result_type_unreduced.lean"))]);
 }
 
+/// A `@[congr]` hypothesis proved by a proof-free simp step is `Iff.of_eq rfl` at the simplified side, which rejects
+/// the congruence theorem when the step unfolded a non-reducible definition.
+#[test]
+fn congr_hypothesis_iff_of_eq_takes_the_proof_sides() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_congr_hypothesis_unfold_rfl.lean"))]);
+}
+
 /// A `simp` argument that fails to elaborate is dropped with the messages its elaboration logged.
 #[test]
 fn failed_simp_argument_drops_its_messages() {
@@ -2242,6 +2249,25 @@ fn extra_mod_uses_of_unfold_equations() {
 fn extra_mod_uses_of_a_twice_realized_declaration() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_realized_twice_a.lean"))]);
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_realized_twice_b.lean"))]);
+}
+
+/// The same in lanes, whose processes restore both imports from their checkpoints: the importer sees both copies of the
+/// declaration, and its use is one of the first of their modules in its import order.
+#[test]
+fn extra_mod_uses_of_a_twice_realized_declaration_in_lanes() {
+    // Either import order: the build installs the two copies in one order, and stock takes the first import's.
+    for user in [include_str!("fixtures/realized_twice_lanes_use.lean"), include_str!("fixtures/realized_twice_lanes_use_b.lean")] {
+        let project = fixture(&[
+            ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/realized_twice_lanes_a.lean")),
+            ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/realized_twice_lanes_b.lean")),
+            ("CompPoly", user),
+        ]);
+        let out = project.0.join("out");
+        let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
+        let mut built = statuses(&out, &stderr);
+        built.sort();
+        assert_eq!(built, ["CompPoly", "CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"]);
+    }
 }
 
 /// A simp theorem that matched and whose rewrite simp then rejected for unassigned metavariables counts as used: its

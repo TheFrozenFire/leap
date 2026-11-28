@@ -167,6 +167,9 @@ impl Head {
         Self { source: std::num::NonZeroUsize::new(source as usize | 1).unwrap(), decoded: Default::default() }
     }
 
+    /// Whether the signature is decoded (the first use of [`Head`]'s `Deref` decodes it).
+    pub(crate) fn is_decoded(&self) -> bool { self.decoded.get().is_some() }
+
     pub fn is_extern(&self) -> bool {
         self.decoded.get().map_or_else(|| unsafe { tag(self.source()) != 0 }, |h| h.ext.is_some())
     }

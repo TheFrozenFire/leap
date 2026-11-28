@@ -68,6 +68,7 @@ public import Metalean.Checker.Slow.Infer
 public import Metalean.Checker.Slow.Loader
 public import Metalean.Checker.Slow.Projection
 public import Metalean.Checker.Slow.Whnf
+public import Metalean.Checker.Value.Accel
 public import Metalean.Checker.Value.BuilderDenotes
 public import Metalean.Checker.Value.CaseFnDenotes
 public import Metalean.Checker.Value.Check
@@ -76,6 +77,8 @@ public import Metalean.Checker.Value.Eval
 public import Metalean.Checker.Value.Helpers
 public import Metalean.Checker.Value.NoRec
 public import Metalean.Checker.Value.NoRecSound
+public import Metalean.Checker.Value.PartialHead
+public import Metalean.Checker.Value.Projection
 public import Metalean.Checker.Value.Soundness
 public import Metalean.Checker.Value.Store
 public import Metalean.Checker.Value.SubstCongr

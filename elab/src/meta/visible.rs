@@ -358,7 +358,9 @@ impl Meta {
         }
         self.env.copies(n)?.iter().rev().map(|&j| j as usize).find(|&j| self.loads_const(j))
     }
-    fn loads_const(&self, i: usize) -> bool {
+    /// Whether the current module's environment loads the environment's `i`-th constant (its module is in the
+    /// module's import closure, or it is the module's own).
+    pub(crate) fn loads_const(&self, i: usize) -> bool {
         match (&self.modules, &self.loaded) {
             (Some(ms), Some(l)) => l.contains(ms.of_const(i)),
             _ => true,
