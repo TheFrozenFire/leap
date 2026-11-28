@@ -164,6 +164,27 @@ impl<C: Core> Elab<C> {
         // The example's separate kernel queue can refer to declarations the enclosing command has published.
         self.m.submit_pending_kernel_declarations()?;
         self.set_exporting(false);
+        self.with_discarded_environment(|me| {
+            me.in_example = true;
+            let r = f(me).and_then(|()| me.after_compilation());
+            // Check an elaborated example before discarding its environment. An example with elaboration
+            // errors already has its diagnostic.
+            let check = me.scope_option("debug.skipKernelTC").as_deref() != Some("true");
+            r.and_then(|()| {
+                if !check || me.has_errors()? {
+                    Ok(())
+                } else if me.m.opts().elab_async {
+                    me.in_task_log(|me| me.report_command_kernel_refusals(0))
+                } else {
+                    me.report_command_kernel_refusals(0)
+                }
+            })
+        })
+    }
+
+    /// Run a branch whose native and Lean environments are discarded at its end. A result that refers to branch
+    /// terms or Lean objects must be transported into an owned packet before `f` returns.
+    pub(super) fn with_discarded_environment<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let entries = self.new_entries.len();
         let effects = std::mem::take(&mut self.effects);
         let realized = self.async_realized.clone();
@@ -187,28 +208,15 @@ impl<C: Core> Elab<C> {
         let parent = std::mem::replace(&mut self.m, inner);
         let diagnostics = std::mem::take(&mut self.pending_diagnostics);
         // Outside the header and body, on the command's name generator, whose forks outlast the environment.
-        let outer = std::mem::replace(&mut self.in_example, true);
+        let outer = self.in_example;
         let r = f(self);
-        let r = r.and_then(|()| self.after_compilation());
-        // Check an elaborated example before discarding its environment. An example with elaboration
-        // errors already has its diagnostic.
-        let check = self.scope_option("debug.skipKernelTC").as_deref() != Some("true");
-        let r = r.and_then(|()| {
-            if !check || self.has_errors()? {
-                Ok(())
-            } else if self.m.opts().elab_async {
-                self.in_task_log(|me| me.report_command_kernel_refusals(0))
-            } else {
-                self.report_command_kernel_refusals(0)
-            }
-        });
         let made: Vec<Name> = self.effects.consts.iter().map(|c| c.name).chain(self.aux_decls.iter().map(|d| d.name)).collect();
         // A replay can give the example effects for a constant already installed in its parent.
         let installed: Vec<Name> = made.iter().copied().filter(|&n| {
             self.m.env().index_of(n).is_some_and(|i| i >= first_installation)
         }).collect();
-        let r = r.and(self.m.retract_declarations(&installed));
-        let r = r.and(branch.map_or(Ok(()), |epoch| self.retire_discarded(&made, epoch)));
+        let retracted = self.m.retract_declarations(&installed);
+        let retired = branch.map_or(Ok(()), |epoch| self.retire_discarded(&made, epoch));
         self.freeze_info_trees();
         self.freeze_diagnostics();
         self.pending_diagnostics = diagnostics;
@@ -233,6 +241,33 @@ impl<C: Core> Elab<C> {
             self.file_namespaces.remove(&ns);
         }
         self.aux_decls.clear();
-        r
+        r.and_then(|value| retracted.and(retired).map(|()| value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::branch_terms::{BranchTerms, TermRoots};
+    use crate::env::{Const, Env, Kind, Store};
+    use crate::info::Info;
+    use crate::meta::Meta;
+    use crate::modules::Exported;
+
+    #[test]
+    fn discarded_environment_returns_an_owned_result_and_restores_constants() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let result = e.with_discarded_environment(|e| {
+            let name = e.m.st.names.of("Proof.temporary");
+            let ty = e.m.st.prop();
+            e.m.add_const(Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+            assert!(e.m.find(name).is_some());
+            e.effects.consts.push(e.m.find(name).unwrap().clone());
+            Ok(BranchTerms::capture(&e.m.st, &TermRoots { names: vec![name], levels: Vec::new(), exprs: vec![ty] }))
+        }).unwrap();
+        let roots = result.replay(&mut e.m.st);
+        assert_eq!(e.m.st.names.display(roots.names[0]), "Proof.temporary");
+        assert!(e.m.find(roots.names[0]).is_none());
+        assert!(e.effects.consts.is_empty());
     }
 }

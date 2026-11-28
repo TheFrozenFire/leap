@@ -219,13 +219,24 @@ fn remove_parens_aux(parens: &Stx, body: Stx) -> Stx {
 
 /// `hasDuplicateAntiquot`.
 fn has_duplicate_antiquot<H: Host>(h: &H, stxs: &[Stx]) -> bool {
-    fn go<H: Host>(h: &H, stx: &Stx, seen: &mut Vec<Name>) -> bool {
+    // `Syntax.topDown stx (firstChoiceOnly := true)`: a choice node's first alternative only. Each antiquotation's
+    // `getAntiquotTerm` by its `getId`: anonymous (`None`) for a term that is not an identifier.
+    fn go<H: Host>(h: &H, stx: &Stx, seen: &mut Vec<Option<Name>>) -> bool {
         let anti = stx.node_kind().is_some_and(|k| h.st_ref().names.last_str(k) == Some("antiquot"));
-        if anti && let Some(x) = ident(&arg(stx, 2)) {
+        if anti {
+            let e = arg(stx, 2);
+            let x = match &e {
+                Stx::Ident(..) => ident(&e),
+                Stx::Atom(..) => None,
+                _ => ident(&arg(&e, 1)),
+            };
             if seen.contains(&x) {
                 return true;
             }
             seen.push(x);
+        }
+        if kind_is(h, stx, "choice") {
+            return stx.args().first().is_some_and(|a| go(h, a, seen));
         }
         stx.args().iter().any(|a| go(h, a, seen))
     }

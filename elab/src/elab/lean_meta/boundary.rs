@@ -1071,7 +1071,7 @@ fn emit_meta_traces<C: Core>(rt: &mut Rt<H<C>>, core: O) -> R<()> {
 /// the engine's on the metavariable at the caller's `synthPendingDepth`, in the caller's environment.
 pub(super) fn synth_pending_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
-    let Some(&m) = rt.host.hs.mvar_of.get(&lean_rt::name::NameKey(a[0] as O)) else {
+    let Some(&m) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameKey(a[0] as O)) else {
         return trap(format!("synthPending of a metavariable the engine does not know: {}", lean_rt::name::name_string(a[0] as O)));
     };
     let depth = entered_try!(rt, a[2] as O, old, nat(unsafe { ctor_get(a[1] as O, MCTX_SYNTH_PENDING_DEPTH) }));

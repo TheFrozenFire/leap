@@ -5,7 +5,9 @@ Authors: Jeremy Chen
 -/
 module
 
-public import Metalean.Checker.Value.CheckSound
+public import Metalean.Checker.Value.Check
+public import Metalean.Checker.Value.AccelVerify
+meta import Metalean.Checker.Value.AccelVerify
 meta import Metalean.Checker.Value.CheckSound
 
 /-!
@@ -1280,5 +1282,42 @@ def testGeneralizedProj : Bool :=
     | some kE => (checkDecl 200 kE goodProjDecl ka).isSome && (checkDecl 200 kE badProjDecl ka).isNone
   treeOk && maskedOk
 #guard testGeneralizedProj
+
+/-! ### Stage 4 Verified Acceleration Test (`verifyNatAdd`: real vs fake `Nat.add`) -/
+
+/-- Verified arithmetic acceleration (`AccelVerify.verifyNatAdd`):
+1. Real `Nat.add` (via `Nat.rec`) passes `verifyNatAdd`, activating `addPos?`, and proves `2 + 3 = 5`.
+2. Fake `Nat.add := fun _ _ => 0` fails `verifyNatAdd`, leaving `addPos? = none`, so
+   `2 + 3 = 5` is REJECTED while `2 + 3 = 0` is ACCEPTED. -/
+def testVerifiedNatAdd : Bool :=
+  match baseEnv? with
+  | none => false
+  | some kE =>
+    -- pos 2 is `Nat`, pos 9 will be `Nat.add`
+    let addTy : KExpr := .forallE natTy (.forallE natTy natTy)
+    let addRealVal : KExpr :=
+      .lam natTy (.lam natTy
+        (.recr 2 (.inl 0) #[] lOne #[] #[.lam natTy natTy] #[.bvar 1, .lam natTy (.lam natTy (natSucc (.bvar 0)))] #[] (.bvar 0)))
+    let addFakeVal : KExpr := .lam natTy (.lam natTy natZero)
+    let kaNat : KAccel := { natPos? := some 2 }
+    let thm23eq5 : KDecl := KDecl.«theorem» 0
+      (eqTy lOne natTy (.app (.app (.const 9 #[]) (.natLit 2 2)) (.natLit 2 3)) (.natLit 2 5))
+      (eqRefl lOne natTy (.natLit 2 5))
+    let thm23eq0 : KDecl := KDecl.«theorem» 0
+      (eqTy lOne natTy (.app (.app (.const 9 #[]) (.natLit 2 2)) (.natLit 2 3)) (.natLit 2 0))
+      (eqRefl lOne natTy (.natLit 2 0))
+    let realOk := match checkDecl 300 kE (KDecl.«def» 0 addTy addRealVal) kaNat with
+      | none => false
+      | some kE1 =>
+        verifyNatAdd 300 kE1 kaNat 2 9 &&
+        (checkDecl 300 kE1 thm23eq5 { kaNat with addPos? := some 9 }).isSome
+    let fakeOk := match checkDecl 300 kE (KDecl.«def» 0 addTy addFakeVal) kaNat with
+      | none => false
+      | some kE1 =>
+        !verifyNatAdd 300 kE1 kaNat 2 9 &&
+        (checkDecl 300 kE1 thm23eq5 kaNat).isNone &&
+        (checkDecl 300 kE1 thm23eq0 kaNat).isSome
+    realOk && fakeOk
+#guard testVerifiedNatAdd
 
 end Metalean.Checker.Value.Test
