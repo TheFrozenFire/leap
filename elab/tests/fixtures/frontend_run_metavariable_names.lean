@@ -6,7 +6,7 @@ def frontendMessages (env : Environment) (input : String) : IO (List String) := 
   let s ← Elab.IO.processCommands (Parser.mkInputContext input "<input>") {} (Elab.Command.mkState env {} {})
   s.commandState.messages.toList.mapM (·.toString)
 
-/-- info: ([], [], []) -/
+/-- info: ([], ([], [])) -/
 #guard_msgs in
 #eval show IO Unit from do
   enableInitializersExecution
