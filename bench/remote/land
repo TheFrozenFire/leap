@@ -74,24 +74,17 @@ trap 'rm -f "$err"; if [ -n "$regenerated" ] && [ -z "$published" ]; then echo "
 free=$(source "$remote/lib.sh" && { [ ! -e "$R/stopped/$REMOTE_VM" ] || vm_resume "$REMOTE_VM" >&2; } && vm_ssh_config "$REMOTE_VM" > /dev/null &&
   vm_ssh "$REMOTE_VM" "df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9")
 [ "$free" -ge 30 ] || { echo "land: $REMOTE_VM has $free GB of disk free, below the 30 GB a landing needs: $free_disk" >&2; exit 1; }
-before=$(git rev-parse HEAD)
 merge
-# A merge that brings a newer land runs that one instead, from the start (its merge is then a no-op): a landing checks
-# what main's land checks, whatever the branch's copy predates.
-if ! git diff --quiet "$before" HEAD -- bench/remote/land; then
-  echo "land: the merge brought a newer land; running it" >&2
-  rm -f "$err"
-  trap - EXIT
-  exec "$PWD/bench/remote/land"
-fi
 # The guard's builds read the published dependency sets, or, for a landing that changes their format, the sets made
 # with the candidate.
 staged= deps=$HOME/code/leap-scratch/deps
-if python3 -B "$remote/artifact-format.py" changed "$checked" HEAD; then
+if python3 -B "$remote/artifact-format.py" changed "$checked" "$(git rev-parse HEAD)"; then
   sets "$(git rev-parse HEAD)"
   deps=$staged/deps
 fi
 guard
+# The helpers below (export-format.py, snap-schema.py, artifact-format.py, leapmeta-key.py) resolve a revision in
+# their own repository, the shared checkout land runs from, not in this checkout: they get SHAs, never HEAD.
 # fingerprint REV: what of the shared data REV reads that a landing may change: the module exports' format, the
 # snapshot schema, the module artifacts' format and the complete artifact toolchain set (leapmeta-key.py dir).
 fingerprint() {
@@ -174,9 +167,9 @@ install() {
 # must be puts the working copy back to the published generation, lets go of both locks and stages again.
 # The candidate's own artifact toolchain set must be in the shared data before the push, even when main's selects the
 # same one (a landing before this check may have left main's unpublished).
-leap_missing() { [ ! -s "$s/deps/leap/$(python3 -B "$remote/leapmeta-key.py" dir HEAD)/format" ]; }
+leap_missing() { [ ! -s "$s/deps/leap/$(python3 -B "$remote/leapmeta-key.py" dir "$(git rev-parse HEAD)")/format" ]; }
 while :; do
-  want=$(fingerprint HEAD)
+  want=$(fingerprint "$(git rev-parse HEAD)")
   if [ "$want" != "$(fingerprint "$checked")" ] || leap_missing; then
     stage
     install
@@ -198,7 +191,7 @@ while :; do
     else
       echo "land: main moved without source changes; pushing again" >&2
     fi
-    now=$(fingerprint HEAD)
+    now=$(fingerprint "$(git rev-parse HEAD)")
     if { [ "$now" != "$want" ] && [ "$now" != "$(fingerprint "$checked")" ]; } || leap_missing; then
       again=1
       break
