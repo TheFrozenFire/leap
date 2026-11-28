@@ -1,8 +1,10 @@
-//! Simultaneous proportional set size of a build and its descendants, in bytes. A process's anonymous memory is its
-//! own, so its share is the kernel's resident anonymous count, read at every sample. Its share of file-backed and
-//! shared memory comes from `smaps_rollup`, a walk of its page tables that slows the process it reads and costs more
-//! the more memory it maps, so each process's is reread at most every [`FILE_PSS_INTERVAL`], and no sooner than
-//! [`FILE_PSS_COST`] times as long as its last walk took.
+//! Simultaneous memory of a build and its descendants, in bytes: each process's resident anonymous memory, read at
+//! every sample, and its share of file-backed and shared memory, from `smaps_rollup`, a walk of its page tables that
+//! slows the process it reads and costs more the more memory it maps, so each process's is reread at most every
+//! [`FILE_PSS_INTERVAL`], and no sooner than [`FILE_PSS_COST`] times as long as its last walk took. A forked process is
+//! charged in full the anonymous pages it still shares with the process it was forked from: a process's growth is
+//! exact, while the tree's total counts a shared page once per process that has it. The build's memory counting each
+//! page once is its cgroup's (`bench/cgroup-anon-peak.py`, validation's `peakMemory`).
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

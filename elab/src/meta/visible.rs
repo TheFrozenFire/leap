@@ -441,8 +441,9 @@ impl Meta {
         let mut conflicts = Vec::new();
         for (name, is) in self.env.repeated() {
             let mut copies: Vec<(u32, u32, &Const)> = is.iter().filter_map(|&i| {
+                // A constant no module owns (`ALWAYS`) is no import's declaration.
                 let owner = modules.of_const(i as usize);
-                let r = rank[owner as usize];
+                let r = *rank.get(owner as usize)?;
                 if owner == m || r == u32::MAX { return None; }
                 modules.as_seen(visible, i as usize, self.env.at(i as usize)).map(|c| (r, owner, c))
             }).collect();

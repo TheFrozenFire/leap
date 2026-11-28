@@ -50,6 +50,8 @@ pub use options::ScopeOptions;
 mod overlay;
 pub mod parser;
 mod phm;
+mod proof_runtime;
+pub(super) use proof_runtime::ProofRuntime;
 mod postponed;
 pub mod precompiled;
 mod records;
@@ -2729,11 +2731,12 @@ fn map_entries(module: &str, artifact: &crate::artifact::Artifact) -> Result<(le
 }
 
 /// Install the entries of a module built on our stack, from its artifact, for the modules after it
-/// ([`env::install_module_entries`]): the module this process just built, `immutable` when its region holds no mutable
-/// cells ([`lean_rt::region::Compacted`]), or another process's, whose artifact does not say.
-pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact, immutable: bool) -> Result<(), String> {
+/// ([`env::install_module_entries`]): the module this process just built or another process's, immutable when its
+/// region holds no mutable cells.
+pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
     let (region, content) = map_entries(module, artifact)?;
+    let immutable = !lean_rt::region::holds_mutable_cells(&region);
     env::install_module_entries(&mut meta.rt, module, region, content, immutable);
     Ok(())
 }

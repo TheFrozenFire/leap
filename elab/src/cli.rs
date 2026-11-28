@@ -149,7 +149,7 @@ impl Workspace {
     }
 
     /// The build of `modules` in `.lake/leap/build`, made afresh, its log in `.lake/leap/build.log`, and the workspace's
-    /// set of what it built.
+    /// set of what it and the earlier builds built ([`Workspace::with_earlier`]).
     fn build(&self, plan: &Plan, modules: &[String]) -> PathBuf {
         let out = self.state.join("build");
         // A build's directory holds that build's outputs alone: what carries over between builds is the user's cache.
@@ -158,11 +158,45 @@ impl Workspace {
         let mut build = Command::new(std::env::current_exe().expect("this executable"));
         build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(&base).arg(&out).args(modules);
         quiet_build(build.current_dir(&self.dir).stdin(Stdio::null()), &out, &self.state.join("build.log"));
-        let built = built_modules(&out);
+        let base_set = crate::build::deps::DependencySet::load(&base);
+        let modules = self.with_earlier(&base_set, &out, built_modules(&out));
         if self.set().exists() { std::fs::remove_dir_all(self.set()).expect("remove the workspace's earlier set"); }
-        crate::build::deps::DependencySet::write(&self.set(), &crate::build::deps::DependencySet::load(&base),
-            &out.join("artifacts"), &built, &base.join("head.jsonl"));
+        crate::build::deps::DependencySet::write(&self.set(), &base_set, &out.join("artifacts"), &modules, &base.join("head.jsonl"));
         out
+    }
+
+    /// `built`, the modules the build in `out` made, then those of the workspace's earlier set that it did not make and
+    /// that are still over `base` with the same artifacts of their imports, each linked into `out`'s artifacts: a
+    /// module built before stays importable, as the `.olean` files of Lake's earlier builds do.
+    fn with_earlier(&self, base: &crate::build::deps::DependencySet, out: &Path, built: Vec<(String, crate::artifact::Hash)>)
+        -> Vec<(String, crate::artifact::Hash)>
+    {
+        let set = self.set();
+        if !set.join("modules.txt").is_file() { return built; }
+        let earlier = crate::build::deps::DependencySet::load(&set);
+        let n = base.modules.len();
+        if earlier.modules.len() < n || earlier.modules[..n].iter().zip(&base.modules).any(|(a, b)| a.hash != b.hash) {
+            return built;
+        }
+        let key = base.key();
+        let store = out.join("artifacts");
+        let mut hashes: rustc_hash::FxHashMap<String, crate::artifact::Hash> = built.iter().cloned().collect();
+        let mut modules = built;
+        // In the earlier set's build order, an import order: a module's imports are decided before it.
+        for m in &earlier.modules[n..] {
+            if m.header.base != key || hashes.contains_key(&m.header.module) { continue; }
+            let manifest = crate::artifact::Artifact::map(&m.path, &m.hash).and_then(|a| a.manifest())
+                .unwrap_or_else(|e| fail(&format!("{}: {e}", set.display())));
+            if !manifest.iter().all(|i| i.module == m.header.module || hashes.get(&i.module) == Some(&i.hash)) { continue; }
+            let to = crate::artifact::path(&store, &m.hash);
+            if !to.exists() {
+                std::fs::hard_link(&m.path, &to).or_else(|_| std::fs::copy(&m.path, &to).map(drop))
+                    .unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
+            }
+            hashes.insert(m.header.module.clone(), m.hash);
+            modules.push((m.header.module.clone(), m.hash));
+        }
+        modules
     }
 
     /// The set of the plan's modules outside the root package, the workspace's dependencies, over the base set, once
@@ -197,7 +231,7 @@ impl Workspace {
         Some(dir)
     }
 
-    /// The workspace's set: the base set and the modules the last build built.
+    /// The workspace's set: the base set and the workspace's modules built so far.
     fn set(&self) -> PathBuf {
         self.state.join("set")
     }
