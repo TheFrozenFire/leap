@@ -5,7 +5,8 @@
 # ~/code/leap-scratch/validate-deps), resuming the parts an earlier run into OUT completed with a revision of the same
 # artifact format (artifact-format.py key; OUT/format-key), as any revision of a format reads that format's sets. OUT/deps then holds the sets
 # as the shared data's deps directory does (deps-lib.sh's deps_sets, links to OUT/PART/set), which the guard reads and
-# deps-publish.sh OUT publishes. Exits nonzero unless every part completed.
+# deps-publish.sh OUT publishes. Exits nonzero unless every part completed and every project's build over its set has
+# a usable artifact for each module it imports (deps-usable.py), as a landing publishes all of its format's sets.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 source "$REMOTE_DIR/deps-lib.sh"
@@ -37,6 +38,8 @@ wait
 for p in "${parts[@]}"; do
   [ -e "$out/$p.done" ] || { echo "deps-sets.sh: part $p did not complete; its log: $out/$p.remote.log" >&2; exit 1; }
 done
+unusable=$(deps_sets | python3 -B "$REMOTE_DIR/deps-usable.py" "$out") ||
+  { echo "deps-sets.sh: the projects' builds over these sets would have no usable artifact for:" >&2; echo "$unusable" >&2; exit 1; }
 rm -rf "$out/checkpoints" "$out/deps"
 mkdir "$out/deps"
 deps_sets | while read -r p part; do ln -s "../$part/set" "$out/deps/$p"; done

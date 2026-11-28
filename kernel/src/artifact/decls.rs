@@ -699,6 +699,22 @@ impl BlockReader<'_> {
             declarations.push(self.declaration(input, reader, group, start + i)?);
             i += 1;
         }
+        if group == Group::Partial && input.has_partial_axioms() {
+            // An imported unsafe axiom is forbidden in partial definitions. Recheck blocks
+            // against this view before publishing records from an accepted section.
+            let names: Vec<_> = declarations.iter().map(|d| d.name).collect();
+            let definitions = declarations.into_iter().map(|d| {
+                let Kind::Definition { value, .. } = d.kind else {
+                    unreachable!("partial block member is a definition");
+                };
+                (d, value)
+            }).collect();
+            input.mutual_definitions(definitions)?;
+            for (i, name) in names.into_iter().enumerate() {
+                input.register_artifact_declaration(name, self.directory.display[start + i]);
+            }
+            return Ok(());
+        }
         if group == Group::Inductive {
             if !matches!(declarations[0].kind, Kind::Inductive { .. }) {
                 return Err("kernel artifact inductive block does not start with a former".into());

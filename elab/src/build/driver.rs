@@ -261,7 +261,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     startup_phase("dependency snapshot", &mut phase);
     // The dependencies' environment is their dependency set's.
     let base = set.key();
-    let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout);
+    let partial_axioms = bincode::deserialize(&std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
+        .expect("the set's partial axiom exports");
+    let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout, partial_axioms);
     startup_phase("artifact store", &mut phase);
     let set_data: Vec<super::deps::SetModuleData> = serde_json::from_slice(&std::fs::read(snap.join(SET_DATA)).expect("the set's module data"))
         .expect("the set's module data");
@@ -796,6 +798,8 @@ fn profile_command(module: &str, line: usize, entering: bool) {
 /// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
 /// in the set's order.
 const SET_DATA: &str = "set-data.json";
+/// Sparse export forms from the dependency set, indexed before same-named declarations are merged.
+const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
 
 pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, source: &Path) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
@@ -806,8 +810,28 @@ pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, sourc
         let view = temp.join("view");
         let (export, meta) = set.view(&view);
         startup_phase("cache dependency view", &mut phase);
-        let (mut st, env, modules, table, dups) = crate::ingest::build(&export, temp);
+        let (mut st, env, modules, table, dups, partial_definitions) = crate::ingest::build(&export, temp);
         startup_phase("cache export ingest", &mut phase);
+        let mut partial_axioms = Vec::new();
+        if !partial_definitions.is_empty() {
+            let visibility = std::fs::read_to_string(export.join("visibility.jsonl")).expect("dependency visibility");
+            let mut rows = visibility.lines().enumerate();
+            let mut owner = u32::MAX;
+            let mut form = serde_json::Value::Null;
+            for (module, name) in partial_definitions {
+                if module != owner {
+                    let (_, row) = rows.find(|&(i, _)| i == module as usize).expect("the module's visibility");
+                    form = serde_json::from_str(row).expect("dependency visibility");
+                    owner = module;
+                }
+                let name_json = crate::record::name_json(&st.names, name);
+                if form["axioms"].as_array().is_some_and(|axioms| axioms.contains(&name_json)) {
+                    partial_axioms.push((module, crate::kernel::worker::wire_name(&st.names, name)));
+                }
+            }
+        }
+        std::fs::write(temp.join(SET_PARTIAL_AXIOMS), bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"))
+            .expect("write the set's partial axiom exports");
         let env_names = st.names.len() as u32;
         let info = crate::info::Info::load(&mut st.names, &meta);
         startup_phase("cache metadata ingest", &mut phase);
@@ -839,18 +863,18 @@ fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &
     // The kernel's ABI, as the name of its base for an export says it.
     let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
     let mut placed = Vec::with_capacity(set.modules.len());
-    let mut sections_hash = blake3::Hasher::new();
     for (k, module) in set.modules.iter().enumerate() {
         let a = module.open();
         let (offset, len, hash) = a.place(Section::Kernel).unwrap_or_else(|e| panic!("{}: {e}", a.header.module));
         cx.artifacts.set_kernel(k, hash);
-        sections_hash.update(&hash);
         placed.push(crate::kernel::worker::SectionAt { path: a.path.clone(), offset: offset as u64, len: len as u64, hash });
     }
-    let key = format!("{}-image-{abi}", sections_hash.finalize().to_hex());
+    // The set's identities also bind the import flags and export forms used when checking each section.
+    let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
     let mut lease = super::cache::Lease::acquire(source, &key);
     lease.prepare_snapshot(|staging| {
-        let sections = placed.iter().enumerate().map(|(k, at)| (cx.artifacts.native(k), at.clone())).collect();
+        let modules = cx.e.m.modules.as_ref().expect("the build's modules");
+        let sections = placed.iter().enumerate().map(|(k, at)| (cx.artifacts.native(k, modules), at.clone())).collect();
         let mut kernel = crate::kernel::worker::BuildKernel::start()
             .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
         kernel.write_bootstrap_image(&staging.join("kernel.image"), sections)
@@ -969,7 +993,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     };
     let i0 = crate::instr::count_with_workers();
     if let Some(kernel) = &mut cx.e.m.kernel {
-        if let Err(reason) = kernel.begin_module(cx.artifacts.native(k)) {
+        let modules = cx.e.m.modules.as_ref().expect("the build's modules");
+        if let Err(reason) = kernel.begin_module(cx.artifacts.native(k, modules)) {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
@@ -1442,7 +1467,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     added.extend(unsafe_defs);
     let i0 = crate::instr::count_with_workers();
     // For the kernel the stand-in is the module itself, entered again after the failed build's rollback.
-    let native = cx.artifacts.native(k);
+    let native = cx.artifacts.native(k, meta.modules.as_ref().expect("the build's modules"));
     let section = match (&mut meta.kernel, &cx.unloaded) {
         (Some(kernel), _) => kernel.begin_module(native)
             .and_then(|()| kernel.check(&meta.st, &meta.env, &added))
@@ -1778,15 +1803,17 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
 fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], jsonl: &str, data: &ModuleData,
     region: Option<&lean_rt::region::Compacted>, kernel: (crate::artifact::Hash, Vec<u8>)) -> Result<crate::artifact::Artifact, String> {
     use crate::artifact::Section;
-    let data = serde_json::to_vec(data).expect("module data");
+    let module_data = serde_json::to_vec(data).expect("module data");
     let constants = super::write::Writer::checkpoint(&cx.e.m.st, consts, &cx.e.m.env);
     let header = cx.artifacts.header(k, origin);
-    let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, jsonl.as_bytes()), (Section::Module, &data[..]), (Section::Kernel, &kernel.1[..])];
+    let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, jsonl.as_bytes()), (Section::Module, &module_data[..]), (Section::Kernel, &kernel.1[..])];
     if let Some(region) = region { sections.push((Section::Entries, &region.bytes)); }
     let hash = crate::artifact::store(&cx.artifacts.dir, &header, &cx.artifacts.manifest(k), &sections).map_err(|e| format!("storing the artifact: {e}"))?;
+    let artifact = crate::artifact::Artifact::open(&cx.artifacts.dir, &hash)?;
+    cx.artifacts.record_partial_axioms(k, &cx.e.m.st, consts.iter().copied(), &data.visibility);
     cx.artifacts.set(k, hash, origin);
     cx.artifacts.set_kernel(k, kernel.0);
-    crate::artifact::Artifact::open(&cx.artifacts.dir, &hash)
+    Ok(artifact)
 }
 
 /// The constants the constants `cs` mention, in their types and values.
