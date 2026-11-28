@@ -469,6 +469,25 @@ theorem KExpr.Denotes.wkLevel {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {e : KExpr}
   | quotInd hlu hl _ _ _ _ _ ihα ihr ihβ ihf iha =>
     simp only [Expr.instL, level_wkLevel_mk]
     exact .quotInd hlu (flevel_denotes_wkLevel hl) ihα ihr ihβ ihf iha
+  | @natLit _ _ num ηNat hlu =>
+    rw [show Expr.instL (fun j : Param ℓ => (Level.param j.castSucc : Level (ℓ + 1))) (Expr.natLit ηNat num) =
+      Expr.natLit ηNat num from Expr.natLit_instL _ ηNat num]
+    exact KExpr.Denotes.natLit hlu
+  | @strLit k' _ str ηNat ηList ηChar ηOfNat ηOfList hN hL hC hON hOL =>
+    have hcl : Expr.instL (fun j : Param ℓ => (Level.param j.castSucc : Level (ℓ + 1)))
+        (Expr.strLit ηNat ηList ηChar ηOfNat ηOfList str : Expr ζ ℓ k') =
+        Expr.strLit ηNat ηList ηChar ηOfNat ηOfList str := by
+      unfold Expr.strLit Expr.stringOfList
+      change ((Expr.const ηOfList ![]).app (Expr.charList ηNat ηList ηChar ηOfNat str.toList) : Expr ζ ℓ k'){fun j : Param ℓ => (Level.param j.castSucc : Level (ℓ + 1))} = _
+      rw [Expr.instL_app, Expr.charList_instL]
+      simp [InstLevel.inst, Expr.instL, Fin.fun_vecEmpty]
+    rw [hcl]
+    exact KExpr.Denotes.strLit hN hL hC hON hOL
+  | @proj _ _ _ _ _ η ηU hs _ hi _ _ _ _ _ _ _ hluU hlu hfi hOK _ ihe =>
+    rw [show Expr.instL (fun j : Param ℓ => (Level.param j.castSucc : Level (ℓ + 1)))
+        (canonicalProjTerm E η ηU ⟨_, hs⟩ _ hi _ _ _ _ _) =
+        canonicalProjTerm E η ηU ⟨_, hs⟩ _ hi _ _ _ _ _ from canonicalProjTerm_instL ..]
+    exact .proj hs hi hluU hlu hfi (hOK.instL _) ihe
   | app _ _ ihf iha => exact .app ihf iha
   | lam _ _ iht ihb => exact .lam iht ihb
   | forallE _ _ iht ihb => exact .forallE iht ihb
@@ -507,6 +526,14 @@ theorem KExpr.Denotes.wkLeft {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} (m : Nat)
     exact .quotLift hlu hl₁ hl₂ ihα ihr ihβ ihf ihh iha
   | quotInd hlu hl _ _ _ _ _ ihα ihr ihβ ihf iha =>
     exact .quotInd hlu hl ihα ihr ihβ ihf iha
+  | natLit hlu =>
+    simpa only [Expr.natLit_rename] using KExpr.Denotes.natLit hlu
+  | strLit hN hL hC hON hOL =>
+    simpa only [Expr.strLit, Expr.stringOfList, Expr.rename, Expr.charList_rename, Fin.fun_vecEmpty] using
+      KExpr.Denotes.strLit hN hL hC hON hOL
+  | proj hs hi hluU hlu hfi hOK _ ihe =>
+    rw [canonicalProjTerm_rename]
+    exact .proj hs hi hluU hlu hfi hOK ihe
   | app _ _ ihf iha => exact .app ihf iha
   | @lam k _ _ _ _ _ _ iht ihb =>
     have hren : Ren.lift (Fin.natAdd (m := k) m) = Fin.natAdd (m := k + 1) m := by
@@ -860,5 +887,212 @@ theorem allMotiveType_inr_eq_motiveType {ζ : Sigs} (E : Env ζ) {ℓ n : Nat} {
   exact eq_of_heq (by
     change Tele.foldr Expr.forallE _ _ ≍ Tele.foldr Expr.forallE _ _
     exact congr(Tele.foldr (b := $(by omega)) $rfl $hbody $htele_heq))
+
+/-! ### Denotation specs for `kRecFieldTypeExpr` (base) and `kProjMotiveBody` -/
+
+theorem kRecFieldTypeExpr_denotes_base {ζ : Sigs} {E : Env ζ} {pos : Nat} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {kI : KInductive}
+    {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
+    (hlu : ζ.lookup pos = some ⟨.inductive ι, η⟩)
+    (hden : KInductive.Denotes E η kI (E.get η).block)
+    (r : Fin (ι.ctors s c).nrecFields) :
+    KExpr.Denotes E ι.nlevels (ι.nparams + (ι.ctors s c).nfields)
+      (kRecFieldTypeExpr pos kI (ι.ctors s c).nfields
+        (((kI.ctors[s.val]'(hden.ctorsSize.symm ▸ s.isLt))[c.val]'(
+          (hden.ctorsRow s).symm ▸ c.isLt)).recursive[r.val]'(
+          ((hden.ctors s c).recursiveSize).symm ▸ r.isLt)))
+      (recFieldBaseType E η s c r) := by
+  obtain ⟨e', hde', heq⟩ := kRecFieldTypeExpr_spec hlu hden r Level.param
+    (fun p => .var (p.castAdd (ι.ctors s c).nfields))
+    (fun f => .var (f.natAdd ι.nparams))
+  have hsub : (Fin.append
+      (fun p : Fin ι.nparams => (Expr.var (p.castAdd (ι.ctors s c).nfields) : Expr ζ ι.nlevels (ι.nparams + (ι.ctors s c).nfields)))
+      (fun f : Fin (ι.ctors s c).nfields => .var (f.natAdd ι.nparams))) = Subst.id := by
+    funext v; cases v using Fin.addCases with
+    | left p => simp [Subst.id]
+    | right f => simp [Subst.id]
+  have hrec : ((E.get η).block.ctors s c).recursiveFieldExpr (E.get η).block η Level.param
+      (fun p => .var (p.castAdd (ι.ctors s c).nfields))
+      (fun f => .var (f.natAdd ι.nparams)) r = recFieldBaseType E η s c r := by
+    simp [Ctor.recursiveFieldExpr, recFieldBaseType, hsub]
+  rw [Expr.instL_param, hsub, Expr.subst_id, hrec] at heq
+  exact heq ▸ hde'
+
+/-- Soundness of `kProjMotiveBody`: given `GenericProjOK` for all mentioned earlier ordinary
+fields, `kProjMotiveBody` denotes `canonicalProjMotive ... Subst.id fieldIdx`. -/
+theorem kProjMotiveBody_denotes {ζ : Sigs} {E : Env ζ} {ℓ punitPos pos : Nat} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {ηU : Head ζ (.inductive PUnit.sig)}
+    {kI : KInductive} {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
+    {hi : IsEmpty (Fin (ι.nindices s))}
+    {fls : Array FLevel} {rls : Fin ι.nlevels → RawLevel ℓ}
+    {fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields}
+    {kc : KCtor} {mb : KExpr}
+    (hluU : ζ.lookup punitPos = some ⟨.inductive PUnit.sig, ηU⟩)
+    (hlu : ζ.lookup pos = some ⟨.inductive ι, η⟩)
+    (hden : KInductive.Denotes E η kI (E.get η).block)
+    (hkc : kc = (kI.ctors[s.val]'(hden.ctorsSize.symm ▸ s.isLt))[c.val]'((hden.ctorsRow s).symm ▸ c.isLt))
+    (hls : fls.size = ι.nlevels)
+    (hdls : ∀ j : Fin ι.nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j))
+    (hmb : kProjMotiveBody punitPos pos s.val kI kc fls (Sum.map Fin.val Fin.val fieldIdx) = some mb)
+    (hearlier : match fieldIdx with
+      | .inl f =>
+        ∀ (j : Fin (ι.ctors s c).nfields) (_ : j.val < f.val),
+          ((((E.get η).block.ctors s c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
+          GenericProjOK E η ηU s c hi (fun k => (⟦rls k⟧ : Level ℓ))
+            (((E.get η).block.ctors s c).ordinary j).level{fun k => (⟦rls k⟧ : Level ℓ)} (.inl j)
+      | .inr r =>
+        ∀ (j : Fin (ι.ctors s c).nfields),
+          ((recFieldBaseType E η s c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
+          GenericProjOK E η ηU s c hi (fun k => (⟦rls k⟧ : Level ℓ))
+            (((E.get η).block.ctors s c).ordinary j).level{fun k => (⟦rls k⟧ : Level ℓ)} (.inl j)) :
+    KExpr.Denotes E ℓ (ι.nparams + 1) mb
+      (canonicalProjMotive E η ηU s c hi (fun k => (⟦rls k⟧ : Level ℓ)) Subst.id fieldIdx) := by
+  subst hkc
+  have hnp : kI.params.size = ι.nparams := by have := hden.params.size; omega
+  have hcden := hden.ctors s c
+  set kc := ((kI.ctors[s.val]'(hden.ctorsSize.symm ▸ s.isLt))[c.val]'((hden.ctorsRow s).symm ▸ c.isLt))
+  have hvarLast : KExpr.Denotes E ℓ (ι.nparams + 1) (.bvar 0) (.var (Fin.last ι.nparams)) := by
+    have hfin : (Fin.last ι.nparams : Var (ι.nparams + 1)) = ⟨ι.nparams + 1 - 1 - 0, by omega⟩ :=
+      Fin.ext (by simp)
+    rw [hfin]; exact .bvar (by omega)
+  have hpsDen : ∀ p : Fin ι.nparams,
+      KExpr.Denotes E ℓ (ι.nparams + 1) (.bvar (kI.params.size - p.val))
+        ((Subst.id : Subst ζ ℓ ι.nparams ι.nparams) p).wk := by
+    intro p
+    have hwk : ((Subst.id : Subst ζ ℓ ι.nparams ι.nparams) p).wk =
+        .var ⟨ι.nparams + 1 - 1 - (kI.params.size - p.val), by omega⟩ := by
+      simp only [Subst.id, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom]
+      congr 1; apply Fin.ext; simp; omega
+    rw [hwk]; exact .bvar (by omega)
+  cases fieldIdx with
+  | inl f =>
+    have hf_lt : f.val < kc.ordinary.size := by rw [hcden.ordinarySize]; exact f.isLt
+    simp only [kProjMotiveBody, Sum.map_inl, Array.getElem?_eq_getElem hf_lt, Option.map_some,
+      Option.bind_some] at hmb
+    split at hmb
+    · cases hmb
+    · rename_i hnoProj
+      simp only [Bool.not_eq_true', Option.some.injEq] at hnoProj hmb
+      have hnoProj' : kc.ordinary[f.val].type.noProj = true := Bool.eq_true_of_not_eq_false hnoProj
+      subst hmb
+      have hfdDen : KExpr.Denotes E ι.nlevels (ι.nparams + f.val)
+          kc.ordinary[f.val].type (((E.get η).block.ctors s c).ordinary f).type :=
+        (hcden.ordinary f).type
+      have hsubSz : ((Array.ofFn fun p : Fin kI.params.size => KExpr.bvar (kI.params.size - p.val)) ++
+          (Array.ofFn fun j : Fin f.val =>
+            if kc.ordinary[f.val].type.mentions (f.val - 1 - j.val) then
+              KExpr.proj punitPos pos s.val (.inl j.val) (.bvar 0)
+            else .bvar 0)).size = ι.nparams + f.val := by
+        simp [hnp]
+      have hsubDen : ∀ i : Fin (ι.nparams + f.val),
+          KExpr.Denotes E ℓ (ι.nparams + 1)
+            (((Array.ofFn fun p : Fin kI.params.size => KExpr.bvar (kI.params.size - p.val)) ++
+              (Array.ofFn fun j : Fin f.val =>
+                if kc.ordinary[f.val].type.mentions (f.val - 1 - j.val) then
+                  KExpr.proj punitPos pos s.val (.inl j.val) (.bvar 0)
+                else .bvar 0))[i.val]'(by omega))
+            (Fin.append (fun p => ((Subst.id : Subst ζ ℓ ι.nparams ι.nparams) p).wk)
+              (fun j : Fin f.val =>
+                if (((E.get η).block.ctors s c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ then
+                  canonicalProjTerm E η ηU s c hi (fun k => (⟦rls k⟧ : Level ℓ))
+                    (((E.get η).block.ctors s c).ordinary ⟨j.val, by omega⟩).level{fun k => (⟦rls k⟧ : Level ℓ)}
+                    (fun p => ((Subst.id : Subst ζ ℓ ι.nparams ι.nparams) p).wk)
+                    (.inl ⟨j.val, by omega⟩) (.var (Fin.last ι.nparams))
+                else .var (Fin.last ι.nparams)) i) := by
+        intro i
+        cases i using Fin.addCases with
+        | left p =>
+          have hlt : p.val < (Array.ofFn fun p : Fin kI.params.size => KExpr.bvar (kI.params.size - p.val)).size := by
+            simp [hnp]
+          simp only [Fin.append_left, Fin.val_castAdd, Array.getElem_append_left hlt, Array.getElem_ofFn]
+          exact hpsDen p
+        | right j =>
+          have hge : (Array.ofFn fun p : Fin kI.params.size => KExpr.bvar (kI.params.size - p.val)).size ≤
+              ι.nparams + j.val := by simp [hnp]
+          simp only [Fin.append_right, Fin.val_natAdd]
+          rw [Array.getElem_append_right hge]
+          simp only [Array.size_ofFn, hnp, Nat.add_sub_cancel_left, Array.getElem_ofFn]
+          have hmentEq : kc.ordinary[f.val].type.mentions (f.val - 1 - j.val) =
+              (((E.get η).block.ctors s c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ := by
+            have hm := KExpr.mentions_denotes hnoProj' hfdDen (show f.val - 1 - j.val < ι.nparams + f.val by omega)
+            have hfin : (⟨ι.nparams + f.val - 1 - (f.val - 1 - j.val), by omega⟩ : Var (ι.nparams + f.val)) =
+                ⟨ι.nparams + j.val, by omega⟩ := Fin.ext (by simp; omega)
+            rwa [hfin] at hm
+          rw [hmentEq]
+          split
+          · rename_i hment
+            exact .proj s.isLt hi hluU hlu rfl (hearlier ⟨j.val, by omega⟩ j.isLt hment) hvarLast
+          · exact hvarLast
+      have hres := KExpr.instSubst_denotes hls hdls hsubSz hsubDen (c := 0) hfdDen
+      rw [canonicalProjMotive, canonicalOrdProjMotive]
+      simpa only [canonicalProjTerm, canonicalProjMotive, Subst.liftN, InstLevel.inst, Nat.add_zero] using hres
+  | inr r =>
+    have hr_lt : r.val < kc.recursive.size := by rw [hcden.recursiveSize]; exact r.isLt
+    simp only [kProjMotiveBody, Sum.map_inr, Array.getElem?_eq_getElem hr_lt, Option.map_some,
+      Option.bind_some] at hmb
+    split at hmb
+    · cases hmb
+    · rename_i hnoProj
+      simp only [Bool.not_eq_true', Option.some.injEq] at hnoProj hmb
+      have hnoProj' : (kRecFieldTypeExpr pos kI kc.ordinary.size kc.recursive[r.val]).noProj = true :=
+        Bool.eq_true_of_not_eq_false hnoProj
+      subst hmb
+      have hordSz : kc.ordinary.size = (ι.ctors s c).nfields := hcden.ordinarySize
+      have hbaseDen : KExpr.Denotes E ι.nlevels (ι.nparams + (ι.ctors s c).nfields)
+          (kRecFieldTypeExpr pos kI kc.ordinary.size kc.recursive[r.val])
+          (recFieldBaseType E η s c r) := by
+        rw [hordSz]
+        exact kRecFieldTypeExpr_denotes_base hlu hden r
+      have hsubSz : ((Array.ofFn fun p : Fin kI.params.size => KExpr.bvar (kI.params.size - p.val)) ++
+          (Array.ofFn fun j : Fin kc.ordinary.size =>
+            if (kRecFieldTypeExpr pos kI kc.ordinary.size kc.recursive[r.val]).mentions (kc.ordinary.size - 1 - j.val) then
+              KExpr.proj punitPos pos s.val (.inl j.val) (.bvar 0)
+            else .bvar 0)).size = ι.nparams + (ι.ctors s c).nfields := by
+        simp [hnp, hordSz]
+      have hsubDen : ∀ i : Fin (ι.nparams + (ι.ctors s c).nfields),
+          KExpr.Denotes E ℓ (ι.nparams + 1)
+            (((Array.ofFn fun p : Fin kI.params.size => KExpr.bvar (kI.params.size - p.val)) ++
+              (Array.ofFn fun j : Fin kc.ordinary.size =>
+                if (kRecFieldTypeExpr pos kI kc.ordinary.size kc.recursive[r.val]).mentions (kc.ordinary.size - 1 - j.val) then
+                  KExpr.proj punitPos pos s.val (.inl j.val) (.bvar 0)
+                else .bvar 0))[i.val]'(by omega))
+            (Fin.append (fun p => ((Subst.id : Subst ζ ℓ ι.nparams ι.nparams) p).wk)
+              (fun j : Fin (ι.ctors s c).nfields =>
+                if (recFieldBaseType E η s c r).mentions ⟨ι.nparams + j.val, by omega⟩ then
+                  canonicalProjTerm E η ηU s c hi (fun k => (⟦rls k⟧ : Level ℓ))
+                    (((E.get η).block.ctors s c).ordinary j).level{fun k => (⟦rls k⟧ : Level ℓ)}
+                    (fun p => ((Subst.id : Subst ζ ℓ ι.nparams ι.nparams) p).wk)
+                    (.inl j) (.var (Fin.last ι.nparams))
+                else .var (Fin.last ι.nparams)) i) := by
+        intro i
+        cases i using Fin.addCases with
+        | left p =>
+          have hlt : p.val < (Array.ofFn fun p : Fin kI.params.size => KExpr.bvar (kI.params.size - p.val)).size := by
+            simp [hnp]
+          simp only [Fin.append_left, Fin.val_castAdd, Array.getElem_append_left hlt, Array.getElem_ofFn]
+          exact hpsDen p
+        | right j =>
+          have hge : (Array.ofFn fun p : Fin kI.params.size => KExpr.bvar (kI.params.size - p.val)).size ≤
+              ι.nparams + j.val := by simp [hnp]
+          simp only [Fin.append_right, Fin.val_natAdd]
+          rw [Array.getElem_append_right hge]
+          simp only [Array.size_ofFn, hnp, Nat.add_sub_cancel_left, Array.getElem_ofFn]
+          have hmentEq : (kRecFieldTypeExpr pos kI kc.ordinary.size kc.recursive[r.val]).mentions
+              (kc.ordinary.size - 1 - j.val) =
+              (recFieldBaseType E η s c r).mentions ⟨ι.nparams + j.val, by omega⟩ := by
+            have hm := KExpr.mentions_denotes hnoProj' hbaseDen
+              (show kc.ordinary.size - 1 - j.val < ι.nparams + (ι.ctors s c).nfields by omega)
+            have hfin : (⟨ι.nparams + (ι.ctors s c).nfields - 1 - (kc.ordinary.size - 1 - j.val), by omega⟩ :
+                Var (ι.nparams + (ι.ctors s c).nfields)) = ⟨ι.nparams + j.val, by omega⟩ :=
+              Fin.ext (by simp; omega)
+            rwa [hfin] at hm
+          rw [hmentEq]
+          split
+          · rename_i hment
+            exact .proj s.isLt hi hluU hlu rfl (hearlier j hment) hvarLast
+          · exact hvarLast
+      have hres := KExpr.instSubst_denotes hls hdls hsubSz hsubDen (c := 0) hbaseDen
+      rw [canonicalProjMotive, canonicalRecProjMotive]
+      simpa only [canonicalProjTerm, canonicalProjMotive, Subst.liftN, InstLevel.inst, Nat.add_zero] using hres
 
 end Metalean.Checker.Value

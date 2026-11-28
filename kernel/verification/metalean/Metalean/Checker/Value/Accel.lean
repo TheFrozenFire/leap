@@ -9,6 +9,7 @@ public import Metalean.Checker.Value.Syntax
 public import Metalean.Checker.Value.Projection
 public import Metalean.Checker.Acceleration.Operations
 public import Metalean.Checker.Fast.Acceleration.Operations
+import Metalean.Typing.Map
 
 /-!
 # Accelerated Primitives and Internal `PUnit` Metadata (`KAccel`)
@@ -32,12 +33,8 @@ namespace Metalean.Checker.Value
 open Metalean.Checker.Acceleration (NatOpEq BoolOpEq)
 
 /-- Positions and result type needed to type and elaborate `String` literals via `Expr.strLit`. -/
-structure KStrPos where
-  natPos : Nat
-  listPos : Nat
-  charPos : Nat
-  charOfNatPos : Nat
-  stringOfListPos : Nat
+structure KStrAccel where
+  pos : KStrPos
   stringType : KExpr
   deriving Inhabited
 
@@ -46,7 +43,7 @@ structure KAccel where
   punitPos? : Option Nat := none
   natPos? : Option Nat := none
   boolPos? : Option Nat := none
-  strPos? : Option KStrPos := none
+  strPos? : Option KStrAccel := none
   addPos? : Option Nat := none
   subPos? : Option Nat := none
   mulPos? : Option Nat := none
@@ -63,24 +60,24 @@ structure KAccel where
   shrPos? : Option Nat := none
   deriving Inhabited
 
-/-- Semantic validity of `KStrPos` in a logical environment `E`. -/
-inductive KStrPos.Valid {ζ : Sigs} (E : Env ζ) (sp : KStrPos) : Prop where
+/-- Semantic validity of `KStrAccel` in a logical environment `E`. -/
+inductive KStrAccel.Valid {ζ : Sigs} (E : Env ζ) (sa : KStrAccel) : Prop where
   | mk
       (ηNat : Head ζ (.inductive Nat.sig))
-      (hNat : ζ.lookup sp.natPos = some ⟨.inductive Nat.sig, ηNat⟩)
+      (hNat : ζ.lookup sa.pos.natPos = some ⟨.inductive Nat.sig, ηNat⟩)
       (ηList : Head ζ (.inductive List.sig))
-      (hList : ζ.lookup sp.listPos = some ⟨.inductive List.sig, ηList⟩)
+      (hList : ζ.lookup sa.pos.listPos = some ⟨.inductive List.sig, ηList⟩)
       (hListBlock : (E.get ηList).block = List.block)
       (ηChar : Head ζ (.inductive Char.sig))
-      (hChar : ζ.lookup sp.charPos = some ⟨.inductive Char.sig, ηChar⟩)
+      (hChar : ζ.lookup sa.pos.charPos = some ⟨.inductive Char.sig, ηChar⟩)
       (hCharLevel : (E.get ηChar).block.level = .succ .zero)
       (ηOfNat : Head ζ (.const .def 0))
-      (hOfNat : ζ.lookup sp.charOfNatPos = some ⟨.const .def 0, ηOfNat⟩)
+      (hOfNat : ζ.lookup sa.pos.charOfNatPos = some ⟨.const .def 0, ηOfNat⟩)
       (hOfNatTy : E[.nil] ⊢ (.const ηOfNat ![] : Expr ζ 0 0) : .forallE (.nat ηNat) (.char ηChar))
       (ηOfList : Head ζ (.const .def 0))
-      (hOfList : ζ.lookup sp.stringOfListPos = some ⟨.const .def 0, ηOfList⟩)
+      (hOfList : ζ.lookup sa.pos.stringOfListPos = some ⟨.const .def 0, ηOfList⟩)
       (strTy : Expr ζ 0 0)
-      (hStrTyDen : KExpr.Denotes E 0 0 sp.stringType strTy)
+      (hStrTyDen : KExpr.Denotes E 0 0 sa.stringType strTy)
       (strLevel : Level 0)
       (hStrTySort : E[.nil] ⊢ strTy : .sort strLevel)
       (hOfListTy : E[.nil] ⊢ (.const ηOfList ![] : Expr ζ 0 0) :
@@ -144,13 +141,22 @@ private theorem kExpr_denotes_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ 
     exact .quotLift (Env.lookup_map pre hlu) hl₁ hl₂ ihα ihr ihβ ihf ihh iha
   | quotInd hlu hl _ _ _ _ _ ihα ihr ihβ ihf iha =>
     exact .quotInd (Env.lookup_map pre hlu) hl ihα ihr ihβ ihf iha
+  | natLit hlu =>
+    simpa only [Expr.natLit_map] using KExpr.Denotes.natLit (Env.lookup_map pre hlu)
+  | strLit hN hL hC hON hOL =>
+    simpa only [Expr.strLit, Expr.stringOfList, Expr.map, Expr.charList_map, Fin.fun_vecEmpty] using
+      KExpr.Denotes.strLit (Env.lookup_map pre hN) (Env.lookup_map pre hL) (Env.lookup_map pre hC)
+        (Env.lookup_map pre hON) (Env.lookup_map pre hOL)
+  | proj hs hi hluU hlu hfi hOK _ ihe =>
+    rw [canonicalProjTerm_map pre]
+    exact .proj hs hi (Env.lookup_map pre hluU) (Env.lookup_map pre hlu) hfi (hOK.map pre) ihe
   | app _ _ ihf iha => exact .app ihf iha
   | lam _ _ iht ihb => exact .lam iht ihb
   | forallE _ _ iht ihb => exact .forallE iht ihb
   | letE _ _ _ iht ihv ihb => exact .letE iht ihv ihb
 
-theorem KStrPos.Valid.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
-    (pre : E₁.as ⟶ E₂.as) {sp : KStrPos} (hv : sp.Valid E₁) : sp.Valid E₂ := by
+theorem KStrAccel.Valid.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    (pre : E₁.as ⟶ E₂.as) {sa : KStrAccel} (hv : sa.Valid E₁) : sa.Valid E₂ := by
   obtain ⟨ηNat, hNat, ηList, hList, hListBlock, ηChar, hChar, hCharLevel,
     ηOfNat, hOfNat, hOfNatTy, ηOfList, hOfList, strTy, hStrTyDen, strLevel, hStrTySort, hOfListTy⟩ := hv
   refine .mk (ηNat.map pre.sigs) (Env.lookup_map pre hNat)
@@ -284,6 +290,95 @@ theorem KAccel.Valid.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ�
   xor := h.xor.map pre
   shl := h.shl.map pre
   shr := h.shr.map pre
+
+/-- Pure expansion of a `String` literal into its underlying `String.ofList (List.cons ...)` `KExpr`. -/
+def KStrPos.expandCharList (sp : KStrPos) : List Char → KExpr
+  | [] => .ctor sp.listPos 0 0 #[.zero] #[.ind sp.charPos 0 #[] #[] #[]] #[] #[]
+  | c :: cs =>
+    .ctor sp.listPos 0 1 #[.zero] #[.ind sp.charPos 0 #[] #[] #[]]
+      #[.app (.const sp.charOfNatPos #[]) (.natLit sp.natPos c.toNat)]
+      #[sp.expandCharList cs]
+
+/-- Pure expansion of a `String` literal into `String.ofList [Char.ofNat c₁, ...]`. -/
+def KStrPos.expand (sp : KStrPos) (str : String) : KExpr :=
+  .app (.const sp.stringOfListPos #[]) (sp.expandCharList str.toList)
+
+theorem KStrPos.expandCharList_denotes {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {sp : KStrPos}
+    {ηNat : Head ζ (.inductive Nat.sig)}
+    {ηList : Head ζ (.inductive List.sig)}
+    {ηChar : Head ζ (.inductive Char.sig)}
+    {ηOfNat : Head ζ (.const .def 0)}
+    (hNat : ζ.lookup sp.natPos = some ⟨.inductive Nat.sig, ηNat⟩)
+    (hList : ζ.lookup sp.listPos = some ⟨.inductive List.sig, ηList⟩)
+    (hChar : ζ.lookup sp.charPos = some ⟨.inductive Char.sig, ηChar⟩)
+    (hOfNat : ζ.lookup sp.charOfNatPos = some ⟨.const .def 0, ηOfNat⟩)
+    (cs : List Char) :
+    KExpr.Denotes E ℓ k (sp.expandCharList cs) (Expr.charList ηNat ηList ηChar ηOfNat cs) := by
+  have hcharDen : KExpr.Denotes E ℓ k (.ind sp.charPos 0 #[] #[] #[]) (Expr.char ηChar) := by
+    have := KExpr.Denotes.ind (E := E) (ℓ := ℓ) (k := k) (s := 0) (fls := #[]) (fps := #[]) (fis := #[])
+      (rls := ![]) (ps' := ![]) (is' := ![]) (by decide) hChar rfl (fun j => j.elim0) rfl (fun p => p.elim0)
+      rfl (fun i => i.elim0)
+    simpa [Expr.char, Fin.fun_vecEmpty] using this
+  induction cs with
+  | nil =>
+    rw [Expr.charList_nil]
+    have h := KExpr.Denotes.ctor (E := E) (ℓ := ℓ) (k := k) (ι := List.sig) (s := 0) (c := 0)
+      (fls := #[.zero]) (fps := #[.ind sp.charPos 0 #[] #[] #[]]) (ffds := #[]) (frecFds := #[])
+      (rls := fun _ => .zero) (ps' := ![Expr.char ηChar]) (fds' := ![]) (recFds' := ![])
+      (by decide) (by decide) hList rfl
+      (fun j => match j with | ⟨0, _⟩ => .zero)
+      rfl (fun p => match p with | ⟨0, _⟩ => hcharDen)
+      rfl (fun f => f.elim0) rfl (fun r => r.elim0)
+    have hlv : (fun _ : Fin List.sig.nlevels => (⟦RawLevel.zero⟧ : Level ℓ)) = ![Level.zero] := by
+      funext ⟨j, hj⟩; match j, hj with | 0, _ => rfl
+    simpa [expandCharList, Expr.char, hlv] using h
+  | cons c cs ih =>
+    rw [Expr.charList_cons]
+    have hofNat : KExpr.Denotes E ℓ k (.const sp.charOfNatPos #[]) (.const ηOfNat ![]) := by
+      have := KExpr.Denotes.const (E := E) (ℓ := ℓ) (k := k) (fls := #[]) (rls := ![])
+        hOfNat rfl (fun j => j.elim0)
+      simpa [Fin.fun_vecEmpty] using this
+    have h := KExpr.Denotes.ctor (E := E) (ℓ := ℓ) (k := k) (ι := List.sig) (s := 0) (c := 1)
+      (fls := #[.zero]) (fps := #[.ind sp.charPos 0 #[] #[] #[]])
+      (ffds := #[.app (.const sp.charOfNatPos #[]) (.natLit sp.natPos c.toNat)])
+      (frecFds := #[sp.expandCharList cs])
+      (rls := fun _ => .zero) (ps' := ![Expr.char ηChar])
+      (fds' := ![.app (.const ηOfNat ![]) (Expr.natLit ηNat c.toNat)])
+      (recFds' := ![Expr.charList ηNat ηList ηChar ηOfNat cs])
+      (by decide) (by decide) hList rfl
+      (fun j => match j with | ⟨0, _⟩ => .zero)
+      rfl (fun p => match p with | ⟨0, _⟩ => hcharDen)
+      rfl (fun f => match f with | ⟨0, _⟩ => .app hofNat (.natLit hNat))
+      rfl (fun r => match r with | ⟨0, _⟩ => ih)
+    have hlv : (fun _ : Fin List.sig.nlevels => (⟦RawLevel.zero⟧ : Level ℓ)) = ![Level.zero] := by
+      funext ⟨j, hj⟩; match j, hj with | 0, _ => rfl
+    simpa [expandCharList, Expr.char, hlv] using h
+
+theorem KStrPos.expand_denotes {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {sp : KStrPos}
+    {ηNat : Head ζ (.inductive Nat.sig)}
+    {ηList : Head ζ (.inductive List.sig)}
+    {ηChar : Head ζ (.inductive Char.sig)}
+    {ηOfNat ηOfList : Head ζ (.const .def 0)}
+    (hNat : ζ.lookup sp.natPos = some ⟨.inductive Nat.sig, ηNat⟩)
+    (hList : ζ.lookup sp.listPos = some ⟨.inductive List.sig, ηList⟩)
+    (hChar : ζ.lookup sp.charPos = some ⟨.inductive Char.sig, ηChar⟩)
+    (hOfNat : ζ.lookup sp.charOfNatPos = some ⟨.const .def 0, ηOfNat⟩)
+    (hOfList : ζ.lookup sp.stringOfListPos = some ⟨.const .def 0, ηOfList⟩)
+    (str : String) :
+    KExpr.Denotes E ℓ k (sp.expand str) (Expr.strLit ηNat ηList ηChar ηOfNat ηOfList str) := by
+  have hofList : KExpr.Denotes E ℓ k (.const sp.stringOfListPos #[]) (.const ηOfList ![]) := by
+    have := KExpr.Denotes.const (E := E) (ℓ := ℓ) (k := k) (fls := #[]) (rls := ![])
+      hOfList rfl (fun j => j.elim0)
+    simpa [Fin.fun_vecEmpty] using this
+  exact .app hofList (sp.expandCharList_denotes hNat hList hChar hOfNat str.toList)
+
+/-- Fast O(1) check whether `pos` is one of the 14 recognized accelerated binary `Nat` ops. -/
+def KAccel.isBinOp (ka : KAccel) (pos : Nat) : Bool :=
+  ka.addPos? == some pos || ka.subPos? == some pos || ka.mulPos? == some pos ||
+  ka.powPos? == some pos || ka.beqPos? == some pos || ka.blePos? == some pos ||
+  ka.divPos? == some pos || ka.modPos? == some pos || ka.gcdPos? == some pos ||
+  ka.landPos? == some pos || ka.lorPos? == some pos || ka.xorPos? == some pos ||
+  ka.shlPos? == some pos || ka.shrPos? == some pos
 
 /-- Pure binary `Nat` operation evaluator for `whnfM`: returns `some (inl (natPos, res))`
 for a `Nat → Nat → Nat` op, or `some (inr (boolPos, res))` for `Nat.beq` / `Nat.ble`. -/

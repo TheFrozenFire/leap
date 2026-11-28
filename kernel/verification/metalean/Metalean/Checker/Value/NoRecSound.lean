@@ -86,6 +86,139 @@ theorem KTele.Denotes.snoc {ζ : Sigs} {E : Env ζ} {ℓ a b : Nat}
         intro m hm h1 h2 h; subst hm; rw [Ctx.entry_snoc_self]; exact h
       exact hcast (by omega) _ _ ht
 
+/-! ### Non-inductive `noProj` lemmas for `NoRec` -/
+
+theorem noRecInferWhnf_noProj {kE₀ : KEnv} {kI : KInductive} {ℓ fuel : Nat}
+    {ctx : Array KExpr} {e w ty : KExpr}
+    (h : noRecInferWhnf kE₀ kI ℓ fuel ctx e = some (w, ty)) :
+    e.noProj = true ∧ w.noProj = true ∧ ty.noProj = true := by
+  cases fuel with
+  | zero => simp [noRecInferWhnf] at h
+  | succ fuel =>
+    simp only [noRecInferWhnf, Bind.bind, Option.bind_eq_some_iff] at h
+    obtain ⟨_, h1, ⟨w', ty'⟩, _, _, h2, h3⟩ := h
+    simp only [guard, pure, Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h1 h2 h3
+    obtain ⟨rfl, rfl⟩ := h3
+    simp only [Bool.and_eq_true] at h2
+    exact ⟨h1.1, h2.1.1, h2.1.2⟩
+
+theorem noRecWhnfAt_noProj {kE₀ : KEnv} {kI : KInductive} {ℓ fuel : Nat}
+    {ctx : Array KExpr} {e ty w : KExpr}
+    (h : noRecWhnfAt kE₀ kI ℓ fuel ctx e ty = some w) :
+    e.noProj = true ∧ ty.noProj = true ∧ w.noProj = true := by
+  cases fuel with
+  | zero => simp [noRecWhnfAt] at h
+  | succ fuel =>
+    simp only [noRecWhnfAt, Bind.bind, Option.bind_eq_some_iff] at h
+    obtain ⟨_, h1, ⟨w', ty'⟩, hi, _, _, h3⟩ := h
+    simp only [guard, pure, Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true] at h1 h3
+    subst h3
+    exact ⟨h1.1.1, h1.1.2, (noRecInferWhnf_noProj hi).2.1⟩
+
+theorem noRecWhnfType_noProj {kE₀ : KEnv} {kI : KInductive} {ℓ fuel : Nat}
+    {ctx : Array KExpr} {t w : KExpr} {fl : FLevel}
+    (h : noRecWhnfType kE₀ kI ℓ fuel ctx t = some (w, fl)) :
+    t.noProj = true ∧ w.noProj = true := by
+  cases fuel with
+  | zero => simp [noRecWhnfType] at h
+  | succ fuel =>
+    simp only [noRecWhnfType, Bind.bind, Option.bind_eq_some_iff] at h
+    obtain ⟨_, h1, ⟨w', ty'⟩, hi, hrest⟩ := h
+    simp only [guard, pure, Option.ite_none_right_eq_some] at h1
+    have hw' := (noRecInferWhnf_noProj hi).2.1
+    cases ty' with
+    | sort u =>
+      simp only [pure, Option.some.injEq, Prod.mk.injEq] at hrest
+      obtain ⟨rfl, _⟩ := hrest
+      exact ⟨h1.1, hw'⟩
+    | _ =>
+      simp only [Option.bind_eq_some_iff] at hrest
+      obtain ⟨⟨wty, _⟩, _, hrest2⟩ := hrest
+      cases wty with
+      | sort u =>
+        simp only [pure, Option.some.injEq, Prod.mk.injEq] at hrest2
+        obtain ⟨rfl, _⟩ := hrest2
+        exact ⟨h1.1, hw'⟩
+      | _ => cases hrest2
+
+theorem noRecCheck_noProj {kE₀ : KEnv} {kI : KInductive} {ℓ fuel : Nat}
+    {ctx : Array KExpr} {e ty : KExpr}
+    (h : noRecCheck kE₀ kI ℓ fuel ctx e ty = true) :
+    e.noProj = true ∧ ty.noProj = true := by
+  cases fuel with
+  | zero => simp [noRecCheck] at h
+  | succ fuel =>
+    simp only [noRecCheck, Bool.and_eq_true] at h
+    exact ⟨h.1.1, h.1.2⟩
+
+theorem noRecConvAt_noProj {kE₀ : KEnv} {kI : KInductive} {ℓ fuel : Nat}
+    {ctx : Array KExpr} {e₁ e₂ ty : KExpr}
+    (h : noRecConvAt kE₀ kI ℓ fuel ctx e₁ e₂ ty = true) :
+    e₁.noProj = true ∧ e₂.noProj = true ∧ ty.noProj = true := by
+  cases fuel with
+  | zero => simp [noRecConvAt] at h
+  | succ fuel =>
+    simp only [noRecConvAt, Bool.and_eq_true] at h
+    exact ⟨h.1.1.1, h.1.1.2, h.1.2⟩
+
+theorem noRecConvType_noProj {kE₀ : KEnv} {kI : KInductive} {ℓ fuel : Nat}
+    {ctx : Array KExpr} {t₁ t₂ : KExpr}
+    (h : noRecConvType kE₀ kI ℓ fuel ctx t₁ t₂ = true) :
+    t₁.noProj = true ∧ t₂.noProj = true := by
+  cases fuel with
+  | zero => simp [noRecConvType] at h
+  | succ fuel =>
+    simp only [noRecConvType, Bool.and_eq_true] at h
+    exact ⟨h.1.1, h.1.2⟩
+
+theorem noRecCheckTeleArgs_noProj {kE₀ : KEnv} {kI : KInductive} {ℓ fuel : Nat}
+    {ctx : Array KExpr} {fls : Array FLevel} {prefixArgs tele args : Array KExpr}
+    (h : noRecCheckTeleArgs kE₀ kI ℓ fuel ctx fls prefixArgs tele args = true)
+    (i : Nat) (hi : i < args.size) :
+    args[i].noProj = true := by
+  cases fuel with
+  | zero => simp [noRecCheckTeleArgs] at h
+  | succ fuel =>
+    simp only [noRecCheckTeleArgs, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at h
+    have hiT : i < tele.size := h.1 ▸ hi
+    have hstep := h.2 i hiT
+    simp only [hiT, ↓reduceDIte, Array.getElem?_eq_getElem hi, Option.getD_some] at hstep
+    exact (noRecCheck_noProj hstep).1
+
+theorem noRecConvTeleArgs_noProj {kE₀ : KEnv} {kI : KInductive} {ℓ fuel : Nat}
+    {ctx : Array KExpr} {fls : Array FLevel} {prefixArgs tele args₁ args₂ : Array KExpr}
+    (h : noRecConvTeleArgs kE₀ kI ℓ fuel ctx fls prefixArgs tele args₁ args₂ = true)
+    (i : Nat) (hi₁ : i < args₁.size) (hi₂ : i < args₂.size) :
+    args₁[i].noProj = true ∧ args₂[i].noProj = true := by
+  cases fuel with
+  | zero => simp [noRecConvTeleArgs] at h
+  | succ fuel =>
+    simp only [noRecConvTeleArgs, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at h
+    have hiT : i < tele.size := h.1.1 ▸ hi₁
+    have hstep := h.2 i hiT
+    simp only [hiT, ↓reduceDIte, Array.getElem?_eq_getElem hi₁, Array.getElem?_eq_getElem hi₂,
+      Option.getD_some] at hstep
+    have hnp := noRecConvAt_noProj hstep
+    exact ⟨hnp.1, hnp.2.1⟩
+
+private theorem noProj_ind_param {p s : Nat} {ls : Array FLevel} {ps is : Array KExpr}
+    (h : (KExpr.ind p s ls ps is).noProj = true) (i : Nat) (hi : i < ps.size) :
+    ps[i].noProj = true := by
+  simp only [KExpr.noProj, Bool.and_eq_true] at h
+  simpa using Array.all_eq_true.mp h.1 i (by simp [hi])
+
+private theorem noProj_ind_index {p s : Nat} {ls : Array FLevel} {ps is : Array KExpr}
+    (h : (KExpr.ind p s ls ps is).noProj = true) (i : Nat) (hi : i < is.size) :
+    is[i].noProj = true := by
+  simp only [KExpr.noProj, Bool.and_eq_true] at h
+  simpa using Array.all_eq_true.mp h.2 i (by simp [hi])
+
+private theorem noProj_ctor_param {p s c : Nat} {ls : Array FLevel} {ps fds rs : Array KExpr}
+    (h : (KExpr.ctor p s c ls ps fds rs).noProj = true) (i : Nat) (hi : i < ps.size) :
+    ps[i].noProj = true := by
+  simp only [KExpr.noProj, Bool.and_eq_true] at h
+  simpa using Array.all_eq_true.mp h.1.1 i (by simp [hi])
+
 /-! ### Mutual soundness invariant for the `NoRec` family-only checker -/
 
 private structure NoRecSound {ζ₀ : Sigs} {ι : IndSig} (kE₀ : KEnv) (kI : KInductive)
@@ -403,6 +536,7 @@ private theorem noRecWhnfAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
         DefeqNoRec E₀ I Γ e' w' T' := by
   intro n ctx Γ e ty w T' hΓ hctx hT h
   simp only [noRecWhnfAt, Bind.bind] at h
+  obtain ⟨_, h⟩ := guard_bind_some h
   cases hi : noRecInferWhnf kE₀ kI ℓ fuel ctx e with
   | none => rw [hi] at h; cases h
   | some p =>
@@ -413,8 +547,8 @@ private theorem noRecWhnfAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
       subst h
       obtain ⟨e', w'', Ty', _, hde, hdw, hdTy, hdef, _⟩ := ih.inferWhnf hΓ hctx hi
       obtain ⟨Ty'₂, T'₂, hdTy₂, hT₂, hconv⟩ := ih.convType hΓ hctx hc
-      obtain rfl := hdTy.unique hdTy₂
-      obtain rfl := hT.unique hT₂
+      obtain rfl := hdTy.unique_of_noProj (noRecConvType_noProj hc).1 hdTy₂
+      obtain rfl := hT.unique_of_noProj (noRecConvType_noProj hc).2 hT₂
       exact ⟨e', w'', hde, hdw, hconv.conv hdef⟩
     · simp only [Bool.not_eq_true] at hc; simp [hc, guard] at h
 
@@ -433,6 +567,7 @@ private theorem noRecWhnfType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
         DefeqNoRec E₀ I Γ t' w' (.sort ⟦rl⟧) := by
   intro n ctx Γ t w fl hΓ hctx h
   simp only [noRecWhnfType, Bind.bind] at h
+  obtain ⟨_, h⟩ := guard_bind_some h
   cases hi : noRecInferWhnf kE₀ kI ℓ fuel ctx t with
   | none => rw [hi] at h; cases h
   | some p =>
@@ -455,7 +590,7 @@ private theorem noRecWhnfType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
           simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
           obtain ⟨T'₂, wty', _, hdT₂, hdwty, _, hdefT⟩ := ih.whnfType hΓ hctx hwt
-          obtain rfl := hdT.unique hdT₂
+          obtain rfl := hdT.unique_of_noProj (noRecWhnfType_noProj hwt).1 hdT₂
           cases hdwty with | sort hru =>
           exact ⟨t', w', _, hdt, hdw, hru, (TypeEqR.ofDefEq hdefT).conv hdef⟩
         | _ => cases h
@@ -473,7 +608,8 @@ private theorem noRecCheck_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI 
         KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n e e' ∧
         DefeqNoRec E₀ I Γ e' e' T' := by
   intro n ctx Γ e ty T' hΓ hctx hT h
-  simp only [noRecCheck] at h
+  simp only [noRecCheck, Bool.and_eq_true] at h
+  obtain ⟨⟨_, _⟩, h⟩ := h
   cases hi : noRecInferWhnf kE₀ kI ℓ fuel ctx e with
   | none => rw [hi] at h; cases h
   | some p =>
@@ -481,8 +617,8 @@ private theorem noRecCheck_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI 
     rw [hi] at h
     obtain ⟨e', _, Ty', _, hde, _, hdTy, hdef, _⟩ := ih.inferWhnf hΓ hctx hi
     obtain ⟨Ty'₂, T'₂, hdTy₂, hT₂, hconv⟩ := ih.convType hΓ hctx h
-    obtain rfl := hdTy.unique hdTy₂
-    obtain rfl := hT.unique hT₂
+    obtain rfl := hdTy.unique_of_noProj (noRecConvType_noProj h).1 hdTy₂
+    obtain rfl := hT.unique_of_noProj (noRecConvType_noProj h).2 hT₂
     exact ⟨e', hde, hconv.conv hdef.left⟩
 
 private theorem noRecConvTeleArgs_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI : KInductive}
@@ -855,7 +991,8 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
         DefeqNoRec E₀ I Γ e₁' e₂' T' := by
   intro n ctx Γ e₁ e₂ ty T' hΓ hctx hT h
   let E' := E₀.snoc (.inductive I)
-  simp only [noRecConvAt] at h
+  simp only [noRecConvAt, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨_, _⟩, _⟩, h⟩ := h
   cases hw₁ : noRecWhnfAt kE₀ kI ℓ fuel ctx e₁ ty with
   | none => rw [hw₁] at h; cases h
   | some w₁ =>
@@ -869,12 +1006,12 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
       by_cases hbeq : (w₁ == w₂) = true
       · have heq := KExpr.eq_of_beq hbeq
         subst heq
-        obtain rfl := hdw₁.unique hdw₂
+        obtain rfl := hdw₁.unique_of_noProj (noRecWhnfAt_noProj hw₁).2.2 hdw₂
         exact ⟨e₁', e₂', hde₁, hde₂, hdef₁.trans hdef₂.symm⟩
       · simp only [hbeq, Bool.false_eq_true, ↓reduceIte] at h
         by_cases hprop : noRecCheck kE₀ kI ℓ fuel ctx ty (.sort .zero) = true
         · obtain ⟨T'₂, hT₂, hTprop⟩ := ih.check hΓ hctx (.sort .zero) hprop
-          obtain rfl := hT.unique hT₂
+          obtain rfl := hT.unique_of_noProj (noRecCheck_noProj hprop).1 hT₂
           exact ⟨e₁', e₂', hde₁, hde₂, .proofIrrel hTprop hdef₁.left hdef₂.left⟩
         · simp only [hprop, Bool.false_eq_true, ↓reduceIte] at h
           cases w₁ <;> cases w₂ <;> dsimp only at h <;> try cases h
@@ -919,21 +1056,21 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
                 obtain ⟨hpsSz₁, hpsSz₂, ps₁'', ps₂'', hdps₁'', hdps₂'', hpsConv⟩ :=
                   ih.convTeleArgs (a := 0) (prefixArgs := #[]) hΓ hctx hfls₁ hdfls₁ rfl (fun v => v.elim0)
                     (hHdr.params.map (E₂ := E') (.step .refl)).castZero hcp
-                have hps1eq : ps₁'' = ps₁' := funext fun p => (hdps₁'' p).unique (hdps₁ p)
-                have hps2eq : ps₂'' = ps₂' := funext fun p => (hdps₂'' p).unique (hdps₂ p)
+                have hps1eq : ps₁'' = ps₁' := funext fun p => (hdps₁'' p).unique_of_noProj (noRecConvTeleArgs_noProj hcp p.val _ _).1 (hdps₁ p)
+                have hps2eq : ps₂'' = ps₂' := funext fun p => (hdps₂'' p).unique_of_noProj (noRecConvTeleArgs_noProj hcp p.val _ _).2 (hdps₂ p)
                 subst ps₁''; subst ps₂''
                 obtain ⟨hisSz₁, hisSz₂, is₁'', is₂'', hdis₁'', hdis₂'', hisConv⟩ :=
                   ih.convTeleArgs hΓ hctx hfls₁ hdfls₁ hps₁ hdps₁
                     ((hHdr.indices ⟨s₁, hs₁⟩).map (E₂ := E') (.step .refl)) hci
-                have his1eq : is₁'' = is₁' := funext fun i => (hdis₁'' i).unique (hdis₁ i)
-                have his2eq : is₂'' = is₂' := funext fun i => (hdis₂'' i).unique (hdis₂ i)
+                have his1eq : is₁'' = is₁' := funext fun i => (hdis₁'' i).unique_of_noProj (noRecConvTeleArgs_noProj hci i.val _ _).1 (hdis₁ i)
+                have his2eq : is₂'' = is₂' := funext fun i => (hdis₂'' i).unique_of_noProj (noRecConvTeleArgs_noProj hci i.val _ _).2 (hdis₂ i)
                 subst is₁''; subst is₂''
                 obtain ⟨rlI, hrlI, heqI⟩ := hHdr.level
                 obtain ⟨st₁, st₂, hdst₁, hdst₂, hconvT⟩ := ih.convType hΓ hctx hct
                 have hlvDen : KExpr.Denotes E' ℓ n (.sort (kI.level.inst ls₁)) (.sort ⟦rlI.inst rls₁⟧) :=
                   .sort (hrlI.inst hfls₁ hdfls₁)
-                obtain rfl := hlvDen.unique hdst₁
-                obtain rfl := hT.unique hdst₂
+                obtain rfl := hlvDen.unique_of_noProj rfl hdst₁
+                obtain rfl := hT.unique_of_noProj (noRecConvType_noProj hct).2 hdst₂
                 have hlvEq : ((E'.get .here).block.level : Level ι.nlevels){fun j => (⟦rls₁ j⟧ : Level ℓ)} = ⟦rlI.inst rls₁⟧ := by
                   change I.level{fun j => (⟦rls₁ j⟧ : Level ℓ)} = _; rw [← heqI]; exact (Level.mk_inst rls₁ rlI).symm
                 have hpsConv' : ∀ p, DefeqNoRec E₀ I Γ (ps₁' p) (ps₂' p) ((E'.get .here).block.paramType (fun j => ⟦rls₁ j⟧) ps₁' p) := by
@@ -971,21 +1108,21 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
                     obtain ⟨hpsSz₁, hpsSz₂, ps₁'', ps₂'', hdps₁'', hdps₂'', hpsConv⟩ :=
                       ih.convTeleArgs (a := 0) (prefixArgs := #[]) hΓ hctx hfls₁ hdfls₁ rfl (fun v => v.elim0)
                         (hdena.params.map (E₂ := E') (.step .refl)).castZero hcp
-                    have hps1eq : ps₁'' = ps₁' := funext fun p => (hdps₁'' p).unique (hdps₁ p)
-                    have hps2eq : ps₂'' = ps₂' := funext fun p => (hdps₂'' p).unique (hdps₂ p)
+                    have hps1eq : ps₁'' = ps₁' := funext fun p => (hdps₁'' p).unique_of_noProj (noRecConvTeleArgs_noProj hcp p.val _ _).1 (hdps₁ p)
+                    have hps2eq : ps₂'' = ps₂' := funext fun p => (hdps₂'' p).unique_of_noProj (noRecConvTeleArgs_noProj hcp p.val _ _).2 (hdps₂ p)
                     subst ps₁''; subst ps₂''
                     obtain ⟨hisSz₁, hisSz₂, is₁'', is₂'', hdis₁'', hdis₂'', hisConv⟩ :=
                       ih.convTeleArgs hΓ hctx hfls₁ hdfls₁ hps₁ hdps₁
                         ((hdena.indices ⟨s₁, hs₁⟩).map (E₂ := E') (.step .refl)) hci
-                    have his1eq : is₁'' = is₁' := funext fun i => (hdis₁'' i).unique (hdis₁ i)
-                    have his2eq : is₂'' = is₂' := funext fun i => (hdis₂'' i).unique (hdis₂ i)
+                    have his1eq : is₁'' = is₁' := funext fun i => (hdis₁'' i).unique_of_noProj (noRecConvTeleArgs_noProj hci i.val _ _).1 (hdis₁ i)
+                    have his2eq : is₂'' = is₂' := funext fun i => (hdis₂'' i).unique_of_noProj (noRecConvTeleArgs_noProj hci i.val _ _).2 (hdis₂ i)
                     subst is₁''; subst is₂''
                     obtain ⟨rlIa, hrlIa, heqIa⟩ := hdena.level
                     obtain ⟨st₁, st₂, hdst₁, hdst₂, hconvT⟩ := ih.convType hΓ hctx hct
                     have hlvDen : KExpr.Denotes E' ℓ n (.sort (kIa.level.inst ls₁)) (.sort ⟦rlIa.inst rls₁⟧) :=
                       .sort (hrlIa.inst hfls₁ hdfls₁)
-                    obtain rfl := hlvDen.unique hdst₁
-                    obtain rfl := hT.unique hdst₂
+                    obtain rfl := hlvDen.unique_of_noProj rfl hdst₁
+                    obtain rfl := hT.unique_of_noProj (noRecConvType_noProj hct).2 hdst₂
                     have hlvEq : ((E'.get (.there ηa)).block.level : Level ι₁.nlevels){fun j => (⟦rls₁ j⟧ : Level ℓ)} = ⟦rlIa.inst rls₁⟧ := by
                       rw [hblk]; simp only [Inductive.map, ← heqIa]; exact (Level.mk_inst rls₁ rlIa).symm
                     have hpsConv' : ∀ p, DefeqNoRec E₀ I Γ (ps₁' p) (ps₂' p) ((E'.get (.there ηa)).block.paramType (fun j => ⟦rls₁ j⟧) ps₁' p) := by
@@ -1036,8 +1173,8 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
                 obtain ⟨_, _, ps₁'', ps₂'', hdps₁'', hdps₂'', hpsConv⟩ :=
                   ih.convTeleArgs (a := 0) (prefixArgs := #[]) hΓ hctx hfls₁ hdfls₁ rfl (fun v => v.elim0)
                     (hdena.params.map (E₂ := E') (.step .refl)).castZero hcp
-                have hps1eq : ps₁'' = ps₁' := funext fun p => (hdps₁'' p).unique (hdps₁ p)
-                have hps2eq : ps₂'' = ps₂' := funext fun p => (hdps₂'' p).unique (hdps₂ p)
+                have hps1eq : ps₁'' = ps₁' := funext fun p => (hdps₁'' p).unique_of_noProj (noRecConvTeleArgs_noProj hcp p.val _ _).1 (hdps₁ p)
+                have hps2eq : ps₂'' = ps₂' := funext fun p => (hdps₂'' p).unique_of_noProj (noRecConvTeleArgs_noProj hcp p.val _ _).2 (hdps₂ p)
                 subst ps₁''; subst ps₂''
                 have hpsConv' : ∀ p, DefeqNoRec E₀ I Γ (ps₁' p) (ps₂' p) ((E'.get (.there ηa)).block.paramType (fun j => ⟦rls₁ j⟧) ps₁' p) := by
                   intro p; have hp := hpsConv p; rw [proj_castZero_subst_append_elim0] at hp; rw [hblk]; exact hp
@@ -1099,12 +1236,12 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
                       have h2 := KExpr.instSubst0_denotes hfls₁ hdfls₁ hcatSz₂ hcatDen₂ h1
                       rw [Ctor.ordinaryFieldExpr, hblk]; exact h2
                     obtain ⟨a₁, a₂, hda₁, hda₂, hconvf⟩ := ih.convAt hΓ hctx hfDen₁ hfc
-                    obtain rfl := hda₁.unique (hdfds₁ f)
-                    obtain rfl := hda₂.unique (hdfds₂ f)
+                    obtain rfl := hda₁.unique_of_noProj (noRecConvAt_noProj hfc).1 (hdfds₁ f)
+                    obtain rfl := hda₂.unique_of_noProj (noRecConvAt_noProj hfc).2.1 (hdfds₂ f)
                     obtain ⟨_, _, rlf, _, _, hrlf, _⟩ := ih.whnfType hΓ hctx hwf1
                     obtain ⟨ft₁, ft₂, hdft₁, hdft₂, hconvft⟩ := ih.convAt hΓ hctx (.sort hrlf) hwf_f
-                    obtain rfl := hfDen₁.unique hdft₁
-                    obtain rfl := hfDen₂.unique hdft₂
+                    obtain rfl := hfDen₁.unique_of_noProj (noRecConvAt_noProj hwf_f).1 hdft₁
+                    obtain rfl := hfDen₂.unique_of_noProj (noRecConvAt_noProj hwf_f).2.1 hdft₂
                     exact ⟨⟦rlf⟧, hconvf, hconvft⟩
                 choose fLs hfConv hfSort using hordConv
                 have hcatFullSz₁ : (ps₁ ++ fds₁).size = ι₁.nparams + (ι₁.ctors ⟨s₁, hs₁⟩ ⟨c₁, hc₁⟩).nfields := by
@@ -1171,12 +1308,12 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
                     have hrfEDen'₂ := KExpr.instSubst0_denotes hfls₁ hdfls₁ hcatFullSz₂ hcatFullDen₂ hrfEDen0₂
                     rw [hrfEEq₂] at hrfEDen'₂
                     obtain ⟨a₁, a₂, hda₁, hda₂, hconvf⟩ := ih.convAt hΓ hctx hrfEDen'₁ hfc
-                    obtain rfl := hda₁.unique (hdrec₁ f)
-                    obtain rfl := hda₂.unique (hdrec₂ f)
+                    obtain rfl := hda₁.unique_of_noProj (noRecConvAt_noProj hfc).1 (hdrec₁ f)
+                    obtain rfl := hda₂.unique_of_noProj (noRecConvAt_noProj hfc).2.1 (hdrec₂ f)
                     obtain ⟨_, _, rlf, _, _, hrlf, _⟩ := ih.whnfType hΓ hctx hwf1
                     obtain ⟨rt₁, rt₂, hdrt₁, hdrt₂, hconvrt⟩ := ih.convAt hΓ hctx (.sort hrlf) hwf_f
-                    obtain rfl := hrfEDen'₁.unique hdrt₁
-                    obtain rfl := hrfEDen'₂.unique hdrt₂
+                    obtain rfl := hrfEDen'₁.unique_of_noProj (noRecConvAt_noProj hwf_f).1 hdrt₁
+                    obtain rfl := hrfEDen'₂.unique_of_noProj (noRecConvAt_noProj hwf_f).2.1 hdrt₂
                     exact ⟨⟦rlf⟧, hconvf, hconvrt⟩
                 choose rLs hrConv hrSort using hrecConv
                 obtain ⟨htgtSz₁, htgtSz₂, tgtIs₁', tgtIs₂', hdtgt₁, hdtgt₂, htgtTy⟩ := ih.convTeleArgs hΓ hctx hfls₁ hdfls₁ hps₁ hdps₁
@@ -1186,13 +1323,13 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
                   have h1 := (hcden.targetIndices i).map (E₂ := E') (.step .refl)
                   have h2 := KExpr.instSubst0_denotes hfls₁ hdfls₁ hcatFullSz₁ hcatFullDen₁ h1
                   have h3 := hdtgt₁ i; simp only [Array.getElem_map] at h3
-                  have h4 := h3.unique h2; rw [hblk]; exact h4
+                  have h4 := h3.unique_of_noProj (by simpa [Array.getElem_map] using (noRecConvTeleArgs_noProj htgtConv i.val (htgtSz₁.symm ▸ i.isLt) (htgtSz₂.symm ▸ i.isLt)).1) h2; rw [hblk]; exact h4
                 have htgtEq₂ : tgtIs₂' = (((E'.get (.there ηa)).block.ctors ⟨s₁, hs₁⟩ ⟨c₁, hc₁⟩).targetIndex (fun j => ⟦rls₁ j⟧) ps₂' fds₂') := by
                   funext i
                   have h1 := (hcden.targetIndices i).map (E₂ := E') (.step .refl)
                   have h2 := KExpr.instSubst0_denotes hfls₁ hdfls₁ hcatFullSz₂ hcatFullDen₂ h1
                   have h3 := hdtgt₂ i; simp only [Array.getElem_map] at h3
-                  have h4 := h3.unique h2; rw [hblk]; exact h4
+                  have h4 := h3.unique_of_noProj (by simpa [Array.getElem_map] using (noRecConvTeleArgs_noProj htgtConv i.val (htgtSz₁.symm ▸ i.isLt) (htgtSz₂.symm ▸ i.isLt)).2) h2; rw [hblk]; exact h4
                 subst htgtEq₁; subst htgtEq₂
                 have htgtTy' : ∀ i, DefeqNoRec E₀ I Γ
                     ((((E'.get (.there ηa)).block.ctors ⟨s₁, hs₁⟩ ⟨c₁, hc₁⟩).targetIndex (fun j => ⟦rls₁ j⟧) ps₁' fds₁') i)
@@ -1214,8 +1351,8 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
                     (.ind (.there ηa) ⟨s₁, hs₁⟩ (fun j => ⟦rls₁ j⟧) ps₁' (((E'.get (.there ηa)).block.ctors ⟨s₁, hs₁⟩ ⟨c₁, hc₁⟩).targetIndex (fun j => ⟦rls₁ j⟧) ps₁' fds₁')) :=
                   .ind hs₁ hlu' hfls₁ hdfls₁ hps₁ hdps₁ htgtSz₁ hdtgt₁
                 obtain ⟨rt₁, rt₂, hdrt₁, hdrt₂, hconvT⟩ := ih.convType hΓ hctx hct
-                obtain rfl := hretDen.unique hdrt₁
-                obtain rfl := hT.unique hdrt₂
+                obtain rfl := hretDen.unique_of_noProj (noRecConvType_noProj hct).1 hdrt₁
+                obtain rfl := hT.unique_of_noProj (noRecConvType_noProj hct).2 hdrt₂
                 have hctor : DefeqNoRec E₀ I Γ
                     (.ctor (.there ηa) ⟨s₁, hs₁⟩ ⟨c₁, hc₁⟩ (fun j => ⟦rls₁ j⟧) ps₁' fds₁' rec₁')
                     (.ctor (.there ηa) ⟨s₁, hs₁⟩ ⟨c₁, hc₁⟩ (fun j => ⟦rls₁ j⟧) ps₂' fds₂' rec₂')
@@ -1246,11 +1383,11 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
                   have hΓd : CtxWFR E' .noRec (Γ.snoc d') := .snoc hΓ ⟨⟦rld⟧, hdefd.left⟩
                   obtain ⟨cod', _, rlcod, hdcod, _, _, hdefcod⟩ := ih.whnfType hΓd (hctx.snoc hdd) hwcod
                   obtain ⟨f₁'₂, f₂'₂, hdf₁₂, hdf₂₂, hconvF⟩ := ih.convAt hΓ hctx (.forallE hdd hdcod) hcf
-                  obtain rfl := hdf₁₂.unique hdf₁
-                  obtain rfl := hdf₂₂.unique hdf₂
+                  obtain rfl := hdf₁₂.unique_of_noProj (noRecConvAt_noProj hcf).1 hdf₁
+                  obtain rfl := hdf₂₂.unique_of_noProj (noRecConvAt_noProj hcf).2.1 hdf₂
                   obtain ⟨a₁'₂, a₂'₂, hda₁₂, hda₂₂, hconvA⟩ := ih.convAt hΓ hctx hdd hca
-                  obtain rfl := hda₁₂.unique hda₁
-                  obtain rfl := hda₂₂.unique hda₂
+                  obtain rfl := hda₁₂.unique_of_noProj (noRecConvAt_noProj hca).1 hda₁
+                  obtain rfl := hda₂₂.unique_of_noProj (noRecConvAt_noProj hca).2.1 hda₂
                   have hcodInst : DefeqNoRec E₀ I Γ (cod'.inst a₁'₂) (cod'.inst a₂'₂) (.sort ⟦rlcod⟧) :=
                     DefeqR.inst_congr hdefcod.left hconvA HeadRuleSet.noRec_quotRegular
                   have happ : DefeqNoRec E₀ I Γ (.app f₁'₂ a₁'₂) (.app f₂'₂ a₂'₂) (cod'.inst a₁'₂) :=
@@ -1259,8 +1396,8 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
                     rw [show ctx.size = n by simpa using hctx.size]
                     exact KExpr.subst1At_denotes hda₁ hdcod
                   obtain ⟨rt₁, rt₂, hdrt₁, hdrt₂, hconvT⟩ := ih.convType hΓ hctx hct
-                  obtain rfl := hresDen.unique hdrt₁
-                  obtain rfl := hT.unique hdrt₂
+                  obtain rfl := hresDen.unique_of_noProj (noRecConvType_noProj hct).1 hdrt₁
+                  obtain rfl := hT.unique_of_noProj (noRecConvType_noProj hct).2 hdrt₂
                   exact ⟨e₁', e₂', hde₁, hde₂, hdef₁.trans ((hconvT.conv happ).trans hdef₂.symm)⟩
                 | _ => cases h
 
@@ -1279,7 +1416,8 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
         TypeEqNoRec E₀ I Γ t₁' t₂' := by
   intro n ctx Γ t₁ t₂ hΓ hctx h
   let E' := E₀.snoc (.inductive I)
-  simp only [noRecConvType] at h
+  simp only [noRecConvType, Bool.and_eq_true] at h
+  obtain ⟨⟨_, _⟩, h⟩ := h
   cases hw₁ : noRecWhnfType kE₀ kI ℓ fuel ctx t₁ with
   | none => rw [hw₁] at h; cases h
   | some p₁ =>
@@ -1295,7 +1433,7 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
       by_cases hbeq : (w₁ == w₂) = true
       · have heq := KExpr.eq_of_beq hbeq
         subst heq
-        obtain rfl := hdw₁.unique hdw₂
+        obtain rfl := hdw₁.unique_of_noProj (noRecWhnfType_noProj hw₁).2 hdw₂
         exact ⟨t₁', t₂', hdt₁, hdt₂, (TypeEqR.ofDefEq hdef₁).trans (TypeEqR.ofDefEq hdef₂).symm⟩
       · simp only [hbeq, Bool.false_eq_true, ↓reduceIte] at h
         cases w₁ <;> cases w₂ <;> dsimp only at h <;> try cases h
@@ -1325,13 +1463,13 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
               have hp := hsyn.1 p.val (by omega)
               simp only [Array.getElem?_eq_getElem (show p.val < ps₁.size by omega),
                 Array.getElem?_eq_getElem (show p.val < ps₂.size by omega), Option.getD_some] at hp
-              exact (hdps₁ p).unique (hp ▸ hdps₂ p)
+              exact (hdps₁ p).unique_of_noProj (noProj_ind_param (noRecWhnfType_noProj hw₁).2 p.val _) (hp ▸ hdps₂ p)
             have his' : is₁' = is₂' := by
               funext i
               have hi := hsyn.2 i.val (by omega)
               simp only [Array.getElem?_eq_getElem (show i.val < is₁.size by omega),
                 Array.getElem?_eq_getElem (show i.val < is₂.size by omega), Option.getD_some] at hi
-              exact (hdis₁ i).unique (hi ▸ hdis₂ i)
+              exact (hdis₁ i).unique_of_noProj (noProj_ind_index (noRecWhnfType_noProj hw₁).2 i.val _) (hi ▸ hdis₂ i)
             rw [hls', hps', his'] at hdef₁
             exact ⟨t₁', t₂', hdt₁, hdt₂, (TypeEqR.ofDefEq hdef₁).trans (TypeEqR.ofDefEq hdef₂).symm⟩
           · -- convertible params/indices via `noRecConvTeleArgs`
@@ -1357,14 +1495,14 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
                 obtain ⟨_, _, ps₁'', ps₂'', hdps₁'', hdps₂'', hpsConv⟩ :=
                   ih.convTeleArgs (a := 0) (prefixArgs := #[]) hΓ hctx hfls₁ hdfls₁ rfl (fun v => v.elim0)
                     (hHdr.params.map (E₂ := E') (.step .refl)).castZero hcp
-                have hps1eq : ps₁'' = ps₁' := funext fun p => (hdps₁'' p).unique (hdps₁ p)
-                have hps2eq : ps₂'' = ps₂' := funext fun p => (hdps₂'' p).unique (hdps₂ p)
+                have hps1eq : ps₁'' = ps₁' := funext fun p => (hdps₁'' p).unique_of_noProj (noRecConvTeleArgs_noProj hcp p.val _ _).1 (hdps₁ p)
+                have hps2eq : ps₂'' = ps₂' := funext fun p => (hdps₂'' p).unique_of_noProj (noRecConvTeleArgs_noProj hcp p.val _ _).2 (hdps₂ p)
                 subst ps₁''; subst ps₂''
                 obtain ⟨_, _, is₁'', is₂'', hdis₁'', hdis₂'', hisConv⟩ :=
                   ih.convTeleArgs hΓ hctx hfls₁ hdfls₁ hps₁ hdps₁
                     ((hHdr.indices ⟨s₁, hs₁⟩).map (E₂ := E') (.step .refl)) hci
-                have his1eq : is₁'' = is₁' := funext fun i => (hdis₁'' i).unique (hdis₁ i)
-                have his2eq : is₂'' = is₂' := funext fun i => (hdis₂'' i).unique (hdis₂ i)
+                have his1eq : is₁'' = is₁' := funext fun i => (hdis₁'' i).unique_of_noProj (noRecConvTeleArgs_noProj hci i.val _ _).1 (hdis₁ i)
+                have his2eq : is₂'' = is₂' := funext fun i => (hdis₂'' i).unique_of_noProj (noRecConvTeleArgs_noProj hci i.val _ _).2 (hdis₂ i)
                 subst is₁''; subst is₂''
                 have hpsConv' : ∀ p, DefeqNoRec E₀ I Γ (ps₁' p) (ps₂' p) ((E'.get .here).block.paramType (fun j => ⟦rls₁ j⟧) ps₁' p) := by
                   intro p; have hp := hpsConv p; rw [proj_castZero_subst_append_elim0] at hp; exact hp
@@ -1402,14 +1540,14 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
                     obtain ⟨_, _, ps₁'', ps₂'', hdps₁'', hdps₂'', hpsConv⟩ :=
                       ih.convTeleArgs (a := 0) (prefixArgs := #[]) hΓ hctx hfls₁ hdfls₁ rfl (fun v => v.elim0)
                         (hdena.params.map (E₂ := E') (.step .refl)).castZero hcp
-                    have hps1eq : ps₁'' = ps₁' := funext fun p => (hdps₁'' p).unique (hdps₁ p)
-                    have hps2eq : ps₂'' = ps₂' := funext fun p => (hdps₂'' p).unique (hdps₂ p)
+                    have hps1eq : ps₁'' = ps₁' := funext fun p => (hdps₁'' p).unique_of_noProj (noRecConvTeleArgs_noProj hcp p.val _ _).1 (hdps₁ p)
+                    have hps2eq : ps₂'' = ps₂' := funext fun p => (hdps₂'' p).unique_of_noProj (noRecConvTeleArgs_noProj hcp p.val _ _).2 (hdps₂ p)
                     subst ps₁''; subst ps₂''
                     obtain ⟨_, _, is₁'', is₂'', hdis₁'', hdis₂'', hisConv⟩ :=
                       ih.convTeleArgs hΓ hctx hfls₁ hdfls₁ hps₁ hdps₁
                         ((hdena.indices ⟨s₁, hs₁⟩).map (E₂ := E') (.step .refl)) hci
-                    have his1eq : is₁'' = is₁' := funext fun i => (hdis₁'' i).unique (hdis₁ i)
-                    have his2eq : is₂'' = is₂' := funext fun i => (hdis₂'' i).unique (hdis₂ i)
+                    have his1eq : is₁'' = is₁' := funext fun i => (hdis₁'' i).unique_of_noProj (noRecConvTeleArgs_noProj hci i.val _ _).1 (hdis₁ i)
+                    have his2eq : is₂'' = is₂' := funext fun i => (hdis₂'' i).unique_of_noProj (noRecConvTeleArgs_noProj hci i.val _ _).2 (hdis₂ i)
                     subst is₁''; subst is₂''
                     have hpsConv' : ∀ p, DefeqNoRec E₀ I Γ (ps₁' p) (ps₂' p) ((E'.get (.there ηa)).block.paramType (fun j => ⟦rls₁ j⟧) ps₁' p) := by
                       intro p; have hp := hpsConv p; rw [proj_castZero_subst_append_elim0] at hp; rw [hblk]; exact hp
@@ -1447,13 +1585,13 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
               have hpair2 := Option.some.inj (hlu₁.symm.trans hluq')
               cases hpair2
               obtain ⟨α₁'₂, α₂'₂, hdα₁₂, hdα₂₂, hconvα⟩ := ih.convAt hΓ hctx (.sort hl₁) hcα
-              have hα1eq := hdα₁₂.unique hα₁; subst α₁'₂
-              have hα2eq := hdα₂₂.unique hα₂; subst α₂'₂
+              have hα1eq := hdα₁₂.unique_of_noProj (noRecConvAt_noProj hcα).1 hα₁; subst α₁'₂
+              have hα2eq := hdα₂₂.unique_of_noProj (noRecConvAt_noProj hcα).2.1 hα₂; subst α₂'₂
               have hrelDen : KExpr.Denotes E' ℓ n (kQuotRelTypeExpr.instSubst #[l₁] #[α₁] 0) (Quot.relType α₁') :=
                 kQuotRelTypeExpr_instSubst_denotes hl₁ hα₁
               obtain ⟨r₁'₂, r₂'₂, hdr₁₂, hdr₂₂, hconvr⟩ := ih.convAt hΓ hctx hrelDen hcr
-              have hr1eq := hdr₁₂.unique hr₁; subst r₁'₂
-              have hr2eq := hdr₂₂.unique hr₂; subst r₂'₂
+              have hr1eq := hdr₁₂.unique_of_noProj (noRecConvAt_noProj hcr).1 hr₁; subst r₁'₂
+              have hr2eq := hdr₂₂.unique_of_noProj (noRecConvAt_noProj hcr).2.1 hr₂; subst r₂'₂
               have hq : DefeqNoRec E₀ I Γ (.quot (.there ηq) ⟦rl₁'⟧ α₁' r₁') (.quot (.there ηq) ⟦rl₁'⟧ α₂' r₂') (.sort ⟦rl₁'⟧) :=
                 .quotDF hconvα hconvr trivial
               rw [← hl'] at hdef₂
@@ -1466,14 +1604,14 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
           cases hdw₁ with | forallE hd₁ hb₁ =>
           cases hdw₂ with | forallE hd₂ hb₂ =>
           obtain ⟨d₁', d₂', hdd₁, hdd₂, hconvD⟩ := ih.convType hΓ hctx hd_c
-          obtain rfl := hdd₁.unique hd₁
-          obtain rfl := hdd₂.unique hd₂
+          obtain rfl := hdd₁.unique_of_noProj (noRecConvType_noProj hd_c).1 hd₁
+          obtain rfl := hdd₂.unique_of_noProj (noRecConvType_noProj hd_c).2 hd₂
           have ⟨ud₁, hd₁_ty⟩ := hconvD.left
           have hΓd₁ : CtxWFR (E₀.snoc (.inductive I)) .noRec (Γ.snoc d₁') := .snoc hΓ ⟨ud₁, hd₁_ty⟩
           have hctx_d₁ := hctx.snoc hd₁
           obtain ⟨b₁', b₂', hdb₁, hdb₂, hconvB⟩ := ih.convType hΓd₁ hctx_d₁ hb_c
-          obtain rfl := hdb₁.unique hb₁
-          obtain rfl := hdb₂.unique hb₂
+          obtain rfl := hdb₁.unique_of_noProj (noRecConvType_noProj hb_c).1 hb₁
+          obtain rfl := hdb₂.unique_of_noProj (noRecConvType_noProj hb_c).2 hb₂
           have hpi1 := TypeEqR.forallE_cod hd₁_ty hconvB
           have ⟨ub₂, hb₂_ty⟩ := hconvB.right
           have hpi2 := TypeEqR.forallE_dom hconvD hb₂_ty
@@ -1499,9 +1637,13 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
         DefeqNoRec E₀ I Γ T' T' (.sort u) := by
   intro n ctx Γ e w ty hΓ hctx h
   let E' := E₀.snoc (.inductive I)
+  simp only [noRecInferWhnf, Bind.bind, Option.bind_eq_some_iff] at h
+  obtain ⟨_, h_eNP, ⟨w₀, ty₀⟩, h, _, h_wtyNP, h_eq⟩ := h
+  simp only [guard, pure, Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h_eNP h_wtyNP h_eq
+  obtain ⟨rfl, rfl⟩ := h_eq
   cases e with
   | bvar idx =>
-    simp only [noRecInferWhnf, Bind.bind] at h
+    simp only [Bind.bind] at h
     cases hlu : ctxLookupType ctx idx with
     | none => rw [hlu] at h; cases h
     | some ty₀ =>
@@ -1513,7 +1655,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       exact ⟨.var ⟨n - 1 - idx, by omega⟩, .var ⟨n - 1 - idx, by omega⟩, Γ.get ⟨n - 1 - idx, by omega⟩, u,
         .bvar hlt, .bvar hlt, htyDen, .var hgetTy, hgetTy⟩
   | sort fl =>
-    simp only [noRecInferWhnf, Bind.bind] at h
+    simp only [Bind.bind] at h
     by_cases hv : checkLevelValid ℓ fl = true
     · simp only [hv, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
@@ -1522,7 +1664,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
         .sort hrl, .sort hrl, .sort (.succ hrl), .sortDF, .sortDF⟩
     · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
   | const pos fls =>
-    simp only [noRecInferWhnf] at h
+    dsimp only at h
     cases hke : kE₀[pos]? with
     | none => rw [hke] at h; cases h
     | some ent =>
@@ -1649,13 +1791,13 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             simp only [pure] at h
             obtain ⟨rfl, rfl⟩ := h
             obtain ⟨v'₂, w', hdv₂, hdw, hdefW⟩ := ih.whnfAt hΓ hctx htyDen' hwa
-            obtain rfl := hvalDen'.unique hdv₂
+            obtain rfl := hvalDen'.unique_of_noProj (noRecWhnfAt_noProj hwa).1 hdv₂
             exact ⟨.const (.there η) (fun j => ⟦rls j⟧), w', _, u,
               .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls, hdw, htyDen', hdelta.trans hdefW, hct1⟩
         · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | _ => cases h
   | ind pos s fls ps is =>
-    simp only [noRecInferWhnf, getNoRecIndHeader] at h
+    simp only [getNoRecIndHeader] at h
     by_cases hself : pos = kE₀.size
     · subst hself
       simp only [beq_self_eq_true, ↓reduceIte, Bind.bind] at h
@@ -1773,7 +1915,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
         | _ => cases h
   | ctor pos s c fls ps fds recFds =>
-    simp only [noRecInferWhnf] at h
+    dsimp only at h
     cases hke : kE₀[pos]? with
     | none => rw [hke] at h; cases h
     | some ent =>
@@ -1893,7 +2035,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                           rw [hblk]; exact h2
                         obtain ⟨ek, hdek, htyk⟩ := ih.check hΓ hctx hfDen hck
                         obtain ⟨ft', _, rlk, hdft', _, _, hdefk⟩ := ih.whnfType hΓ hctx hwf_k
-                        obtain rfl := hfDen.unique hdft'
+                        obtain rfl := hfDen.unique_of_noProj (noRecWhnfType_noProj hwf_k).1 hdft'
                         let next' : Fin (k + 1) → Expr (ζ₀.snoc (.inductive ι)) ℓ n :=
                           fun f => if h : f.val < k then prev' ⟨f.val, h⟩ else ek
                         let nextLs : Fin (k + 1) → Level ℓ :=
@@ -1974,7 +2116,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                       rw [hrfEEq] at hrfEDen'
                       obtain ⟨rf', hdrf', htyrf'⟩ := ih.check hΓ hctx hrfEDen' hck
                       obtain ⟨rt', _, rlf, hdrt', _, _, hdefrt⟩ := ih.whnfType hΓ hctx hwf_f
-                      obtain rfl := hrfEDen'.unique hdrt'
+                      obtain rfl := hrfEDen'.unique_of_noProj (noRecWhnfType_noProj hwf_f).1 hdrt'
                       exact ⟨rf', ⟦rlf⟧, hdrf', htyrf', hdefrt.left⟩
                     choose recFds' recFieldLs hdrec hrecTy hrecSort using hrecAll'
                     -- Target indices checked against `kIa.indices[s]` → `indDF` gives exact return type sort!
@@ -1986,7 +2128,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                       have h2 := KExpr.instSubst0_denotes hflsSz' hdrls hcatFullSz hcatFullDen h1
                       have h3 := hdtgt i
                       simp only [Array.getElem_map] at h3
-                      have h4 := h3.unique h2
+                      have h4 := h3.unique_of_noProj (by simpa [Array.getElem_map] using noRecCheckTeleArgs_noProj htgtChk i.val (htgtSz.symm ▸ i.isLt)) h2
                       rw [hblk]; exact h4
                     subst htgtEq
                     have htgtTy' : ∀ i, DefeqNoRec E₀ I Γ
@@ -2027,7 +2169,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
         · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | _ => cases h
   | forallE t b =>
-    simp only [noRecInferWhnf, Bind.bind] at h
+    simp only [Bind.bind] at h
     cases ht : noRecWhnfType kE₀ kI ℓ fuel ctx t with
     | none => rw [ht] at h; cases h
     | some pt =>
@@ -2047,7 +2189,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           .forallE hdt hdb, .forallE hdt hdb, .sort (.imax hrlu hrlv),
           .forallEDF hdeft.left hdefb.left hdefb.left, .sortDF⟩
   | lam t b =>
-    simp only [noRecInferWhnf, Bind.bind] at h
+    simp only [Bind.bind] at h
     cases ht : noRecWhnfType kE₀ kI ℓ fuel ctx t with
     | none => rw [ht] at h; cases h
     | some pt =>
@@ -2068,7 +2210,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           .lamDF hdeft.left htbSort htbSort hdefb.left hdefb.left,
           .forallEDF hdeft.left htbSort htbSort⟩
   | letE t v b =>
-    simp only [noRecInferWhnf, Bind.bind] at h
+    simp only [Bind.bind] at h
     cases ht : noRecWhnfType kE₀ kI ℓ fuel ctx t with
     | none => rw [ht] at h; cases h
     | some pt =>
@@ -2088,12 +2230,12 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           have hbvDen : KExpr.Denotes E' ℓ n (KExpr.subst1At ℓ ctx.size v b) (b'.inst v') := by
             rw [show ctx.size = n by simpa using hctx.size]
             exact KExpr.subst1At_denotes hdv hdb
-          obtain rfl := hdbv.unique hbvDen
+          obtain rfl := hdbv.unique_of_noProj (noRecInferWhnf_noProj h).1 hbvDen
           exact ⟨.letE t' v' b', w', r', ur, .letE hdt hdv hdb, hdw, hdr,
             (DefeqR.zeta hdeft.left hdefv hrSort hdefbv.left).trans hdefbv, hrSort⟩
       · simp only [Bool.not_eq_true] at hcv; simp [hcv, guard] at h
   | app f a =>
-    simp only [noRecInferWhnf, Bind.bind] at h
+    simp only [Bind.bind] at h
     cases hf : noRecInferWhnf kE₀ kI ℓ fuel ctx f with
     | none => rw [hf] at h; cases h
     | some pf =>
@@ -2123,13 +2265,13 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   rw [hres, Option.bind_some] at h
                   obtain ⟨f', wf', tf', _, hdf, hdwf, hdtf, hdeff, _⟩ := ih.inferWhnf hΓ hctx hf
                   obtain ⟨tf'₂, wtf', _, hdtf₂, hdwtf, _, hdefwtf⟩ := ih.whnfType hΓ hctx hwtf
-                  obtain rfl := hdtf.unique hdtf₂
+                  obtain rfl := hdtf.unique_of_noProj (noRecWhnfType_noProj hwtf).1 hdtf₂
                   cases hdwtf with | forallE hdd hdcod =>
                   obtain ⟨d'₂, _, rld, hdd₂, _, _, hdefd⟩ := ih.whnfType hΓ hctx hd
-                  obtain rfl := hdd₂.unique hdd
+                  obtain rfl := hdd₂.unique_of_noProj (noRecWhnfType_noProj hd).1 hdd
                   have hΓd : CtxWFR E' .noRec (Γ.snoc d'₂) := .snoc hΓ ⟨⟦rld⟧, hdefd.left⟩
                   obtain ⟨cod'₂, _, rlcod, hdcod₂, _, _, hdefcod⟩ := ih.whnfType hΓd (hctx.snoc hdd) hcod
-                  obtain rfl := hdcod₂.unique hdcod
+                  obtain rfl := hdcod₂.unique_of_noProj (noRecWhnfType_noProj hcod).1 hdcod
                   obtain ⟨a', hda, hdefa⟩ := ih.check hΓ hctx hdd hca
                   have hcodInst : DefeqNoRec E₀ I Γ (cod'₂.inst a') (cod'₂.inst a') (.sort ⟦rlcod⟧) :=
                     DefeqR.inst_congr hdefcod.left hdefa HeadRuleSet.noRec_quotRegular
@@ -2154,16 +2296,16 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                         · simp only [hctb, ↓reduceIte] at h
                           cases hdwf with | lam hdtd hdbody =>
                           obtain ⟨td'₂, d'₃, hdtd₂, hdd₃, hconvTd⟩ := ih.convType hΓ hctx hctd
-                          obtain rfl := hdtd₂.unique hdtd
-                          obtain rfl := hdd₃.unique hdd
+                          obtain rfl := hdtd₂.unique_of_noProj (noRecConvType_noProj hctd).1 hdtd
+                          obtain rfl := hdd₃.unique_of_noProj (noRecConvType_noProj hctd).2 hdd
                           have ⟨utd, htdSort⟩ := hconvTd.left
                           have hΓtd : CtxWFR E' .noRec (Γ.snoc td'₂) := .snoc hΓ ⟨utd, htdSort⟩
                           obtain ⟨body'₂, _, tb', utb, hdbody₂, _, hdtb, hdefbody, htbSort⟩ :=
                             ih.inferWhnf hΓtd (hctx.snoc hdtd) hbody
-                          obtain rfl := hdbody₂.unique hdbody
+                          obtain rfl := hdbody₂.unique_of_noProj (noRecInferWhnf_noProj hbody).1 hdbody
                           obtain ⟨tb'₂, cod'₃, hdtb₂, hdcod₃, hconvTb⟩ := ih.convType hΓd (hctx.snoc hdd) hctb
-                          obtain rfl := hdtb.unique hdtb₂
-                          obtain rfl := hdcod.unique hdcod₃
+                          obtain rfl := hdtb.unique_of_noProj (noRecConvType_noProj hctb).1 hdtb₂
+                          obtain rfl := hdcod.unique_of_noProj (noRecConvType_noProj hctb).2 hdcod₃
                           have ha_td : DefeqNoRec E₀ I Γ a' a' td'₂ := hconvTd.symm.conv hdefa
                           have hbeta : DefeqNoRec E₀ I Γ (.app (.lam td'₂ body'₂) a') (body'₂.inst a') (tb'.inst a') :=
                             .beta htdSort htbSort hdefbody.left ha_td
@@ -2185,7 +2327,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                             rw [hwa] at h; simp only [pure] at h
                             obtain ⟨rfl, rfl⟩ := h
                             obtain ⟨red'₂, w', hdred₂, hdw', hdefW⟩ := ih.whnfAt hΓ hctx hresDen hwa
-                            obtain rfl := hredDen.unique hdred₂
+                            obtain rfl := hredDen.unique_of_noProj (noRecWhnfAt_noProj hwa).1 hdred₂
                             exact ⟨.app f' a', w', cod'₂.inst a', ⟦rlcod⟧, .app hdf hda, hdw', hresDen, hstep.trans hdefW, hcodInst⟩
                         · simp only [hctb, Bool.false_eq_true, ↓reduceIte, pure] at h
                           obtain ⟨rfl, rfl⟩ := h
@@ -2200,7 +2342,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
               · simp only [Bool.not_eq_true] at hca; simp [hca, guard] at h
         | _ => cases h
   | recr pos sNat fls fl ps ms mins is maj =>
-    simp only [noRecInferWhnf] at h
+    dsimp only at h
     cases hke : kE₀[pos]? with
     | none => rw [hke] at h; cases h
     | some ent =>
@@ -2566,8 +2708,8 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   ((E'.get (.there ηa)).block.sortType (.there ηa) (.inl ⟨s₀, hs₀⟩) (fun j => ⟦rls j⟧) ps' is') :=
                 .ind hs₀ hlu' hflsSz' hdrls hpsSz hdps hisSz hdis
               obtain ⟨tm₁, tm₂, hdtm₁, hdtm₂, hconvTm⟩ := ih.convType hΓ hctx hconvMaj
-              obtain rfl := hdtmaj.unique hdtm₁
-              obtain rfl := hmajTyDen.unique hdtm₂
+              obtain rfl := hdtmaj.unique_of_noProj (noRecConvType_noProj hconvMaj).1 hdtm₁
+              obtain rfl := hmajTyDen.unique_of_noProj (noRecConvType_noProj hconvMaj).2 hdtm₂
               have hmajTyped : DefeqNoRec E₀ I Γ maj' wmaj'
                   ((E'.get (.there ηa)).block.sortType (.there ηa) (.inl ⟨s₀, hs₀⟩) (fun j => ⟦rls j⟧) ps' is') :=
                 hconvTm.conv hdefMaj
@@ -2575,7 +2717,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   (Inductive.motiveResult (ms' (.inl ⟨s₀, hs₀⟩)) is' maj') :=
                 .app (kApps_denotes (hdms (.inl ⟨s₀, hs₀⟩)) hisSz hdis) hdmaj
               obtain ⟨res', hdres', hresTy⟩ := ih.check hΓ hctx (.sort hdrl) hchkRes
-              obtain rfl := hresDen.unique hdres'
+              obtain rfl := hresDen.unique_of_noProj (noRecCheck_noProj hchkRes).1 hdres'
               have hrecrDF : DefeqNoRec E₀ I Γ
                   (.recr (.there ηa) (.inl ⟨s₀, hs₀⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj')
                   (.recr (.there ηa) (.inl ⟨s₀, hs₀⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj')
@@ -2608,7 +2750,8 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                 have hpairC := Option.some.inj (hlu'.symm.trans hlu_c)
                 cases hpairC
                 have hlsC := kLevelsEq_sound hcflsEq hcfls_sz hflsSz' hdcfls hdrls
-                have hpsC : cps' = ps' := funext fun p => (hdcps p).unique (hdps p)
+                have hpsC : cps' = ps' := funext fun p =>
+                  (hdcps p).unique_of_noProj (noProj_ctor_param (noRecInferWhnf_noProj hmaj).2.1 p.val _) (hdps p)
                 subst cps'
                 have hsC : s₀ < kIa.ctors.size := by rw [hdena'.ctorsSize]; exact hs₀
                 have hcC : c < kIa.ctors[s₀].size := by rw [hdena'.ctorsRow ⟨s₀, hs₀⟩]; exact hc_c
@@ -2648,7 +2791,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                       simpa [show 0 + (ιa.nparams + q.val - ps.size) = q.val by omega] using hdfds (q.castLE f.isLt.le)
                   have hfDen := KExpr.instSubst0_denotes hflsSz' hdrls hcatSz hcatDen (hcden.ordinary f).type
                   obtain ⟨a', hda', htya'⟩ := ih.check hΓ hctx hfDen hfc
-                  obtain rfl := hda'.unique (hdfds f)
+                  obtain rfl := hda'.unique_of_noProj (noRecCheck_noProj hfc).1 (hdfds f)
                   exact htya'
                 have hcatFullSz : (ps ++ fds).size = ιa.nparams + (ιa.ctors ⟨s₀, hs₀⟩ ⟨c, hc_c⟩).nfields := by
                   simp [hpsSz, hfds_sz]
@@ -2677,19 +2820,19 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   have hrfEDen' := KExpr.instSubst0_denotes hflsSz' hdrls hcatFullSz hcatFullDen hrfEDen0
                   rw [hrfEEq] at hrfEDen'
                   obtain ⟨a', hda', htya'⟩ := ih.check hΓ hctx hrfEDen' hfc
-                  obtain rfl := hda'.unique (hdrec f)
+                  obtain rfl := hda'.unique_of_noProj (noRecCheck_noProj hfc).1 (hdrec f)
                   exact htya'
                 -- Target indices conversion `is' ≡ tgtIs'`
                 obtain ⟨_, htgtSz, is₁'', tgtIs', hdis₁'', hdtgt, hisConvTgt⟩ :=
                   ih.convTeleArgs hΓ hctx hflsSz' hdrls hpsSz hdps
                     ((hdena.indices ⟨s₀, hs₀⟩).map (E₂ := E') (.step .refl)) hconvIs
-                have his1eq : is₁'' = is' := funext fun i => (hdis₁'' i).unique (hdis i)
+                have his1eq : is₁'' = is' := funext fun i => (hdis₁'' i).unique_of_noProj (noRecConvTeleArgs_noProj hconvIs i.val _ _).1 (hdis i)
                 subst is₁''
                 have htgtEq : tgtIs' = (((E'.get (.there ηa)).block.ctors ⟨s₀, hs₀⟩ ⟨c, hc_c⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds') := by
                   funext i
                   have h2 := KExpr.instSubst0_denotes hflsSz' hdrls hcatFullSz hcatFullDen (hcden.targetIndices i)
                   have h3 := hdtgt i; simp only [Array.getElem_map] at h3
-                  exact h3.unique h2
+                  exact h3.unique_of_noProj (by simpa [Array.getElem_map] using (noRecConvTeleArgs_noProj hconvIs i.val (hisSz.symm ▸ i.isLt) (htgtSz.symm ▸ i.isLt)).2) h2
                 subst htgtEq
                 have hisConvTgt' : ∀ i, DefeqNoRec E₀ I Γ (is' i)
                     ((((E'.get (.there ηa)).block.ctors ⟨s₀, hs₀⟩ ⟨c, hc_c⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds') i)
@@ -2705,7 +2848,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   .app (kApps_denotes (hdms (.inl ⟨s₀, hs₀⟩)) htgtSz hdtgt)
                     (.ctor hs₀ hc_c hlu' hflsSz' hdrls hpsSz hdps hfds_sz hdfds hrec_sz hdrec)
                 obtain ⟨iotaTy', hdiotaTy, hiotaTySort⟩ := ih.check hΓ hctx (.sort hdrl) hchkIotaTy
-                obtain rfl := hiotaTyDen.unique hdiotaTy
+                obtain rfl := hiotaTyDen.unique_of_noProj (noRecCheck_noProj hchkIotaTy).1 hdiotaTy
                 -- Denote primary iota RHS
                 have hrhsDen : KExpr.Denotes E' ℓ n
                     (noRecPrimaryIotaRhs pos kIa kc fls fl ps ms mins fds recFds (mins[kIa.minorIdx (.inl s₀) c]'hmin_lt))
@@ -2758,10 +2901,10 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   rw [hihEq] at hinst
                   exact hinst
                 obtain ⟨rhs', hdrhs', hrhsTy⟩ := ih.check hΓ hctx hiotaTyDen hchkRhs
-                obtain rfl := hrhsDen.unique hdrhs'
+                obtain rfl := hrhsDen.unique_of_noProj (noRecCheck_noProj hchkRhs).1 hdrhs'
                 obtain ⟨rt₁, it₂, hdrt₁, hdit₂, hresIota⟩ := ih.convAt hΓ hctx (.sort hdrl) hconvIotaRes
-                obtain rfl := hresDen.unique hdrt₁
-                obtain rfl := hiotaTyDen.unique hdit₂
+                obtain rfl := hresDen.unique_of_noProj (noRecConvAt_noProj hconvIotaRes).1 hdrt₁
+                obtain rfl := hiotaTyDen.unique_of_noProj (noRecConvAt_noProj hconvIotaRes).2.1 hdit₂
                 have hconvIR : TypeEqNoRec E₀ I Γ
                     ((E'.get (.there ηa)).block.iotaType (.there ηa) (fun j => ⟦rls j⟧) ps' ms' ⟨s₀, hs₀⟩ ⟨c, hc_c⟩ fds' recFds')
                     (Inductive.motiveResult (ms' (.inl ⟨s₀, hs₀⟩)) is' maj') :=
@@ -2800,7 +2943,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   rw [hwa] at hBody; simp only [pure, Option.some.injEq, Prod.mk.injEq] at hBody
                   obtain ⟨rfl, rfl⟩ := hBody
                   obtain ⟨r'₂, w', hdr'₂, hdw', hdefW⟩ := ih.whnfAt hΓ hctx hresDen hwa
-                  obtain rfl := hrhsDen.unique hdr'₂
+                  obtain rfl := hrhsDen.unique_of_noProj (noRecWhnfAt_noProj hwa).1 hdr'₂
                   exact ⟨_, w', _, ⟦rl⟧, hrecrDen, hdw', hresDen, hstep.trans hdefW, hresTy⟩
               | _ => exact hfallback hBody
         | inr a =>
@@ -2909,8 +3052,8 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                 rw [hauxDen'.sortEq]
                 exact h1
               obtain ⟨tm₁, tm₂, hdtm₁, hdtm₂, hconvTm⟩ := ih.convType hΓ hctx hconvMaj
-              obtain rfl := hdtmaj.unique hdtm₁
-              obtain rfl := hmajTyDen.unique hdtm₂
+              obtain rfl := hdtmaj.unique_of_noProj (noRecConvType_noProj hconvMaj).1 hdtm₁
+              obtain rfl := hmajTyDen.unique_of_noProj (noRecConvType_noProj hconvMaj).2 hdtm₂
               have hmajTyped : DefeqNoRec E₀ I Γ maj' wmaj'
                   ((E'.get (.there ηa)).block.sortType (.there ηa) (.inr ⟨a, ha⟩) (fun j => ⟦rls j⟧) ps' is') :=
                 hconvTm.conv hdefMaj
@@ -2922,7 +3065,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   (Inductive.motiveResult (ms' (.inr ⟨a, ha⟩)) is' maj') :=
                 .app (kApps_denotes hmHeadDen hisSz hdis) hdmaj
               obtain ⟨res', hdres', hresTy⟩ := ih.check hΓ hctx (.sort hdrl) hchkRes
-              obtain rfl := hresDen.unique hdres'
+              obtain rfl := hresDen.unique_of_noProj (noRecCheck_noProj hchkRes).1 hdres'
               have hrecrDF : DefeqNoRec E₀ I Γ
                   (.recr (.there ηa) (.inr ⟨a, ha⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj')
                   (.recr (.there ηa) (.inr ⟨a, ha⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj')
@@ -2957,7 +3100,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                 have hlsC := kLevelsEq_sound hcflsEq hcfls_sz hauxLsSz hdcfls hauxLsDen
                 rw [hauxLsEq] at hlsC
                 have hpsC : cps' = (E'.get (.there ηa)).block.auxParams (.there ηa) ⟨a, ha⟩ (fun j => ⟦rls j⟧) ps' :=
-                  funext fun q => (hdcps q).unique (hauxPsDen q)
+                  funext fun q => (hdcps q).unique_of_noProj (noProj_ctor_param (noRecInferWhnf_noProj hmaj).2.1 q.val _) (hauxPsDen q)
                 subst cps'
                 have hsort_c : (⟨(kIa.auxSorts[a]'(by rw [hdena'.auxSize]; exact ha)).sort, hs_c⟩ : Fin haux.containerSig.nsorts) = haux.sort :=
                   Fin.ext hauxDen'.sortEq
@@ -3047,7 +3190,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   have hfDen := KExpr.instSubst0_denotes hauxLsSz hauxLsDen hcatSz hcatDen (hkcAden.ordinary (f.cast harity.1.symm)).type
                   rw [hauxLsEq] at hfDen
                   obtain ⟨a', hda', htya'⟩ := ih.check hΓ hctx hfDen hfc
-                  obtain rfl := hda'.unique (hdfdsA f)
+                  obtain rfl := hda'.unique_of_noProj (noRecCheck_noProj hfc).1 (hdfdsA f)
                   convert htya' using 1
                 have hcatFullSz : (kaux.params.map (·.instSubst fls ps 0) ++ fds).size =
                     haux.containerSig.nparams + (haux.containerSig.ctors haux.sort ((⟨c, hcA_lt⟩ : Fin (ιa.auxNctors ⟨a, ha⟩)).cast haux.nctors_eq.symm)).nfields := by
@@ -3101,13 +3244,13 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   have hrfEDen' := KExpr.instSubst0_denotes hauxLsSz hauxLsDen hcatFullSz hcatFullDen hrfEDen0
                   rw [hauxLsEq, hrfEEq] at hrfEDen'
                   obtain ⟨a', hda', htya'⟩ := ih.check hΓ hctx hrfEDen' hfc
-                  obtain rfl := hda'.unique (hdrecA f)
+                  obtain rfl := hda'.unique_of_noProj (noRecCheck_noProj hfc).1 (hdrecA f)
                   unfold Ctor.recursiveFieldExpr at htya'
                   exact htya'
                 -- Target indices conversion `isC' ≡ tgtIsC'`
                 obtain ⟨_, htgtSzC, isC₁'', tgtIsC', hdisC₁'', hdtgtC, hisConvTgtC⟩ :=
                   ih.convTeleArgs hΓ hctx hauxLsSz hauxLsDen hauxPsSz hauxPsDen hidxTeleDen hconvIs
-                have hisC1eq : isC₁'' = isC' := funext fun i => (hdisC₁'' i).unique (hdisC i)
+                have hisC1eq : isC₁'' = isC' := funext fun i => (hdisC₁'' i).unique_of_noProj (noRecConvTeleArgs_noProj hconvIs i.val _ _).1 (hdisC i)
                 subst isC₁''
                 have htgtCEq : tgtIsC' = (((E'.get haux.head).block.ctors haux.sort
                     ((⟨c, hcA_lt⟩ : Fin (ιa.auxNctors ⟨a, ha⟩)).cast haux.nctors_eq.symm)).targetIndex
@@ -3118,7 +3261,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   have h2 := KExpr.instSubst0_denotes hauxLsSz hauxLsDen hcatFullSz hcatFullDen (hkcAden.targetIndices i)
                   rw [hauxLsEq] at h2
                   have h3 := hdtgtC i; simp only [Array.getElem_map] at h3
-                  exact h3.unique h2
+                  exact h3.unique_of_noProj (by simpa [Array.getElem_map] using (noRecConvTeleArgs_noProj hconvIs i.val (hisSzC.symm ▸ i.isLt) (htgtSzC.symm ▸ i.isLt)).2) h2
                 subst htgtCEq
                 have hisConvTgtA : ∀ i : Fin (ιa.allNindices (.inr ⟨a, ha⟩)),
                     DefeqNoRec E₀ I Γ (is' i)
@@ -3148,7 +3291,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                     rw [hauxDen'.sortEq]
                     exact h1
                 obtain ⟨iotaTy', hdiotaTy, hiotaTySort⟩ := ih.check hΓ hctx (.sort hdrl) hchkIotaTy
-                obtain rfl := hiotaTyDen.unique hdiotaTy
+                obtain rfl := hiotaTyDen.unique_of_noProj (noRecCheck_noProj hchkIotaTy).1 hdiotaTy
                 -- Denote aux iota RHS
                 have hrhsDen : KExpr.Denotes E' ℓ n
                     (noRecAuxIotaRhs pos kIa kac fls fl ps ms mins fds recFds (mins[kIa.minorIdx (.inr a) c]'hmin_lt))
@@ -3306,10 +3449,10 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   rw [hηEq, hsub_eq] at hinst
                   exact hinst
                 obtain ⟨rhs', hdrhs', hrhsTy⟩ := ih.check hΓ hctx hiotaTyDen hchkRhs
-                obtain rfl := hrhsDen.unique hdrhs'
+                obtain rfl := hrhsDen.unique_of_noProj (noRecCheck_noProj hchkRhs).1 hdrhs'
                 obtain ⟨rt₁, it₂, hdrt₁, hdit₂, hresIota⟩ := ih.convAt hΓ hctx (.sort hdrl) hconvIotaRes
-                obtain rfl := hresDen.unique hdrt₁
-                obtain rfl := hiotaTyDen.unique hdit₂
+                obtain rfl := hresDen.unique_of_noProj (noRecConvAt_noProj hconvIotaRes).1 hdrt₁
+                obtain rfl := hiotaTyDen.unique_of_noProj (noRecConvAt_noProj hconvIotaRes).2.1 hdit₂
                 have hconvIR : TypeEqNoRec E₀ I Γ
                     (E'.auxIotaType (.there ηa) (fun j => ⟦rls j⟧) ps' ms' ⟨a, ha⟩ ⟨c, hcA_lt⟩ fdsA' recFdsA')
                     (Inductive.motiveResult (ms' (.inr ⟨a, ha⟩)) is' maj') :=
@@ -3355,12 +3498,12 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   rw [hwa] at hBody; simp only [pure, Option.some.injEq, Prod.mk.injEq] at hBody
                   obtain ⟨rfl, rfl⟩ := hBody
                   obtain ⟨r'₂, w', hdr'₂, hdw', hdefW⟩ := ih.whnfAt hΓ hctx hresDen hwa
-                  obtain rfl := hrhsDen.unique hdr'₂
+                  obtain rfl := hrhsDen.unique_of_noProj (noRecWhnfAt_noProj hwa).1 hdr'₂
                   exact ⟨_, w', _, ⟦rl⟧, hrecrDen, hdw', hresDen, hstep.trans hdefW, hresTy⟩
               | _ => exact hfallback hBody
       | _ => cases h
   | quot pos fl α r =>
-    simp only [noRecInferWhnf] at h
+    dsimp only at h
     cases hke : kE₀[pos]? with
     | none => rw [hke] at h; cases h
     | some ent =>
@@ -3385,7 +3528,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           .quotDF htyα htyr trivial, .sortDF⟩
       | _ => cases h
   | quotMk pos fl α r a =>
-    simp only [noRecInferWhnf] at h
+    dsimp only at h
     cases hke : kE₀[pos]? with
     | none => rw [hke] at h; cases h
     | some ent =>
@@ -3413,7 +3556,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           .quotMkDF htyα htyr htya trivial, .quotDF htyα htyr trivial⟩
       | _ => cases h
   | quotLift pos fl₁ fl₂ α r β f h_compat a =>
-    simp only [noRecInferWhnf] at h
+    dsimp only at h
     cases hke : kE₀[pos]? with
     | none => rw [hke] at h; cases h
     | some ent =>
@@ -3458,8 +3601,8 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           obtain ⟨h', hdh, htyh⟩ := ih.check hΓ hctx hcompatDen hch
           obtain ⟨a', wa', ta', _, hda, hdwa, hdta, hdefA, _⟩ := ih.inferWhnf hΓ hctx ha
           obtain ⟨ta₁, ta₂, hdta₁, hdta₂, hconvTa⟩ := ih.convType hΓ hctx hconvA
-          obtain rfl := hdta.unique hdta₁
-          obtain rfl := (KExpr.Denotes.quot hluq' hrl₁ hdα hdr).unique hdta₂
+          obtain rfl := hdta.unique_of_noProj (noRecConvType_noProj hconvA).1 hdta₁
+          obtain rfl := (KExpr.Denotes.quot hluq' hrl₁ hdα hdr).unique_of_noProj (noRecConvType_noProj hconvA).2 hdta₂
           have haTyped : DefeqNoRec E₀ I Γ a' wa' (.quot (.there ηq) ⟦rl₁⟧ α' r') := hconvTa.conv hdefA
           have hqlDen : KExpr.Denotes E' ℓ n (.quotLift pos fl₁ fl₂ α r β f h_compat a)
               (.quotLift (.there ηq) ⟦rl₁⟧ ⟦rl₂⟧ α' r' β' f' h' a') :=
@@ -3490,12 +3633,12 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             have hpairM := Option.some.inj (hluq'.symm.trans hlu_m)
             cases hpairM
             have hflEq' := kLevelEq_sound hflEq hfl_m hrl₁
-            have hαm := hdα_m.unique hdα; subst α_m
-            have hrm := hdr_m.unique hdr; subst r_m
+            have hαm := hdα_m.unique_of_noProj (noRecCheck_noProj hcα).1 hdα; subst α_m
+            have hrm := hdr_m.unique_of_noProj (noRecCheck_noProj hcr).1 hdr; subst r_m
             obtain ⟨a₀'₂, hda₀₂, htya₀⟩ := ih.check hΓ hctx hdα hca₀
-            have ha0eq := hda₀₂.unique hda₀; subst a₀'₂
+            have ha0eq := hda₀₂.unique_of_noProj (noRecCheck_noProj hca₀).1 hda₀; subst a₀'₂
             obtain ⟨app', hdapp', htyapp⟩ := ih.check hΓ hctx hdβ hcapp
-            obtain rfl := (KExpr.Denotes.app hdf hda₀).unique hdapp'
+            obtain rfl := (KExpr.Denotes.app hdf hda₀).unique_of_noProj (noRecCheck_noProj hcapp).1 hdapp'
             rw [hflEq'] at hqlDF
             have hqi : DefeqNoRec E₀ I Γ
                 (.quotLift (.there ηq) ⟦rl₁⟧ ⟦rl₂⟧ α' r' β' f' h' (.quotMk (.there ηq) ⟦rl₁⟧ α' r' a₀'))
@@ -3513,12 +3656,12 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
               rw [hwa] at hBody; simp only [pure, Option.some.injEq, Prod.mk.injEq] at hBody
               obtain ⟨rfl, rfl⟩ := hBody
               obtain ⟨ap'₂, w', hdap'₂, hdw', hdefW⟩ := ih.whnfAt hΓ hctx hdβ hwa
-              obtain rfl := (KExpr.Denotes.app hdf hda₀).unique hdap'₂
+              obtain rfl := (KExpr.Denotes.app hdf hda₀).unique_of_noProj (noRecWhnfAt_noProj hwa).1 hdap'₂
               exact ⟨_, w', _, ⟦rl₂⟧, hqlDen, hdw', hdβ, hstep.trans hdefW, htyβ⟩
           | _ => exact hfallback hBody
       | _ => cases h
   | quotInd pos fl α r β f a =>
-    simp only [noRecInferWhnf] at h
+    dsimp only at h
     cases hke : kE₀[pos]? with
     | none => rw [hke] at h; cases h
     | some ent =>
@@ -3552,12 +3695,13 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
         obtain ⟨f', hdf, htyf⟩ := ih.check hΓ hctx hminDen hcf
         obtain ⟨a', hda, htya⟩ := ih.check hΓ hctx (.quot hluq' hrl hdα hdr) hca
         obtain ⟨res', hdres, htyRes⟩ := ih.check hΓ hctx (.sort .zero) hcRes
-        obtain rfl := (KExpr.Denotes.app hdβ hda).unique hdres
+        obtain rfl := (KExpr.Denotes.app hdβ hda).unique_of_noProj (noRecCheck_noProj hcRes).1 hdres
         exact ⟨.quotInd (.there ηq) ⟦rl⟧ α' r' β' f' a', .quotInd (.there ηq) ⟦rl⟧ α' r' β' f' a',
           .app β' a', .zero,
           .quotInd hluq' hrl hdα hdr hdβ hdf hda, .quotInd hluq' hrl hdα hdr hdβ hdf hda,
           .app hdβ hda, .quotIndDF htyα htyr htyβ htyf htya htyRes trivial, htyRes⟩
       | _ => cases h
+  | natLit _ _ | strLit _ _ | proj .. => cases h
 
 private theorem noRecSound_ind {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI : KInductive}
     {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {ℓ : Nat}

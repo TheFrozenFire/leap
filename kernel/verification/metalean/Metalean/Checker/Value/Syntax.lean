@@ -6,6 +6,8 @@ Authors: Jeremy Chen
 module
 
 public import Metalean.Checker.Fast.Level
+public import Metalean.Checker.Acceleration.Literal
+public import Metalean.Checker.Value.Projection
 public import Metalean.Syntax.Env
 public import Metalean.Syntax.Structure
 public import Metalean.Level.Raw.Normalize
@@ -184,6 +186,15 @@ instance : Inhabited FLevel := ⟨.zero⟩
 
 /-! ### Pure kernel syntax (`KExpr`, `KInductive`, `KEntry`, `KEnv`) -/
 
+/-- Positions needed to denote and expand a `String` literal via `Expr.strLit`. -/
+structure KStrPos where
+  natPos : Nat
+  listPos : Nat
+  charPos : Nat
+  charOfNatPos : Nat
+  stringOfListPos : Nat
+  deriving DecidableEq, Hashable, Inhabited
+
 /-- Pure core expression syntax for the value-based Lean kernel (de Bruijn indices). -/
 inductive KExpr where
   | bvar (idx : Nat)
@@ -197,6 +208,9 @@ inductive KExpr where
   | quotMk (pos : Nat) (l : FLevel) (α r a : KExpr)
   | quotLift (pos : Nat) (l₁ l₂ : FLevel) (α r β f h a : KExpr)
   | quotInd (pos : Nat) (l : FLevel) (α r β f a : KExpr)
+  | natLit (natPos num : Nat)
+  | strLit (pos : KStrPos) (str : String)
+  | proj (punitPos pos s : Nat) (fieldIdx : Sum Nat Nat) (e : KExpr)
   | app (f a : KExpr)
   | lam (t b : KExpr)
   | forallE (t b : KExpr)
@@ -229,6 +243,10 @@ def KExpr.beq : KExpr → KExpr → Bool
   | .quotInd p₁ l₁ α₁ r₁ β₁ f₁ a₁, .quotInd p₂ l₂ α₂ r₂ β₂ f₂ a₂ =>
     p₁ == p₂ && l₁ == l₂ && KExpr.beq α₁ α₂ && KExpr.beq r₁ r₂ &&
       KExpr.beq β₁ β₂ && KExpr.beq f₁ f₂ && KExpr.beq a₁ a₂
+  | .natLit np₁ n₁, .natLit np₂ n₂ => np₁ == np₂ && n₁ == n₂
+  | .strLit sp₁ s₁, .strLit sp₂ s₂ => sp₁ == sp₂ && s₁ == s₂
+  | .proj pu₁ p₁ s₁ fi₁ e₁, .proj pu₂ p₂ s₂ fi₂ e₂ =>
+    pu₁ == pu₂ && p₁ == p₂ && s₁ == s₂ && fi₁ == fi₂ && KExpr.beq e₁ e₂
   | .app f₁ a₁, .app f₂ a₂ => KExpr.beq f₁ f₂ && KExpr.beq a₁ a₂
   | .lam t₁ b₁, .lam t₂ b₂ => KExpr.beq t₁ t₂ && KExpr.beq b₁ b₂
   | .forallE t₁ b₁, .forallE t₂ b₂ => KExpr.beq t₁ t₂ && KExpr.beq b₁ b₂
@@ -284,6 +302,16 @@ theorem KExpr.eq_of_beq : ∀ {e₁ e₂ : KExpr}, KExpr.beq e₁ e₂ = true �
     obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hα⟩, hr⟩, hβ⟩, hf⟩, ha⟩ := h
     rw [KExpr.eq_of_beq hα, KExpr.eq_of_beq hr, KExpr.eq_of_beq hβ,
       KExpr.eq_of_beq hf, KExpr.eq_of_beq ha]
+  | .natLit np₁ n₁, .natLit np₂ n₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true, beq_iff_eq] at h
+    rw [h.1, h.2]
+  | .strLit sp₁ s₁, .strLit sp₂ s₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true, beq_iff_eq] at h
+    rw [h.1, h.2]
+  | .proj pu₁ p₁ s₁ fi₁ e₁, .proj pu₂ p₂ s₂ fi₂ e₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, he⟩ := h
+    rw [KExpr.eq_of_beq he]
   | .app f₁ a₁, .app f₂ a₂, h => by
     simp only [KExpr.beq, Bool.and_eq_true] at h
     rw [KExpr.eq_of_beq h.1, KExpr.eq_of_beq h.2]
@@ -306,6 +334,74 @@ theorem KExpr.eq_of_beqList : ∀ {xs ys : List KExpr}, KExpr.beqList xs ys = tr
 theorem KExpr.eq_of_beqArr : ∀ {xs ys : Array KExpr}, KExpr.beqArr xs ys = true → xs = ys
   | ⟨_⟩, ⟨_⟩, h => congrArg Array.mk (KExpr.eq_of_beqList h)
 end
+
+/-- Pure check that a `KExpr` contains no generalized `.proj` subterm. -/
+def KExpr.noProj : KExpr → Bool
+  | .bvar _ | .sort _ | .const _ _ | .natLit _ _ | .strLit _ _ => true
+  | .proj .. => false
+  | .ind _ _ _ ps is =>
+    (ps.attach.all fun ⟨e, _⟩ => e.noProj) && (is.attach.all fun ⟨e, _⟩ => e.noProj)
+  | .ctor _ _ _ _ ps fds rs =>
+    (ps.attach.all fun ⟨e, _⟩ => e.noProj) &&
+      (fds.attach.all fun ⟨e, _⟩ => e.noProj) &&
+      (rs.attach.all fun ⟨e, _⟩ => e.noProj)
+  | .recr _ _ _ _ ps ms mins is maj =>
+    (ps.attach.all fun ⟨e, _⟩ => e.noProj) &&
+      (ms.attach.all fun ⟨e, _⟩ => e.noProj) &&
+      (mins.attach.all fun ⟨e, _⟩ => e.noProj) &&
+      (is.attach.all fun ⟨e, _⟩ => e.noProj) &&
+      maj.noProj
+  | .quot _ _ α r => α.noProj && r.noProj
+  | .quotMk _ _ α r a => α.noProj && r.noProj && a.noProj
+  | .quotLift _ _ _ α r β f h a =>
+    α.noProj && r.noProj && β.noProj && f.noProj && h.noProj && a.noProj
+  | .quotInd _ _ α r β f a =>
+    α.noProj && r.noProj && β.noProj && f.noProj && a.noProj
+  | .app f a => f.noProj && a.noProj
+  | .lam t b => t.noProj && b.noProj
+  | .forallE t b => t.noProj && b.noProj
+  | .letE t v b => t.noProj && v.noProj && b.noProj
+termination_by e => sizeOf e
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (have := Array.sizeOf_lt_of_mem ‹_›; omega)
+
+/-- Pure check whether free de Bruijn index `idx` occurs in `e : KExpr`. -/
+def KExpr.mentions (idx : Nat) : KExpr → Bool
+  | .bvar i => i == idx
+  | .sort _ | .const _ _ | .natLit _ _ | .strLit _ _ => false
+  | .proj _ _ _ _ e => e.mentions idx
+  | .ind _ _ _ ps is =>
+    (ps.attach.any fun ⟨e, _⟩ => e.mentions idx) || (is.attach.any fun ⟨e, _⟩ => e.mentions idx)
+  | .ctor _ _ _ _ ps fds rs =>
+    (ps.attach.any fun ⟨e, _⟩ => e.mentions idx) ||
+      (fds.attach.any fun ⟨e, _⟩ => e.mentions idx) ||
+      (rs.attach.any fun ⟨e, _⟩ => e.mentions idx)
+  | .recr _ _ _ _ ps ms mins is maj =>
+    (ps.attach.any fun ⟨e, _⟩ => e.mentions idx) ||
+      (ms.attach.any fun ⟨e, _⟩ => e.mentions idx) ||
+      (mins.attach.any fun ⟨e, _⟩ => e.mentions idx) ||
+      (is.attach.any fun ⟨e, _⟩ => e.mentions idx) ||
+      maj.mentions idx
+  | .quot _ _ α r => α.mentions idx || r.mentions idx
+  | .quotMk _ _ α r a => α.mentions idx || r.mentions idx || a.mentions idx
+  | .quotLift _ _ _ α r β f h a =>
+    α.mentions idx || r.mentions idx || β.mentions idx ||
+      f.mentions idx || h.mentions idx || a.mentions idx
+  | .quotInd _ _ α r β f a =>
+    α.mentions idx || r.mentions idx || β.mentions idx || f.mentions idx || a.mentions idx
+  | .app f a => f.mentions idx || a.mentions idx
+  | .lam t b => t.mentions idx || b.mentions (idx + 1)
+  | .forallE t b => t.mentions idx || b.mentions (idx + 1)
+  | .letE t v b => t.mentions idx || v.mentions idx || b.mentions (idx + 1)
+termination_by e => sizeOf e
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (have := Array.sizeOf_lt_of_mem ‹_›; omega)
 
 /-- Ordinary field in a kernel inductive block. -/
 structure KField where
@@ -578,6 +674,36 @@ inductive KExpr.Denotes {ζ : Sigs} (E : Env ζ) (ℓ : Nat) :
       KExpr.Denotes E ℓ k fa a' →
       KExpr.Denotes E ℓ k (.quotInd pos fl fα fr fβ ff fa)
         (.quotInd η ⟦rl⟧ α' r' β' f' a')
+  | natLit {k natPos num : Nat} {ηNat : Head ζ (.inductive Nat.sig)} :
+      ζ.lookup natPos = some ⟨.inductive Nat.sig, ηNat⟩ →
+      KExpr.Denotes E ℓ k (.natLit natPos num) (Expr.natLit ηNat num)
+  | strLit {k : Nat} {sp : KStrPos} {str : String}
+      {ηNat : Head ζ (.inductive Nat.sig)}
+      {ηList : Head ζ (.inductive List.sig)}
+      {ηChar : Head ζ (.inductive Char.sig)}
+      {ηOfNat ηOfList : Head ζ (.const .def 0)} :
+      ζ.lookup sp.natPos = some ⟨.inductive Nat.sig, ηNat⟩ →
+      ζ.lookup sp.listPos = some ⟨.inductive List.sig, ηList⟩ →
+      ζ.lookup sp.charPos = some ⟨.inductive Char.sig, ηChar⟩ →
+      ζ.lookup sp.charOfNatPos = some ⟨.const .def 0, ηOfNat⟩ →
+      ζ.lookup sp.stringOfListPos = some ⟨.const .def 0, ηOfList⟩ →
+      KExpr.Denotes E ℓ k (.strLit sp str) (Expr.strLit ηNat ηList ηChar ηOfNat ηOfList str)
+  | proj {k punitPos pos s : Nat} {ι : IndSig} {η : Head ζ (.inductive ι)}
+      {ηU : Head ζ (.inductive PUnit.sig)}
+      (hs : s < ι.nsorts) {c : Fin (ι.nctors ⟨s, hs⟩)}
+      (hi : IsEmpty (Fin (ι.nindices ⟨s, hs⟩)))
+      {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
+      {ps' : Fin ι.nparams → Expr ζ ℓ k}
+      {fieldIdxNat : Sum Nat Nat}
+      {fieldIdx : Fin (ι.ctors ⟨s, hs⟩ c).nfields ⊕ Fin (ι.ctors ⟨s, hs⟩ c).nrecFields}
+      {fe : KExpr} {e' : Expr ζ ℓ k} :
+      ζ.lookup punitPos = some ⟨.inductive PUnit.sig, ηU⟩ →
+      ζ.lookup pos = some ⟨.inductive ι, η⟩ →
+      fieldIdxNat = Sum.map Fin.val Fin.val fieldIdx →
+      GenericProjOK E η ηU ⟨s, hs⟩ c hi ls v fieldIdx →
+      KExpr.Denotes E ℓ k fe e' →
+      KExpr.Denotes E ℓ k (.proj punitPos pos s fieldIdxNat fe)
+        (canonicalProjTerm E η ηU ⟨s, hs⟩ c hi ls v ps' fieldIdx e')
   | app {k : Nat} {ff fa : KExpr} {f' a' : Expr ζ ℓ k} :
       KExpr.Denotes E ℓ k ff f' →
       KExpr.Denotes E ℓ k fa a' →
@@ -596,9 +722,16 @@ inductive KExpr.Denotes {ζ : Sigs} (E : Env ζ) (ℓ : Nat) :
       KExpr.Denotes E ℓ (k + 1) fb b' →
       KExpr.Denotes E ℓ k (.letE ft fv fb) (.letE t' v' b')
 
-/-- Unconditional uniqueness of `KExpr.Denotes`. -/
-theorem KExpr.Denotes.unique {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {e : KExpr}
+private theorem array_attach_all_get {α : Type _} (xs : Array α) (p : α → Bool)
+    (h : xs.attach.all (fun ⟨x, _⟩ => p x) = true) (i : Nat) (hi : i < xs.size) :
+    p (xs[i]'hi) = true := by
+  have hall := Array.all_eq_true.mp h i (by simp [hi])
+  simpa using hall
+
+/-- Uniqueness of `KExpr.Denotes` for any expression containing no generalized `.proj`. -/
+theorem KExpr.Denotes.unique_of_noProj {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {e : KExpr}
     {e₁ e₂ : Expr ζ ℓ k}
+    (hnp : e.noProj = true)
     (h₁ : KExpr.Denotes E ℓ k e e₁) (h₂ : KExpr.Denotes E ℓ k e e₂) :
     e₁ = e₂ := by
   induction h₁ with
@@ -613,24 +746,27 @@ theorem KExpr.Denotes.unique {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {e : KExpr}
       funext j
       rw [(hls₁ j).unique (hls₂ j)]
   | ind hs₁ hlu₁ hls₁ hdls₁ hps₁ hdps₁ his₁ hdis₁ ihps ihis =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
     cases h₂ with | ind hs₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ his₂ hdis₂ =>
       have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
       cases hpair
       congr 1
       · funext j; rw [(hdls₁ j).unique (hdls₂ j)]
-      · funext p; exact ihps p (hdps₂ p)
-      · funext i; exact ihis i (hdis₂ i)
+      · funext p; exact ihps p (array_attach_all_get _ _ hnp.1 _ _) (hdps₂ p)
+      · funext i; exact ihis i (array_attach_all_get _ _ hnp.2 _ _) (hdis₂ i)
   | ctor hs₁ hc₁ hlu₁ hls₁ hdls₁ hps₁ hdps₁ hfds₁ hdfds₁ hrec₁ hdrec₁ ihps ihfds ihrec =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
     cases h₂ with | ctor hs₂ hc₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ hfds₂ hdfds₂ hrec₂ hdrec₂ =>
       have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
       cases hpair
       congr 1
       · funext j; rw [(hdls₁ j).unique (hdls₂ j)]
-      · funext p; exact ihps p (hdps₂ p)
-      · funext f; exact ihfds f (hdfds₂ f)
-      · funext f; exact ihrec f (hdrec₂ f)
+      · funext p; exact ihps p (array_attach_all_get _ _ hnp.1.1 _ _) (hdps₂ p)
+      · funext f; exact ihfds f (array_attach_all_get _ _ hnp.1.2 _ _) (hdfds₂ f)
+      · funext f; exact ihrec f (array_attach_all_get _ _ hnp.2 _ _) (hdrec₂ f)
   | recr hlu₁ hs₁ hls₁ hdls₁ hdl₁ hps₁ hdps₁ hms₁ hdms₁ hmins₁ hdmins₁ his₁ hdis₁ hdmaj₁
       ihps ihms ihmins ihis ihmaj =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
     cases h₂ with
     | recr hlu₂ hs₂ hls₂ hdls₂ hdl₂ hps₂ hdps₂ hms₂ hdms₂ hmins₂ hdmins₂ his₂ hdis₂ hdmaj₂ =>
       have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
@@ -640,39 +776,61 @@ theorem KExpr.Denotes.unique {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {e : KExpr}
       congr 1
       · funext j; rw [(hdls₁ j).unique (hdls₂ j)]
       · rw [hdl₁.unique hdl₂]
-      · funext p; exact ihps p (hdps₂ p)
-      · funext t; exact ihms t (hdms₂ t)
-      · funext t c; exact ihmins t c (hdmins₂ t c)
-      · funext i; exact ihis i (hdis₂ i)
-      · exact ihmaj hdmaj₂
+      · funext p; exact ihps p (array_attach_all_get _ _ hnp.1.1.1.1 _ _) (hdps₂ p)
+      · funext t; exact ihms t (array_attach_all_get _ _ hnp.1.1.1.2 _ _) (hdms₂ t)
+      · funext t c; exact ihmins t c (array_attach_all_get _ _ hnp.1.1.2 _ _) (hdmins₂ t c)
+      · funext i; exact ihis i (array_attach_all_get _ _ hnp.1.2 _ _) (hdis₂ i)
+      · exact ihmaj hnp.2 hdmaj₂
   | quot hlu₁ hl₁ _ _ ihα ihr =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
     cases h₂ with | quot hlu₂ hl₂ hα₂ hr₂ =>
       have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
       cases hpair
-      rw [hl₁.unique hl₂, ihα hα₂, ihr hr₂]
+      rw [hl₁.unique hl₂, ihα hnp.1 hα₂, ihr hnp.2 hr₂]
   | quotMk hlu₁ hl₁ _ _ _ ihα ihr iha =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
     cases h₂ with | quotMk hlu₂ hl₂ hα₂ hr₂ ha₂ =>
       have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
       cases hpair
-      rw [hl₁.unique hl₂, ihα hα₂, ihr hr₂, iha ha₂]
+      rw [hl₁.unique hl₂, ihα hnp.1.1 hα₂, ihr hnp.1.2 hr₂, iha hnp.2 ha₂]
   | quotLift hlu₁ hl₁ hl₂ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
     cases h₂ with | quotLift hlu₂ hl₁' hl₂' hα₂ hr₂ hβ₂ hf₂ hh₂ ha₂ =>
       have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
       cases hpair
-      rw [hl₁.unique hl₁', hl₂.unique hl₂', ihα hα₂, ihr hr₂, ihβ hβ₂, ihf hf₂, ihh hh₂, iha ha₂]
+      rw [hl₁.unique hl₁', hl₂.unique hl₂', ihα hnp.1.1.1.1.1 hα₂, ihr hnp.1.1.1.1.2 hr₂,
+        ihβ hnp.1.1.1.2 hβ₂, ihf hnp.1.1.2 hf₂, ihh hnp.1.2 hh₂, iha hnp.2 ha₂]
   | quotInd hlu₁ hl₁ _ _ _ _ _ ihα ihr ihβ ihf iha =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
     cases h₂ with | quotInd hlu₂ hl₂ hα₂ hr₂ hβ₂ hf₂ ha₂ =>
       have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
       cases hpair
-      rw [hl₁.unique hl₂, ihα hα₂, ihr hr₂, ihβ hβ₂, ihf hf₂, iha ha₂]
+      rw [hl₁.unique hl₂, ihα hnp.1.1.1.1 hα₂, ihr hnp.1.1.1.2 hr₂,
+        ihβ hnp.1.1.2 hβ₂, ihf hnp.1.2 hf₂, iha hnp.2 ha₂]
+  | natLit hlu₁ =>
+    cases h₂ with | natLit hlu₂ =>
+      cases Option.some.inj (hlu₁.symm.trans hlu₂); rfl
+  | strLit hN₁ hL₁ hC₁ hON₁ hOL₁ =>
+    cases h₂ with | strLit hN₂ hL₂ hC₂ hON₂ hOL₂ =>
+      cases Option.some.inj (hN₁.symm.trans hN₂)
+      cases Option.some.inj (hL₁.symm.trans hL₂)
+      cases Option.some.inj (hC₁.symm.trans hC₂)
+      cases Option.some.inj (hON₁.symm.trans hON₂)
+      cases Option.some.inj (hOL₁.symm.trans hOL₂)
+      rfl
+  | proj => simp [KExpr.noProj] at hnp
   | app _ _ ihf iha =>
-    cases h₂ with | app hf₂ ha₂ => rw [ihf hf₂, iha ha₂]
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    cases h₂ with | app hf₂ ha₂ => rw [ihf hnp.1 hf₂, iha hnp.2 ha₂]
   | lam _ _ iht ihb =>
-    cases h₂ with | lam ht₂ hb₂ => rw [iht ht₂, ihb hb₂]
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    cases h₂ with | lam ht₂ hb₂ => rw [iht hnp.1 ht₂, ihb hnp.2 hb₂]
   | forallE _ _ iht ihb =>
-    cases h₂ with | forallE ht₂ hb₂ => rw [iht ht₂, ihb hb₂]
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    cases h₂ with | forallE ht₂ hb₂ => rw [iht hnp.1 ht₂, ihb hnp.2 hb₂]
   | letE _ _ _ iht ihv ihb =>
-    cases h₂ with | letE ht₂ hv₂ hb₂ => rw [iht ht₂, ihv hv₂, ihb hb₂]
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    cases h₂ with | letE ht₂ hv₂ hb₂ => rw [iht hnp.1.1 ht₂, ihv hnp.1.2 hv₂, ihb hnp.2 hb₂]
 
 /-! ### Denotation of kernel telescopes, inductive blocks, and environments -/
 

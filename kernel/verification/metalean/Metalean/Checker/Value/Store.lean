@@ -48,6 +48,9 @@ theorem KExpr.beq_refl : ∀ (e : KExpr), KExpr.beq e e = true
   | .quotInd _ _ α r β f a => by
     simp [KExpr.beq, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl β,
       KExpr.beq_refl f, KExpr.beq_refl a]
+  | .natLit _ _ => by simp [KExpr.beq]
+  | .strLit _ _ => by simp [KExpr.beq]
+  | .proj _ _ _ _ e => by simp [KExpr.beq, KExpr.beq_refl e]
   | .app f a => by simp [KExpr.beq, KExpr.beq_refl f, KExpr.beq_refl a]
   | .lam t b => by simp [KExpr.beq, KExpr.beq_refl t, KExpr.beq_refl b]
   | .forallE t b => by simp [KExpr.beq, KExpr.beq_refl t, KExpr.beq_refl b]
@@ -99,6 +102,11 @@ def KExpr.hash : KExpr → UInt64
     mixHash 10 (mixHash (Hashable.hash p) (mixHash (Hashable.hash l)
       (mixHash (KExpr.hash α) (mixHash (KExpr.hash r) (mixHash (KExpr.hash β)
         (mixHash (KExpr.hash f) (KExpr.hash a)))))))
+  | .natLit np n => mixHash 15 (mixHash (Hashable.hash np) (Hashable.hash n))
+  | .strLit sp s => mixHash 16 (mixHash (Hashable.hash sp) (Hashable.hash s))
+  | .proj pu p s fi e =>
+    mixHash 17 (mixHash (Hashable.hash pu) (mixHash (Hashable.hash p)
+      (mixHash (Hashable.hash s) (mixHash (hashSumNat fi) (KExpr.hash e)))))
   | .app f a => mixHash 11 (mixHash (KExpr.hash f) (KExpr.hash a))
   | .lam t b => mixHash 12 (mixHash (KExpr.hash t) (KExpr.hash b))
   | .forallE t b => mixHash 13 (mixHash (KExpr.hash t) (KExpr.hash b))
@@ -141,6 +149,9 @@ theorem VHead.beq_refl : ∀ (vh : VHead), VHead.beq vh vh = true
   | .quotInd _ _ α r β f a => by
     simp [VHead.beq, Val.beq_refl α, Val.beq_refl r, Val.beq_refl β,
       Val.beq_refl f, Val.beq_refl a]
+  | .natLit _ _ => by simp [VHead.beq]
+  | .strLit _ _ => by simp [VHead.beq]
+  | .proj _ _ _ _ m => by simp [VHead.beq, Val.beq_refl m]
 
 theorem Val.beq_refl : ∀ (v : Val), Val.beq v v = true
   | .sort _ => by simp [Val.beq]
@@ -205,6 +216,11 @@ def VHead.hash : VHead → UInt64
     mixHash 40 (mixHash (Hashable.hash p) (mixHash (Hashable.hash l)
       (mixHash (Val.hash α) (mixHash (Val.hash r) (mixHash (Val.hash β)
         (mixHash (Val.hash f) (Val.hash a)))))))
+  | .natLit np n => mixHash 46 (mixHash (Hashable.hash np) (Hashable.hash n))
+  | .strLit sp s => mixHash 47 (mixHash (Hashable.hash sp) (Hashable.hash s))
+  | .proj pu p s fi m =>
+    mixHash 48 (mixHash (Hashable.hash pu) (mixHash (Hashable.hash p)
+      (mixHash (Hashable.hash s) (mixHash (hashSumNat fi) (Val.hash m)))))
 termination_by vh => sizeOf vh
 
 def Val.hash : Val → UInt64
@@ -829,10 +845,13 @@ def InferOnlyPost {ζ : Sigs} (E : Env ζ) (ℓ depth : Nat) (e : KExpr) (ρ : V
     E[Γ] ⊢ (e'{fun j => (⟦ls j⟧ : Level ℓ)}).subst σ : T →
     ∃ T' : Expr ζ ℓ depth, Val.Rep E Γ vt T' ∧ E[Γ] ⊢ (e'{fun j => (⟦ls j⟧ : Level ℓ)}).subst σ : T'
 
-/-- Postcondition of `inferM`: full inference certifying denotation and typing of raw `KExpr`. -/
+/-- Postcondition of `inferM`: full inference certifying denotation and typing of raw `KExpr`
+at the current universe scope (`ℓ₀ = ℓ`, `ls = param`) with a variable-surjective substitution. -/
 def InferPost {ζ : Sigs} (E : Env ζ) (ℓ depth : Nat) (e : KExpr) (ρ : VEnv) (vt : Val) : Prop :=
   ∀ {ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 depth} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k depth},
     E[Γ] ⊢ ok → EnvRep E Γ ρ ls σ → EnvTyped E Γ σ →
+    (hℓ : ℓ₀ = ℓ) → (∀ j : Fin ℓ₀, (⟦ls j⟧ : Level ℓ) = Level.param (j.cast hℓ)) →
+    (∃ τ : Ren depth k, ∀ j : Var depth, σ (τ j) = .var j) →
     ∃ (e' : Expr ζ ℓ₀ k) (T' : Expr ζ ℓ depth),
       KExpr.Denotes E ℓ₀ k e e' ∧ Val.Rep E Γ vt T' ∧
       E[Γ] ⊢ (e'{fun j => (⟦ls j⟧ : Level ℓ)}).subst σ : T'

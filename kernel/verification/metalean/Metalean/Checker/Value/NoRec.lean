@@ -54,6 +54,15 @@ theorem KExpr.Denotes.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ
     exact .quotLift (Env.lookup_map pre hlu) hl₁ hl₂ ihα ihr ihβ ihf ihh iha
   | quotInd hlu hl _ _ _ _ _ ihα ihr ihβ ihf iha =>
     exact .quotInd (Env.lookup_map pre hlu) hl ihα ihr ihβ ihf iha
+  | natLit hlu =>
+    simpa only [Expr.natLit_map] using KExpr.Denotes.natLit (Env.lookup_map pre hlu)
+  | strLit hN hL hC hON hOL =>
+    simpa only [Expr.strLit, Expr.stringOfList, Expr.map, Expr.charList_map, Fin.fun_vecEmpty] using
+      KExpr.Denotes.strLit (Env.lookup_map pre hN) (Env.lookup_map pre hL) (Env.lookup_map pre hC)
+        (Env.lookup_map pre hON) (Env.lookup_map pre hOL)
+  | proj hs hi hluU hlu hfi hOK _ ihe =>
+    rw [canonicalProjTerm_map pre]
+    exact .proj hs hi (Env.lookup_map pre hluU) (Env.lookup_map pre hlu) hfi (hOK.map pre) ihe
   | app _ _ ihf iha => exact .app ihf iha
   | lam _ _ iht ihb => exact .lam iht ihb
   | forallE _ _ iht ihb => exact .forallE iht ihb
@@ -273,6 +282,11 @@ def KExpr.noSelfCtorRecr (selfPos : Nat) : KExpr → Bool
     KExpr.noSelfCtorRecr selfPos α && KExpr.noSelfCtorRecr selfPos r &&
     KExpr.noSelfCtorRecr selfPos β && KExpr.noSelfCtorRecr selfPos f &&
     KExpr.noSelfCtorRecr selfPos a
+  | .natLit np _ => np != selfPos
+  | .strLit sp _ =>
+    sp.natPos != selfPos && sp.listPos != selfPos && sp.charPos != selfPos &&
+      sp.charOfNatPos != selfPos && sp.stringOfListPos != selfPos
+  | .proj .. => false
   | .app f a => KExpr.noSelfCtorRecr selfPos f && KExpr.noSelfCtorRecr selfPos a
   | .lam t b => KExpr.noSelfCtorRecr selfPos t && KExpr.noSelfCtorRecr selfPos b
   | .forallE t b => KExpr.noSelfCtorRecr selfPos t && KExpr.noSelfCtorRecr selfPos b
@@ -365,6 +379,40 @@ theorem KExpr.noSelfCtorRecr_sound {ζ : Sigs} {ι : IndSig} {E : Env (ζ.snoc (
   | quotInd _ _ _ _ _ _ _ ihα ihr ihβ ihf iha =>
     simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
     exact ⟨ihα hns.1.1.1.1, ihr hns.1.1.1.2, ihβ hns.1.1.2, ihf hns.1.2, iha hns.2⟩
+  | @natLit _ np num ηNat hlu =>
+    simp only [KExpr.noSelfCtorRecr, bne_iff_ne] at hns
+    cases ηNat with
+    | here => exact absurd rfl (lookup_ne_here hlu hns rfl)
+    | there η' =>
+      have : ∀ m : Nat, (Expr.natLit (.there η') m : Expr _ _ _).NoSelfCtorRecr := fun m => by
+        induction m with
+        | zero => exact ⟨fun p => p.elim0, fun f => f.elim0, fun r => r.elim0⟩
+        | succ m ih => exact ⟨fun p => p.elim0, fun f => f.elim0, fun r => match r with | ⟨0, _⟩ => ih⟩
+      exact this num
+  | @strLit _ sp str ηNat ηList ηChar ηOfNat ηOfList hN hL hC _ _ =>
+    simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true, bne_iff_ne] at hns
+    cases ηNat with
+    | here => exact absurd rfl (lookup_ne_here hN hns.1.1.1.1 rfl)
+    | there ηNat' =>
+      cases ηList with
+      | here => exact absurd rfl (lookup_ne_here hL hns.1.1.1.2 rfl)
+      | there ηList' =>
+        have hnat : ∀ m : Nat, (Expr.natLit (.there ηNat') m : Expr _ _ _).NoSelfCtorRecr := fun m => by
+          induction m with
+          | zero => exact ⟨fun p => p.elim0, fun f => f.elim0, fun r => r.elim0⟩
+          | succ m ih => exact ⟨fun p => p.elim0, fun f => f.elim0, fun r => match r with | ⟨0, _⟩ => ih⟩
+        have hcl : ∀ cs : List Char,
+            (Expr.charList (.there ηNat') (.there ηList') ηChar ηOfNat cs : Expr _ _ _).NoSelfCtorRecr := fun cs => by
+          induction cs with
+          | nil =>
+            exact ⟨fun p => match p with | ⟨0, _⟩ => ⟨fun q => q.elim0, fun i => i.elim0⟩,
+                   fun f => f.elim0, fun r => r.elim0⟩
+          | cons c cs ih =>
+            exact ⟨fun p => match p with | ⟨0, _⟩ => ⟨fun q => q.elim0, fun i => i.elim0⟩,
+                   fun f => match f with | ⟨0, _⟩ => ⟨trivial, hnat c.toNat⟩,
+                   fun r => match r with | ⟨0, _⟩ => ih⟩
+        exact ⟨trivial, hcl str.toList⟩
+  | proj => simp [KExpr.noSelfCtorRecr] at hns
   | app _ _ ihf iha =>
     simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
     exact ⟨ihf hns.1, iha hns.2⟩
@@ -377,6 +425,89 @@ theorem KExpr.noSelfCtorRecr_sound {ζ : Sigs} {ι : IndSig} {E : Env (ζ.snoc (
   | letE _ _ _ iht ihv ihb =>
     simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
     exact ⟨iht hns.1.1, ihv hns.1.2, ihb hns.2⟩
+
+theorem KExpr.noSelfCtorRecr_implies_noProj {selfPos : Nat} :
+    ∀ {e : KExpr}, KExpr.noSelfCtorRecr selfPos e = true → e.noProj = true
+  | .bvar _, _ | .sort _, _ | .const _ _, _ | .natLit _ _, _ | .strLit _ _, _ => rfl
+  | .proj .., h => by simp [KExpr.noSelfCtorRecr] at h
+  | .ind _ _ _ ps is, h => by
+    simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true, Array.all_eq_true] at h ⊢
+    refine ⟨fun i hi => ?_, fun i hi => ?_⟩
+    · simp only [Array.getElem_attach]
+      have hsub := noSelfCtorRecrArr_get h.1 i (by simpa using hi)
+      have _ : sizeOf ps[i] < sizeOf ps := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      exact KExpr.noSelfCtorRecr_implies_noProj hsub
+    · simp only [Array.getElem_attach]
+      have hsub := noSelfCtorRecrArr_get h.2 i (by simpa using hi)
+      have _ : sizeOf is[i] < sizeOf is := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      exact KExpr.noSelfCtorRecr_implies_noProj hsub
+  | .ctor _ _ _ _ ps fds rs, h => by
+    simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true, Array.all_eq_true] at h ⊢
+    refine ⟨⟨fun i hi => ?_, fun i hi => ?_⟩, fun i hi => ?_⟩
+    · simp only [Array.getElem_attach]
+      have hsub := noSelfCtorRecrArr_get h.1.1.2 i (by simpa using hi)
+      have _ : sizeOf ps[i] < sizeOf ps := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      exact KExpr.noSelfCtorRecr_implies_noProj hsub
+    · simp only [Array.getElem_attach]
+      have hsub := noSelfCtorRecrArr_get h.1.2 i (by simpa using hi)
+      have _ : sizeOf fds[i] < sizeOf fds := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      exact KExpr.noSelfCtorRecr_implies_noProj hsub
+    · simp only [Array.getElem_attach]
+      have hsub := noSelfCtorRecrArr_get h.2 i (by simpa using hi)
+      have _ : sizeOf rs[i] < sizeOf rs := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      exact KExpr.noSelfCtorRecr_implies_noProj hsub
+  | .recr _ _ _ _ ps ms mins is maj, h => by
+    simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true, Array.all_eq_true] at h ⊢
+    refine ⟨⟨⟨⟨fun i hi => ?_, fun i hi => ?_⟩, fun i hi => ?_⟩, fun i hi => ?_⟩, ?_⟩
+    · simp only [Array.getElem_attach]
+      have hsub := noSelfCtorRecrArr_get h.1.1.1.1.2 i (by simpa using hi)
+      have _ : sizeOf ps[i] < sizeOf ps := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      exact KExpr.noSelfCtorRecr_implies_noProj hsub
+    · simp only [Array.getElem_attach]
+      have hsub := noSelfCtorRecrArr_get h.1.1.1.2 i (by simpa using hi)
+      have _ : sizeOf ms[i] < sizeOf ms := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      exact KExpr.noSelfCtorRecr_implies_noProj hsub
+    · simp only [Array.getElem_attach]
+      have hsub := noSelfCtorRecrArr_get h.1.1.2 i (by simpa using hi)
+      have _ : sizeOf mins[i] < sizeOf mins := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      exact KExpr.noSelfCtorRecr_implies_noProj hsub
+    · simp only [Array.getElem_attach]
+      have hsub := noSelfCtorRecrArr_get h.1.2 i (by simpa using hi)
+      have _ : sizeOf is[i] < sizeOf is := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      exact KExpr.noSelfCtorRecr_implies_noProj hsub
+    · exact KExpr.noSelfCtorRecr_implies_noProj h.2
+  | .quot _ _ α r, h => by
+    simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true] at h ⊢
+    exact ⟨KExpr.noSelfCtorRecr_implies_noProj h.1, KExpr.noSelfCtorRecr_implies_noProj h.2⟩
+  | .quotMk _ _ α r a, h => by
+    simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨KExpr.noSelfCtorRecr_implies_noProj h.1.1, KExpr.noSelfCtorRecr_implies_noProj h.1.2⟩,
+      KExpr.noSelfCtorRecr_implies_noProj h.2⟩
+  | .quotLift _ _ _ α r β f hc a, h => by
+    simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨⟨⟨⟨KExpr.noSelfCtorRecr_implies_noProj h.1.1.1.1.1, KExpr.noSelfCtorRecr_implies_noProj h.1.1.1.1.2⟩,
+      KExpr.noSelfCtorRecr_implies_noProj h.1.1.1.2⟩, KExpr.noSelfCtorRecr_implies_noProj h.1.1.2⟩,
+      KExpr.noSelfCtorRecr_implies_noProj h.1.2⟩, KExpr.noSelfCtorRecr_implies_noProj h.2⟩
+  | .quotInd _ _ α r β f a, h => by
+    simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨⟨⟨KExpr.noSelfCtorRecr_implies_noProj h.1.1.1.1, KExpr.noSelfCtorRecr_implies_noProj h.1.1.1.2⟩,
+      KExpr.noSelfCtorRecr_implies_noProj h.1.1.2⟩, KExpr.noSelfCtorRecr_implies_noProj h.1.2⟩,
+      KExpr.noSelfCtorRecr_implies_noProj h.2⟩
+  | .app f a, h => by
+    simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true] at h ⊢
+    exact ⟨KExpr.noSelfCtorRecr_implies_noProj h.1, KExpr.noSelfCtorRecr_implies_noProj h.2⟩
+  | .lam t b, h => by
+    simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true] at h ⊢
+    exact ⟨KExpr.noSelfCtorRecr_implies_noProj h.1, KExpr.noSelfCtorRecr_implies_noProj h.2⟩
+  | .forallE t b, h => by
+    simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true] at h ⊢
+    exact ⟨KExpr.noSelfCtorRecr_implies_noProj h.1, KExpr.noSelfCtorRecr_implies_noProj h.2⟩
+  | .letE t v b, h => by
+    simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨KExpr.noSelfCtorRecr_implies_noProj h.1.1, KExpr.noSelfCtorRecr_implies_noProj h.1.2⟩,
+      KExpr.noSelfCtorRecr_implies_noProj h.2⟩
+termination_by e => sizeOf e
+decreasing_by all_goals simp_wf; omega
 
 private theorem snoc_get_there_map {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig}
     (I : Inductive ζ₀ ι) {sig : Sig} (η' : Head ζ₀ sig) :
@@ -951,8 +1082,9 @@ returns `(w, ty)` with `E'[Γ] ⊢[.noRec] e ≡ w : ty` and `E'[Γ] ⊢[.noRec]
 def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
     Nat → Array KExpr → KExpr → Option (KExpr × KExpr)
   | 0, _, _ => none
-  | fuel + 1, ctx, e =>
-    match e with
+  | fuel + 1, ctx, e => do
+    guard e.noProj
+    let (w, ty) ← (match e with
     | .bvar idx => do
       let ty ← ctxLookupType ctx idx
       pure (.bvar idx, ty)
@@ -1208,6 +1340,7 @@ def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
         guard (noRecCheck kE₀ kI ℓ fuel ctx resTy (.sort .zero))
         pure (.quotInd pos fl α r β f a, resTy)
       | _ => none
+    | .natLit _ _ | .strLit _ _ | .proj .. => none
     | .forallE t b => do
       let (_, u) ← noRecWhnfType kE₀ kI ℓ fuel ctx t
       let (_, v) ← noRecWhnfType kE₀ kI ℓ fuel (ctx.push t) b
@@ -1245,13 +1378,16 @@ def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
             | none => pure (.app wf a, resTy)
           else pure (.app wf a, resTy)
         | _ => pure (.app wf a, resTy)
-      | _ => none
+      | _ => none : Option (KExpr × KExpr))
+    guard (w.noProj && ty.noProj)
+    pure (w, ty)
 
 /-- Reduce `e` at a known type `ty` (producing `E'[Γ] ⊢[.noRec] e ≡ w : ty`). -/
 def noRecWhnfAt (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
     Nat → Array KExpr → KExpr → KExpr → Option KExpr
   | 0, _, _, _ => none
   | fuel + 1, ctx, e, ty => do
+    guard (e.noProj && ty.noProj)
     let (w, ty') ← noRecInferWhnf kE₀ kI ℓ fuel ctx e
     guard (noRecConvType kE₀ kI ℓ fuel ctx ty' ty)
     pure w
@@ -1261,6 +1397,7 @@ def noRecWhnfType (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
     Nat → Array KExpr → KExpr → Option (KExpr × FLevel)
   | 0, _, _ => none
   | fuel + 1, ctx, t => do
+    guard t.noProj
     let (w, ty) ← noRecInferWhnf kE₀ kI ℓ fuel ctx t
     match ty with
     | .sort u => pure (w, u)
@@ -1275,16 +1412,18 @@ def noRecCheck (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
     Nat → Array KExpr → KExpr → KExpr → Bool
   | 0, _, _, _ => false
   | fuel + 1, ctx, e, expectedTy =>
-    match noRecInferWhnf kE₀ kI ℓ fuel ctx e with
-    | some (_, ty) => noRecConvType kE₀ kI ℓ fuel ctx ty expectedTy
-    | none => false
+    e.noProj && expectedTy.noProj &&
+      match noRecInferWhnf kE₀ kI ℓ fuel ctx e with
+      | some (_, ty) => noRecConvType kE₀ kI ℓ fuel ctx ty expectedTy
+      | none => false
 
 /-- Check `E'[Γ] ⊢[.noRec] e₁ ≡ e₂ : ty` (definitional equality of two terms at a known type `ty`). -/
 def noRecConvAt (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
     Nat → Array KExpr → KExpr → KExpr → KExpr → Bool
   | 0, _, _, _, _ => false
   | fuel + 1, ctx, e₁, e₂, ty =>
-    match noRecWhnfAt kE₀ kI ℓ fuel ctx e₁ ty, noRecWhnfAt kE₀ kI ℓ fuel ctx e₂ ty with
+    e₁.noProj && e₂.noProj && ty.noProj &&
+      match noRecWhnfAt kE₀ kI ℓ fuel ctx e₁ ty, noRecWhnfAt kE₀ kI ℓ fuel ctx e₂ ty with
     | some w₁, some w₂ =>
       if w₁ == w₂ then true
       else if noRecCheck kE₀ kI ℓ fuel ctx ty (.sort .zero) then true
@@ -1360,7 +1499,8 @@ def noRecConvType (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
     Nat → Array KExpr → KExpr → KExpr → Bool
   | 0, _, _, _ => false
   | fuel + 1, ctx, t₁, t₂ =>
-    match noRecWhnfType kE₀ kI ℓ fuel ctx t₁, noRecWhnfType kE₀ kI ℓ fuel ctx t₂ with
+    t₁.noProj && t₂.noProj &&
+      match noRecWhnfType kE₀ kI ℓ fuel ctx t₁, noRecWhnfType kE₀ kI ℓ fuel ctx t₂ with
     | some (w₁, _), some (w₂, _) =>
       if w₁ == w₂ then true
       else

@@ -6,17 +6,16 @@ Authors: Jeremy Chen
 module
 
 public import Metalean.Syntax.Structure
-public import Metalean.Typing.Structure
-public import Metalean.Typing.Inductive
-public import Metalean.Typing.Telescope
-public import Metalean.Typing.TypeEq
-public import Metalean.Typing.Map
-public import Metalean.Typing.InstLevel
-public import Metalean.Typing.Substitution
 public import Metalean.Typing.Env.Defs
-public import Metalean.Metatheory.SubjectReduction
-public import Metalean.Metatheory.Unique
-public import Metalean.SetSemantics.Consistency.Extension
+import Metalean.Typing.Structure
+import Metalean.Typing.Inductive
+import Metalean.Typing.Telescope
+import Metalean.Typing.TypeEq
+import Metalean.Typing.Map
+import Metalean.Typing.InstLevel
+import Metalean.Typing.Substitution
+import Metalean.Metatheory.SubjectReduction
+import Metalean.Metatheory.Unique
 
 /-!
 # Internal `PUnit` Seed and Generalized Derived Projections
@@ -245,9 +244,6 @@ theorem wf {ζ : Sigs} (E : Env ζ) : EntryWF E (.inductive (block (ζ := ζ))) 
   have hcv : cv = 0 := by omega
   subst hsv; subst hcv
   exact ⟨fun f => Fin.elim0 f, fun f => Fin.elim0 f, fun i => Fin.elim0 i⟩
-
-theorem setSupported {ζ : Sigs} (E : Env ζ) : (entry (ζ := ζ)).SetSupported E :=
-  ⟨rfl, fun _ _ f => Fin.elim0 f, fun _ _ f => Fin.elim0 f⟩
 
 theorem isStructure {ζ : Sigs} :
     (block (ζ := ζ)).IsStructure ⟨0, Nat.zero_lt_one⟩ ⟨0, Nat.zero_lt_one⟩ where
@@ -1719,25 +1715,165 @@ theorem canonicalProjTerm_subst {ζ : Sigs} (E : Env ζ) {ℓ n m : Nat} {ι : I
       canonicalProjTerm E η ηU s c hi ls v (fun p => (ps p).subst σ) fieldIdx (maj.subst σ) := by
   simp only [canonicalProjTerm, derivedProjTerm_subst, canonicalProjMotive_subst]
 
-/-- Context-independent generic validity certificate for `canonicalProjTerm` in the generic
-parameter context `I.params{ls}.snoc (I ls Subst.id)`. -/
-structure GenericProjOK {ζ : Sigs} (E : Env ζ) {ℓ : Nat} {ι : IndSig}
+theorem canonicalProjTerm_rename {ζ : Sigs} (E : Env ζ) {ℓ n m : Nat} {ι : IndSig}
     (η : Head ζ (.inductive ι)) (ηU : Head ζ (.inductive PUnit.sig))
     (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (hi : IsEmpty (Fin (ι.nindices s)))
-    (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ)
-    (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields) : Prop where
-  punitBlock : (E.get ηU).block = PUnit.block
-  ctorUnique : ∀ d : Fin (ι.nctors s), d = c
-  recAllowed : (E.get η).block.RecAllowed ls v
-  motiveTyped : E[(E.get η).block.params{ls}.snoc (.ind η s ls Subst.id hi.elim)] ⊢
-    canonicalProjMotive E η ηU s c hi ls Subst.id fieldIdx : .sort v
-  caseEq : E[(E.get η).block.params{ls} ++ (E.get η).block.caseTele η ls Subst.id
-      (derivedProjMotives E η ηU s hi ls v Subst.id
-        (canonicalProjMotive E η ηU s c hi ls Subst.id fieldIdx)) s c] ⊢
-    projCaseMotiveInst η s c ls Subst.id (canonicalProjMotive E η ηU s c hi ls Subst.id fieldIdx) ≡
-      projCaseFieldType E η s c ls Subst.id fieldIdx : .sort v
+    (ρ : Ren n m) (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ ℓ n)
+    (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields)
+    (maj : Expr ζ ℓ n) :
+    (canonicalProjTerm E η ηU s c hi ls v ps fieldIdx maj).rename ρ =
+      canonicalProjTerm E η ηU s c hi ls v (fun p => (ps p).rename ρ) fieldIdx (maj.rename ρ) := by
+  have hren : ∀ (x : Expr ζ ℓ n), x.rename ρ = x.subst (fun v => .var (ρ v)) := fun x => by
+    conv_lhs => rw [← Expr.subst_id x]
+    rw [Expr.subst_rename]; rfl
+  rw [hren, canonicalProjTerm_subst]
+  simp only [← hren]
+
+/-- Context-independent generic validity certificate for `canonicalProjTerm` in the generic
+parameter context `I.params{ls}.snoc (I ls Subst.id)`, closed downward over mentioned earlier fields. -/
+inductive GenericProjOK {ζ : Sigs} (E : Env ζ) {ℓ : Nat} {ι : IndSig}
+    (η : Head ζ (.inductive ι)) (ηU : Head ζ (.inductive PUnit.sig))
+    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (hi : IsEmpty (Fin (ι.nindices s)))
+    (ls : Fin ι.nlevels → Level ℓ) :
+    Level ℓ → (Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields) → Prop where
+  | inl {v : Level ℓ} {f : Fin (ι.ctors s c).nfields}
+      (punitBlock : (E.get ηU).block = PUnit.block)
+      (ctorUnique : ∀ d : Fin (ι.nctors s), d = c)
+      (recAllowed : (E.get η).block.RecAllowed ls v)
+      (motiveTyped : E[(E.get η).block.params{ls}.snoc (.ind η s ls Subst.id hi.elim)] ⊢
+        canonicalProjMotive E η ηU s c hi ls Subst.id (.inl f) : .sort v)
+      (caseEq : E[(E.get η).block.params{ls} ++ (E.get η).block.caseTele η ls Subst.id
+          (derivedProjMotives E η ηU s hi ls v Subst.id
+            (canonicalProjMotive E η ηU s c hi ls Subst.id (.inl f))) s c] ⊢
+        projCaseMotiveInst η s c ls Subst.id (canonicalProjMotive E η ηU s c hi ls Subst.id (.inl f)) ≡
+          projCaseFieldType E η s c ls Subst.id (.inl f) : .sort v)
+      (earlier : ∀ (j : Fin (ι.ctors s c).nfields) (_ : j.val < f.val),
+        ((((E.get η).block.ctors s c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
+        GenericProjOK E η ηU s c hi ls (((E.get η).block.ctors s c).ordinary j).level{ls} (.inl j)) :
+      GenericProjOK E η ηU s c hi ls v (.inl f)
+  | inr {v : Level ℓ} {r : Fin (ι.ctors s c).nrecFields}
+      (punitBlock : (E.get ηU).block = PUnit.block)
+      (ctorUnique : ∀ d : Fin (ι.nctors s), d = c)
+      (recAllowed : (E.get η).block.RecAllowed ls v)
+      (motiveTyped : E[(E.get η).block.params{ls}.snoc (.ind η s ls Subst.id hi.elim)] ⊢
+        canonicalProjMotive E η ηU s c hi ls Subst.id (.inr r) : .sort v)
+      (caseEq : E[(E.get η).block.params{ls} ++ (E.get η).block.caseTele η ls Subst.id
+          (derivedProjMotives E η ηU s hi ls v Subst.id
+            (canonicalProjMotive E η ηU s c hi ls Subst.id (.inr r))) s c] ⊢
+        projCaseMotiveInst η s c ls Subst.id (canonicalProjMotive E η ηU s c hi ls Subst.id (.inr r)) ≡
+          projCaseFieldType E η s c ls Subst.id (.inr r) : .sort v)
+      (earlier : ∀ (j : Fin (ι.ctors s c).nfields),
+        ((recFieldBaseType E η s c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
+        GenericProjOK E η ηU s c hi ls (((E.get η).block.ctors s c).ordinary j).level{ls} (.inl j)) :
+      GenericProjOK E η ηU s c hi ls v (.inr r)
 
 namespace GenericProjOK
+
+theorem mk {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {ηU : Head ζ (.inductive PUnit.sig)}
+    {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {hi : IsEmpty (Fin (ι.nindices s))}
+    {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
+    {fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields}
+    (punitBlock : (E.get ηU).block = PUnit.block)
+    (ctorUnique : ∀ d : Fin (ι.nctors s), d = c)
+    (recAllowed : (E.get η).block.RecAllowed ls v)
+    (motiveTyped : E[(E.get η).block.params{ls}.snoc (.ind η s ls Subst.id hi.elim)] ⊢
+      canonicalProjMotive E η ηU s c hi ls Subst.id fieldIdx : .sort v)
+    (caseEq : E[(E.get η).block.params{ls} ++ (E.get η).block.caseTele η ls Subst.id
+        (derivedProjMotives E η ηU s hi ls v Subst.id
+          (canonicalProjMotive E η ηU s c hi ls Subst.id fieldIdx)) s c] ⊢
+      projCaseMotiveInst η s c ls Subst.id (canonicalProjMotive E η ηU s c hi ls Subst.id fieldIdx) ≡
+        projCaseFieldType E η s c ls Subst.id fieldIdx : .sort v)
+    (earlier : match fieldIdx with
+      | .inl f =>
+        ∀ (j : Fin (ι.ctors s c).nfields) (_ : j.val < f.val),
+          ((((E.get η).block.ctors s c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
+          GenericProjOK E η ηU s c hi ls (((E.get η).block.ctors s c).ordinary j).level{ls} (.inl j)
+      | .inr r =>
+        ∀ (j : Fin (ι.ctors s c).nfields),
+          ((recFieldBaseType E η s c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
+          GenericProjOK E η ηU s c hi ls (((E.get η).block.ctors s c).ordinary j).level{ls} (.inl j)) :
+    GenericProjOK E η ηU s c hi ls v fieldIdx := by
+  cases fieldIdx with
+  | inl f => exact .inl punitBlock ctorUnique recAllowed motiveTyped caseEq earlier
+  | inr r => exact .inr punitBlock ctorUnique recAllowed motiveTyped caseEq earlier
+
+theorem punitBlock {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {ηU : Head ζ (.inductive PUnit.sig)}
+    {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {hi : IsEmpty (Fin (ι.nindices s))}
+    {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
+    {fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields}
+    (h : GenericProjOK E η ηU s c hi ls v fieldIdx) : (E.get ηU).block = PUnit.block := by
+  cases h with
+  | inl h1 _ _ _ _ _ => exact h1
+  | inr h1 _ _ _ _ _ => exact h1
+
+theorem ctorUnique {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {ηU : Head ζ (.inductive PUnit.sig)}
+    {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {hi : IsEmpty (Fin (ι.nindices s))}
+    {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
+    {fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields}
+    (h : GenericProjOK E η ηU s c hi ls v fieldIdx) : ∀ d : Fin (ι.nctors s), d = c := by
+  cases h with
+  | inl _ h2 _ _ _ _ => exact h2
+  | inr _ h2 _ _ _ _ => exact h2
+
+theorem recAllowed {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {ηU : Head ζ (.inductive PUnit.sig)}
+    {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {hi : IsEmpty (Fin (ι.nindices s))}
+    {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
+    {fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields}
+    (h : GenericProjOK E η ηU s c hi ls v fieldIdx) : (E.get η).block.RecAllowed ls v := by
+  cases h with
+  | inl _ _ h3 _ _ _ => exact h3
+  | inr _ _ h3 _ _ _ => exact h3
+
+theorem motiveTyped {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {ηU : Head ζ (.inductive PUnit.sig)}
+    {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {hi : IsEmpty (Fin (ι.nindices s))}
+    {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
+    {fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields}
+    (h : GenericProjOK E η ηU s c hi ls v fieldIdx) :
+    E[(E.get η).block.params{ls}.snoc (.ind η s ls Subst.id hi.elim)] ⊢
+      canonicalProjMotive E η ηU s c hi ls Subst.id fieldIdx : .sort v := by
+  cases h with
+  | inl _ _ _ h4 _ _ => exact h4
+  | inr _ _ _ h4 _ _ => exact h4
+
+theorem caseEq {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {ηU : Head ζ (.inductive PUnit.sig)}
+    {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {hi : IsEmpty (Fin (ι.nindices s))}
+    {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
+    {fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields}
+    (h : GenericProjOK E η ηU s c hi ls v fieldIdx) :
+    E[(E.get η).block.params{ls} ++ (E.get η).block.caseTele η ls Subst.id
+        (derivedProjMotives E η ηU s hi ls v Subst.id
+          (canonicalProjMotive E η ηU s c hi ls Subst.id fieldIdx)) s c] ⊢
+      projCaseMotiveInst η s c ls Subst.id (canonicalProjMotive E η ηU s c hi ls Subst.id fieldIdx) ≡
+        projCaseFieldType E η s c ls Subst.id fieldIdx : .sort v := by
+  cases h with
+  | inl _ _ _ _ h5 _ => exact h5
+  | inr _ _ _ _ h5 _ => exact h5
+
+theorem earlier {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {ηU : Head ζ (.inductive PUnit.sig)}
+    {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {hi : IsEmpty (Fin (ι.nindices s))}
+    {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
+    {fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields}
+    (h : GenericProjOK E η ηU s c hi ls v fieldIdx) :
+    match fieldIdx with
+    | .inl f =>
+      ∀ (j : Fin (ι.ctors s c).nfields) (_ : j.val < f.val),
+        ((((E.get η).block.ctors s c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
+        GenericProjOK E η ηU s c hi ls (((E.get η).block.ctors s c).ordinary j).level{ls} (.inl j)
+    | .inr r =>
+      ∀ (j : Fin (ι.ctors s c).nfields),
+        ((recFieldBaseType E η s c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
+        GenericProjOK E η ηU s c hi ls (((E.get η).block.ctors s c).ordinary j).level{ls} (.inl j) := by
+  cases h with
+  | inl _ _ _ _ _ h6 => exact h6
+  | inr _ _ _ _ _ h6 => exact h6
 
 private theorem generic_ctx_wf {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {ι : IndSig}
     {η : Head ζ (.inductive ι)} (hE : EnvWF E) (ls : Fin ι.nlevels → Level ℓ) :
@@ -1792,8 +1928,8 @@ theorem map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} (pre : E�
       have : cv = 0 := by omega
       subst_vars; simp only [PUnit.ctorDecl, Ctor.map]; congr 1 <;> (funext f; exact f.elim0)
     · funext a; exact a.elim0
-  refine ⟨hUblk, h.ctorUnique, ?_, ?_, ?_⟩
-  · rw [hblk]
+  have hrec : (E₂.get (η.map pre.sigs)).block.RecAllowed ls v := by
+    rw [hblk]
     rcases h.recAllowed with hs | hl
     · left
       rcases hs with ⟨hnn, hcu, hf⟩
@@ -1805,7 +1941,9 @@ theorem map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} (pre : E�
         cases hti : (((E₁.get η).block.ctors s₀ c₀).targetIndices i) <;> simp [hti, Expr.isVar] at hi_var ⊢
         exact hi_var
     · right; exact hl
-  · have hm := h.motiveTyped.map pre
+  have hm : E₂[(E₂.get (η.map pre.sigs)).block.params{ls}.snoc (.ind (η.map pre.sigs) s ls Subst.id hi.elim)] ⊢
+      canonicalProjMotive E₂ (η.map pre.sigs) (ηU.map pre.sigs) s c hi ls Subst.id fieldIdx : .sort v := by
+    have hm := h.motiveTyped.map pre
     rw [canonicalProjMotive_map pre] at hm
     have hpsId : (fun p : Fin ι.nparams => ((Subst.id : Subst ζ₁ ℓ ι.nparams ι.nparams) p).map pre.sigs) = Subst.id := by
       funext p; rfl
@@ -1819,7 +1957,13 @@ theorem map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} (pre : E�
       congr 1; exact funext fun i => hi.elim i
     rw [hctx, hpsId] at hm
     exact hm
-  · have hc := h.caseEq.map pre
+  have hc : E₂[(E₂.get (η.map pre.sigs)).block.params{ls} ++ (E₂.get (η.map pre.sigs)).block.caseTele (η.map pre.sigs) ls Subst.id
+      (derivedProjMotives E₂ (η.map pre.sigs) (ηU.map pre.sigs) s hi ls v Subst.id
+        (canonicalProjMotive E₂ (η.map pre.sigs) (ηU.map pre.sigs) s c hi ls Subst.id fieldIdx)) s c] ⊢
+      projCaseMotiveInst (η.map pre.sigs) s c ls Subst.id
+        (canonicalProjMotive E₂ (η.map pre.sigs) (ηU.map pre.sigs) s c hi ls Subst.id fieldIdx) ≡
+      projCaseFieldType E₂ (η.map pre.sigs) s c ls Subst.id fieldIdx : .sort v := by
+    have hc := h.caseEq.map pre
     have hpsId : (fun p : Fin ι.nparams => ((Subst.id : Subst ζ₁ ℓ ι.nparams ι.nparams) p).map pre.sigs) = Subst.id := by
       funext p; rfl
     have hctx : (((E₁.get η).block.params{ls} ++ (E₁.get η).block.caseTele η ls Subst.id
@@ -1861,6 +2005,28 @@ theorem map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} (pre : E�
           CtorSig.caseOrdinary_map, hpsId]; rfl
     rw [hctx, hlhs, hrhs] at hc
     exact hc
+  cases h with
+  | @inl _ f _ hcu _ _ _ hearl =>
+    refine .inl hUblk hcu hrec hm hc fun j hj hment => ?_
+    have hment₁ : (((E₁.get η).block.ctors s c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true := by
+      have hty : (((E₂.get (η.map pre.sigs)).block.ctors s c).ordinary f).type =
+          ((((E₁.get η).block.ctors s c).ordinary f).type).map pre.sigs := by rw [hblk]; rfl
+      rw [hty, Expr.mentions_map] at hment
+      exact hment
+    have hlv : (((E₂.get (η.map pre.sigs)).block.ctors s c).ordinary j).level =
+        (((E₁.get η).block.ctors s c).ordinary j).level := by rw [hblk]; rfl
+    rw [hlv]
+    exact (hearl j hj hment₁).map pre
+  | @inr _ r _ hcu _ _ _ hearl =>
+    refine .inr hUblk hcu hrec hm hc fun j hment => ?_
+    have hment₁ : (recFieldBaseType E₁ η s c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true := by
+      rw [← recFieldBaseType_map pre η s c r, Expr.mentions_map] at hment
+      exact hment
+    have hlv : (((E₂.get (η.map pre.sigs)).block.ctors s c).ordinary j).level =
+        (((E₁.get η).block.ctors s c).ordinary j).level := by rw [hblk]; rfl
+    rw [hlv]
+    exact (hearl j hment₁).map pre
+termination_by match fieldIdx with | .inl f => f.val | .inr _ => (ι.ctors s c).nfields
 
 theorem instL {ζ : Sigs} {E : Env ζ} {ℓ ℓ' : Nat} {ι : IndSig}
     {η : Head ζ (.inductive ι)} {ηU : Head ζ (.inductive PUnit.sig)}
@@ -1869,8 +2035,8 @@ theorem instL {ζ : Sigs} {E : Env ζ} {ℓ ℓ' : Nat} {ι : IndSig}
     {fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields}
     (h : GenericProjOK E η ηU s c hi ls v fieldIdx) :
     GenericProjOK E η ηU s c hi (fun j => (ls j){σL}) v{σL} fieldIdx := by
-  refine ⟨h.punitBlock, h.ctorUnique, ?_, ?_, ?_⟩
-  · rcases h.recAllowed with hs | hl
+  have hrec : (E.get η).block.RecAllowed (fun j => (ls j){σL}) v{σL} := by
+    rcases h.recAllowed with hs | hl
     · left; exact hs
     · right
       intro ν
@@ -1879,7 +2045,9 @@ theorem instL {ζ : Sigs} {E : Env ζ} {ℓ ℓ' : Nat} {ι : IndSig}
           Level.eval ν ∘ fun j => (ls j){σL} :=
         funext fun j => (Level.eval_inst σL ν (ls j)).symm
       simpa only [Level.eval_imax, Level.eval_inst, hcomp] using h1
-  · have hm := h.motiveTyped.instLevel σL
+  have hm : E[(E.get η).block.params{fun j => (ls j){σL}}.snoc (.ind η s (fun j => (ls j){σL}) Subst.id hi.elim)] ⊢
+      canonicalProjMotive E η ηU s c hi (fun j => (ls j){σL}) Subst.id fieldIdx : .sort v{σL} := by
+    have hm := h.motiveTyped.instLevel σL
     have hpsId : (fun p : Fin ι.nparams => ((Subst.id : Subst ζ ℓ ι.nparams ι.nparams) p){σL}) = Subst.id := by
       funext p; rfl
     rw [canonicalProjMotive_instL, hpsId] at hm
@@ -1892,7 +2060,13 @@ theorem instL {ζ : Sigs} {E : Env ζ} {ℓ ℓ' : Nat} {ι : IndSig}
       congr 1; exact funext fun i => hi.elim i
     rw [hctx] at hm
     exact hm
-  · have hc := h.caseEq.instLevel σL
+  have hc : E[(E.get η).block.params{fun j => (ls j){σL}} ++ (E.get η).block.caseTele η (fun j => (ls j){σL}) Subst.id
+      (derivedProjMotives E η ηU s hi (fun j => (ls j){σL}) v{σL} Subst.id
+        (canonicalProjMotive E η ηU s c hi (fun j => (ls j){σL}) Subst.id fieldIdx)) s c] ⊢
+      projCaseMotiveInst η s c (fun j => (ls j){σL}) Subst.id
+        (canonicalProjMotive E η ηU s c hi (fun j => (ls j){σL}) Subst.id fieldIdx) ≡
+      projCaseFieldType E η s c (fun j => (ls j){σL}) Subst.id fieldIdx : .sort v{σL} := by
+    have hc := h.caseEq.instLevel σL
     have hpsId : (fun p : Fin ι.nparams => ((Subst.id : Subst ζ ℓ ι.nparams ι.nparams) p){σL}) = Subst.id := by
       funext p; rfl
     have hctx : (((E.get η).block.params{ls} ++ (E.get η).block.caseTele η ls Subst.id
@@ -1952,6 +2126,14 @@ theorem instL {ζ : Sigs} {E : Env ζ} {ℓ ℓ' : Nat} {ι : IndSig}
           (E.get η).block η (fun j => (ls j){σL}) ps' fds' r) hcp hco
     rw [hctx, hlhs, hrhs] at hc
     exact hc
+  cases h with
+  | @inl _ f hpu hcu _ _ _ hearl =>
+    exact .inl hpu hcu hrec hm hc fun j hj hment => by
+      simpa only [Level.inst_inst] using (hearl j hj hment).instL σL
+  | @inr _ r hpu hcu _ _ _ hearl =>
+    exact .inr hpu hcu hrec hm hc fun j hment => by
+      simpa only [Level.inst_inst] using (hearl j hment).instL σL
+termination_by match fieldIdx with | .inl f => f.val | .inr _ => (ι.ctors s c).nfields
 
 private theorem subst_motiveTyped {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n} {ι : IndSig}
     {η : Head ζ (.inductive ι)} {ηU : Head ζ (.inductive PUnit.sig)}
@@ -2294,7 +2476,14 @@ theorem mk_of_earlier {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {ι : IndSig}
           ((recFieldBaseType E η s c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
           GenericProjOK E η ηU s c hi ls (((E.get η).block.ctors s c).ordinary j).level{ls} (.inl j)) :
     GenericProjOK E η ηU s c hi ls v fieldIdx := by
-  refine ⟨hU, hc, hRec, hmotive, ?_⟩
+  suffices hce : E[(E.get η).block.params{ls} ++ (E.get η).block.caseTele η ls Subst.id
+        (derivedProjMotives E η ηU s hi ls v Subst.id
+          (canonicalProjMotive E η ηU s c hi ls Subst.id fieldIdx)) s c] ⊢
+      projCaseMotiveInst η s c ls Subst.id (canonicalProjMotive E η ηU s c hi ls Subst.id fieldIdx) ≡
+        projCaseFieldType E η s c ls Subst.id fieldIdx : .sort v by
+    cases fieldIdx with
+    | inl f => exact .inl hU hc hRec hmotive hce hearlier
+    | inr r => exact .inr hU hc hRec hmotive hce hearlier
   have hB := hE.inductiveWF η
   have hΓ₀ := generic_ctx_wf (η := η) hE ls
   have hps₀ := generic_ps_typed (η := η) hE ls
