@@ -1842,7 +1842,11 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
                 }
             }
         }
-        let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  br label %start");
+        // A function that reaches no slot, constant or literal needs no table, nor the call that makes it.
+        if body.contains("%tab") {
+            let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)");
+        }
+        let _ = writeln!(out, "  br label %start");
         out.push_str(&body);
         out.push_str("trap:\n  ret i64 0\n}\n");
         for (g, bytes) in MSGS.with(|m| std::mem::take(&mut *m.borrow_mut())) {
