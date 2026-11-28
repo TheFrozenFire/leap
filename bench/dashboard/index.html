@@ -496,7 +496,7 @@ function render() {
 
   // Memory.
   const mem = document.getElementById('memory-grid'); mem.replaceChildren();
-  c = card(mem, 'Full-project peak memory, leap ÷ stock', 'By commit time, per validation: the build cgroup\'s anonymous memory and its processes\' file-backed and shared PSS at the instant their sum peaked.', true);
+  c = card(mem, 'Full-project peak memory, leap ÷ stock', 'By commit time, per validation: the build cgroup\'s anonymous memory and the page cache charged to it, from cold caches, at the instant their sum peaked.', true);
   const memoryGrid = el('div', { class: 'grid' }, c);
   const pssSeries = [{ key: 'single', name: 'Single-round', color: '--s1' }];
   const pssNote = (ours, stock) => `leap ${fmt(ours, 2)} GiB, stock lake build ${fmt(stock, 2)} GiB`;
@@ -512,7 +512,7 @@ function render() {
     }
     lineChart(panel, rows, pssSeries, { ...ratio, label: `${name} peak memory`, steps: stepsOf('memory', [key]) });
   }
-  c = card(mem, 'Landing guard closures, leap ÷ stock', 'Peak memory (the build cgroup\'s anonymous memory and its processes\' file-backed and shared PSS at the instant their sum peaked) of the build of each project\'s guard modules with their imports, leap\'s over stock\'s; lower is leaner.');
+  c = card(mem, 'Landing guard closures, leap ÷ stock', 'Peak memory (the build cgroup\'s anonymous memory and the page cache charged to it, from cold caches, at the instant their sum peaked) of the build of each project\'s guard modules with their imports, leap\'s over stock\'s; lower is leaner.');
   const gm = (r, k) => r.guards[k] && r.guards[k].peakMemory && r.guards[k].stockPeakMemory ? r.guards[k].peakMemory / r.guards[k].stockPeakMemory : null;
   lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key)])) })), PS,
     { ...ratio, steps: stepsOf('guardMemory', PS.map(s => s.key)) });
