@@ -3586,7 +3586,25 @@ pub(super) fn imported_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
     if let Some((m, map)) = &rt.host.exts.imported_const2modidx && *m == module.0 {
         return Ok(map.0);
     }
-    let map = import_work(rt, |rt| -> R<State> {
+    let map = module_const2modidx(rt)?;
+    let o = map.0;
+    rt.host.exts.imported_const2modidx = Some((module.0, map));
+    Ok(o)
+}
+
+/// `Kernel.Environment.const2ModIdx` of the environment whose module handle is `modules` (borrowed, `K_MODULES`): an
+/// import root's from its context, which keeps it, wherever Lean code projects it; the build module's otherwise.
+pub(super) fn handle_const2modidx<C: Core>(rt: &mut Rt<H<C>>, modules: O) -> R<O> {
+    match realize::modules_scope(modules) {
+        0 => imported_const2modidx(rt),
+        id => realize::context_const2modidx(rt, id),
+    }
+}
+
+/// `Environment.const2ModIdx` of the current module's imports, as Lean's `finalizeImport` builds it.
+pub(super) fn module_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
+    let module = rt.elab().module;
+    import_work(rt, |rt| -> R<State> {
         let header = header(rt, module)?;
         // `EnvironmentHeader.moduleData`, its seventh field.
         let data = unsafe { ctor_get(header.0, 6) };
@@ -3609,10 +3627,7 @@ pub(super) fn imported_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
         let extra = State(lean_rt::prims::array::mk_array(&extra));
         let f = rt.find_str("Leap.importedConst2ModIdx").expect("Leap.importedConst2ModIdx");
         Ok(State(rt.call_borrowing(f, &[data as u64, extra.0 as u64])? as O))
-    })?;
-    let o = map.0;
-    rt.host.exts.imported_const2modidx = Some((module.0, map));
-    Ok(o)
+    })
 }
 
 /// Build the indexed public/private views of an extension from its immutable sparse directory.

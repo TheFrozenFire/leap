@@ -62,6 +62,9 @@ struct Context {
     /// The extension states built in the context because its view lacks them, by extension index: its view and
     /// records are frozen, so each is built once.
     built: std::cell::RefCell<FxHashMap<usize, State>>,
+    /// The `const2ModIdx` of the context's module, materialized once (`context_const2modidx`): Lean code borrows its
+    /// fields as long as the context lives.
+    const2modidx: std::cell::OnceCell<State>,
     _slot: ContextSlot,
 }
 
@@ -572,7 +575,7 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool, template: 
     let epoch = env_epoch(env);
     let realization_barriers = if imported { Vec::new() } else { rt.elab().realization_barriers.clone() };
     Ok(register_context(rt, |_slot| Context { module, module_file, native, records, view, realization_barriers,
-        epoch, template, extensions_loaded: true, built: Default::default(), _slot }))
+        epoch, template, extensions_loaded: true, built: Default::default(), const2modidx: Default::default(), _slot }))
 }
 
 /// A new context in a free slot of the registry, which holds it weakly.
@@ -646,7 +649,7 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     let epoch = rt.host.exts.current_epoch;
     let module_file = rt.elab().module_file;
     let context = register_context(rt, |_slot| Context { module: root, module_file, native, records, view: root_view,
-        realization_barriers: Vec::new(), epoch, template, extensions_loaded: load_exts, built: Default::default(), _slot });
+        realization_barriers: Vec::new(), epoch, template, extensions_loaded: load_exts, built: Default::default(), const2modidx: Default::default(), _slot });
     let env = State(root_environment(rt, &context, opts)?);
     rt.host.exts.realizations.import_roots.insert(key.clone(), context.clone());
     if load_exts && let Err(e) = with_scope(rt, context._slot.id, |rt| run_initializers(rt, root))? {
@@ -959,9 +962,23 @@ pub(super) fn modules_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     if is_scalar(map) || unsafe { tag(map) != EXTERNAL || external_kind(map) != K_MODULES } {
         return rt.fallback(a);
     }
+    with_scope(rt, modules_scope(map), |rt| Ok(lean_module_idx(rt, name)?.is_some() as u64))
+}
+
+/// The `const2ModIdx` of context `id`'s module (borrowed from the context), materialized in that context.
+pub(super) fn context_const2modidx<C: Core>(rt: &mut Rt<H<C>>, id: usize) -> R<O> {
+    let context = rt.host.exts.realizations.context(id);
+    if let Some(map) = context.const2modidx.get() { return Ok(map.0); }
+    let map = with_scope(rt, id, super::module_const2modidx)?;
+    let o = map.0;
+    if context.const2modidx.set(map).is_err() { unreachable!("a context's const2ModIdx materialized twice"); }
+    Ok(o)
+}
+
+/// The context of module handle `map` (borrowed, `K_MODULES`): its root's, or 0 for the build module's own.
+pub(super) fn modules_scope(map: O) -> usize {
     let data = unsafe { external_data(map) };
-    let id = if data == 0 { 0 } else { unsafe { (*(data as *const Root)).id } };
-    with_scope(rt, id, |rt| Ok(lean_module_idx(rt, name)?.is_some() as u64))
+    if data == 0 { 0 } else { unsafe { (*(data as *const Root)).id } }
 }
 
 /// Whether `enableRealizationsForConst` made a realization context for the module's constant `name` (borrowed).
