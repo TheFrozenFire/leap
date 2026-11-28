@@ -5,7 +5,7 @@ Authors: Jeremy Chen
 -/
 module
 
-public import Metalean.Checker.Value.Soundness
+public import Metalean.Checker.Value.CaseFnDenotes
 public import Metalean.Typing.Inversion
 import Metalean.Typing.Map
 import Metalean.Typing.TypeEq
@@ -40,6 +40,8 @@ theorem KExpr.Denotes.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ
   | sort hl => exact .sort hl
   | const hlu hsz hls =>
     exact .const (Env.lookup_map pre hlu) hsz hls
+  | head hd =>
+    simpa only [Expr.wkClosed_map, HeadSpec.term_map] using KExpr.Denotes.head (hd.map pre)
   | ind hs hlu hls hdls hps _ his _ ihps ihis =>
     exact .ind hs (Env.lookup_map pre hlu) hls hdls hps ihps his ihis
   | ctor hs hc hlu hls hdls hps _ hfds _ hrec _ ihps ihfds ihrec =>
@@ -258,6 +260,7 @@ def KExpr.noSelfCtorRecr (selfPos : Nat) : KExpr → Bool
   | .bvar _ => true
   | .sort _ => true
   | .const _ _ => true
+  | .head kh => kh.pos != selfPos
   | .ind _ _ _ ps is => KExpr.noSelfCtorRecrArr selfPos ps && KExpr.noSelfCtorRecrArr selfPos is
   | .ctor pos _ _ _ ps fds recFds =>
     pos != selfPos &&
@@ -341,6 +344,56 @@ theorem KExpr.noSelfCtorRecr_sound {ζ : Sigs} {ι : IndSig} {E : Env (ζ.snoc (
   | bvar => trivial
   | sort => trivial
   | const => trivial
+  | @head k' kh H hd =>
+    simp only [KExpr.noSelfCtorRecr, bne_iff_ne] at hns
+    cases E with | snoc E₀ entry =>
+    let hpre : E₀.as ⟶ (E₀.snoc entry).as := Env.Prefix.step .refl
+    have hpull : ∀ {sig' : Sig} {pos : Nat} {η' : Head ζ sig'},
+        (ζ.snoc (.inductive ι)).lookup pos = some ⟨sig', .there η'⟩ →
+        ζ.lookup pos = some ⟨sig', η'⟩ := by
+      intro sig' pos η' hlu
+      simp only [Sigs.lookup] at hlu
+      split at hlu
+      · cases hlu
+      · cases hlu' : ζ.lookup pos with
+        | none => rw [hlu'] at hlu; cases hlu
+        | some p =>
+          rw [hlu'] at hlu
+          simp only [Option.map, Option.some.injEq, Sigma.mk.injEq] at hlu
+          obtain ⟨rfl, heq⟩ := hlu
+          cases eq_of_heq heq; rfl
+    have finish : ∀ (H₀ : HeadSpec ζ ℓ), KHead.Denotes E₀ ℓ kh H₀ →
+        (H.term.wkClosed (n := k')).NoSelfCtorRecr := fun H₀ hd₀ => by
+      have hd₁ := hd₀.map hpre
+      have hH := hd.unique hd₁
+      rw [hH, HeadSpec.term_map, ← Expr.wkClosed_map]
+      simpa [hpre, Env.Prefix.sigs] using (Expr.NoSelfCtorRecr.of_step (e := H₀.term.wkClosed))
+    cases hd with
+    | @ind pos s ι' η fls rls hs hlu hls hdls =>
+      cases η with
+      | here => exact absurd rfl (lookup_ne_here hlu hns rfl)
+      | there η' => exact finish _ (.ind hs (hpull hlu) hls hdls)
+    | @ctor pos s c ι' η fls rls hs hc hlu hls hdls =>
+      cases η with
+      | here => exact absurd rfl (lookup_ne_here hlu hns rfl)
+      | there η' => exact finish _ (.ctor hs hc (hpull hlu) hls hdls)
+    | @recr pos sNat ι' η s fls fl rls rl hlu hs hls hdls hdl =>
+      cases η with
+      | here => exact absurd rfl (lookup_ne_here hlu hns rfl)
+      | there η' => exact finish _ (.recr (hpull hlu) hs hls hdls hdl)
+    | @quot pos η kind fls rls H' hlu hls hdls hq =>
+      cases η with
+      | there η' =>
+        cases hq₀ : quotHeadSpec E₀ η' kind (rls.map Quotient.mk') with
+        | some H₀ => exact finish H₀ (.quot (hpull hlu) hls hdls hq₀)
+        | none =>
+          cases kind <;> cases rls with
+          | nil => simp [quotHeadSpec] at hq
+          | cons u r1 =>
+            cases r1 with
+            | nil => simp [quotHeadSpec] at hq hq₀
+            | cons v r2 =>
+              cases r2 <;> simp [quotHeadSpec] at hq hq₀
   | ind _ _ _ _ _ _ _ _ ihps ihis =>
     simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
     exact ⟨fun p => ihps p (noSelfCtorRecrArr_get hns.1 _ _),
@@ -460,7 +513,7 @@ theorem KExpr.noSelfCtorRecr_sound {ζ : Sigs} {ι : IndSig} {E : Env (ζ.snoc (
 
 theorem KExpr.noSelfCtorRecr_implies_noProj {selfPos : Nat} :
     ∀ {e : KExpr}, KExpr.noSelfCtorRecr selfPos e = true → e.noProj = true
-  | .bvar _, _ | .sort _, _ | .const _ _, _ | .natLit _ _, _ | .strLit _ _, _ => by simp [KExpr.noProj]
+  | .bvar _, _ | .sort _, _ | .const _ _, _ | .head _, _ | .natLit _ _, _ | .strLit _ _, _ => by simp [KExpr.noProj]
   | .proj .., h => by simp [KExpr.noSelfCtorRecr] at h
   | .ind _ _ _ ps is, h => by
     simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true, Array.all_eq_true] at h ⊢
@@ -1152,6 +1205,11 @@ def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
         | some w => pure (w, ty')
         | none => pure (val', ty')
       | _ => none
+    | .head kh => do
+      guard (kh.pos < kE₀.size)
+      let (lsEnv, tyKExpr) ← headTypeKExpr kE₀ kh
+      guard (checkHeadValid kE₀ ℓ (FLevel.params ℓ) kh)
+      pure (.head kh, (tyKExpr.instSubst lsEnv #[] 0).lift 0 ctx.size)
     | .ind pos s fls ps is =>
       match getNoRecIndHeader kE₀ kI pos with
       | some (nlevels, params, indices, level) => do

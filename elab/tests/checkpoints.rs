@@ -1761,6 +1761,13 @@ fn dsimp_reduces_to_a_fixpoint_before_visiting() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_reduce_to_fixpoint.lean"))]);
 }
 
+/// A notation whose right-hand side has a choice node mentioning a variable in each alternative (`{x}`) gets its
+/// unexpander: the duplicate-antiquotation check visits a choice's first alternative only.
+#[test]
+fn notation_unexpander_counts_a_choice_once() {
+    check_project(&[("CompPoly", include_str!("fixtures/notation_unexpander_choice_antiquot.lean"))]);
+}
+
 /// A function's parameter dependencies take its result type unreduced: simp realizes no `congr_simp` theorem for an
 /// abbreviation whose result type mentions its instance argument.
 #[test]
@@ -2292,6 +2299,12 @@ fn extra_mod_uses_of_a_rejected_simp_rewrite() {
 #[test]
 fn extra_mod_uses_of_a_nested_macro() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_nested_macro.lean"))]);
+}
+
+/// A `dsimp` run on a recursor at `n + 1` reduces the recursor before visiting its reduction's constructor terms.
+#[test]
+fn extra_mod_uses_of_dsimp_on_a_recursor_at_a_literal() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dsimp_nat_rec.lean"))]);
 }
 
 /// A tactic elaborator over a quotation pattern records the `Init.Coe` use stock's expansion of its coercions does.
