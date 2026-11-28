@@ -16,7 +16,7 @@ pub const CHECKED: bool = cfg!(feature = "rc-check");
 pub const HEAP_CHECK: bool = cfg!(feature = "heap-check");
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 14;
+pub const VERSION: u64 = 15;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -139,17 +139,23 @@ pub struct Desc {
 #[repr(C)]
 pub struct FunDesc {
     /// The function's IR declaration: its offset in the module's IR image (a module compiled from an image).
-    pub decl: u64,
-    pub direct: i64,
-    pub adapter: i64,
-    pub nparams: u64,
+    pub decl: u32,
+    pub nparams: u32,
+    /// The function's code and its arity's adapter ([`NativeFn`]), self-relative ([`rel32`]).
+    pub direct: i32,
+    pub adapter: i32,
     /// The function's name ([`encode_name`], self-relative) in a module compiled from its declarations, which it is
     /// installed by; 0 in a module compiled from an image.
-    pub name: i64,
+    pub name: i32,
 }
 
 /// The address a self-relative offset at `p` refers to (null for offset 0).
 pub unsafe fn rel(p: *const i64) -> *const u8 {
+    unsafe { if *p == 0 { std::ptr::null() } else { (p as *const u8).offset(*p as isize) } }
+}
+
+/// [`rel`] of a 32-bit offset.
+pub unsafe fn rel32(p: *const i32) -> *const u8 {
     unsafe { if *p == 0 { std::ptr::null() } else { (p as *const u8).offset(*p as isize) } }
 }
 

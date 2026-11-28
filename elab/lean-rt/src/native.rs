@@ -603,11 +603,11 @@ impl<H: Host> Rt<H> {
             let mi = module_index(d);
             for k in 0..d.nfuns as usize {
                 let fd = unsafe { &*d.funs.add(k) };
-                let (direct, adapter) = unsafe { (rel(&fd.direct) as *const (), rel(&fd.adapter)) };
+                let (direct, adapter) = unsafe { (rel32(&fd.direct) as *const (), rel32(&fd.adapter)) };
                 let n = NativeFn { direct, adapter: unsafe { std::mem::transmute::<*const u8, Adapter>(adapter) } };
                 let Some(im) = &im else {
                     // A module compiled from its declarations: its functions by name, now or when they are added.
-                    let name = unsafe { decode_name_temp(rel(&fd.name)) };
+                    let name = unsafe { decode_name_temp(rel32(&fd.name)) };
                     let f = self.fun_id(name);
                     dec(name);
                     let fun = &self.fns[f as usize];

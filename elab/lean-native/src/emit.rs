@@ -1899,7 +1899,9 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         };
         let fi = funs.len();
         let fname = name_string(head.name);
-        let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else { "" };
+        // In a library with a hot list, the functions that ran in the measured workloads are laid out together, and the
+        // rest are compiled for size.
+        let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else if layout.hot.is_empty() { "" } else { " optsize" };
         let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image, plain: Vec::new(), null: false };
         f.block(&code.body);
         for (j, jp) in code.jps.iter().enumerate() {
@@ -1916,8 +1918,8 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
             let none = f.l();
             f.line(&format!("br i1 {raised}, label %trap, label %{none}"));
             f.begin(&none);
-            let msg = format!("a null object result in {}", f.name);
-            f.trap(&msg);
+            // One message for the library: the block runs only for a value Lean code cannot make.
+            f.trap("a null object result in native code");
         }
         let body = std::mem::take(&mut f.out);
         let buf = f.buf;
@@ -2015,11 +2017,13 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
             cstr(&mut out, &format!("fun.name.{i}"), &encode_name(f.4), "lean_load");
         }
     }
-    let fty = "{ i64, i64, i64, i64, i64 }";
+    let rel32 = |target: &str, at: String| format!("i32 trunc (i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64)) to i32)");
+    let fty = "{ i32, i32, i32, i32, i32 }";
     let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (_, sym, decl, nparams, _))| {
         let at = |f: u32| format!("getelementptr ([{nf} x {fty}], ptr @funs, i64 0, i64 {i}, i32 {f})");
-        let fname = match source { Source::Image(..) => "i64 0".to_string(), Source::Declarations => rel(&format!("@fun.name.{i}"), at(4)) };
-        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams}, {fname} }}", rel(sym, at(1)), rel(&format!("@entry.{nparams}"), at(2)))
+        let fname = match source { Source::Image(..) => "i32 0".to_string(), Source::Declarations => rel32(&format!("@fun.name.{i}"), at(4)) };
+        let decl = u32::try_from(*decl).expect("a declaration within 4 GiB of its image's start");
+        format!("{fty} {{ i32 {decl}, i32 {nparams}, {}, {}, {fname} }}", rel32(sym, at(2)), rel32(&format!("@entry.{nparams}"), at(3)))
     }).collect();
     let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_load\"", fun_entries.join(", "));
     let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {
