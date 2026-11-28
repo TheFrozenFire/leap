@@ -18,6 +18,7 @@ mod externs;
 mod fun_ind;
 mod reserved;
 mod fresh;
+mod lcnf;
 mod config;
 mod grind;
 mod discr_tree;
@@ -191,8 +192,8 @@ pub struct MetaHost<C: Core> {
     /// Frontend output written directly to the process, such as the profiler's listening address.
     console_to_process: bool,
     /// Native names as Lean objects (persistent), and the native names of persistent Lean names by address.
-    names: FxHashMap<u32, O>,
-    native_names: FxHashMap<usize, crate::name::Name>,
+    names: crate::shared::LaneMap<u32, O>,
+    native_names: crate::shared::LaneMap<usize, crate::name::Name>,
     /// The native names of the latest Lean names converted (`syntax::native_name`): persistent ones by address, others
     /// by Lean's cached hash.
     persistent_name_memo: Box<[(usize, crate::name::Name)]>,
@@ -1114,7 +1115,7 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
 /// Whether the engine takes up extension `name`'s entries as records (`LeapMeta.recordExtensions`).
 fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::interp::R<bool> {
     if rt.host.record_exts.is_none() {
-        let arr = env::call_io(rt, rt.host.fns.record_extensions, &[file_build() as u64, bx(0) as u64], "the recorded extensions")?;
+        let arr = env::call_io(rt, rt.host.fns.record_extensions, &[bx(0) as u64], "the recorded extensions")?;
         let names = (0..unsafe { array_size(arr) }).map(|i| lean_rt::name::name_string(unsafe { array_get(arr, i) })).collect();
         dec(arr);
         rt.host.record_exts = Some(names);
@@ -1332,8 +1333,8 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         elab: lend::ElabSlot::empty(),
         stage0: STAGE0.get(),
         console_to_process: false,
-        names: FxHashMap::default(),
-        native_names: FxHashMap::default(),
+        names: Default::default(),
+        native_names: Default::default(),
         persistent_name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         ident_raws: vec![(0, std::ptr::null_mut()); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
@@ -1424,6 +1425,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         fun_ind::register(rt);
         reserved::register(rt);
         fresh::register(rt);
+        lcnf::register(rt);
         config::register(rt);
         info::register(rt);
         options::register(rt);
@@ -2410,7 +2412,8 @@ fn file_mappings_are_the_listing_lines_with_a_path() {
 }
 
 thread_local! {
-    /// A forked process's file mappings at the fork: those it shares with its zygote.
+    /// The file mappings the zygote listed last ([`note_file_mappings`]), which a process forked from it shares. One
+    /// it made since is missing, which only leaves the declarations in it to be found by name.
     static INHERITED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -2422,8 +2425,19 @@ pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
 }
 
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
+/// In a lane just forked from the zygote: the tables it interns names and terms into become read-only layers under
+/// fresh ones of its own (`Names`, `Exprs` and the meta layer's name maps), so that interning writes no page the lane
+/// shares with the zygote.
+pub fn layer_for_lane<C: Core>(e: &mut Elab<C>) {
+    e.m.st().names.layer_for_lane();
+    e.m.st().ex.layer_for_lane();
+    if let Some(mut meta) = Meta::<C>::enter(e) {
+        meta.rt.host.names.layer_for_lane();
+        meta.rt.host.native_names.layer_for_lane();
+    }
+}
+
 pub fn begin_learning() {
-    INHERITED.with(|m| *m.borrow_mut() = file_mappings());
     if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() { meta.rt.begin_learning(); }
 }
 
@@ -2447,13 +2461,20 @@ pub fn save_learned(dir: &std::path::Path, module: &str) {
 pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned]) -> (usize, usize) {
     let Some(mut meta) = Meta::enter(e) else { return (0, 0) };
     // A declaration in a file this process mapped is the same object in every process forked from it.
-    let files = file_mappings();
-    meta.rt.absorb(learned, &mut |o| in_ranges(&files, o as usize))
+    INHERITED.with(|files| meta.rt.absorb(learned, &mut |o| in_ranges(&files.borrow(), o as usize)))
+}
+
+/// List the file mappings of the build's zygote for the processes it forks next ([`absorb_learned`]'s, and theirs):
+/// before its first fork, and after it maps the artifacts of modules it installs.
+pub fn note_file_mappings() {
+    INHERITED.with(|m| *m.borrow_mut() = file_mappings());
 }
 
 pub fn freeze_import_layers() {
     if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() {
         env::freeze_import_layers(&mut meta.rt);
+        // The lanes forked next read the primitives' entries rather than writing them into pages they share.
+        meta.rt.resolve_primitives();
     }
 }
 
@@ -2687,14 +2708,16 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
 /// artifact of it depends.
 pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
     if let Some(mut meta) = Meta::enter(e) {
-        meta.rt.io.reads = Some(Vec::new());
+        meta.rt.io.observed = Some(Default::default());
     }
 }
 
-/// The files Lean code opened for reading since [`record_file_reads`], each once, which ends the recording.
+/// The files Lean code opened for reading since [`record_file_reads`], each once by canonical path, which ends the
+/// recording.
 pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
     let Some(mut meta) = Meta::enter(e) else { return Vec::new() };
-    let mut reads = meta.rt.io.reads.take().unwrap_or_default();
+    let observed = meta.rt.io.observed.take().unwrap_or_default();
+    let mut reads: Vec<_> = observed.read.into_iter().map(|file| std::fs::canonicalize(&file).unwrap_or(file)).collect();
     reads.sort();
     reads.dedup();
     reads
@@ -2988,9 +3011,15 @@ pub fn native_env(args: &[String]) {
 
 /// Run the module's program with the shell arguments `args` (`env::run_module_main`), `IO.appPath` being `app_path`:
 /// its exit code.
-pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str) -> Result<u32, String> {
+/// What the program observed of the world outside the process is written to the file `observed` as JSON
+/// (`lean_rt::prims::io::Observed`) once it returns.
+pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str, observed: &std::path::Path) -> Result<u32, String> {
     let mut meta = Meta::enter(e).ok_or("running `main` needs the meta layer")?;
-    env::run_module_main(&mut meta.rt, args, app_path).map_err(|lean_rt::interp::Trap(msg)| msg)
+    meta.rt.io.observed = Some(Default::default());
+    let code = env::run_module_main(&mut meta.rt, args, app_path).map_err(|lean_rt::interp::Trap(msg)| msg)?;
+    let record = meta.rt.io.observed.take().expect("the program's observations");
+    std::fs::write(observed, serde_json::to_vec(&record).expect("observations as JSON")).expect("write the program's observations");
+    Ok(code)
 }
 
 /// Install the entries of a stand-in this process just installed, from its artifact.
@@ -3793,19 +3822,22 @@ impl<C: Core> Elab<C> {
     }
 
     /// The messages Lean's header processing logs for the module's header `header` once its imports are loaded
-    /// (`Leap.runHeaderChecks`): the module's messages before its first command's.
+    /// (`Leap.runHeaderChecks`): the module's messages before its first command's. The checks run outside any frame,
+    /// as Lean runs them outside any command: a frame would take a run's names (`frame::spec`), on which the code the
+    /// module's later runs compile depends.
     pub(crate) fn lean_meta_header_checks(&mut self, header: &crate::syntax::Syntax) -> R<()> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
-        let stx = syntax::to_lean(&mut meta.rt.host, header);
-        inc(stx);
-        let f = fun(&mut meta.rt, "Leap.runHeaderChecks");
-        let r = meta.run_lean_command(f, &[stx as u64], stx);
-        drop(meta);
-        match r {
-            Ok(Some(records)) => self.take_records(records),
-            Ok(None) => err("unsupported module header"),
-            Err(message) => err(message),
-        }
+        let rt = &mut meta.rt;
+        let tr = |Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into());
+        let module = rt.elab().module;
+        let env = env::environment(rt, module).map_err(tr)?;
+        let opts = env::State(options::caller(rt).map_err(tr)? as O);
+        let stx = env::State(syntax::to_lean(&mut rt.host, header));
+        let f = fun(rt, "Leap.runHeaderChecks");
+        let args = [env.argument(rt, f, 0), opts.argument(rt, f, 1), stx.argument(rt, f, 2), bx(0) as u64];
+        let out = rt.call(f, &args).map_err(tr)?;
+        dec(out as O);
+        Ok(())
     }
 
     /// Run stock's command linters on the info trees collected by the file frontend.

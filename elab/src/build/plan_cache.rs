@@ -1,0 +1,274 @@
+//! A workspace's build plans (`leap build`'s resolver run, `LakeOptions`' `plan`), cached in `.lake/leap/plans` with
+//! what the resolver observed outside its process (`lean_rt::prims::io::Observed`): the files it read, the directories
+//! it listed, the paths whose metadata it read or resolved, the environment variables it read and the processes it
+//! started. An entry serves a later run of the same [`key`] while each of those observations gives what it gave right
+//! after the run that made the entry ([`Snapshot`]); the key covers what the resolver is given: its build, the
+//! binary that runs it (its build identity and path), the workspace's directory, the toolchain's installation and the
+//! targets.
+//!
+//! The resolver reads a workspace module's source for its header alone (`LakeOptions`' `visit`, `Lean.parseImports'`),
+//! which the plan records: the snapshot holds that header, so that an edit below a module's header keeps the plan. A
+//! process's output is the resolver's input too: the snapshot holds the exit status and output of Git's queries of a
+//! repository ([`is_query`]), which a lookup runs again; a run that started any other process is not cached.
+use super::plan::Plan;
+use lean_rt::prims::io::{Observed, Spawn};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+/// How many entries a workspace keeps: the most recently used.
+const KEEP: usize = 8;
+
+/// The key of the plan of `targets` the resolver `resolver` (its set's directory, named by its key) makes run by this
+/// binary as `app` in the workspace `dir` with the toolchain installed at `prefix`.
+pub fn key(resolver: &Path, app: &Path, dir: &Path, prefix: &Path, targets: &[String]) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(env!("LEAP_BUILD_ID").as_bytes());
+    for part in [resolver.as_os_str(), app.as_os_str(), dir.as_os_str(), prefix.as_os_str()] {
+        h.update(part.as_encoded_bytes()).update(b"\0");
+    }
+    for t in targets {
+        h.update(t.as_bytes()).update(b"\0");
+    }
+    h.finalize().to_hex()[..32].to_owned()
+}
+
+/// What each observation of a resolver's run gives, in the order of its [`Observed`].
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+pub struct Snapshot {
+    read: Vec<Content>,
+    /// The directory's entries, hashed in order of name, or none when it lists nothing.
+    listed: Vec<Option<String>>,
+    stat: Vec<Kind>,
+    lstat: Vec<Kind>,
+    real: Vec<Option<PathBuf>>,
+    env: Vec<Option<String>>,
+    /// Each query's exit status (none when it did not start or a signal ended it) and the hash of its output.
+    spawned: Vec<(Option<i32>, String)>,
+}
+
+/// What a read file holds: its bytes' hash, the header of a workspace module's source, or no file's contents.
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+enum Content {
+    Hash(String),
+    Header(String),
+    Kind(Kind),
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug, Clone, Copy)]
+enum Kind {
+    Missing,
+    File,
+    Dir,
+    Symlink,
+    Other,
+}
+
+fn kind(m: std::io::Result<std::fs::Metadata>) -> Kind {
+    match m {
+        Err(_) => Kind::Missing,
+        Ok(m) if m.is_file() => Kind::File,
+        Ok(m) if m.is_dir() => Kind::Dir,
+        Ok(m) if m.is_symlink() => Kind::Symlink,
+        Ok(_) => Kind::Other,
+    }
+}
+
+/// Whether the process `s` is a query of Git's that reads a repository and changes nothing: what the resolver runs
+/// to compare a dependency's checkout with the manifest.
+fn is_query(s: &Spawn) -> bool {
+    let args: Vec<&str> = s.args.iter().map(String::as_str).collect();
+    s.cmd == "git" && matches!(args.as_slice(), ["rev-parse", ..] | ["remote", "get-url", ..])
+}
+
+/// Query `s` run again as the resolver ran it: its exit status and the hash of its output.
+fn run_query(s: &Spawn) -> (Option<i32>, String) {
+    let mut c = std::process::Command::new(&s.cmd);
+    c.args(&s.args).current_dir(&s.cwd).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    if !s.inherit_env {
+        c.env_clear();
+    }
+    for (name, value) in &s.env {
+        match value {
+            Some(v) => c.env(name, v),
+            None => c.env_remove(name),
+        };
+    }
+    match c.output() {
+        Ok(out) => (out.status.code(), blake3::hash(&out.stdout).to_hex().to_string()),
+        Err(_) => (None, String::new()),
+    }
+}
+
+/// What the observations `o` of a run that made `plan` give now; none when the run started a process other than a
+/// query ([`is_query`]).
+pub fn snapshot(o: &Observed, plan: &Plan) -> Option<Snapshot> {
+    if !o.spawned.iter().all(is_query) {
+        return None;
+    }
+    let sources: HashSet<&Path> = plan.modules.iter().map(|m| m.file.as_path()).collect();
+    let read = o.read.iter().map(|path| match std::fs::read(path) {
+        Ok(bytes) if std::fs::canonicalize(path).is_ok_and(|c| sources.contains(c.as_path())) =>
+            Content::Header(format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::parse_imports))),
+        Ok(bytes) => Content::Hash(blake3::hash(&bytes).to_hex().to_string()),
+        Err(_) => Content::Kind(kind(std::fs::metadata(path))),
+    }).collect();
+    let listed = o.listed.iter().map(|dir| {
+        let mut names: Vec<_> = std::fs::read_dir(dir).ok()?.map(|e| e.map(|e| e.file_name())).collect::<Result<_, _>>().ok()?;
+        names.sort();
+        let mut h = blake3::Hasher::new();
+        for n in names {
+            h.update(n.as_encoded_bytes()).update(b"\0");
+        }
+        Some(h.finalize().to_hex().to_string())
+    }).collect();
+    Some(Snapshot {
+        read,
+        listed,
+        stat: o.stat.iter().map(|p| kind(std::fs::metadata(p))).collect(),
+        lstat: o.lstat.iter().map(|p| kind(std::fs::symlink_metadata(p))).collect(),
+        real: o.real.iter().map(|p| std::fs::canonicalize(p).ok()).collect(),
+        env: o.env.iter().map(|n| std::env::var(n).ok()).collect(),
+        spawned: o.spawned.iter().map(run_query).collect(),
+    })
+}
+
+/// The plan of entry `entry` (`plans/KEY`), when each of its observations still gives what it gave: written to the
+/// file `plan`, as a run of the resolver writes it.
+pub fn lookup(entry: &Path, plan: &Path) -> Option<Plan> {
+    let read = |name: &str| std::fs::read(entry.join(name)).ok();
+    let observed: Observed = serde_json::from_slice(&read("observed.json")?).ok()?;
+    let recorded: Snapshot = serde_json::from_slice(&read("snapshot.json")?).ok()?;
+    let p = Plan::load(&entry.join("plan.json"));
+    if snapshot(&observed, &p)? != recorded {
+        return None;
+    }
+    std::fs::copy(entry.join("plan.json"), plan).expect("copy the cached plan");
+    // The entry's modification time is its last use.
+    let _ = std::fs::File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    Some(p)
+}
+
+/// Keep `plan`, which the file `file` holds, made by a run that observed `observed`, as the entry `entry`, unless the
+/// run started a process other than a query; the entries beyond the [`KEEP`] most recently used go.
+pub fn store(entry: &Path, file: &Path, plan: &Plan, observed: &Observed) {
+    let Some(snapshot) = snapshot(observed, plan) else { return };
+    let plans = entry.parent().expect("the plans' directory");
+    // Written beside its place and renamed into it, so that an entry exists only complete.
+    let work = entry.with_extension(format!("tmp{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).expect("create a plan's entry");
+    std::fs::copy(file, work.join("plan.json")).expect("write a plan's entry");
+    std::fs::write(work.join("observed.json"), serde_json::to_vec(observed).expect("observations as JSON")).expect("write a plan's entry");
+    std::fs::write(work.join("snapshot.json"), serde_json::to_vec(&snapshot).expect("a snapshot as JSON")).expect("write a plan's entry");
+    let _ = std::fs::remove_dir_all(entry);
+    std::fs::rename(&work, entry).expect("place a plan's entry");
+    let mut entries: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(plans).expect("the plans' directory")
+        .filter_map(|e| { let e = e.ok()?; Some((e.metadata().ok()?.modified().ok()?, e.path())) }).collect();
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old) in entries.into_iter().skip(KEEP) {
+        let _ = std::fs::remove_dir_all(old);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A directory of its own for test `name`, removed when dropped.
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new(name: &str) -> Dir {
+            let d = std::env::temp_dir().join(format!("leap-plan-cache-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Dir(d)
+        }
+        fn path(&self) -> &Path { &self.0 }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+
+    fn plan(dir: &Path) -> Plan {
+        let file = std::fs::canonicalize(dir.join("A.lean")).unwrap();
+        let json = serde_json::json!({"root": "r", "targets": [], "env": [], "modules": [{"name": "A", "file": file, "package": "r",
+            "module": false, "imports": [], "settings": [], "precompile": false}]});
+        serde_json::from_str(&json.to_string()).unwrap()
+    }
+
+    /// Each kind of observation of the file system and of processes, changed, changes the snapshot; an edit below a
+    /// module's header does not. (Variables, which a test cannot set beside other threads, are plan-cache.sh's.)
+    #[test]
+    fn snapshot_follows_each_observation() {
+        let dir = Dir::new("snapshot");
+        let d = dir.path();
+        std::fs::write(d.join("lakefile.lean"), "package r\n").unwrap();
+        std::fs::write(d.join("A.lean"), "import B\ndef a := 1\n").unwrap();
+        std::fs::create_dir(d.join("src")).unwrap();
+        let mut o = Observed::default();
+        o.read.extend([d.join("lakefile.lean"), d.join("A.lean"), d.join("manifest.json")]);
+        o.listed.insert(d.join("src"));
+        o.stat.insert(d.join("B.lean"));
+        o.lstat.insert(d.join("link"));
+        o.real.insert(d.join("C.lean"));
+        o.spawned.push(Spawn { cmd: "git".into(), args: vec!["rev-parse".into(), "--is-inside-work-tree".into()], cwd: d.to_owned(),
+            env: Vec::new(), inherit_env: true });
+        let p = plan(d);
+        let base = snapshot(&o, &p).unwrap();
+        let same = |what: &str| assert_eq!(snapshot(&o, &p).unwrap(), base, "{what}");
+        let differs = |what: &str| assert_ne!(snapshot(&o, &p).unwrap(), base, "{what}");
+        std::fs::write(d.join("A.lean"), "import B\ndef a := 2\n").unwrap();
+        same("an edit below the header");
+        let steps: Vec<(&str, Box<dyn Fn() + '_>, Box<dyn Fn() + '_>)> = vec![
+            ("the lakefile", Box::new(|| std::fs::write(d.join("lakefile.lean"), "package s\n").unwrap()),
+                Box::new(|| std::fs::write(d.join("lakefile.lean"), "package r\n").unwrap())),
+            ("a module's header", Box::new(|| std::fs::write(d.join("A.lean"), "import B\nimport C\ndef a := 2\n").unwrap()),
+                Box::new(|| std::fs::write(d.join("A.lean"), "import B\ndef a := 2\n").unwrap())),
+            ("a missing file read", Box::new(|| std::fs::write(d.join("manifest.json"), "{}").unwrap()),
+                Box::new(|| std::fs::remove_file(d.join("manifest.json")).unwrap())),
+            ("a listing", Box::new(|| std::fs::write(d.join("src/New.lean"), "").unwrap()),
+                Box::new(|| std::fs::remove_file(d.join("src/New.lean")).unwrap())),
+            ("a stat", Box::new(|| std::fs::create_dir(d.join("B.lean")).unwrap()),
+                Box::new(|| std::fs::remove_dir(d.join("B.lean")).unwrap())),
+            ("an lstat", Box::new(|| std::os::unix::fs::symlink("A.lean", d.join("link")).unwrap()),
+                Box::new(|| std::fs::remove_file(d.join("link")).unwrap())),
+            ("a resolved path", Box::new(|| std::fs::write(d.join("C.lean"), "").unwrap()),
+                Box::new(|| std::fs::remove_file(d.join("C.lean")).unwrap())),
+            ("a query's output", Box::new(|| { std::process::Command::new("git").arg("init").arg("-q").arg(d).status().unwrap(); }),
+                Box::new(|| std::fs::remove_dir_all(d.join(".git")).unwrap())),
+        ];
+        for (what, change, undo) in steps {
+            change();
+            differs(what);
+            undo();
+            same(what);
+        }
+        o.spawned.push(Spawn { cmd: "git".into(), args: vec!["fetch".into()], cwd: d.to_owned(), env: Vec::new(), inherit_env: true });
+        assert!(snapshot(&o, &p).is_none(), "a run that starts a process other than a query");
+    }
+
+    #[test]
+    fn lookup_serves_an_entry_while_its_observations_hold() {
+        let dir = Dir::new("lookup");
+        let d = dir.path();
+        std::fs::write(d.join("A.lean"), "def a := 1\n").unwrap();
+        std::fs::write(d.join("lakefile.lean"), "package r\n").unwrap();
+        let file = d.join("plan.json");
+        let p = plan(d);
+        std::fs::write(&file, serde_json::json!({"root": "r", "targets": [], "env": [], "modules": [{"name": "A",
+            "file": p.modules[0].file, "package": "r", "module": false, "imports": [], "settings": [], "precompile": false}]}).to_string()).unwrap();
+        let mut o = Observed::default();
+        o.read.insert(d.join("lakefile.lean"));
+        let entry = d.join("plans").join(key(d, d, d, d, &[]));
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        store(&entry, &file, &p, &o);
+        std::fs::remove_file(&file).unwrap();
+        assert!(lookup(&entry, &file).is_some());
+        assert!(file.is_file(), "a hit writes the plan");
+        std::fs::write(d.join("lakefile.lean"), "package s\n").unwrap();
+        assert!(lookup(&entry, &file).is_none());
+        assert_ne!(key(d, d, d, d, &[]), key(d, d, d, d, &["T".into()]), "the targets");
+        assert_ne!(key(d, d, d, d, &[]), key(&d.join("other"), d, d, d, &[]), "the resolver, named by its set's key");
+    }
+}

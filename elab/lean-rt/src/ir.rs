@@ -213,7 +213,10 @@ impl Clone for Head {
 impl std::ops::Deref for Head {
     type Target = DeclHead;
     fn deref(&self) -> &DeclHead {
-        self.decoded.get_or_init(|| std::sync::Arc::new(unsafe { decode_head(self.source()) }))
+        self.decoded.get_or_init(|| {
+            crate::learned::note_decoded(self.source());
+            std::sync::Arc::new(unsafe { decode_head(self.source()) })
+        })
     }
 }
 

@@ -104,7 +104,7 @@ enum Request {
     /// Commit the entered module and answer its kernel section (BLAKE3, then the bytes).
     CommitModule(Provenance),
     RollbackModule,
-    Check(#[serde(with = "bytes")] Vec<u8>),
+    Check(#[serde(with = "bytes")] Vec<u8>, Vec<u64>),
     Inductive(#[serde(with = "bytes")] Vec<u8>),
     /// Check a batch and keep it installed as a tentative layer: the elaborator publishes it next, or retracts it.
     /// Its last declarations, the candidates, are checked within the heartbeat budget (`Limits`), the others without.
@@ -292,6 +292,10 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                if (limits.cancelled)() {
+                    w.report = Some(super::report::Report::without_terms(super::report::Exception::Interrupted));
+                    return Err("interrupted".into());
+                }
                 let branch = w.branch.clone();
                 let env = Declarations::branch(env, branch.as_ref());
                 w.kept.resolve(env);
@@ -437,6 +441,12 @@ impl BuildKernel {
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    pub fn limit_pending(&mut self, index: usize, heartbeats: u64) {
+        if let Self::Background(w) = self && heartbeats != 0 {
+            w.limits.insert(index, heartbeats);
         }
     }
 
@@ -597,6 +607,7 @@ impl BuildKernel {
                 w.request(&Request::CommitModule(provenance));
                 let mut bytes = w.done()?;
                 w.kept.commit_module();
+                w.limits.clear();
                 let section = bytes.split_off(32);
                 Ok((bytes.try_into().expect("a section hash"), section))
             }
@@ -615,6 +626,7 @@ impl BuildKernel {
                 w.request(&Request::RollbackModule);
                 w.done()?;
                 w.kept.rollback_module();
+                w.limits.clear();
                 Ok(())
             }
             #[cfg(test)]
@@ -688,6 +700,8 @@ pub struct Worker {
     /// Declarations the elaborator refused before the kernel saw them (`BuildKernel::refuse`): their message,
     /// replacement, and the constant the kernel takes instead (none for the declaration's own axiom view).
     refused_before: rustc_hash::FxHashMap<Name, (String, Fallback, Option<Const>)>,
+    /// Bounded checks of asynchronously published declarations, by their installation index.
+    limits: rustc_hash::FxHashMap<usize, u64>,
 }
 
 /// A constant the kernel checked: the elaborator's environment's constant at a position, as itself (modules that do
@@ -812,9 +826,13 @@ impl Worker {
         let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
         let cs = self.kept.unchecked(&cs, env);
         if cs.is_empty() { return Ok(()) }
-        let batch = cs.iter().map(|c| (c.name, self.kept.key(env, c), name(st, c.name))).collect();
-        let packet = Writer::transport(st, &cs);
-        self.request(&Request::Check(packet));
+        let (packet, written) = Writer::transport_ordered(st, &cs);
+        let batch = written.iter().map(|c| (c.name, self.kept.key(env, c), name(st, c.name))).collect();
+        let budgets = written.iter().map(|c| match self.kept.key(env, c) {
+            Some(Confirmed::At(index) | Confirmed::Held(index)) => self.limits.get(&index).copied().unwrap_or(0),
+            _ => 0,
+        }).collect::<Vec<u64>>();
+        self.request(&Request::Check(packet, budgets));
         self.pending = Some(batch);
         Ok(())
     }
@@ -824,7 +842,7 @@ impl Worker {
     fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>, fd: std::os::fd::RawFd) -> Result<BuildKernel, String> {
         let mut worker = Worker {
             output: BufReader::new(output), input: BufWriter::new(input), fd, pid: 0, child, pending: None, deferred_failure: None,
-            kept: Kept::default(), branch: None, revision: None, report: None, refused: Vec::new(), refused_before: Default::default(),
+            kept: Kept::default(), branch: None, revision: None, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
         };
         let pid = worker.read_done()??;
         worker.pid = u32::from_le_bytes(pid.try_into().map_err(|_| "a kernel worker's pid".to_string())?) as libc::pid_t;
@@ -843,6 +861,9 @@ impl Worker {
 
     /// [`Self::done`], interrupting the worker's check once `cancelled` while it waits.
     fn done_unless(&mut self, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
+        if cancelled() {
+            unsafe { libc::kill(self.pid, libc::SIGUSR1) };
+        }
         if self.output.buffer().is_empty() {
             let mut poll = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
             // Until the answer arrives (or the connection ends, which the read reports), polling every 10 ms.
@@ -1226,11 +1247,11 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 bytes
             }),
             Request::RollbackModule => module.rollback(kernel).map(|()| Vec::new()),
-            Request::Check(bytes) => {
+            Request::Check(bytes, budgets) => {
                 let cs = decode(&mut store, &bytes);
                 drop(bytes);
                 let st = store.as_mut().unwrap();
-                tentative.layer(kernel, |kernel| check_recovering(kernel, st, &cs.iter().collect::<Vec<_>>()))
+                tentative.layer(kernel, |kernel| check_recovering(kernel, st, &cs.iter().collect::<Vec<_>>(), &budgets))
                     .map(|refused| if refused.is_empty() { Vec::new() } else { bincode::serialize(&refused).expect("serialize refusals") })
             }
             Request::Tentative(bytes, mutual, budget) => {
@@ -1289,6 +1310,7 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             collect_pages();
         }
         send(output, &Response { result, report, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times(), cycles: crate::instr::cycles_with_threads() })?;
+        CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -1311,7 +1333,7 @@ fn probe_declarations(
     let (prefix, candidates) = cs.split_at(prefix);
     let result = (|| {
         if !prefix.is_empty() {
-            check_recovering(kernel, st, prefix)?;
+            check_recovering(kernel, st, prefix, &[])?;
         }
         kernel.check_finished_batch(st, candidates, mutual.then_some(candidates.len()))
     })();
@@ -1399,16 +1421,22 @@ impl Fallback {
 }
 
 /// Lean's `addDeclCore` checking a batch of asynchronously added declarations: the batch at once, and when the kernel
-/// refuses it, one declaration (or inductive block) at a time, a refused single declaration replaced as `addAsAxiom`
-/// does while the rest of the batch is checked against the environment with the replacement. A refused inductive
-/// block refuses the request.
-fn check_recovering(kernel: &mut Kernel, st: &mut Store, cs: &[&Const]) -> Result<Vec<Refusal>, String> {
-    if attempt(kernel, st, cs)?.is_ok() {
-        return Ok(Vec::new());
+/// refuses it, one declaration or mutual block at a time, a refused single declaration replaced as `addAsAxiom`
+/// does while the rest of the batch is checked against the environment with the replacement. A refused block
+/// refuses the request.
+fn check_recovering(kernel: &mut Kernel, st: &mut Store, cs: &[&Const], budgets: &[u64]) -> Result<Vec<Refusal>, String> {
+    assert!(budgets.is_empty() || budgets.len() == cs.len());
+    if budgets.is_empty() || budgets.iter().all(|&budget| budget == budgets[0]) {
+        let budget = budgets.first().copied().unwrap_or(0);
+        if leap_kernel::limits::with_limits(budget, &CANCEL, || attempt(kernel, st, cs))?.is_ok() {
+            return Ok(Vec::new());
+        }
     }
     let mut refused = Vec::new();
-    for unit in units(cs) {
-        let Err((message, report)) = attempt(kernel, st, &unit)? else { continue };
+    for unit in units(st, cs) {
+        let budget = unit.iter().filter_map(|(i, _)| budgets.get(*i)).copied().filter(|&limit| limit != 0).min().unwrap_or(0);
+        let unit: Vec<&Const> = unit.into_iter().map(|(_, c)| c).collect();
+        let Err((message, report)) = leap_kernel::limits::with_limits(budget, &CANCEL, || attempt(kernel, st, &unit))? else { continue };
         let [c] = unit[..] else { return Err(message) };
         if matches!(c.kind, Kind::Induct { .. } | Kind::Ctor { .. } | Kind::Rec { .. } | Kind::Quot(..)) {
             return Err(message);
@@ -1426,25 +1454,43 @@ fn check_recovering(kernel: &mut Kernel, st: &mut Store, cs: &[&Const]) -> Resul
     Ok(refused)
 }
 
-/// The declarations of `cs` in order, an inductive block's together.
-fn units<'a>(cs: &[&'a Const]) -> Vec<Vec<&'a Const>> {
-    let block = |c: &Const| match &c.kind {
-        Kind::Induct { all, .. } | Kind::Rec { all, .. } => all.first().copied(),
-        Kind::Ctor { induct, .. } => cs.iter().find(|d| d.name == *induct).and_then(|d| match &d.kind {
-            Kind::Induct { all, .. } => all.first().copied(),
-            _ => None,
-        }).or(Some(*induct)),
-        _ => None,
-    };
-    let mut out: Vec<Vec<&Const>> = Vec::new();
-    let mut last = None;
+/// The declaration transactions `Kernel::declare` makes from a batch, with the original indices for their limits.
+fn units<'a>(st: &Store, cs: &[&'a Const]) -> Vec<Vec<(usize, &'a Const)>> {
+    let by_name: FxHashMap<Name, &Const> = cs.iter().map(|&c| (c.name, c)).collect();
+    let indices: FxHashMap<Name, usize> = cs.iter().enumerate().map(|(i, c)| (c.name, i)).collect();
+    let mut done = FxHashSet::default();
+    let mut out = Vec::new();
     for &c in cs {
-        let b = block(c);
-        match out.last_mut() {
-            Some(unit) if b.is_some() && b == last => unit.push(c),
-            _ => out.push(vec![c]),
+        if !done.insert(c.name) { continue }
+        let mut members = vec![c.name];
+        match &c.kind {
+            Kind::Induct { all, .. } | Kind::Rec { all, .. } => {
+                members = all.clone();
+                for n in all {
+                    if let Some(t) = by_name.get(n) && let Kind::Induct { ctors, .. } = &t.kind {
+                        members.extend(ctors.iter().copied());
+                    }
+                }
+                members.extend(cs.iter().filter_map(|r| match &r.kind {
+                    Kind::Rec { all: a, .. } if a == all => Some(r.name),
+                    _ => None,
+                }));
+            }
+            Kind::Def { partial: true, .. } if !c.unsafe_ => {
+                members.extend(c.all().iter().copied().filter(|&n| n != c.name));
+            }
+            Kind::Def { .. } if c.unsafe_ => {
+                members.extend(super::unsafe_clique(st, c, &by_name, &done).iter().map(|d| d.name));
+            }
+            _ => {}
         }
-        last = b;
+        let mut unit = Vec::new();
+        for n in members {
+            if let Some(&i) = indices.get(&n) && (n == c.name || done.insert(n)) {
+                unit.push((i, cs[i]));
+            }
+        }
+        out.push(unit);
     }
     out
 }
@@ -1600,6 +1646,102 @@ mod tests {
     use super::*;
     use crate::expr::BI;
 
+    fn check(packet: Vec<u8>) -> Request {
+        Request::Check(packet, Vec::new())
+    }
+
+    #[test]
+    fn transport_budgets_follow_deduplicated_inductive_order() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let axiom = Const { name: st.names.of("Budget.axiom"), lparams: vec![], ty: prop,
+            kind: Kind::Axiom, unsafe_: false };
+        let root = st.names.of("Budget.Unit");
+        let ctor = st.names.str(root, "mk");
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(one);
+        let unit = st.cnst(root, &[]);
+        let block = Const { name: root, lparams: vec![], ty: type0,
+            kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![root], ctors: vec![ctor],
+                is_rec: false, reflexive: false, nnested: 0 }, unsafe_: false };
+        let constructor = Const { name: ctor, lparams: vec![], ty: unit,
+            kind: Kind::Ctor { induct: root, cidx: 0, nparams: 0, nfields: 0 }, unsafe_: false };
+        let (packet, written) = Writer::transport_ordered(&st, &[&axiom, &axiom, &constructor, &block, &constructor]);
+        let budgets: Vec<u64> = written.iter().map(|c| if c.name == axiom.name { 1_000_000 } else { 2_000_000 }).collect();
+        assert_eq!(written.iter().map(|c| c.name).collect::<Vec<_>>(), [axiom.name, root, ctor]);
+        let (mut st, decoded) = crate::ingest::read_module(st, &packet);
+        assert_eq!(decoded.iter().map(|c| c.name).collect::<Vec<_>>(), [axiom.name, root, ctor]);
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN),
+            to: super::super::ToKernel::new() };
+        kernel.input.name_native_module(0, "Module0").unwrap();
+        let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32],
+            imports: &[], partial_axioms: &[] };
+        kernel.input.begin_module_artifact(&module).unwrap();
+        assert!(check_recovering(&mut kernel, &mut st, &decoded.iter().collect::<Vec<_>>(), &budgets).unwrap().is_empty());
+
+        let recursor = Const { name: st.names.of("Budget.Unit.rec"), lparams: vec![], ty: prop,
+            kind: Kind::Rec { all: vec![root], nparams: 0, nindices: 0, nmotives: 0,
+                nminors: 0, rules: vec![], k: false }, unsafe_: false };
+        let (packet, written) = Writer::transport_ordered(&st, &[&block, &constructor, &recursor, &recursor]);
+        let (_, decoded) = crate::ingest::read_module(st, &packet);
+        assert_eq!(written.iter().map(|c| c.name).collect::<Vec<_>>(),
+            decoded.iter().map(|c| c.name).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn differing_budgets_keep_mutual_definitions_together() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let names = ["Budget.unsafeA", "Budget.unsafeB", "Budget.partialA", "Budget.partialB"]
+            .map(|n| st.names.of(n));
+        let values = names.map(|n| st.cnst(n, &[]));
+        let cs: Vec<Const> = (0..4).map(|i| Const {
+            name: names[i], lparams: vec![], ty: prop,
+            kind: Kind::Def { value: values[i ^ 1], hints: Hints::Opaque,
+                all: Block::Mutual(names[(i / 2) * 2..(i / 2) * 2 + 2].to_vec()), partial: i >= 2 },
+            unsafe_: i < 2,
+        }).collect();
+        let refs: Vec<&Const> = cs.iter().collect();
+        assert_eq!(units(&st, &refs).iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN),
+            to: super::super::ToKernel::new() };
+        kernel.input.name_native_module(0, "Module0").unwrap();
+        let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32],
+            imports: &[], partial_axioms: &[] };
+        kernel.input.begin_module_artifact(&module).unwrap();
+        assert!(check_recovering(&mut kernel, &mut st, &refs, &[1_000_000, 2_000_000, 3_000_000, 4_000_000]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn asynchronous_check_obeys_its_declaration_budget() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let two = st.lv.succ(one);
+        let sort_one = st.sort(one);
+        let sort_two = st.sort(two);
+        let mut value = sort_one;
+        let mut definitions = Vec::new();
+        for i in 0..8 {
+            let name = st.names.of(&format!("type_{i}"));
+            definitions.push(Const { name, lparams: vec![], ty: sort_two,
+                kind: Kind::Def { value, hints: Hints::Regular(1), all: Block::Alone, partial: false }, unsafe_: false });
+            value = st.cnst(name, &[]);
+        }
+        let name = st.names.of("bounded");
+        let c = Const { name, lparams: vec![], ty: value,
+            kind: Kind::Def { value: prop, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false };
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        kernel.input.name_native_module(0, "Module0").unwrap();
+        let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32], imports: &[], partial_axioms: &[] };
+        kernel.input.begin_module_artifact(&module).unwrap();
+        let prefix = definitions.iter().collect::<Vec<_>>();
+        assert!(check_recovering(&mut kernel, &mut st, &prefix, &[]).unwrap().is_empty());
+        let refused = check_recovering(&mut kernel, &mut st, &[&c], &[1]).unwrap();
+        assert_eq!(refused.len(), 1);
+        assert!(refused[0].message.contains("deterministic timeout"), "{}", refused[0].message);
+    }
+
     fn register(index: u32) -> Request {
         Request::RegisterModule { index, name: format!("Module{index}") }
     }
@@ -1641,7 +1783,7 @@ mod tests {
         kernel.input.name_native_module(0, "Module0").unwrap();
         let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32], imports: &[], partial_axioms: &[] };
         let checkpoint = kernel.input.begin_module_artifact(&module).unwrap();
-        assert!(check_recovering(&mut kernel, &mut st, &[&ax, &def, &p, &h, &thm, &opaque]).unwrap().is_empty());
+        assert!(check_recovering(&mut kernel, &mut st, &[&ax, &def, &p, &h, &thm, &opaque], &[]).unwrap().is_empty());
         kernel.inductive(&mut st, &[block, constructor]).unwrap();
         let section = kernel.input.commit_module_artifact(checkpoint, &module, Provenance::Source.kernel()).unwrap();
         crate::artifact::assert_format("kernel", &section.bytes);
@@ -1656,7 +1798,7 @@ mod tests {
         let a_ref = st.cnst(a.name, &[]);
         let b = Const { name: st.names.of("b"), lparams: vec![], ty: prop, kind: Kind::Def { value: a_ref, hints: Hints::Regular(1), all: Block::Alone, partial: false }, unsafe_: false };
         let mut first = Vec::new();
-        for request in [register(0), register(1), Request::BeginModule(native(0)), Request::Check(Writer::transport(&st, &[&a])),
+        for request in [register(0), register(1), Request::BeginModule(native(0)), check(Writer::transport(&st, &[&a])),
             Request::CommitModule(Provenance::Source)] {
             send(&mut first, &request).unwrap();
         }
@@ -1680,7 +1822,7 @@ mod tests {
         let module1 = NativeModule { imports: vec![(0, dependency.0)], ..native(1) };
         let mut second = Vec::new();
         for request in [register(0), register(1), Request::ImportSection(native(0), at("0", &dependency)), Request::BeginModule(module1.clone()),
-            Request::Check(Writer::transport(&st, &[&b])), Request::CommitModule(Provenance::Source), Request::Quit] {
+            check(Writer::transport(&st, &[&b])), Request::CommitModule(Provenance::Source), Request::Quit] {
             send(&mut second, &request).unwrap();
         }
         let output = run(second);
@@ -1718,10 +1860,10 @@ mod tests {
         let mut input = Vec::new();
         let packet = |c: &Const| Writer::transport(&st, &[c]);
         // Module 1's build fails and is rolled back; it is entered again for its stand-in.
-        for request in [register(0), register(1), Request::BeginModule(native(0)), Request::Check(packet(&kept)), Request::CommitModule(Provenance::Source),
-            Request::BeginModule(native(1)), Request::Check(packet(&pending)), Request::Check(packet(&bad)), Request::RollbackModule,
+        for request in [register(0), register(1), Request::BeginModule(native(0)), check(packet(&kept)), Request::CommitModule(Provenance::Source),
+            Request::BeginModule(native(1)), check(packet(&pending)), check(packet(&bad)), Request::RollbackModule,
             Request::Declared(name(&st, kept.name)), Request::Declared(name(&st, pending.name)), Request::Declared(name(&st, bad.name)),
-            Request::BeginModule(native(1)), Request::Check(packet(&standin)), Request::CommitModule(Provenance::StandIn),
+            Request::BeginModule(native(1)), check(packet(&standin)), Request::CommitModule(Provenance::StandIn),
             Request::Declared(name(&st, pending.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -1758,10 +1900,10 @@ mod tests {
         let ill_typed = st.app(prop, prop);
         let query = |value| Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..prefix.clone() };
         let mut input = Vec::new();
-        for request in [register(3), Request::BeginModule(native(3)), Request::Check(Writer::transport(&st, &[&prefix])),
+        for request in [register(3), Request::BeginModule(native(3)), check(Writer::transport(&st, &[&prefix])),
             Request::KernelQuery(Writer::transport(&st, &[&aux, &query(value)]), 0, super::super::Op::Check),
             Request::KernelQuery(Writer::transport(&st, &[&aux, &query(ill_typed)]), 0, super::super::Op::Check),
-            Request::Check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
+            check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
             Request::Declared(name(&st, prefix.name)), Request::Declared(name(&st, suffix.name)),
             Request::Declared(name(&st, aux.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
@@ -1880,7 +2022,7 @@ mod tests {
         for request in [register(1), Request::BeginModule(native(1)), Request::Tentative(packet(&bad), None, Budget::NONE), Request::Tentative(packet(&good), None, Budget::NONE),
             Request::Retract(0), declared(&good), Request::Tentative(packet(&good), None, Budget::NONE), Request::Tentative(packet(&other), None, Budget::NONE),
             // A checked batch is a layer too: retracting it keeps the earlier ones.
-            Request::Retract(1), declared(&other), declared(&good), Request::Check(packet(&after)), Request::Retract(1),
+            Request::Retract(1), declared(&other), declared(&good), check(packet(&after)), Request::Retract(1),
             Request::CommitModule(Provenance::Source), declared(&good), declared(&other), declared(&after), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -1915,9 +2057,9 @@ mod tests {
         let packet = |c: &Const| Writer::transport(&st, &[c]);
         let mut input = Vec::new();
         for request in [register(0), register(1),
-            Request::BeginModule(native(0)), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source),
+            Request::BeginModule(native(0)), check(packet(&x)), Request::CommitModule(Provenance::Source),
             Request::BeginModule(native(1)), Request::Tentative(packet(&x), None, Budget::NONE), Request::Tentative(packet(&other), None, Budget::NONE), Request::Retract(1),
-            Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
+            check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
         let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
@@ -1944,8 +2086,8 @@ mod tests {
         let section = |result: Result<Vec<u8>, String>| { let mut bytes = result.unwrap(); let rest = bytes.split_off(32); (<[u8; 32]>::try_from(bytes).unwrap(), rest) };
         let mut first = Vec::new();
         for request in [register(0), register(1), register(2),
-            Request::BeginModule(native(0)), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source),
-            Request::BeginModule(native(1)), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
+            Request::BeginModule(native(0)), check(packet(&x)), Request::CommitModule(Provenance::Source),
+            Request::BeginModule(native(1)), check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
             send(&mut first, &request).unwrap();
         }
         let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
@@ -1959,7 +2101,7 @@ mod tests {
         let copy = section(receive::<Response>(&mut output).unwrap().result);
         let module2 = NativeModule { imports: vec![(1, copy.0)], ..native(2) };
         let mut second = Vec::new();
-        for request in [Request::BeginModule(module2), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
+        for request in [Request::BeginModule(module2), check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
             send(&mut second, &request).unwrap();
         }
         let mut output = Vec::new();
@@ -1986,7 +2128,7 @@ mod tests {
         let after = Const { name: st.names.of("after"), ..first.clone() };
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
-        for request in [register(1), Request::BeginModule(native(1)), Request::Check(Writer::transport(&st, &[&first, &bad_thm, &bad_def, &after])),
+        for request in [register(1), Request::BeginModule(native(1)), check(Writer::transport(&st, &[&first, &bad_thm, &bad_def, &after])),
             Request::CommitModule(Provenance::Source), declared(&first), declared(&bad_thm), declared(&bad_def), declared(&after), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -2019,8 +2161,8 @@ mod tests {
         let nope = st.cnst(nope, &[]);
         let bad = Const { name: st.names.of("bad"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..good.clone() };
         let mut input = Vec::new();
-        for request in [register(4), Request::BeginModule(native(4)), Request::Check(Writer::transport(&st, &[&bad])),
-            Request::Check(Writer::transport(&st, &[&good])), Request::CommitModule(Provenance::Source),
+        for request in [register(4), Request::BeginModule(native(4)), check(Writer::transport(&st, &[&bad])),
+            check(Writer::transport(&st, &[&good])), Request::CommitModule(Provenance::Source),
             Request::Declared(name(&st, good.name)), Request::Declared(name(&st, bad.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -2055,9 +2197,9 @@ mod tests {
         let constructor = Const { name: ctor, ty: unit,
             kind: Kind::Ctor { induct: root, cidx: 0, nparams: 0, nfields: 0 }, ..prefix.clone() };
         let mut input = Vec::new();
-        for request in [register(5), Request::BeginModule(native(5)), Request::Check(Writer::transport(&st, &[&prefix])),
+        for request in [register(5), Request::BeginModule(native(5)), check(Writer::transport(&st, &[&prefix])),
             Request::Inductive(Writer::transport(&st, &[&block, &constructor])),
-            Request::Check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
+            check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
             Request::Declared(name(&st, prefix.name)), Request::Declared(name(&st, root)),
             Request::Declared(name(&st, ctor)), Request::Declared(name(&st, suffix.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
@@ -2148,7 +2290,7 @@ mod tests {
         let bad = Const { name: st.names.num(good.name, 17), kind: Kind::Thm { value: prop, all: Block::Alone }, ..good.clone() };
         let other = Const { name: st.names.of("other"), ty: prop, kind: Kind::Axiom, ..good.clone() };
         let mut input = Vec::new();
-        for c in [&good, &good, &bad, &other] { send(&mut input, &Request::Check(Writer::transport(&st, &[c]))).unwrap(); }
+        for c in [&good, &good, &bad, &other] { send(&mut input, &check(Writer::transport(&st, &[c]))).unwrap(); }
         let ill_typed = st.app(prop, prop);
         for value in [value, ill_typed] {
             let query = Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..good.clone() };
