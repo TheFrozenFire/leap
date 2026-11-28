@@ -1789,6 +1789,12 @@ fn dsimp_reduces_to_a_fixpoint_before_visiting() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_reduce_to_fixpoint.lean"))]);
 }
 
+/// `mod_cast` on an integer numeral's disequality records the extra module uses stock's does.
+#[test]
+fn norm_cast_int_numeral_ne_records_stock_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/norm_cast_int_numeral_ne.lean"))]);
+}
+
 /// A notation whose right-hand side has a choice node mentioning a variable in each alternative (`{x}`) gets its
 /// unexpander: the duplicate-antiquotation check visits a choice's first alternative only.
 #[test]
