@@ -67,6 +67,11 @@ impl Artifacts {
         &self.names[k]
     }
 
+    /// The artifact hash of module `k`, when it is in the environment.
+    pub(super) fn artifact(&self, k: usize) -> Option<Hash> {
+        self.present[k].map(|(hash, _)| hash)
+    }
+
     /// The artifact hash of module `k`.
     pub(super) fn hash(&self, k: usize) -> Hash {
         self.present[k].unwrap_or_else(|| panic!("{} has no artifact", self.names[k])).0
