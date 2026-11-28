@@ -190,8 +190,8 @@ pub struct Handles {
     pub fvar_decl: FxHashMap<u32, Obj>,
     pub mvar_name: FxHashMap<u32, O>,
     pub mvar_of: FxHashMap<NameKey, u32>,
-    /// A Lean metavariable name can be declared again in another context. External expression handles retain the
-    /// native IDs they were made with, so their IDs are resolved against the current name bindings on entry.
+    /// Lean can declare a metavariable name after a term has already mentioned it. External handles for terms of
+    /// another context resolve their native IDs against the current name binding on entry.
     rebound_names: bool,
     aliases: Option<std::rc::Rc<Aliases>>,
     remapped_exprs: FxHashMap<Expr, Expr>,
@@ -225,7 +225,7 @@ struct Application {
     result: O,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Aliases {
     exprs: FxHashMap<u32, u32>,
     levels: FxHashMap<u32, u32>,
@@ -1301,12 +1301,20 @@ fn remap_level(lv: &mut crate::level::LevelStore, l: Level, aliases: &FxHashMap<
     }
 }
 
-/// Resolve a handle's metavariable names in the current Lean context. Pure Lean constructors already resolve their
-/// names during conversion; a handle can have been constructed before Lean redeclared one of those names.
+/// Resolve an external handle's metavariables against the current Lean context. Pure Lean constructors resolve names
+/// during conversion; a handle can have been constructed before Lean rebound a name.
 fn remap_external_expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Expr {
     if !h.hs.rebound_names || !h.elab_held().m.st_ref().ex.has_any_mvar(e) { return e; }
     if let Some(&r) = h.hs.remapped_exprs.get(&e) { return r; }
-    let aliases = h.hs.aliases();
+    let mut aliases = (*h.hs.aliases()).clone();
+    // Native metavariables that the current Lean context declares, or that native code made since its last
+    // synchronization, keep their own identities when a nested context reuses their names.
+    let version = h.sync.versions.last().map(|v| (v.mvars, v.declared.clone()));
+    aliases.exprs.retain(|&old, _| {
+        !h.elab_held().m.mdecl(old).declared() || version.as_ref().is_some_and(|(mvars, declared)| {
+            (old as usize) < *mvars && !declared.contains(&old)
+        })
+    });
     if aliases.exprs.is_empty() && aliases.levels.is_empty() { return e; }
     let r = h.elab_held().m.st().replace(e, &mut |st, sub, _| match st.get(sub) {
         E::MVar(i) => aliases.exprs.get(&i).map(|&j| st.mvar(j)),
