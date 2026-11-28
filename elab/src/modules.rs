@@ -919,7 +919,7 @@ pub struct Modules {
     /// Each module's `header_modules`, computed once.
     headers: std::rc::Rc<std::cell::RefCell<im::HashMap<u32, std::rc::Rc<[u32]>, rustc_hash::FxBuildHasher>>>,
     /// The `module` files that import at the server level: `Elab.inServer` is set in their header-time options
-    /// (`processHeaderCore`).
+    /// (`processHeaderCore`), or a program imports them at that level (`importModules (level := .server)`).
     server: crate::shared::Shared<rustc_hash::FxHashSet<u32>>,
     names: crate::shared::Shared<Vec<Name>>,
     by_name: crate::shared::Shared<FxHashMap<Name, u32>>,
@@ -1188,6 +1188,10 @@ impl Modules {
             imports,
             modules: self.effective_imports(m).into_iter().map(|e| (self.names[e.module as usize], e)).collect(),
         }
+    }
+    /// Whether module `m` imports at the server level ([`Modules::set_server_level`]).
+    pub fn server_level(&self, m: u32) -> bool {
+        self.server.contains(&m)
     }
     /// Module `m` imports at the server level when `server` holds (see [`Modules::effective_imports`]).
     pub fn set_server_level(&mut self, m: u32, server: bool) {

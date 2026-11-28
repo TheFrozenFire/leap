@@ -977,22 +977,28 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     let header = header(rt, module)?.into_object();
     let env = State(new_environment(rt, consts, exts, header)?);
     let is_module = unsafe { *ctor_scalar(header, 7, 4) != 0 };
-    let level = import_level(rt, is_module);
-    let differs = level != OLeanLevel::Exported && imported(rt, module)?.srcs.iter().any(|(_, main)| *main == Some(OLeanLevel::Exported));
-    let initial = if differs {
-        let data = ((module.0 as usize) << 1) | usize::from(level == OLeanLevel::Private);
-        unsafe {
-            let copy = copy_ctor(env.0);
-            dec(ctor_get(copy, 1));
-            ctor_set(copy, 1, alloc_external(K_SERVER_EXTS, data));
-            State(copy)
-        }
-    } else { env };
+    let initial = at_import_level(rt, module, is_module, env)?;
     rt.host.exts.envs.insert(module.0, initial.clone());
     let env = realize::initialize(rt, module, initial.0)?;
     let env = State(env);
     rt.host.exts.envs.insert(module.0, env.clone());
     Ok(env)
+}
+
+/// Environment `env` of module `module` with the header extension states (`Environment.serverBaseExts`) of the
+/// module's import level (`ImportedModule.serverData?`), when that level reads other parts of its imports than their
+/// exported ones.
+fn at_import_level<C: Core>(rt: &mut Rt<H<C>>, module: Name, is_module: bool, env: State) -> R<State> {
+    let level = import_level(rt, module, is_module);
+    let differs = level != OLeanLevel::Exported && imported(rt, module)?.srcs.iter().any(|(_, main)| *main == Some(OLeanLevel::Exported));
+    if !differs { return Ok(env); }
+    let data = ((module.0 as usize) << 1) | usize::from(level == OLeanLevel::Private);
+    Ok(unsafe {
+        let copy = copy_ctor(env.0);
+        dec(ctor_get(copy, 1));
+        ctor_set(copy, 1, alloc_external(K_SERVER_EXTS, data));
+        State(copy)
+    })
 }
 
 /// A fresh `Environment` (`Environment.ofKernelEnv`) of the constants `consts`, extension states `exts` and header
@@ -5642,12 +5648,13 @@ pub(super) struct IrSources {
     ir_images: Option<FxHashSet<usize>>,
 }
 
-/// `processHeaderCore`'s `globalLevel`: a file that is not a `module` imports at the private level, a `module` at the
-/// server level when `Elab.inServer` is set in its header-time options, else at the exported level.
-fn import_level<C: Core>(rt: &Rt<H<C>>, is_module: bool) -> OLeanLevel {
+/// The level module `module` imports at (`processHeaderCore`'s and `importModules`' `globalLevel`): the private level
+/// for a file that is not a `module` or an import root at that level, else the server level when the module imports at
+/// it (`Core::server_level`), else the exported level.
+fn import_level<C: Core>(rt: &mut Rt<H<C>>, module: Name, is_module: bool) -> OLeanLevel {
     if !is_module {
         OLeanLevel::Private
-    } else if super::options::in_server(rt) {
+    } else if rt.elab().m.server_level(module) {
         OLeanLevel::Server
     } else {
         OLeanLevel::Exported
@@ -5665,7 +5672,8 @@ fn ir_sources<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<std::rc::Rc<IrSourc
     // server level), else its exported data; a file that is not a `module` has no `.ir` and gives its data. Lean's
     // `mkIRData` makes the `.ir` of the IR declarations, initializers and package names (`exportIREntries`) alone, so
     // other extensions have no entries in it. Without a header every module's IR is imported.
-    let level = rt.elab().m.module_header(module).map(|h| h.is_module).map(|is_module| import_level(rt, is_module));
+    let is_module = rt.elab().m.module_header(module).map(|h| h.is_module);
+    let level = is_module.map(|is_module| import_level(rt, module, is_module));
     let ir_modules: Option<FxHashSet<String>> = rt.elab().m.module_header(module).filter(|_| level == Some(OLeanLevel::Exported)).map(|h| {
         let names = &rt.elab().m.st_ref().names;
         h.modules.iter().filter(|(_, e)| e.needs_ir_trans || e.import_all).map(|(n, _)| names.display(*n).to_string()).collect()
@@ -7389,8 +7397,9 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_leve
     }
     let level = match level {
         0 => OLeanLevel::Exported,
+        1 => OLeanLevel::Server,
         2 => OLeanLevel::Private,
-        _ => return fail("importModules: leap imports at the exported and private levels".into()),
+        _ => return trap("importModules: an import level that is not an `OLeanLevel`"),
     };
     let mut list = Vec::new();
     for i in 0..unsafe { array_size(imports) } {
@@ -7424,7 +7433,7 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_leve
         lean_rt::prims::sys::ref_set(rt, r.borrow().raw(), bx(v as usize))
     };
     set(rt, &importing, true)?;
-    let result = import_root_of(rt, (list, level == OLeanLevel::Private, trust_level, load_exts), opts);
+    let result = import_root_of(rt, (list, level, trust_level, load_exts), opts);
     set(rt, &importing, false)?;
     set(rt, &run_initializers, false)?;
     match result? {
@@ -7452,7 +7461,7 @@ fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) 
             let root_name = lean_rt::images::mk_name(&format!("_leap_import_root_{}", rt.host.exts.import_roots));
             let root = native_name(&mut rt.host, root_name);
             dec(root_name);
-            let import_root = match rt.elab().m.import_root(root, &key.0, !key.1) {
+            let import_root = match rt.elab().m.import_root(root, &key.0, key.1 != OLeanLevel::Private, key.1 == OLeanLevel::Server) {
                 Ok(r) => r,
                 Err(crate::core::ImportRootError::Unknown(m)) => {
                     let m = rt.elab().m.st_ref().names.display(m);
