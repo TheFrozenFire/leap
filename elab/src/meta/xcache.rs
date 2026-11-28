@@ -34,8 +34,14 @@ pub struct XCache {
     inst_prefixes: crate::shared::Shared<rustc_hash::FxHashSet<Name>>,
     /// The serialized local instances of the contexts met in this declaration (see `xkey`).
     inst_blocks: FxHashMap<Vec<u32>, Rc<InstBlock>>,
-    /// The declaration `inst_blocks` belong to, by its set of looked-up constants.
+    /// The shapes of the terms keys met in this declaration (`None`: a term no key writes).
+    shaped: FxHashMap<Expr, Option<Shaped>>,
+    /// The declaration `inst_blocks` and `shaped` belong to, by its set of looked-up constants.
     blocks_of: super::Found,
+    /// The interned shapes, which the keys in `map` name.
+    shapes: FxHashMap<Box<[u32]>, u32>,
+    shape_info: Vec<ShapeInfo>,
+    shape_toks: Vec<u32>,
     /// The namespaces that have scoped instances.
     scoped: crate::shared::Shared<rustc_hash::FxHashSet<Name>>,
     pub hits: u64,
@@ -44,7 +50,8 @@ pub struct XCache {
     pub refused: u64,
 }
 
-type InstBlock = (Vec<u32>, Vec<(bool, u32)>, Vec<u32>);
+/// A block's tokens, variables, universe metavariables, and how many more tokens it has written as a tree.
+type InstBlock = (Vec<u32>, Vec<(bool, u32)>, Vec<u32>, i64);
 
 impl XCache {
     /// Whether namespace `ns` has scoped instances.
@@ -54,6 +61,10 @@ impl XCache {
     /// Drop the answers kept for later declarations.
     pub fn clear_answers(&mut self) {
         self.map.clear();
+        self.shapes.clear();
+        self.shape_info.clear();
+        self.inst_blocks.clear();
+        self.shaped.clear();
     }
 }
 
@@ -71,6 +82,26 @@ pub struct XKey {
     vars: Vec<(bool, u32)>,
     lvars: Vec<u32>,
 }
+
+/// A term's shape: its tokens as a tree (`ser`) with its variables and universe metavariables numbered by first
+/// occurrence in it and each subterm written by its shape and where its variables are in the term's, interned. Two
+/// terms' trees are equal under a numbering exactly when their shapes are equal and their variables are numbered
+/// alike: a key writes a term by its shape and the numbers of its variables, as long as a key with the tree.
+#[derive(Clone)]
+struct Shaped {
+    id: u32,
+    vars: Option<Rc<[(bool, u32)]>>,
+    lvars: Option<Rc<[u32]>>,
+}
+
+/// Of a shape: its tree's number of tokens, and where in it the last subterm starts.
+struct ShapeInfo {
+    len: u64,
+    last: u64,
+}
+
+/// The tag of a term written by its shape.
+const SHAPE: u32 = 16;
 
 const TC_FVAR_BASE: u32 = 0xF000_0000;
 
@@ -147,28 +178,32 @@ impl Meta {
     pub(crate) fn xkey(&mut self, key_ty: Expr, insts: &[u32]) -> Option<XKey> {
         // The local instances and the variables they mention, the same for every problem in this context, then
         // the goal and the variables it adds.
+        // The key is the tree's tokens with each term written by its shape (`Shaped`); `extra` counts the tokens the
+        // tree has more (or fewer), for its size limit.
         if !Rc::ptr_eq(&self.xcache.blocks_of, &self.found) {
             self.xcache.inst_blocks.clear();
+            self.xcache.shaped.clear();
             self.xcache.blocks_of = self.found.clone();
         }
-        let (mut toks, mut vars, mut lvars) = match self.xcache.inst_blocks.get(insts) {
-            Some(b) => (b.0.clone(), b.1.clone(), b.2.clone()),
+        let (mut toks, mut vars, mut lvars, mut extra) = match self.xcache.inst_blocks.get(insts) {
+            Some(b) => (b.0.clone(), b.1.clone(), b.2.clone(), b.3),
             None => {
                 let mut toks = Vec::with_capacity(64);
                 let mut vars: Vec<(bool, u32)> = insts.iter().map(|&x| (true, x)).collect();
                 let mut lvars: Vec<u32> = Vec::new();
-                self.ser_vars(0, &mut toks, &mut vars, &mut lvars)?;
+                let mut extra = 0;
+                self.ser_vars(0, &mut toks, &mut vars, &mut lvars, &mut extra)?;
                 // Types with metavariables may change; others are fixed for the declaration.
                 if lvars.is_empty() && vars.iter().all(|v| v.0) {
-                    self.xcache.inst_blocks.insert(insts.to_vec(), Rc::new((toks.clone(), vars.clone(), lvars.clone())));
+                    self.xcache.inst_blocks.insert(insts.to_vec(), Rc::new((toks.clone(), vars.clone(), lvars.clone(), extra)));
                 }
-                (toks, vars, lvars)
+                (toks, vars, lvars, extra)
             }
         };
         toks.push(u32::MAX - 2);
         let from = vars.len();
-        self.ser(key_ty, &mut toks, &mut vars, &mut lvars)?;
-        self.ser_vars(from, &mut toks, &mut vars, &mut lvars)?;
+        self.ser_key(key_ty, &mut toks, &mut vars, &mut lvars, &mut extra)?;
+        self.ser_vars(from, &mut toks, &mut vars, &mut lvars, &mut extra)?;
         toks.push(u32::MAX);
         for &u in &lvars {
             toks.push(self.depth.saturating_sub(self.lmvars[u as usize].depth));
@@ -204,7 +239,7 @@ impl Meta {
 
     /// The types (and values, kinds and depths) of the variables from `vars[from]` on, adding the variables
     /// they mention.
-    fn ser_vars(&mut self, from: usize, toks: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>) -> Option<()> {
+    fn ser_vars(&mut self, from: usize, toks: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>, extra: &mut i64) -> Option<()> {
         let mut k = from;
         while k < vars.len() {
             let (fv, i) = vars[k];
@@ -215,9 +250,9 @@ impl Meta {
                 let ty = self.instantiate_mvars(ty);
                 let val = val.map(|v| self.instantiate_mvars(v));
                 toks.push(bi_code(bi));
-                self.ser(ty, toks, vars, lvars)?;
+                self.ser_key(ty, toks, vars, lvars, extra)?;
                 if let Some(v) = val {
-                    self.ser(v, toks, vars, lvars)?;
+                    self.ser_key(v, toks, vars, lvars, extra)?;
                 }
             } else {
                 let d = &self.mvars[i as usize];
@@ -228,7 +263,7 @@ impl Meta {
                 if self.assignment(i).is_some() || self.dassign.contains_key(&i) {
                     return None;
                 }
-                self.ser(ty, toks, vars, lvars)?;
+                self.ser_key(ty, toks, vars, lvars, extra)?;
             }
             k += 1;
         }
@@ -272,6 +307,161 @@ impl Meta {
         self.xcache.stores += 1;
         let found = self.found.clone();
         self.xcache.map.insert(k.toks, (a, found));
+    }
+
+    /// `e` in a key: its shape, then the numbers in `vars` and `lvars` of its variables and universe metavariables
+    /// (adding those not there); `None` where `ser` gives `None` for the tree, its size limit counting the `extra`
+    /// tokens of the trees written before it.
+    fn ser_key(&mut self, e: Expr, out: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>, extra: &mut i64) -> Option<()> {
+        let s = self.shape(e)?.0;
+        let info = &self.xcache.shape_info[s.id as usize];
+        // `ser` refuses a subterm it starts past the limit: the last one starts last.
+        if out.len() as i64 + *extra + info.last as i64 > MAX_KEY_TOKENS as i64 {
+            return None;
+        }
+        let len = info.len;
+        let start = out.len();
+        out.extend([SHAPE, s.id]);
+        for &v in s.vars.iter().flat_map(|v| v.iter()) {
+            out.push(number(vars, v));
+        }
+        for &u in s.lvars.iter().flat_map(|v| v.iter()) {
+            out.push(number(lvars, u));
+        }
+        *extra += len as i64 - (out.len() - start) as i64;
+        Some(())
+    }
+
+    /// The shape of `e` (see `Shaped`), and whether it is the same under every assignment of the universe
+    /// metavariables now unassigned (the tree instantiates them); `None` where `ser` gives `None`.
+    fn shape(&mut self, e: Expr) -> Option<(Shaped, bool)> {
+        match self.xcache.shaped.get(&e) {
+            Some(None) => return None,
+            Some(Some(s)) if s.lvars.iter().flat_map(|v| v.iter()).all(|&u| self.lassign[u as usize].is_none()) => {
+                return Some((s.clone(), true));
+            }
+            _ => {}
+        }
+        let r = self.shape_of(e);
+        match &r {
+            None => {
+                self.xcache.shaped.insert(e, None);
+            }
+            Some((s, true)) => {
+                self.xcache.shaped.insert(e, Some(s.clone()));
+            }
+            Some((_, false)) => {}
+        }
+        r
+    }
+
+    fn shape_of(&mut self, e: Expr) -> Option<(Shaped, bool)> {
+        let mut toks = std::mem::take(&mut self.xcache.shape_toks);
+        toks.clear();
+        let leaf = |toks: Vec<u32>, vars: Option<Rc<[(bool, u32)]>>, lvars: Option<Rc<[u32]>>, clean: bool, me: &mut Self| {
+            let len = toks.len() as u64;
+            let id = me.intern_shape(&toks, len, 0);
+            me.xcache.shape_toks = toks;
+            Some((Shaped { id, vars, lvars }, clean))
+        };
+        if self.st.ex.is_before_checkpoint(e) && !self.st.ex.has_fvar(e) && !self.st.ex.has_any_mvar(e) {
+            toks.extend([14, e.0]);
+            return leaf(toks, None, None, true, self);
+        }
+        let (tag, fields, kids): (u32, [u32; 2], smallvec::SmallVec<[Expr; 3]>) = match self.st.get(e) {
+            E::BVar(i) => {
+                toks.extend([0, i]);
+                return leaf(toks, None, None, true, self);
+            }
+            E::FVar(i) if i >= TC_FVAR_BASE - 1 => {
+                toks.extend([13, i]);
+                return leaf(toks, None, None, true, self);
+            }
+            E::FVar(i) => {
+                toks.extend([1, 0]);
+                return leaf(toks, Some(Rc::from([(true, i)])), None, true, self);
+            }
+            E::MVar(i) => {
+                toks.extend([2, 0]);
+                return leaf(toks, Some(Rc::from([(false, i)])), None, true, self);
+            }
+            E::Nat(k) => {
+                toks.extend([9, k as u32, (k >> 32) as u32]);
+                return leaf(toks, None, None, true, self);
+            }
+            E::Sort(l) => {
+                toks.push(3);
+                let mut lv = Vec::new();
+                let clean = self.shape_level(l, &mut toks, &mut lv);
+                return leaf(toks, None, (!lv.is_empty()).then(|| lv.into()), clean, self);
+            }
+            E::Const(n, us) => {
+                let k = self.st.lv.list_get(us).len();
+                toks.extend([4, n.0, k as u32]);
+                let mut lv = Vec::new();
+                let mut clean = true;
+                for i in 0..k {
+                    let l = self.st.lv.list_get(us)[i];
+                    clean &= self.shape_level(l, &mut toks, &mut lv);
+                }
+                return leaf(toks, None, (!lv.is_empty()).then(|| lv.into()), clean, self);
+            }
+            E::App(f, a) => (5, [0; 2], smallvec::smallvec![f, a]),
+            E::Lam(x, bi, t, b) => (6, [x.0, bi_code(bi)], smallvec::smallvec![t, b]),
+            E::Pi(x, bi, t, b) => (7, [x.0, bi_code(bi)], smallvec::smallvec![t, b]),
+            E::Let(x, t, v, b, nd) => (8, [x.0, nd as u32], smallvec::smallvec![t, v, b]),
+            E::Proj(s, i, x) => (12, [s.0, i.small()?], smallvec::smallvec![x]),
+            E::BigNat(_) | E::Str(_) | E::MData(..) => {
+                self.xcache.shape_toks = toks;
+                return None;
+            }
+        };
+        self.xcache.shape_toks = toks;
+        let mut shaped: smallvec::SmallVec<[Shaped; 3]> = smallvec::SmallVec::new();
+        let mut clean = true;
+        for &k in &kids {
+            let (s, c) = self.shape(k)?;
+            clean &= c;
+            shaped.push(s);
+        }
+        let mut toks = std::mem::take(&mut self.xcache.shape_toks);
+        toks.clear();
+        toks.push(tag);
+        let head = if tag == 5 { 1 } else { 3 };
+        toks.extend_from_slice(&fields[..head - 1]);
+        let (mut len, mut last) = (head as u64, 0);
+        for (j, s) in shaped.iter().enumerate() {
+            toks.push(s.id);
+            let info = &self.xcache.shape_info[s.id as usize];
+            if j + 1 == shaped.len() {
+                last = len + info.last;
+            }
+            len += info.len;
+        }
+        // The first subterm's variables are the term's first; each later one's are numbered in the term's.
+        let vars = merge(&shaped, &mut toks, |s| &s.vars);
+        let lvars = merge(&shaped, &mut toks, |s| &s.lvars);
+        let id = self.intern_shape(&toks, len, last);
+        self.xcache.shape_toks = toks;
+        Some((Shaped { id, vars, lvars }, clean))
+    }
+
+    fn intern_shape(&mut self, toks: &[u32], len: u64, last: u64) -> u32 {
+        if let Some(&id) = self.xcache.shapes.get(toks) {
+            return id;
+        }
+        let id = self.xcache.shape_info.len() as u32;
+        self.xcache.shape_info.push(ShapeInfo { len, last });
+        self.xcache.shapes.insert(toks.into(), id);
+        id
+    }
+
+    /// The tokens `ser_level` writes for `l` into `out`, its metavariables numbered in `lvars`, and whether
+    /// instantiating it changed nothing.
+    fn shape_level(&mut self, l: Level, out: &mut Vec<u32>, lvars: &mut Vec<u32>) -> bool {
+        let i = self.instantiate_level(l);
+        self.ser_level_go(i, out, lvars);
+        i == l
     }
 
     /// `e` as tokens, with variables numbered by first occurrence in `vars`, and terms made before the
@@ -467,6 +657,41 @@ impl Meta {
                 self.st.lv.mvar(u)
             }
         }
+    }
+}
+
+/// The number of `v` in `vars`, adding it when it is not there.
+fn number<T: PartialEq + Copy>(vars: &mut Vec<T>, v: T) -> u32 {
+    match vars.iter().position(|&w| w == v) {
+        Some(k) => k as u32,
+        None => {
+            vars.push(v);
+            vars.len() as u32 - 1
+        }
+    }
+}
+
+/// The variables of a term whose subterms have `shaped`'s (by `of`), first occurrence first, writing into `toks`
+/// the numbers of each subterm's but the first's.
+fn merge<T: PartialEq + Copy>(shaped: &[Shaped], toks: &mut Vec<u32>, of: impl Fn(&Shaped) -> &Option<Rc<[T]>>) -> Option<Rc<[T]>> {
+    let first = of(&shaped[0]).clone();
+    let mut grown: Option<Vec<T>> = None;
+    for s in &shaped[1..] {
+        for &v in of(s).iter().flat_map(|v| v.iter()) {
+            let have = grown.as_deref().or(first.as_deref()).unwrap_or(&[]);
+            match have.iter().position(|&w| w == v) {
+                Some(k) => toks.push(k as u32),
+                None => {
+                    let g = grown.get_or_insert_with(|| first.as_deref().unwrap_or(&[]).to_vec());
+                    g.push(v);
+                    toks.push(g.len() as u32 - 1);
+                }
+            }
+        }
+    }
+    match grown {
+        Some(g) => Some(g.into()),
+        None => first,
     }
 }
 
