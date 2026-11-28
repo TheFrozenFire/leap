@@ -312,12 +312,11 @@ impl Fun<'_> {
         self.line(&format!("store {ty} {v}, ptr {p}"));
     }
     /// The runtime entry point at `off` of the context.
-    /// The context's runtime function at offset `off`, which never changes for a context.
     fn rt_fn(&mut self, off: u32) -> String {
         let p = self.t();
         self.line(&format!("{p} = getelementptr i8, ptr %ctx, i64 {off}"));
         let f = self.t();
-        self.line(&format!("{f} = load ptr, ptr {p}, !invariant.load !3"));
+        self.line(&format!("{f} = load ptr, ptr {p}"));
         f
     }
     /// Continue only when the call that gave `r` raised no trap: a call with an object result (`obj`) gives null after
@@ -540,7 +539,7 @@ impl Fun<'_> {
         let hp = self.t();
         self.line(&format!("{hp} = getelementptr i8, ptr %ctx, i64 {HEADS}"));
         let heads = self.t();
-        self.line(&format!("{heads} = load ptr, ptr {hp}, !invariant.load !3"));
+        self.line(&format!("{heads} = load ptr, ptr {hp}"));
         let list = self.t();
         self.line(&format!("{list} = getelementptr ptr, ptr {heads}, i64 {}", sz / 8));
         let cell = self.t();
@@ -562,7 +561,7 @@ impl Fun<'_> {
         let bp = self.t();
         self.line(&format!("{bp} = getelementptr i8, ptr %ctx, i64 {BEATS}"));
         let beats = self.t();
-        self.line(&format!("{beats} = load ptr, ptr {bp}, !invariant.load !3"));
+        self.line(&format!("{beats} = load ptr, ptr {bp}"));
         let b = self.t();
         self.line(&format!("{b} = load i64, ptr {beats}"));
         let b1 = self.t();
@@ -1693,6 +1692,8 @@ const COLD: [(&str, u32, &str, &[&str]); 6] = [
     ("alloc_ctor", ALLOC_CTOR, "i64", &["i64", "i64", "i64"]),
 ];
 
+/// Native code never unwinds: the runtime's functions it calls are `extern "C"`, which abort on a panic, so every
+/// function is `nounwind` and has no unwind table.
 const PRELUDE: &str = r#"target triple = "x86_64-unknown-linux-gnu"
 
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
@@ -1704,7 +1705,7 @@ declare i32 @memcmp(ptr, ptr, i64)
 !2 = !{!"branch_weights", i32 4000, i32 1}
 !3 = !{}
 
-define internal void @lean_inc(i64 %o, i32 %n) alwaysinline {
+define internal void @lean_inc(i64 %o, i32 %n) alwaysinline nounwind {
   %s = and i64 %o, 1
   %c = icmp ne i64 %s, 0
   br i1 %c, label %done, label %obj
@@ -1727,7 +1728,7 @@ done:
   ret void
 }
 
-define internal void @lean_dec(ptr %ctx, i64 %o) alwaysinline {
+define internal void @lean_dec(ptr %ctx, i64 %o) alwaysinline nounwind {
   %s = and i64 %o, 1
   %c = icmp ne i64 %s, 0
   br i1 %c, label %done, label %obj
@@ -1748,7 +1749,7 @@ shared:
   br i1 %mt, label %free, label %done, !prof !0
 free:
   %fp = getelementptr i8, ptr %ctx, i64 FREE_OFF
-  %f = load ptr, ptr %fp, !invariant.load !3
+  %f = load ptr, ptr %fp
   call void %f(i64 %o)
   br label %done
 done:
@@ -1875,7 +1876,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         let _ = writeln!(out, "declare hidden tailcc i64 {sym}(ptr{})", ", i64".repeat(*arity));
     }
     // The module's table: made before its code runs and never moved, so its loads are invariant.
-    let _ = writeln!(out, "define internal ptr @lean_table(ptr %ctx) alwaysinline {{\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p, !invariant.load !3\n  %mi = load i64, ptr @modidx, !invariant.load !3\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p, !invariant.load !3\n  ret ptr %tab\n}}\n");
+    let _ = writeln!(out, "define internal ptr @lean_table(ptr %ctx) alwaysinline nounwind {{\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p, !invariant.load !3\n  %mi = load i64, ptr @modidx, !invariant.load !3\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p, !invariant.load !3\n  ret ptr %tab\n}}\n");
     // The runtime's functions native code calls only off its fast paths, through thunks that keep every register but
     // the result: the fast path around such a call keeps its values in registers it need not save.
     for (name, off, ret, params) in COLD {
@@ -1884,7 +1885,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         let mut args = ps.clone();
         if name != "alloc_ctor" { args.insert(0, "ptr %ctx".into()); }
         let (bind, value) = if ret == "void" { ("", String::new()) } else { ("%r = ", " %r".to_string()) };
-        let _ = writeln!(out, "define internal preserve_mostcc {ret} @cold.{name}(ptr %ctx{}{}) cold noinline {{\n  %fp = getelementptr i8, ptr %ctx, i64 {off}\n  %f = load ptr, ptr %fp\n  {bind}call {ret} %f({})\n  ret {ret}{value}\n}}\n",
+        let _ = writeln!(out, "define internal preserve_mostcc {ret} @cold.{name}(ptr %ctx{}{}) cold noinline nounwind {{\n  %fp = getelementptr i8, ptr %ctx, i64 {off}\n  %f = load ptr, ptr %fp\n  {bind}call {ret} %f({})\n  ret {ret}{value}\n}}\n",
             if ps.is_empty() { "" } else { ", " }, ps.join(", "), args.join(", "));
     }
     let mut funs = Vec::new();
@@ -1929,7 +1930,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         let exported = sym_name == fname && layout.exported.contains_key(&fname);
         let sym = if exported { direct_symbol(&fname, layout) } else { symbol_of(&sym_name, "") };
         let linkage = if exported { "hidden" } else { "internal" };
-        let _ = writeln!(out, "define {linkage} tailcc i64 {sym}(ptr %ctx{}{}){section} {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
+        let _ = writeln!(out, "define {linkage} tailcc i64 {sym}(ptr %ctx{}{}) nounwind{section} {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
         if layout.profile {
             let _ = writeln!(out, "  %hit = getelementptr i8, ptr @hits, i64 {fi}\n  store i8 1, ptr %hit");
         }
@@ -1963,7 +1964,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
     for n in arities {
         let loads: Vec<String> = (0..n).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
         let args: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
-        let _ = writeln!(out, "define private i64 @entry.{n}(ptr %ctx, ptr %f, ptr %args) {{\n{}\n  %r = call tailcc i64 %f(ptr %ctx{args})\n  ret i64 %r\n}}\n", loads.join("\n"));
+        let _ = writeln!(out, "define private i64 @entry.{n}(ptr %ctx, ptr %f, ptr %args) nounwind {{\n{}\n  %r = call tailcc i64 %f(ptr %ctx{args})\n  ret i64 %r\n}}\n", loads.join("\n"));
     }
     // Stubs: a slot's callee through the runtime. Each slot's stub passes its slot and callee name to the module's
     // stub of its arity.
@@ -1972,12 +1973,12 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         let Some(n) = s.arity else { continue };
         arities.insert(n);
         let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
-        let _ = writeln!(out, "define private tailcc i64 {}(ptr %ctx{params}) {{\n  %r = tail call tailcc i64 @stub.{n}(ptr %ctx{params}, i64 {}, ptr @slot.name.{k})\n  ret i64 %r\n}}\n",
+        let _ = writeln!(out, "define private tailcc i64 {}(ptr %ctx{params}) nounwind {{\n  %r = tail call tailcc i64 @stub.{n}(ptr %ctx{params}, i64 {}, ptr @slot.name.{k})\n  ret i64 %r\n}}\n",
             symbol_of(&name_string(s.name), "#stub"), SLOT_WORDS * k);
     }
     for n in arities {
         let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
-        let _ = writeln!(out, "define private tailcc i64 @stub.{n}(ptr %ctx{params}, i64 %k, ptr %name) {{\n  %buf = alloca [{} x i64]", n.max(1));
+        let _ = writeln!(out, "define private tailcc i64 @stub.{n}(ptr %ctx{params}, i64 %k, ptr %name) nounwind {{\n  %buf = alloca [{} x i64]", n.max(1));
         for i in 0..n {
             let _ = writeln!(out, "  %p{i} = getelementptr i64, ptr %buf, i64 {i}\n  store i64 %a{i}, ptr %p{i}");
         }
