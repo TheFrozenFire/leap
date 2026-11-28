@@ -39,11 +39,24 @@ def git(*a):
     return subprocess.run(['git', '-C', str(REPO), *a], capture_output=True, text=True, check=True).stdout.strip()
 
 
+# The checkouts the lane's checks run in, which a stop removes (stop).
+CHECKOUTS = set()
+
+
+def stop(*_):
+    """SIGTERM (the unit's time limit, a manual stop): remove the checks' checkouts and end. The unit's stop signals its
+    remote-run jobs itself, which ends their leases."""
+    for wt in list(CHECKOUTS):
+        subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', wt])
+    os._exit(143)
+
+
 def check(sha, lane, modules, out, deps):
     """Statuses (module: row) of MODULES' build at SHA with LANE's bench/remote and bench/file-build, in OUT: on the
     deps VM when DEPS (an xlarge job), else in a large VM's slot (remote-run's default)."""
     with tempfile.TemporaryDirectory(prefix='mathlib-check.') as wt:
         subprocess.run(['git', '-C', str(REPO), 'worktree', 'add', '-q', '--detach', wt, sha], check=True)
+        CHECKOUTS.add(wt)
         try:
             subprocess.run(['git', '-C', wt, 'restore', f'--source={lane}', '--', 'bench/remote', 'bench/file-build'],
                            check=True)
@@ -71,6 +84,7 @@ def check(sha, lane, modules, out, deps):
                     job.wait()
         finally:
             subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', wt])
+            CHECKOUTS.discard(wt)
     path = out / 'status.jsonl'
     return {r['module']: r for r in map(json.loads, path.read_text().splitlines())} if path.is_file() else {}
 
@@ -161,6 +175,7 @@ def previous(sha, out):
 
 
 def main():
+    signal.signal(signal.SIGTERM, stop)
     sha = git('rev-parse', '--verify', sys.argv[1] + '^{commit}')
     out = BASE / f"{time.strftime('%m%d-%H%M')}-{sha[:9]}"
     out.mkdir(parents=True)

@@ -130,7 +130,7 @@ def spec(group):
             parts.add('term')
         elif kind == 'verification':
             parts.add(f'verification-{rest.split(" ", 1)[0]}')
-        elif kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp'):
+        elif kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp', 'leap-build'):
             parts.add(kind)
         elif kind == 'fixture':
             tests.add(rest)
