@@ -2090,6 +2090,12 @@ fn let_rec_parameter_info() {
     check_project(&[("CompPoly", include_str!("fixtures/let_rec_parameter_info.lean"))]);
 }
 
+/// A delayed let value records the uses of its binders when it is elaborated after the body.
+#[test]
+fn let_delayed_binder_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/let_delayed_binder_info.lean"))]);
+}
+
 /// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only
 /// component included: its instances are found.
 #[test]
