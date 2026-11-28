@@ -749,4 +749,95 @@ mod tests {
 
         assert_eq!(m.xcache_get(&key).flatten().unwrap().expr, expr);
     }
+
+    /// A key writes a term by its shape: two terms' shapes compare as their trees do, after the same variables and
+    /// with universe metavariables assigned since a shape was made.
+    #[test]
+    fn instance_cache_key_shapes_compare_like_trees() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let (f, g, x, s) = (m.n("f"), m.n("g"), m.n("x"), m.n("S"));
+        let (u, v) = (m.new_lmvar(), m.new_lmvar());
+        let lid = |m: &Meta, l: Level| match m.st.lv.get(l) {
+            LNode::MVar(i) => i,
+            _ => unreachable!(),
+        };
+        let (ui, vi) = (lid(&m, u), lid(&m, v));
+        let zero = Level(0);
+        let su = m.st.lv.succ(u);
+        let ty = m.st.sort(u);
+        let a = m.new_mvar(ty, super::super::MKind::Natural);
+        let b = m.new_mvar(ty, super::super::MKind::Natural);
+        let p = m.push_local(x, ty, None, BI::Default, false);
+        let var = |m: &Meta, e: Expr| match m.st.get(e) {
+            E::FVar(i) => (true, i),
+            E::MVar(i) => (false, i),
+            _ => unreachable!(),
+        };
+        let (av, bv, pv) = (var(&m, a), var(&m, b), var(&m, p));
+        let fu = m.st.cnst(f, &[u]);
+        let fv = m.st.cnst(f, &[v]);
+        let f0 = m.st.cnst(f, &[zero]);
+        let fuv = m.st.cnst(f, &[u, v]);
+        let fvu = m.st.cnst(f, &[v, u]);
+        let fsu = m.st.cnst(f, &[su]);
+        let gc = m.st.cnst(g, &[]);
+        let mut terms = vec![fu, fv, f0, fuv, fvu, fsu, ty, m.st.sort(v), m.st.sort(zero), a, b, p];
+        for (h, y) in [(fu, a), (fu, b), (fv, a), (f0, a), (fu, p), (gc, a), (gc, b), (gc, p)] {
+            let hy = m.st.app(h, y);
+            terms.push(hy);
+            for z in [a, b, p] {
+                terms.push(m.st.app(hy, z));
+            }
+        }
+        let gab = m.st.app(gc, a);
+        let gab = m.st.app(gab, b);
+        let gba = m.st.app(gc, b);
+        let gba = m.st.app(gba, a);
+        for t in [gab, gba] {
+            for h in [fu, fv, gc] {
+                let pair = m.st.app(h, t);
+                terms.push(m.st.app(pair, t));
+                terms.push(m.st.app(pair, a));
+            }
+        }
+        let bvar = m.st.bvar(0);
+        let body = m.st.app(fu, bvar);
+        let body_a = m.st.app(body, a);
+        for (t, b) in [(ty, body), (ty, body_a), (m.st.sort(v), body), (fv, body_a)] {
+            terms.push(m.st.lam(x, BI::Default, t, b));
+            terms.push(m.st.pi(x, BI::Implicit, t, b));
+            terms.push(m.st.mk(E::Let(x, t, a, b, false)));
+            terms.push(m.st.mk(E::Let(x, t, b, a, true)));
+        }
+        terms.push(m.st.proj(s, 0, gab));
+        terms.push(m.st.proj(s, 1, gab));
+        terms.push(m.st.proj(s, 0, gba));
+        let starts: [(&[(bool, u32)], &[u32]); 4] = [(&[], &[]), (&[av], &[vi]), (&[pv, bv], &[]), (&[bv, av], &[ui])];
+        let check = |m: &mut Meta| {
+            for (vars0, lvars0) in starts {
+                let mut trees = Vec::new();
+                let mut keys = Vec::new();
+                for &e in &terms {
+                    let (mut t, mut vs, mut ls) = (vec![7], vars0.to_vec(), lvars0.to_vec());
+                    m.ser(e, &mut t, &mut vs, &mut ls).unwrap();
+                    let (mut k, mut kvs, mut kls, mut extra) = (vec![7], vars0.to_vec(), lvars0.to_vec(), 0);
+                    m.ser_key(e, &mut k, &mut kvs, &mut kls, &mut extra).unwrap();
+                    assert_eq!((&vs, &ls), (&kvs, &kls));
+                    assert_eq!(t.len() as i64, k.len() as i64 + extra);
+                    trees.push(t);
+                    keys.push(k);
+                }
+                for i in 0..terms.len() {
+                    for j in 0..terms.len() {
+                        assert_eq!(trees[i] == trees[j], keys[i] == keys[j], "terms {i} and {j}");
+                    }
+                }
+            }
+        };
+        check(&mut m);
+        m.lassign[ui as usize] = Some(zero);
+        check(&mut m);
+        m.lassign[ui as usize] = None;
+        check(&mut m);
+    }
 }
