@@ -500,6 +500,20 @@ impl<H: Host> Functions<H> {
     pub fn len(&self) -> usize { self.imported.fns.len() + self.added.len() }
     /// The imported functions are the first this many.
     pub(crate) fn imported_len(&self) -> usize { self.imported.fns.len() }
+
+    /// Give function `id` native code `n`. An imported function of a directory no other runtime shares yet takes it in
+    /// the directory itself: loading a library's code then changes no function, and its processes' forks share one
+    /// dense array instead of a copy of each function. A shared directory's function takes it as a change of this
+    /// runtime's.
+    fn set_native(&mut self, id: usize, n: crate::native::NativeFn) {
+        if id < self.imported_len() && self.changed[id].is_none()
+            && let Some(imported) = std::sync::Arc::get_mut(&mut self.imported)
+        {
+            imported.fns[id].native = Some(n);
+            return;
+        }
+        self[id].native = Some(n);
+    }
     pub fn is_empty(&self) -> bool { self.imported.fns.is_empty() && self.added.is_empty() }
     pub fn iter(&self) -> impl Iterator<Item = &Fun<H>> {
         (0..self.imported_len()).map(|id| &self[id]).chain(self.added.iter())
@@ -1195,10 +1209,10 @@ impl<H: Host> Rt<H> {
 
     /// Run `f` from native code `n` (compiled from its declaration), which takes parameters or not.
     pub(crate) fn set_native(&mut self, f: u32, n: crate::native::NativeFn, params: bool) {
-        let fun = &mut self.fns[f as usize];
+        let fun = &self.fns[f as usize];
         // A function the host replaces is reached through its replacement, never its compiled body.
         assert!(matches!(fun.kind, Kind::Ir) && !fun.host, "native code for {}, which the host replaces", name_string(fun.name));
-        fun.native = Some(n);
+        self.fns.set_native(f as usize, n);
         if params {
             self.entry[f as usize] = Entry::Native(n.adapter);
         }
