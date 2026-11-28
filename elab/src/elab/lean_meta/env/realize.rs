@@ -451,7 +451,7 @@ pub(super) fn extensions_loaded<C: Core>(rt: &Rt<H<C>>) -> bool {
     id == 0 || rt.host.exts.realizations.context(id).extensions_loaded
 }
 
-pub(in crate::elab::lean_meta) fn cell_context<C: Core>(rt: &Rt<H<C>>) -> usize { rt.host.exts.realizations.invocation }
+pub(in crate::elab::lean_meta) fn cell_context<C: Core>(rt: &Rt<H<C>>) -> &usize { &rt.host.exts.realizations.invocation }
 
 pub(super) fn with_epoch_data(env: O, epoch: usize) -> usize { scope(env) << SCOPE_BITS | epoch }
 

@@ -16,7 +16,7 @@ pub const CHECKED: bool = cfg!(feature = "rc-check");
 pub const HEAP_CHECK: bool = cfg!(feature = "heap-check");
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 12;
+pub const VERSION: u64 = 13;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -67,8 +67,6 @@ pub struct NativeCtx {
     /// `first(ctx, slot, name)`: the stub of a slot runs for the first time: resolve the slot, record its callee among
     /// the externs reached, and give its function id.
     pub first: unsafe extern "C" fn(*mut NativeCtx, *mut u64, *const u8) -> u64,
-    /// `table(ctx, index)`: the table of the module of that index, made on the first entry into the module's code.
-    pub table: unsafe extern "C" fn(*mut NativeCtx, u64) -> *mut u64,
     /// The runtime's name and expression helpers of the host forms (`Bi::for_host`): `name_node(parent, component,
     /// kind)`, `name_cmp(a, b)` (`Name.quickCmp` as 0, 1, 2), `app_data(f, a)` (`Expr.mkAppData`).
     pub name_node: unsafe extern "C" fn(Obj, Obj, u64) -> Obj,
@@ -89,6 +87,9 @@ pub struct NativeCtx {
     /// `pop_check(cell, class)`: under [`HEAP_CHECK`], that the cell of `8 * class` bytes native code takes from its
     /// free list holds what freeing it left (`obj::heap_check`).
     pub pop_check: unsafe extern "C" fn(u64, u64),
+    /// The host's current cell context (`Host::cell_context`), set for each entry into native code: a cell of that
+    /// context takes a value as it is (`ST.Prim.Ref.put`'s inline form), any other converts it.
+    pub cell_context: *const usize,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
