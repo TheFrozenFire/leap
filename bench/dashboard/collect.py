@@ -284,7 +284,7 @@ def mathlib_check(out):
     ours = sum(r['status'] == 'built' and r.get('compatible') is True for r in rows.values())
     return {'source': 'mathlib-check', 'run': out.name, 'time': iso(out / 'finished'),
             'revision': text(out / 'revision').strip(), 'ours': ours, 'total': len(rows),
-            'culprits': text(out / 'culprits.txt').strip()}
+            'culprits': text(out / 'culprits.txt').strip(), 'failed': (out / 'failed').exists()}
 
 
 def daily_spend():
@@ -462,9 +462,9 @@ def finished_runs():
         if RUN.match(d.name) and board.is_file() and \
                 ((d / 'finished').exists() or (str(d) not in pending and now - board.stat().st_mtime > DAILY_DONE)):
             yield 'deps', d, deps
+    # Every finished check, a failed one or one that did not build (no statuses) included, which the page marks.
     for d in sorted((SCRATCH / 'mathlib-check').glob('*')):
-        status = d / 'status.jsonl'
-        if RUN.match(d.name) and (d / 'finished').is_file() and status.is_file() and status.stat().st_size:
+        if RUN.match(d.name) and (d / 'finished').is_file():
             yield 'mathlib-check', d, mathlib_check
     for d in sorted((SCRATCH / 'kernel-arena/runs').glob('*')):
         if RUN.match(d.name) and (d / 'finished').exists():

@@ -95,9 +95,15 @@ impl Artifacts {
     /// The manifest of module `k`'s artifact: its import closure among the build's modules, in canonical order. Every
     /// module of the closure is in the environment.
     pub(super) fn manifest(&self, k: usize) -> Manifest {
+        self.manifest_of(k, |j| self.present[j]).unwrap_or_else(|j| panic!("{} imports {}, which is not in the environment", self.names[k], self.names[j]))
+    }
+
+    /// The manifest of module `k`'s artifact when each module `j` of its closure has the artifact `artifact(j)` (its
+    /// hash, and whether it is a stand-in's): the first module of the closure without one when there is one.
+    pub(super) fn manifest_of(&self, k: usize, artifact: impl Fn(usize) -> Option<(Hash, bool)>) -> Result<Manifest, usize> {
         self.closure(k).into_iter().filter(|&j| j >= self.deps).map(|j| {
-            let (hash, stand_in) = self.present[j].unwrap_or_else(|| panic!("{} imports {}, which is not in the environment", self.names[k], self.names[j]));
-            Import { module: self.names[j].clone(), hash, stand_in }
+            let (hash, stand_in) = artifact(j).ok_or(j)?;
+            Ok(Import { module: self.names[j].clone(), hash, stand_in })
         }).collect()
     }
 

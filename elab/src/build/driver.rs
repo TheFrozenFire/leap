@@ -493,7 +493,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             if failure.is_none_or(|f| f.restore.is_none()) {
                 recovery.enter(m, Phase::Restore);
                 let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-                installed[k] = stripe.as_ref().unwrap().install(&mut cx, &layout, k, row, &mut held);
+                installed[k] = stripe.as_ref().unwrap().install(&mut cx, &layout, k, row, &mut held) == super::checkpoint::Install::Installed;
                 recovery.leave();
                 if installed[k] {
                     trace.restore(m, crate::instr::count_with_workers() - start.0, crate::instr::cycles_with_workers() - start.1);

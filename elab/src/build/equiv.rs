@@ -364,7 +364,7 @@ impl<'a, 'p> Renaming<'a, 'p> {
                 visits.push(Visit { parent, step, pair: (a, b), trail: self.trail.len(), todo: todo.len() });
             }
             self.trail.push(Undo::Seen(a, b));
-            // A proof by an auxiliary theorem a definition body uses is free, the theorem's statement included.
+            // A proof by an auxiliary theorem a body or type uses is free, the theorem's statement included.
             if self.aux_proof(a, 0).is_some() && self.aux_proof(b, 1).is_some() {
                 continue;
             }
@@ -648,7 +648,7 @@ fn select_stock_statements(mut st: Store, stock: &mut [Const], ours: &[Const]) -
 /// ours) as ours, and our module's environment `env`. An auxiliary constant one side has and the other does not is not
 /// a difference.
 pub fn declarations(st: &Store, s: &[Const], o: &[Const], imported: &[(Name, Name)], env: ModuleEnv<'_>) -> Report {
-    let free = [s, o].map(|cs| body_proofs(st, cs));
+    let free = [s, o].map(|cs| free_proofs(st, cs));
     compare(st, s, o, imported, free, &[s, o].map(by_name), env)
 }
 
@@ -656,7 +656,7 @@ fn by_name(cs: &[Const]) -> FxHashMap<Name, &Const> {
     cs.iter().map(|c| (c.name, c)).collect()
 }
 
-/// [`declarations`] extending an established renaming of auxiliary names, with the proofs definition bodies use
+/// [`declarations`] extending an established renaming of auxiliary names, with the proofs bodies and types use
 /// (`free`, stock's and ours) as found on the full constants `consts` (an export form drops bodies and constants).
 fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free: [FxHashSet<Name>; 2], consts: &[FxHashMap<Name, &Const>; 2], env: ModuleEnv<'_>) -> Report {
     let mut r = Report::default();
@@ -763,18 +763,16 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
     r
 }
 
-/// The auxiliary theorems of `cs` that a definition's or opaque constant's body or an equation theorem's statement
-/// mentions, and those their statements mention, transitively.
-fn body_proofs(st: &Store, cs: &[Const]) -> FxHashSet<Name> {
+/// The auxiliary theorems of `cs` that a definition's or opaque constant's body or any constant's type mentions, and
+/// those their statements mention, transitively: proofs inside bodies and types compare by the proposition they prove,
+/// which the terms around them fix.
+fn free_proofs(st: &Store, cs: &[Const]) -> FxHashSet<Name> {
     let by_name: FxHashMap<Name, &Const> = cs.iter().map(|c| (c.name, c)).collect();
     let is_proof = |n: Name| by_name.get(&n).is_some_and(|c| matches!(c.kind, Kind::Thm { .. }) && auxiliary(&st.names, n));
     let mut out = FxHashSet::default();
-    // An equation theorem's statement (`f.eq_def`, `f.eq_N`) restates the body: its proofs are the body's.
-    let equation = |n: Name| st.names.last_str(n).is_some_and(|s| s == "eq_def" || s.strip_prefix("eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())));
-    let mut todo: Vec<Expr> = cs.iter().filter_map(|c| match &c.kind {
-        Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some(*value),
-        Kind::Thm { .. } if equation(c.name) => Some(c.ty),
-        _ => None,
+    let mut todo: Vec<Expr> = cs.iter().flat_map(|c| match &c.kind {
+        Kind::Def { value, .. } | Kind::Opaque { value, .. } => vec![c.ty, *value],
+        _ => vec![c.ty],
     }).collect();
     let mut seen = FxHashSet::default();
     while let Some(e) = todo.pop() {
@@ -1282,7 +1280,7 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
     if !stock_by_name.contains_key(&sn) || !ours_by_name.contains_key(&on) {
         return json!({"error":"declaration is not in both diagnostic modules", "selector":selector});
     }
-    let free=if corpus {Default::default()} else {[body_proofs(&st,&s),body_proofs(&st,&o)]};
+    let free=if corpus {Default::default()} else {[free_proofs(&st,&s),free_proofs(&st,&o)]};
     let consts=Default::default();
     let mut rn=Renaming::new(&st,&stock_by_name,&consts,&free,None);
     if !corpus {
@@ -1644,6 +1642,37 @@ mod diagnostic_tests {
             .to_json(&st.names).to_string();
         records(&st.names, &range(stock[1].name), &range(ours[0].name), &mut report);
         assert!(report.first_difference(&st.names).is_none());
+    }
+
+    /// `pullbackMap_comp`'s shape: two theorems whose statements apply a predicate to an auxiliary proof. Stock's two
+    /// statements use two copies alike up to their binder names, ours one shared proof: the theorems compare equal.
+    #[test]
+    fn proofs_in_theorem_types_compare_by_position() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let [t, intro, p] = ["True", "True.intro", "P"].map(|n| st.names.of(n));
+        let tru = st.cnst(t, &[]);
+        let value = st.cnst(intro, &[]);
+        let statement = |st: &mut Store, binder: &str| {
+            let n = st.names.of(binder);
+            st.pi(n, crate::expr::BI::Default, prop, tru)
+        };
+        let aux = |st: &mut Store, name: &str, binder: &str| {
+            let ty = statement(st, binder);
+            Const { name: st.names.of(name), lparams: vec![], ty, kind: Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false }
+        };
+        let theorem = |st: &mut Store, name: &str, proof: Name| {
+            let (p, h) = (st.cnst(p, &[]), st.cnst(proof, &[]));
+            let ty = st.app(p, h);
+            Const { name: st.names.of(name), lparams: vec![], ty, kind: Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false }
+        };
+        let stock_aux = [aux(&mut st, "comp._proof_9", "f"), aux(&mut st, "comp._proof_10", "g")];
+        let our_aux = aux(&mut st, "comp._proof_3", "f");
+        let stock = vec![stock_aux[0].clone(), stock_aux[1].clone(), theorem(&mut st, "comp", stock_aux[0].name),
+            theorem(&mut st, "comp_assoc", stock_aux[1].name)];
+        let ours = vec![our_aux.clone(), theorem(&mut st, "comp", our_aux.name), theorem(&mut st, "comp_assoc", our_aux.name)];
+        let report = declarations(&st, &stock, &ours, &[], None);
+        assert!(report.first_difference(&st.names).is_none(), "{:?}", report.first_difference(&st.names));
     }
 
     /// `declare_sint_simprocs`' shape: one macro-generated definition per call, alike up to their names, ours with

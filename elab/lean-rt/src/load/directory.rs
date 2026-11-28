@@ -206,9 +206,14 @@ impl Cache {
             file.write_all(&payload)?;
             std::fs::rename(&tmp, &self.path)
         };
-        if let Err(e) = write() {
-            let _ = std::fs::remove_file(tmp);
-            return Err(e.into());
+        match write() {
+            // A pruning process may have removed the directory meanwhile: the next process then links the images again.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => {
+                let _ = std::fs::remove_file(tmp);
+                return Err(e.into());
+            }
+            Ok(()) => {}
         }
         Ok(())
     }

@@ -390,8 +390,10 @@ function render() {
       note: Object.fromEntries(measured.map(([key, pair]) => [key, pair.join('/')])),
       detail: small && Object.entries(small.packages).map(([name, pair]) => `${name} ${pair.join('/')}`).join('\n') };
   });
+  // A per-head check that failed or did not build is a marked run (its culprits.txt says why), not a quiet gap.
   for (const r of DATA['mathlib-check'] || []) {
-    mathlibRows.push({ ...at(r), values: { check: share([r.ours, r.total]) }, note: { check: `${r.ours}/${r.total}` },
+    if (r.failed || !r.total) mathlibRows.push({ ...at(r), values: {}, report: `Per-head check failed: ${r.culprits}` });
+    else mathlibRows.push({ ...at(r), values: { check: share([r.ours, r.total]) }, note: { check: `${r.ours}/${r.total}` },
       detail: r.culprits });
   }
   lineChart(c, mathlibRows, [{ key: 'all', name: 'All Mathlib', color: '--s4' },
