@@ -126,7 +126,7 @@ def step (st : State) : Export.Decl → Except Failure State
   | .theorem c value => stepOpaque st c value true
   | .opaque c value false => stepOpaque st c value false
   | .quot c kind => stepQuot st c kind
-  | .inductive types ctors recNames => stepInductive st types ctors recNames
+  | .inductive types ctors recs => stepInductive st types ctors (recs.map (·.name))
   | .axiom .. | .def .. | .opaque .. => throw (.decline .unsafe)
 
 end Metalean.Checker.Slow
