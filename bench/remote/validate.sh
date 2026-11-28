@@ -59,12 +59,12 @@ up() {
 }
 
 # Stock's wall time for a full build of each project, the baseline of the files parts' wall times, changes only with
-# its inputs (stock_key: the toolchain and the project's manifest) and the machine: it is measured once per CPU model
+# its inputs (stock_key: the toolchain, the project's manifest and the measuring script) and the machine: it is measured once per CPU model
 # and VM type (a files part with STOCK_WALL=1, on the VM it runs on) and kept in $stock_store/MACHINE/P.json.
 stock_store=$HOME/code/leap-scratch/stock-wall
 declare -A stock_project=([comppoly]=$HOME/code/leap-scratch/projects/CompPoly [compstark]=$HOME/code/leap-scratch/projects/CompStark
   [aeneas]=$HOME/code/leap-scratch/aeneas-lib/backends/lean)
-stock_key() { cat "${stock_project[$1]}/lean-toolchain" "${stock_project[$1]}/lake-manifest.json" | sha256sum | cut -c1-16; }
+stock_key() { cat "${stock_project[$1]}/lean-toolchain" "${stock_project[$1]}/lake-manifest.json" "$repo/bench/stock-wall.py" | sha256sum | cut -c1-16; }
 # machine ID: VM ID's CPU model and type, as a directory name.
 machine() {
   local cpu type
@@ -132,6 +132,7 @@ lane() {
     case $status in 124) why=" (timed out)" ;; 255) why=" (the connection to $id was lost)" ;; *) why= ;; esac
     echo "build: exit $status$why" >> "$out/build.log"
     if [ "$status" = 0 ]; then
+      t=$SECONDS
       vm_rsync "$id" -a "$id:$tree/elab/target/performance/measure/leap-elab" "$id:$tree/elab/target/performance/measure/leap-launch" "$id:$tree/elab/target/performance/measure/native" "$products/"
       # The parts run the elaborator at target/release (validate-part.sh), as the other lane's VM gets it, with the
       # launcher its leap build writes program executables from (the leap-build part).
@@ -139,6 +140,7 @@ lane() {
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
       cp -a "$products/leap-elab" "$products/leap-elab-perf"
       cp -a "$products/native" "$products/native-perf"
+      echo "build: products copied to the host in $((SECONDS - t)) s" >> "$out/build.log"
       touch "$products/built"
     else
       touch "$products/failed"

@@ -215,9 +215,10 @@ pub fn phm_diff<'a, K, V>(old: Option<Ref<'a, PhmNode<K, V>>>, new: Ref<'a, PhmN
     diff_lists(&xa, &xb, eq, out, removed);
 }
 
-/// Whether `new` extends `old` with fewer than `limit` changed entries, accumulated in `changes`.
-/// Stop at a removed key or once the candidate cannot improve the caller's best match.
-pub fn phm_extension<K, V>(old: Ref<PhmNode<K, V>>, new: Ref<PhmNode<K, V>>, eq: &impl Fn(Ref<K>, Ref<K>) -> bool, limit: usize, changes: &mut usize) -> bool {
+/// Whether `new` extends `old` with fewer than `limit` changed entries, accumulated in `changes`: a key of `old` that
+/// `new` lacks counts as a change when `removable` allows its removal. Stop at any other removed key or once the
+/// candidate cannot improve the caller's best match.
+pub fn phm_extension<K, V>(old: Ref<PhmNode<K, V>>, new: Ref<PhmNode<K, V>>, eq: &impl Fn(Ref<K>, Ref<K>) -> bool, removable: &impl Fn(Ref<K>) -> bool, limit: usize, changes: &mut usize) -> bool {
     if old.same(new) { return true; }
     if let (PhmNodeView::Entries(eo), PhmNodeView::Entries(en)) = (old.view(), new.view())
         && eo.es().len() == en.es().len()
@@ -225,12 +226,22 @@ pub fn phm_extension<K, V>(old: Ref<PhmNode<K, V>>, new: Ref<PhmNode<K, V>>, eq:
         for (a, b) in eo.es().iter().zip(en.es().iter()) {
             if a.same(b) { continue; }
             match (a.view(), b.view()) {
-                (PhmEntryView::Entry(_), PhmEntryView::Null) => return false,
+                (PhmEntryView::Entry(x), PhmEntryView::Null) => {
+                    if !removable(x.key()) { return false; }
+                    *changes += 1;
+                    if *changes >= limit { return false; }
+                }
                 (PhmEntryView::Ref(x), PhmEntryView::Ref(y)) => {
-                    if !phm_extension(x.node(), y.node(), eq, limit, changes) { return false; }
+                    if !phm_extension(x.node(), y.node(), eq, removable, limit, changes) { return false; }
                 }
                 (PhmEntryView::Entry(x), PhmEntryView::Entry(y)) => {
-                    if !eq(x.key(), y.key()) { return false; }
+                    if !eq(x.key(), y.key()) {
+                        // `x` removed and `y` added in its slot.
+                        if !removable(x.key()) { return false; }
+                        *changes += 2;
+                        if *changes >= limit { return false; }
+                        continue;
+                    }
                     if x.val().same(y.val()) { continue; }
                     *changes += 1;
                     if *changes >= limit { return false; }
@@ -243,7 +254,7 @@ pub fn phm_extension<K, V>(old: Ref<PhmNode<K, V>>, new: Ref<PhmNode<K, V>>, eq:
                     let (mut old, mut new) = (Vec::new(), Vec::new());
                     entry_all(a, &mut old);
                     entry_all(b, &mut new);
-                    if !extension_lists(&old, &new, eq, limit, changes) { return false; }
+                    if !extension_lists(&old, &new, eq, removable, limit, changes) { return false; }
                 }
             }
         }
@@ -252,12 +263,17 @@ pub fn phm_extension<K, V>(old: Ref<PhmNode<K, V>>, new: Ref<PhmNode<K, V>>, eq:
         let (mut a, mut b) = (Vec::new(), Vec::new());
         phm_all(old, &mut a);
         phm_all(new, &mut b);
-        extension_lists(&a, &b, eq, limit, changes)
+        extension_lists(&a, &b, eq, removable, limit, changes)
     }
 }
 
-fn extension_lists<K, V>(a: &[(Ref<K>, Ref<V>)], b: &[(Ref<K>, Ref<V>)], eq: &impl Fn(Ref<K>, Ref<K>) -> bool, limit: usize, changes: &mut usize) -> bool {
-    if a.len() > b.len() || a.iter().any(|&(k, _)| !b.iter().any(|&(k2, _)| eq(k2, k))) { return false; }
+fn extension_lists<K, V>(a: &[(Ref<K>, Ref<V>)], b: &[(Ref<K>, Ref<V>)], eq: &impl Fn(Ref<K>, Ref<K>) -> bool, removable: &impl Fn(Ref<K>) -> bool, limit: usize, changes: &mut usize) -> bool {
+    for &(k, _) in a {
+        if b.iter().any(|&(k2, _)| eq(k2, k)) { continue; }
+        if !removable(k) { return false; }
+        *changes += 1;
+        if *changes >= limit { return false; }
+    }
     for &(k, v) in b {
         if a.iter().find(|&&(old, _)| eq(old, k)).is_some_and(|&(_, value)| value.same(v)) { continue; }
         *changes += 1;
@@ -329,7 +345,7 @@ mod tests {
                 phm_diff(Some(old.borrow()), new.borrow(), &eq, &mut full, &mut removed);
                 for limit in [1, 2, 10, usize::MAX] {
                     let mut bounded = 0;
-                    let fits = phm_extension(old.borrow(), new.borrow(), &eq, limit, &mut bounded);
+                    let fits = phm_extension(old.borrow(), new.borrow(), &eq, &|_| false, limit, &mut bounded);
                     assert_eq!(fits, !removed && full.len() < limit);
                     if fits { assert_eq!(bounded, full.len()); }
                 }
