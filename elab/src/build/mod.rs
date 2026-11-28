@@ -5,6 +5,7 @@ mod artifacts;
 pub(crate) mod deps;
 pub(crate) mod cache;
 mod checkpoint;
+pub(crate) mod compare_artifacts;
 pub mod driver;
 pub mod equiv;
 #[cfg(test)]
