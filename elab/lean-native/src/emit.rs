@@ -443,8 +443,8 @@ impl Fun<'_> {
             }
         }
     }
-    /// The constructor tag of a value of a type the host never represents (any but `Lean.Expr` and `Lean.Level`,
-    /// [`HOST_CASED`]): the object's own, or the boxed scalar's.
+    /// The constructor tag of a value of a type the host never represents (not one of [`HOST_CASED`]): the object's
+    /// own, or the boxed scalar's.
     fn plain_tag(&mut self, v: &str) -> String {
         self.live(v);
         let s = self.is_scalar(v);
@@ -1614,9 +1614,9 @@ impl Fun<'_> {
     }
 }
 
-/// The types whose values Lean code can `case` on as host objects (`Expr` and `Level` handles): a `case` on any other
-/// type reads its object's tag.
-const HOST_CASED: [&str; 2] = ["Lean.Expr", "Lean.Level"];
+/// The type names of a `case` that can be on a host object: `Expr` and `Level` (whose values can be handles), and the
+/// impure phase's `obj` and `tobj`, which stand for any type. A `case` on any other type reads its object's tag.
+const HOST_CASED: [&str; 4] = ["Lean.Expr", "Lean.Level", "obj", "tobj"];
 
 thread_local! {
     /// The trap messages of the function being emitted: global name and bytes.
