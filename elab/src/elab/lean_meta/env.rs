@@ -6169,7 +6169,7 @@ fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, ext
         if realize::context_module(rt, id) == rt.elab().module && let Some(v) = imported(rt)? {
             return Ok(v);
         }
-        return realize::with_environment(rt, env, f);
+        return realize::with_query_scope(rt, env, f);
     }
     let n = native_name(&mut rt.host, name).0;
     let key = (id, env_epoch(env), version, checked, exporting(env), kind, ext as usize, n, extra);
@@ -6177,7 +6177,7 @@ fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, ext
         if object && !is_scalar(v as O) { inc(v as O); }
         return Ok(v);
     }
-    let v = realize::with_environment(rt, env, f)?;
+    let v = realize::with_query_scope(rt, env, f)?;
     rt.host.exts.realizations.keep_query(key, v, object);
     Ok(v)
 }

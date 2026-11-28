@@ -2251,6 +2251,25 @@ fn extra_mod_uses_of_a_twice_realized_declaration() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_realized_twice_b.lean"))]);
 }
 
+/// The same in lanes, whose processes restore both imports from their checkpoints: the importer sees both copies of the
+/// declaration, and its use is one of the first of their modules in its import order.
+#[test]
+fn extra_mod_uses_of_a_twice_realized_declaration_in_lanes() {
+    // Either import order: the build installs the two copies in one order, and stock takes the first import's.
+    for user in [include_str!("fixtures/realized_twice_lanes_use.lean"), include_str!("fixtures/realized_twice_lanes_use_b.lean")] {
+        let project = fixture(&[
+            ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/realized_twice_lanes_a.lean")),
+            ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/realized_twice_lanes_b.lean")),
+            ("CompPoly", user),
+        ]);
+        let out = project.0.join("out");
+        let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
+        let mut built = statuses(&out, &stderr);
+        built.sort();
+        assert_eq!(built, ["CompPoly", "CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"]);
+    }
+}
+
 /// A simp theorem that matched and whose rewrite simp then rejected for unassigned metavariables counts as used: its
 /// module is a dependency (`tryTheoremCore` records it before the rejection).
 #[test]
