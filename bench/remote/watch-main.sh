@@ -12,7 +12,7 @@
 # lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled for 30 minutes (stop_idle;
 # a lease or vm-wake resumes one); every five minutes it records whether each worker and kernel VM is busy
 # (busy_sample, for the spend table's idle hours); and it keeps the Mathlib check of the newest main head running
-# (mathlib_check). Runs as the user service validate-watch.
+# (mathlib_check) and main's artifact toolchain set published (leap_set). Runs as the user service validate-watch.
 # stock_baselines: stock's baselines whose stored measurement is stale (its key differs: the guards, the project's pins,
 # the measuring scripts changed) measured again, each kind in a user unit of its own: stock's peak memory on each
 # project's guard closure (stock-guard-memory.py, on a worker VM, into ~/code/leap-scratch/baseline-run/guard-memory),
@@ -68,6 +68,28 @@ mathlib_check() {
     python3 -I -B "$repo/bench/remote/mathlib-check-lane.py" "$head" || true
 }
 
+# leap_set: the complete artifact toolchain set origin/main's head reads (deps/leap/DIR, leapmeta-key.py), when no
+# published generation has it (a landing made before land's own check refreshed its set): refreshed from the newest
+# published set (leap-refresh.sh, as user unit leap-set-refresh, on a worker VM without the write lock) and published
+# under shared-write, so that main never long expects a set no generation has.
+leap_set() {
+  local repo=$HOME/code/leap s=$HOME/code/leap-scratch head dir prev tree out
+  systemctl --user is-active -q leap-set-refresh && return 0
+  head=$(git -C "$repo" rev-parse origin/main)
+  dir=$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$head") && [[ $dir =~ ^[0-9a-f]{64}$ ]] || return 0
+  [ ! -s "$GENERATIONS/$(shared_generation)/deps/leap/$dir/format" ] || return 0
+  prev=$(ls -td "$s"/deps/leap/*/ 2> /dev/null | while read -r d; do [ -s "$d/format" ] && [ -s "$d/producer-revision" ] && { echo "${d%/}"; break; }; done)
+  [ -n "$prev" ] || { say "main's artifact toolchain set deps/leap/$dir is missing and no published set can refresh it"; return 0; }
+  say "main's artifact toolchain set deps/leap/$dir is missing; refreshing it from $prev"
+  tree=$s/leap-set-refresh/tree out=$s/leap-set-refresh/out
+  mkdir -p "$s/leap-set-refresh"
+  [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$head"
+  git -C "$tree" checkout -q --detach -f "$head"
+  systemd-run --user --unit=leap-set-refresh --collect -q -p RuntimeMaxSec=7200 -p WorkingDirectory="$tree" -E PATH="$PATH" -E HOME="$HOME" \
+    bash -c 'rm -rf "$1" && REMOTE_EXCLUSIVE=1 bench/remote/remote-run bench/remote/leap-refresh.sh "$1" "$2" && bench/remote/shared-write bench/remote/leap-publish.sh "$1/leapmeta/set" "$3"' \
+    _ "$out" "$prev" "$dir" || true
+}
+
 main() {
   local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err mismatch why inputs_said= yield yield_said=
   source "$repo/bench/remote/lib.sh"
@@ -78,6 +100,7 @@ main() {
     stop_idle
     [ $((n % 5)) != 3 ] || busy_sample &
     mathlib_check
+    leap_set
     git -C "$repo" fetch -q origin || true
     # Workers run remote-run and land from this checkout: every five minutes it is fast-forwarded to origin/main when it
     # is on main without changes to tracked files; when it cannot be, the journal says why (once per head and reason).

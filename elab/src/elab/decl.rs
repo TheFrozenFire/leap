@@ -8,6 +8,8 @@ use crate::level::{LNode, Level};
 use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
+use crate::branch_terms::{BranchSyntax, TermRoots};
+use crate::meta::branch::BranchContext;
 
 /// A section variable: one bound name with its binder syntax.
 #[derive(Clone, Debug)]
@@ -75,6 +77,215 @@ pub struct Elaborated {
     pub exported: crate::modules::Exported,
     /// Predefinition cliques in dependency order, including lifted definitions.
     pub groups: Vec<PreDefGroup>,
+}
+
+/// Inputs to a declaration body after its header and section-variable context have been elaborated.
+/// Syntax is owned so the body does not borrow the header command's stack.
+struct DeclBodyInputs {
+    kind: DeclKind,
+    decl: Syntax,
+    val: Syntax,
+    decl_id: Syntax,
+    decl_name: Name,
+    unsafe_: bool,
+    header: Expr,
+    ty: Expr,
+    ty_stx: Option<Syntax>,
+    saved: crate::meta::Ctx,
+    header_ids: Vec<u32>,
+    bfvars: Vec<Expr>,
+    body_lctx: Option<crate::meta::Ctx>,
+    used_for_thm: Option<Vec<u32>>,
+    var_ids: Vec<u32>,
+    fun_local: Option<u32>,
+    termination: super::predef::TerminationHints,
+    user_univs: Vec<Name>,
+    modifiers: super::predef::Modifiers,
+    fork: bool,
+}
+
+/// Declaration-body inputs and native context owned independently of the command thread.
+struct BranchBodyInputs {
+    context: BranchContext,
+    kind: DeclKind,
+    decl: BranchSyntax,
+    val: BranchSyntax,
+    decl_id: BranchSyntax,
+    unsafe_: bool,
+    ty_stx: Option<BranchSyntax>,
+    saved: crate::meta::Ctx,
+    header_ids: Vec<u32>,
+    bfvar_count: usize,
+    body_lctx: Option<crate::meta::Ctx>,
+    used_for_thm: Option<Vec<u32>>,
+    var_ids: Vec<u32>,
+    fun_local: Option<u32>,
+    termination: BranchTerminationHints,
+    modifiers: BranchModifiers,
+    fork: bool,
+}
+
+struct BranchTerminationBy {
+    ref_: BranchSyntax,
+    structural: bool,
+    vars: Vec<BranchSyntax>,
+    body: BranchSyntax,
+}
+
+struct BranchTerminationHints {
+    ref_: BranchSyntax,
+    by_q: Option<BranchSyntax>,
+    by: Option<BranchTerminationBy>,
+    partial_fixpoint: Option<BranchSyntax>,
+    decreasing_by: Option<BranchSyntax>,
+    extra_params: usize,
+}
+
+struct BranchModifiers {
+    compute_kind: super::predef::ComputeKind,
+    unsafe_: bool,
+    partial: bool,
+    nonrec: bool,
+    attrs: Vec<BranchSyntax>,
+    doc: Option<BranchSyntax>,
+}
+
+impl BranchBodyInputs {
+    fn capture(inputs: DeclBodyInputs, m: &crate::meta::Meta, source: &std::rc::Rc<str>) -> Self {
+        let DeclBodyInputs {
+            kind, decl, val, decl_id, decl_name, unsafe_, header, ty, ty_stx, saved,
+            header_ids, bfvars, body_lctx, used_for_thm, var_ids, fun_local, termination,
+            user_univs, modifiers, fork,
+        } = inputs;
+        let syntax = |s: &Syntax| BranchSyntax::capture(s, &m.st, source);
+        let roots = TermRoots {
+            names: std::iter::once(decl_name).chain(user_univs).collect(),
+            levels: Vec::new(),
+            exprs: std::iter::once(header).chain(std::iter::once(ty)).chain(bfvars.iter().copied()).collect(),
+        };
+        let bfvar_count = bfvars.len();
+        let context = BranchContext::capture(m, roots);
+        let termination = BranchTerminationHints {
+            ref_: syntax(&termination.ref_),
+            by_q: termination.by_q.as_ref().map(syntax),
+            by: termination.by.as_ref().map(|by| BranchTerminationBy {
+                ref_: syntax(&by.ref_), structural: by.structural,
+                vars: by.vars.iter().map(syntax).collect(), body: syntax(&by.body),
+            }),
+            partial_fixpoint: termination.partial_fixpoint.as_ref().map(syntax),
+            decreasing_by: termination.decreasing_by.as_ref().map(syntax),
+            extra_params: termination.extra_params,
+        };
+        let modifiers = BranchModifiers {
+            compute_kind: modifiers.compute_kind, unsafe_: modifiers.unsafe_,
+            partial: modifiers.partial, nonrec: modifiers.nonrec,
+            attrs: modifiers.attrs.iter().map(syntax).collect(),
+            doc: modifiers.doc.as_ref().map(syntax),
+        };
+        Self {
+            context, kind, decl: syntax(&decl), val: syntax(&val), decl_id: syntax(&decl_id),
+            unsafe_, ty_stx: ty_stx.as_ref().map(syntax), saved, header_ids, bfvar_count,
+            body_lctx, used_for_thm, var_ids, fun_local, termination, modifiers, fork,
+        }
+    }
+
+    fn replay(self, m: &mut crate::meta::Meta) -> DeclBodyInputs {
+        let roots = self.context.replay(m);
+        assert_eq!(roots.exprs.len(), self.bfvar_count + 2);
+        let mut exprs = roots.exprs.into_iter();
+        let (header, ty) = (exprs.next().unwrap(), exprs.next().unwrap());
+        let mut names = roots.names.into_iter();
+        let decl_name = names.next().unwrap();
+        let syntax = |s: BranchSyntax, m: &mut crate::meta::Meta| s.replay(&mut m.st);
+        let termination = super::predef::TerminationHints {
+            ref_: syntax(self.termination.ref_, m),
+            by_q: self.termination.by_q.map(|s| syntax(s, m)),
+            by: self.termination.by.map(|by| super::predef::TerminationBy {
+                ref_: syntax(by.ref_, m), structural: by.structural,
+                vars: by.vars.into_iter().map(|s| syntax(s, m)).collect(),
+                body: syntax(by.body, m),
+            }),
+            partial_fixpoint: self.termination.partial_fixpoint.map(|s| syntax(s, m)),
+            decreasing_by: self.termination.decreasing_by.map(|s| syntax(s, m)),
+            extra_params: self.termination.extra_params,
+        };
+        let modifiers = super::predef::Modifiers {
+            compute_kind: self.modifiers.compute_kind,
+            unsafe_: self.modifiers.unsafe_, partial: self.modifiers.partial,
+            nonrec: self.modifiers.nonrec,
+            attrs: self.modifiers.attrs.into_iter().map(|s| syntax(s, m)).collect(),
+            doc: self.modifiers.doc.map(|s| syntax(s, m)),
+        };
+        DeclBodyInputs {
+            kind: self.kind, decl: syntax(self.decl, m), val: syntax(self.val, m),
+            decl_id: syntax(self.decl_id, m), decl_name, unsafe_: self.unsafe_, header, ty,
+            ty_stx: self.ty_stx.map(|s| syntax(s, m)), saved: self.saved,
+            header_ids: self.header_ids, bfvars: exprs.collect(), body_lctx: self.body_lctx,
+            used_for_thm: self.used_for_thm, var_ids: self.var_ids, fun_local: self.fun_local,
+            termination, user_univs: names.collect(), modifiers, fork: self.fork,
+        }
+    }
+}
+
+#[cfg(test)]
+mod branch_body_tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::info::Info;
+
+    #[test]
+    fn body_inputs_cross_store_and_thread_boundary() {
+        fn assert_send<T: Send>() {}
+        assert_send::<BranchBodyInputs>();
+        let mut source = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let name = source.st.names.of("Proof.body");
+        let nat = source.st.names.of("Nat");
+        let ty = source.st.cnst(nat, &[]);
+        let inputs = DeclBodyInputs {
+            kind: DeclKind::Theorem,
+            decl: Syntax::ident(name),
+            val: Syntax::atom("by"),
+            decl_id: Syntax::ident(name),
+            decl_name: name,
+            unsafe_: false,
+            header: ty,
+            ty,
+            ty_stx: Some(Syntax::atom("Nat")),
+            saved: crate::meta::Ctx(0),
+            header_ids: Vec::new(),
+            bfvars: Vec::new(),
+            body_lctx: None,
+            used_for_thm: None,
+            var_ids: Vec::new(),
+            fun_local: None,
+            termination: super::super::predef::TerminationHints::none(),
+            user_univs: Vec::new(),
+            modifiers: super::super::predef::Modifiers::default(),
+            fork: true,
+        };
+        let packet = BranchBodyInputs::capture(inputs, &source, &std::rc::Rc::from(""));
+        let mut target = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        target.st.names.of("other.first");
+        let copied = packet.replay(&mut target);
+        assert_eq!(target.st.names.display(copied.decl_name), "Proof.body");
+        assert_eq!(copied.val.atom_val(), Some("by"));
+        assert_eq!(copied.ty_stx.unwrap().atom_val(), Some("Nat"));
+        let crate::expr::E::Const(copied_nat, _) = target.st.get(copied.ty) else { panic!("body type") };
+        assert_eq!(target.st.names.display(copied_nat), "Nat");
+        assert!(copied.fork);
+    }
+}
+
+/// The command branch's data for checking and recording an asynchronous proof result.
+struct AsyncProofCommit {
+    lparams: Vec<Name>,
+    ty: Expr,
+    decl_name: Name,
+    decl: Syntax,
+    decl_id: Syntax,
+    fun_local: Option<u32>,
+    fun_lctx: crate::meta::Ctx,
+    info_enabled: bool,
 }
 
 #[derive(Default)]
@@ -346,7 +557,9 @@ impl<C: Core> Elab<C> {
         // A private constant's auxiliary declarations are named under the realizing module, as Lean re-privatizes the
         // prefix: two modules that realize it independently declare distinct auxiliaries, which an importer of both takes.
         let base = if self.m.st_ref().names.is_private(key) { self.mk_private_name(key) } else { key };
+        self.realization_depth += 1;
         let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(base, realize)));
+        self.realization_depth -= 1;
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
@@ -1668,151 +1881,22 @@ impl<C: Core> Elab<C> {
         // Under `Elab.async` the theorem's body is elaborated and added in a task (`elabAsync`), whose messages the
         // command reports after its own (attributes are applied on the main branch). The task's exception is among
         // them (`wrapAsyncAsSnapshot` logs it), and the declaration ends with it.
-        let rest = move |this: &mut Self| -> R<Elaborated> {
-            // The branch's additions to `auxLemmasExt` and `matcherExt` (`asyncMode := .local`) are discarded with the
-            // branch.
-            // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).
-            let aux_lemmas = this.module_aux_lemmas.len();
-            let matchers = this.module_matchers.len();
-            if fork {
-                this.proof_branch_starts.insert(decl_name, this.effects.consts.len());
-            }
-            let body = this.with_aux_name_base(decl_name, |me| me.with_fresh_aux_names(if fork { vec![1] } else { Vec::new() }, |me| {
-                let saved = (me.async_branch, me.async_proof);
-                me.async_branch |= fork;
-                me.async_proof |= fork;
-                // `wrapAsync`'s `withCurrHeartbeats`: the proof's own budget.
-                if fork {
-                    me.m.begin_heartbeats();
-                }
-                let r = me.with_reuse_context(val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
-                    me.elab_fun_value(kind, val, unsafe_, header, ty)
-                }));
-                let r = r.and_then(|value| {
-                    if ty_stx.is_none() {
-                        me.check_inferred_def_type(decl_id, ty)?;
-                    }
-                    Ok(value)
-                });
-                (me.async_branch, me.async_proof) = saved;
-                (r, me.aux_name_idx)
-            }));
-            // The branch's name generator, which its pre-definitions continue (`addPreDefinitions` runs on the branch).
-            let (body, branch_idx) = body;
-            let branch = fork.then_some(branch_idx);
-            if fork {
-                this.truncate_module_lists(this.aux_decls.len(), aux_lemmas, matchers);
-            }
-            let outer = this.m.ctx_erase(saved, &header_ids);
-            this.m.set_lctx(outer);
-            let header = this.m.instantiate_mvars(header);
-            let value = match body {
-                Ok(body) => {
-                    let value = this.m.mk_lambda(&bfvars, body)?;
-                    body_lctx.map_or(value, |ctx| this.m.fvars_in_context(ctx, value))
-                }
-                Err(ex) => {
-                    this.log_fun_values_failure(ex)?;
-                    this.with_ref(decl_id, |me| me.mk_labeled_sorry(header, true, true))?
-                }
-            };
-            if let Some(included) = &used_for_thm {
-                this.warn_unused_section_vars(decl, this.decl_name, header, value, &var_ids, included)?;
-            }
-            let value = this.fill_holes_from_where_finally(this.decl_name, value, val)?;
-            let recursive = fun_local.is_some_and(|f| this.depends_on(value, f));
-            let mut termination = termination;
-            termination.extra_params = {
-                let (mut n, mut e) = (0, value);
-                while let E::Lam(_, _, _, b) = this.m.st_ref().get(e) {
-                    n += 1;
-                    e = b;
-                }
-                n - bfvars.len()
-            };
-            // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
-            if !this.let_recs_to_lift.is_empty() {
-                let main = super::let_rec::MainDef { ref_: this.pre_def_ref(decl), declaration: decl.clone(), name: this.decl_name, kind, example: this.in_example, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
-                return this.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
-            }
-            let used: Vec<u32> = match used_for_thm {
-                Some(u) => u,
-                None => this.used_vars(&var_ids, &[header, value]),
-            };
-            let used_ordered: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
-            let fty = this.m.mk_binding(false, &used_ordered, header, false)?;
-            this.check_theorem_type(kind, this.decl_name, fty, decl)?;
-            let fval = this.m.mk_binding(true, &used_ordered, value, false)?;
-            let fty = this.level_mvar_to_param(fty, false);
-            let fty = this.m.instantiate_mvars(fty);
-            let fval = this.m.instantiate_mvars(fval);
-            let scope_univs = this.scope_level_names.clone();
-            let lparams = this.sort_level_params(&scope_univs, &user_univs, &[fty, fval])?;
-            // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
-            // variables the declaration takes.
-            let fval = match fun_local.filter(|_| recursive) {
-                Some(f) => {
-                    let us: Vec<Level> = lparams.iter().map(|&p| this.m.st().lv.param(p)).collect();
-                    let c = this.m.st().cnst(this.decl_name, &us);
-                    let used_args: Vec<Expr> = used_ordered.iter().map(|&x| this.m.st().fvar(x)).collect();
-                    let c = this.m.st().apps(c, &used_args);
-                    let value = this.replace_fvar(value, f, c);
-                    let fval = this.m.mk_binding(true, &used_ordered, value, false)?;
-                    this.m.instantiate_mvars(fval)
-                }
-                None => fval,
-            };
-            // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
-            let pd = super::predef::PreDef {
-                ref_: this.pre_def_ref(decl),
-                kind,
-                example: this.in_example,
-                lparams,
-                modifiers,
-                name: this.decl_name,
-                binders: Syntax::missing(),
-                num_section_vars: used_ordered.len(),
-                ty: fty,
-                value: fval,
-                termination,
-            };
-            this.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
+        let inputs = DeclBodyInputs {
+            kind, decl: decl.clone(), val: val.clone(), decl_id: decl_id.clone(), decl_name, unsafe_,
+            header, ty, ty_stx, saved, header_ids, bfvars, body_lctx, used_for_thm, var_ids,
+            fun_local, termination, user_univs, modifiers, fork,
         };
         let result = if let Some((lparams, ty)) = signature {
-            self.in_task_log(|me| rest(me).and_then(|mut proof| {
-                // `commitConst` requires the proof declaration to agree with the main branch's signature.
-                if proof.lparams != lparams {
-                    let names = |ps: &[Name]| ps.iter().map(|&p| me.m.st_ref().names.display(p)).collect::<Vec<_>>().join(", ");
-                    return err(format!("AddConstAsyncResult.commitConst: constant has level params [{}] but expected [{}]",
-                        names(&proof.lparams), names(&lparams)));
-                }
-                if !crate::meta::alpha_eq(me.m.st_ref(), proof.ty, ty, &mut rustc_hash::FxHashSet::default()) {
-                    return me.throw_msg(crate::md!["AddConstAsyncResult.commitConst: constant has type ", proof.ty, " but expected ", ty]);
-                }
-                proof.ty = ty;
-                proof.lparams = lparams;
-                if proof_info.is_some() {
-                    use super::info_tree::{Context, Elaborator, Made, Tree};
-                    // `addPreDefInfo`: the constant's binder is part of the proof branch.
-                    let levels: Vec<_> = proof.lparams.iter().map(|&n| me.m.st().lv.param(n)).collect();
-                    let term = me.m.st().cnst(decl_name, &levels);
-                    let selection = me.pre_def_ref(decl);
-                    let Made::Node(binder) = me.mk_term_info(Elaborator::Anonymous, &selection, term, None, None, true)
-                        else { unreachable!("a constant binder is not postponed") };
-                    me.info.trees.push(Tree::Context(Context::Command, Box::new(Tree::Node(binder, Vec::new()))));
-                    // `finishElab` also records the auxiliary local used for recursive references.
-                    if let Some(local) = fun_local {
-                        let term = me.m.st().fvar(local);
-                        me.add_term_info(decl_id, term, None, Some(fun_lctx), Elaborator::Anonymous, true);
-                    }
-                }
-                Ok(proof)
+            let commit = AsyncProofCommit { lparams, ty, decl_name, decl: decl.clone(), decl_id: decl_id.clone(),
+                fun_local, fun_lctx, info_enabled: proof_info.is_some() };
+            self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|proof| {
+                me.commit_async_decl_body(proof, commit)
             }).or_else(|ex| {
                 me.log_exception(&ex)?;
                 Err(Ex::Abort)
             }))
         } else {
-            rest(self)
+            self.elaborate_decl_body(inputs)
         };
         if let Some(start) = proof_info {
             use super::info_tree::{Context, Info, Tree};
@@ -1821,6 +1905,155 @@ impl<C: Core> Elab<C> {
             self.info.trees.push(Tree::Context(Context::Command, Box::new(body)));
         }
         result
+    }
+
+    /// Check a proof against its committed signature and add the branch's binder info.
+    fn commit_async_decl_body(&mut self, mut proof: Elaborated, commit: AsyncProofCommit) -> R<Elaborated> {
+        let AsyncProofCommit { lparams, ty, decl_name, decl, decl_id, fun_local, fun_lctx, info_enabled } = commit;
+        // `commitConst` requires the proof declaration to agree with the main branch's signature.
+        if proof.lparams != lparams {
+            let names = |ps: &[Name]| ps.iter().map(|&p| self.m.st_ref().names.display(p)).collect::<Vec<_>>().join(", ");
+            return err(format!("AddConstAsyncResult.commitConst: constant has level params [{}] but expected [{}]",
+                names(&proof.lparams), names(&lparams)));
+        }
+        if !crate::meta::alpha_eq(self.m.st_ref(), proof.ty, ty, &mut rustc_hash::FxHashSet::default()) {
+            return self.throw_msg(crate::md!["AddConstAsyncResult.commitConst: constant has type ", proof.ty, " but expected ", ty]);
+        }
+        proof.ty = ty;
+        proof.lparams = lparams;
+        if info_enabled {
+            use super::info_tree::{Context, Elaborator, Made, Tree};
+            // `addPreDefInfo`: the constant's binder is part of the proof branch.
+            let levels: Vec<_> = proof.lparams.iter().map(|&n| self.m.st().lv.param(n)).collect();
+            let term = self.m.st().cnst(decl_name, &levels);
+            let selection = self.pre_def_ref(&decl);
+            let Made::Node(binder) = self.mk_term_info(Elaborator::Anonymous, &selection, term, None, None, true)
+                else { unreachable!("a constant binder is not postponed") };
+            self.info.trees.push(Tree::Context(Context::Command, Box::new(Tree::Node(binder, Vec::new()))));
+            // `finishElab` also records the auxiliary local used for recursive references.
+            if let Some(local) = fun_local {
+                let term = self.m.st().fvar(local);
+                self.add_term_info(&decl_id, term, None, Some(fun_lctx), Elaborator::Anonymous, true);
+            }
+        }
+        Ok(proof)
+    }
+
+    /// Elaborate a declaration body from the state captured after its header.
+    fn elaborate_decl_body(&mut self, inputs: DeclBodyInputs) -> R<Elaborated> {
+        let DeclBodyInputs {
+            kind, decl, val, decl_id, decl_name, unsafe_, header, ty, ty_stx, saved,
+            header_ids, bfvars, body_lctx, used_for_thm, var_ids, fun_local, termination,
+            user_univs, modifiers, fork,
+        } = inputs;
+        // The branch's additions to `auxLemmasExt` and `matcherExt` (`asyncMode := .local`) are discarded with the
+        // branch.
+        // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).
+        let aux_lemmas = self.module_aux_lemmas.len();
+        let matchers = self.module_matchers.len();
+        if fork {
+            self.proof_branch_starts.insert(decl_name, self.effects.consts.len());
+        }
+        let body = self.with_aux_name_base(decl_name, |me| me.with_fresh_aux_names(if fork { vec![1] } else { Vec::new() }, |me| {
+            let saved = (me.async_branch, me.async_proof);
+            me.async_branch |= fork;
+            me.async_proof |= fork;
+            // `wrapAsync`'s `withCurrHeartbeats`: the proof's own budget.
+            if fork {
+                me.m.begin_heartbeats();
+            }
+            let r = me.with_reuse_context(&val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
+                me.elab_fun_value(kind, &val, unsafe_, header, ty)
+            }));
+            let r = r.and_then(|value| {
+                if ty_stx.is_none() {
+                    me.check_inferred_def_type(&decl_id, ty)?;
+                }
+                Ok(value)
+            });
+            (me.async_branch, me.async_proof) = saved;
+            (r, me.aux_name_idx)
+        }));
+        // The branch's name generator, which its pre-definitions continue (`addPreDefinitions` runs on the branch).
+        let (body, branch_idx) = body;
+        let branch = fork.then_some(branch_idx);
+        if fork {
+            self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
+        }
+        let outer = self.m.ctx_erase(saved, &header_ids);
+        self.m.set_lctx(outer);
+        let header = self.m.instantiate_mvars(header);
+        let value = match body {
+            Ok(body) => {
+                let value = self.m.mk_lambda(&bfvars, body)?;
+                body_lctx.map_or(value, |ctx| self.m.fvars_in_context(ctx, value))
+            }
+            Err(ex) => {
+                self.log_fun_values_failure(ex)?;
+                self.with_ref(&decl_id, |me| me.mk_labeled_sorry(header, true, true))?
+            }
+        };
+        if let Some(included) = &used_for_thm {
+            self.warn_unused_section_vars(&decl, self.decl_name, header, value, &var_ids, included)?;
+        }
+        let value = self.fill_holes_from_where_finally(self.decl_name, value, &val)?;
+        let recursive = fun_local.is_some_and(|f| self.depends_on(value, f));
+        let mut termination = termination;
+        termination.extra_params = {
+            let (mut n, mut e) = (0, value);
+            while let E::Lam(_, _, _, b) = self.m.st_ref().get(e) {
+                n += 1;
+                e = b;
+            }
+            n - bfvars.len()
+        };
+        // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
+        if !self.let_recs_to_lift.is_empty() {
+            let main = super::let_rec::MainDef { ref_: self.pre_def_ref(&decl), declaration: decl.clone(), name: self.decl_name, kind, example: self.in_example, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+            return self.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
+        }
+        let used: Vec<u32> = match used_for_thm {
+            Some(u) => u,
+            None => self.used_vars(&var_ids, &[header, value]),
+        };
+        let used_ordered: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
+        let fty = self.m.mk_binding(false, &used_ordered, header, false)?;
+        self.check_theorem_type(kind, self.decl_name, fty, &decl)?;
+        let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
+        let fty = self.level_mvar_to_param(fty, false);
+        let fty = self.m.instantiate_mvars(fty);
+        let fval = self.m.instantiate_mvars(fval);
+        let scope_univs = self.scope_level_names.clone();
+        let lparams = self.sort_level_params(&scope_univs, &user_univs, &[fty, fval])?;
+        // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
+        // variables the declaration takes.
+        let fval = match fun_local.filter(|_| recursive) {
+            Some(f) => {
+                let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+                let c = self.m.st().cnst(self.decl_name, &us);
+                let used_args: Vec<Expr> = used_ordered.iter().map(|&x| self.m.st().fvar(x)).collect();
+                let c = self.m.st().apps(c, &used_args);
+                let value = self.replace_fvar(value, f, c);
+                let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
+                self.m.instantiate_mvars(fval)
+            }
+            None => fval,
+        };
+        // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
+        let pd = super::predef::PreDef {
+            ref_: self.pre_def_ref(&decl),
+            kind,
+            example: self.in_example,
+            lparams,
+            modifiers,
+            name: self.decl_name,
+            binders: Syntax::missing(),
+            num_section_vars: used_ordered.len(),
+            ty: fty,
+            value: fval,
+            termination,
+        };
+        self.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
     }
 
     /// `pushMain` checks a theorem's type once its body and section variables have been elaborated.

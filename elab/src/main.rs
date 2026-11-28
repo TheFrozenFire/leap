@@ -6,6 +6,7 @@ mod shared;
 mod elab;
 mod env;
 mod expr;
+mod branch_terms;
 mod instr;
 mod info;
 mod ingest;
@@ -94,6 +95,11 @@ fn command() {
             // deps-set OUT BASE SET: the dependency set of the build in OUT over its dependency set BASE (build/deps.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
             build::deps::from_build(p(2), p(3), p(4));
+        }
+        Some("compare-artifacts") => {
+            assert_eq!(args.len(), 8, "compare-artifacts SET STATUS STOCK_EXPORT STOCK_META STOCK_PARSE OUT");
+            let p = |i: usize| std::path::Path::new(&args[i]);
+            build::compare_artifacts::compare(p(2), p(3), p(4), p(5), p(6), p(7));
         }
         Some("build-worker") => {
             lean_rt::obj::prepare_file_build_allocator();

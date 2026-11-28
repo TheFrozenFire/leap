@@ -6,7 +6,7 @@ module built on own imports), `compatible PROJECT MODULE` (one of those, compati
 (the rc-check part's build of the project ended without a report; `rc-check-interp PROJECT` the same interpreted, `heap-check PROJECT` with lean-rt's heap-check)
 `interp ITEM` (the interp part's native and
 interpreted outputs of ITEM, verification or files, are the same), `fixture TEST` (a test of the fixtures part that
-passed), `selfhost toolchain` (the toolchain leap builds itself built), `selfhost test DIR/NAME` (a Lean-test sample test
+passed), `leap-build smoke` (leap built and ran the tiny workspace of bench/leap-build), `selfhost toolchain` (the toolchain leap builds itself built), `selfhost test DIR/NAME` (a Lean-test sample test
 that passes over it) and `selfhost core MODULE` (a Lean core guard module compatible on own imports over it), and the
 headline numbers of the parts present. `passes.py OUT` prints the items."""
 import json, os, sys
@@ -63,6 +63,11 @@ def passes(out):
         items |= {f'fixture {t}' for t in passed}
         heads.append(f'fixtures: {len(passed)}/{len(rows)} pass'
                      + (', the suite did not build' if (fixtures / 'build.report').exists() else ''))
+    smoke = out / 'leap-build'
+    if smoke.is_dir():
+        ok = not (smoke / 'smoke.report').exists()
+        items |= {'leap-build smoke'} if ok else set()
+        heads.append(f'leap-build: the smoke {"passes" if ok else "fails"}')
     selfhost = out / 'selfhost'
     if selfhost.is_dir():
         if (selfhost / 'report').exists():

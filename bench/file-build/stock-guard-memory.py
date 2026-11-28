@@ -10,8 +10,9 @@ validation's guard-closure memory (validate-part.sh's perf parts).
 A measurement is a cold `lake build` of P's guard modules (with the project modules they import) against warm
 dependencies, as stock-memory.sh builds the whole project, measured both ways ours is (validate-part.sh's file_build):
 the peak PSS of the build's process tree, file-backed pages such as mapped .olean files included, sampled every 250 ms
-by `leap-elab measure-memory` as leap's file build samples its own (peakPss); and the peak anonymous memory of the
-build's cgroup, sampled every 10 ms by bench/cgroup-anon-peak.py (peakCgroup)."""
+by `leap-elab measure-memory` as leap's file build samples its own (peakPss); the peak anonymous memory of the
+build's cgroup, sampled every 10 ms by bench/cgroup-anon-peak.py (peakCgroup); and the peak of that anonymous memory
+plus the processes' file-backed and shared PSS (peakMemory), the measure leap's builds are compared on."""
 import hashlib, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -60,15 +61,18 @@ def measure(out, p):
                  '_', LEAP / 'target/release/leap-elab', 'measure-memory', tree, lake, '--old', '--no-cache', 'build', *mods], cwd=build, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
         if status != 0:
             raise SystemExit(f'stock-guard-memory.py: the stock build of {p}\'s guard closure failed (see {log})')
-        value, millis = map(int, peak.read_text().split())
+        value, millis, memory, memory_millis, memory_anon, memory_file = map(int, peak.read_text().split())
         pss = json.loads((tree / 'memory.json').read_text())['peakPss']
     cpu = next(l.split(':', 1)[1].strip() for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('model name'))
     result = {'key': key(p), 'targets': mods, 'peakPss': pss, 'peakCgroup': value, 'peakCgroupMillis': millis,
+              'peakMemory': memory, 'peakMemoryMillis': memory_millis, 'peakMemoryAnon': memory_anon,
+              'peakMemoryFilePss': memory_file,
               'toolchain': (project / 'lean-toolchain').read_text().strip(), 'processor': cpu,
               'memTotalKiB': int(Path('/proc/meminfo').read_text().split()[1])}
     (out / f'{p}.json.tmp').write_text(json.dumps(result) + '\n')
     (out / f'{p}.json.tmp').replace(out / f'{p}.json')
-    print(f'{p}: stock peak PSS {pss / 2 ** 30:.2f} GiB, peak anonymous memory {value / 2 ** 30:.2f} GiB on its guard '
+    print(f'{p}: stock peak PSS {pss / 2 ** 30:.2f} GiB, peak anonymous memory {value / 2 ** 30:.2f} GiB, peak memory '
+          f'{memory / 2 ** 30:.2f} GiB on its guard '
           f'closure ({len(mods)} guard modules)')
 
 

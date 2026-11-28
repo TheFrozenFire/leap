@@ -18,7 +18,7 @@ def result(directory, rows, samples, cgroup=None):
     data.mkdir(parents=True, exist_ok=True)
     (data / 'status.jsonl').write_text(''.join(json.dumps(dict(row, module=module)) + '\n' for module, row in rows.items()))
     peak = max(pss for _, pss in samples)
-    (data / 'memory.json').write_text(json.dumps({'peakPss': peak, 'peakCgroup': cgroup or peak}))
+    (data / 'memory.json').write_text(json.dumps({'peakPss': peak, 'peakMemory': cgroup or peak}))
     # A one-lane build's trace of modules that each import the one before: its span in lanes is their total.
     modules = list(rows)
     (data / 'trace.jsonl').write_text(''.join(json.dumps({'unit': f'{m}/elaborate', 'module': m, 'stage': 'elaborate',

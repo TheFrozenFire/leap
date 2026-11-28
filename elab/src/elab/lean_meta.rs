@@ -50,6 +50,8 @@ pub use options::ScopeOptions;
 mod overlay;
 pub mod parser;
 mod phm;
+mod proof_runtime;
+pub(super) use proof_runtime::ProofRuntime;
 mod postponed;
 pub mod precompiled;
 mod records;
@@ -109,6 +111,7 @@ pub struct HostFns {
     extra_mod_uses_name: u32,
     has_extra_mod_use: u32,
     extra_mod_uses_in: u32,
+    extra_mod_uses_in_sync: u32,
     extra_mod_uses_of_decl: u32,
     /// `getExprAssignmentCore?` and `getDelayedMVarAssignmentCore?`, for Lean's own instantiation (`terms`).
     assignment_helpers: [u32; 2],
@@ -325,6 +328,10 @@ pub struct MetaHost<C: Core> {
     native_lib: Option<std::path::PathBuf>,
     /// The modules the environment's library has code for but of another image (`LEAP_NATIVE_REPORT`).
     native_stale: Vec<String>,
+    /// The regular `[init]` initializers of each image a running program does not import, by image index: an
+    /// `importModules` with `loadExts` that reaches the image runs them (`env::run_initializers`), as Lean's
+    /// `runInitAttrs` does at import.
+    pending_inits: FxHashMap<usize, Vec<u32>>,
     /// Trace-free `FrameOptions` by scope options. The cache retains keys and values.
     frame_options: Vec<(O, O)>,
     /// `Leap.keptKeyedConfig` by configuration key, owned.
@@ -775,6 +782,9 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
     RECORDS.with(|r| r.replace(saved.records.clone()));
     let Some(m) = &mut entered else { return };
     env::restore_checkpoint(&mut m.rt.host.exts, saved.runtime.as_ref().map(|(view, _)| view));
+    if let Some(first) = removed.iter().map(|l| l.id as usize).min() {
+        env::rewind_versions(&mut m.rt.host.exts, first);
+    }
     env::retire_rolled_back(&mut m.rt.host.exts, removed);
     if let Some((_, Some((cell, env)))) = &saved.runtime
         && m.rt.host.core_state.get() == Some(*cell)
@@ -794,6 +804,9 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
 thread_local! {
     /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    /// A running program's static imports (`--run-main`), whose images' initializers run at start with the meta
+    /// layer's own (`LeapMeta`'s import closure); `None`: every image's, as a build runs them.
+    static PROGRAM_ROOTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
     /// The bootstrap compiler's runtime stage for a build of the toolchain.
     static STAGE0: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The file build's own modules, excluded from stock image extension entries even when loaded by `LeapMeta`.
@@ -1310,7 +1323,7 @@ fn load_images(path: &str, mut names: Vec<String>) -> Images {
 }
 
 /// Load the runtime's code and register its host functions before running Lean's initializers.
-fn load_rt<C: Core>(images: Images) -> (Rt<MetaHost<C>>, Images) {
+fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImports<MetaHost<C>>>) -> (Rt<MetaHost<C>>, Images) {
     let host = MetaHost {
         elab: lend::ElabSlot::empty(),
         stage0: STAGE0.get(),
@@ -1380,6 +1393,7 @@ fn load_rt<C: Core>(images: Images) -> (Rt<MetaHost<C>>, Images) {
         options_memo: FxHashMap::default(),
         native_lib: None,
         native_stale: Vec::new(),
+        pending_inits: FxHashMap::default(),
         frame_options: Vec::new(),
         keyed_configs: FxHashMap::default(),
         section_vars: None,
@@ -1390,7 +1404,7 @@ fn load_rt<C: Core>(images: Images) -> (Rt<MetaHost<C>>, Images) {
         parsing_fns: parser::Fns::default(),
         lean_parsers: Vec::new(),
     };
-    lean_rt::load::load(host, images, |rt| {
+    let setup = |rt: &mut Rt<MetaHost<C>>| {
         rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
         rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
         rt.over("leap.macro.hasDecl", m_has_decl::<C>, Own::Decl);
@@ -1413,13 +1427,17 @@ fn load_rt<C: Core>(images: Images) -> (Rt<MetaHost<C>>, Images) {
         grind::register(rt);
         parser::register(rt);
         trie::register(rt);
-    })
-    .unwrap_or_else(|e| panic!("loading the meta layer: {e}"))
+    };
+    match shared {
+        Some(shared) => lean_rt::load::load_shared(host, images, shared, setup),
+        None => lean_rt::load::load(host, images, setup)
+            .unwrap_or_else(|e| panic!("loading the meta layer: {e}")),
+    }
 }
 
-enum RuntimeInitialization {
+enum RuntimeInitialization<C: Core> {
     Run,
-    Reuse(lean_rt::interp::InitializedConstants),
+    Reuse(lean_rt::interp::InitializedConstants, lean_rt::interp::SharedImports<MetaHost<C>>),
 }
 
 impl<C: Core> Meta<C> {
@@ -1440,17 +1458,27 @@ impl<C: Core> Meta<C> {
         Self::from_images_with_initialization(path, images, RuntimeInitialization::Run)
     }
 
-    fn from_initialized_images(path: &str, images: Images, initialized: lean_rt::interp::InitializedConstants) -> Box<Self> {
-        Self::from_images_with_initialization(path, images, RuntimeInitialization::Reuse(initialized))
+    fn from_initialized_images(path: &str, images: Images, initialized: lean_rt::interp::InitializedConstants,
+        shared: lean_rt::interp::SharedImports<MetaHost<C>>) -> Box<Self> {
+        Self::from_images_with_initialization(path, images, RuntimeInitialization::Reuse(initialized, shared))
     }
 
     fn from_images_with_initialization(
-        path: &str, images: Images, initialization: RuntimeInitialization,
+        path: &str, images: Images, initialization: RuntimeInitialization<C>,
     ) -> Box<Self> {
-        let (mut rt, mut im) = load_rt::<C>(images);
-        alias_stock_names(&mut rt, path);
         let run_initializers = matches!(&initialization, RuntimeInitialization::Run);
-        if let RuntimeInitialization::Reuse(initialized) = initialization {
+        let (mut rt, mut im, initialized) = match initialization {
+            RuntimeInitialization::Run => {
+                let (rt, im) = load_rt::<C>(images, None);
+                (rt, im, None)
+            }
+            RuntimeInitialization::Reuse(initialized, shared) => {
+                let (rt, im) = load_rt::<C>(images, Some(shared));
+                (rt, im, Some(initialized))
+            }
+        };
+        alias_stock_names(&mut rt, path);
+        if let Some(initialized) = initialized {
             rt.install_initialized_constants(initialized);
         }
         // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
@@ -1554,6 +1582,7 @@ impl<C: Core> Meta<C> {
             extra_mod_uses_name: fun(&mut rt, "Leap.extraModUsesName"),
             has_extra_mod_use: fun(&mut rt, "Leap.hasExtraModUse"),
             extra_mod_uses_in: fun(&mut rt, "Leap.extraModUsesIn"),
+            extra_mod_uses_in_sync: fun(&mut rt, "Leap.extraModUsesInSync"),
             extra_mod_uses_of_decl: fun(&mut rt, "Leap.extraModUsesOfDecl"),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             discr: Some(discr_tree::Functions::resolve(&mut rt)),
@@ -1567,15 +1596,33 @@ impl<C: Core> Meta<C> {
             ematch: Some(grind::EMatchFunctions::resolve(&mut rt)),
             grind_simprocs: Some(grind::SimprocFunctions::resolve(&mut rt)),
         };
-        // `IO.appPath` locates toolchain programs such as `cadical` beside the executable.
-        rt.io.app_path = path
-            .split(':')
-            .map(std::path::Path::new)
-            .filter_map(|d| d.parent().and_then(|p| p.parent()).map(|p| p.join("bin/lean")))
-            .find(|p| p.exists())
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|| std::env::current_exe().expect("the toolchain executable").display().to_string());
+        // `IO.appPath` locates toolchain programs such as `cadical` beside the executable: on a complete toolchain set
+        // (no search path, `LEAP_TOOLCHAIN`), the set's `bin/lean`, beside its `bin/cadical`, as stock's installation
+        // has them; on a search path, the installation it names.
+        rt.io.app_path = if path.is_empty() {
+            let set = std::env::var_os("LEAP_TOOLCHAIN").expect("the complete toolchain set");
+            std::path::Path::new(&set).join("bin/lean").display().to_string()
+        } else {
+            path.split(':')
+                .map(std::path::Path::new)
+                .filter_map(|d| d.parent().and_then(|p| p.parent()).map(|p| p.join("bin/lean")))
+                .find(|p| p.exists())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| std::env::current_exe().expect("the toolchain executable").display().to_string())
+        };
         if run_initializers {
+            // A running program runs the initializers of the images it imports; the regular ones of the others wait
+            // for an import at run time, and their builtin ones never run, as an executable's unlinked modules' do not.
+            let program = PROGRAM_ROOTS.with(|c| c.borrow().clone());
+            let runs = initialized_at_start(&rt.host.im, program.as_deref());
+            let origins = std::mem::take(&mut rt.init_origins);
+            if !origins.is_empty() {
+                assert_eq!(origins.len(), rt.init_order.len(), "an origin for each imported initializer");
+                let order = std::mem::take(&mut rt.init_order);
+                for (f, (image, regular)) in order.into_iter().zip(origins) {
+                    if runs[image] { rt.init_order.push(f); } else if regular { rt.host.pending_inits.entry(image).or_default().push(f); }
+                }
+            }
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
             let failed = rt.run_inits();
@@ -1585,7 +1632,7 @@ impl<C: Core> Meta<C> {
                     eprintln!("[init] failed: {f}");
                 }
             }
-            let initialized_modules: Vec<_> = rt.host.im.modules().iter().map(|m| {
+            let initialized_modules: Vec<_> = rt.host.im.modules().iter().enumerate().filter(|&(i, _)| runs[i]).map(|(_, m)| {
                 inc(m.name);
                 m.name
             }).collect();
@@ -2615,7 +2662,10 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
             rt.elab().m.set_server_level(module, server);
         })
         .and_then(|()| traces::begin_profile(rt))
-        .and_then(|()| env::run_initializers(rt, module))
+        .and_then(|()| match env::run_initializers(rt, module)? {
+            Ok(()) => Ok(()),
+            Err(e) => env::io_error_trap(rt, e, "the imports' initializers"),
+        })
         .and_then(|()| env::environment(rt, module))
         // The linters of the module's imports (`Leap.scopeLinters`).
         .and_then(|env| {
@@ -2687,11 +2737,12 @@ fn map_entries(module: &str, artifact: &crate::artifact::Artifact) -> Result<(le
 }
 
 /// Install the entries of a module built on our stack, from its artifact, for the modules after it
-/// ([`env::install_module_entries`]): the module this process just built, `immutable` when its region holds no mutable
-/// cells ([`lean_rt::region::Compacted`]), or another process's, whose artifact does not say.
-pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact, immutable: bool) -> Result<(), String> {
+/// ([`env::install_module_entries`]): the module this process just built or another process's, immutable when its
+/// region holds no mutable cells.
+pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
     let (region, content) = map_entries(module, artifact)?;
+    let immutable = !lean_rt::region::holds_mutable_cells(&region);
     env::install_module_entries(&mut meta.rt, module, region, content, immutable);
     Ok(())
 }
@@ -2739,6 +2790,68 @@ pub(self) fn toolchain_module(name: &str) -> bool {
 /// prepared code (`prepared/`) and image hashes.
 pub(crate) fn cache_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("HOME").expect("HOME")).join(".cache/leap")
+}
+
+/// The startup cache directory of `key` (`startup/` in [`cache_dir`], named by the key's first 16 bytes), created and
+/// marked used now. A process reads and writes its startup caches while it starts, so [`prune_startup`] removes the
+/// directories that are not among the most recently used and that no process has used for a day.
+pub(crate) fn startup_cache(key: &blake3::Hash) -> std::path::PathBuf {
+    let root = cache_dir().join("startup");
+    let dir = root.join(lean_rt::native::hex(&key.as_bytes()[..16]));
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    let now = std::time::SystemTime::now();
+    std::fs::File::open(&dir).and_then(|d| d.set_modified(now)).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    prune_startup(&root, now).unwrap_or_else(|e| panic!("{}: {e}", root.display()));
+    dir
+}
+
+/// Remove the directories in `root` beyond the 8 most recently used that were last used a day or more before `now`.
+fn prune_startup(root: &std::path::Path, now: std::time::SystemTime) -> std::io::Result<()> {
+    let mut dirs = Vec::new();
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            dirs.push((entry.metadata()?.modified()?, entry.path()));
+        }
+    }
+    dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    for (used, dir) in dirs.into_iter().skip(8) {
+        if now.duration_since(used).unwrap_or_default() >= std::time::Duration::from_secs(24 * 3600) {
+            match std::fs::remove_dir_all(&dir) {
+                // Another process pruning at the same time removed it first.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                r => r?,
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod startup_cache_tests {
+    use std::time::{Duration, SystemTime};
+
+    /// Of directories idle for two days, the 8 most recently used stay; a directory used within the day stays
+    /// whatever its rank.
+    #[test]
+    fn prune_keeps_the_recent_and_the_eight_most_recently_used() {
+        let root = std::env::temp_dir().join(format!("leap-startup-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let now = SystemTime::now();
+        let day = Duration::from_secs(24 * 3600);
+        for k in 0..12u64 {
+            let dir = root.join(format!("{k:02}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            // 00 was used an hour ago, the others two days ago and more, 01 the most recently of those.
+            let used = if k == 0 { now - Duration::from_secs(3600) } else { now - 2 * day - Duration::from_secs(k * 60) };
+            std::fs::File::open(&dir).unwrap().set_modified(used).unwrap();
+        }
+        super::prune_startup(&root, now).unwrap();
+        let mut left: Vec<String> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["00", "01", "02", "03", "04", "05", "06", "07"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
 
 /// The toolchain's modules on the Lean path `path`: every module of Lean's own (`core_module`) in the directory that has
@@ -2830,7 +2943,7 @@ pub fn native_env(args: &[String]) {
     if !lean_native::used(&lib) {
         let names: Vec<String> = toolchain_images(&path).into_iter().map(|(name, _)| name).collect();
         // The functions the runtime does not run from their IR: those the meta layer registers, over every toolchain module.
-        let (rt, _) = load_rt::<crate::meta::Meta>(load_images(&path, names.clone()));
+        let (rt, _) = load_rt::<crate::meta::Meta>(load_images(&path, names.clone()), None);
         let indirect = rt.not_from_ir().into_iter().collect();
         drop(rt);
         let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
@@ -2873,6 +2986,32 @@ pub struct DependencyImage {
 /// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
 /// imports: entering a module whose view has them leaves their entries to the engine. The dependency set's modules
 /// the build made (`dependencies`) are images made from their artifacts; its stand-ins are stock's images.
+/// A running program's static imports (`--run-main`): the build maps its whole dependency set, since the program may
+/// import any of it at run time, but runs at start the initializers of these modules' import closure alone (with the
+/// meta layer's own).
+pub fn set_program_roots(modules: Vec<String>) {
+    PROGRAM_ROOTS.with(|c| *c.borrow_mut() = Some(modules));
+}
+
+/// Whether each image's initializers run at start: those of `roots`' import closure, `LeapMeta`'s among them, or every
+/// image's without roots.
+fn initialized_at_start(im: &lean_rt::images::Images, roots: Option<&[String]>) -> Vec<bool> {
+    let modules = im.modules();
+    let Some(roots) = roots else { return vec![true; modules.len()] };
+    let index: FxHashMap<String, usize> = modules.iter().enumerate().map(|(i, m)| (name_string(m.name), i)).collect();
+    let mut seen = vec![false; modules.len()];
+    let mut todo: Vec<usize> = roots.iter().map(String::as_str).chain(["LeapMeta"]).filter_map(|r| index.get(r).copied()).collect();
+    while let Some(i) = todo.pop() {
+        if std::mem::replace(&mut seen[i], true) { continue; }
+        let imports = unsafe { ctor_get(modules[i].ir.root, lean_rt::region::module_data::IMPORTS) };
+        for k in 0..unsafe { array_size(imports) } {
+            let m = name_string(unsafe { ctor_get(array_get(imports, k), 0) });
+            if let Some(&j) = index.get(&m) { todo.push(j); }
+        }
+    }
+    seen
+}
+
 pub fn set_build_imports(names: &[String], build_modules: &[String], dependencies: Vec<(String, DependencyImage)>, stage0: bool) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
     STAGE0.set(stage0);
@@ -4868,6 +5007,7 @@ impl<C: Core> Elab<C> {
 
     /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
     fn add_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
+        if self.realization_depth > 0 { return; }
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
         if file_build() {
             self.m.log_entry(&rec);
@@ -4903,9 +5043,23 @@ impl<C: Core> Elab<C> {
             .map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
+    /// The module's dependencies from its checked environment, including committed async branches.
+    pub(crate) fn extra_mod_uses_for_export(&mut self) -> R<Vec<(crate::name::Name, bool, bool)>> {
+        if !file_build() {
+            return Ok(self.m.extra_mod_uses());
+        }
+        let mut meta = Meta::enter(self).expect("a file's extra module uses have a Lean extension state");
+        let rt = &mut meta.rt;
+        extra_mod_uses_environment(rt).and_then(|env| {
+            let f = rt.host.fns.extra_mod_uses_in_sync;
+            let out = env::State(rt.call_borrowing(f, &[env.0 as u64])? as O);
+            Ok(extra_mod_use_triples(rt, out.0))
+        }).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
     /// Lean's `recordIndirectModUse kind decl`: attribute `kind` the module gave `decl` of another module, recorded once.
     pub(in crate::elab) fn record_indirect_mod_use(&mut self, kind: String, decl: crate::name::Name) {
-        if self.m.has_indirect_mod_use(decl, &kind) {
+        if self.realization_depth > 0 || self.m.has_indirect_mod_use(decl, &kind) {
             return;
         }
         let rec = crate::record::Record::IndirectModUse { name: decl, kind };

@@ -38,7 +38,7 @@ pub fn main(args: &[String]) -> i32 {
             let plan = ws.plan(&targets);
             let modules = plan_modules(&plan);
             let out = ws.build(&plan, &modules);
-            let failed = report(&ws, &plan, &out);
+            let failed = report(&ws, &plan, &out, Log::Build);
             if !failed {
                 for exe in plan.targets.iter().filter_map(|t| t.exe.as_ref()) {
                     ws.launcher(exe);
@@ -50,7 +50,7 @@ pub fn main(args: &[String]) -> i32 {
             let plan = ws.plan(std::slice::from_ref(name));
             let Some(exe) = plan.targets[0].exe.as_ref() else { fail(&format!("`{name}` is not an executable")) };
             let out = ws.build(&plan, &[exe.root.clone()]);
-            if report(&ws, &plan, &out) { return 1; }
+            if report(&ws, &plan, &out, Log::Other) { return 1; }
             ws.launcher(exe);
             crate::launch::run_program(&ws.dir.join(&exe.file), rest)
         }
@@ -58,7 +58,7 @@ pub fn main(args: &[String]) -> i32 {
             let module = module_of(Path::new(file));
             let plan = ws.plan(std::slice::from_ref(&module));
             let out = ws.build(&plan, &[module]);
-            if report(&ws, &plan, &out) { 1 } else { 0 }
+            if report(&ws, &plan, &out, Log::Other) { 1 } else { 0 }
         }
         _ => fail("expected `build [TARGET…]`, `exe NAME [ARG…]` or `lean FILE`"),
     }
@@ -69,11 +69,13 @@ fn toolchain_name() -> String {
     TOOLCHAIN.replace(':', "---").replace('/', "--")
 }
 
-/// The toolchain's base dependency set, installed for leap: `~/.cache/leap/toolchains/NAME`, NAME [`toolchain_name`].
+/// The toolchain's base dependency set, installed for leap: `~/.cache/leap/toolchains/NAME`, NAME [`toolchain_name`],
+/// resolved once (the installation may be a link to a published set), so that what this command and the processes it
+/// starts read stays that set while the installation is relinked.
 pub(crate) fn toolchain_set() -> PathBuf {
     let base = crate::elab::lean_meta::cache_dir().join("toolchains").join(toolchain_name());
     if !base.join("modules.txt").is_file() { fail(&format!("no base dependency set for {TOOLCHAIN} at {}", base.display())); }
-    base
+    std::fs::canonicalize(&base).unwrap_or_else(|e| fail(&format!("{}: {e}", base.display())))
 }
 
 /// Make the toolchain set `set` the one every build and program this process starts runs on (`LEAP_TOOLCHAIN`): its
@@ -149,7 +151,7 @@ impl Workspace {
     }
 
     /// The build of `modules` in `.lake/leap/build`, made afresh, its log in `.lake/leap/build.log`, and the workspace's
-    /// set of what it built.
+    /// set of what it and the earlier builds built ([`Workspace::with_earlier`]).
     fn build(&self, plan: &Plan, modules: &[String]) -> PathBuf {
         let out = self.state.join("build");
         // A build's directory holds that build's outputs alone: what carries over between builds is the user's cache.
@@ -158,11 +160,45 @@ impl Workspace {
         let mut build = Command::new(std::env::current_exe().expect("this executable"));
         build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(&base).arg(&out).args(modules);
         quiet_build(build.current_dir(&self.dir).stdin(Stdio::null()), &out, &self.state.join("build.log"));
-        let built = built_modules(&out);
+        let base_set = crate::build::deps::DependencySet::load(&base);
+        let modules = self.with_earlier(&base_set, &out, built_modules(&out));
         if self.set().exists() { std::fs::remove_dir_all(self.set()).expect("remove the workspace's earlier set"); }
-        crate::build::deps::DependencySet::write(&self.set(), &crate::build::deps::DependencySet::load(&base),
-            &out.join("artifacts"), &built, &base.join("head.jsonl"));
+        crate::build::deps::DependencySet::write(&self.set(), &base_set, &out.join("artifacts"), &modules, &base.join("head.jsonl"));
         out
+    }
+
+    /// `built`, the modules the build in `out` made, then those of the workspace's earlier set that it did not make and
+    /// that are still over `base` with the same artifacts of their imports, each linked into `out`'s artifacts: a
+    /// module built before stays importable, as the `.olean` files of Lake's earlier builds do.
+    fn with_earlier(&self, base: &crate::build::deps::DependencySet, out: &Path, built: Vec<(String, crate::artifact::Hash)>)
+        -> Vec<(String, crate::artifact::Hash)>
+    {
+        let set = self.set();
+        if !set.join("modules.txt").is_file() { return built; }
+        let earlier = crate::build::deps::DependencySet::load(&set);
+        let n = base.modules.len();
+        if earlier.modules.len() < n || earlier.modules[..n].iter().zip(&base.modules).any(|(a, b)| a.hash != b.hash) {
+            return built;
+        }
+        let key = base.key();
+        let store = out.join("artifacts");
+        let mut hashes: rustc_hash::FxHashMap<String, crate::artifact::Hash> = built.iter().cloned().collect();
+        let mut modules = built;
+        // In the earlier set's build order, an import order: a module's imports are decided before it.
+        for m in &earlier.modules[n..] {
+            if m.header.base != key || hashes.contains_key(&m.header.module) { continue; }
+            let manifest = crate::artifact::Artifact::map(&m.path, &m.hash).and_then(|a| a.manifest())
+                .unwrap_or_else(|e| fail(&format!("{}: {e}", set.display())));
+            if !manifest.iter().all(|i| i.module == m.header.module || hashes.get(&i.module) == Some(&i.hash)) { continue; }
+            let to = crate::artifact::path(&store, &m.hash);
+            if !to.exists() {
+                std::fs::hard_link(&m.path, &to).or_else(|_| std::fs::copy(&m.path, &to).map(drop))
+                    .unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
+            }
+            hashes.insert(m.header.module.clone(), m.hash);
+            modules.push((m.header.module.clone(), m.hash));
+        }
+        modules
     }
 
     /// The set of the plan's modules outside the root package, the workspace's dependencies, over the base set, once
@@ -197,7 +233,7 @@ impl Workspace {
         Some(dir)
     }
 
-    /// The workspace's set: the base set and the modules the last build built.
+    /// The workspace's set: the base set and the workspace's modules built so far.
     fn set(&self) -> PathBuf {
         self.state.join("set")
     }
@@ -214,9 +250,16 @@ impl Workspace {
     }
 }
 
-/// Print the build's progress and messages as Lake does (`✔ [i/n] Built M`, `⚠` with its messages, `✖ [i/n] Building
-/// M` and its errors, `SEVERITY: FILE:LINE:COL: TEXT`), then its outcome: whether a module failed.
-fn report(ws: &Workspace, plan: &Plan, out: &Path) -> bool {
+/// Where a command's build log goes, as Lake's `mkBuildConfig` sends it: `lake build`'s to standard output, ending
+/// with its success line; the others' (`lake exe`, `lake lean`) to standard error, without it.
+#[derive(Clone, Copy, PartialEq)]
+enum Log { Build, Other }
+
+/// Write the build's progress and messages as Lake does (`✔ [i/n] Built M`, `⚠` with its messages, `✖ [i/n] Building
+/// M` and its errors, `SEVERITY: FILE:LINE:COL: TEXT`) to `log`'s stream, then its outcome: whether a module failed.
+fn report(ws: &Workspace, plan: &Plan, out: &Path, log: Log) -> bool {
+    use std::io::Write;
+    let mut w: Box<dyn Write> = match log { Log::Build => Box::new(std::io::stdout().lock()), Log::Other => Box::new(std::io::stderr().lock()) };
     let rows: Vec<serde_json::Value> = std::fs::read_to_string(out.join("status.jsonl")).expect("the build's status").lines()
         .map(|l| serde_json::from_str(l).expect("a status row")).collect();
     let files: rustc_hash::FxHashMap<&str, &Path> = plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
@@ -228,23 +271,24 @@ fn report(ws: &Workspace, plan: &Plan, out: &Path) -> bool {
         let messages = std::fs::read_to_string(out.join(format!("{m}.messages"))).unwrap_or_default();
         let lines = lake_messages(&messages, &file);
         let error = lines.iter().any(|(severity, _)| *severity == "error");
-        match row["status"].as_str() {
-            Some("built") if !error => println!("{} {progress} Built {m}", if lines.is_empty() { '✔' } else { '⚠' }),
+        let written = match row["status"].as_str() {
+            Some("built") if !error => writeln!(w, "{} {progress} Built {m}", if lines.is_empty() { '✔' } else { '⚠' }),
             Some("blocked") => continue,
-            _ => { println!("✖ {progress} Building {m}"); failed.push(m.to_owned()); }
-        }
-        for (_, line) in &lines { println!("{line}"); }
+            _ => { failed.push(m.to_owned()); writeln!(w, "✖ {progress} Building {m}") }
+        };
+        written.expect("write the build's log");
+        for (_, line) in &lines { writeln!(w, "{line}").expect("write the build's log"); }
         if row["status"] == "failed" && lines.iter().all(|(severity, _)| *severity != "error") {
-            println!("error: {m}: {}", row["reason"].as_str().unwrap_or("failed"));
+            writeln!(w, "error: {m}: {}", row["reason"].as_str().unwrap_or("failed")).expect("write the build's log");
         }
     }
     if failed.is_empty() {
-        println!("Build completed successfully.");
+        if log == Log::Build { writeln!(w, "Build completed successfully.").expect("write the build's log"); }
         return false;
     }
-    println!("Some required targets logged failures:");
-    for m in &failed { println!("- {m}"); }
-    println!("error: build failed");
+    writeln!(w, "Some required targets logged failures:").expect("write the build's log");
+    for m in &failed { writeln!(w, "- {m}").expect("write the build's log"); }
+    writeln!(w, "error: build failed").expect("write the build's log");
     true
 }
 

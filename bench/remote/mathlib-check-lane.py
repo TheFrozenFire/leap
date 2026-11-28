@@ -13,7 +13,7 @@ SHA's bench/remote and bench/file-build over the probed commit's tree, up to SPL
 slots (OUT/bisect/SHORT). OUT/culprits.txt names each culprit, its branch, the landing it came in through and its
 regressed modules; OUT/finished marks the end, and the dashboard is collected again. watch-main.sh runs it for the
 newest main head when the previous check has finished."""
-import json, os, subprocess, sys, tempfile, time
+import json, os, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -39,11 +39,24 @@ def git(*a):
     return subprocess.run(['git', '-C', str(REPO), *a], capture_output=True, text=True, check=True).stdout.strip()
 
 
+# The checkouts the lane's checks run in, which a stop removes (stop).
+CHECKOUTS = set()
+
+
+def stop(*_):
+    """SIGTERM (the unit's time limit, a manual stop): remove the checks' checkouts and end. The unit's stop signals its
+    remote-run jobs itself, which ends their leases."""
+    for wt in list(CHECKOUTS):
+        subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', wt])
+    os._exit(143)
+
+
 def check(sha, lane, modules, out, deps):
     """Statuses (module: row) of MODULES' build at SHA with LANE's bench/remote and bench/file-build, in OUT: on the
     deps VM when DEPS (an xlarge job), else in a large VM's slot (remote-run's default)."""
     with tempfile.TemporaryDirectory(prefix='mathlib-check.') as wt:
         subprocess.run(['git', '-C', str(REPO), 'worktree', 'add', '-q', '--detach', wt, sha], check=True)
+        CHECKOUTS.add(wt)
         try:
             subprocess.run(['git', '-C', wt, 'restore', f'--source={lane}', '--', 'bench/remote', 'bench/file-build'],
                            check=True)
@@ -55,10 +68,23 @@ def check(sha, lane, modules, out, deps):
                 env['REMOTE_SHARED_GENERATION'] = subprocess.run(
                     ['bash', '-c', f'source {REMOTE}/lib.sh && shared_generation_for {sha}'],
                     capture_output=True, text=True, check=True).stdout.strip()
-            subprocess.run([str(Path(wt) / 'bench/remote/remote-run'), 'bench/remote/mathlib-check.sh', str(out), *modules],
-                           cwd=wt, env=env, stdout=subprocess.DEVNULL)
+            # The full check takes about 35 minutes; one that has not ended in 90 (a VM it cannot lease, a stuck build) is
+            # reported as such (main), so that the next head is checked rather than this one waited for.
+            job = subprocess.Popen([str(Path(wt) / 'bench/remote/remote-run'), 'bench/remote/mathlib-check.sh', str(out), *modules],
+                                   cwd=wt, env=env, stdout=subprocess.DEVNULL, start_new_session=True)
+            try:
+                job.wait(timeout=5400 if deps else 3600)
+            except subprocess.TimeoutExpired:
+                # remote-run and its followers (their slot's lock, which holds the lease) go together.
+                os.killpg(job.pid, signal.SIGTERM)
+                try:
+                    job.wait(timeout=120)
+                except subprocess.TimeoutExpired:
+                    os.killpg(job.pid, signal.SIGKILL)
+                    job.wait()
         finally:
             subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', wt])
+            CHECKOUTS.discard(wt)
     path = out / 'status.jsonl'
     return {r['module']: r for r in map(json.loads, path.read_text().splitlines())} if path.is_file() else {}
 
@@ -149,6 +175,7 @@ def previous(sha, out):
 
 
 def main():
+    signal.signal(signal.SIGTERM, stop)
     sha = git('rev-parse', '--verify', sys.argv[1] + '^{commit}')
     out = BASE / f"{time.strftime('%m%d-%H%M')}-{sha[:9]}"
     out.mkdir(parents=True)
@@ -161,7 +188,8 @@ def main():
     lines = []
     prev = previous(sha, out)
     if not now:
-        lines.append(f'the check did not build (see {out}/core/log and {out}/mathlib/log)')
+        lines.append(f'the check did not build or did not end in 90 minutes (see {out}/core/log, {out}/mathlib/log and '
+                     f'journalctl --user -u mathlib-check)')
     elif prev is None:
         lines.append('no earlier check to compare with')
     else:

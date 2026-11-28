@@ -2,7 +2,7 @@
 """collect.py: publish the progress dashboard from the validation, dependency, Mathlib check, Lean test suite, and
 Kernel Arena lanes under ~/code/leap-scratch, along with the kernel proof history and agent productivity.
 Append finished records to ~/sites/leap/data/history.ndjson and publish the page and its data in ~/sites/leap/current.
-The current spend reports and three-round memory summaries are read on each collection."""
+The current spend reports are read on each collection."""
 import fcntl, json, re, statistics, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -82,8 +82,8 @@ def files_board(out):
             'geomean': number(speed.get('geomean of stock over ours', {}).get(p, '')),
             'span': number(speed.get('8-core span (G)', {}).get(p, '')),
             'stockSpan': number(speed.get('stock 8-core span (G)', {}).get(p, '')),
-            'peakPss': number(memory.get('leap peak PSS', {}).get(p, '')),
-            'stockPeakPss': number(memory.get('stock lake build peak PSS', {}).get(p, '')),
+            'peakMemory': number(memory.get('leap peak memory', {}).get(p, '')),
+            'stockPeakMemory': number(memory.get('stock lake build peak memory', {}).get(p, '')),
         }
         result[p] = {k: v for k, v in r.items() if v is not None}
     cycles(out, result)
@@ -175,14 +175,14 @@ def guards(out, sha):
                 modules[m] = [sum(row['instructions'][k] for k in STAGES), stock[m]]
         r = {'modules': modules}
         memory = json.loads(text(d / 'memory.json') or '{}')
-        for k in ('peakCgroup', 'peakPss'):
-            if type(memory.get(k)) is int:
-                r[k] = memory[k]
+        if type(memory.get('peakMemory')) is int:
+            r['peakMemory'] = memory['peakMemory']
         if (d / 'trace.jsonl').is_file():
             r['span'] = span.span(span.read(d / 'trace.jsonl'))
         stock_memory = json.loads(text(SCRATCH / 'baseline-run/guard-memory' / f'{p}.json') or '{}')
         if sorted(stock_memory.get('targets', [])) == sorted(targets.get(p, ())):
-            r.update((f'stock{k[0].upper()}{k[1:]}', stock_memory[k]) for k in ('peakCgroup', 'peakPss') if k in stock_memory)
+            if 'peakMemory' in stock_memory:
+                r['stockPeakMemory'] = stock_memory['peakMemory']
         result[p] = r
     return result
 
@@ -283,16 +283,6 @@ def mathlib_check(out):
     return {'source': 'mathlib-check', 'run': out.name, 'time': iso(out / 'finished'),
             'revision': text(out / 'revision').strip(), 'ours': ours, 'total': len(rows),
             'culprits': text(out / 'culprits.txt').strip()}
-
-
-def memory_three_round():
-    """Paired peak PSS medians in GiB, indexed by the measured commit."""
-    for path in sorted((SCRATCH / 'memory-three-round').glob('*.json')):
-        r = json.loads(path.read_text())
-        when = commit_time(r['revision'])
-        if when and r['project'] in PROJECTS:
-            yield {**{k: r[k] for k in ('revision', 'project', 'measured', 'machine', 'note')}, 'time': when,
-                   'ours': r['ours']['medianGiB'], 'stock': r['stock']['medianGiB']}
 
 
 def daily_spend():
@@ -549,7 +539,6 @@ def main():
                 ('validate', 'deps', 'lean-core', 'mathlib-check', 'tests', 'wall', 'e2e', 'kernel', 'arena', 'leaderboard', 'agents')}
         # Steps in a series that a change of what is measured made, not a change of speed (steps.json).
         data['steps'] = json.loads((HERE / 'steps.json').read_text())
-        data['memory-three-round'] = list(memory_three_round())
         data['spend'] = list(daily_spend())
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())

@@ -13,7 +13,7 @@ use std::hash::BuildHasher;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct FunctionIndex {
     slots: Vec<u32>,
     id_mask: u32,
@@ -21,11 +21,15 @@ pub(crate) struct FunctionIndex {
 
 impl FunctionIndex {
     pub(crate) fn new<H: Host>(fns: &Functions<H>) -> Self {
-        let len = u32::try_from(fns.len()).expect("IR function count");
+        Self::new_prefix(fns, fns.len())
+    }
+
+    pub(crate) fn new_prefix<H: Host>(fns: &Functions<H>, count: usize) -> Self {
+        let len = u32::try_from(count).expect("IR function count");
         let id_mask = u32::MAX >> len.leading_zeros().min(31);
-        let capacity = (fns.len() + fns.len() / 2 + 1).next_power_of_two();
+        let capacity = (count + count / 2 + 1).next_power_of_two();
         let mut slots = vec![0; capacity];
-        for (id, fun) in fns.iter().enumerate() {
+        for (id, fun) in fns.iter().take(count).enumerate() {
             let hash = FxBuildHasher.hash_one(NameKey(fun.name));
             let mut i = hash as usize & (capacity - 1);
             while slots[i] != 0 { i = (i + 1) & (capacity - 1); }
@@ -33,6 +37,8 @@ impl FunctionIndex {
         }
         Self { slots, id_mask }
     }
+
+    pub(crate) fn is_empty(&self) -> bool { self.slots.is_empty() }
 
     #[inline]
     pub(crate) fn find<H: Host>(&self, name: O, fns: &Functions<H>) -> Option<u32> {
@@ -109,6 +115,7 @@ struct Directory {
     names: FunctionIndex,
     inits: FxHashMap<u32, u32>,
     init_order: Vec<u32>,
+    init_origins: Vec<(usize, bool)>,
     reduced: FxHashMap<u32, u32>,
     exported: FxHashMap<u32, u32>,
 }
@@ -167,6 +174,7 @@ impl Cache {
         rt.imported_names = dir.names;
         rt.inits = dir.inits;
         rt.init_order = dir.init_order;
+        rt.init_origins = dir.init_origins;
         rt.reduced_original = dir.reduced;
         rt.exported_original = dir.exported;
         Ok(true)
@@ -185,7 +193,7 @@ impl Cache {
             return Err(Error::Format("imported IR function outside its compacted images".into()));
         };
         let dir = Directory { rows, names: FunctionIndex::new(&rt.fns), inits: rt.inits.clone(),
-            init_order: rt.init_order.clone(), reduced: rt.reduced_original.clone(),
+            init_order: rt.init_order.clone(), init_origins: rt.init_origins.clone(), reduced: rt.reduced_original.clone(),
             exported: rt.exported_original.clone() };
         let payload = bincode::serialize(&dir).expect("serialize imported IR directory");
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
