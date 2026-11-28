@@ -1515,7 +1515,10 @@ impl<C: Core> Elab<C> {
         } else {
             exported
         };
-        self.with_ref(&view_ref, |me| {
+        // The constructions run after `mkInductiveDecl` exits the local context of the headers and constructors.
+        let constructor_lctx = self.m.lctx();
+        self.m.set_lctx(section_lctx);
+        let constructions = self.with_ref(&view_ref, |me| {
             me.add_constructions(&types, constructions_export, exported)?;
             if !coinductive && !class {
                 me.add_size_of_instances(name, constructions_export, exported)?;
@@ -1525,7 +1528,9 @@ impl<C: Core> Elab<C> {
                 }
             }
             Ok(())
-        })?;
+        });
+        self.m.set_lctx(constructor_lctx);
+        constructions?;
         let realization_names = block.iter().filter_map(|c| match &c.kind {
             crate::env::Kind::Induct { ctors, .. } => {
                 let ctors = if coinductive { &[] } else { ctors.as_slice() };

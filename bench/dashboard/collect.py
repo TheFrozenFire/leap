@@ -11,6 +11,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import span
 closure_board = __import__('closure-board')
+sys.path.insert(0, str(HERE))
+import velocity
 
 HOME = Path.home()
 SCRATCH = HOME / 'code/leap-scratch'
@@ -551,6 +553,7 @@ def main():
         data['steps'] = json.loads((HERE / 'steps.json').read_text())
         data['spend'] = list(daily_spend())
         data['leanTestsLane'] = lean_tests_lane()
+        data['velocity'] = velocity.velocity()
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
 
