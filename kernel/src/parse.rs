@@ -1675,6 +1675,15 @@ impl Input {
         }
         let batch = self.pending_batch.take();
         let Some((err_idx, mut err, panicked)) = earliest else {
+            if let Some(batch) = batch {
+                assert!(
+                    batch
+                        .verified
+                        .iter()
+                        .all(|v| v.load(std::sync::atomic::Ordering::Relaxed) != 0),
+                    "accepted batch with unverified declaration"
+                );
+            }
             return Ok(());
         };
         if !panicked
@@ -2059,7 +2068,7 @@ fn kahn_lifo_order(
             }
         }
     }
-    debug_assert_eq!(order.len(), n);
+    assert_eq!(order.len(), n, "dependency order must include every job");
     order
 }
 
@@ -2827,12 +2836,27 @@ mod tests {
         with_dup.push_str(
             "{\"def\":{\"name\":1,\"levelParams\":[],\"type\":1,\"value\":0,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[1]}}\n",
         );
-        let error = input_with(1).read(with_dup.as_bytes(), None).unwrap_err().to_string();
+        let err = input_with(1).read(with_dup.as_bytes(), None).unwrap_err();
+        assert_eq!(crate::verified_driver::status(Some(&err)), 1);
+        let error = err.to_string();
         assert!(error.starts_with("Bad: "), "expected earlier type error for Bad, got: {error}");
 
-        let mut with_parse = prefix;
+        let mut with_parse = prefix.clone();
         with_parse.push_str("{not valid json\n");
-        let error = input_with(1).read(with_parse.as_bytes(), None).unwrap_err().to_string();
+        let err = input_with(1).read(with_parse.as_bytes(), None).unwrap_err();
+        assert_eq!(crate::verified_driver::status(Some(&err)), 1);
+        let error = err.to_string();
+        assert!(error.starts_with("Bad: "), "expected earlier type error for Bad, got: {error}");
+
+        // Exit code preservation: earlier exit-code-1 type error beats a later exit-code-2 decline (unsafe inductive).
+        let mut with_decline = prefix;
+        with_decline.push_str(
+            "{\"in\":99999,\"str\":{\"pre\":0,\"str\":\"UnsafeInd\"}}\n\
+             {\"inductive\":{\"types\":[{\"name\":99999,\"levelParams\":[],\"type\":0,\"numParams\":0,\"numIndices\":0,\"all\":[99999],\"ctors\":[],\"numNested\":0,\"isRec\":false,\"isReflexive\":false,\"isUnsafe\":true}],\"ctors\":[],\"recs\":[]}}\n",
+        );
+        let err = input_with(1).read(with_decline.as_bytes(), None).unwrap_err();
+        assert_eq!(crate::verified_driver::status(Some(&err)), 1);
+        let error = err.to_string();
         assert!(error.starts_with("Bad: "), "expected earlier type error for Bad, got: {error}");
     }
 }

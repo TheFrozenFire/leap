@@ -449,6 +449,7 @@ impl Environment {
         Ok(())
     }
     pub(crate) fn replace_view_declaration(&mut self, d: Arc<Decl>) {
+        self.checking_cache = None;
         Arc::get_mut(&mut self.decls).expect("shared module environment").insert(d.name, d);
     }
 }
@@ -711,6 +712,27 @@ mod tests {
             .unwrap();
         assert!(snap2.checking_cache().is_none());
         assert!(snap2.contains_decl(a) && snap2.contains_decl(b));
+
+        // `replace_view_declaration` inside a transaction and rollback keep snapshots consistent.
+        let cp = env.begin_transaction().unwrap();
+        let replaced = Arc::new(Decl {
+            name: a,
+            params: vec![],
+            ty: 0,
+            kind: Kind::Opaque,
+            unsafe_: true,
+            partial: false,
+            identity: None,
+        });
+        env.replace_view_declaration(replaced);
+        let snap_tx = env.snapshot_for_checking();
+        assert!(snap_tx.get(a).unwrap().unsafe_);
+        assert!(matches!(snap_tx.get(a).unwrap().kind, Kind::Opaque));
+        drop(snap_tx);
+        env.rollback_transaction(cp);
+        let snap_rb = env.snapshot_for_checking();
+        assert!(!snap_rb.get(a).unwrap().unsafe_);
+        assert!(matches!(snap_rb.get(a).unwrap().kind, Kind::Axiom));
     }
 }
 
