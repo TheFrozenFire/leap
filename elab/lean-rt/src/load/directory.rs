@@ -115,6 +115,7 @@ struct Directory {
     names: FunctionIndex,
     inits: FxHashMap<u32, u32>,
     init_order: Vec<u32>,
+    init_origins: Vec<(usize, bool)>,
     reduced: FxHashMap<u32, u32>,
     exported: FxHashMap<u32, u32>,
 }
@@ -173,6 +174,7 @@ impl Cache {
         rt.imported_names = dir.names;
         rt.inits = dir.inits;
         rt.init_order = dir.init_order;
+        rt.init_origins = dir.init_origins;
         rt.reduced_original = dir.reduced;
         rt.exported_original = dir.exported;
         Ok(true)
@@ -191,7 +193,7 @@ impl Cache {
             return Err(Error::Format("imported IR function outside its compacted images".into()));
         };
         let dir = Directory { rows, names: FunctionIndex::new(&rt.fns), inits: rt.inits.clone(),
-            init_order: rt.init_order.clone(), reduced: rt.reduced_original.clone(),
+            init_order: rt.init_order.clone(), init_origins: rt.init_origins.clone(), reduced: rt.reduced_original.clone(),
             exported: rt.exported_original.clone() };
         let payload = bincode::serialize(&dir).expect("serialize imported IR directory");
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

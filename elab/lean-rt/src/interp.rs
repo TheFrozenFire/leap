@@ -819,6 +819,10 @@ pub struct Rt<H: Host> {
     /// The declarations with initializers (`IO Unit` ones and those giving a declaration's value), in the order stock
     /// Lean runs them.
     pub init_order: Vec<u32>,
+    /// Where each of the imported initializers [`crate::load::load`] listed in `init_order` comes from, in its order:
+    /// its image's index and whether it is a regular `[init]` (not `[builtin_init]`). The host takes it with the
+    /// order, to run the initializers of the images a program imports and keep the others for an import at run time.
+    pub init_origins: Vec<(usize, bool)>,
     /// Open files and child processes.
     pub io: crate::prims::io::Io,
     /// The task manager.
@@ -841,7 +845,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
     }
 
     /// Share the immutable import directory with a runtime loaded from the same images.
@@ -915,6 +919,7 @@ impl<H: Host> Rt<H> {
             };
         }
         self.init_order.clear();
+        self.init_origins.clear();
     }
 
     #[inline]
@@ -1644,27 +1649,11 @@ impl<H: Host> Rt<H> {
     pub fn run_inits(&mut self) -> Vec<String> {
         let mut failed = Vec::new();
         for f in std::mem::take(&mut self.init_order) {
-            if self.inits.contains_key(&f) {
-                match self.constant(f) {
-                    Ok(v) => {
-                        // The constant table keeps its own lifetime; initialization returns an owned token.
-                        if self.fns[f as usize].head.as_ref().unwrap().ret.is_obj() { dec(v as O); }
-                    }
-                    Err(Trap(t)) => {
-                        self.trapped_frames.clear();
-                        failed.push(format!("{}: {t}", self.name_of(f)));
-                    }
-                }
-                continue;
-            }
-            self.initializing += 1;
-            let r = self.call(f, &[bx(0) as u64]);
-            self.initializing -= 1;
-            match r {
-                Ok(v) if unsafe { tag(v as O) } == 0 => dec(v as O),
-                Ok(v) => {
-                    dec(v as O);
-                    failed.push(self.name_of(f));
+            match self.run_init(f) {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    failed.push(format!("{}: {}", self.name_of(f), Self::io_error_text(e)));
+                    dec(e);
                 }
                 Err(Trap(t)) => {
                     self.trapped_frames.clear();
@@ -1675,11 +1664,49 @@ impl<H: Host> Rt<H> {
         failed
     }
 
+    /// Run initializer `f` of the image order (`init_order`'s entries): a declaration's initializer, whose value the
+    /// declaration then holds, or an `IO Unit` one. `Err`: the `IO.Error` it threw, owned.
+    pub fn run_init(&mut self, f: u32) -> R<Result<(), O>> {
+        if self.inits.contains_key(&f) {
+            return Ok(self.initialized_constant(f)?.map(|v| {
+                // The constant table keeps its own lifetime; initialization returns an owned token.
+                if self.fns[f as usize].head.as_ref().unwrap().ret.is_obj() { dec(v as O); }
+            }));
+        }
+        self.initializing += 1;
+        let r = self.call(f, &[bx(0) as u64]);
+        self.initializing -= 1;
+        let v = r? as O;
+        // `EST.Out.ok ()` or `EST.Out.error e`.
+        unsafe {
+            if tag(v) == 0 {
+                dec(v);
+                return Ok(Ok(()));
+            }
+            let e = ctor_get(v, 0);
+            inc(e);
+            dec(v);
+            Ok(Err(e))
+        }
+    }
+
     /// The value of a nullary declaration: its initializer's result, or its body's, computed once.
     fn constant(&mut self, f: u32) -> R<u64> {
+        match self.initialized_constant(f)? {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                let msg = Self::io_error_text(e);
+                dec(e);
+                trap(format!("initializer of {} failed: {msg}", self.name_of(f)))
+            }
+        }
+    }
+
+    /// [`Rt::constant`], with the `IO.Error` its initializer threw, owned, as `Err`.
+    fn initialized_constant(&mut self, f: u32) -> R<Result<u64, O>> {
         match self.entry[f as usize] {
-            Entry::Const(v) => return Ok(v),
-            Entry::ConstShared(v) => { inc(v as O); return Ok(v); }
+            Entry::Const(v) => return Ok(Ok(v)),
+            Entry::ConstShared(v) => { inc(v as O); return Ok(Ok(v)); }
             _ => {}
         }
         let mut v = if let Some(&init) = self.inits.get(&f) {
@@ -1691,8 +1718,9 @@ impl<H: Host> Rt<H> {
             unsafe {
                 if tag(r) != 0 {
                     let e = ctor_get(r, 0);
-                    let msg = if !is_scalar(e) && ctor_num_objs(e) > 0 && !is_scalar(ctor_get(e, 0)) && tag(ctor_get(e, 0)) == STRING { str_ref(ctor_get(e, 0)).to_string() } else { String::new() };
-                    return trap(format!("initializer of {} failed: {msg}", self.name_of(f)));
+                    inc(e);
+                    dec(r);
+                    return Ok(Err(e));
                 }
                 let a = ctor_get(r, 0);
                 inc(a);
@@ -1728,7 +1756,18 @@ impl<H: Host> Rt<H> {
         } else {
             Entry::Const(v)
         };
-        Ok(v)
+        Ok(Ok(v))
+    }
+
+    /// The message of `IO.Error` `e` (borrowed) whose first field is a string, as `userError`'s; empty otherwise.
+    fn io_error_text(e: O) -> String {
+        unsafe {
+            if !is_scalar(e) && ctor_num_objs(e) > 0 && !is_scalar(ctor_get(e, 0)) && tag(ctor_get(e, 0)) == STRING {
+                str_ref(ctor_get(e, 0)).to_string()
+            } else {
+                String::new()
+            }
+        }
     }
 
     /// Call `g` from the frame at `fp` with arguments `a`: an IR function directly in a new frame, anything else
@@ -4244,6 +4283,32 @@ mod tests {
         assert_eq!(result, value);
         dec(result);
         assert_eq!(unsafe { ref_count(value) }, -1);
+    }
+
+    /// The `IO.Error` an initializer throws, an `IO Unit` one's or a declaration's, is what `run_init` returns, and the
+    /// declaration stays uninitialized.
+    #[test]
+    fn initializer_error_is_returned() {
+        let mut rt = Rt::new(TestHost);
+        let throwing = |rt: &mut Rt<TestHost>, name: &str| {
+            let e = unsafe { alloc_ctor(18, 0, 0) };
+            let out = unsafe { let o = alloc_ctor(1, 1, 0); ctor_set(o, 0, e); o };
+            let f = ir(rt, name, 1, vec![Op::ValRet { v: out as u64 }], vec![]);
+            rt.fns[f as usize].head.as_mut().unwrap().ret = Ty::Object;
+            (f, e)
+        };
+        let (action, e) = throwing(&mut rt, "throwing_action");
+        assert_eq!(rt.run_init(action).unwrap(), Err(e));
+        dec(e);
+        let (initializer, e) = throwing(&mut rt, "throwing_initializer");
+        let constant = ir(&mut rt, "thrown_constant", 0, vec![Op::Unreachable], vec![]);
+        rt.fns[constant as usize].head.as_mut().unwrap().ret = Ty::Object;
+        rt.inits.insert(constant, initializer);
+        assert_eq!(rt.run_init(constant).unwrap(), Err(e));
+        dec(e);
+        assert!(!matches!(rt.entry[constant as usize], Entry::Const(_) | Entry::ConstShared(_)));
+        assert!(rt.frames.is_empty());
+        assert_eq!(rt.stack.top, 0);
     }
 
     #[test]

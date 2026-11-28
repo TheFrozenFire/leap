@@ -326,6 +326,10 @@ pub struct MetaHost<C: Core> {
     native_lib: Option<std::path::PathBuf>,
     /// The modules the environment's library has code for but of another image (`LEAP_NATIVE_REPORT`).
     native_stale: Vec<String>,
+    /// The regular `[init]` initializers of each image a running program does not import, by image index: an
+    /// `importModules` with `loadExts` that reaches the image runs them (`env::run_initializers`), as Lean's
+    /// `runInitAttrs` does at import.
+    pending_inits: FxHashMap<usize, Vec<u32>>,
     /// Trace-free `FrameOptions` by scope options. The cache retains keys and values.
     frame_options: Vec<(O, O)>,
     /// `Leap.keptKeyedConfig` by configuration key, owned.
@@ -776,6 +780,9 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
     RECORDS.with(|r| r.replace(saved.records.clone()));
     let Some(m) = &mut entered else { return };
     env::restore_checkpoint(&mut m.rt.host.exts, saved.runtime.as_ref().map(|(view, _)| view));
+    if let Some(first) = removed.iter().map(|l| l.id as usize).min() {
+        env::rewind_versions(&mut m.rt.host.exts, first);
+    }
     env::retire_rolled_back(&mut m.rt.host.exts, removed);
     if let Some((_, Some((cell, env)))) = &saved.runtime
         && m.rt.host.core_state.get() == Some(*cell)
@@ -795,6 +802,9 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
 thread_local! {
     /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    /// A running program's static imports (`--run-main`), whose images' initializers run at start with the meta
+    /// layer's own (`LeapMeta`'s import closure); `None`: every image's, as a build runs them.
+    static PROGRAM_ROOTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
     /// The bootstrap compiler's runtime stage for a build of the toolchain.
     static STAGE0: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The file build's own modules, excluded from stock image extension entries even when loaded by `LeapMeta`.
@@ -1381,6 +1391,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         options_memo: FxHashMap::default(),
         native_lib: None,
         native_stale: Vec::new(),
+        pending_inits: FxHashMap::default(),
         frame_options: Vec::new(),
         keyed_configs: FxHashMap::default(),
         section_vars: None,
@@ -1592,6 +1603,18 @@ impl<C: Core> Meta<C> {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| std::env::current_exe().expect("the toolchain executable").display().to_string());
         if run_initializers {
+            // A running program runs the initializers of the images it imports; the regular ones of the others wait
+            // for an import at run time, and their builtin ones never run, as an executable's unlinked modules' do not.
+            let program = PROGRAM_ROOTS.with(|c| c.borrow().clone());
+            let runs = initialized_at_start(&rt.host.im, program.as_deref());
+            let origins = std::mem::take(&mut rt.init_origins);
+            if !origins.is_empty() {
+                assert_eq!(origins.len(), rt.init_order.len(), "an origin for each imported initializer");
+                let order = std::mem::take(&mut rt.init_order);
+                for (f, (image, regular)) in order.into_iter().zip(origins) {
+                    if runs[image] { rt.init_order.push(f); } else if regular { rt.host.pending_inits.entry(image).or_default().push(f); }
+                }
+            }
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
             let failed = rt.run_inits();
@@ -1601,7 +1624,7 @@ impl<C: Core> Meta<C> {
                     eprintln!("[init] failed: {f}");
                 }
             }
-            let initialized_modules: Vec<_> = rt.host.im.modules().iter().map(|m| {
+            let initialized_modules: Vec<_> = rt.host.im.modules().iter().enumerate().filter(|&(i, _)| runs[i]).map(|(_, m)| {
                 inc(m.name);
                 m.name
             }).collect();
@@ -2631,7 +2654,10 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
             rt.elab().m.set_server_level(module, server);
         })
         .and_then(|()| traces::begin_profile(rt))
-        .and_then(|()| env::run_initializers(rt, module))
+        .and_then(|()| match env::run_initializers(rt, module)? {
+            Ok(()) => Ok(()),
+            Err(e) => env::io_error_trap(rt, e, "the imports' initializers"),
+        })
         .and_then(|()| env::environment(rt, module))
         // The linters of the module's imports (`Leap.scopeLinters`).
         .and_then(|env| {
@@ -2889,6 +2915,32 @@ pub struct DependencyImage {
 /// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
 /// imports: entering a module whose view has them leaves their entries to the engine. The dependency set's modules
 /// the build made (`dependencies`) are images made from their artifacts; its stand-ins are stock's images.
+/// A running program's static imports (`--run-main`): the build maps its whole dependency set, since the program may
+/// import any of it at run time, but runs at start the initializers of these modules' import closure alone (with the
+/// meta layer's own).
+pub fn set_program_roots(modules: Vec<String>) {
+    PROGRAM_ROOTS.with(|c| *c.borrow_mut() = Some(modules));
+}
+
+/// Whether each image's initializers run at start: those of `roots`' import closure, `LeapMeta`'s among them, or every
+/// image's without roots.
+fn initialized_at_start(im: &lean_rt::images::Images, roots: Option<&[String]>) -> Vec<bool> {
+    let modules = im.modules();
+    let Some(roots) = roots else { return vec![true; modules.len()] };
+    let index: FxHashMap<String, usize> = modules.iter().enumerate().map(|(i, m)| (name_string(m.name), i)).collect();
+    let mut seen = vec![false; modules.len()];
+    let mut todo: Vec<usize> = roots.iter().map(String::as_str).chain(["LeapMeta"]).filter_map(|r| index.get(r).copied()).collect();
+    while let Some(i) = todo.pop() {
+        if std::mem::replace(&mut seen[i], true) { continue; }
+        let imports = unsafe { ctor_get(modules[i].ir.root, lean_rt::region::module_data::IMPORTS) };
+        for k in 0..unsafe { array_size(imports) } {
+            let m = name_string(unsafe { ctor_get(array_get(imports, k), 0) });
+            if let Some(&j) = index.get(&m) { todo.push(j); }
+        }
+    }
+    seen
+}
+
 pub fn set_build_imports(names: &[String], build_modules: &[String], dependencies: Vec<(String, DependencyImage)>, stage0: bool) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
     STAGE0.set(stage0);
