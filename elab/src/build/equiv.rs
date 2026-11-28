@@ -1144,7 +1144,7 @@ pub fn incompatibility(st: &Store, stock: &[Const], ours: &[Const], r: &Report, 
             };
             match form {
                 Exported::Absent => {}
-                Exported::Axiom => out.push(Const { kind: Kind::Axiom, ..c.clone() }),
+                Exported::Axiom => out.push(c.exported_axiom()),
                 Exported::AsIs => out.push(c.clone()),
             }
         }
