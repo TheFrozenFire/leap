@@ -64,10 +64,15 @@ def check(sha, lane, modules, out, deps):
             if deps:
                 env['REMOTE_TYPE'] = 'xlarge'
             else:
-                # A probe of an older commit reads the generation that commit read (kept a day, shared_gc).
-                env['REMOTE_SHARED_GENERATION'] = subprocess.run(
-                    ['bash', '-c', f'source {REMOTE}/lib.sh && shared_generation_for {sha}'],
-                    capture_output=True, text=True, check=True).stdout.strip()
+                # A probe of an older commit reads the generation that commit read (kept a day, shared_gc); one no kept
+                # generation serves is not built, and the bisection learns nothing from it, as from a commit that does
+                # not build.
+                generation = subprocess.run(['bash', '-c', f'source {REMOTE}/lib.sh && shared_generation_for {sha}'],
+                                            capture_output=True, text=True)
+                if generation.returncode != 0:
+                    print(generation.stderr.strip(), file=sys.stderr, flush=True)
+                    return {}
+                env['REMOTE_SHARED_GENERATION'] = generation.stdout.strip()
             # The full check takes about 35 minutes; one that has not ended in 90 (a VM it cannot lease, a stuck build) is
             # reported as such (main), so that the next head is checked rather than this one waited for.
             job = subprocess.Popen([str(Path(wt) / 'bench/remote/remote-run'), 'bench/remote/mathlib-check.sh', str(out), *modules],
