@@ -1,0 +1,924 @@
+/-
+Copyright (c) 2026 Jeremy Chen. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Jeremy Chen
+-/
+module
+
+public import Metalean.Checker.Fast.Level
+public import Metalean.Syntax.Env
+public import Metalean.Syntax.Structure
+public import Metalean.Level.Raw.Normalize
+import Metalean.Syntax.Substitution
+import Metalean.Typing.Env.Defs
+
+@[expose] public section
+
+namespace Metalean.Checker.Value
+
+open Metalean.Checker.Fast (FLevel)
+
+/-! ### Pure level checks and their soundness -/
+
+/-- Pure decidable equality check on universe levels at scope `ℓ`. -/
+def kLevelEq (ℓ : Nat) (l₁ l₂ : FLevel) : Bool :=
+  if l₁ == l₂ then true
+  else
+    match l₁.toRaw ℓ, l₂.toRaw ℓ with
+    | some r₁, some r₂ =>
+      r₁.normalize == r₂.normalize || decide ((⟦r₁⟧ : Level ℓ) = ⟦r₂⟧)
+    | _, _ => false
+
+/-- Pure decidable `≤` check on universe levels at scope `ℓ`. -/
+def kLevelLe (ℓ : Nat) (l₁ l₂ : FLevel) : Bool :=
+  match l₁.toRaw ℓ, l₂.toRaw ℓ with
+  | some r₁, some r₂ => decide ((⟦r₁⟧ : Level ℓ) ≤ ⟦r₂⟧)
+  | _, _ => false
+
+/-- Pure check that an array of universe levels matches pairwise at scope `ℓ`. -/
+def kLevelsEq (ℓ : Nat) (ls₁ ls₂ : Array FLevel) : Bool :=
+  ls₁.size == ls₂.size &&
+    (List.range ls₁.size).all fun i =>
+      kLevelEq ℓ (ls₁[i]?.getD .zero) (ls₂[i]?.getD .zero)
+
+theorem kLevelEq_sound {ℓ : Nat} {l₁ l₂ : FLevel} {r₁ r₂ : RawLevel ℓ}
+    (h : kLevelEq ℓ l₁ l₂ = true)
+    (h₁ : FLevel.Denotes l₁ r₁) (h₂ : FLevel.Denotes l₂ r₂) :
+    (⟦r₁⟧ : Level ℓ) = ⟦r₂⟧ := by
+  unfold kLevelEq at h
+  split at h
+  · rename_i heq
+    have heq' : l₁ = l₂ := beq_iff_eq.mp heq
+    subst heq'
+    rw [h₁.unique h₂]
+  · rw [FLevel.toRaw_eq_some_iff.mpr h₁, FLevel.toRaw_eq_some_iff.mpr h₂] at h
+    simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    rcases h with hn | hd
+    · exact Quotient.sound
+        ((RawLevel.normalize_equiv r₁).symm.trans (hn ▸ RawLevel.normalize_equiv r₂))
+    · exact hd
+
+theorem kLevelLe_sound {ℓ : Nat} {l₁ l₂ : FLevel} {r₁ r₂ : RawLevel ℓ}
+    (h : kLevelLe ℓ l₁ l₂ = true)
+    (h₁ : FLevel.Denotes l₁ r₁) (h₂ : FLevel.Denotes l₂ r₂) :
+    (⟦r₁⟧ : Level ℓ) ≤ ⟦r₂⟧ := by
+  unfold kLevelLe at h
+  rw [FLevel.toRaw_eq_some_iff.mpr h₁, FLevel.toRaw_eq_some_iff.mpr h₂] at h
+  simpa using h
+
+theorem kLevelsEq_sound {ℓ m : Nat} {ls₁ ls₂ : Array FLevel}
+    {rs₁ rs₂ : Fin m → RawLevel ℓ}
+    (h : kLevelsEq ℓ ls₁ ls₂ = true)
+    (hs₁ : ls₁.size = m) (hs₂ : ls₂.size = m)
+    (hd₁ : ∀ i : Fin m, FLevel.Denotes (ls₁[i.val]'(hs₁.symm ▸ i.isLt)) (rs₁ i))
+    (hd₂ : ∀ i : Fin m, FLevel.Denotes (ls₂[i.val]'(hs₂.symm ▸ i.isLt)) (rs₂ i)) :
+    (fun i => (⟦rs₁ i⟧ : Level ℓ)) = fun i => ⟦rs₂ i⟧ := by
+  funext i
+  unfold kLevelsEq at h
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at h
+  have hi := h.2 i.val (by omega)
+  have hget₁ : (ls₁[i.val]?.getD .zero) = ls₁[i.val]'(hs₁.symm ▸ i.isLt) := by
+    simp [Array.getElem?_eq_getElem (show i.val < ls₁.size by omega)]
+  have hget₂ : (ls₂[i.val]?.getD .zero) = ls₂[i.val]'(hs₂.symm ▸ i.isLt) := by
+    simp [Array.getElem?_eq_getElem (show i.val < ls₂.size by omega)]
+  rw [hget₁, hget₂] at hi
+  exact kLevelEq_sound hi (hd₁ i) (hd₂ i)
+
+/-! ### Flattened motive and minor indexing for inductive signatures -/
+
+end Metalean.Checker.Value
+
+namespace Metalean.IndSig
+
+/-- Sum of primary constructor counts for sorts `< k`. -/
+def primaryMinorOffset (ι : IndSig) : Nat → Nat
+  | 0 => 0
+  | k + 1 =>
+    ι.primaryMinorOffset k +
+      if h : k < ι.nsorts then ι.nctors ⟨k, h⟩ else 0
+
+/-- Offset of auxiliary sort `a`'s minors (after all primary minors). -/
+def auxMinorOffset (ι : IndSig) : Nat → Nat
+  | 0 => ι.primaryMinorOffset ι.nsorts
+  | k + 1 =>
+    ι.auxMinorOffset k +
+      if h : k < ι.nnested then ι.auxNctors ⟨k, h⟩ else 0
+
+/-- Total number of motives (primary + auxiliary). -/
+def motiveCount (ι : IndSig) : Nat := ι.nsorts + ι.nnested
+
+/-- Total number of minor premises (primary + auxiliary). -/
+def minorCount (ι : IndSig) : Nat := ι.auxMinorOffset ι.nnested
+
+/-- Flat index of motive `s : ι.SortIdx`. -/
+def motiveIdx (ι : IndSig) : ι.SortIdx → Nat
+  | .inl s₀ => s₀.val
+  | .inr a => ι.nsorts + a.val
+
+/-- Flat index of minor `(s, c)`. -/
+def minorIdx (ι : IndSig) (s : ι.SortIdx) (c : Fin (ι.allNctors s)) : Nat :=
+  match s with
+  | .inl s₀ => ι.primaryMinorOffset s₀.val + c.val
+  | .inr a => ι.auxMinorOffset a.val + c.val
+
+theorem motiveIdx_lt (ι : IndSig) (s : ι.SortIdx) : ι.motiveIdx s < ι.motiveCount := by
+  cases s with
+  | inl s₀ => simp only [motiveIdx, motiveCount]; omega
+  | inr a => simp only [motiveIdx, motiveCount]; omega
+
+theorem primaryMinorOffset_mono (ι : IndSig) {a b : Nat} (h : a ≤ b) :
+    ι.primaryMinorOffset a ≤ ι.primaryMinorOffset b := by
+  induction h with
+  | refl => exact Nat.le_refl _
+  | step _ ih => simp only [primaryMinorOffset]; omega
+
+theorem auxMinorOffset_mono (ι : IndSig) {a b : Nat} (h : a ≤ b) :
+    ι.auxMinorOffset a ≤ ι.auxMinorOffset b := by
+  induction h with
+  | refl => exact Nat.le_refl _
+  | step _ ih => simp only [auxMinorOffset]; omega
+
+theorem primaryMinorOffset_le_auxMinorOffset (ι : IndSig) (a : Nat) :
+    ι.primaryMinorOffset ι.nsorts ≤ ι.auxMinorOffset a := by
+  induction a with
+  | zero => exact Nat.le_refl _
+  | succ k ih => simp only [auxMinorOffset]; omega
+
+/-- Encode a `SortIdx` as a raw `Sum Nat Nat`. -/
+def sortIdxToSum {ι : IndSig} : ι.SortIdx → Sum Nat Nat
+  | .inl s => .inl s.val
+  | .inr a => .inr a.val
+
+theorem sortIdxToSum_inj {ι : IndSig} {s₁ s₂ : ι.SortIdx}
+    (h : sortIdxToSum s₁ = sortIdxToSum s₂) : s₁ = s₂ := by
+  cases s₁ <;> cases s₂ <;> simp [sortIdxToSum, Fin.ext_iff] at h ⊢ <;> exact h
+
+theorem minorIdx_lt (ι : IndSig) (s : ι.SortIdx) (c : Fin (ι.allNctors s)) :
+    ι.minorIdx s c < ι.minorCount := by
+  cases s with
+  | inl s₀ =>
+    have hc : c.val < ι.nctors s₀ := c.isLt
+    have h1 : ι.primaryMinorOffset s₀.val + c.val < ι.primaryMinorOffset (s₀.val + 1) := by
+      simp only [primaryMinorOffset, s₀.isLt, ↓reduceDIte, Fin.eta]
+      omega
+    have h2 := ι.primaryMinorOffset_mono (show s₀.val + 1 ≤ ι.nsorts by omega)
+    have h3 := ι.primaryMinorOffset_le_auxMinorOffset ι.nnested
+    simp only [minorIdx, minorCount]
+    omega
+  | inr a =>
+    have hc : c.val < ι.auxNctors a := c.isLt
+    have h1 : ι.auxMinorOffset a.val + c.val < ι.auxMinorOffset (a.val + 1) := by
+      simp only [auxMinorOffset, a.isLt, ↓reduceDIte, Fin.eta]
+      omega
+    have h2 := ι.auxMinorOffset_mono (show a.val + 1 ≤ ι.nnested by omega)
+    simp only [minorIdx, minorCount]
+    omega
+
+end Metalean.IndSig
+
+namespace Metalean.Checker.Value
+
+open Metalean.Checker.Fast (FLevel)
+
+instance : Inhabited FLevel := ⟨.zero⟩
+
+/-! ### Pure kernel syntax (`KExpr`, `KInductive`, `KEntry`, `KEnv`) -/
+
+/-- Pure core expression syntax for the value-based Lean kernel (de Bruijn indices). -/
+inductive KExpr where
+  | bvar (idx : Nat)
+  | sort (l : FLevel)
+  | const (pos : Nat) (ls : Array FLevel)
+  | ind (pos s : Nat) (ls : Array FLevel) (ps is : Array KExpr)
+  | ctor (pos s c : Nat) (ls : Array FLevel) (ps fds recFds : Array KExpr)
+  | recr (pos : Nat) (s : Sum Nat Nat) (ls : Array FLevel) (l : FLevel)
+      (ps ms mins is : Array KExpr) (maj : KExpr)
+  | quot (pos : Nat) (l : FLevel) (α r : KExpr)
+  | quotMk (pos : Nat) (l : FLevel) (α r a : KExpr)
+  | quotLift (pos : Nat) (l₁ l₂ : FLevel) (α r β f h a : KExpr)
+  | quotInd (pos : Nat) (l : FLevel) (α r β f a : KExpr)
+  | app (f a : KExpr)
+  | lam (t b : KExpr)
+  | forallE (t b : KExpr)
+  | letE (t v b : KExpr)
+  deriving Inhabited
+
+-- Structural equality on `KExpr` (total, no `unsafe`).
+mutual
+def KExpr.beq : KExpr → KExpr → Bool
+  | .bvar i₁, .bvar i₂ => i₁ == i₂
+  | .sort l₁, .sort l₂ => l₁ == l₂
+  | .const p₁ ls₁, .const p₂ ls₂ => p₁ == p₂ && ls₁ == ls₂
+  | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂ =>
+    p₁ == p₂ && s₁ == s₂ && ls₁ == ls₂ &&
+      KExpr.beqArr ps₁ ps₂ && KExpr.beqArr is₁ is₂
+  | .ctor p₁ s₁ c₁ ls₁ ps₁ fds₁ rs₁, .ctor p₂ s₂ c₂ ls₂ ps₂ fds₂ rs₂ =>
+    p₁ == p₂ && s₁ == s₂ && c₁ == c₂ && ls₁ == ls₂ &&
+      KExpr.beqArr ps₁ ps₂ && KExpr.beqArr fds₁ fds₂ && KExpr.beqArr rs₁ rs₂
+  | .recr p₁ s₁ ls₁ l₁ ps₁ ms₁ mins₁ is₁ maj₁, .recr p₂ s₂ ls₂ l₂ ps₂ ms₂ mins₂ is₂ maj₂ =>
+    p₁ == p₂ && s₁ == s₂ && ls₁ == ls₂ && l₁ == l₂ &&
+      KExpr.beqArr ps₁ ps₂ && KExpr.beqArr ms₁ ms₂ &&
+      KExpr.beqArr mins₁ mins₂ && KExpr.beqArr is₁ is₂ && KExpr.beq maj₁ maj₂
+  | .quot p₁ l₁ α₁ r₁, .quot p₂ l₂ α₂ r₂ =>
+    p₁ == p₂ && l₁ == l₂ && KExpr.beq α₁ α₂ && KExpr.beq r₁ r₂
+  | .quotMk p₁ l₁ α₁ r₁ a₁, .quotMk p₂ l₂ α₂ r₂ a₂ =>
+    p₁ == p₂ && l₁ == l₂ && KExpr.beq α₁ α₂ && KExpr.beq r₁ r₂ && KExpr.beq a₁ a₂
+  | .quotLift p₁ l₁ l₂ α₁ r₁ β₁ f₁ h₁ a₁, .quotLift p₂ l₁' l₂' α₂ r₂ β₂ f₂ h₂ a₂ =>
+    p₁ == p₂ && l₁ == l₁' && l₂ == l₂' && KExpr.beq α₁ α₂ && KExpr.beq r₁ r₂ &&
+      KExpr.beq β₁ β₂ && KExpr.beq f₁ f₂ && KExpr.beq h₁ h₂ && KExpr.beq a₁ a₂
+  | .quotInd p₁ l₁ α₁ r₁ β₁ f₁ a₁, .quotInd p₂ l₂ α₂ r₂ β₂ f₂ a₂ =>
+    p₁ == p₂ && l₁ == l₂ && KExpr.beq α₁ α₂ && KExpr.beq r₁ r₂ &&
+      KExpr.beq β₁ β₂ && KExpr.beq f₁ f₂ && KExpr.beq a₁ a₂
+  | .app f₁ a₁, .app f₂ a₂ => KExpr.beq f₁ f₂ && KExpr.beq a₁ a₂
+  | .lam t₁ b₁, .lam t₂ b₂ => KExpr.beq t₁ t₂ && KExpr.beq b₁ b₂
+  | .forallE t₁ b₁, .forallE t₂ b₂ => KExpr.beq t₁ t₂ && KExpr.beq b₁ b₂
+  | .letE t₁ v₁ b₁, .letE t₂ v₂ b₂ =>
+    KExpr.beq t₁ t₂ && KExpr.beq v₁ v₂ && KExpr.beq b₁ b₂
+  | _, _ => false
+
+def KExpr.beqList : List KExpr → List KExpr → Bool
+  | [], [] => true
+  | x :: xs, y :: ys => KExpr.beq x y && KExpr.beqList xs ys
+  | _, _ => false
+
+def KExpr.beqArr (xs ys : Array KExpr) : Bool :=
+  KExpr.beqList xs.toList ys.toList
+end
+
+instance : BEq KExpr := ⟨KExpr.beq⟩
+
+mutual
+theorem KExpr.eq_of_beq : ∀ {e₁ e₂ : KExpr}, KExpr.beq e₁ e₂ = true → e₁ = e₂
+  | .bvar i₁, .bvar i₂, h => by simp [KExpr.beq] at h; rw [h]
+  | .sort l₁, .sort l₂, h => by simp [KExpr.beq] at h; rw [h]
+  | .const p₁ ls₁, .const p₂ ls₂, h => by simp [KExpr.beq] at h; rw [h.1, h.2]
+  | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hps⟩, his⟩ := h
+    rw [KExpr.eq_of_beqArr hps, KExpr.eq_of_beqArr his]
+  | .ctor p₁ s₁ c₁ ls₁ ps₁ fds₁ rs₁, .ctor p₂ s₂ c₂ ls₂ ps₂ fds₂ rs₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hps⟩, hfds⟩, hrs⟩ := h
+    rw [KExpr.eq_of_beqArr hps, KExpr.eq_of_beqArr hfds, KExpr.eq_of_beqArr hrs]
+  | .recr p₁ s₁ ls₁ l₁ ps₁ ms₁ mins₁ is₁ maj₁,
+    .recr p₂ s₂ ls₂ l₂ ps₂ ms₂ mins₂ is₂ maj₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hps⟩, hms⟩, hmins⟩, his⟩, hmaj⟩ := h
+    rw [KExpr.eq_of_beqArr hps, KExpr.eq_of_beqArr hms,
+      KExpr.eq_of_beqArr hmins, KExpr.eq_of_beqArr his, KExpr.eq_of_beq hmaj]
+  | .quot p₁ l₁ α₁ r₁, .quot p₂ l₂ α₂ r₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨rfl, rfl⟩, hα⟩, hr⟩ := h
+    rw [KExpr.eq_of_beq hα, KExpr.eq_of_beq hr]
+  | .quotMk p₁ l₁ α₁ r₁ a₁, .quotMk p₂ l₂ α₂ r₂ a₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨⟨rfl, rfl⟩, hα⟩, hr⟩, ha⟩ := h
+    rw [KExpr.eq_of_beq hα, KExpr.eq_of_beq hr, KExpr.eq_of_beq ha]
+  | .quotLift p₁ l₁ l₂ α₁ r₁ β₁ f₁ h₁ a₁, .quotLift p₂ l₁' l₂' α₂ r₂ β₂ f₂ h₂ a₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hα⟩, hr⟩, hβ⟩, hf⟩, hh⟩, ha⟩ := h
+    rw [KExpr.eq_of_beq hα, KExpr.eq_of_beq hr, KExpr.eq_of_beq hβ,
+      KExpr.eq_of_beq hf, KExpr.eq_of_beq hh, KExpr.eq_of_beq ha]
+  | .quotInd p₁ l₁ α₁ r₁ β₁ f₁ a₁, .quotInd p₂ l₂ α₂ r₂ β₂ f₂ a₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hα⟩, hr⟩, hβ⟩, hf⟩, ha⟩ := h
+    rw [KExpr.eq_of_beq hα, KExpr.eq_of_beq hr, KExpr.eq_of_beq hβ,
+      KExpr.eq_of_beq hf, KExpr.eq_of_beq ha]
+  | .app f₁ a₁, .app f₂ a₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true] at h
+    rw [KExpr.eq_of_beq h.1, KExpr.eq_of_beq h.2]
+  | .lam t₁ b₁, .lam t₂ b₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true] at h
+    rw [KExpr.eq_of_beq h.1, KExpr.eq_of_beq h.2]
+  | .forallE t₁ b₁, .forallE t₂ b₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true] at h
+    rw [KExpr.eq_of_beq h.1, KExpr.eq_of_beq h.2]
+  | .letE t₁ v₁ b₁, .letE t₂ v₂ b₂, h => by
+    simp only [KExpr.beq, Bool.and_eq_true] at h
+    rw [KExpr.eq_of_beq h.1.1, KExpr.eq_of_beq h.1.2, KExpr.eq_of_beq h.2]
+
+theorem KExpr.eq_of_beqList : ∀ {xs ys : List KExpr}, KExpr.beqList xs ys = true → xs = ys
+  | [], [], _ => rfl
+  | x :: xs, y :: ys, h => by
+    simp only [KExpr.beqList, Bool.and_eq_true] at h
+    rw [KExpr.eq_of_beq h.1, KExpr.eq_of_beqList h.2]
+
+theorem KExpr.eq_of_beqArr : ∀ {xs ys : Array KExpr}, KExpr.beqArr xs ys = true → xs = ys
+  | ⟨_⟩, ⟨_⟩, h => congrArg Array.mk (KExpr.eq_of_beqList h)
+end
+
+/-- Ordinary field in a kernel inductive block. -/
+structure KField where
+  type : KExpr
+  level : FLevel
+
+instance : Inhabited KField := ⟨⟨.bvar 0, .zero⟩⟩
+
+/-- Recursive field in a kernel inductive block. -/
+structure KRecField where
+  target : Sum Nat Nat
+  tele : Array KExpr
+  indices : Array KExpr
+
+instance : Inhabited KRecField := ⟨⟨.inl 0, #[], #[]⟩⟩
+
+/-- Primary constructor in a kernel inductive block. -/
+structure KCtor where
+  ordinary : Array KField
+  recursive : Array KRecField
+  targetIndices : Array KExpr
+
+instance : Inhabited KCtor := ⟨⟨#[], #[], #[]⟩⟩
+
+/-- Auxiliary constructor IH-slot metadata for a nested container view. -/
+structure KAuxCtor where
+  ctorNfields : Nat
+  ctorNrecFields : Nat
+  ihFieldPos : Array Nat
+  ihTarget : Array (Sum Nat Nat)
+  ihTele : Array (Array KExpr)
+  ihIndices : Array (Array KExpr)
+
+instance : Inhabited KAuxCtor := ⟨⟨0, 0, #[], #[], #[], #[]⟩⟩
+
+/-- Auxiliary sort (nested container view) in a kernel inductive block. -/
+structure KAuxSort where
+  containerPos : Nat
+  sort : Nat
+  nindices : Nat
+  levels : Array FLevel
+  params : Array KExpr
+  ctors : Array KAuxCtor
+
+instance : Inhabited KAuxSort := ⟨⟨0, 0, 0, #[], #[], #[]⟩⟩
+
+/-- Pure kernel inductive block supporting both primary and nested auxiliary sorts. -/
+structure KInductive where
+  nlevels : Nat
+  params : Array KExpr
+  indices : Array (Array KExpr)
+  level : FLevel
+  ctors : Array (Array KCtor)
+  auxSorts : Array KAuxSort
+
+instance : Inhabited KInductive := ⟨⟨0, #[], #[], .zero, #[], #[]⟩⟩
+
+namespace KInductive
+
+def nsorts (I : KInductive) : Nat := I.ctors.size
+def nnested (I : KInductive) : Nat := I.auxSorts.size
+def motiveCount (I : KInductive) : Nat := I.nsorts + I.nnested
+
+def motiveIdx (I : KInductive) : Sum Nat Nat → Nat
+  | .inl s => s
+  | .inr a => I.nsorts + a
+
+def primaryMinorOffset (I : KInductive) : Nat → Nat
+  | 0 => 0
+  | k + 1 => I.primaryMinorOffset k + (I.ctors[k]?.map Array.size |>.getD 0)
+
+def auxMinorOffset (I : KInductive) : Nat → Nat
+  | 0 => I.primaryMinorOffset I.nsorts
+  | k + 1 => I.auxMinorOffset k + (I.auxSorts[k]?.map (·.ctors.size) |>.getD 0)
+
+def minorCount (I : KInductive) : Nat := I.auxMinorOffset I.nnested
+
+def minorIdx (I : KInductive) : Sum Nat Nat → Nat → Nat
+  | .inl s, c => I.primaryMinorOffset s + c
+  | .inr a, c => I.auxMinorOffset a + c
+
+/-- Pure decidable check of `Inductive.IsStructure` (including `no_nested` and `projectable`). -/
+def isStructure (I : KInductive) : Bool :=
+  if h1 : I.ctors.size = 1 then
+    if h2 : I.indices.size = 1 then
+      if h3 : I.auxSorts.size = 0 then
+        if h4 : I.indices[0].size = 0 then
+          if h5 : I.ctors[0].size = 1 then
+            let c := I.ctors[0][0]
+            c.recursive.isEmpty &&
+              c.ordinary.all fun f => kLevelLe I.nlevels f.level (.imax f.level I.level)
+          else false
+        else false
+      else false
+    else false
+  else false
+
+/-- Pure decidable check of `Inductive.Subsingleton`. -/
+def isSubsingleton (I : KInductive) : Bool :=
+  I.auxSorts.isEmpty &&
+    I.ctors.all fun cs =>
+      cs.size ≤ 1 &&
+        cs.all fun c =>
+          (c.recursive.isEmpty || kLevelEq I.nlevels I.level .zero) &&
+            (List.range c.ordinary.size).all fun f =>
+              let fd := c.ordinary[f]?.getD default
+              kLevelEq I.nlevels fd.level .zero ||
+                c.targetIndices.any fun ti =>
+                  match ti with
+                  | .bvar idx => idx == c.ordinary.size - 1 - f
+                  | _ => false
+
+/-- Pure decidable check of `Inductive.RecAllowed ls l` at level scope `ℓ`. -/
+def recAllowed (I : KInductive) (ℓ : Nat) (ls : Array FLevel) (l : FLevel) : Bool :=
+  if kLevelEq ℓ l .zero then true
+  else if kLevelLe ℓ l (.imax l (I.level.inst ls)) then true
+  else I.isSubsingleton
+
+end KInductive
+
+/-- Pure environment entry in the value-based kernel. -/
+inductive KEntry where
+  | axiom (nlevels : Nat) (ty : KExpr)
+  | opaque (nlevels : Nat) (ty : KExpr)
+  | def (nlevels : Nat) (ty val : KExpr) (height : Nat)
+  | inductive (I : KInductive)
+  | quot (eqPos : Nat)
+  deriving Inhabited
+
+/-- Pure kernel environment (array of entries indexed by position `pos`). -/
+abbrev KEnv := Array KEntry
+
+/-! ### Denotation of `KExpr`, `KInductive`, and `KEnv` into Metalean's syntax -/
+
+/-- Denotation of a pure kernel expression `KExpr` into `Expr ζ ℓ k`.
+`bvar idx` (with `idx < k`) denotes `Expr.var ⟨k - 1 - idx, _⟩`. -/
+inductive KExpr.Denotes {ζ : Sigs} (E : Env ζ) (ℓ : Nat) :
+    (k : Nat) → KExpr → Expr ζ ℓ k → Prop where
+  | bvar {k idx : Nat} (h : idx < k) :
+      KExpr.Denotes E ℓ k (.bvar idx) (.var ⟨k - 1 - idx, by omega⟩)
+  | sort {k : Nat} {fl : FLevel} {rl : RawLevel ℓ} :
+      FLevel.Denotes fl rl →
+      KExpr.Denotes E ℓ k (.sort fl) (.sort ⟦rl⟧)
+  | const {k pos nlevels : Nat} {kind : ConstKind} {η : Head ζ (.const kind nlevels)}
+      {fls : Array FLevel} {rls : Fin nlevels → RawLevel ℓ} :
+      ζ.lookup pos = some ⟨.const kind nlevels, η⟩ →
+      (hsz : fls.size = nlevels) →
+      (∀ j : Fin nlevels, FLevel.Denotes (fls[j.val]'(hsz.symm ▸ j.isLt)) (rls j)) →
+      KExpr.Denotes E ℓ k (.const pos fls) (.const η fun j => ⟦rls j⟧)
+  | ind {k pos s : Nat} {ι : IndSig} {η : Head ζ (.inductive ι)}
+      {fls : Array FLevel} {fps fis : Array KExpr}
+      {rls : Fin ι.nlevels → RawLevel ℓ}
+      {ps' : Fin ι.nparams → Expr ζ ℓ k}
+      (hs : s < ι.nsorts)
+      {is' : Fin (ι.nindices ⟨s, hs⟩) → Expr ζ ℓ k} :
+      ζ.lookup pos = some ⟨.inductive ι, η⟩ →
+      (hls : fls.size = ι.nlevels) →
+      (∀ j : Fin ι.nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j)) →
+      (hps : fps.size = ι.nparams) →
+      (∀ p : Fin ι.nparams, KExpr.Denotes E ℓ k (fps[p.val]'(hps.symm ▸ p.isLt)) (ps' p)) →
+      (his : fis.size = ι.nindices ⟨s, hs⟩) →
+      (∀ i : Fin (ι.nindices ⟨s, hs⟩),
+        KExpr.Denotes E ℓ k (fis[i.val]'(his.symm ▸ i.isLt)) (is' i)) →
+      KExpr.Denotes E ℓ k (.ind pos s fls fps fis) (.ind η ⟨s, hs⟩ (fun j => ⟦rls j⟧) ps' is')
+  | ctor {k pos s c : Nat} {ι : IndSig} {η : Head ζ (.inductive ι)}
+      {fls : Array FLevel} {fps ffds frecFds : Array KExpr}
+      {rls : Fin ι.nlevels → RawLevel ℓ}
+      {ps' : Fin ι.nparams → Expr ζ ℓ k}
+      (hs : s < ι.nsorts) (hc : c < ι.nctors ⟨s, hs⟩)
+      {fds' : Fin (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields → Expr ζ ℓ k}
+      {recFds' : Fin (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nrecFields → Expr ζ ℓ k} :
+      ζ.lookup pos = some ⟨.inductive ι, η⟩ →
+      (hls : fls.size = ι.nlevels) →
+      (∀ j : Fin ι.nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j)) →
+      (hps : fps.size = ι.nparams) →
+      (∀ p : Fin ι.nparams, KExpr.Denotes E ℓ k (fps[p.val]'(hps.symm ▸ p.isLt)) (ps' p)) →
+      (hfds : ffds.size = (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields) →
+      (∀ f : Fin (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields,
+        KExpr.Denotes E ℓ k (ffds[f.val]'(hfds.symm ▸ f.isLt)) (fds' f)) →
+      (hrec : frecFds.size = (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nrecFields) →
+      (∀ f : Fin (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nrecFields,
+        KExpr.Denotes E ℓ k (frecFds[f.val]'(hrec.symm ▸ f.isLt)) (recFds' f)) →
+      KExpr.Denotes E ℓ k (.ctor pos s c fls fps ffds frecFds)
+        (.ctor η ⟨s, hs⟩ ⟨c, hc⟩ (fun j => ⟦rls j⟧) ps' fds' recFds')
+  | recr {k pos : Nat} {sNat : Sum Nat Nat} {ι : IndSig} {η : Head ζ (.inductive ι)}
+      {s : ι.SortIdx} {fls : Array FLevel} {fl : FLevel}
+      {fps fms fmins fis : Array KExpr} {fmaj : KExpr}
+      {rls : Fin ι.nlevels → RawLevel ℓ} {rl : RawLevel ℓ}
+      {ps' : Fin ι.nparams → Expr ζ ℓ k}
+      {ms' : ι.SortIdx → Expr ζ ℓ k}
+      {mins' : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ k}
+      {is' : Fin (ι.allNindices s) → Expr ζ ℓ k}
+      {maj' : Expr ζ ℓ k} :
+      ζ.lookup pos = some ⟨.inductive ι, η⟩ →
+      sNat = IndSig.sortIdxToSum s →
+      (hls : fls.size = ι.nlevels) →
+      (∀ j : Fin ι.nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j)) →
+      FLevel.Denotes fl rl →
+      (hps : fps.size = ι.nparams) →
+      (∀ p : Fin ι.nparams, KExpr.Denotes E ℓ k (fps[p.val]'(hps.symm ▸ p.isLt)) (ps' p)) →
+      (hms : fms.size = ι.motiveCount) →
+      (∀ t : ι.SortIdx,
+        KExpr.Denotes E ℓ k (fms[ι.motiveIdx t]'(hms.symm ▸ ι.motiveIdx_lt t)) (ms' t)) →
+      (hmins : fmins.size = ι.minorCount) →
+      (∀ (t : ι.SortIdx) (c : Fin (ι.allNctors t)),
+        KExpr.Denotes E ℓ k (fmins[ι.minorIdx t c]'(hmins.symm ▸ ι.minorIdx_lt t c)) (mins' t c)) →
+      (his : fis.size = ι.allNindices s) →
+      (∀ i : Fin (ι.allNindices s),
+        KExpr.Denotes E ℓ k (fis[i.val]'(his.symm ▸ i.isLt)) (is' i)) →
+      KExpr.Denotes E ℓ k fmaj maj' →
+      KExpr.Denotes E ℓ k (.recr pos sNat fls fl fps fms fmins fis fmaj)
+        (.recr η s (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj')
+  | quot {k pos : Nat} {η : Head ζ .quot} {fl : FLevel} {rl : RawLevel ℓ}
+      {fα fr : KExpr} {α' r' : Expr ζ ℓ k} :
+      ζ.lookup pos = some ⟨.quot, η⟩ →
+      FLevel.Denotes fl rl →
+      KExpr.Denotes E ℓ k fα α' →
+      KExpr.Denotes E ℓ k fr r' →
+      KExpr.Denotes E ℓ k (.quot pos fl fα fr) (.quot η ⟦rl⟧ α' r')
+  | quotMk {k pos : Nat} {η : Head ζ .quot} {fl : FLevel} {rl : RawLevel ℓ}
+      {fα fr fa : KExpr} {α' r' a' : Expr ζ ℓ k} :
+      ζ.lookup pos = some ⟨.quot, η⟩ →
+      FLevel.Denotes fl rl →
+      KExpr.Denotes E ℓ k fα α' →
+      KExpr.Denotes E ℓ k fr r' →
+      KExpr.Denotes E ℓ k fa a' →
+      KExpr.Denotes E ℓ k (.quotMk pos fl fα fr fa) (.quotMk η ⟦rl⟧ α' r' a')
+  | quotLift {k pos : Nat} {η : Head ζ .quot} {fl₁ fl₂ : FLevel} {rl₁ rl₂ : RawLevel ℓ}
+      {fα fr fβ ff fh fa : KExpr} {α' r' β' f' h' a' : Expr ζ ℓ k} :
+      ζ.lookup pos = some ⟨.quot, η⟩ →
+      FLevel.Denotes fl₁ rl₁ →
+      FLevel.Denotes fl₂ rl₂ →
+      KExpr.Denotes E ℓ k fα α' →
+      KExpr.Denotes E ℓ k fr r' →
+      KExpr.Denotes E ℓ k fβ β' →
+      KExpr.Denotes E ℓ k ff f' →
+      KExpr.Denotes E ℓ k fh h' →
+      KExpr.Denotes E ℓ k fa a' →
+      KExpr.Denotes E ℓ k (.quotLift pos fl₁ fl₂ fα fr fβ ff fh fa)
+        (.quotLift η ⟦rl₁⟧ ⟦rl₂⟧ α' r' β' f' h' a')
+  | quotInd {k pos : Nat} {η : Head ζ .quot} {fl : FLevel} {rl : RawLevel ℓ}
+      {fα fr fβ ff fa : KExpr} {α' r' β' f' a' : Expr ζ ℓ k} :
+      ζ.lookup pos = some ⟨.quot, η⟩ →
+      FLevel.Denotes fl rl →
+      KExpr.Denotes E ℓ k fα α' →
+      KExpr.Denotes E ℓ k fr r' →
+      KExpr.Denotes E ℓ k fβ β' →
+      KExpr.Denotes E ℓ k ff f' →
+      KExpr.Denotes E ℓ k fa a' →
+      KExpr.Denotes E ℓ k (.quotInd pos fl fα fr fβ ff fa)
+        (.quotInd η ⟦rl⟧ α' r' β' f' a')
+  | app {k : Nat} {ff fa : KExpr} {f' a' : Expr ζ ℓ k} :
+      KExpr.Denotes E ℓ k ff f' →
+      KExpr.Denotes E ℓ k fa a' →
+      KExpr.Denotes E ℓ k (.app ff fa) (.app f' a')
+  | lam {k : Nat} {ft fb : KExpr} {t' : Expr ζ ℓ k} {b' : Expr ζ ℓ (k + 1)} :
+      KExpr.Denotes E ℓ k ft t' →
+      KExpr.Denotes E ℓ (k + 1) fb b' →
+      KExpr.Denotes E ℓ k (.lam ft fb) (.lam t' b')
+  | forallE {k : Nat} {ft fb : KExpr} {t' : Expr ζ ℓ k} {b' : Expr ζ ℓ (k + 1)} :
+      KExpr.Denotes E ℓ k ft t' →
+      KExpr.Denotes E ℓ (k + 1) fb b' →
+      KExpr.Denotes E ℓ k (.forallE ft fb) (.forallE t' b')
+  | letE {k : Nat} {ft fv fb : KExpr} {t' v' : Expr ζ ℓ k} {b' : Expr ζ ℓ (k + 1)} :
+      KExpr.Denotes E ℓ k ft t' →
+      KExpr.Denotes E ℓ k fv v' →
+      KExpr.Denotes E ℓ (k + 1) fb b' →
+      KExpr.Denotes E ℓ k (.letE ft fv fb) (.letE t' v' b')
+
+/-- Unconditional uniqueness of `KExpr.Denotes`. -/
+theorem KExpr.Denotes.unique {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {e : KExpr}
+    {e₁ e₂ : Expr ζ ℓ k}
+    (h₁ : KExpr.Denotes E ℓ k e e₁) (h₂ : KExpr.Denotes E ℓ k e e₂) :
+    e₁ = e₂ := by
+  induction h₁ with
+  | bvar => cases h₂; rfl
+  | sort hl₁ =>
+    cases h₂ with | sort hl₂ => rw [hl₁.unique hl₂]
+  | const hlu₁ hsz₁ hls₁ =>
+    cases h₂ with | const hlu₂ hsz₂ hls₂ =>
+      have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
+      cases hpair
+      congr 1
+      funext j
+      rw [(hls₁ j).unique (hls₂ j)]
+  | ind hs₁ hlu₁ hls₁ hdls₁ hps₁ hdps₁ his₁ hdis₁ ihps ihis =>
+    cases h₂ with | ind hs₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ his₂ hdis₂ =>
+      have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
+      cases hpair
+      congr 1
+      · funext j; rw [(hdls₁ j).unique (hdls₂ j)]
+      · funext p; exact ihps p (hdps₂ p)
+      · funext i; exact ihis i (hdis₂ i)
+  | ctor hs₁ hc₁ hlu₁ hls₁ hdls₁ hps₁ hdps₁ hfds₁ hdfds₁ hrec₁ hdrec₁ ihps ihfds ihrec =>
+    cases h₂ with | ctor hs₂ hc₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ hfds₂ hdfds₂ hrec₂ hdrec₂ =>
+      have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
+      cases hpair
+      congr 1
+      · funext j; rw [(hdls₁ j).unique (hdls₂ j)]
+      · funext p; exact ihps p (hdps₂ p)
+      · funext f; exact ihfds f (hdfds₂ f)
+      · funext f; exact ihrec f (hdrec₂ f)
+  | recr hlu₁ hs₁ hls₁ hdls₁ hdl₁ hps₁ hdps₁ hms₁ hdms₁ hmins₁ hdmins₁ his₁ hdis₁ hdmaj₁
+      ihps ihms ihmins ihis ihmaj =>
+    cases h₂ with
+    | recr hlu₂ hs₂ hls₂ hdls₂ hdl₂ hps₂ hdps₂ hms₂ hdms₂ hmins₂ hdmins₂ his₂ hdis₂ hdmaj₂ =>
+      have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
+      cases hpair
+      have hseq := IndSig.sortIdxToSum_inj (hs₁.symm.trans hs₂)
+      subst hseq
+      congr 1
+      · funext j; rw [(hdls₁ j).unique (hdls₂ j)]
+      · rw [hdl₁.unique hdl₂]
+      · funext p; exact ihps p (hdps₂ p)
+      · funext t; exact ihms t (hdms₂ t)
+      · funext t c; exact ihmins t c (hdmins₂ t c)
+      · funext i; exact ihis i (hdis₂ i)
+      · exact ihmaj hdmaj₂
+  | quot hlu₁ hl₁ _ _ ihα ihr =>
+    cases h₂ with | quot hlu₂ hl₂ hα₂ hr₂ =>
+      have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
+      cases hpair
+      rw [hl₁.unique hl₂, ihα hα₂, ihr hr₂]
+  | quotMk hlu₁ hl₁ _ _ _ ihα ihr iha =>
+    cases h₂ with | quotMk hlu₂ hl₂ hα₂ hr₂ ha₂ =>
+      have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
+      cases hpair
+      rw [hl₁.unique hl₂, ihα hα₂, ihr hr₂, iha ha₂]
+  | quotLift hlu₁ hl₁ hl₂ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
+    cases h₂ with | quotLift hlu₂ hl₁' hl₂' hα₂ hr₂ hβ₂ hf₂ hh₂ ha₂ =>
+      have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
+      cases hpair
+      rw [hl₁.unique hl₁', hl₂.unique hl₂', ihα hα₂, ihr hr₂, ihβ hβ₂, ihf hf₂, ihh hh₂, iha ha₂]
+  | quotInd hlu₁ hl₁ _ _ _ _ _ ihα ihr ihβ ihf iha =>
+    cases h₂ with | quotInd hlu₂ hl₂ hα₂ hr₂ hβ₂ hf₂ ha₂ =>
+      have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
+      cases hpair
+      rw [hl₁.unique hl₂, ihα hα₂, ihr hr₂, ihβ hβ₂, ihf hf₂, iha ha₂]
+  | app _ _ ihf iha =>
+    cases h₂ with | app hf₂ ha₂ => rw [ihf hf₂, iha ha₂]
+  | lam _ _ iht ihb =>
+    cases h₂ with | lam ht₂ hb₂ => rw [iht ht₂, ihb hb₂]
+  | forallE _ _ iht ihb =>
+    cases h₂ with | forallE ht₂ hb₂ => rw [iht ht₂, ihb hb₂]
+  | letE _ _ _ iht ihv ihb =>
+    cases h₂ with | letE ht₂ hv₂ hb₂ => rw [iht ht₂, ihv hv₂, ihb hb₂]
+
+/-! ### Denotation of kernel telescopes, inductive blocks, and environments -/
+
+/-- Denotation of a telescope `Array KExpr` into `Ctx ζ ℓ a b`. -/
+structure KTele.Denotes {ζ : Sigs} (E : Env ζ) (ℓ a b : Nat)
+    (kt : Array KExpr) (Δ : Ctx ζ ℓ a b) : Prop where
+  size : kt.size = b - a
+  entries : ∀ (j : Nat) (hj : j < b - a),
+    KExpr.Denotes E ℓ (a + j) (kt[j]'(size.symm ▸ hj))
+      (Δ.entry (Nat.le_add_right a j) (by have := Δ.le; omega))
+
+structure KField.Denotes {ζ : Sigs} (E : Env ζ) {ι : IndSig} {nfields : Nat}
+    (kf : KField) (fd : Field ζ ι nfields) : Prop where
+  type : KExpr.Denotes E ι.nlevels (ι.nparams + nfields) kf.type fd.type
+  level : ∃ rl : RawLevel ι.nlevels, FLevel.Denotes kf.level rl ∧ ⟦rl⟧ = fd.level
+
+/-- Denotation of a recursive field once its owning inductive block is installed at `η`. -/
+structure KRecField.Denotes {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {nfields arity : Nat} {target : ι.SortIdx}
+    (krf : KRecField) (rf : RecField ζ ι nfields arity target) : Prop where
+  targetEq : krf.target = IndSig.sortIdxToSum target
+  tele : KTele.Denotes E ι.nlevels (ι.nparams + nfields) (ι.nparams + nfields + arity) krf.tele rf.tele
+  indicesSize : krf.indices.size = ι.allNindices target
+  indices : ∀ i : Fin (ι.allNindices target),
+    KExpr.Denotes E ι.nlevels (ι.nparams + nfields + arity)
+      (krf.indices[i.val]'(indicesSize.symm ▸ i.isLt))
+      ((rf.indices i).instSelf η)
+
+structure KCtor.Denotes {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {s : Fin ι.nsorts} {csig : CtorSig ι.nsorts ι.nnested}
+    (kc : KCtor) (ctor : Ctor ζ ι s csig) : Prop where
+  ordinarySize : kc.ordinary.size = csig.nfields
+  ordinary : ∀ f : Fin csig.nfields,
+    KField.Denotes E (kc.ordinary[f.val]'(ordinarySize.symm ▸ f.isLt)) (ctor.ordinary f)
+  recursiveSize : kc.recursive.size = csig.nrecFields
+  recursive : ∀ f : Fin csig.nrecFields,
+    KRecField.Denotes E η (kc.recursive[f.val]'(recursiveSize.symm ▸ f.isLt)) (ctor.recursive f)
+  targetSize : kc.targetIndices.size = ι.nindices s
+  targetIndices : ∀ i : Fin (ι.nindices s),
+    KExpr.Denotes E ι.nlevels (ι.nparams + csig.nfields)
+      (kc.targetIndices[i.val]'(targetSize.symm ▸ i.isLt)) (ctor.targetIndices i)
+
+structure KAuxCtor.Denotes {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {a : Fin ι.nnested} {asig : AuxCtorSig ι.nsorts ι.nnested}
+    (kac : KAuxCtor) (ac : AuxCtor ζ ι a asig) : Prop where
+  ctorNfieldsEq : kac.ctorNfields = asig.ctorNfields
+  ctorNrecFieldsEq : kac.ctorNrecFields = asig.ctorNrecFields
+  ihFieldPosSize : kac.ihFieldPos.size = asig.nIhs
+  ihFieldPos : ∀ f : Fin asig.nIhs,
+    kac.ihFieldPos[f.val]'(ihFieldPosSize.symm ▸ f.isLt) = (asig.ihFieldPos f).val
+  ihTargetSize : kac.ihTarget.size = asig.nIhs
+  ihTarget : ∀ f : Fin asig.nIhs,
+    kac.ihTarget[f.val]'(ihTargetSize.symm ▸ f.isLt) = IndSig.sortIdxToSum (asig.ihTarget f)
+  ihTeleSize : kac.ihTele.size = asig.nIhs
+  ihTele : ∀ f : Fin asig.nIhs,
+    KTele.Denotes E ι.nlevels (ι.nparams + asig.ctorNfields + asig.ctorNrecFields)
+      (ι.nparams + asig.ctorNfields + asig.ctorNrecFields + asig.ihArity f)
+      (kac.ihTele[f.val]'(ihTeleSize.symm ▸ f.isLt))
+      ((ac.ihTele f).instSelf η)
+  ihIndicesSize : kac.ihIndices.size = asig.nIhs
+  ihIndicesRow : ∀ f : Fin asig.nIhs,
+    (kac.ihIndices[f.val]'(ihIndicesSize.symm ▸ f.isLt)).size = ι.allNindices (asig.ihTarget f)
+  ihIndices : ∀ (f : Fin asig.nIhs) (i : Fin (ι.allNindices (asig.ihTarget f))),
+    KExpr.Denotes E ι.nlevels
+      (ι.nparams + asig.ctorNfields + asig.ctorNrecFields + asig.ihArity f)
+      ((kac.ihIndices[f.val]'(ihIndicesSize.symm ▸ f.isLt))[i.val]'((ihIndicesRow f).symm ▸ i.isLt))
+      ((ac.ihIndices f i).instSelf η)
+
+structure KAuxSort.Denotes {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {a : Fin ι.nnested} (kaux : KAuxSort) (aux : AuxSort ζ ι a) : Prop where
+  containerLookup : ζ.lookup kaux.containerPos = some ⟨.inductive aux.containerSig, aux.head⟩
+  sortEq : kaux.sort = aux.sort.val
+  nindicesEq : kaux.nindices = ι.auxNindices a
+  levelsSize : kaux.levels.size = aux.containerSig.nlevels
+  levels : ∀ k : Fin aux.containerSig.nlevels,
+    ∃ rl : RawLevel ι.nlevels,
+      FLevel.Denotes (kaux.levels[k.val]'(levelsSize.symm ▸ k.isLt)) rl ∧ ⟦rl⟧ = aux.levels k
+  paramsSize : kaux.params.size = aux.containerSig.nparams
+  params : ∀ q : Fin aux.containerSig.nparams,
+    KExpr.Denotes E ι.nlevels ι.nparams
+      (kaux.params[q.val]'(paramsSize.symm ▸ q.isLt))
+      ((aux.params q).instSelf η)
+  ctorsSize : kaux.ctors.size = ι.auxNctors a
+  ctors : ∀ c : Fin (ι.auxNctors a),
+    KAuxCtor.Denotes E η (kaux.ctors[c.val]'(ctorsSize.symm ▸ c.isLt)) (aux.ctors c)
+
+structure KInductive.Denotes {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    (kI : KInductive) (I : Inductive ζ ι) : Prop where
+  nlevelsEq : kI.nlevels = ι.nlevels
+  params : KTele.Denotes E ι.nlevels 0 ι.nparams kI.params I.params
+  indicesSize : kI.indices.size = ι.nsorts
+  indices : ∀ s : Fin ι.nsorts,
+    KTele.Denotes E ι.nlevels ι.nparams (ι.nparams + ι.nindices s)
+      (kI.indices[s.val]'(indicesSize.symm ▸ s.isLt)) (I.indices s)
+  level : ∃ rl : RawLevel ι.nlevels, FLevel.Denotes kI.level rl ∧ ⟦rl⟧ = I.level
+  ctorsSize : kI.ctors.size = ι.nsorts
+  ctorsRow : ∀ s : Fin ι.nsorts,
+    (kI.ctors[s.val]'(ctorsSize.symm ▸ s.isLt)).size = ι.nctors s
+  ctors : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
+    KCtor.Denotes E η
+      ((kI.ctors[s.val]'(ctorsSize.symm ▸ s.isLt))[c.val]'((ctorsRow s).symm ▸ c.isLt))
+      (I.ctors s c)
+  auxSize : kI.auxSorts.size = ι.nnested
+  auxSorts : ∀ a : Fin ι.nnested,
+    KAuxSort.Denotes E η (kI.auxSorts[a.val]'(auxSize.symm ▸ a.isLt)) (I.auxSorts a)
+
+/-- Soundness of `KInductive.isStructure`. -/
+theorem KInductive.isStructure_sound {ζ : Sigs} {E : Env ζ} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {kI : KInductive} {I : Inductive ζ ι}
+    (hden : KInductive.Denotes E η kI I) (his : kI.isStructure = true) :
+    ∃ (hs : 0 < ι.nsorts) (hc : 0 < ι.nctors ⟨0, hs⟩),
+      I.IsStructure ⟨0, hs⟩ ⟨0, hc⟩ := by
+  unfold KInductive.isStructure at his
+  split at his; swap; exact absurd his (by decide)
+  split at his; swap; exact absurd his (by decide)
+  split at his; swap; exact absurd his (by decide)
+  split at his; swap; exact absurd his (by decide)
+  split at his; swap; exact absurd his (by decide)
+  rename_i h1 h2 h3 h4 h5
+  simp only [Bool.and_eq_true, Array.isEmpty_iff_size_eq_zero, Array.all_eq_true] at his
+  have hns : ι.nsorts = 1 := by rw [← hden.ctorsSize, h1]
+  have hs : 0 < ι.nsorts := by omega
+  have hnc : ι.nctors ⟨0, hs⟩ = 1 := by rw [← hden.ctorsRow ⟨0, hs⟩, h5]
+  have hc : 0 < ι.nctors ⟨0, hs⟩ := by omega
+  have hnn : ι.nnested = 0 := by rw [← hden.auxSize, h3]
+  have hni : ι.nindices ⟨0, hs⟩ = 0 := by
+    have := (hden.indices ⟨0, hs⟩).size
+    change kI.indices[0].size = ι.nparams + ι.nindices ⟨0, hs⟩ - ι.nparams at this
+    omega
+  have hcden := hden.ctors ⟨0, hs⟩ ⟨0, hc⟩
+  have hnr : (ι.ctors ⟨0, hs⟩ ⟨0, hc⟩).nrecFields = 0 := by
+    rw [← hcden.recursiveSize]; exact his.1
+  refine ⟨hs, hc, {
+    sort_unique := fun s' => Fin.ext (by have := s'.isLt; omega)
+    ctor_unique := fun c' => Fin.ext (by have := c'.isLt; omega)
+    no_nested := hnn
+    no_indices := ⟨fun i => absurd i.isLt (by omega)⟩
+    no_recursive := ⟨fun r => absurd r.isLt (by omega)⟩
+    projectable := fun f => by
+      have hf := his.2 f.val (by rw [hcden.ordinarySize]; exact f.isLt)
+      obtain ⟨rlf, hrlf, heqf⟩ := (hcden.ordinary f).level
+      obtain ⟨rlI, hrlI, heqI⟩ := hden.level
+      rw [← heqf, ← heqI]
+      rw [hden.nlevelsEq] at hf
+      exact kLevelLe_sound hf hrlf (FLevel.Denotes.imax hrlf hrlI)
+  }⟩
+
+/-- Soundness of `KInductive.isSubsingleton`. -/
+theorem KInductive.isSubsingleton_sound {ζ : Sigs} {E : Env ζ} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {kI : KInductive} {I : Inductive ζ ι}
+    (hden : KInductive.Denotes E η kI I) (hsub : kI.isSubsingleton = true) :
+    I.Subsingleton := by
+  unfold KInductive.isSubsingleton at hsub
+  simp only [Bool.and_eq_true, Array.isEmpty_iff_size_eq_zero, Array.all_eq_true] at hsub
+  obtain ⟨haux, hctors⟩ := hsub
+  refine .intro (by rw [← hden.auxSize, haux]) (fun s c c' => ?_) (fun s c => ?_)
+  · have hs := hctors s.val (by rw [hden.ctorsSize]; exact s.isLt)
+    simp only [decide_eq_true_eq] at hs
+    have hle : ι.nctors s ≤ 1 := by rw [← hden.ctorsRow s]; exact hs.1
+    exact Fin.ext (by have := c.isLt; have := c'.isLt; omega)
+  · have hs := hctors s.val (by rw [hden.ctorsSize]; exact s.isLt)
+    have hc := hs.2 c.val (by rw [hden.ctorsRow s]; exact c.isLt)
+    simp only [Bool.or_eq_true, Array.isEmpty_iff_size_eq_zero,
+      List.all_eq_true, List.mem_range] at hc
+    have hcden := hden.ctors s c
+    refine ⟨fun f => ?_, fun f => ?_⟩
+    · have hf := hc.2 f.val (by rw [hcden.ordinarySize]; exact f.isLt)
+      simp only [Array.any_eq_true] at hf
+      rcases hf with hl | ⟨i, hi, hti⟩
+      · left
+        have hget : (kI.ctors[s.val]'(by rw [hden.ctorsSize]; exact s.isLt))[c.val]'(by
+            rw [hden.ctorsRow s]; exact c.isLt) |>.ordinary[f.val]?.getD default =
+          ((kI.ctors[s.val]'(by rw [hden.ctorsSize]; exact s.isLt))[c.val]'(by
+            rw [hden.ctorsRow s]; exact c.isLt)).ordinary[f.val]'(by
+            rw [hcden.ordinarySize]; exact f.isLt) := by
+          simp [Array.getElem?_eq_getElem (show f.val < _ by rw [hcden.ordinarySize]; exact f.isLt)]
+        rw [hget, hden.nlevelsEq] at hl
+        obtain ⟨rl, hrl, heq⟩ := (hcden.ordinary f).level
+        rw [← heq]
+        exact kLevelEq_sound hl hrl .zero
+      · right
+        have hi' : i < ι.nindices s := by rw [← hcden.targetSize]; exact hi
+        refine ⟨⟨i, hi'⟩, ?_⟩
+        have hdenTi := hcden.targetIndices ⟨i, hi'⟩
+        revert hti hdenTi
+        generalize ((kI.ctors[s.val]'(by rw [hden.ctorsSize]; exact s.isLt))[c.val]'(by
+          rw [hden.ctorsRow s]; exact c.isLt)).targetIndices[i] = ti
+        generalize (I.ctors s c).targetIndices ⟨i, hi'⟩ = eTi
+        cases ti with
+        | bvar idx =>
+          intro hti hdenTi
+          simp only [beq_iff_eq] at hti
+          cases hdenTi with | bvar hlt =>
+            simp only [Expr.isVar, Option.some.injEq]
+            have hsz := hcden.ordinarySize
+            omega
+        | _ => intro hti; simp at hti
+    · rcases hc.1 with hempty | hzero
+      · have hsz := hcden.recursiveSize
+        have hlt := f.isLt
+        omega
+      · obtain ⟨rlI, hrlI, heqI⟩ := hden.level
+        rw [hden.nlevelsEq] at hzero
+        rw [← heqI]
+        exact kLevelEq_sound hzero hrlI .zero
+
+/-- Soundness of `KInductive.recAllowed`. -/
+theorem KInductive.recAllowed_sound {ζ : Sigs} {E : Env ζ} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {kI : KInductive} {I : Inductive ζ ι}
+    {ℓ : Nat} {fls : Array FLevel} {fl : FLevel}
+    {rls : Fin ι.nlevels → RawLevel ℓ} {rl : RawLevel ℓ}
+    (hden : KInductive.Denotes E η kI I)
+    (hls : fls.size = ι.nlevels)
+    (hdls : ∀ j : Fin ι.nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j))
+    (hdl : FLevel.Denotes fl rl)
+    (hal : kI.recAllowed ℓ fls fl = true) :
+    I.RecAllowed (fun j => ⟦rls j⟧) ⟦rl⟧ := by
+  unfold KInductive.recAllowed at hal
+  split at hal
+  · rename_i hz
+    rw [kLevelEq_sound hz hdl .zero]
+    exact Inductive.RecAllowed.zero _
+  · split at hal
+    · rename_i hle
+      right
+      obtain ⟨rlI, hrlI, heqI⟩ := hden.level
+      have hinst : FLevel.Denotes (kI.level.inst fls) rlI{rls} :=
+        hrlI.inst hls hdls
+      have hle' := kLevelLe_sound hle hdl (.imax hdl hinst)
+      rw [← heqI]
+      have hmk : (⟦rlI{rls}⟧ : Level ℓ) = (⟦rlI⟧ : Level ι.nlevels){fun j => ⟦rls j⟧} :=
+        Level.mk_inst rls rlI
+      intro ν
+      have h1 : Level.eval ν (⟦rl⟧ : Level ℓ) ≤
+          Level.eval ν (Level.imax ⟦rl⟧ ⟦rlI{rls}⟧) := hle' ν
+      rw [hmk] at h1
+      exact h1
+    · left
+      exact KInductive.isSubsingleton_sound hden hal
+
+/-- Denotation of a single entry at position `pos` in an environment `E`. -/
+inductive KEntry.Denotes {ζ : Sigs} (E : Env ζ) (pos : Nat) : KEntry → Prop where
+  | axiom {nlevels : Nat} {ft : KExpr} {η : Head ζ (.const .axiom nlevels)} :
+      ζ.lookup pos = some ⟨.const .axiom nlevels, η⟩ →
+      KExpr.Denotes E nlevels 0 ft (E.get η).constType →
+      KEntry.Denotes E pos (.axiom nlevels ft)
+  | opaque {nlevels : Nat} {ft : KExpr} {η : Head ζ (.const .opaque nlevels)} :
+      ζ.lookup pos = some ⟨.const .opaque nlevels, η⟩ →
+      KExpr.Denotes E nlevels 0 ft (E.get η).constType →
+      KEntry.Denotes E pos (.opaque nlevels ft)
+  | def {nlevels : Nat} {ft fv : KExpr} {height : Nat} {η : Head ζ (.const .def nlevels)} :
+      ζ.lookup pos = some ⟨.const .def nlevels, η⟩ →
+      KExpr.Denotes E nlevels 0 ft (E.get η).constType →
+      KExpr.Denotes E nlevels 0 fv (E.get η).defValue →
+      KEntry.Denotes E pos (.def nlevels ft fv height)
+  | inductive {ι : IndSig} {kI : KInductive} {η : Head ζ (.inductive ι)} :
+      ζ.lookup pos = some ⟨.inductive ι, η⟩ →
+      KInductive.Denotes E η kI (E.get η).block →
+      KEntry.Denotes E pos (.inductive kI)
+  | quot {eqPos : Nat} {η : Head ζ .quot} :
+      ζ.lookup pos = some ⟨.quot, η⟩ →
+      ζ.lookup eqPos = some ⟨.inductive Eq.sig, (E.get η).eqHead⟩ →
+      KEntry.Denotes E pos (.quot eqPos)
+
+/-- Denotation of a full kernel environment `KEnv` into `E : Env ζ`. -/
+structure KEnv.Denotes {ζ : Sigs} (kE : KEnv) (E : Env ζ) : Prop where
+  size : kE.size = ζ.length
+  entries : ∀ (pos : Nat) (h : pos < kE.size), KEntry.Denotes E pos kE[pos]
+
+end Metalean.Checker.Value
