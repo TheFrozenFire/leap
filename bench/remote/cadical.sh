@@ -7,6 +7,8 @@ set -euo pipefail
 set=$1 previous=$2
 tag=rel-2.1.2 commit=3ff42f04384489916f017acd6d5e7cbfa7257be7
 mkdir -p "$set/bin"
+# The build runs in the clone: SET as an absolute path.
+set=$(cd "$set" && pwd)
 if [ "$(cat "$previous/bin/cadical.commit" 2> /dev/null)" = "$commit" ]; then
   cp "$previous/bin/cadical" "$set/bin/cadical"
   echo "$commit" > "$set/bin/cadical.commit"
