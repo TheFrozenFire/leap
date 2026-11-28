@@ -171,6 +171,88 @@ private theorem FuelSound.infer {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel n
       E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T :=
   (ih.2.2.2.2.2.2.2 hst h).1 hΓ hρ hσ
 
+private theorem FuelSound.eval_pres {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
+    (ih : FuelSound kE E ℓ fuel) (e : KExpr) (ρ : VEnv) :
+    StorePres (StoreInv E ℓ) (evalM kE ℓ fuel e ρ) := ⟨fun _ _ _ hi h => ih.eval_inv hi h⟩
+
+private theorem FuelSound.apply_pres {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
+    (ih : FuelSound kE E ℓ fuel) (vf va : Val) :
+    StorePres (StoreInv E ℓ) (applyM kE ℓ fuel vf va) := ⟨fun _ _ _ hi h => ih.apply_inv hi h⟩
+
+private theorem FuelSound.whnf_pres {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
+    (ih : FuelSound kE E ℓ fuel) (ud : Bool) (d : Nat) (v : Val) :
+    StorePres (StoreInv E ℓ) (whnfM kE ℓ fuel ud d v) := ⟨fun _ _ _ hi h => ih.whnf_inv hi h⟩
+
+private theorem FuelSound.inferVal_pres {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
+    (ih : FuelSound kE E ℓ fuel) (d : Nat) (v : Val) :
+    StorePres (StoreInv E ℓ) (inferValM kE ℓ fuel d v) := ⟨fun _ _ _ hi h => ih.inferVal_inv hi h⟩
+
+private theorem FuelSound.inferOnly_pres {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
+    (ih : FuelSound kE E ℓ fuel) (d : Nat) (e : KExpr) (ρ : VEnv) :
+    StorePres (StoreInv E ℓ) (inferOnlyM kE ℓ fuel d e ρ) := ⟨fun _ _ _ hi h => ih.inferOnly_inv hi h⟩
+
+private theorem FuelSound.conv_pres {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
+    (ih : FuelSound kE E ℓ fuel) (d : Nat) (v₁ v₂ : Val) :
+    ConvPres (StoreInv E ℓ) (convM kE ℓ fuel d v₁ v₂) := ⟨fun _ _ _ hi h => ih.conv_inv hi h⟩
+
+private theorem FuelSound.quote_pres {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
+    (ih : FuelSound kE E ℓ fuel) (d : Nat) (v : Val) :
+    StorePres (StoreInv E ℓ) (quoteM kE ℓ fuel d v) := ⟨fun _ _ _ hi h => ih.quote_inv hi h⟩
+
+private theorem FuelSound.infer_pres {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
+    (ih : FuelSound kE E ℓ fuel) (d : Nat) (e : KExpr) (ρ : VEnv) :
+    StorePres (StoreInv E ℓ) (inferM kE ℓ fuel d e ρ) := ⟨fun _ _ _ hi h => ih.infer_inv hi h⟩
+
+/-- Compositional tactic solving `StorePres` / `ConvPres` goals built from `StoreM` combinators,
+pure `if`/`match`, and supplied leaf preservation rules. -/
+local macro "store_pres_core" extra:tactic : tactic => `(tactic| (
+  repeat' (
+    first
+    | assumption
+    | exact StorePres.pure _
+    | exact StorePres.pure_val _
+    | exact StorePres.fail
+    | exact StorePres.none
+    | exact StorePres.guard _
+    | exact StorePres.ofOption _
+    | exact ConvPres.pure _
+    | $extra:tactic
+    | apply StorePres.bind
+    | apply StorePres.guardConv
+    | apply StorePres.mapMStore
+    | apply StorePres.foldlMStore
+    | apply StorePres.foldrSpineMStore
+    | apply StorePres.checkTeleStore
+    | apply StorePres.matchStore
+    | apply StorePres.matchStorePure
+    | apply StorePres.matchStoreNone
+    | apply StorePres.matchConv
+    | apply StorePres.matchConvProjPure
+    | apply StorePres.matchConvProj
+    | apply StorePres.ite
+    | apply ConvPres.all2ArrStore
+    | apply ConvPres.all2ListStore
+    | apply ConvPres.matchStore
+    | apply ConvPres.matchStoreNone
+    | apply ConvPres.matchConv
+    | apply ConvPres.matchConvProjFalse
+    | apply ConvPres.matchConvProj
+    | apply ConvPres.ite
+    | intro _
+    | split
+    | dsimp only)))
+
+local macro "store_pres" ih:ident : tactic => `(tactic|
+  store_pres_core (first
+    | exact ($ih).eval_pres _ _
+    | exact ($ih).apply_pres _ _
+    | exact ($ih).whnf_pres _ _ _
+    | exact ($ih).inferVal_pres _ _
+    | exact ($ih).inferOnly_pres _ _ _
+    | exact ($ih).conv_pres _ _ _
+    | exact ($ih).quote_pres _ _
+    | exact ($ih).infer_pres _ _ _))
+
 /-! ### Reusable Soundness Helpers -/
 
 private theorem typeEq_sort_right {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n}
@@ -342,311 +424,165 @@ private theorem array_foldlM_apply_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ} {�
       (Frame.app (es ⟨k, by omega⟩)).plug_defeq hE hΓ (fun h => hdefmid _ h) ht
     exact h1.trans (hdefr T h1.right)
 
-private theorem convProofIrrelM_inv {Inv : Store → Prop} {ℓ : Nat}
+private theorem convProofIrrelM_pres {Inv : Store → Prop} {ℓ : Nat}
     {inferValFn whnfFn : Val → StoreM Val} {convFn : Val → Val → Store → Bool × Store}
-    {w₁ w₂ : Val} {st st' : Store} {res : Bool}
-    (hInv : Inv st)
-    (hinf : ∀ v vt s₁ s₂, Inv s₁ → inferValFn v s₁ = some (vt, s₂) → Inv s₂)
-    (hwhnf : ∀ v w s₁ s₂, Inv s₁ → whnfFn v s₁ = some (w, s₂) → Inv s₂)
-    (hconv : ∀ v₁ v₂ b s₁ s₂, Inv s₁ → convFn v₁ v₂ s₁ = (b, s₂) → Inv s₂)
-    (h : convProofIrrelM ℓ inferValFn whnfFn convFn w₁ w₂ st = (res, st')) :
-    Inv st' := by
+    (hinf : ∀ v, StorePres Inv (inferValFn v))
+    (hwhnf : ∀ v, StorePres Inv (whnfFn v))
+    (hconv : ∀ v₁ v₂, ConvPres Inv (convFn v₁ v₂))
+    (w₁ w₂ : Val) : ConvPres Inv (convProofIrrelM ℓ inferValFn whnfFn convFn w₁ w₂) := by
+  refine ⟨fun b st st' hst h => ?_⟩
   unfold convProofIrrelM at h
   cases h1 : inferValFn w₁ st with
-  | none => rw [h1] at h; cases h; exact hInv
+  | none => rw [h1] at h; cases h; exact hst
   | some p1 =>
     rw [h1] at h; dsimp only at h
-    have hi1 := hinf _ _ _ _ hInv h1
+    have hs1 := (hinf w₁).pres p1.1 st p1.2 hst h1
     cases h2 : inferValFn p1.1 p1.2 with
-    | none => rw [h2] at h; cases h; exact hi1
+    | none => rw [h2] at h; cases h; exact hs1
     | some p2 =>
       rw [h2] at h; dsimp only at h
-      have hi2 := hinf _ _ _ _ hi1 h2
+      have hs2 := (hinf p1.1).pres p2.1 p1.2 p2.2 hs1 h2
       cases h3 : whnfFn p2.1 p2.2 with
-      | none => rw [h3] at h; cases h; exact hi2
+      | none => rw [h3] at h; cases h; exact hs2
       | some p3 =>
-        obtain ⟨w3, st3⟩ := p3
+        rcases p3 with ⟨v3, s3⟩
         rw [h3] at h
-        have hi3 := hwhnf _ _ _ _ hi2 h3
-        cases w3 with
+        have hs3 := (hwhnf p2.1).pres v3 p2.2 s3 hs2 h3
+        cases v3 with
         | sort u₁ =>
           dsimp only at h
-          split at h
-          · cases h4 : inferValFn w₂ st3 with
-            | none => rw [h4] at h; cases h; exact hi3
+          by_cases hu : kLevelEq ℓ u₁ .zero = true
+          · simp only [hu, ↓reduceIte] at h
+            cases h4 : inferValFn w₂ s3 with
+            | none => rw [h4] at h; cases h; exact hs3
             | some p4 =>
-              rw [h4] at h; dsimp only at h
-              exact hconv _ _ _ _ _ (hinf _ _ _ _ hi3 h4) h
-          · cases h; exact hi3
-        | _ => cases h; exact hi3
+              rw [h4] at h
+              exact (hconv p1.1 p4.1).pres b p4.2 st' ((hinf w₂).pres p4.1 s3 p4.2 hs3 h4) h
+          · simp only [hu] at h; cases h; exact hs3
+        | _ => cases h; exact hs3
 
-private theorem convHeadEqM_inv {Inv : Store → Prop} {ℓ : Nat}
+private theorem convHeadEqM_pres {Inv : Store → Prop} {ℓ : Nat}
     {convFn : Val → Val → Store → Bool × Store}
-    {w₁ w₂ : Val} {st st' : Store} {res : Bool}
-    (hInv : Inv st)
-    (hconv : ∀ v₁ v₂ b s₁ s₂, Inv s₁ → convFn v₁ v₂ s₁ = (b, s₂) → Inv s₂)
-    (h : convHeadEqM ℓ convFn w₁ w₂ st = (res, st')) :
-    Inv st' := by
-  have hconv' : ∀ x y sA bA sB, Inv sA → convFn x y sA = (bA, sB) → Inv sB :=
-    fun x y sA bA sB hi hc => hconv x y bA sA sB hi hc
-  have hchain : ∀ {s0 s1 s2 : Store} {b0 b1 : Bool} {k : Store → Bool × Store},
-      Inv s0 → (b0 = true → Inv s1 → k s1 = (b1, s2) → Inv s2) →
-      (Inv s1) →
-      (if b0 = true then k s1 else (false, s1)) = (b1, s2) → Inv s2 := by
-    intro s0 s1 s2 b0 b1 k _ hk hi1 heq
-    cases b0 with
-    | true => simp only [↓reduceIte] at heq; exact hk rfl hi1 heq
-    | false => simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at heq; exact heq.2 ▸ hi1
-  have hbindArr : ∀ {xs ys : Array Val} {s0 s2 : Store} {b2 : Bool} {k : Store → Bool × Store},
-      Inv s0 → (∀ s1, Inv s1 → k s1 = (b2, s2) → Inv s2) →
-      (let (b1, s1) := all2ArrStore convFn xs ys s0; if b1 = true then k s1 else (false, s1)) = (b2, s2) →
-      Inv s2 := by
-    intro xs ys s0 s2 b2 k hi0 hk heq
-    cases ha : all2ArrStore convFn xs ys s0 with
-    | mk b1 s1 =>
-      rw [ha] at heq; dsimp only at heq
-      exact hchain hi0 (fun _ hi1 h1 => hk s1 hi1 h1) (all2ArrStore_inv hi0 hconv' ha) heq
-  have hbindConv : ∀ {x y : Val} {s0 s2 : Store} {b2 : Bool} {k : Store → Bool × Store},
-      Inv s0 → (∀ s1, Inv s1 → k s1 = (b2, s2) → Inv s2) →
-      (let (b1, s1) := convFn x y s0; if b1 = true then k s1 else (false, s1)) = (b2, s2) →
-      Inv s2 := by
-    intro x y s0 s2 b2 k hi0 hk heq
-    cases ha : convFn x y s0 with
-    | mk b1 s1 =>
-      rw [ha] at heq; dsimp only at heq
-      exact hchain hi0 (fun _ hi1 h1 => hk s1 hi1 h1) (hconv' x y s0 b1 s1 hi0 ha) heq
-  unfold convHeadEqM convHeadOnlyM at h
-  cases w₁ with
-  | neutral h₁ sp₁ =>
-    cases w₂ with
-    | neutral h₂ sp₂ =>
-      have hfinal : ∀ {p : Bool × Store},
-          (∀ b s₁, p = (b, s₁) → Inv s₁) →
-          (if p.1 = true then all2ListStore convFn sp₁ sp₂ p.2 else (false, p.2)) = (res, st') →
-          Inv st' := by
-        intro p hp heq
-        have hip : Inv p.2 := hp p.1 p.2 rfl
-        exact hchain hip (fun _ hi1 h1 => all2ListStore_inv hi1 hconv' h1) hip heq
-      cases h₁ <;> cases h₂ <;> dsimp only at h
-      all_goals try (simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at h; exact h.2 ▸ hInv)
-      · exact hfinal (fun _ _ hh => (Prod.mk.inj hh).2 ▸ hInv) h
-      · exact hfinal (fun _ _ hh => (Prod.mk.inj hh).2 ▸ hInv) h
-      · refine hfinal (fun b s₁ hh => ?_) h
-        split at hh
-        · exact hbindArr hInv (fun sA hiA hA => all2ArrStore_inv hiA hconv' hA) hh
-        · cases hh; exact hInv
-      · refine hfinal (fun b s₁ hh => ?_) h
-        split at hh
-        · exact hbindArr hInv (fun sA hiA hA =>
-            hbindArr hiA (fun sB hiB hB => all2ArrStore_inv hiB hconv' hB) hA) hh
-        · cases hh; exact hInv
-      · refine hfinal (fun b s₁ hh => ?_) h
-        split at hh
-        · exact hbindArr hInv (fun sA hiA hA =>
-            hbindArr hiA (fun sB hiB hB =>
-              hbindArr hiB (fun sC hiC hC =>
-                hbindArr hiC (fun sD hiD hD => hconv' _ _ _ _ _ hiD hD) hC) hB) hA) hh
-        · cases hh; exact hInv
-      · refine hfinal (fun b s₁ hh => ?_) h
-        split at hh
-        · exact hbindArr hInv (fun sA hiA hA => hconv' _ _ _ _ _ hiA hA) hh
-        · cases hh; exact hInv
-      · refine hfinal (fun b s₁ hh => ?_) h
-        split at hh
-        · exact hbindConv hInv (fun sA hiA hA => hconv' _ _ _ _ _ hiA hA) hh
-        · cases hh; exact hInv
-      · refine hfinal (fun b s₁ hh => ?_) h
-        split at hh
-        · exact hbindConv hInv (fun sA hiA hA =>
-            hbindConv hiA (fun sB hiB hB => hconv' _ _ _ _ _ hiB hB) hA) hh
-        · cases hh; exact hInv
-      · refine hfinal (fun b s₁ hh => ?_) h
-        split at hh
-        · exact hbindConv hInv (fun sA hiA hA =>
-            hbindConv hiA (fun sB hiB hB =>
-              hbindConv hiB (fun sC hiC hC =>
-                hbindConv hiC (fun sD hiD hD =>
-                  hbindConv hiD (fun sE hiE hE => hconv' _ _ _ _ _ hiE hE) hD) hC) hB) hA) hh
-        · cases hh; exact hInv
-      · refine hfinal (fun b s₁ hh => ?_) h
-        split at hh
-        · exact hbindConv hInv (fun sA hiA hA =>
-            hbindConv hiA (fun sB hiB hB =>
-              hbindConv hiB (fun sC hiC hC =>
-                hbindConv hiC (fun sD hiD hD => hconv' _ _ _ _ _ hiD hD) hC) hB) hA) hh
-        · cases hh; exact hInv
-    | _ => cases h; exact hInv
-  | _ => cases h; exact hInv
+    (hconv : ∀ v₁ v₂, ConvPres Inv (convFn v₁ v₂))
+    (w₁ w₂ : Val) : ConvPres Inv (convHeadEqM ℓ convFn w₁ w₂) := by
+  have hall : ∀ xs ys, ConvPres Inv (all2ArrStore convFn xs ys) := fun _ _ => ConvPres.all2ArrStore hconv
+  unfold convHeadEqM convHeadOnlyM
+  cases w₁ <;> cases w₂ <;> try exact ConvPres.pure false
+  rename_i h₁ sp₁ h₂ sp₂
+  refine ConvPres.matchConv ?_ (ConvPres.all2ListStore hconv) (ConvPres.pure false)
+  refine ⟨fun b st st' hst h => ?_⟩
+  cases h₁ <;> cases h₂ <;> dsimp only at h
+  all_goals repeat' (split at h)
+  all_goals
+    first
+    | (cases h; repeat' first
+        | assumption
+        | apply (hconv _ _).pres _ _ _ _ rfl
+        | apply (hall _ _).pres _ _ _ _ rfl)
+    | (apply (hconv _ _).pres b _ st' _ h
+       repeat' first | assumption | apply (hconv _ _).pres _ _ _ _ rfl | apply (hall _ _).pres _ _ _ _ rfl)
+    | (apply (hall _ _).pres b _ st' _ h
+       repeat' first | assumption | apply (hall _ _).pres _ _ _ _ rfl)
 
-private theorem convWildcardM_inv {Inv : Store → Prop} {kE : KEnv} {ℓ : Nat}
+private theorem convWildcardM_pres {Inv : Store → Prop} {kE : KEnv} {ℓ : Nat}
     {evalFn : KExpr → VEnv → StoreM Val} {applyFn : Val → Val → StoreM Val}
     {whnfFn inferValFn : Val → StoreM Val} {convFn : Val → Val → Store → Bool × Store}
-    {w₁ w₂ : Val} {st st' : Store} {res : Bool}
-    (hInv : Inv st)
-    (heval : ∀ e ρ v s₁ s₂, Inv s₁ → evalFn e ρ s₁ = some (v, s₂) → Inv s₂)
-    (happly : ∀ vf va vr s₁ s₂, Inv s₁ → applyFn vf va s₁ = some (vr, s₂) → Inv s₂)
-    (hwhnf : ∀ v w s₁ s₂, Inv s₁ → whnfFn v s₁ = some (w, s₂) → Inv s₂)
-    (hinf : ∀ v vt s₁ s₂, Inv s₁ → inferValFn v s₁ = some (vt, s₂) → Inv s₂)
-    (hconv : ∀ v₁ v₂ b s₁ s₂, Inv s₁ → convFn v₁ v₂ s₁ = (b, s₂) → Inv s₂)
-    (h : convWildcardM kE ℓ evalFn applyFn whnfFn inferValFn convFn w₁ w₂ st = (res, st')) :
-    Inv st' := by
+    (heval : ∀ e ρ, StorePres Inv (evalFn e ρ))
+    (happly : ∀ f a, StorePres Inv (applyFn f a))
+    (hwhnf : ∀ v, StorePres Inv (whnfFn v))
+    (hinf : ∀ v, StorePres Inv (inferValFn v))
+    (hconv : ∀ v₁ v₂, ConvPres Inv (convFn v₁ v₂))
+    (w₁ w₂ : Val) : ConvPres Inv (convWildcardM kE ℓ evalFn applyFn whnfFn inferValFn convFn w₁ w₂) := by
+  have hunfold : ∀ (val : KExpr) (fls : Array FLevel) (sp : List Val) (f : Val → Store → Bool × Store),
+      (∀ w, ConvPres Inv (f w)) →
+      ∀ b st st', Inv st →
+      (match evalFn val (VEnv.mk fls []) st with
+        | some (vb, s₁) => match foldrSpineMStore applyFn vb sp s₁ with
+          | some (w', s₂) => f w' s₂
+          | none => (false, s₁)
+        | none => (false, st)) = (b, st') → Inv st' := by
+    intro val fls sp f hf b st st' hst h
+    cases h1 : evalFn val (VEnv.mk fls []) st with
+    | none => rw [h1] at h; cases h; exact hst
+    | some p1 =>
+      rw [h1] at h; dsimp only at h
+      have hs1 := (heval _ _).pres p1.1 st p1.2 hst h1
+      cases h2 : foldrSpineMStore applyFn p1.1 sp p1.2 with
+      | none => rw [h2] at h; cases h; exact hs1
+      | some p2 =>
+        rw [h2] at h; dsimp only at h
+        have hs2 := (StorePres.foldrSpineMStore happly).pres p2.1 p1.2 p2.2 hs1 h2
+        exact (hf p2.1).pres b p2.2 st' hs2 h
+  refine ⟨fun b st st' hst h => ?_⟩
   unfold convWildcardM at h
-  have hconv' : ∀ x y sA bA sB, Inv sA → convFn x y sA = (bA, sB) → Inv sB :=
-    fun x y sA bA sB hi hc => hconv x y bA sA sB hi hc
-  cases hdi1 : getDefInfo kE w₁ with
-  | some i1 =>
-    rw [hdi1] at h
-    rcases i1 with ⟨pos₁, fls₁, val₁, h₁, sp₁⟩
-    cases hdi2 : getDefInfo kE w₂ with
-    | some i2 =>
-      rw [hdi2] at h
-      rcases i2 with ⟨pos₂, fls₂, val₂, h₂, sp₂⟩
-      dsimp only at h
-      have hst0 : ∀ b s₀,
-          (if pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂ then all2ListStore convFn sp₁ sp₂ st else (false, st)) = (b, s₀) →
-          Inv s₀ := by
-        intro b s₀ hs0
-        split at hs0
-        · exact all2ListStore_inv hInv hconv' hs0
-        · cases hs0; exact hInv
-      cases hsh : (if pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂ then all2ListStore convFn sp₁ sp₂ st else (false, st)) with
-      | mk b0 st0 =>
-        rw [hsh] at h; dsimp only at h
-        have hi0 := hst0 b0 st0 hsh
-        split at h
-        · cases h; exact hi0
-        · split at h
-          · cases he1 : evalFn val₁ (VEnv.mk fls₁ []) st0 with
-            | none => rw [he1] at h; cases h; exact hi0
-            | some p1 =>
-              rw [he1] at h; dsimp only at h
-              have hi1 := heval _ _ _ _ _ hi0 he1
-              cases hf1 : foldrSpineMStore applyFn p1.1 sp₁ p1.2 with
-              | none => rw [hf1] at h; cases h; exact hi1
-              | some p2 =>
-                rw [hf1] at h; dsimp only at h
-                exact hconv _ _ _ _ _ (foldrSpineMStore_inv hi1 happly hf1) h
-          · split at h
-            · cases he2 : evalFn val₂ (VEnv.mk fls₂ []) st0 with
-              | none => rw [he2] at h; cases h; exact hi0
-              | some p1 =>
-                rw [he2] at h; dsimp only at h
-                have hi1 := heval _ _ _ _ _ hi0 he2
-                cases hf2 : foldrSpineMStore applyFn p1.1 sp₂ p1.2 with
-                | none => rw [hf2] at h; cases h; exact hi1
-                | some p2 =>
-                  rw [hf2] at h; dsimp only at h
-                  exact hconv _ _ _ _ _ (foldrSpineMStore_inv hi1 happly hf2) h
-            · cases he1 : evalFn val₁ (VEnv.mk fls₁ []) st0 with
-              | none => rw [he1] at h; cases h; exact hi0
-              | some p1 =>
-                rw [he1] at h; dsimp only at h
-                have hi1 := heval _ _ _ _ _ hi0 he1
-                cases hf1 : foldrSpineMStore applyFn p1.1 sp₁ p1.2 with
-                | none => rw [hf1] at h; cases h; exact hi1
-                | some p2 =>
-                  rw [hf1] at h; dsimp only at h
-                  have hi2 := foldrSpineMStore_inv hi1 happly hf1
-                  cases he2 : evalFn val₂ (VEnv.mk fls₂ []) p2.2 with
-                  | none => rw [he2] at h; cases h; exact hi2
-                  | some p3 =>
-                    rw [he2] at h; dsimp only at h
-                    have hi3 := heval _ _ _ _ _ hi2 he2
-                    cases hf2 : foldrSpineMStore applyFn p3.1 sp₂ p3.2 with
-                    | none => rw [hf2] at h; cases h; exact hi3
-                    | some p4 =>
-                      rw [hf2] at h; dsimp only at h
-                      exact hconv _ _ _ _ _ (foldrSpineMStore_inv hi3 happly hf2) h
-    | none =>
-      rw [hdi2] at h; dsimp only at h
-      cases he1 : evalFn val₁ (VEnv.mk fls₁ []) st with
-      | none => rw [he1] at h; cases h; exact hInv
-      | some p1 =>
-        rw [he1] at h; dsimp only at h
-        have hi1 := heval _ _ _ _ _ hInv he1
-        cases hf1 : foldrSpineMStore applyFn p1.1 sp₁ p1.2 with
-        | none => rw [hf1] at h; cases h; exact hi1
-        | some p2 =>
-          rw [hf1] at h; dsimp only at h
-          exact hconv _ _ _ _ _ (foldrSpineMStore_inv hi1 happly hf1) h
+  cases hdef₁ : getDefInfo kE w₁ with
   | none =>
-    rw [hdi1] at h
-    cases hdi2 : getDefInfo kE w₂ with
-    | some i2 =>
-      rw [hdi2] at h
-      rcases i2 with ⟨pos₂, fls₂, val₂, h₂, sp₂⟩
-      dsimp only at h
-      cases he2 : evalFn val₂ (VEnv.mk fls₂ []) st with
-      | none => rw [he2] at h; cases h; exact hInv
-      | some p1 =>
-        rw [he2] at h; dsimp only at h
-        have hi1 := heval _ _ _ _ _ hInv he2
-        cases hf2 : foldrSpineMStore applyFn p1.1 sp₂ p1.2 with
-        | none => rw [hf2] at h; cases h; exact hi1
-        | some p2 =>
-          rw [hf2] at h; dsimp only at h
-          exact hconv _ _ _ _ _ (foldrSpineMStore_inv hi1 happly hf2) h
+    cases hdef₂ : getDefInfo kE w₂ with
     | none =>
-      rw [hdi2] at h; dsimp only at h
-      cases hhe : convHeadEqM ℓ convFn w₁ w₂ st with
-      | mk b1 st1 =>
-        rw [hhe] at h; dsimp only at h
-        have hi1 := convHeadEqM_inv hInv hconv hhe
-        split at h
-        · cases h; exact hi1
-        · cases hiw1 : inferValFn w₁ st1 with
-          | none => rw [hiw1] at h; cases h; exact hi1
+      rw [hdef₁, hdef₂] at h; dsimp only at h
+      cases hhd : convHeadEqM ℓ convFn w₁ w₂ st with | mk hEq s1 =>
+        rw [hhd] at h; dsimp only at h
+        have hs1 := (convHeadEqM_pres hconv w₁ w₂).pres hEq st s1 hst hhd
+        cases hEq; swap; · cases h; exact hs1
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        cases h1 : inferValFn w₁ s1 with
+        | none => rw [h1] at h; cases h; exact hs1
+        | some p1 =>
+          rw [h1] at h; dsimp only at h
+          have hs2 := (hinf w₁).pres p1.1 s1 p1.2 hs1 h1
+          cases h2 : inferValFn w₂ p1.2 with
+          | none => rw [h2] at h; cases h; exact hs2
           | some p2 =>
-            rw [hiw1] at h; dsimp only at h
-            have hi2 := hinf _ _ _ _ hi1 hiw1
-            cases hiw2 : inferValFn w₂ p2.2 with
-            | none => rw [hiw2] at h; cases h; exact hi2
+            rw [h2] at h; dsimp only at h
+            have hs3 := (hinf w₂).pres p2.1 p1.2 p2.2 hs2 h2
+            cases hw : whnfFn p1.1 p2.2 with
+            | none => rw [hw] at h; cases h; exact hs3
             | some p3 =>
-              rw [hiw2] at h; dsimp only at h
-              have hi3 := hinf _ _ _ _ hi2 hiw2
-              cases hwt1 : whnfFn p2.1 p3.2 with
-              | none => rw [hwt1] at h; cases h; exact hi3
-              | some p4 =>
-                obtain ⟨w4, st4⟩ := p4
-                rw [hwt1] at h
-                have hi4 := hwhnf _ _ _ _ hi3 hwt1
-                cases w4 with
-                | neutral hh sp =>
-                  cases hh with
-                  | ind pos s fls vps _ =>
-                    cases sp with
-                    | nil =>
-                      dsimp only at h
-                      split at h
-                      · cases hkI : kE[pos]? with
-                        | some ent =>
-                          rw [hkI] at h
-                          cases ent with
-                          | «inductive» kI =>
-                            dsimp only at h
-                            split at h
-                            · cases hte : convFn (.neutral (.ind pos 0 fls vps #[]) []) p3.1 st4 with
-                              | mk b5 st5 =>
-                                rw [hte] at h; dsimp only at h
-                                have hi5 := hconv _ _ _ _ _ hi4 hte
-                                split at h
-                                · cases hkc : kI.ctors[0]?.bind (·[0]?) with
-                                  | some kc =>
-                                    rw [hkc] at h; dsimp only at h
-                                    split at h
-                                    · cases h; exact hi5
-                                    · split at h
-                                      · exact all2ArrStore_inv hi5 hconv' h
-                                      · cases h; exact hi5
-                                  | none => rw [hkc] at h; cases h; exact hi5
-                                · cases h; exact hi5
-                            · cases h; exact hi4
-                          | _ => cases h; exact hi4
-                        | none => rw [hkI] at h; cases h; exact hi4
-                      · cases h; exact hi4
-                    | cons _ _ => cases h; exact hi4
-                  | _ => cases h; exact hi4
-                | _ => cases h; exact hi4
+              rcases p3 with ⟨v3, s3⟩
+              rw [hw] at h
+              have hs4 := (hwhnf p1.1).pres v3 p2.2 s3 hs3 hw
+              cases v3 with
+              | neutral hh sp =>
+                cases hh with
+                | ind pos s fls vps _ =>
+                  cases sp with
+                  | nil =>
+                    dsimp only at h
+                    repeat' (split at h)
+                    all_goals first
+                      | (cases h; first | exact hs4 | exact (hconv _ _).pres _ _ _ hs4 rfl)
+                      | exact (ConvPres.all2ArrStore hconv).pres b _ st' ((hconv _ _).pres _ _ _ hs4 rfl) h
+                  | cons _ _ => cases h; exact hs4
+                | _ => cases h; exact hs4
+              | _ => cases h; exact hs4
+    | some info₂ =>
+      rcases info₂ with ⟨_, fls₂, val₂, _, sp₂⟩
+      rw [hdef₁, hdef₂] at h; dsimp only at h
+      exact hunfold val₂ fls₂ sp₂ (fun w₂' => convFn w₁ w₂') (fun w₂' => hconv w₁ w₂') b st st' hst h
+  | some info₁ =>
+    rcases info₁ with ⟨pos₁, fls₁, val₁, h₁, sp₁⟩
+    cases hdef₂ : getDefInfo kE w₂ with
+    | none =>
+      rw [hdef₁, hdef₂] at h; dsimp only at h
+      exact hunfold val₁ fls₁ sp₁ (fun w₁' => convFn w₁' w₂) (fun w₁' => hconv w₁' w₂) b st st' hst h
+    | some info₂ =>
+      rcases info₂ with ⟨pos₂, fls₂, val₂, h₂, sp₂⟩
+      rw [hdef₁, hdef₂] at h; dsimp only at h
+      cases hsame : (if (pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂) = true then
+          all2ListStore convFn sp₁ sp₂ st else (false, st)) with | mk sameOk s0 =>
+        rw [hsame] at h; dsimp only at h
+        have hs0 : Inv s0 := by
+          split at hsame
+          · exact (ConvPres.all2ListStore hconv).pres sameOk st s0 hst hsame
+          · cases hsame; exact hst
+        cases sameOk; swap; · cases h; exact hs0
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        split at h
+        · exact hunfold val₁ fls₁ sp₁ (fun w₁' => convFn w₁' w₂) (fun w₁' => hconv w₁' w₂) b s0 st' hs0 h
+        · split at h
+          · exact hunfold val₂ fls₂ sp₂ (fun w₂' => convFn w₁ w₂') (fun w₂' => hconv w₁ w₂') b s0 st' hs0 h
+          · exact hunfold val₁ fls₁ sp₁ _ (fun w₁' => ⟨fun b' sA sB hsA hB =>
+              hunfold val₂ fls₂ sp₂ (fun w₂' => convFn w₁' w₂') (fun w₂' => hconv w₁' w₂') b' sA sB hsA hB⟩) b s0 st' hs0 h
 
 private theorem envRep_inst_levels {ℓ ℓ₀ m : Nat}
     {fls : Array FLevel} {rls : Fin m → RawLevel ℓ₀}
@@ -795,76 +731,7 @@ private theorem eval_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
   intro e ρ v st st' hst hev
   unfold evalM at hev
   refine withCache_sound hst (fun s v₀ hs h => hs.1 e ρ v₀ h) (fun s v₀ hs hp => hs.insertEval hp) ?_ ?_ hev
-  · intro v₀ s' h
-    cases e with
-    | bvar idx =>
-      dsimp only at h; unfold StoreM.ofOption at h
-      cases h1 : ρ.values[idx]? with
-      | none => rw [h1] at h; cases h
-      | some _ => rw [h1] at h; simp only [Option.some.injEq, Prod.mk.injEq] at h; exact h.2 ▸ hst
-    | sort _ | const _ _ | lam _ _ | forallE _ _ =>
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
-    | ind _ _ _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h
-      exact mapMStore_inv (mapMStore_inv hst (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h1)
-        (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h2
-    | ctor _ _ _ _ _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₃, h3, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h
-      have hs1 := mapMStore_inv hst (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h1
-      have hs2 := mapMStore_inv hs1 (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h2
-      exact mapMStore_inv hs2 (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h3
-    | recr _ _ _ _ _ _ _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₃, h3, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₄, h4, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₅, h5, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h
-      have hs1 := mapMStore_inv hst (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h1
-      have hs2 := mapMStore_inv hs1 (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h2
-      have hs3 := mapMStore_inv hs2 (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h3
-      have hs4 := mapMStore_inv hs3 (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h4
-      exact ih.eval_inv hs4 h5
-    | quot _ _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h
-      exact ih.eval_inv (ih.eval_inv hst h1) h2
-    | quotMk _ _ _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₃, h3, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h
-      exact ih.eval_inv (ih.eval_inv (ih.eval_inv hst h1) h2) h3
-    | quotLift _ _ _ _ _ _ _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₃, h3, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₄, h4, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₅, h5, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₆, h6, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h
-      exact ih.eval_inv (ih.eval_inv (ih.eval_inv (ih.eval_inv (ih.eval_inv (ih.eval_inv hst h1) h2) h3) h4) h5) h6
-    | quotInd _ _ _ _ _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₃, h3, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₄, h4, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₅, h5, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h
-      exact ih.eval_inv (ih.eval_inv (ih.eval_inv (ih.eval_inv (ih.eval_inv hst h1) h2) h3) h4) h5
-    | app _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-      exact ih.apply_inv (ih.eval_inv (ih.eval_inv hst h1) h2) h
-    | letE _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      exact ih.eval_inv (ih.eval_inv hst h1) h
+  · refine (?_ : StorePres (StoreInv E ℓ) _).pres; cases e <;> store_pres ih
   · intro v₀ s' hev n ℓ₀ k Γ ls σ e' hΓ hden hρ
     change ∃ r : Expr ζ ℓ n, Val.Rep E Γ v₀ r ∧
       ∀ T, E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T →
@@ -1230,103 +1097,30 @@ private abbrev whnfRecrPrimaryRun (kE : KEnv) (ℓ fuel : Nat) (unfoldDelta : Bo
           | _, _ => pure v
         else pure v) st0
 
-private theorem whnfRecrPrimary_inv {ζ : Sigs} {kE : KEnv} {E : Env ζ}
+private theorem whnfRecrPrimary_pres {ζ : Sigs} {kE : KEnv} {E : Env ζ}
     {ℓ fuel depth pos s₀ : Nat} {unfoldDelta : Bool}
     {fls : Array FLevel} {fl : FLevel} {vps vms vmins vis : Array Val}
-    {vmaj w : Val} {sp : List Val} {kI : KInductive} {st st' : Store}
-    (ih : FuelSound kE E ℓ fuel) (hst : StoreInv E ℓ st)
-    (hw : whnfRecrPrimaryRun kE ℓ fuel unfoldDelta depth pos s₀ fls fl vps vms vmins vis vmaj sp kI st = some (w, st')) :
-    StoreInv E ℓ st' := by
-  unfold whnfRecrPrimaryRun at hw
-  split at hw
-  · cases hkc : kI.ctors[0]?.bind (·[0]?) with
-    | none => rw [hkc] at hw; cases hw; exact hst
-    | some kc =>
-      rw [hkc] at hw; dsimp only at hw
-      cases hm : mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse)) kc.targetIndices st with
-      | none => rw [hm] at hw; cases hw; exact hst
-      | some pA =>
-        rw [hm] at hw; dsimp only at hw
-        have hstA := mapMStore_inv hst (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) hm
-        cases hc : all2ArrStore (convM kE ℓ fuel depth) vis pA.1 pA.2 with
-        | mk eqOk stB =>
-          rw [hc] at hw; dsimp only at hw
-          have hstB := all2ArrStore_inv hstA (fun _ _ _ _ _ h1 h2 => ih.conv_inv h1 h2) hc
-          split at hw
-          · cases hvm : vmins[kI.minorIdx (.inl 0) 0]? with
-            | none => rw [hvm] at hw; cases hw; exact hstB
-            | some vmin =>
-              rw [hvm] at hw
-              obtain ⟨_, s₂, hfold, hw'⟩ := storeM_bind_eq_some hw
-              exact ih.whnf_inv (foldrSpineMStore_inv hstB (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hfold) hw'
-          · cases hw; exact hstB
-  · obtain ⟨maj', s₂, hmaj, hw⟩ := storeM_bind_eq_some hw
-    have hst2 := ih.whnf_inv hst hmaj
-    have hstEta : ∀ (h : (if kI.isStructure && s₀ == 0 && !kLevelEq ℓ (kI.level.inst fls) .zero then
-        match kI.ctors[0]?.bind (·[0]?), vmins[0]? with
-        | some kc, some vmin => do
-          let projs := Array.ofFn fun f : Fin kc.ordinary.size =>
-            Val.neutral (.structProj pos 0 f.val fls vps maj') []
-          let r1 ← foldlMStore (applyM kE ℓ fuel) vmin projs
-          let v' ← foldrSpineMStore (applyM kE ℓ fuel) r1 sp
-          whnfM kE ℓ fuel unfoldDelta depth v'
-        | _, _ => pure (Val.neutral (.recr pos (.inl s₀) fls fl vps vms vmins vis vmaj) sp)
-      else pure (Val.neutral (.recr pos (.inl s₀) fls fl vps vms vmins vis vmaj) sp)) s₂ = some (w, st')),
-        StoreInv E ℓ st' := by
-      intro h
-      split at h
-      · cases hkc : kI.ctors[0]?.bind (·[0]?) with
-        | none => rw [hkc] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
-        | some kc =>
-          rw [hkc] at h
-          cases hvm : vmins[0]? with
-          | none => rw [hvm] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
-          | some vmin =>
-            rw [hvm] at h
-            obtain ⟨_, s₃, hr1, h⟩ := storeM_bind_eq_some h
-            obtain ⟨_, s₄, hfold, h⟩ := storeM_bind_eq_some h
-            have hs3 := foldlMStore_inv hst2 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr1
-            have hs4 := foldrSpineMStore_inv hs3 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hfold
-            exact ih.whnf_inv hs4 h
-      · obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
-    cases maj' with
-    | neutral hm spm =>
-      cases hm with
-      | ctor pos' s' c _ _ vfds vrec =>
-        cases spm with
-        | nil =>
-          dsimp only at hw
-          split at hw
-          · cases hkc : kI.ctors[s₀]?.bind (·[c]?) with
-            | none => rw [hkc] at hw; obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
-            | some kc =>
-              rw [hkc] at hw
-              cases hvm : vmins[kI.minorIdx (.inl s₀) c]? with
-              | none => rw [hvm] at hw; obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
-              | some vmin =>
-                rw [hvm] at hw; dsimp only at hw
-                split at hw
-                · obtain ⟨_, s₃, hihs, hw⟩ := storeM_bind_eq_some hw
-                  obtain ⟨_, s₄, hr1, hw⟩ := storeM_bind_eq_some hw
-                  obtain ⟨_, s₅, hr2, hw⟩ := storeM_bind_eq_some hw
-                  obtain ⟨_, s₆, hr3, hw⟩ := storeM_bind_eq_some hw
-                  obtain ⟨_, s₇, hfold, hw⟩ := storeM_bind_eq_some hw
-                  have hs3 : StoreInv E ℓ s₃ := mapMStore_inv hst2 (fun idx _ sa sb hsa hstep => by
-                    split at hstep
-                    · obtain ⟨_, sc, h1, h2⟩ := storeM_bind_eq_some hstep
-                      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h2
-                      exact mapMStore_inv hsa (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h1
-                    · exact ih.eval_inv hsa hstep) hihs
-                  have hs4 := foldlMStore_inv hs3 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr1
-                  have hs5 := foldlMStore_inv hs4 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr2
-                  have hs6 := foldlMStore_inv hs5 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr3
-                  have hs7 := foldrSpineMStore_inv hs6 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hfold
-                  exact ih.whnf_inv hs7 hw
-                · obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
-          · obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
-        | cons _ _ => exact hstEta hw
-      | _ => exact hstEta hw
-    | _ => exact hstEta hw
+    {vmaj : Val} {sp : List Val} {kI : KInductive}
+    (ih : FuelSound kE E ℓ fuel) :
+    StorePres (StoreInv E ℓ) (whnfRecrPrimaryRun kE ℓ fuel unfoldDelta depth pos s₀ fls fl vps vms vmins vis vmaj sp kI) := by
+  unfold whnfRecrPrimaryRun; store_pres ih
+  all_goals
+    refine ⟨fun w st st' hst hw => ?_⟩
+    cases hci : mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse)) _ st with
+    | none => rw [hci] at hw; cases hw; exact hst
+    | some pA =>
+      rw [hci] at hw; dsimp only at hw
+      have hsA := (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres pA.1 st pA.2 hst hci
+      cases hc : all2ArrStore (convM kE ℓ fuel depth) vis pA.1 pA.2 with | mk bOk sB =>
+        rw [hc] at hw; dsimp only at hw
+        have hsB := (ConvPres.all2ArrStore fun _ _ => ih.conv_pres _ _ _).pres bOk pA.2 sB hsA hc
+        cases bOk with
+        | false => simp only [Bool.false_eq_true, ↓reduceIte] at hw; cases hw; exact hsB
+        | true =>
+          simp only [↓reduceIte] at hw
+          first
+          | (cases hw; exact hsB)
+          | exact (by store_pres ih : StorePres (StoreInv E ℓ) _).pres w sB st' hsB hw
 
 private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel n pos : Nat}
     {unfoldDelta : Bool} {Γ : Ctx ζ ℓ 0 n} {ι : IndSig} {η : Head ζ (.inductive ι)}
@@ -1396,11 +1190,11 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ
     | none => rw [hci] at hw; cases hw; exact ⟨_, hvRep, fun _ h => h⟩
     | some pA =>
       rw [hci] at hw; dsimp only at hw
-      have hstA := mapMStore_inv hst (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) hci
+      have hstA := (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres _ _ _ hst hci
       cases hconvA : all2ArrStore (convM kE ℓ fuel n) vis pA.1 pA.2 with
       | mk eqOk stB =>
         rw [hconvA] at hw; dsimp only at hw
-        have hstB := all2ArrStore_inv hstA (fun _ _ _ _ _ h1 h2 => ih.conv_inv h1 h2) hconvA
+        have hstB := (ConvPres.all2ArrStore fun _ _ => ih.conv_pres _ _ _).pres _ _ _ hstA hconvA
         cases eqOk with
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte] at hw
@@ -1537,7 +1331,7 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ
           split at hstep
           · obtain ⟨_, sc, h1, h2⟩ := storeM_bind_eq_some hstep
             obtain ⟨_, rfl⟩ := storeM_pure_eq_some h2
-            exact mapMStore_inv hsa (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h1
+            exact (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres _ _ _ hsa h1
           · exact ih.eval_inv hsa hstep) hihs
         have hihsSz' : ihs.size = (ι.ctors s₀ ⟨c', hc'⟩).nrecFields := by
           simpa [hcden.recursiveSize] using hihsSz
@@ -1843,43 +1637,40 @@ private theorem whnfRecrAux_kHit_inv {ζ : Sigs} {kE : KEnv} {E : Env ζ}
         else (none, st0)
       | none => (none, st0)) = (kHit?, st1)) :
     StoreInv E ℓ st1 := by
-  cases hct : kIa.ctors[kaux.sort]? with
-  | none => rw [hct] at h; cases h; exact hst0
-  | some ctors =>
-    rw [hct] at h; dsimp only at h
-    split at h
-    · cases hac : kaux.ctors[0]? with
-      | none => rw [hac] at h; cases h; exact hst0
-      | some kac =>
-        rw [hac] at h; dsimp only at h
-        split at h
-        · cases hvp : mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse)) kaux.params st0 with
-          | none => rw [hvp] at h; cases h; exact hst0
-          | some pA =>
-            rw [hvp] at h; dsimp only at h
-            have hstA := mapMStore_inv hst0 (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) hvp
-            cases hci : mapMStore (evalM kE ℓ fuel · (VEnv.mk (kaux.levels.map (·.inst fls)) pA.1.toList.reverse))
-                (ctors[0]!).targetIndices pA.2 with
-            | none => rw [hci] at h; cases h; exact hstA
-            | some pB =>
-              rw [hci] at h; dsimp only at h
-              have hstB := mapMStore_inv hstA (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) hci
-              cases hc : all2ArrStore (convM kE ℓ fuel depth) vis pB.1 pB.2 with
-              | mk b stC =>
-                rw [hc] at h; dsimp only at h
-                have hstC := all2ArrStore_inv hstB (fun _ _ _ _ _ h1 h2 => ih.conv_inv h1 h2) hc
-                split at h <;> (cases h; exact hstC)
-        · cases h; exact hst0
-    · cases h; exact hst0
+  split at h; swap; · cases h; exact hst0
+  rename_i ctors _
+  split at h; swap; · cases h; exact hst0
+  split at h; swap; · cases h; exact hst0
+  rename_i kac _
+  dsimp only at h
+  by_cases hcond : (ctors[0]!.ordinary.isEmpty && ctors[0]!.recursive.isEmpty && kac.ihFieldPos.isEmpty &&
+      kLevelEq ℓ (kIa.level.inst (kaux.levels.map (fun l : FLevel => l.inst fls))) .zero) = true
+  · simp only [hcond, ↓reduceIte] at h
+    cases hvp : mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse)) kaux.params st0 with
+    | none => rw [hvp] at h; cases h; exact hst0
+    | some pA =>
+      rw [hvp] at h; dsimp only at h
+      have hstA := (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres pA.1 st0 pA.2 hst0 hvp
+      cases hci : mapMStore (evalM kE ℓ fuel · (VEnv.mk (kaux.levels.map (fun l : FLevel => l.inst fls)) pA.1.toList.reverse))
+          _ pA.2 with
+      | none => rw [hci] at h; cases h; exact hstA
+      | some pB =>
+        rw [hci] at h; dsimp only at h
+        have hstB := (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres pB.1 pA.2 pB.2 hstA hci
+        cases hc : all2ArrStore (convM kE ℓ fuel depth) vis pB.1 pB.2 with
+        | mk b stC =>
+          rw [hc] at h; dsimp only at h
+          have hstC := (ConvPres.all2ArrStore fun _ _ => ih.conv_pres _ _ _).pres b pB.2 stC hstB hc
+          split at h <;> (cases h; exact hstC)
+  · simp only [hcond] at h; cases h; exact hst0
 
-private theorem whnfRecrAux_inv {ζ : Sigs} {kE : KEnv} {E : Env ζ}
+private theorem whnfRecrAux_pres {ζ : Sigs} {kE : KEnv} {E : Env ζ}
     {ℓ fuel depth pos a : Nat} {unfoldDelta : Bool}
     {fls : Array FLevel} {fl : FLevel} {vps vms vmins vis : Array Val}
-    {vmaj w : Val} {sp : List Val} {kI : KInductive} {kaux : KAuxSort} {kIa : KInductive}
-    {st st' : Store}
-    (ih : FuelSound kE E ℓ fuel) (hst : StoreInv E ℓ st)
-    (hw : whnfRecrAuxRun kE ℓ fuel unfoldDelta depth pos a fls fl vps vms vmins vis vmaj sp kI kaux kIa st = some (w, st')) :
-    StoreInv E ℓ st' := by
+    {vmaj : Val} {sp : List Val} {kI : KInductive} {kaux : KAuxSort} {kIa : KInductive}
+    (ih : FuelSound kE E ℓ fuel) :
+    StorePres (StoreInv E ℓ) (whnfRecrAuxRun kE ℓ fuel unfoldDelta depth pos a fls fl vps vms vmins vis vmaj sp kI kaux kIa) := by
+  refine ⟨fun w st st' hst hw => ?_⟩
   unfold whnfRecrAuxRun at hw
   cases hk : (match kIa.ctors[kaux.sort]? with
     | some ctors =>
@@ -1911,131 +1702,11 @@ private theorem whnfRecrAux_inv {ζ : Sigs} {kE : KEnv} {E : Env ζ}
     have hst1 := whnfRecrAux_kHit_inv ih hst hk
     cases kHit? with
     | some vmin =>
-      obtain ⟨_, s₂, hfold, hw'⟩ := storeM_bind_eq_some hw
-      exact ih.whnf_inv (foldrSpineMStore_inv hst1 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hfold) hw'
+      dsimp only at hw
+      exact (by store_pres ih : StorePres (StoreInv E ℓ) _).pres w st1 st' hst1 hw
     | none =>
-      obtain ⟨maj', s₂, hmaj, hw⟩ := storeM_bind_eq_some hw
-      have hst2 := ih.whnf_inv hst1 hmaj
-      have hstEta : ∀ (h : (if kIa.isStructure && kaux.sort == 0 &&
-          !kLevelEq ℓ (kIa.level.inst (kaux.levels.map (fun l : FLevel => l.inst fls))) .zero then
-          match (kIa.ctors[0]?.bind (·[0]?) : Option KCtor),
-                (kaux.ctors[0]? : Option KAuxCtor),
-                (vmins[kI.minorIdx (.inr a) 0]? : Option Val) with
-          | some kcA, some kac, some vmin =>
-            if kcA.ordinary.size == kac.ctorNfields && kac.ctorNrecFields == 0 then do
-              let auxLs := kaux.levels.map (fun l : FLevel => l.inst fls)
-              let vauxPs ← mapMStore
-                (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse)) kaux.params
-              let projs := Array.ofFn fun f : Fin kcA.ordinary.size =>
-                Val.neutral (.structProj kaux.containerPos 0 f.val auxLs vauxPs maj') []
-              let psRev := vps.toList.reverse
-              let fdsRev := projs.toList.reverse
-              let msRev := vms.toList.reverse
-              let minsRev := vmins.toList.reverse
-              let ihs ← mapMStore (fun idx : Fin kac.ihFieldPos.size => do
-                let fp := kac.ihFieldPos[idx]
-                let target ← StoreM.ofOption kac.ihTarget[idx.val]?
-                let tele ← StoreM.ofOption kac.ihTele[idx.val]?
-                let idxs ← StoreM.ofOption kac.ihIndices[idx.val]?
-                let r ← StoreM.ofOption projs[fp]?
-                if tele.isEmpty then
-                  let ihIs ← mapMStore
-                    (evalM kE ℓ fuel · (VEnv.mk fls (fdsRev ++ psRev))) idxs
-                  pure (Val.neutral (.recr pos target fls fl vps vms vmins ihIs r) [])
-                else
-                  let ihExpr := mkRecIHExpr pos kI.nlevels kI.params.size
-                    vms.size vmins.size projs.size target tele idxs
-                  let ihEnv := VEnv.mk (fls.push fl)
-                    (fdsRev ++ psRev ++ [r] ++ minsRev ++ msRev)
-                  evalM kE ℓ fuel ihExpr ihEnv)
-                (Array.ofFn fun idx : Fin kac.ihFieldPos.size => idx)
-              let r1 ← foldlMStore (applyM kE ℓ fuel) vmin projs
-              let r2 ← foldlMStore (applyM kE ℓ fuel) r1 ihs
-              let v' ← foldrSpineMStore (applyM kE ℓ fuel) r2 sp
-              whnfM kE ℓ fuel unfoldDelta depth v'
-            else pure (Val.neutral (.recr pos (.inr a) fls fl vps vms vmins vis vmaj) sp)
-          | _, _, _ => pure (Val.neutral (.recr pos (.inr a) fls fl vps vms vmins vis vmaj) sp)
-        else pure (Val.neutral (.recr pos (.inr a) fls fl vps vms vmins vis vmaj) sp)) s₂ = some (w, st')),
-          StoreInv E ℓ st' := by
-        intro h
-        split at h
-        · cases hkcA : (kIa.ctors[0]?.bind (·[0]?) : Option KCtor) with
-          | none => rw [hkcA] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
-          | some kcA =>
-            rw [hkcA] at h
-            cases hkac : (kaux.ctors[0]? : Option KAuxCtor) with
-            | none => rw [hkac] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
-            | some kac =>
-              rw [hkac] at h
-              cases hvm : (vmins[kI.minorIdx (.inr a) 0]? : Option Val) with
-              | none => rw [hvm] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
-              | some vmin =>
-                rw [hvm] at h; dsimp only at h
-                split at h
-                · obtain ⟨_, s₃, hvp, h⟩ := storeM_bind_eq_some h
-                  obtain ⟨_, s₄, hihs, h⟩ := storeM_bind_eq_some h
-                  obtain ⟨_, s₅, hr1, h⟩ := storeM_bind_eq_some h
-                  obtain ⟨_, s₆, hr2, h⟩ := storeM_bind_eq_some h
-                  obtain ⟨_, s₇, hfold, h⟩ := storeM_bind_eq_some h
-                  have hs3 := mapMStore_inv hst2 (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) hvp
-                  have hs4 : StoreInv E ℓ s₄ := mapMStore_inv hs3 (fun idx _ sa sb hsa hstep => by
-                    obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-                    obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-                    obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-                    obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-                    split at hstep
-                    · obtain ⟨_, sc, h1, h2⟩ := storeM_bind_eq_some hstep
-                      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h2
-                      exact mapMStore_inv hsa (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h1
-                    · exact ih.eval_inv hsa hstep) hihs
-                  have hs5 := foldlMStore_inv hs4 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr1
-                  have hs6 := foldlMStore_inv hs5 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr2
-                  have hs7 := foldrSpineMStore_inv hs6 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hfold
-                  exact ih.whnf_inv hs7 h
-                · obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
-        · obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
-      cases maj' with
-      | neutral hm spm =>
-        cases hm with
-        | ctor cPos cSort c _ _ vfds vrec =>
-          cases spm with
-          | nil =>
-            dsimp only at hw
-            split at hw
-            · cases hkac : kaux.ctors[c]? with
-              | none => rw [hkac] at hw; obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
-              | some kac =>
-                rw [hkac] at hw
-                cases hvm : vmins[kI.minorIdx (.inr a) c]? with
-                | none => rw [hvm] at hw; obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
-                | some vmin =>
-                  rw [hvm] at hw; dsimp only at hw
-                  split at hw
-                  · obtain ⟨_, s₃, hihs, hw⟩ := storeM_bind_eq_some hw
-                    obtain ⟨_, s₄, hr1, hw⟩ := storeM_bind_eq_some hw
-                    obtain ⟨_, s₅, hr2, hw⟩ := storeM_bind_eq_some hw
-                    obtain ⟨_, s₆, hr3, hw⟩ := storeM_bind_eq_some hw
-                    obtain ⟨_, s₇, hfold, hw⟩ := storeM_bind_eq_some hw
-                    have hs3 : StoreInv E ℓ s₃ := mapMStore_inv hst2 (fun idx _ sa sb hsa hstep => by
-                      obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-                      obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-                      obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-                      obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-                      split at hstep
-                      · obtain ⟨_, sc, h1, h2⟩ := storeM_bind_eq_some hstep
-                        obtain ⟨_, rfl⟩ := storeM_pure_eq_some h2
-                        exact mapMStore_inv hsa (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h1
-                      · exact ih.eval_inv hsa hstep) hihs
-                    have hs4 := foldlMStore_inv hs3 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr1
-                    have hs5 := foldlMStore_inv hs4 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr2
-                    have hs6 := foldlMStore_inv hs5 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr3
-                    have hs7 := foldrSpineMStore_inv hs6 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hfold
-                    exact ih.whnf_inv hs7 hw
-                  · obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
-            · obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
-          | cons _ _ => exact hstEta hw
-        | _ => exact hstEta hw
-      | _ => exact hstEta hw
+      dsimp only at hw
+      exact (by store_pres ih : StorePres (StoreInv E ℓ) _).pres w st1 st' hst1 hw
 
 private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel n pos : Nat}
     {unfoldDelta : Bool} {Γ : Ctx ζ ℓ 0 n} {ι : IndSig} {η : Head ζ (.inductive ι)}
@@ -2371,7 +2042,7 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fue
           split at hstep
           · obtain ⟨_, sc, h1, h2⟩ := storeM_bind_eq_some hstep
             obtain ⟨_, rfl⟩ := storeM_pure_eq_some h2
-            exact mapMStore_inv hsa (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h1
+            exact (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres _ _ _ hsa h1
           · exact ih.eval_inv hsa hstep) hihs
         have hihsSz' : ihs.size = (ι.auxCtors a c₀).nIhs := by
           rw [hihsSz, Array.size_ofFn]; exact hacden.ihFieldPosSize
@@ -2713,7 +2384,7 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fue
           split at hstep
           · obtain ⟨_, sc, h1, h2⟩ := storeM_bind_eq_some hstep
             obtain ⟨_, rfl⟩ := storeM_pure_eq_some h2
-            exact mapMStore_inv hsa (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h1
+            exact (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres _ _ _ hsa h1
           · exact ih.eval_inv hsa hstep) hihs
         have hihsSz' : ihs.size = (ι.auxCtors a c₀).nIhs := by
           rw [hihsSz, Array.size_ofFn]; exact hacden.ihFieldPosSize
@@ -3039,113 +2710,37 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
   unfold whnfM at hw
   refine withCache_sound hst (fun s w₀ hs h => hs.2.1 unfoldDelta d v w₀ h)
     (fun s w₀ hs hp => hs.insertWhnf hp) ?_ ?_ hw
-  · intro w₀ s' h
+  · refine (?_ : StorePres (StoreInv E ℓ) _).pres
     cases v with
-    | sort _ | lam _ _ _ | pi _ _ _ | lamType _ _ _ =>
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
+    | sort _ | lam _ _ _ | pi _ _ _ | lamType _ _ _ => store_pres ih
     | neutral vh vsp =>
       cases vh with
-      | var _ _ | ind _ _ _ _ _ | ctor _ _ _ _ _ _ _ | quot _ _ _ _ | quotMk _ _ _ _ _ =>
-        obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
-      | const pos fls =>
-        dsimp only at h
-        split at h
-        · cases hkEpos : kE[pos]? with
-          | none => rw [hkEpos] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
-          | some ent =>
-            rw [hkEpos] at h
-            cases ent with
-            | «def» _ _ val _ =>
-              obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-              obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-              exact ih.whnf_inv (foldrSpineMStore_inv (ih.eval_inv hst h1)
-                (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) h2) h
-            | _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
-        · obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
-      | structProj pos s f fls vps vmaj =>
-        obtain ⟨maj', s₁, h1, h⟩ := storeM_bind_eq_some h
-        have hs1 := ih.whnf_inv hst h1
-        cases maj' with
-        | neutral hm spm =>
-          cases hm with
-          | ctor pos' s' c' _ _ vfds _ =>
-            cases spm with
-            | nil =>
-              dsimp only at h
-              split at h
-              · cases hvf : vfds[f]? with
-                | none => rw [hvf] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
-                | some vf =>
-                  rw [hvf] at h
-                  obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-                  exact ih.whnf_inv (foldrSpineMStore_inv hs1
-                    (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) h2) h
-              · obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
-            | cons _ _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
-          | _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
-        | _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
-      | quotLift pos _ _ _ _ _ vf _ va =>
-        obtain ⟨qa', s₁, h1, h⟩ := storeM_bind_eq_some h
-        have hs1 := ih.whnf_inv hst h1
-        cases qa' with
-        | neutral hm spm =>
-          cases hm with
-          | quotMk pos' _ _ _ a =>
-            cases spm with
-            | nil =>
-              dsimp only at h
-              split at h
-              · obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-                obtain ⟨_, s₃, h3, h⟩ := storeM_bind_eq_some h
-                exact ih.whnf_inv (foldrSpineMStore_inv (ih.apply_inv hs1 h2)
-                  (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) h3) h
-              · obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
-            | cons _ _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
-          | _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
-        | _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
-      | quotInd pos _ _ _ _ vf va =>
-        obtain ⟨qa', s₁, h1, h⟩ := storeM_bind_eq_some h
-        have hs1 := ih.whnf_inv hst h1
-        cases qa' with
-        | neutral hm spm =>
-          cases hm with
-          | quotMk pos' _ _ _ a =>
-            cases spm with
-            | nil =>
-              dsimp only at h
-              split at h
-              · obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-                obtain ⟨_, s₃, h3, h⟩ := storeM_bind_eq_some h
-                exact ih.whnf_inv (foldrSpineMStore_inv (ih.apply_inv hs1 h2)
-                  (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) h3) h
-              · obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
-            | cons _ _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
-          | _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
-        | _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs1
       | recr pos sNat fls fl vps vms vmins vis vmaj =>
-        dsimp only at h
-        cases hkI : kE[pos]? with
-        | none => rw [hkI] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
+        dsimp only
+        cases kE[pos]? with
         | some ent =>
-          rw [hkI] at h
           cases ent with
           | «inductive» kI =>
             cases sNat with
-            | inl s₀ => exact whnfRecrPrimary_inv ih hst h
+            | inl s₀ => exact whnfRecrPrimary_pres ih
             | inr a =>
-              dsimp only at h
-              cases hkaux : kI.auxSorts[a]? with
-              | none => rw [hkaux] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
+              dsimp only
+              cases kI.auxSorts[a]? with
+              | none => store_pres ih
               | some kaux =>
-                rw [hkaux] at h; dsimp only at h
-                cases hkIa : kE[kaux.containerPos]? with
-                | none => rw [hkIa] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
+                dsimp only
+                cases kE[kaux.containerPos]? with
                 | some entA =>
-                  rw [hkIa] at h
                   cases entA with
-                  | «inductive» kIa => exact whnfRecrAux_inv ih hst h
-                  | _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
-          | _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
+                  | «inductive» kIa => exact whnfRecrAux_pres ih
+                  | _ => exact StorePres.pure _
+                | none => exact StorePres.pure _
+          | _ => exact StorePres.pure _
+        | none => exact StorePres.pure _
+      | var _ _ | ind _ _ _ _ _ | ctor _ _ _ _ _ _ _ | quot _ _ _ _ | quotMk _ _ _ _ _ =>
+        exact StorePres.pure _
+      | const _ _ | structProj _ _ _ _ _ _ | quotLift _ _ _ _ _ _ _ _ _ | quotInd _ _ _ _ _ _ _ =>
+        dsimp only; store_pres ih
   · intro w₀ s' hw Γ e hΓ hv ht0
     cases hv with
     | sort hl => obtain ⟨rfl, _⟩ := storeM_pure_eq_some hw; exact ⟨_, .sort hl, fun _ h => h⟩
@@ -3342,16 +2937,8 @@ private theorem infer_app_type_inv {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fue
         | .pi _ ρ' body' => evalM kE ℓ fuel body' (ρ'.push va)
         | .lamType _ ρ' body' => inferOnlyM kE ℓ fuel n body' (ρ'.push va)
         | _ => StoreM.fail) st = some (vr, st')) :
-    StoreInv E ℓ st' := by
-  cases tf with
-  | lamType _ _ _ => exact ih.inferOnly_inv hst hstep
-  | _ =>
-    obtain ⟨wtf, s₁, hw, hstep⟩ := storeM_bind_eq_some hstep
-    have hs₁ := ih.whnf_inv hst hw
-    cases wtf with
-    | pi _ _ _ => exact ih.eval_inv hs₁ hstep
-    | lamType _ _ _ => exact ih.inferOnly_inv hs₁ hstep
-    | _ => exact (storeM_fail_ne_some hstep).elim
+    StoreInv E ℓ st' :=
+  (show StorePres (StoreInv E ℓ) _ by cases tf <;> store_pres ih).pres vr st st' hst hstep
 
 private theorem infer_app_type {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel n : Nat}
     {Γ : Ctx ζ ℓ 0 n} {tf va vr : Val} {f a Tf : Expr ζ ℓ n} {st st' : Store}
@@ -3474,99 +3061,7 @@ private theorem inferVal_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : N
   unfold inferValM at hinf
   refine withCache_sound hst (fun s vt₀ hs h => hs.2.2.1 d v vt₀ h)
     (fun s vt₀ hs hp => hs.insertInferVal hp) ?_ ?_ hinf
-  · intro vt₀ s' h
-    cases v with
-    | sort _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
-    | lam _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h
-      exact ih.eval_inv hst h1
-    | pi _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨wtd, s₂, h2, h⟩ := storeM_bind_eq_some h
-      have hs₂ := ih.whnf_inv (ih.inferOnly_inv hst h1) h2
-      cases wtd with
-      | sort _ =>
-        obtain ⟨_, s₃, h3, h⟩ := storeM_bind_eq_some h
-        obtain ⟨_, s₄, h4, h⟩ := storeM_bind_eq_some h
-        obtain ⟨wtb, s₅, h5, h⟩ := storeM_bind_eq_some h
-        have hs₅ := ih.whnf_inv (ih.inferOnly_inv (ih.eval_inv hs₂ h3) h4) h5
-        cases wtb with
-        | sort _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs₅
-        | _ => exact (storeM_fail_ne_some h).elim
-      | _ => exact (storeM_fail_ne_some h).elim
-    | lamType _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨wtd, s₂, h2, h⟩ := storeM_bind_eq_some h
-      have hs₂ := ih.whnf_inv (ih.inferVal_inv hst h1) h2
-      cases wtd with
-      | sort _ =>
-        obtain ⟨_, s₃, h3, h⟩ := storeM_bind_eq_some h
-        obtain ⟨_, s₄, h4, h⟩ := storeM_bind_eq_some h
-        obtain ⟨wtB, s₅, h5, h⟩ := storeM_bind_eq_some h
-        have hs₅ := ih.whnf_inv (ih.inferVal_inv (ih.inferOnly_inv hs₂ h3) h4) h5
-        cases wtB with
-        | sort _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs₅
-        | _ => exact (storeM_fail_ne_some h).elim
-      | _ => exact (storeM_fail_ne_some h).elim
-    | neutral vh vsp =>
-      dsimp only at h
-      obtain ⟨th, s₁, hth, hfold⟩ := storeM_bind_eq_some h
-      have hs₁ : StoreInv E ℓ s₁ := by
-        cases vh with
-        | var _ _ | quot _ _ _ _ | quotMk _ _ _ _ _ | quotLift _ _ _ _ _ _ _ _ _ =>
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hth; exact hst
-        | const pos fls =>
-          obtain ⟨p, _, hth⟩ := storeM_ofOption_bind_eq_some hth
-          exact ih.eval_inv hst hth
-        | ind pos _ _ _ _ =>
-          dsimp only at hth
-          cases hkI : kE[pos]? with
-          | none => rw [hkI] at hth; exact (storeM_fail_ne_some hth).elim
-          | some ent =>
-            rw [hkI] at hth
-            cases ent with
-            | «inductive» _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some hth; exact hst
-            | _ => exact (storeM_fail_ne_some hth).elim
-        | ctor pos s c fls vps vfds _ =>
-          dsimp only at hth
-          cases hkI : kE[pos]? with
-          | none => rw [hkI] at hth; exact (storeM_fail_ne_some hth).elim
-          | some ent =>
-            rw [hkI] at hth
-            cases ent with
-            | «inductive» kI =>
-              obtain ⟨kc, _, hth⟩ := storeM_ofOption_bind_eq_some hth
-              obtain ⟨_, s₂, hm, hth⟩ := storeM_bind_eq_some hth
-              obtain ⟨_, rfl⟩ := storeM_pure_eq_some hth
-              exact mapMStore_inv hst (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) hm
-            | _ => exact (storeM_fail_ne_some hth).elim
-        | recr pos sNat _ _ _ vms _ vis vmaj =>
-          dsimp only at hth
-          cases hkI : kE[pos]? with
-          | none => rw [hkI] at hth; exact (storeM_fail_ne_some hth).elim
-          | some ent =>
-            rw [hkI] at hth
-            cases ent with
-            | «inductive» kI =>
-              obtain ⟨motive, _, hth⟩ := storeM_ofOption_bind_eq_some hth
-              obtain ⟨_, s₂, hf, hth⟩ := storeM_bind_eq_some hth
-              exact ih.apply_inv (foldlMStore_inv hst (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hf) hth
-            | _ => exact (storeM_fail_ne_some hth).elim
-        | structProj pos s f fls vps vmaj =>
-          dsimp only at hth
-          cases hkI : kE[pos]? with
-          | none => rw [hkI] at hth; exact (storeM_fail_ne_some hth).elim
-          | some ent =>
-            rw [hkI] at hth
-            cases ent with
-            | «inductive» kI =>
-              obtain ⟨kc, _, hth⟩ := storeM_ofOption_bind_eq_some hth
-              obtain ⟨fd, _, hth⟩ := storeM_ofOption_bind_eq_some hth
-              exact ih.eval_inv hst hth
-            | _ => exact (storeM_fail_ne_some hth).elim
-        | quotInd _ _ _ _ vβ _ va => exact ih.apply_inv hst hth
-      exact foldrSpineMStore_inv hs₁ (fun tf va vr sa sb hsa hs => infer_app_type_inv ih hsa hs) hfold
+  · refine (?_ : StorePres (StoreInv E ℓ) _).pres; cases v <;> store_pres ih
   · intro vt₀ s' hinf Γ e T0 hΓ hv hT0
     cases hv with
     | sort hl =>
@@ -3823,96 +3318,7 @@ private theorem inferOnly_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : 
   unfold inferOnlyM at hinf
   refine withCache_sound hst (fun s vt₀ hs h => hs.2.2.2.1 d e ρ vt₀ h)
     (fun s vt₀ hs hp => hs.insertInferOnly hp) ?_ ?_ hinf
-  · intro vt₀ s' h
-    cases e with
-    | bvar idx =>
-      obtain ⟨_, _, h⟩ := storeM_ofOption_bind_eq_some h
-      exact ih.inferVal_inv hst h
-    | sort _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
-    | lam _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h
-      exact ih.eval_inv hst h1
-    | forallE _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨wtd, s₂, h2, h⟩ := storeM_bind_eq_some h
-      have hs₂ := ih.whnf_inv (ih.inferOnly_inv hst h1) h2
-      cases wtd with
-      | sort _ =>
-        obtain ⟨_, s₃, h3, h⟩ := storeM_bind_eq_some h
-        obtain ⟨_, s₄, h4, h⟩ := storeM_bind_eq_some h
-        obtain ⟨wtb, s₅, h5, h⟩ := storeM_bind_eq_some h
-        have hs₅ := ih.whnf_inv (ih.inferOnly_inv (ih.eval_inv hs₂ h3) h4) h5
-        cases wtb with
-        | sort _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hs₅
-        | _ => exact (storeM_fail_ne_some h).elim
-      | _ => exact (storeM_fail_ne_some h).elim
-    | letE _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      exact ih.inferOnly_inv (ih.eval_inv hst h1) h
-    | app _ _ =>
-      obtain ⟨tf, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨va, s₂, h2, h⟩ := storeM_bind_eq_some h
-      exact infer_app_type_inv ih (ih.eval_inv (ih.inferOnly_inv hst h1) h2) h
-    | const pos _ =>
-      obtain ⟨_, _, h⟩ := storeM_ofOption_bind_eq_some h
-      exact ih.eval_inv hst h
-    | ind pos _ _ _ _ =>
-      dsimp only at h
-      cases hkI : kE[pos]? with
-      | none => rw [hkI] at h; exact (storeM_fail_ne_some h).elim
-      | some ent =>
-        rw [hkI] at h
-        cases ent with
-        | «inductive» _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
-        | _ => exact (storeM_fail_ne_some h).elim
-    | ctor pos _ _ _ _ _ _ =>
-      dsimp only at h
-      cases hkI : kE[pos]? with
-      | none => rw [hkI] at h; exact (storeM_fail_ne_some h).elim
-      | some ent =>
-        rw [hkI] at h
-        cases ent with
-        | «inductive» _ =>
-          obtain ⟨_, _, h⟩ := storeM_ofOption_bind_eq_some h
-          obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-          obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-          obtain ⟨_, s₃, h3, h⟩ := storeM_bind_eq_some h
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some h
-          have hs1 := mapMStore_inv hst (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h1
-          have hs2 := mapMStore_inv hs1 (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h2
-          exact mapMStore_inv hs2 (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h3
-        | _ => exact (storeM_fail_ne_some h).elim
-    | recr pos _ _ _ _ _ _ _ _ =>
-      dsimp only at h
-      cases hkI : kE[pos]? with
-      | none => rw [hkI] at h; exact (storeM_fail_ne_some h).elim
-      | some ent =>
-        rw [hkI] at h
-        cases ent with
-        | «inductive» _ =>
-          obtain ⟨_, _, h⟩ := storeM_ofOption_bind_eq_some h
-          obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-          obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-          obtain ⟨_, s₃, h3, h⟩ := storeM_bind_eq_some h
-          obtain ⟨_, s₄, h4, h⟩ := storeM_bind_eq_some h
-          have hs1 := ih.eval_inv hst h1
-          have hs2 := mapMStore_inv hs1 (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h2
-          have hs3 := ih.eval_inv hs2 h3
-          have hs4 := foldlMStore_inv hs3 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) h4
-          exact ih.apply_inv hs4 h
-        | _ => exact (storeM_fail_ne_some h).elim
-    | quot _ _ _ _ => obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst
-    | quotMk _ _ _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h
-      exact ih.eval_inv (ih.eval_inv hst h1) h2
-    | quotLift _ _ _ _ _ _ _ _ _ => exact ih.eval_inv hst h
-    | quotInd _ _ _ _ _ _ _ =>
-      obtain ⟨_, s₁, h1, h⟩ := storeM_bind_eq_some h
-      obtain ⟨_, s₂, h2, h⟩ := storeM_bind_eq_some h
-      exact ih.apply_inv (ih.eval_inv (ih.eval_inv hst h1) h2) h
+  · refine (?_ : StorePres (StoreInv E ℓ) _).pres; cases e <;> store_pres ih
   · intro vt₀ s' hinf ℓ₀ k Γ ls σ e' T0 hΓ hden hρ hT0
     change E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T0 at hT0
     change ∃ T' : Expr ζ ℓ d, Val.Rep E Γ vt₀ T' ∧ E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T'
@@ -4296,52 +3702,116 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
       exact Val.Rep.coherent hE hΓ hr₁ hr₂ ht₁ ht₂)
     ?_ ?_ hconv
   · -- Goal 1: `StoreInv` preservation on the core conversion body
-    intro b s' hrun
-    cases hw₁ : whnfM kE ℓ fuel false n v₁ st with
-    | none => rw [hw₁] at hrun; cases hrun; exact hst
+    intro b s_in s' hs_in h
+    have hpi_pres : ∀ w₁ w₂, ConvPres (StoreInv E ℓ)
+        (convProofIrrelM ℓ (inferValM kE ℓ fuel n) (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) w₁ w₂) :=
+      fun w₁ w₂ => convProofIrrelM_pres (ih.inferVal_pres n) (ih.whnf_pres true n) (ih.conv_pres n) w₁ w₂
+    have hwild_pres : ∀ w₁ w₂, ConvPres (StoreInv E ℓ)
+        (convWildcardM kE ℓ (evalM kE ℓ fuel) (applyM kE ℓ fuel) (whnfM kE ℓ fuel true n)
+          (inferValM kE ℓ fuel n) (convM kE ℓ fuel n) w₁ w₂) :=
+      fun w₁ w₂ => convWildcardM_pres ih.eval_pres ih.apply_pres (ih.whnf_pres true n)
+        (ih.inferVal_pres n) (ih.conv_pres n) w₁ w₂
+    have hpair_body : ∀ (f₁ f₂ : StoreM Val) (s0 : Store), StoreInv E ℓ s0 →
+        StorePres (StoreInv E ℓ) f₁ → StorePres (StoreInv E ℓ) f₂ →
+        (match f₁ s0 with
+          | none => (false, s0)
+          | some (vb₁, s1) => match f₂ s1 with
+            | none => (false, s1)
+            | some (vb₂, s2) => convM kE ℓ fuel (n + 1) vb₁ vb₂ s2) = (b, s') →
+        StoreInv E ℓ s' := by
+      intro f₁ f₂ s0 hs0 hf₁ hf₂ hm
+      cases h1 : f₁ s0 with
+      | none => rw [h1] at hm; cases hm; exact hs0
+      | some p1 =>
+        rw [h1] at hm; dsimp only at hm
+        have hs1 := hf₁.pres p1.1 s0 p1.2 hs0 h1
+        cases h2 : f₂ p1.2 with
+        | none => rw [h2] at hm; cases hm; exact hs1
+        | some p2 =>
+          rw [h2] at hm; dsimp only at hm
+          exact ih.conv_inv (hf₂.pres p2.1 p1.2 p2.2 hs1 h2) hm
+    have hdom_body : ∀ (vd₁ vd₂ : Val) (f₁ f₂ : StoreM Val) (s0 : Store), StoreInv E ℓ s0 →
+        StorePres (StoreInv E ℓ) f₁ → StorePres (StoreInv E ℓ) f₂ →
+        (let (domOk, s1) := convM kE ℓ fuel n vd₁ vd₂ s0
+         if domOk then
+           match f₁ s1 with
+           | none => (false, s1)
+           | some (vb₁, s2) => match f₂ s2 with
+             | none => (false, s2)
+             | some (vb₂, s3) => convM kE ℓ fuel (n + 1) vb₁ vb₂ s3
+         else (false, s1)) = (b, s') → StoreInv E ℓ s' := by
+      intro vd₁ vd₂ f₁ f₂ s0 hs0 hf₁ hf₂ hm
+      cases hc : convM kE ℓ fuel n vd₁ vd₂ s0 with | mk bOk s1 =>
+        rw [hc] at hm; dsimp only at hm
+        have hs1 := ih.conv_inv hs0 hc
+        cases bOk with
+        | false => cases hm; exact hs1
+        | true => simp only [↓reduceIte] at hm; exact hpair_body f₁ f₂ s1 hs1 hf₁ hf₂ hm
+    have hunfold_conv : ∀ (val : KExpr) (fls : Array FLevel) (sp : List Val)
+        (f : Val → Store → Bool × Store) (s0 : Store), StoreInv E ℓ s0 →
+        (∀ w, ConvPres (StoreInv E ℓ) (f w)) →
+        (match evalM kE ℓ fuel val (VEnv.mk fls []) s0 with
+          | none => (false, s0)
+          | some (vb, s1) => match foldrSpineMStore (applyM kE ℓ fuel) vb sp s1 with
+            | none => (false, s1)
+            | some (w', s2) => f w' s2) = (b, s') → StoreInv E ℓ s' := by
+      intro val fls sp f s0 hs0 hf hm
+      cases h1 : evalM kE ℓ fuel val (VEnv.mk fls []) s0 with
+      | none => rw [h1] at hm; cases hm; exact hs0
+      | some p1 =>
+        rw [h1] at hm; dsimp only at hm
+        have hs1 := ih.eval_inv hs0 h1
+        cases h2 : foldrSpineMStore (applyM kE ℓ fuel) p1.1 sp p1.2 with
+        | none => rw [h2] at hm; cases hm; exact hs1
+        | some p2 =>
+          rw [h2] at hm; dsimp only at hm
+          exact (hf p2.1).pres b p2.2 s' ((StorePres.foldrSpineMStore ih.apply_pres).pres p2.1 p1.2 p2.2 hs1 h2) hm
+    cases hw₁ : whnfM kE ℓ fuel false n v₁ s_in with
+    | none => rw [hw₁] at h; cases h; exact hs_in
     | some p1 =>
-      rw [hw₁] at hrun; dsimp only at hrun
-      obtain ⟨w₁, st1⟩ := p1
-      have hs1 := ih.whnf_inv hst hw₁
-      cases hw₂ : whnfM kE ℓ fuel false n v₂ st1 with
-      | none => rw [hw₂] at hrun; cases hrun; exact hs1
+      rw [hw₁] at h; dsimp only at h
+      have hs1 := ih.whnf_inv hs_in hw₁
+      cases hw₂ : whnfM kE ℓ fuel false n v₂ p1.2 with
+      | none => rw [hw₂] at h; cases h; exact hs1
       | some p2 =>
-        rw [hw₂] at hrun; dsimp only at hrun
-        obtain ⟨w₂, st2⟩ := p2
+        rw [hw₂] at h; dsimp only at h
         have hs2 := ih.whnf_inv hs1 hw₂
-        by_cases hbeq : (w₁ == w₂) = true
-        · simp only [hbeq, ↓reduceIte, Prod.mk.injEq] at hrun
-          obtain ⟨_, rfl⟩ := hrun; exact hs2
-        · simp only [hbeq, Bool.false_eq_true, ↓reduceIte] at hrun
-          have hpi_inv : ∀ {s sA : Store} {b0 : Bool}, StoreInv E ℓ s →
-              convProofIrrelM ℓ (inferValM kE ℓ fuel n) (whnfM kE ℓ fuel true n)
-                (convM kE ℓ fuel n) w₁ w₂ s = (b0, sA) → StoreInv E ℓ sA :=
-            fun hs hp => convProofIrrelM_inv hs
-              (fun _ _ _ _ hi h => ih.inferVal_inv hi h)
-              (fun _ _ _ _ hi h => ih.whnf_inv hi h)
-              (fun _ _ _ _ _ hi h => ih.conv_inv hi h) hp
-          have heta_left_inv : ∀ {d₁ b₁ : KExpr} {ρ₁ : VEnv},
-              w₁ = .lam d₁ ρ₁ b₁ →
+        cases heq : (p1.1 == p2.1) with
+        | true => rw [heq] at h; simp only [↓reduceIte] at h; cases h; exact hs2
+        | false =>
+          rw [heq] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+          have hwild_step : ∀ {w₁ w₂ : Val},
               (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ℓ fuel n)
-                 (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) w₁ w₂ st2
+                 (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) w₁ w₂ p2.2
                if piOk then (true, st3)
-               else
-                 match getDefInfo kE w₂ with
+               else convWildcardM kE ℓ (evalM kE ℓ fuel) (applyM kE ℓ fuel)
+                 (whnfM kE ℓ fuel true n) (inferValM kE ℓ fuel n) (convM kE ℓ fuel n) w₁ w₂ st3) = (b, s') →
+              StoreInv E ℓ s' := by
+            intro w₁ w₂ hm
+            cases hpi : convProofIrrelM ℓ (inferValM kE ℓ fuel n)
+                (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) w₁ w₂ p2.2 with | mk bOk s3 =>
+              rw [hpi] at hm; dsimp only at hm
+              have hs3 := (hpi_pres w₁ w₂).pres bOk p2.2 s3 hs2 hpi
+              cases bOk with
+              | true => cases hm; exact hs3
+              | false => simp only [Bool.false_eq_true, ↓reduceIte] at hm; exact (hwild_pres w₁ w₂).pres b s3 s' hs3 hm
+          have heta_left_inv : ∀ (d₁ b₁ : KExpr) (ρ₁ : VEnv) (w₂ : Val),
+              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ℓ fuel n)
+                 (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) (.lam d₁ ρ₁ b₁) w₂ p2.2
+               if piOk then (true, st3)
+               else match getDefInfo kE w₂ with
                  | some (_, fls₂, val₂, _, sp₂) =>
                    match evalM kE ℓ fuel val₂ (VEnv.mk fls₂ []) st3 with
                    | none => (false, st3)
-                   | some (vb, st4) =>
-                     match foldrSpineMStore (applyM kE ℓ fuel) vb sp₂ st4 with
+                   | some (vb, st4) => match foldrSpineMStore (applyM kE ℓ fuel) vb sp₂ st4 with
                      | none => (false, st4)
-                     | some (w₂', st5) => convM kE ℓ fuel n w₁ w₂' st5
+                     | some (w₂', st5) => convM kE ℓ fuel n (.lam d₁ ρ₁ b₁) w₂' st5
                  | none =>
                    match evalM kE ℓ fuel d₁ ρ₁ st3 with
                    | none => (false, st3)
-                   | some (vd₁, st4) =>
-                     match inferValM kE ℓ fuel n w₂ st4 with
+                   | some (vd₁, st4) => match inferValM kE ℓ fuel n w₂ st4 with
                      | none => (false, st4)
-                     | some (t₂, st5) =>
-                       match whnfM kE ℓ fuel true n t₂ st5 with
+                     | some (t₂, st5) => match whnfM kE ℓ fuel true n t₂ st5 with
                        | some (.pi d₂ ρ₂ _, st6) =>
                          match evalM kE ℓ fuel d₂ ρ₂ st6 with
                          | none => (false, st6)
@@ -4351,8 +3821,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                              let x := Val.neutral (.var n vd₁) []
                              match evalM kE ℓ fuel b₁ (ρ₁.push x) st8 with
                              | none => (false, st8)
-                             | some (vb₁, st9) =>
-                               match applyM kE ℓ fuel w₂ x st9 with
+                             | some (vb₁, st9) => match applyM kE ℓ fuel w₂ x st9 with
                                | none => (false, st9)
                                | some (vb₂, st10) => convM kE ℓ fuel (n + 1) vb₁ vb₂ st10
                            else (false, st8)
@@ -4362,311 +3831,125 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                            let x := Val.neutral (.var n vd₁) []
                            match evalM kE ℓ fuel b₁ (ρ₁.push x) st7 with
                            | none => (false, st7)
-                           | some (vb₁, st8) =>
-                             match applyM kE ℓ fuel w₂ x st8 with
+                           | some (vb₁, st8) => match applyM kE ℓ fuel w₂ x st8 with
                              | none => (false, st8)
                              | some (vb₂, st9) => convM kE ℓ fuel (n + 1) vb₁ vb₂ st9
                          else (false, st7)
                        | some (_, st6) => (false, st6)
                        | none => (false, st5)) = (b, s') → StoreInv E ℓ s' := by
-            intro d₁ b₁ ρ₁ _ h
+            intro d₁ b₁ ρ₁ w₂ hm
             cases hpi : convProofIrrelM ℓ (inferValM kE ℓ fuel n)
-                (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) w₁ w₂ st2 with
-            | mk piOk st3 =>
-              rw [hpi] at h; dsimp only at h
-              have hs3 := hpi_inv hs2 hpi
-              cases piOk with
-              | true => simp only [↓reduceIte, Prod.mk.injEq] at h; exact h.2 ▸ hs3
+                (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) (.lam d₁ ρ₁ b₁) w₂ p2.2 with | mk bOk s3 =>
+              rw [hpi] at hm; dsimp only at hm
+              have hs3 := (hpi_pres (.lam d₁ ρ₁ b₁) w₂).pres bOk p2.2 s3 hs2 hpi
+              cases bOk with
+              | true => cases hm; exact hs3
               | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at h
-                cases hdi : getDefInfo kE w₂ with
+                simp only [Bool.false_eq_true, ↓reduceIte] at hm
+                cases hdef : getDefInfo kE w₂ with
                 | some info =>
                   rcases info with ⟨_, fls₂, val₂, _, sp₂⟩
-                  rw [hdi] at h; dsimp only at h
-                  cases h1 : evalM kE ℓ fuel val₂ (VEnv.mk fls₂ []) st3 with
-                  | none => rw [h1] at h; cases h; exact hs3
-                  | some q1 =>
-                    rw [h1] at h; dsimp only at h
-                    have hs4 := ih.eval_inv hs3 h1
-                    cases h2 : foldrSpineMStore (applyM kE ℓ fuel) q1.1 sp₂ q1.2 with
-                    | none => rw [h2] at h; cases h; exact hs4
-                    | some q2 =>
-                      rw [h2] at h; dsimp only at h
-                      have hs5 := foldrSpineMStore_inv hs4 (fun _ _ _ _ _ hi hf => ih.apply_inv hi hf) h2
-                      exact ih.conv_inv hs5 h
+                  rw [hdef] at hm; dsimp only at hm
+                  exact hunfold_conv val₂ fls₂ sp₂ (fun w₂' => convM kE ℓ fuel n (.lam d₁ ρ₁ b₁) w₂') s3 hs3
+                    (fun w₂' => ih.conv_pres n (.lam d₁ ρ₁ b₁) w₂') hm
                 | none =>
-                  rw [hdi] at h; dsimp only at h
-                  cases h1 : evalM kE ℓ fuel d₁ ρ₁ st3 with
-                  | none => rw [h1] at h; cases h; exact hs3
+                  rw [hdef] at hm; dsimp only at hm
+                  cases h1 : evalM kE ℓ fuel d₁ ρ₁ s3 with
+                  | none => rw [h1] at hm; cases hm; exact hs3
                   | some q1 =>
-                    rw [h1] at h; dsimp only at h
+                    rw [h1] at hm; dsimp only at hm
                     have hs4 := ih.eval_inv hs3 h1
                     cases h2 : inferValM kE ℓ fuel n w₂ q1.2 with
+                    | none => rw [h2] at hm; cases hm; exact hs4
+                    | some q2 =>
+                      rw [h2] at hm; dsimp only at hm
+                      have hs5 := ih.inferVal_inv hs4 h2
+                      cases h3 : whnfM kE ℓ fuel true n q2.1 q2.2 with
+                      | none => rw [h3] at hm; cases hm; exact hs5
+                      | some q3 =>
+                        rcases q3 with ⟨vq3, sq3⟩
+                        rw [h3] at hm
+                        have hs6 := ih.whnf_inv hs5 h3
+                        cases vq3 with
+                        | pi d₂ ρ₂ _ =>
+                          dsimp only at hm
+                          cases h4 : evalM kE ℓ fuel d₂ ρ₂ sq3 with
+                          | none => rw [h4] at hm; cases hm; exact hs6
+                          | some q4 =>
+                            rw [h4] at hm; dsimp only at hm
+                            exact hdom_body q1.1 q4.1 _ _ q4.2 (ih.eval_inv hs6 h4)
+                              (ih.eval_pres _ _) (ih.apply_pres _ _) hm
+                        | lamType vd₂ _ _ =>
+                          dsimp only at hm
+                          exact hdom_body q1.1 vd₂ _ _ sq3 hs6
+                            (ih.eval_pres _ _) (ih.apply_pres _ _) hm
+                        | _ => cases hm; exact hs6
+          have heta_right_inv : ∀ (w₁ : Val) (d₂ b₂ : KExpr) (ρ₂ : VEnv),
+              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ℓ fuel n)
+                 (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) w₁ (.lam d₂ ρ₂ b₂) p2.2
+               if piOk then (true, st3)
+               else match getDefInfo kE w₁ with
+                 | some (_, fls₁, val₁, _, sp₁) =>
+                   match evalM kE ℓ fuel val₁ (VEnv.mk fls₁ []) st3 with
+                   | none => (false, st3)
+                   | some (vb, st4) => match foldrSpineMStore (applyM kE ℓ fuel) vb sp₁ st4 with
+                     | none => (false, st4)
+                     | some (w₁', st5) => convM kE ℓ fuel n w₁' (.lam d₂ ρ₂ b₂) st5
+                 | none => convM kE ℓ fuel n (.lam d₂ ρ₂ b₂) w₁ st3) = (b, s') → StoreInv E ℓ s' := by
+            intro w₁ d₂ b₂ ρ₂ hm
+            cases hpi : convProofIrrelM ℓ (inferValM kE ℓ fuel n)
+                (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) w₁ (.lam d₂ ρ₂ b₂) p2.2 with | mk bOk s3 =>
+              rw [hpi] at hm; dsimp only at hm
+              have hs3 := (hpi_pres w₁ (.lam d₂ ρ₂ b₂)).pres bOk p2.2 s3 hs2 hpi
+              cases bOk with
+              | true => cases hm; exact hs3
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte] at hm
+                cases hdef : getDefInfo kE w₁ with
+                | some info =>
+                  rcases info with ⟨_, fls₁, val₁, _, sp₁⟩
+                  rw [hdef] at hm; dsimp only at hm
+                  exact hunfold_conv val₁ fls₁ sp₁ (fun w₁' => convM kE ℓ fuel n w₁' (.lam d₂ ρ₂ b₂)) s3 hs3
+                    (fun w₁' => ih.conv_pres n w₁' (.lam d₂ ρ₂ b₂)) hm
+                | none => rw [hdef] at hm; dsimp only at hm; exact ih.conv_inv hs3 hm
+          cases hw₁_c : p1.1 <;> cases hw₂_c : p2.1 <;> rw [hw₁_c, hw₂_c] at h <;> dsimp only at h
+          all_goals first
+            | (cases h; exact hs2)
+            | exact hwild_step h
+            | exact heta_left_inv _ _ _ _ h
+            | exact heta_right_inv _ _ _ _ h
+            | exact hdom_body _ _ _ _ p2.2 hs2 (ih.inferOnly_pres _ _ _) (ih.inferOnly_pres _ _ _) h
+            | (cases hpi : convProofIrrelM ℓ (inferValM kE ℓ fuel n)
+                  (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) (.lam _ _ _) (.lam _ _ _) p2.2 with | mk bOk s3 =>
+                rw [hpi] at h; dsimp only at h
+                have hs3 := (hpi_pres _ _).pres bOk p2.2 s3 hs2 hpi
+                cases bOk with
+                | true => cases h; exact hs3
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte] at h
+                  cases h1 : evalM kE ℓ fuel _ _ s3 with
+                  | none => rw [h1] at h; cases h; exact hs3
+                  | some q1 =>
+                    rw [h1] at h; dsimp only at h
+                    have hs4 := ih.eval_inv hs3 h1
+                    cases h2 : evalM kE ℓ fuel _ _ q1.2 with
                     | none => rw [h2] at h; cases h; exact hs4
                     | some q2 =>
                       rw [h2] at h; dsimp only at h
-                      have hs5 := ih.inferVal_inv hs4 h2
-                      cases h3 : whnfM kE ℓ fuel true n q2.1 q2.2 with
-                      | none => rw [h3] at h; cases h; exact hs5
-                      | some q3 =>
-                        obtain ⟨wq3, stq3⟩ := q3
-                        rw [h3] at h
-                        have hs6 := ih.whnf_inv hs5 h3
-                        cases wq3 with
-                        | pi d₂ ρ₂ _ =>
-                          dsimp only at h
-                          cases h4 : evalM kE ℓ fuel d₂ ρ₂ stq3 with
-                          | none => rw [h4] at h; cases h; exact hs6
-                          | some q4 =>
-                            rw [h4] at h; dsimp only at h
-                            have hs7 := ih.eval_inv hs6 h4
-                            cases h5 : convM kE ℓ fuel n q1.1 q4.1 q4.2 with
-                            | mk domOk st8 =>
-                              rw [h5] at h; dsimp only at h
-                              have hs8 := ih.conv_inv hs7 h5
-                              cases domOk with
-                              | false => simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at h; exact h.2 ▸ hs8
-                              | true =>
-                                simp only [↓reduceIte] at h
-                                cases h6 : evalM kE ℓ fuel b₁ (ρ₁.push (.neutral (.var n q1.1) [])) st8 with
-                                | none => rw [h6] at h; cases h; exact hs8
-                                | some q6 =>
-                                  rw [h6] at h; dsimp only at h
-                                  have hs9 := ih.eval_inv hs8 h6
-                                  cases h7 : applyM kE ℓ fuel w₂ (.neutral (.var n q1.1) []) q6.2 with
-                                  | none => rw [h7] at h; cases h; exact hs9
-                                  | some q7 =>
-                                    rw [h7] at h; dsimp only at h
-                                    exact ih.conv_inv (ih.apply_inv hs9 h7) h
-                        | lamType vd₂ _ _ =>
-                          dsimp only at h
-                          cases h5 : convM kE ℓ fuel n q1.1 vd₂ stq3 with
-                          | mk domOk st7 =>
-                            rw [h5] at h; dsimp only at h
-                            have hs7 := ih.conv_inv hs6 h5
-                            cases domOk with
-                            | false => simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at h; exact h.2 ▸ hs7
-                            | true =>
-                              simp only [↓reduceIte] at h
-                              cases h6 : evalM kE ℓ fuel b₁ (ρ₁.push (.neutral (.var n q1.1) [])) st7 with
-                              | none => rw [h6] at h; cases h; exact hs7
-                              | some q6 =>
-                                rw [h6] at h; dsimp only at h
-                                have hs8 := ih.eval_inv hs7 h6
-                                cases h7 : applyM kE ℓ fuel w₂ (.neutral (.var n q1.1) []) q6.2 with
-                                | none => rw [h7] at h; cases h; exact hs8
-                                | some q7 =>
-                                  rw [h7] at h; dsimp only at h
-                                  exact ih.conv_inv (ih.apply_inv hs8 h7) h
-                        | _ => cases h; exact hs6
-          have hwild_inv :
-              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ℓ fuel n)
-                 (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) w₁ w₂ st2
-               if piOk then (true, st3)
-               else
-                 convWildcardM kE ℓ (evalM kE ℓ fuel) (applyM kE ℓ fuel)
-                   (whnfM kE ℓ fuel true n) (inferValM kE ℓ fuel n)
-                   (convM kE ℓ fuel n) w₁ w₂ st3) = (b, s') → StoreInv E ℓ s' := by
-            intro h
-            cases hpi : convProofIrrelM ℓ (inferValM kE ℓ fuel n)
-                (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) w₁ w₂ st2 with
-            | mk piOk st3 =>
-              rw [hpi] at h; dsimp only at h
-              have hs3 := hpi_inv hs2 hpi
-              cases piOk with
-              | true => simp only [↓reduceIte, Prod.mk.injEq] at h; exact h.2 ▸ hs3
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at h
-                exact convWildcardM_inv hs3
-                  (fun _ _ _ _ _ hi hf => ih.eval_inv hi hf)
-                  (fun _ _ _ _ _ hi hf => ih.apply_inv hi hf)
-                  (fun _ _ _ _ hi hf => ih.whnf_inv hi hf)
-                  (fun _ _ _ _ hi hf => ih.inferVal_inv hi hf)
-                  (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) h
-          match hw₁_c : w₁, hw₂_c : w₂ with
-          | .sort l₁, .sort l₂ =>
-            subst hw₁_c hw₂_c
-            simp only [Prod.mk.injEq] at hrun; exact hrun.2 ▸ hs2
-          | .pi d₁ ρ₁ b₁, .pi d₂ ρ₂ b₂ =>
-            subst hw₁_c hw₂_c; dsimp only at hrun
-            cases h1 : evalM kE ℓ fuel d₁ ρ₁ st2 with
-            | none => rw [h1] at hrun; cases hrun; exact hs2
-            | some q1 =>
-              rw [h1] at hrun; dsimp only at hrun
-              have hs3 := ih.eval_inv hs2 h1
-              cases h2 : evalM kE ℓ fuel d₂ ρ₂ q1.2 with
-              | none => rw [h2] at hrun; cases hrun; exact hs3
-              | some q2 =>
-                rw [h2] at hrun; dsimp only at hrun
-                have hs4 := ih.eval_inv hs3 h2
-                cases h3 : convM kE ℓ fuel n q1.1 q2.1 q2.2 with
-                | mk domOk st5 =>
-                  rw [h3] at hrun; dsimp only at hrun
-                  have hs5 := ih.conv_inv hs4 h3
-                  cases domOk with
-                  | false => simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at hrun; exact hrun.2 ▸ hs5
-                  | true =>
-                    simp only [↓reduceIte] at hrun
-                    cases h4 : evalM kE ℓ fuel b₁ (ρ₁.push (.neutral (.var n q1.1) [])) st5 with
-                    | none => rw [h4] at hrun; cases hrun; exact hs5
-                    | some q4 =>
-                      rw [h4] at hrun; dsimp only at hrun
-                      have hs6 := ih.eval_inv hs5 h4
-                      cases h5 : evalM kE ℓ fuel b₂ (ρ₂.push (.neutral (.var n q1.1) [])) q4.2 with
-                      | none => rw [h5] at hrun; cases hrun; exact hs6
-                      | some q5 =>
-                        rw [h5] at hrun; dsimp only at hrun
-                        exact ih.conv_inv (ih.eval_inv hs6 h5) hrun
-          | .pi d₁ ρ₁ b₁, .lamType vd₂ ρ₂ b₂ =>
-            subst hw₁_c hw₂_c; dsimp only at hrun
-            cases h1 : evalM kE ℓ fuel d₁ ρ₁ st2 with
-            | none => rw [h1] at hrun; cases hrun; exact hs2
-            | some q1 =>
-              rw [h1] at hrun; dsimp only at hrun
-              have hs3 := ih.eval_inv hs2 h1
-              cases h2 : convM kE ℓ fuel n q1.1 vd₂ q1.2 with
-              | mk domOk st4 =>
-                rw [h2] at hrun; dsimp only at hrun
-                have hs4 := ih.conv_inv hs3 h2
-                cases domOk with
-                | false => simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at hrun; exact hrun.2 ▸ hs4
-                | true =>
-                  simp only [↓reduceIte] at hrun
-                  cases h3 : evalM kE ℓ fuel b₁ (ρ₁.push (.neutral (.var n q1.1) [])) st4 with
-                  | none => rw [h3] at hrun; cases hrun; exact hs4
-                  | some q3 =>
-                    rw [h3] at hrun; dsimp only at hrun
-                    have hs5 := ih.eval_inv hs4 h3
-                    cases h4 : inferOnlyM kE ℓ fuel (n + 1) b₂ (ρ₂.push (.neutral (.var n q1.1) [])) q3.2 with
-                    | none => rw [h4] at hrun; cases hrun; exact hs5
-                    | some q4 =>
-                      rw [h4] at hrun; dsimp only at hrun
-                      exact ih.conv_inv (ih.inferOnly_inv hs5 h4) hrun
-          | .lamType vd₁ ρ₁ b₁, .pi d₂ ρ₂ b₂ =>
-            subst hw₁_c hw₂_c; dsimp only at hrun
-            cases h1 : evalM kE ℓ fuel d₂ ρ₂ st2 with
-            | none => rw [h1] at hrun; cases hrun; exact hs2
-            | some q1 =>
-              rw [h1] at hrun; dsimp only at hrun
-              have hs3 := ih.eval_inv hs2 h1
-              cases h2 : convM kE ℓ fuel n vd₁ q1.1 q1.2 with
-              | mk domOk st4 =>
-                rw [h2] at hrun; dsimp only at hrun
-                have hs4 := ih.conv_inv hs3 h2
-                cases domOk with
-                | false => simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at hrun; exact hrun.2 ▸ hs4
-                | true =>
-                  simp only [↓reduceIte] at hrun
-                  cases h3 : inferOnlyM kE ℓ fuel (n + 1) b₁ (ρ₁.push (.neutral (.var n vd₁) [])) st4 with
-                  | none => rw [h3] at hrun; cases hrun; exact hs4
-                  | some q3 =>
-                    rw [h3] at hrun; dsimp only at hrun
-                    have hs5 := ih.inferOnly_inv hs4 h3
-                    cases h4 : evalM kE ℓ fuel b₂ (ρ₂.push (.neutral (.var n vd₁) [])) q3.2 with
-                    | none => rw [h4] at hrun; cases hrun; exact hs5
-                    | some q4 =>
-                      rw [h4] at hrun; dsimp only at hrun
-                      exact ih.conv_inv (ih.eval_inv hs5 h4) hrun
-          | .lamType vd₁ ρ₁ b₁, .lamType vd₂ ρ₂ b₂ =>
-            subst hw₁_c hw₂_c; dsimp only at hrun
-            cases h1 : convM kE ℓ fuel n vd₁ vd₂ st2 with
-            | mk domOk st3 =>
-              rw [h1] at hrun; dsimp only at hrun
-              have hs3 := ih.conv_inv hs2 h1
-              cases domOk with
-              | false => simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at hrun; exact hrun.2 ▸ hs3
-              | true =>
-                simp only [↓reduceIte] at hrun
-                cases h2 : inferOnlyM kE ℓ fuel (n + 1) b₁ (ρ₁.push (.neutral (.var n vd₁) [])) st3 with
-                | none => rw [h2] at hrun; cases hrun; exact hs3
-                | some q2 =>
-                  rw [h2] at hrun; dsimp only at hrun
-                  have hs4 := ih.inferOnly_inv hs3 h2
-                  cases h3 : inferOnlyM kE ℓ fuel (n + 1) b₂ (ρ₂.push (.neutral (.var n vd₁) [])) q2.2 with
-                  | none => rw [h3] at hrun; cases hrun; exact hs4
-                  | some q3 =>
-                    rw [h3] at hrun; dsimp only at hrun
-                    exact ih.conv_inv (ih.inferOnly_inv hs4 h3) hrun
-          | .lam d₁ ρ₁ b₁, .lam d₂ ρ₂ b₂ =>
-            subst hw₁_c hw₂_c; dsimp only at hrun
-            cases hpi : convProofIrrelM ℓ (inferValM kE ℓ fuel n)
-                (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) (.lam d₁ ρ₁ b₁) (.lam d₂ ρ₂ b₂) st2 with
-            | mk piOk st3 =>
-              rw [hpi] at hrun; dsimp only at hrun
-              have hs3 := hpi_inv hs2 hpi
-              cases piOk with
-              | true => simp only [↓reduceIte, Prod.mk.injEq] at hrun; exact hrun.2 ▸ hs3
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at hrun
-                cases h1 : evalM kE ℓ fuel d₁ ρ₁ st3 with
-                | none => rw [h1] at hrun; cases hrun; exact hs3
+                      exact hdom_body q1.1 q2.1 _ _ q2.2 (ih.eval_inv hs4 h2) (ih.eval_pres _ _) (ih.eval_pres _ _) h)
+            | (cases h1 : evalM kE ℓ fuel _ _ p2.2 with
+                | none => rw [h1] at h; cases h; exact hs2
                 | some q1 =>
-                  rw [h1] at hrun; dsimp only at hrun
-                  have hs4 := ih.eval_inv hs3 h1
-                  cases h2 : evalM kE ℓ fuel d₂ ρ₂ q1.2 with
-                  | none => rw [h2] at hrun; cases hrun; exact hs4
-                  | some q2 =>
-                    rw [h2] at hrun; dsimp only at hrun
-                    have hs5 := ih.eval_inv hs4 h2
-                    cases h3 : convM kE ℓ fuel n q1.1 q2.1 q2.2 with
-                    | mk domOk st6 =>
-                      rw [h3] at hrun; dsimp only at hrun
-                      have hs6 := ih.conv_inv hs5 h3
-                      cases domOk with
-                      | false => simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at hrun; exact hrun.2 ▸ hs6
-                      | true =>
-                        simp only [↓reduceIte] at hrun
-                        cases h4 : evalM kE ℓ fuel b₁ (ρ₁.push (.neutral (.var n q1.1) [])) st6 with
-                        | none => rw [h4] at hrun; cases hrun; exact hs6
-                        | some q4 =>
-                          rw [h4] at hrun; dsimp only at hrun
-                          have hs7 := ih.eval_inv hs6 h4
-                          cases h5 : evalM kE ℓ fuel b₂ (ρ₂.push (.neutral (.var n q1.1) [])) q4.2 with
-                          | none => rw [h5] at hrun; cases hrun; exact hs7
-                          | some q5 =>
-                            rw [h5] at hrun; dsimp only at hrun
-                            exact ih.conv_inv (ih.eval_inv hs7 h5) hrun
-          | .lam d₁ ρ₁ b₁, .sort _ | .lam d₁ ρ₁ b₁, .pi _ _ _
-          | .lam d₁ ρ₁ b₁, .lamType _ _ _ | .lam d₁ ρ₁ b₁, .neutral _ _ =>
-            subst hw₁_c hw₂_c
-            exact heta_left_inv rfl hrun
-          | .sort _, .lam _ _ _ | .pi _ _ _, .lam _ _ _
-          | .lamType _ _ _, .lam _ _ _ | .neutral _ _, .lam _ _ _ =>
-            subst hw₁_c hw₂_c; dsimp only at hrun
-            cases hpi : convProofIrrelM ℓ (inferValM kE ℓ fuel n)
-                (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) _ _ st2 with
-            | mk piOk st3 =>
-              rw [hpi] at hrun; dsimp only at hrun
-              have hs3 := hpi_inv hs2 hpi
-              cases piOk with
-              | true => simp only [↓reduceIte, Prod.mk.injEq] at hrun; exact hrun.2 ▸ hs3
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at hrun
-                cases hdi : getDefInfo kE _ with
-                | none =>
-                  rw [hdi] at hrun; dsimp only at hrun
-                  exact ih.conv_inv hs3 hrun
-                | some info =>
-                  rcases info with ⟨_, fls₁, val₁, _, sp₁⟩
-                  rw [hdi] at hrun; dsimp only at hrun
-                  cases h1 : evalM kE ℓ fuel val₁ (VEnv.mk fls₁ []) st3 with
-                  | none => rw [h1] at hrun; cases hrun; exact hs3
-                  | some q1 =>
-                    rw [h1] at hrun; dsimp only at hrun
-                    have hs4 := ih.eval_inv hs3 h1
-                    cases h2 : foldrSpineMStore (applyM kE ℓ fuel) q1.1 sp₁ q1.2 with
-                    | none => rw [h2] at hrun; cases hrun; exact hs4
-                    | some q2 =>
-                      rw [h2] at hrun; dsimp only at hrun
-                      have hs5 := foldrSpineMStore_inv hs4 (fun _ _ _ _ _ hi hf => ih.apply_inv hi hf) h2
-                      exact ih.conv_inv hs5 hrun
-          | .sort _, .pi _ _ _ | .sort _, .lamType _ _ _ | .sort _, .neutral _ _
-          | .pi _ _ _, .sort _ | .pi _ _ _, .neutral _ _
-          | .lamType _ _ _, .sort _ | .lamType _ _ _, .neutral _ _
-          | .neutral _ _, .sort _ | .neutral _ _, .pi _ _ _
-          | .neutral _ _, .lamType _ _ _ | .neutral _ _, .neutral _ _ =>
-            subst hw₁_c hw₂_c
-            exact hwild_inv hrun
+                  rw [h1] at h; dsimp only at h
+                  first
+                  | exact hdom_body q1.1 _ _ _ q1.2 (ih.eval_inv hs2 h1) (ih.eval_pres _ _) (ih.inferOnly_pres _ _ _) h
+                  | exact hdom_body _ q1.1 _ _ q1.2 (ih.eval_inv hs2 h1) (ih.inferOnly_pres _ _ _) (ih.eval_pres _ _) h
+                  | (have hs3 := ih.eval_inv hs2 h1
+                     cases h2 : evalM kE ℓ fuel _ _ q1.2 with
+                     | none => rw [h2] at h; cases h; exact hs3
+                     | some q2 =>
+                       rw [h2] at h; dsimp only at h
+                       exact hdom_body q1.1 q2.1 _ _ q2.2 (ih.eval_inv hs3 h2) (ih.eval_pres _ _) (ih.eval_pres _ _) h))
   · -- Goal 2: semantic `ConvPost` when the core conversion body returns `(true, s')`
     intro s' hconv Γ e₁ e₂ T₁ T₂ hΓ hv₁ hv₂ ht₁ ht₂
     cases hw₁ : whnfM kE ℓ fuel false n v₁ st with
@@ -4833,10 +4116,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                 (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) w₁ w₂ st2 with
             | mk piOk st3 =>
               rw [hpi_c] at h; dsimp only at h
-              have hs3 := convProofIrrelM_inv hs2
-                (fun _ _ _ _ hi hf => ih.inferVal_inv hi hf)
-                (fun _ _ _ _ hi hf => ih.whnf_inv hi hf)
-                (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hpi_c
+              have hs3 := (convProofIrrelM_pres (ih.inferVal_pres n) (ih.whnf_pres true n) (ih.conv_pres n) _ _).pres _ _ _ hs2 hpi_c
               cases piOk with
               | true => exact hpi hs2 hpi_c
               | false =>
@@ -5028,10 +4308,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                 (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) w₁ w₂ st2 with
             | mk piOk st3 =>
               rw [hpi_c] at hconv; dsimp only at hconv
-              have hs3 := convProofIrrelM_inv hs2
-                (fun _ _ _ _ hi hf => ih.inferVal_inv hi hf)
-                (fun _ _ _ _ hi hf => ih.whnf_inv hi hf)
-                (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hpi_c
+              have hs3 := (convProofIrrelM_pres (ih.inferVal_pres n) (ih.whnf_pres true n) (ih.conv_pres n) _ _).pres _ _ _ hs2 hpi_c
               cases piOk with
               | true => exact hpi hs2 hpi_c
               | false =>
@@ -5052,7 +4329,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                       intro b0 s0 hs
                       by_cases hcond : (pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂) = true
                       · simp only [hcond, ↓reduceIte] at hs
-                        exact all2ListStore_inv hs3 (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hs
+                        exact (ConvPres.all2ListStore (ih.conv_pres n)).pres _ _ _ hs3 hs
                       · simp only [Bool.not_eq_true] at hcond
                         simp only [hcond, Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at hs
                         exact hs.2 ▸ hs3
@@ -5175,7 +4452,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                     cases hhdEq : convHeadEqM ℓ (convM kE ℓ fuel n) w₁ w₂ st3 with
                     | mk hEq st4 =>
                       rw [hhdEq] at hconv; dsimp only at hconv
-                      have hs4 := convHeadEqM_inv hs3 (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hhdEq
+                      have hs4 := (convHeadEqM_pres (ih.conv_pres n) _ _).pres _ _ _ hs3 hhdEq
                       cases hEq with
                       | true =>
                         -- Rigid neutral head + spine congruence
@@ -5192,7 +4469,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                         | true =>
                           simp only [↓reduceIte] at hhdEq
                           have hsMid : StoreInv E ℓ stMid :=
-                            convHeadEqM_inv hs3 (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf)
+                            (convHeadEqM_pres (ih.conv_pres n) _ _).pres _ _ _ hs3
                               (show convHeadEqM ℓ (convM kE ℓ fuel n) (.neutral vh₁ []) (.neutral vh₂ []) st3 = (true, stMid) by
                                 unfold convHeadEqM; dsimp only; rw [hmatchDef]; rfl)
                           obtain ⟨_, hspLen, hspConv⟩ :=
@@ -5904,10 +5181,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                 (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) (.lam d₁ ρ₁ b₁) (.lam d₂ ρ₂ b₂) st2 with
             | mk piOk st3 =>
               rw [hpi_c] at hconv; dsimp only at hconv
-              have hs3 := convProofIrrelM_inv hs2
-                (fun _ _ _ _ hi hf => ih.inferVal_inv hi hf)
-                (fun _ _ _ _ hi hf => ih.whnf_inv hi hf)
-                (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hpi_c
+              have hs3 := (convProofIrrelM_pres (ih.inferVal_pres n) (ih.whnf_pres true n) (ih.conv_pres n) _ _).pres _ _ _ hs2 hpi_c
               cases piOk with
               | true => exact hpi hs2 hpi_c
               | false =>
@@ -5978,10 +5252,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                 (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) _ _ st2 with
             | mk piOk st3 =>
               rw [hpi_c] at hconv; dsimp only at hconv
-              have hs3 := convProofIrrelM_inv hs2
-                (fun _ _ _ _ hi hf => ih.inferVal_inv hi hf)
-                (fun _ _ _ _ hi hf => ih.whnf_inv hi hf)
-                (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hpi_c
+              have hs3 := (convProofIrrelM_pres (ih.inferVal_pres n) (ih.whnf_pres true n) (ih.conv_pres n) _ _).pres _ _ _ hs2 hpi_c
               cases piOk with
               | true => exact hpi hs2 hpi_c
               | false =>
@@ -5994,10 +5265,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                 (whnfM kE ℓ fuel true n) (convM kE ℓ fuel n) (.neutral h₁ sp₁) (.lam d₂ ρ₂ b₂) st2 with
             | mk piOk st3 =>
               rw [hpi_c] at hconv; dsimp only at hconv
-              have hs3 := convProofIrrelM_inv hs2
-                (fun _ _ _ _ hi hf => ih.inferVal_inv hi hf)
-                (fun _ _ _ _ hi hf => ih.whnf_inv hi hf)
-                (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hpi_c
+              have hs3 := (convProofIrrelM_pres (ih.inferVal_pres n) (ih.whnf_pres true n) (ih.conv_pres n) _ _).pres _ _ _ hs2 hpi_c
               cases piOk with
               | true => exact hpi hs2 hpi_c
               | false =>
@@ -6115,113 +5383,9 @@ private theorem quote_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
         ∃ r : Expr ζ ℓ d, KExpr.Denotes E ℓ d ke r ∧
           ∀ T, E[Γ] ⊢ e : T → E[Γ] ⊢ e ≡ r : T) ∧ StoreInv E ℓ st' := by
   intro n v ke st st' hst hq
-  have hst' : StoreInv E ℓ st' := by
-    unfold quoteM at hq
-    cases v with
-    | sort _ => exact (storeM_pure_eq_some hq).2 ▸ hst
-    | lam dom ρ body =>
-      obtain ⟨_, s1, h1, hq⟩ := storeM_bind_eq_some hq
-      obtain ⟨_, s2, h2, hq⟩ := storeM_bind_eq_some hq
-      obtain ⟨_, s3, h3, hq⟩ := storeM_bind_eq_some hq
-      obtain ⟨_, s4, h4, hq⟩ := storeM_bind_eq_some hq
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some hq
-      exact ih.quote_inv (ih.eval_inv (ih.quote_inv (ih.eval_inv hst h1) h2) h3) h4
-    | pi dom ρ body =>
-      obtain ⟨_, s1, h1, hq⟩ := storeM_bind_eq_some hq
-      obtain ⟨_, s2, h2, hq⟩ := storeM_bind_eq_some hq
-      obtain ⟨_, s3, h3, hq⟩ := storeM_bind_eq_some hq
-      obtain ⟨_, s4, h4, hq⟩ := storeM_bind_eq_some hq
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some hq
-      exact ih.quote_inv (ih.eval_inv (ih.quote_inv (ih.eval_inv hst h1) h2) h3) h4
-    | lamType vd ρ body =>
-      obtain ⟨_, s1, h1, hq⟩ := storeM_bind_eq_some hq
-      obtain ⟨_, s2, h2, hq⟩ := storeM_bind_eq_some hq
-      obtain ⟨_, s3, h3, hq⟩ := storeM_bind_eq_some hq
-      obtain ⟨_, rfl⟩ := storeM_pure_eq_some hq
-      exact ih.quote_inv (ih.inferOnly_inv (ih.quote_inv hst h1) h2) h3
-    | neutral h sp =>
-      dsimp only at hq
-      obtain ⟨qh, sH, hH, hfold⟩ := storeM_bind_eq_some hq
-      have hsH : StoreInv E ℓ sH := by
-        cases h with
-        | var lvl _ =>
-          dsimp only at hH
-          split at hH
-          · exact (storeM_pure_eq_some hH).2 ▸ hst
-          · exact absurd hH storeM_fail_ne_some
-        | const _ _ => exact (storeM_pure_eq_some hH).2 ▸ hst
-        | ind _ _ _ _ _ =>
-          obtain ⟨_, s1, h1, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s2, h2, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hH
-          have hs1 := mapMStore_inv hst (fun _ _ _ _ hi hf => ih.quote_inv hi hf) h1
-          exact mapMStore_inv hs1 (fun _ _ _ _ hi hf => ih.quote_inv hi hf) h2
-        | ctor _ _ _ _ _ _ _ =>
-          obtain ⟨_, s1, h1, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s2, h2, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s3, h3, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hH
-          have hs1 := mapMStore_inv hst (fun _ _ _ _ hi hf => ih.quote_inv hi hf) h1
-          have hs2 := mapMStore_inv hs1 (fun _ _ _ _ hi hf => ih.quote_inv hi hf) h2
-          exact mapMStore_inv hs2 (fun _ _ _ _ hi hf => ih.quote_inv hi hf) h3
-        | recr _ _ _ _ _ _ _ _ _ =>
-          obtain ⟨_, s1, h1, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s2, h2, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s3, h3, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s4, h4, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s5, h5, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hH
-          have hs1 := mapMStore_inv hst (fun _ _ _ _ hi hf => ih.quote_inv hi hf) h1
-          have hs2 := mapMStore_inv hs1 (fun _ _ _ _ hi hf => ih.quote_inv hi hf) h2
-          have hs3 := mapMStore_inv hs2 (fun _ _ _ _ hi hf => ih.quote_inv hi hf) h3
-          have hs4 := mapMStore_inv hs3 (fun _ _ _ _ hi hf => ih.quote_inv hi hf) h4
-          exact ih.quote_inv hs4 h5
-        | structProj pos _ _ _ _ _ =>
-          dsimp only at hH
-          cases hkI : kE[pos]? with
-          | none => rw [hkI] at hH; exact absurd hH storeM_fail_ne_some
-          | some ent =>
-            rw [hkI] at hH
-            cases ent with
-            | «inductive» kI =>
-              obtain ⟨_, s1, h1, hH⟩ := storeM_bind_eq_some hH
-              obtain ⟨_, s2, h2, hH⟩ := storeM_bind_eq_some hH
-              obtain ⟨_, rfl⟩ := storeM_pure_eq_some hH
-              have hs1 := mapMStore_inv hst (fun _ _ _ _ hi hf => ih.quote_inv hi hf) h1
-              exact ih.quote_inv hs1 h2
-            | _ => exact absurd hH storeM_fail_ne_some
-        | quot _ _ _ _ =>
-          obtain ⟨_, s1, h1, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s2, h2, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hH
-          exact ih.quote_inv (ih.quote_inv hst h1) h2
-        | quotMk _ _ _ _ _ =>
-          obtain ⟨_, s1, h1, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s2, h2, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s3, h3, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hH
-          exact ih.quote_inv (ih.quote_inv (ih.quote_inv hst h1) h2) h3
-        | quotLift _ _ _ _ _ _ _ _ _ =>
-          obtain ⟨_, s1, h1, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s2, h2, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s3, h3, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s4, h4, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s5, h5, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s6, h6, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hH
-          exact ih.quote_inv (ih.quote_inv (ih.quote_inv (ih.quote_inv (ih.quote_inv (ih.quote_inv hst h1) h2) h3) h4) h5) h6
-        | quotInd _ _ _ _ _ _ _ =>
-          obtain ⟨_, s1, h1, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s2, h2, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s3, h3, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s4, h4, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, s5, h5, hH⟩ := storeM_bind_eq_some hH
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hH
-          exact ih.quote_inv (ih.quote_inv (ih.quote_inv (ih.quote_inv (ih.quote_inv hst h1) h2) h3) h4) h5
-      exact foldrSpineMStore_inv hsH (fun acc a acc' s₁ s₂ hi hf => by
-        obtain ⟨_, s3, h3, hp⟩ := storeM_bind_eq_some hf
-        obtain ⟨_, rfl⟩ := storeM_pure_eq_some hp
-        exact ih.quote_inv hi h3) hfold
+  have hst' : StoreInv E ℓ st' :=
+    (show StorePres (StoreInv E ℓ) (quoteM kE ℓ (fuel + 1) n v) by
+      cases v <;> (dsimp only [quoteM]; store_pres ih)).pres ke st st' hst hq
   refine ⟨?_, hst'⟩
   intro Γ e hΓ hv ⟨T0, hT0⟩
   unfold quoteM at hq
@@ -6836,338 +6000,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
     (fun s v₀ hs hp => hs.insertInfer hp)
     ?_ ?_ hinf
   · -- Goal 1: `StoreInv` preservation on the core `inferM` body
-    intro vt s' hinf
-    cases e with
-    | bvar idx =>
-      obtain ⟨v, _, hinf⟩ := storeM_ofOption_bind_eq_some hinf
-      exact ih.inferVal_inv hst hinf
-    | sort fl =>
-      obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-      exact (storeM_pure_eq_some hinf).2 ▸ hst
-    | const pos fls =>
-      obtain ⟨p, _, hinf⟩ := storeM_ofOption_bind_eq_some hinf
-      obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-      exact ih.eval_inv hst hinf
-    | ind pos s fls ps is =>
-      dsimp only at hinf
-      cases hkI : kE[pos]? with
-      | none => rw [hkI] at hinf; exact absurd hinf storeM_fail_ne_some
-      | some ent =>
-        rw [hkI] at hinf
-        cases ent with
-        | «inductive» kI =>
-          obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-          obtain ⟨_, _, hinf⟩ := storeM_ofOption_bind_eq_some hinf
-          obtain ⟨_, s1, h1, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s2, h2, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hinf
-          have hs1 := checkTeleStore_inv hst (fun _ _ _ _ hi hf => ih.infer_inv hi hf)
-            (fun _ _ _ _ hi hf => ih.eval_inv hi hf) (fun _ _ _ _ _ hi hf => ih.eval_inv hi hf)
-            (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) h1
-          exact checkTeleStore_inv hs1 (fun _ _ _ _ hi hf => ih.infer_inv hi hf)
-            (fun _ _ _ _ hi hf => ih.eval_inv hi hf) (fun _ _ _ _ _ hi hf => ih.eval_inv hi hf)
-            (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) h2
-        | _ => exact absurd hinf storeM_fail_ne_some
-    | ctor pos s c fls ps fds recFds =>
-      dsimp only at hinf
-      cases hkI : kE[pos]? with
-      | none => rw [hkI] at hinf; exact absurd hinf storeM_fail_ne_some
-      | some ent =>
-        rw [hkI] at hinf
-        cases ent with
-        | «inductive» kI =>
-          obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-          obtain ⟨kc, _, hinf⟩ := storeM_ofOption_bind_eq_some hinf
-          obtain ⟨_, s1, h1, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s2, h2, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-          obtain ⟨_, s3, h3, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s4, h4, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hinf
-          have hs1 := checkTeleStore_inv hst (fun _ _ _ _ hi hf => ih.infer_inv hi hf)
-            (fun _ _ _ _ hi hf => ih.eval_inv hi hf) (fun _ _ _ _ _ hi hf => ih.eval_inv hi hf)
-            (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) h1
-          have hs2 := checkTeleStore_inv hs1 (fun _ _ _ _ hi hf => ih.infer_inv hi hf)
-            (fun _ _ _ _ hi hf => ih.eval_inv hi hf) (fun _ _ _ _ _ hi hf => ih.eval_inv hi hf)
-            (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) h2
-          have hs3 := mapMStore_inv hs2 (fun _ _ sA sB hi hf => by
-            obtain ⟨_, _, hf⟩ := storeM_ofOption_bind_eq_some hf
-            obtain ⟨_, sC, hA, hf⟩ := storeM_bind_eq_some hf
-            obtain ⟨_, sD, hB, hf⟩ := storeM_bind_eq_some hf
-            obtain ⟨sE, hC, hf⟩ := storeM_guardConv_bind_eq_some hf
-            obtain ⟨_, rfl⟩ := storeM_pure_eq_some hf
-            exact ih.conv_inv (ih.eval_inv (ih.infer_inv hi hA) hB) hC) h3
-          exact mapMStore_inv hs3 (fun _ _ _ _ hi hf => ih.eval_inv hi hf) h4
-        | _ => exact absurd hinf storeM_fail_ne_some
-    | recr pos sNat fls fl ps ms mins is maj =>
-      dsimp only at hinf
-      cases hkI : kE[pos]? with
-      | none => rw [hkI] at hinf; exact absurd hinf storeM_fail_ne_some
-      | some ent =>
-        rw [hkI] at hinf
-        cases ent with
-        | «inductive» kI =>
-          obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-          obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-          obtain ⟨_, s1, h1, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-          obtain ⟨_, s2, h2, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s3, h3, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s4, h4, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-          obtain ⟨_, s5, h5, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s6, h6, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s7, h7, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s8, h8, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s9, h9, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s10, h10, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, _, hinf⟩ := storeM_ofOption_bind_eq_some hinf
-          obtain ⟨_, s11, h11, hinf⟩ := storeM_bind_eq_some hinf
-          have hs1 := checkTeleStore_inv hst (fun _ _ _ _ hi hf => ih.infer_inv hi hf)
-            (fun _ _ _ _ hi hf => ih.eval_inv hi hf) (fun _ _ _ _ _ hi hf => ih.eval_inv hi hf)
-            (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) h1
-          have hs2 := mapMStore_inv hs1 (fun _ _ sA sB hi hf => by
-            obtain ⟨_, _, hf⟩ := storeM_ofOption_bind_eq_some hf
-            obtain ⟨_, _, hf⟩ := storeM_ofOption_bind_eq_some hf
-            obtain ⟨_, sC, hA, hf⟩ := storeM_bind_eq_some hf
-            obtain ⟨_, sD, hB, hf⟩ := storeM_bind_eq_some hf
-            obtain ⟨sE, hC, hf⟩ := storeM_guardConv_bind_eq_some hf
-            obtain ⟨_, rfl⟩ := storeM_pure_eq_some hf
-            exact ih.conv_inv (ih.eval_inv (ih.infer_inv hi hA) hB) hC) h2
-          have hs3 := mapMStore_inv hs2 (fun a _ sA sB hi hf => by
-            cases hkIa : kE[(kI.auxSorts[a]).containerPos]? with
-            | none => rw [hkIa] at hf; exact absurd hf storeM_fail_ne_some
-            | some entA =>
-              rw [hkIa] at hf
-              cases entA with
-              | «inductive» kIa =>
-                obtain ⟨_, _, hf⟩ := storeM_ofOption_bind_eq_some hf
-                obtain ⟨_, sC, hA, hf⟩ := storeM_bind_eq_some hf
-                obtain ⟨_, _, hf⟩ := storeM_ofOption_bind_eq_some hf
-                obtain ⟨_, sD, hB, hf⟩ := storeM_bind_eq_some hf
-                obtain ⟨_, sE, hC, hf⟩ := storeM_bind_eq_some hf
-                obtain ⟨sF, hD, hf⟩ := storeM_guardConv_bind_eq_some hf
-                obtain ⟨_, rfl⟩ := storeM_pure_eq_some hf
-                have hsC := mapMStore_inv hi (fun _ _ _ _ hi' hf' => ih.eval_inv hi' hf') hA
-                exact ih.conv_inv (ih.eval_inv (ih.infer_inv hsC hB) hC) hD
-              | _ => exact absurd hf storeM_fail_ne_some) h3
-          have hs4 := mapMStore_inv hs3 (fun _ _ _ _ hi hf => ih.eval_inv hi hf) h4
-          have hs5 := mapMStore_inv hs4 (fun _ _ sA sB hi hf => by
-            obtain ⟨_, sC, hA, hf⟩ := storeM_bind_eq_some hf
-            obtain ⟨_, rfl⟩ := storeM_pure_eq_some hf
-            exact mapMStore_inv hi (fun _ _ _ _ hi' hf' => by
-              obtain ⟨_, _, hf'⟩ := storeM_ofOption_bind_eq_some hf'
-              obtain ⟨_, sD, hB, hf'⟩ := storeM_bind_eq_some hf'
-              obtain ⟨_, sE, hC, hf'⟩ := storeM_bind_eq_some hf'
-              obtain ⟨sF, hD, hf'⟩ := storeM_guardConv_bind_eq_some hf'
-              obtain ⟨_, rfl⟩ := storeM_pure_eq_some hf'
-              exact ih.conv_inv (ih.eval_inv (ih.infer_inv hi' hB) hC) hD) hA) h5
-          have hs6 := mapMStore_inv hs5 (fun _ _ sA sB hi hf => by
-            obtain ⟨_, sC, hA, hf⟩ := storeM_bind_eq_some hf
-            obtain ⟨_, rfl⟩ := storeM_pure_eq_some hf
-            exact mapMStore_inv hi (fun _ _ _ _ hi' hf' => by
-              obtain ⟨_, _, hf'⟩ := storeM_ofOption_bind_eq_some hf'
-              obtain ⟨_, sD, hB, hf'⟩ := storeM_bind_eq_some hf'
-              obtain ⟨_, sE, hC, hf'⟩ := storeM_bind_eq_some hf'
-              obtain ⟨sF, hD, hf'⟩ := storeM_guardConv_bind_eq_some hf'
-              obtain ⟨_, rfl⟩ := storeM_pure_eq_some hf'
-              exact ih.conv_inv (ih.eval_inv (ih.infer_inv hi' hB) hC) hD) hA) h6
-          have hs7 : StoreInv E ℓ s7 := by
-            cases sNat with
-            | inl s₀ =>
-              obtain ⟨_, _, h7⟩ := storeM_ofOption_bind_eq_some h7
-              obtain ⟨_, sA, hA, h7⟩ := storeM_bind_eq_some h7
-              obtain ⟨_, rfl⟩ := storeM_pure_eq_some h7
-              exact checkTeleStore_inv hs6 (fun _ _ _ _ hi hf => ih.infer_inv hi hf)
-                (fun _ _ _ _ hi hf => ih.eval_inv hi hf) (fun _ _ _ _ _ hi hf => ih.eval_inv hi hf)
-                (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hA
-            | inr a =>
-              obtain ⟨kaux, _, h7⟩ := storeM_ofOption_bind_eq_some h7
-              cases hkIa : kE[kaux.containerPos]? with
-              | none => rw [hkIa] at h7; exact absurd h7 storeM_fail_ne_some
-              | some entA =>
-                rw [hkIa] at h7
-                cases entA with
-                | «inductive» kIa =>
-                  obtain ⟨_, _, h7⟩ := storeM_ofOption_bind_eq_some h7
-                  obtain ⟨_, sA, hA, h7⟩ := storeM_bind_eq_some h7
-                  obtain ⟨_, sB, hB, h7⟩ := storeM_bind_eq_some h7
-                  obtain ⟨_, rfl⟩ := storeM_pure_eq_some h7
-                  have hsA := mapMStore_inv hs6 (fun _ _ _ _ hi hf => ih.eval_inv hi hf) hA
-                  exact checkTeleStore_inv hsA (fun _ _ _ _ hi hf => ih.infer_inv hi hf)
-                    (fun _ _ _ _ hi hf => ih.eval_inv hi hf) (fun _ _ _ _ _ hi hf => ih.eval_inv hi hf)
-                    (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hB
-                | _ => exact absurd h7 storeM_fail_ne_some
-          have hs8 := ih.infer_inv hs7 h8
-          have hs9 := ih.conv_inv hs8 h9
-          have hs10 := ih.eval_inv hs9 h10
-          have hs11 := foldlMStore_inv hs10 (fun _ _ _ _ _ hi hf => ih.apply_inv hi hf) h11
-          exact ih.apply_inv hs11 hinf
-        | _ => exact absurd hinf storeM_fail_ne_some
-    | quot pos fl α r =>
-      dsimp only at hinf
-      cases hq : kE[pos]? with
-      | none => rw [hq] at hinf; exact absurd hinf storeM_fail_ne_some
-      | some ent =>
-        rw [hq] at hinf
-        cases ent with
-        | quot _ =>
-          obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-          obtain ⟨_, s1, h1, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s2, h2, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s3, h3, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s4, h4, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s5, h5, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s6, h6, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hinf
-          exact ih.conv_inv (ih.eval_inv (ih.infer_inv (ih.eval_inv (ih.conv_inv (ih.infer_inv hst h1) h2) h3) h4) h5) h6
-        | _ => exact absurd hinf storeM_fail_ne_some
-    | quotMk pos fl α r a =>
-      dsimp only at hinf
-      cases hq : kE[pos]? with
-      | none => rw [hq] at hinf; exact absurd hinf storeM_fail_ne_some
-      | some ent =>
-        rw [hq] at hinf
-        cases ent with
-        | quot _ =>
-          obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-          obtain ⟨_, s1, h1, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s2, h2, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s3, h3, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s4, h4, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s5, h5, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s6, h6, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s7, h7, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s8, h8, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s9, h9, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hinf
-          have hs6 := ih.conv_inv (ih.eval_inv (ih.infer_inv (ih.eval_inv (ih.conv_inv (ih.infer_inv hst h1) h2) h3) h4) h5) h6
-          exact ih.conv_inv (ih.infer_inv (ih.eval_inv hs6 h7) h8) h9
-        | _ => exact absurd hinf storeM_fail_ne_some
-    | quotLift pos fl₁ fl₂ α r β f h a =>
-      dsimp only at hinf
-      cases hq : kE[pos]? with
-      | none => rw [hq] at hinf; exact absurd hinf storeM_fail_ne_some
-      | some ent =>
-        rw [hq] at hinf
-        cases ent with
-        | quot _ =>
-          obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-          obtain ⟨_, s1, h1, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s2, h2, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s3, h3, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s4, h4, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s5, h5, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s6, h6, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s7, h7, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s8, h8, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s9, h9, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s10, h10, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s11, h11, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s12, h12, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s13, h13, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s14, h14, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s15, h15, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s16, h16, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s17, h17, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s18, h18, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s19, h19, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, rfl⟩ := storeM_pure_eq_some hinf
-          have hs6 := ih.conv_inv (ih.eval_inv (ih.infer_inv (ih.eval_inv (ih.conv_inv (ih.infer_inv hst h1) h2) h3) h4) h5) h6
-          have hs13 := ih.conv_inv (ih.eval_inv (ih.infer_inv (ih.eval_inv (ih.conv_inv (ih.infer_inv (ih.eval_inv hs6 h7) h8) h9) h10) h11) h12) h13
-          exact ih.conv_inv (ih.infer_inv (ih.conv_inv (ih.eval_inv (ih.infer_inv (ih.eval_inv hs13 h14) h15) h16) h17) h18) h19
-        | _ => exact absurd hinf storeM_fail_ne_some
-    | quotInd pos fl α r β f a =>
-      dsimp only at hinf
-      cases hq : kE[pos]? with
-      | none => rw [hq] at hinf; exact absurd hinf storeM_fail_ne_some
-      | some ent =>
-        rw [hq] at hinf
-        cases ent with
-        | quot _ =>
-          obtain ⟨_, hinf⟩ := storeM_guard_bind_eq_some hinf
-          obtain ⟨_, s1, h1, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s2, h2, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s3, h3, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s4, h4, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s5, h5, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s6, h6, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s7, h7, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s8, h8, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s9, h9, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s10, h10, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s11, h11, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s12, h12, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨_, s13, h13, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s14, h14, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s15, h15, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s16, h16, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s17, h17, hinf⟩ := storeM_bind_eq_some hinf
-          have hs6 := ih.conv_inv (ih.eval_inv (ih.infer_inv (ih.eval_inv (ih.conv_inv (ih.infer_inv hst h1) h2) h3) h4) h5) h6
-          have hs11 := ih.eval_inv (ih.conv_inv (ih.eval_inv (ih.infer_inv (ih.eval_inv hs6 h7) h8) h9) h10) h11
-          have hs17 := ih.eval_inv (ih.conv_inv (ih.infer_inv (ih.conv_inv (ih.eval_inv (ih.infer_inv hs11 h12) h13) h14) h15) h16) h17
-          exact ih.apply_inv hs17 hinf
-        | _ => exact absurd hinf storeM_fail_ne_some
-    | app f a =>
-      obtain ⟨tf, s1, h1, hinf⟩ := storeM_bind_eq_some hinf
-      obtain ⟨ta, s2, h2, hinf⟩ := storeM_bind_eq_some hinf
-      have hs2 := ih.infer_inv (ih.infer_inv hst h1) h2
-      cases tf with
-      | lamType vd ρ' body' =>
-        obtain ⟨s3, h3, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-        obtain ⟨_, s4, h4, hinf⟩ := storeM_bind_eq_some hinf
-        exact ih.inferOnly_inv (ih.eval_inv (ih.conv_inv hs2 h3) h4) hinf
-      | sort _ | lam _ _ _ | pi _ _ _ | neutral _ _ =>
-        obtain ⟨wtf, s3, h3, hinf⟩ := storeM_bind_eq_some hinf
-        have hs3 := ih.whnf_inv hs2 h3
-        cases wtf with
-        | pi dom ρ' body' =>
-          obtain ⟨_, s4, h4, hinf⟩ := storeM_bind_eq_some hinf
-          obtain ⟨s5, h5, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s6, h6, hinf⟩ := storeM_bind_eq_some hinf
-          exact ih.eval_inv (ih.eval_inv (ih.conv_inv (ih.eval_inv hs3 h4) h5) h6) hinf
-        | lamType vd ρ' body' =>
-          obtain ⟨s4, h4, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-          obtain ⟨_, s5, h5, hinf⟩ := storeM_bind_eq_some hinf
-          exact ih.inferOnly_inv (ih.eval_inv (ih.conv_inv hs3 h4) h5) hinf
-        | _ => exact absurd hinf storeM_fail_ne_some
-    | lam dom body =>
-      obtain ⟨_, s1, h1, hinf⟩ := storeM_bind_eq_some hinf
-      obtain ⟨wtd, s2, h2, hinf⟩ := storeM_bind_eq_some hinf
-      have hs2 := ih.whnf_inv (ih.infer_inv hst h1) h2
-      cases wtd with
-      | sort _ =>
-        obtain ⟨_, s3, h3, hinf⟩ := storeM_bind_eq_some hinf
-        obtain ⟨_, s4, h4, hinf⟩ := storeM_bind_eq_some hinf
-        obtain ⟨_, rfl⟩ := storeM_pure_eq_some hinf
-        exact ih.infer_inv (ih.eval_inv hs2 h3) h4
-      | _ => exact absurd hinf storeM_fail_ne_some
-    | forallE dom body =>
-      obtain ⟨_, s1, h1, hinf⟩ := storeM_bind_eq_some hinf
-      obtain ⟨wtd, s2, h2, hinf⟩ := storeM_bind_eq_some hinf
-      have hs2 := ih.whnf_inv (ih.infer_inv hst h1) h2
-      cases wtd with
-      | sort _ =>
-        obtain ⟨_, s3, h3, hinf⟩ := storeM_bind_eq_some hinf
-        obtain ⟨_, s4, h4, hinf⟩ := storeM_bind_eq_some hinf
-        obtain ⟨wtb, s5, h5, hinf⟩ := storeM_bind_eq_some hinf
-        have hs5 := ih.whnf_inv (ih.infer_inv (ih.eval_inv hs2 h3) h4) h5
-        cases wtb with
-        | sort _ => exact (storeM_pure_eq_some hinf).2 ▸ hs5
-        | _ => exact absurd hinf storeM_fail_ne_some
-      | _ => exact absurd hinf storeM_fail_ne_some
-    | letE ty val body =>
-      obtain ⟨_, s1, h1, hinf⟩ := storeM_bind_eq_some hinf
-      obtain ⟨wtty, s2, h2, hinf⟩ := storeM_bind_eq_some hinf
-      have hs2 := ih.whnf_inv (ih.infer_inv hst h1) h2
-      cases wtty with
-      | sort _ =>
-        obtain ⟨_, s3, h3, hinf⟩ := storeM_bind_eq_some hinf
-        obtain ⟨_, s4, h4, hinf⟩ := storeM_bind_eq_some hinf
-        obtain ⟨s5, h5, hinf⟩ := storeM_guardConv_bind_eq_some hinf
-        obtain ⟨_, s6, h6, hinf⟩ := storeM_bind_eq_some hinf
-        exact ih.infer_inv (ih.eval_inv (ih.conv_inv (ih.infer_inv (ih.eval_inv hs2 h3) h4) h5) h6) hinf
-      | _ => exact absurd hinf storeM_fail_ne_some
+    refine (?_ : StorePres (StoreInv E ℓ) _).pres; cases e <;> store_pres ih
   · -- Goal 2: semantic `InferPost` on the core `inferM` body
     intro vt st' hinf ℓ₀ k Γ ls σ hΓ hρ hσ
     change ∃ (e' : Expr ζ ℓ₀ k) (T' : Expr ζ ℓ n),
@@ -7573,7 +6406,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                 obtain ⟨_, sC, hC, hf⟩ := storeM_bind_eq_some hf
                 obtain ⟨sD, hD, hf⟩ := storeM_guardConv_bind_eq_some hf
                 obtain ⟨_, rfl⟩ := storeM_pure_eq_some hf
-                have hsA := mapMStore_inv hi (fun _ _ _ _ hi' hf' => ih.eval_inv hi' hf') hA
+                have hsA := (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres _ _ _ hi hA
                 exact ih.conv_inv (ih.eval_inv (ih.infer_inv hsA hB') hC) hD
               | _ => exact absurd hf storeM_fail_ne_some) hchkAM
           have hallMs : ∀ t : ι.SortIdx,
@@ -7753,23 +6586,23 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
           obtain ⟨hs5, hPMinSz, hPMinGet⟩ := mapMStore_eq_some hs4 (fun _ _ _ _ hi hf => by
             obtain ⟨_, sA, hA, hf⟩ := storeM_bind_eq_some hf
             obtain ⟨_, rfl⟩ := storeM_pure_eq_some hf
-            exact mapMStore_inv hi (fun _ _ _ _ hi' hf' => by
+            exact (StorePres.mapMStore fun _ => ⟨fun _ _ _ hi' hf' => by
               obtain ⟨_, _, hf'⟩ := storeM_ofOption_bind_eq_some hf'
               obtain ⟨_, sB, hB', hf'⟩ := storeM_bind_eq_some hf'
               obtain ⟨_, sC, hC, hf'⟩ := storeM_bind_eq_some hf'
               obtain ⟨sD, hD, hf'⟩ := storeM_guardConv_bind_eq_some hf'
               obtain ⟨_, rfl⟩ := storeM_pure_eq_some hf'
-              exact ih.conv_inv (ih.eval_inv (ih.infer_inv hi' hB') hC) hD) hA) hchkPMin
+              exact ih.conv_inv (ih.eval_inv (ih.infer_inv hi' hB') hC) hD⟩).pres _ _ _ hi hA) hchkPMin
           obtain ⟨hs6, hAMinSz, hAMinGet⟩ := mapMStore_eq_some hs5 (fun _ _ _ _ hi hf => by
             obtain ⟨_, sA, hA, hf⟩ := storeM_bind_eq_some hf
             obtain ⟨_, rfl⟩ := storeM_pure_eq_some hf
-            exact mapMStore_inv hi (fun _ _ _ _ hi' hf' => by
+            exact (StorePres.mapMStore fun _ => ⟨fun _ _ _ hi' hf' => by
               obtain ⟨_, _, hf'⟩ := storeM_ofOption_bind_eq_some hf'
               obtain ⟨_, sB, hB', hf'⟩ := storeM_bind_eq_some hf'
               obtain ⟨_, sC, hC, hf'⟩ := storeM_bind_eq_some hf'
               obtain ⟨sD, hD, hf'⟩ := storeM_guardConv_bind_eq_some hf'
               obtain ⟨_, rfl⟩ := storeM_pure_eq_some hf'
-              exact ih.conv_inv (ih.eval_inv (ih.infer_inv hi' hB') hC) hD) hA) hchkAMin
+              exact ih.conv_inv (ih.eval_inv (ih.infer_inv hi' hB') hC) hD⟩).pres _ _ _ hi hA) hchkAMin
           have hallMins : ∀ (t : ι.SortIdx) (c : Fin (ι.allNctors t)),
               ∃ min' : Expr ζ ℓ₀ k,
                 KExpr.Denotes E ℓ₀ k (mins[ι.minorIdx t c]'(hminsSz.symm ▸ ι.minorIdx_lt t c)) min' ∧
@@ -8875,22 +7708,6 @@ theorem inferM_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel n ℓ₀ k :
   ⟨(fuelSound_ind hE hkE fuel).infer_inv hst hinf,
    (fuelSound_ind hE hkE fuel).infer hst hΓ hρ hσ hinf⟩
 
-/-- Soundness of memoised full type inference (`inferM`) under the strengthened telescope-typed
-environment invariant `EnvTypedAt` (with source telescope `Δ` and per-slot let equations `defs`). -/
-theorem inferM_sound_tele {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel n ℓ₀ k : Nat}
-    {Δ : Ctx ζ ℓ₀ 0 k} {defs : (i : Fin k) → Option (Expr ζ ℓ₀ i.val)}
-    {Γ : Ctx ζ ℓ 0 n} {e : KExpr}
-    {ρ : VEnv} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k n} {vt : Val} {st st' : Store}
-    (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hst : StoreInv E ℓ st) (hΓ : E[Γ] ⊢ ok)
-    (hρ : EnvRep E Γ ρ ls σ) (hσ : EnvTypedAt E Δ defs (fun j => ⟦ls j⟧) Γ σ)
-    (hinf : inferM kE ℓ fuel n e ρ st = some (vt, st')) :
-    StoreInv E ℓ st' ∧
-      ∃ (e' : Expr ζ ℓ₀ k) (T : Expr ζ ℓ n),
-        KExpr.Denotes E ℓ₀ k e e' ∧
-        Val.Rep E Γ vt T ∧
-        E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T :=
-  inferM_sound hE hkE hst hΓ hρ hσ.toEnvTyped hinf
-
 /-! #### Store-invariant preservation theorems (context-free) -/
 
 theorem evalM_inv {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
@@ -9068,20 +7885,5 @@ theorem infer_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel n ℓ₀ k : 
   rw [Option.map_eq_some_iff] at hinf
   obtain ⟨⟨vt', st'⟩, hinf', rfl⟩ := hinf
   exact (inferM_sound hE hkE (StoreInv.empty E ℓ) hΓ hρ hσ hinf').2
-
-/-- Soundness of pure full type inference (`infer`) under the strengthened telescope-typed
-environment invariant `EnvTypedAt`. -/
-theorem infer_sound_tele {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel n ℓ₀ k : Nat}
-    {Δ : Ctx ζ ℓ₀ 0 k} {defs : (i : Fin k) → Option (Expr ζ ℓ₀ i.val)}
-    {Γ : Ctx ζ ℓ 0 n} {e : KExpr}
-    {ρ : VEnv} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k n} {vt : Val}
-    (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hΓ : E[Γ] ⊢ ok)
-    (hρ : EnvRep E Γ ρ ls σ) (hσ : EnvTypedAt E Δ defs (fun j => ⟦ls j⟧) Γ σ)
-    (hinf : infer kE ℓ fuel n e ρ = some vt) :
-    ∃ (e' : Expr ζ ℓ₀ k) (T : Expr ζ ℓ n),
-      KExpr.Denotes E ℓ₀ k e e' ∧
-      Val.Rep E Γ vt T ∧
-      E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T :=
-  infer_sound hE hkE hΓ hρ hσ.toEnvTyped hinf
 
 end Metalean.Checker.Value

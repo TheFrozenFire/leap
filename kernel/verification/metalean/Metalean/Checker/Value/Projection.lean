@@ -6,6 +6,7 @@ Authors: Jeremy Chen
 module
 
 public import Metalean.Syntax.Structure
+public import Metalean.Typing.Structure
 public import Metalean.Typing.Inductive
 public import Metalean.Typing.Telescope
 public import Metalean.Typing.TypeEq
@@ -1005,6 +1006,257 @@ theorem derivedProjTerm_congr {Γ : Ctx ζ ℓ 0 n}
     rw [hms0] at hrt ⊢
     exact WHRed.beta_defeq hE hΓ hrt
   exact .defeqDF hresBeta (.recrDF hRec hps hmsEq hminsEq hi.elim hmaj hresEq)
+
+/-! ### Structural commutation of `derivedProjTerm` (`map`, `instL`, `subst`) and `IsStructure.projTerm` bridge -/
+
+private theorem ctx_lam_map {ζ₁ ζ₂ : Sigs} {ℓ a b : Nat} (pre : ζ₁ ⟶ ζ₂)
+    (e : Expr ζ₁ ℓ b) (Δ : Ctx ζ₁ ℓ a b) :
+    (Ctx.lam e Δ).map pre = Ctx.lam (e.map pre) (Δ.map pre) := by
+  induction Δ with
+  | nil => rfl
+  | snoc Δ t ih => simp [Ctx.lam, Ctx.map, Tele.foldr, ih]
+
+private theorem projCaseVar_map {ζ₁ ζ₂ : Sigs} {ℓ n : Nat} {ι : IndSig}
+    (pre : ζ₁ ⟶ ζ₂) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
+    (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields) :
+    (projCaseVar (ζ := ζ₁) (ℓ := ℓ) (n := n) s c fieldIdx).map pre =
+      projCaseVar s c fieldIdx := by
+  cases fieldIdx <;> simp [projCaseVar]
+
+private theorem projCaseVar_instL {ζ : Sigs} {ℓ ℓ' n : Nat} {ι : IndSig}
+    (σL : Param ℓ → Level ℓ') (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
+    (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields) :
+    (projCaseVar (ζ := ζ) (ℓ := ℓ) (n := n) s c fieldIdx){σL} =
+      projCaseVar s c fieldIdx := by
+  cases fieldIdx <;> simp [projCaseVar]
+
+private theorem projCaseVar_subst {ζ : Sigs} {ℓ m n : Nat} {ι : IndSig}
+    (σ : Subst ζ ℓ m n) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
+    (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields) :
+    (projCaseVar s c fieldIdx).subst
+        (((σ.liftN (ι.ctors s c).nfields).liftN (ι.ctors s c).nrecFields).liftN (ι.ctors s c).nrecFields) =
+      projCaseVar s c fieldIdx := by
+  cases fieldIdx with
+  | inl f =>
+    exact (ι.ctors s c).caseOrdinary_subst σ f
+  | inr r =>
+    exact (ι.ctors s c).caseRecursive_subst σ r
+
+theorem derivedProjMotives_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    (pre : E₁.as ⟶ E₂.as) {ℓ n : Nat} {ι : IndSig}
+    (η : Head ζ₁ (.inductive ι)) (ηU : Head ζ₁ (.inductive PUnit.sig))
+    (s : Fin ι.nsorts) (hi : IsEmpty (Fin (ι.nindices s)))
+    (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ₁ ℓ n) (mb : Expr ζ₁ ℓ (n + 1)) (t : ι.SortIdx) :
+    (derivedProjMotives E₁ η ηU s hi ls v ps mb t).map pre.sigs =
+      derivedProjMotives E₂ (η.map pre.sigs) (ηU.map pre.sigs) s hi ls v
+        (fun p => (ps p).map pre.sigs) (mb.map pre.sigs) t := by
+  by_cases ht : t = .inl s
+  · subst ht
+    rw [derivedProjMotives_self, derivedProjMotives_self]
+    simp only [Expr.map]
+    congr 1; congr 1; exact funext fun i => hi.elim i
+  · rw [derivedProjMotives_other _ _ _ _ _ _ _ _ _ ht,
+      derivedProjMotives_other _ _ _ _ _ _ _ _ _ ht,
+      ctx_lam_map, PUnit.type_map, Env.allMotiveTele_map pre]
+
+theorem derivedProjMinors_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    (pre : E₁.as ⟶ E₂.as) {ℓ n : Nat} {ι : IndSig}
+    (η : Head ζ₁ (.inductive ι)) (ηU : Head ζ₁ (.inductive PUnit.sig))
+    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (hi : IsEmpty (Fin (ι.nindices s)))
+    (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ₁ ℓ n) (mb : Expr ζ₁ ℓ (n + 1))
+    (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields)
+    (t : ι.SortIdx) (d : Fin (ι.allNctors t)) :
+    (derivedProjMinors E₁ η ηU s c hi ls v ps mb fieldIdx t d).map pre.sigs =
+      derivedProjMinors E₂ (η.map pre.sigs) (ηU.map pre.sigs) s c hi ls v
+        (fun p => (ps p).map pre.sigs) (mb.map pre.sigs) fieldIdx t d := by
+  have hms : (fun u => (derivedProjMotives E₁ η ηU s hi ls v ps mb u).map pre.sigs) =
+      derivedProjMotives E₂ (η.map pre.sigs) (ηU.map pre.sigs) s hi ls v
+        (fun p => (ps p).map pre.sigs) (mb.map pre.sigs) :=
+    funext fun u => derivedProjMotives_map pre η ηU s hi ls v ps mb u
+  cases t with
+  | inl s' =>
+    by_cases hs : s' = s
+    · subst hs
+      by_cases hd : d = c
+      · subst hd
+        rw [derivedProjMinors_self, derivedProjMinors_self, ctx_lam_map, projCaseVar_map]
+        have hblk : (E₂.get (η.map pre.sigs)).block = (E₁.get η).block.map pre.sigs := by
+          have := Env.get_map pre η; cases h1 : E₁.get η; rw [h1] at this; exact congrArg Entry.block this
+        rw [hblk, ← hms, Inductive.caseTele_map]
+      · simp only [derivedProjMinors, ↓reduceDIte, hd, ctx_lam_map, PUnit.unit_map,
+          Env.allCaseTele_map pre, hms]
+    · simp only [derivedProjMinors, hs, ↓reduceDIte, ctx_lam_map, PUnit.unit_map,
+        Env.allCaseTele_map pre, hms]
+  | inr a =>
+    simp only [derivedProjMinors, ctx_lam_map, PUnit.unit_map, Env.allCaseTele_map pre, hms]
+
+theorem derivedProjTerm_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    (pre : E₁.as ⟶ E₂.as) {ℓ n : Nat} {ι : IndSig}
+    (η : Head ζ₁ (.inductive ι)) (ηU : Head ζ₁ (.inductive PUnit.sig))
+    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (hi : IsEmpty (Fin (ι.nindices s)))
+    (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ₁ ℓ n) (mb : Expr ζ₁ ℓ (n + 1))
+    (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields)
+    (maj : Expr ζ₁ ℓ n) :
+    (derivedProjTerm E₁ η ηU s c hi ls v ps mb fieldIdx maj).map pre.sigs =
+      derivedProjTerm E₂ (η.map pre.sigs) (ηU.map pre.sigs) s c hi ls v
+        (fun p => (ps p).map pre.sigs) (mb.map pre.sigs) fieldIdx (maj.map pre.sigs) := by
+  simp only [derivedProjTerm, Expr.map]
+  congr 1
+  · exact funext fun t => derivedProjMotives_map pre η ηU s hi ls v ps mb t
+  · exact funext fun t => funext fun d => derivedProjMinors_map pre η ηU s c hi ls v ps mb fieldIdx t d
+  · exact funext fun i => hi.elim i
+
+theorem derivedProjMotives_instL {ℓ' : Nat} (σL : Param ℓ → Level ℓ')
+    (hi : IsEmpty (Fin (ι.nindices s)))
+    (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ ℓ n) (mb : Expr ζ ℓ (n + 1)) (t : ι.SortIdx) :
+    (derivedProjMotives E η ηU s hi ls v ps mb t){σL} =
+      derivedProjMotives E η ηU s hi (fun j => (ls j){σL}) v{σL}
+        (fun p => (ps p){σL}) mb{σL} t := by
+  by_cases ht : t = .inl s
+  · subst ht
+    rw [derivedProjMotives_self, derivedProjMotives_self]
+    simp only [InstLevel.inst, Expr.instL]
+    congr 1; congr 1; exact funext fun i => hi.elim i
+  · rw [derivedProjMotives_other _ _ _ _ _ _ _ _ _ ht,
+      derivedProjMotives_other _ _ _ _ _ _ _ _ _ ht]
+    simp only [Ctx.lam_instL, PUnit.type_instL, Env.allMotiveTele_instL]; rfl
+
+theorem derivedProjMinors_instL {ℓ' : Nat} (σL : Param ℓ → Level ℓ')
+    (hi : IsEmpty (Fin (ι.nindices s)))
+    (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ ℓ n) (mb : Expr ζ ℓ (n + 1))
+    (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields)
+    (t : ι.SortIdx) (d : Fin (ι.allNctors t)) :
+    (derivedProjMinors E η ηU s c hi ls v ps mb fieldIdx t d){σL} =
+      derivedProjMinors E η ηU s c hi (fun j => (ls j){σL}) v{σL}
+        (fun p => (ps p){σL}) mb{σL} fieldIdx t d := by
+  have hms : (derivedProjMotives E η ηU s hi ls v ps mb){σL} =
+      derivedProjMotives E η ηU s hi (fun j => (ls j){σL}) v{σL}
+        (fun p => (ps p){σL}) mb{σL} :=
+    funext fun u => derivedProjMotives_instL E η ηU s σL hi ls v ps mb u
+  cases t with
+  | inl s' =>
+    by_cases hs : s' = s
+    · subst hs
+      by_cases hd : d = c
+      · subst hd
+        rw [derivedProjMinors_self, derivedProjMinors_self]
+        rw [Ctx.lam_instL, projCaseVar_instL, Inductive.caseTele_instL, hms]; rfl
+      · simp only [derivedProjMinors, ↓reduceDIte, hd]
+        rw [Ctx.lam_instL, PUnit.unit_instL, Env.allCaseTele_instL, hms]; rfl
+    · simp only [derivedProjMinors, hs, ↓reduceDIte]
+      rw [Ctx.lam_instL, PUnit.unit_instL, Env.allCaseTele_instL, hms]; rfl
+  | inr a =>
+    simp only [derivedProjMinors]
+    rw [Ctx.lam_instL, PUnit.unit_instL, Env.allCaseTele_instL, hms]; rfl
+
+theorem derivedProjTerm_instL {ℓ' : Nat} (σL : Param ℓ → Level ℓ')
+    (hi : IsEmpty (Fin (ι.nindices s)))
+    (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ ℓ n) (mb : Expr ζ ℓ (n + 1))
+    (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields)
+    (maj : Expr ζ ℓ n) :
+    (derivedProjTerm E η ηU s c hi ls v ps mb fieldIdx maj){σL} =
+      derivedProjTerm E η ηU s c hi (fun j => (ls j){σL}) v{σL}
+        (fun p => (ps p){σL}) mb{σL} fieldIdx maj{σL} := by
+  simp only [derivedProjTerm, InstLevel.inst, Expr.instL]
+  congr 1
+  · exact funext fun t => derivedProjMotives_instL E η ηU s σL hi ls v ps mb t
+  · exact funext fun t => funext fun d => derivedProjMinors_instL E η ηU s c σL hi ls v ps mb fieldIdx t d
+  · exact funext fun i => hi.elim i
+
+theorem derivedProjMotives_subst {m : Nat} (σ : Subst ζ ℓ n m)
+    (hi : IsEmpty (Fin (ι.nindices s)))
+    (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ ℓ n) (mb : Expr ζ ℓ (n + 1)) (t : ι.SortIdx) :
+    (derivedProjMotives E η ηU s hi ls v ps mb t).subst σ =
+      derivedProjMotives E η ηU s hi ls v (fun p => (ps p).subst σ) (mb.subst (Subst.lift σ)) t := by
+  by_cases ht : t = .inl s
+  · subst ht
+    rw [derivedProjMotives_self, derivedProjMotives_self]
+    simp only [Expr.subst]
+    congr 1; congr 1; exact funext fun i => hi.elim i
+  · rw [derivedProjMotives_other _ _ _ _ _ _ _ _ _ ht,
+      derivedProjMotives_other _ _ _ _ _ _ _ _ _ ht]
+    rw [Ctx.lam_subst (σ := σ) (k := ι.allNindices t + 1) (E.allMotiveTele η ls ps t) (PUnit.type ηU v),
+      PUnit.type_subst, Env.allMotiveTele_subst]
+
+theorem derivedProjMinors_subst {m : Nat} (σ : Subst ζ ℓ n m)
+    (hi : IsEmpty (Fin (ι.nindices s)))
+    (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ ℓ n) (mb : Expr ζ ℓ (n + 1))
+    (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields)
+    (t : ι.SortIdx) (d : Fin (ι.allNctors t)) :
+    (derivedProjMinors E η ηU s c hi ls v ps mb fieldIdx t d).subst σ =
+      derivedProjMinors E η ηU s c hi ls v (fun p => (ps p).subst σ) (mb.subst (Subst.lift σ)) fieldIdx t d := by
+  have hms : (fun u => (derivedProjMotives E η ηU s hi ls v ps mb u).subst σ) =
+      derivedProjMotives E η ηU s hi ls v (fun p => (ps p).subst σ) (mb.subst (Subst.lift σ)) :=
+    funext fun u => derivedProjMotives_subst E η ηU s σ hi ls v ps mb u
+  cases t with
+  | inl s' =>
+    by_cases hs : s' = s
+    · subst hs
+      by_cases hd : d = c
+      · subst hd
+        rw [derivedProjMinors_self, derivedProjMinors_self, Ctx.lam_subst₃,
+          projCaseVar_subst, Inductive.caseTele_subst, hms]
+      · simp only [derivedProjMinors, ↓reduceDIte, hd]
+        rw [Ctx.lam_subst₃, PUnit.unit_subst, Env.allCaseTele_subst, hms]
+    · simp only [derivedProjMinors, hs, ↓reduceDIte]
+      rw [Ctx.lam_subst₃, PUnit.unit_subst, Env.allCaseTele_subst, hms]
+  | inr a =>
+    simp only [derivedProjMinors]
+    rw [Ctx.lam_subst₃, PUnit.unit_subst, Env.allCaseTele_subst, hms]
+
+theorem derivedProjTerm_subst {m : Nat} (σ : Subst ζ ℓ n m)
+    (hi : IsEmpty (Fin (ι.nindices s)))
+    (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ ℓ n) (mb : Expr ζ ℓ (n + 1))
+    (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields)
+    (maj : Expr ζ ℓ n) :
+    (derivedProjTerm E η ηU s c hi ls v ps mb fieldIdx maj).subst σ =
+      derivedProjTerm E η ηU s c hi ls v (fun p => (ps p).subst σ)
+        (mb.subst (Subst.lift σ)) fieldIdx (maj.subst σ) := by
+  simp only [derivedProjTerm, Expr.subst]
+  congr 1
+  · exact funext fun t => derivedProjMotives_subst E η ηU s σ hi ls v ps mb t
+  · exact funext fun t => funext fun d => derivedProjMinors_subst E η ηU s c σ hi ls v ps mb fieldIdx t d
+  · exact funext fun i => hi.elim i
+
+/-- Bridge between generalized `derivedProjTerm` and `IsStructure.projTerm`:
+for any structure `hst`, `derivedProjTerm` for ordinary field `f` is definitionally equal to
+`hst.projTerm η ls ps f maj` (via `Defeq.etaStruct`, `derivedProjTerm_congr`, and `derivedProjTerm_iota`). -/
+theorem derivedProjTerm_defeq_structProj
+    {Γ : Ctx ζ ℓ 0 n}
+    (hE : EnvWF E) (hU : (E.get ηU).block = PUnit.block)
+    (hst : (E.get η).block.IsStructure s c)
+    {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
+    {ps : Fin ι.nparams → Expr ζ ℓ n} {mb : Expr ζ ℓ (n + 1)}
+    (f : Fin (ι.ctors s c).nfields) {maj : Expr ζ ℓ n}
+    (hΓ : E[Γ] ⊢ ok)
+    (hRec : (E.get η).block.RecAllowed ls v)
+    (hps : ∀ p, E[Γ] ⊢ ps p : (E.get η).block.paramType ls ps p)
+    (hmaj : E[Γ] ⊢ maj : .ind η s ls ps hst.no_indices.elim)
+    (hmb : E[Γ.snoc (.ind η s ls ps hst.no_indices.elim)] ⊢ mb : .sort v)
+    (hcaseEq : E[Γ ++ (E.get η).block.caseTele η ls ps
+        (derivedProjMotives E η ηU s hst.no_indices ls v ps mb) s c] ⊢
+      projCaseMotiveInst η s c ls ps mb ≡ projCaseFieldType E η s c ls ps (.inl f) : .sort v) :
+    E[Γ] ⊢ derivedProjTerm E η ηU s c hst.no_indices ls v ps mb (.inl f) maj ≡
+      hst.projTerm η ls ps f maj : mb.inst maj := by
+  have hB := hE.inductiveWF η
+  have hreb : E[Γ] ⊢ hst.rebuildTerm η ls ps maj : .ind η s ls ps hst.no_indices.elim :=
+    hst.rebuildTerm_hasType hB hst.no_indices.elim hΓ hps hmaj
+  have heta : E[Γ] ⊢ maj ≡ hst.rebuildTerm η ls ps maj : .ind η s ls ps hst.no_indices.elim :=
+    (Defeq.etaStruct hst hps hmaj hreb).symm
+  have hcongr := derivedProjTerm_congr E η ηU s c hE hU hst.ctor_unique hst.no_indices
+    v (.inl f) hRec hΓ hps heta hmb hcaseEq hcaseEq
+  have hiota := derivedProjTerm_iota E η ηU s c hE hU hst.ctor_unique hst.no_indices
+    v (.inl f) hRec hΓ hps hreb hmb hcaseEq
+  exact hcongr.trans (Defeq.retype hE hΓ hiota hcongr.right)
 
 end DerivedProj
 

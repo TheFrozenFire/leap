@@ -9,17 +9,15 @@ public import Metalean.Checker.Value.Helpers
 import Std.Data.HashMap.Lemmas
 
 /-!
-# Memoised Store, Hashable/LawfulBEq Keys, and Strengthened Environment Invariant (Stage 3)
+# Memoised Store and Hashable/LawfulBEq Keys (Stage 3)
 
 Provides:
 1. `LawfulBEq`, `Hashable`, and `LawfulHashable` for `KExpr`, `VEnv`, `VHead`, and `Val`.
-2. `EnvTypedAt`: strengthened substitution typing against a caller's source telescope `Δ` and
-   per-slot let definitions `defs` (extending `EnvTyped` with telescope and let-equation witnesses).
-3. `Store`: exact-key `Std.HashMap` caches for `eval`, `whnf`, `inferVal`, `inferOnly`, `infer`,
+2. `Store`: exact-key `Std.HashMap` caches for `eval`, `whnf`, `inferVal`, `inferOnly`, `infer`,
    and strong `equal` (enabling root equality-cache hits at opened lambda bodies = removable check #4).
-4. `StoreM` monadic combinators (`mapMStore`, `foldlMStore`, `foldrSpineMStore`, `all2ArrStore`,
+3. `StoreM` monadic combinators (`mapMStore`, `foldlMStore`, `foldrSpineMStore`, `all2ArrStore`,
    `all2ListStore`, `checkTeleStore`) and their invariant-preserving soundness lemmas.
-5. `StoreInv` and its empty/lookup/insertion lemmas.
+4. `StoreInv`, its empty/lookup/insertion lemmas, and compositional `StorePres`/`ConvPres` rules.
 -/
 
 @[expose] public section
@@ -240,132 +238,6 @@ instance : LawfulHashable VHead where
 instance : LawfulHashable Val where
   hash_eq a b h := by rw [eq_of_beq h]
 
-/-! ### Strengthened environment typing invariant (`EnvTypedAt`) -/
-
-/-- Strengthened substitution typing against a caller's source telescope `Δ` and per-slot
-let definitions `defs`. For every slot `i`:
-1. `σ i` has the substituted declared type `(Δ.get i){ls}[σ]` in `E[Γ]`, and
-2. if slot `i` is a let-binding `defs i = some d`, `σ i` is definitionally equal to the
-   weakened, level-instantiated, substituted definition `d` at that type. -/
-def EnvTypedAt {ζ : Sigs} (E : Env ζ) {ℓ₀ ℓ k n : Nat}
-    (Δ : Ctx ζ ℓ₀ 0 k) (defs : (i : Fin k) → Option (Expr ζ ℓ₀ i.val))
-    (ls : Fin ℓ₀ → Level ℓ) (Γ : Ctx ζ ℓ 0 n) (σ : Subst ζ ℓ k n) : Prop :=
-  (∀ i : Fin k, E[Γ] ⊢ σ i : (Δ.get i){ls}.subst σ) ∧
-  (∀ (i : Fin k) (d : Expr ζ ℓ₀ i.val), defs i = some d →
-    E[Γ] ⊢ σ i ≡ (d.rename (Fin.castLE (Nat.le_of_lt i.isLt))){ls}.subst σ : (Δ.get i){ls}.subst σ)
-
-theorem EnvTypedAt.toEnvTyped {ζ : Sigs} {E : Env ζ} {ℓ₀ ℓ k n : Nat}
-    {Δ : Ctx ζ ℓ₀ 0 k} {defs : (i : Fin k) → Option (Expr ζ ℓ₀ i.val)}
-    {ls : Fin ℓ₀ → Level ℓ} {Γ : Ctx ζ ℓ 0 n} {σ : Subst ζ ℓ k n}
-    (h : EnvTypedAt E Δ defs ls Γ σ) : EnvTyped E Γ σ :=
-  fun i => ⟨(Δ.get i){ls}.subst σ, h.1 i⟩
-
-theorem EnvTypedAt.nil {ζ : Sigs} {E : Env ζ} {ℓ₀ ℓ n : Nat}
-    (ls : Fin ℓ₀ → Level ℓ) (Γ : Ctx ζ ℓ 0 n) :
-    EnvTypedAt E (.nil : Ctx ζ ℓ₀ 0 0) (fun i => i.elim0) ls Γ Fin.elim0 :=
-  ⟨fun i => i.elim0, fun i => i.elim0⟩
-
-theorem EnvTypedAt.wk {ζ : Sigs} {E : Env ζ} {ℓ₀ ℓ k n : Nat}
-    {Δ : Ctx ζ ℓ₀ 0 k} {defs : (i : Fin k) → Option (Expr ζ ℓ₀ i.val)}
-    {ls : Fin ℓ₀ → Level ℓ} {Γ : Ctx ζ ℓ 0 n} {A : Expr ζ ℓ n} {σ : Subst ζ ℓ k n}
-    (h : EnvTypedAt E Δ defs ls Γ σ) :
-    EnvTypedAt E Δ defs ls (Γ.snoc A) (fun i => (σ i).wk) := by
-  have hwkSub : ∀ (e : Expr ζ ℓ k), (e.subst σ).wk = e.subst (fun i => (σ i).wk) := by
-    intro e
-    rw [Expr.wk, Expr.wkFrom, Expr.subst_rename]
-    rfl
-  refine ⟨fun i => ?_, fun i d hd => ?_⟩
-  · have h1 := (h.1 i).wk A
-    rwa [hwkSub] at h1
-  · have h1 := (h.2 i d hd).wk A
-    rwa [hwkSub, hwkSub] at h1
-
-theorem EnvTypedAt.pushVar {ζ : Sigs} {E : Env ζ} {ℓ₀ ℓ k n : Nat}
-    {Δ : Ctx ζ ℓ₀ 0 k} {defs : (i : Fin k) → Option (Expr ζ ℓ₀ i.val)}
-    {ls : Fin ℓ₀ → Level ℓ} {Γ : Ctx ζ ℓ 0 n} {A_src : Expr ζ ℓ₀ k} {A : Expr ζ ℓ n}
-    {σ : Subst ζ ℓ k n}
-    (hΓA : E[Γ.snoc A] ⊢ ok)
-    (hAeq : E[Γ] ⊢ A_src{ls}.subst σ ≡ A typ)
-    (h : EnvTypedAt E Δ defs ls Γ σ) :
-    EnvTypedAt E (Δ.snoc A_src)
-      (Fin.lastCases (motive := fun i => Option (Expr ζ ℓ₀ i.val)) none defs)
-      ls (Γ.snoc A) σ.lift := by
-  refine ⟨fun i => ?_, fun i d hd => ?_⟩
-  · cases i using Fin.lastCases with
-    | last =>
-      rw [Subst.lift_last]
-      have hget : (Δ.snoc A_src).get (Fin.last k) = A_src.wk := by simp [Ctx.get]
-      rw [hget, Expr.instL_wk, Expr.wk_subst_lift]
-      have hvar : E[Γ.snoc A] ⊢ .var (Fin.last n) : A.wk := CtxWF.varLast hΓA
-      have hAeqWk : E[Γ.snoc A] ⊢ (A_src{ls}.subst σ).wk ≡ A.wk typ :=
-        Relation.TransGen.lift Expr.wk (fun _ _ ⟨u, hu⟩ => ⟨u, hu.wk A⟩) _ _ hAeq
-      exact hAeqWk.symm.conv hvar
-    | cast j =>
-      rw [Subst.lift_castSucc, Ctx.get_castSucc, Expr.instL_wk, Expr.wk_subst_lift]
-      exact (h.1 j).wk A
-  · cases i using Fin.lastCases with
-    | last => simp [Fin.lastCases_last] at hd
-    | cast j =>
-      simp only [Fin.lastCases_castSucc] at hd
-      rw [Subst.lift_castSucc, Ctx.get_castSucc, Expr.instL_wk, Expr.wk_subst_lift]
-      have hren : d.rename (Fin.castLE (Nat.le_of_lt j.castSucc.isLt)) =
-          (d.rename (Fin.castLE (Nat.le_of_lt j.isLt))).wk := by
-        rw [Expr.wk, Expr.wkFrom, Expr.rename_rename]
-        congr 1; funext v; apply Fin.ext; simp only [Ren.comp, Ren.wkFrom, Fin.val_castLE]
-        split
-        · rfl
-        · omega
-      rw [hren, Expr.instL_wk, Expr.wk_subst_lift]
-      exact (h.2 j d hd).wk A
-
-theorem EnvTypedAt.pushLet {ζ : Sigs} {E : Env ζ} {ℓ₀ ℓ k n : Nat}
-    {Δ : Ctx ζ ℓ₀ 0 k} {defs : (i : Fin k) → Option (Expr ζ ℓ₀ i.val)}
-    {ls : Fin ℓ₀ → Level ℓ} {Γ : Ctx ζ ℓ 0 n} {A_src v_src : Expr ζ ℓ₀ k}
-    {v' : Expr ζ ℓ n} {σ : Subst ζ ℓ k n}
-    (hv' : E[Γ] ⊢ v' : A_src{ls}.subst σ)
-    (heq : E[Γ] ⊢ v' ≡ v_src{ls}.subst σ : A_src{ls}.subst σ)
-    (h : EnvTypedAt E Δ defs ls Γ σ) :
-    EnvTypedAt E (Δ.snoc A_src)
-      (Fin.lastCases (motive := fun i => Option (Expr ζ ℓ₀ i.val)) (some v_src) defs)
-      ls Γ (Fin.snoc σ v') := by
-  have hwkSnoc : ∀ (e : Expr ζ ℓ₀ k), e.wk{ls}.subst (Fin.snoc σ v') = e{ls}.subst σ := by
-    intro e
-    rw [Expr.instL_wk, Expr.wk, Expr.wkFrom, Expr.rename_subst]
-    congr 1; funext v; simp [Subst.precomp, Ren.wkFrom, Fin.snoc_castSucc]
-  refine ⟨fun i => ?_, fun i d hd => ?_⟩
-  · cases i using Fin.lastCases with
-    | last =>
-      rw [Fin.snoc_last]
-      have hget : (Δ.snoc A_src).get (Fin.last k) = A_src.wk := by simp [Ctx.get]
-      rw [hget, hwkSnoc]
-      exact hv'
-    | cast j =>
-      rw [Fin.snoc_castSucc, Ctx.get_castSucc, hwkSnoc]
-      exact h.1 j
-  · cases i using Fin.lastCases with
-    | last =>
-      simp only [Fin.lastCases_last, Option.some.injEq] at hd
-      subst hd
-      rw [Fin.snoc_last]
-      have hget : (Δ.snoc A_src).get (Fin.last k) = A_src.wk := by simp [Ctx.get]
-      rw [hget, hwkSnoc]
-      have hren : v_src.rename (Fin.castLE (Nat.le_of_lt (Fin.last k).isLt)) = v_src.wk := by
-        rw [Expr.wk, Expr.wkFrom]; congr 1; funext v; apply Fin.ext; simp [Ren.wkFrom]
-      rw [hren, hwkSnoc]
-      exact heq
-    | cast j =>
-      simp only [Fin.lastCases_castSucc] at hd
-      rw [Fin.snoc_castSucc, Ctx.get_castSucc, hwkSnoc]
-      have hren : d.rename (Fin.castLE (Nat.le_of_lt j.castSucc.isLt)) =
-          (d.rename (Fin.castLE (Nat.le_of_lt j.isLt))).wk := by
-        rw [Expr.wk, Expr.wkFrom, Expr.rename_rename]
-        congr 1; funext v; apply Fin.ext; simp only [Ren.comp, Ren.wkFrom, Fin.val_castLE]
-        split
-        · rfl
-        · omega
-      rw [hren, hwkSnoc]
-      exact h.2 j d hd
-
 /-! ### Pure runtime memoisation store (`Store`) and `StoreM` combinators -/
 
 /-- Exact-key memoisation store for the value-based Lean kernel.
@@ -526,14 +398,6 @@ theorem mapMStore_sound {α β : Type} {Inv : Store → Prop} {P : α → β →
           simpa [haccSz] using Array.getElem_push_eq (xs := acc) (x := p.1)
         rwa [hidx]
 
-theorem mapMStore_inv {α β : Type} {Inv : Store → Prop}
-    {f : α → StoreM β} {xs : Array α} {ys : Array β} {st st' : Store}
-    (hInv : Inv st)
-    (hf : ∀ x b st₁ st₂, Inv st₁ → f x st₁ = some (b, st₂) → Inv st₂)
-    (hmap : mapMStore f xs st = some (ys, st')) :
-    Inv st' :=
-  (mapMStore_sound (P := fun _ _ => True) hInv (fun x b s₁ s₂ hi h => ⟨trivial, hf x b s₁ s₂ hi h⟩) hmap).2.2
-
 theorem mapMStore_eq_some {α β : Type} {Inv : Store → Prop}
     {f : α → StoreM β} {xs : Array α} {ys : Array β} {st st' : Store}
     (hInv : Inv st)
@@ -558,35 +422,6 @@ def foldlMStore {α β : Type} (f : α → β → StoreM α) (init : α) (xs : A
     else some (acc, st)
   termination_by xs.size - i
   go 0 init st
-
-theorem foldlMStore_inv {α β : Type} {Inv : Store → Prop}
-    {f : α → β → StoreM α} {init res : α} {xs : Array β} {st st' : Store}
-    (hInv : Inv st)
-    (hf : ∀ acc x acc' st₁ st₂, Inv st₁ → f acc x st₁ = some (acc', st₂) → Inv st₂)
-    (hfold : foldlMStore f init xs st = some (res, st')) :
-    Inv st' := by
-  unfold foldlMStore at hfold
-  suffices hgo : ∀ (i : Nat) (hi : i ≤ xs.size) (acc : α) (st₁ : Store),
-      Inv st₁ → foldlMStore.go f xs i acc st₁ = some (res, st') → Inv st' by
-    exact hgo 0 (Nat.zero_le _) init st hInv hfold
-  intro i hi acc st₁ hInv₁ hrun
-  induction hrem : xs.size - i generalizing i acc st₁ with
-  | zero =>
-    have hieq : i = xs.size := by omega
-    subst hieq
-    unfold foldlMStore.go at hrun
-    simp only [lt_irrefl, ↓reduceDIte, Option.some.injEq, Prod.mk.injEq] at hrun
-    obtain ⟨_, rfl⟩ := hrun
-    exact hInv₁
-  | succ k ih =>
-    have hilt : i < xs.size := by omega
-    unfold foldlMStore.go at hrun
-    simp only [hilt, ↓reduceDIte] at hrun
-    cases hfx : f acc xs[i] st₁ with
-    | none => rw [hfx] at hrun; cases hrun
-    | some p =>
-      rw [hfx] at hrun
-      exact ih (i + 1) (by omega) p.1 p.2 (hf acc xs[i] p.1 st₁ p.2 hInv₁ hfx) hrun (by omega)
 
 theorem foldlMStore_eq_some {α β : Type} {Inv : Store → Prop}
     {f : α → β → StoreM α} {init out : α} {xs : Array β} {st st' : Store}
@@ -752,15 +587,6 @@ theorem all2ArrStore_sound {α : Type} {Inv : Store → Prop} {P : α → α →
     obtain ⟨rfl, rfl⟩ := hrun
     exact ⟨hInv, fun h => by cases h⟩
 
-theorem all2ArrStore_inv {α : Type} {Inv : Store → Prop}
-    {p : α → α → Store → Bool × Store} {xs ys : Array α} {st st' : Store} {res : Bool}
-    (hInv : Inv st)
-    (hp : ∀ x y s₁ b s₂, Inv s₁ → p x y s₁ = (b, s₂) → Inv s₂)
-    (hrun : all2ArrStore p xs ys st = (res, st')) :
-    Inv st' :=
-  (all2ArrStore_sound (P := fun _ _ => True) hInv
-    (fun x y s₁ b s₂ hi h => ⟨hp x y s₁ b s₂ hi h, fun _ => trivial⟩) hrun).1
-
 theorem all2ArrStore_eq_true {α : Type} {Inv : Store → Prop}
     {p : α → α → Store → Bool × Store} {xs ys : Array α} {st st' : Store}
     (hInv : Inv st)
@@ -817,46 +643,20 @@ theorem all2ListStore_sound {α : Type} {Inv : Store → Prop} {P : α → α �
     obtain ⟨rfl, rfl⟩ := hrun
     exact ⟨hInv, fun h => by cases h⟩
 
-theorem all2ListStore_inv {α : Type} {Inv : Store → Prop}
-    {p : α → α → Store → Bool × Store} {xs ys : List α} {st st' : Store} {res : Bool}
+theorem all2ListStore_eq_true {α : Type} {Inv : Store → Prop}
+    {p : α → α → Store → Bool × Store} {xs ys : List α} {st st' : Store}
     (hInv : Inv st)
     (hp : ∀ x y s₁ b s₂, Inv s₁ → p x y s₁ = (b, s₂) → Inv s₂)
-    (hrun : all2ListStore p xs ys st = (res, st')) :
-    Inv st' :=
-  (all2ListStore_sound (P := fun _ _ => True) hInv
-    (fun x y s₁ b s₂ hi h => ⟨hp x y s₁ b s₂ hi h, fun _ => trivial⟩) hrun).1
-
-theorem all2ListStore_eq_true {α : Type} {Inv : Store → Prop}
-    {p : α → α → Store → Bool × Store} :
-    ∀ {xs ys : List α} {st st' : Store},
-      Inv st →
-      (∀ x y s₁ b s₂, Inv s₁ → p x y s₁ = (b, s₂) → Inv s₂) →
-      all2ListStore p xs ys st = (true, st') →
-      Inv st' ∧ xs.length = ys.length ∧
-        ∀ (i : Nat) (hi₁ : i < xs.length) (hi₂ : i < ys.length),
-          ∃ s₁ s₂, Inv s₁ ∧ Inv s₂ ∧ p xs[i] ys[i] s₁ = (true, s₂)
-  | [], [], st, st', hInv, _, hrun => by
-    simp only [all2ListStore, Prod.mk.injEq] at hrun
-    obtain ⟨_, rfl⟩ := hrun
-    exact ⟨hInv, rfl, fun _ hi _ => absurd hi (Nat.not_lt_zero _)⟩
-  | x :: xs, y :: ys, st, st', hInv, hp, hrun => by
-    unfold all2ListStore at hrun
-    cases hxy : p x y st with
-    | mk b s₁ =>
-      rw [hxy] at hrun; dsimp only at hrun
-      have hs₁ := hp x y st b s₁ hInv hxy
-      cases b with
-      | false => simp at hrun
-      | true =>
-        simp only [↓reduceIte] at hrun
-        obtain ⟨hInv', hlen, hrest⟩ := all2ListStore_eq_true hs₁ hp hrun
-        refine ⟨hInv', by simp [hlen], fun i hi₁ hi₂ => ?_⟩
-        cases i with
-        | zero => exact ⟨st, s₁, hInv, hs₁, hxy⟩
-        | succ j => exact hrest j (by simpa using hi₁) (by simpa using hi₂)
-  | [], _ :: _, _, _, _, _, hrun
-  | _ :: _, [], _, _, _, _, hrun => by
-    simp [all2ListStore] at hrun
+    (hrun : all2ListStore p xs ys st = (true, st')) :
+    Inv st' ∧ xs.length = ys.length ∧
+      ∀ (i : Nat) (hi₁ : i < xs.length) (hi₂ : i < ys.length),
+        ∃ s₁ s₂, Inv s₁ ∧ Inv s₂ ∧ p xs[i] ys[i] s₁ = (true, s₂) := by
+  obtain ⟨hInv', hall⟩ := all2ListStore_sound
+    (P := fun x y => ∃ s₁ s₂, Inv s₁ ∧ Inv s₂ ∧ p x y s₁ = (true, s₂))
+    hInv (fun x y s₁ b s₂ h1 hpx => ⟨hp x y s₁ b s₂ h1 hpx,
+      fun hb => ⟨s₁, s₂, h1, hp x y s₁ b s₂ h1 hpx, hb ▸ hpx⟩⟩) hrun
+  obtain ⟨hlen, hget⟩ := List.forall₂_iff_get.mp (hall rfl)
+  exact ⟨hInv', hlen, fun i hi₁ hi₂ => hget i hi₁ hi₂⟩
 
 /-- Stateful telescope argument checker threading `Store`. -/
 def checkTeleStore (inferFn : KExpr → StoreM Val) (evalFn : KExpr → StoreM Val)
@@ -884,65 +684,6 @@ def checkTeleStore (inferFn : KExpr → StoreM Val) (evalFn : KExpr → StoreM V
     termination_by tele.size - i
     go 0 initVals (Array.mkEmpty tele.size) st
   else none
-
-theorem checkTeleStore_inv {Inv : Store → Prop}
-    {inferFn : KExpr → StoreM Val} {evalFn : KExpr → StoreM Val}
-    {evalInFn : KExpr → VEnv → StoreM Val} {convFn : Val → Val → Store → Bool × Store}
-    {ls : Array FLevel} {initVals : List Val} {tele args : Array KExpr}
-    {vs : Array Val} {st st' : Store}
-    (hInv : Inv st)
-    (hinfer : ∀ e v s₁ s₂, Inv s₁ → inferFn e s₁ = some (v, s₂) → Inv s₂)
-    (heval : ∀ e v s₁ s₂, Inv s₁ → evalFn e s₁ = some (v, s₂) → Inv s₂)
-    (hevalIn : ∀ e ρ v s₁ s₂, Inv s₁ → evalInFn e ρ s₁ = some (v, s₂) → Inv s₂)
-    (hconv : ∀ v₁ v₂ b s₁ s₂, Inv s₁ → convFn v₁ v₂ s₁ = (b, s₂) → Inv s₂)
-    (hrun : checkTeleStore inferFn evalFn evalInFn convFn ls initVals tele args st = some (vs, st')) :
-    Inv st' := by
-  unfold checkTeleStore at hrun
-  by_cases hsz : tele.size = args.size
-  · simp only [hsz, ↓reduceDIte] at hrun
-    suffices hgo : ∀ (i : Nat) (hi : i ≤ tele.size) (vals : List Val) (acc : Array Val) (st₁ : Store),
-        Inv st₁ →
-        checkTeleStore.go inferFn evalFn evalInFn convFn ls tele args hsz i vals acc st₁ = some (vs, st') →
-        Inv st' by
-      exact hgo 0 (Nat.zero_le _) initVals (Array.mkEmpty tele.size) st hInv hrun
-    intro i hi vals acc st₁ hInv₁ hrun'
-    induction hrem : tele.size - i generalizing i vals acc st₁ with
-    | zero =>
-      have hieq : i = tele.size := by omega
-      subst hieq
-      unfold checkTeleStore.go at hrun'
-      simp only [lt_irrefl, ↓reduceDIte, Option.some.injEq, Prod.mk.injEq] at hrun'
-      obtain ⟨_, rfl⟩ := hrun'
-      exact hInv₁
-    | succ k ih =>
-      have hilt : i < tele.size := by omega
-      unfold checkTeleStore.go at hrun'
-      simp only [hilt, ↓reduceDIte] at hrun'
-      cases h1 : inferFn (args[i]'(by omega)) st₁ with
-      | none => rw [h1] at hrun'; cases hrun'
-      | some p1 =>
-        rw [h1] at hrun'; dsimp only at hrun'
-        have hInv2 := hinfer _ p1.1 st₁ p1.2 hInv₁ h1
-        cases h2 : evalInFn tele[i] (VEnv.mk ls vals) p1.2 with
-        | none => rw [h2] at hrun'; cases hrun'
-        | some p2 =>
-          rw [h2] at hrun'; dsimp only at hrun'
-          have hInv3 := hevalIn _ _ p2.1 p1.2 p2.2 hInv2 h2
-          cases h3 : convFn p1.1 p2.1 p2.2 with
-          | mk b st₃ =>
-            rw [h3] at hrun'; dsimp only at hrun'
-            have hInv4 := hconv _ _ b p2.2 st₃ hInv3 h3
-            cases b with
-            | false => simp at hrun'
-            | true =>
-              simp only [↓reduceIte] at hrun'
-              cases h4 : evalFn (args[i]'(by omega)) st₃ with
-              | none => rw [h4] at hrun'; cases hrun'
-              | some p4 =>
-                rw [h4] at hrun'; dsimp only at hrun'
-                have hInv5 := heval _ p4.1 st₃ p4.2 hInv4 h4
-                exact ih (i + 1) (by omega) (p4.1 :: vals) (acc.push p4.1) p4.2 hInv5 hrun' (by omega)
-  · simp only [hsz, ↓reduceDIte] at hrun; cases hrun
 
 theorem checkTeleStore_eq_some {Inv : Store → Prop}
     {inferFn evalFn : KExpr → StoreM Val}
@@ -1125,94 +866,60 @@ theorem StoreInv.empty {ζ : Sigs} (E : Env ζ) (ℓ : Nat) : StoreInv E ℓ Sto
   · intro _ _ _ _ h; simp [Store.empty] at h
   · intro _ _ _ h; simp [Store.empty] at h
 
+private theorem hashMap_insert_inv {K V : Type} [BEq K] [Hashable K] [LawfulBEq K]
+    {P : K → V → Prop} {m : Std.HashMap K V} {k : K} {v : V}
+    (hm : ∀ k' v', m[k']? = some v' → P k' v') (hkv : P k v) :
+    ∀ k' v', (m.insert k v)[k']? = some v' → P k' v' := by
+  intro k' v' h
+  rw [Std.HashMap.getElem?_insert] at h
+  by_cases heq : (k == k') = true
+  · simp only [heq, ↓reduceIte, Option.some.injEq] at h
+    cases eq_of_beq heq; cases h; exact hkv
+  · simp only [heq] at h; exact hm k' v' h
+
 theorem StoreInv.insertEval {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
     {e : KExpr} {ρ : VEnv} {v : Val}
     (hst : StoreInv E ℓ st) (hpost : EvalPost E ℓ e ρ v) :
-    StoreInv E ℓ { st with evalCache := st.evalCache.insert (e, ρ) v } := by
-  refine ⟨fun e' ρ' v' h => ?_, hst.2.1, hst.2.2.1, hst.2.2.2.1, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
-  rw [Std.HashMap.getElem?_insert] at h
-  by_cases heq : ((e, ρ) == (e', ρ')) = true
-  · simp only [heq, ↓reduceIte, Option.some.injEq] at h
-    have hpair := Prod.mk.inj (eq_of_beq heq)
-    cases hpair.1; cases hpair.2; cases h; exact hpost
-  · simp only [heq] at h
-    exact hst.1 e' ρ' v' h
+    StoreInv E ℓ { st with evalCache := st.evalCache.insert (e, ρ) v } :=
+  ⟨fun e' ρ' v' => hashMap_insert_inv (P := fun k v => EvalPost E ℓ k.1 k.2 v) (fun k => hst.1 k.1 k.2) hpost (e', ρ') v',
+    hst.2.1, hst.2.2.1, hst.2.2.2.1, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertWhnf {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
     {ud : Bool} {d : Nat} {v w : Val}
     (hst : StoreInv E ℓ st) (hpost : WhnfPost E ℓ d v w) :
-    StoreInv E ℓ { st with whnfCache := st.whnfCache.insert (ud, d, v) w } := by
-  refine ⟨hst.1, fun ud' d' v' w' h => ?_, hst.2.2.1, hst.2.2.2.1, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
-  rw [Std.HashMap.getElem?_insert] at h
-  by_cases heq : ((ud, d, v) == (ud', d', v')) = true
-  · simp only [heq, ↓reduceIte, Option.some.injEq] at h
-    have hpair := eq_of_beq heq
-    cases (Prod.mk.inj hpair).1
-    have hpair2 := Prod.mk.inj (Prod.mk.inj hpair).2
-    cases hpair2.1; cases hpair2.2
-    cases h; exact hpost
-  · simp only [heq] at h
-    exact hst.2.1 ud' d' v' w' h
+    StoreInv E ℓ { st with whnfCache := st.whnfCache.insert (ud, d, v) w } :=
+  ⟨hst.1, fun ud' d' v' w' => hashMap_insert_inv (P := fun k w => WhnfPost E ℓ k.2.1 k.2.2 w) (fun k => hst.2.1 k.1 k.2.1 k.2.2) hpost (ud', d', v') w',
+    hst.2.2.1, hst.2.2.2.1, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertInferVal {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
     {d : Nat} {v vt : Val}
     (hst : StoreInv E ℓ st) (hpost : InferValPost E ℓ d v vt) :
-    StoreInv E ℓ { st with inferValCache := st.inferValCache.insert (d, v) vt } := by
-  refine ⟨hst.1, hst.2.1, fun d' v' vt' h => ?_, hst.2.2.2.1, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
-  rw [Std.HashMap.getElem?_insert] at h
-  by_cases heq : ((d, v) == (d', v')) = true
-  · simp only [heq, ↓reduceIte, Option.some.injEq] at h
-    have hpair := Prod.mk.inj (eq_of_beq heq)
-    cases hpair.1; cases hpair.2; cases h; exact hpost
-  · simp only [heq] at h
-    exact hst.2.2.1 d' v' vt' h
+    StoreInv E ℓ { st with inferValCache := st.inferValCache.insert (d, v) vt } :=
+  ⟨hst.1, hst.2.1, fun d' v' vt' => hashMap_insert_inv (P := fun k vt => InferValPost E ℓ k.1 k.2 vt) (fun k => hst.2.2.1 k.1 k.2) hpost (d', v') vt',
+    hst.2.2.2.1, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertInferOnly {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
     {d : Nat} {e : KExpr} {ρ : VEnv} {vt : Val}
     (hst : StoreInv E ℓ st) (hpost : InferOnlyPost E ℓ d e ρ vt) :
-    StoreInv E ℓ { st with inferOnlyCache := st.inferOnlyCache.insert (d, e, ρ) vt } := by
-  refine ⟨hst.1, hst.2.1, hst.2.2.1, fun d' e' ρ' vt' h => ?_, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
-  rw [Std.HashMap.getElem?_insert] at h
-  by_cases heq : ((d, e, ρ) == (d', e', ρ')) = true
-  · simp only [heq, ↓reduceIte, Option.some.injEq] at h
-    have hpair := eq_of_beq heq
-    cases (Prod.mk.inj hpair).1
-    have hpair2 := Prod.mk.inj (Prod.mk.inj hpair).2
-    cases hpair2.1; cases hpair2.2
-    cases h; exact hpost
-  · simp only [heq] at h
-    exact hst.2.2.2.1 d' e' ρ' vt' h
+    StoreInv E ℓ { st with inferOnlyCache := st.inferOnlyCache.insert (d, e, ρ) vt } :=
+  ⟨hst.1, hst.2.1, hst.2.2.1,
+    fun d' e' ρ' vt' => hashMap_insert_inv (P := fun k vt => InferOnlyPost E ℓ k.1 k.2.1 k.2.2 vt) (fun k => hst.2.2.2.1 k.1 k.2.1 k.2.2) hpost (d', e', ρ') vt',
+    hst.2.2.2.2.1, hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertInfer {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
     {d : Nat} {e : KExpr} {ρ : VEnv} {vt : Val}
     (hst : StoreInv E ℓ st) (hpost : InferPost E ℓ d e ρ vt) :
-    StoreInv E ℓ { st with inferCache := st.inferCache.insert (d, e, ρ) vt } := by
-  refine ⟨hst.1, hst.2.1, hst.2.2.1, hst.2.2.2.1, fun d' e' ρ' vt' h => ?_, hst.2.2.2.2.2⟩
-  rw [Std.HashMap.getElem?_insert] at h
-  by_cases heq : ((d, e, ρ) == (d', e', ρ')) = true
-  · simp only [heq, ↓reduceIte, Option.some.injEq] at h
-    have hpair := eq_of_beq heq
-    cases (Prod.mk.inj hpair).1
-    have hpair2 := Prod.mk.inj (Prod.mk.inj hpair).2
-    cases hpair2.1; cases hpair2.2
-    cases h; exact hpost
-  · simp only [heq] at h
-    exact hst.2.2.2.2.1 d' e' ρ' vt' h
+    StoreInv E ℓ { st with inferCache := st.inferCache.insert (d, e, ρ) vt } :=
+  ⟨hst.1, hst.2.1, hst.2.2.1, hst.2.2.2.1,
+    fun d' e' ρ' vt' => hashMap_insert_inv (P := fun k vt => InferPost E ℓ k.1 k.2.1 k.2.2 vt) (fun k => hst.2.2.2.2.1 k.1 k.2.1 k.2.2) hpost (d', e', ρ') vt',
+    hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertEqual {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
     {d : Nat} {v₁ v₂ : Val}
     (hst : StoreInv E ℓ st) (hpost : ConvPost E ℓ d v₁ v₂) :
-    StoreInv E ℓ { st with equalCache := st.equalCache.insert (d, v₁, v₂) () } := by
-  refine ⟨hst.1, hst.2.1, hst.2.2.1, hst.2.2.2.1, hst.2.2.2.2.1, fun d' v₁' v₂' h => ?_⟩
-  rw [Std.HashMap.getElem?_insert] at h
-  by_cases heq : ((d, v₁, v₂) == (d', v₁', v₂')) = true
-  · have hpair := eq_of_beq heq
-    cases (Prod.mk.inj hpair).1
-    have hpair2 := Prod.mk.inj (Prod.mk.inj hpair).2
-    cases hpair2.1; cases hpair2.2
-    exact hpost
-  · simp only [heq] at h
-    exact hst.2.2.2.2.2 d' v₁' v₂' h
+    StoreInv E ℓ { st with equalCache := st.equalCache.insert (d, v₁, v₂) () } :=
+  ⟨hst.1, hst.2.1, hst.2.2.1, hst.2.2.2.1, hst.2.2.2.2.1,
+    fun d' v₁' v₂' => hashMap_insert_inv (P := fun k _ => ConvPost E ℓ k.1 k.2.1 k.2.2) (fun k _ => hst.2.2.2.2.2 k.1 k.2.1 k.2.2) hpost (d', v₁', v₂') ()⟩
 
 /-! ### Generic cache wrappers for `StoreM` and `convM` -/
 
@@ -1237,7 +944,7 @@ theorem withCache_sound {K V : Type} [BEq K] [Hashable K]
     (hInv : Inv st)
     (hhit : ∀ s v₀, Inv s → (get s)[key]? = some v₀ → Post v₀)
     (hins : ∀ s v₀, Inv s → Post v₀ → Inv (put s ((get s).insert key v₀)))
-    (hrunInv : ∀ v₀ s', run st = some (v₀, s') → Inv s')
+    (hrunInv : ∀ v₀ s s', Inv s → run s = some (v₀, s') → Inv s')
     (hrunPost : ∀ v₀ s', run st = some (v₀, s') → Post v₀)
     (h : withCache cond get put key run st = some (v, st')) :
     Post v ∧ Inv st' := by
@@ -1245,7 +952,7 @@ theorem withCache_sound {K V : Type} [BEq K] [Hashable K]
   cases cond with
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at h
-    exact ⟨hrunPost v st' h, hrunInv v st' h⟩
+    exact ⟨hrunPost v st' h, hrunInv v st st' hInv h⟩
   | true =>
     simp only [↓reduceIte] at h
     cases hlu : (get st)[key]? with
@@ -1262,9 +969,7 @@ theorem withCache_sound {K V : Type} [BEq K] [Hashable K]
         rw [hr] at h
         simp only [Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
-        have hp := hrunPost p.1 p.2 hr
-        have hi := hrunInv p.1 p.2 hr
-        exact ⟨hp, hins p.2 p.1 hi hp⟩
+        exact ⟨hrunPost p.1 p.2 hr, hins p.2 p.1 (hrunInv p.1 st p.2 hInv hr) (hrunPost p.1 p.2 hr)⟩
 
 /-- Equality-cache wrapper for `convM`: structural reflexivity, symmetric `equalCache` hit
 (including at opened lambda body roots), and positive caching on `true`. -/
@@ -1283,7 +988,7 @@ theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ depth : Nat}
     {v₁ v₂ : Val} {run : Store → Bool × Store} {res : Bool} {st st' : Store}
     (hE : EnvWF E) (hInv : StoreInv E ℓ st)
     (hrefl : v₁ = v₂ → ConvPost E ℓ depth v₁ v₂)
-    (hrunInv : ∀ b s', run st = (b, s') → StoreInv E ℓ s')
+    (hrunInv : ∀ b s s', StoreInv E ℓ s → run s = (b, s') → StoreInv E ℓ s')
     (hrunPost : ∀ s', run st = (true, s') → ConvPost E ℓ depth v₁ v₂)
     (h : withConvCache depth v₁ v₂ run st = (res, st')) :
     StoreInv E ℓ st' ∧ (res = true → ConvPost E ℓ depth v₁ v₂) := by
@@ -1314,7 +1019,7 @@ theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ depth : Nat}
         cases hr : run st with
         | mk b s' =>
           rw [hr] at h; dsimp only at h
-          have hs' := hrunInv b s' hr
+          have hs' := hrunInv b st s' hInv hr
           cases b with
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at h
@@ -1325,5 +1030,208 @@ theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ depth : Nat}
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
             have hpost : ConvPost E ℓ depth v₁ v₂ := hrunPost s' hr
             exact ⟨hs'.insertEqual hpost, fun _ => hpost⟩
+
+/-! ### Compositional store-invariant preservation (`StorePres`, `ConvPres`) -/
+
+/-- A `StoreM α` program preserves `Inv`. -/
+structure StorePres (Inv : Store → Prop) {α : Type} (m : StoreM α) : Prop where
+  pres : ∀ a st st', Inv st → m st = some (a, st') → Inv st'
+
+/-- A `Store → Bool × Store` program preserves `Inv`. -/
+structure ConvPres (Inv : Store → Prop) (c : Store → Bool × Store) : Prop where
+  pres : ∀ b st st', Inv st → c st = (b, st') → Inv st'
+
+theorem StorePres.pure_val {Inv : Store → Prop} {α : Type} (a : α) :
+    StorePres Inv (fun st => some (a, st)) :=
+  ⟨fun _ _ _ hi h => by cases h; exact hi⟩
+
+theorem StorePres.pure {Inv : Store → Prop} {α : Type} (a : α) :
+    StorePres Inv (Pure.pure a : StoreM α) :=
+  StorePres.pure_val a
+
+theorem StorePres.fail {Inv : Store → Prop} {α : Type} :
+    StorePres Inv (StoreM.fail : StoreM α) :=
+  ⟨fun _ _ _ _ h => by cases h⟩
+
+theorem StorePres.none {Inv : Store → Prop} {α : Type} :
+    StorePres Inv (fun _ => (Option.none : Option (α × Store))) :=
+  ⟨fun _ _ _ _ h => by cases h⟩
+
+theorem StorePres.guard {Inv : Store → Prop} (b : Bool) :
+    StorePres Inv (StoreM.guard b) :=
+  ⟨fun _ _ _ hi h => by unfold StoreM.guard at h; split at h <;> cases h; exact hi⟩
+
+theorem StorePres.ofOption {Inv : Store → Prop} {α : Type} (o : Option α) :
+    StorePres Inv (StoreM.ofOption o) :=
+  ⟨fun _ _ _ hi h => by unfold StoreM.ofOption at h; cases o <;> cases h; exact hi⟩
+
+theorem StorePres.bind {Inv : Store → Prop} {α β : Type} {x : StoreM α} {f : α → StoreM β}
+    (hx : StorePres Inv x) (hf : ∀ a, StorePres Inv (f a)) :
+    StorePres Inv (x >>= f) :=
+  ⟨fun b st st' hi h => by
+    obtain ⟨a, s₁, h1, h2⟩ := storeM_bind_eq_some h
+    exact (hf a).pres b s₁ st' (hx.pres a st s₁ hi h1) h2⟩
+
+theorem StorePres.guardConv {Inv : Store → Prop} {c : Store → Bool × Store}
+    (hc : ConvPres Inv c) : StorePres Inv (StoreM.guardConv c) :=
+  ⟨fun _ st st' hi h => by
+    unfold StoreM.guardConv at h
+    cases h1 : c st with | mk b s₁ =>
+      rw [h1] at h; dsimp only at h
+      cases b <;> simp at h
+      exact h ▸ hc.pres true st s₁ hi h1⟩
+
+theorem StorePres.mapMStore {Inv : Store → Prop} {α β : Type} {f : α → StoreM β} {xs : Array α}
+    (hf : ∀ x, StorePres Inv (f x)) : StorePres Inv (mapMStore f xs) :=
+  ⟨fun _ _ _ hi h =>
+    (mapMStore_sound (P := fun _ _ => True) hi (fun x b s₁ s₂ hs hm => ⟨trivial, (hf x).pres b s₁ s₂ hs hm⟩) h).2.2⟩
+
+theorem StorePres.foldlMStore {Inv : Store → Prop} {α β : Type} {f : α → β → StoreM α}
+    {init : α} {xs : Array β}
+    (hf : ∀ acc x, StorePres Inv (f acc x)) : StorePres Inv (foldlMStore f init xs) :=
+  ⟨fun _ _ _ hi h =>
+    (foldlMStore_eq_some hi (fun acc x acc' s₁ s₂ hs hm => (hf acc x).pres acc' s₁ s₂ hs hm) h).1⟩
+
+theorem StorePres.foldrSpineMStore {Inv : Store → Prop} {α β : Type} {f : α → β → StoreM α}
+    {init : α} {sp : List β}
+    (hf : ∀ acc x, StorePres Inv (f acc x)) : StorePres Inv (foldrSpineMStore f init sp) :=
+  ⟨fun _ _ _ hi h =>
+    foldrSpineMStore_inv hi (fun acc x acc' s₁ s₂ hs hm => (hf acc x).pres acc' s₁ s₂ hs hm) h⟩
+
+theorem StorePres.checkTeleStore {Inv : Store → Prop}
+    {inf ev : KExpr → StoreM Val} {evIn : KExpr → VEnv → StoreM Val}
+    {cv : Val → Val → Store → Bool × Store} {ls : Array FLevel} {iv : List Val}
+    {tele args : Array KExpr}
+    (hinf : ∀ e, StorePres Inv (inf e)) (hev : ∀ e, StorePres Inv (ev e))
+    (hevIn : ∀ e ρ, StorePres Inv (evIn e ρ)) (hcv : ∀ a b, ConvPres Inv (cv a b)) :
+    StorePres Inv (checkTeleStore inf ev evIn cv ls iv tele args) :=
+  ⟨fun _ _ _ hi h =>
+    (checkTeleStore_eq_some hi
+      (fun e v s₁ s₂ hs hm => (hinf e).pres v s₁ s₂ hs hm)
+      (fun e v s₁ s₂ hs hm => (hev e).pres v s₁ s₂ hs hm)
+      (fun e ρ v s₁ s₂ hs hm => (hevIn e ρ).pres v s₁ s₂ hs hm)
+      (fun a b r s₁ s₂ hs hm => (hcv a b).pres r s₁ s₂ hs hm) h).1⟩
+
+theorem StorePres.matchStore {Inv : Store → Prop} {α β : Type}
+    {m : StoreM α} {f : α → StoreM β} {g : StoreM β}
+    (hm : StorePres Inv m) (hf : ∀ a, StorePres Inv (f a)) (hg : StorePres Inv g) :
+    StorePres Inv (fun st => match m st with | .some (a, s₁) => f a s₁ | .none => g st) :=
+  ⟨fun b st st' hi h => by
+    cases h1 : m st with
+    | none => rw [h1] at h; exact hg.pres b st st' hi h
+    | some p => rw [h1] at h; exact (hf p.1).pres b p.2 st' (hm.pres p.1 st p.2 hi h1) h⟩
+
+theorem StorePres.matchStoreNone {Inv : Store → Prop} {α β : Type}
+    {m : StoreM α} {f : α → StoreM β} {g : StoreM β}
+    (hm : StorePres Inv m) (hf : ∀ a, StorePres Inv (f a)) (hg : StorePres Inv g) :
+    StorePres Inv (fun st => match m st with | .none => g st | .some (a, s₁) => f a s₁) :=
+  ⟨fun b st st' hi h => by
+    cases h1 : m st with
+    | none => rw [h1] at h; exact hg.pres b st st' hi h
+    | some p => rw [h1] at h; exact (hf p.1).pres b p.2 st' (hm.pres p.1 st p.2 hi h1) h⟩
+
+theorem StorePres.matchConv {Inv : Store → Prop} {α : Type}
+    {c : Store → Bool × Store} {f g : StoreM α}
+    (hc : ConvPres Inv c) (hf : StorePres Inv f) (hg : StorePres Inv g) :
+    StorePres Inv (fun st => let (b, s₁) := c st; if b then f s₁ else g s₁) :=
+  ⟨fun a st st' hi h => by
+    cases h1 : c st with | mk b s₁ =>
+      rw [h1] at h; dsimp only at h
+      have hs₁ := hc.pres b st s₁ hi h1
+      cases b <;> simp only [Bool.false_eq_true, ↓reduceIte] at h
+      · exact hg.pres a s₁ st' hs₁ h
+      · exact hf.pres a s₁ st' hs₁ h⟩
+
+theorem StorePres.matchStorePure {Inv : Store → Prop} {α β : Type} (b : β)
+    {m : StoreM α} {f : α → StoreM β}
+    (hm : StorePres Inv m) (hf : ∀ a, StorePres Inv (f a)) :
+    StorePres Inv (fun st => match m st with | .some (a, s₁) => f a s₁ | .none => some (b, st)) :=
+  StorePres.matchStore hm hf (StorePres.pure_val b)
+
+theorem StorePres.matchConvProj {Inv : Store → Prop} {α : Type}
+    {c : Store → Bool × Store} {f g : StoreM α}
+    (hc : ConvPres Inv c) (hf : StorePres Inv f) (hg : StorePres Inv g) :
+    StorePres Inv (fun st => if (c st).1 = true then f (c st).2 else g (c st).2) :=
+  StorePres.matchConv hc hf hg
+
+theorem StorePres.matchConvProjPure {Inv : Store → Prop} {α : Type} (a : α)
+    {c : Store → Bool × Store} {f : StoreM α}
+    (hc : ConvPres Inv c) (hf : StorePres Inv f) :
+    StorePres Inv (fun st => if (c st).1 = true then f (c st).2 else some (a, (c st).2)) :=
+  StorePres.matchConv hc hf (StorePres.pure_val a)
+
+theorem ConvPres.pure {Inv : Store → Prop} (b : Bool) :
+    ConvPres Inv (fun st => (b, st)) :=
+  ⟨fun _ _ _ hi h => by cases h; exact hi⟩
+
+theorem ConvPres.all2ArrStore {Inv : Store → Prop} {α : Type}
+    {p : α → α → Store → Bool × Store} {xs ys : Array α}
+    (hp : ∀ x y, ConvPres Inv (p x y)) : ConvPres Inv (all2ArrStore p xs ys) :=
+  ⟨fun _ _ _ hi h =>
+    (all2ArrStore_sound (P := fun _ _ => True) hi
+      (fun x y s₁ r s₂ hs hm => ⟨(hp x y).pres r s₁ s₂ hs hm, fun _ => trivial⟩) h).1⟩
+
+theorem ConvPres.all2ListStore {Inv : Store → Prop} {α : Type}
+    {p : α → α → Store → Bool × Store} {xs ys : List α}
+    (hp : ∀ x y, ConvPres Inv (p x y)) : ConvPres Inv (all2ListStore p xs ys) :=
+  ⟨fun _ _ _ hi h =>
+    (all2ListStore_sound (P := fun _ _ => True) hi
+      (fun x y s₁ r s₂ hs hm => ⟨(hp x y).pres r s₁ s₂ hs hm, fun _ => trivial⟩) h).1⟩
+
+theorem ConvPres.matchStore {Inv : Store → Prop} {α : Type}
+    {m : StoreM α} {f : α → Store → Bool × Store} {g : Store → Bool × Store}
+    (hm : StorePres Inv m) (hf : ∀ a, ConvPres Inv (f a)) (hg : ConvPres Inv g) :
+    ConvPres Inv (fun st => match m st with | .some (a, s₁) => f a s₁ | .none => g st) :=
+  ⟨fun b st st' hi h => by
+    cases h1 : m st with
+    | none => rw [h1] at h; exact hg.pres b st st' hi h
+    | some p => rw [h1] at h; exact (hf p.1).pres b p.2 st' (hm.pres p.1 st p.2 hi h1) h⟩
+
+theorem ConvPres.matchStoreNone {Inv : Store → Prop} {α : Type}
+    {m : StoreM α} {f : α → Store → Bool × Store} {g : Store → Bool × Store}
+    (hm : StorePres Inv m) (hf : ∀ a, ConvPres Inv (f a)) (hg : ConvPres Inv g) :
+    ConvPres Inv (fun st => match m st with | .none => g st | .some (a, s₁) => f a s₁) :=
+  ⟨fun b st st' hi h => by
+    cases h1 : m st with
+    | none => rw [h1] at h; exact hg.pres b st st' hi h
+    | some p => rw [h1] at h; exact (hf p.1).pres b p.2 st' (hm.pres p.1 st p.2 hi h1) h⟩
+
+theorem ConvPres.matchConv {Inv : Store → Prop}
+    {c : Store → Bool × Store} {f g : Store → Bool × Store}
+    (hc : ConvPres Inv c) (hf : ConvPres Inv f) (hg : ConvPres Inv g) :
+    ConvPres Inv (fun st => let (b, s₁) := c st; if b then f s₁ else g s₁) :=
+  ⟨fun res st st' hi h => by
+    cases h1 : c st with | mk b s₁ =>
+      rw [h1] at h; dsimp only at h
+      have hs₁ := hc.pres b st s₁ hi h1
+      cases b <;> simp only [Bool.false_eq_true, ↓reduceIte] at h
+      · exact hg.pres res s₁ st' hs₁ h
+      · exact hf.pres res s₁ st' hs₁ h⟩
+
+theorem ConvPres.matchConvProj {Inv : Store → Prop}
+    {c : Store → Bool × Store} {f g : Store → Bool × Store}
+    (hc : ConvPres Inv c) (hf : ConvPres Inv f) (hg : ConvPres Inv g) :
+    ConvPres Inv (fun st => if (c st).1 = true then f (c st).2 else g (c st).2) :=
+  ConvPres.matchConv hc hf hg
+
+theorem ConvPres.matchConvProjFalse {Inv : Store → Prop}
+    {c : Store → Bool × Store} {f : Store → Bool × Store}
+    (hc : ConvPres Inv c) (hf : ConvPres Inv f) :
+    ConvPres Inv (fun st => if (c st).1 = true then f (c st).2 else (false, (c st).2)) :=
+  ConvPres.matchConv hc hf (ConvPres.pure false)
+
+theorem StorePres.ite {Inv : Store → Prop} {c : Prop} [Decidable c] {α : Type}
+    {f g : StoreM α} (hf : StorePres Inv f) (hg : StorePres Inv g) :
+    StorePres Inv (fun st => if c then f st else g st) := by
+  by_cases hc : c <;> simp only [hc, ↓reduceIte]
+  · exact hf
+  · exact hg
+
+theorem ConvPres.ite {Inv : Store → Prop} {c : Prop} [Decidable c]
+    {f g : Store → Bool × Store} (hf : ConvPres Inv f) (hg : ConvPres Inv g) :
+    ConvPres Inv (fun st => if c then f st else g st) := by
+  by_cases hc : c <;> simp only [hc, ↓reduceIte]
+  · exact hf
+  · exact hg
 
 end Metalean.Checker.Value

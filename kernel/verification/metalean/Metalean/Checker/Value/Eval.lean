@@ -14,49 +14,6 @@ namespace Metalean.Checker.Value
 
 open Metalean.Checker.Fast (FLevel)
 
-/-! ### Higher-order collection helpers (pure, kept for `BuilderDenotes` compatibility) -/
-
-/-- Apply a monadic binary function to a snoc-ordered spine (oldest/rightmost element first). -/
-def foldrSpineM {α β : Type} (f : α → β → Option α) (init : α) : List β → Option α
-  | [] => some init
-  | a :: sp => do
-    let acc ← foldrSpineM f init sp
-    f acc a
-
-/-- Pairwise boolean predicate on two arrays of equal length. -/
-def all2Arr {α : Type} (p : α → α → Bool) (xs ys : Array α) : Bool :=
-  if _ : xs.size = ys.size then
-    (List.range xs.size).all fun i =>
-      match xs[i]?, ys[i]? with
-      | some x, some y => p x y
-      | _, _ => false
-  else false
-
-/-- Pairwise boolean predicate on two lists of equal length. -/
-def all2List {α : Type} (p : α → α → Bool) : List α → List α → Bool
-  | [], [] => true
-  | x :: xs, y :: ys => p x y && all2List p xs ys
-  | _, _ => false
-
-/-- Check an array of arguments against a dependent telescope `tele`, returning evaluated values. -/
-def checkTeleM (inferFn : KExpr → Option Val) (evalFn : KExpr → Option Val)
-    (evalInFn : KExpr → VEnv → Option Val) (convFn : Val → Val → Bool)
-    (ls : Array FLevel) (initVals : List Val)
-    (tele args : Array KExpr) : Option (Array Val) :=
-  if h : tele.size = args.size then
-    let rec go (i : Nat) (vals : List Val) (acc : Array Val) : Option (Array Val) :=
-      if hi : i < tele.size then do
-        let arg := args[i]'(by omega)
-        let tArg ← inferFn arg
-        let tExp ← evalInFn tele[i] (VEnv.mk ls vals)
-        guard (convFn tArg tExp)
-        let vArg ← evalFn arg
-        go (i + 1) (vArg :: vals) (acc.push vArg)
-      else some acc
-    termination_by tele.size - i
-    go 0 initVals (Array.mkEmpty tele.size)
-  else none
-
 /-- Extract transparent definition data if `v` is a neutral `.const` pointing to a `.def`. -/
 def getDefInfo (kE : KEnv) : Val → Option (Nat × Array FLevel × KExpr × Nat × List Val)
   | .neutral (.const pos fls) sp =>

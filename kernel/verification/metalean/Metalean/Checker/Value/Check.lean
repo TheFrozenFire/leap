@@ -254,11 +254,6 @@ def checkKTeleTypesM (kE : KEnv) (ℓ fuel baseLen : Nat) (levelBound? : Option 
   termination_by tele.size - i
   go 0 vs
 
-/-- Pure entry point for `checkKTeleTypesM` starting from `Store.empty`. -/
-def checkKTeleTypes (kE : KEnv) (ℓ fuel baseLen : Nat) (levelBound? : Option FLevel)
-    (vs : List Val) (tele : Array KExpr) : Option (List Val) :=
-  (checkKTeleTypesM kE ℓ fuel baseLen levelBound? vs tele Store.empty).map Prod.fst
-
 /-- Check ordinary fields `ords` of a primary constructor, threading a memoisation `Store`
 and returning the extended snoc-list of fresh variable values (`ps ++ ords`). -/
 def checkKOrdFieldsM (kE : KEnv) (kI : KInductive) (fuel : Nat) (requireSmall : Bool)
@@ -286,11 +281,6 @@ def checkKOrdFieldsM (kE : KEnv) (kI : KInductive) (fuel : Nat) (requireSmall : 
     else some (curVs, st)
   termination_by ords.size - f
   go 0 psVs
-
-/-- Pure entry point for `checkKOrdFieldsM` starting from `Store.empty`. -/
-def checkKOrdFields (kE : KEnv) (kI : KInductive) (fuel : Nat) (requireSmall : Bool)
-    (psVs : List Val) (ords : Array KField) : Option (List Val) :=
-  (checkKOrdFieldsM kE kI fuel requireSmall psVs ords Store.empty).map Prod.fst
 
 /-- Simple `StoreM` loop over `0 .. n-1`, threading the memoisation `Store`. -/
 def allMStore (n : Nat) (f : Nat → StoreM Unit) : StoreM Unit :=
@@ -596,74 +586,57 @@ def checkGeneralInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) : Bool :=
 /-! ### Nested inductive consistency admission (`ideas/nested-inductive-consistency.md`) -/
 
 mutual
-/-- Check that `pos` does not occur anywhere inside an expression. -/
-def kExprNoOcc (pos : Nat) : KExpr → Bool
-  | .bvar _ | .sort _ | .const _ _ => true
-  | .ind p _ _ ps is => p != pos && kExprArrNoOcc pos ps && kExprArrNoOcc pos is
-  | .ctor p _ _ _ ps fds recFds =>
-    p != pos && kExprArrNoOcc pos ps && kExprArrNoOcc pos fds && kExprArrNoOcc pos recFds
-  | .recr p _ _ _ ps ms mins is maj =>
-    p != pos && kExprArrNoOcc pos ps && kExprArrNoOcc pos ms &&
-      kExprArrNoOcc pos mins && kExprArrNoOcc pos is && kExprNoOcc pos maj
-  | .quot _ _ α r => kExprNoOcc pos α && kExprNoOcc pos r
-  | .quotMk _ _ α r a => kExprNoOcc pos α && kExprNoOcc pos r && kExprNoOcc pos a
-  | .quotLift _ _ _ α r β f h a =>
-    kExprNoOcc pos α && kExprNoOcc pos r && kExprNoOcc pos β &&
-      kExprNoOcc pos f && kExprNoOcc pos h && kExprNoOcc pos a
-  | .quotInd _ _ α r β f a =>
-    kExprNoOcc pos α && kExprNoOcc pos r && kExprNoOcc pos β &&
-      kExprNoOcc pos f && kExprNoOcc pos a
-  | .app f a => kExprNoOcc pos f && kExprNoOcc pos a
-  | .lam t b | .forallE t b => kExprNoOcc pos t && kExprNoOcc pos b
-  | .letE t v b => kExprNoOcc pos t && kExprNoOcc pos v && kExprNoOcc pos b
+/-- Check that `pAtom` holds on every node of an expression, tracking binder depth. -/
+def kExprAll (pAtom : Nat → KExpr → Bool) (depth : Nat) : KExpr → Bool
+  | e@(.bvar _) | e@(.sort _) | e@(.const _ _) => pAtom depth e
+  | e@(.ind _ _ _ ps is) => pAtom depth e && kExprArrAll pAtom depth ps && kExprArrAll pAtom depth is
+  | e@(.ctor _ _ _ _ ps fds recFds) =>
+    pAtom depth e && kExprArrAll pAtom depth ps && kExprArrAll pAtom depth fds &&
+      kExprArrAll pAtom depth recFds
+  | e@(.recr _ _ _ _ ps ms mins is maj) =>
+    pAtom depth e && kExprArrAll pAtom depth ps && kExprArrAll pAtom depth ms &&
+      kExprArrAll pAtom depth mins && kExprArrAll pAtom depth is && kExprAll pAtom depth maj
+  | e@(.quot _ _ α r) => pAtom depth e && kExprAll pAtom depth α && kExprAll pAtom depth r
+  | e@(.quotMk _ _ α r a) =>
+    pAtom depth e && kExprAll pAtom depth α && kExprAll pAtom depth r && kExprAll pAtom depth a
+  | e@(.quotLift _ _ _ α r β f h a) =>
+    pAtom depth e && kExprAll pAtom depth α && kExprAll pAtom depth r &&
+      kExprAll pAtom depth β && kExprAll pAtom depth f && kExprAll pAtom depth h &&
+      kExprAll pAtom depth a
+  | e@(.quotInd _ _ α r β f a) =>
+    pAtom depth e && kExprAll pAtom depth α && kExprAll pAtom depth r &&
+      kExprAll pAtom depth β && kExprAll pAtom depth f && kExprAll pAtom depth a
+  | e@(.app f a) => pAtom depth e && kExprAll pAtom depth f && kExprAll pAtom depth a
+  | e@(.lam t b) | e@(.forallE t b) =>
+    pAtom depth e && kExprAll pAtom depth t && kExprAll pAtom (depth + 1) b
+  | e@(.letE t v b) =>
+    pAtom depth e && kExprAll pAtom depth t && kExprAll pAtom depth v &&
+      kExprAll pAtom (depth + 1) b
 
-def kExprListNoOcc (pos : Nat) : List KExpr → Bool
+def kExprListAll (pAtom : Nat → KExpr → Bool) (depth : Nat) : List KExpr → Bool
   | List.nil => true
-  | x :: xs => kExprNoOcc pos x && kExprListNoOcc pos xs
+  | x :: xs => kExprAll pAtom depth x && kExprListAll pAtom depth xs
+
+def kExprArrAll (pAtom : Nat → KExpr → Bool) (depth : Nat) (xs : Array KExpr) : Bool :=
+  kExprListAll pAtom depth xs.toList
+end
+
+def kExprNoOccAtom (pos : Nat) (_ : Nat) : KExpr → Bool
+  | .ind p _ _ _ _ | .ctor p _ _ _ _ _ _ | .recr p _ _ _ _ _ _ _ _ => p != pos
+  | _ => true
+
+/-- Check that `pos` does not occur anywhere inside an expression. -/
+def kExprNoOcc (pos : Nat) (e : KExpr) : Bool :=
+  kExprAll (kExprNoOccAtom pos) 0 e
 
 def kExprArrNoOcc (pos : Nat) (xs : Array KExpr) : Bool :=
-  kExprListNoOcc pos xs.toList
-end
+  kExprArrAll (kExprNoOccAtom pos) 0 xs
 
-mutual
 /-- Check that no free de Bruijn variable at cutoff `depth` satisfies `forbidden (idx - depth)`. -/
-def kExprAvoidsBVars (forbidden : Nat → Bool) (depth : Nat) : KExpr → Bool
-  | .bvar idx => if idx < depth then true else !forbidden (idx - depth)
-  | .sort _ | .const _ _ => true
-  | .ind _ _ _ ps is => kExprArrAvoidsBVars forbidden depth ps && kExprArrAvoidsBVars forbidden depth is
-  | .ctor _ _ _ _ ps fds recFds =>
-    kExprArrAvoidsBVars forbidden depth ps && kExprArrAvoidsBVars forbidden depth fds &&
-      kExprArrAvoidsBVars forbidden depth recFds
-  | .recr _ _ _ _ ps ms mins is maj =>
-    kExprArrAvoidsBVars forbidden depth ps && kExprArrAvoidsBVars forbidden depth ms &&
-      kExprArrAvoidsBVars forbidden depth mins && kExprArrAvoidsBVars forbidden depth is &&
-      kExprAvoidsBVars forbidden depth maj
-  | .quot _ _ α r => kExprAvoidsBVars forbidden depth α && kExprAvoidsBVars forbidden depth r
-  | .quotMk _ _ α r a =>
-    kExprAvoidsBVars forbidden depth α && kExprAvoidsBVars forbidden depth r &&
-      kExprAvoidsBVars forbidden depth a
-  | .quotLift _ _ _ α r β f h a =>
-    kExprAvoidsBVars forbidden depth α && kExprAvoidsBVars forbidden depth r &&
-      kExprAvoidsBVars forbidden depth β && kExprAvoidsBVars forbidden depth f &&
-      kExprAvoidsBVars forbidden depth h && kExprAvoidsBVars forbidden depth a
-  | .quotInd _ _ α r β f a =>
-    kExprAvoidsBVars forbidden depth α && kExprAvoidsBVars forbidden depth r &&
-      kExprAvoidsBVars forbidden depth β && kExprAvoidsBVars forbidden depth f &&
-      kExprAvoidsBVars forbidden depth a
-  | .app f a => kExprAvoidsBVars forbidden depth f && kExprAvoidsBVars forbidden depth a
-  | .lam t b | .forallE t b =>
-    kExprAvoidsBVars forbidden depth t && kExprAvoidsBVars forbidden (depth + 1) b
-  | .letE t v b =>
-    kExprAvoidsBVars forbidden depth t && kExprAvoidsBVars forbidden depth v &&
-      kExprAvoidsBVars forbidden (depth + 1) b
-
-def kExprListAvoidsBVars (forbidden : Nat → Bool) (depth : Nat) : List KExpr → Bool
-  | List.nil => true
-  | x :: xs => kExprAvoidsBVars forbidden depth x && kExprListAvoidsBVars forbidden depth xs
-
-def kExprArrAvoidsBVars (forbidden : Nat → Bool) (depth : Nat) (xs : Array KExpr) : Bool :=
-  kExprListAvoidsBVars forbidden depth xs.toList
-end
+def kExprAvoidsBVars (forbidden : Nat → Bool) (depth : Nat) (e : KExpr) : Bool :=
+  kExprAll (fun d => fun
+    | .bvar idx => if idx < d then true else !forbidden (idx - d)
+    | _ => true) depth e
 
 /-- Check that `e` at depth `nparams + nfields + dDepth` does not reference any earlier
 ordinary field position `q ∈ childFields` (which sits at `bvar (dDepth + (nfields - 1 - q))`). -/
@@ -1204,6 +1177,25 @@ def checkNestedConsistency (fuel : Nat) (kE : KEnv) (kI : KInductive) : Bool :=
   | some S => checkPosGraph fuel kE kI S
   | none => false
 
+/-- Shared checker for `def`, `theorem` (`requireProp = true`), and `opaque` declarations. -/
+def checkConstDecl (fuel : Nat) (kE : KEnv) (nlevels : Nat) (ty val : KExpr)
+    (requireProp : Bool) : Bool :=
+  let ρ := VEnv.mk (FLevel.params nlevels) List.nil
+  match inferM kE nlevels fuel 0 ty ρ Store.empty with
+  | none => false
+  | some (tTy, st1) =>
+    match whnfM kE nlevels fuel true 0 tTy st1 with
+    | some (.sort u, st2) =>
+      if !requireProp || kLevelEq nlevels u .zero then
+        match evalM kE nlevels fuel ty ρ st2 with
+        | none => false
+        | some (vTy, st3) =>
+          match inferM kE nlevels fuel 0 val ρ st3 with
+          | none => false
+          | some (tVal, st4) => (convM kE nlevels fuel 0 tVal vTy st4).1
+      else false
+    | _ => false
+
 /-- Check and admit a single declaration `d : KDecl` into `kE : KEnv`, threading one
 memoisation `Store` across all checks of that declaration. -/
 def checkDecl (fuel : Nat) (kE : KEnv) : KDecl → Option KEnv
@@ -1216,59 +1208,17 @@ def checkDecl (fuel : Nat) (kE : KEnv) : KDecl → Option KEnv
       | some (.sort _, _) => some (kE.push (.«axiom» nlevels ty))
       | _ => none
   | .«def» nlevels ty val =>
-    let ρ := VEnv.mk (FLevel.params nlevels) List.nil
-    match inferM kE nlevels fuel 0 ty ρ Store.empty with
-    | none => none
-    | some (tTy, st1) =>
-      match whnfM kE nlevels fuel true 0 tTy st1 with
-      | some (.sort _, st2) =>
-        match evalM kE nlevels fuel ty ρ st2 with
-        | none => none
-        | some (vTy, st3) =>
-          match inferM kE nlevels fuel 0 val ρ st3 with
-          | none => none
-          | some (tVal, st4) =>
-            if (convM kE nlevels fuel 0 tVal vTy st4).1 then
-              let height := kExprMaxHeight kE val + 1
-              some (kE.push (.«def» nlevels ty val height))
-            else none
-      | _ => none
+    if checkConstDecl fuel kE nlevels ty val false then
+      some (kE.push (.«def» nlevels ty val (kExprMaxHeight kE val + 1)))
+    else none
   | .«theorem» nlevels ty val =>
-    let ρ := VEnv.mk (FLevel.params nlevels) List.nil
-    match inferM kE nlevels fuel 0 ty ρ Store.empty with
-    | none => none
-    | some (tTy, st1) =>
-      match whnfM kE nlevels fuel true 0 tTy st1 with
-      | some (.sort u, st2) =>
-        if kLevelEq nlevels u .zero then
-          match evalM kE nlevels fuel ty ρ st2 with
-          | none => none
-          | some (vTy, st3) =>
-            match inferM kE nlevels fuel 0 val ρ st3 with
-            | none => none
-            | some (tVal, st4) =>
-              if (convM kE nlevels fuel 0 tVal vTy st4).1 then
-                some (kE.push (.«theorem» nlevels ty))
-              else none
-        else none
-      | _ => none
+    if checkConstDecl fuel kE nlevels ty val true then
+      some (kE.push (.«theorem» nlevels ty))
+    else none
   | .«opaque» nlevels ty val =>
-    let ρ := VEnv.mk (FLevel.params nlevels) List.nil
-    match inferM kE nlevels fuel 0 ty ρ Store.empty with
-    | none => none
-    | some (tTy, st1) =>
-      match whnfM kE nlevels fuel true 0 tTy st1 with
-      | some (.sort _, st2) =>
-        match evalM kE nlevels fuel ty ρ st2 with
-        | none => none
-        | some (vTy, st3) =>
-          match inferM kE nlevels fuel 0 val ρ st3 with
-          | none => none
-          | some (tVal, st4) =>
-            if (convM kE nlevels fuel 0 tVal vTy st4).1 then
-              some (kE.push (.«opaque» nlevels ty))
-            else none
-      | _ => none
+    if checkConstDecl fuel kE nlevels ty val false then
+      some (kE.push (.«opaque» nlevels ty))
+    else none
   | .quot eqPos => do
     let some (.«inductive» kEq) := kE[eqPos]? | none
     guard (KEq.isEq kEq)
