@@ -132,6 +132,7 @@ lane() {
     case $status in 124) why=" (timed out)" ;; 255) why=" (the connection to $id was lost)" ;; *) why= ;; esac
     echo "build: exit $status$why" >> "$out/build.log"
     if [ "$status" = 0 ]; then
+      t=$SECONDS
       vm_rsync "$id" -a "$id:$tree/elab/target/performance/measure/leap-elab" "$id:$tree/elab/target/performance/measure/leap-launch" "$id:$tree/elab/target/performance/measure/native" "$products/"
       # The parts run the elaborator at target/release (validate-part.sh), as the other lane's VM gets it, with the
       # launcher its leap build writes program executables from (the leap-build part).
@@ -139,6 +140,7 @@ lane() {
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
       cp -a "$products/leap-elab" "$products/leap-elab-perf"
       cp -a "$products/native" "$products/native-perf"
+      echo "build: products copied to the host in $((SECONDS - t)) s" >> "$out/build.log"
       touch "$products/built"
     else
       touch "$products/failed"
