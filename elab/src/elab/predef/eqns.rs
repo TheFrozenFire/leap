@@ -499,6 +499,15 @@ impl<C: Core> Elab<C> {
         if self.m.find(eq1).is_some() {
             let start = self.realizes(eq1).then(|| self.realization_start());
             if start.is_some() {
+                // A proof branch that realizes the equations again receives the first realization's diagnostics.
+                // Its memo includes nested realizations such as the unfolding equation.
+                if let Some(made) = self.realization_of(eq1) {
+                    for &n in made.iter() {
+                        if let Some(c) = self.m.find(n).cloned() {
+                            self.warn_if_realization_uses_sorry(&c)?;
+                        }
+                    }
+                }
                 self.eqn_realization_value(|me| me.eqn_statements(c))?;
             }
             let mut eqs = vec![eq1];
