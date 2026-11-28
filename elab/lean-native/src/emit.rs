@@ -315,6 +315,16 @@ impl Fun<'_> {
         self.line(&format!("{f} = load ptr, ptr {p}"));
         f
     }
+    /// Continue only when the call that gave `r` raised no trap: a call with an object result (`obj`) gives null after
+    /// one (a trap returns 0, and no object or boxed scalar is 0), any other sets the context's flag.
+    fn check_result(&mut self, r: &str, obj: bool) {
+        if !obj { return self.check(); }
+        let c = self.t();
+        self.line(&format!("{c} = icmp eq i64 {r}, 0"));
+        let ok = self.l();
+        self.line(&format!("br i1 {c}, label %trap, label %{ok}, !prof !0"));
+        self.begin(&ok);
+    }
     /// Continue only when no trap was raised.
     fn check(&mut self) {
         let p = self.t();
@@ -567,6 +577,11 @@ impl Fun<'_> {
 
     /// A call of slot `k` on argument words `vs`, through the table.
     fn call_slot(&mut self, k: u32, vs: &[String], tail: bool) -> String {
+        self.call_slot_as(k, vs, tail, false)
+    }
+
+    /// [`Self::call_slot`] of a callee whose result is an object when `obj` (its trap shows in the result).
+    fn call_slot_as(&mut self, k: u32, vs: &[String], tail: bool, obj: bool) -> String {
         if let Some((sym, nparams)) = self.direct.get(&k)
             && *nparams == vs.len()
         {
@@ -574,7 +589,7 @@ impl Fun<'_> {
             let args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
             self.line(&format!("{r} = {}call tailcc i64 {sym}({})", if tail { "tail " } else { "" }, args.join(", ")));
             if !tail {
-                self.check();
+                self.check_result(&r, obj);
             }
             return r;
         }
@@ -600,7 +615,7 @@ impl Fun<'_> {
             self.line(&format!("ret i64 {rp}"));
             None
         } else {
-            self.check();
+            self.check_result(&rp, obj);
             let e = self.cur();
             Some(e)
         };
@@ -616,7 +631,7 @@ impl Fun<'_> {
         let args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
         self.line(&format!("{r} = {}call tailcc i64 {f}({})", if tail { "tail " } else { "" }, args.join(", ")));
         let Some(prim_end) = prim_end else { return r };
-        self.check();
+        self.check_result(&r, obj);
         let code_end = self.cur();
         self.line(&format!("br label %{join}"));
         self.begin(&join);
@@ -1442,7 +1457,7 @@ impl Fun<'_> {
                         _ => self.inline_obj(form, *g, &vs),
                     };
                 }
-                self.call_slot(*g, &vs, false)
+                self.call_slot_as(*g, &vs, false, ty.is_obj())
             }
             Expr::Pap(g, ys) => {
                 let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
