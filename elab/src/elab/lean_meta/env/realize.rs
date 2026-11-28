@@ -62,6 +62,9 @@ struct Context {
     /// The extension states built in the context because its view lacks them, by extension index: its view and
     /// records are frozen, so each is built once.
     built: std::cell::RefCell<FxHashMap<usize, State>>,
+    /// The extension view the last lookup in the context left, which the next starts from ([`with_query_scope`]):
+    /// a lookup logs no records, so the states it built are the context's.
+    query_view: std::cell::RefCell<Option<View>>,
     /// The `const2ModIdx` of the context's module, materialized once (`context_const2modidx`): Lean code borrows its
     /// fields as long as the context lives.
     const2modidx: std::cell::OnceCell<State>,
@@ -576,7 +579,7 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool, template: 
     let epoch = env_epoch(env);
     let realization_barriers = if imported { Vec::new() } else { rt.elab().realization_barriers.clone() };
     Ok(register_context(rt, |_slot| Context { module, module_file, native, records, view, realization_barriers,
-        epoch, template, extensions_loaded: true, built: Default::default(), const2modidx: Default::default(), _slot }))
+        epoch, template, extensions_loaded: true, built: Default::default(), query_view: Default::default(), const2modidx: Default::default(), _slot }))
 }
 
 /// A new context in a free slot of the registry, which holds it weakly.
@@ -650,7 +653,7 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     let epoch = rt.host.exts.current_epoch;
     let module_file = rt.elab().module_file;
     let context = register_context(rt, |_slot| Context { module: root, module_file, native, records, view: root_view,
-        realization_barriers: Vec::new(), epoch, template, extensions_loaded: load_exts, built: Default::default(), const2modidx: Default::default(), _slot });
+        realization_barriers: Vec::new(), epoch, template, extensions_loaded: load_exts, built: Default::default(), query_view: Default::default(), const2modidx: Default::default(), _slot });
     let env = State(root_environment(rt, &context, opts)?);
     rt.host.exts.realizations.import_roots.insert(key.clone(), context.clone());
     if load_exts && let Err(e) = with_scope(rt, context._slot.id, |rt| run_initializers(rt, root))? {
@@ -765,10 +768,19 @@ pub(super) fn context_record_ids<C: Core>(rt: &Rt<H<C>>, id: usize, module: &str
 
 pub(super) fn with_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     if id == 0 || rt.host.exts.realizations.active == id { return f(rt); }
-    isolated_scope(rt, id, f)
+    isolated_scope(rt, id, false, f)
 }
 
-fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+/// [`with_scope`] for a lookup in the environment `env` (borrowed): entering another context, the lookup starts from
+/// the extension states the context's earlier lookups built, and leaves those it builds for the next one, unless it
+/// logged records.
+pub(super) fn with_query_scope<C: Core, T>(rt: &mut Rt<H<C>>, env: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    let id = scope(env);
+    if id == 0 || rt.host.exts.realizations.active == id { return f(rt); }
+    isolated_scope(rt, id, true, f)
+}
+
+fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     let ctx = rt.host.exts.realizations.context(id);
     let core = rt.elab().m.fork_realization(&ctx.native);
     // The fork shares the caller's term store and so its name table.
@@ -780,8 +792,9 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     // The realization's work is a command of its own: the records logged from now on are its.
     elab.begin_command_records();
     let outer = rt.host.replace_elab(&mut elab);
-    let mut view = ctx.view.clone();
+    let mut view = query.then(|| ctx.query_view.borrow_mut().take()).flatten().unwrap_or_else(|| ctx.view.clone());
     view.swap(&mut rt.host.exts);
+    let revision = super::super::record_revision();
     let records = super::super::RECORDS.with(|r| r.replace(ctx.records.clone()));
     let active = std::mem::replace(&mut rt.host.exts.realizations.active, id);
     let scopes = &mut rt.host.exts.realizations;
@@ -817,9 +830,14 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     rt.host.exts.realizations.invocation = invocation;
     super::super::RECORDS.with(|r| r.replace(records));
     rt.host.exts.forget_terms();
-    rt.host.exts.base.clear();
-    for (_, (p, _)) in rt.host.exts.applied.drain() { dec(p); }
+    // A lookup that logged no records leaves states that are functions of the context's frozen view and records.
+    let keep = query && super::super::record_revision() == revision;
+    if !keep {
+        rt.host.exts.base.clear();
+        for (_, (p, _)) in rt.host.exts.applied.drain() { dec(p); }
+    }
     view.swap(&mut rt.host.exts);
+    if keep { *ctx.query_view.borrow_mut() = Some(view); }
     rt.host.restore_elab(outer);
     rt.elab().m.restore_realization(elab.m);
     result
@@ -832,7 +850,7 @@ pub(super) fn context_state<C: Core>(rt: &mut Rt<H<C>>, id: usize, index: usize,
     if rt.host.exts.realizations.active == id { return build(rt); }
     let ctx = rt.host.exts.realizations.context(id);
     if let Some(s) = ctx.built.borrow().get(&index) { return Ok(s.clone()); }
-    let s = isolated_scope(rt, id, build)?;
+    let s = isolated_scope(rt, id, false, build)?;
     ctx.built.borrow_mut().insert(index, s.clone());
     Ok(s)
 }
@@ -850,7 +868,7 @@ pub(super) fn with_core_environment<C: Core>(rt: &mut Rt<H<C>>, state: O, f: imp
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     let id = scope(env);
     if id == 0 || rt.host.exts.realizations.active == id { return f(rt); }
-    isolated_scope(rt, id, |rt| {
+    isolated_scope(rt, id, false, |rt| {
         let result = f(rt)?;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
         let branch = freeze(rt, env, false)?;
@@ -873,7 +891,7 @@ pub(super) fn add_to_saved<C: Core>(rt: &mut Rt<H<C>>, env: O, add: impl FnOnce(
     let id = scope(env);
     if id == 0 || rt.host.exts.realizations.active == id { return add(rt); }
     let template = rt.host.exts.realizations.context(id).template.clone();
-    isolated_scope(rt, id, |rt| {
+    isolated_scope(rt, id, false, |rt| {
         let r = add(rt)? as O;
         if unsafe { tag(r) } != 1 { return Ok(r as u64); }
         let out = unsafe { ctor_get(r, 0) };
@@ -1054,7 +1072,7 @@ fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: O, opts: O) -> R<u64>
     // The cache retains the result, not the action. Copy captured local handles only on a miss, while
     // their caller's native name maps are still active.
     let action = owned(rt, unsafe { Ref::from_raw(action) })?;
-    let result = isolated_scope(rt, id, |rt| {
+    let result = isolated_scope(rt, id, false, |rt| {
         let hygiene = rt.elab().m.opts().hygiene;
         *rt.elab().m.opts_mut() = native_options(rt, opts)?;
         rt.elab().m.opts_mut().hygiene = hygiene;

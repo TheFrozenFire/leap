@@ -626,8 +626,8 @@ pub trait Core: 'static {
     /// current module, or with no modules.
     fn module_of(&self, n: Name) -> Option<Name>;
     /// The imported modules that hold the constant `n`: the module that declared it and those that realized it
-    /// independently (an auxiliary declaration such as `Ne.eq_def` that several imports made); none for one of the
-    /// current module.
+    /// independently (an auxiliary declaration such as `Ne.eq_def` that several imports made), over every copy of
+    /// the name the module loads; none for one of the current module.
     fn module_holders(&self, n: Name) -> Vec<Name>;
     /// Module `module`'s direct imports in source order, when the modules are known.
     fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)>;
@@ -1907,7 +1907,17 @@ impl Core for Meta {
     fn module_holders(&self, n: Name) -> Vec<Name> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };
         let Some(i) = self.env.index_of(n) else { return Vec::new() };
-        modules.holders(i).filter(|&m| Some(m) != modules.current).map(|m| modules.name(m)).collect()
+        // Every copy of the name the module loads: modules that realized it independently, neither importing the
+        // other, each installed their own, and import merges them.
+        let copies = std::iter::once(i).chain(self.env.copies(n).into_iter().flatten().map(|&j| j as usize))
+            .filter(|&j| self.loads_const(j));
+        let mut holders: Vec<Name> = Vec::new();
+        for j in copies {
+            for m in modules.holders(j).filter(|&m| Some(m) != modules.current).map(|m| modules.name(m)) {
+                if !holders.contains(&m) { holders.push(m); }
+            }
+        }
+        holders
     }
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
         Meta::dt_path(self, e)
