@@ -1800,9 +1800,11 @@ impl<H: Host> Rt<H> {
         }
     }
 
-    /// A nullary declaration without an initializer whose value is not computed yet.
+    /// A constant a call computes from its code (`Kind::Ir`, nullary, without an initializer), not computed yet.
     pub(crate) fn computable(&self, f: u32) -> bool {
-        !self.is_constant(f) && !self.inits.contains_key(&f) && self.fns[f as usize].head.as_ref().is_some_and(|h| h.params.is_empty())
+        let fun = &self.fns[f as usize];
+        matches!(fun.kind, Kind::Ir) && !fun.host && !self.is_constant(f) && !self.inits.contains_key(&f)
+            && fun.head.as_ref().is_some_and(|h| h.params.is_empty() && (fun.native.is_some() || !h.is_extern()))
     }
 
     /// Release the use of constant `f`'s value `v` that [`Rt::constant`] gave.
