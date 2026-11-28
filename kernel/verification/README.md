@@ -24,6 +24,12 @@ Paper proofs and designs are idea pages in [`ideas/`](../../ideas):
 - [The kernel contract](../../ideas/kernel-contract.md): what each kernel operation must establish for a derivation to exist, the invariant on stored values and caches, the disciplines a kernel must enforce, and which checks they make removable.
 - [A set model for nested inductive blocks](../../ideas/nested-inductive-consistency.md): consistency for nested blocks, the positivity and universe conditions it needs, and what a kernel's declaration checks establish towards them.
 
+## Changes to the Rust kernel
+
+Every change under `kernel/` is decided by the proof's coordinator before it lands, in place of a general soundness review. The question is whether the change is compatible with the soundness argument: the operation obligations, the invariant on stored values and caches, and the disciplines of [the kernel contract](../../ideas/kernel-contract.md), with [the calculus boundary](../../ideas/calculus-boundary.md) for features translated by the kernel and the admission conditions of the two nested-inductive pages for declarations. A change is accepted when it keeps them, or when the argument and the Lean kernel can be adapted to cover it; then the adaptation is part of the change's cost and is scheduled with it. A change that needs a premise the argument cannot supply is declined, with the premise named.
+
+A request names the branch and its commits, what the change does, which kernel operations and caches it touches, and why the author believes each affected obligation still holds. Changes that cannot affect what the kernel accepts (diagnostics, the export reader's error messages, benchmarks, tests) say so and are accepted on that basis once confirmed.
+
 ## Working rules
 
 - The metalean copy here is the development: change it in place. Its `README.md` and licence stay.
