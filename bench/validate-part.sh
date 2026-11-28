@@ -67,13 +67,15 @@ declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/Com
 # on what earlier builds left in the page cache.
 # The projects' dependency sets are built over our own Lean core: a file build runs on the complete artifact toolchain set
 # of this checkout's LeapMeta (deps/leap/DIR, LEAP_TOOLCHAIN), which carries that core, with BIN's native library for it.
+# The checkout is the source tree elab/lean-meta is in: the performance parts' tree holds only binaries and a link to it.
 file_build() {
-  local bin=$1 p=$2 d=$3 name
+  local bin=$1 p=$2 d=$3 name src
   shift 3
-  name=$(python3 -B "$tree/bench/remote/leapmeta-key.py" dir "$(git -C "$tree" rev-parse HEAD)")
+  src=$(readlink -f "$tree/elab/lean-meta/../..")
+  name=$(python3 -B "$src/bench/remote/leapmeta-key.py" dir "$(git -C "$src" rev-parse HEAD)")
   [[ $name =~ ^[0-9a-f]{64}$ ]] && [ -s "$s/deps/leap/$name/format" ] ||
     { echo "build failed: no artifact toolchain set deps/leap/$name for this checkout" > "$d.log"; return 0; }
-  (cd "$tree/elab" && LEAP_TOOLCHAIN=$s/deps/leap/$name ./native.sh "$bin") > "$d.native.log" 2>&1 ||
+  LEAP_TOOLCHAIN=$s/deps/leap/$name "$src/elab/native.sh" "$bin" > "$d.native.log" 2>&1 ||
     { { echo "build failed: the native library did not build from deps/leap/$name"; cat "$d.native.log"; } > "$d.log"; return 0; }
   PEAK=$d.peak SAMPLER=$(dirname "$0")/cgroup-anon-peak.py XDG_RUNTIME_DIR=/run/user/$(id -u) \
     LEAP_TOOLCHAIN=$s/deps/leap/$name LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
