@@ -191,8 +191,8 @@ pub struct MetaHost<C: Core> {
     /// Frontend output written directly to the process, such as the profiler's listening address.
     console_to_process: bool,
     /// Native names as Lean objects (persistent), and the native names of persistent Lean names by address.
-    names: FxHashMap<u32, O>,
-    native_names: FxHashMap<usize, crate::name::Name>,
+    names: crate::shared::LaneMap<u32, O>,
+    native_names: crate::shared::LaneMap<usize, crate::name::Name>,
     /// The native names of the latest Lean names converted (`syntax::native_name`): persistent ones by address, others
     /// by Lean's cached hash.
     persistent_name_memo: Box<[(usize, crate::name::Name)]>,
@@ -1332,8 +1332,8 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         elab: lend::ElabSlot::empty(),
         stage0: STAGE0.get(),
         console_to_process: false,
-        names: FxHashMap::default(),
-        native_names: FxHashMap::default(),
+        names: Default::default(),
+        native_names: Default::default(),
         persistent_name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         ident_raws: vec![(0, std::ptr::null_mut()); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
@@ -2422,6 +2422,18 @@ pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
 }
 
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
+/// In a lane just forked from the zygote: the tables it interns names and terms into become read-only layers under
+/// fresh ones of its own (`Names`, `Exprs` and the meta layer's name maps), so that interning writes no page the lane
+/// shares with the zygote.
+pub fn layer_for_lane<C: Core>(e: &mut Elab<C>) {
+    e.m.st().names.layer_for_lane();
+    e.m.st().ex.layer_for_lane();
+    if let Some(mut meta) = Meta::<C>::enter(e) {
+        meta.rt.host.names.layer_for_lane();
+        meta.rt.host.native_names.layer_for_lane();
+    }
+}
+
 pub fn begin_learning() {
     INHERITED.with(|m| *m.borrow_mut() = file_mappings());
     if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() { meta.rt.begin_learning(); }

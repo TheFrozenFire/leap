@@ -446,6 +446,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         crate::instr::after_fork();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
         lean_rt::obj::after_fork();
+        crate::elab::lean_meta::layer_for_lane(&mut cx.e);
         crate::elab::lean_meta::begin_learning();
         startup = crate::instr::count_with_workers();
         startup_cycles = crate::instr::cycles_with_workers();

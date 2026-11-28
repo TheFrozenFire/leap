@@ -218,13 +218,18 @@ pub struct Names {
     nodes: MapVec<BNode>,
     /// Number of components of each name.
     depth: MapVec<u32>,
-    /// Names after the base.
+    /// Names after the base, and in a lane those after the zygote's (`zygote_map`).
     map: HashTable<Name>,
+    /// In a lane, the names after the base the zygote had when it forked the lane: read, never written, so the lane
+    /// does not copy the zygote's pages of the table ([`Names::layer_for_lane`]).
+    zygote_map: HashTable<Name>,
     /// Every symbol: symbol `i` is `sym_bytes[sym_end[i - 1]..sym_end[i]]`.
     sym_bytes: MapVec<u8>,
     sym_end: MapVec<u32>,
-    /// Symbols after the base.
+    /// Symbols after the base, and in a lane those after the zygote's (`zygote_str_map`).
     str_map: HashTable<u32>,
+    /// In a lane, the zygote's symbols after the base, read only.
+    zygote_str_map: HashTable<u32>,
     /// The names `of` made, by their dotted strings.
     of_map: FxHashMap<Box<str>, Name>,
     /// Lean computed hashes for the immutable names whose hash has been read.
@@ -274,6 +279,13 @@ impl Names {
     }
     pub fn len(&self) -> usize {
         self.nodes.len()
+    }
+    /// In a lane just forked from the zygote: the name and symbol tables the zygote filled become read-only layers
+    /// under fresh ones the lane adds to, so that its interning writes no page it shares with the zygote.
+    pub(crate) fn layer_for_lane(&mut self) {
+        assert!(self.zygote_map.is_empty() && self.zygote_str_map.is_empty(), "a lane forked from a lane");
+        self.zygote_map = std::mem::take(&mut self.map);
+        self.zygote_str_map = std::mem::take(&mut self.str_map);
     }
     pub(crate) fn publish(&self) -> PublishedNames {
         // SAFETY: names, symbol bytes and symbol ends are append-only.
@@ -338,8 +350,10 @@ impl Names {
     }
     pub fn sym(&mut self, s: &str) -> u32 {
         if let Some(id) = self.base_sym(s) { return id; }
+        let hash = rustc_hash::FxBuildHasher.hash_one(s);
+        if let Some(&id) = self.zygote_str_map.find(hash, |&id| self.sym_str(id) == s) { return id; }
         let key = |id| symbol(self.sym_bytes.as_slice(), self.sym_end.as_slice(), id);
-        let entry = self.str_map.entry(rustc_hash::FxBuildHasher.hash_one(s),
+        let entry = self.str_map.entry(hash,
             |&id| key(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(key(id)));
         *entry.or_insert_with(|| {
             let id = self.sym_end.len() as u32;
@@ -354,6 +368,7 @@ impl Names {
     pub fn mk(&mut self, pre: Name, p: Part) -> Name {
         let hash = part_hash(pre, p);
         if let Some(n) = self.base_find(pre, p, hash) { return n; }
+        if let Some(&n) = self.zygote_map.find(hash, |id| self.nodes[id.0 as usize].matches(pre, p)) { return n; }
         let entry = self.map.entry(hash, |id| self.nodes[id.0 as usize].matches(pre, p), |id| {
             let node = self.nodes[id.0 as usize];
             part_hash(Name(node.pre), node.part())
@@ -373,11 +388,16 @@ impl Names {
         self.find_part(pre, p, part_hash(pre, p))
     }
     fn find_part(&self, pre: Name, p: Part, hash: u64) -> Option<Name> {
-        self.base_find(pre, p, hash).or_else(|| self.map.find(hash, |id| self.nodes[id.0 as usize].matches(pre, p)).copied())
+        let matches = |id: &Name| self.nodes[id.0 as usize].matches(pre, p);
+        self.base_find(pre, p, hash)
+            .or_else(|| self.zygote_map.find(hash, matches).copied())
+            .or_else(|| self.map.find(hash, matches).copied())
     }
     pub fn find_str(&self, pre: Name, s: &str) -> Option<Name> {
         let symbol = self.base_sym(s).or_else(|| {
-            self.str_map.find(rustc_hash::FxBuildHasher.hash_one(s), |&id| self.sym_str(id) == s).copied()
+            let hash = rustc_hash::FxBuildHasher.hash_one(s);
+            let matches = |&id: &u32| self.sym_str(id) == s;
+            self.zygote_str_map.find(hash, matches).or_else(|| self.str_map.find(hash, matches)).copied()
         })?;
         self.find(pre, Part::Str(symbol))
     }
