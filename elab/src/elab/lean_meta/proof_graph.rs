@@ -11,6 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// A source graph held alive while its native term handles are remapped into a worker store.
 pub(super) struct BranchLeanGraph {
     roots: Vec<Obj>,
+    image_roots: FxHashSet<usize>,
     handles: Vec<(usize, bool)>,
     terms: BranchTerms,
     imported_functions: usize,
@@ -23,13 +24,19 @@ unsafe impl Send for BranchLeanGraph {}
 impl BranchLeanGraph {
     pub(super) fn capture<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[O], refused_functions: &FxHashSet<u32>) -> Result<Self, String> {
         let mut seen = FxHashSet::default();
+        let mut image_roots = FxHashSet::default();
         let mut pending: Vec<O> = roots.to_vec();
         let mut handles = Vec::new();
         let mut refusals = FxHashSet::default();
         let mut terms = TermRoots { names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
         while let Some(o) = pending.pop() {
-            // Persistent image objects are shared already and cannot contain a runtime-local handle.
-            if o.is_null() || is_scalar(o) || unsafe { ref_count(o) == 0 } || !seen.insert(o as usize) { continue; }
+            if o.is_null() || is_scalar(o) { continue; }
+            // Image objects are shared by both runtimes. A persistent heap object can still hold a source-runtime handle.
+            if unsafe { ref_count(o) == 0 } && rt.host.hs.immutable_image_contains(&rt.host.im, o) {
+                image_roots.insert(o as usize);
+                continue;
+            }
+            if !seen.insert(o as usize) { continue; }
             unsafe {
                 match tag(o) {
                     t if t <= MAX_CTOR_TAG || t == ARRAY || t == CLOSURE => {
@@ -74,7 +81,7 @@ impl BranchLeanGraph {
             mark_mt(o);
             unsafe { Obj::from_raw(o) }
         }).collect();
-        Ok(Self { roots, handles, terms, imported_functions: rt.imported_function_count() })
+        Ok(Self { roots, image_roots, handles, terms, imported_functions: rt.imported_function_count() })
     }
 
     /// The caller owns the returned values. Every source handle is replaced before they enter a worker state map.
@@ -96,16 +103,17 @@ impl BranchLeanGraph {
         }
         assert!(exprs.next().is_none() && levels.next().is_none());
         let mut memo = FxHashMap::default();
-        self.roots.iter().map(|root| remap(root.borrow().raw(), &replacements, function_ids, self.imported_functions, &mut memo)).collect()
+        self.roots.iter().map(|root| remap(root.borrow().raw(), &self.image_roots, &replacements,
+            function_ids, self.imported_functions, &mut memo)).collect()
     }
 }
 
-fn remap(root: O, replacements: &FxHashMap<usize, O>, function_ids: &FxHashMap<u32, u32>, imported: usize,
+fn remap(root: O, image_roots: &FxHashSet<usize>, replacements: &FxHashMap<usize, O>, function_ids: &FxHashMap<u32, u32>, imported: usize,
     memo: &mut FxHashMap<usize, Obj>) -> Obj {
-    if root.is_null() || is_scalar(root) || unsafe { ref_count(root) == 0 } { return unsafe { Obj::from_raw(root) }; }
+    if root.is_null() || is_scalar(root) || image_roots.contains(&(root as usize)) { return unsafe { Obj::from_raw(root) }; }
     let mut pending = vec![(root, false)];
     while let Some((o, ready)) = pending.pop() {
-        if o.is_null() || is_scalar(o) || unsafe { ref_count(o) == 0 } || memo.contains_key(&(o as usize)) { continue; }
+        if o.is_null() || is_scalar(o) || image_roots.contains(&(o as usize)) || memo.contains_key(&(o as usize)) { continue; }
         if let Some(&new) = replacements.get(&(o as usize)) {
             inc(new);
             memo.insert(o as usize, unsafe { Obj::from_raw(new) });
@@ -123,7 +131,7 @@ fn remap(root: O, replacements: &FxHashMap<usize, O>, function_ids: &FxHashMap<u
         let changed = children.iter().any(|&child| !is_scalar(child) && !child.is_null()
             && memo.get(&(child as usize)).is_some_and(|new| new.borrow().raw() != child))
             || unsafe { tag(o) == CLOSURE && function_ids.get(&(closure_fun(o) as u32)).is_some_and(|&fid| fid as usize != closure_fun(o)) };
-        let out = if changed { unsafe { copy_with_children(o, &children, function_ids, imported, memo) } }
+        let out = if changed { unsafe { copy_with_children(o, &children, image_roots, function_ids, imported, memo) } }
             else { inc(o); unsafe { Obj::from_raw(o) } };
         memo.insert(o as usize, out);
     }
@@ -134,10 +142,10 @@ unsafe fn children_of_immutable(o: O, out: &mut Vec<O>) {
     unsafe { children(o, out); }
 }
 
-unsafe fn copy_with_children(o: O, fields: &[O], function_ids: &FxHashMap<u32, u32>, imported: usize,
+unsafe fn copy_with_children(o: O, fields: &[O], image_roots: &FxHashSet<usize>, function_ids: &FxHashMap<u32, u32>, imported: usize,
     memo: &FxHashMap<usize, Obj>) -> Obj {
     let mapped = |old: O| -> O {
-        if old.is_null() || is_scalar(old) || unsafe { ref_count(old) == 0 } { old }
+        if old.is_null() || is_scalar(old) || image_roots.contains(&(old as usize)) { old }
         else { memo.get(&(old as usize)).expect("mapped child").borrow().raw() }
     };
     unsafe {
@@ -184,12 +192,12 @@ mod tests {
         let mut replacements = FxHashMap::default();
         replacements.insert(old.borrow().raw() as usize, replacement.borrow().raw());
         let mut memo = FxHashMap::default();
-        let copied = remap(root.borrow().raw(), &replacements, &FxHashMap::default(), 0, &mut memo);
+        let copied = remap(root.borrow().raw(), &FxHashSet::default(), &replacements, &FxHashMap::default(), 0, &mut memo);
         assert_ne!(copied.borrow().raw(), root.borrow().raw());
         assert_eq!(copied.borrow().field(0).raw(), replacement.borrow().raw());
         assert_eq!(copied.borrow().field(1).raw(), replacement.borrow().raw());
         assert_eq!(root.borrow().field(0).raw(), old.borrow().raw());
-        let unchanged = remap(root.borrow().raw(), &FxHashMap::default(), &FxHashMap::default(), 0, &mut FxHashMap::default());
+        let unchanged = remap(root.borrow().raw(), &FxHashSet::default(), &FxHashMap::default(), &FxHashMap::default(), 0, &mut FxHashMap::default());
         assert_eq!(unchanged.borrow().raw(), root.borrow().raw());
     }
 
@@ -198,7 +206,7 @@ mod tests {
         let source = Obj::closure(99, 0);
         let mut functions = FxHashMap::default();
         functions.insert(99, 121);
-        let copied = remap(source.borrow().raw(), &FxHashMap::default(), &functions, 10, &mut FxHashMap::default());
+        let copied = remap(source.borrow().raw(), &FxHashSet::default(), &FxHashMap::default(), &functions, 10, &mut FxHashMap::default());
         assert_eq!(unsafe { closure_fun(source.borrow().raw()) }, 99);
         assert_eq!(unsafe { closure_fun(copied.borrow().raw()) }, 121);
         assert_ne!(source.borrow().raw(), copied.borrow().raw());
@@ -212,7 +220,7 @@ mod tests {
         let root = Obj::ctor(0, [imported.clone(), old.clone()], 0);
         let replacement = Obj::string("worker");
         let replacements = FxHashMap::from_iter([(old.borrow().raw() as usize, replacement.borrow().raw())]);
-        let copied = remap(root.borrow().raw(), &replacements, &FxHashMap::default(), 0, &mut FxHashMap::default());
+        let copied = remap(root.borrow().raw(), &FxHashSet::default(), &replacements, &FxHashMap::default(), 0, &mut FxHashMap::default());
         assert_eq!(copied.borrow().field(0).raw(), imported.borrow().raw());
         assert_eq!(copied.borrow().field(1).raw(), replacement.borrow().raw());
     }

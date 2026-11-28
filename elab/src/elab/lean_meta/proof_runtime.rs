@@ -145,7 +145,14 @@ mod tests {
                     let packet = super::super::proof_graph::BranchLeanGraph::capture(
                         &mut layer.rt, &[root.borrow().raw()], &rustc_hash::FxHashSet::default(),
                     ).unwrap();
-                    (packet, address)
+                    let lasting_handle = super::super::handles::expr(&mut layer.rt.host, ty);
+                    let lasting = lean_rt::obj::Obj::ctor(0, [lasting_handle], 0);
+                    lean_rt::obj::mark_persistent(lasting.borrow().raw());
+                    let lasting_address = lasting.borrow().field(0).raw() as usize;
+                    let lasting_packet = super::super::proof_graph::BranchLeanGraph::capture(
+                        &mut layer.rt, &[lasting.borrow().raw()], &rustc_hash::FxHashSet::default(),
+                    ).unwrap();
+                    (packet, address, lasting_packet, lasting_address)
                 };
                 let runtime = ProofRuntime::capture(&mut main).unwrap();
                 let worker =
@@ -157,14 +164,19 @@ mod tests {
                         let roots = packet.replay(&mut e.m);
                         assert_eq!(e.m.st.names.display(roots.names[0]), "proof.worker.local");
                         assert_eq!(e.m.massign[goal_id as usize], Some(e.m.st.fvar(fvar_id)));
-                        let (graph, source_handle) = graph;
+                        let (graph, source_handle, lasting_graph, lasting_handle) = graph;
                         let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
                         let copied = graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
                         let child = copied[0].borrow().field(0);
                         assert_ne!(child.raw() as usize, source_handle);
                         let (_, copied_id) = super::super::handles::handle_id(child).unwrap();
+                        let lasting = lasting_graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
+                        let lasting_child = lasting[0].borrow().field(0);
+                        assert_ne!(lasting_child.raw() as usize, lasting_handle);
+                        let (_, lasting_id) = super::super::handles::handle_id(lasting_child).unwrap();
                         drop(layer);
                         assert_eq!(e.m.st.get(crate::expr::Expr(copied_id)), E::MVar(goal_id));
+                        assert!(matches!(e.m.st.get(crate::expr::Expr(lasting_id)), E::Const(_, _)));
                         BranchTerms::capture(&e.m.st, &roots)
                     })
                     .unwrap()
