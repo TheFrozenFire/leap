@@ -143,7 +143,6 @@ impl Meta {
         // Raw inductive blocks take addDecl’s synchronous path and retain their kernel form in the export.
         let mut checked = kernel.inductive(&mut self.st, block)?;
         self.name_inductive_recursors(&mut checked)?;
-        let start = self.env.len();
         for c in checked {
             let kernel_only = nested == NestedRecursors::Kernel && matches!(c.kind, Kind::Rec { .. })
                 && !block.iter().any(|decl| matches!(decl.kind, Kind::Induct { .. })
@@ -154,7 +153,6 @@ impl Meta {
                 self.env.mark_kernel_only(i);
             }
         }
-        self.kernel.as_mut().expect("an inductive checked by the kernel").published_inductive(&self.env, start);
         self.kernel_pending.clear();
         Ok(())
     }
@@ -198,6 +196,9 @@ impl Meta {
             modules.push_const(m, i, &c, export);
         }
         self.branch_take_up(c.name);
+        if let Some(kernel) = &mut self.kernel {
+            kernel.published(&self.env, i);
+        }
     }
     /// `c`, the module's checked constant of its name, in place of the installation the module's elaboration had
     /// (a refused declaration's preliminary constant): the modules after it see `c`.

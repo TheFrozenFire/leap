@@ -1596,14 +1596,20 @@ impl<C: Core> Meta<C> {
             ematch: Some(grind::EMatchFunctions::resolve(&mut rt)),
             grind_simprocs: Some(grind::SimprocFunctions::resolve(&mut rt)),
         };
-        // `IO.appPath` locates toolchain programs such as `cadical` beside the executable.
-        rt.io.app_path = path
-            .split(':')
-            .map(std::path::Path::new)
-            .filter_map(|d| d.parent().and_then(|p| p.parent()).map(|p| p.join("bin/lean")))
-            .find(|p| p.exists())
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|| std::env::current_exe().expect("the toolchain executable").display().to_string());
+        // `IO.appPath` locates toolchain programs such as `cadical` beside the executable: on a complete toolchain set
+        // (no search path, `LEAP_TOOLCHAIN`), the set's `bin/lean`, beside its `bin/cadical`, as stock's installation
+        // has them; on a search path, the installation it names.
+        rt.io.app_path = if path.is_empty() {
+            let set = std::env::var_os("LEAP_TOOLCHAIN").expect("the complete toolchain set");
+            std::path::Path::new(&set).join("bin/lean").display().to_string()
+        } else {
+            path.split(':')
+                .map(std::path::Path::new)
+                .filter_map(|d| d.parent().and_then(|p| p.parent()).map(|p| p.join("bin/lean")))
+                .find(|p| p.exists())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| std::env::current_exe().expect("the toolchain executable").display().to_string())
+        };
         if run_initializers {
             // A running program runs the initializers of the images it imports; the regular ones of the others wait
             // for an import at run time, and their builtin ones never run, as an executable's unlinked modules' do not.
@@ -4943,13 +4949,18 @@ impl<C: Core> Elab<C> {
 
     /// The entries `recordExtraModUseFromDecl decl isMeta` makes under the current exporting view, memoized.
     fn extra_mod_uses_entries(&mut self, decl: crate::name::Name, is_meta: bool) -> R<std::rc::Rc<[(crate::name::Name, bool, bool)]>> {
-        let key = (self.module, decl, is_meta, self.exporting());
+        let key = (self.module, decl, is_meta, self.records_exporting());
         if let Some(es) = self.extra_mod_uses_of.get(&key) {
             return Ok(es.clone());
         }
         let es: std::rc::Rc<[_]> = self.extra_mod_uses_of_decl(decl, is_meta, key.3)?.into();
         self.extra_mod_uses_of.insert(key, es.clone());
         Ok(es)
+    }
+
+    /// Lean's `env.isExporting`, which records take: only a `module` file's `setExporting` changes it from `false`.
+    fn records_exporting(&self) -> bool {
+        self.module_file && self.exporting()
     }
 
     /// Whether `record_extra_mod_use_from_decl decl is_meta` would add an entry the module does not have.
@@ -4966,7 +4977,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `recordExtraModUse module isMeta` under the current exporting view: none for the current module.
     pub(in crate::elab) fn record_extra_mod_use(&mut self, module: crate::name::Name, is_meta: bool) -> R<()> {
         if module != self.module {
-            let exported = self.exporting();
+            let exported = self.records_exporting();
             self.record_extra_mod_use_core(module, exported, is_meta, None)?;
         }
         Ok(())

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# `leap build` of a root package with a local dependency, both configured by `lakefile.lean`, from a fresh copy (no
+# Lake configuration cache, sources the user cache has not seen), then `leap exe smoke`, on the checkout's own
+# toolchain set (`deps/leap/NAME`, NAME what `leapmeta-key.py dir HEAD` names): it passes when both succeed and the
+# program prints `smoke 42`.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+scratch=${SCRATCH:-$HOME/code/leap-scratch}
+leap=$repo/elab/target/release/leap-elab
+name=$(cd "$repo" && python3 -B bench/remote/leapmeta-key.py dir HEAD)
+[[ $name =~ ^[0-9a-f]{64}$ ]] || { echo "leapmeta-key.py dir HEAD: not a set name: $name" >&2; exit 2; }
+base=$HOME/.cache/leap/toolchains/leanprover--lean4---v4.35.0
+mkdir -p "$(dirname "$base")"
+ln -s "$scratch/deps/leap/$name" "$base.$$" && mv -T "$base.$$" "$base"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -r "$here/root" "$here/dep" "$work/"
+# Sources of this run alone: every module is built, none taken from the user cache.
+for f in "$work"/dep/Dep.lean "$work"/root/Root.lean "$work"/root/Main.lean; do echo "-- run $$ $(date +%s%N)" >> "$f"; done
+cd "$work/root"
+unset LEAN_PATH LEAP_LEAN_PATH
+(exec -a leap "$leap" build) || { echo "leap-build smoke: leap build failed" >&2; exit 1; }
+out=$( (exec -a leap "$leap" exe smoke) ) || { echo "leap-build smoke: leap exe smoke failed" >&2; exit 1; }
+[ "$out" = "smoke 42" ] || { echo "leap-build smoke: leap exe smoke printed '$out', not 'smoke 42'" >&2; exit 1; }
+echo "leap-build smoke: pass"

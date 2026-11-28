@@ -981,6 +981,12 @@ opaque eqnsEntries (env : Environment) (i : ModuleIdx) : Array (Name × Array Na
 def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit := do
   for (decl, thms) in eqnsEntries env i do
     o.emit [("eqns", nameToJson decl), ("thms", Json.arr (thms.map nameToJson))]
+  -- The module's additional import dependencies (`extraModUses`), which its private data level holds.
+  for e in getExtraModUses env i do
+    o.emit [("extraModUse", nameToJson e.module), ("exported", toJson e.isExported), ("meta", toJson e.isMeta)]
+  -- The attributes the module gave other modules' declarations (`indirectModUseExt`).
+  for e in getIndirectModUses env i do
+    o.emit [("indirectModUse", nameToJson e.declName), ("kind", Json.str e.kind)]
   -- A declaration's source ranges (`addDeclarationRanges`): line, column and UTF-16 column of the start and the end.
   let rangeJson (r : DeclarationRange) : Json :=
     toJson [r.pos.line, r.pos.column, r.charUtf16, r.endPos.line, r.endPos.column, r.endCharUtf16]

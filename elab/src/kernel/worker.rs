@@ -328,13 +328,14 @@ impl BuildKernel {
         }
     }
 
-    /// The accepted inductive block has been installed in the native index.
-    pub(crate) fn published_inductive(&mut self, env: &Env, start: usize) {
+    /// Bind a checked declaration to the installation its publisher just added.
+    pub(crate) fn published(&mut self, env: &Env, index: usize) {
         if let Self::Background(w) = self {
-            for index in start..env.len() {
-                let name = env.name_at(index);
-                w.kept.unresolved.retain(|(n, _)| *n != name);
+            let name = env.name_at(index);
+            if let Some(candidate) = w.kept.unresolved.iter().position(|&(n, _)| n == name) {
+                w.kept.unresolved.swap_remove(candidate);
                 w.kept.confirm_in_layer(name, Confirmed::At(index));
+                w.revision = Some(env.revision());
             }
         }
     }
@@ -378,7 +379,7 @@ impl BuildKernel {
             Self::Background(w) => {
                 let i = env.index_of(n).expect("an installed constant");
                 w.kept.held.insert(i, replacement);
-                if w.kept.fallbacks.contains_key(&i) && w.kept.confirmed.contains(&Confirmed::At(i)) {
+                if w.kept.confirmed.contains(&Confirmed::At(i)) {
                     w.kept.confirm_in_layer(n, Confirmed::Held(i));
                 }
             }
@@ -539,6 +540,7 @@ impl BuildKernel {
                 w.done()?;
                 w.kept.begin_module();
                 w.branch = None;
+                w.revision = None;
                 Ok(())
             }
             #[cfg(test)]
@@ -632,6 +634,8 @@ pub struct Worker {
     deferred_failure: Option<String>,
     kept: Kept,
     branch: Option<crate::meta::BranchView>,
+    /// The native constant index selected for the worker's tentative layers.
+    revision: Option<usize>,
     /// The declarations the kernel refused in submitted batches, with their replacements, for the elaborator.
     refused: Vec<Refusal>,
     /// The structured exception of the last refusal.
@@ -704,26 +708,30 @@ impl Worker {
 
     fn select_branch(&mut self, env: &Env, branch: Option<&crate::meta::BranchView>) {
         let branch = branch.filter(|v| !v.is_empty());
-        if match (&self.branch, branch) {
+        let same_overlay = match (&self.branch, branch) {
             (Some(previous), Some(next)) => std::sync::Arc::ptr_eq(previous, next) || previous == next,
             (None, None) => true,
             _ => false,
-        } {
+        };
+        if same_overlay && self.revision == Some(env.revision()) {
             return;
         }
-        let previous = self.branch.as_ref();
+        let mut changed = self.revision.map_or_else(Vec::new, |revision| env.unselected_since(revision));
+        if !same_overlay {
+            let previous = self.branch.as_ref();
+            let names = previous.into_iter().flat_map(|v| v.keys()).chain(branch.into_iter().flat_map(|v| v.keys()));
+            changed.extend(names.copied().filter(|n| previous.and_then(|v| v.get(n)) != branch.and_then(|v| v.get(n))));
+        }
         let selected = Declarations::branch(env, branch);
-        let changed: Vec<_> = previous.into_iter().flat_map(|v| v.keys())
-            .chain(branch.into_iter().flat_map(|v| v.keys()))
-            .copied()
-            .filter(|n| previous.and_then(|v| v.get(n)) != branch.and_then(|v| v.get(n)))
-            .filter(|&n| selected.index_of(n).is_none_or(|i| {
-                !self.kept.confirmed.contains(&Confirmed::At(i)) && !self.kept.confirmed.contains(&Confirmed::Held(i))
-            }))
-            .collect();
-        let retracted = self.retract(env, &changed);
-        self.kept.parked.extend(retracted);
+        changed.retain(|&n| selected.index_of(n).is_none_or(|i| {
+            !self.kept.confirmed.contains(&Confirmed::At(i)) && !self.kept.confirmed.contains(&Confirmed::Held(i))
+        }));
+        if !changed.is_empty() {
+            let retracted = self.retract(env, &changed);
+            self.kept.parked.extend(retracted);
+        }
         self.branch = branch.cloned();
+        self.revision = Some(env.revision());
     }
 
     /// The constants the kernel holds instead of the installations among `cs` (`BuildKernel::hold`).
@@ -771,7 +779,7 @@ impl Worker {
     fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>) -> Result<BuildKernel, String> {
         let mut worker = Worker {
             output: BufReader::new(output), input: BufWriter::new(input), child, pending: None, deferred_failure: None,
-            kept: Kept::default(), branch: None, report: None, refused: Vec::new(), refused_before: Default::default(),
+            kept: Kept::default(), branch: None, revision: None, report: None, refused: Vec::new(), refused_before: Default::default(),
         };
         worker.read_done()??;
         Ok(BuildKernel::Background(worker))
@@ -1045,8 +1053,10 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     // The cycle counter starts with the worker.
     crate::instr::cycles_with_threads();
     let mut start = crate::instr::count_with_threads();
-    // Every module the build imports arrives as a section, its dependencies' as their bootstrap sections.
-    let mut kernel = Kernel::empty(std::num::NonZeroUsize::MIN);
+    // Every module the build imports arrives as a section, its dependencies' as their bootstrap sections. The process
+    // ends with the worker, so the kernel is never dropped: dropping it only writes the pages a forked worker shares
+    // with the one it was forked from, copying them to free them.
+    let mut kernel = std::mem::ManuallyDrop::new(Kernel::empty(std::num::NonZeroUsize::MIN));
     // Retain declarations and handles beside the elaborator, without bootstrap value caches or freed pages.
     kernel.input.flush().map_err(|e| e.to_string())?;
     release_checking_memory(&mut kernel)?;
@@ -1056,6 +1066,7 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
         match fork_worker(&name)? {
             // The forked worker serves its client from the kernel as it was, its counters from zero.
             Forked::Child(stream) => {
+                FORKED.store(true, std::sync::atomic::Ordering::Relaxed);
                 crate::instr::cycles_with_threads();
                 start = crate::instr::count_with_threads();
                 input = Box::new(BufReader::new(stream.try_clone().map_err(|e| e.to_string())?));
@@ -1065,9 +1076,13 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
             Forked::Parent(pid) => send(&mut output, &done(start, Ok(pid.to_le_bytes().to_vec())))?,
         }
     }
-    drop(kernel);
     send(&mut output, &done(start, Ok(Vec::new())))
 }
+
+/// Whether this worker is one a worker forked for a client (`Request::Fork`): it serves that client's process and ends
+/// with it, so freeing its checking memory at a module's end only copies the pages it shares with the worker it was
+/// forked from.
+static FORKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 enum Forked {
     /// In the forked worker: its client's connection.
@@ -1419,7 +1434,7 @@ impl ModuleTransaction {
     fn commit(&mut self, kernel: &mut Kernel, provenance: Provenance) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
         let (module, checkpoint, _) = self.0.take().expect("active module");
         let section = module.with_kernel(|m| kernel.input.commit_module_artifact(checkpoint, m, provenance.kernel())).map_err(|e| e.to_string())?;
-        release_checking_memory(kernel)?;
+        if !FORKED.load(std::sync::atomic::Ordering::Relaxed) { release_checking_memory(kernel)?; }
         Ok((section.hash, section.bytes))
     }
     fn rollback(&mut self, kernel: &mut Kernel) -> Result<(), String> {
