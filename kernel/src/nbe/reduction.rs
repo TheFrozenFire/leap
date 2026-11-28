@@ -56,16 +56,17 @@ struct ReductionCheckpoint {
     neus: NeuIndex,
     heads: Table<V>,
     vars: Table<V>,
-    sorts: FxHashMap<Level, V>,
+    sorts: Table<V>,
     extended: EnvIndex,
-    subst_ids: FxHashMap<(Name, List), u32>,
+    subst_ids: Table<u32>,
     local_ids: FxHashMap<(u32, u32, Expr, Option<Expr>), V>,
     literals: FxHashMap<Expr, V>,
-    subst_levels: FxHashMap<(u32, Level), Level>,
-    subst_lists: FxHashMap<(u32, List), List>,
+    subst_levels: Table<Level>,
+    subst_lists: Table<List>,
     eval: Table<V>,
     consts: Table<V>,
     const_infer: Table<(V, List, u32)>,
+    const_subst_lists: Table<List>,
     const_types: FxHashMap<(Name, List), V>,
     unfolded: FxHashMap<(Name, List), V>,
     rules: FxHashMap<(Name, Expr, u32), V>,
@@ -103,6 +104,8 @@ impl ReductionCheckpoint {
             complete_envs,
             sparse_bytes,
             lists: _,
+            list1: _,
+            list2: _,
             list_ids: _,
             nats,
             nat_ids,
@@ -125,6 +128,7 @@ impl ReductionCheckpoint {
             consts,
             const_infer,
             const_lists: _,
+            const_subst_lists,
             const_types,
             unfolded,
             rules,
@@ -173,6 +177,7 @@ impl ReductionCheckpoint {
             eval: eval.clone(),
             consts: consts.clone(),
             const_infer: const_infer.clone(),
+            const_subst_lists: const_subst_lists.clone(),
             const_types: const_types.clone(),
             unfolded: unfolded.clone(),
             rules: rules.clone(),
@@ -244,6 +249,7 @@ impl ReductionCheckpoint {
         s.eval = self.eval;
         s.consts = self.consts;
         s.const_infer = self.const_infer;
+        s.const_subst_lists = self.const_subst_lists;
         s.const_types = self.const_types;
         s.unfolded = self.unfolded;
         s.rules = self.rules;
@@ -336,8 +342,7 @@ impl Engine<'_> {
         assert!(s.level_eqs.keys().all(|&(a, b)| level(a) && level(b)));
         assert!(
             s.imported
-                .iter()
-                .all(|(&a, &b)| (a as usize) < terms.1 && level(b))
+                .all_entries(|_, a, b| (a as usize) < terms.1 && level(b))
         );
         assert!(s.lists.iter().all(|ls| ls.iter().copied().all(level)));
         assert!(
@@ -345,7 +350,11 @@ impl Engine<'_> {
                 .iter()
                 .all(|(ls, &l)| list(l) && ls == &s.lists[l.0 as usize])
         );
-        assert!(s.const_lists.iter().all(|(&e, &l)| expr(e) && list(l)));
+        assert!(s.const_lists.all_entries(|_, e, l| expr(e) && list(l)));
+        assert!(
+            s.const_subst_lists
+                .all_entries(|k, e, l| subst(k) && expr(e) && list(l))
+        );
         assert!(
             self.locals
                 .iter()
@@ -375,8 +384,8 @@ impl Engine<'_> {
         );
         assert!(s.heads.all_entries(|_, l, v| list(List(l)) && value(v)));
         assert!(s.vars.all_entries(|_, t, v| value(V(t)) && value(v)));
-        assert!(s.sorts.iter().all(|(&l, &v)| level(l) && value(v)));
-        assert!(s.subst_ids.iter().all(|(&(_, l), &k)| list(l) && subst(k)));
+        assert!(s.sorts.all_entries(|_, l, v| level(l) && value(v)));
+        assert!(s.subst_ids.all_entries(|_, l, k| list(List(l)) && subst(k)));
         assert!(
             s.local_ids
                 .iter()
@@ -385,13 +394,11 @@ impl Engine<'_> {
         assert!(s.literals.iter().all(|(&e, &v)| expr(e) && value(v)));
         assert!(
             s.subst_levels
-                .iter()
-                .all(|(&(k, l), &r)| subst(k) && level(l) && level(r))
+                .all_entries(|k, l, r| subst(k) && level(l) && level(r))
         );
         assert!(
             s.subst_lists
-                .iter()
-                .all(|(&(k, l), &r)| subst(k) && list(l) && list(r))
+                .all_entries(|k, l, r| subst(k) && list(List(l)) && list(r))
         );
         assert!(
             s.consts
@@ -634,15 +641,15 @@ mod tests {
         let syntax = en.t.checkpoint();
         let suffix = en.s.vals.len();
         let initial_neus = en.s.neus.len();
-        assert!(!en.s.const_lists.contains_key(&head));
+        assert!(en.s.const_lists.get(u64::from(head)).is_none());
         en.in_whnf = true;
         assert_eq!(en.scoped_whnf(input).ok(), Some(output));
         en.in_whnf = false;
         assert_eq!(en.t.checkpoint(), syntax);
         assert_eq!(en.locals[local as usize].1, Some(body));
         assert_eq!(en.s.neus.len(), initial_neus);
-        let list = en.s.const_lists[&head];
-        let level = en.s.imported[&one];
+        let list = en.s.const_lists.get(u64::from(head)).unwrap();
+        let level = en.s.imported.get(u64::from(one)).unwrap();
         assert_eq!(en.view().levels(list), &[level]);
         assert!(en.s.heads.get(pack(f, list.0)).is_none());
         assert!(en.s.eval.get(pack(ROOT.0, application)).is_none());

@@ -332,7 +332,7 @@ pub struct Store {
     /// Whether two levels are equivalent, by ordered pair.
     level_eqs: FxHashMap<(Level, Level), bool>,
     /// Levels imported from frozen term storage.
-    imported: FxHashMap<Level, Level>,
+    imported: Table<Level>,
     vals: Vec<Slot>,
     spines: Vec<Spine>,
     spine_args: Vec<V>,
@@ -353,6 +353,8 @@ pub struct Store {
     /// Variable and value vector payloads owned by the sparse-key caches.
     sparse_bytes: usize,
     lists: Vec<Box<[Level]>>,
+    list1: Table<List>,
+    list2: Table<List>,
     list_ids: FxHashMap<Box<[Level]>, List>,
     nats: Vec<Arc<BigUint>>,
     nat_ids: FxHashMap<Arc<BigUint>, V>,
@@ -364,19 +366,19 @@ pub struct Store {
     vars: Table<V>,
     /// Direct-mapped Pi instantiation cache `(pi_v, arg_v) -> codomain_v`.
     insts: Lossy<V, 16>,
-    sorts: FxHashMap<Level, V>,
+    sorts: Table<V>,
     /// Cached `Val::Sort(0)` (`Prop`) value ID, or `UNUSED` until created.
     prop_val: V,
     extended: EnvIndex,
-    subst_ids: FxHashMap<(Name, List), u32>,
+    subst_ids: Table<u32>,
     /// Locals by local context, index, type and value.
     local_ids: FxHashMap<(u32, u32, Expr, Option<Expr>), V>,
     /// The local context in force: locals of different contexts are
     /// different values, whatever their indices.
     context: u32,
     literals: FxHashMap<Expr, V>,
-    subst_levels: FxHashMap<(u32, Level), Level>,
-    subst_lists: FxHashMap<(u32, List), List>,
+    subst_levels: Table<Level>,
+    subst_lists: Table<List>,
     eval: Table<V>,
     /// The value of each constant or sort term under each universe
     /// substitution.
@@ -386,7 +388,10 @@ pub struct Store {
     /// none).
     const_infer: Table<(V, List, u32)>,
     /// The universe argument list of each constant term.
-    const_lists: FxHashMap<Expr, List>,
+    const_lists: Table<List>,
+    /// The substituted universe argument list of each constant term under each
+    /// universe substitution.
+    const_subst_lists: Table<List>,
     const_types: FxHashMap<(Name, List), V>,
     unfolded: FxHashMap<(Name, List), V>,
     /// Evaluated recursor rule right-hand sides, by recursor, rule and
@@ -428,6 +433,8 @@ impl Default for Store {
             complete_envs: Default::default(),
             sparse_bytes: 0,
             lists: Default::default(),
+            list1: Default::default(),
+            list2: Default::default(),
             list_ids: Default::default(),
             nats: Default::default(),
             nat_ids: Default::default(),
@@ -450,6 +457,7 @@ impl Default for Store {
             consts: Default::default(),
             const_infer: Default::default(),
             const_lists: Default::default(),
+            const_subst_lists: Default::default(),
             const_types: Default::default(),
             unfolded: Default::default(),
             rules: Default::default(),
@@ -493,6 +501,8 @@ impl Store {
             complete_envs,
             sparse_bytes,
             lists,
+            list1,
+            list2,
             list_ids,
             nats,
             nat_ids,
@@ -515,6 +525,7 @@ impl Store {
             consts,
             const_infer,
             const_lists,
+            const_subst_lists,
             const_types,
             unfolded,
             rules,
@@ -547,6 +558,8 @@ impl Store {
         complete_envs.clear();
         *sparse_bytes = 0;
         lists.clear();
+        list1.clear();
+        list2.clear();
         list_ids.clear();
         nats.clear();
         nat_ids.clear();
@@ -569,6 +582,7 @@ impl Store {
         consts.clear();
         const_infer.clear();
         const_lists.clear();
+        const_subst_lists.clear();
         const_types.clear();
         unfolded.clear();
         rules.clear();
@@ -1375,23 +1389,49 @@ impl<'a> Engine<'a> {
     }
 
     fn list(&mut self, levels: &[Level]) -> List {
-        if let Some(&l) = self.s.list_ids.get(levels) {
-            return l;
+        match levels {
+            [] => List(0),
+            &[a] => {
+                let key = u64::from(a);
+                if let Some(l) = self.s.list1.get(key) {
+                    return l;
+                }
+                let l = List(id(self.s.lists.len()));
+                self.s.lists.push(levels.into());
+                self.s.list1.insert(key, l);
+                l
+            }
+            &[a, b] => {
+                let key = pack(a, b);
+                if let Some(l) = self.s.list2.get(key) {
+                    return l;
+                }
+                let l = List(id(self.s.lists.len()));
+                self.s.lists.push(levels.into());
+                self.s.list2.insert(key, l);
+                l
+            }
+            _ => {
+                if let Some(&l) = self.s.list_ids.get(levels) {
+                    return l;
+                }
+                let l = List(id(self.s.lists.len()));
+                self.s.lists.push(levels.into());
+                self.s.list_ids.insert(levels.into(), l);
+                l
+            }
         }
-        let l = List(id(self.s.lists.len()));
-        self.s.lists.push(levels.into());
-        self.s.list_ids.insert(levels.into(), l);
-        l
     }
 
     // ------------------------------------------------------------ values
 
     fn sort(&mut self, l: Level) -> V {
-        if let Some(&v) = self.s.sorts.get(&l) {
+        let key = u64::from(l);
+        if let Some(v) = self.s.sorts.get(key) {
             return v;
         }
         let v = self.push(Val::Sort(l));
-        self.s.sorts.insert(l, v);
+        self.s.sorts.insert(key, v);
         v
     }
 
@@ -1911,7 +1951,8 @@ impl<'a> Engine<'a> {
         if self.view().identity_levels(&d.params, levels) {
             return Ok(ROOT);
         }
-        if let Some(&s) = self.s.subst_ids.get(&(n, levels)) {
+        let key = pack(n, levels.0);
+        if let Some(s) = self.s.subst_ids.get(key) {
             return Ok(self.s.substs[s as usize].root);
         }
         let s = id(self.s.substs.len());
@@ -1931,7 +1972,7 @@ impl<'a> Engine<'a> {
             levels,
             root,
         });
-        self.s.subst_ids.insert((n, levels), s);
+        self.s.subst_ids.insert(key, s);
         Ok(root)
     }
 
@@ -1940,18 +1981,18 @@ impl<'a> Engine<'a> {
         if s == NONE {
             return l;
         }
-        if let Some(&r) = self.s.subst_levels.get(&(s, l)) {
+        let key = pack(s, l);
+        if let Some(r) = self.s.subst_levels.get(key) {
             return r;
         }
         let subst = &self.s.substs[s as usize];
-        let params = subst.params.clone();
-        let levels: Vec<Level> = self.view().levels(subst.levels).to_vec();
-        let r = if params.len() == levels.len() {
-            self.s.u.subst_level(l, &params, &levels)
+        let levels = &self.s.lists[subst.levels.0 as usize];
+        let r = if subst.params.len() == levels.len() {
+            self.s.u.subst_level(l, &subst.params, levels)
         } else {
             l
         };
-        self.s.subst_levels.insert((s, l), r);
+        self.s.subst_levels.insert(key, r);
         r
     }
 
@@ -1960,22 +2001,25 @@ impl<'a> Engine<'a> {
         if s == NONE || list.0 == 0 {
             return list;
         }
-        if let Some(&r) = self.s.subst_lists.get(&(s, list)) {
+        let key = pack(s, list.0);
+        if let Some(r) = self.s.subst_lists.get(key) {
             return r;
         }
-        let levels = self.view().levels(list).to_vec();
-        let mut substituted = Vec::with_capacity(levels.len());
-        for &l in &levels {
+        let len = self.s.lists[list.0 as usize].len();
+        let mut substituted = SmallVec::<[Level; 4]>::with_capacity(len);
+        for i in 0..len {
+            let l = self.s.lists[list.0 as usize][i];
             substituted.push(self.subst_level(env, l));
         }
         let r = self.list(&substituted);
-        self.s.subst_lists.insert((s, list), r);
+        self.s.subst_lists.insert(key, r);
         r
     }
 
     /// A level of the term storage as a level of the store.
     fn import_level(&mut self, l: Level) -> Level {
-        if let Some(&r) = self.s.imported.get(&l) {
+        let key = u64::from(l);
+        if let Some(r) = self.s.imported.get(key) {
             return r;
         }
         let node = match self.t.u.levels[l as usize] {
@@ -1988,7 +2032,7 @@ impl<'a> Engine<'a> {
         let r = self.s.u.level(node);
         // Only the frozen levels keep their meaning in later term snapshots.
         if (l as usize) < self.t.u.levels.base_len() {
-            self.s.imported.insert(l, r);
+            self.s.imported.insert(key, r);
         }
         r
     }
@@ -2006,22 +2050,21 @@ impl<'a> Engine<'a> {
     }
 
     fn const_levels(&mut self, e: Expr) -> List {
-        if let Node::Const(_, us) = self.view().node(e)
-            && us.is_empty()
-        {
-            return List(0);
-        }
-        if let Some(&l) = self.s.const_lists.get(&e) {
+        let key = u64::from(e);
+        if let Some(l) = self.s.const_lists.get(key) {
             return l;
         }
         let us = self.view().universe_args(e);
+        if us.is_empty() {
+            return List(0);
+        }
         let mut levels = SmallVec::<[Level; 4]>::with_capacity(us.len());
         for &l in &us {
             levels.push(self.import_level(l));
         }
         let l = self.list(&levels);
         if (e as usize) < self.t.nodes.base_len() {
-            self.s.const_lists.insert(e, l);
+            self.s.const_lists.insert(key, l);
         }
         l
     }
@@ -2208,6 +2251,67 @@ impl<'a> Engine<'a> {
     fn eval_app(&mut self, env: EnvId, e: Expr) -> Result<V> {
         let (mut buf, mut spill) = ([0; SPINE], Vec::new());
         let (head, args) = self.view().peel_apps(e, &mut buf, &mut spill);
+        if let Node::Const(n, ref us) = *self.view().node(head) {
+            let levels = if us.is_empty() {
+                List(0)
+            } else {
+                let s = self.s.envs[env.0 as usize].subst;
+                if s == NONE {
+                    self.const_levels(head)
+                } else {
+                    let key = pack(s, head);
+                    if let Some(l) = self.s.const_subst_lists.get(key) {
+                        l
+                    } else {
+                        let base = self.const_levels(head);
+                        let l = self.subst_list(env, base);
+                        if (head as usize) < self.t.nodes.base_len() {
+                            self.s.const_subst_lists.insert(key, l);
+                        }
+                        l
+                    }
+                }
+            };
+            let class = self.view().class(n);
+            let h = Head::Const(n, levels, class);
+            let mut i = args.len();
+            if class == Class::Constructor && Some(n) == self.known.nat_succ && i > 0 {
+                i -= 1;
+                let a = self.eval(env, args[i])?;
+                if let Some(num) = self.view().nat_value(a) {
+                    let mut f = self.nat(num + BigUint::one());
+                    while i > 0 {
+                        i -= 1;
+                        let a = self.eval(env, args[i])?;
+                        f = self.apply(f, a)?;
+                    }
+                    return Ok(f);
+                }
+                let mut vals = SmallVec::<[V; SPINE]>::with_capacity(i + 1);
+                vals.push(a);
+                while i > 0 {
+                    i -= 1;
+                    vals.push(self.eval(env, args[i])?);
+                }
+                return Ok(self.neutral_apply_slice(h, 0, &vals));
+            }
+            if i <= SPINE {
+                let mut vals = [UNUSED; SPINE];
+                let mut k = 0;
+                while i > 0 {
+                    i -= 1;
+                    vals[k] = self.eval(env, args[i])?;
+                    k += 1;
+                }
+                return Ok(self.neutral_apply_slice(h, 0, &vals[..k]));
+            }
+            let mut vals = Vec::with_capacity(i);
+            while i > 0 {
+                i -= 1;
+                vals.push(self.eval(env, args[i])?);
+            }
+            return Ok(self.neutral_apply_slice(h, 0, &vals));
+        }
         let mut f = self.eval(env, head)?;
         // The arguments are last to first.
         let mut i = args.len();
@@ -2241,7 +2345,17 @@ impl<'a> Engine<'a> {
                         }
                         return Ok(self.neutral_apply_slice(h, 0, &vals));
                     }
-                    let mut vals = SmallVec::<[V; SPINE]>::with_capacity(i);
+                    if i <= SPINE {
+                        let mut vals = [UNUSED; SPINE];
+                        let mut k = 0;
+                        while i > 0 {
+                            i -= 1;
+                            vals[k] = self.eval(env, args[i])?;
+                            k += 1;
+                        }
+                        return Ok(self.neutral_apply_slice(h, sp, &vals[..k]));
+                    }
+                    let mut vals = Vec::with_capacity(i);
                     while i > 0 {
                         i -= 1;
                         vals.push(self.eval(env, args[i])?);
