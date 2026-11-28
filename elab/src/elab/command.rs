@@ -734,6 +734,7 @@ impl<C: Core> Elab<C> {
         self.branch_only_realized.clear();
         self.realized_by.clear();
         self.realized_consts.clear();
+        self.realizations_enabled.clear();
         self.held_realizations.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
@@ -1694,7 +1695,7 @@ impl<C: Core> Elab<C> {
 
     fn enable_inductive_realizations(&mut self, names: impl Iterator<Item = Name>) -> R<()> {
         let ids = names.map(|name| {
-            self.equation_views.enable(name, &self.m.info().red);
+            self.enable_realizations(name);
             Syntax::ident(name)
         }).collect::<Vec<_>>();
         if !ids.is_empty() && super::lean_meta::in_file_build() {
@@ -1739,7 +1740,7 @@ impl<C: Core> Elab<C> {
             args.push(match *action {
                 SaveOptions(n) => Syntax::node(self.k.null, vec![Syntax::ident(n)]),
                 Enable(n) => {
-                    self.equation_views.enable(n, &self.m.info().red);
+                    self.enable_realizations(n);
                     Syntax::ident(n)
                 }
             });
@@ -1864,7 +1865,18 @@ impl<C: Core> Elab<C> {
                 self.set_inline(n, 2);
             }
             self.compile_later(&[n]);
+            // `mkCtorIdx`'s `enableRealizationsForConst`.
+            self.enable_realizations(n);
         }
+        Ok(())
+    }
+
+    /// Lean's `mkCasesOn`: `ind.casesOn`, reducible and an auxiliary recursor, its realizations enabled.
+    pub(super) fn add_cases_on(&mut self, ind: Name, exported: crate::modules::Exported) -> R<()> {
+        let c = self.mk_cases_on(ind)?;
+        let n = c.name;
+        self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
+        self.enable_realizations(n);
         Ok(())
     }
 
@@ -1903,8 +1915,7 @@ impl<C: Core> Elab<C> {
         let has_heq = self.constructions_see(self.m.k().heq, public);
         let has_nat = self.constructions_see(self.m.k().nat, public);
         if has_unit {
-            let c = self.mk_cases_on(ind)?;
-            self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
+            self.add_cases_on(ind, exported)?;
         }
         let c = self.mk_rec_on(ind)?;
         self.add_derived(c, exported, &["reducible", "protected", "auxRecursor"])?;

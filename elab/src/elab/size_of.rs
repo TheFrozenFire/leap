@@ -320,7 +320,10 @@ impl<C: Core> Elab<C> {
             Ok(Const { name, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
-        self.add_derived(res?, exported, &[])
+        self.add_derived(res?, exported, &[])?;
+        // `mkSizeOfFn`'s `enableRealizationsForConst`.
+        self.enable_realizations(name);
+        Ok(())
     }
 
     /// `T._sizeOf_inst : ∀ params indices insts, SizeOf (T params indices)`, `SizeOf.mk` of `fn`, an instance.
@@ -367,6 +370,8 @@ impl<C: Core> Elab<C> {
         let rec = self.instance_record(name, 1000)?;
         self.m.add_entry(&rec);
         self.effects.entries.push(rec);
+        // `mkSizeOfInstances`' `enableRealizationsForConst`, after `registerInstance`.
+        self.enable_realizations(name);
         Ok(())
     }
 

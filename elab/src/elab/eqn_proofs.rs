@@ -12,13 +12,26 @@ use crate::modules::Exported;
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
-    /// Whether `owner` has a realization context (`enableRealizationsForConst`): every constant but those
-    /// `addAndCompileUnsafe` adds and those a realization made, whose realization context ends with it, and an
-    /// inductive command's constants until it enables them.
+    /// Whether `owner` has a realization context (`Environment.realizeValue`'s lookup): an imported constant always
+    /// (`importRealizationCtx?`), a constant of the module once its elaborator or Lean code enabled realizations for it
+    /// (`enableRealizationsForConst`), outside an inductive command's attribute frames that run before it does.
     pub(super) fn can_realize_for(&self, owner: Name) -> bool {
-        !self.unsafe_cliques.contains(&owner)
-            && !self.realized_consts.contains(&owner)
+        if self.is_imported_const(owner) { return true; }
+        self.realizations_enabled.contains(&owner)
             && self.realization_barriers.iter().all(|block| !block.contains(&owner))
+    }
+
+    /// Give the module's constant `c` a realization context, where Lean's elaborators call `enableRealizationsForConst`:
+    /// its realizations see the reducibility it has now.
+    pub(in crate::elab) fn enable_realizations(&mut self, c: Name) {
+        self.equation_views.enable(c, &self.m.info().red);
+        self.realizations_enabled.insert(c);
+    }
+
+    /// Whether `n` is a constant of an imported module: of another module of the build, or of the dependencies'
+    /// snapshot.
+    fn is_imported_const(&self, n: Name) -> bool {
+        self.m.module_of(n).is_some() || self.m.env().index_of(n).is_some_and(|i| i < self.m.env().imported_len())
     }
 
     pub(super) fn check_realization_owner(&self, owner: Name) -> R<()> {
