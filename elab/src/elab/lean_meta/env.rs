@@ -3443,6 +3443,14 @@ lean_rt::prim! {
             return owned(rt.fallback(&[env.raw() as u64, decl_name.raw() as u64]));
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
+        // In another branch of the module being elaborated, an imported constant's module is the module's answer.
+        let id = realize::scope(env.raw());
+        if id != 0 && rt.host.exts.realizations.active() != id && realize::context_module(rt, id) == rt.elab().module {
+            check_env(env.raw())?;
+            if let Some(k) = lean_module_idx(rt, decl_name.raw())? {
+                return Ok(unsafe { Obj::from_raw(some(bx(k))) });
+            }
+        }
         realize::with_environment(rt, env.raw(), |rt| {
             let _meter = super::meters::enter(super::meters::Kind::Environment);
             check_env(env.raw())?;
@@ -5910,6 +5918,7 @@ lean_rt::prim! {
     }
 }
 
+#[derive(Clone, Copy)]
 enum DeclarationKeys { Names, SortedPairs, OrderedPairs }
 
 /// Imported declaration extensions search the declaring module's immutable entries in their export order.
@@ -6001,14 +6010,23 @@ fn local_contains<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, async_mod
 /// A read-only query of the environment `env` (borrowed) about `name` (borrowed) in extension `ext`: in a frozen
 /// realization context other than the running one, answered once (`Scopes::keep_query`) instead of forking the
 /// context's elaborator again, when the extension states it reads are the context's frozen ones: a version made
-/// on top of them changes in place while its object is exclusive. `checked` is the checked environment's version
-/// the query also reads (0 for none); `object` says whether the answer is an owned Lean object.
-fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, extra: u64, checked: usize, object: bool, f: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
+/// on top of them changes in place while its object is exclusive. In another branch of the module being elaborated,
+/// whose imports are the module's, `imported` answers from the imported entries without entering the branch (Lean
+/// code's `addDecl` in `withoutModifyingEnv`, as `evalExpr` compiles, makes such a branch for each query of the
+/// compiler); only a name the branch declares itself needs its context. `checked` is the checked environment's
+/// version the query also reads (0 for none); `object` says whether the answer is an owned Lean object.
+#[allow(clippy::too_many_arguments)]
+fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, extra: u64, checked: usize, object: bool,
+    imported: impl FnOnce(&mut Rt<H<C>>) -> R<Option<u64>>, f: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
     if !engine_environment(env) { return f(rt); }
     let id = realize::scope(env);
+    if id == 0 || rt.host.exts.realizations.active() == id { return f(rt); }
     let version = exts_version(env_exts(env)?)?;
     let frozen = |v: usize| v & (1 << 63) != 0;
-    if id == 0 || rt.host.exts.realizations.active() == id || !frozen(version) || checked != 0 && !frozen(checked) {
+    if !frozen(version) || checked != 0 && !frozen(checked) {
+        if realize::context_module(rt, id) == rt.elab().module && let Some(v) = imported(rt)? {
+            return Ok(v);
+        }
         return realize::with_environment(rt, env, f);
     }
     let n = native_name(&mut rt.host, name).0;
@@ -6022,12 +6040,36 @@ fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, ext
     Ok(v)
 }
 
+/// Whether the imported entries of `ext` (borrowed) in `env` (borrowed) hold `name` (borrowed), for an imported
+/// name; `None` for a name the environment declares itself or reads from Lean's state.
+fn imported_contains<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, keys: DeclarationKeys) -> R<Option<u64>> {
+    Ok(match declaration_entry(rt, ext, env, name, 0, keys)? {
+        Lookup::Imported(found) => Some(found.is_some() as u64),
+        Lookup::Local | Lookup::Lean => None,
+    })
+}
+
+/// The value the imported entries of `ext` (borrowed) in `env` (borrowed) give `name` (borrowed) (`Option`, owned),
+/// for an imported name; `None` for a name the environment declares itself or reads from Lean's state.
+fn imported_value<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, keys: DeclarationKeys) -> R<Option<u64>> {
+    Ok(match declaration_entry(rt, ext, env, name, level, keys)? {
+        Lookup::Imported(Some(entry)) => {
+            let value = unsafe { ctor_get(entry.0, 1) };
+            inc(value);
+            Some(some(value) as u64)
+        }
+        Lookup::Imported(None) => Some(bx(0) as u64),
+        Lookup::Local | Lookup::Lean => None,
+    })
+}
+
 lean_rt::prim! {
     /// `MapDeclarationExtension.find?._redArg (inst) (ext : @&) (env) (declName) (asyncMode : @&) (level)`.
     fn map_declaration_find[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj, async_mode: Ref, level: u8) -> Obj {
         let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64,
             async_mode.raw() as u64, level as u64];
-        owned(kept_query(rt, a[2] as O, 0, a[1] as O, a[3] as O, a[5], 0, true, |rt| map_declaration_find_active(rt, &a)))
+        owned(kept_query(rt, a[2] as O, 0, a[1] as O, a[3] as O, a[5], 0, true,
+            |rt| imported_value(rt, a[1] as O, a[2] as O, a[3] as O, a[5], DeclarationKeys::SortedPairs), |rt| map_declaration_find_active(rt, &a)))
     }
 }
 
@@ -6049,7 +6091,8 @@ lean_rt::prim! {
     /// `MapDeclarationExtension.contains._redArg (inst) (ext : @&) (env) (declName)`.
     fn map_declaration_contains[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj) -> u8 {
         let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64];
-        Ok(kept_query(rt, a[2] as O, 1, a[1] as O, a[3] as O, 0, 0, false, |rt| map_declaration_contains_active(rt, &a))? as u8)
+        Ok(kept_query(rt, a[2] as O, 1, a[1] as O, a[3] as O, 0, 0, false,
+            |rt| imported_contains(rt, a[1] as O, a[2] as O, a[3] as O, DeclarationKeys::SortedPairs), |rt| map_declaration_contains_active(rt, &a))? as u8)
     }
 }
 
@@ -6066,7 +6109,8 @@ lean_rt::prim! {
     /// `TagDeclarationExtension.isTagged (ext : @&) (env) (declName) (asyncMode : @&)`.
     fn tag_declaration_contains[C: Core](rt: H<C>, ext: Ref, env: Obj, name: Obj, async_mode: Ref) -> u8 {
         let a = [ext.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64, async_mode.raw() as u64];
-        Ok(kept_query(rt, a[1] as O, 2, a[0] as O, a[2] as O, 0, 0, false, |rt| tag_declaration_contains_active(rt, &a))? as u8)
+        Ok(kept_query(rt, a[1] as O, 2, a[0] as O, a[2] as O, 0, 0, false,
+            |rt| imported_contains(rt, a[0] as O, a[1] as O, a[2] as O, DeclarationKeys::Names), |rt| tag_declaration_contains_active(rt, &a))? as u8)
     }
 }
 
@@ -6086,7 +6130,8 @@ lean_rt::prim! {
     fn attribute_has_tag[C: Core](rt: H<C>, attr: Ref, env: Obj, name: Obj) -> u8 {
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         let a = [attr.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64];
-        Ok(kept_query(rt, a[1] as O, 3, a[0] as O, a[2] as O, 0, 0, false, |rt| {
+        Ok(kept_query(rt, a[1] as O, 3, a[0] as O, a[2] as O, 0, 0, false,
+            |rt| imported_contains(rt, unsafe { ctor_get(a[0] as O, 1) }, a[1] as O, a[2] as O, DeclarationKeys::Names), |rt| {
             let (ext, env, name) = (unsafe { ctor_get(a[0] as O, 1) }, a[1] as O, a[2] as O);
             match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::Names)? {
                 Lookup::Imported(found) => Ok(found.is_some() as u64),
@@ -6101,8 +6146,8 @@ lean_rt::prim! {
 fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let args = &a[a.len() - 4..];
     let (ext, preserve_order, env, name) = (args[0] as O, args[1] != 0, args[2] as O, args[3] as O);
-    kept_query(rt, env, 4, ext, name, preserve_order as u64, 0, true, |rt| {
-        let keys = if preserve_order { DeclarationKeys::OrderedPairs } else { DeclarationKeys::SortedPairs };
+    let keys = if preserve_order { DeclarationKeys::OrderedPairs } else { DeclarationKeys::SortedPairs };
+    kept_query(rt, env, 4, ext, name, preserve_order as u64, 0, true, |rt| imported_value(rt, ext, env, name, 0, keys), |rt| {
         match declaration_entry(rt, ext, env, name, 0, keys)? {
             Lookup::Imported(Some(entry)) => {
                 let value = unsafe { ctor_get(entry.0, 1) };
