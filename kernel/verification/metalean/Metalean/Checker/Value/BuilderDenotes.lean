@@ -180,7 +180,8 @@ theorem EnvRep.of_reverse_append {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ m₁ m�
     (hd₂ : ∀ i : Fin m₂, Val.Rep E Γ (v₂[i.val]'(h₂.symm ▸ i.isLt)) (σ₂ i)) :
     EnvRep E Γ (VEnv.mk fls (v₂.toList.reverse ++ v₁.toList.reverse)) rls
       (Fin.append σ₁ σ₂) := by
-  refine .mk hls hdls (by simp [h₁, h₂]; omega) fun idx hidx => ?_
+  refine .mk (by simpa using hls) (fun j => by simpa using hdls j) (by simp [h₁, h₂]; omega) fun idx hidx => ?_
+  simp only [VEnv.values_mk]
   have hlen₂ : v₂.toList.reverse.length = m₂ := by simp [h₂]
   by_cases hlt : idx < m₂
   · have hlt' : idx < v₂.toList.reverse.length := by omega
@@ -204,7 +205,8 @@ theorem EnvRep.of_array {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ m : Nat}
     (hvs : vs.size = m)
     (hdvs : ∀ i : Fin m, Val.Rep E Γ (vs[i.val]'(hvs.symm ▸ i.isLt)) (σ i)) :
     EnvRep E Γ (VEnv.mk fls vs.toList.reverse) rls σ := by
-  refine .mk hls hdls (by simp [hvs]) fun idx hidx => ?_
+  refine .mk (by simpa using hls) (fun j => by simpa using hdls j) (by simp [hvs]) fun idx hidx => ?_
+  simp only [VEnv.values_mk]
   rw [List.getElem_reverse]
   simpa [hvs] using hdvs ⟨m - 1 - idx, by omega⟩
 
@@ -213,21 +215,14 @@ theorem EnvRep.of_nil {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ : Nat}
     (hls : fls.size = ℓ₀)
     (hdls : ∀ j : Fin ℓ₀, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j)) :
     EnvRep E Γ (VEnv.mk fls []) rls Fin.elim0 :=
-  .mk hls hdls rfl (fun _ hi => absurd hi (by omega))
+  .mk (by simpa using hls) (fun j => by simpa using hdls j) rfl (fun _ hi => absurd hi (by omega))
 
 theorem EnvRep.push_fresh {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 n}
     {ρ : VEnv} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k n}
-    {vd : Val} {D : Expr ζ ℓ n} {u : Level ℓ}
-    (hρ : EnvRep E Γ ρ ls σ)
-    (hvd : Val.Rep E Γ vd D)
-    (hD : E[Γ] ⊢ D : .sort u) :
-    EnvRep E (Γ.snoc D) (ρ.push (.neutral (.var n vd) [])) ls σ.lift := by
-  have hvar : Val.Rep E (Γ.snoc D) (.neutral (.var n vd) []) (.var (Fin.last n)) := by
-    refine .neutral (sp' := []) (.var (Nat.lt_succ_self n) (Val.Rep.wk D hvd) ?_) rfl
-      (fun _ hi => absurd hi (by simp))
-    have hget : (Γ.snoc D).get ⟨n, Nat.lt_succ_self n⟩ = D.wk := by simp [Ctx.get]
-    rw [hget]
-    exact .ofDefEq (hD.wk D)
+    (D : Expr ζ ℓ n) (hρ : EnvRep E Γ ρ ls σ) :
+    EnvRep E (Γ.snoc D) (ρ.push (.neutral (.var n) [])) ls σ.lift := by
+  have hvar : Val.Rep E (Γ.snoc D) (.neutral (.var n) []) (.var (Fin.last n)) :=
+    .neutral (sp' := []) (.var (Nat.lt_succ_self n)) rfl (fun _ hi => absurd hi (by simp))
   have h1 := (EnvRep.wk D hρ).push hvar
   have heq : Subst.extend (fun v => (σ v).wk) (.var (Fin.last n)) = σ.lift := by
     funext w
@@ -446,6 +441,45 @@ theorem KExpr.Denotes.wkLevel {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {e : KExpr}
   | const hlu hsz hls =>
     simp only [Expr.instL, level_wkLevel_mk]
     exact .const hlu hsz (fun j => flevel_denotes_wkLevel (hls j))
+  | @head _ kh H hd =>
+    have hwk : KHead.Denotes E (ℓ + 1) kh (H.instL fun j : Param ℓ => (Level.param j.castSucc : Level (ℓ + 1))) := by
+      have hinst := hd.instL (fls := FLevel.params ℓ) (rls := fun j : Param ℓ => RawLevel.param j.castSucc)
+        (by simp [FLevel.params]) (fun j => by
+          simpa [FLevel.params, Fin.castSucc, Fin.castAdd, Fin.castLE] using
+            (FLevel.Denotes.param (ℓ := ℓ + 1) (p := j.val) (by omega)))
+      have hfl_id : ∀ {fl : FLevel} {rl : RawLevel ℓ}, FLevel.Denotes fl rl →
+          fl.inst (FLevel.params ℓ) = fl := by
+        intro fl rl hfl
+        induction hfl with
+        | zero => rfl
+        | succ _ ih => simp [FLevel.inst, ih]
+        | max _ _ ih₁ ih₂ => simp [FLevel.inst, ih₁, ih₂]
+        | imax _ _ ih₁ ih₂ => simp [FLevel.inst, ih₁, ih₂]
+        | param hlt => simp [FLevel.inst, FLevel.params, hlt]
+      have hkh : kh.instLevels (FLevel.params ℓ) = kh := by
+        cases hd with
+        | ind _ _ hls hdls =>
+          simp only [KHead.instLevels]; congr 1
+          apply Array.ext (by simp) fun i hi₁ hi₂ => by
+            simpa using hfl_id (hdls ⟨i, by omega⟩)
+        | ctor _ _ _ hls hdls =>
+          simp only [KHead.instLevels]; congr 1
+          apply Array.ext (by simp) fun i hi₁ hi₂ => by
+            simpa using hfl_id (hdls ⟨i, by omega⟩)
+        | recr _ _ hls hdls hdl =>
+          simp only [KHead.instLevels]; congr 1
+          · apply Array.ext (by simp) fun i hi₁ hi₂ => by
+              simpa using hfl_id (hdls ⟨i, by omega⟩)
+          · exact hfl_id hdl
+        | quot _ hls hdls _ =>
+          simp only [KHead.instLevels]; congr 1
+          apply Array.ext (by simp) fun i hi₁ hi₂ => by
+            simpa using hfl_id (hdls i (by omega))
+      rw [hkh] at hinst
+      exact hinst
+    change KExpr.Denotes E (ℓ + 1) _ _ ((_ : Expr ζ ℓ _){fun j : Param ℓ => (Level.param j.castSucc : Level (ℓ + 1))})
+    rw [Expr.wkClosed_instL, ← HeadSpec.term_instL]
+    exact .head hwk
   | ind hs hlu hls hdls hps _ his _ ihps ihis =>
     simp only [Expr.instL, level_wkLevel_mk]
     exact .ind hs hlu hls (fun j => flevel_denotes_wkLevel (hdls j)) hps ihps his ihis
@@ -514,6 +548,9 @@ theorem KExpr.Denotes.wkLeft {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} (m : Nat)
     exact .bvar (by omega)
   | sort hl => exact .sort hl
   | const hlu hsz hls => exact .const hlu hsz hls
+  | head hd =>
+    rw [Expr.wkClosed_rename]
+    exact .head hd
   | ind hs hlu hls hdls hps _ his _ ihps ihis =>
     exact .ind hs hlu hls hdls hps ihps his ihis
   | ctor hs hc hlu hls hdls hps _ hfds _ hrec _ ihps ihfds ihrec =>

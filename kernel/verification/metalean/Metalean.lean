@@ -74,6 +74,7 @@ public import Metalean.Checker.Value.CaseFnDenotes
 public import Metalean.Checker.Value.Check
 public import Metalean.Checker.Value.CheckSound
 public import Metalean.Checker.Value.Eval
+public import Metalean.Checker.Value.HeadType
 public import Metalean.Checker.Value.Helpers
 public import Metalean.Checker.Value.NoRec
 public import Metalean.Checker.Value.NoRecSound

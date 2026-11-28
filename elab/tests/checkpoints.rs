@@ -2294,6 +2294,12 @@ fn extra_mod_uses_of_a_nested_macro() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_nested_macro.lean"))]);
 }
 
+/// A `dsimp` run on a recursor at `n + 1` reduces the recursor before visiting its reduction's constructor terms.
+#[test]
+fn extra_mod_uses_of_dsimp_on_a_recursor_at_a_literal() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dsimp_nat_rec.lean"))]);
+}
+
 /// A tactic elaborator over a quotation pattern records the `Init.Coe` use stock's expansion of its coercions does.
 #[test]
 fn extra_mod_uses_of_coercions_in_a_tactic() {
