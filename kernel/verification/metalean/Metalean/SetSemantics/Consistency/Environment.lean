@@ -6,8 +6,10 @@ Authors: Jeremy Chen
 module
 
 public import Metalean.SetSemantics.Environment.Inductive.Model
+public import Metalean.SetSemantics.Inductive.Nested
 public import Metalean.SetSemantics.Environment.Quotient
 public import Metalean.Typing.InstLevel
+import Metalean.Typing.Map
 
 @[expose] public section
 
@@ -26,6 +28,104 @@ def atomBelow {sig : Sig} (previous : Atom ζ 0 → ZFSet.{u}) :
     | some old => previous old
     | none => fresh a
 
+/-- Public semantic properties shared by every modeled inductive block (ordinary or nested)
+at level instantiation `ls`. -/
+structure Inductive.PublicSound (E : Env ζ) (ε : Atom ζ 0 → ZFSet.{u})
+    {ι : IndSig} (η : Head ζ (.inductive ι)) (ls : Fin ι.nlevels → Level 0) : Prop where
+  rules : Inductive.RulesSound E ε η ls
+  ordSmall : ∀ s c f, (E.get η).block.LevelOK (((E.get η).block.ctors s c).ordinary f).level
+  recSmall : ∀ s c r, TeleWF E (E.get η).block.LevelOK
+    ((E.get η).block.params ++ ((E.get η).block.ctors s c).ordinaryTele)
+    (((E.get η).block.ctors s c).recursive r).tele
+  emptySort : ∀ s, ι.nctors s = 0 → ∀ vps vis, ε (.ind η s ls vps vis) = ∅
+  ctorPack : ∀ s c vps vfds vrecFds,
+    let I := (E.get η).block
+    I.level{ls}.eval ![] ≠ 0 →
+    ε[![]] ⊨ Fin.append vps vfds : (I.params ++ (I.ctors s c).ordinaryTele){ls} →
+    (∀ r, vrecFds r ∈ ε[Fin.append vps vfds]⟦
+      ((I.ctors s c).recursive r).instantiatedType I η ls
+        (fun p => .var (p.castAdd _)) Subst.id⟧) →
+    ε (.ctor η s c ls vps vfds vrecFds) =
+      entryValue (tagOf s c) (packFin vfds (tuple vrecFds))
+  posDecode : ∀ s vps vis v,
+    let I := (E.get η).block
+    I.level{ls}.eval ![] ≠ 0 →
+    ε[![]] ⊨ vps : I.params{ls} →
+    v ∈ ε (.ind η s ls vps vis) →
+    ∃ (c : Fin (ι.nctors s)) (vfds : Slots (ι.ctors s c).nfields)
+      (vrecFds : Slots (ι.ctors s c).nrecFields),
+      ε[![]] ⊨ Fin.append vps vfds : (I.params ++ (I.ctors s c).ordinaryTele){ls} ∧
+      (∀ r, vrecFds r ∈ ε[Fin.append vps vfds]⟦
+        ((I.ctors s c).recursive r).instantiatedType I η ls
+          (fun p => .var (p.castAdd _)) Subst.id⟧) ∧
+      (∀ i, ε[Fin.append vps vfds]⟦((I.ctors s c).targetIndices i){ls}⟧ = vis i) ∧
+      v = entryValue (tagOf s c) (packFin vfds (tuple vrecFds))
+
+theorem Ctor.ordinaryTele_map {ζ₁ ζ₂ : Sigs} {ι : IndSig} {s : Fin ι.nsorts}
+    {csig : CtorSig ι.nsorts ι.nnested} (pre : ζ₁ ⟶ ζ₂) (c : Ctor ζ₁ ι s csig) :
+    (c.map pre).ordinaryTele = c.ordinaryTele.map pre :=
+  (Ctor.ordinaryTeleAux_map pre c csig.nfields le_rfl).symm
+
+theorem Inductive.PublicSound.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    {ε₁ : Atom ζ₁ 0 → ZFSet.{u}} {ε₂ : Atom ζ₂ 0 → ZFSet.{u}}
+    {ι : IndSig} {η : Head ζ₁ (.inductive ι)} {ls : Fin ι.nlevels → Level 0}
+    (h : Inductive.PublicSound E₁ ε₁ η ls)
+    (pre : E₁.as ⟶ E₂.as) (hatoms : AtomsMap pre.sigs ε₁ ε₂) :
+    Inductive.PublicSound E₂ ε₂ (η.map pre.sigs) ls := by
+  have hblk : (E₂.get (η.map pre.sigs)).block = (E₁.get η).block.map pre.sigs := by
+    rw [Env.get_map pre, Entry.block_map]
+  have hsemCtx {n : Nat} {Γ : Ctx ζ₁ 0 0 n} {γ : Slots n} :
+      ε₂[![]] ⊨ γ : Γ.map pre.sigs ↔ ε₁[![]] ⊨ γ : Γ := by
+    constructor <;> intro hctx v
+    · have hv := hctx v
+      rw [Ctx.get_map, Expr.denote_map pre.sigs hatoms] at hv
+      exact hv
+    · rw [Ctx.get_map, Expr.denote_map pre.sigs hatoms]
+      exact hctx v
+  have hrecTy {s c} (r : Fin (ι.ctors s c).nrecFields) (γ : Slots (ι.nparams + (ι.ctors s c).nfields)) :
+      ε₂[γ]⟦((((E₁.get η).block.map pre.sigs).ctors s c).recursive r).instantiatedType
+        ((E₁.get η).block.map pre.sigs) (η.map pre.sigs) ls (fun p => .var (p.castAdd _)) Subst.id⟧ =
+      ε₁[γ]⟦(((E₁.get η).block.ctors s c).recursive r).instantiatedType
+        (E₁.get η).block η ls (fun p => .var (p.castAdd _)) Subst.id⟧ := by
+    have hmap : ((((E₁.get η).block.ctors s c).recursive r).instantiatedType
+        (E₁.get η).block η ls (fun p => .var (p.castAdd _)) Subst.id).map pre.sigs =
+        ((((E₁.get η).block.map pre.sigs).ctors s c).recursive r).instantiatedType
+          ((E₁.get η).block.map pre.sigs) (η.map pre.sigs) ls (fun p => .var (p.castAdd _)) Subst.id := by
+      simp [Inductive.map, Ctor.map, RecField.instantiatedType_map]
+    rw [← hmap, Expr.denote_map pre.sigs hatoms]
+  refine
+    { rules := Inductive.RulesSound.map h.rules pre hatoms
+      ordSmall := fun s c f => by simpa [hblk, Inductive.LevelOK, Inductive.map, Ctor.map, Field.map] using h.ordSmall s c f
+      recSmall := fun s c r => by
+        rw [hblk]
+        have h' := TeleWF.map pre (h.recSmall s c r)
+        rw [Ctx.map_append, ← Ctor.ordinaryTele_map] at h'
+        exact h'
+      emptySort := fun s h0 vps vis => (congrFun hatoms (.ind η s ls vps vis)).trans (h.emptySort s h0 vps vis)
+      ctorPack := fun s c vps vfds vrecFds hnz hctx hrec => by
+        rw [hblk] at hnz hctx hrec
+        have hctx' : ε₁[![]] ⊨ Fin.append vps vfds : ((E₁.get η).block.params ++ ((E₁.get η).block.ctors s c).ordinaryTele){ls} := by
+          apply hsemCtx.mp
+          simpa [Inductive.map, Ctor.map, Ctor.ordinaryTele_map, Ctx.map_append, Ctx.map_instL] using hctx
+        have hrec' : ∀ r, vrecFds r ∈ ε₁[Fin.append vps vfds]⟦
+            (((E₁.get η).block.ctors s c).recursive r).instantiatedType
+              (E₁.get η).block η ls (fun p => .var (p.castAdd _)) Subst.id⟧ :=
+          fun r => hrecTy r _ ▸ hrec r
+        exact (congrFun hatoms (.ctor η s c ls vps vfds vrecFds)).trans
+          (h.ctorPack s c vps vfds vrecFds hnz hctx' hrec')
+      posDecode := fun s vps vis v hnz hps hv => by
+        rw [hblk] at hnz hps ⊢
+        have hps' : ε₁[![]] ⊨ vps : (E₁.get η).block.params{ls} := by
+          apply hsemCtx.mp
+          simpa [Inductive.map, Ctx.map_instL] using hps
+        have hv' : v ∈ ε₁ (.ind η s ls vps vis) := by
+          rwa [← congrFun hatoms (.ind η s ls vps vis)]
+        obtain ⟨c, vfds, vrecFds, hctx, hrec, htgt, hpack⟩ := h.posDecode s vps vis v hnz hps' hv'
+        refine ⟨c, vfds, vrecFds, ?_, fun r => hrecTy r _ ▸ hrec r, fun i => ?_, hpack⟩
+        · have hctx' := hsemCtx.mpr hctx
+          simpa [Inductive.map, Ctor.map, Ctor.ordinaryTele_map, Ctx.map_append, Ctx.map_instL] using hctx'
+        · simpa [Inductive.map, Ctor.map, ← Expr.map_instL, Expr.denote_map pre.sigs hatoms] using htgt i }
+
 inductive Entry.Sound (pre : Env ζ) : {sig : Sig} → Entry ζ sig →
     (Atom (.snoc ζ sig) 0 → ZFSet.{u}) → Prop
   | axiom {nlevels : Nat} {type : Expr ζ nlevels 0} {ε}
@@ -41,7 +141,12 @@ inductive Entry.Sound (pre : Env ζ) : {sig : Sig} → Entry ζ sig →
   | inductive {ι : IndSig} {block : Inductive ζ ι} {ε}
     (sound : ∀ ls, ∃ w : InductiveModel.{u} ι,
       w.Sound (pre.snoc (.inductive block)) ε
-        (block.map (.step .refl)) .here ls) :
+        (block.map (.step .refl)) .here ls)
+    (pub : ∀ ls, Inductive.PublicSound (pre.snoc (.inductive block)) ε .here ls) :
+    Sound pre (.inductive block) ε
+  | inductiveNested {ι : IndSig} {block : Inductive ζ ι} {ε}
+    (hne : ι.nnested ≠ 0)
+    (pub : ∀ ls, Inductive.PublicSound (pre.snoc (.inductive block)) ε .here ls) :
     Sound pre (.inductive block) ε
   | quot {eqHead : Head ζ (.inductive Eq.sig)} {ε}
     (sound : Quot.RulesSound (pre.snoc (.quot eqHead)) ε .here) :
@@ -130,7 +235,7 @@ theorem Env.Sound.quotientRules {E : Env ζ} {ε : Atom ζ 0 → ZFSet.{u}}
 
 theorem Env.Sound.inductiveModel {E : Env ζ} {ι : IndSig} {ε : Atom ζ 0 → ZFSet.{u}}
     (h : Env.Sound E ε) (η : Head ζ (.inductive ι))
-    (ls : Fin ι.nlevels → Level 0) :
+    (ls : Fin ι.nlevels → Level 0) (h0 : ι.nnested = 0) :
     ∃ w : InductiveModel.{u} ι,
       InductiveModel.Sound E ε (E.get η).block η ls w := by
   induction h with
@@ -138,19 +243,34 @@ theorem Env.Sound.inductiveModel {E : Env ζ} {ι : IndSig} {ε : Atom ζ 0 → 
   | @snoc ζ sig pre entry ε fresh previous latest ih =>
     cases η with
     | here =>
-      have .inductive hsound := latest
-      exact hsound ls
+      cases latest with
+      | «inductive» hsound _ => exact hsound ls
+      | inductiveNested hne _ => exact (hne h0).elim
     | there η =>
       have ⟨w, hmodel⟩ := ih η
       rw [Env.get, Entry.block_map]
       exact ⟨w, hmodel.map (.step .refl) (atomBelow.map ε fresh)⟩
 
+theorem Env.Sound.inductivePublic {E : Env ζ} {ι : IndSig} {ε : Atom ζ 0 → ZFSet.{u}}
+    (h : Env.Sound E ε) (η : Head ζ (.inductive ι))
+    (ls : Fin ι.nlevels → Level 0) :
+    Inductive.PublicSound E ε η ls := by
+  induction h with
+  | nil => nomatch η
+  | @snoc ζ sig pre entry ε fresh previous latest ih =>
+    cases η with
+    | here =>
+      cases latest with
+      | «inductive» _ hpub => exact hpub ls
+      | inductiveNested _ hpub => exact hpub ls
+    | there η =>
+      exact (ih η).map (.step .refl) (atomBelow.map ε fresh)
+
 theorem Env.Sound.inductiveRules {E : Env ζ} {ι : IndSig} {ε : Atom ζ 0 → ZFSet.{u}}
     (h : Env.Sound E ε) (η : Head ζ (.inductive ι))
     (ls : Fin ι.nlevels → Level 0) :
     Inductive.RulesSound E ε η ls :=
-  have ⟨_, hmodel⟩ := h.inductiveModel η ls
-  hmodel.rules
+  (h.inductivePublic η ls).rules
 
 theorem InductiveModel.Sound.uniqueCtor_of_mem_sort {ι : IndSig} {E : Env ζ}
     {ε : Atom ζ 0 → ZFSet.{u}} {I : Inductive ζ ι} {η : Head ζ (.inductive ι)}

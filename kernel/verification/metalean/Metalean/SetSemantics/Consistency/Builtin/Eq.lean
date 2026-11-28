@@ -97,7 +97,7 @@ theorem ofSound (h : ∀ level, ∃ w : InductiveModel.{u} Eq.sig,
 theorem of_model (m : Env.Model.{u} E)
     (hblock : (E.get η).block = Eq.block) :
     Sem m.atoms η :=
-  ofSound fun l => by simpa [hblock] using m.sound.inductiveModel η fun _ => l
+  ofSound fun l => by simpa [hblock] using m.sound.inductiveModel η (fun _ => l) rfl
 
 end Sem
 
