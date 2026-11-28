@@ -115,6 +115,15 @@ impl IndexMap {
     fn fresh(&self, n: u64) -> Option<()> {
         (self.sparse.is_empty() && usize::try_from(n).ok()? == self.dense.len()).then_some(())
     }
+    #[inline]
+    fn get_small(&self, n: u64) -> Option<u32> {
+        if let Ok(idx) = usize::try_from(n)
+            && let Some(&v) = self.dense.get(idx)
+        {
+            return Some(v);
+        }
+        self.sparse.get(&Index::Small(n)).copied()
+    }
 }
 impl FromIterator<(Index, u32)> for IndexMap {
     fn from_iter<T: IntoIterator<Item = (Index, u32)>>(values: T) -> Self {
@@ -674,6 +683,146 @@ impl Input {
             _ => return None,
         };
         Some(len)
+    }
+    /// Fast byte-level parser for expression/name lines with arbitrary (possibly
+    /// sparse) `u64` export indices, used when loading pinned native arithmetic
+    /// references. Falls back to `None` on any unrecognized or escaped record.
+    pub(crate) fn fast_sparse_line(&mut self, rest: &[u8]) -> Option<usize> {
+        let mut c = Exact::new(rest);
+        let len = match rest.get(2)? {
+            b'a' => {
+                c.literal(b"{\"app\":{\"arg\":")?;
+                let a = self.exprs.get_small(c.natural()?)?;
+                c.literal(b",\"fn\":")?;
+                let f = self.exprs.get_small(c.natural()?)?;
+                c.literal(b"},\"ie\":")?;
+                let id = c.natural()?;
+                c.literal(b"}")?;
+                let len = c.line_end()?;
+                if self.exprs.get_small(id).is_some() {
+                    return None;
+                }
+                let e = self.t.import_compound(Node::App(f, a));
+                self.exprs.insert(Index::Small(id), e);
+                len
+            }
+            b'b' => {
+                c.literal(b"{\"bvar\":")?;
+                let bv = u32::try_from(c.natural()?).ok()?;
+                c.literal(b",\"ie\":")?;
+                let id = c.natural()?;
+                c.literal(b"}")?;
+                let len = c.line_end()?;
+                if self.exprs.get_small(id).is_some() {
+                    return None;
+                }
+                let e = self.t.import_node(Node::Bound(bv));
+                self.exprs.insert(Index::Small(id), e);
+                len
+            }
+            b'f' => {
+                c.literal(b"{\"forallE\":{\"binderInfo\":")?;
+                c.binder_info()?;
+                let (d, b) = self.sparse_binder_fields(&mut c)?;
+                c.literal(b",\"ie\":")?;
+                let id = c.natural()?;
+                c.literal(b"}")?;
+                let len = c.line_end()?;
+                if self.exprs.get_small(id).is_some() {
+                    return None;
+                }
+                let e = self.t.import_compound(Node::Pi(d, b));
+                self.exprs.insert(Index::Small(id), e);
+                len
+            }
+            b'i' if rest.get(3) == Some(&b'e') => {
+                c.literal(b"{\"ie\":")?;
+                let id = c.natural()?;
+                if self.exprs.get_small(id).is_some() {
+                    return None;
+                }
+                if c.literal(b",\"lam\":{\"binderInfo\":").is_some() {
+                    c.binder_info()?;
+                    let (d, b) = self.sparse_binder_fields(&mut c)?;
+                    c.literal(b"}")?;
+                    let len = c.line_end()?;
+                    let e = self.t.import_compound(Node::Lam(d, b));
+                    self.exprs.insert(Index::Small(id), e);
+                    len
+                } else if c.literal(b",\"sort\":").is_some() {
+                    let l = self.levels.get_small(c.natural()?)?;
+                    c.literal(b"}")?;
+                    let len = c.line_end()?;
+                    let e = self.t.import_node(Node::Sort(l));
+                    self.exprs.insert(Index::Small(id), e);
+                    len
+                } else {
+                    return None;
+                }
+            }
+            b'c' => {
+                c.literal(b"{\"const\":{\"name\":")?;
+                let n = self.names.get_small(c.natural()?)?;
+                c.literal(b",\"us\":[")?;
+                let mut us = Vec::new();
+                if c.literal(b"]").is_none() {
+                    loop {
+                        us.push(self.levels.get_small(c.natural()?)?);
+                        if c.literal(b"]").is_some() {
+                            break;
+                        }
+                        c.literal(b",")?;
+                    }
+                }
+                c.literal(b"},\"ie\":")?;
+                let id = c.natural()?;
+                c.literal(b"}")?;
+                let len = c.line_end()?;
+                if self.exprs.get_small(id).is_some() {
+                    return None;
+                }
+                let e = self.t.import_node(Node::Const(n, us.into()));
+                self.exprs.insert(Index::Small(id), e);
+                len
+            }
+            b'i' if rest.get(3) == Some(&b'n') => {
+                c.literal(b"{\"in\":")?;
+                let id = c.natural()?;
+                if self.names.get_small(id).is_some() {
+                    return None;
+                }
+                let (n, len) = if c.literal(b",\"str\":{\"pre\":").is_some() {
+                    let pre = self.names.get_small(c.natural()?)?;
+                    c.literal(b",\"str\":")?;
+                    let part = c.plain_string()?;
+                    c.literal(b"}}")?;
+                    let len = c.line_end()?;
+                    (self.env.str_name(pre, part), len)
+                } else {
+                    c.literal(b",\"num\":{\"i\":")?;
+                    let i = c.natural()?;
+                    c.literal(b",\"pre\":")?;
+                    let pre = self.names.get_small(c.natural()?)?;
+                    c.literal(b"}}")?;
+                    let len = c.line_end()?;
+                    (self.env.num_name(pre, BigUint::from(i)), len)
+                };
+                self.names.insert(Index::Small(id), n);
+                len
+            }
+            _ => return None,
+        };
+        Some(len)
+    }
+    fn sparse_binder_fields(&self, c: &mut Exact<'_>) -> Option<(Expr, Expr)> {
+        c.literal(b",\"body\":")?;
+        let b = self.exprs.get_small(c.natural()?)?;
+        c.literal(b",\"name\":")?;
+        self.names.get_small(c.natural()?)?;
+        c.literal(b",\"type\":")?;
+        let d = self.exprs.get_small(c.natural()?)?;
+        c.literal(b"}")?;
+        Some((d, b))
     }
     /// The `,"body":…,"name":…,"type":…}` tail of a binder: its domain and
     /// body.

@@ -32,8 +32,12 @@ const REFERENCES: [&str; 3] = [
 
 impl Reference {
     fn load(text: &str) -> Self {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let est = (text.len() / 54).max(64);
+        input.t.reserve(est);
+        input.env.reserve_for_export(est);
         let mut reference = Self {
-            input: Input::new(NonZeroUsize::MIN),
+            input,
             declarations: FxHashMap::default(),
             group: FxHashMap::default(),
         };
@@ -41,6 +45,10 @@ impl Reference {
         let bytes = text.as_bytes();
         let mut start = 0;
         while start < bytes.len() {
+            if let Some(len) = reference.input.fast_sparse_line(&bytes[start..]) {
+                start += len + 1;
+                continue;
+            }
             let end = line_end(bytes, start);
             // A line ends at `\n` or `\r\n`; the last line may lack its ending.
             let line = if end < bytes.len() && end > start && bytes[end - 1] == b'\r' {
@@ -343,13 +351,12 @@ impl Match<'_> {
 pub fn authorized(t: &Terms, env: &Environment, name: Name) -> bool {
     static LOADED: [OnceLock<Reference>; REFERENCES.len()] =
         [OnceLock::new(), OnceLock::new(), OnceLock::new()];
-    let mut i = 0;
-    while i < REFERENCES.len() {
+    // Try v4.35.0 first (current Lean stack & CompPoly/CompStark), then v4.34.1, then v4.29.1.
+    for i in [1, 0, 2] {
         let reference = LOADED[i].get_or_init(|| Reference::load(REFERENCES[i]));
         if matches(reference, t, env, name) {
             return true;
         }
-        i += 1;
     }
     false
 }
