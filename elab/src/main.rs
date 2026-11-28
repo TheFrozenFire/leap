@@ -146,7 +146,7 @@ fn command() {
             // reusing DIR's snapshot up to the first module that changed since it was built.
             let dir = std::path::Path::new(&args[4]);
             let export = std::path::Path::new(&args[2]);
-            let (mut st, env, modules, table, dups) = ingest::build(export, dir);
+            let (mut st, env, modules, table, dups, _) = ingest::build(export, dir);
             let env_names = st.names.len() as u32;
             let info = info::Info::load(&mut st.names, std::path::Path::new(&args[3]));
             eprintln!("{} constants, {} nodes, {} names, {} levels", env.len(), st.ex.len(), st.names.len(), st.lv.len());

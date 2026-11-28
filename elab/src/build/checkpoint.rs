@@ -154,6 +154,7 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
         }
     }
     let first = meta.env.len();
+    cx.artifacts.record_partial_axioms(k, &meta.st, &consts, &output.visibility);
     for c in consts {
         let form = forms.get(&c.name).copied().unwrap_or(Exported::AsIs);
         if !meta.adopt_const(&c, form) {
@@ -164,7 +165,8 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     // The kernel installs the module from its section, as the lane that built it committed it.
     let (offset, len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
     let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
-    meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(cx.artifacts.native(k), at)
+    let modules = meta.modules.as_ref().expect("the build's modules");
+    meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(cx.artifacts.native(k, modules), at)
         .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
     cx.artifacts.set_kernel(k, kernel_hash);
     let meta = &mut cx.e.m;

@@ -63,6 +63,8 @@ pub(crate) struct ModuleViews {
     local: Map<Name, Name>,
     /// The copies minted in the current view, with their display names.
     minted: Map<Name, Name>,
+    /// Full declarations of the current view's imported partial axioms.
+    partial_definitions: Vec<Arc<Decl>>,
     generation: u64,
     /// Whether an export name record had the component [`COPY`].
     read_copy_component: bool,
@@ -132,6 +134,7 @@ impl ModuleViews {
         self.installed_blocks.truncate(mark.blocks);
         if self.current.is_none() {
             self.direct_imports.clear();
+            self.partial_definitions.clear();
         }
         self.clear_view();
         if self.current.is_some() {
@@ -184,6 +187,38 @@ impl ModuleViews {
         let Some(current) = self.current else { return true };
         let Some(&owner) = self.owner.get(&n) else { return true };
         self.includes(current, owner)
+    }
+    /// Select the export form of one installed declaration, before resolving competing copies.
+    fn select_partial_axioms(&mut self, env: &mut Environment, axioms: &[(u32, Name)]) -> Result<()> {
+        let current = self.current.expect("an entered module");
+        for &(module, display) in axioms {
+            let &owner = self.modules.get(&module).ok_or("unknown partial axiom owner")?;
+            if owner == current || !self.includes(current, owner) {
+                return Err("partial axiom owner is outside the module's imports".into());
+            }
+            let n = if let Some(copies) = self.copies.get(&display) {
+                copies.iter().copied().find(|n| self.owner.get(n) == Some(&owner))
+            } else {
+                (self.owner.get(&display) == Some(&owner)).then_some(display)
+            };
+            let n = n.ok_or("partial axiom has no installed declaration")?;
+            let d = env.decls.get(&n).ok_or("partial axiom has no installed declaration")?;
+            if !d.partial {
+                return Err("partial axiom does not name a partial definition".into());
+            }
+            let axiom = Decl {
+                name: n, params: d.params.clone(), ty: d.ty, kind: Kind::Axiom,
+                unsafe_: true, partial: false, identity: None,
+            };
+            self.partial_definitions.push(d.clone());
+            env.replace_view_declaration(Arc::new(axiom));
+        }
+        Ok(())
+    }
+    fn restore_partial_definitions(&mut self, env: &mut Environment) {
+        for d in self.partial_definitions.drain(..) {
+            env.replace_view_declaration(d);
+        }
     }
     fn includes(&self, current: u32, owner: u32) -> bool {
         let closure = &self.closures[current as usize];
@@ -522,6 +557,11 @@ impl Input {
     /// closes, whose commit keeps the module importable and whose rollback forgets it. Two visible copies of a name,
     /// neither subsuming the other, are an import clash.
     pub fn enter_module(&mut self, module: u32, name: &str, imports: &[u32]) -> Result<()> {
+        self.enter_module_view(module, name, imports, &[])
+    }
+    pub(in crate::parse) fn enter_module_view(
+        &mut self, module: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, Name)],
+    ) -> Result<()> {
         if self.transaction.is_none() {
             return Err("entering a module requires an active checkpoint".into());
         }
@@ -533,7 +573,10 @@ impl Input {
         }
         let ordinal = self.views.add_module(module, name, imports)?;
         self.views.current = Some(ordinal);
-        if let Err(error) = self.views.select_all(&self.t, &self.env) {
+        let selected = self.views.select_partial_axioms(&mut self.env, partial_axioms)
+            .and_then(|()| self.views.select_all(&self.t, &self.env));
+        if let Err(error) = selected {
+            self.views.restore_partial_definitions(&mut self.env);
             self.views.current = None;
             self.views.remove_last_module(module);
             return Err(error);
@@ -543,6 +586,9 @@ impl Input {
         }
         self.clear_dependencies();
         Ok(())
+    }
+    pub(super) fn restore_partial_definitions(&mut self) {
+        self.views.restore_partial_definitions(&mut self.env);
     }
     /// The current view's declaration of display name `n`: the visible copy, else `n`.
     pub fn visible_constant(&self, n: Name) -> Name {
