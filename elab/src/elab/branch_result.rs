@@ -48,6 +48,49 @@ pub(super) struct BranchModuleDelta {
     module_count: usize,
     exports: Vec<Exported>,
     records: Vec<(RecordLayer, serde_json::Value)>,
+    native_lists: BranchNativeLists,
+}
+
+/// Module-local entries that Lean extension records do not reconstruct in the native elaborator.
+pub(super) struct BranchNativeLists {
+    terms: BranchTerms,
+    matcher_keys: Vec<Option<bool>>,
+    aux_flags: Vec<(bool, bool)>,
+}
+
+impl BranchNativeLists {
+    fn capture(st: &Store, matchers: &[super::matcher::ModuleMatcher], aux: &[super::AuxLemma]) -> Self {
+        let roots = TermRoots {
+            names: matchers.iter().map(|entry| entry.name)
+                .chain(aux.iter().map(|entry| entry.name)).collect(),
+            levels: Vec::new(),
+            exprs: matchers.iter().filter_map(|entry| entry.key.map(|(key, _)| key)).collect(),
+        };
+        Self {
+            terms: BranchTerms::capture(st, &roots),
+            matcher_keys: matchers.iter().map(|entry| entry.key.map(|(_, compile)| compile)).collect(),
+            aux_flags: aux.iter().map(|entry| (entry.private, entry.defeq)).collect(),
+        }
+    }
+
+    fn install(self, e: &mut Elab<crate::meta::Meta>) {
+        assert!(e.module_matchers.is_empty() && e.module_aux_lemmas.is_empty(), "proof worker needs fresh module lists");
+        let roots = self.terms.replay(&mut e.m.st);
+        let mut names = roots.names.into_iter();
+        let mut keys = roots.exprs.into_iter();
+        for compile in self.matcher_keys {
+            e.module_matchers.push(super::matcher::ModuleMatcher {
+                name: names.next().expect("matcher name"),
+                key: compile.map(|compile| (keys.next().expect("matcher key"), compile)),
+            });
+        }
+        for (private, defeq) in self.aux_flags {
+            e.module_aux_lemmas.push(super::AuxLemma {
+                name: names.next().expect("auxiliary lemma name"), private, defeq,
+            });
+        }
+        assert!(names.next().is_none() && keys.next().is_none(), "module list packet has no unused roots");
+    }
 }
 
 impl BranchModuleDelta {
@@ -69,7 +112,8 @@ impl BranchModuleDelta {
             .chain(e.effects.entries.visible_tagged().map(|(layer, record)| (layer, record.clone())))
             .collect::<Vec<_>>();
         let aux = m.aux.entries().map(|(c, export)| (c.clone(), export)).collect::<Vec<_>>();
-        Self::capture_with_aux(&m.st, &constants, &aux, &records)
+        Self::capture_with_aux(&m.st, &constants, &aux, &records,
+            &e.module_matchers, &e.module_aux_lemmas)
     }
 
     /// Install the selected module additions in a worker opened on the same imported snapshot.
@@ -77,7 +121,7 @@ impl BranchModuleDelta {
         assert_eq!(e.m.env.len(), e.m.env.imported_len(), "proof worker needs a fresh module view");
         assert!(e.m.aux.is_empty() && e.module_records.is_empty(), "proof worker needs a fresh declaration view");
         let module_count = self.module_count;
-        let (constants, records) = self.replay(&mut e.m.st)?;
+        let (constants, records, native_lists) = self.replay(&mut e.m.st)?;
         for (i, (constant, export)) in constants.into_iter().enumerate() {
             if i < module_count {
                 e.m.add_const(constant, export);
@@ -91,6 +135,7 @@ impl BranchModuleDelta {
             e.m.add_entry(&record);
             e.module_records.push(record);
         }
+        native_lists.install(e);
         Ok(())
     }
 
@@ -99,7 +144,7 @@ impl BranchModuleDelta {
         constants: &[(crate::env::Const, Exported)],
         records: &[(RecordLayer, Record)],
     ) -> Self {
-        Self::capture_with_aux(st, constants, &[], records)
+        Self::capture_with_aux(st, constants, &[], records, &[], &[])
     }
 
     fn capture_with_aux(
@@ -107,6 +152,8 @@ impl BranchModuleDelta {
         constants: &[(crate::env::Const, Exported)],
         aux: &[(crate::env::Const, Exported)],
         records: &[(RecordLayer, Record)],
+        matchers: &[super::matcher::ModuleMatcher],
+        aux_lemmas: &[super::AuxLemma],
     ) -> Self {
         let wire = crate::build::write::Writer::transport(
             st,
@@ -120,6 +167,7 @@ impl BranchModuleDelta {
                 .iter()
                 .map(|(layer, record)| (*layer, record.to_json(&st.names)))
                 .collect(),
+            native_lists: BranchNativeLists::capture(st, matchers, aux_lemmas),
         }
     }
 
@@ -130,6 +178,7 @@ impl BranchModuleDelta {
         (
             Vec<(crate::env::Const, Exported)>,
             Vec<(RecordLayer, Record)>,
+            BranchNativeLists,
         ),
         String,
     > {
@@ -149,7 +198,7 @@ impl BranchModuleDelta {
                 Record::from_value(&mut st.names, &value).map(|record| (layer, record))
             })
             .collect::<Result<_, _>>()?;
-        Ok((constants, records))
+        Ok((constants, records, self.native_lists))
     }
 }
 
@@ -369,7 +418,7 @@ mod tests {
         );
         let mut target = Store::empty();
         target.names.of("unrelated.name");
-        let (constants, records) = delta.replay(&mut target).unwrap();
+        let (constants, records, _) = delta.replay(&mut target).unwrap();
         assert_eq!(constants.len(), 1);
         assert_eq!(constants[0].1, Exported::Axiom);
         assert_eq!(target.names.display(constants[0].0.name), "Proof.helper");
@@ -414,6 +463,12 @@ mod tests {
             name: aux_name, lparams: Vec::new(), ty,
             kind: Kind::Axiom, unsafe_: false,
         }, Exported::AsIs);
+        main.module_matchers.push(super::super::matcher::ModuleMatcher {
+            name: aux_name, key: Some((value, false)),
+        });
+        main.module_aux_lemmas.push(super::super::AuxLemma {
+            name: aux_name, private: true, defeq: false,
+        });
         let committed = Record::Tag(Tag::Protected, name);
         main.m.add_entry(&committed);
         main.module_records.push(committed);
@@ -438,6 +493,13 @@ mod tests {
             assert_eq!(e.m.find(n).unwrap().value(), Some(expected));
             let aux = e.m.st.names.of("Proof.worker.aux");
             assert!(e.m.find(aux).is_some());
+            assert_eq!(e.module_matchers.len(), 1);
+            assert_eq!(e.module_matchers[0].name, aux);
+            assert_eq!(e.module_matchers[0].key, Some((expected, false)));
+            assert_eq!(e.module_aux_lemmas.len(), 1);
+            assert_eq!(e.module_aux_lemmas[0].name, aux);
+            assert!(e.module_aux_lemmas[0].private);
+            assert!(!e.module_aux_lemmas[0].defeq);
             assert!(!e.m.info.defeq.contains(&n));
             (e.m.info.protected.contains(&n), e.module_records.len(), e.effects.entries.len(), e.m.aux.len())
         }).unwrap().recv().unwrap();
