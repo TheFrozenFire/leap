@@ -43,12 +43,48 @@ def git(*a):
 CHECKOUTS = set()
 
 
+# What a stop reports: the bisection under way (the run directory its report goes to, REPORT['out'], RUN/culprits.txt;
+# the report's first line; its rounds, culprits found and open groups, bisect's) and, for a check of the lane's own
+# (REPORT['own'], its run directory), that the run failed.
+REPORT = {}
+
+
 def stop(*_):
-    """SIGTERM (the unit's time limit, a manual stop): remove the checks' checkouts and end. The unit's stop signals its
-    remote-run jobs itself, which ends their leases."""
+    """SIGTERM (the unit's time limit, a manual stop): the report of a bisection under way, with what it narrowed the
+    regressions to, then the checks' checkouts removed, and the end. The unit's stop signals its remote-run jobs itself,
+    which ends their leases."""
+    if REPORT.get('out'):
+        lines = [REPORT['header'], f"the bisection stopped before it finished (its unit stopped) after {REPORT.get('rounds', 0)} rounds"]
+        for c, ms in REPORT.get('found', {}).items():
+            lines.append(f"{c[:12]} {git('log', '-1', '--format=%s', c)[:100]}: {', '.join(ms)}")
+        for cands, ms in REPORT.get('open', []):
+            lines.append(f"open: {', '.join(ms)}: one of {len(cands)} commits")
+        out = REPORT['out']
+        (out / 'culprits.txt').write_text('\n'.join(lines) + '\n')
+        if REPORT.get('own'):
+            (out / 'failed').touch()
+            (out / 'finished').touch()
+    elif REPORT.get('own'):
+        own = REPORT['own']
+        (own / 'culprits.txt').write_text('the check stopped before its comparison (its unit stopped)\n')
+        (own / 'failed').touch()
+        (own / 'finished').touch()
     for wt in list(CHECKOUTS):
         subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', wt])
     os._exit(143)
+
+
+def prune_checkouts():
+    """Remove the checkouts of lanes that ended without removing theirs: each check's checkout names its lane's process
+    (.lane-pid), and one whose process is gone is another run's leftover."""
+    for line in git('worktree', 'list', '--porcelain').splitlines():
+        path = Path(line.removeprefix('worktree ')) if line.startswith('worktree /tmp/mathlib-check.') else None
+        if path is None:
+            continue
+        pid = path / '.lane-pid'
+        alive = pid.is_file() and Path(f'/proc/{pid.read_text().strip()}').exists()
+        if pid.is_file() and not alive:
+            subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', str(path)])
 
 
 def check(sha, lane, modules, out, deps):
@@ -57,6 +93,7 @@ def check(sha, lane, modules, out, deps):
     with tempfile.TemporaryDirectory(prefix='mathlib-check.') as wt:
         subprocess.run(['git', '-C', str(REPO), 'worktree', 'add', '-q', '--detach', wt, sha], check=True)
         CHECKOUTS.add(wt)
+        (Path(wt) / '.lane-pid').write_text(f'{os.getpid()}\n')
         try:
             subprocess.run(['git', '-C', wt, 'restore', f'--source={lane}', '--', 'bench/remote', 'bench/file-build'],
                            check=True)
@@ -110,6 +147,7 @@ def bisect(base, sha, regressed, out):
     ancestry = {c: frozenset(git('rev-list', c, f'^{base}').split()) for c in candidates}
     states, found, unresolved, broken = [(frozenset(candidates), sorted(regressed))], {}, [], set()
     while states:
+        REPORT.update(rounds=REPORT.get('rounds', 0) + 1, found=dict(found), open=list(states))
         rounds, probes = [], {}
         for cands, ms in states:
             sizes = {c: len(ancestry[c] & cands) for c in cands if c not in broken}
@@ -181,6 +219,8 @@ def previous(sha, out):
 
 def compare(sha, out):
     """The check of SHA into OUT, its comparison with the previous check and the bisection of what regressed."""
+    prune_checkouts()
+    REPORT['own'] = out
     now = check(sha, sha, targets(sha), out, True)
     for part in ('core', 'mathlib'):
         if (out / part / 'status.jsonl').is_file():
@@ -209,7 +249,10 @@ def regressions(name, before_path, base, sha, now, out):
     before = statuses(before_path)
     regressed = sorted(m for m, r in now.items() if not ours(r) and ours(before.get(m)))
     lines = [f'against {name}: {sum(map(ours, now.values()))}/{len(now)} ours, {len(regressed)} regressed']
+    REPORT.update(out=out, header=lines[0])
     found, unresolved, broken = bisect(base, sha, regressed, out)
+    for k in ('out', 'header', 'rounds', 'found', 'open'):
+        REPORT.pop(k, None)
     landings = git('rev-list', '--first-parent', f'{base}..{sha}').split()
     for c, ms in found.items():
         via = next(m for m in reversed(landings) if git_ok('merge-base', '--is-ancestor', c, m))
@@ -236,6 +279,7 @@ def deps(run):
     """mathlib-check-lane.py deps RUN: the dependency lane's mathlib part of RUN (validate-deps/RUN; the union of the
     three projects' Mathlib closures) against the latest one that completed at an ancestor of RUN's revision; what
     regressed is bisected as the check's regressions are, into RUN/culprits.txt."""
+    prune_checkouts()
     sha = (run / 'revision').read_text().strip()
     now = statuses(run / 'mathlib/status.jsonl')
     runs = []

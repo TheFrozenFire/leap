@@ -72,9 +72,53 @@ pub struct Io {
     pub child_runs: u64,
     /// Whether a panic ends the process (`Lean.Internal.setExitOnPanic`).
     pub exit_on_panic: bool,
-    /// While recording, the files Lean code opened for reading (`IO.FS.Handle.mk`), by canonical path: a module's
-    /// build records those its elaboration reads (`include_str` and the like), which its cached artifact depends on.
-    pub reads: Option<Vec<std::path::PathBuf>>,
+    /// While recording, what Lean code observed of the file system, the environment and other processes: a module's
+    /// build records the files its elaboration reads (`include_str` and the like), on which its cached artifact
+    /// depends, and a program run what its result depends on.
+    pub observed: Option<Observed>,
+}
+
+/// What Lean code observed of the world outside the process, through the primitives that read it: each path made
+/// absolute against the current directory as Lean code passed it, not resolved further.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Observed {
+    /// Files opened for reading (`IO.FS.Handle.mk`), whether they opened or not.
+    pub read: std::collections::BTreeSet<std::path::PathBuf>,
+    /// Directories listed (`System.FilePath.readDir`).
+    pub listed: std::collections::BTreeSet<std::path::PathBuf>,
+    /// Paths whose metadata was read following a final symbolic link (`System.FilePath.metadata`), or not
+    /// (`symlinkMetadata`).
+    pub stat: std::collections::BTreeSet<std::path::PathBuf>,
+    pub lstat: std::collections::BTreeSet<std::path::PathBuf>,
+    /// Paths resolved (`IO.FS.realPath`).
+    pub real: std::collections::BTreeSet<std::path::PathBuf>,
+    /// Environment variables read (`IO.getEnv`).
+    pub env: std::collections::BTreeSet<String>,
+    /// Processes started (`IO.Process.spawn`), in order.
+    pub spawned: Vec<Spawn>,
+}
+
+/// A process Lean code started: its program, arguments, absolute working directory and the variables it set or unset
+/// over the environment, inherited or not.
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+pub struct Spawn {
+    pub cmd: String,
+    pub args: Vec<String>,
+    pub cwd: std::path::PathBuf,
+    pub env: Vec<(String, Option<String>)>,
+    pub inherit_env: bool,
+}
+
+/// Path `path`, absolute against the current directory.
+fn absolute(path: &str) -> std::path::PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.into())
+}
+
+/// Record with `f` what Lean code observes, while recording.
+fn observe<H: Host>(rt: &mut Rt<H>, f: impl FnOnce(&mut Observed)) {
+    if let Some(o) = &mut rt.io.observed {
+        f(o);
+    }
 }
 
 impl Io {
@@ -374,7 +418,9 @@ crate::prim! {
             3 => (libc::O_RDWR, c"r+"),
             _ => (libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, c"a"),
         };
-        let file = std::path::PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(p.as_bytes()));
+        if matches!(mode, 0 | 3) {
+            observe(rt, |o| { o.read.insert(absolute(path.str())); });
+        }
         let stream = crate::tasks::blocking(rt, move || {
             let fd = unsafe { libc::open(p.as_ptr(), flags | libc::O_CLOEXEC, 0o666) };
             if fd == -1 {
@@ -389,12 +435,7 @@ crate::prim! {
             Ok(FileStream(fp))
         })?;
         match stream {
-            Ok(stream) => {
-                if matches!(mode, 0 | 3) && let Some(reads) = &mut rt.io.reads {
-                    reads.push(std::fs::canonicalize(&file).unwrap_or(file));
-                }
-                ok(wrap(Handle::File(Arc::new(stream))))
-            }
+            Ok(stream) => ok(wrap(Handle::File(Arc::new(stream)))),
             Err(error) => fail(io_error(error, Some(path))),
         }
     }
@@ -659,6 +700,7 @@ crate::prim! {
 crate::prim! {
     /// `IO.FS.realPath (path)`: the canonical path, or "no such file" with no details.
     pub(crate) fn real_path(rt, path: Obj, _w: Erased) -> Obj {
+        observe(rt, |o| { o.real.insert(absolute(path.borrow().str())); });
         let p = c_str!(path.borrow());
         let r = unsafe { libc::realpath(p.as_ptr(), std::ptr::null_mut()) };
         if r.is_null() {
@@ -678,6 +720,7 @@ crate::prim! {
 crate::prim! {
     /// `System.FilePath.readDir (path : @&)`: `IO.FS.DirEntry` { root, fileName } of every entry but `.` and `..`.
     pub(crate) fn read_dir(rt, path: Ref, _w: Erased) -> Obj {
+        observe(rt, |o| { o.listed.insert(absolute(path.str())); });
         let p = c_str!(path);
         let dp = unsafe { libc::opendir(p.as_ptr()) };
         if dp.is_null() {
@@ -742,12 +785,14 @@ fn metadata_of(path: Ref, follow: bool) -> R<Obj> {
 crate::prim! {
     /// `System.FilePath.metadata (path : @&)`.
     pub(crate) fn metadata(rt, path: Ref, _w: Erased) -> Obj {
+        observe(rt, |o| { o.stat.insert(absolute(path.str())); });
         metadata_of(path, true)
     }
 }
 crate::prim! {
     /// `System.FilePath.symlinkMetadata (path : @&)`.
     pub(crate) fn symlink_metadata(rt, path: Ref, _w: Erased) -> Obj {
+        observe(rt, |o| { o.lstat.insert(absolute(path.str())); });
         metadata_of(path, false)
     }
 }
@@ -877,6 +922,7 @@ crate::prim! {
         if n.contains(&0) {
             return Ok(Obj::scalar(0));
         }
+        observe(rt, |o| { o.env.insert(name.str().to_owned()); });
         match std::env::var_os(name.str()) {
             Some(v) => Ok(unsafe { Obj::from_raw(some(mk_string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(v.as_os_str())))) }),
             None => Ok(Obj::scalar(0)),
@@ -993,6 +1039,22 @@ crate::prim! {
             let cwd = if is_scalar(cwd) { None } else { Some(c_bytes(ctor_get(cwd, 0))) };
             let inherit_env = *ctor_scalar(sa, 5, 0) != 0;
             let setsid = *ctor_scalar(sa, 5, 1) != 0;
+            if rt.io.observed.is_some() {
+                let string = |o: O| String::from_utf8_lossy(&c_bytes(o).into_bytes()).into_owned();
+                let vars = ctor_get(sa, 4);
+                let spawn = Spawn {
+                    cmd: string(ctor_get(sa, 1)),
+                    args: (0..array_size(args_arr)).map(|i| string(array_get(args_arr, i))).collect(),
+                    cwd: cwd.as_ref().map_or_else(|| std::env::current_dir().unwrap_or_default(), |c| absolute(&String::from_utf8_lossy(c.as_bytes()))),
+                    env: (0..array_size(vars)).map(|i| {
+                        let entry = array_get(vars, i);
+                        let value = ctor_get(entry, 1);
+                        (string(ctor_get(entry, 0)), (!is_scalar(value)).then(|| string(ctor_get(value, 0))))
+                    }).collect(),
+                    inherit_env,
+                };
+                observe(rt, |o| o.spawned.push(spawn));
+            }
             let env = child_env(inherit_env, ctor_get(sa, 4));
             let mut env_p: Vec<*const libc::c_char> = env.iter().map(|e| e.as_ptr()).collect();
             env_p.push(std::ptr::null());

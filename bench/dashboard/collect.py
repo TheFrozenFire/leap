@@ -319,6 +319,49 @@ def lean_tests_lane():
     return {'run': d.name, 'time': iso(d / 'revision'), 'finished': (d / 'finished').is_file()}
 
 
+# The cold leap build's copies of the projects (the Lean package worker's cold.sh) and the names the card gives them.
+COLD_PROJECTS = {'CompPoly': 'CompPoly', 'CompStark': 'CompStark', 'aeneas-lib': 'Aeneas'}
+
+
+def cold_projects():
+    """Each project's latest cold `leap build` (cold.sh's leap-build-cold/PROJECT.json, one line: the leap revision it
+    built with, when it finished, its exit status and seconds, and the modules' counts)."""
+    rows = []
+    for name, shown in COLD_PROJECTS.items():
+        path = SCRATCH / 'leap-build-cold' / f'{name}.json'
+        if path.is_file():
+            rows.append({**json.loads(path.read_text()), 'project': shown})
+    return rows
+
+
+def cold_mathlib():
+    """The newest cold all-Mathlib run the Init/Std worker compared with stock (core-dev/mathlib-cold-parity-REV, its
+    comparison/summary.json): its revision and generation (build/inputs.txt), wall time (build/time.txt), the build's
+    counts, cache hits and blocking roots (build/summary.json), and the comparison's parity: compatible modules of those
+    compared, the others by their first difference, an interface record's (a missing or extra record) or a
+    declaration's, with the modules downstream of each."""
+    runs = sorted(SCRATCH.glob('core-dev/mathlib-cold-parity-*/comparison/summary.json'), key=lambda p: p.stat().st_mtime)
+    if not runs:
+        return None
+    d = runs[-1].parent.parent
+    inputs = dict(line.split(' ', 1) for line in text(d / 'build/inputs.txt').splitlines() if ' ' in line)
+    wall = re.search(r'wall=([0-9.]+)', text(d / 'build/time.txt'))
+    build = json.loads(text(d / 'build/summary.json') or '{}')
+    comparison = json.loads(runs[-1].read_text())
+    rows = [json.loads(line) for line in text(d / 'comparison/status.jsonl').splitlines()]
+    interface = [r for r in rows if not r['compatible'] and (r.get('firstDifference') or '').startswith(('missing record', 'extra record'))]
+    downstream = {x['module']: x.get('downstream') for x in comparison.get('differences', [])}
+    return {'run': d.name, 'time': iso(runs[-1]), 'revision': inputs.get('Leap', ''), 'generation': inputs.get('Generation'),
+            'wall': float(wall.group(1)) if wall else None, 'counts': build.get('counts', {}), 'cached': build.get('cached'),
+            'planned': build.get('coverage', {}).get('planned'),
+            'roots': [{'module': r['module'], 'blocks': r.get('blocks'), 'stage': r.get('stage')} for r in build.get('roots', [])],
+            'compared': comparison['compared'], 'compatible': comparison['compatible'],
+            'interfaceDifferences': len(interface), 'declarationDifferences': comparison['compared'] - comparison['compatible'] - len(interface),
+            'differences': sorted(({'module': r['module'], 'downstream': downstream.get(r['module']),
+                                    'first': (r.get('firstDifference') or '')[:160]} for r in rows if not r['compatible']),
+                                  key=lambda x: -(x['downstream'] or 0))[:10]}
+
+
 KERNEL_PROOF = 'origin/kernel-proof'
 OPEN_INPUTS = 'kernel/verification/notes/OPEN-INPUTS.md'
 PROOF = 'kernel/verification/aeneas/lean/Proof/'
@@ -553,6 +596,8 @@ def main():
         data['steps'] = json.loads((HERE / 'steps.json').read_text())
         data['spend'] = list(daily_spend())
         data['leanTestsLane'] = lean_tests_lane()
+        data['coldMathlib'] = cold_mathlib()
+        data['coldProjects'] = cold_projects()
         data['velocity'] = velocity.velocity()
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
