@@ -726,7 +726,14 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
     std::fs::write(out.join("externs.json"), format!("{externs}\n")).expect("write externs.json");
     let teardown = crate::instr::count_with_workers();
-    drop(cx);
+    if recovery::in_lane() {
+        // A lane's process ends with its module and the system takes its memory back at exit: it only shuts its kernel
+        // worker down, rather than release the state it built.
+        drop(cx.e.m.kernel.take());
+        std::mem::forget(cx);
+    } else {
+        drop(cx);
+    }
     drop(memory);
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
     let build_instructions = crate::instr::count_with_workers() - startup - kernel_setup;

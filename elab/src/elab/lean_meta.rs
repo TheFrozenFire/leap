@@ -18,6 +18,7 @@ mod externs;
 mod fun_ind;
 mod reserved;
 mod fresh;
+mod lcnf;
 mod config;
 mod grind;
 mod discr_tree;
@@ -1424,6 +1425,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         fun_ind::register(rt);
         reserved::register(rt);
         fresh::register(rt);
+        lcnf::register(rt);
         config::register(rt);
         info::register(rt);
         options::register(rt);
@@ -3807,19 +3809,22 @@ impl<C: Core> Elab<C> {
     }
 
     /// The messages Lean's header processing logs for the module's header `header` once its imports are loaded
-    /// (`Leap.runHeaderChecks`): the module's messages before its first command's.
+    /// (`Leap.runHeaderChecks`): the module's messages before its first command's. The checks run outside any frame,
+    /// as Lean runs them outside any command: a frame would take a run's names (`frame::spec`), on which the code the
+    /// module's later runs compile depends.
     pub(crate) fn lean_meta_header_checks(&mut self, header: &crate::syntax::Syntax) -> R<()> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
-        let stx = syntax::to_lean(&mut meta.rt.host, header);
-        inc(stx);
-        let f = fun(&mut meta.rt, "Leap.runHeaderChecks");
-        let r = meta.run_lean_command(f, &[stx as u64], stx);
-        drop(meta);
-        match r {
-            Ok(Some(records)) => self.take_records(records),
-            Ok(None) => err("unsupported module header"),
-            Err(message) => err(message),
-        }
+        let rt = &mut meta.rt;
+        let tr = |Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into());
+        let module = rt.elab().module;
+        let env = env::environment(rt, module).map_err(tr)?;
+        let opts = env::State(options::caller(rt).map_err(tr)? as O);
+        let stx = env::State(syntax::to_lean(&mut rt.host, header));
+        let f = fun(rt, "Leap.runHeaderChecks");
+        let args = [env.argument(rt, f, 0), opts.argument(rt, f, 1), stx.argument(rt, f, 2), bx(0) as u64];
+        let out = rt.call(f, &args).map_err(tr)?;
+        dec(out as O);
+        Ok(())
     }
 
     /// Run stock's command linters on the info trees collected by the file frontend.
