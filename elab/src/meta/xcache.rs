@@ -36,10 +36,13 @@ pub struct XCache {
     inst_blocks: FxHashMap<Vec<u32>, Rc<InstBlock>>,
     /// The shapes of the terms keys met in this declaration (`None`: a term no key writes).
     shaped: FxHashMap<Expr, Option<Shaped>>,
-    /// The declaration `inst_blocks` and `shaped` belong to, by its set of looked-up constants.
-    blocks_of: super::Found,
-    /// The interned shapes, which the keys in `map` name.
+    /// The declaration `inst_blocks` and `shaped` belong to, by its set of looked-up constants, and the first term
+    /// made after the checkpoint then (a term before it is written by its id).
+    blocks_of: (super::Found, u32),
+    /// The interned shapes, which the keys in `map` name, and their generation: keys of an earlier one name shapes
+    /// since forgotten.
     shapes: FxHashMap<Box<[u32]>, u32>,
+    shape_generation: u32,
     shape_info: Vec<ShapeInfo>,
     shape_toks: Vec<u32>,
     /// The namespaces that have scoped instances.
@@ -63,6 +66,7 @@ impl XCache {
         self.map.clear();
         self.shapes.clear();
         self.shape_info.clear();
+        self.shape_generation += 1;
         self.inst_blocks.clear();
         self.shaped.clear();
     }
@@ -78,6 +82,8 @@ struct XAnswer {
 /// A problem's key, and its variables in key order: free variables and metavariables (`true` for free
 /// variables), and universe metavariables.
 pub struct XKey {
+    /// The generation of the shapes `toks` names.
+    generation: u32,
     toks: Vec<u32>,
     vars: Vec<(bool, u32)>,
     lvars: Vec<u32>,
@@ -180,10 +186,11 @@ impl Meta {
         // the goal and the variables it adds.
         // The key is the tree's tokens with each term written by its shape (`Shaped`); `extra` counts the tokens the
         // tree has more (or fewer), for its size limit.
-        if !Rc::ptr_eq(&self.xcache.blocks_of, &self.found) {
+        let checkpoint = self.st.ex.checkpoint_lens().0;
+        if !Rc::ptr_eq(&self.xcache.blocks_of.0, &self.found) || self.xcache.blocks_of.1 != checkpoint {
             self.xcache.inst_blocks.clear();
             self.xcache.shaped.clear();
-            self.xcache.blocks_of = self.found.clone();
+            self.xcache.blocks_of = (self.found.clone(), checkpoint);
         }
         let (mut toks, mut vars, mut lvars, mut extra) = match self.xcache.inst_blocks.get(insts) {
             Some(b) => (b.0.clone(), b.1.clone(), b.2.clone(), b.3),
@@ -234,7 +241,7 @@ impl Meta {
         toks.push(self.erased_insts.len() as u32);
         toks.extend(self.erased_insts.iter().map(|n| n.0));
         toks.push(self.public_scope() as u32);
-        Some(XKey { toks, vars, lvars })
+        Some(XKey { generation: self.xcache.shape_generation, toks, vars, lvars })
     }
 
     /// The types (and values, kinds and depths) of the variables from `vars[from]` on, adding the variables
@@ -271,6 +278,9 @@ impl Meta {
     }
 
     pub(crate) fn xcache_get(&mut self, k: &XKey) -> Option<Option<Cached>> {
+        if k.generation != self.xcache.shape_generation {
+            return None;
+        }
         let (a, found) = self.xcache.map.get(&k.toks)?;
         if !self.shared_readable(found) {
             self.xcache.refused += 1;
@@ -286,6 +296,10 @@ impl Meta {
     }
 
     pub(crate) fn xcache_put(&mut self, k: XKey, v: &Option<Cached>) {
+        // A key made before the answers were cleared names forgotten shapes, which later ones may have taken.
+        if k.generation != self.xcache.shape_generation {
+            return;
+        }
         let a = match v {
             None => None,
             Some(c) => {
@@ -410,8 +424,8 @@ impl Meta {
             E::Lam(x, bi, t, b) => (6, [x.0, bi_code(bi)], smallvec::smallvec![t, b]),
             E::Pi(x, bi, t, b) => (7, [x.0, bi_code(bi)], smallvec::smallvec![t, b]),
             E::Let(x, t, v, b, nd) => (8, [x.0, nd as u32], smallvec::smallvec![t, v, b]),
-            E::Proj(s, i, x) => (12, [s.0, i.small()?], smallvec::smallvec![x]),
-            E::BigNat(_) | E::Str(_) | E::MData(..) => {
+            E::Proj(s, i, x) if let Some(i) = i.small() => (12, [s.0, i], smallvec::smallvec![x]),
+            E::Proj(..) | E::BigNat(_) | E::Str(_) | E::MData(..) => {
                 self.xcache.shape_toks = toks;
                 return None;
             }
@@ -748,6 +762,20 @@ mod tests {
         let key = m.xkey(goal, &[]).unwrap();
 
         assert_eq!(m.xcache_get(&key).flatten().unwrap().expr, expr);
+    }
+
+    /// A key made before the answers are cleared is not stored: its shape ids may name other terms' shapes since.
+    #[test]
+    fn instance_cache_drops_keys_of_forgotten_shapes() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let (a, b, instance) = (m.n("A"), m.n("B"), m.n("instance"));
+        let (goal_a, goal_b) = (m.st.cnst(a, &[]), m.st.cnst(b, &[]));
+        let expr = m.st.cnst(instance, &[]);
+        let key_a = m.xkey(goal_a, &[]).unwrap();
+        m.xcache.clear_answers();
+        let key_b = m.xkey(goal_b, &[]).unwrap();
+        m.xcache_put(key_a, &Some(Cached { expr, num_mvars: 0, lparams: Vec::new() }));
+        assert!(m.xcache_get(&key_b).is_none());
     }
 
     /// A key writes a term by its shape: two terms' shapes compare as their trees do, after the same variables and
