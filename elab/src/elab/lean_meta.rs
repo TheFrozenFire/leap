@@ -5371,7 +5371,7 @@ impl<C: Core> Elab<C> {
         }
         Some(match self.core_macro(stx)? {
             Ok(Some(x)) => match self.record_term_macro(stx) {
-                Ok(()) => Some(Ok(x.with_quotation_info(stx.synth_info()))),
+                Ok(()) => Some(Ok(x.with_quotation_info(stx.synth_info(), stx))),
                 Err(e) => Some(Err(e)),
             },
             Ok(None) => None,
