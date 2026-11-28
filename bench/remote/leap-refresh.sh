@@ -8,7 +8,8 @@
 # then this checkout's leap-elab builds its native library from the new set, the pairing a later refresh relies on. OUT
 # gets the part's directory (OUT/leapmeta: set, summary.json, statuses), OUT/native.log, and the set's tags:
 # leapmeta-key (the digest of LeapMeta's sources the runtime checks), leapmeta-revision and producer-revision (both this checkout's
-# HEAD: its leap-elab runs on the set, the next refresh's producer), written before that check. Exits nonzero when a step fails or a LeapMeta module is not
+# HEAD: its leap-elab runs on the set, the next refresh's producer), written before that check, and the set's
+# bin/cadical (cadical.sh, OUT/cadical.log). Exits nonzero when a step fails or a LeapMeta module is not
 # compatible; bench/remote/leap-publish.sh publishes OUT/leapmeta/set as deps/leap/DIR (leapmeta-key.py dir).
 set -euo pipefail
 out=$1 previous=$2
@@ -38,6 +39,7 @@ PY
 # The set's leapmeta-key: the digest of this checkout's LeapMeta sources (leapmeta-key.py rev), which the runtime
 # compares with its own sources' before it runs on the set.
 python3 -B "$tree/bench/remote/leapmeta-key.py" rev HEAD > "$out/leapmeta/set/leapmeta-key"
+bash "$tree/bench/remote/cadical.sh" "$out/leapmeta/set" "$previous" > "$out/cadical.log" 2>&1
 git -C "$tree" rev-parse HEAD > "$out/leapmeta/set/leapmeta-revision"
 cp "$out/leapmeta/set/leapmeta-revision" "$out/leapmeta/set/producer-revision"
 (cd "$tree/elab" && LEAP_TOOLCHAIN=$out/leapmeta/set ./native.sh target/release/leap-elab) > "$out/native.log" 2>&1
