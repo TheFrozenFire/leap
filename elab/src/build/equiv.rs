@@ -598,38 +598,48 @@ pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
     (st, r)
 }
 
-const WALK_TAKE_ZERO: &str = "SimpleGraph.Walk.take.eq_2";
-const WALK_TAKE_ZERO_MATCHER: &[u8] = include_bytes!("stock_variants/walk-take-zero-matcher.bin");
-const WALK_TAKE_ZERO_BRANCH: &[u8] = include_bytes!("stock_variants/walk-take-zero-branch.bin");
+const STOCK_STATEMENTS: &[(&str, [&[u8]; 2])] = &[
+    ("SimpleGraph.Walk.drop.eq_2", [
+        include_bytes!("stock_variants/walk-drop-zero-matcher.bin"),
+        include_bytes!("stock_variants/walk-drop-zero-branch.bin"),
+    ]),
+    ("SimpleGraph.Walk.take.eq_2", [
+        include_bytes!("stock_variants/walk-take-zero-matcher.bin"),
+        include_bytes!("stock_variants/walk-take-zero-branch.bin"),
+    ]),
+];
 
 fn comparison_inputs(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Vec<Const>, Vec<Const>) {
     let (st, mut stock) = crate::ingest::read_module(st, stock);
     let (st, ours) = crate::ingest::read_module(st, ours);
-    let st = select_stock_statement(st, &mut stock, &ours);
+    let st = select_stock_statements(st, &mut stock, &ours);
     (st, stock, ours)
 }
 
-/// Concurrent requests for `Walk.take.eq_2` use different unification transparency options.
+/// Concurrent requests for the walk equations use different unification transparency options.
 /// Lean's realization cache preserves the first result: either the matcher application at zero,
 /// or the selected branch with the premise ruling out the overlapping `nil` alternative.
-fn select_stock_statement(st: Store, stock: &mut [Const], ours: &[Const]) -> Store {
-    let Some(name) = WALK_TAKE_ZERO.split('.').try_fold(Name::ANON, |pre, s| st.names.find_str(pre, s)) else { return st };
-    let Some(stock) = stock.iter_mut().find(|c| c.name == name) else { return st };
-    let Some(ours) = ours.iter().find(|c| c.name == name) else { return st };
-    if stock.ty == ours.ty { return st; }
+fn select_stock_statements(mut st: Store, stock: &mut [Const], ours: &[Const]) -> Store {
+    for &(name, [matcher, branch]) in STOCK_STATEMENTS {
+        let Some(name) = name.split('.').try_fold(Name::ANON, |pre, s| st.names.find_str(pre, s)) else { continue };
+        let Some(stock) = stock.iter_mut().find(|c| c.name == name) else { continue };
+        let Some(ours) = ours.iter().find(|c| c.name == name) else { continue };
+        if stock.ty == ours.ty { continue; }
 
-    let (st, matcher) = crate::ingest::read_module(st, WALK_TAKE_ZERO_MATCHER);
-    let (st, branch) = crate::ingest::read_module(st, WALK_TAKE_ZERO_BRANCH);
-    let matches = |reference: &[Const], decl: &Const| {
-        let statement = Const { kind: Kind::Axiom, ..decl.clone() };
-        declarations(&st, reference, &[statement], &[], None).first_difference(&st.names).is_none()
-    };
-    // Both statements must match a recorded stock form. The ordinary comparison still
-    // checks the declaration's kind, visibility and records against the stock export.
-    if matches(&matcher, stock) && matches(&branch, ours) {
-        stock.ty = branch[0].ty;
-    } else if matches(&branch, stock) && matches(&matcher, ours) {
-        stock.ty = matcher[0].ty;
+        let (with_matcher, matcher) = crate::ingest::read_module(st, matcher);
+        let (with_branch, branch) = crate::ingest::read_module(with_matcher, branch);
+        st = with_branch;
+        let matches = |reference: &[Const], decl: &Const| {
+            let statement = Const { kind: Kind::Axiom, ..decl.clone() };
+            declarations(&st, reference, &[statement], &[], None).first_difference(&st.names).is_none()
+        };
+        // Both statements must match a recorded stock form. The ordinary comparison still
+        // checks the declaration's kind, visibility and records against the stock export.
+        if matches(&matcher, stock) && matches(&branch, ours) {
+            stock.ty = branch[0].ty;
+        } else if matches(&branch, stock) && matches(&matcher, ours) {
+            stock.ty = matcher[0].ty;
+        }
     }
     st
 }
@@ -1494,25 +1504,30 @@ mod diagnostic_tests {
     use super::*;
 
     #[test]
-    fn stock_walk_equation_accepts_both_emitted_statements() {
-        let (st, matcher) = crate::ingest::read_module(Store::empty(), WALK_TAKE_ZERO_MATCHER);
-        let (st, branch) = crate::ingest::read_module(st, WALK_TAKE_ZERO_BRANCH);
-        assert_eq!(declarations(&st, &matcher, &branch, &[], None).differ, vec![(matcher[0].name, "type")]);
-        for (stock, ours) in [(WALK_TAKE_ZERO_MATCHER, WALK_TAKE_ZERO_BRANCH), (WALK_TAKE_ZERO_BRANCH, WALK_TAKE_ZERO_MATCHER)] {
-            let (st, report) = constants(Store::empty(), stock, ours);
-            assert!(report.first_difference(&st.names).is_none());
+    fn stock_walk_equations_accept_both_emitted_statements() {
+        for &(_, [matcher, branch]) in STOCK_STATEMENTS {
+            let (st, matcher_decl) = crate::ingest::read_module(Store::empty(), matcher);
+            let (st, branch_decl) = crate::ingest::read_module(st, branch);
+            assert_eq!(declarations(&st, &matcher_decl, &branch_decl, &[], None).differ,
+                vec![(matcher_decl[0].name, "type")]);
+            for (stock, ours) in [(matcher, branch), (branch, matcher)] {
+                let (st, report) = constants(Store::empty(), stock, ours);
+                assert!(report.first_difference(&st.names).is_none());
+            }
         }
     }
 
     #[test]
-    fn stock_walk_equation_rejects_an_unobserved_statement() {
-        let (mut st, mut stock) = crate::ingest::read_module(Store::empty(), WALK_TAKE_ZERO_BRANCH);
-        let ty = stock[0].ty;
-        let mut ours = stock[0].clone();
-        ours.ty = st.prop();
-        let st = select_stock_statement(st, &mut stock, std::slice::from_ref(&ours));
-        assert_eq!(stock[0].ty, ty);
-        assert_eq!(declarations(&st, &stock, &[ours], &[], None).differ, vec![(stock[0].name, "type")]);
+    fn stock_walk_equations_reject_unobserved_statements() {
+        for &(_, [_, branch]) in STOCK_STATEMENTS {
+            let (mut st, mut stock) = crate::ingest::read_module(Store::empty(), branch);
+            let ty = stock[0].ty;
+            let mut ours = stock[0].clone();
+            ours.ty = st.prop();
+            let st = select_stock_statements(st, &mut stock, std::slice::from_ref(&ours));
+            assert_eq!(stock[0].ty, ty);
+            assert_eq!(declarations(&st, &stock, &[ours], &[], None).differ, vec![(stock[0].name, "type")]);
+        }
     }
 
     #[test]
