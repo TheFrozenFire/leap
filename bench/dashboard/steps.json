@@ -2,5 +2,7 @@
  {"run": "1126-1920-8dae9748e", "series": ["span", "wall"], "label": "no PGO",
   "why": "6e194f9f5: validation measures one build without profile-guided passes"},
  {"run": "1126-2227-dd021b3ec", "series": ["span"], "projects": ["aeneas"], "label": "compile tools counted",
-  "why": "f0d449242: the native compiler's tools' instructions are charged to compiling, where the span had lost them"}
+  "why": "f0d449242: the native compiler's tools' instructions are charged to compiling, where the span had lost them"},
+ {"run": "1128-2326-1063563cb", "series": ["memory", "guardMemory", "wall"], "label": "cold caches",
+  "why": "09b8b5c96: both sides build from cold caches, and peak memory adds the page cache to the anonymous memory"}
 ]
