@@ -1,6 +1,7 @@
 //! Lean syntax trees, read from the corpus JSON (bench/term-elab.md).
 use crate::name::{Name, Names};
 pub use crate::parse::stx::Info;
+use rustc_hash::FxHashSet;
 use serde_json::Value;
 use std::rc::Rc;
 
@@ -184,20 +185,31 @@ impl Syntax {
             Syntax(self.0.clone(), info)
         }
     }
-    /// A quotation's syntax at `info` (`SourceInfo.fromRef`): its tokens without source information take `info`;
-    /// the antiquoted syntax keeps its own.
-    pub fn with_quotation_info(&self, info: Info) -> Syntax {
-        let s = self.with_token_quotation_info(info);
-        // The quotation's own root node is at the reference too.
-        if matches!(s.1, Info::None) && matches!(&*s.0, Node::Node(..)) { Syntax(s.0, info) } else { s }
-    }
-
-    fn with_token_quotation_info(&self, info: Info) -> Syntax {
-        match &*self.0 {
-            Node::Node(k, args) => Syntax::with_info(Node::Node(*k, args.iter().map(|a| a.with_token_quotation_info(info)).collect()), self.1),
-            Node::Atom(_) | Node::Ident(..) if matches!(self.1, Info::None) => Syntax(self.0.clone(), info),
-            _ => self.clone(),
+    /// A quotation's syntax at `info` (`SourceInfo.fromRef`): new tokens without source information take `info`;
+    /// syntax returned from an antiquotation in `original` retains its own source information.
+    pub fn with_quotation_info(&self, info: Info, original: &Syntax) -> Syntax {
+        if Rc::ptr_eq(&self.0, &original.0) || original.args().iter().any(|arg| Rc::ptr_eq(&self.0, &arg.0)) {
+            return self.clone();
         }
+        fn collect(s: &Syntax, nodes: &mut FxHashSet<usize>) {
+            nodes.insert(Rc::as_ptr(&s.0) as usize);
+            for child in s.args() { collect(child, nodes); }
+        }
+        fn fill(s: &Syntax, info: Info, original: &FxHashSet<usize>, root: bool) -> Syntax {
+            if original.contains(&(Rc::as_ptr(&s.0) as usize)) { return s.clone(); }
+            match &*s.0 {
+                Node::Node(k, args) => {
+                    let args = args.iter().map(|a| fill(a, info, original, false)).collect();
+                    let own = if root && s.1 == Info::None { info } else { s.1 };
+                    Syntax::with_info(Node::Node(*k, args), own)
+                }
+                Node::Atom(_) | Node::Ident(..) if s.1 == Info::None => Syntax(s.0.clone(), info),
+                _ => s.clone(),
+            }
+        }
+        let mut nodes = FxHashSet::default();
+        collect(original, &mut nodes);
+        fill(self, info, &nodes, true)
     }
     pub fn missing() -> Syntax {
         Syntax::of_node(Node::Missing)
