@@ -865,7 +865,7 @@ impl Core for Meta {
         Meta::add_const(self, c, export)
     }
     fn repoint_const(&mut self, n: Name, kept: Option<u32>) -> Result<(), String> {
-        let retracted = self.kernel.as_mut().map(|k| k.retract(&[n])).unwrap_or_default();
+        let retracted = self.kernel.as_mut().map(|k| k.retract(&self.env, &[n])).unwrap_or_default();
         if let Some(later) = self.env.index_of(n) {
             self.env.unlist(n, |i| i != later);
         }
@@ -887,7 +887,7 @@ impl Core for Meta {
         if names.is_empty() {
             return Ok(());
         }
-        let mut retracted = self.kernel.as_mut().map(|k| k.retract(&names)).unwrap_or_default();
+        let mut retracted = self.kernel.as_mut().map(|k| k.retract(&self.env, &names)).unwrap_or_default();
         for &n in &names {
             let index = self.env.index_of(n).expect("a live declaration");
             if let Some(modules) = &mut self.modules
@@ -906,7 +906,7 @@ impl Core for Meta {
             let imported = self.env.imported_len();
             self.env.unlist(n, |i| i < imported);
         }
-        retracted.retain(|n| !names.contains(n));
+        retracted.retain(|installation| !names.contains(&installation.name));
         // The caches keyed by the names or by terms naming them answer for the constants that left.
         self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
@@ -933,19 +933,23 @@ impl Core for Meta {
     }
     fn retract_declarations(&mut self, names: &[Name]) -> R<()> {
         if let Some(kernel) = self.kernel.as_mut() {
-            let retracted = kernel.retract(names);
+            let retracted = kernel.retract(&self.env, names);
             kernel.discard_parked(names);
-            kernel.park(retracted.into_iter().filter(|n| !names.contains(n)));
+            kernel.park(retracted.into_iter().filter(|installation| !names.contains(&installation.name)));
         }
         Ok(())
     }
     fn supersede_consts(&mut self, names: &[Name]) -> R<()> {
+        let pending = names.iter().filter(|&name| self.kernel_pending.contains(name)).filter_map(|&name| {
+            let index = self.env.index_of(name)?;
+            Some(crate::kernel::worker::Installation { name, index })
+        }).collect::<Vec<_>>();
         self.kernel_pending.retain(|n| !names.contains(n));
         // The caches keyed by the names or by terms naming them answer for the constants declared again.
         self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
-            let retracted = kernel.retract(names);
-            kernel.park(retracted.into_iter().chain(names.iter().copied()));
+            let retracted = kernel.retract(&self.env, names);
+            kernel.park(retracted.into_iter().chain(pending));
         }
         Ok(())
     }

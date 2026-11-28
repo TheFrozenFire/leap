@@ -13,7 +13,7 @@ SHA's bench/remote and bench/file-build over the probed commit's tree, up to SPL
 slots (OUT/bisect/SHORT). OUT/culprits.txt names each culprit, its branch, the landing it came in through and its
 regressed modules; OUT/finished marks the end, and the dashboard is collected again. watch-main.sh runs it for the
 newest main head when the previous check has finished."""
-import json, os, subprocess, sys, tempfile, time
+import json, os, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -55,8 +55,20 @@ def check(sha, lane, modules, out, deps):
                 env['REMOTE_SHARED_GENERATION'] = subprocess.run(
                     ['bash', '-c', f'source {REMOTE}/lib.sh && shared_generation_for {sha}'],
                     capture_output=True, text=True, check=True).stdout.strip()
-            subprocess.run([str(Path(wt) / 'bench/remote/remote-run'), 'bench/remote/mathlib-check.sh', str(out), *modules],
-                           cwd=wt, env=env, stdout=subprocess.DEVNULL)
+            # The full check takes about 35 minutes; one that has not ended in 90 (a VM it cannot lease, a stuck build) is
+            # reported as such (main), so that the next head is checked rather than this one waited for.
+            job = subprocess.Popen([str(Path(wt) / 'bench/remote/remote-run'), 'bench/remote/mathlib-check.sh', str(out), *modules],
+                                   cwd=wt, env=env, stdout=subprocess.DEVNULL, start_new_session=True)
+            try:
+                job.wait(timeout=5400 if deps else 3600)
+            except subprocess.TimeoutExpired:
+                # remote-run and its followers (their slot's lock, which holds the lease) go together.
+                os.killpg(job.pid, signal.SIGTERM)
+                try:
+                    job.wait(timeout=120)
+                except subprocess.TimeoutExpired:
+                    os.killpg(job.pid, signal.SIGKILL)
+                    job.wait()
         finally:
             subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', wt])
     path = out / 'status.jsonl'
@@ -161,7 +173,8 @@ def main():
     lines = []
     prev = previous(sha, out)
     if not now:
-        lines.append(f'the check did not build (see {out}/core/log and {out}/mathlib/log)')
+        lines.append(f'the check did not build or did not end in 90 minutes (see {out}/core/log, {out}/mathlib/log and '
+                     f'journalctl --user -u mathlib-check)')
     elif prev is None:
         lines.append('no earlier check to compare with')
     else:

@@ -148,7 +148,7 @@ install() {
   fi
   if [ -d "$stage/export" ]; then
     late=1
-    "$remote/export-snapshots.sh" exchange "$stage/export" && python3 -B bench/lean-tests/run.py exchange "$stage/tests" ||
+    "$remote/export-snapshots.sh" exchange "$stage/export" "$(git rev-parse HEAD)" && python3 -B bench/lean-tests/run.py exchange "$stage/tests" ||
       { echo "land: putting the re-exported data in place failed (above); run land again" >&2; exit 1; }
   fi
   if [ -d "$stage/snap-rebuild/snap" ]; then

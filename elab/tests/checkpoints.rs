@@ -14,6 +14,17 @@ mod tokens;
 /// A fixture project's directory, and the pinned project whose dependency data it builds on.
 struct Project(PathBuf, &'static str);
 
+impl Project {
+    fn temporary(name: &'static str) -> Self {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let k = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("leap-checkpoints-{}-{k}-{nonce}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path, name)
+    }
+}
+
 /// The pinned project a fixture module belongs to: its dependency environment, parser export and kernel export are
 /// the fixture's.
 fn pinned_project(module: &str) -> &'static str {
@@ -1342,12 +1353,7 @@ fn fixture(files: &[(&str, &str)]) -> Project {
 /// A project of the fixture modules `files`, in import order, whose modules `on_stock` have stock's real version (the
 /// pinned project's module of their name) and the others stock's compile of their source.
 fn fixture_on_stock(files: &[(&str, &str)], on_stock: &[&str]) -> Project {
-    // Tests run in parallel: each project's directory is unique within the process as well as across runs.
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let k = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let project = Project(std::env::temp_dir().join(format!("leap-checkpoints-{}-{k}-{nonce}", std::process::id())), pinned_project(files[0].0));
-    std::fs::create_dir(&project.0).unwrap();
+    let project = Project::temporary(pinned_project(files[0].0));
     for &(name, source) in files {
         let path = project.0.join(name.replace('.', "/")).with_extension("lean");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1390,6 +1396,10 @@ fn build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, 
         // One lane, unless the test asks for lanes.
         .env("LEAP_BUILD_LANES", "1");
     for (key, value) in vars { command.env(key, value); }
+    run_fixture_command(&mut command)
+}
+
+fn run_fixture_command(command: &mut Command) -> std::process::Output {
     let mut running = RUNNING.lock().unwrap();
     while *running >= build_slots() { running = FINISHED.wait(running).unwrap(); }
     *running += 1;
@@ -2256,7 +2266,56 @@ fn xcache_hit_fixes_local_instance_levels() {
 /// Each of Lean code's frontend runs (`IO.processCommands`, Lake's `lakefile.lean` elaboration) names its
 /// metavariables with a name generator of its own: the second run's coercion `"widget" : FilePath` finds its
 /// instance, though its instance search names a metavariable as the first run named another.
+/// A later run publishes an inductive block and its helpers using the declarations of that run's environment.
 #[test]
 fn frontend_runs_have_their_own_metavariable_names() {
     check_project(&[("AeneasMeta", include_str!("fixtures/frontend_run_metavariable_names.lean"))]);
+}
+
+/// Each lakefile elaborates with its own declarations, including Lake's generated `_package`.
+#[test]
+fn frontend_lakefiles_check_in_separate_environments() {
+    use std::{fs, os::unix::fs::symlink};
+    let fixture = Project::temporary("lakefiles");
+    let root = &fixture.0;
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let elan = std::env::var_os("ELAN_HOME").map_or_else(|| home.join(".elan"), PathBuf::from);
+    let toolchain = "leanprover--lean4---v4.35.0";
+    let key_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../bench/remote/leapmeta-key.py");
+    let key = Command::new("python3").args(["-B", key_script.to_str().unwrap(), "dir", "HEAD"]).output().unwrap();
+    assert!(key.status.success(), "{}", String::from_utf8_lossy(&key.stderr));
+    let set = scratch().join("deps/leap").join(String::from_utf8_lossy(&key.stdout).trim());
+    assert!(set.join("modules.txt").is_file(), "{}", set.display());
+
+    let leap = root.join("bin/leap");
+    fs::create_dir(leap.parent().unwrap()).unwrap();
+    symlink(env!("CARGO_BIN_EXE_leap-elab"), &leap).unwrap();
+    let leap_home = root.join("home");
+    let cache = leap_home.join(".cache/leap");
+    fs::create_dir_all(cache.join("toolchains")).unwrap();
+    symlink(set, cache.join("toolchains").join(toolchain)).unwrap();
+    symlink(home.join(".cache/leap/native"), cache.join("native")).unwrap();
+
+    for (name, bin) in [("stock", elan.join("toolchains").join(toolchain).join("bin/lake")), ("leap", leap)] {
+        let workspace = root.join(name);
+        fs::create_dir_all(workspace.join("dependency")).unwrap();
+        for (path, source) in [
+            ("lean-toolchain", "leanprover/lean4:v4.35.0\n"),
+            ("lakefile.lean", include_str!("fixtures/frontend_lakefiles/lakefile.lean")),
+            ("dependency/lakefile.lean", include_str!("fixtures/frontend_lakefiles/dependency/lakefile.lean")),
+            ("Root.lean", "import Dep\nexample : dependencyValue = 2 := rfl\n"),
+            ("dependency/Dep.lean", "def dependencyValue : Nat := 2\n"),
+        ] {
+            fs::write(workspace.join(path), source).unwrap();
+        }
+        let mut command = Command::new(bin);
+        if name == "leap" {
+            command.env("HOME", &leap_home).env("ELAN_HOME", &elan).env("LEAP_BUILD_CACHE", run_cache());
+        }
+        command.current_dir(&workspace).args(["build", "Root"]).env("LAKE_NO_CACHE", "1")
+            .env("LEAP_BUILD_LANES", "1").env_remove("LEAN_PATH").env_remove("LEAP_LEAN_PATH");
+        let output = run_fixture_command(&mut command);
+        assert!(output.status.success(), "{name}:\n{}\n{}", String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr));
+    }
 }
