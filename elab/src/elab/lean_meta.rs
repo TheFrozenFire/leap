@@ -345,6 +345,9 @@ pub struct MetaHost<C: Core> {
     scope_frame: Option<scopes::CommandFrame>,
     /// Function ids of the closures making up `Macro.Methods`.
     macro_methods: [u32; 5],
+    /// `Macro.State.expandedMacroDecls` of the running expansion: the macros the macro code expanded through
+    /// `expandMacro?` (non-builtin ones), which `liftMacroM` records once the expansion succeeds.
+    expanded_macro_decls: Vec<crate::name::Name>,
 }
 
 
@@ -1401,6 +1404,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         outer_scopes: None,
         scope_frame: None,
         macro_methods: [0; 5],
+        expanded_macro_decls: Vec::new(),
         parsing: parser::Parsing::default(),
         parsing_fns: parser::Fns::default(),
         lean_parsers: Vec::new(),
@@ -5508,21 +5512,25 @@ impl<C: Core> Elab<C> {
             return None;
         }
         let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-        let (out, decl) = match meta.expand(lstx) {
+        let outer = std::mem::take(&mut meta.rt.host.expanded_macro_decls);
+        let expanded = meta.expand(lstx);
+        let nested = std::mem::replace(&mut meta.rt.host.expanded_macro_decls, outer);
+        let (out, decls) = match expanded {
             Ok(Some((e, decl))) => {
                 let s = syntax::of_lean(&mut meta.rt.host, unsafe { Ref::from_raw(e) });
                 dec(e);
-                (Some(s.map_err(|Trap(message)| crate::meta::Ex::error(message))), decl)
+                (Some(s.map_err(|Trap(message)| crate::meta::Ex::error(message))), decl.into_iter().chain(nested).collect())
             }
-            Ok(None) => (None, None),
-            Err(e) => (Some(Err(e.into_ex())), None),
+            Ok(None) => (None, Vec::new()),
+            Err(e) => (Some(Err(e.into_ex())), Vec::new()),
         };
         drop(meta);
-        // `liftMacroM` records the macro it expanded with.
-        if let Some(decl) = decl
-            && let Err(e) = self.record_extra_mod_use_from_decl(decl, true)
-        {
-            return Some(Err(e));
+        // `liftMacroM` records the macros of `expandedMacroDecls`: the one it expanded with and those the macro's code
+        // expanded through `expandMacro?`.
+        for decl in decls {
+            if let Err(e) = self.record_extra_mod_use_from_decl(decl, true) {
+                return Some(Err(e));
+            }
         }
         out
     }
@@ -5790,7 +5798,9 @@ fn m_expand_macro<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::inte
     dec(a[1] as O);
     let r = meta.expand(a[0] as O).map_err(|e| Trap(e.message))?;
     let opt = match r {
-        Some((e, _)) => unsafe {
+        Some((e, decl)) => unsafe {
+            // `expandMacroImpl?` adds the macro to the running expansion's `expandedMacroDecls`.
+            meta.rt.host.expanded_macro_decls.extend(decl);
             let o = alloc_ctor(1, 1, 0);
             ctor_set(o, 0, e);
             o
