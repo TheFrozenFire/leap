@@ -268,6 +268,33 @@ pub struct Sync<C: Core> {
     pub f: Fns,
     /// The contexts a native simp tactic's callback frames left, which the next continues (`callback_context`).
     callbacks: Chain<C::Point>,
+    /// By version (`Version::seq`), the universe metavariables the last write-back from it added ([`LevelExtension`]).
+    level_extensions: FxHashMap<u64, LevelExtension>,
+}
+
+/// What a write-back from a version added to its context's universe maps from the engine's named universe
+/// metavariables (`Handles::lmvar_log`). Lean code that keeps going back to one context (a frame's base) writes back from
+/// that version again and again, and each write-back would declare every named universe metavariable anew, which the
+/// next return drops: a later write-back from the version, while the caller's universe maps are the version's, starts
+/// from this one's when the engine still has the assignments it wrote and the depths it declared.
+struct LevelExtension {
+    /// The addresses of the version's universe maps (`lDecls`, `lAssignment`) it extends.
+    base: (usize, usize),
+    l_decls: Obj,
+    l_assignment: Obj,
+    lmvars: IdSet,
+    lopen: IdSet,
+    llog: usize,
+    lcounter: usize,
+    /// The universe metavariables it declares beyond the version's, with their depths.
+    declared: Vec<(u32, u32)>,
+    /// The assignments it wrote.
+    assigned: Vec<(u32, crate::level::Level)>,
+}
+
+/// The addresses of context `m`'s universe maps (`lDecls`, `lAssignment`).
+fn level_maps(m: Ref<lean::MetavarContext>) -> (usize, usize) {
+    (m.l_decls().raw() as usize, m.l_assignment().raw() as usize)
 }
 
 /// Lean gives a metavariable the index its context's counter has when it declares it
@@ -407,6 +434,7 @@ impl<C: Core> Sync<C> {
             insts_of: FxHashMap::default(),
             f,
             callbacks: Chain::default(),
+            level_extensions: FxHashMap::default(),
         }
     }
     /// The synchronization of a task that starts now in Lean code of the running one: its versions (objects
@@ -468,6 +496,7 @@ impl<C: Core> Sync<C> {
     pub(super) fn clear(&mut self) {
         self.versions.clear();
         self.held.clear();
+        self.level_extensions.clear();
     }
 
     /// Leave the versions after the first `n`: those Lean code still holds stay restorable.
@@ -477,6 +506,8 @@ impl<C: Core> Sync<C> {
             if v.obj.as_ref().is_some_and(|o| held(o.borrow().raw())) {
                 let other = self.held.insert(v.raw() as usize, v);
                 debug_assert!(other.is_none(), "a context is one version");
+            } else {
+                self.level_extensions.remove(&v.seq);
             }
         }
     }
@@ -508,6 +539,7 @@ impl<C: Core> Sync<C> {
         let last = self.versions.len().saturating_sub(1);
         for v in self.versions.iter_mut().take(last).skip(1) {
             if v.obj.as_ref().is_none_or(|o| held(o.borrow().raw())) { continue; }
+            self.level_extensions.remove(&v.seq);
             v.obj = None;
             v.point = None;
             v.open = IdSet::default();
@@ -515,8 +547,11 @@ impl<C: Core> Sync<C> {
             v.lopen = IdSet::default();
             v.declared = IdSet::default();
         }
+        let extensions = &mut self.level_extensions;
         self.held.retain(|_, v| {
-            held(v.raw())
+            let kept = held(v.raw());
+            if !kept { extensions.remove(&v.seq); }
+            kept
         });
     }
 
@@ -1433,7 +1468,8 @@ pub(super) fn expr_decl(user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_sc
 
 /// Declare the universe metavariables named since the version `v` describes, at indices from the context's universe
 /// counter `counter`, and write the assignments of `check`, its open ones assigned since, and of those named.
-fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, v: (IdSet, IdSet, usize), mut check: Vec<u32>, counter: &mut usize) -> R<(Obj<lean::MetavarContext>, IdSet, IdSet, usize)> {
+fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, v: (IdSet, IdSet, usize), mut check: Vec<u32>, counter: &mut usize,
+    written: &mut LevelWrites) -> R<(Obj<lean::MetavarContext>, IdSet, IdSet, usize)> {
     let (mut m, (mut lmvars, mut lopen, mut llog)) = (m, v);
     // Assigned values may name further universe metavariables, which the log then lists.
     loop {
@@ -1444,6 +1480,7 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, v
                 let depth = rt.elab().m.lmvar_depth(i);
                 let index = rt.host.sync.level_indices.declare(i, counter);
                 m = add_level_decl(m, rt.host.hs.lmvar_name[&i], depth, index);
+                written.declared.push((i, depth));
                 lopen.insert(i);
                 check.push(i);
             }
@@ -1467,10 +1504,44 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, v
                 }
                 let v = super::handles::level(&mut rt.host, l).into_raw();
                 m = assign_field(m, mctx::LASSIGNMENT, name, v);
+                written.assigned.push((i, l));
                 lopen.remove(&i);
             }
         }
     }
+}
+
+/// The universe declarations and assignments [`add_levels`] writes.
+#[derive(Default)]
+struct LevelWrites {
+    declared: Vec<(u32, u32)>,
+    assigned: Vec<(u32, crate::level::Level)>,
+}
+
+/// Start a write-back from version `seq`'s context `m` (consumed), whose universe maps are the version's (`v` its
+/// universe metavariables, `fresh` its open ones assigned since), from the universe metavariables the last write-back
+/// from the version added ([`LevelExtension`]), when the engine still has what it wrote.
+fn continue_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, seq: u64, m: Obj<lean::MetavarContext>, v: (IdSet, IdSet, usize), fresh: Vec<u32>,
+    counter: &mut usize, written: &mut LevelWrites) -> (Obj<lean::MetavarContext>, (IdSet, IdSet, usize), Vec<u32>) {
+    let base = level_maps(m.borrow());
+    let logged = rt.host.hs.lmvar_log.len();
+    let (el, sync) = rt.host.elab_and_sync();
+    let Some(x) = sync.level_extensions.get(&seq) else { return (m, v, fresh) };
+    let holds = x.base == base && x.llog <= logged
+        && x.assigned.iter().all(|&(i, l)| el.m.lassignment(i) == Some(l))
+        && x.declared.iter().all(|&(i, d)| el.m.lmvar_depth(i) == d);
+    if !holds { return (m, v, fresh) }
+    // Its open universe metavariables the engine has assigned since are written now.
+    let fresh: Vec<u32> = x.lopen.iter().filter(|&i| el.m.lassignment(i).is_some()).collect();
+    *counter = (*counter).max(x.lcounter);
+    written.declared.extend_from_slice(&x.declared);
+    written.assigned.extend_from_slice(&x.assigned);
+    let mut m = m.into_mut();
+    drop(m.take_l_decls());
+    m.set_l_decls(unsafe { x.l_decls.clone().cast() });
+    drop(m.take_l_assignment());
+    m.set_l_assignment(unsafe { x.l_assignment.clone().cast() });
+    ((m.into_obj()), (x.lmvars.clone(), x.lopen.clone(), x.llog), fresh)
 }
 
 /// Add engine metavariable `i`'s delayed assignment to `m` (consumed): `{ fvars, mvarIdPending }`.
@@ -2160,7 +2231,21 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
         let v = expr(&mut rt.host, v).into_raw();
         m = assign_field(m, mctx::EASSIGNMENT, name.borrow().raw(), v);
     }
-    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv, lfresh, &mut lcounter)?;
+    let seq = rt.host.sync.versions[top].seq;
+    let base = level_maps(m.borrow());
+    let extends_version = rt.host.sync.versions[top].obj.as_ref().is_some_and(|o| level_maps(o.borrow()) == base);
+    let mut written = LevelWrites::default();
+    let (m, lv, lfresh) = if extends_version {
+        continue_levels(rt, seq, m, lv, lfresh, &mut lcounter, &mut written)
+    } else {
+        (m, lv, lfresh)
+    };
+    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv, lfresh, &mut lcounter, &mut written)?;
+    if extends_version {
+        let x = LevelExtension { base, l_decls: m.borrow().l_decls().to_owned().erase(), l_assignment: m.borrow().l_assignment().to_owned().erase(),
+            lmvars: lmvars.clone(), lopen: lopen.clone(), llog, lcounter, declared: written.declared, assigned: written.assigned };
+        rt.host.sync.level_extensions.insert(seq, x);
+    }
     let m = with_counters(m, counter, lcounter);
     let depth = rt.host.sync.versions[top].depth;
     let point = rt.elab().m.point();
