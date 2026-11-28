@@ -17,7 +17,7 @@
 //! writes of a positive count stay plain, the owning thread's alone.
 use lean_rt::ir::*;
 use lean_rt::name::{NameKey, name_string};
-use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
+use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_image_slot_name, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 use lean_rt::layout;
 use lean_rt::obj::*;
 use lean_rt::prog::{Bi, builtin};
@@ -312,11 +312,12 @@ impl Fun<'_> {
         self.line(&format!("store {ty} {v}, ptr {p}"));
     }
     /// The runtime entry point at `off` of the context.
+    /// The context's runtime function at offset `off`, which never changes for a context.
     fn rt_fn(&mut self, off: u32) -> String {
         let p = self.t();
         self.line(&format!("{p} = getelementptr i8, ptr %ctx, i64 {off}"));
         let f = self.t();
-        self.line(&format!("{f} = load ptr, ptr {p}"));
+        self.line(&format!("{f} = load ptr, ptr {p}, !invariant.load !3"));
         f
     }
     /// Continue only when the call that gave `r` raised no trap: a call with an object result (`obj`) gives null after
@@ -539,7 +540,7 @@ impl Fun<'_> {
         let hp = self.t();
         self.line(&format!("{hp} = getelementptr i8, ptr %ctx, i64 {HEADS}"));
         let heads = self.t();
-        self.line(&format!("{heads} = load ptr, ptr {hp}"));
+        self.line(&format!("{heads} = load ptr, ptr {hp}, !invariant.load !3"));
         let list = self.t();
         self.line(&format!("{list} = getelementptr ptr, ptr {heads}, i64 {}", sz / 8));
         let cell = self.t();
@@ -561,7 +562,7 @@ impl Fun<'_> {
         let bp = self.t();
         self.line(&format!("{bp} = getelementptr i8, ptr %ctx, i64 {BEATS}"));
         let beats = self.t();
-        self.line(&format!("{beats} = load ptr, ptr {bp}"));
+        self.line(&format!("{beats} = load ptr, ptr {bp}, !invariant.load !3"));
         let b = self.t();
         self.line(&format!("{b} = load i64, ptr {beats}"));
         let b1 = self.t();
@@ -1747,7 +1748,7 @@ shared:
   br i1 %mt, label %free, label %done, !prof !0
 free:
   %fp = getelementptr i8, ptr %ctx, i64 FREE_OFF
-  %f = load ptr, ptr %fp
+  %f = load ptr, ptr %fp, !invariant.load !3
   call void %f(i64 %o)
   br label %done
 done:
@@ -1987,12 +1988,15 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
     // the library's modules: at load (`lean_load`), when a module's code first runs (`lean_lazy`), and the
     // descriptors themselves, the only data the dynamic linker relocates (`lean_desc`).
     let cstr = |out: &mut String, id: &str, bytes: &[u8], section: &str| {
-        let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"{section}\"", bytes.len(), bytes_lit(bytes));
+        let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"{section}\", align 1", bytes.len(), bytes_lit(bytes));
     };
     cstr(&mut out, "mod.name", &encode_name(name), "lean_load");
     cstr(&mut out, "mod.hash", image_hash, "lean_load");
     for (k, s) in slots.slots.iter().enumerate() {
-        cstr(&mut out, &format!("slot.name.{k}"), &encode_slot_name(s.name), "lean_lazy");
+        // A name in the module's image is read there.
+        let at = (s.name as usize).wrapping_sub(image.0);
+        let bytes = if at < image.1 { encode_image_slot_name(at as u64) } else { encode_slot_name(s.name) };
+        cstr(&mut out, &format!("slot.name.{k}"), &bytes, "lean_lazy");
     }
     for (j, (kind, s)) in lits.items.iter().enumerate() {
         if *kind != 2 { cstr(&mut out, &format!("lit.{j}"), s.as_bytes(), "lean_lazy"); }

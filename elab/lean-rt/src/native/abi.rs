@@ -231,11 +231,21 @@ pub unsafe fn encoded_components<'a>(mut p: *const u8) -> (smallvec::SmallVec<[c
     }
 }
 
-/// A call slot's callee name, as native code passes it on the slot's first use: the name's Lean hash (little-endian),
-/// then [`encode_name`]'s bytes, so that the runtime finds the callee without hashing its components.
+/// A call slot's callee name, as native code passes it on the slot's first use: `1`, the name's Lean hash
+/// (little-endian) and [`encode_name`]'s bytes, so that the runtime finds the callee without hashing its components;
+/// or, for a name in the IR image a module is compiled from, [`encode_image_slot_name`].
 pub fn encode_slot_name(n: O) -> Vec<u8> {
-    let mut v = unsafe { crate::name::name_hash_raw(n) }.to_le_bytes().to_vec();
+    let mut v = vec![1];
+    v.extend(unsafe { crate::name::name_hash_raw(n) }.to_le_bytes());
     v.extend(encode_name(n));
+    v
+}
+
+/// A call slot's callee name that is the object at `offset` in the module's IR image: `0` and the offset
+/// (little-endian).
+pub fn encode_image_slot_name(offset: u64) -> Vec<u8> {
+    let mut v = vec![0];
+    v.extend(offset.to_le_bytes());
     v
 }
 

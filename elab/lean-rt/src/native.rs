@@ -233,6 +233,8 @@ pub struct State {
     libraries: Vec<Library>,
     modules: Vec<Module>,
     by_index: rustc_hash::FxHashMap<u64, usize>,
+    /// The modules by the address of their table, for the module of a slot.
+    by_table: std::collections::BTreeMap<usize, usize>,
     pub trap: Option<Trap>,
     /// Native code of declarations the runtime has not added yet (a build module's, added on their first call), by
     /// the declaration's address: installed when `Rt::add_decl` adds it.
@@ -275,7 +277,7 @@ impl State {
             pop_check: n_pop_check,
             cell_context: &ESCAPED_CONTEXT,
         });
-        Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), pending_named: Default::default(), by_decl: Default::default() })
+        Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), by_table: Default::default(), trap: None, pending: Default::default(), pending_named: Default::default(), by_decl: Default::default() })
     }
 }
 
@@ -634,6 +636,7 @@ impl<H: Host> Rt<H> {
                 let mut table = make_table(self, d, begin, resolved);
                 let st = self.native.as_mut().unwrap();
                 st.tables[mi as usize] = table.as_mut_ptr();
+                st.by_table.insert(table.as_ptr() as usize, st.modules.len());
                 st.by_index.insert(mi, st.modules.len());
                 st.modules.push(Module { desc: d, begin, table, library, position });
             }
@@ -709,7 +712,7 @@ impl<H: Host> Rt<H> {
             if w != 0 {
                 return ((w & !PRIM_BIT) - 1) as u32;
             }
-            let f = self.slot_fun(name);
+            let f = self.slot_fun(slot, name);
             *slot.add(1) = f as u64 + 1;
             if let Some(n) = self.fns[f as usize].native {
                 *slot = n.direct as u64;
@@ -730,8 +733,17 @@ impl<H: Host> Rt<H> {
         }
     }
 
-    /// The function named by the slot name at `p` ([`encode_slot_name`]), registered if it is new.
-    fn slot_fun(&mut self, p: *const u8) -> u32 {
+    /// The function named by the name at `p` of slot `slot` ([`encode_slot_name`]), registered if it is new.
+    fn slot_fun(&mut self, slot: *mut u64, p: *const u8) -> u32 {
+        if unsafe { *p } == 0 {
+            let offset = u64::from_le(unsafe { p.add(1).cast::<u64>().read_unaligned() }) as usize;
+            let st = self.native.as_ref().expect("native state");
+            let (&at, &m) = st.by_table.range(..=slot as usize).next_back().expect("a slot of a module's table");
+            debug_assert!((slot as usize) < at + 8 * st.modules[m].table.len());
+            let name = (st.modules[m].begin + offset) as O;
+            return self.fun_of_name_in_region(name);
+        }
+        let p = unsafe { p.add(1) };
         let lean_hash = u64::from_le(unsafe { p.cast::<u64>().read_unaligned() });
         let name = unsafe { p.add(8) };
         let hash = rustc_hash::FxBuildHasher.hash_one(lean_hash);
@@ -868,12 +880,14 @@ mod tests {
             name = mk_name_num(mk_name_str(name, "α.name"), i);
         }
         let other = mk_name_num(mk_name_str(bx(0), "α.name"), 9);
-        let mut encoded_number = vec![1, 0, 0, 0, 2];
-        encoded_number.extend(u64::MAX.to_le_bytes());
+        // One component, the number u64::MAX: its LEB128 bytes.
+        let mut encoded_number = vec![1, 0];
+        encoded_number.extend([0xff; 9]);
+        encoded_number.push(1);
         for bytes in [encode_name(bx(0)), encode_name(name), encode_name(other), encoded_number] {
             let decoded = unsafe { decode_name_temp(bytes.as_ptr()) };
             let slot = encode_slot_name(decoded);
-            assert_eq!(u64::from_le_bytes(slot[..8].try_into().unwrap()), unsafe { name_hash_raw(decoded) });
+            assert_eq!(u64::from_le_bytes(slot[1..9].try_into().unwrap()), unsafe { name_hash_raw(decoded) });
             for candidate in [bx(0), name, other, decoded] {
                 assert_eq!(unsafe { encoded_is(bytes.as_ptr(), candidate) }, unsafe { name_eq_raw(decoded, candidate) });
             }
