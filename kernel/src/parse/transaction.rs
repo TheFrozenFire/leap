@@ -528,8 +528,7 @@ impl Input {
         self.owns_checkpoint(&checkpoint)?;
         let _ = self.finish();
         self.jobs.clear();
-        self.stores.clear();
-        self.checks = Store::default();
+        self.clear_checking_stores();
         // Batch submission can freeze terms beyond the checkpoint. Consolidate
         // the remaining suffix before rewinding the exclusive owner.
         self.t.freeze();
@@ -553,5 +552,11 @@ impl Input {
         self.transaction = checkpoint.parent;
         self.transaction_failed = false;
         Ok(())
+    }
+
+    /// Drop values and declaration caches tied to the current checking environment.
+    pub(super) fn clear_checking_stores(&mut self) {
+        self.stores.clear();
+        self.checks = Store::default();
     }
 }

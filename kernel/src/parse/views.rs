@@ -584,11 +584,20 @@ impl Input {
         if self.views.identities[ordinal as usize].is_some() {
             self.views.direct_imports.extend_from_slice(imports);
         }
+        if self.has_partial_axioms() {
+            self.clear_checking_stores();
+        }
         self.clear_dependencies();
         Ok(())
     }
+    pub(super) fn has_partial_axioms(&self) -> bool {
+        !self.views.partial_definitions.is_empty()
+    }
     pub(super) fn restore_partial_definitions(&mut self) {
-        self.views.restore_partial_definitions(&mut self.env);
+        if self.has_partial_axioms() {
+            self.views.restore_partial_definitions(&mut self.env);
+            self.clear_checking_stores();
+        }
     }
     /// The current view's declaration of display name `n`: the visible copy, else `n`.
     pub fn visible_constant(&self, n: Name) -> Name {
