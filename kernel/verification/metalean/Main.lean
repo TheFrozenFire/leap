@@ -8,6 +8,7 @@ module
 import Cli
 import Metalean.Checker.Slow.Loader
 import Metalean.Checker.Fast.Loader
+import Metalean.Checker.Value.RawSound
 import Metalean.Export.Driver
 
 /-! # Main
@@ -60,13 +61,31 @@ def slowCmd : Cmd := `[Cli|
     input : String; "The NDJSON export to check."
 ]
 
+def runValue (p : Parsed) : IO UInt32 :=
+  let fuel := p.flag? "fuel" |>.map (·.as! Nat) |>.getD 10000
+  Export.run (options p) (Checker.Value.checkRawStream fuel)
+
+def valueCmd : Cmd := `[Cli|
+  value VIA runValue;
+  "Check a lean4export NDJSON file with the value-based kernel."
+
+  FLAGS:
+    v, verbose; "Print scanning progress, then each declaration's number out of total, name and time
+      taken to check it, as each check completes."
+    fuel : Nat; "Recursion-depth fuel per check (default 10000)."
+
+  ARGS:
+    input : String; "The NDJSON export to check."
+]
+
 def mainCmd : Cmd := `[Cli|
   metalean NOOP;
   "Verified typechecker"
 
   SUBCOMMANDS:
     fastCmd;
-    slowCmd
+    slowCmd;
+    valueCmd
 ]
 
 public def main : List String → IO UInt32 :=

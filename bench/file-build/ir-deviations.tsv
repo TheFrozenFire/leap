@@ -1,0 +1,1 @@
+Lean.Server.FileWorker.RequestHandling	Its lambdas and closed terms are numbered by the compiler's name generator, which stock continues from the names drawn before the compile and leap starts from the compiled declarations' names alone (Leap.compileNGen, 5eca3653d7), so the numbering in handleDocumentSymbol.toDocumentSymbols differs.

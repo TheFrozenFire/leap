@@ -361,6 +361,10 @@ pub fn authorized(t: &Terms, env: &Environment, name: Name) -> bool {
     false
 }
 
+/// The declarations native results stand for: `Nat.beq` and `Nat.ble` give `Bool.true` or `Bool.false`, the others a
+/// literal of `Nat`, which unfolds to `Nat.zero` and `Nat.succ`.
+const RESULT_NAMES: [&str; 5] = ["Nat", "Nat.zero", "Nat.succ", "Bool.true", "Bool.false"];
+
 fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> bool {
     let Some(&root) = reference.input.env.name_map.get(&env.names[name as usize]) else {
         return false;
@@ -388,6 +392,12 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> b
         };
         if !visited.insert((n, actual_name)) {
             continue;
+        }
+        // A result names these by display text (`nbe::Known`): the package's must be the declarations the text names,
+        // or its results would be another package's values.
+        let text = &reference.input.env.names[n as usize];
+        if RESULT_NAMES.contains(&text.as_ref()) && env.name_map.get(text) != Some(&actual_name) {
+            return false;
         }
         members.insert(n);
         let Some(expected) = reference.declarations.get(&n) else {

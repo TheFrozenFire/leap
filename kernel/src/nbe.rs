@@ -891,6 +891,7 @@ pub struct Engine<'a> {
     /// Binder depth: every variable in scope has a smaller level.
     d: u32,
     depth: u32,
+    depth_limit: u32,
     admission: reduction::Admission,
     in_whnf: bool,
     first_trial_env: u32,
@@ -1411,12 +1412,17 @@ impl<'a> Engine<'a> {
             eager: false,
             d: 0,
             depth: 0,
+            depth_limit: DEPTH_LIMIT,
             in_whnf: false,
             first_trial_env: NONE,
             trial_evals: Vec::new(),
             probe: None,
             aborted: false,
         }
+    }
+
+    pub(crate) fn limit_recursion(&mut self, max_rec_depth: u32) {
+        self.depth_limit = crate::limits::recursion_limit(max_rec_depth, DEPTH_LIMIT);
     }
 
     pub(crate) fn locals(&self) -> &[(Expr, Option<Expr>)] {
@@ -1457,7 +1463,7 @@ impl<'a> Engine<'a> {
 
     fn guarded<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         self.depth += 1;
-        if self.depth > DEPTH_LIMIT {
+        if self.depth > self.depth_limit {
             self.depth -= 1;
             return Err(Error::Unsupported(crate::error::Diagnostic::resource(
                 KernelException::DeepRecursion,
@@ -4341,6 +4347,14 @@ impl<'a> Engine<'a> {
             Node::App(..) => {
                 let (mut buf, mut spill) = ([0; SPINE], Vec::new());
                 let (mut head, mut args) = self.view().peel_apps(e, &mut buf, &mut spill);
+                // Lean's type checker descends through the function of each application. The
+                // engine peels that spine iteratively, so charge its depth before checking it.
+                if self.depth.saturating_add(u32::try_from(args.len()).unwrap_or(u32::MAX)) > self.depth_limit {
+                    return Err(Error::Unsupported(crate::error::Diagnostic::resource(
+                        KernelException::DeepRecursion,
+                        "recursion depth limit exceeded",
+                    )).into());
+                }
                 let mut head_env = env;
                 if !check {
                     while let (&Node::Lam(dom, body), Some((&arg, rest))) =
@@ -5184,7 +5198,7 @@ impl<'a> Engine<'a> {
                 if x == y || self.same_closure(x, y)? {
                     return Ok(true);
                 }
-                if self.depth + (self.d - saved_d) >= DEPTH_LIMIT {
+                if self.depth + (self.d - saved_d) >= self.depth_limit {
                     return Err(Error::Unsupported(crate::error::Diagnostic::resource(
                         KernelException::DeepRecursion,
                         "recursion depth limit exceeded",
@@ -5233,7 +5247,7 @@ impl<'a> Engine<'a> {
                 if x == y || self.same_closure(x, y)? {
                     return Ok(true);
                 }
-                if self.depth + (self.d - saved_d) >= DEPTH_LIMIT {
+                if self.depth + (self.d - saved_d) >= self.depth_limit {
                     return Err(Error::Unsupported(crate::error::Diagnostic::resource(
                         KernelException::DeepRecursion,
                         "recursion depth limit exceeded",
@@ -5464,7 +5478,7 @@ impl<'a> Engine<'a> {
         let mut sorts = SmallVec::<[Level; 8]>::new();
         let res = (|| -> Result<Level> {
             while let Node::Pi(dom, body) = *self.view().node(e) {
-                if self.depth + (self.d - saved_d) >= DEPTH_LIMIT {
+                if self.depth + (self.d - saved_d) >= self.depth_limit {
                     return Err(Error::Unsupported(crate::error::Diagnostic::resource(
                         KernelException::DeepRecursion,
                         "recursion depth limit exceeded",
@@ -5529,7 +5543,7 @@ impl<'a> Engine<'a> {
             while let (&Node::Lam(a, body), &Node::Pi(b, tb)) =
                 (self.view().node(v), self.view().node(t))
             {
-                if self.depth + (self.d - saved_d) >= DEPTH_LIMIT {
+                if self.depth + (self.d - saved_d) >= self.depth_limit {
                     return Err(Error::Unsupported(crate::error::Diagnostic::resource(
                         KernelException::DeepRecursion,
                         "recursion depth limit exceeded",

@@ -1282,6 +1282,14 @@ impl<C: Core> Elab<C> {
         self.with_simp_reductions(ctx.cfg, false, |me| me.reduce_step_core(ctx, e))
     }
 
+    /// Lean's `Simp.reduce`: `reduceStep` at the root until it changes nothing, each step one recursion level deeper.
+    fn reduce(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Expr> {
+        self.with_inc_rec_depth(|me| {
+            let e2 = me.reduce_step(ctx, e)?;
+            if e2 == e { Ok(e2) } else { me.reduce(ctx, e2) }
+        })
+    }
+
     /// Lean's `reduceProjFn?`: unfold the projection function, then reduce the resulting kernel projection.
     fn simp_reduce_proj_fn(&mut self, ctx: &mut SimpCtx, e: Expr, c: Name, args: &[Expr], proj: crate::info::ProjInfo) -> R<Option<Expr>> {
         let unfolded = if proj.from_class {
@@ -1531,7 +1539,8 @@ impl<C: Core> Elab<C> {
             E::Pi(..) => self.with_parent(ctx, e, |me, ctx| me.simp_forall(ctx, e)),
             E::Proj(..) => self.simp_proj(ctx, e),
             E::Let(..) => self.simp_let(ctx, e),
-            E::Const(..) => Ok(SRes::same(self.reduce_step(ctx, e)?)),
+            // `simpConst`.
+            E::Const(..) => Ok(SRes::same(self.reduce(ctx, e)?)),
             E::MVar(_) => Ok(SRes::same(self.m.instantiate_mvars(e))),
             E::MData(kv, x) => {
                 let r = self.simp(ctx, x)?;
@@ -3902,7 +3911,8 @@ impl<C: Core> Elab<C> {
             Step::Continue(Some(r)) => r.expr,
             Step::Continue(None) => e1,
         };
-        let e2 = self.reduce_step(ctx, e1)?;
+        // `dsimpReduce`.
+        let e2 = self.reduce(ctx, e1)?;
         if e2 != e1 {
             return self.dsimp_go(ctx, e2, depth + 1, cache);
         }

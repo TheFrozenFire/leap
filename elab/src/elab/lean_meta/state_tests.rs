@@ -78,7 +78,7 @@ fn check_goal_tags() {
     let ty_obj = expr(&mut rt.host, ty).into_raw();
     let fresh = call(rt, f.add_mvar_decl, &[base as u64, name as u64, tag as u64, lctx as u64, insts as u64, ty_obj as u64, kind_byte(MKind::SyntheticOpaque), bx(0) as u64]).unwrap();
     sync(rt, fresh).unwrap();
-    let first = rt.host.hs.mvar_of[&NameKey(name)];
+    let first = rt.host.hs.mvar_bindings()[&NameKey(name)];
     let x = elab.n("branch.x");
     assert_eq!(elab.m.mdecl(first).user_name, x);
     assert_eq!(elab.m.mdecl(first).ty, ty);
@@ -125,7 +125,7 @@ fn check_goal_tags() {
     }
     // The declaration keeps the index the engine metavariable was made for: the same metavariable, redeclared in place.
     sync(rt, changed).unwrap();
-    let second = rt.host.hs.mvar_of[&NameKey(name)];
+    let second = rt.host.hs.mvar_bindings()[&NameKey(name)];
     assert_eq!(second, first);
     let y = elab.n("branch.y");
     assert_eq!(elab.m.mdecl(second).user_name, y);
@@ -137,7 +137,7 @@ fn check_goal_tags() {
     assert_eq!(lean_rt::name::name_string(unsafe { ctor_get(declaration(round_trip), 0) }), "branch.y");
     assert_eq!(unsafe { ctor_get(declaration(round_trip), 6) }, unsafe { ctor_get(declaration(fresh), 6) });
     restore_version(rt, first_version);
-    assert_eq!(rt.host.hs.mvar_of[&NameKey(name)], first);
+    assert_eq!(rt.host.hs.mvar_bindings()[&NameKey(name)], first);
     assert_eq!(elab.m.mdecl(first).user_name, x);
     assert_eq!(elab.m.mdecl(first).ty, ty);
 
@@ -158,7 +158,7 @@ fn check_goal_tags() {
         ctor_set(other, mctx::DECLS, map3);
     }
     sync(rt, other).unwrap();
-    let third = rt.host.hs.mvar_of[&NameKey(name)];
+    let third = rt.host.hs.mvar_bindings()[&NameKey(name)];
     assert_ne!(third, first);
     assert_eq!(elab.m.mdecl(third).user_name, y);
     dec(other);
@@ -452,7 +452,7 @@ fn lazy_native_terms_declare_reachable_universes_before_returning_to_lean() {
         let empty = initial(rt, &[]).unwrap().into_raw();
         let u = rt.elab().m.new_lmvar();
         let sort = rt.elab().m.st.sort(u);
-        assert!(rt.host.hs.lmvar_log.is_empty());
+        assert!(rt.host.hs.named_levels.log.is_empty());
         let ctx = hand_over(rt, unsafe { Obj::from_raw(empty).cast() }, &[sort]).unwrap().into_raw();
         assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 1);
         let returned = expr(&mut rt.host, sort).into_raw();
@@ -710,7 +710,7 @@ fn imported_declarations_start_without_native_assignments() {
         sync(rt, imported.borrow().raw()).unwrap();
         let top = rt.host.sync.versions.last().unwrap();
         for (original, name) in [(solved, solved_name), (delayed, delayed_name)] {
-            let id = rt.host.hs.mvar_of[&NameKey(name.borrow().raw())];
+            let id = rt.host.hs.mvar_bindings()[&NameKey(name.borrow().raw())];
             assert_ne!(id, original);
             assert!(top.open.contains(&id));
             assert!(elab.m.assignment(id).is_none());
@@ -867,4 +867,22 @@ fn callback_frames_continue_while_the_engine_grew() {
         rt.host.sync.end_declaration();
         rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
+}
+
+/// An isolated context reads its caller's indices and numbers only the declarations past them, in an overlay of its
+/// own: the caller numbers its declarations afterwards as if the isolated context had not run.
+#[test]
+fn isolated_indices_leave_the_callers_numbering() {
+    let mut caller = DeclarationIndices::default();
+    assert_eq!(caller.reserve(3, 0, |_| false), 3);
+    let mut isolated = caller.isolated();
+    assert_eq!(isolated.get(2), Some(2));
+    assert_eq!(isolated.reserve(5, isolated.next, |id| id == 3), 4);
+    assert_eq!((isolated.get(3), isolated.get(4)), (Some(2), Some(3)));
+    isolated.set(1, 7);
+    assert_eq!(isolated.get(1), Some(7));
+    // The caller has none of the isolated context's indices.
+    assert_eq!((caller.get(1), caller.get(3), caller.get(4)), (Some(1), None, None));
+    assert_eq!(caller.reserve(5, 10, |_| false), 12);
+    assert_eq!((caller.get(3), caller.get(4)), (Some(10), Some(11)));
 }

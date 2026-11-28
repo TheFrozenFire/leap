@@ -6,6 +6,7 @@ Authors: Jeremy Chen
 module
 
 public import Metalean.Checker.Value.NoRec
+import Metalean.Checker.Value.HeadType
 import Metalean.Typing.Map
 import Metalean.Typing.TypeEq
 import Metalean.Typing.Substitution
@@ -1669,6 +1670,49 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       exact ⟨.sort ⟦rl⟧, .sort ⟦rl⟧, .sort (.succ ⟦rl⟧), .succ (.succ ⟦rl⟧),
         .sort hrl, .sort hrl, .sort (.succ hrl), .sortDF, .sortDF⟩
     · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
+  | head kh =>
+    dsimp only at h
+    obtain ⟨_, h⟩ := guard_bind_some h
+    cases htyK : headTypeKExpr kE₀ kh with
+    | none => rw [htyK] at h; cases h
+    | some p =>
+      rcases p with ⟨lsEnv, tyKExpr⟩
+      rw [htyK, Option.bind_some] at h
+      obtain ⟨hval, h⟩ := guard_bind_some h
+      simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨H₀, hhd₀, htele, hbody⟩ :=
+        checkHeadValid_sound hE₀ hkE₀ (by simp) (fun j => FLevel.denotes_params j) hval
+      have htermTy0 := (H₀.instL fun j => ⟦RawLevel.param j⟧).term_hasType (Γ := .nil) htele hbody
+      have htermEq : (H₀.instL fun j => ⟦RawLevel.param j⟧).term = H₀.term := by
+        rw [HeadSpec.term_instL]
+        exact Expr.instL_param H₀.term
+      have htypeEq : (H₀.instL fun j => ⟦RawLevel.param j⟧).type = H₀.type := by
+        unfold HeadSpec.type HeadSpec.instL
+        rw [← Ctx.pi_instL]
+        exact Expr.instL_param (H₀.tele.pi H₀.ret)
+      rw [htermEq, htypeEq] at htermTy0
+      change E₀[.nil] ⊢ H₀.term : H₀.type at htermTy0
+      obtain ⟨u, htypeSort⟩ := htermTy0.regular
+      obtain ⟨ℓ₀, rls, ty', hlsEnv, hdrls, hdty', htyInst⟩ := headTypeKExpr_denotes hkE₀ hhd₀ htyK
+      have htermDen : KExpr.Denotes E' ℓ n (.head kh) ((H₀.term.map (.step .refl)).wkClosed) := by
+        simpa only [HeadSpec.term_map, Env.Prefix.sigs] using KExpr.Denotes.head (k := n) (hhd₀.map (E₂ := E') (.step .refl))
+      have htyDen' : KExpr.Denotes E' ℓ n ((tyKExpr.instSubst lsEnv #[] 0).lift 0 ctx.size)
+          ((H₀.type.map (.step .refl)).wkClosed) := by
+        rw [hctx.size]
+        have h1 := KExpr.lift0_closed_denotes (n := n)
+          (KExpr.instLevels0_denotes hlsEnv hdrls (hdty'.map (E₂ := E') (.step .refl)))
+        simpa [Env.Prefix.sigs, ← Expr.map_instL, htyInst] using h1
+      have hdef1 : DefeqNoRec E₀ I Γ ((H₀.term.map (.step .refl)).wkClosed)
+          ((H₀.term.map (.step .refl)).wkClosed) ((H₀.type.map (.step .refl)).wkClosed) :=
+        (Defeq.toNoRec (I := I) htermTy0).wkClosed (Γ := Γ)
+      have hsortWk : (Expr.sort u : Expr (ζ₀.snoc (.inductive ι)) ℓ 0).wkClosed (n := n) = .sort u := by
+        rw [← Expr.subst_closed (n := n) (.sort u) Fin.elim0]; rfl
+      have hdef2 : DefeqNoRec E₀ I Γ ((H₀.type.map (.step .refl)).wkClosed)
+          ((H₀.type.map (.step .refl)).wkClosed) (.sort u) := by
+        have h := (Defeq.toNoRec (I := I) htypeSort).wkClosed (Γ := Γ)
+        simpa only [Expr.map, hsortWk] using h
+      exact ⟨_, _, _, u, htermDen, htermDen, htyDen', hdef1, hdef2⟩
   | const pos fls =>
     dsimp only at h
     cases hke : kE₀[pos]? with

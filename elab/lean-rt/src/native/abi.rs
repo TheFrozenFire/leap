@@ -16,7 +16,7 @@ pub const CHECKED: bool = cfg!(feature = "rc-check");
 pub const HEAP_CHECK: bool = cfg!(feature = "heap-check");
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 12;
+pub const VERSION: u64 = 15;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -67,8 +67,6 @@ pub struct NativeCtx {
     /// `first(ctx, slot, name)`: the stub of a slot runs for the first time: resolve the slot, record its callee among
     /// the externs reached, and give its function id.
     pub first: unsafe extern "C" fn(*mut NativeCtx, *mut u64, *const u8) -> u64,
-    /// `table(ctx, index)`: the table of the module of that index, made on the first entry into the module's code.
-    pub table: unsafe extern "C" fn(*mut NativeCtx, u64) -> *mut u64,
     /// The runtime's name and expression helpers of the host forms (`Bi::for_host`): `name_node(parent, component,
     /// kind)`, `name_cmp(a, b)` (`Name.quickCmp` as 0, 1, 2), `app_data(f, a)` (`Expr.mkAppData`).
     pub name_node: unsafe extern "C" fn(Obj, Obj, u64) -> Obj,
@@ -89,17 +87,20 @@ pub struct NativeCtx {
     /// `pop_check(cell, class)`: under [`HEAP_CHECK`], that the cell of `8 * class` bytes native code takes from its
     /// free list holds what freeing it left (`obj::heap_check`).
     pub pop_check: unsafe extern "C" fn(u64, u64),
+    /// The host's current cell context (`Host::cell_context`), set for each entry into native code: a cell of that
+    /// context takes a value as it is (`ST.Prim.Ref.put`'s inline form), any other converts it.
+    pub cell_context: *const usize,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
-/// adapter the interpreter calls (the context and a pointer to the argument words).
+/// adapter of its arity the interpreter calls it through (the context, that entry and a pointer to the argument words).
 #[derive(Clone, Copy)]
 pub struct NativeFn {
     pub direct: *const (),
     pub adapter: Adapter,
 }
 
-pub type Adapter = unsafe extern "C" fn(*mut NativeCtx, *const u64) -> u64;
+pub type Adapter = unsafe extern "C" fn(*mut NativeCtx, *const (), *const u64) -> u64;
 
 /// A library's index of module descriptors.
 #[repr(C)]
@@ -138,17 +139,23 @@ pub struct Desc {
 #[repr(C)]
 pub struct FunDesc {
     /// The function's IR declaration: its offset in the module's IR image (a module compiled from an image).
-    pub decl: u64,
-    pub direct: i64,
-    pub adapter: i64,
-    pub nparams: u64,
+    pub decl: u32,
+    pub nparams: u32,
+    /// The function's code and its arity's adapter ([`NativeFn`]), self-relative ([`rel32`]).
+    pub direct: i32,
+    pub adapter: i32,
     /// The function's name ([`encode_name`], self-relative) in a module compiled from its declarations, which it is
     /// installed by; 0 in a module compiled from an image.
-    pub name: i64,
+    pub name: i32,
 }
 
 /// The address a self-relative offset at `p` refers to (null for offset 0).
 pub unsafe fn rel(p: *const i64) -> *const u8 {
+    unsafe { if *p == 0 { std::ptr::null() } else { (p as *const u8).offset(*p as isize) } }
+}
+
+/// [`rel`] of a 32-bit offset.
+pub unsafe fn rel32(p: *const i32) -> *const u8 {
     unsafe { if *p == 0 { std::ptr::null() } else { (p as *const u8).offset(*p as isize) } }
 }
 
@@ -170,52 +177,92 @@ pub struct LitDesc {
     pub len: u64,
 }
 
-/// A name as bytes: the number of components, then each from the root: `1`, a 4-byte length and the UTF-8 text, or
-/// `2` and an 8-byte number (little endian).
+/// A name as bytes: the number of components, then each from the root, as LEB128 numbers: a string's length times two
+/// plus one and its UTF-8 text, or 0 and the number.
 pub fn encode_name(n: O) -> Vec<u8> {
     let cs = unsafe { crate::name::components(n) };
-    let mut v = (cs.len() as u32).to_le_bytes().to_vec();
+    let mut v = Vec::new();
+    put_uleb(&mut v, cs.len() as u64);
     for c in cs {
         match c {
             crate::name::Comp::Str(s) => {
-                v.push(1);
-                v.extend((s.len() as u32).to_le_bytes());
+                put_uleb(&mut v, 2 * s.len() as u64 + 1);
                 v.extend(s.as_bytes());
             }
             crate::name::Comp::Num(k) => {
-                v.push(2);
-                v.extend(k.to_le_bytes());
+                v.push(0);
+                put_uleb(&mut v, k);
             }
         }
     }
     v
 }
 
-/// A call slot's callee name, as native code passes it on the slot's first use: the name's Lean hash (little-endian),
-/// then [`encode_name`]'s bytes, so that the runtime finds the callee without hashing its components.
+fn put_uleb(v: &mut Vec<u8>, mut x: u64) {
+    loop {
+        let b = (x & 0x7f) as u8;
+        x >>= 7;
+        if x == 0 { v.push(b); return; }
+        v.push(b | 0x80);
+    }
+}
+
+unsafe fn get_uleb(p: &mut *const u8) -> u64 {
+    let (mut x, mut shift) = (0u64, 0);
+    loop {
+        let b = unsafe { **p };
+        *p = unsafe { p.add(1) };
+        x |= ((b & 0x7f) as u64) << shift;
+        if b & 0x80 == 0 { return x; }
+        shift += 7;
+    }
+}
+
+/// The components of [`encode_name`]'s bytes at `p`, from the root, and the bytes' end.
+pub unsafe fn encoded_components<'a>(mut p: *const u8) -> (smallvec::SmallVec<[crate::name::Comp<'a>; 8]>, *const u8) {
+    unsafe {
+        let count = get_uleb(&mut p);
+        let mut cs = smallvec::SmallVec::new();
+        for _ in 0..count {
+            let h = get_uleb(&mut p);
+            if h & 1 == 1 {
+                let len = (h >> 1) as usize;
+                cs.push(crate::name::Comp::Str(std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, len))));
+                p = p.add(len);
+            } else {
+                cs.push(crate::name::Comp::Num(get_uleb(&mut p)));
+            }
+        }
+        (cs, p)
+    }
+}
+
+/// A call slot's callee name, as native code passes it on the slot's first use: `1`, the name's Lean hash
+/// (little-endian) and [`encode_name`]'s bytes, so that the runtime finds the callee without hashing its components;
+/// or, for a name in the IR image a module is compiled from, [`encode_image_slot_name`].
 pub fn encode_slot_name(n: O) -> Vec<u8> {
-    let mut v = unsafe { crate::name::name_hash_raw(n) }.to_le_bytes().to_vec();
+    let mut v = vec![1];
+    v.extend(unsafe { crate::name::name_hash_raw(n) }.to_le_bytes());
     v.extend(encode_name(n));
+    v
+}
+
+/// A call slot's callee name that is the object at `offset` in the module's IR image: `0` and the offset
+/// (little-endian).
+pub fn encode_image_slot_name(offset: u64) -> Vec<u8> {
+    let mut v = vec![0];
+    v.extend(offset.to_le_bytes());
     v
 }
 
 /// The persistent name of [`encode_name`]'s bytes at `p`.
 pub unsafe fn decode_name(p: *const u8) -> O {
-    unsafe {
-        let rd = |at: usize, n: usize| std::slice::from_raw_parts(p.add(at), n);
-        let k = u32::from_le_bytes(rd(0, 4).try_into().unwrap());
-        let mut at = 4;
-        let mut n = bx(0);
-        for _ in 0..k {
-            if *p.add(at) == 1 {
-                let len = u32::from_le_bytes(rd(at + 1, 4).try_into().unwrap()) as usize;
-                n = mk_cached_name_str(n, std::str::from_utf8(rd(at + 5, len)).expect("UTF-8 name"));
-                at += 5 + len;
-            } else {
-                n = mk_cached_name_num(n, u64::from_le_bytes(rd(at + 1, 8).try_into().unwrap()) as usize);
-                at += 9;
-            }
-        }
-        n
+    let mut n = bx(0);
+    for c in unsafe { encoded_components(p) }.0 {
+        n = match c {
+            crate::name::Comp::Str(s) => mk_cached_name_str(n, s),
+            crate::name::Comp::Num(k) => mk_cached_name_num(n, k as usize),
+        };
     }
+    n
 }

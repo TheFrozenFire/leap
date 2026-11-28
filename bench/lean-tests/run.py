@@ -540,7 +540,9 @@ def shard_targets(prep, shard, shards, files=()):
             q, _, case = t.replace('«', '').replace('»', '').partition('@')
             d, name = q.split('.', 1)
             return test_rel(d, case or name)
-        targets = [t for t in targets if rel(t) in set(files)]
+        # In the files' order, so that a caller's ordering decides the shards (the CI balances its tests by cost).
+        order = {f: i for i, f in enumerate(files)}
+        targets = sorted((t for t in targets if rel(t) in order), key=lambda t: order[rel(t)])
     return targets[shard::shards]
 
 
@@ -598,6 +600,13 @@ def memory_exhausted(target):
             'passIgnoringEndPos': False, 'output': '', 'instructions': None}
 
 
+def test_timeout(stock_instructions):
+    """A test's build's time limit: 30 times stock's time for the test (its instructions at ~3 G a second), at least
+    180 s (our slowest passing tests take ~100 s, at 100 to 200 times stock's instructions), at most 300 s, so that a
+    hang costs a shard 5 minutes; a test over its limit fails ("timed out")."""
+    return min(300, max(180, 10 * stock_instructions / 1e9))
+
+
 def build_shard(work, targets, checkpoints, results):
     oom_retry = checkpoints is not None and os.environ.get('LEAP_TEST_OOM_RETRY') == '1'
     src, phb, inputs = work / 'src', PREP / 'header-build', PREP / 'inputs'
@@ -611,6 +620,7 @@ def build_shard(work, targets, checkpoints, results):
     env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}',
                LEAP_LEAN_PATH=f'{phb}:{LIB}:{ROOT / "elab/lean-meta/.lake/build/lib/lean"}')
 
+    stock = {(r['dir'], r['name']): r['instructions'] or 0 for r in map(json.loads, (PREP / 'stock.jsonl').read_text().splitlines())}
     active = set()
     lock = Lock()
     stopping = False
@@ -630,12 +640,12 @@ def build_shard(work, targets, checkpoints, results):
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(sig, stop_builds)
 
-    def run_build(args, log, cwd, run_env):
+    def run_build(args, log, cwd, run_env, timeout):
         build_env = dict(env, **run_env)
         if not checkpoints:
             try:
                 return subprocess.run(args, env=build_env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                      timeout=900).returncode
+                                      timeout=timeout).returncode
             except subprocess.TimeoutExpired:
                 return None
         with lock:
@@ -645,7 +655,7 @@ def build_shard(work, targets, checkpoints, results):
                                      process_group=0)
             active.add(child.pid)
         try:
-            return child.wait(timeout=900)
+            return child.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             return None
         finally:
@@ -705,6 +715,7 @@ def build_shard(work, targets, checkpoints, results):
         run_args, want_exit, run_env = ([case], '0', {}) if case else run_settings(test_file(d, name)) if runs else ([], None, {})
         # A run pile's program runs in a copy of the pile's directory (scratch_pile).
         cwd = scratch_pile(d, build.with_suffix('.pile')) if runs else pile_dir(d)
+        timeout = test_timeout(stock[d, name])
         with logfile.open('w') as log:
             status = run_build(
                 # The tests import Lean core alone: the published set of Lean core's Init, Std, Lean and Lake.
@@ -713,7 +724,8 @@ def build_shard(work, targets, checkpoints, results):
                  str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), '--header-references', q,
                  *(['--run-main', *run_args] if runs else [])], log,
                 # In the test's directory, as Lean's test runner runs it: what a test reads by a relative path is there.
-                cwd, run_env)
+                cwd, run_env, timeout)
+        timed_out = status is None
         if runs:
             shutil.rmtree(build.with_suffix('.pile'), ignore_errors=True)
         exhausted = False
@@ -746,7 +758,7 @@ def build_shard(work, targets, checkpoints, results):
         if not PILES[d].options.get('printMessageEndPos'):
             output = without_end_positions(output)
         if row is None:
-            status = 'not built'
+            status = 'timed out' if timed_out else 'not built'
         elif row['status'] == 'failed' and not (guards and not error and row.get('kind') == 'Lean.guardMsgsCmd'):
             status, error = 'failed', True
         else:
@@ -754,6 +766,8 @@ def build_shard(work, targets, checkpoints, results):
         exit_ = 1 if error else 0
         want = expected(test_file(d, name))
         reason = row and row.get('reason')
+        if timed_out and row is None:
+            reason = f'over its {timeout:.0f} s limit (stock: {stock[d, name] / 1e9:.1f} G instructions)'
         if runs:
             # The run's output and exit status, the module built; its own messages are the compilation's, unchecked.
             output, exit_ = run if run else ('', None)

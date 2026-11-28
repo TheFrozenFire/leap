@@ -17,7 +17,7 @@
 //! writes of a positive count stay plain, the owning thread's alone.
 use lean_rt::ir::*;
 use lean_rt::name::{NameKey, name_string};
-use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
+use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_image_slot_name, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 use lean_rt::layout;
 use lean_rt::obj::*;
 use lean_rt::prog::{Bi, builtin};
@@ -41,10 +41,10 @@ const EXT_PROJ: u32 = std::mem::offset_of!(NativeCtx, ext_proj) as u32;
 const EXT_SPROJ: u32 = std::mem::offset_of!(NativeCtx, ext_sproj) as u32;
 const TRAP: u32 = std::mem::offset_of!(NativeCtx, trap) as u32;
 const FIRST: u32 = std::mem::offset_of!(NativeCtx, first) as u32;
-const TABLE: u32 = std::mem::offset_of!(NativeCtx, table) as u32;
 const NAME_NODE: u32 = std::mem::offset_of!(NativeCtx, name_node) as u32;
 const NAME_CMP: u32 = std::mem::offset_of!(NativeCtx, name_cmp) as u32;
 const NAME_EQ: u32 = std::mem::offset_of!(NativeCtx, name_eq) as u32;
+const CELL_CONTEXT: u32 = std::mem::offset_of!(NativeCtx, cell_context) as u32;
 const APP_DATA: u32 = std::mem::offset_of!(NativeCtx, app_data) as u32;
 const HEADS: u32 = std::mem::offset_of!(NativeCtx, heads) as u32;
 const BEATS: u32 = std::mem::offset_of!(NativeCtx, beats) as u32;
@@ -101,6 +101,8 @@ enum Form {
     StrAtEnd,
     RefGet,
     RefTake,
+    /// `ST.Prim.Ref.put` into a cell of the current cell context, which takes the value as it is.
+    RefPut,
     /// `ByteArray.size` and, with `string`, `String.utf8ByteSize`.
     BytesSize { string: bool },
     /// `ByteArray.get` (`usize`: `ByteArray.uget`) and, with `string`, `String.getUTF8Byte`: the byte at an index
@@ -130,6 +132,7 @@ impl Form {
             | Form::BytesSize { .. } | Form::ByteGet { string: false, .. } => "B",
             Form::ByteGet { string: true, .. } => "bo-",
             Form::Push => "-oo",
+            Form::RefPut => "--bo-",
             Form::Set { .. } => "-o-o",
             _ => return None,
         }.to_string())
@@ -170,6 +173,7 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
         Bi::NameEq if nargs == 2 => Form::NameEq,
         Bi::RefGet if nargs == 4 => Form::RefGet,
         Bi::RefTake if nargs == 4 => Form::RefTake,
+        Bi::RefPut if nargs == 5 => Form::RefPut,
         Bi::Push if nargs == 3 => Form::Push,
         Bi::Set { usize } if nargs >= 4 => Form::Set { usize },
         Bi::GetD { owned } if nargs == 4 => Form::GetD { owned },
@@ -231,6 +235,11 @@ struct Fun<'a> {
     buf: usize,
     /// Where the module's IR image is mapped, and its size.
     image: (usize, usize),
+    /// The variables an enclosing `case` read the tag of as objects of a type the host never represents: their
+    /// projections read their fields.
+    plain: Vec<u32>,
+    /// Whether a call's null object result reaches the `nullres` block: a trap's result, or one that is no object.
+    null: bool,
 }
 
 impl Fun<'_> {
@@ -310,6 +319,17 @@ impl Fun<'_> {
         self.line(&format!("{f} = load ptr, ptr {p}"));
         f
     }
+    /// Continue only when the call that gave `r` raised no trap: a call with an object result (`obj`) gives null after
+    /// one (a trap returns 0, and no object or boxed scalar is 0), any other sets the context's flag.
+    fn check_result(&mut self, r: &str, obj: bool) {
+        if !obj { return self.check(); }
+        let c = self.t();
+        self.line(&format!("{c} = icmp eq i64 {r}, 0"));
+        let ok = self.l();
+        self.line(&format!("br i1 {c}, label %nullres, label %{ok}, !prof !0"));
+        self.null = true;
+        self.begin(&ok);
+    }
     /// Continue only when no trap was raised.
     fn check(&mut self) {
         let p = self.t();
@@ -322,9 +342,22 @@ impl Fun<'_> {
     }
     /// The word `i` of the module's table.
     fn table(&mut self, i: usize) -> String {
+        let tab = self.t();
+        self.line(&format!("{tab} = call ptr @lean_table(ptr %ctx)"));
         let p = self.t();
-        self.line(&format!("{p} = getelementptr i64, ptr %tab, i64 {i}"));
+        self.line(&format!("{p} = getelementptr i64, ptr {tab}, i64 {i}"));
         p
+    }
+    /// A call of the runtime's function `name` (one of [`COLD`]) on `args`, through its thunk.
+    fn cold(&mut self, name: &str, ret: &str, args: &str) -> Option<String> {
+        let sep = if args.is_empty() { "" } else { ", " };
+        if ret == "void" {
+            self.line(&format!("call preserve_mostcc void @cold.{name}(ptr %ctx{sep}{args})"));
+            return None;
+        }
+        let r = self.t();
+        self.line(&format!("{r} = call preserve_mostcc {ret} @cold.{name}(ptr %ctx{sep}{args})"));
+        Some(r)
     }
     /// Store `vs` in the argument buffer.
     fn fill_buf(&mut self, vs: &[String]) {
@@ -409,9 +442,7 @@ impl Fun<'_> {
         } else {
             None
         };
-        let f = self.rt_fn(EXT_PROJ);
-        let ve = self.t();
-        self.line(&format!("{ve} = call i64 {f}(ptr %ctx, i64 {o}, i64 {i})"));
+        let ve = self.cold("ext_proj", "i64", &format!("i64 {o}, i64 {i}")).unwrap();
         self.check();
         let ext_end = self.cur();
         self.line(&format!("br label %{done}"));
@@ -427,6 +458,22 @@ impl Fun<'_> {
                 r
             }
         }
+    }
+    /// The constructor tag of a value of a type the host never represents (none of [`HOST_CASED`]): the object's
+    /// own, or the boxed scalar's.
+    fn plain_tag(&mut self, v: &str) -> String {
+        self.live(v);
+        let s = self.is_scalar(v);
+        let (sc, ob, done) = (self.l(), self.l(), self.l());
+        self.line(&format!("br i1 {s}, label %{sc}, label %{ob}"));
+        self.begin(&sc);
+        let ts = self.unbx(v);
+        self.line(&format!("br label %{done}"));
+        self.begin(&ob);
+        let tg = self.load("i8", v, layout::TAG);
+        self.line(&format!("br label %{done}"));
+        self.begin(&done);
+        self.phi((&ts, &sc), (&tg, &ob))
     }
     /// The constructor tag of a value of an object type, the host's for an external object.
     fn obj_tag(&mut self, v: &str) -> String {
@@ -460,9 +507,7 @@ impl Fun<'_> {
         self.line(&format!("{tc} = sub i64 {w}, 1"));
         self.line(&format!("br label %{done}"));
         self.begin(&ask);
-        let f = self.rt_fn(EXT_TAG);
-        let te = self.t();
-        self.line(&format!("{te} = call i64 {f}(ptr %ctx, i64 {v})"));
+        let te = self.cold("ext_tag", "i64", &format!("i64 {v}")).unwrap();
         self.check();
         let ext_end = self.cur();
         self.line(&format!("br label %{done}"));
@@ -477,8 +522,7 @@ impl Fun<'_> {
     fn trap(&mut self, msg: &str) {
         self.tmp += 1;
         let g = format!("@msg.{}.{}", self.fi, self.tmp);
-        let f = self.rt_fn(TRAP);
-        self.line(&format!("call void {f}(ptr %ctx, ptr {g}, i64 {})", msg.len()));
+        self.cold("trap", "void", &format!("ptr {g}, i64 {}", msg.len()));
         self.line("ret i64 0");
         MSGS.with(|m| m.borrow_mut().push((g, msg.as_bytes().to_vec())));
     }
@@ -486,14 +530,11 @@ impl Fun<'_> {
     /// the thread's free list when it has a cell (`obj::small_lists`), else from the runtime.
     fn alloc_ctor(&mut self, tag: u32, objs: u32, scalars: u32) -> String {
         let sz = (8 + 8 * objs as u64 + scalars as u64 + 7) & !7;
-        let slow_call = |me: &mut Self| {
-            let f = me.rt_fn(ALLOC_CTOR);
-            let o = me.t();
-            me.line(&format!("{o} = call i64 {f}(i64 {tag}, i64 {objs}, i64 {scalars})"));
-            o
-        };
         if sz > lean_rt::obj::SMALL_BYTES as u64 {
-            return slow_call(self);
+            let f = self.rt_fn(ALLOC_CTOR);
+            let o = self.t();
+            self.line(&format!("{o} = call i64 {f}(i64 {tag}, i64 {objs}, i64 {scalars})"));
+            return o;
         }
         let hp = self.t();
         self.line(&format!("{hp} = getelementptr i8, ptr %ctx, i64 {HEADS}"));
@@ -538,7 +579,7 @@ impl Fun<'_> {
         self.line(&format!("{o_fast} = ptrtoint ptr {cell} to i64"));
         self.line(&format!("br label %{done}"));
         self.begin(&slow);
-        let o_slow = slow_call(self);
+        let o_slow = self.cold("alloc_ctor", "i64", &format!("i64 {tag}, i64 {objs}, i64 {scalars}")).unwrap();
         self.line(&format!("br label %{done}"));
         self.begin(&done);
         self.phi((&o_fast, &fast), (&o_slow, &slow))
@@ -546,6 +587,11 @@ impl Fun<'_> {
 
     /// A call of slot `k` on argument words `vs`, through the table.
     fn call_slot(&mut self, k: u32, vs: &[String], tail: bool) -> String {
+        self.call_slot_as(k, vs, tail, false)
+    }
+
+    /// [`Self::call_slot`] of a callee whose result is an object when `obj` (its trap shows in the result).
+    fn call_slot_as(&mut self, k: u32, vs: &[String], tail: bool, obj: bool) -> String {
         if let Some((sym, nparams)) = self.direct.get(&k)
             && *nparams == vs.len()
         {
@@ -553,7 +599,7 @@ impl Fun<'_> {
             let args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
             self.line(&format!("{r} = {}call tailcc i64 {sym}({})", if tail { "tail " } else { "" }, args.join(", ")));
             if !tail {
-                self.check();
+                self.check_result(&r, obj);
             }
             return r;
         }
@@ -579,7 +625,7 @@ impl Fun<'_> {
             self.line(&format!("ret i64 {rp}"));
             None
         } else {
-            self.check();
+            self.check_result(&rp, obj);
             let e = self.cur();
             Some(e)
         };
@@ -595,7 +641,7 @@ impl Fun<'_> {
         let args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
         self.line(&format!("{r} = {}call tailcc i64 {f}({})", if tail { "tail " } else { "" }, args.join(", ")));
         let Some(prim_end) = prim_end else { return r };
-        self.check();
+        self.check_result(&r, obj);
         let code_end = self.cur();
         self.line(&format!("br label %{join}"));
         self.begin(&join);
@@ -618,9 +664,7 @@ impl Fun<'_> {
         self.line(&format!("{vh} = load i64, ptr {vp}"));
         self.line(&format!("br label %{done}"));
         self.begin(&miss);
-        let f = self.rt_fn(CONSTANT);
-        let vm = self.t();
-        self.line(&format!("{vm} = call i64 {f}(ptr %ctx, ptr {slot}, ptr @slot.name.{k})"));
+        let vm = self.cold("constant", "i64", &format!("ptr {slot}, ptr @slot.name.{k}")).unwrap();
         self.check();
         let miss_end = self.cur();
         self.line(&format!("br label %{done}"));
@@ -676,10 +720,12 @@ impl Fun<'_> {
                 }
             }
             Bi::ArraySize | Bi::ArrayUSize => {
+                self.checked_array(&vs[1]);
                 let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
                 if bi == Bi::ArraySize { self.bx(&n) } else { n }
             }
             Bi::Get { owned, usize } => {
+                self.checked_array(&vs[1]);
                 let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
                 let off = self.t();
                 self.line(&format!("{off} = shl i64 {i}, 3"));
@@ -783,6 +829,11 @@ impl Fun<'_> {
 
     /// An inline form on objects (or `mixHash`) on argument words `vs`, calling slot `k` where it does not apply.
     fn inline_obj(&mut self, form: Form, k: u32, vs: &[String]) -> String {
+        match form {
+            Form::Push | Form::Set { .. } => self.checked_array(&vs[1]),
+            Form::GetD { .. } => self.checked_array(&vs[2]),
+            _ => {}
+        }
         match form {
             Form::PtrAddr => return vs[1].clone(),
             Form::BytesSize { string } => {
@@ -1020,6 +1071,30 @@ impl Fun<'_> {
                 self.line(&format!("{local} = icmp sgt i32 {rc}, 0"));
                 local
             }
+            Form::RefPut => {
+                // A cell of this thread with a context word, then that word against the host's current context.
+                let rc = self.load_rc(&vs[2]);
+                let local = self.t();
+                self.line(&format!("{local} = icmp sgt i32 {rc}, 0"));
+                let other = self.load("i8", &vs[2], layout::OTHER);
+                let tracked = self.t();
+                self.line(&format!("{tracked} = icmp eq i64 {other}, {}", lean_rt::obj::CELL_CONTEXT_MARK));
+                let both = self.t();
+                self.line(&format!("{both} = and i1 {local}, {tracked}"));
+                let ok = self.l();
+                self.line(&format!("br i1 {both}, label %{ok}, label %{slow}"));
+                self.begin(&ok);
+                let context = self.load("i64", &vs[2], layout::CELL_CONTEXT);
+                let cp = self.t();
+                self.line(&format!("{cp} = getelementptr i8, ptr %ctx, i64 {CELL_CONTEXT}"));
+                let cur_p = self.t();
+                self.line(&format!("{cur_p} = load ptr, ptr {cp}"));
+                let cur = self.t();
+                self.line(&format!("{cur} = load i64, ptr {cur_p}"));
+                let same = self.t();
+                self.line(&format!("{same} = icmp eq i64 {context}, {cur}"));
+                same
+            }
             _ => unreachable!("{form:?}"),
         };
         self.line(&format!("br i1 {cond}, label %{fast}, label %{slow}"));
@@ -1071,6 +1146,22 @@ impl Fun<'_> {
                 self.line(&format!("store i64 {}, ptr {p}", vs[3]));
                 vs[1].clone()
             }
+            Form::RefPut => {
+                let p = self.at(&vs[2], layout::CELL_VALUE);
+                let old = self.t();
+                self.line(&format!("{old} = load i64, ptr {p}"));
+                self.line(&format!("store i64 {}, ptr {p}", vs[3]));
+                // An emptied cell (`ST.Ref.take`) holds null.
+                let some = self.t();
+                self.line(&format!("{some} = icmp ne i64 {old}, 0"));
+                let (rel, after) = (self.l(), self.l());
+                self.line(&format!("br i1 {some}, label %{rel}, label %{after}"));
+                self.begin(&rel);
+                self.dec(&old);
+                self.line(&format!("br label %{after}"));
+                self.begin(&after);
+                "1".to_string()
+            }
             Form::RefGet | Form::RefTake => {
                 let p = self.at(&vs[2], layout::CELL_VALUE);
                 let v = self.t();
@@ -1105,6 +1196,21 @@ impl Fun<'_> {
         let v = self.t();
         self.line(&format!("{v} = load i64, ptr {p}"));
         v
+    }
+
+    /// With [`CHECKED`], that the operand `a` of an inline array form is an array: never one of the host's externals
+    /// of an array type (the environment's extension arrays), which only the host's functions read.
+    fn checked_array(&mut self, a: &str) {
+        if !CHECKED { return; }
+        let tg = self.load("i8", a, layout::TAG);
+        let c = self.t();
+        self.line(&format!("{c} = icmp eq i64 {tg}, {}", lean_rt::obj::ARRAY));
+        let (yes, no) = (self.l(), self.l());
+        self.line(&format!("br i1 {c}, label %{yes}, label %{no}"));
+        self.begin(&no);
+        let msg = format!("an inline array form on a non-array in {}", self.name);
+        self.trap(&msg);
+        self.begin(&yes);
     }
 
     fn is_external(&mut self, o: &str) -> String {
@@ -1338,6 +1444,10 @@ impl Fun<'_> {
             }
             Expr::Proj(i, y) => {
                 let o = self.rd(*y);
+                if self.plain.contains(y) {
+                    self.live(&o);
+                    return self.load("i64", &o, layout::ctor_word(*i as u64));
+                }
                 self.proj(&o, *i)
             }
             Expr::UProj(i, y) => {
@@ -1348,15 +1458,16 @@ impl Fun<'_> {
             Expr::SProj(n, off, y) => {
                 let o = self.rd(*y);
                 self.live(&o);
+                if self.plain.contains(y) {
+                    return self.load(scalar_ty(ty), &o, layout::ctor_scalar(*n as u64, *off as u64));
+                }
                 let tg = self.load("i8", &o, layout::TAG);
                 let c = self.t();
                 self.line(&format!("{c} = icmp eq i64 {tg}, {EXTERNAL}"));
                 let (ext, own, done) = (self.l(), self.l(), self.l());
                 self.line(&format!("br i1 {c}, label %{ext}, label %{own}, !prof !0"));
                 self.begin(&ext);
-                let f = self.rt_fn(EXT_SPROJ);
-                let ve = self.t();
-                self.line(&format!("{ve} = call i64 {f}(ptr %ctx, i64 {o}, i64 {n}, i64 {off})"));
+                let ve = self.cold("ext_sproj", "i64", &format!("i64 {o}, i64 {n}, i64 {off}")).unwrap();
                 self.check();
                 let ext_end = self.cur();
                 self.line(&format!("br label %{done}"));
@@ -1381,7 +1492,7 @@ impl Fun<'_> {
                         _ => self.inline_obj(form, *g, &vs),
                     };
                 }
-                self.call_slot(*g, &vs, false)
+                self.call_slot_as(*g, &vs, false, ty.is_obj())
             }
             Expr::Pap(g, ys) => {
                 let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
@@ -1500,9 +1611,10 @@ impl Fun<'_> {
                 let msg = format!("unreachable code in {}", self.name);
                 self.trap(&msg);
             }
-            Term::Case(_, x, ty, alts) => {
+            Term::Case(tid, x, ty, alts) => {
                 let v = self.rd(*x);
-                let tg = if ty.is_obj() { self.obj_tag(&v) } else { v.clone() };
+                let plain = ty.is_obj() && !HOST_CASED.contains(&name_string(*tid).as_str());
+                let tg = if !ty.is_obj() { v.clone() } else if plain { self.plain_tag(&v) } else { self.obj_tag(&v) };
                 // The first alternative in order that covers a tag, as the interpreter picks it.
                 let mut assigned: Vec<(u32, usize)> = Vec::new();
                 let mut default = None;
@@ -1514,35 +1626,38 @@ impl Fun<'_> {
                     }
                 }
                 let labels: Vec<String> = alts.iter().map(|_| self.l()).collect();
-                let dl = match default {
-                    Some(i) => labels[i].clone(),
-                    None => self.l(),
-                };
+                // Without a default, the last constructor's alternative takes the tags no other covers, as in stock's
+                // code: a well-typed value has one of the constructors' tags.
+                if default.is_none() {
+                    default = assigned.pop().map(|(_, i)| i);
+                }
+                let dl = labels[default.expect("a case with an alternative")].clone();
                 let cases: Vec<String> = assigned.iter().map(|(c, i)| format!("i64 {c}, label %{}", labels[*i])).collect();
                 self.line(&format!("switch i64 {tg}, label %{dl} [ {} ]", cases.join(" ")));
-                if default.is_none() {
-                    self.begin(&dl);
-                    let msg = format!("no alternative for a tag of x_{x} in {}", self.name);
-                    self.trap(&msg);
-                }
                 let used: Vec<usize> = assigned.iter().map(|(_, i)| *i).chain(default).collect();
+                if plain { self.plain.push(*x); }
                 for (i, (_, _, b)) in alts.iter().enumerate() {
                     if !used.contains(&i) { continue; }
                     self.begin(&labels[i]);
                     self.block(b);
                 }
+                if plain { self.plain.pop(); }
             }
         }
     }
 }
 
+/// The types whose values can be host objects: `Expr` and `Level` (handles), the constants map (`SMap`), the module
+/// index's `HashMap` (its `DHashMap.Raw` at run time) and `AsyncConsts`; and the impure phase's `obj` and `tobj` of a
+/// `case` with only a default, which stand for any type. A `case` on any other type reads its object's tag, and the
+/// projections of its alternatives read their fields.
+const HOST_CASED: [&str; 8] = ["Lean.Expr", "Lean.Level", "Lean.SMap", "Std.DHashMap.Raw", "Std.HashMap.Raw", "Lean.AsyncConsts", "obj", "tobj"];
 thread_local! {
     /// The trap messages of the function being emitted: global name and bytes.
     static MSGS: std::cell::RefCell<Vec<(String, Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The LLVM symbol of a function's code (named by its Lean name, for profiles), its interpreter entry (`#entry`) or a
-/// slot's stub (`#stub`).
+/// The LLVM symbol of a function's code (named by its Lean name, for profiles) or a slot's stub (`#stub`).
 /// The symbol of a function called directly: of a function the library's modules share ([`Layout::exported`]), its
 /// name with `%` and `@` escaped (a linker reads `@` in a global symbol's name as its version), else its own.
 fn direct_symbol(name: &str, layout: &Layout) -> String {
@@ -1566,6 +1681,19 @@ fn scalar_ty(t: &Ty) -> &'static str {
     }
 }
 
+/// The runtime's functions called through thunks ([`Fun::cold`]): name, offset in the context, result and parameters
+/// after the context (`alloc_ctor` takes none).
+const COLD: [(&str, u32, &str, &[&str]); 6] = [
+    ("ext_tag", EXT_TAG, "i64", &["i64"]),
+    ("ext_proj", EXT_PROJ, "i64", &["i64", "i64"]),
+    ("ext_sproj", EXT_SPROJ, "i64", &["i64", "i64", "i64"]),
+    ("trap", TRAP, "void", &["ptr", "i64"]),
+    ("constant", CONSTANT, "i64", &["ptr", "ptr"]),
+    ("alloc_ctor", ALLOC_CTOR, "i64", &["i64", "i64", "i64"]),
+];
+
+/// Native code never unwinds: the runtime's functions it calls are `extern "C"`, which abort on a panic, so every
+/// function is `nounwind` and has no unwind table.
 const PRELUDE: &str = r#"target triple = "x86_64-unknown-linux-gnu"
 
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
@@ -1575,8 +1703,9 @@ declare i32 @memcmp(ptr, ptr, i64)
 !0 = !{!"branch_weights", i32 1, i32 4000}
 !1 = !{!"branch_weights", i32 1, i32 4}
 !2 = !{!"branch_weights", i32 4000, i32 1}
+!3 = !{}
 
-define internal void @lean_inc(i64 %o, i32 %n) alwaysinline {
+define internal void @lean_inc(i64 %o, i32 %n) alwaysinline nounwind {
   %s = and i64 %o, 1
   %c = icmp ne i64 %s, 0
   br i1 %c, label %done, label %obj
@@ -1599,7 +1728,7 @@ done:
   ret void
 }
 
-define internal void @lean_dec(ptr %ctx, i64 %o) alwaysinline {
+define internal void @lean_dec(ptr %ctx, i64 %o) alwaysinline nounwind {
   %s = and i64 %o, 1
   %c = icmp ne i64 %s, 0
   br i1 %c, label %done, label %obj
@@ -1746,7 +1875,19 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
     for (sym, arity) in &externs {
         let _ = writeln!(out, "declare hidden tailcc i64 {sym}(ptr{})", ", i64".repeat(*arity));
     }
-    let _ = writeln!(out, "define internal ptr @lean_table(ptr %ctx) alwaysinline {{\nentry:\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p\n  %mi = load i64, ptr @modidx\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p\n  %none = icmp eq ptr %tab, null\n  br i1 %none, label %make, label %done, !prof !0\nmake:\n  %fp = getelementptr i8, ptr %ctx, i64 {TABLE}\n  %f = load ptr, ptr %fp\n  %made = call ptr %f(ptr %ctx, i64 %mi)\n  br label %done\ndone:\n  %r = phi ptr [ %tab, %entry ], [ %made, %make ]\n  ret ptr %r\n}}\n");
+    // The module's table: made before its code runs and never moved, so its loads are invariant.
+    let _ = writeln!(out, "define internal ptr @lean_table(ptr %ctx) alwaysinline nounwind {{\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p, !invariant.load !3\n  %mi = load i64, ptr @modidx, !invariant.load !3\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p, !invariant.load !3\n  ret ptr %tab\n}}\n");
+    // The runtime's functions native code calls only off its fast paths, through thunks that keep every register but
+    // the result: the fast path around such a call keeps its values in registers it need not save.
+    for (name, off, ret, params) in COLD {
+        let ps: Vec<String> = params.iter().enumerate().map(|(i, t)| format!("{t} %p{i}")).collect();
+        // `alloc_ctor` is the one that takes no context.
+        let mut args = ps.clone();
+        if name != "alloc_ctor" { args.insert(0, "ptr %ctx".into()); }
+        let (bind, value) = if ret == "void" { ("", String::new()) } else { ("%r = ", " %r".to_string()) };
+        let _ = writeln!(out, "define internal preserve_mostcc {ret} @cold.{name}(ptr %ctx{}{}) cold noinline nounwind {{\n  %fp = getelementptr i8, ptr %ctx, i64 {off}\n  %f = load ptr, ptr %fp\n  {bind}call {ret} %f({})\n  ret {ret}{value}\n}}\n",
+            if ps.is_empty() { "" } else { ", " }, ps.join(", "), args.join(", "));
+    }
     let mut funs = Vec::new();
     let mut seen = FxHashSet::default();
     for (head, code, me, decl) in &codes {
@@ -1758,12 +1899,27 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         };
         let fi = funs.len();
         let fname = name_string(head.name);
-        let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else { "" };
-        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image };
+        // In a library with a hot list, the functions that ran in the measured workloads are laid out together, and the
+        // rest are compiled for size.
+        let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else if layout.hot.is_empty() { "" } else { " optsize" };
+        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image, plain: Vec::new(), null: false };
         f.block(&code.body);
         for (j, jp) in code.jps.iter().enumerate() {
             f.begin(&format!("jp{j}"));
             f.block(&jp.body);
+        }
+        if f.null {
+            // A null object result without a trap raised is no Lean value (an emptied `ST.Ref`'s content).
+            f.begin("nullres");
+            let p = f.t();
+            f.line(&format!("{p} = load i64, ptr %ctx"));
+            let raised = f.t();
+            f.line(&format!("{raised} = icmp ne i64 {p}, 0"));
+            let none = f.l();
+            f.line(&format!("br i1 {raised}, label %trap, label %{none}"));
+            f.begin(&none);
+            // One message for the library: the block runs only for a value Lean code cannot make.
+            f.trap("a null object result in native code");
         }
         let body = std::mem::take(&mut f.out);
         let buf = f.buf;
@@ -1775,8 +1931,9 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         // A function the library's other modules call directly is visible to them.
         let exported = sym_name == fname && layout.exported.contains_key(&fname);
         let sym = if exported { direct_symbol(&fname, layout) } else { symbol_of(&sym_name, "") };
-        let linkage = if exported { "hidden" } else { "internal" };
-        let _ = writeln!(out, "define {linkage} tailcc i64 {sym}(ptr %ctx{}{}){section} {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
+        // A function only its module calls has no symbol, but in a profiling library, whose symbols name it for perf.
+        let linkage = if exported { "hidden" } else if layout.profile { "internal" } else { "private" };
+        let _ = writeln!(out, "define {linkage} tailcc i64 {sym}(ptr %ctx{}{}) nounwind{section} {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
         if layout.profile {
             let _ = writeln!(out, "  %hit = getelementptr i8, ptr @hits, i64 {fi}\n  store i8 1, ptr %hit");
         }
@@ -1797,39 +1954,53 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
                 }
             }
         }
-        let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  br label %start");
+        let _ = writeln!(out, "  br label %start");
         out.push_str(&body);
         out.push_str("trap:\n  ret i64 0\n}\n");
         for (g, bytes) in MSGS.with(|m| std::mem::take(&mut *m.borrow_mut())) {
             let _ = writeln!(out, "{g} = private unnamed_addr constant [{} x i8] c\"{}\"", bytes.len(), bytes_lit(&bytes));
         }
-        // The interpreter's entry.
-        let loads: Vec<String> = (0..nparams).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
-        let _ = writeln!(out, "define internal i64 {}(ptr %ctx, ptr %args){section} {{\n{}\n  %r = call tailcc i64 {sym}(ptr %ctx{}{})\n  ret i64 %r\n}}\n", symbol_of(&sym_name, "#entry"),
-            loads.join("\n"), if params.is_empty() { "" } else { ", " }, params.join(", "));
         funs.push((sym_name, sym, off, head.params.len(), head.name));
     }
-    // Stubs: a slot's callee through the runtime.
+    // The interpreter's entries, one for each arity: the context, the function's code and a pointer to the arguments.
+    let arities: std::collections::BTreeSet<usize> = funs.iter().map(|f| f.3).collect();
+    for n in arities {
+        let loads: Vec<String> = (0..n).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
+        let args: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
+        let _ = writeln!(out, "define private i64 @entry.{n}(ptr %ctx, ptr %f, ptr %args) nounwind {{\n{}\n  %r = call tailcc i64 %f(ptr %ctx{args})\n  ret i64 %r\n}}\n", loads.join("\n"));
+    }
+    // Stubs: a slot's callee through the runtime. Each slot's stub passes its slot and callee name to the module's
+    // stub of its arity.
+    let mut arities = std::collections::BTreeSet::new();
     for (k, s) in slots.slots.iter().enumerate() {
         let Some(n) = s.arity else { continue };
-        let params: Vec<String> = (0..n).map(|i| format!("i64 %a{i}")).collect();
-        let _ = writeln!(out, "define internal tailcc i64 {}(ptr %ctx, {}) {{\n  %buf = alloca [{n} x i64]", symbol_of(&name_string(s.name), "#stub"), params.join(", "));
+        arities.insert(n);
+        let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
+        let _ = writeln!(out, "define private tailcc i64 {}(ptr %ctx{params}) nounwind {{\n  %r = tail call tailcc i64 @stub.{n}(ptr %ctx{params}, i64 {}, ptr @slot.name.{k})\n  ret i64 %r\n}}\n",
+            symbol_of(&name_string(s.name), "#stub"), SLOT_WORDS * k);
+    }
+    for n in arities {
+        let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
+        let _ = writeln!(out, "define private tailcc i64 @stub.{n}(ptr %ctx{params}, i64 %k, ptr %name) nounwind {{\n  %buf = alloca [{} x i64]", n.max(1));
         for i in 0..n {
             let _ = writeln!(out, "  %p{i} = getelementptr i64, ptr %buf, i64 {i}\n  store i64 %a{i}, ptr %p{i}");
         }
-        let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  %slot = getelementptr i64, ptr %tab, i64 {}\n  %ran.p = getelementptr i64, ptr %slot, i64 3\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %known\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {FIRST}\n  %rf = load ptr, ptr %rp\n  %fid0 = call i64 %rf(ptr %ctx, ptr %slot, ptr @slot.name.{k})\n  br label %call\nknown:\n  %fid.p = getelementptr i64, ptr %slot, i64 1\n  %fid.w = load i64, ptr %fid.p\n  %fid.m = and i64 %fid.w, {}\n  %fid1 = sub i64 %fid.m, 1\n  br label %call\ncall:\n  %fid = phi i64 [ %fid0, %mark ], [ %fid1, %known ]\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n", SLOT_WORDS * k, !lean_rt::native::PRIM_BIT as i64);
+        let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  %slot = getelementptr i64, ptr %tab, i64 %k\n  %ran.p = getelementptr i64, ptr %slot, i64 3\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %known\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {FIRST}\n  %rf = load ptr, ptr %rp\n  %fid0 = call i64 %rf(ptr %ctx, ptr %slot, ptr %name)\n  br label %call\nknown:\n  %fid.p = getelementptr i64, ptr %slot, i64 1\n  %fid.w = load i64, ptr %fid.p\n  %fid.m = and i64 %fid.w, {}\n  %fid1 = sub i64 %fid.m, 1\n  br label %call\ncall:\n  %fid = phi i64 [ %fid0, %mark ], [ %fid1, %known ]\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n", !lean_rt::native::PRIM_BIT as i64);
     }
     // The descriptor.
     // The descriptor's data is grouped by when the runtime reads it, so that each group fills its own pages across
     // the library's modules: at load (`lean_load`), when a module's code first runs (`lean_lazy`), and the
     // descriptors themselves, the only data the dynamic linker relocates (`lean_desc`).
     let cstr = |out: &mut String, id: &str, bytes: &[u8], section: &str| {
-        let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"{section}\"", bytes.len(), bytes_lit(bytes));
+        let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"{section}\", align 1", bytes.len(), bytes_lit(bytes));
     };
     cstr(&mut out, "mod.name", &encode_name(name), "lean_load");
     cstr(&mut out, "mod.hash", image_hash, "lean_load");
     for (k, s) in slots.slots.iter().enumerate() {
-        cstr(&mut out, &format!("slot.name.{k}"), &encode_slot_name(s.name), "lean_lazy");
+        // A name in the module's image is read there.
+        let at = (s.name as usize).wrapping_sub(image.0);
+        let bytes = if at < image.1 { encode_image_slot_name(at as u64) } else { encode_slot_name(s.name) };
+        cstr(&mut out, &format!("slot.name.{k}"), &bytes, "lean_lazy");
     }
     for (j, (kind, s)) in lits.items.iter().enumerate() {
         if *kind != 2 { cstr(&mut out, &format!("lit.{j}"), s.as_bytes(), "lean_lazy"); }
@@ -1847,11 +2018,13 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
             cstr(&mut out, &format!("fun.name.{i}"), &encode_name(f.4), "lean_load");
         }
     }
-    let fty = "{ i64, i64, i64, i64, i64 }";
-    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, sym, decl, nparams, _))| {
+    let rel32 = |target: &str, at: String| format!("i32 trunc (i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64)) to i32)");
+    let fty = "{ i32, i32, i32, i32, i32 }";
+    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (_, sym, decl, nparams, _))| {
         let at = |f: u32| format!("getelementptr ([{nf} x {fty}], ptr @funs, i64 0, i64 {i}, i32 {f})");
-        let fname = match source { Source::Image(..) => "i64 0".to_string(), Source::Declarations => rel(&format!("@fun.name.{i}"), at(4)) };
-        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams}, {fname} }}", rel(sym, at(1)), rel(&symbol_of(n, "#entry"), at(2)))
+        let fname = match source { Source::Image(..) => "i32 0".to_string(), Source::Declarations => rel32(&format!("@fun.name.{i}"), at(4)) };
+        let decl = u32::try_from(*decl).expect("a declaration within 4 GiB of its image's start");
+        format!("{fty} {{ i32 {decl}, i32 {nparams}, {}, {}, {fname} }}", rel32(sym, at(2)), rel32(&format!("@entry.{nparams}"), at(3)))
     }).collect();
     let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_load\"", fun_entries.join(", "));
     let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {

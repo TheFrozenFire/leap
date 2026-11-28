@@ -6800,9 +6800,9 @@ fn cancel_token_set(cancel: O) -> bool {
 lean_rt::prim! {
     /// Lean's `addDeclCheck (env) (maxHeartbeats) (maxRecDepth) (decl : @&) (cancelTk? : @&)` (`lean_elab_add_decl`,
     /// under `Environment.addDeclCore`): Lean code adding a declaration to an environment itself.
-    pub(super) fn add_decl_check[C: Core](rt: H<C>, env: Obj, max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, cancel: Ref) -> Obj {
+    pub(super) fn add_decl_check[C: Core](rt: H<C>, env: Obj, max_heartbeats: usize, max_rec_depth: usize, decl: Ref, cancel: Ref) -> Obj {
         let cancelled = || cancel_token_set(cancel.raw());
-        let limits = crate::kernel::worker::Limits { heartbeats: max_heartbeats as u64, cancelled: &cancelled };
+        let limits = crate::kernel::worker::Limits { heartbeats: max_heartbeats as u64, max_rec_depth: u32::try_from(max_rec_depth).unwrap_or(u32::MAX), cancelled: &cancelled };
         owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true, &limits))
     }
 }
@@ -6810,9 +6810,9 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// Lean's `Kernel.Environment.addDeclCore (env) (maxHeartbeats) (maxRecDepth) (decl : @&) (cancelTk? : @&)`
     /// (`lean_add_decl`): `addDeclCheck` on a kernel environment.
-    pub(super) fn kernel_add_decl[C: Core](rt: H<C>, env: Obj, max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, cancel: Ref) -> Obj {
+    pub(super) fn kernel_add_decl[C: Core](rt: H<C>, env: Obj, max_heartbeats: usize, max_rec_depth: usize, decl: Ref, cancel: Ref) -> Obj {
         let cancelled = || cancel_token_set(cancel.raw());
-        let limits = crate::kernel::worker::Limits { heartbeats: max_heartbeats as u64, cancelled: &cancelled };
+        let limits = crate::kernel::worker::Limits { heartbeats: max_heartbeats as u64, max_rec_depth: u32::try_from(max_rec_depth).unwrap_or(u32::MAX), cancelled: &cancelled };
         owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true, &limits))
     }
 }
@@ -7321,7 +7321,8 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
                 let (_, heartbeats) = super::boundary::core_heartbeat_budget(a[2] as O);
                 let cancel = unsafe { ctor_get(ctor_get(a[2] as O, 0), 10) };
                 let cancelled = || cancel_token_set(cancel);
-                let limits = crate::kernel::worker::Limits { heartbeats, cancelled: &cancelled };
+                let max_rec_depth = super::boundary::core_recursion_depth(a[2] as O).limit.unwrap_or(0);
+                let limits = crate::kernel::worker::Limits { heartbeats, max_rec_depth, cancelled: &cancelled };
                 if let Err(e) = elab.m.check_declaration_batch(&batch, mutual, &limits) {
                     let report = elab.m.take_kernel_report();
                     let recovered = elab.publish_refused(decls, mutual)?;
@@ -7349,7 +7350,8 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
         }
         if async_check {
             let (_, heartbeats) = super::boundary::core_heartbeat_budget(a[2] as O);
-            rt.elab().m.limit_pending_declarations(&names, heartbeats);
+            let max_rec_depth = super::boundary::core_recursion_depth(a[2] as O).limit.unwrap_or(0);
+            rt.elab().m.limit_pending_declarations(&names, heartbeats, max_rec_depth);
         }
         added_constants(rt, &names, state);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);

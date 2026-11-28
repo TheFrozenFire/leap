@@ -3244,7 +3244,7 @@ unsafe def recordsExportUnsafe (env : Environment)
 
 
 /-- The names of the extensions `newRecords` takes records from. -/
-def recordExtensions (isFileBuild : Bool) : IO (Array Name) := do
+def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[classExtension.name, instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
@@ -3255,9 +3255,8 @@ def recordExtensions (isFileBuild : Bool) : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, declRangeExt.name, indirectModUseExt.name] ++
-      (← grindExtensions).map (·.2.ext.name) ++
-      (if isFileBuild then #[] else #[extraModUses.name])
+      Structural.eqnInfoExt.name, declRangeExt.name, indirectModUseExt.name, extraModUses.name] ++
+      (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
 unsafe def tagStateUnsafe (ext : Name) (env : Environment) : IO NameSet := do
@@ -3318,7 +3317,11 @@ unsafe def addedRecords {α} (recent held : Array RecordEntry) (ext : Name) (e�
   let sorted (rs : Array (String × Array RecordEntry)) := (rs.map (·.1)).qsort (· < ·)
   unless e₀.size ≥ n && sorted (← records (e₀.top n)) == sorted (← records recent) do
     throw <| IO.userError s!"meta layer: extension {ext}'s entries in the environment a frame began with do not end with those of the records logged since its command began"
+  -- An environment Lean code went back to, from before some of the records were logged, holds those of them its
+  -- entries have.
+  let entries := (← records (e.top e.size)).map (·.1)
   for (r, _) in ← records held do
+    unless entries.contains r do continue
     let some i := out.findIdx? (·.1 == r)
       | throw <| IO.userError s!"meta layer: extension {ext}'s entries in a frame's environment lack a record it holds: {r}"
     out := out.eraseIdx! i
@@ -4028,18 +4031,28 @@ def recordClosedTermsBefore (names : Array Name) : CoreM (NameMap ClosedTermCach
   closedTermsBefore.set (module, cache)
   return cache
 
-/-- Run `Lean.compileDecls` in the caller's runtime. An asynchronous call forks the name generators and
-diagnostic state and publishes its compiler environment and snapshot to the calling command. -/
+/-- The name generator Lean's compiler names the free variables of `decls`' code from: `_uniq.N`, `N` a hash of the
+names in a range of its own, above the native elaborator's (`frame::RUN_NAMES`, the info trees' conversions). The
+compiler orders the variables it adds to a join point by their hashes (`extendJoinPointContext`), so its code then
+does not depend on how many Lean runs and names came before it in the module. -/
+def compileNGen (decls : Array Name) : NameGenerator :=
+  { namePrefix := .num `_uniq ((1 <<< 62) ||| (3 <<< 60) ||| (hash decls).toNat % (1 <<< 60)) }
+
+/-- Run `Lean.compileDecls` in the caller's runtime, its compiler naming from `compileNGen`. An asynchronous call
+forks the declaration name generator and diagnostic state and publishes its compiler environment and snapshot to the
+calling command. -/
 def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := do
   let _ ← recordClosedTermsBefore decls
   if !Elab.async.get (← getOptions) then
     let _ ← traceBlock "compiler env" (← getEnv).checked
-    return (← compileDecls.doCompile decls logErrors)
+    let ngen ← getNGen
+    setNGen (compileNGen decls)
+    try return (← compileDecls.doCompile decls logErrors) finally setNGen ngen
   let _ ← IO.wait (← getEnv).checked
-  let (childNGen, parentNGen) := (← getNGen).mkChild
+  let (_, parentNGen) := (← getNGen).mkChild
   let (childDeclNGen, parentDeclNGen) := (← getDeclNGen).mkChild
   let outer ← get
-  set { outer with ngen := childNGen, auxDeclNGen := childDeclNGen }
+  set { outer with ngen := compileNGen decls, auxDeclNGen := childDeclNGen }
   let snapshot ← runCompileDeclsSnapshot decls logErrors
   let inner ← get
   set { inner with ngen := parentNGen, auxDeclNGen := parentDeclNGen, messages := outer.messages,

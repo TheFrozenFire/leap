@@ -5,8 +5,7 @@ Authors: Jeremy Chen
 -/
 module
 
-public import Metalean.Checker.Value.Soundness
-public import Metalean.Checker.Value.NoRecSound
+public import Metalean.Checker.Value.NoRec
 public import Metalean.SetSemantics.Consistency.Main
 import Metalean.Typing.Env
 import Metalean.Typing.Inductive
@@ -35,7 +34,7 @@ inductive KDecl where
 mutual
 /-- Compute maximum height of definitions referenced by `e`, used for δ-unfolding priority. -/
 def kExprMaxHeight (kE : KEnv) : KExpr → Nat
-  | .bvar _ | .sort _ => 0
+  | .bvar _ | .sort _ | .head _ => 0
   | .const pos _ =>
     match kE[pos]? with
     | some (.def _ _ _ h) => h
@@ -224,20 +223,20 @@ theorem KEq.isEq_sound {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.in
 
 /-! ### Stage 2: Checking telescopes, constructors, and inductive blocks -/
 
-/-- Check a telescope `tele` of types in `kE` over an already-checked context of length `baseLen`
+/-- Check a telescope `tele` of types in `kE` over an already-checked context `vctx`
 with fresh variable values `vs` (snoc-list, newest first), threading a memoisation `Store`.
 If `levelBound? = some lv`, also enforces `imax u lv ≤ lv` (`Inductive.LevelOK`).
-Returns the extended snoc-list of fresh variable values. -/
-def checkKTeleTypesM (kE : KEnv) (ka : KAccel) (ℓ fuel baseLen : Nat) (levelBound? : Option FLevel)
-    (vs : List Val) (tele : Array KExpr) : StoreM (List Val) :=
-  let rec go (i : Nat) (curVs : List Val) (st : Store) : Option (List Val × Store) :=
+Returns the extended snoc-list of fresh variable values and extended `VCtx`. -/
+def checkKTeleTypesM (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (levelBound? : Option FLevel)
+    (vs : List Val) (vctx : VCtx) (tele : Array KExpr) : StoreM (List Val × VCtx) :=
+  let rec go (i : Nat) (curVs : List Val) (curCtx : VCtx) (st : Store) :
+      Option ((List Val × VCtx) × Store) :=
     if h : i < tele.size then
-      let depth := baseLen + i
       let ρ := VEnv.mk (FLevel.params ℓ) curVs
-      match inferM kE ka ℓ fuel depth tele[i] ρ st with
+      match inferM kE ka ℓ fuel curCtx tele[i] ρ st with
       | none => none
       | some (ty, st1) =>
-        match whnfM kE ka ℓ fuel true depth ty st1 with
+        match whnfM kE ka ℓ fuel true curCtx ty st1 with
         | none => none
         | some (wty, st2) =>
           match wty with
@@ -249,40 +248,39 @@ def checkKTeleTypesM (kE : KEnv) (ka : KAccel) (ℓ fuel baseLen : Nat) (levelBo
               match evalM kE ka ℓ fuel tele[i] ρ st2 with
               | none => none
               | some (vty, st3) =>
-                go (i + 1) (Val.neutral (.var depth vty) List.nil :: curVs) st3
+                go (i + 1) (Val.neutral (.var curCtx.size) List.nil :: curVs) (curCtx.push vty) st3
             else none
           | _ => none
-    else some (curVs, st)
+    else some ((curVs, curCtx), st)
   termination_by tele.size - i
-  go 0 vs
+  go 0 vs vctx
 
 /-- Check ordinary fields `ords` of a primary constructor, threading a memoisation `Store`
-and returning the extended snoc-list of fresh variable values (`ps ++ ords`). -/
+and returning the extended snoc-list of fresh variable values (`ps ++ ords`) and `VCtx`. -/
 def checkKOrdFieldsM (kE : KEnv) (ka : KAccel) (kI : KInductive) (fuel : Nat) (requireSmall : Bool)
-    (psVs : List Val) (ords : Array KField) : StoreM (List Val) :=
-  let nparams := kI.params.size
-  let rec go (f : Nat) (curVs : List Val) (st : Store) : Option (List Val × Store) :=
+    (psVs : List Val) (psCtx : VCtx) (ords : Array KField) : StoreM (List Val × VCtx) :=
+  let rec go (f : Nat) (curVs : List Val) (curCtx : VCtx) (st : Store) :
+      Option ((List Val × VCtx) × Store) :=
     if h : f < ords.size then
       let kf := ords[f]
-      let depth := nparams + f
       let ρ := VEnv.mk (FLevel.params kI.nlevels) curVs
       if checkLevelValid kI.nlevels kf.level then
-        match inferM kE ka kI.nlevels fuel depth kf.type ρ st with
+        match inferM kE ka kI.nlevels fuel curCtx kf.type ρ st with
         | none => none
         | some (t, st1) =>
-          let (eqOk, st2) := convM kE ka kI.nlevels fuel depth t (.sort kf.level) st1
+          let (eqOk, st2) := convM kE ka kI.nlevels fuel curCtx t (.sort kf.level) st1
           if eqOk then
             if !requireSmall || kLevelLe kI.nlevels (.imax kf.level kI.level) kI.level then
               match evalM kE ka kI.nlevels fuel kf.type ρ st2 with
               | none => none
               | some (vty, st3) =>
-                go (f + 1) (Val.neutral (.var depth vty) List.nil :: curVs) st3
+                go (f + 1) (Val.neutral (.var curCtx.size) List.nil :: curVs) (curCtx.push vty) st3
             else none
           else none
       else none
-    else some (curVs, st)
+    else some ((curVs, curCtx), st)
   termination_by ords.size - f
-  go 0 psVs
+  go 0 psVs psCtx
 
 /-- Simple `StoreM` loop over `0 .. n-1`, threading the memoisation `Store`. -/
 def allMStore (n : Nat) (f : Nat → StoreM Unit) : StoreM Unit :=
@@ -454,12 +452,11 @@ def checkOrdinaryInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) (ka : KAcc
     StoreM.guard (kI.indices.size == kI.ctors.size)
     let fls := FLevel.params kI.nlevels
     -- (M1) params
-    let psVs ← checkKTeleTypesM kE ka kI.nlevels fuel 0 none List.nil kI.params
-    let nparams := kI.params.size
+    let (psVs, psCtx) ← checkKTeleTypesM kE ka kI.nlevels fuel none List.nil VCtx.empty kI.params
     -- (M2) indices
     allMStore kI.indices.size fun s => do
       let idxTele ← StoreM.ofOption kI.indices[s]?
-      let _ ← checkKTeleTypesM kE ka kI.nlevels fuel nparams none psVs idxTele
+      let _ ← checkKTeleTypesM kE ka kI.nlevels fuel none psVs psCtx idxTele
       pure ()
     -- (M3), (M4a), (M4b), (M5) ctors
     allMStore kI.ctors.size fun s => do
@@ -468,15 +465,13 @@ def checkOrdinaryInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) (ka : KAcc
       allMStore cs.size fun c => do
         let kc ← StoreM.ofOption cs[c]?
         -- (M3) ordinary fields with `LevelOK`
-        let ordVs ← checkKOrdFieldsM kE ka kI fuel true psVs kc.ordinary
-        let nfields := kc.ordinary.size
-        let ordDepth := nparams + nfields
+        let (ordVs, ordCtx) ← checkKOrdFieldsM kE ka kI fuel true psVs psCtx kc.ordinary
         -- (M5) target indices in `kE`
         let _ ← checkTeleStore
-          (inferM kE ka kI.nlevels fuel ordDepth · (VEnv.mk fls ordVs))
+          (inferM kE ka kI.nlevels fuel ordCtx · (VEnv.mk fls ordVs))
           (evalM kE ka kI.nlevels fuel · (VEnv.mk fls ordVs))
           (evalM kE ka kI.nlevels fuel)
-          (convM kE ka kI.nlevels fuel ordDepth)
+          (convM kE ka kI.nlevels fuel ordCtx)
           fls psVs idxTeleS kc.targetIndices
         -- (M4) recursive fields (ordinary: target = .inl s₁, tele with `LevelOK`, indices in `kE`)
         allMStore kc.recursive.size fun r => do
@@ -484,13 +479,12 @@ def checkOrdinaryInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) (ka : KAcc
           match krf.target with
           | Sum.inl s₁ => do
             let idxTele1 ← StoreM.ofOption kI.indices[s₁]?
-            let rfVs ← checkKTeleTypesM kE ka kI.nlevels fuel ordDepth (some kI.level) ordVs krf.tele
-            let rfDepth := ordDepth + krf.tele.size
+            let (rfVs, rfCtx) ← checkKTeleTypesM kE ka kI.nlevels fuel (some kI.level) ordVs ordCtx krf.tele
             let _ ← checkTeleStore
-              (inferM kE ka kI.nlevels fuel rfDepth · (VEnv.mk fls rfVs))
+              (inferM kE ka kI.nlevels fuel rfCtx · (VEnv.mk fls rfVs))
               (evalM kE ka kI.nlevels fuel · (VEnv.mk fls rfVs))
               (evalM kE ka kI.nlevels fuel)
-              (convM kE ka kI.nlevels fuel rfDepth)
+              (convM kE ka kI.nlevels fuel rfCtx)
               fls psVs idxTele1 krf.indices
             pure ()
           | Sum.inr _ => StoreM.fail) Store.empty).isSome
@@ -504,13 +498,12 @@ def checkGeneralInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) (ka : KAcce
     StoreM.guard (kI.indices.size == kI.ctors.size)
     let fls := FLevel.params kI.nlevels
     let selfPos := kE.size
-    let nparams := kI.params.size
     -- (M1) params
-    let psVs ← checkKTeleTypesM kE ka kI.nlevels fuel 0 none List.nil kI.params
+    let (psVs, psCtx) ← checkKTeleTypesM kE ka kI.nlevels fuel none List.nil VCtx.empty kI.params
     -- (M2) indices
     allMStore kI.indices.size fun s => do
       let idxTele ← StoreM.ofOption kI.indices[s]?
-      let _ ← checkKTeleTypesM kE ka kI.nlevels fuel nparams none psVs idxTele
+      let _ ← checkKTeleTypesM kE ka kI.nlevels fuel none psVs psCtx idxTele
       pure ()
     -- (M6)–(M8) auxiliary sorts (pure `NoRec` checks)
     StoreM.ofOption (allM kI.auxSorts.size fun a => do
@@ -565,21 +558,20 @@ def checkGeneralInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) (ka : KAcce
       allMStore cs.size fun c => do
         let kc ← StoreM.ofOption cs[c]?
         -- (M3) ordinary fields with `LevelOK`
-        let ordVs ← checkKOrdFieldsM kE ka kI fuel true psVs kc.ordinary
+        let (ordVs, ordCtx) ← checkKOrdFieldsM kE ka kI fuel true psVs psCtx kc.ordinary
         let nfields := kc.ordinary.size
-        let ordDepth := nparams + nfields
         let ordTele := kc.ordinary.map KField.type
         -- (M5) target indices in `kE`
         let _ ← checkTeleStore
-          (inferM kE ka kI.nlevels fuel ordDepth · (VEnv.mk fls ordVs))
+          (inferM kE ka kI.nlevels fuel ordCtx · (VEnv.mk fls ordVs))
           (evalM kE ka kI.nlevels fuel · (VEnv.mk fls ordVs))
           (evalM kE ka kI.nlevels fuel)
-          (convM kE ka kI.nlevels fuel ordDepth)
+          (convM kE ka kI.nlevels fuel ordCtx)
           fls psVs idxTeleS kc.targetIndices
         -- (M4a) rf.tele in `kE` with `LevelOK` + (M4b) rf.indices in `DefeqNoRec`
         allMStore kc.recursive.size fun r => do
           let krf ← StoreM.ofOption kc.recursive[r]?
-          let _ ← checkKTeleTypesM kE ka kI.nlevels fuel ordDepth (some kI.level) ordVs krf.tele
+          let _ ← checkKTeleTypesM kE ka kI.nlevels fuel (some kI.level) ordVs ordCtx krf.tele
           StoreM.guard (krf.indices.all (·.noSelfCtorRecr selfPos))
           let (tLs, tPs, tIdxTele) ← StoreM.ofOption (getTargetIndexSpec kE kI krf.target (nfields + krf.tele.size))
           StoreM.guard (noRecCheckTeleArgs kE kI kI.nlevels fuel (kI.params ++ ordTele ++ krf.tele) tLs tPs tIdxTele krf.indices)
@@ -590,7 +582,7 @@ def checkGeneralInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) (ka : KAcce
 mutual
 /-- Check that `pAtom` holds on every node of an expression, tracking binder depth. -/
 def kExprAll (pAtom : Nat → KExpr → Bool) (depth : Nat) : KExpr → Bool
-  | e@(.bvar _) | e@(.sort _) | e@(.const _ _) => pAtom depth e
+  | e@(.bvar _) | e@(.sort _) | e@(.const _ _) | e@(.head _) => pAtom depth e
   | e@(.ind _ _ _ ps is) => pAtom depth e && kExprArrAll pAtom depth ps && kExprArrAll pAtom depth is
   | e@(.ctor _ _ _ _ ps fds recFds) =>
     pAtom depth e && kExprArrAll pAtom depth ps && kExprArrAll pAtom depth fds &&
@@ -626,6 +618,7 @@ def kExprArrAll (pAtom : Nat → KExpr → Bool) (depth : Nat) (xs : Array KExpr
 end
 
 def kExprNoOccAtom (pos : Nat) (_ : Nat) : KExpr → Bool
+  | .head kh => kh.pos != pos
   | .ind p _ _ _ _ | .ctor p _ _ _ _ _ _ | .recr p _ _ _ _ _ _ _ _ => p != pos
   | .natLit np _ => np != pos
   | .strLit sp _ =>
@@ -661,6 +654,7 @@ def kExprLower (shift : Nat) (depth : Nat) : KExpr → Option KExpr
     else some (.bvar (idx - shift))
   | .sort fl => some (.sort fl)
   | .const p ls => some (.const p ls)
+  | .head kh => some (.head kh)
   | .ind p s ls ps is => do
     let ps' ← kExprArrLower shift depth ps
     let is' ← kExprArrLower shift depth is
@@ -1195,18 +1189,18 @@ def checkNestedConsistency (fuel : Nat) (kE : KEnv) (kI : KInductive) : Bool :=
 def checkConstDecl (fuel : Nat) (kE : KEnv) (nlevels : Nat) (ty val : KExpr)
     (requireProp : Bool) (ka : KAccel := {}) : Bool :=
   let ρ := VEnv.mk (FLevel.params nlevels) List.nil
-  match inferM kE ka nlevels fuel 0 ty ρ Store.empty with
+  match inferM kE ka nlevels fuel VCtx.empty ty ρ Store.empty with
   | none => false
   | some (tTy, st1) =>
-    match whnfM kE ka nlevels fuel true 0 tTy st1 with
+    match whnfM kE ka nlevels fuel true VCtx.empty tTy st1 with
     | some (.sort u, st2) =>
       if !requireProp || kLevelEq nlevels u .zero then
         match evalM kE ka nlevels fuel ty ρ st2 with
         | none => false
         | some (vTy, st3) =>
-          match inferM kE ka nlevels fuel 0 val ρ st3 with
+          match inferM kE ka nlevels fuel VCtx.empty val ρ st3 with
           | none => false
-          | some (tVal, st4) => (convM kE ka nlevels fuel 0 tVal vTy st4).1
+          | some (tVal, st4) => (convM kE ka nlevels fuel VCtx.empty tVal vTy st4).1
       else false
     | _ => false
 
@@ -1216,10 +1210,10 @@ def checkDecl (fuel : Nat) (kE : KEnv) (d : KDecl) (ka : KAccel := {}) : Option 
   match d with
   | .«axiom» nlevels ty =>
     let ρ := VEnv.mk (FLevel.params nlevels) List.nil
-    match inferM kE ka nlevels fuel 0 ty ρ Store.empty with
+    match inferM kE ka nlevels fuel VCtx.empty ty ρ Store.empty with
     | none => none
     | some (tTy, st1) =>
-      match whnfM kE ka nlevels fuel true 0 tTy st1 with
+      match whnfM kE ka nlevels fuel true VCtx.empty tTy st1 with
       | some (.sort _, _) => some (kE.push (.«axiom» nlevels ty))
       | _ => none
   | .«def» nlevels ty val =>

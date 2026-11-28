@@ -4,8 +4,9 @@
 //!   modules they import, as Lake resolves them (`LakeOptions`' `plan`, Lake's own code, run from leap's build of it
 //!   over the base set: [`resolver`]), built from source over the
 //!   toolchain's base dependency set with no stock input (`build --plan`). The modules' messages print as Lake prints
-//!   them; the exit status is 1 when a module failed. Once the user's cache has every module of the workspace's other
-//!   packages, their set over the base set is built over instead ([`Workspace::dependency_set`]). The built modules
+//!   them; the exit status is 1 when a module failed. The workspace's own modules build over the set of its other
+//!   packages' modules over the base set ([`Workspace::dependency_set`]), which a build of those makes first while the
+//!   user's cache lacks one of them ([`Workspace::build`]). The built modules
 //!   and the set built over make the workspace's set, `.lake/leap/set`. An executable target also gets its file, a
 //!   program executable (`crate::launch`) that runs its root's `main` from the workspace's set with its arguments.
 //!   The plan is cached while what the resolver observed holds (`build::plan_cache`).
@@ -39,8 +40,8 @@ pub fn main(args: &[String]) -> i32 {
             let targets: Vec<String> = rest.iter().filter(|a| !a.starts_with('-')).cloned().collect();
             let plan = ws.plan(&targets);
             let modules = plan_modules(&plan);
-            let out = ws.build(&plan, &modules);
-            let failed = report(&ws, &plan, &out, Log::Build);
+            let builds = ws.build(&plan, &modules);
+            let failed = report(&ws, &plan, &builds, Log::Build);
             if !failed {
                 for exe in plan.targets.iter().filter_map(|t| t.exe.as_ref()) {
                     ws.launcher(exe);
@@ -51,8 +52,8 @@ pub fn main(args: &[String]) -> i32 {
         [cmd, name, rest @ ..] if cmd == "exe" => {
             let plan = ws.plan(std::slice::from_ref(name));
             let Some(exe) = plan.targets[0].exe.as_ref() else { fail(&format!("`{name}` is not an executable")) };
-            let out = ws.build(&plan, &[exe.root.clone()]);
-            if report(&ws, &plan, &out, Log::Other) { return 1; }
+            let builds = ws.build(&plan, &[exe.root.clone()]);
+            if report(&ws, &plan, &builds, Log::Other) { return 1; }
             ws.launcher(exe);
             // As `lake exe` runs it: in the workspace's augmented environment.
             for (name, value) in &plan.env {
@@ -69,8 +70,8 @@ pub fn main(args: &[String]) -> i32 {
         [cmd, file] if cmd == "lean" => {
             let module = module_of(Path::new(file));
             let plan = ws.plan(std::slice::from_ref(&module));
-            let out = ws.build(&plan, &[module]);
-            if report(&ws, &plan, &out, Log::Other) { 1 } else { 0 }
+            let builds = ws.build(&plan, &[module]);
+            if report(&ws, &plan, &builds, Log::Other) { 1 } else { 0 }
         }
         _ => fail("expected `build [TARGET…]`, `exe NAME [ARG…]` or `lean FILE`"),
     }
@@ -173,32 +174,53 @@ impl Workspace {
         plan
     }
 
-    /// The build of `modules` in `.lake/leap/build`, made afresh, its log in `.lake/leap/build.log`, and the workspace's
-    /// set of what it and the earlier builds built ([`Workspace::with_earlier`]).
-    fn build(&self, plan: &Plan, modules: &[String]) -> PathBuf {
+    /// The builds of `modules`, each made afresh, in order: while the user's cache lacks a module of the workspace's
+    /// other packages, first the build of those in `.lake/leap/dependencies`, so that the workspace's own modules build
+    /// over the set of them ([`Workspace::dependency_set`]) from the start, as every later build finds them; then the
+    /// build of `modules` in `.lake/leap/build`, over that set, or over the base set while a dependency fails. The last
+    /// build makes the workspace's set of what it and the earlier builds built ([`Workspace::with_earlier`]).
+    fn build(&self, plan: &Plan, modules: &[String]) -> Vec<PathBuf> {
+        let dependencies: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
+        let first = self.state.join("dependencies");
+        let mut builds = Vec::new();
+        let mut base = self.dependency_set(plan);
+        if base.is_none() && !dependencies.is_empty() {
+            let names: Vec<String> = dependencies.iter().map(|m| m.name.clone()).collect();
+            self.run(plan, &self.base, &first, &names, &dependencies);
+            builds.push(first);
+            base = self.dependency_set(plan);
+        } else if first.exists() {
+            std::fs::remove_dir_all(&first).expect("remove the earlier build");
+        }
+        let base = base.unwrap_or_else(|| self.base.clone());
         let out = self.state.join("build");
-        // A build's directory holds that build's outputs alone: what carries over between builds is the user's cache.
-        if out.exists() { std::fs::remove_dir_all(&out).expect("remove the earlier build"); }
-        let base = self.dependency_set(plan).unwrap_or_else(|| self.base.clone());
+        self.run(plan, &base, &out, modules, &plan.modules.iter().collect::<Vec<_>>());
         let base_set = crate::build::deps::DependencySet::load(&base);
-        // The plan's modules the set lacks, in the plan's order: when the user's cache has each, the build is theirs
-        // (`cached_build`), with no build process; otherwise the build of `modules` builds them.
-        let unbuilt: Vec<&crate::build::plan::Module> = {
-            let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
-            plan.modules.iter().filter(|m| !present.contains(m.name.as_str())).collect()
-        };
+        let made = self.with_earlier(&base_set, &out, built_modules(&out));
+        if self.set().exists() { std::fs::remove_dir_all(self.set()).expect("remove the workspace's earlier set"); }
+        crate::build::deps::DependencySet::write(&self.set(), &base_set, &out.join("artifacts"), &made, &base.join("head.jsonl"));
+        builds.push(out);
+        builds
+    }
+
+    /// The build of `modules` over the set `base` in `out`, made afresh (a build's directory holds that build's outputs
+    /// alone: what carries over between builds is the user's cache), its log beside it (`OUT.log`): when the user's
+    /// cache has each of `wanted` that the set lacks, in the plan's order, the build is theirs (`cached_build`), with no
+    /// build process; otherwise the build takes the requested `modules` still missing from the set.
+    fn run(&self, plan: &Plan, base: &Path, out: &Path, modules: &[String], wanted: &[&crate::build::plan::Module]) {
+        if out.exists() { std::fs::remove_dir_all(out).expect("remove the earlier build"); }
+        let base_set = crate::build::deps::DependencySet::load(base);
+        let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
+        let unbuilt: Vec<_> = wanted.iter().copied().filter(|m| !present.contains(m.name.as_str())).collect();
         let cache = crate::build::user_cache::UserCache::open();
         if let Some(hits) = cached_artifacts(&cache, &base_set, &unbuilt, &plan.settings()) {
-            cached_build(&cache, &out, &hits);
+            cached_build(&cache, out, &hits);
         } else {
             let mut build = Command::new(std::env::current_exe().expect("this executable"));
-            build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(&base).arg(&out).args(modules);
-            quiet_build(build.current_dir(&self.dir).stdin(Stdio::null()), &out, &self.state.join("build.log"));
+            let targets = modules.iter().filter(|m| !present.contains(m.as_str()));
+            build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(base).arg(out).args(targets);
+            quiet_build(build.current_dir(&self.dir).stdin(Stdio::null()), out, &out.with_extension("log"));
         }
-        let modules = self.with_earlier(&base_set, &out, built_modules(&out));
-        if self.set().exists() { std::fs::remove_dir_all(self.set()).expect("remove the workspace's earlier set"); }
-        crate::build::deps::DependencySet::write(&self.set(), &base_set, &out.join("artifacts"), &modules, &base.join("head.jsonl"));
-        out
     }
 
     /// `built`, the modules the build in `out` made, then those of the workspace's earlier set that it did not make and
@@ -279,23 +301,36 @@ impl Workspace {
 #[derive(Clone, Copy, PartialEq)]
 enum Log { Build, Other }
 
-/// Write the build's progress and messages as Lake does (`✔ [i/n] Built M`, `⚠` with its messages, `✖ [i/n] Building
-/// M` and its errors, `SEVERITY: FILE:LINE:COL: TEXT`) to `log`'s stream, then its outcome: whether a module failed.
-fn report(ws: &Workspace, plan: &Plan, out: &Path, log: Log) -> bool {
+/// Write the progress and messages of `builds` ([`Workspace::build`]) as Lake does (`✔ [i/n] Built M`, `⚠` with its
+/// messages, `⚠ [i/n] Replayed M` for a module the user's cache had that has messages, `✖ [i/n] Building M` and its
+/// errors, `SEVERITY: FILE:LINE:COL: TEXT`) to `log`'s stream, each module as the last build that has it reports it,
+/// then their outcome: whether a module failed.
+fn report(ws: &Workspace, plan: &Plan, builds: &[PathBuf], log: Log) -> bool {
     use std::io::Write;
     let mut w: Box<dyn Write> = match log { Log::Build => Box::new(std::io::stdout().lock()), Log::Other => Box::new(std::io::stderr().lock()) };
-    let rows: Vec<serde_json::Value> = std::fs::read_to_string(out.join("status.jsonl")).expect("the build's status").lines()
-        .map(|l| serde_json::from_str(l).expect("a status row")).collect();
+    let mut rows: Vec<(&Path, serde_json::Value)> = Vec::new();
+    for out in builds.iter().rev() {
+        let seen: rustc_hash::FxHashSet<String> = rows.iter().map(|(_, r)| r["module"].as_str().expect("a status row's module").to_owned()).collect();
+        let mut own: Vec<(&Path, serde_json::Value)> = std::fs::read_to_string(out.join("status.jsonl")).expect("the build's status").lines()
+            .map(|l| (out.as_path(), serde_json::from_str::<serde_json::Value>(l).expect("a status row")))
+            .filter(|(_, r)| !seen.contains(r["module"].as_str().expect("a status row's module"))).collect();
+        own.append(&mut rows);
+        rows = own;
+    }
     let files: rustc_hash::FxHashMap<&str, &Path> = plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
     let mut failed = Vec::new();
-    for (i, row) in rows.iter().enumerate() {
+    for (i, (out, row)) in rows.iter().enumerate() {
         let m = row["module"].as_str().expect("a status row's module");
         let progress = format!("[{}/{}]", i + 1, rows.len());
         let file = files.get(m.replace(['«', '»'], "").as_str()).map(|f| f.strip_prefix(&ws.dir).unwrap_or(f).display().to_string()).unwrap_or_default();
         let messages = std::fs::read_to_string(out.join(format!("{m}.messages"))).unwrap_or_default();
         let lines = lake_messages(&messages, &file);
         let error = lines.iter().any(|(severity, _)| *severity == "error");
+        // A module the user's cache had is Lake's replayed job, shown only with its messages (`reportJob`).
+        let cached = row["cached"] == true;
         let written = match row["status"].as_str() {
+            Some("built") if cached && lines.is_empty() => continue,
+            Some("built") if cached && !error => writeln!(w, "⚠ {progress} Replayed {m}"),
             Some("built") if !error => writeln!(w, "{} {progress} Built {m}", if lines.is_empty() { '✔' } else { '⚠' }),
             Some("blocked") => continue,
             _ => { failed.push(m.to_owned()); writeln!(w, "✖ {progress} Building {m}") }

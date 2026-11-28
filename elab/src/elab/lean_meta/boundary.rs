@@ -1071,7 +1071,7 @@ fn emit_meta_traces<C: Core>(rt: &mut Rt<H<C>>, core: O) -> R<()> {
 /// the engine's on the metavariable at the caller's `synthPendingDepth`, in the caller's environment.
 pub(super) fn synth_pending_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
-    let Some(&m) = rt.host.hs.mvar_of.get(&lean_rt::name::NameKey(a[0] as O)) else {
+    let Some(&m) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameKey(a[0] as O)) else {
         return trap(format!("synthPending of a metavariable the engine does not know: {}", lean_rt::name::name_string(a[0] as O)));
     };
     let depth = entered_try!(rt, a[2] as O, old, nat(unsafe { ctor_get(a[1] as O, MCTX_SYNTH_PENDING_DEPTH) }));
@@ -2966,6 +2966,18 @@ fn matcher_info_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 lean_rt::prim! {
+    /// Lean's match-equation query also sees equations realized by the native matcher compiler.
+    fn is_match_eqn_theorem[C: Core](rt: H<C>, env: Obj, name: Obj) -> u8 {
+        let n = super::syntax::native_name(&mut rt.host, name.borrow().raw());
+        if rt.elab().is_match_eqn_theorem(n) {
+            return Ok(1);
+        }
+        let f = rt.current();
+        Ok(rt.call_ir(f, &[env.into_raw() as u64, name.into_raw() as u64])? as u8)
+    }
+}
+
+lean_rt::prim! {
     /// Memoize `getReducibilityStatusCore (env) (declName)` in the caller's environment.
     fn reducibility_status[C: Core](rt: H<C>, env: Obj, name: Obj) -> u8 {
         rt.host.reducibility.at(env.borrow().raw());
@@ -3606,6 +3618,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go", whnf_core::<C>()),
         ("Lean.Meta.whnfEasyCases", whnf_easy_cases::<C>()),
         ("Lean.Meta.Match.getEquationsForImpl", get_match_equations::<C>()),
+        ("Lean.Meta.Match.isMatchEqnTheorem", is_match_eqn_theorem::<C>()),
         ("Lean.getReducibilityStatusCore", reducibility_status::<C>()),
         ("Lean.Meta.canUnfoldDefault", can_unfold_default::<C>()),
         ("Leap.initHeartbeats", init_heartbeats::<C>()),

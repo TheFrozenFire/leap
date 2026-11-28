@@ -90,7 +90,7 @@ pub fn build_env(images: &Images, image_hash: &dyn Fn(&str, &Path) -> Result<[u8
     if !failed.is_empty() {
         return Err(failed.join("\n"));
     }
-    link(&bin, &work, &symbols, &objects, lib)?;
+    link(&bin, &work, &symbols, &objects, lib, layout.profile)?;
     prune(dir);
     eprintln!("[native] {}: {} modules, {compiled} compiled, in {:.0?}", lib.display(), objects.len(), t.elapsed());
     Ok(())
@@ -129,7 +129,7 @@ pub fn build_module(code: &ModuleCode, dir: &Path, lib: &Path) -> Result<(), Str
         std::fs::write(&ll, &code.ll).map_err(|e| e.to_string())?;
         compile(&bin, &ll, &obj, false)?;
     }
-    link(&bin, &work, std::slice::from_ref(&code.symbol), &[obj], lib)
+    link(&bin, &work, std::slice::from_ref(&code.symbol), &[obj], lib, false)
 }
 
 /// What the compiled code depends on besides a module's IR: this compiler and the runtime's native interface.
@@ -229,8 +229,9 @@ pub fn compile(bin: &Path, ll: &Path, obj: &Path, frame_pointers: bool) -> Resul
 
 
 /// Link the index of the modules `symbols` (compiled through `work`) and their `objects` into the library `lib`,
-/// through a temporary next to it.
-pub fn link(bin: &Path, work: &Path, symbols: &[String], objects: &[PathBuf], lib: &Path) -> Result<(), String> {
+/// through a temporary next to it. A profiling library (`profile`) keeps its symbol table for perf; any other has none
+/// (the loader needs only the dynamic symbols), so that the file is the code and data it maps.
+pub fn link(bin: &Path, work: &Path, symbols: &[String], objects: &[PathBuf], lib: &Path, profile: bool) -> Result<(), String> {
     static LINKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = LINKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let ll = work.join(format!("index-{}-{n}.ll", std::process::id()));
@@ -238,7 +239,7 @@ pub fn link(bin: &Path, work: &Path, symbols: &[String], objects: &[PathBuf], li
     let index = ll.with_extension("o");
     compile(bin, &ll, &index, false)?;
     let tmp = lib.with_extension(format!("so.tmp{}-{n}", std::process::id()));
-    run(Command::new(bin.join("rust-lld")).args(["-flavor", "gnu", "-shared", "--gc-sections", "-o"]).arg(&tmp).arg(&index).args(objects))?;
+    run(Command::new(bin.join("rust-lld")).args(["-flavor", "gnu", "-shared", "--gc-sections"]).args((!profile).then_some("--strip-all")).arg("-o").arg(&tmp).arg(&index).args(objects))?;
     std::fs::rename(&tmp, lib).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&index);
     Ok(())

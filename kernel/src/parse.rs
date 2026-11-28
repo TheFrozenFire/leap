@@ -304,9 +304,16 @@ impl Drop for Input {
     }
 }
 impl Input {
+    /// A reader a snapshot may be taken of: no check pending, no transaction or mutual block open, and no failed check
+    /// outside a transaction, whose rejected declarations the reader still holds.
     pub(crate) fn ensure_quiescent(&self) -> std::io::Result<()> {
-        if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() && self.clique.is_none() { Ok(()) }
-        else { Err(std::io::Error::other("snapshot requires a reader without pending checks")) }
+        if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() && self.clique.is_none()
+            && !self.transaction_failed
+        {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("snapshot requires a reader without pending or failed checks"))
+        }
     }
     pub fn new(threads: NonZeroUsize) -> Self {
         Self {
@@ -1508,7 +1515,14 @@ impl Input {
                     if self.env.names.try_get(*name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
-                    self.get_dependency(*name)?;
+                    let owner = self.get_dependency(*name)?;
+                    if rejects_unsafe && owner.unsafe_ {
+                        return Err(format!(
+                            "invalid declaration, it uses unsafe declaration '{}'",
+                            self.env.names[*name as usize]
+                        )
+                        .into());
+                    }
                     todo.push(*argument);
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
@@ -1930,6 +1944,7 @@ impl Input {
     /// Release pooled workers' stores and trim decoded snapshot pages at a
     /// quiescent module boundary. Declarations and handles survive.
     pub fn release_checking_memory(&mut self) -> Result<()> {
+        self.transaction_ready()?;
         if !self.jobs.is_empty() || !self.pending.is_empty() {
             return Err("flush before releasing checking memory".into());
         }

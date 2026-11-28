@@ -60,7 +60,7 @@ def files(out):
 
 
 def measurement(row, metric):
-    record, key = ('instructions', 'total') if metric == 'instructions' else ('memory', 'peakPss')
+    record, key = ('instructions', 'total') if metric == 'instructions' else ('memory', 'peakPrivate')
     value = row.get(record, {}).get(key)
     return value if type(value) is int and value > 0 else None
 
@@ -95,7 +95,7 @@ def build_span(directory):
 
 def peak(directory):
     """A build's peak memory (memory.json's peakMemory, validate-part.sh's file_build): its cgroup's anonymous memory
-    and its processes' file-backed and shared PSS at the instant their sum peaked (cgroup-anon-peak.py)."""
+    and the page cache charged to it, from cold caches, at the instant their sum peaked (cgroup-anon-peak.py)."""
     path = directory / 'memory.json'
     value = json.loads(path.read_text()).get('peakMemory') if path.is_file() else None
     return value if type(value) is int and value > 0 else None

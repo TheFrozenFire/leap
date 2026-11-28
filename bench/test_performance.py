@@ -10,7 +10,7 @@ from performance import (Change, build_span, comparable_projects, compare, full_
 
 def measurements(total, peak):
     return {'status': 'built', 'compatible': True, 'onStandIns': False,
-            'instructions': {'total': total, 'elaborate': 100}, 'memory': {'peakPss': peak}}
+            'instructions': {'total': total, 'elaborate': 100}, 'memory': {'peakPrivate': peak}}
 
 
 def result(directory, rows, samples, cgroup=None):

@@ -751,7 +751,7 @@ impl Conv {
     /// own ones as they are.
     fn lean_var_id<C: Core>(&mut self, rt: &mut Rt<H<C>>, n: O, mvar: bool) -> O {
         let hs = &rt.host.hs;
-        let known = if mvar { hs.mvar_of.get(&NameKey(n)) } else { hs.fvar_of.get(&NameKey(n)) };
+        let known = if mvar { hs.mvar_bindings().get(&NameKey(n)) } else { hs.fvar_of.get(&NameKey(n)) };
         match known {
             Some(&i) if mvar => {
                 if !self.live && self.mvars_seen.insert(i) { self.mvars.push(i); }
@@ -1068,8 +1068,8 @@ impl Conv {
                         let v = self.lean_level(rt, ctor_get(o, 1))?;
                         call(rt, ctor[t], &[u as u64, v as u64])?
                     }
-                    5 if rt.host.hs.lmvar_of.contains_key(&NameKey(ctor_get(o, 0))) => {
-                        let m = rt.host.hs.lmvar_of[&NameKey(ctor_get(o, 0))];
+                    5 if rt.host.hs.lmvar_bindings().contains_key(&NameKey(ctor_get(o, 0))) => {
+                        let m = rt.host.hs.lmvar_bindings()[&NameKey(ctor_get(o, 0))];
                         let l = rt.elab().m.st().lv.mvar(m);
                         let l = rt.elab().m.instantiate_level(l);
                         self.command_level(rt, l)?
@@ -1117,7 +1117,7 @@ impl Conv {
                         let x = self.lean_var_id(rt, f(0), false);
                         call(rt, ctor[tags::FVAR], &[x as u64])?
                     }
-                    tags::MVAR => match rt.host.hs.mvar_of.get(&NameKey(f(0))) {
+                    tags::MVAR => match rt.host.hs.mvar_bindings().get(&NameKey(f(0))) {
                         Some(&m) => {
                             let e = rt.elab().m.st().mvar(m);
                             self.term(rt, e)?
