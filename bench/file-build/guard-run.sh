@@ -42,7 +42,11 @@ guard_inputs() {
   for paths in "$scratch"/*; do
     case ${paths##*/} in deps | verif-elab) ;; *) ln -s "$paths" "$view/" ;; esac
   done
-  ln -s "$deps" "$view/deps"
+  # DEPS's sets, and the shared data's complete artifact toolchain sets (deps/leap), which a landing that changes the
+  # artifact format publishes before its guard.
+  mkdir "$view/deps"
+  for set in "$deps"/*; do ln -s "$set" "$view/deps/"; done
+  [ -e "$view/deps/leap" ] || ln -s "$scratch/deps/leap" "$view/deps/leap"
   if [ "$want" = "$have" ]; then
     ln -s "$scratch/verif-elab" "$view/"
     printf '%s\n' "$view"
