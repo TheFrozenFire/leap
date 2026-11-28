@@ -58,8 +58,8 @@ declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/Com
 # build the span models, whatever the VM's size). The build runs in a
 # cgroup of its own (a scope of the user's systemd), and DIR/memory.json gets the peak of the anonymous memory charged to
 # it, the build's processes together, as peakCgroup, and the peak of that anonymous memory plus the processes'
-# file-backed and shared PSS as peakMemory, each with when the build reached it (peakCgroupMillis, peakMemoryMillis;
-# bench/cgroup-anon-peak.py): unlike the build's own samples of its process tree, which charge each forked process the
+# file-backed and shared PSS as peakMemory, with its two parts then (peakMemoryAnon, peakMemoryFilePss), each with when
+# the build reached it (peakCgroupMillis, peakMemoryMillis; bench/cgroup-anon-peak.py): unlike the build's own samples of its process tree, which charge each forked process the
 # anonymous pages it shares with the zygote, these count each page once, miss no short peak of a child and do not depend
 # on what earlier builds left in the page cache.
 file_build() {
@@ -73,7 +73,7 @@ file_build() {
     "$bin" build "${checkout[$p]}" "$s/deps/$p" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
   if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
-    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"], m["peakMemory"], m["peakMemoryMillis"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
+    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"], m["peakMemory"], m["peakMemoryMillis"], m["peakMemoryAnon"], m["peakMemoryFilePss"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
       "$d/memory.json" "$d.peak"
   fi
   rm -f "$d.peak"

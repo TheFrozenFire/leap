@@ -1,6 +1,6 @@
 """cgroup-anon-peak.py STAT OUT: sample the memory of the cgroup whose memory.stat is STAT until SIGTERM, then write to
 OUT the peak of its anonymous memory and the peak of its anonymous memory plus its processes' file-backed and shared
-PSS, each in bytes followed by when it was reached, in milliseconds after the start.
+PSS, each in bytes followed by when it was reached, in milliseconds after the start, and that second peak's two parts.
 
 Anonymous memory is charged to the cgroup that allocates it, once however many forked processes share a page, so the
 anonymous peak does not depend on which earlier process read the files a build reads (the kernel charges cached file
@@ -15,7 +15,7 @@ import time
 
 stat, out = sys.argv[1:]
 procs = os.path.join(os.path.dirname(stat), 'cgroup.procs')
-anon_peak = anon_when = total_peak = total_when = 0
+anon_peak = anon_when = total_peak = total_when = total_anon = total_file = 0
 file_pss = 0
 next_walk = 0.0
 start = time.monotonic()
@@ -60,9 +60,9 @@ try:
                     if anon > anon_peak:
                         anon_peak, anon_when = anon, millis
                     if anon + file_pss > total_peak:
-                        total_peak, total_when = anon + file_pss, millis
+                        total_peak, total_when, total_anon, total_file = anon + file_pss, millis, anon, file_pss
                     break
             time.sleep(0.01)
 finally:
     with open(out, 'w') as f:
-        f.write(f'{anon_peak} {anon_when} {total_peak} {total_when}\n')
+        f.write(f'{anon_peak} {anon_when} {total_peak} {total_when} {total_anon} {total_file}\n')
