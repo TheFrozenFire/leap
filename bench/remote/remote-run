@@ -53,6 +53,8 @@ fi
 if [ "$role" = worker-xl ] && [ "${1##*/}" = mathlib-check.sh ]; then
   role=closure
 fi
+# The CI's shards (bench/gate/shard-*.sh, gate.sh's) take the gate VMs, each shard a whole one.
+case $role/${1##*/} in worker-xl/shard-*.sh) [ "${1%/*}" = bench/gate ] && role=gate ;; esac
 sha=$(git -C "$top" rev-parse HEAD)
 key=$(echo "$top" | sha256sum | cut -c1-16)
 
