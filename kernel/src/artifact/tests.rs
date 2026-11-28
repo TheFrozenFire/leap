@@ -314,6 +314,25 @@ fn publication_rejects_a_reserved_declaration_under_an_alias() {
     assert_eq!(before, (producer.env.decls.len(), producer.name_count(), producer.term_counts()));
 }
 
+/// A module without imports is committed with the toolchain it was entered with, or not at all.
+#[test]
+fn publication_rejects_a_toolchain_other_than_the_entered_one() {
+    let mut producer = input();
+    let alone = module(1, "Alone", &[]);
+    let before = (producer.env.decls.len(), producer.name_count(), producer.term_counts());
+    let checkpoint = begin(&mut producer, &alone);
+    let prop = producer.t.node(Node::Sort(0));
+    axiom(&mut producer, "a", prop);
+    let mut other = module(1, "Alone", &[]);
+    other.toolchain[0] ^= 1;
+    let error = producer
+        .commit_module_artifact(checkpoint, &other, Provenance::Source)
+        .err()
+        .expect("publication rejects another toolchain");
+    assert!(error.to_string().contains("toolchain differs from the entered module"));
+    assert_eq!(before, (producer.env.decls.len(), producer.name_count(), producer.term_counts()));
+}
+
 fn axiom(input: &mut Input, display: &str, ty: Expr) -> Name {
     let display = input.env.name(display);
     let name = input.declaration_name(display);
