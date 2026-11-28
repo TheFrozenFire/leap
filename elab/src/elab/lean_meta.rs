@@ -51,6 +51,7 @@ mod overlay;
 pub mod parser;
 mod phm;
 mod proof_runtime;
+mod proof_graph;
 pub(super) use proof_runtime::ProofRuntime;
 mod postponed;
 pub mod precompiled;

@@ -199,6 +199,9 @@ impl<C: Core> Elab<C> {
             me.decl_attrs = false;
             applied
         })?;
+        // `partialFixpoint`'s `addPreDefAttributes` enables the predicates' realizations: the unfolding lemmas below
+        // read their equations.
+        self.finish_predef_realizations(&group.realizations)?;
         self.coinductive_unfold_lemmas(users, &infos, orig, &us, exported)?;
         for (i, info) in infos.iter().enumerate() {
             let Kind::Induct { ctors, .. } = info.kind.clone() else { unreachable!() };

@@ -2833,8 +2833,6 @@ impl<C: Core> Elab<C> {
         for a in extra_args {
             r = self.congr_fun_res(r, a)?;
         }
-        // `tryTheoremCore`'s `recordSimpTheorem` of the theorem it rewrote with.
-        self.record_simp_theorem(ctx, label.origin.clone());
         Ok(Some(r))
     }
 
@@ -2954,6 +2952,9 @@ impl<C: Core> Elab<C> {
             // `Simp.tryTheoremCore`: a theorem's `binderNameHint`s resolved in its instance.
             let hint = me.m.n("binderNameHint");
             let rhs = if me.mentions_any(ty, &[hint]) { me.resolve_binder_name_hint(rhs) } else { rhs };
+            // `tryTheoremCore.go`'s `recordSimpTheorem`: the theorem counts as used once it matched, before the caller
+            // rejects a result with unassigned metavariables (a rule matched by proof irrelevance, say).
+            me.record_simp_theorem(ctx, label.origin.clone());
             if me.m.has_assignable_mvar(rhs) {
                 if traces.rewrite {
                     me.trace_simp_theorem(label, perm, REWRITE_TRACE, vec![TracePart::Text(", resulting expression has unassigned metavariables")])?;
