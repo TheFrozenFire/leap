@@ -202,8 +202,9 @@ impl<'a> Writer<'a> {
                         .filter(|r| matches!(&r.kind, Kind::Rec { all: a, .. } if a == all))
                         .collect();
                     for x in block.iter().chain(&ctors).chain(&recs) {
-                        done.insert(x.name);
-                        written(*x);
+                        if done.insert(x.name) {
+                            written(*x);
+                        }
                     }
                     w.inductive(&block, &ctors, &recs);
                 }

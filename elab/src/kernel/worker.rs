@@ -1661,6 +1661,14 @@ mod tests {
             imports: &[], partial_axioms: &[] };
         kernel.input.begin_module_artifact(&module).unwrap();
         assert!(check_recovering(&mut kernel, &mut st, &decoded.iter().collect::<Vec<_>>(), &budgets).unwrap().is_empty());
+
+        let recursor = Const { name: st.names.of("Budget.Unit.rec"), lparams: vec![], ty: prop,
+            kind: Kind::Rec { all: vec![root], nparams: 0, nindices: 0, nmotives: 0,
+                nminors: 0, rules: vec![], k: false }, unsafe_: false };
+        let (packet, written) = Writer::transport_ordered(&st, &[&block, &constructor, &recursor, &recursor]);
+        let (_, decoded) = crate::ingest::read_module(st, &packet);
+        assert_eq!(written.iter().map(|c| c.name).collect::<Vec<_>>(),
+            decoded.iter().map(|c| c.name).collect::<Vec<_>>());
     }
 
     #[test]
