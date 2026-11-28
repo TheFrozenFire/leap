@@ -193,7 +193,7 @@ def compare(sha, out):
     elif prev is None:
         lines.append('no earlier check to compare with')
     else:
-        lines += regressions(prev.name, prev / 'status.jsonl', sha, now, out)
+        lines += regressions(prev.name, prev / 'status.jsonl', (prev / 'revision').read_text().strip(), sha, now, out)
     (out / 'culprits.txt').write_text('\n'.join(lines) + '\n')
     (out / 'finished').touch()
     print('\n'.join(lines))
@@ -203,11 +203,10 @@ def statuses(path):
     return {r['module']: r for r in map(json.loads, path.read_text().splitlines())}
 
 
-def regressions(name, before_path, sha, now, out):
-    """The report lines of NOW's statuses at SHA against the earlier run NAME's (BEFORE_PATH, its revision beside it):
-    the count, then each culprit commit of what regressed (bisect, its probes under OUT/bisect) with its modules."""
+def regressions(name, before_path, base, sha, now, out):
+    """The report lines of NOW's statuses at SHA against the earlier run NAME's (BEFORE_PATH, at revision BASE): the
+    count, then each culprit commit of what regressed (bisect, its probes under OUT/bisect) with its modules."""
     before = statuses(before_path)
-    base = (before_path.parent / 'revision').read_text().strip()
     regressed = sorted(m for m, r in now.items() if not ours(r) and ours(before.get(m)))
     lines = [f'against {name}: {sum(map(ours, now.values()))}/{len(now)} ours, {len(regressed)} regressed']
     found, unresolved, broken = bisect(base, sha, regressed, out)
@@ -249,7 +248,7 @@ def deps(run):
             runs.append((int(git('rev-list', '--count', rev)), d))
     if runs:
         prev = max(runs)[1]
-        lines = regressions(prev.name, prev / 'mathlib/status.jsonl', sha, now, run)
+        lines = regressions(prev.name, prev / 'mathlib/status.jsonl', (prev / 'revision').read_text().strip(), sha, now, run)
     else:
         lines = ['no earlier mathlib part to compare with']
     (run / 'culprits.txt').write_text('\n'.join(lines) + '\n')

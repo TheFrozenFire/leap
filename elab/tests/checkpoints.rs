@@ -1761,6 +1761,13 @@ fn congr_simp_result_dependencies_use_the_unreduced_type() {
     check_project(&[("CompPoly", include_str!("fixtures/congr_simp_result_type_unreduced.lean"))]);
 }
 
+/// A `@[congr]` hypothesis proved by a proof-free simp step is `Iff.of_eq rfl` at the simplified side, which rejects
+/// the congruence theorem when the step unfolded a non-reducible definition.
+#[test]
+fn congr_hypothesis_iff_of_eq_takes_the_proof_sides() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_congr_hypothesis_unfold_rfl.lean"))]);
+}
+
 /// A `simp` argument that fails to elaborate is dropped with the messages its elaboration logged.
 #[test]
 fn failed_simp_argument_drops_its_messages() {
@@ -2252,6 +2259,13 @@ fn extra_mod_uses_of_a_rejected_simp_rewrite() {
         ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/simp_rejected_rewrite_box.lean")),
         ("CompPoly", include_str!("fixtures/simp_rejected_rewrite_use.lean")),
     ]);
+}
+
+/// A macro that macro code expands through `expandMacro?` (`low`, inside `eval_prio`) is recorded with the macro that
+/// ran it, as `liftMacroM` records `expandedMacroDecls`.
+#[test]
+fn extra_mod_uses_of_a_nested_macro() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_nested_macro.lean"))]);
 }
 
 /// A tactic elaborator over a quotation pattern records the `Init.Coe` use stock's expansion of its coercions does.
