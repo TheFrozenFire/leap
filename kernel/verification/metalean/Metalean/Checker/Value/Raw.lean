@@ -59,26 +59,10 @@ inductive KBinding where
   | quot (pos : Nat) (kind : KQuotKind)
   deriving Inhabited
 
-/-- Auxiliary package positions tracked for `String` literal and `Nat.sub` verification. -/
-structure StrPosTrack where
-  natPos? : Option Nat := none
-  listPos? : Option Nat := none
-  charPos? : Option Nat := none
-  charOfNatPos? : Option Nat := none
-  stringOfListPos? : Option Nat := none
-  stringPos? : Option Nat := none
-  natPredPos? : Option Nat := none
-  deriving Inhabited
-
-def StrPosTrack.toKStrAccel? (t : StrPosTrack) : Option KStrAccel := do
-  let natPos ← t.natPos?
-  let listPos ← t.listPos?
-  let charPos ← t.charPos?
-  let charOfNatPos ← t.charOfNatPos?
-  let stringOfListPos ← t.stringOfListPos?
-  let stringPos ← t.stringPos?
-  pure ⟨⟨natPos, listPos, charPos, charOfNatPos, stringOfListPos⟩,
-    .ind stringPos 0 #[] #[] #[]⟩
+/-- Whether an inductive block's recursor eliminates into arbitrary universes (has a motive
+universe parameter), matching Lean's `eliminates_only_into_prop` (`kernel/src/inductive.rs`). -/
+def KInductive.largeElim (kI : KInductive) : Bool :=
+  kLevelLe kI.nlevels (.succ .zero) kI.level || (kI.nsorts == 1 && kI.isSubsingleton)
 
 /-- Mutable-style state of the executable value-kernel raw stream checker. -/
 structure RawState where
@@ -86,7 +70,6 @@ structure RawState where
   ka : KAccel
   table : Std.HashMap Name KBinding
   defs : Export.Definitions
-  strTrack : StrPosTrack
   /-- Map from `(indPos, sort)` to each constructor's `metaOrder` (for `.proj` and `.recr`). -/
   ctorOrders : Std.HashMap (Nat × Nat) (Array (Array Nat))
   fuel : Nat
@@ -97,7 +80,6 @@ def RawState.initial (fuel : Nat := 10000) : RawState where
   ka := { punitPos? := some 0 }
   table := ∅
   defs := ∅
-  strTrack := {}
   ctorOrders := ∅
   fuel := fuel
 
@@ -344,13 +326,17 @@ where
     | some (.recr pos sNat metaOrders) =>
       let some (KEntry.inductive kI) := st.kE[pos]? | throw .internal
       let (fl, fls) ←
-        if us.length == kI.nlevels + 1 then
+        if kI.largeElim then
           match us with
-          | u :: rest => pure (← translateExportLevel lps u, ← translateExportLevels lps rest)
+          | u :: rest =>
+            if rest.length == kI.nlevels then
+              pure (← translateExportLevel lps u, ← translateExportLevels lps rest)
+            else throw (.reject .arity)
           | [] => throw (.reject .arity)
-        else if us.length == kI.nlevels then
-          pure (.zero, ← translateExportLevels lps us)
-        else throw (.reject .arity)
+        else
+          if us.length == kI.nlevels then
+            pure (.zero, ← translateExportLevels lps us)
+          else throw (.reject .arity)
       let allId := (List.range kI.nsorts).all fun s₀ =>
         match kI.ctors[s₀]? with
         | some cs => (List.range cs.size).all fun c =>
@@ -433,21 +419,42 @@ def spineOfExport : Export.Expr → Export.Expr × List Export.Expr
     (h, as ++ [a])
   | e => (e, [])
 
-def takeForallsWhnf (defs : Export.Definitions) :
+/-- Fuelled weak-head β-δ-ζ reduction on raw `Export.Expr` (total; cannot diverge on
+unchecked terms). -/
+def whnfExportFuel (defs : Export.Definitions) : Nat → Export.Expr → Except Failure Export.Expr
+  | 0, _ => throw (.decline .unreducedOccurrence)
+  | fuel + 1, .const name ls =>
+    match defs.get? name with
+    | some (params, value) =>
+      if params.length == ls.length then
+        whnfExportFuel defs fuel (value.instLevels fun p =>
+          ((params.zip ls).lookup p).getD (.param p))
+      else pure (.const name ls)
+    | none => pure (.const name ls)
+  | fuel + 1, .app f a => do
+    match ← whnfExportFuel defs fuel f with
+    | .lam _ b => whnfExportFuel defs fuel (b.inst a)
+    | f' => pure (.app f' a)
+  | fuel + 1, .letE _ v b => whnfExportFuel defs fuel (b.inst v)
+  | _ + 1, e => pure e
+
+def takeForallsWhnf (defs : Export.Definitions) (fuel : Nat) :
     Nat → Export.Expr → Except Failure (Array Export.Expr × Export.Expr)
-  | 0, e => pure (#[], Export.whnf defs e)
+  | 0, e => do pure (#[], ← whnfExportFuel defs fuel e)
   | k + 1, e => do
-    let .forallE t b := Export.whnf defs e | throw (.reject .arity)
-    let (rest, cod) ← takeForallsWhnf defs k b
+    let .forallE t b ← whnfExportFuel defs fuel e | throw (.reject .arity)
+    let (rest, cod) ← takeForallsWhnf defs fuel k b
     pure (#[t] ++ rest, cod)
 
-partial def peelForallsWhnf (defs : Export.Definitions) (e : Export.Expr) :
-    Array Export.Expr × Export.Expr :=
-  match Export.whnf defs e with
-  | .forallE t b =>
-    let (rest, cod) := peelForallsWhnf defs b
-    (#[t] ++ rest, cod)
-  | e' => (#[], e')
+def peelForallsWhnf (defs : Export.Definitions) (whnfFuel : Nat) :
+    Nat → Export.Expr → Except Failure (Array Export.Expr × Export.Expr)
+  | 0, _ => throw (.decline .unreducedOccurrence)
+  | fuel + 1, e => do
+    match ← whnfExportFuel defs whnfFuel e with
+    | .forallE t b =>
+      let (rest, cod) ← peelForallsWhnf defs whnfFuel fuel b
+      pure (#[t] ++ rest, cod)
+    | e' => pure (#[], e')
 
 def peelForallsDirect : Export.Expr → Array Export.Expr × Export.Expr
   | .forallE t b =>
@@ -594,7 +601,7 @@ def inferFieldSort (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (vctx : VCtx)
 into a `KInductive` + per-constructor `metaOrders` + recursor-name mapping. -/
 def analyzeRawInductive (st : RawState)
     (types : List Export.InductiveType) (ctors : List Export.Constructor)
-    (recNames : List Name) :
+    (recs : List Export.ConstantDecl) :
     Except Failure (KInductive × Array (Array (Array Nat)) × List (Name × Sum Nat Nat)) := do
   let first :: _ := types | throw (.reject .shape)
   if types.any (·.isUnsafe) then throw (.decline .unsafe)
@@ -608,12 +615,15 @@ def analyzeRawInductive (st : RawState)
   if ctors.length != allCtorNames.length then throw (.reject .shape)
   if allCtorNames.any fun cn => (ctors.find? (·.name == cn)).isNone then
     throw (.reject .shape)
+  -- Validate former types in predecessor scope BEFORE any reduction (blocks U1 and early-rejects ill-scoped terms).
+  for ty in types do
+    let _ ← translateExportExpr st ty.levelParams List.nil false none 0 ty.type
   let sortNames := types.map (·.name)
   let selfPos := st.kE.size
   let selfSorts : List (Name × Nat × Nat) :=
     sortNames.zipIdx.map fun (nm, s) => (nm, selfPos, s)
-  -- Peel params and indices for each primary sort
-  let (paramExprs, _) ← takeForallsWhnf st.defs nparams first.type
+  -- Peel params and indices for each primary sort (under st.fuel)
+  let (paramExprs, _) ← takeForallsWhnf st.defs st.fuel nparams first.type
   let mut kParams : Array KExpr := #[]
   for p in [:nparams] do
     let some pe := paramExprs[p]? | throw .internal
@@ -623,8 +633,8 @@ def analyzeRawInductive (st : RawState)
   let mut nindicesArr : Array Nat := #[]
   let mut blockLevel? : Option FLevel := none
   for ty in types do
-    let (_, rest) ← takeForallsWhnf st.defs nparams ty.type
-    let (idxExprs, cod) ← takeForallsWhnf st.defs ty.numIndices rest
+    let (_, rest) ← takeForallsWhnf st.defs st.fuel nparams ty.type
+    let (idxExprs, cod) ← takeForallsWhnf st.defs st.fuel ty.numIndices rest
     let .sort lvlExpr := cod | throw (.reject .shape)
     let fl ← translateExportLevel lps lvlExpr
     match blockLevel? with
@@ -646,13 +656,13 @@ def analyzeRawInductive (st : RawState)
     let mut sShapes : Array RawCtorShape := #[]
     for cname in ty.ctors do
       let some ctor := ctors.find? (·.name == cname) | throw (.reject .shape)
-      let (_, ctorRest) ← takeForallsWhnf st.defs nparams ctor.type
+      let (_, ctorRest) ← takeForallsWhnf st.defs st.fuel nparams ctor.type
       let (fieldExprs, ctorCod) := peelForallsDirect ctorRest
       let mut ords : Array RawOrdField := #[]
       let mut recs : Array RawRecField := #[]
       for leanPos in [:fieldExprs.size] do
         let some fExpr := fieldExprs[leanPos]? | throw .internal
-        let (binders, fCod) := peelForallsWhnf st.defs fExpr
+        let (binders, fCod) ← peelForallsWhnf st.defs st.fuel st.fuel fExpr
         if binders.any (mentionsAnyName sortNames) then throw (.reject .positivity)
         if !mentionsAnyName sortNames fCod then
           ords := ords.push { leanPos, type := fExpr }
@@ -889,79 +899,85 @@ def analyzeRawInductive (st : RawState)
   let expectedRecs : List (Name × Sum Nat Nat) :=
     (sortNames.zipIdx.map fun (nm, s) => (Name.str nm "rec", Sum.inl s)) ++
     ((List.range auxSorts.size).map fun a => (Name.str first.name s!"rec_{a + 1}", Sum.inr a))
-  -- Bind only recursors present in `recNames`, and verify every name in `recNames` is valid!
+  -- Bind only recursors present in `recs`, and verify every name in `recs` is valid!
   let mut boundRecs : List (Name × Sum Nat Nat) := []
-  for rn in recNames do
-    match expectedRecs.find? (·.1 == rn) with
+  for r in recs do
+    match expectedRecs.find? (·.1 == r.name) with
     | some pair => boundRecs := boundRecs ++ [pair]
     | none => throw (.reject .shape)
   pure (kI, metaOrders, boundRecs)
 
 /-! ### Verified literal and arithmetic acceleration tracking (`Nat`, `Bool`, `String`) -/
 
-/-- Attempt to activate verified `String` literal acceleration once all 6 package components
-are tracked in `st.strTrack` and pass `verifyStrAccel`. -/
+/-- Check that `nm` is bound in `table` to constructor `(pos, sort, ctorIdx)`, optionally
+requiring the identity field permutation of length `k`. -/
+def hasCtorAt (table : Std.HashMap Name KBinding) (nm : Name)
+    (pos sort ctorIdx : Nat) (idOrder? : Option Nat := none) : Bool :=
+  match table.get? nm with
+  | some (.ctor p s c mo) =>
+    p == pos && s == sort && c == ctorIdx &&
+      match idOrder? with
+      | some k => isIdentityOrderArr mo k
+      | none => true
+  | _ => false
+
+/-- Attempt to activate verified `String` literal acceleration by resolving every package
+component (`Nat`, `Nat.zero`, `Nat.succ`, `List`, `List.nil`, `List.cons`, `Char`,
+`Char.ofNat`, `String`, `String.ofList`) directly through `st.table`, carrying `String`'s
+exact `(strPos, strSort)` binding through `verifyStrAccel`. -/
 def tryActivateStrAccel (st : RawState) : RawState :=
   match st.ka.strPos? with
   | some _ => st
   | none =>
-    match st.strTrack.toKStrAccel? with
-    | none => st
-    | some sa =>
-      if verifyStrAccel st.fuel st.kE st.ka
-          sa.pos.natPos sa.pos.listPos sa.pos.charPos
-          sa.pos.charOfNatPos sa.pos.stringOfListPos
-          (st.strTrack.stringPos?.getD 0) then
-        match st.strTrack.stringPos? with
-        | some strPos =>
-          let sa' : KStrAccel := ⟨sa.pos, .ind strPos 0 #[] #[] #[]⟩
-          { st with ka := { st.ka with strPos? := some sa' } }
-        | none => st
+    match st.table.get? ``String.ofList, st.table.get? ``String,
+          st.table.get? ``Char.ofNat, st.table.get? ``Char,
+          st.table.get? ``List, st.table.get? ``Nat with
+    | some (.const stringOfListPos 0), some (.ind strPos strSort),
+      some (.const charOfNatPos 0), some (.ind charPos 0),
+      some (.ind listPos 0), some (.ind natPos 0) =>
+      if hasCtorAt st.table ``Nat.zero natPos 0 0 (some 0) &&
+         hasCtorAt st.table ``Nat.succ natPos 0 1 (some 1) &&
+         hasCtorAt st.table ``List.nil listPos 0 0 (some 0) &&
+         hasCtorAt st.table ``List.cons listPos 0 1 (some 2) &&
+         verifyStrAccel st.fuel st.kE st.ka natPos listPos charPos
+           charOfNatPos stringOfListPos strPos strSort then
+        let sa' : KStrAccel :=
+          ⟨⟨natPos, listPos, charPos, charOfNatPos, stringOfListPos⟩,
+           .ind strPos strSort #[] #[] #[]⟩
+        { st with ka := { st.ka with strPos? := some sa' } }
       else st
+    | _, _, _, _, _, _ => st
 
 /-- Verified acceleration update after admitting an inductive block at `pos`.
-Only updates `natPos?` / `boolPos?` when currently unset and shape-verified; never overwrites
-an already-bound `natPos?` or `boolPos?`. -/
-def updateIndAccelMeta (st : RawState) (name : Name) (pos : Nat) : RawState :=
+Resolves the required named constructors (`Nat.zero`/`Nat.succ`, `Bool.false`/`Bool.true`)
+through `st.table` and requires sort `0`, never overwriting an already-bound slot. -/
+def updateIndAccelMeta (st : RawState) (name : Name) (pos s : Nat) : RawState :=
   let st1 :=
-    if name == ``Nat then
-      match st.ka.natPos?, st.kE[pos]? with
-      | none, some (.inductive kI) =>
-        if isNatShape kI then
-          { st with
-            ka := { st.ka with natPos? := some pos }
-            strTrack := { st.strTrack with natPos? := some pos } }
+    if name == ``Nat && s == 0 then
+      match st.ka.natPos?, st.kE[pos]?, st.table.get? ``Nat with
+      | none, some (.inductive kI), some (.ind p0 0) =>
+        if p0 == pos && isNatShape kI &&
+           hasCtorAt st.table ``Nat.zero pos 0 0 (some 0) &&
+           hasCtorAt st.table ``Nat.succ pos 0 1 (some 1) then
+          { st with ka := { st.ka with natPos? := some pos } }
         else st
-      | _, _ => st
-    else if name == ``Bool then
-      match st.ka.boolPos?, st.kE[pos]? with
-      | none, some (.inductive kI) =>
-        if isBoolShape kI then
+      | _, _, _ => st
+    else if name == ``Bool && s == 0 then
+      match st.ka.boolPos?, st.kE[pos]?, st.table.get? ``Bool with
+      | none, some (.inductive kI), some (.ind p0 0) =>
+        if p0 == pos && isBoolShape kI &&
+           hasCtorAt st.table ``Bool.false pos 0 0 (some 0) &&
+           hasCtorAt st.table ``Bool.true pos 0 1 (some 0) then
           { st with ka := { st.ka with boolPos? := some pos } }
         else st
-      | _, _ => st
-    else if name == ``List then
-      match st.kE[pos]? with
-      | some (.inductive kI) =>
-        if isListBlock kI then
-          { st with strTrack := { st.strTrack with listPos? := some pos } }
-        else st
-      | _ => st
-    else if name == ``Char then
-      match st.kE[pos]? with
-      | some (.inductive kI) =>
-        if isCharShape kI then
-          { st with strTrack := { st.strTrack with charPos? := some pos } }
-        else st
-      | _ => st
-    else if name == ``String then
-      { st with strTrack := { st.strTrack with stringPos? := some pos } }
+      | _, _, _ => st
     else st
   tryActivateStrAccel st1
 
-def updateIndAccelMetaList (st : RawState) (pos : Nat) : List Export.InductiveType → RawState
-  | List.nil => st
-  | ty :: rest => updateIndAccelMetaList (updateIndAccelMeta st ty.name pos) pos rest
+def updateIndAccelMetaList (st : RawState) (pos : Nat) :
+    Nat → List Export.InductiveType → RawState
+  | _, List.nil => st
+  | s, ty :: rest => updateIndAccelMetaList (updateIndAccelMeta st ty.name pos s) pos (s + 1) rest
 
 /-- Verified acceleration update after admitting a safe definition at `pos`.
 Every accelerated `Nat` operation is only activated if its defining equations pass
@@ -969,13 +985,7 @@ Every accelerated `Nat` operation is only activated if its defining equations pa
 falls back to unfolding the actual definition. -/
 def updateDefAccelMeta (st : RawState) (name : Name) (pos : Nat) : RawState :=
   let st1 :=
-    if name == ``Char.ofNat then
-      { st with strTrack := { st.strTrack with charOfNatPos? := some pos } }
-    else if name == ``String.ofList then
-      { st with strTrack := { st.strTrack with stringOfListPos? := some pos } }
-    else if name == ``Nat.pred then
-      { st with strTrack := { st.strTrack with natPredPos? := some pos } }
-    else if name == ``Nat.add then
+    if name == ``Nat.add then
       match st.ka.natPos? with
       | some p =>
         if verifyNatAdd st.fuel st.kE st.ka p pos then
@@ -983,8 +993,8 @@ def updateDefAccelMeta (st : RawState) (name : Name) (pos : Nat) : RawState :=
         else st
       | none => st
     else if name == ``Nat.sub then
-      match st.ka.natPos?, st.strTrack.natPredPos? with
-      | some p, some predPos =>
+      match st.ka.natPos?, st.table.get? ``Nat.pred with
+      | some p, some (.const predPos 0) =>
         if verifyNatSub st.fuel st.kE st.ka p predPos pos then
           { st with ka := { st.ka with subPos? := some pos } }
         else st
@@ -1027,25 +1037,112 @@ def updateDefAccelMeta (st : RawState) (name : Name) (pos : Nat) : RawState :=
     else st
   tryActivateStrAccel st1
 
-/-! ### Post-admission type certification for `.inductive` and `.quot` -/
+/-! ### Post-admission type & block-shape certification for `.inductive` and `.quot` -/
 
-/-- Certify that every submitted inductive type `ty.type` in `types` translates in `st'` to a
-closed type equal to the admitted inductive head `.head (.ind pos s (FLevel.params nlevels))`. -/
-def checkIndTypesPost (st' : RawState) (pos nlevels : Nat) :
+def insertIndTypeBindings (table : Std.HashMap Name KBinding)
+    (pos : Nat) (types : List Export.InductiveType) : Std.HashMap Name KBinding :=
+  types.zipIdx.foldl (fun t (ty, s) => t.insert ty.name (.ind pos s)) table
+
+def insertIndTypeCtorBindings (table : Std.HashMap Name KBinding)
+    (ctorOrders : Std.HashMap (Nat × Nat) (Array (Array Nat)))
+    (pos : Nat) (types : List Export.InductiveType)
+    (metaOrders : Array (Array (Array Nat))) :
+    Std.HashMap Name KBinding × Std.HashMap (Nat × Nat) (Array (Array Nat)) :=
+  types.zipIdx.foldl (fun (t, co) (ty, s) =>
+    let t := t.insert ty.name (.ind pos s)
+    let sOrders := metaOrders[s]?.getD #[]
+    let co := co.insert (pos, s) sOrders
+    let t := ty.ctors.zipIdx.foldl (fun t' (cn, c) =>
+      t'.insert cn (.ctor pos s c (sOrders[c]?.getD #[]))) t
+    (t, co)) (table, ctorOrders)
+
+def insertIndBindings (table : Std.HashMap Name KBinding)
+    (ctorOrders : Std.HashMap (Nat × Nat) (Array (Array Nat)))
+    (pos : Nat) (types : List Export.InductiveType)
+    (metaOrders : Array (Array (Array Nat)))
+    (boundRecs : List (Name × Sum Nat Nat)) :
+    Std.HashMap Name KBinding × Std.HashMap (Nat × Nat) (Array (Array Nat)) :=
+  let (t1, co1) := insertIndTypeCtorBindings table ctorOrders pos types metaOrders
+  let t2 := boundRecs.foldl (fun t (rn, sNat) => t.insert rn (.recr pos sNat metaOrders)) t1
+  (t2, co1)
+
+/-- Pin constructor names of one sort `s` in order against `st'.table`, `kI`, and `ctors`,
+including bijectivity of each stored field permutation `mo`. -/
+def checkSortCtorNamesPost (st' : RawState) (pos s : Nat) (kI : KInductive)
+    (ctors : List Export.Constructor) : Nat → List Name → Except Failure Unit
+  | _, List.nil => pure ()
+  | c, cn :: rest => do
+    match st'.table.get? cn with
+    | some (.ctor pos' s' c' mo) =>
+      unless pos' == pos && s' == s && c' == c do throw (.reject .shape)
+      let some kc := (kI.ctors[s]?).bind (·[c]?) | throw (.reject .shape)
+      unless (orderMapsArr? mo (kc.ordinary.size + kc.recursive.size)).isSome do
+        throw (.reject .shape)
+    | _ => throw (.reject .shape)
+    unless (ctors.find? (·.name == cn)).isSome do throw (.reject .shape)
+    checkSortCtorNamesPost st' pos s kI ctors (c + 1) rest
+
+/-- Pin sort counts, parameter count, index counts, constructor counts, and exact
+constructor identities/order of the admitted block `kI` against the submitted `types`/`ctors`. -/
+def checkIndShapeRowsPost (st' : RawState) (pos : Nat) (kI : KInductive)
+    (ctors : List Export.Constructor) : Nat → List Export.InductiveType → Except Failure Unit
+  | _, List.nil => pure ()
+  | s, ty :: rest => do
+    unless kI.params.size == ty.numParams do throw (.reject .shape)
+    unless (kI.indices[s]?).map Array.size == some ty.numIndices do throw (.reject .shape)
+    unless (kI.ctors[s]?).map Array.size == some ty.ctors.length do throw (.reject .shape)
+    match st'.table.get? ty.name with
+    | some (.ind pos' s') =>
+      unless pos' == pos && s' == s do throw (.reject .shape)
+    | _ => throw (.reject .shape)
+    checkSortCtorNamesPost st' pos s kI ctors 0 ty.ctors
+    checkIndShapeRowsPost st' pos kI ctors (s + 1) rest
+
+def checkBoundRecsValid (st' : RawState) (pos : Nat) (kI : KInductive) :
+    List (Name × Sum Nat Nat) → Except Failure Unit
+  | List.nil => pure ()
+  | (rn, sNat) :: rest => do
+    match st'.table.get? rn with
+    | some (.recr pos' sNat' _) =>
+      unless pos' == pos && sNat' == sNat do throw (.reject .shape)
+    | _ => throw (.reject .shape)
+    let validSort : Bool := match sNat with
+      | .inl s => decide (s < kI.indices.size)
+      | .inr a => decide (a < kI.auxSorts.size)
+    unless validSort do throw (.reject .shape)
+    checkBoundRecsValid st' pos kI rest
+
+def checkIndShapePost (st' : RawState) (pos : Nat) (kI : KInductive)
+    (types : List Export.InductiveType) (ctors : List Export.Constructor)
+    (boundRecs : List (Name × Sum Nat Nat)) : Except Failure Unit := do
+  unless kI.indices.size == types.length && kI.ctors.size == types.length do
+    throw (.reject .shape)
+  unless ctors.length == (types.map (·.ctors.length)).sum do
+    throw (.reject .shape)
+  checkIndShapeRowsPost st' pos kI ctors 0 types
+  checkBoundRecsValid st' pos kI boundRecs
+
+/-- Certify that every submitted inductive type `ty.type` in `types` translates in the
+predecessor `st` (no self-type/constructor/recursor visibility!) to a closed type in `st`
+equal to the admitted inductive head `.head (.ind pos s (FLevel.params nlevels))` in `st'`. -/
+def checkIndTypesPost (st st' : RawState) (pos nlevels : Nat) :
     Nat → List Export.InductiveType → Except Failure Unit
   | _, List.nil => pure ()
   | s, ty :: rest => do
     if ty.isUnsafe then throw (.decline .unsafe)
     unless ty.levelParams.length == nlevels do throw (.reject .shape)
-    let kty ← translateExportExpr st' ty.levelParams List.nil false none 0 ty.type
+    let kty ← translateExportExpr st ty.levelParams List.nil false none 0 ty.type
+    unless checkKClosedType st.fuel st.kE st.ka nlevels kty do
+      throw (.reject .shape)
     unless checkKTermType st'.fuel st'.kE st'.ka nlevels
         (.head (.ind pos s (FLevel.params nlevels))) kty do
       throw (.reject .shape)
-    checkIndTypesPost st' pos nlevels (s + 1) rest
+    checkIndTypesPost st st' pos nlevels (s + 1) rest
 
-/-- Certify that every submitted constructor `ctor.type` in `ctors` translates in `st'` to a
-closed type inhabited by the bound constructor term `ctor.name.{levelParams}`. -/
-def checkIndCtorsPost (st' : RawState) (pos nlevels : Nat) :
+/-- Certify that every submitted constructor `ctor.type` in `ctors` translates in `stTypes`
+(predecessor + block inductive types only — no block constructors or recursors!) to a
+closed type inhabited by the bound constructor term `ctor.name.{levelParams}` in `st'`. -/
+def checkIndCtorsPost (stTypes st' : RawState) (pos nlevels : Nat) :
     List Export.Constructor → Except Failure Unit
   | List.nil => pure ()
   | ctor :: rest => do
@@ -1054,12 +1151,34 @@ def checkIndCtorsPost (st' : RawState) (pos nlevels : Nat) :
     | some (.ctor pos' _ _ _) =>
       unless pos' == pos do throw (.reject .shape)
     | _ => throw (.reject .shape)
-    let kcty ← translateExportExpr st' ctor.levelParams List.nil false none 0 ctor.type
+    let kcty ← translateExportExpr stTypes ctor.levelParams List.nil false none 0 ctor.type
     let kcTerm ← translateExportExpr st' ctor.levelParams List.nil false none 0
       (.const ctor.name (ctor.levelParams.map .param))
     unless checkKTermType st'.fuel st'.kE st'.ka nlevels kcTerm kcty do
       throw (.reject .shape)
-    checkIndCtorsPost st' pos nlevels rest
+    checkIndCtorsPost stTypes st' pos nlevels rest
+
+/-- Certify that every exported recursor `recDecl` in `recs` has valid universe arity,
+translates its submitted `recDecl.type` in `stTypesCtors` (predecessor + block types +
+block constructors, no recursors), and matches the kernel's recursor (or permutation
+wrapper) via `checkKTermType`. -/
+def checkIndRecsPost (stTypesCtors st' : RawState) (pos : Nat) (kI : KInductive) :
+    List Export.ConstantDecl → Except Failure Unit
+  | List.nil => pure ()
+  | recDecl :: rest => do
+    checkLevelParamsUnique recDecl.levelParams
+    let expectedNl := if kI.largeElim then kI.nlevels + 1 else kI.nlevels
+    unless recDecl.levelParams.length == expectedNl do throw (.reject .arity)
+    match st'.table.get? recDecl.name with
+    | some (.recr pos' _ _) =>
+      unless pos' == pos do throw (.reject .shape)
+    | _ => throw (.reject .shape)
+    let krty ← translateExportExpr stTypesCtors recDecl.levelParams List.nil false none 0 recDecl.type
+    let krTerm ← translateExportExpr st' recDecl.levelParams List.nil false none 0
+      (.const recDecl.name (recDecl.levelParams.map .param))
+    unless checkKTermType st'.fuel st'.kE st'.ka expectedNl krTerm krty do
+      throw (.reject .shape)
+    checkIndRecsPost stTypesCtors st' pos kI rest
 
 def exportQuotKindToK : Export.QuotKind → KQuotKind
   | .type => .type
@@ -1071,22 +1190,6 @@ def collectIndNames (types : List Export.InductiveType)
     (boundRecs : List (Name × Sum Nat Nat)) : List Name :=
   let fromTypes := types.foldl (fun acc ty => ty.ctors.foldl (fun a cn => cn :: a) (ty.name :: acc)) List.nil
   boundRecs.foldl (fun acc (rn, _) => rn :: acc) fromTypes
-
-def insertIndBindings (table : Std.HashMap Name KBinding)
-    (ctorOrders : Std.HashMap (Nat × Nat) (Array (Array Nat)))
-    (pos : Nat) (types : List Export.InductiveType)
-    (metaOrders : Array (Array (Array Nat)))
-    (boundRecs : List (Name × Sum Nat Nat)) :
-    Std.HashMap Name KBinding × Std.HashMap (Nat × Nat) (Array (Array Nat)) :=
-  let (t1, co1) := types.zipIdx.foldl (fun (t, co) (ty, s) =>
-    let t := t.insert ty.name (.ind pos s)
-    let sOrders := metaOrders[s]?.getD #[]
-    let co := co.insert (pos, s) sOrders
-    let t := ty.ctors.zipIdx.foldl (fun t' (cn, c) =>
-      t'.insert cn (.ctor pos s c (sOrders[c]?.getD #[]))) t
-    (t, co)) (table, ctorOrders)
-  let t2 := boundRecs.foldl (fun t (rn, sNat) => t.insert rn (.recr pos sNat metaOrders)) t1
-  (t2, co1)
 
 /-! ### Stepping a single raw `Export.Decl` -/
 
@@ -1157,17 +1260,26 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
         (.head (.quot pos qkind (FLevel.params expectedNl))) kty do
       throw (.reject .shape)
     pure st'
-  | .«inductive» types ctors recNames =>
-    let (kI, metaOrders, boundRecs) ← analyzeRawInductive st types ctors recNames
+  | .«inductive» types ctors recs =>
+    let (kI, metaOrders, boundRecs) ← analyzeRawInductive st types ctors recs
     let pos := st.kE.size
     checkFreshNames st.table (collectIndNames types boundRecs)
     let some kE' := checkDecl st.fuel st.kE (KDecl.inductive kI) st.ka
       | throw (.reject .shape)
+    let stTypes : RawState := {
+      st with
+      kE := kE'
+      table := insertIndTypeBindings st.table pos types
+    }
+    let (tTC, coTC) := insertIndTypeCtorBindings st.table st.ctorOrders pos types metaOrders
+    let stTypesCtors : RawState := { st with kE := kE', table := tTC, ctorOrders := coTC }
     let (table, ctorOrders) := insertIndBindings st.table st.ctorOrders pos types metaOrders boundRecs
     let st' := { st with kE := kE', table, ctorOrders }
-    checkIndTypesPost st' pos kI.nlevels 0 types
-    checkIndCtorsPost st' pos kI.nlevels ctors
-    pure (updateIndAccelMetaList st' pos types)
+    checkIndShapePost st' pos kI types ctors boundRecs
+    checkIndTypesPost st st' pos kI.nlevels 0 types
+    checkIndCtorsPost stTypes st' pos kI.nlevels ctors
+    checkIndRecsPost stTypesCtors st' pos kI recs
+    pure (updateIndAccelMetaList st' pos 0 types)
 
 /-- Pure list-based raw declaration stream checker (the verified specification of `checkRawStream`). -/
 def checkRawDeclsFrom (st : RawState) : List Export.Decl → Except Failure RawState
@@ -1178,14 +1290,5 @@ def checkRawDeclsFrom (st : RawState) : List Export.Decl → Except Failure RawS
 
 def checkRawDecls (fuel : Nat) (ds : List Export.Decl) : Except Failure RawState :=
   checkRawDeclsFrom (RawState.initial fuel) ds
-
-/-! ### Streaming driver entry point -/
-
-def checkRawStream (fuel : Nat) (ds : Declarations) : DriverM Unit := do
-  let mut st := RawState.initial fuel
-  for d in ds do
-    let start ← IO.monoNanosNow
-    st ← d.check (.ofExcept (stepRawDecl st d.decl))
-    ds.log d start
 
 end Metalean.Checker.Value

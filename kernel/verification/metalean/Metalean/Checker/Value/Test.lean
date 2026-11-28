@@ -7,8 +7,10 @@ module
 
 public import Metalean.Checker.Value.Check
 public import Metalean.Checker.Value.AccelVerify
+public import Metalean.Checker.Value.Raw
 meta import Metalean.Checker.Value.AccelVerify
 meta import Metalean.Checker.Value.CheckSound
+meta import Metalean.Checker.Value.Raw
 
 /-!
 # Asserted Executable Tests for the Value-Based Kernel
@@ -1319,5 +1321,294 @@ def testVerifiedNatAdd : Bool :=
         (checkDecl 300 kE1 thm23eq0 kaNat).isSome
     realOk && fakeOk
 #guard testVerifiedNatAdd
+
+/-! ### Stage 4 Raw `Export.Decl` Tests: U1–U4, W4 Recursor Checks, Extra-Ctor Pinning, Fuelled WHNF -/
+
+def eProp : Export.Expr := .sort .zero
+def eType : Export.Expr := .sort (.succ .zero)
+def eNat : Export.Expr := .const ``Nat List.nil
+def eNatZero : Export.Expr := .const ``Nat.zero List.nil
+def eNatSucc : Export.Expr := .const ``Nat.succ List.nil
+
+def rawNatRecType : Export.Expr :=
+  -- (motive : Nat → Sort u) → motive Nat.zero → ((n : Nat) → motive n → motive (Nat.succ n)) → (t : Nat) → motive t
+  .forallE (.forallE eNat (.sort (.param `u)))
+    (.forallE (.app (.bvar 0) eNatZero)
+      (.forallE (.forallE eNat (.forallE (.app (.bvar 2) (.bvar 0)) (.app (.bvar 3) (.app eNatSucc (.bvar 1)))))
+        (.forallE eNat (.app (.bvar 3) (.bvar 0)))))
+
+def rawNatDecl : Export.Decl :=
+  .inductive
+    ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+       ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
+    ({ name := ``Nat.zero, levelParams := List.nil, type := eNat } ::
+     { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat } :: List.nil)
+    ({ name := `Nat.rec, levelParams := `u :: List.nil, type := rawNatRecType } :: List.nil)
+
+/-- U1: Inductive header visibility before reduction.
+1. Valid `T : Type | T.mk : T` with `T.rec` is accepted.
+2. `T : (let x : T := T.mk; Type)` (erased `let` mentioning own type/ctor) is rejected.
+3. `T.mk : (let x : T := T.mk; T)` (ctor mentioning own ctor under erased `let`) is rejected.
+4. `T.rec : (let x := T.rec; <valid rec type>)` (recursor type mentioning itself) is rejected.
+5. `T : (let x : U := U.u; Type)` (mentioning an already-admitted earlier block) is accepted. -/
+def testRawU1Scope : Bool :=
+  let eT : Export.Expr := .const `T List.nil
+  let eTmk : Export.Expr := .const `T.mk List.nil
+  let eTrec : Export.Expr := .const `T.rec (.param `u :: List.nil)
+  let validTRecTy : Export.Expr :=
+    .forallE (.forallE eT (.sort (.param `u)))
+      (.forallE (.app (.bvar 0) eTmk)
+        (.forallE eT (.app (.bvar 2) (.bvar 0))))
+  let mkT (tTy mkTy recTy : Export.Expr) : Export.Decl :=
+    .inductive
+      ({ name := `T, levelParams := List.nil, type := tTy, numParams := 0, numIndices := 0,
+         ctors := `T.mk :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil, type := mkTy } :: List.nil)
+      ({ name := `T.rec, levelParams := `u :: List.nil, type := recTy } :: List.nil)
+  let okBase := (checkRawDecls 200 (mkT eType eT validTRecTy :: List.nil)).isOk
+  let badFormer := (checkRawDecls 200 (mkT (.letE eT eTmk eType) eT validTRecTy :: List.nil)).isOk
+  let badCtor := (checkRawDecls 200 (mkT eType (.letE eT eTmk eT) validTRecTy :: List.nil)).isOk
+  let badRec := (checkRawDecls 200 (mkT eType eT (.letE validTRecTy eTrec validTRecTy) :: List.nil)).isOk
+  let uDecl : Export.Decl :=
+    .inductive
+      ({ name := `U, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         ctors := `U.u :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := `U.u, levelParams := List.nil, type := .const `U List.nil } :: List.nil)
+      List.nil
+  let okEarlierLet :=
+    (checkRawDecls 200
+      (uDecl :: mkT (.letE (.const `U List.nil) (.const `U.u List.nil) eType) eT validTRecTy :: List.nil)).isOk
+  okBase && !badFormer && !badCtor && !badRec && okEarlierLet
+#guard testRawU1Scope
+
+/-- U2: `String` acceleration carries its exact sort index in a mutual block.
+With `D` at sort 0 and `String` at sort 1:
+1. Defining `String.ofList : List Char → D` does NOT activate `strPos?`, so `def d : D := ""`
+   is rejected (while the prefix through `String.ofList` is accepted).
+2. Defining `String.ofList : List Char → String` DOES activate `strPos?` with sort 1, so
+   `def s : String := ""` is accepted and `def d : D := ""` is rejected. -/
+def testRawU2StringSort : Bool :=
+  let eList (u : Export.Level) (α : Export.Expr) : Export.Expr := .app (.const ``List (u :: List.nil)) α
+  let eChar : Export.Expr := .const ``Char List.nil
+  let eCharMk : Export.Expr := .const ``Char.mk List.nil
+  let eD : Export.Expr := .const `D List.nil
+  let eDmk : Export.Expr := .const `D.mk List.nil
+  let eStr : Export.Expr := .const ``String List.nil
+  let eStrMk : Export.Expr := .const `String.mk List.nil
+  let listDecl : Export.Decl :=
+    .inductive
+      ({ name := ``List, levelParams := `u :: List.nil,
+         type := .forallE (.sort (.succ (.param `u))) (.sort (.succ (.param `u))),
+         numParams := 1, numIndices := 0, ctors := ``List.nil :: ``List.cons :: List.nil,
+         numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := ``List.nil, levelParams := `u :: List.nil,
+         type := .forallE (.sort (.succ (.param `u))) (eList (.param `u) (.bvar 0)) } ::
+       { name := ``List.cons, levelParams := `u :: List.nil,
+         type := .forallE (.sort (.succ (.param `u)))
+           (.forallE (.bvar 0)
+             (.forallE (eList (.param `u) (.bvar 1)) (eList (.param `u) (.bvar 2)))) } :: List.nil)
+      List.nil
+  let charDecl : Export.Decl :=
+    .inductive
+      ({ name := ``Char, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         ctors := ``Char.mk :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := ``Char.mk, levelParams := List.nil, type := .forallE eNat (.forallE eNat eChar) } :: List.nil)
+      List.nil
+  let charOfNatDecl : Export.Decl :=
+    .def { name := ``Char.ofNat, levelParams := List.nil, type := .forallE eNat eChar }
+      (.lam eNat (.app (.app eCharMk (.bvar 0)) (.bvar 0))) .safe .opaque
+  let mutualDStr : Export.Decl :=
+    .inductive
+      ({ name := `D, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         ctors := `D.mk :: List.nil, numNested := 0, isUnsafe := false } ::
+       { name := ``String, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         ctors := `String.mk :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := `D.mk, levelParams := List.nil, type := eD } ::
+       { name := `String.mk, levelParams := List.nil, type := eStr } :: List.nil)
+      List.nil
+  let base := rawNatDecl :: listDecl :: charDecl :: charOfNatDecl :: mutualDStr :: List.nil
+  let fakeOfList : Export.Decl :=
+    .def { name := ``String.ofList, levelParams := List.nil,
+           type := .forallE (eList .zero eChar) eD }
+      (.lam (eList .zero eChar) eDmk) .safe .opaque
+  let goodOfList : Export.Decl :=
+    .def { name := ``String.ofList, levelParams := List.nil,
+           type := .forallE (eList .zero eChar) eStr }
+      (.lam (eList .zero eChar) eStrMk) .safe .opaque
+  let defD : Export.Decl :=
+    .def { name := `d, levelParams := List.nil, type := eD } (.stringLit "") .safe .opaque
+  let defS : Export.Decl :=
+    .def { name := `s, levelParams := List.nil, type := eStr } (.stringLit "") .safe .opaque
+  let fakePreOk := match checkRawDecls 300 (base ++ (fakeOfList :: List.nil)) with
+    | .ok st => st.ka.strPos?.isNone
+    | .error _ => false
+  let fakeLitRej := !(checkRawDecls 300 (base ++ (fakeOfList :: defD :: List.nil))).isOk
+  let goodLitOk := (checkRawDecls 300 (base ++ (goodOfList :: defS :: List.nil))).isOk
+  let goodLitWrongTyRej := !(checkRawDecls 300 (base ++ (goodOfList :: defD :: List.nil))).isOk
+  fakePreOk && fakeLitRej && goodLitOk && goodLitWrongTyRej
+#guard testRawU2StringSort
+
+/-- U3: Recursor universe arity matches large-elimination eligibility.
+1. `Nat.rec` (large-eliminating, `nlevels = 0`) accepts `[.zero]` and rejects `[]`.
+2. `Or.rec` (`Prop`-only, `nlevels = 0`) accepts `[]` and rejects `[.zero]`. -/
+def testRawU3RecArity : Bool :=
+  let natRecPropTy : Export.Expr :=
+    .forallE (.forallE eNat eProp)
+      (.forallE (.app (.bvar 0) eNatZero)
+        (.forallE (.forallE eNat (.forallE (.app (.bvar 2) (.bvar 0)) (.app (.bvar 3) (.app eNatSucc (.bvar 1)))))
+          (.forallE eNat (.app (.bvar 3) (.bvar 0)))))
+  let goodNatRecUse : Export.Decl :=
+    .def { name := `okNatRec, levelParams := List.nil, type := natRecPropTy }
+      (.const `Nat.rec (.zero :: List.nil)) .safe .opaque
+  let badNatRecUse : Export.Decl :=
+    .def { name := `badNatRec, levelParams := List.nil, type := natRecPropTy }
+      (.const `Nat.rec List.nil) .safe .opaque
+  let eOr : Export.Expr := .const `Or List.nil
+  let eOrInl : Export.Expr := .const `Or.inl List.nil
+  let eOrInr : Export.Expr := .const `Or.inr List.nil
+  let orRecTy : Export.Expr :=
+    .forallE eProp (.forallE eProp
+      (.forallE (.forallE (.app (.app eOr (.bvar 1)) (.bvar 0)) eProp)
+        (.forallE (.forallE (.bvar 2) (.app (.bvar 1) (.app (.app (.app eOrInl (.bvar 3)) (.bvar 2)) (.bvar 0))))
+          (.forallE (.forallE (.bvar 2) (.app (.bvar 2) (.app (.app (.app eOrInr (.bvar 4)) (.bvar 3)) (.bvar 0))))
+            (.forallE (.app (.app eOr (.bvar 4)) (.bvar 3))
+              (.app (.bvar 3) (.bvar 0)))))))
+  let orDecl : Export.Decl :=
+    .inductive
+      ({ name := `Or, levelParams := List.nil, type := .forallE eProp (.forallE eProp eProp),
+         numParams := 2, numIndices := 0, ctors := `Or.inl :: `Or.inr :: List.nil,
+         numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := `Or.inl, levelParams := List.nil,
+         type := .forallE eProp (.forallE eProp (.forallE (.bvar 1) (.app (.app eOr (.bvar 2)) (.bvar 1)))) } ::
+       { name := `Or.inr, levelParams := List.nil,
+         type := .forallE eProp (.forallE eProp (.forallE (.bvar 0) (.app (.app eOr (.bvar 2)) (.bvar 1)))) } :: List.nil)
+      ({ name := `Or.rec, levelParams := List.nil, type := orRecTy } :: List.nil)
+  let goodOrRecUse : Export.Decl :=
+    .def { name := `okOrRec, levelParams := List.nil, type := orRecTy }
+      (.const `Or.rec List.nil) .safe .opaque
+  let badOrRecUse : Export.Decl :=
+    .def { name := `badOrRec, levelParams := List.nil, type := orRecTy }
+      (.const `Or.rec (.zero :: List.nil)) .safe .opaque
+  (checkRawDecls 200 (rawNatDecl :: goodNatRecUse :: List.nil)).isOk &&
+  !(checkRawDecls 200 (rawNatDecl :: badNatRecUse :: List.nil)).isOk &&
+  (checkRawDecls 200 (orDecl :: goodOrRecUse :: List.nil)).isOk &&
+  !(checkRawDecls 200 (orDecl :: badOrRecUse :: List.nil)).isOk
+#guard testRawU3RecArity
+
+/-- U4: Literal acceleration requires the public Lean constructor names in order.
+1. `Nat` with renamed constructors `z`/`s` does NOT activate `natPos?`, so `def n : Nat := 0`
+   is rejected (whereas real `Nat.zero`/`Nat.succ` accepts it).
+2. `Bool` with swapped `Bool.true` / `Bool.false` does NOT activate `boolPos?` (whereas
+   `Bool.false` first, `Bool.true` second activates it). -/
+def testRawU4CtorNames : Bool :=
+  let fakeNat : Export.Decl :=
+    .inductive
+      ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         ctors := `Nat.z :: `Nat.s :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := `Nat.z, levelParams := List.nil, type := eNat } ::
+       { name := `Nat.s, levelParams := List.nil, type := .forallE eNat eNat } :: List.nil)
+      List.nil
+  let defZeroLit : Export.Decl :=
+    .def { name := `n, levelParams := List.nil, type := eNat } (.natLit 0) .safe .opaque
+  let fakeNatOk := (checkRawDecls 200 (fakeNat :: List.nil)).isOk
+  let fakeNatLitRej := !(checkRawDecls 200 (fakeNat :: defZeroLit :: List.nil)).isOk
+  let realNatLitOk := (checkRawDecls 200 (rawNatDecl :: defZeroLit :: List.nil)).isOk
+  let eBool : Export.Expr := .const ``Bool List.nil
+  let swappedBool : Export.Decl :=
+    .inductive
+      ({ name := ``Bool, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         ctors := ``Bool.true :: ``Bool.false :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := ``Bool.true, levelParams := List.nil, type := eBool } ::
+       { name := ``Bool.false, levelParams := List.nil, type := eBool } :: List.nil)
+      List.nil
+  let realBool : Export.Decl :=
+    .inductive
+      ({ name := ``Bool, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         ctors := ``Bool.false :: ``Bool.true :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := ``Bool.false, levelParams := List.nil, type := eBool } ::
+       { name := ``Bool.true, levelParams := List.nil, type := eBool } :: List.nil)
+      List.nil
+  let swappedBoolNoAccel := match checkRawDecls 200 (swappedBool :: List.nil) with
+    | .ok st => st.ka.boolPos?.isNone
+    | .error _ => false
+  let realBoolAccel := match checkRawDecls 200 (realBool :: List.nil) with
+    | .ok st => st.ka.boolPos? == some 1
+    | .error _ => false
+  fakeNatOk && fakeNatLitRej && realNatLitOk && swappedBoolNoAccel && realBoolAccel
+#guard testRawU4CtorNames
+
+/-- W4: Exported recursor types are checked against the kernel's recursor (including through
+the permutation wrapper for interleaved constructor fields).
+1. Forged `Nat.rec` type is rejected.
+2. Interleaved `Pair (α : Type) : Type | Pair.mk : Pair α → α → Pair α` (recursive field
+   before ordinary field) accepts its Lean-order `Pair.rec` type and rejects a forged one. -/
+def testRawW4RecursorType : Bool :=
+  let forgedNat : Export.Decl :=
+    .inductive
+      ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat } :: List.nil)
+      ({ name := `Nat.rec, levelParams := `u :: List.nil, type := .forallE eNat eNat } :: List.nil)
+  let forgedNatRej := !(checkRawDecls 200 (forgedNat :: List.nil)).isOk
+  let ePair : Export.Expr := .const `Pair List.nil
+  let ePairMk : Export.Expr := .const `Pair.mk List.nil
+  let pairRecTy : Export.Expr :=
+    -- (α : Type) → (motive : Pair α → Sort u) →
+    --   ((p : Pair α) → (a : α) → motive p → motive (Pair.mk α p a)) → (t : Pair α) → motive t
+    .forallE eType
+      (.forallE (.forallE (.app ePair (.bvar 0)) (.sort (.param `u)))
+        (.forallE
+          (.forallE (.app ePair (.bvar 1))
+            (.forallE (.bvar 2)
+              (.forallE (.app (.bvar 2) (.bvar 1))
+                (.app (.bvar 3) (.app (.app (.app ePairMk (.bvar 4)) (.bvar 2)) (.bvar 1))))))
+          (.forallE (.app ePair (.bvar 2))
+            (.app (.bvar 2) (.bvar 0)))))
+  let mkPair (recTy : Export.Expr) : Export.Decl :=
+    .inductive
+      ({ name := `Pair, levelParams := List.nil, type := .forallE eType eType,
+         numParams := 1, numIndices := 0, ctors := `Pair.mk :: List.nil,
+         numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := `Pair.mk, levelParams := List.nil,
+         type := .forallE eType (.forallE (.app ePair (.bvar 0)) (.forallE (.bvar 1) (.app ePair (.bvar 2)))) } :: List.nil)
+      ({ name := `Pair.rec, levelParams := `u :: List.nil, type := recTy } :: List.nil)
+  let pairOk := (checkRawDecls 300 (mkPair pairRecTy :: List.nil)).isOk
+  let pairBadRec := !(checkRawDecls 300 (mkPair (.forallE eType eType) :: List.nil)).isOk
+  forgedNatRej && pairOk && pairBadRec
+#guard testRawW4RecursorType
+
+/-- Fable Finding 2 (extra-constructor witness) & fuelled raw WHNF termination witness (`Ω`).
+1. For `inductive False : Prop` (`ctors = []`), a bogus `kI` with 1 nullary constructor passes
+   `checkDecl` but is rejected by `checkIndShapePost`, while the true 0-constructor `kI` passes.
+2. An unchecked self-application `Ω = (fun x => x x) (fun x => x x)` as an inductive former
+   type terminates cleanly under fuel and is rejected. -/
+def testRawShapePinAndFuel : Bool :=
+  let falseTy : Export.InductiveType :=
+    { name := `False, levelParams := List.nil, type := eProp, numParams := 0, numIndices := 0,
+      ctors := List.nil, numNested := 0, isUnsafe := false }
+  let kIFalse : KInductive :=
+    { nlevels := 0, params := #[], indices := #[#[]], level := .zero, ctors := #[#[]], auxSorts := #[] }
+  let kIFake : KInductive :=
+    { nlevels := 0, params := #[], indices := #[#[]], level := .zero,
+      ctors := #[#[{ ordinary := #[], recursive := #[], targetIndices := #[] }]], auxSorts := #[] }
+  let st0 := RawState.initial 200
+  let stMidTrue : RawState :=
+    { st0 with kE := st0.kE.push (.inductive kIFalse), table := st0.table.insert `False (.ind 1 0) }
+  let stMidFake : RawState :=
+    { st0 with kE := st0.kE.push (.inductive kIFake), table := st0.table.insert `False (.ind 1 0) }
+  let shapeTrueOk := (checkIndShapePost stMidTrue 1 kIFalse (falseTy :: List.nil) List.nil List.nil).isOk
+  let shapeFakeRej := !(checkIndShapePost stMidFake 1 kIFake (falseTy :: List.nil) List.nil List.nil).isOk
+  let omega : Export.Expr :=
+    let selfApp := Export.Expr.lam eType (.app (.bvar 0) (.bvar 0))
+    .app selfApp selfApp
+  let omegaDecl : Export.Decl :=
+    .inductive
+      ({ name := `Omega, levelParams := List.nil, type := omega, numParams := 0, numIndices := 0,
+         ctors := List.nil, numNested := 0, isUnsafe := false } :: List.nil)
+      List.nil List.nil
+  let omegaRej := !(checkRawDecls 20 (omegaDecl :: List.nil)).isOk
+  shapeTrueOk && shapeFakeRej && omegaRej
+#guard testRawShapePinAndFuel
 
 end Metalean.Checker.Value.Test
