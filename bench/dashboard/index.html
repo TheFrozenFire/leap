@@ -510,11 +510,12 @@ function render() {
       rows.push({ ...at({ ...r, time: r.commitTime || r.time }), values: { single: v },
         note: { single: pssNote(f.peakMemory, f.stockPeakMemory) } });
     }
-    lineChart(panel, rows, pssSeries, { ...ratio, label: `${name} peak memory` });
+    lineChart(panel, rows, pssSeries, { ...ratio, label: `${name} peak memory`, steps: stepsOf('memory', [key]) });
   }
   c = card(mem, 'Landing guard closures, leap ÷ stock', 'Peak memory (the build cgroup\'s anonymous memory and its processes\' file-backed and shared PSS at the instant their sum peaked) of the build of each project\'s guard modules with their imports, leap\'s over stock\'s; lower is leaner.');
   const gm = (r, k) => r.guards[k] && r.guards[k].peakMemory && r.guards[k].stockPeakMemory ? r.guards[k].peakMemory / r.guards[k].stockPeakMemory : null;
-  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key)])) })), PS, ratio);
+  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key)])) })), PS,
+    { ...ratio, steps: stepsOf('guardMemory', PS.map(s => s.key)) });
 
   // Kernel: the proof of leap-kernel (the kernel-proof branch, one point per commit it pointed at) and its speed.
   const kg = document.getElementById('kernel-grid'); kg.replaceChildren();
