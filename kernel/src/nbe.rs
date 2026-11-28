@@ -2627,13 +2627,7 @@ impl<'a> Engine<'a> {
                 self.s.insts.insert(key, v);
                 Ok(v)
             }
-            Val::LamType(domain, env, body) => {
-                // The argument was compared against this domain: weak head
-                // normalize a reducible one, so its normal form is recorded
-                // with the instantiation. The result is not needed here.
-                if self.view().reducible(domain) {
-                    self.whnf(domain)?;
-                }
+            Val::LamType(_, env, body) => {
                 let env = self.extend(env, a);
                 self.infer(false, env, body)
             }
@@ -3745,7 +3739,7 @@ impl<'a> Engine<'a> {
             if check {
                 let dom = self.pi_domain(pi)?;
                 let at = self.checked_type(a)?;
-                if !self.conv_types(dom, at)? || (dom != at && !self.conv_exposed_pis(dom, at)?) {
+                if !self.conv_types(dom, at)? {
                     let prefix_args: SmallVec<[V; 8]> =
                         SmallVec::from_slice(&self.s.spine_args[start..start + position + 1]);
                     let prefix = self.neutral_apply_slice(h, 0, &prefix_args);
@@ -4927,19 +4921,6 @@ impl<'a> Engine<'a> {
         Ok(sig)
     }
 
-    /// Two different domain codes that compared equal: where both weak-head
-    /// normalize to Π codes, those are compared too, so that a domain equal by
-    /// congruence also has its exposed Π comparison.
-    fn conv_exposed_pis(&mut self, dx: V, dy: V) -> Result<bool> {
-        let wx = self.whnf(dx)?;
-        let wy = self.whnf(dy)?;
-        if self.view().is_pi(wx) && self.view().is_pi(wy) {
-            self.conv(wx, wy)
-        } else {
-            Ok(true)
-        }
-    }
-
     fn conv_pis(&mut self, mut x: V, mut y: V) -> Result<bool> {
         let saved_d = self.d;
         let res = (|| -> Result<bool> {
@@ -4956,7 +4937,7 @@ impl<'a> Engine<'a> {
                 }
                 let dx = self.lam_domain(x)?;
                 let dy = self.lam_domain(y)?;
-                if dx != dy && (!self.conv(dx, dy)? || !self.conv_exposed_pis(dx, dy)?) {
+                if dx != dy && !self.conv(dx, dy)? {
                     return Ok(false);
                 }
                 let v = if self.binds_unused(x) && self.binds_unused(y) {
@@ -5005,7 +4986,7 @@ impl<'a> Engine<'a> {
                 }
                 let dx = self.lam_domain(x)?;
                 let dy = self.lam_domain(y)?;
-                if dx != dy && (!self.conv(dx, dy)? || !self.conv_exposed_pis(dx, dy)?) {
+                if dx != dy && !self.conv(dx, dy)? {
                     return Ok(false);
                 }
                 let v = self.fresh(self.d, dx);
