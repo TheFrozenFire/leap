@@ -20,8 +20,8 @@ unsafe fn phm_diff(old: Option<O>, new: O, eq: &impl Fn(O, O) -> bool, out: &mut
     super::phm::phm_diff::<Any, Any>(old.map(|o| unsafe { Ref::from_raw(o).cast() }), unsafe { Ref::from_raw(new).cast() }, &|a, b| eq(a.raw(), b.raw()), &mut changes, removed);
     out.extend(changes.into_iter().map(|(k, v, o)| (k.raw(), v.raw(), o.map(Ref::raw))));
 }
-unsafe fn phm_extension(old: O, new: O, eq: &impl Fn(O, O) -> bool, limit: usize, changes: &mut usize) -> bool {
-    super::phm::phm_extension::<Any, Any>(unsafe { Ref::from_raw(old).cast() }, unsafe { Ref::from_raw(new).cast() }, &|a, b| eq(a.raw(), b.raw()), limit, changes)
+unsafe fn phm_extension(old: O, new: O, eq: &impl Fn(O, O) -> bool, removable: &impl Fn(O) -> bool, limit: usize, changes: &mut usize) -> bool {
+    super::phm::phm_extension::<Any, Any>(unsafe { Ref::from_raw(old).cast() }, unsafe { Ref::from_raw(new).cast() }, &|a, b| eq(a.raw(), b.raw()), &|k| removable(k.raw()), limit, changes)
 }
 use super::{MetaHost, boundary, env, owned, state};
 use crate::core::Core;
@@ -356,19 +356,23 @@ fn bases<C: Core>(rt: &mut Rt<H<C>>, map: &str, env: O) -> R<Vec<(O, env::State)
     Ok(v)
 }
 
-/// The base whose persistent map at field `set` needs the fewest changes to reach `t`.
-/// A candidate must retain every key and ties follow the registry order, unless the state itself matches.
-fn closest(bases: &[(O, env::State)], t: O, set: usize, eq: &impl Fn(O, O) -> bool) -> Option<usize> {
+/// The base whose persistent map at field `set` needs the fewest changes to reach `t`. A candidate must retain every
+/// key but those `t` erased (its set at field `erased`: `SimpTheorems.erase` and `Simprocs.erase` take an erased name
+/// out of the names they keep), and ties follow the registry order, unless the state itself matches.
+fn closest(bases: &[(O, env::State)], t: O, set: usize, erased: usize, eq: &impl Fn(O, O) -> bool) -> Option<usize> {
     if let Some(i) = bases.iter().position(|(_, b)| b.0 == t) {
         return Some(i);
     }
+    let mut gone = Vec::new();
+    unsafe { phm_all(ctor_get(t, erased), &mut gone) };
+    let removable = |k: O| gone.iter().any(|&(g, _)| eq(g, k));
     let mut best = None;
     let mut limit = usize::MAX;
     let target = unsafe { ctor_get(t, set) };
     for (i, (_, base)) in bases.iter().enumerate() {
         let map = unsafe { ctor_get(base.0, set) };
         let mut changes = 0;
-        if !unsafe { phm_extension(map, target, eq, limit, &mut changes) } { continue; }
+        if !unsafe { phm_extension(map, target, eq, &removable, limit, &mut changes) } { continue; }
         if changes == 0 { return Some(i); }
         best = Some(i);
         limit = changes;
@@ -594,7 +598,8 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
     let mut term_origins = HeldOrigins(Vec::new());
     for i in 0..unsafe { array_size(thms) } {
         let t = unsafe { array_get(thms, i) };
-        let base = closest(&simp_bases, t, 2, &origin_eq);
+        // `SimpTheorems`: `lemmaNames` and `erased`.
+        let base = closest(&simp_bases, t, 2, 4, &origin_eq);
         let b = base.map(|j| simp_bases[j].1.0);
         if let Some(j) = base {
             let n = native_name(&mut rt.host, simp_bases[j].0);
@@ -782,7 +787,8 @@ pub struct SimprocsOf {
 /// Whether `sp` extends the default set in this environment's extension registry.
 fn default_simprocs(sp: O, sp_bases: &[(O, env::State)]) -> bool {
     let default_n = lean_rt::images::mk_name("simprocAttr");
-    let base = closest(sp_bases, sp, 2, &|x, y| unsafe { name_eq(Ref::from_raw(x), Ref::from_raw(y)) });
+    // `Simprocs`: `simprocNames` and `erased`.
+    let base = closest(sp_bases, sp, 2, 3, &|x, y| unsafe { name_eq(Ref::from_raw(x), Ref::from_raw(y)) });
     let default = base.is_some_and(|j| unsafe { name_eq(Ref::from_raw(sp_bases[j].0), Ref::from_raw(default_n)) });
     dec(default_n);
     default
@@ -1901,36 +1907,59 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
 
-    fn state(keys: &[usize]) -> O {
+    /// A persistent map node of `keys`, each to its key plus ten.
+    fn node(keys: &[usize]) -> O {
         unsafe {
             let ks = lean_rt::prims::array::mk_array(&keys.iter().map(|&k| bx(k)).collect::<Vec<_>>());
             let vs = lean_rt::prims::array::mk_array(&keys.iter().map(|&k| bx(k + 10)).collect::<Vec<_>>());
             let root = alloc_ctor(1, 2, 0);
             ctor_set(root, 0, ks);
             ctor_set(root, 1, vs);
-            let state = alloc_ctor(0, 3, 0);
+            root
+        }
+    }
+
+    /// A state whose names (field 2) are `keys` and whose erased names (field 3) are `erased`.
+    fn erasing(keys: &[usize], erased: &[usize]) -> O {
+        unsafe {
+            let state = alloc_ctor(0, 4, 0);
             ctor_set(state, 0, bx(0));
             ctor_set(state, 1, bx(0));
-            ctor_set(state, 2, root);
+            ctor_set(state, 2, node(keys));
+            ctor_set(state, 3, node(erased));
             state
         }
     }
+
+    fn state(keys: &[usize]) -> O { erasing(keys, &[]) }
 
     #[test]
     fn shared_simp_state_takes_precedence_over_an_earlier_equal_map() {
         let (a, b, t) = (state(&[1]), state(&[1]), state(&[1]));
         let bases = [(bx(0), env::State::retain(a)), (bx(1), env::State::retain(b))];
-        assert_eq!(closest(&bases, b, 2, &|x, y| x == y), Some(1));
-        assert_eq!(closest(&bases, t, 2, &|x, y| x == y), Some(0));
+        assert_eq!(closest(&bases, b, 2, 3, &|x, y| x == y), Some(1));
+        assert_eq!(closest(&bases, t, 2, 3, &|x, y| x == y), Some(0));
         for o in [a, b, t] { dec(o); }
+    }
+
+    #[test]
+    fn simp_base_may_lack_the_keys_the_set_erased() {
+        // `erase` takes a name out of the set's names: the base it was erased from still qualifies.
+        let (base, small) = (state(&[1, 2, 4, 6]), state(&[1]));
+        let bases = [(bx(0), env::State::retain(small)), (bx(1), env::State::retain(base))];
+        let t = erasing(&[1, 4, 5, 6], &[2]);
+        assert_eq!(closest(&bases, t, 2, 3, &|x, y| x == y), Some(1));
+        let kept = state(&[1, 4, 5, 6]);
+        assert_eq!(closest(&bases, kept, 2, 3, &|x, y| x == y), Some(0));
+        for o in [base, small, t, kept] { dec(o); }
     }
 
     #[test]
     fn simp_base_minimizes_additions_and_rejects_removed_keys() {
         let (a, b, c, t) = (state(&[1]), state(&[1, 2]), state(&[9]), state(&[1, 2, 3]));
         let bases = [(bx(0), env::State::retain(a)), (bx(1), env::State::retain(c)), (bx(2), env::State::retain(b))];
-        assert_eq!(closest(&bases, t, 2, &|x, y| x == y), Some(2));
-        assert_eq!(closest(&[(bx(0), env::State::retain(c))], t, 2, &|x, y| x == y), None);
+        assert_eq!(closest(&bases, t, 2, 3, &|x, y| x == y), Some(2));
+        assert_eq!(closest(&[(bx(0), env::State::retain(c))], t, 2, 3, &|x, y| x == y), None);
         for o in [a, b, c, t] { dec(o); }
     }
 
