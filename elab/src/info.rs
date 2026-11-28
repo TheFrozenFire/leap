@@ -397,6 +397,7 @@ pub struct CoeInfo {
 }
 
 /// A simp theorem as the data is read.
+#[derive(PartialEq)]
 pub struct SimpThm {
     /// The declaration the theorem comes from (what `-x` erases).
     pub origin: Name,
@@ -637,6 +638,18 @@ pub struct SetThm {
     /// The module that added it.
     pub module: u32,
 }
+
+/// A theorem's addition to a set's state: the state before, the mapped set it extends, the theorem and the state
+/// after.
+struct SimpAdd {
+    from: crate::shared::Shared<SimpSet>,
+    flat: Option<usize>,
+    thm: SimpThm,
+    to: crate::shared::Shared<SimpSet>,
+}
+
+/// The theorem additions [`Info::simp_adds`] keeps.
+const SIMP_ADDS: usize = 4;
 
 /// A simp set read in place from `simp.bin`: the log a [`SimpSet`] keeps, written flat.
 #[derive(Clone, Copy)]
@@ -1155,6 +1168,11 @@ pub struct Info {
     simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
     #[serde(skip)]
     saved_simp: crate::shared::Shared<Vec<SavedSimpSet>>,
+    /// The latest theorem additions to the simp sets of `simp_data`, shared by the clones of this state: Lean code's
+    /// environment that native runs enter again and again (`overlay::enter`) adds the same theorems to the same state
+    /// of a set each time, which then takes the state the first addition made instead of a copy of the set.
+    #[serde(skip)]
+    simp_adds: std::rc::Rc<std::cell::RefCell<Vec<SimpAdd>>>,
     pub simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     pub red: Reducibility,
     pub instances: crate::shared::AppendVec<InstEntry>,

@@ -166,6 +166,31 @@ impl Info {
         apply(self.simp_data.entry(name).or_default(), entry);
     }
 
+    /// Add `thm` to simp set `name` (mapped as `flat`). An addition at module level to a state of the set that an earlier
+    /// one made the same addition to takes the state that one made ([`Info::simp_adds`]).
+    fn add_simp_thm(&mut self, name: Name, depth: Option<usize>, flat: Option<FlatSet>, thm: SimpThm) {
+        let module_level = depth.is_none() && !self.saved_simp.iter().any(|s| s.name == name);
+        let flat_id = flat.map(|f| f.thms.as_ptr() as usize);
+        let from = self.simp_data.get(&name).filter(|_| module_level).cloned();
+        if let Some(from) = &from {
+            let made = self.simp_adds.borrow().iter()
+                .find(|a| crate::shared::Shared::ptr_eq(&a.from, from) && a.flat == flat_id && a.thm == thm)
+                .map(|a| a.to.clone());
+            if let Some(to) = made {
+                self.simp_data.insert(name, to);
+                return;
+            }
+        }
+        let added = from.as_ref().map(|_| thm.clone());
+        self.update_simp_set(name, depth, thm, |s, thm| s.add_thm(flat, thm));
+        if let (Some(from), Some(thm)) = (from, added) {
+            let to = self.simp_data[&name].clone();
+            let mut adds = self.simp_adds.borrow_mut();
+            if adds.len() == SIMP_ADDS { adds.remove(0); }
+            adds.push(SimpAdd { from, flat: flat_id, thm, to });
+        }
+    }
+
     pub fn leave_local_simp_scope(&mut self, depth: usize) {
         while self.saved_simp.last().is_some_and(|s| s.depth >= depth) {
             let saved = self.saved_simp.pop().expect("a saved simp scope");
@@ -236,7 +261,7 @@ impl Info {
                     keys: keys(names, &mut self.big_lits, ks), module,
                 };
                 let flat = self.simp_sets.get(set).copied();
-                self.update_simp_set(*set, local_depth, thm, |s, thm| s.add_thm(flat, thm));
+                self.add_simp_thm(*set, local_depth, flat, thm);
             }
             Record::SimpUnfold { set, unfold, scope } => {
                 // Lean's `addDeclToUnfoldCore`, resolved by `SimpSetView::unfold`.
@@ -656,6 +681,38 @@ mod tests {
         assert_eq!(leaf(&info, set, &keys, &sees), vec![20, 40]);
     }
 
+    /// An environment entered again (a saved state, an addition, back to the saved state) adds the same theorem to the
+    /// same state of the set: the second time takes the state the first made, which has what a fresh addition has.
+    #[test]
+    fn repeated_addition_to_a_saved_state_takes_the_state_it_made() {
+        let mut info = Info::default();
+        let set = Name(5);
+        let keys = vec![Key::Star];
+        info.add_simp_thm(set, None, None, thm(keys.clone(), true, 10));
+        let saved = info.clone();
+        let mut second = thm(keys.clone(), true, 20);
+        second.proof = Name(6);
+        info.add_simp_thm(set, None, None, second.clone());
+        let made = info.simp_data[&set].clone();
+        info.restore(saved.clone());
+        info.add_simp_thm(set, None, None, second.clone());
+        assert!(crate::shared::Shared::ptr_eq(&info.simp_data[&set], &made));
+        let sees = Sees(vec![0]);
+        let mut fresh = saved.clone();
+        fresh.simp_adds = Default::default();
+        fresh.add_simp_thm(set, None, None, second.clone());
+        assert_eq!(leaf(&info, set, &keys, &sees), leaf(&fresh, set, &keys, &sees));
+        // Another theorem, or an addition in a local scope, is made anew.
+        info.restore(saved.clone());
+        info.add_simp_thm(set, None, None, thm(keys.clone(), true, 30));
+        assert!(!crate::shared::Shared::ptr_eq(&info.simp_data[&set], &made));
+        info.restore(saved);
+        info.add_simp_thm(set, Some(1), None, second);
+        assert!(!crate::shared::Shared::ptr_eq(&info.simp_data[&set], &made));
+        info.leave_local_simp_scope(1);
+        assert_eq!(leaf(&info, set, &keys, &sees), vec![10]);
+    }
+
     #[test]
     fn unfold_entries_resolve_by_visibility_and_erasure() {
         let mut info = Info::default();
@@ -688,6 +745,7 @@ impl Clone for Info {
             simp_sets: self.simp_sets.clone(),
             simp_data: self.simp_data.clone(),
             saved_simp: self.saved_simp.clone(),
+            simp_adds: self.simp_adds.clone(),
             simprocs: self.simprocs.clone(),
             red: self.red.clone(),
             instances: self.instances.clone(),
