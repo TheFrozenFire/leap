@@ -4653,7 +4653,13 @@ impl<C: Core> Elab<C> {
             return self.mk_simp_theorems_from_const(c, post, inv, prio);
         }
         let mut out = Vec::new();
-        for (p, _) in self.preprocess(h, inv, false)? {
+        // `withConfigWithKey config`: the statements come from `ctx`'s index configuration, which unfolds a let-variable
+        // only with `zetaDelta` or when the arguments name it, so that a hypothesis `p x` about a let-bound `p` rewrites
+        // the occurrences of `p x`.
+        let delta = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, ctx.index_zeta_set.clone());
+        let preprocessed = self.preprocess(h, inv, false);
+        self.m.exit_zeta_delta(delta);
+        for (p, _) in preprocessed? {
             let Some((keys, perm)) = self.thm_keys(p, ctx.cfg, ctx.index_zeta_set.clone())? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
             let keys = no_index_at_args(&keys);
