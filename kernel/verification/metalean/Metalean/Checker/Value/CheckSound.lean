@@ -425,7 +425,9 @@ theorem checkDecl_axiom_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : 
     {kE₀ kE₁ : KEnv} {ka : KAccel} {ty : KExpr}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀)
     (h : checkDecl fuel kE₀ (.«axiom» nlevels ty) ka = some kE₁) :
-    ∃ (ty' : Expr ζ₀ nlevels 0),
+    ∃ (ty' : Expr ζ₀ nlevels 0) (u : Level nlevels),
+      KExpr.Denotes E₀ nlevels 0 ty ty' ∧
+      (E₀[.nil] ⊢ ty' : .sort u) ∧
       EntryWF E₀ (.«axiom» ty') ∧
       EnvWF (E₀.snoc (.«axiom» ty')) ∧
       KEnv.Denotes kE₁ (E₀.snoc (.«axiom» ty')) ∧
@@ -452,7 +454,7 @@ theorem checkDecl_axiom_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : 
         cases hrT with | sort hru =>
         have htySort : E₀[.nil] ⊢ ty' : .sort _ := (TypeEq.ofDefEq (hdefT _ hTsort)).conv hty'Ty
         have hent : EntryWF E₀ (.«axiom» ty') := .«axiom» ⟨_, htySort⟩
-        refine ⟨ty', hent, .snoc hE₀ hent, hkE₀.snoc ?_, rfl⟩
+        refine ⟨ty', _, hdty', htySort, hent, .snoc hE₀ hent, hkE₀.snoc ?_, rfl⟩
         have hlu : (ζ₀.snoc (.const .«axiom» nlevels)).lookup kE₀.size = some ⟨.const .«axiom» nlevels, .here⟩ := by
           rw [hkE₀.size]; exact sigs_lookup_snoc_self ζ₀ _
         exact .«axiom» hlu (by simpa [Env.get, Entry.constType, Entry.map, Env.Prefix.sigs] using hdty'.map (.step .refl))
@@ -521,7 +523,11 @@ theorem checkDecl_def_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : Na
     {kE₀ kE₁ : KEnv} {ka : KAccel} {ty val : KExpr}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀)
     (h : checkDecl fuel kE₀ (.«def» nlevels ty val) ka = some kE₁) :
-    ∃ (ty' val' : Expr ζ₀ nlevels 0),
+    ∃ (ty' val' : Expr ζ₀ nlevels 0) (u : Level nlevels),
+      KExpr.Denotes E₀ nlevels 0 ty ty' ∧
+      KExpr.Denotes E₀ nlevels 0 val val' ∧
+      (E₀[.nil] ⊢ ty' : .sort u) ∧
+      (E₀[.nil] ⊢ val' : ty') ∧
       EntryWF E₀ (.«def» ty' val') ∧
       EnvWF (E₀.snoc (.«def» ty' val')) ∧
       KEnv.Denotes kE₁ (E₀.snoc (.«def» ty' val')) ∧
@@ -532,7 +538,7 @@ theorem checkDecl_def_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : Na
   simp only [Option.some.injEq] at h; subst h
   obtain ⟨ty', val', u, hdty', hdval', htySort, _, hvalTy⟩ := checkConstDecl_sound hE₀ hkE₀ hka hchk
   have hent : EntryWF E₀ (.«def» ty' val') := .«def» ⟨u, htySort⟩ hvalTy
-  refine ⟨ty', val', hent, .snoc hE₀ hent, hkE₀.snoc ?_, rfl⟩
+  refine ⟨ty', val', u, hdty', hdval', htySort, hvalTy, hent, .snoc hE₀ hent, hkE₀.snoc ?_, rfl⟩
   have hlu : (ζ₀.snoc (.const .«def» nlevels)).lookup kE₀.size = some ⟨.const .«def» nlevels, .here⟩ := by
     rw [hkE₀.size]; exact sigs_lookup_snoc_self ζ₀ _
   exact .«def» hlu
@@ -574,7 +580,11 @@ theorem checkDecl_opaque_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels :
     {kE₀ kE₁ : KEnv} {ka : KAccel} {ty val : KExpr}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀)
     (h : checkDecl fuel kE₀ (.«opaque» nlevels ty val) ka = some kE₁) :
-    ∃ (ty' : Expr ζ₀ nlevels 0),
+    ∃ (ty' val' : Expr ζ₀ nlevels 0) (u : Level nlevels),
+      KExpr.Denotes E₀ nlevels 0 ty ty' ∧
+      KExpr.Denotes E₀ nlevels 0 val val' ∧
+      (E₀[.nil] ⊢ ty' : .sort u) ∧
+      (E₀[.nil] ⊢ val' : ty') ∧
       EntryWF E₀ (.«opaque» ty') ∧
       EnvWF (E₀.snoc (.«opaque» ty')) ∧
       KEnv.Denotes kE₁ (E₀.snoc (.«opaque» ty')) ∧
@@ -583,9 +593,9 @@ theorem checkDecl_opaque_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels :
   split at h; swap; · cases h
   rename_i hchk
   simp only [Option.some.injEq] at h; subst h
-  obtain ⟨ty', val', u, hdty', _, htySort, _, hvalTy⟩ := checkConstDecl_sound hE₀ hkE₀ hka hchk
+  obtain ⟨ty', val', u, hdty', hdval', htySort, _, hvalTy⟩ := checkConstDecl_sound hE₀ hkE₀ hka hchk
   have hent : EntryWF E₀ (.«opaque» ty') := .«opaque» hvalTy ⟨u, htySort⟩
-  refine ⟨ty', hent, .snoc hE₀ hent, hkE₀.snoc ?_, rfl⟩
+  refine ⟨ty', val', u, hdty', hdval', htySort, hvalTy, hent, .snoc hE₀ hent, hkE₀.snoc ?_, rfl⟩
   have hlu : (ζ₀.snoc (.const .«opaque» nlevels)).lookup kE₀.size = some ⟨.const .«opaque» nlevels, .here⟩ := by
     rw [hkE₀.size]; exact sigs_lookup_snoc_self ζ₀ _
   exact .«opaque» hlu (by simpa [Env.get, Entry.constType, Entry.map, Env.Prefix.sigs] using hdty'.map (.step .refl))
@@ -4399,16 +4409,16 @@ theorem checkDecl_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {
       (KEnvAdmissible kE₀ E₀ → KEnvAdmissible kE₁ (E₀.snoc entry)) := by
   cases d with
   | «axiom» nlevels ty =>
-    obtain ⟨t', hent, hwf, hden, hpush⟩ := checkDecl_axiom_sound hE₀ hkE₀ hka h
+    obtain ⟨t', _, _, _, hent, hwf, hden, hpush⟩ := checkDecl_axiom_sound hE₀ hkE₀ hka h
     exact ⟨_, _, _, hpush, ⟨rfl, rfl⟩, hent, hwf, hden, fun ha => hpush ▸ .snoc_small ha trivial⟩
   | «def» nlevels ty val =>
-    obtain ⟨t', v', hent, hwf, hden, hpush⟩ := checkDecl_def_sound hE₀ hkE₀ hka h
+    obtain ⟨t', v', _, _, _, _, _, hent, hwf, hden, hpush⟩ := checkDecl_def_sound hE₀ hkE₀ hka h
     exact ⟨_, _, _, hpush, ⟨rfl, rfl, rfl⟩, hent, hwf, hden, fun ha => hpush ▸ .snoc_small ha trivial⟩
   | «theorem» nlevels ty val =>
     obtain ⟨t', _, _, _, _, _, hent, hwf, hden, hpush⟩ := checkDecl_theorem_sound hE₀ hkE₀ hka h
     exact ⟨_, _, _, hpush, ⟨rfl, rfl⟩, hent, hwf, hden, fun ha => hpush ▸ .snoc_small ha trivial⟩
   | «opaque» nlevels ty val =>
-    obtain ⟨t', hent, hwf, hden, hpush⟩ := checkDecl_opaque_sound hE₀ hkE₀ hka h
+    obtain ⟨t', _, _, _, _, _, _, hent, hwf, hden, hpush⟩ := checkDecl_opaque_sound hE₀ hkE₀ hka h
     exact ⟨_, _, _, hpush, ⟨rfl, rfl⟩, hent, hwf, hden, fun ha => hpush ▸ .snoc_small ha trivial⟩
   | quot eqPos =>
     obtain ⟨ηeq, hent, hwf, hden, hpush⟩ := checkDecl_quot_sound hE₀ hkE₀ h
@@ -4450,13 +4460,13 @@ theorem checkDeclSmall_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KE
   cases d with
   | «axiom» _ _ => simp [checkDeclSmall] at h
   | «def» nlevels ty val =>
-    obtain ⟨t', v', hent, hwf, hden, _⟩ := checkDecl_def_sound hE₀ hkE₀ hka h
+    obtain ⟨t', v', _, _, _, _, _, hent, hwf, hden, _⟩ := checkDecl_def_sound hE₀ hkE₀ hka h
     exact ⟨_, _, hent, nofun, trivial, hwf, hden⟩
   | «theorem» nlevels ty val =>
     obtain ⟨t', _, _, _, _, _, hent, hwf, hden, _⟩ := checkDecl_theorem_sound hE₀ hkE₀ hka h
     exact ⟨_, _, hent, nofun, trivial, hwf, hden⟩
   | «opaque» nlevels ty val =>
-    obtain ⟨t', hent, hwf, hden, _⟩ := checkDecl_opaque_sound hE₀ hkE₀ hka h
+    obtain ⟨t', _, _, _, _, _, _, hent, hwf, hden, _⟩ := checkDecl_opaque_sound hE₀ hkE₀ hka h
     exact ⟨_, _, hent, nofun, trivial, hwf, hden⟩
   | quot eqPos =>
     obtain ⟨ηeq, hent, hwf, hden, _⟩ := checkDecl_quot_sound (fuel := fuel) (ka := ka) hE₀ hkE₀ h
