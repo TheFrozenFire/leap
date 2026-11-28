@@ -3317,7 +3317,11 @@ unsafe def addedRecords {α} (recent held : Array RecordEntry) (ext : Name) (e�
   let sorted (rs : Array (String × Array RecordEntry)) := (rs.map (·.1)).qsort (· < ·)
   unless e₀.size ≥ n && sorted (← records (e₀.top n)) == sorted (← records recent) do
     throw <| IO.userError s!"meta layer: extension {ext}'s entries in the environment a frame began with do not end with those of the records logged since its command began"
+  -- An environment Lean code went back to, from before some of the records were logged, holds those of them its
+  -- entries have.
+  let entries := (← records (e.top e.size)).map (·.1)
   for (r, _) in ← records held do
+    unless entries.contains r do continue
     let some i := out.findIdx? (·.1 == r)
       | throw <| IO.userError s!"meta layer: extension {ext}'s entries in a frame's environment lack a record it holds: {r}"
     out := out.eraseIdx! i
