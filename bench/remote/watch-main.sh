@@ -91,7 +91,7 @@ leap_set() {
 }
 
 main() {
-  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err mismatch why inputs_said= yield yield_said=
+  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err mismatch why inputs_said=
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
@@ -140,18 +140,9 @@ main() {
     runs=$(grep -lxF "$head" "$v"/*/revision 2>/dev/null | wc -l)
     boards=$(for r in $(grep -lxF "$head" "$v"/*/revision 2>/dev/null); do [ -e "$(dirname "$r")/passes.txt" ] && echo x; done | wc -l)
     # Keep the generation alive until the lane pins it. Checks must precede creation of a run.
-    # The validation VMs serve the other lanes' shared, worker and worker-xl jobs (the daily Lean tests, the dependency
-    # run's parts) between validations, and a waiting validation's leases go ahead of theirs; only a bisection
-    # (validate-bisect-SHORT, which leases its probes one after another) goes ahead of the next validation, whole.
-    yield=
-    ! systemctl --user list-units --state=active --plain --no-legend 'validate-bisect-*' | grep -q . || yield=bisection
-    if [ -n "$yield" ]; then
-      [ "$yield_said" = "$yield" ] || echo "not starting a validation while a $yield job waits for a VM"
-      yield_said=$yield
-    else
-      yield_said=
-    fi
-    if [ "$boards" = 0 ] && [ "$runs" -lt 3 ] && [ "$running" -lt 1 ] && [ -z "$yield" ] && shared_pin; then
+    # The validation VMs serve the other lanes' shared jobs between validations, and a waiting validation's leases go
+    # ahead of theirs; a bisection (validate-bisect-SHORT) runs beside the next validation, its probes on the worker VMs.
+    if [ "$boards" = 0 ] && [ "$runs" -lt 3 ] && [ "$running" -lt 1 ] && shared_pin; then
       if ! mismatch=$(shared_validation_check "$head" 2>&1); then
         why="waits for a matching shared generation"
         if shared_regenerating; then why="$why while a regeneration runs"; fi
