@@ -197,8 +197,7 @@ impl Objects {
         self.clear_memo();
         if self.published.nodes.len() >= self.published.live_after_sweep.saturating_mul(2).max(4096) {
             self.handoff_pure.retain(|s| unsafe {
-                ref_count(s.0) == 0 || !self.published.nodes.contains(&s.0)
-                    || !matches!(ref_count(s.0), 2 | -2)
+                ref_count(s.0) == 0 || !matches!(ref_count(s.0), 2 | -2)
             });
         }
         self.published.collect_grown(&mut self.persistent);
