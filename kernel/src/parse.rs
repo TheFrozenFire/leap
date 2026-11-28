@@ -712,9 +712,22 @@ impl Input {
         Some(len)
     }
     /// Fast byte-level parser for expression/name lines with arbitrary (possibly
-    /// sparse) `u64` export indices, used when loading pinned native arithmetic
-    /// references. Falls back to `None` on any unrecognized or escaped record.
-    pub(crate) fn fast_sparse_line(&mut self, rest: &[u8]) -> Option<usize> {
+    /// sparse) `u64` export indices, **valid only for the embedded
+    /// `nat_reference/*.ndjson` streams** loaded by `native::Reference::load`
+    /// (verified bit-for-bit against the pinned images by `nat_reference::image_tests`).
+    ///
+    /// Unlike the general reader, this helper skips `read_name_part` (reserved copy
+    /// component screening), skips `visible_constant` (module view remapping), and
+    /// appends compound nodes without structural deduplication. Do not call it on
+    /// untrusted exports or inputs with a module view, transaction, or declarations.
+    pub(crate) fn fast_native_reference_line(&mut self, rest: &[u8]) -> Option<usize> {
+        assert!(
+            self.views.is_empty()
+                && self.transaction.is_none()
+                && self.jobs.is_empty()
+                && self.count == 0,
+            "fast_native_reference_line is only valid for embedded native reference streams"
+        );
         let mut c = Exact::new(rest);
         let len = match rest.get(2)? {
             b'a' => {

@@ -6637,10 +6637,12 @@ mod tests {
         let env_map = Environment::new();
         let prop = t.node(Node::Sort(0));
         let b0 = t.node(Node::Bound(0));
+        let b32 = t.node(Node::Bound(32));
         let b64 = t.node(Node::Bound(64));
         let b130 = t.node(Node::Bound(130));
         let b150 = t.node(Node::Bound(150));
         let app_64 = t.node(Node::App(b0, b64));
+        let app_32_64 = t.node(Node::App(b32, b64));
         let app_130 = t.node(Node::App(b0, b130));
         let app_150 = t.node(Node::App(b0, b150));
         t.freeze();
@@ -6655,22 +6657,50 @@ mod tests {
             e = en.extend(e, v);
         }
         // Depth 140 collapsed at 64 and 128 into DENSE_FRAMEs.
+        let mut dense_64 = ROOT;
+        for &v in &vals[..64] {
+            dense_64 = en.extend(dense_64, v);
+        }
+        assert!(is_dense_frame(en.s.envs[dense_64.0 as usize].frame_start));
         for i in 0..140u32 {
             let expected = vals[(139 - i) as usize];
             assert_eq!(en.view().lookup(e, i).ok(), Some(expected));
         }
         assert!(en.view().lookup(e, 140).is_err());
+        // `prune` / `collect_values_slice` over a dense frame preserves exact values and drops absent bits.
+        let mask = (1u64 << 0) | (1u64 << 3) | (1u64 << 63);
+        let pruned_dense = en.prune(dense_64, mask).ok().unwrap();
+        assert_eq!(en.view().lookup(pruned_dense, 0).ok(), Some(vals[63]));
+        assert_eq!(en.view().lookup(pruned_dense, 3).ok(), Some(vals[60]));
+        assert_eq!(en.view().lookup(pruned_dense, 63).ok(), Some(vals[0]));
+        assert!(en.view().lookup(pruned_dense, 1).is_err());
+        assert!(en.view().lookup(pruned_dense, 32).is_err());
         // `complete_env` and `fast_key_env` accept in-bounds complete envs and reject loose vars.
         assert!(en.complete_env(e).is_ok());
         assert_eq!(en.fast_key_env(e, app_130).ok(), Some(e));
         assert!(en.fast_key_env(e, app_150).is_err());
-        // On a pruned (non-complete) env, `fast_key_env` must delegate to `sparse_key`
-        // and reject absent variables.
+        // `sparse_key` reads exact values through dense frames; on the resulting non-complete
+        // pruned env (`len == 65`), `fast_key_env` delegates to `sparse_key` and rejects both
+        // an in-bounds absent variable (`b32` with `loose == 65 <= len`) and a loose variable.
         let pruned = en.sparse_key(e, app_64).ok().unwrap();
+        assert_eq!(en.view().lookup(pruned, 0).ok(), Some(vals[139]));
+        assert_eq!(en.view().lookup(pruned, 64).ok(), Some(vals[75]));
+        assert!(en.view().lookup(pruned, 32).is_err());
         assert_eq!(en.fast_key_env(pruned, app_64).ok(), Some(pruned));
+        assert!(en.fast_key_env(pruned, app_32_64).is_err());
         assert!(en.fast_key_env(pruned, app_130).is_err());
-        // `closed` inspects values inside a dense frame (e.g. a rigid Var).
+        // `ReductionCheckpoint` capture/restore validates dense frames via `assert_reduction_roots`.
         let pv = en.eval(ROOT, prop).ok().unwrap();
+        let cp = reduction::ReductionCheckpoint::new(&en);
+        let mut extra = e;
+        for _ in 0..70 {
+            extra = en.extend(extra, pv);
+        }
+        assert!(en.view().lookup(extra, 65).is_ok());
+        cp.restore(&mut en, pv, pv);
+        assert_eq!(en.view().lookup(e, 139).ok(), Some(vals[0]));
+        assert_eq!(en.view().lookup(dense_64, 63).ok(), Some(vals[0]));
+        // `closed` inspects values inside a dense frame (e.g. a rigid Var).
         let rigid_closed = en.under(pv, |en, x| {
             let mut de = ROOT;
             for i in 0..70u32 {
@@ -6733,8 +6763,16 @@ mod tests {
         // Closed-body redex: `(fun x : Prop => x) A : Prop`
         let id_lam = t.node(Node::Lam(prop, b0));
         let closed_redex = t.node(Node::App(id_lam, a_const));
-        // Bad-argument redex: `(fun x : Prop => x) Prop` must fail with Mismatch
+        // Ill-typed argument: `(fun x : Prop => x) Prop` must fail
         let bad_arg_redex = t.node(Node::App(id_lam, prop));
+        // Ill-typed domain: `(fun x : (A A) => x) A` (domain is ill-typed, not a Sort) must fail
+        let bad_dom_app = t.node(Node::App(a_const, a_const));
+        let bad_dom_lam = t.node(Node::Lam(bad_dom_app, b0));
+        let bad_dom_redex = t.node(Node::App(bad_dom_lam, a_const));
+        // Ill-typed body: `(fun x : Prop => A x) A` (A : Prop is not a function) must fail
+        let bad_body_app = t.node(Node::App(a_const, b0));
+        let bad_body_lam = t.node(Node::Lam(prop, bad_body_app));
+        let bad_body_redex = t.node(Node::App(bad_body_lam, a_const));
         // Dependent-body redex: `(fun x : Prop => f x) A : P A` (non-closed `bt = P x`)
         let f_b0 = t.node(Node::App(f_const, b0));
         let dep_lam = t.node(Node::Lam(prop, f_b0));
@@ -6746,8 +6784,202 @@ mod tests {
         let pv = en.eval(ROOT, prop).ok().unwrap();
         assert_eq!(en.conv_types(t_closed, pv).ok(), Some(true));
         assert!(en.infer(true, ROOT, bad_arg_redex).is_err());
+        assert!(en.infer(true, ROOT, bad_dom_redex).is_err());
+        assert!(en.infer(true, ROOT, bad_body_redex).is_err());
         let t_dep = en.infer(true, ROOT, dep_redex).ok().unwrap();
         let exp_v = en.eval(ROOT, expected_dep_ty).ok().unwrap();
         assert_eq!(en.conv_types(t_dep, exp_v).ok(), Some(true));
+    }
+
+    #[test]
+    fn direct_beta_redex_accepts_convertible_stuck_acc_family_with_closed_body_type() {
+        use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature};
+        let mut i = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        let u0 = i.level(Univ::Zero);
+        let u1 = i.level(Univ::Succ(u0));
+        let u2 = i.level(Univ::Succ(u1));
+        let prop = i.node(Node::Sort(u0));
+        let type0 = i.node(Node::Sort(u1));
+        let type1 = i.node(Node::Sort(u2));
+        let b0 = i.node(Node::Bound(0));
+        let b1 = i.node(Node::Bound(1));
+        let b2 = i.node(Node::Bound(2));
+        // N : Type 0, n : N
+        let nat_n = i.str_name(0, "N");
+        i.declare(Declaration::Axiom {
+            signature: Signature { name: nat_n, params: vec![], ty: type0 },
+            unsafe_: false,
+        })
+        .unwrap();
+        let nat_e = i.node(Node::Const(nat_n, universe_args(&[])));
+        let n_name = i.str_name(0, "n");
+        i.declare(Declaration::Axiom {
+            signature: Signature { name: n_name, params: vec![], ty: nat_e },
+            unsafe_: false,
+        })
+        .unwrap();
+        let n_e = i.node(Node::Const(n_name, universe_args(&[])));
+        // R : Nat → Nat → Prop
+        let r_name = i.str_name(0, "R");
+        let r_ty = {
+            let t = i.node(Node::Pi(nat_e, prop));
+            i.node(Node::Pi(nat_e, t))
+        };
+        i.declare(Declaration::Axiom {
+            signature: Signature { name: r_name, params: vec![], ty: r_ty },
+            unsafe_: false,
+        })
+        .unwrap();
+        let r_e = i.node(Node::Const(r_name, universe_args(&[])));
+        // Acc : Nat → Prop with | intro (x : Nat) (f : ∀ y, R y x → Acc y) : Acc x
+        let acc_n = i.str_name(0, "Acc");
+        let intro_n = i.str_name(acc_n, "intro");
+        let acc_e = i.node(Node::Const(acc_n, universe_args(&[])));
+        let acc_ty = i.node(Node::Pi(nat_e, prop));
+        let intro_ty = {
+            // under x=b0: (f : (y : Nat) → R y x → Acc y) → Acc x
+            let ryx = {
+                let t = i.node(Node::App(r_e, b0));
+                i.node(Node::App(t, b1))
+            };
+            let acc_y = i.node(Node::App(acc_e, b1));
+            let f_inner = i.node(Node::Pi(ryx, acc_y));
+            let f_ty = i.node(Node::Pi(nat_e, f_inner));
+            let ret = i.node(Node::App(acc_e, b1));
+            let t = i.node(Node::Pi(f_ty, ret));
+            i.node(Node::Pi(nat_e, t))
+        };
+        i.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature { name: acc_n, params: vec![], ty: acc_ty },
+                indices: 1,
+                constructors: vec![Constructor {
+                    signature: Signature { name: intro_n, params: vec![], ty: intro_ty },
+                    fields: 2,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        }))
+        .unwrap();
+        i.flush().unwrap();
+        // C (a : Nat) (h : Acc a) : Type 0 := Acc.rec.{1} (fun _ _ => Type 0) (fun _ _ _ => Nat → Nat) a h
+        let c_name = i.str_name(0, "C");
+        let acc_rec_n = i.str_name(acc_n, "rec");
+        let acc_rec = i.node(Node::Const(acc_rec_n, universe_args(&[u2])));
+        let nat_to_nat = i.node(Node::Pi(nat_e, nat_e));
+        let c_ty = {
+            let acc_a = i.node(Node::App(acc_e, b0));
+            let t = i.node(Node::Pi(acc_a, type0));
+            i.node(Node::Pi(nat_e, t))
+        };
+        let c_val = {
+            let acc_a = i.node(Node::App(acc_e, b0));
+            let m1 = i.node(Node::Lam(acc_a, type0));
+            let motive = i.node(Node::Lam(nat_e, m1));
+            // minor : (x : Nat) → (f : (y : Nat) → R y x → Acc y) → ((y : Nat) → R y x → Type 0) → Type 0
+            let ryx = {
+                let t = i.node(Node::App(r_e, b0));
+                i.node(Node::App(t, b1))
+            };
+            let acc_y = i.node(Node::App(acc_e, b1));
+            let f_ty = {
+                let t = i.node(Node::Pi(ryx, acc_y));
+                i.node(Node::Pi(nat_e, t))
+            };
+            let ih_ty = {
+                // under x=b1, f=b0, y=b0 -> x=b2
+                let ryx2 = {
+                    let t = i.node(Node::App(r_e, b0));
+                    i.node(Node::App(t, b2))
+                };
+                let t = i.node(Node::Pi(ryx2, type0));
+                i.node(Node::Pi(nat_e, t))
+            };
+            let l1 = i.node(Node::Lam(ih_ty, nat_to_nat));
+            let l2 = i.node(Node::Lam(f_ty, l1));
+            let minor = i.node(Node::Lam(nat_e, l2));
+            let a1 = i.node(Node::App(acc_rec, motive));
+            let a2 = i.node(Node::App(a1, minor));
+            let a3 = i.node(Node::App(a2, b1));
+            let body = i.node(Node::App(a3, b0));
+            let l_h = i.node(Node::Lam(acc_a, body));
+            i.node(Node::Lam(nat_e, l_h))
+        };
+        i.declare(Declaration::Definition {
+            signature: Signature { name: c_name, params: vec![], ty: c_ty },
+            value: c_val,
+            hints: Hints::Regular(1),
+            safety: Safety::Safe,
+        })
+        .unwrap();
+        let c_e = i.node(Node::Const(c_name, universe_args(&[])));
+        let intro_e = i.node(Node::Const(intro_n, universe_args(&[])));
+        // Axioms: x : Nat, f : (y : Nat) → R y x → Acc y, h : Acc x, z : C x h
+        let x_name = i.str_name(0, "x");
+        i.declare(Declaration::Axiom {
+            signature: Signature { name: x_name, params: vec![], ty: nat_e },
+            unsafe_: false,
+        })
+        .unwrap();
+        let x_e = i.node(Node::Const(x_name, universe_args(&[])));
+        let f_name = i.str_name(0, "f");
+        let f_ax_ty = {
+            let ryx = {
+                let t = i.node(Node::App(r_e, b0));
+                i.node(Node::App(t, x_e))
+            };
+            let acc_y = i.node(Node::App(acc_e, b1));
+            let t = i.node(Node::Pi(ryx, acc_y));
+            i.node(Node::Pi(nat_e, t))
+        };
+        i.declare(Declaration::Axiom {
+            signature: Signature { name: f_name, params: vec![], ty: f_ax_ty },
+            unsafe_: false,
+        })
+        .unwrap();
+        let f_e = i.node(Node::Const(f_name, universe_args(&[])));
+        let h_name = i.str_name(0, "h");
+        let acc_x = i.node(Node::App(acc_e, x_e));
+        i.declare(Declaration::Axiom {
+            signature: Signature { name: h_name, params: vec![], ty: acc_x },
+            unsafe_: false,
+        })
+        .unwrap();
+        let h_e = i.node(Node::Const(h_name, universe_args(&[])));
+        let z_name = i.str_name(0, "z");
+        let c_x_h = {
+            let t = i.node(Node::App(c_e, x_e));
+            i.node(Node::App(t, h_e))
+        };
+        i.declare(Declaration::Axiom {
+            signature: Signature { name: z_name, params: vec![], ty: c_x_h },
+            unsafe_: false,
+        })
+        .unwrap();
+        let z_e = i.node(Node::Const(z_name, universe_args(&[])));
+        let _ = type1;
+        // Definition `ok : Nat := (fun y : C x (Acc.intro x f) => y n) z`
+        let intro_xf = {
+            let t = i.node(Node::App(intro_e, x_e));
+            i.node(Node::App(t, f_e))
+        };
+        let c_x_intro = {
+            let t = i.node(Node::App(c_e, x_e));
+            i.node(Node::App(t, intro_xf))
+        };
+        let y_n = i.node(Node::App(b0, n_e));
+        let lam = i.node(Node::Lam(c_x_intro, y_n));
+        let redex = i.node(Node::App(lam, z_e));
+        let ok_name = i.str_name(0, "ok");
+        i.declare(Declaration::Definition {
+            signature: Signature { name: ok_name, params: vec![], ty: nat_e },
+            value: redex,
+            hints: Hints::Regular(2),
+            safety: Safety::Safe,
+        })
+        .unwrap();
+        i.flush().unwrap();
     }
 }
