@@ -72,7 +72,7 @@ enum Entry<H: Host> {
     /// A constant's shared value, kept alive by a permanent reference and retained for each caller.
     ConstShared(u64),
     /// Native code, through its adapter.
-    Native(crate::native::Adapter),
+    Native(crate::native::NativeFn),
 }
 
 /// Imported constant values after their initializers have run in the owner runtime.
@@ -1218,7 +1218,7 @@ impl<H: Host> Rt<H> {
         assert!(matches!(fun.kind, Kind::Ir) && !fun.host, "native code for {}, which the host replaces", name_string(fun.name));
         self.fns.set_native(f as usize, n);
         if params {
-            self.entry[f as usize] = Entry::Native(n.adapter);
+            self.entry[f as usize] = Entry::Native(n);
         }
     }
 
@@ -1717,7 +1717,7 @@ impl<H: Host> Rt<H> {
                     return self.constant(f);
                 }
                 if let Some(n) = fun.native && !self.trace {
-                    return self.call_native(n.adapter, args);
+                    return self.call_native(n, args);
                 }
                 if self.trace {
                     eprintln!("[ir] {} {:x?}", name_string(fun.name), args);
@@ -1864,7 +1864,7 @@ impl<H: Host> Rt<H> {
                 }
             }
         } else if let Some(n) = self.fns[f as usize].native && !self.trace {
-            self.call_native(n.adapter, &[])?
+            self.call_native(n, &[])?
         } else {
             let code = self.code(f);
             self.enter(f, code, &[])?
@@ -1937,8 +1937,8 @@ impl<H: Host> Rt<H> {
                     })
                 };
             }
-            Entry::Native(adapter) if !self.trace => {
-                return unsafe { with_vals(fp, a, |vs| self.call_native(adapter, vs)) };
+            Entry::Native(n) if !self.trace => {
+                return unsafe { with_vals(fp, a, |vs| self.call_native(n, vs)) };
             }
             _ => {}
         }
@@ -2555,7 +2555,7 @@ impl<H: Host> Rt<H> {
                     }
                     return result;
                 }
-                Entry::Native(adapter) => return self.call_native(adapter, args),
+                Entry::Native(n) => return self.call_native(n, args),
                 _ => {}
             }
         }
