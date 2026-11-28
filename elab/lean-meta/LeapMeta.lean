@@ -4028,18 +4028,28 @@ def recordClosedTermsBefore (names : Array Name) : CoreM (NameMap ClosedTermCach
   closedTermsBefore.set (module, cache)
   return cache
 
-/-- Run `Lean.compileDecls` in the caller's runtime. An asynchronous call forks the name generators and
-diagnostic state and publishes its compiler environment and snapshot to the calling command. -/
+/-- The name generator Lean's compiler names the free variables of `decls`' code from: `_uniq.N`, `N` a hash of the
+names in a range of its own, above the native elaborator's (`frame::RUN_NAMES`, the info trees' conversions). The
+compiler orders the variables it adds to a join point by their hashes (`extendJoinPointContext`), so its code then
+does not depend on how many Lean runs and names came before it in the module. -/
+def compileNGen (decls : Array Name) : NameGenerator :=
+  { namePrefix := .num `_uniq ((1 <<< 62) ||| (3 <<< 60) ||| (hash decls).toNat % (1 <<< 60)) }
+
+/-- Run `Lean.compileDecls` in the caller's runtime, its compiler naming from `compileNGen`. An asynchronous call
+forks the declaration name generator and diagnostic state and publishes its compiler environment and snapshot to the
+calling command. -/
 def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := do
   let _ ← recordClosedTermsBefore decls
   if !Elab.async.get (← getOptions) then
     let _ ← traceBlock "compiler env" (← getEnv).checked
-    return (← compileDecls.doCompile decls logErrors)
+    let ngen ← getNGen
+    setNGen (compileNGen decls)
+    try return (← compileDecls.doCompile decls logErrors) finally setNGen ngen
   let _ ← IO.wait (← getEnv).checked
-  let (childNGen, parentNGen) := (← getNGen).mkChild
+  let (_, parentNGen) := (← getNGen).mkChild
   let (childDeclNGen, parentDeclNGen) := (← getDeclNGen).mkChild
   let outer ← get
-  set { outer with ngen := childNGen, auxDeclNGen := childDeclNGen }
+  set { outer with ngen := compileNGen decls, auxDeclNGen := childDeclNGen }
   let snapshot ← runCompileDeclsSnapshot decls logErrors
   let inner ← get
   set { inner with ngen := parentNGen, auxDeclNGen := parentDeclNGen, messages := outer.messages,

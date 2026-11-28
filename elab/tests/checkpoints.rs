@@ -1165,7 +1165,8 @@ fn trace(out: &std::path::Path) -> Vec<serde_json::Value> {
     std::fs::read_to_string(out.join("trace.jsonl")).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
 
-fn ir_names(project: &Project, module: &str) -> Vec<String> {
+/// `f` of each IR declaration of `module` in the build of `project`.
+fn ir_decls<T>(project: &Project, module: &str, f: impl Fn(lean_rt::obj::O) -> T) -> Vec<T> {
     use lean_rt::obj::{array_get, array_size, ctor_get};
 
     let out = project.0.join("out");
@@ -1177,11 +1178,32 @@ fn ir_names(project: &Project, module: &str) -> Vec<String> {
     let region = lean_rt::region::map_section(&artifact.path, &artifact.file, offset, len, &digest).unwrap();
     let ir = unsafe { ctor_get(region.root, 3) };
     lean_rt::images::Images::index_entries(ir).get("Lean.IR.declMapExt")
-        .map_or_else(Vec::new, |&decls| unsafe {
-            (0..array_size(decls)).map(|k| {
-                lean_rt::name::name_string(ctor_get(array_get(decls, k), 0))
-            }).collect()
-        })
+        .map_or_else(Vec::new, |&decls| unsafe { (0..array_size(decls)).map(|k| f(array_get(decls, k))).collect() })
+}
+
+fn ir_names(project: &Project, module: &str) -> Vec<String> {
+    ir_decls(project, module, |d| lean_rt::name::name_string(unsafe { lean_rt::obj::ctor_get(d, 0) }))
+}
+
+/// Lean object `o` written out whole: constructors with their tags, scalar fields and fields, arrays, strings and
+/// scalar arrays.
+fn object_text(o: lean_rt::obj::O) -> String {
+    use lean_rt::obj::*;
+    if is_scalar(o) { return format!("#{}", unbx(o)); }
+    unsafe {
+        match tag(o) {
+            t if t <= MAX_CTOR_TAG => {
+                let n = ctor_num_objs(o);
+                let scalars = std::slice::from_raw_parts(ctor_scalar(o, n, 0) as *const u8, (*o).cs_sz as usize - 8 - 8 * n);
+                let fields: Vec<String> = (0..n).map(|i| object_text(ctor_get(o, i))).collect();
+                format!("{t}{scalars:?}({})", fields.join(" "))
+            }
+            ARRAY => format!("[{}]", (0..array_size(o)).map(|i| object_text(array_get(o, i))).collect::<Vec<_>>().join(" ")),
+            STRING => format!("{:?}", str_ref(o)),
+            SCALAR_ARRAY => format!("{:?}", std::slice::from_raw_parts(sarray_data(o) as *const u8, array_size(o) * (*o).other as usize)),
+            t => panic!("an object with tag {t} in IR"),
+        }
+    }
 }
 
 /// Stage the pinned dependency data in `project` (export, metadata, parser export). A fixture module that is its own
@@ -2376,6 +2398,23 @@ fn xcache_hit_fixes_local_instance_levels() {
 #[test]
 fn frontend_runs_have_their_own_metavariable_names() {
     check_project(&[("AeneasMeta", include_str!("fixtures/frontend_run_metavariable_names.lean"))]);
+}
+
+/// The code Lean compiles does not depend on the Lean runs before it in the module: code whose compilation follows the
+/// hashes of the compiler's free variables compiles to the same IR after one, two or three extra runs.
+#[test]
+fn compiled_code_is_independent_of_earlier_runs() {
+    let source = include_str!("fixtures/join_point_context.lean");
+    let (header, rest) = source.split_once('\n').unwrap();
+    let ir = |runs: usize| {
+        let project = check_project(&[("AeneasMeta", &format!("{header}\n{}{rest}", "run_cmd pure ()\n".repeat(runs)))]);
+        ir_decls(&project, "AeneasMeta", |d| (lean_rt::name::name_string(unsafe { lean_rt::obj::ctor_get(d, 0) }), object_text(d)))
+    };
+    let plain = ir(0);
+    assert!(plain.iter().any(|(n, _)| n == "postDefaultCopy"), "{plain:?}");
+    for runs in 1..=3 {
+        assert_eq!(ir(runs), plain, "after {runs} extra runs");
+    }
 }
 
 /// Each lakefile elaborates with its own declarations, including Lake's generated `_package`.
